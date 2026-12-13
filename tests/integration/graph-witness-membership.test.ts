@@ -19,6 +19,7 @@ import {ConflictStore} from '../../src/core/ConflictStore.js';
 import {registerConversationGraphReplication} from '../../src/core/ConversationGraphReplication.js';
 import {GraphWitnessService,graphRecoveryUploadId,graphWitnessBootstrapPayload} from '../../src/core/GraphWitnessService.js';
 import {replicationFixture} from '../unit/conversation-graph-replication.fixtures.js';
+import {closeFixtureServer,holdFixtureSocketsOpen} from '../helpers/fixtureSockets.js';
 const dirs:string[]=[];
 async function directory(){const dir=await fs.mkdtemp(path.join(os.tmpdir(),'graph-transfer-'));dirs.push(dir);return dir;}
 afterEach(()=>{for(const dir of dirs.splice(0))SafeFsExecutor.safeRmSync(dir,{recursive:true,force:true,operation:'graph-transfer-test:teardown'});});
@@ -81,9 +82,9 @@ describe('witness membership activation over real source staging',()=>{
   const request={newMembership:stage.newMembership,authorization:stage.authorization,currentLease:stage.currentLease,originalCurrentLease:stage.originalCurrentLease,revalidations:[{proof:stage.revalidations[0],rewrap:stage.rewraps[0].rewrap}],stateTransferReceipts:receipts,sourceManifest:stage.manifest};
   const {revalidations,stateTransferReceipts,sourceManifest,...header}=request;
   const transferId=graphRecoveryUploadId(request),plan={kind:'recovery' as const,transferId,requestHash:canonicalHash(request),header:{...header,sourceManifest:{...sourceManifest,entries:[]}},hasHistoricalRewraps:false,counts:{entry:sourceManifest.entries.length,revalidation:1,receipt:2,'historical-rewrap':0}};
-  witness.close();let runtime=createGraphWitnessServer(witnessOptions),server=runtime.app.listen(0,'127.0.0.1');await new Promise<void>(resolve=>server.once('listening',resolve));
+  witness.close();let runtime=createGraphWitnessServer(witnessOptions),server=holdFixtureSocketsOpen(runtime.app.listen(0,'127.0.0.1'));await new Promise<void>(resolve=>server.once('listening',resolve));
   const post=async(route:string,body:unknown)=>fetch(`http://127.0.0.1:${(server.address() as {port:number}).port}/v1/agents/echo${route}`,{method:'POST',headers:{authorization:`Bearer ${witnessOptions.enrollments.echo.bearerToken}`,'content-type':'application/json'},body:JSON.stringify(body)});
-  const close=async()=>{server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));runtime.service.close();};
+  const close=async()=>{await closeFixtureServer(server);runtime.service.close();};
   const client=()=>new GraphWitnessClient({baseUrl:`http://127.0.0.1:${(server.address() as {port:number}).port}`,agentId:'echo',bearerToken:witnessOptions.enrollments.echo.bearerToken,witnessId:f.membership.witnessId,witnessPublicKey:f.witness.publicKey.export({type:'spki',format:'pem'}).toString(),ownerPublicKey:witnessOptions.enrollments.echo.ownerPublicKey,expectedFailureDomain:f.membership.failureDomain,allowLoopbackHttpForTests:true});
   try{
    expect((await post('/recovery-uploads',plan)).ok).toBe(true);
@@ -91,9 +92,9 @@ describe('witness membership activation over real source staging',()=>{
    expect((await post(`/recovery-uploads/${transferId}/chunks/entry/0`,{value:sourceManifest.entries[0]})).ok).toBe(true);
    expect((await post(`/recovery-uploads/${transferId}/chunks/entry/0`,{value:{...sourceManifest.entries[0],coreHash:'0'.repeat(64)}})).ok).toBe(false);
    expect(runtime.service.membershipProof('echo',1)).toEqual(f.membership);expect(()=>runtime.service.membershipProof('echo',2)).toThrow();
-   await close();runtime=createGraphWitnessServer(witnessOptions);server=runtime.app.listen(0,'127.0.0.1');await new Promise<void>(resolve=>server.once('listening',resolve));
+   await close();runtime=createGraphWitnessServer(witnessOptions);server=holdFixtureSocketsOpen(runtime.app.listen(0,'127.0.0.1'));await new Promise<void>(resolve=>server.once('listening',resolve));
    const completed=await client().recoverPending(request);expect(completed.adoptions[0].disposition).toBe('adopted');
-   await close();runtime=createGraphWitnessServer(witnessOptions);server=runtime.app.listen(0,'127.0.0.1');await new Promise<void>(resolve=>server.once('listening',resolve));
+   await close();runtime=createGraphWitnessServer(witnessOptions);server=holdFixtureSocketsOpen(runtime.app.listen(0,'127.0.0.1'));await new Promise<void>(resolve=>server.once('listening',resolve));
    expect(await client().recoverPending(request)).toEqual(completed);expect(runtime.service.membershipProof('echo',2)).toEqual(stage.newMembership);
   }finally{await close();}
  });
@@ -143,7 +144,7 @@ describe('witness membership activation over real source staging',()=>{
 
   const config={databasePath:path.join(await directory(),'historical-witness.sqlite'),witnessId:stage.newMembership.witnessId,failureDomain:stage.newMembership.failureDomain,signingPrivateKey:key.privateKey,
    enrollments:{echo:{ownerPublicKey:f.owner.publicKey.export({type:'spki',format:'pem'}).toString(),bearerToken:'historical-witness-transport-key'}},installedFailureDomains:['installed-fleet'],historicalWitnessPublicKeys:{[f.membership.witnessId]:f.witness.publicKey.export({type:'spki',format:'pem'}).toString()},now:()=>Date.parse('2026-11-05T08:07:00Z')};
-  let runtime=createGraphWitnessServer(config),server=runtime.app.listen(0,'127.0.0.1');await new Promise<void>(resolve=>server.once('listening',resolve));
+  let runtime=createGraphWitnessServer(config),server=holdFixtureSocketsOpen(runtime.app.listen(0,'127.0.0.1'));await new Promise<void>(resolve=>server.once('listening',resolve));
   const client=()=>new GraphWitnessClient({baseUrl:`http://127.0.0.1:${(server.address() as {port:number}).port}`,agentId:'echo',bearerToken:config.enrollments.echo.bearerToken,witnessId:config.witnessId,witnessPublicKey:key.publicKey.export({type:'spki',format:'pem'}).toString(),ownerPublicKey:config.enrollments.echo.ownerPublicKey,expectedFailureDomain:config.failureDomain,historicalWitnessPublicKeys:config.historicalWitnessPublicKeys,allowLoopbackHttpForTests:true});
   try{
    expect(options.verification.historicalTerminalProof(stage.records[0].packet.eventId)).toBeNull();
@@ -157,7 +158,7 @@ describe('witness membership activation over real source staging',()=>{
    const result=await client().bootstrap(request);expect(result.adoptions).toEqual([]);
    const carriedDebt=await client().fleetErasureStatus(oldIngress.requestId);expect(carriedDebt.ingress).toBeNull();expect(carriedDebt.plan.requiredRecipients.map(member=>member.machineId).sort()).toEqual(['added','sleeper','writer']);expect(carriedDebt.receipts).toEqual([]);expect(carriedDebt.proof).toEqual(oldDebt.proof);
 
-   await new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve()));runtime.service.close();runtime=createGraphWitnessServer(config);server=runtime.app.listen(0,'127.0.0.1');await new Promise<void>(resolve=>server.once('listening',resolve));
+   await closeFixtureServer(server);runtime.service.close();runtime=createGraphWitnessServer(config);server=holdFixtureSocketsOpen(runtime.app.listen(0,'127.0.0.1'));await new Promise<void>(resolve=>server.once('listening',resolve));
    const recovered=await client().recover(stage.records[0].packet.idempotencyKey);expect(recovered.materialization).not.toBeNull();expect(recovered.operation.rewrap).toEqual(stage.rewraps[0].rewrap);expect(JSON.stringify(recovered.operation.materialization)).not.toContain('envelopes');
    const sourceDirectory=await directory();const sourceOptions={...f.options(sourceDirectory),machineId:'added',memberPrivateKey:added.signing.privateKey,memberSealingPrivateKey:added.sealing.privateKey,witnessPublicKeys:new Map([[f.membership.witnessId,f.witness.publicKey],[config.witnessId,key.publicKey]]),installedMembership:stage.newMembership};
    let source=await ConversationGraphReplication.open(sourceOptions);
@@ -181,13 +182,13 @@ describe('witness membership activation over real source staging',()=>{
    const bytes=await fs.readFile(config.databasePath);for(const envelope of [...stage.rewraps[0].rewrap.envelopes,...swapped.recovery.historicalRewraps[0].rewrap.envelopes,...stage.records[0].encryptedSourceBundle!.envelopes])expect(bytes.includes(Buffer.from(envelope.ciphertext))).toBe(false);
    await source.applyErasure(erasure,await client().erasureAuthority(erasure));source=await ConversationGraphReplication.open(sourceOptions);expect(()=>source.openVerifiedPayload(source.repairRecord(restore.packet.eventId)!)).toThrow('erased');
 
-  }finally{await new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve()));runtime.service.close();witness.close();}
+  }finally{await closeFixtureServer(server);runtime.service.close();witness.close();}
  });
 
  it('preserves actual ACT and recovery-context archives across a second witness replacement without dropping original certificate or ciphertext custody',async()=>{
   const x=await fixture(true,true),{f,stage,witness,options,added}=x,servers:Array<ReturnType<ReturnType<typeof createGraphWitnessServer>['app']['listen']>>=[],services:GraphWitnessService[]=[];
   const keys=[crypto.generateKeyPairSync('ed25519'),crypto.generateKeyPairSync('ed25519')];
-  async function host(index:number,membership:typeof f.membership){const config={databasePath:path.join(await directory(),`archive-${index}.sqlite`),witnessId:membership.witnessId,failureDomain:membership.failureDomain,signingPrivateKey:keys[index].privateKey,enrollments:{echo:{ownerPublicKey:f.owner.publicKey.export({type:'spki',format:'pem'}).toString(),bearerToken:'archive-transport-owner-test'}},installedFailureDomains:['installed'],historicalWitnessPublicKeys:{[f.membership.witnessId]:f.witness.publicKey.export({type:'spki',format:'pem'}).toString(),...(index?{[stage.newMembership.witnessId]:keys[0].publicKey.export({type:'spki',format:'pem'}).toString()}:{})},now:()=>Date.parse('2026-11-05T08:07:00Z')};const runtime=createGraphWitnessServer(config),server=runtime.app.listen(0,'127.0.0.1');services.push(runtime.service);servers.push(server);await new Promise<void>(resolve=>server.once('listening',resolve));return {service:runtime.service,client:new GraphWitnessClient({baseUrl:`http://127.0.0.1:${(server.address() as {port:number}).port}`,agentId:'echo',bearerToken:config.enrollments.echo.bearerToken,witnessId:config.witnessId,witnessPublicKey:keys[index].publicKey.export({type:'spki',format:'pem'}).toString(),ownerPublicKey:config.enrollments.echo.ownerPublicKey,expectedFailureDomain:config.failureDomain,historicalWitnessPublicKeys:config.historicalWitnessPublicKeys,allowLoopbackHttpForTests:true})};}
+  async function host(index:number,membership:typeof f.membership){const config={databasePath:path.join(await directory(),`archive-${index}.sqlite`),witnessId:membership.witnessId,failureDomain:membership.failureDomain,signingPrivateKey:keys[index].privateKey,enrollments:{echo:{ownerPublicKey:f.owner.publicKey.export({type:'spki',format:'pem'}).toString(),bearerToken:'archive-transport-owner-test'}},installedFailureDomains:['installed'],historicalWitnessPublicKeys:{[f.membership.witnessId]:f.witness.publicKey.export({type:'spki',format:'pem'}).toString(),...(index?{[stage.newMembership.witnessId]:keys[0].publicKey.export({type:'spki',format:'pem'}).toString()}:{})},now:()=>Date.parse('2026-11-05T08:07:00Z')};const runtime=createGraphWitnessServer(config),server=holdFixtureSocketsOpen(runtime.app.listen(0,'127.0.0.1'));services.push(runtime.service);servers.push(server);await new Promise<void>(resolve=>server.once('listening',resolve));return {service:runtime.service,client:new GraphWitnessClient({baseUrl:`http://127.0.0.1:${(server.address() as {port:number}).port}`,agentId:'echo',bearerToken:config.enrollments.echo.bearerToken,witnessId:config.witnessId,witnessPublicKey:keys[index].publicKey.export({type:'spki',format:'pem'}).toString(),ownerPublicKey:config.enrollments.echo.ownerPublicKey,expectedFailureDomain:config.failureDomain,historicalWitnessPublicKeys:config.historicalWitnessPublicKeys,allowLoopbackHttpForTests:true})};}
   try{
    const transferReceipts=[await new ConversationGraphReplicationTransfer(options).stage(stage),await new ConversationGraphReplicationTransfer({...options,directory:await directory(),machineId:'sleeper',memberPrivateKey:f.members[1].signing.privateKey,memberSealingPrivateKey:f.members[1].sealing.privateKey}).stage(stage)],recovery={newMembership:stage.newMembership,authorization:stage.authorization,currentLease:stage.currentLease,originalCurrentLease:stage.originalCurrentLease,revalidations:[],stateTransferReceipts:transferReceipts,sourceManifest:stage.manifest,historicalRewraps:stage.rewraps};
    const raw={recovery,memberships:[f.membership],operations:[{operation:witness.operation('echo',stage.records[0].packet.idempotencyKey)!,encryptedSourceBundle:stage.records[0].encryptedSourceBundle}],erasures:[],previousFenceEpoch:1},second=await host(0,stage.newMembership);await second.client.bootstrap({...raw,bootstrapSignature:signGraphRecord('graph-witness-bootstrap-v1',graphWitnessBootstrapPayload(raw),f.owner.privateKey)});
@@ -208,7 +209,7 @@ describe('witness membership activation over real source staging',()=>{
    const mutableOptions=structuredClone((third.client as unknown as {options:GraphWitnessClientOptions}).options),isolated=new GraphWitnessClient(mutableOptions);await isolated.recoveryContext(3);mutableOptions.ownerPublicKey=keys[0].publicKey.export({type:'spki',format:'pem'}).toString();
    expect(await isolated.recoveryContext(3)).toEqual(cached);await expect(new GraphWitnessClient(mutableOptions).recoveryContext(3)).rejects.toThrow();
 
-  }finally{for(const server of servers)await new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve()));for(const service of services)service.close();witness.close();}
+  }finally{for(const server of servers)await closeFixtureServer(server);for(const service of services)service.close();witness.close();}
  });
 
 });

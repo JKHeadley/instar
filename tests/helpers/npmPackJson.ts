@@ -29,18 +29,48 @@ export function npmPackJson<T = unknown>(cwd: string, args: readonly string[]): 
       stdio: ['ignore', 'pipe', 'pipe'],
     });
   } catch (err) {
-    const e = err as { status?: number; stdout?: string; stderr?: string; message?: string };
-    throw new Error(
-      `npm ${fullArgs.join(' ')} failed (exit ${e.status ?? 'unknown'}): ${String(e.stderr ?? e.message ?? '').slice(0, 2000)}`,
-    );
+    throw new Error(packFailure(fullArgs, err));
   }
   try {
     return extractPackJson(stdout) as T;
   } catch (err) {
     throw new Error(
-      `npm ${fullArgs.join(' ')} did not print JSON (${(err as Error).message}); stdout starts: ${JSON.stringify(stdout.slice(0, 300))}`,
+      `npm ${fullArgs.join(' ')} did not print JSON (${(err as Error).message}); stdout starts: ${JSON.stringify(stdout.slice(0, 300))}; stdout ends: ${JSON.stringify(outputTail(stdout))}`,
     );
   }
+}
+
+/** Bound on each output tail a failure keeps. */
+const TAIL_CHARS = 4000;
+
+/** The last TAIL_CHARS of one captured stream, with credential-looking values masked. */
+function outputTail(out: unknown): string {
+  const text = typeof out === 'string' ? out : Buffer.isBuffer(out) ? out.toString('utf-8') : '';
+  const tail = text.length > TAIL_CHARS ? `[${text.length - TAIL_CHARS} earlier chars cut]${text.slice(-TAIL_CHARS)}` : text;
+  return tail
+    // An Authorization value has a scheme and a payload (Bearer x, Basic x): mask the whole rest of the value.
+    .replace(/(authorization)(["']?\s*[=:]\s*)[^\r\n"']*/gi, '$1$2[redacted]')
+    .replace(/\b(bearer|basic)\s+[^\s"']+/gi, '$1 [redacted]')
+    // user:password@ in a registry or tarball URL.
+    .replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@"']+@/gi, '$1[redacted]@')
+    .replace(/(_authToken|_auth|token|password)(["']?\s*[=:]\s*["']?)[^\s"']+/gi, '$1$2[redacted]');
+}
+
+/**
+ * Why npm pack failed, cause first: exit status, signal and error code, npm's first error line
+ * (so a short record of the message still names the cause), then the tails of stderr and stdout.
+ * npm with --json may print its error document on stdout, so both are kept. The environment is
+ * never included. (npm-pack-templates-smoke failed in its beforeAll on 21 and 25 Nov, 27 Nov and
+ * 10 Dec 2026 with no cause kept: the old message kept only the head of stderr.)
+ */
+export function packFailure(fullArgs: readonly string[], err: unknown): string {
+  const e = (err ?? {}) as { status?: number | null; signal?: string | null; code?: string; stdout?: unknown; stderr?: unknown; message?: string };
+  const stderr = outputTail(e.stderr);
+  const stdout = outputTail(e.stdout);
+  const npmError = stderr.split(/\r?\n/).find((l) => /^npm (error|ERR!)/.test(l)) ?? '';
+  const fallback = !stderr && !stdout ? `; ${outputTail(String(e.message ?? '').split('\n')[0])}` : '';
+  return `npm ${fullArgs.join(' ')} failed (exit ${e.status ?? 'none'}, signal ${e.signal ?? 'none'}, code ${e.code ?? 'none'}): `
+    + `${npmError.slice(0, 200)}${fallback}\n--- stderr (last ${TAIL_CHARS} chars) ---\n${stderr}\n--- stdout (last ${TAIL_CHARS} chars) ---\n${stdout}`;
 }
 
 /** The JSON document npm pack --json printed, ignoring lifecycle-script lines around it. */

@@ -1,0 +1,83 @@
+{
+  "ts": "2026-12-12T15:26:15.259Z",
+  "slug": "journal-meta-write-off-main-thread",
+  "headCommit": "6c03b98f0372bf7718786ff6b410760638697456",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 253,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/JournalSyncApplier.ts"
+    ],
+    "addedLines": 248,
+    "deletedLines": 5
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no timer or retry loop is added; the per-peer write loop runs only while newer meta from real apply calls waits, and the fence and quarantine retries run only inside apply calls"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "src change in the journal applier (rung 2): the peer meta write leaves the main thread, with an incarnation fence, load-time replica reconcile and a shutdown close; default path unchanged.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-12T15-12-09-000Z-journal-meta-write-off-main-thread.json",
+      "hash": "7b563bea48811ad5ceda90af465e3baee74d1d62",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/journal-meta-write-off-main-thread.md",
+      "hash": "6dc53287a9df57d5547f8238af3b95957aad6606",
+      "stagedHash": "6dc53287a9df57d5547f8238af3b95957aad6606"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 123
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 90
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1393
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 9,
+        "deleted": 0,
+        "baseBlob": "95eb8c5d5731acfe6c2b79d29e4d2e69a818b308",
+        "stagedBlob": "dbe6d6cafcb3c0e48a33c600c76393fe7954ada4"
+      },
+      {
+        "path": "src/core/JournalSyncApplier.ts",
+        "added": 239,
+        "deleted": 5,
+        "baseBlob": "ce0561d7567a545de55178f1c4a656c402a23a89",
+        "stagedBlob": "30b25bf8cffb3d05f8a50f58c754d16a96373524"
+      }
+    ]
+  }
+}

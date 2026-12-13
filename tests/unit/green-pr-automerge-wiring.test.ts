@@ -18,8 +18,8 @@ import { fileURLToPath } from 'node:url';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 import { artifactSha256 } from '../../scripts/lib/instar-dev-trace.mjs';
-import { buildGreenPrDeps, buildGuardLatchStore, isAnalyzableGreenPrRepo, resolveGreenPrAgentNamespace, resolveGreenPrPaths, GH_PR_JSON_FIELDS, LIST_PR_JSON_FIELDS, REFETCH_PR_JSON_FIELDS, reportUnknownGhJsonField, type GreenPrWiringOpts } from '../../src/monitoring/greenPrAutomergeWiring.js';
-import { ghRowFromGraphqlPr } from '../../src/monitoring/greenPrOpenPrList.js';
+import { buildGreenPrDeps, buildGuardLatchStore, isAnalyzableGreenPrRepo, stripHoldMarker, resolveGreenPrAgentNamespace, resolveGreenPrPaths, GH_PR_JSON_FIELDS, LIST_PR_JSON_FIELDS, REFETCH_PR_JSON_FIELDS, reportUnknownGhJsonField, type GreenPrWiringOpts } from '../../src/monitoring/greenPrAutomergeWiring.js';
+import { ghRowFromGraphqlPr, openPrNodeProblem, type GqlOpenPrListNode } from '../../src/monitoring/greenPrOpenPrList.js';
 import { installedSafeMergePath } from '../../src/core/installedSafeMerge.js';
 import { DefaultMergeRunner } from '../../src/monitoring/MergeRunner.js';
 
@@ -36,6 +36,13 @@ afterEach(() => { try { SafeFsExecutor.safeRmSync(dir, { recursive: true, force:
 /** One page of the paged open-PR listing, as `gh api graphql` prints it. */
 const openPrPage = (nodes: unknown[], viewer = 'me') => JSON.stringify({
   data: { viewer: { login: viewer }, repository: { pullRequests: { pageInfo: { hasNextPage: false, endCursor: null }, nodes } } },
+});
+
+/** One open-PR node with every field the paged query asks for (GitHub's real projection). */
+const fullNode = (number: number, over: Record<string, unknown> = {}) => ({
+  number, title: 't', isDraft: false, headRefName: `echo/${number}`, headRefOid: `h${number}`, baseRefName: 'main', baseRefOid: 'b'.repeat(40),
+  mergeable: 'MERGEABLE', labels: { nodes: [] }, author: { __typename: 'User', login: 'me' }, autoMergeRequest: null,
+  reviewDecision: null, createdAt: '2026-12-01T00:00:00Z', isCrossRepository: false, commits: { nodes: [] }, ...over,
 });
 
 /** A fake gh exec recording the calls; returns canned JSON per command shape. */
@@ -141,10 +148,7 @@ describe('resolveGreenPrAgentNamespace', () => {
 
 describe('buildGreenPrDeps — widened projections (Blocker 4)', () => {
   it('listOpenPrs requests autoMergeRequest in the paged query and derives autoMergeArmed', async () => {
-    const node = (number: number, autoMergeRequest: unknown) => ({
-      number, title: 't', isDraft: false, headRefName: `echo/${number}`, headRefOid: `h${number}`, baseRefName: 'main',
-      mergeable: 'MERGEABLE', labels: { nodes: [] }, author: { __typename: 'User', login: 'me' }, autoMergeRequest,
-    });
+    const node = (number: number, autoMergeRequest: unknown) => fullNode(number, { autoMergeRequest });
     const { ghExec, calls } = fakeGh({ 'api graphql': { stdout: openPrPage([node(1, { enabledAt: 't' }), node(2, null)]) } });
     const latches = buildGuardLatchStore(baseOpts({ ghExec }));
     const deps = buildGreenPrDeps(baseOpts({ ghExec }), latches);
@@ -156,11 +160,90 @@ describe('buildGreenPrDeps — widened projections (Blocker 4)', () => {
     expect(prs[1].autoMergeArmed).toBe(false);
   });
 
+  it('listOpenPrs reads every page past the first 100 own PRs and records one list-read audit line', async () => {
+    // Watcher paging (2026-12-13 Pacific): #4661 ranked 155 of 155 and was never listed past the 100th own PR.
+    const node = (number: number) => fullNode(number);
+    const all = Array.from({ length: 155 }, (_, i) => node(i + 1));
+    const pageCalls: string[][] = [];
+    const ghExec = async (args: string[]) => {
+      pageCalls.push(args);
+      const cursor = args.find((a) => a.startsWith('endCursor='))?.slice('endCursor='.length);
+      const index = cursor ? Number(cursor.slice(1)) : 0;
+      const nodes = all.slice(index * 15, index * 15 + 15);
+      const hasNextPage = index * 15 + 15 < all.length;
+      return { code: 0, stderr: '', stdout: JSON.stringify({ data: { viewer: { login: 'me' }, repository: { pullRequests: {
+        pageInfo: { hasNextPage, endCursor: hasNextPage ? `p${index + 1}` : null }, nodes } } } }) };
+    };
+    const opts = baseOpts({ ghExec });
+    const deps = buildGreenPrDeps(opts, buildGuardLatchStore(opts));
+    const prs = await deps.listOpenPrs();
+    expect(prs.map((p) => p.number)).toEqual(all.map((n) => n.number));
+    expect(pageCalls).toHaveLength(11);
+    const lines = fs.readFileSync(opts.auditPath, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    expect(lines.filter((l) => l.event === 'list-read')).toEqual([
+      expect.objectContaining({ kind: 'green-pr-automerge', event: 'list-read', pages: 11, prs: 155, authored: 155, duplicates: 0 }),
+    ]);
+  });
+
+  it('listOpenPrs never returns a partial list: a failed later page throws and records no list-read line', async () => {
+    let n = 0;
+    const ghExec = async () => (++n < 8
+      ? { code: 0, stderr: '', stdout: JSON.stringify({ data: { viewer: { login: 'me' }, repository: { pullRequests: {
+        pageInfo: { hasNextPage: true, endCursor: `p${n}` }, nodes: [fullNode(n)] } } } }) }
+      : { code: 1, stderr: 'HTTP 502: Bad Gateway', stdout: '' });
+    const opts = baseOpts({ ghExec });
+    const deps = buildGreenPrDeps(opts, buildGuardLatchStore(opts));
+    await expect(deps.listOpenPrs()).rejects.toThrow(/gh pr list failed: page 8/);
+    expect(fs.existsSync(opts.auditPath) ? fs.readFileSync(opts.auditPath, 'utf8') : '').not.toContain('list-read');
+  });
+
+  it('listOpenPrs refuses a later page with a malformed node after complete earlier pages: throws, no list-read line', async () => {
+    let n = 0;
+    const ghExec = async () => {
+      n += 1;
+      const nodes = n < 3 ? [fullNode(n)] : [fullNode(n, { isDraft: undefined })];
+      return { code: 0, stderr: '', stdout: JSON.stringify({ data: { viewer: { login: 'me' }, repository: { pullRequests: {
+        pageInfo: { hasNextPage: n < 3, endCursor: n < 3 ? `p${n}` : null }, nodes } } } }) };
+    };
+    const opts = baseOpts({ ghExec });
+    const deps = buildGreenPrDeps(opts, buildGuardLatchStore(opts));
+    await expect(deps.listOpenPrs()).rejects.toThrow(/page 3: unreadable PR node #3 \(isDraft\)/);
+    expect(fs.existsSync(opts.auditPath) ? fs.readFileSync(opts.auditPath, 'utf8') : '').not.toContain('list-read');
+  });
+
+  it('listOpenPrs refuses a later page whose completed check has no conclusion: throws instead of reading Actions SUCCESS', async () => {
+    const green = { __typename: 'CheckRun', name: 'unit', status: 'COMPLETED', conclusion: 'SUCCESS', startedAt: '2026-12-01T00:00:00Z',
+      completedAt: '2026-12-01T00:10:00Z', checkSuite: { workflowRun: { workflow: { name: 'CI' } } } };
+    const corrupt = { ...green, conclusion: undefined };
+    const checks = (c: unknown) => ({ commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { nodes: [c] } } } }] } });
+    let n = 0;
+    const ghExec = async () => {
+      n += 1;
+      const nodes = n < 3 ? [fullNode(n, checks(green))] : [fullNode(n, checks(corrupt))];
+      return { code: 0, stderr: '', stdout: JSON.stringify({ data: { viewer: { login: 'me' }, repository: { pullRequests: {
+        pageInfo: { hasNextPage: n < 3, endCursor: n < 3 ? `p${n}` : null }, nodes } } } }) };
+    };
+    const opts = baseOpts({ ghExec });
+    const deps = buildGreenPrDeps(opts, buildGuardLatchStore(opts));
+    await expect(deps.listOpenPrs()).rejects.toThrow(/page 3: unreadable PR node #3 \(check context \(CheckRun\.conclusion\)\)/);
+    expect(fs.existsSync(opts.auditPath) ? fs.readFileSync(opts.auditPath, 'utf8') : '').not.toContain('list-read');
+    // The same pages with a valid check list normally and read SUCCESS under the Actions floor's rollup.
+    n = 0;
+    const okExec = async () => {
+      n += 1;
+      return { code: 0, stderr: '', stdout: JSON.stringify({ data: { viewer: { login: 'me' }, repository: { pullRequests: {
+        pageInfo: { hasNextPage: n < 3, endCursor: n < 3 ? `p${n}` : null }, nodes: [fullNode(n, checks(green))] } } } }) };
+    };
+    const okOpts = baseOpts({ ghExec: okExec });
+    const listed = await buildGreenPrDeps(okOpts, buildGuardLatchStore(okOpts)).listOpenPrs();
+    expect(listed.map((p) => [p.number, p.statusRollup])).toEqual([[1, 'SUCCESS'], [2, 'SUCCESS'], [3, 'SUCCESS']]);
+  });
+
   it('applyHoldMarker sets the title through the REST pull-request update, not gh pr edit (read:org scope)', async () => {
     const { ghExec, calls } = fakeGh({ 'pr view': { stdout: JSON.stringify({ title: 'Fix the thing' }) } });
     const latches = buildGuardLatchStore(baseOpts({ ghExec }));
     const deps = buildGreenPrDeps(baseOpts({ ghExec }), latches);
-    expect(await deps.applyHoldMarker(42, 'waiting on review')).toBe(true);
+    expect(await deps.applyHoldMarker(42, 'waiting on review')).toBe('[HOLD: waiting on review] '); // the exact prefix it added
     expect(calls.some((c) => c[0] === 'pr' && c[1] === 'edit')).toBe(false);
     const patch = calls.find((c) => c[0] === 'api' && c.includes('PATCH'))!;
     expect(patch).toBeDefined();
@@ -176,6 +259,29 @@ describe('buildGreenPrDeps — widened projections (Blocker 4)', () => {
     const deps2 = buildGreenPrDeps(baseOpts({ ghExec: held.ghExec }), buildGuardLatchStore(baseOpts({ ghExec: held.ghExec })));
     expect(await deps2.applyHoldMarker(7, 'r')).toBe(true);
     expect(held.calls.some((c) => c[0] === 'api')).toBe(false);
+  });
+
+  it('stripHoldMarker takes off exactly the given prefix and nothing a person added', () => {
+    expect(stripHoldMarker('[HOLD: r] Fix the thing', '[HOLD: r] ')).toBe('Fix the thing');
+    expect(stripHoldMarker('Fix the thing', '[HOLD: r] ')).toBeNull(); // already gone
+    expect(stripHoldMarker('[HOLD: person] Fix', '[HOLD: r] ')).toBeNull(); // a marker it did not add
+    expect(stripHoldMarker('[HOLD: person] [HOLD: r] Fix', '[HOLD: r] ')).toBeNull(); // a person's marker in front stays whole
+    expect(stripHoldMarker('[HOLD: r] ', '[HOLD: r] ')).toBeNull(); // never an empty title
+  });
+
+  it('removeHoldMarker writes the title without the marker, and leaves a title that does not start with it untouched', async () => {
+    const ours = fakeGh({ 'pr view': { stdout: JSON.stringify({ title: '[HOLD: r] Fix' }) } });
+    const deps1 = buildGreenPrDeps(baseOpts({ ghExec: ours.ghExec }), buildGuardLatchStore(baseOpts({ ghExec: ours.ghExec })));
+    expect(await deps1.removeHoldMarker!(7, '[HOLD: r] ')).toBe('removed');
+    const patch = ours.calls.find((c) => c[0] === 'api' && c.includes('PATCH'))!;
+    expect(patch[patch.indexOf('-f') + 1]).toBe('title=Fix');
+    const theirs = fakeGh({ 'pr view': { stdout: JSON.stringify({ title: '[HOLD: person] Fix' }) } });
+    const deps2 = buildGreenPrDeps(baseOpts({ ghExec: theirs.ghExec }), buildGuardLatchStore(baseOpts({ ghExec: theirs.ghExec })));
+    expect(await deps2.removeHoldMarker!(7, '[HOLD: r] ')).toBe('absent');
+    expect(theirs.calls.some((c) => c[0] === 'api')).toBe(false);
+    const failing = fakeGh({ 'pr view': { stdout: JSON.stringify({ title: '[HOLD: r] Fix' }) }, 'api -X': { stdout: '', code: 1 } });
+    const deps3 = buildGreenPrDeps(baseOpts({ ghExec: failing.ghExec }), buildGuardLatchStore(baseOpts({ ghExec: failing.ghExec })));
+    expect(await deps3.removeHoldMarker!(7, '[HOLD: r] ')).toBe('failed');
   });
 
   it('refetchPr returns the widened shape (state + mergeCommitOid + autoMergeRequest), mapping gh\'s mergeCommit.oid', async () => {
@@ -205,6 +311,17 @@ describe('buildGreenPrDeps — widened projections (Blocker 4)', () => {
     expect(r!.state).toBe('OPEN');
     expect(r!.mergeCommitOid).toBeNull();
   });
+
+  it('reads the authenticated live main ref and rejects an unparseable SHA', async () => {
+    const sha = 'a'.repeat(40);
+    const { ghExec, calls } = fakeGh({ 'api repos/JKHeadley/instar/git/ref/heads/main': { stdout: JSON.stringify({ object: { sha } }) } });
+    const deps = buildGreenPrDeps(baseOpts({ ghExec }), buildGuardLatchStore(baseOpts({ ghExec })));
+    expect(await deps.readMainHead?.()).toBe(sha);
+    expect(calls).toContainEqual(['api', 'repos/JKHeadley/instar/git/ref/heads/main']);
+    const unreadable = fakeGh({ 'api repos/JKHeadley/instar/git/ref/heads/main': { stdout: '{"object":{"sha":"short"}}' } });
+    const unreadableDeps = buildGreenPrDeps(baseOpts({ ghExec: unreadable.ghExec }), buildGuardLatchStore(baseOpts({ ghExec: unreadable.ghExec })));
+    expect(await unreadableDeps.readMainHead?.()).toBeNull();
+  });
 });
 
 describe('gh --json projections are pinned to fields gh actually supports (2026-10-24 vanished-every-PR fix)', () => {
@@ -229,11 +346,30 @@ describe('gh --json projections are pinned to fields gh actually supports (2026-
     const fieldsOf = (c: string[]) => c[c.indexOf('--json') + 1].split(',');
     const viewCall = calls.find((c) => c[0] === 'pr' && c[1] === 'view')!;
     expect(fieldsOf(viewCall)).toEqual([...REFETCH_PR_JSON_FIELDS]);
-    // The paged listing returns rows carrying exactly the pinned list projection.
+    // The paged listing returns rows carrying exactly the pinned list projection: a complete
+    // node (every field the query asks for, as the paged validation requires) maps to all 15
+    // keys in order, baseRefOid directly after baseRefName and carrying the node's value.
     expect(calls.some((c) => c[0] === 'pr' && c[1] === 'list')).toBe(false);
-    const rowKeys = Object.keys(ghRowFromGraphqlPr({ number: 1 }));
+    const complete = fullNode(1, { baseRefOid: 'a'.repeat(40) });
+    expect(openPrNodeProblem(complete)).toBeNull();
+    const row = ghRowFromGraphqlPr(complete as GqlOpenPrListNode);
+    const rowKeys = Object.keys(row);
     expect(rowKeys).toEqual([...LIST_PR_JSON_FIELDS]);
+    expect(rowKeys).toHaveLength(15);
+    expect(rowKeys.indexOf('baseRefOid')).toBe(rowKeys.indexOf('baseRefName') + 1);
+    expect(row.baseRefOid).toBe('a'.repeat(40));
     for (const f of [...fieldsOf(viewCall), ...rowKeys]) expect(GH_PR_JSON_FIELDS).toContain(f);
+  });
+
+  it('the mapper omits baseRefOid only for a partial node; the paged validation refuses a node without its base', () => {
+    // Existing partial-mapper behavior (unchanged): no base commit in, no baseRefOid key out.
+    expect(Object.keys(ghRowFromGraphqlPr({ number: 1 }))).toEqual(LIST_PR_JSON_FIELDS.filter((f) => f !== 'baseRefOid'));
+    expect(Object.keys(ghRowFromGraphqlPr(fullNode(1, { baseRefOid: '' }) as GqlOpenPrListNode))).not.toContain('baseRefOid');
+    // A malformed paged node missing its base is still refused before mapping.
+    const { baseRefOid: _drop, ...noBase } = fullNode(1);
+    expect(openPrNodeProblem(noBase)).toBe('baseRefOid');
+    expect(openPrNodeProblem(fullNode(1, { baseRefOid: '' }))).toBe('baseRefOid');
+    expect(openPrNodeProblem(fullNode(1, { baseRefOid: null }))).toBe('baseRefOid');
   });
 
   it('an "Unknown JSON field" exit is a LOUD degradation naming the field (once per field), and still fails toward null', async () => {

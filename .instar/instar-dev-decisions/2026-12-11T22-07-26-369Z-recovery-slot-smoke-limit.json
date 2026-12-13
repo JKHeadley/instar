@@ -1,0 +1,47 @@
+{
+  "ts": "2026-12-11T22:07:26.369Z",
+  "slug": "recovery-slot-smoke-limit",
+  "headCommit": "0fe536145be4281f1eb49c41f577fe6086339c4e",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 11,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/recovery/RecoveryRuntimeSlot.ts"
+    ],
+    "addedLines": 9,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer Scaling the Test Line CONCUR cd560922-8ca5-448e-adf5-00bdf7b4a001",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-11T21-59-46-000Z-recovery-slot-smoke-limit-1215c6ce.json",
+      "hash": "7f0ff86a7fb6dbfb4501621421c462f0973d02bd",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": null,
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": null,
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/recovery/RecoveryRuntimeSlot.ts",
+        "added": 9,
+        "deleted": 2,
+        "baseBlob": "707e250542510827cb14117a1eab1b1537d40e26",
+        "stagedBlob": "cc53fe43c0ff6e0d2524b58fc60ba7f182228d90"
+      }
+    ]
+  }
+}

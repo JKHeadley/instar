@@ -7,6 +7,7 @@
  */
 
 import { describe, it, expect, afterEach, vi } from 'vitest';
+import { waitFor } from '../../helpers/setup.js';
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -105,7 +106,7 @@ describe('acquireLockFile', () => {
     const lockPath = path.join(lockDir(), 'lifeline.lock');
     fs.writeFileSync(lockPath, JSON.stringify({ pid: foreign.pid, startedAt: tenMinutesAgo() }));
     expect(acquireLockFile(lockPath)).toBe(true);
-    await new Promise((r) => setTimeout(r, 200));
+    await new Promise((r) => setTimeout(r, 200)); // fixed-wait-ok: observes that the foreign process is not signalled
     expect(alive(foreign)).toBe(true);
     const lock = JSON.parse(fs.readFileSync(lockPath, 'utf-8'));
     expect(lock.pid).toBe(process.pid);
@@ -119,7 +120,7 @@ describe('acquireLockFile', () => {
     // Written a few seconds after the process started, old enough to look wedged.
     fs.writeFileSync(lockPath, JSON.stringify({ pid: foreign.pid, startedAt: new Date(start + 1000).toISOString() }));
     expect(acquireLockFile(lockPath)).toBe(false);
-    await new Promise((r) => setTimeout(r, 200));
+    await new Promise((r) => setTimeout(r, 200)); // fixed-wait-ok: observes that the legacy holder is not signalled
     expect(alive(foreign)).toBe(true);
   });
 
@@ -169,7 +170,7 @@ describe('failed start-time lookup (ps denied / erroring)', () => {
     expect(processStartMs(holder.pid!)).toBeNull();
     expect(checkRecordedProcess(record)).toBe('unproven');
     expect(acquireLockFile(lockPath)).toBe(false);
-    await new Promise((r) => setTimeout(r, 200));
+    await new Promise((r) => setTimeout(r, 200)); // fixed-wait-ok: observes that an unproven holder is not signalled
     expect(alive(holder)).toBe(true);
     expect(JSON.parse(fs.readFileSync(lockPath, 'utf-8')).pid).toBe(holder.pid);
   });
@@ -229,7 +230,7 @@ describe('a holder that heartbeats (issue #2485)', () => {
     const lockPath = await heldLock(holder, 10_000);
     const before = fs.readFileSync(lockPath, 'utf-8');
     expect(acquireLockFile(lockPath, { secondLookMs: 300 })).toBe(false);
-    await new Promise((r) => setTimeout(r, 300));
+    await new Promise((r) => setTimeout(r, 300)); // fixed-wait-ok: observes that a healthy holder remains untouched
     expect(alive(holder)).toBe(true);
     expect(fs.readFileSync(lockPath, 'utf-8')).toBe(before);
   });
@@ -287,14 +288,14 @@ describe('startLockHeartbeat', () => {
     fs.utimesSync(lockPath, past(), past());
     const stale = fs.statSync(lockPath).mtimeMs;
     const stop = startLockHeartbeat(lockPath, 20);
-    await new Promise((r) => setTimeout(r, 120));
+    await waitFor(() => fs.statSync(lockPath).mtimeMs > stale, 1000);
     stop();
     const touched = fs.statSync(lockPath).mtimeMs;
     expect(touched).toBeGreaterThan(stale);
     expect(fs.readFileSync(lockPath, 'utf-8')).toBe(content);
     fs.utimesSync(lockPath, past(), past());
     const stopped = fs.statSync(lockPath).mtimeMs;
-    await new Promise((r) => setTimeout(r, 80));
+    await new Promise((r) => setTimeout(r, 80)); // fixed-wait-ok: observes no heartbeat writes after stop
     expect(fs.statSync(lockPath).mtimeMs).toBe(stopped);
   });
 
@@ -304,7 +305,7 @@ describe('startLockHeartbeat', () => {
     fs.utimesSync(lockPath, past(), past());
     const stale = fs.statSync(lockPath).mtimeMs;
     const stop = startLockHeartbeat(lockPath, 20);
-    await new Promise((r) => setTimeout(r, 80));
+    await new Promise((r) => setTimeout(r, 80)); // fixed-wait-ok: observes no heartbeat writes to a foreign lock
     stop();
     expect(fs.statSync(lockPath).mtimeMs).toBe(stale);
   });

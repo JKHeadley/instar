@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "agent-speed-deadlines",
+  "sessionId": "6797831f-10f9-452a-b001-7ae9ad1ec6f8",
+  "timestamp": "2026-12-06T09:38:30.242Z",
+  "artifactPath": "upgrades/side-effects/agent-speed-deadlines.md",
+  "artifactSha256": "178b9911c19313835f8ebd76f10e4c4cff8e770e73f96d000efdce8d87b55763",
+  "specPath": "docs/specs/agent-speed-deadlines.md",
+  "coveredFiles": [
+    "docs/specs/agent-speed-deadlines.md",
+    "src/core/PostUpdateMigrator.ts",
+    "src/scaffold/agentSpeedDeadlines.ts",
+    "tests/unit/agent-speed-deadlines.test.ts",
+    "upgrades/side-effects/agent-speed-deadlines.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

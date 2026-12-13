@@ -200,10 +200,12 @@ export function judgeIndependentReview(outcomes: ReviewerOutcome[]): { pass: boo
  * The codex ids that satisfy each lead: same size only (an astra lead never
  * passes on a sol review; an opus lead pairs with a sol review). The GPT-6.2 id is what the reviewer requests since
  * 2026-11-17; the GPT-6 id stays accepted for a review recorded by a machine
- * still on the previous build during the rollout.
+ * still on the previous build during the rollout. gpt-6.3-astra is what the
+ * reviewer requests since 2026-12-11 on a CLI at 0.177.1 or later; a CLI below
+ * that runs gpt-6.2-astra, so both stay accepted.
  */
 export const FEEDBACK_REVIEW_CODEX_MODELS: Readonly<Record<FeedbackReviewLead, readonly string[]>> = {
-  astra: ['gpt-6.2-astra', 'gpt-6-astra'],
+  astra: ['gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6-astra'],
   opus: ['gpt-6.2-sol', 'gpt-6-sol'],
 };
 

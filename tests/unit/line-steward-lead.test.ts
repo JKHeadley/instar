@@ -272,7 +272,21 @@ describe('LineSteward lead half', () => {
     expect(audit.some((r) => r.event === 'peer-probe' && r.verdict === 'ok')).toBe(true);
   });
 
-  it('a lead version change mid-episode closes the row superseded and opens a new one; more than 3 such in a day is lead-unstable', async () => {
+  const UNSTABLE = 'Lead version unstable while m_peer was out of line';
+  const FLAPPING = 'm_peer is flapping in and out of the verify line';
+  const TELL_AFTER = 'Repairs continue at their usual spacing; this is recorded for you, and nothing needs a tap.';
+  const DAY_MS = 24 * 3_600_000;
+  const notices = (subject: string) => sent.filter((m) => m.subject === subject);
+  /** The tell-after ack: on the machine and on its open skew row, by the steward, for 24 h from `trippedAt`. */
+  function expectAutoAck(s: LineSteward, trippedAt: number): void {
+    const want = { by: 'line-steward-auto', expiresAt: new Date(trippedAt + DAY_MS).toISOString() };
+    expect(s.view().episodes.machines.m_peer.ack).toMatchObject(want);
+    expect(s.view().skew.open.m_peer.ack).toMatchObject(want);
+    expect(s.view().skew.open.m_peer.breaker).toBeUndefined();
+    expect(audit.some((r) => r.event === 'line-steward-ack' && r.by === 'line-steward-auto')).toBe(true);
+  }
+
+  it('a lead version change mid-episode closes the row superseded and opens a new one; more than 3 such in a day is lead-unstable: one notice, a 24 h auto-ack, no breaker left on the row', async () => {
     let lead = { ...LEAD };
     const s = build({ selfComponents: () => lead });
     peerStatus.m_peer = status({ verifier: PEER_SKEW, verifierVersion: PEER_SKEW.verifierVersion });
@@ -284,9 +298,102 @@ describe('LineSteward lead half', () => {
     }
     expect(s.view().skew.open.m_peer.episodeId).not.toBe(first);
     expect(s.view().skew.closed.m_peer.filter((r) => r.outcome === 'superseded')).toHaveLength(4);
-    expect(s.view().skew.open.m_peer.breaker).toBe('lead-unstable');
-    expect(sent.some((m) => m.subject.startsWith('Lead version unstable'))).toBe(true);
-    expect(sent.filter((m) => m.subject.startsWith('Lead version unstable'))).toHaveLength(1);
+    // Tell-after: the trip acknowledges itself, so the open row carries no breaker and the peer's repair is not blocked.
+    expectAutoAck(s, nowMs);
+    expect(notices(UNSTABLE)).toHaveLength(1);
+    expect(notices(UNSTABLE)[0].body).toContain(TELL_AFTER);
+    expect(notices(UNSTABLE)[0].body).not.toMatch(/stop until acknowledged/);
+    expect(sent.some((m) => /repairs for .* stopped/.test(m.subject))).toBe(false);
+  });
+
+  it('flapping (more than 3 repair episodes in a day): one notice, a 24 h auto-ack, no breaker left on the row', async () => {
+    const s = build();
+    const skewed = status({ verifier: PEER_SKEW, verifierVersion: PEER_SKEW.verifierVersion });
+    peerStatus.m_peer = skewed;
+    await s.tick(); // episode 1
+    for (let i = 0; i < 3; i++) {
+      peerStatus.m_peer = status();
+      await advance(s, 1, 1); // closes
+      expect(notices(FLAPPING)).toHaveLength(0);
+      peerStatus.m_peer = skewed;
+      await advance(s, 1, 1); // episodes 2, 3, 4
+    }
+    expect(s.view().skew.closed.m_peer.filter((r) => r.outcome !== 'superseded')).toHaveLength(3);
+    expectAutoAck(s, nowMs);
+    expect(notices(FLAPPING)).toHaveLength(1);
+    expect(notices(FLAPPING)[0].body).toContain(TELL_AFTER);
+    expect(notices(FLAPPING)[0].body).not.toMatch(/stop until acknowledged/);
+  });
+
+  it('flapping tells once a day: more episodes while the auto-ack is in force send nothing; after it expires the next trip sends exactly one more', async () => {
+    const s = build();
+    const skewed = status({ verifier: PEER_SKEW, verifierVersion: PEER_SKEW.verifierVersion });
+    const flap = async () => { peerStatus.m_peer = skewed; await advance(s, 1, 1); peerStatus.m_peer = status(); await advance(s, 1, 1); };
+    for (let i = 0; i < 4; i++) await flap();
+    expect(notices(FLAPPING)).toHaveLength(1);
+    // Still inside the window, ack in force: three more episodes, no further notice and no breaker.
+    for (let i = 0; i < 3; i++) {
+      peerStatus.m_peer = skewed; await advance(s, 1, 1);
+      expect(s.view().skew.open.m_peer.breaker).toBeUndefined();
+      peerStatus.m_peer = status(); await advance(s, 1, 1);
+    }
+    expect(notices(FLAPPING)).toHaveLength(1);
+    // Past the ack's expiry (and the window): the count starts again, and the fourth new episode trips once.
+    await advance(s, 25 * 60, 1);
+    for (let i = 0; i < 3; i++) await flap();
+    expect(notices(FLAPPING)).toHaveLength(1);
+    peerStatus.m_peer = skewed;
+    await advance(s, 1, 1);
+    expect(notices(FLAPPING)).toHaveLength(2);
+    expectAutoAck(s, nowMs);
+    await advance(s, 1, 3);
+    expect(notices(FLAPPING)).toHaveLength(2);
+  });
+
+  it('lead-unstable tells once a day: more lead changes while the auto-ack is in force send nothing; after it expires the next trip sends exactly one more', async () => {
+    let lead = { ...LEAD };
+    let n = 0;
+    const s = build({ selfComponents: () => lead });
+    const leadChanges = async () => { n += 1; lead = { ...LEAD, instarVersion: `1.3.4${String(n).padStart(3, '0')}`, verifierVersion: 'vh3:' + String(n % 10).repeat(32) }; await advance(s, 1, 1); };
+    peerStatus.m_peer = status({ verifier: PEER_SKEW, verifierVersion: PEER_SKEW.verifierVersion });
+    await s.tick();
+    for (let i = 0; i < 4; i++) await leadChanges();
+    expect(notices(UNSTABLE)).toHaveLength(1);
+    for (let i = 0; i < 3; i++) await leadChanges();
+    expect(notices(UNSTABLE)).toHaveLength(1);
+    expect(notices(FLAPPING)).toHaveLength(0);
+    expect(s.view().skew.open.m_peer.breaker).toBeUndefined();
+    await advance(s, 25 * 60, 1); // the ack has expired and the earlier closures have left the window
+    for (let i = 0; i < 3; i++) await leadChanges();
+    expect(notices(UNSTABLE)).toHaveLength(1);
+    await leadChanges();
+    expect(notices(UNSTABLE)).toHaveLength(2);
+    expectAutoAck(s, nowMs);
+  });
+
+  it('permanent failure still stops repairs: the breaker stays on the row and no auto-ack is written', async () => {
+    const s = build();
+    peerStatus.m_peer = status({ verifier: PEER_SKEW, verifierVersion: PEER_SKEW.verifierVersion });
+    await s.tick();
+    const row = s.view().skew.open.m_peer;
+    const failed = (seq: number, extra: Record<string, unknown> = {}) => {
+      const body: Record<string, unknown> = { episodeId: row.episodeId, seq, kind: 'outcome', outcome: 'failed', reason: 'validate-candidate-failed', at: new Date(nowMs).toISOString(), targetVersion: '1.3.2133', ...extra };
+      const canon: Record<string, unknown> = {}; for (const k of Object.keys(body).sort()) canon[k] = body[k];
+      return { ...body, sig: peerKeys.signer.sign(`${SKEW_ATTEMPT_SIG_DOMAIN}\n${JSON.stringify(canon)}`) };
+    };
+    for (let seq = 1; seq <= 3; seq++) expect(s.recordAttempt('m_peer', failed(seq), 200)).toMatchObject({ ok: true, budget: { breaker: null } });
+    expect(s.recordAttempt('m_peer', failed(4, { rung: 'daily' }), 200)).toMatchObject({ ok: true, budget: { failures: 4, breaker: 'permanent-failure', acked: false } });
+    const permanent = sent.filter((m) => m.subject === 'Permanent repair failure: m_peer');
+    expect(permanent).toHaveLength(1);
+    expect(permanent[0].body).toContain('Repairs stop until acknowledged');
+    await advance(s, 1, 3); // later ticks leave it stopped
+    expect(s.view().skew.open.m_peer.breaker).toBe('permanent-failure');
+    expect(s.view().skew.open.m_peer.ack).toBeUndefined();
+    expect(s.view().episodes.machines.m_peer.ack).toBeUndefined();
+    expect(audit.some((r) => r.event === 'line-steward-ack')).toBe(false);
+    // Only a person's acknowledgement lifts it.
+    expect(s.ack('m_peer', 'person')).toMatchObject({ ok: true });
+    expect(s.view().skew.open.m_peer.breaker).toBeUndefined();
   });
 
   it('signed attempt records: appended once per seq, a replay refused, the second failure alarms once, a bad signature refused', async () => {

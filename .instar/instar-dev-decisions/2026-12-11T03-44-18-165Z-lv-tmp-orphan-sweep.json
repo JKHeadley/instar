@@ -1,0 +1,65 @@
+{
+  "ts": "2026-12-11T03:44:18.165Z",
+  "slug": "lv-tmp-orphan-sweep",
+  "headCommit": "9422fb051dea52b34d60809da9da5493a3cfbc71",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/core/SafeGitExecutor.ts matches SafeGitExecutor (destructive-git funnel)"
+  ],
+  "belowFloor": true,
+  "files": 3,
+  "loc": 83,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/SafeGitExecutor.ts",
+      "src/localVerify/orchestrator.ts",
+      "src/localVerify/orchestratorSeams.ts"
+    ],
+    "addedLines": 81,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer echo-disk-steward CONCUR ef0c3016-1be3-45b3-a1ec-44fd0c817e2e Refreshed on main 9422fb05 (restack tree 38a48772) with one comment line in the sweep outer catch for the silent-fallback ratchet; no code change. Disk Steward told.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-11T03-38-00-000Z-lv-tmp-orphan-sweep-refresh.json",
+      "hash": "df945d5548f3ce47aa62bf6c475d039fad4b3a77",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": null,
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": null,
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/SafeGitExecutor.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "379e4cc9eb6a305dc80aeaf43f6b72056146f10b",
+        "stagedBlob": "4710181cbd195254d2955b949e8bb8c06f70ff86"
+      },
+      {
+        "path": "src/localVerify/orchestrator.ts",
+        "added": 48,
+        "deleted": 0,
+        "baseBlob": "e2d7d9c7fb8de4c479814797b61db00b110ba157",
+        "stagedBlob": "93049bc83a382b1d4ad11fba536e2219f8c9f877"
+      },
+      {
+        "path": "src/localVerify/orchestratorSeams.ts",
+        "added": 29,
+        "deleted": 1,
+        "baseBlob": "6bd94d5dfa6486638b475d980be7af2a5d517698",
+        "stagedBlob": "69edd44504f9b3c55682c3136e1c65c8630974f9"
+      }
+    ]
+  }
+}

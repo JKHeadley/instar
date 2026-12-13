@@ -351,7 +351,7 @@ describe('A2A Gateway Integration', () => {
     expect(entry!.messageCount).toBe(1);
 
     // Wait for park timeout and run maintenance
-    await new Promise(r => setTimeout(r, 150));
+    await new Promise(r => setTimeout(r, 150)); // fixed-wait-ok: real idle timeout or slow message call is the scenario
     const transitions = await harness.gateway.runMaintenance();
     expect(transitions.sessionTransitions).toBeGreaterThan(0);
 
@@ -686,7 +686,7 @@ describe('A2A Gateway Integration', () => {
     harness = createHarness({
       maxActiveTasksPerAgent: 1,
       sendMessage: async (params) => {
-        await new Promise(r => setTimeout(r, 200));
+        await new Promise(r => setTimeout(r, 200)); // fixed-wait-ok: real idle timeout or slow message call is the scenario
         return { message: `Echo: ${params.message}`, tokenCount: 100 };
       },
     });
@@ -712,7 +712,7 @@ describe('A2A Gateway Integration', () => {
     expect(harness.sessionLifecycle.get(threadId)!.state).toBe('active');
 
     // 2. Wait for park timeout and run maintenance
-    await new Promise(r => setTimeout(r, 150));
+    await new Promise(r => setTimeout(r, 150)); // fixed-wait-ok: real idle timeout or slow message call is the scenario
     await harness.gateway.runMaintenance();
     expect(harness.sessionLifecycle.get(threadId)!.state).toBe('parked');
 
@@ -816,7 +816,7 @@ describe('A2A Gateway Integration', () => {
     expect(afterStats.parked).toBe(0);
 
     // Park via maintenance
-    await new Promise(r => setTimeout(r, 150));
+    await new Promise(r => setTimeout(r, 150)); // fixed-wait-ok: real idle timeout or slow message call is the scenario
     await harness.gateway.runMaintenance();
 
     const parkedStats = harness.sessionLifecycle.getStats();

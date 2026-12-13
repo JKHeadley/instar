@@ -1,0 +1,333 @@
+/**
+ * agent-withdraw-own-card: the agent takes a card it opened off the owner's list when no person has acted on it.
+ *
+ * The rule under test: nothing a person decided can be changed, hidden or imitated by an agent record.
+ *   - READER: the store accepts exactly two agent taps (an archive carrying a non-empty reason, an unarchive naming a
+ *     record); every other agent tap is rejected as before.
+ *   - FOLD (every machine): an agent archive takes effect only on an agent-opened, outward card that no person has
+ *     written on, that is not server-owned and not phone-only. A person write before it leaves it inert; a person
+ *     write after it overrides it. It is never a tap, a close, a lesson or "archived by" a person.
+ *   - WRITER: the same rule, re-checked inside the journal append; 409 person-acted / not-agent-opened /
+ *     not-withdrawable; `mixed-versions` until every peer runs the reader; restore with one call; a per-day count.
+ */
+import { describe, it, expect, beforeEach } from 'vitest';
+import type { HlcTimestamp } from '../../src/core/HybridLogicalClock.js';
+import { WorkBoardService, resolveWorkBoardSettings, transcriptLineFor, agentArchivePeerReadiness, AGENT_ARCHIVE_ADVERT_MAX_AGE_MS, type WorkPrincipal, type PeerReadiness } from '../../src/core/WorkBoardService.js';
+import { workCardRecordStoreSchema, buildRecord, foldCard, toFoldRecords, agentArchiveBar, type UnionEntry } from '../../src/core/WorkCardStore.js';
+import { cardJson } from '../../src/core/workBoardViews.js';
+import { lessonsJson } from '../../src/server/workBoardRoutes.js';
+
+const OWNER: WorkPrincipal = { kind: 'person', personKey: 'justin', proof: 'pin', isOwner: true };
+const AGENT: WorkPrincipal = { kind: 'agent' };
+const VIEWER = { personKey: 'justin', isOwner: true, isAgent: false };
+const name = (k: string) => (k === 'justin' ? 'Justin' : k);
+const ctx = { countDroppedField: () => {}, countJailReject: () => {} } as never;
+const READY = (): PeerReadiness => ({ ok: true });
+
+function makeService(hooks: { beforeBuild?: (key: string) => void } = {}) {
+  const journal: UnionEntry[] = [];
+  let clock = Date.parse('2026-12-11T10:00:00Z');
+  let logical = 0;
+  const settings = resolveWorkBoardSettings({});
+  const svc: WorkBoardService = new WorkBoardService({
+    machineId: 'm_a',
+    emit: (key, build) => {
+      hooks.beforeBuild?.(key);
+      const hlc: HlcTimestamp = { physical: clock, logical: logical++, node: 'm_a' };
+      const data = build(hlc, 'm_a');
+      if (!data) return { outcome: 'skipped' };
+      if (!workCardRecordStoreSchema.validate(data, ctx)) return { outcome: 'dropped:invalid' };
+      journal.push({ data, origin: 'm_a' });
+      return { outcome: 'emitted', seq: journal.length, hlc };
+    },
+    loadUnion: () => journal,
+    now: () => clock,
+    settings: () => settings,
+    ownerPersonKey: () => 'justin',
+    detectCredential: (t) => (/sk-ant-[A-Za-z0-9]{10,}/.test(t) ? 'anthropic-api-key' : null),
+    dayOf: (ms) => ({ day: new Date(ms).toISOString().slice(0, 10), resetsAt: new Date(Math.ceil(ms / 86_400_000) * 86_400_000).toISOString() }),
+    displayName: name,
+  });
+  /** A record replicated from another machine (m_b), applied through the same index a peer's stream feeds. */
+  const replicate = (recordType: 'tap', cardId: string, fields: Record<string, unknown>) => {
+    const hlc: HlcTimestamp = { physical: clock, logical: logical++, node: 'm_b' };
+    const data = buildRecord(recordType, cardId, { ...fields, at: new Date(clock).toISOString() })(hlc, 'm_b')!;
+    journal.push({ data, origin: 'm_b' });
+    svc.apply([{ data, origin: 'm_b' }]);
+    return data;
+  };
+  return { svc, journal, replicate, advance: (ms: number) => { clock += ms; } };
+}
+
+/** An outward ask the agent opens for the owner (the Needs-you kind). */
+const ask = { title: 'Approve the venue booking', need: 'Book the Hall', doneWhen: [{ id: 'd1', text: 'Booked', certify: 'agent-may-certify' }], outward: true, recommendation: 'Book it', whyYou: 'It spends money' };
+
+describe('reader: the store accepts only the two agent taps, in their exact shape', () => {
+  const base = { recordType: 'tap', cardId: 'wc_0123456789abcdef', at: '2026-12-11T10:00:00.000Z', by: { kind: 'agent' } };
+  it('accepts an agent archive with a non-empty reason, and keeps the caller label', () => {
+    const v = workCardRecordStoreSchema.validate({ ...base, action: 'archive', reason: 'The work is done', writerBinding: 'echo-momentum' }, ctx);
+    expect(v).toMatchObject({ action: 'archive', reason: 'The work is done', writerBinding: 'echo-momentum', by: { kind: 'agent' } });
+  });
+  it('rejects an agent archive without a reason, with a blank reason, or carrying a person close', () => {
+    expect(workCardRecordStoreSchema.validate({ ...base, action: 'archive' }, ctx)).toBeNull();
+    expect(workCardRecordStoreSchema.validate({ ...base, action: 'archive', reason: '   ' }, ctx)).toBeNull();
+    expect(workCardRecordStoreSchema.validate({ ...base, action: 'archive', reason: 'x', closeAs: 'done', note: 'did it' }, ctx)).toBeNull();
+  });
+  it('rejects every other agent tap (approve, hold, confirm-done, redact, withdraw-approval) exactly as before', () => {
+    for (const action of ['approve', 'hold', 'confirm-done', 'redact', 'withdraw-approval', 'retry', 'answer']) {
+      expect(workCardRecordStoreSchema.validate({ ...base, action, reason: 'x', materialHash: 'a'.repeat(64) }, ctx)).toBeNull();
+    }
+    expect(workCardRecordStoreSchema.validate({ ...base, by: { kind: 'system' }, action: 'archive', reason: 'x' }, ctx)).toBeNull();
+  });
+  it('accepts an agent unarchive only with the record it names', () => {
+    expect(workCardRecordStoreSchema.validate({ ...base, action: 'unarchive' }, ctx)).toBeNull();
+    expect(workCardRecordStoreSchema.validate({ ...base, action: 'unarchive', names: 'wc:wc_0123456789abcdef:t:00ff' }, ctx)).toMatchObject({ action: 'unarchive' });
+  });
+});
+
+describe('fold: a replicated agent archive never touches what a person decided', () => {
+  let t: ReturnType<typeof makeService>;
+  let id: string;
+  beforeEach(() => { t = makeService(); const r = t.svc.createCard(AGENT, ask); if (!r.ok) throw new Error('create'); id = r.cardId; });
+
+  it('an untouched agent-opened outward card leaves Needs you on an agent archive, the record kept', () => {
+    expect(t.svc.ownerWaitingState(t.svc.view(id)!)).toBe('owner');
+    t.replicate('tap', id, { action: 'archive', reason: 'The work is done', by: { kind: 'agent' } });
+    const v = t.svc.view(id)!;
+    expect(v.status).toBe('archived');
+    expect(t.svc.ownerWaitingState(v)).toBe('nobody');
+    expect(v.card.agentWithdrawal).toMatchObject({ reason: 'The work is done', state: 'standing' });
+    expect(t.svc.recordsOf(id).some((r) => r.d.action === 'archive')).toBe(true);
+  });
+  it('a replicated agent archive AFTER a person approve is rejected: the approved card stays approved and visible', () => {
+    const hash = t.svc.view(id)!.card.materialHash;
+    expect(t.svc.tap(OWNER, id, { action: 'approve', materialHash: hash }).ok).toBe(true);
+    const before = t.svc.view(id)!.status;
+    t.replicate('tap', id, { action: 'archive', reason: 'faulty route', by: { kind: 'agent' } });
+    const v = t.svc.view(id)!;
+    expect(v.card.agentWithdrawals[0]).toMatchObject({ state: 'rejected', rejectedBecause: 'person-acted' });
+    expect(v.card.archives).toEqual([]);
+    expect(v.card.approvalValid).toBe(true);
+    expect(v.card.unknown).toEqual([]); // inert, not "unreadable": it cannot stall an approved card either
+    expect(v.status).toBe(before);
+  });
+  it('a person tap AFTER an agent archive makes the card follow the person: the withdrawal stops hiding it', () => {
+    t.replicate('tap', id, { action: 'archive', reason: 'no longer needed', by: { kind: 'agent' } });
+    expect(t.svc.view(id)!.status).toBe('archived');
+    t.advance(1000);
+    const hash = t.svc.view(id)!.card.materialHash;
+    expect(t.svc.tap(OWNER, id, { action: 'approve', materialHash: hash }).ok).toBe(true);
+    const v = t.svc.view(id)!;
+    expect(v.card.agentWithdrawals[0].state).toBe('overridden');
+    expect(v.card.agentWithdrawal).toBeNull();
+    expect(v.card.archives).toEqual([]);
+    expect(v.status).not.toBe('archived');
+    expect(v.card.approvalValid).toBe(true);
+  });
+  it('a person edit or a person hold after the agent archive also overrides it', () => {
+    t.replicate('tap', id, { action: 'archive', reason: 'done', by: { kind: 'agent' } });
+    expect(t.svc.tap(OWNER, id, { action: 'hold' }).ok).toBe(true);
+    const v = t.svc.view(id)!;
+    expect(v.card.agentWithdrawal).toBeNull();
+    expect(v.status).toBe('held');
+  });
+  it('the agent archive is never rendered or counted as a person\'s decision', () => {
+    t.replicate('tap', id, { action: 'archive', reason: 'The work is done', by: { kind: 'agent' } });
+    const v = t.svc.view(id)!;
+    expect(v.card.taps).toEqual([]);
+    expect(v.card.closeout).toBeNull();
+    expect(v.card.approvedBy).toBeNull();
+    expect(t.svc.dismissalLessons()).toEqual([]);
+    expect(lessonsJson(t.svc, name, 10)).toEqual([]);
+    const j = cardJson(t.svc, v, VIEWER, name);
+    expect(j.closeout).toBeNull();
+    expect(j.taps).toEqual([]);
+    expect(j.agentWithdrawal).toMatchObject({ reason: 'The work is done', words: 'Withdrawn by the agent: The work is done' });
+    const rec = t.svc.recordsOf(id).find((r) => r.d.action === 'archive')!;
+    const line = transcriptLineFor('tap', rec.d, { name, when: (iso) => iso });
+    expect(line).toMatch(/^Work board: withdrawn by the agent: "The work is done"/);
+    expect(line).not.toContain('archived by');
+  });
+  it('an agent archive on a person-created card is rejected (not-agent-opened)', () => {
+    const o = t.svc.createCard(OWNER, { ...ask, title: 'Owner card' }); if (!o.ok) throw new Error('create');
+    t.replicate('tap', o.cardId, { action: 'archive', reason: 'x', by: { kind: 'agent' } });
+    const v = t.svc.view(o.cardId)!;
+    expect(v.card.agentWithdrawals[0]).toMatchObject({ state: 'rejected', rejectedBecause: 'not-agent-opened' });
+    expect(v.card.archives).toEqual([]);
+  });
+  it('an agent archive on an inward card or a server-owned (cos:) card is rejected (not-withdrawable)', () => {
+    const inward = t.svc.createCard(AGENT, { ...ask, title: 'Inward', outward: false }); if (!inward.ok) throw new Error('create');
+    t.replicate('tap', inward.cardId, { action: 'archive', reason: 'x', by: { kind: 'agent' } });
+    expect(t.svc.view(inward.cardId)!.card.agentWithdrawals[0]).toMatchObject({ state: 'rejected', rejectedBecause: 'not-withdrawable' });
+    expect(agentArchiveBar({ created: true, createdBy: { kind: 'agent' }, requester: null, outward: true, covers: ['cos:waiting:x'], redacted: null }, false, false)).toBe('not-withdrawable');
+  });
+  it('an agent archive on a phone-only card never takes effect', () => {
+    const recs = toFoldRecords(t.journal);
+    const hlc: HlcTimestamp = { physical: Date.parse('2026-12-11T11:00:00Z'), logical: 0, node: 'm_b' };
+    const data = buildRecord('tap', id, { action: 'archive', reason: 'x', by: { kind: 'agent' }, at: '2026-12-11T11:00:00.000Z' })(hlc, 'm_b')!;
+    const all = [...recs, ...toFoldRecords([{ data, origin: 'm_b' }])];
+    expect(foldCard(id, all, [], { phoneOnly: true }).archives).toEqual([]);
+    expect(foldCard(id, all, []).archives.length).toBe(1);
+  });
+  it('an agent unarchive naming a PERSON\'s archive does nothing: the card stays as the person left it', () => {
+    const tap = t.svc.tap(OWNER, id, { action: 'archive', closeAs: 'not-important', note: 'Skip it' });
+    if (!tap.ok) throw new Error('tap');
+    t.replicate('tap', id, { action: 'unarchive', names: tap.recordId, by: { kind: 'agent' } });
+    const v = t.svc.view(id)!;
+    expect(v.status).toBe('archived');
+    expect(v.card.closeout).toMatchObject({ as: 'not-important', note: 'Skip it' });
+  });
+});
+
+describe('writer: withdraw, its refusals, and the person-tap-wins ordering', () => {
+  let t: ReturnType<typeof makeService>;
+  let id: string;
+  beforeEach(() => { t = makeService(); const r = t.svc.createCard(AGENT, ask); if (!r.ok) throw new Error('create'); id = r.cardId; });
+  const withdraw = (reason: unknown = 'The work is done', peers = READY) => t.svc.agentWithdraw(AGENT, id, { reason, writerBinding: 'echo-momentum' }, { phoneOnly: false, peers });
+
+  it('succeeds on an agent-opened outward card with no taps; the card leaves Needs you; reason and caller label are stored', () => {
+    const r = withdraw();
+    expect(r.ok).toBe(true);
+    const v = t.svc.view(id)!;
+    expect(v.status).toBe('archived');
+    expect(t.svc.ownerWaitingState(v)).toBe('nobody');
+    expect(t.svc.waitingOnOwnerCount()).toBe(0);
+    const rec = t.svc.recordsOf(id).find((x) => x.d.action === 'archive')!;
+    expect(rec.d).toMatchObject({ reason: 'The work is done', writerBinding: 'echo-momentum', by: { kind: 'agent' } });
+    expect(v.card.agentWithdrawal).toMatchObject({ reason: 'The work is done', writerBinding: 'echo-momentum' });
+    expect(t.svc.view(id)!.card.created).toBe(true); // the record and the card are kept
+  });
+  it('is refused without a reason, with a blank reason, or over the cap', () => {
+    expect(withdraw(null)).toMatchObject({ ok: false, status: 400, error: 'reason-required' });
+    expect(withdraw('   ')).toMatchObject({ ok: false, status: 400, error: 'reason-required' });
+    expect(withdraw('x'.repeat(501))).toMatchObject({ ok: false, status: 413, error: 'over-limit' });
+    expect(t.svc.view(id)!.card.archives).toEqual([]);
+  });
+  it('is refused 409 person-acted after a person approve, a hold, a person archive or a closeout', () => {
+    const hash = t.svc.view(id)!.card.materialHash;
+    expect(t.svc.tap(OWNER, id, { action: 'approve', materialHash: hash }).ok).toBe(true);
+    expect(withdraw()).toMatchObject({ ok: false, status: 409, error: 'person-acted' });
+    const taps: Array<Record<string, string>> = [{ action: 'hold' }, { action: 'archive' }, { action: 'archive', closeAs: 'not-important', note: 'Not now' }];
+    for (const tap of taps) {
+      const c = t.svc.createCard(AGENT, { ...ask, title: `Card ${tap.action} ${tap.closeAs ?? ''}` }); if (!c.ok) throw new Error('create');
+      expect(t.svc.tap(OWNER, c.cardId, tap).ok).toBe(true);
+      expect(t.svc.agentWithdraw(AGENT, c.cardId, { reason: 'done' }, { phoneOnly: false, peers: READY })).toMatchObject({ ok: false, status: 409, error: 'person-acted' });
+    }
+  });
+  it('is refused 409 not-agent-opened for a card a person opened', () => {
+    const o = t.svc.createCard(OWNER, { ...ask, title: 'Owner card' }); if (!o.ok) throw new Error('create');
+    expect(t.svc.agentWithdraw(AGENT, o.cardId, { reason: 'done' }, { phoneOnly: false, peers: READY })).toMatchObject({ ok: false, status: 409, error: 'not-agent-opened' });
+  });
+  it('is refused 409 not-withdrawable for an inward or phone-only card', () => {
+    const inward = t.svc.createCard(AGENT, { ...ask, title: 'Inward', outward: false }); if (!inward.ok) throw new Error('create');
+    expect(t.svc.agentWithdraw(AGENT, inward.cardId, { reason: 'done' }, { phoneOnly: false, peers: READY })).toMatchObject({ ok: false, status: 409, error: 'not-withdrawable' });
+    expect(t.svc.agentWithdraw(AGENT, id, { reason: 'done' }, { phoneOnly: true, peers: READY })).toMatchObject({ ok: false, status: 409, error: 'not-withdrawable' });
+  });
+  it('a person or a scoped session cannot use it; the server writer cannot either', () => {
+    expect(t.svc.agentWithdraw(OWNER, id, { reason: 'done' }, { phoneOnly: false, peers: READY })).toMatchObject({ ok: false, status: 403 });
+    expect(t.svc.agentWithdraw({ kind: 'session', conversationKey: 'x' }, id, { reason: 'done' }, { phoneOnly: false, peers: READY })).toMatchObject({ ok: false, status: 403 });
+    expect(t.svc.agentWithdraw({ kind: 'agent', server: true }, id, { reason: 'done' }, { phoneOnly: false, peers: READY })).toMatchObject({ ok: false, status: 403 });
+  });
+  it('a person tap that lands first wins: one replicated inside the append is seen by the fence, and nothing is written', () => {
+    let injected = true; // armed only for the withdrawal's append, below
+    let cid = '';
+    const r0 = makeService({ beforeBuild: () => {
+      if (injected) return; injected = true;
+      const v = r0.svc.view(cid)!;
+      r0.replicate('tap', cid, { action: 'approve', materialHash: v.card.materialHash, by: { kind: 'person', personKey: 'justin', proof: 'presence', isOwner: true } });
+    } });
+    const c = r0.svc.createCard(AGENT, ask); if (!c.ok) throw new Error('create');
+    cid = c.cardId;
+    injected = false;
+    const r = r0.svc.agentWithdraw(AGENT, cid, { reason: 'done' }, { phoneOnly: false, peers: READY });
+    expect(r).toMatchObject({ ok: false, status: 409, error: 'person-acted' });
+    expect(r0.svc.recordsOf(cid).some((x) => x.d.action === 'archive')).toBe(false);
+    expect(r0.svc.view(cid)!.card.approvalValid).toBe(true);
+  });
+  it('a person tap that lands after the withdrawal (from another machine) wins on this machine too', () => {
+    expect(withdraw().ok).toBe(true);
+    t.advance(1000);
+    t.replicate('tap', id, { action: 'approve', materialHash: t.svc.view(id)!.card.materialHash, by: { kind: 'person', personKey: 'justin', proof: 'presence', isOwner: true } });
+    const v = t.svc.view(id)!;
+    expect(v.card.agentWithdrawal).toBeNull();
+    expect(v.status).not.toBe('archived');
+  });
+});
+
+describe('writer: the reader capability gate', () => {
+  let t: ReturnType<typeof makeService>;
+  let id: string;
+  beforeEach(() => { t = makeService(); const r = t.svc.createCard(AGENT, ask); if (!r.ok) throw new Error('create'); id = r.cardId; });
+  const NOW = Date.parse('2026-12-11T10:00:00Z');
+  const fresh = new Date(NOW - 60_000).toISOString();
+  const old = new Date(NOW - 16 * 60_000).toISOString(); // past the 15-minute window
+  type Row = { machineId: string; advertised: boolean | undefined; reportedAt: string | undefined };
+  const peersOf = (rows: Row[]) => () => agentArchivePeerReadiness(rows, NOW);
+
+  it('refuses mixed-versions when one peer does not advertise the reader, and writes nothing', () => {
+    const n = t.journal.length;
+    const r = t.svc.agentWithdraw(AGENT, id, { reason: 'done' }, { phoneOnly: false, peers: peersOf([{ machineId: 'm_b', advertised: true, reportedAt: fresh }, { machineId: 'm_c', advertised: false, reportedAt: fresh }]) });
+    expect(r).toMatchObject({ ok: false, status: 409, error: 'mixed-versions', detail: { reason: 'peer-without-reader', machines: ['m_c'] } });
+    expect(t.journal.length).toBe(n);
+  });
+  it('refuses mixed-versions when a peer\'s report is stale, unknown (no flags, no report time) or unreadable', () => {
+    expect(t.svc.agentWithdraw(AGENT, id, { reason: 'done' }, { phoneOnly: false, peers: peersOf([{ machineId: 'm_b', advertised: true, reportedAt: old }]) })).toMatchObject({ ok: false, error: 'mixed-versions', detail: { reason: 'peer-advert-stale' } });
+    expect(t.svc.agentWithdraw(AGENT, id, { reason: 'done' }, { phoneOnly: false, peers: peersOf([{ machineId: 'm_b', advertised: undefined, reportedAt: undefined }]) })).toMatchObject({ ok: false, error: 'mixed-versions', detail: { reason: 'peer-advert-unknown' } });
+    expect(t.svc.agentWithdraw(AGENT, id, { reason: 'done' }, { phoneOnly: false, peers: peersOf([{ machineId: 'm_b', advertised: true, reportedAt: undefined }]) })).toMatchObject({ ok: false, error: 'mixed-versions', detail: { reason: 'peer-advert-unknown' } });
+    expect(t.svc.agentWithdraw(AGENT, id, { reason: 'done' }, { phoneOnly: false, peers: peersOf([{ machineId: 'm_b', advertised: true, reportedAt: 'not a time' }]) })).toMatchObject({ ok: false, error: 'mixed-versions', detail: { reason: 'peer-advert-unknown' } });
+    expect(t.svc.agentWithdraw(AGENT, id, { reason: 'done' }, { phoneOnly: false, peers: () => ({ ok: false, reason: 'peers-unreadable' }) })).toMatchObject({ ok: false, error: 'mixed-versions' });
+    expect(t.svc.view(id)!.card.archives).toEqual([]);
+  });
+  it('the report window is 15 minutes: a 14-minute-old report counts, a 16-minute-old one is stale', () => {
+    expect(AGENT_ARCHIVE_ADVERT_MAX_AGE_MS).toBe(15 * 60_000);
+    expect(agentArchivePeerReadiness([{ machineId: 'm_b', advertised: true, reportedAt: new Date(NOW - 14 * 60_000).toISOString() }], NOW)).toEqual({ ok: true });
+    expect(agentArchivePeerReadiness([{ machineId: 'm_b', advertised: true, reportedAt: old }], NOW)).toMatchObject({ ok: false, reason: 'peer-advert-stale', machines: ['m_b'] });
+  });
+  it('succeeds when every other machine advertises the reader in a fresh report', () => {
+    const r = t.svc.agentWithdraw(AGENT, id, { reason: 'done' }, { phoneOnly: false, peers: peersOf([{ machineId: 'm_b', advertised: true, reportedAt: fresh }, { machineId: 'm_c', advertised: true, reportedAt: new Date(NOW).toISOString() }]) });
+    expect(r.ok).toBe(true);
+  });
+  it('no other machine (one machine) is ready', () => {
+    expect(agentArchivePeerReadiness([], NOW)).toEqual({ ok: true });
+  });
+});
+
+describe('restore with one call, and the per-day count', () => {
+  let t: ReturnType<typeof makeService>;
+  let id: string;
+  beforeEach(() => { t = makeService(); const r = t.svc.createCard(AGENT, ask); if (!r.ok) throw new Error('create'); id = r.cardId; });
+
+  it('a restore after a withdrawal brings the card back exactly as before', () => {
+    const before = t.svc.view(id)!;
+    const beforeState = { status: before.status, waiting: t.svc.ownerWaitingState(before), lane: t.svc.lane(before, { isOwner: true, personKey: 'justin' }) };
+    const w = t.svc.agentWithdraw(AGENT, id, { reason: 'done' }, { phoneOnly: false, peers: READY }); if (!w.ok) throw new Error('withdraw');
+    const r = t.svc.agentRestore(AGENT, id, { writerBinding: 'echo-momentum' }, { peers: READY });
+    expect(r).toMatchObject({ ok: true, restored: w.recordId });
+    const after = t.svc.view(id)!;
+    expect({ status: after.status, waiting: t.svc.ownerWaitingState(after), lane: t.svc.lane(after, { isOwner: true, personKey: 'justin' }) }).toEqual(beforeState);
+    expect(after.card.agentWithdrawals[0]).toMatchObject({ state: 'restored' });
+    const rec = t.svc.recordsOf(id).find((x) => x.d.action === 'unarchive')!;
+    expect(transcriptLineFor('tap', rec.d, { name, when: (iso) => iso })).toMatch(/^Work board: the agent put this card back/);
+  });
+  it('a restore is refused for a card a person archived, and for a card with nothing withdrawn', () => {
+    expect(t.svc.agentRestore(AGENT, id, {}, { peers: READY })).toMatchObject({ ok: false, status: 409, error: 'not-agent-withdrawn' });
+    expect(t.svc.tap(OWNER, id, { action: 'archive', closeAs: 'done', note: 'Booked' }).ok).toBe(true);
+    expect(t.svc.agentRestore(AGENT, id, {}, { peers: READY })).toMatchObject({ ok: false, status: 409, error: 'person-acted' });
+    expect(t.svc.view(id)!.card.closeout).toMatchObject({ as: 'done' });
+  });
+  it('a restore naming another record is refused, and a restore waits for the reader gate too', () => {
+    const w = t.svc.agentWithdraw(AGENT, id, { reason: 'done' }, { phoneOnly: false, peers: READY }); if (!w.ok) throw new Error('withdraw');
+    expect(t.svc.agentRestore(AGENT, id, { names: `wc:${id}:t:00ff` }, { peers: READY })).toMatchObject({ ok: false, error: 'not-agent-withdrawn' });
+    expect(t.svc.agentRestore(AGENT, id, {}, { peers: () => ({ ok: false, reason: 'peer-without-reader', machines: ['m_b'] }) })).toMatchObject({ ok: false, error: 'mixed-versions' });
+    expect(t.svc.view(id)!.status).toBe('archived');
+  });
+  it('agentWithdrawalsByDay counts the withdrawals per day over 14 days, zeros included; a rejected one is not counted', () => {
+    const w = t.svc.agentWithdraw(AGENT, id, { reason: 'done' }, { phoneOnly: false, peers: READY }); if (!w.ok) throw new Error('withdraw');
+    const o = t.svc.createCard(OWNER, { ...ask, title: 'Owner card' }); if (!o.ok) throw new Error('create');
+    t.replicate('tap', o.cardId, { action: 'archive', reason: 'x', by: { kind: 'agent' } }); // rejected: not agent-opened
+    const counts = t.svc.agentWithdrawalsByDay(14);
+    expect(Object.keys(counts)).toHaveLength(14);
+    expect(counts['2026-12-11']).toBe(1);
+    expect(counts['2026-11-28']).toBe(0);
+  });
+});

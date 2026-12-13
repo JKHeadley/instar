@@ -156,6 +156,13 @@ export interface AccountQuotaSnapshot {
    */
   windowsListed?: QuotaWindowKey[];
   /**
+   * CMT-3221 (additive, local only — stripped from the replicated projection): a Codex account's
+   * banked reset credits from its live read: the available count with a known expiry, and the
+   * expiries as ascending ISO strings. A credit unused by its expiry is lost, so placement treats
+   * the first future expiry as an earlier use-by date. Absent when no credit block was read.
+   */
+  resetCredits?: { available: number; expiresAt: string[] };
+  /**
    * antigravity-ai-pro-lane §6.3 (additive): per-model-group windows for a plan that
    * meters model groups separately (Antigravity: `gemini` and `claude-gpt`). The
    * top-level fiveHour/sevenDay carry the primary group only when known; this field

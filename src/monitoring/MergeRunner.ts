@@ -163,6 +163,7 @@ export class DefaultMergeRunner implements MergeRunner {
   private pinnedHash: string | null = null;
   /** Whether the probed safe-merge accepts `--attempt-token` (argv identity). */
   private argvToken = false;
+  private expectedBaseShaSupported = false;
 
   constructor(cfg: MergeRunnerConfig, deps: MergeRunnerDeps) {
     this.cfg = cfg;
@@ -199,6 +200,7 @@ export class DefaultMergeRunner implements MergeRunner {
       const version = Number(json?.contract);
       if (version !== this.cfg.expectedContractVersion) return { ok: false, version };
       this.argvToken = Array.isArray(json?.features) && json.features.includes('attempt-token');
+      this.expectedBaseShaSupported = Array.isArray(json?.features) && json.features.includes('expected-base-sha');
       // Pin the script's content hash for the attempt (re-verified before exec).
       this.pinnedHash = this.hashScript();
       return { ok: this.pinnedHash !== null, version };
@@ -225,6 +227,9 @@ export class DefaultMergeRunner implements MergeRunner {
   // ---- run ----------------------------------------------------------------
 
   async run(attempt: MergeAttempt): Promise<MergeRunResult> {
+    if (attempt.expectedBaseSha && !this.expectedBaseShaSupported) {
+      return { outcome: 'refused:expected-base-unsupported', confirmedMerged: false };
+    }
     // A surviving record from an earlier attempt is resolved first. A live,
     // uncorroborated one blocks: starting a new attempt alongside a live old
     // safe-merge is the double-attempt class the durable record exists to close.
@@ -281,6 +286,7 @@ export class DefaultMergeRunner implements MergeRunner {
           this.cfg.safeMergePath, String(attempt.pr),
           '--repo', this.cfg.repo, '--squash', '--delete-branch', ...strategyFlags,
           '--match-head-commit', attempt.headRefOid,
+          ...(attempt.expectedBaseSha ? ['--expected-base-sha', attempt.expectedBaseSha] : []),
           '--deadline-ms', String(pathTimeoutMs),
           // On argv as well as env so `ps -o args=` can corroborate an orphan's
           // identity on macOS (no /proc). Only when the probed script accepts it.
@@ -318,7 +324,8 @@ export class DefaultMergeRunner implements MergeRunner {
     }
     this.clearInFlight();
     const reasons = parseResultReasons(out.stdout);
-    const result: MergeRunResult = { outcome, confirmedMerged, deadlineKilled: out.deadlineKilled, ...(priorRecord ? { priorRecord } : {}), ...(reasons ? { reasons } : {}) };
+    const detail = parseResultDetail(out.stdout);
+    const result: MergeRunResult = { outcome, confirmedMerged, deadlineKilled: out.deadlineKilled, ...(priorRecord ? { priorRecord } : {}), ...(reasons ? { reasons } : {}), ...(detail ? { detail } : {}) };
     if (outcome === 'armed') result.armedHead = attempt.headRefOid;
     if (outcome === 'deferred:rate-limited') {
       const retryAt = parseResultRetryAt(out.stdout);
@@ -572,6 +579,32 @@ export function parseResultReasons(stdout: string): string[] | null {
         .slice(0, RESULT_REASONS_MAX).map(classifyResultProblem);
       return kept.length ? kept : null;
     } catch { /* @silent-fallback-ok: reasons are signal only; a malformed line keeps today's audit row */ return null; }
+  }
+  return null;
+}
+
+/** Reduce untrusted safe-merge exception text to a bounded, non-secret category. */
+export function classifyReadFailureDetail(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const status = value.match(/\b(?:HTTP(?:\s+status)?|status(?:\s+code)?)\s*[:=]?\s*([1-5]\d\d)\b/i);
+  if (status) return `http-status:${status[1]}`;
+  const network = value.match(/\b(ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|ENETUNREACH)\b/i);
+  if (network) return `network:${network[1].toUpperCase()}`;
+  return 'unclassified-read-error';
+}
+
+/** Keep only a fixed category from the contexts-unverifiable result; discard raw detail. */
+export function parseResultDetail(stdout: string): string | null {
+  const lines = stdout.split('\n');
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const m = lines[i].match(/safe-merge-result:\s*(\{.*\})/);
+    if (!m) continue;
+    try {
+      const parsed = JSON.parse(m[1]);
+      return parsed.result === 'refused:contexts-unverifiable'
+        ? classifyReadFailureDetail(parsed.detail)
+        : null;
+    } catch { /* @silent-fallback-ok: malformed result details are not persisted */ return null; }
   }
   return null;
 }

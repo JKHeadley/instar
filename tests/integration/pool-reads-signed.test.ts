@@ -103,6 +103,8 @@ async function servingMachine(opts: { verbs: 'new' | 'history-only' | 'none'; co
     handlers['session-transcript-pull'] = (c) => transcript(c as never).then((r) => (opts.conversations === null && r.ok && r.mode === 'transcript' ? (({ conversations: _c, ...rest }) => rest)(r) : r));
     const pool = createTopicHistoryPoolHandler({ clean, readPool: async () => historyRows });
     handlers['topic-history-pull'] = (c) => pool(c as never);
+    // pool-account-view-signed-read: this machine's own plain account list.
+    handlers['subscription-pool-pull'] = () => ({ ok: true, pool: { enabled: true, machineId: SERVER, accounts: [{ id: 'acct-remote', status: 'active', loginCheck: 'ok' }] } });
   } else if (opts.verbs === 'history-only') {
     // The history verb without the pool shape: answers the default shape, no `shape` echo.
     handlers['topic-history-pull'] = () => ({ ok: true, messages: [{ fromUser: true, text: 'default shape' }] });
@@ -188,7 +190,7 @@ describe('signed pool reads between machines with different tokens', () => {
     // lineEpisodes (the line steward's signed read, docs/specs/test-machine-version-self-heal.md) is a
     // signed-read kind too; this file's stand-in server does not advertise its verb, so it reads false.
     // It is never a bearer-fallback kind, so bearerFallbackNeededBy below is unchanged.
-    expect(status.body.signedCapable).toEqual({ [SERVER]: { transcript: true, list: false, historyPool: true, lineEpisodes: false } });
+    expect(status.body.signedCapable).toEqual({ [SERVER]: { transcript: true, list: false, historyPool: true, lineEpisodes: false, accounts: false } });
     expect(status.body.bearerFallbackNeededBy).toEqual([{ machineId: SERVER, kinds: ['list'] }]);
     expect((status.body.counts as { bearerReads: number }).bearerReads).toBe(0);
   });
@@ -259,7 +261,7 @@ describe('signed pool reads between machines with different tokens', () => {
     // The default-shape answer did not echo `shape: 'pool'`, so the pool read went by bearer (and was refused).
     expect((h.body.pool as { failed: Array<{ error: string }> }).failed[0].error).toBe('HTTP 401');
     const status = await a.get('/pool/signed-reads');
-    expect(status.body.signedCapable).toEqual({ [SERVER]: { transcript: false, list: false, historyPool: false, lineEpisodes: false } });
+    expect(status.body.signedCapable).toEqual({ [SERVER]: { transcript: false, list: false, historyPool: false, lineEpisodes: false, accounts: false } });
     expect(status.body.bearerFallbackNeededBy).toEqual([{ machineId: SERVER, kinds: ['transcript', 'list', 'historyPool'] }]);
   });
 
@@ -276,7 +278,7 @@ describe('signed pool reads between machines with different tokens', () => {
     await a.get(`/telegram/topics/${TOPIC}/messages?scope=pool&limit=50`);
     await a.get(`/sessions/echo-remote/transcript?machineId=${SERVER}`);
     const status = await a.get('/pool/signed-reads');
-    expect((status.body.signedCapable as Record<string, Record<string, boolean>>)[SERVER]).toEqual({ transcript: false, list: false, historyPool: true, lineEpisodes: false });
+    expect((status.body.signedCapable as Record<string, Record<string, boolean>>)[SERVER]).toEqual({ transcript: false, list: false, historyPool: true, lineEpisodes: false, accounts: false });
     expect(status.body.bearerFallbackNeededBy).toEqual([{ machineId: SERVER, kinds: ['transcript', 'list'] }]);
   });
 
@@ -392,5 +394,47 @@ describe('the serving machine\'s own route applies the audience too', () => {
     const plain = await fetch(`${srv.url}/sessions/echo-plain/transcript`);
     expect(plain.status).toBe(404);
     expect((await plain.json() as { reason: string }).reason).toBe('no-transcript');
+  });
+});
+
+describe('pool account view over the signed mesh (pool-account-view-signed-read)', () => {
+  it('reads a peer whose token differs through the signed verb, with no failed row for it', async () => {
+    const server = await servingMachine({ verbs: 'new' });
+    const a = await askingMachine({ server });
+    const v = await a.get('/subscription-pool?scope=pool');
+    expect(v.status).toBe(200);
+    const accounts = v.body.accounts as Array<Record<string, unknown>>;
+    expect(accounts.find((x) => x.id === 'acct-remote')).toMatchObject({ machineId: SERVER, machineNickname: 'Mini', remote: true });
+    const pool = v.body.pool as { failed: Array<{ machineId: string }>; answeredMachines: Array<{ machineId: string }> };
+    expect(pool.failed.filter((f) => f.machineId === SERVER)).toEqual([]);
+    expect(pool.answeredMachines.map((m) => m.machineId)).toContain(SERVER);
+    expect(a.meshCalls).toContainEqual({ type: 'subscription-pool-pull' });
+    const status = await a.get('/pool/signed-reads');
+    expect((status.body.signedCapable as Record<string, Record<string, boolean>>)[SERVER].accounts).toBe(true);
+    expect((status.body.counts as { bearerReads: number }).bearerReads).toBe(0);
+  });
+
+  it('a peer without the verb reads as needing an update, never a 500 and never by bearer', async () => {
+    const server = await servingMachine({ verbs: 'none' });
+    const a = await askingMachine({ server, peerVersion: '1.3.1740' });
+    const v = await a.get('/subscription-pool?scope=pool');
+    expect(v.status).toBe(200);
+    const pool = v.body.pool as { failed: Array<{ machineId: string; error: string }> };
+    // It has been seen at a version that serves signed reads, so the token is never sent
+    // (SEC-114); the row says the peer needs an update instead of a bare error.
+    expect(pool.failed.find((f) => f.machineId === SERVER)?.error).toBe('peer-needs-update');
+    const status = await a.get('/pool/signed-reads');
+    expect((status.body.counts as { bearerReads: number }).bearerReads).toBe(0);
+  });
+
+  it('a signed read that times out is a timeout row and does not fall back to the token', async () => {
+    const server = await servingMachine({ verbs: 'new' });
+    const a = await askingMachine({ server, meshSignedRead: () => Promise.reject(Object.assign(new Error('aborted'), { name: 'AbortError' })) });
+    const v = await a.get('/subscription-pool?scope=pool');
+    expect(v.status).toBe(200);
+    const pool = v.body.pool as { failed: Array<{ machineId: string; error: string }> };
+    expect(pool.failed.find((f) => f.machineId === SERVER)?.error).toBe('timeout');
+    const status = await a.get('/pool/signed-reads');
+    expect((status.body.counts as { bearerReads: number }).bearerReads).toBe(0);
   });
 });

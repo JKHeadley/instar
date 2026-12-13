@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "momentum-peer-address-policy",
+  "sessionId": "0752c9b8-d8a4-4028-967c-43b12aec770e",
+  "timestamp": "2026-12-09T21:39:42.827Z",
+  "artifactPath": "upgrades/side-effects/momentum-peer-address-policy.md",
+  "artifactSha256": "b43be02159ac6fbb95f0f54ee1177abfb3889dadf98904edd29b9b83d01c738e",
+  "specPath": "docs/specs/project-momentum-s12-states.md",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/server/projectMomentumS12bWiring.ts",
+    "tests/unit/projectMomentumS12bWiring.test.ts",
+    "upgrades/next/momentum-peer-address-policy.md",
+    "upgrades/side-effects/momentum-peer-address-policy.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Focused Mini verification passed. One non-author harm review by whole_tree_harm_review concurred on the implementation and tests. Applies the existing peer-address policy to a Project Momentum caller.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "candidate-publish-retry",
+  "sessionId": "e46f958c-5e5b-4427-b75f-91d7ce213b1b",
+  "timestamp": "2026-12-11T14:05:22.974Z",
+  "artifactPath": "upgrades/side-effects/candidate-publish-retry.md",
+  "artifactSha256": "552c1f740d3adf941139e6863fd563e79571536c0f6c6c12678c024cc455c922",
+  "coveredFiles": [
+    ".github/workflows/publish.yml",
+    "docs/specs/candidate-publish-retry.eli16.md",
+    "upgrades/next/candidate-publish-retry.md",
+    "upgrades/side-effects/candidate-publish-retry.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One workflow file; a bounded publish retry that reads the registry for the exact version before each retry and never publishes twice, plus a reads-only provenance wait capped at 10 minutes; no source, config or permission change; a revert fully undoes it.",
+  "eli16Path": "docs/specs/candidate-publish-retry.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/candidate-publish-retry.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

@@ -1604,14 +1604,15 @@ const codexReviewer: SupportedReviewerFramework = {
     const detection = args.detectionOverride ?? detectCodexReviewer();
     const tier = args.codexModelOverride === 'sol' ? 'balanced' : REVIEW_MODEL_TIER;
     // The feedback override also takes the older-CLI model on a CLI known to be
-    // below 0.166.0; judgeRoutedFeedbackReview accepts either id of that size.
+    // too old for it (gpt-6.3-astra needs 0.177.1, the 6.2 ids 0.166.0);
+    // judgeRoutedFeedbackReview accepts any id of that size.
     const baseModel = args.codexModelOverride ? resolveCliModelFlag(tier) : detection.model ?? resolveCliModelFlag(REVIEW_MODEL_TIER);
     const model = detection.binaryPath ? await codexModelForCliAsync(baseModel, detection.binaryPath, 'keep') : baseModel;
     const tag = `cross-model:codex-cli:${model}`;
 
     // Fail-loud model canary (Piece 3): NEVER silently review with a
     // tier-word model — a fall-through 'capable' is a dead reviewer.
-    if (!isConcreteReviewerModel(model) || (args.codexModelOverride && !(args.codexModelOverride === 'sol' ? ['gpt-6.2-sol', 'gpt-6-sol'] : ['gpt-6.2-astra', 'gpt-6-astra']).includes(model))) {
+    if (!isConcreteReviewerModel(model) || (args.codexModelOverride && !(args.codexModelOverride === 'sol' ? ['gpt-6.2-sol', 'gpt-6-sol'] : ['gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6-astra']).includes(model))) {
       return {
         status: 'degraded',
         framework: 'codex-cli',

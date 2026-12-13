@@ -251,7 +251,8 @@ describe('main-red hold — the queue while main fails a known check', () => {
     expect(new Set(holdItems.map((x) => x.key))).toEqual(new Set([HOLD_KEY])); // one item for the whole episode
     expect((holdItems.at(-1)?.detail.repairPrs as Array<{ pr: number }>).map((r) => r.pr)).toEqual([12]);
     // Green closed it.
-    expect(s.cleared).toEqual([{ key: HOLD_KEY, resolution: 'main is green again' }]);
+    expect(s.cleared.filter((c) => c.key === HOLD_KEY)).toEqual([{ key: HOLD_KEY, resolution: 'main is green again' }]);
+    expect(s.cleared.filter((c) => c.key === 'local-verify:main-red')).toHaveLength(1); // the red-main notice row closes with it
   });
 
   it('the failing files survive a restart (boot re-reads them) so the hold does not drop with the server; a stale file for another head holds nothing', async () => {
@@ -286,7 +287,8 @@ describe('main-red hold — the queue while main fails a known check', () => {
     expect(i).toBeGreaterThanOrEqual(0);
     await s2.finish(i, ok(mainRecord(sha('f'), 'success')));
     expect(s2.svc.mainHealth().state).toBe('healthy');
-    expect(s2.cleared).toEqual([{ key: HOLD_KEY, resolution: 'main is green again' }]);
+    expect(s2.cleared.filter((c) => c.key === HOLD_KEY)).toEqual([{ key: HOLD_KEY, resolution: 'main is green again' }]);
+    expect(s2.cleared.filter((c) => c.key === 'local-verify:main-red')).toHaveLength(1); // the red-main notice row closes with it
   });
 
   it('the kill switch (monitoring.localVerify.mainRedHold: false) restores the old order: every PR runs while red', async () => {

@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "commitments-sync-tied-seq-paging",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-12T11:26:27.000Z",
+  "artifactPath": "upgrades/side-effects/commitments-sync-tied-seq-paging.md",
+  "sideEffectsPath": "upgrades/side-effects/commitments-sync-tied-seq-paging.md",
+  "artifactSha256": "f2e9265ccd8af1045f0cb3bfb3a18ac313eb974a5b61345ba3f74d4769e3b755",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/CommitmentsSync.ts",
+    "src/monitoring/CommitmentTracker.ts",
+    "tests/unit/CommitmentsSync.test.ts",
+    "upgrades/next/commitments-sync-tied-seq-paging.md",
+    "upgrades/side-effects/commitments-sync-tied-seq-paging.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Ladder car (Chief 03:16): commitment sync pages never split a tied seq group; one-time incarnation repair; replica kept through replay. Reviewer Identity CONCUR on ca1f1b7e.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "one-time marker-guarded incarnation re-mint at construction; no recurring, timer or self-triggered action"
+  }
+}

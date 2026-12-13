@@ -1,4 +1,5 @@
 /** HTTP pipeline for mobile push (docs/specs/mobile-push.md). */
+import { waitFor } from '../helpers/setup.js';
 import { describe, it, expect, afterAll } from 'vitest';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -120,12 +121,12 @@ describe('mobile push routes', () => {
     await signed(c, 'POST', '/mobile/device/push', reg(1));
     const body = { kind: 'item', itemId: 'ATT-1', dedupeKey: 'cond-1', sourceMachine: 'm_peer', priority: 'HIGH' };
     expect((await request(c.app).post('/mobile/push/notify').set('Authorization', 'Bearer tok-1').send(body)).status).toBe(202);
-    await new Promise((r) => setTimeout(r, 50));
+    await waitFor(() => c.sent.length === 1, 3000);
     expect(c.sent).toHaveLength(1);
     expect((c.sent[0] as any).instar).toMatchObject({ kind: 'item', itemId: 'ATT-1', machine: 'm_peer' });
     expect(JSON.stringify(c.sent[0])).not.toContain('Approve');
     await request(c.app).post('/mobile/push/notify').set('Authorization', 'Bearer tok-1').send(body);
-    await new Promise((r) => setTimeout(r, 50));
+    await new Promise((r) => setTimeout(r, 50)); // fixed-wait-ok: observe no second push for the duplicate notification
     expect(c.sent).toHaveLength(1);
     expect((await signed(c, 'POST', '/mobile/push/notify', body)).status).toBe(403);
     const st = await request(c.app).get('/mobile/push').set('Authorization', 'Bearer tok-1');
@@ -139,7 +140,7 @@ describe('mobile push routes', () => {
     const c = setup();
     await signed(c, 'POST', '/mobile/device/push', reg(1));
     c.svc.push!.onHubPost({ kind: 'notice', dedupeKey: 'notice:inbound-loss' });
-    await new Promise((r) => setTimeout(r, 50));
+    await waitFor(() => (c.sent[0] as any)?.instar?.kind === 'notice', 3000);
     expect((c.sent[0] as any).instar).toMatchObject({ kind: 'notice' });
   });
 });
@@ -182,7 +183,7 @@ describe('mobile push routes — Android (FCM)', () => {
     c.svc.devices.setPush(created.device.id, { token: TOKEN, environment: 'sandbox', notifyTokenHash: READ_HASH, revision: 1 });
     const body = { kind: 'item', itemId: 'ATT-1', dedupeKey: 'cond-a', sourceMachine: 'm_peer' };
     expect((await request(c.app).post('/mobile/push/notify').set('Authorization', 'Bearer tok-1').send(body)).status).toBe(202);
-    await new Promise((r) => setTimeout(r, 100));
+    await waitFor(() => c.sent.length === 1 && c.fcmSent.length === 1, 3000);
     expect(c.sent).toHaveLength(1);
     expect(c.fcmSent).toHaveLength(1);
     expect(c.fcmSent[0]!.message.token).toBe(FCM_TOKEN);

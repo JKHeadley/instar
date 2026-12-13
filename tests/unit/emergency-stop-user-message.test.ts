@@ -109,6 +109,9 @@ describe('TelegramAdapter conversational emergency-stop — the user is told the
     // person in the topic would have been sent.
     adapter = new TelegramAdapter({ token: '', chatId: '-1001', ownerUserId: 4242 } as never, tmpDir);
     adapter.sendToTopic = async (_topic: number, text: string) => { sent.push(text); };
+    // reaper-open-work-revival D1.5: custody is known only on an explicit true
+    // from the server's cleanup hook (an unbound hook reads as custody unknown).
+    adapter.onSentinelStopCustody = () => true;
   });
 
   afterEach(() => {
@@ -158,7 +161,8 @@ describe('TelegramAdapter conversational emergency-stop — the user is told the
     await receiver.processUpdate(textUpdate(topic, 'stop everything'));
 
     expect(kills).toBe(0);
-    expect(sent).toEqual(['Session terminated.\n\nSend a new message to start a fresh session.\n\nYour message:\nstop everything']);
+    expect(sent).toEqual(['Session terminated.\n\nSend a new message to start a fresh session.\n\n'
+      + 'The stop applied only to this conversation; other conversations keep running.\n\nYour message:\nstop everything']);
   });
 
 

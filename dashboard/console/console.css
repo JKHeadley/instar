@@ -598,6 +598,11 @@ a.btn-quiet.btn-inline { color: var(--text); }
 .need-title { font-weight: 700; color: var(--text-strong); font-size: 15.5px; line-height: 1.35; }
 .need-sub { font-size: 13.5px; color: var(--text-muted); }
 .need-card .btn-primary { align-self: flex-start; }
+/* A stopped test-line repair: the amber dot and the machine lead, so the tap it needs reads at a glance. */
+.breaker-top { display: flex; align-items: center; gap: var(--s-2); }
+.breaker-card + .breaker-card, .breaker-card + .need-card { margin-top: var(--s-3); }
+.card-note.breaker-unknown { color: var(--text); }
+.card-note.breaker-unknown::before { border: 0; background: var(--attn); }
 .acct-row { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; align-items: center; width: 100%; text-align: left; padding: 12px var(--s-2);
   background: none; border: 0; border-radius: var(--r-sm); color: inherit; cursor: pointer; }
 .acct-row + .acct-row { border-top: 1px solid var(--hairline); border-radius: 0; }

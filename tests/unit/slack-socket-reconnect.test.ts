@@ -99,7 +99,7 @@ describe('SleepWake Slack reconnection', () => {
 
   it('delays Slack reconnect to let network stabilize', () => {
     // Should use setTimeout to wait for network after wake
-    expect(serverSource).toMatch(/setTimeout\(async \(\) =>[\s\S]*?reconnect/);
+    expect(serverSource).toMatch(/setTimeout\(timedTick\('server:slackReconnect', async \(\) =>[\s\S]*?reconnect/);
   });
 
   it('handles Slack reconnect failure gracefully', () => {

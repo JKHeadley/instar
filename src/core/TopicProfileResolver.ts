@@ -46,7 +46,7 @@ import {
 import { resolveTierModel, type TierEscalationConfig } from './ModelTierEscalation.js';
 import { SUPPORTED_FRAMEWORKS } from './TopicFrameworksStore.js';
 import { isIssuesTopicId } from '../messaging/telegramTopicSpace.js';
-import { CODEX_OLDER_CLI_FALLBACKS, codexSupportsNewerModels } from './codexCapabilities.js';
+import { CODEX_OLDER_CLI_FALLBACKS, codexCliRunsModel, codexModelForCli } from './codexCapabilities.js';
 
 export interface ResolvedTopicProfile {
   framework: IntelligenceFramework;
@@ -85,8 +85,13 @@ export interface TopicProfileResolverOptions {
   configProfileDefaults: () => Record<string, { model?: string; thinkingMode?: string; effort?: string }>;
   /** A config-owned group policy, separate from per-topic operator pins. */
   configGroupDefaults?: () => { issues?: { framework?: IntelligenceFramework; model?: string } };
-  /** Test seam; production probes the resolved Codex CLI version. */
-  codexModelSupported?: (binaryPath: string) => boolean;
+  /**
+   * Test seam; production probes the resolved Codex CLI version against the
+   * model's own floor (codexCliRunsModel). `model` is the id being checked, so
+   * a model with a higher floor (gpt-6.3-astra) can be refused while its
+   * fallback is accepted.
+   */
+  codexModelSupported?: (binaryPath: string, model: string) => boolean;
   /** `frameworkDefaultModels` config layer. */
   frameworkDefaultModels: () => Partial<Record<IntelligenceFramework, string>>;
   /** Live tier-escalation config — resolves a modelTier pin to a concrete id. */
@@ -124,12 +129,18 @@ export interface DoorAdmissibility {
 
 export class TopicProfileResolver {
   private readonly opts: TopicProfileResolverOptions;
+  private previewResolver?: TopicProfileResolver;
   /** (topic|pin|reason) keys already disclosed — once-per-transition dedupe. */
   private disclosedFallbacks = new Set<string>();
   private launchabilityCache = new Map<string, { ok: boolean; availability: DoorAvailability; at: number }>();
 
   constructor(opts: TopicProfileResolverOptions) {
     this.opts = opts;
+  }
+
+  /** Resolve for a diagnostic without consuming the launch resolver's notices. */
+  preview(topicKey: number | string): ResolvedTopicProfile {
+    return (this.previewResolver ??= new TopicProfileResolver({ ...this.opts, audit: undefined })).resolve(topicKey);
   }
 
   /** O(1) — cache reads only; the single resolution point (§5.2). */
@@ -256,15 +267,19 @@ export class TopicProfileResolver {
         modelSource = 'frameworkDefaultModels';
       }
     }
-    if (framework === 'codex-cli' && model !== undefined && CODEX_OLDER_CLI_FALLBACKS[model]) {
+    if (framework === 'codex-cli' && model !== undefined && Object.hasOwn(CODEX_OLDER_CLI_FALLBACKS, model)) {
       const binary = this.opts.frameworkBinaryPath(framework);
-      const supported = binary && (this.opts.codexModelSupported ?? codexSupportsNewerModels)(binary);
-      if (!supported) {
+      const probe = this.opts.codexModelSupported ?? codexCliRunsModel;
+      // Each id in the fallback chain is checked against its own floor, so
+      // gpt-6.3-astra on CLI 0.172.0 lands on gpt-6.2-astra, and on a CLI
+      // below 0.166.0 (or with no binary) on gpt-6-astra.
+      const launched = codexModelForCli(model, binary ?? '', 'fallback', (b, id) => !!b && probe(b, id));
+      if (launched !== model) {
         // Recorded, not announced (Near-Silent Notifications): the resolved
         // source and the session's launch model carry the fallback, and the
         // audit names the requested id. Nothing here needs the person to act.
         const wanted = model;
-        model = CODEX_OLDER_CLI_FALLBACKS[wanted];
+        model = launched;
         modelSource = 'older-codex-cli-fallback';
         this.opts.audit?.({ type: 'fallback', reason: 'older-codex-cli', topic: key, failure: `cannot-run:${wanted}` });
       }

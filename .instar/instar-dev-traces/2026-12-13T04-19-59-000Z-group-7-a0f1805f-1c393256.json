@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "slug": "group-7-a0f1805f",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-13T04:19:59.000Z",
+  "artifactPath": "upgrades/side-effects/group-7-a0f1805f.md",
+  "sideEffectsPath": "upgrades/side-effects/group-7-a0f1805f.md",
+  "artifactSha256": "7c74b0f3cbe2ba3a8af7455360b69d38743018e3eaf987d03b31243dae926bfb",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/BootSessionCensus.ts",
+    "src/core/FileClassifier.ts",
+    "src/core/GraphWitnessClient.ts",
+    "src/core/WriteDomainRegistry.ts",
+    "src/core/bootSessionCensusStartup.ts",
+    "src/core/transportFailureClass.ts",
+    "src/data/awareness/boot-session-census.md",
+    "src/server/ConversationGraphDefault.ts",
+    "src/server/ConversationGraphReplicationRuntime.ts",
+    "src/server/routes.ts",
+    "tests/e2e/boot-census-wiring.test.ts",
+    "tests/integration/boot-census-routes.test.ts",
+    "tests/integration/codex-arm-self-destruct-real-tmux.test.ts",
+    "tests/unit/boot-session-census-startup.test.ts",
+    "tests/unit/boot-session-census.test.ts",
+    "tests/unit/conversation-graph-default-report-throttle.test.ts",
+    "tests/unit/deadlineExec.test.ts",
+    "tests/unit/file-classifier.test.ts",
+    "tests/unit/transportFailureClass.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Combined Group 7 tree: three separately reviewed members re-parented onto the Groups 5 and 6s commit a0f1805f, each retaining its own records and reviews.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "novel",
+    "closure": "n/a",
+    "reason": "a composition of reviewed members; no new loop or self-triggered action"
+  }
+}

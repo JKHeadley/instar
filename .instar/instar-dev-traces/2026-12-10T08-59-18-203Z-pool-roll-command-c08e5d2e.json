@@ -1,0 +1,47 @@
+{
+  "version": 2,
+  "slug": "pool-roll-command",
+  "sessionId": "e46f958c-5e5b-4427-b75f-91d7ce213b1b",
+  "timestamp": "2026-12-10T08:59:18.203Z",
+  "artifactPath": "upgrades/side-effects/pool-roll-command.md",
+  "artifactSha256": "781800dc73465f768ef9908ba7845baa586e34628bbe36f3f814070e989bbb15",
+  "coveredFiles": [
+    "docs/specs/pool-roll-command.eli16.md",
+    "scripts/development-release.mjs",
+    "scripts/signed-candidate-release.mjs",
+    "src/commands/server.ts",
+    "src/core/AutoUpdater.ts",
+    "src/core/UpdateChecker.ts",
+    "src/core/poolSignedReads.ts",
+    "src/localVerify/lineSteward/PeerSteward.ts",
+    "src/scheduler/JobScheduler.ts",
+    "src/server/middleware.ts",
+    "src/server/routes.ts",
+    "tests/e2e/updates-apply-development-alive.test.ts",
+    "tests/integration/updates-apply-development.test.ts",
+    "tests/unit/AgentServer-outbound-timeout.test.ts",
+    "tests/unit/AutoUpdater-development-artifact.test.ts",
+    "tests/unit/development-artifact-update.test.ts",
+    "tests/unit/development-release-contract.test.ts",
+    "tests/unit/job-cost-runner/JobScheduler-script-runner.test.ts",
+    "tests/unit/line-steward-peer.test.ts",
+    "upgrades/next/pool-roll-command.md",
+    "upgrades/side-effects/pool-roll-command.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tier 1 under the Chief's one-review rule (Justin 2026-12-08, KISS): no converged spec; the design is rung1-merged-to-four-macs-road.md. One operator command plus an install route reusing the gated exact-version installer, a bounded steward wait, and restart-cut jobs not counted as failures. Non-author harm pass: one independent review subagent read the whole change on 2026-12-09 00:13 PT and found no real harm. Rebase 2026-12-10 onto main 9b85a57e (Turns 1f19b191, Chief df362427): conflict-only; src/commands/server.ts teardown keeps main's resumeQueueLateInit?.close() before car 3's scheduler?.noteStopping(); range-diff shows no other change. Conflict-only rebase needs no new review beyond this trace (Turns 1f19b191).",
+  "eli16Path": "docs/specs/pool-roll-command.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/pool-roll-command.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "gate",
+      "citation": "scripts/development-release.mjs#roll",
+      "howCaught": "No self-triggered loop: the roll runs once per operator command over a fixed machine list, stops at the first red machine, and nothing schedules or retries it; rollAhead in PeerSteward is a single bounded wait (restartHoldMaxMs) that falls through to the existing drain path."
+    }
+  }
+}

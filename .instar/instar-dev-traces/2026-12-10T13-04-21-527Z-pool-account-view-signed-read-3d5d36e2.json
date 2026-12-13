@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "pool-account-view-signed-read",
+  "sessionId": "echo-token-pacing",
+  "timestamp": "2026-12-10T13:04:21.527Z",
+  "artifactPath": "upgrades/side-effects/pool-account-view-signed-read.md",
+  "artifactSha256": "e8e13f3af8960e978e4915d99f9f45e5b24adfa332bd69070e1a3090c893f883",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/MeshRpc.ts",
+    "src/core/meshVerbFenceClass.ts",
+    "src/core/poolSignedReads.ts",
+    "src/server/routes.ts",
+    "tests/integration/pool-reads-signed.test.ts",
+    "tests/unit/sec114-signed-read-forced-fallback.test.ts",
+    "tests/unit/signedPoolReads-awareness-migration.test.ts",
+    "upgrades/next/pool-account-view-signed-read.md",
+    "upgrades/side-effects/pool-account-view-signed-read.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Read-only verb joining an existing read-class list; same body the bearer read already returned to the same machines; no write, no token on the signed path, revert-only rollback; SEC-114 caller count 3 -> 5 for the two new account-list reads, both carrying the version floor and refusal reporter; rebased on main 91668175 (clean auto-merge in server.ts, poolSignedReads.ts, routes.ts; no test file changed on main)",
+  "eli16Path": "upgrades/next/pool-account-view-signed-read.md",
+  "sideEffectsPath": "upgrades/side-effects/pool-account-view-signed-read.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

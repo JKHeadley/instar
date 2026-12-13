@@ -1,0 +1,85 @@
+{
+  "ts": "2026-12-11T10:13:40.929Z",
+  "slug": "settling-skip-agent-sends",
+  "headCommit": "f0df4cfc97adf94d69ea0f1fdf28ef16b2c4b246",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new config key added"
+  ],
+  "belowFloor": true,
+  "files": 1,
+  "loc": 38,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/templates/scripts/convergence-check.sh"
+    ],
+    "addedLines": 33,
+    "deletedLines": 5
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Narrows one wording check in a shipped script to skip agent-session sends; person-facing paths unchanged, rewritten on every update, revert is one commit.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-11T09-22-20-482Z-settling-skip-agent-sends-d62880e7.json",
+      "hash": "5611903f58ed0022a5d2e8bd8d4c22e978a244a7",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/settling-skip-agent-sends.md",
+      "hash": "71227aa6550b19871040f5b858368469766c3185",
+      "stagedHash": "71227aa6550b19871040f5b858368469766c3185"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 126
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 144
+      },
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 236
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 58
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 192
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 72
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 703
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/templates/scripts/convergence-check.sh",
+        "added": 33,
+        "deleted": 5,
+        "baseBlob": "06bf410f6fe16d9416db5ecb3ab3a51bcf74a42f",
+        "stagedBlob": "7dbc04d57a684e263e0dc3751f7949ff0dc02020"
+      }
+    ]
+  }
+}

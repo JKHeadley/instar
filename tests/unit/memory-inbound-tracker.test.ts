@@ -53,6 +53,53 @@ describe('MemoryInboundTracker', () => {
     expect(retire).toHaveBeenCalledTimes(1);
   });
 
+  describe('an unknown reader count (CMT-2851)', () => {
+    const place = { placeKey: 'slack:G1', placeKind: 'shared' as const };
+    const prove = async (tracker: MemoryInboundTracker) => {
+      await tracker.onInbound({ ...place, senderKey: 'slack:U1', personId: 'p', readerCount: async () => 1 });
+      retire.mockClear();
+    };
+    const audience = (privacy: MemoryPrivacy) => privacy.audienceFor(privacy.placeFor({ memoryPlaceKey: 'slack:G1' }, null));
+
+    it('an unverified or agent-originated message with no count keeps the proof and retires nothing', async () => {
+      lists = { slackAuthorizedIds: ['U1'], slackBotUserId: 'B' };
+      const { tracker, privacy } = make();
+      await prove(tracker);
+      const before = audience(privacy);
+      await tracker.onInbound({ ...place, senderKey: null, personId: null, readerCount: async () => null });
+      await tracker.onInbound({ ...place, senderKey: null, personId: null });
+      expect(retire).not.toHaveBeenCalled();
+      expect(audience(privacy)).toEqual(before);
+    });
+
+    it('a resolved person other than the owner with no count still clears the proof and retires', async () => {
+      lists = { slackAuthorizedIds: ['U1', 'U2'], slackBotUserId: 'B' };
+      const { tracker, privacy } = make();
+      await prove(tracker);
+      await tracker.onInbound({ ...place, senderKey: 'slack:U2', personId: 'q', readerCount: async () => null });
+      expect(retire).toHaveBeenCalled();
+      expect(audience(privacy).kind).toBe('place');
+    });
+
+    it('an unresolved non-owner sender with no count still clears the proof and retires (review 85a943c7)', async () => {
+      lists = { slackAuthorizedIds: ['U1'], slackBotUserId: 'B' };
+      const { tracker, privacy } = make();
+      await prove(tracker);
+      await tracker.onInbound({ ...place, senderKey: 'slack:U9', personId: null, readerCount: async () => null });
+      expect(retire).toHaveBeenCalled();
+      expect(audience(privacy).kind).toBe('place');
+    });
+
+    it('a known count other than one still clears the proof, whoever wrote', async () => {
+      lists = { slackAuthorizedIds: ['U1'], slackBotUserId: 'B' };
+      const { tracker, privacy } = make();
+      await prove(tracker);
+      await tracker.onInbound({ ...place, senderKey: null, personId: null, readerCount: async () => 2 });
+      expect(retire).toHaveBeenCalled();
+      expect(audience(privacy).kind).toBe('place');
+    });
+  });
+
   it('refuses rather than run a scoped session with no sandbox', async () => {
     lists = { slackAuthorizedIds: ['U1', 'U2'], slackBotUserId: 'B' };
     sandbox = false;

@@ -3,7 +3,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { registerSqliteHandle } from '../core/SqliteRegistry.js';
-import { emergencyStopUserMessage } from './shared/emergencyStopUserMessage.js';
+import { EMERGENCY_STOP_SCOPE_SENTENCE, emergencyStopUserMessage } from './shared/emergencyStopUserMessage.js';
 
 export function telegramStopKey(chatId: number, topicId: number, messageId: number): string {
   return `telegram:${chatId}:${topicId}:${messageId}`;
@@ -24,8 +24,9 @@ export function telegramStopTargetsSession(startedAt: number, sentAt: number, no
   return Math.floor(startedAt / 1000) <= Math.floor(Math.min(sentAt, now) / 1000);
 }
 
-export function unverifiedStopReceipt(original: string): string {
-  return `I could not verify the result of this stop request. Send a new /stop if you still need to stop the current work.\n\nYour message:\n${original}`;
+export function unverifiedStopReceipt(original: string, withScope = false): string {
+  const scope = withScope ? `\n\n${EMERGENCY_STOP_SCOPE_SENTENCE}` : '';
+  return `I could not verify the result of this stop request. Send a new /stop if you still need to stop the current work.${scope}\n\nYour message:\n${original}`;
 }
 
 export function stopAuthorityUnavailable(): string {
@@ -48,6 +49,10 @@ export interface EmergencyStopRecord {
   finishedAt: number | null;
   outcome: 'stopped' | 'stopped-custody-unknown' | 'not-stopped' | 'no-session' | 'unknown' | 'stale' | 'replacement' | 'bot-identity-unavailable' | 'route-through' | null;
   acknowledgedAt: number | null;
+  /** D1.3: the stop could not confirm this conversation's queued revivals were
+   *  cancelled (the queue was unavailable or refused). Adds one sentence to the
+   *  `no-session` and `not-stopped` replies. Not stored in the outcome database. */
+  queueCustodyUnconfirmed?: boolean;
 }
 
 export type StopReservation = Omit<EmergencyStopRecord, 'finishedAt' | 'outcome' | 'acknowledgedAt'>;
@@ -67,12 +72,21 @@ function stopReceipt(record: EmergencyStopRecord): string {
   if (record.outcome === 'replacement') {
     return `I could not verify that this stop request targeted the current session. Send a new /stop if you still need to stop it.\n\nYour message:\n${record.original}`;
   }
-  if (record.outcome === null || record.outcome === 'unknown') return unverifiedStopReceipt(record.original);
+  if (record.outcome === null) return unverifiedStopReceipt(record.original);
+  // The session binding changed during the stop. Scope is reported separately
+  // from the (unverified) outcome (reaper-open-work-revival-cmt2813 D1.3).
+  if (record.outcome === 'unknown') return unverifiedStopReceipt(record.original, true);
   if (record.outcome === 'stopped-custody-unknown') {
-    return `Session terminated. I could not verify whether its queued work was cleared.\n\nYour message:\n${record.original}`;
+    return `Session terminated. I could not verify whether its queued work was cleared.\n\n${EMERGENCY_STOP_SCOPE_SENTENCE}\n\nYour message:\n${record.original}`;
+  }
+  if (record.queueCustodyUnconfirmed === true && (record.outcome === 'no-session' || record.outcome === 'not-stopped')) {
+    const base = emergencyStopUserMessage(record.sessionName, false);
+    return `${base}\n\n${QUEUE_CUSTODY_UNCONFIRMED_SENTENCE}\n\nYour message:\n${record.original}`;
   }
   return emergencyStopUserMessage(record.sessionName, sessionWasStopped(record.outcome), record.original);
 }
+
+export const QUEUE_CUSTODY_UNCONFIRMED_SENTENCE = 'I could not confirm queued work for this conversation was cleared.';
 
 function deliveredReceipt(receipt: unknown): boolean {
   return !!receipt && typeof receipt === 'object' && 'messageId' in receipt
@@ -112,8 +126,8 @@ export class EmergencyStopClaim {
     }
   }
 
-  finish(record: StopReservation, outcome: StopOutcome): EmergencyStopRecord {
-    const finished = { ...record, outcome, finishedAt: Date.now(), acknowledgedAt: null };
+  finish(record: StopReservation, outcome: StopOutcome, queueCustodyUnconfirmed = false): EmergencyStopRecord {
+    const finished: EmergencyStopRecord = { ...record, outcome, finishedAt: Date.now(), acknowledgedAt: null, ...(queueCustodyUnconfirmed ? { queueCustodyUnconfirmed: true } : {}) };
     this.write(finished);
     return finished;
   }

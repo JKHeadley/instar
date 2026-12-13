@@ -237,12 +237,13 @@ export class TelegramOriginRuntime {
         try { this.options.sendHoldIncidents?.delivered({ operationId, deliveredAt }); }
         catch (error) { console.warn('[telegram-origin] send-hold record unavailable', error instanceof Error ? error.name : 'unknown-error'); }
       },
-      onHold: ({ operationId, reason, producerKind, operationKind, destination, deadlineAt }) => {
+      onHold: ({ operationId, reason, producerKind, operationKind, destination, deadlineAt, retrySoon }) => {
         const leaseRefusal = ORIGIN_LEASE_REFUSAL_REASONS.includes(reason);
         if (leaseRefusal || reason === CREDENTIAL_CAPACITY_UNAVAILABLE) {
           this.recordSendHold({ operationId, reason, destination, deadlineAt });
         }
-        if (leaseRefusal) this.armLeaseLapseRetry();
+        // A capacity refusal that clears within seconds (retrySoon) takes the same short retry: its next attempt is 2 s away.
+        if (leaseRefusal || retrySoon) this.armLeaseLapseRetry();
         // A lease refusal is expected to clear within seconds and must not post "a reply needs delivery attention"
         // before any self-heal ran (Self-Heal Before Notify); a hold that persists is reported by the five-minute
         // durable scan (record-only) and handed back at the §2(b) bound.

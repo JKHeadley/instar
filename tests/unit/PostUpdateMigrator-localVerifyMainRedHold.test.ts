@@ -178,7 +178,7 @@ describe('Local Verify balanced-shards awareness', () => {
     const { LOCAL_VERIFY_LANE_SHARDS_CLAUDEMD_LINE } = await import('../../src/core/PostUpdateMigrator.js');
     const md = generateClaudeMd('fixture', 'Fixture', 4042, true);
     for (const text of [md, LOCAL_VERIFY_LANE_SHARDS_CLAUDEMD_LINE]) {
-      for (const k of ['monitoring.localVerify.laneShards', 'file-durations.json', '"integration": 1, "e2e": 2']) expect(text).toContain(k);
+      for (const k of ['monitoring.localVerify.laneShards', 'file-durations.json', '"integration": 1, "e2e": 2', 'unitParts', 'defaulting to 1', 'parallel rest after the existing serial first part', 'any part failure fails the unit lane']) expect(text).toContain(k);
     }
   });
   it('appends the line once to a CLAUDE.md that has the Local Verify section', async () => {
@@ -191,14 +191,20 @@ describe('Local Verify balanced-shards awareness', () => {
   });
   it('refreshes the old shard limits in an existing generated agent guide once', () => {
     const oldGuide = generateClaudeMd('fixture', 'Fixture', 4042, true)
+      .replace('; `unitParts` splits unit tests into 1..4 processes, defaulting to 1; with likely-failing-first, this count applies to the parallel rest after the existing serial first part; read at each start). Unit parts assign every unit file to exactly one process; any part failure fails the unit lane.', '; read at each start).')
       .replace('integration 1..5 and e2e 1..4', '1..4 each');
     const { projectDir, claudeMd } = project(oldGuide);
     const migrator = new PostUpdateMigrator({ projectDir, stateDir: path.join(projectDir, '.instar'), port: 4042, hasTelegram: true, projectName: 'test-agent' });
     const receipt = 'CLAUDE.md: updated Local Verify integration shard limit';
 
-    expect(runMigrateClaudeMd(migrator).upgraded).toContain(receipt);
+    const upgraded = runMigrateClaudeMd(migrator).upgraded;
+    expect(upgraded).toContain(receipt);
+    expect(upgraded).toContain('CLAUDE.md: added Local Verify unit-parts setting awareness');
     expect(fs.readFileSync(claudeMd, 'utf-8')).toContain('integration 1..5 and e2e 1..4');
+    expect(fs.readFileSync(claudeMd, 'utf-8')).toContain('unitParts 1..4 splits unit tests into that many processes, defaulting to 1');
+    expect(fs.readFileSync(claudeMd, 'utf-8')).toContain('parallel rest after the existing serial first part');
     expect(runMigrateClaudeMd(migrator).upgraded).not.toContain(receipt);
+    expect(runMigrateClaudeMd(migrator).upgraded).not.toContain('CLAUDE.md: added Local Verify unit-parts setting awareness');
   });
 });
 

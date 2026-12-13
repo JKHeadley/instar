@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "resume-probe-deadline",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-13T02:37:38.000Z",
+  "artifactPath": "upgrades/side-effects/resume-probe-deadline.md",
+  "sideEffectsPath": "upgrades/side-effects/resume-probe-deadline.md",
+  "artifactSha256": "9111a6e674debf8647406cb655b1e0c94410f73a00a23e67284903861b815b21",
+  "coveredFiles": [
+    "src/core/ResumeHeartbeat.ts",
+    "tests/integration/resume-heartbeat-health-concurrency.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Test-timing correction: optional per-lookup deadline used only by one integration test, bounded by the unchanged 2 s pass deadline; production keeps 400 ms.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "novel",
+    "closure": "n/a",
+    "reason": "one diagnostic log line on a failure path; no loop, no self-triggered action"
+  }
+}

@@ -16,6 +16,13 @@ describe('complete creation placement snapshot', () => {
     version = 'pending-v2'; expect(cache.get().complete).toBe(false);
     await turn(); expect(cache.get().version).toBe('pending-v2'); expect(load).toHaveBeenCalledTimes(2);
   });
+  it('a refresh (the Chief tick) with an unchanged source does not read again; a changed source does', async () => {
+    let version = 'v1'; const load = vi.fn(() => []);
+    const cache = new CreationPlacementSnapshot({ enabled: () => true, version: () => version, load });
+    cache.refresh(); await turn(); expect(load).toHaveBeenCalledTimes(1);
+    cache.refresh(); await turn(); expect(load).toHaveBeenCalledTimes(1); expect(cache.get().complete).toBe(true);
+    version = 'v2'; cache.refresh(); await turn(); expect(load).toHaveBeenCalledTimes(2); expect(cache.get().version).toBe('v2');
+  });
   it('does not publish a view when the source changed during complete read, and existing cadence can retry failure', async () => {
     let version = 'v1'; let fail = true;
     const cache = new CreationPlacementSnapshot({ enabled: () => true, version: () => version, load: () => { if (fail) { version = 'v2'; return null; } return []; } });

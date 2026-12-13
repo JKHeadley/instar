@@ -110,6 +110,15 @@ export interface AutonomousLivenessReconcilerDeps {
    * drainer uses (shared-closure drift prevention).
    */
   operatorStoppedSince: (topicId: number, sinceIso: string) => boolean;
+  /**
+   * reaper-open-work-revival-cmt2813 D1.3 hardening. Does THIS process hold an
+   * in-memory operator stop for the topic (a per-topic stop above 0, or a global
+   * / stop-all stop it recorded)? Consulted ONLY for a run whose `started_at` is
+   * later than now (an untrusted, future-dated run file would otherwise slip
+   * past `operatorStoppedSince`). Never reads the flag file: it is never deleted,
+   * so its age says nothing about a current halt. Absent ⇒ today's behaviour.
+   */
+  topicHasOperatorStop?: (topicId: number) => boolean;
   /** Multi-machine: does ANOTHER machine own this topic? (only the owner reconciles) */
   topicOwnerElsewhere: (topicId: number) => boolean;
   /**
@@ -370,7 +379,7 @@ export class AutonomousLivenessReconciler {
         else if (liveTopicsEvidence.has(topicId)) outcome = 'recovered-live';
         else {
           try {
-            if (this.deps.operatorStoppedSince(topicId, new Date(pending.startedAtMs ?? 0).toISOString())) {
+            if (this.operatorStoppedSinceRun(topicId, pending.startedAtMs)) {
               outcome = 'operator-stopped';
             } else if (this.deps.topicOwnerElsewhere(topicId)) outcome = 'owner-moved';
             else if (!this.deps.holdsLease()) outcome = 'lease-lost';
@@ -429,8 +438,7 @@ export class AutonomousLivenessReconciler {
         continue;
       }
       // Criterion 3: not operator-stopped (bounded to THIS run's start, not epoch-0).
-      const sinceIso = new Date(run.startedAtMs ?? 0).toISOString();
-      if (this.safeBool(() => this.deps.operatorStoppedSince(topicId, sinceIso), true)) {
+      if (this.safeBool(() => this.operatorStoppedSinceRun(topicId, run.startedAtMs), true)) {
         this.observed.delete(topicId);
         continue;
       }
@@ -676,7 +684,7 @@ export class AutonomousLivenessReconciler {
           undefined,
         );
         const stoppedNow = this.safeBool(
-          () => this.deps.operatorStoppedSince(topicId, new Date(run.startedAtMs ?? 0).toISOString()),
+          () => this.operatorStoppedSinceRun(topicId, run.startedAtMs),
           true,
         );
         const ownerElsewhereNow = this.safeBool(() => this.deps.topicOwnerElsewhere(topicId), true);
@@ -793,7 +801,7 @@ export class AutonomousLivenessReconciler {
       // Recheck at the actuation instant (not the per-tick snapshot).
       const liveNow = this.safe(() => this.deps.liveTopicSnapshot(), new Set<number>());
       const stoppedNow = this.safeBool(
-        () => this.deps.operatorStoppedSince(topicId, new Date(run.startedAtMs ?? 0).toISOString()),
+        () => this.operatorStoppedSinceRun(topicId, run.startedAtMs),
         true,
       );
       const ownerElsewhereNow = this.safeBool(() => this.deps.topicOwnerElsewhere(topicId), true);
@@ -834,7 +842,7 @@ export class AutonomousLivenessReconciler {
       // POST-SPAWN SETTLE: a stop arrived during the async spawn, or a duplicate
       // appeared → terminally KILL the just-spawned session (clears midWork first).
       const stoppedAfter = this.safeBool(
-        () => this.deps.operatorStoppedSince(topicId, new Date(run.startedAtMs ?? 0).toISOString()),
+        () => this.operatorStoppedSinceRun(topicId, run.startedAtMs),
         false,
       );
       if (stoppedAfter) {
@@ -880,6 +888,21 @@ export class AutonomousLivenessReconciler {
   }
 
   // ── Generation guard (criterion 1) ──
+  /**
+   * The stop check bounded to a run's start (criterion 3). D1.3 hardening, applied
+   * ONLY inside the stop-check argument (the parsed `startedAtMs` is kept, so
+   * `isCurrentGeneration` is unaffected): for a `started_at` later than now the
+   * check asks only whether this process holds an in-memory stop for the topic.
+   * A stopped topic is then held until the clock passes that `started_at`; after
+   * that the normal check runs (closing that is CMT-2884 work).
+   */
+  private operatorStoppedSinceRun(topicId: number, startedAtMs: number | null): boolean {
+    if (startedAtMs != null && startedAtMs > this.deps.now() && this.deps.topicHasOperatorStop) {
+      return this.deps.topicHasOperatorStop(topicId);
+    }
+    return this.deps.operatorStoppedSince(topicId, new Date(startedAtMs ?? 0).toISOString());
+  }
+
   private isCurrentGeneration(run: ReconcilerActiveRun): boolean {
     if (run.startedAtMs == null) return false; // no parseable started_at → safe side
     const current = this.safe(() => this.deps.currentGenerationMs(run.topicId), null);

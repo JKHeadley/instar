@@ -124,6 +124,49 @@ describe('ParallelActivityIndex', () => {
     expect(t.focus).toBe('investigating the lifeline restart loop');
     expect(t.tags).toContain('investigating');
   });
+
+  it('reuses the per-topic file reads for 30 s, but running and nickname stay live', () => {
+    writeTopicFiles([100, 200]);
+    const T0 = Date.parse('2026-12-08T00:00:00.000Z');
+    let reads = 0;
+    let running = false;
+    let nickname: string | null = null;
+    const idx = new ParallelActivityIndex({
+      stateDir: tmp,
+      getRefs: (topicId) => { reads++; return [ref({ topicId, kind: 'goal', text: 'ship ResourceLedger' })]; },
+      isRunning: () => running,
+      nicknameFor: () => nickname,
+    });
+
+    const first = idx.activities(T0);
+    expect(reads).toBe(2); // once per topic
+    expect(first[0].running).toBe(false);
+    expect(first[0].nickname).toBeNull();
+
+    running = true;
+    nickname = 'resource-work';
+    const second = idx.activities(T0 + 29_999);
+    expect(reads).toBe(2); // inside the window: no second read
+    expect(second[0].focus).toBe('ship ResourceLedger');
+    expect(second[0].running).toBe(true); // live fields are not remembered
+    expect(second[0].nickname).toBe('resource-work');
+
+    idx.activities(T0 + 30_000);
+    expect(reads).toBe(4); // window over: read again
+
+    idx.activities(T0 + 30_001, { fresh: true });
+    expect(reads).toBe(6); // fresh bypasses the window
+  });
+
+  it('a topic created inside the window appears after it, or at once with fresh', () => {
+    writeTopicFiles([100]);
+    const T0 = Date.parse('2026-12-08T00:00:00.000Z');
+    const idx = new ParallelActivityIndex({ stateDir: tmp, getRefs: () => [] });
+    expect(idx.activities(T0).map((a) => a.topicId)).toEqual([100]);
+    writeTopicFiles([200]);
+    expect(idx.activities(T0 + 1_000).map((a) => a.topicId)).toEqual([100]);
+    expect(idx.activities(T0 + 1_000, { fresh: true }).map((a) => a.topicId)).toEqual([100, 200]);
+  });
 });
 
 // ── runningTopicIds — the WIRING, not the index ───────────────────────────

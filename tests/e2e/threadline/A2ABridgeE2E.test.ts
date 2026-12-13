@@ -1,3 +1,4 @@
+import { waitFor } from '../../helpers/setup.js';
 /**
  * A2A Bridge E2E Tests
  *
@@ -141,7 +142,7 @@ describe('A2A Bridge E2E', () => {
     await agentClient.connect();
 
     // Wait for agent to be fully registered
-    await new Promise(r => setTimeout(r, 100));
+    await waitFor(() => server.presence.getAll().some(agent => agent.agentId === agentFingerprint), 1000);
   });
 
   afterAll(async () => {
@@ -189,7 +190,7 @@ describe('A2A Bridge E2E', () => {
       const unlistedIdentity = generateIdentityKeyPair();
       const unlistedClient = makeClient(unlistedIdentity, 'unlisted-agent', { visibility: 'unlisted' });
       await unlistedClient.connect();
-      await new Promise(r => setTimeout(r, 100));
+      await waitFor(() => server.presence.getAll().some(agent => agent.agentId === computeFingerprint(unlistedIdentity.publicKey)), 1000);
 
       const fp = computeFingerprint(unlistedIdentity.publicKey);
       const res = await httpRequest(`${baseUrl}/a2a/${fp}/.well-known/agent-card.json`);
@@ -381,7 +382,7 @@ describe('A2A Bridge E2E', () => {
       });
 
       await slowClient.connect();
-      await new Promise(r => setTimeout(r, 100));
+      await waitFor(() => server.presence.getAll().some(agent => agent.agentId === slowFingerprint), 1000);
 
       // Send a message — this will block waiting for response
       const body = JSON.stringify({
@@ -400,7 +401,7 @@ describe('A2A Bridge E2E', () => {
       });
 
       // Wait for message to arrive at agent
-      await new Promise(r => setTimeout(r, 200));
+      await waitFor(() => lastSlowMessage !== null, 1000);
       expect(lastSlowMessage).not.toBeNull();
 
       // Extract task ID from the delivered envelope

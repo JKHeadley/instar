@@ -25,8 +25,10 @@ export class OriginNativeCanaryLane {
   private metadata: Record<string, string | null> = {};
   private result: { state: string; reason: string; sampledAt: number | null; validUntil: number | null; cleanupVerified: boolean } = {
     state: 'unavailable', reason: 'native-model-canary-not-enrolled', sampledAt: null, validUntil: null, cleanupVerified: false };
-  constructor(private readonly intervalMs: number, private readonly runAdapter?: OriginNativeCanary) {
+  /** startupDelayMs is a test-only seam (1..60000); production never passes it and keeps the 60s floor. */
+  constructor(private readonly intervalMs: number, private readonly runAdapter?: OriginNativeCanary, private readonly startupDelayMs = 60_000) {
     originDetectorCanaryInterval({ detectorCanary: { intervalMs } });
+    if (!Number.isSafeInteger(startupDelayMs) || startupDelayMs < 1 || startupDelayMs > 60_000) throw new Error('invalid-canary-startup-delay');
   }
   getHealth() {
     const value = { ...this.result, ...this.metadata, harness: 'codex-cli', unsupportedHarnesses: ['claude-code', 'gemini-cli', 'pi-cli', 'grok-build', ANTIGRAVITY_CLI_FRAMEWORK],
@@ -42,7 +44,7 @@ export class OriginNativeCanaryLane {
       if (!this.closed) { this.timer = setTimeout(() => { this.timer = undefined; void cycle(); }, this.intervalMs); this.timer.unref(); }
     };
     this.result = { ...this.result, reason: 'native-canary-startup-cooldown' };
-    this.timer = setTimeout(() => { this.timer = undefined; void cycle(); }, 60_000);
+    this.timer = setTimeout(() => { this.timer = undefined; void cycle(); }, this.startupDelayMs);
     this.timer.unref();
   }
   run(): Promise<void> {

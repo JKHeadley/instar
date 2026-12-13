@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "slug": "runtime-proof-no-live-canary",
+  "sessionId": "4dc59c53-b882-4c8d-97e7-d81526c2e82f",
+  "timestamp": "2026-12-12T20:28:07.000Z",
+  "artifactPath": "upgrades/side-effects/runtime-proof-no-live-canary.md",
+  "artifactSha256": "99cfa830cc8d2a8d62dad8a0e860e7336eaf738d8386fc5028ae92995f0b43d1",
+  "sideEffectsPath": "upgrades/side-effects/runtime-proof-no-live-canary.md",
+  "eli16Path": "upgrades/eli16/runtime-proof-no-live-canary.md",
+  "coveredFiles": [
+    "docs/STANDARDS-REGISTRY.md",
+    "docs/audits/runtime-proof-no-live-canary-building-2026-12-12.json",
+    "docs/specs/reports/runtime-proof-no-live-canary-building-review-2026-12-12.md",
+    "docs/standards-registry-area-audits.json",
+    "upgrades/eli16/runtime-proof-no-live-canary.md",
+    "upgrades/next/runtime-proof-no-live-canary.md",
+    "upgrades/side-effects/runtime-proof-no-live-canary.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Registry text and review records only; no behaviour changes. Six lines the owner approved on 30 November 2026 are carried onto current main; the Rule line differs in four listed places (ruled by the Chief of Staff: correct it to the time on file and name every changed word; the owner reviews it afresh). Two independent readers concurred; their fixes are in the side-effects file.",
+  "secondPass": true,
+  "reviewerConcurred": true
+}

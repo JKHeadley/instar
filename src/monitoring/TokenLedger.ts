@@ -13,6 +13,7 @@
  * observes. Routes expose summaries to the dashboard.
  */
 import Database from 'better-sqlite3';
+import { timedSync } from './timedSync.js';
 import { registerSqliteHandle } from '../core/SqliteRegistry.js';
 import type { Database as BetterSqliteDatabase } from 'better-sqlite3';
 import fs from 'node:fs';
@@ -1034,6 +1035,10 @@ export class TokenLedger {
    * If the inode changed (rotation/replacement), starts from offset 0.
    */
   ingestFile(filePath: string): IngestFileResult {
+    return timedSync('TokenLedger.ingestFile', () => this.ingestFileUntimed(filePath));
+  }
+
+  private ingestFileUntimed(filePath: string): IngestFileResult {
     let stat: fs.Stats;
     try {
       stat = fs.statSync(filePath);

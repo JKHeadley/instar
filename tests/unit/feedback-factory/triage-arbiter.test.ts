@@ -79,6 +79,12 @@ describe('FeedbackTriageArbiter contract', () => {
     // A gpt-6.2-astra authority answered by gpt-6-astra is a resolved-model mismatch.
     await expect(new FeedbackTriageArbiter(provider(answer, 'gpt-6-astra')).decideBatch(a62, [packet('c1')])).rejects.toMatchObject({ check: 'resolved-model-mismatch' });
   });
+  it('an authority bound to gpt-6.3-astra is accepted and runs pinned to that exact id', async () => {
+    const answer = (prompt: string) => JSON.stringify({ decisions: [] , _p: prompt.length });
+    const a63 = { ...authority, modelFamily: 'gpt-6.3-astra' };
+    expect(() => new FeedbackTriageArbiter(provider(answer, 'gpt-6.3-astra')).checkAuthority(a63)).not.toThrow();
+    await expect(new FeedbackTriageArbiter(provider(answer, 'gpt-6.2-astra')).decideBatch(a63, [packet('c1')])).rejects.toMatchObject({ check: 'resolved-model-mismatch' });
+  });
   it('a batch outside the registered envelope is refused', async () => {
     const p = provider(() => '');
     await expect(new FeedbackTriageArbiter(p).decideBatch({ ...authority, maxBatch: 1 }, [packet('c1'), packet('c2')])).rejects.toMatchObject({ check: 'batch-envelope' });

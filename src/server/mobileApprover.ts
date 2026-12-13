@@ -21,16 +21,17 @@ export interface ApproverState {
   lastPresence?: { at: number; deviceId: string };
   /** §3.3: first-approver claim starts on this machine (the last 24 hours), so a restart doesn't reset the limit. */
   claimStarts?: number[];
-  /** §6: hashes of approval keys whose device the owner removed. A retired key never approves again, here or (once
-   *  heard) on any other machine, even though the record still lists it until an approver signs its revoke-key. */
+  /** Local fast-path copies of owner-signed approver tombstones. The signed owner record is authoritative across hosts. */
   retired?: string[];
 }
 
 const STATE_FILE = 'mobile-approver-state.json';
-const RETIRED_PER_REPLY = 20;
-const RETIRED_TOTAL_CAP = 10_000;
 function retiredIn(stateDir: string, presenceKey: string): boolean {
-  return (readApproverState(stateDir).retired ?? []).includes(keyHashOf(presenceKey));
+  const hash = keyHashOf(presenceKey);
+  const signed = ownerRecordRouteDeps()?.store.state();
+  // Tombstones remain authoritative even while another record conflict holds enrollment. Otherwise a
+  // contested replica could fall back to its legacy kept list and revive the retired approval.
+  return (readApproverState(stateDir).retired ?? []).includes(hash) || !!signed?.retiredApproverHashes.includes(hash);
 }
 const stateCache = new Map<string, ApproverState>();
 
@@ -281,17 +282,7 @@ export function retireApprovalKey(stateDir: string, presenceKey: string): void {
   if ((s.retired ?? []).includes(h)) return;
   writeApproverState(stateDir, { ...s, retired: [...(s.retired ?? []), h] }); // never evicted: this list denies
 }
-/** Retired key hashes another machine reported: merged in, never removed. */
-export function mergeRetiredKeys(stateDir: string, hashes: string[]): number {
-  const s = readApproverState(stateDir);
-  const have = new Set(s.retired ?? []);
-  // Taken in a few at a time per reply and never evicted (a flood could otherwise push a real retirement out); past
-  // the total cap more are refused, which can only leave a device approving that another machine retired (reported).
-  const fresh = hashes.filter((h) => typeof h === 'string' && /^[0-9a-f]{64}$/.test(h) && !have.has(h)).slice(0, RETIRED_PER_REPLY);
-  if (fresh.length === 0) return 0;
-  const room = Math.max(0, RETIRED_TOTAL_CAP - (s.retired ?? []).length);
-  if (room === 0) throw new Error('retired-key list full');
-  writeApproverState(stateDir, { ...s, retired: [...(s.retired ?? []), ...fresh.slice(0, room)] });
-  return fresh.length;
+export function retiredKeyHashes(stateDir: string): string[] {
+  const signed = ownerRecordRouteDeps()?.store.state();
+  return [...new Set([...(readApproverState(stateDir).retired ?? []), ...(signed?.retiredApproverHashes ?? [])])].sort();
 }
-export function retiredKeyHashes(stateDir: string): string[] { return readApproverState(stateDir).retired ?? []; }

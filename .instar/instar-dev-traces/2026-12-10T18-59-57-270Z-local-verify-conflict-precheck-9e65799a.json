@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "slug": "local-verify-conflict-precheck",
+  "sessionId": "109ff6b2-130d-4965-a4fa-72fdb6d0e9ed",
+  "timestamp": "2026-12-10T18:59:57.270Z",
+  "artifactPath": "upgrades/side-effects/local-verify-conflict-precheck.md",
+  "artifactSha256": "06a9d7d71b9b4ff77cd22f24cba72cc28969968df033829c2e49bf3a87ea7d2b",
+  "coveredFiles": [
+    "docs/specs/local-verify-conflict-precheck.eli16.md",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/serviceSeams.ts",
+    "src/localVerify/waitingList.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "upgrades/next/local-verify-conflict-precheck.md",
+    "upgrades/side-effects/local-verify-conflict-precheck.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Narrow, reversible queue correction within the existing Local Verify authority; one independent harm-only review round.",
+  "eli16Path": "docs/specs/local-verify-conflict-precheck.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/local-verify-conflict-precheck.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

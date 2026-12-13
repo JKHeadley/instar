@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "reader-proof-unknown-count",
+  "sessionId": "53a46c00-0e90-438e-bb03-ae4a75145a3f",
+  "timestamp": "2026-12-10T19:37:44.083Z",
+  "artifactPath": "upgrades/side-effects/reader-proof-unknown-count.md",
+  "artifactSha256": "327d9d96b17ece40eebf50e02917d847b6c923eb9471adf9576a391a42dd0965",
+  "coveredFiles": [
+    "src/users/MemoryInboundTracker.ts",
+    "src/users/MemoryPrivacy.ts",
+    "tests/unit/memory-inbound-tracker.test.ts",
+    "tests/unit/memory-privacy.test.ts",
+    "upgrades/next/reader-proof-unknown-count.md",
+    "upgrades/side-effects/reader-proof-unknown-count.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tier 1: in a non-Telegram shared place, an unknown reader count cleared the sole-reader proof on every inbound, so a message with no verified sender retired every owner-audience session in the place (Chief 52876fac, CMT-2851; Laptop 6 Dec). Now an unknown count clears it only for a verified non-owner sender (resolved or not); an expired proof is not reported as a change; one log line names trigger, place kind and sender class, never an id. Known counts other than one, Telegram paths and the multi-person flip are unchanged. Checked by unit tests on both sides (no verified sender keeps the proof; resolved and unresolved non-owner senders clear it; count 2 clears it; fresh vs expired proof drop) and non-author review 85a943c7 then re-check 56455128. No config or credential.",
+  "eli16Path": "upgrades/next/reader-proof-unknown-count.md",
+  "sideEffectsPath": "upgrades/side-effects/reader-proof-unknown-count.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

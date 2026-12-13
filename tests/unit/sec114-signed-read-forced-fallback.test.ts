@@ -116,7 +116,7 @@ describe('SEC-114: no forced bearer fallback to a peer once seen at a serving ve
   it('every signedThenBearer caller in the routes passes the version floor and a refusal reporter', () => {
     const src = fs.readFileSync(path.join(__dirname, '../../src/server/routes.ts'), 'utf8');
     const calls = src.split('signedThenBearer<').slice(1);
-    expect(calls.length).toBe(3);
+    expect(calls.length).toBe(5); // 3 + the two pool account-list reads (pool-account-view-signed-read)
     for (const c of calls) {
       const head = c.slice(0, 600);
       expect(head).toContain('versionFloor: versionFloorOf(');

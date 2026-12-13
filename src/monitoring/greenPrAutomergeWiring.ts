@@ -108,7 +108,7 @@ export const GH_PR_JSON_FIELDS: readonly string[] = [
 
 /** The `refetchPr` projection (act-time pre-arm gate + armed-episode reconciliation read). */
 export const REFETCH_PR_JSON_FIELDS: readonly string[] = [
-  'title', 'labels', 'isDraft', 'headRefOid', 'state', 'mergeCommit', 'autoMergeRequest',
+  'title', 'labels', 'isDraft', 'headRefOid', 'baseRefOid', 'baseRefName', 'state', 'mergeCommit', 'autoMergeRequest',
   // Belt-and-braces for the watcher's nudge of a verified PR listed as UNKNOWN: a direct
   // read makes GitHub compute mergeability; requesting the field makes that explicit.
   'mergeable',
@@ -119,9 +119,13 @@ export const AGENT_STOP_PR_JSON_FIELDS: readonly string[] = [
   'number', 'body', 'state', 'mergedAt', 'baseRefName', 'mergeCommit',
 ];
 
-/** The `listOpenPrs` projection: the keys of every row the paged listing (greenPrOpenPrList) returns. */
+/**
+ * The `listOpenPrs` projection: the keys of every row the paged listing (greenPrOpenPrList) returns,
+ * in order. `baseRefOid` follows `baseRefName`: the paged listing refuses a node without a base
+ * commit, so every listed row carries it (ghRowFromGraphqlPr omits it only for a partial node).
+ */
 export const LIST_PR_JSON_FIELDS: readonly string[] = [
-  'number', 'title', 'labels', 'isDraft', 'headRefName', 'headRefOid', 'baseRefName', 'mergeable',
+  'number', 'title', 'labels', 'isDraft', 'headRefName', 'headRefOid', 'baseRefName', 'baseRefOid', 'mergeable',
   'statusCheckRollup', 'autoMergeRequest', 'reviewDecision', 'createdAt',
   // merge-line-author-eligibility: ownership by author on a same-repo head.
   'author', 'isCrossRepository',
@@ -377,12 +381,24 @@ export function buildGreenPrDeps(opts: GreenPrWiringOpts, latches: GuardLatchSto
       // checks got HTTP 502 from GitHub once enough PRs were open. Rows keep the `gh pr list`
       // shape (LIST_PR_JSON_FIELDS), including autoMergeRequest so gather() still skips an
       // already-armed PR for free. A failed page throws and feeds the tick-failed breaker.
-      const rows = await listOpenPrRowsPaged(exec, opts.repo);
+      // Every page is read (no first-100 cutoff); the `list-read` line records each complete
+      // listing's cost so a growing open-PR count is visible before it nears the page cap.
+      const rows = await listOpenPrRowsPaged(exec, opts.repo, (s) => audit({
+        kind: 'green-pr-automerge', event: 'list-read', pages: s.pages, prs: s.prsSeen, authored: s.authored, duplicates: s.duplicates,
+      }));
       return rows.map(mapPr);
     },
     refetchHandoffPr: async (pr) => {
       const row = await readHandoffPrRow(exec, opts.repo, pr);
       return row ? mapPr(row) : null;
+    },
+    readMainHead: async () => {
+      const r = await exec(['api', `repos/${opts.repo}/git/ref/heads/main`]);
+      if (r.code !== 0) return null;
+      try {
+        const sha = JSON.parse(r.stdout)?.object?.sha;
+        return typeof sha === 'string' && /^[0-9a-f]{40}$/i.test(sha) ? sha : null;
+      } catch { /* @silent-fallback-ok: unreadable live main refuses a proof-bearing handoff */ return null; }
     },
     codeOwnedPaths: async (pr: PrSummary): Promise<CodeOwnedPathsVerdict> => {
       // CODEOWNERS is read at runtime from the PR's base branch on GitHub (the copy GitHub
@@ -474,6 +490,8 @@ export function buildGreenPrDeps(opts: GreenPrWiringOpts, latches: GuardLatchSto
           labels: Array.isArray(j.labels) ? j.labels.map((l: { name?: string }) => l.name ?? '') : [],
           isDraft: !!j.isDraft,
           headRefOid: String(j.headRefOid ?? ''),
+          baseRefOid: typeof j.baseRefOid === 'string' ? j.baseRefOid : undefined,
+          baseRefName: typeof j.baseRefName === 'string' ? j.baseRefName : undefined,
           state: String(j.state ?? 'UNKNOWN'),
           mergeCommitOid: mergeOid != null ? String(mergeOid) : null,
           autoMergeRequest: amr,
@@ -525,15 +543,29 @@ export function buildGreenPrDeps(opts: GreenPrWiringOpts, latches: GuardLatchSto
       if (view.code !== 0) return false;
       let title = '';
       try { title = String(JSON.parse(view.stdout).title ?? ''); } catch { /* @silent-fallback-ok: green-pr-automerge fail-safe — skip/refuse, never over-merge; safe-merge is the act-time authority */ return false; }
-      if (title.trim().toLowerCase().startsWith('[hold')) return true; // already held
+      if (title.trim().toLowerCase().startsWith('[hold')) return true; // already held: this call added nothing
       const safeReason = reason.replace(/[\]\n\r]/g, ' ').slice(0, 80);
-      const newTitle = `[HOLD: ${safeReason || 'held'}] ${title}`.slice(0, 256);
+      const marker = `[HOLD: ${safeReason || 'held'}] `;
+      const newTitle = `${marker}${title}`.slice(0, 256);
       // REST, not `gh pr edit`: `gh pr edit` also queries organization and team
       // fields, which need the read:org scope this agent's token does not carry,
       // so every hold failed with 502 (5 Dec 2026, #4288). The REST pull-request
       // update needs only the repo scope. `-f` sends the title as a literal string.
       const edit = await exec(['api', '-X', 'PATCH', `repos/${opts.repo}/pulls/${pr}`, '-f', `title=${newTitle}`]);
-      return edit.code === 0;
+      // The exact prefix this call added, so the hold that added it can remove exactly that.
+      return edit.code === 0 ? marker : false;
+    },
+    removeHoldMarker: async (pr: number, marker: string) => {
+      // Remove exactly the prefix a hold added; a title that no longer starts with it (a person
+      // edited or removed it, or put their own marker first) is left as it is.
+      const view = await exec(['pr', 'view', String(pr), '--repo', opts.repo, '--json', 'title']);
+      if (view.code !== 0) return 'failed';
+      let title = '';
+      try { title = String(JSON.parse(view.stdout).title ?? ''); } catch { /* @silent-fallback-ok: unreadable title — report failed, never guess an edit */ return 'failed'; }
+      const stripped = stripHoldMarker(title, marker);
+      if (stripped === null) return 'absent';
+      const edit = await exec(['api', '-X', 'PATCH', `repos/${opts.repo}/pulls/${pr}`, '-f', `title=${stripped}`]);
+      return edit.code === 0 ? 'removed' : 'failed';
     },
     runner,
     latches,
@@ -543,6 +575,16 @@ export function buildGreenPrDeps(opts: GreenPrWiringOpts, latches: GuardLatchSto
     saveState,
     now,
   };
+}
+
+/**
+ * The title with exactly `marker` (a `[HOLD: …] ` prefix a hold added) taken off the front, or
+ * null when the title does not start with it: then the marker is gone already or is not ours. Pure.
+ */
+export function stripHoldMarker(title: string, marker: string): string | null {
+  if (!marker || !title.startsWith(marker)) return null;
+  const rest = title.slice(marker.length);
+  return rest.trim() ? rest : null; // never write an empty title
 }
 
 export function mapPr(row: Record<string, unknown>): PrSummary {

@@ -65,8 +65,8 @@ describeMaybe('Session Lifecycle (integration)', () => {
     expect(session.status).toBe('running');
     expect(session.tmuxSession).toContain(TMUX_PREFIX);
 
-    // Give tmux a moment to start
-    await new Promise(r => setTimeout(r, 500));
+    // Wait for tmux to report the session alive (no fixed sleep: it is late under load)
+    await waitFor(() => sm.isSessionAlive(session.tmuxSession), 10_000);
 
     // Session should be alive
     expect(sm.isSessionAlive(session.tmuxSession)).toBe(true);
@@ -83,7 +83,7 @@ describeMaybe('Session Lifecycle (integration)', () => {
       prompt: 'echo hello',
     });
 
-    await new Promise(r => setTimeout(r, 1000));
+    await waitFor(() => (sm.captureOutput(session.tmuxSession) ?? '').includes('Mock Claude session started'), 10_000);
 
     const output = sm.captureOutput(session.tmuxSession);
     expect(output).not.toBeNull();
@@ -117,14 +117,14 @@ describeMaybe('Session Lifecycle (integration)', () => {
       prompt: 'sleep 60', // Would run forever
     });
 
-    await new Promise(r => setTimeout(r, 500));
+    await waitFor(() => sm.isSessionAlive(session.tmuxSession), 10_000);
     expect(sm.isSessionAlive(session.tmuxSession)).toBe(true);
 
     const killed = sm.killSession(session.id);
     expect(killed).toBe(true);
 
-    // Give tmux a moment to clean up
-    await new Promise(r => setTimeout(r, 200));
+    // Wait for tmux to finish cleaning up
+    await waitFor(() => !sm.isSessionAlive(session.tmuxSession), 10_000);
     expect(sm.isSessionAlive(session.tmuxSession)).toBe(false);
 
     const saved = project.state.getSession(session.id);

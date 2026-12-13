@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "slug": "local-pr-stale-base-retire",
+  "sessionId": "36724caa-de4b-4fba-bd2a-49aec45e4311",
+  "timestamp": "2026-12-13T01:42:05.916Z",
+  "artifactPath": "upgrades/side-effects/local-pr-stale-base-retire.md",
+  "artifactSha256": "d5b3df9a422f6ecf27d95784d3314065194a677305d2beeb54aebb595bf7e9db",
+  "specPath": "docs/specs/local-verify-stale-run-retire.md",
+  "coveredFiles": [
+    "docs/specs/local-verify-stale-run-retire.md",
+    "src/data/awareness/local-verify-cancel-run.md",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/localVerifyRoutes.ts",
+    "src/localVerify/staleRunRetire.ts",
+    "tests/e2e/local-verify-stale-run-retire-lifecycle.test.ts",
+    "tests/integration/local-verify-cancel-run-route.test.ts",
+    "tests/integration/local-verify-routes.test.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "tests/unit/localVerify/staleRunRetire.test.ts",
+    "upgrades/eli16/local-pr-stale-base-retire.md",
+    "upgrades/next/local-pr-stale-base-retire.md",
+    "upgrades/side-effects/local-pr-stale-base-retire.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Adds an owner-authorized cancellation action and changes local run lifecycle.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

@@ -604,8 +604,9 @@ describe('lint-dev-agent-dark-gate', () => {
       // The default-on subscriptionPool.wallRescue block above it (+9 lines,
       // `enabled: true`, no dark-gate row) shifts it down. Attribution adds
       // seven more lines, without a new enabled:false row: 2202 + 7 = 2209,
-      // then +13 for the promiseReview block.
-      '2269': 'subscriptionPool.assistedRelogin.enabled',
+      // then +13 for the promiseReview block, then +1 for
+      // topicProfiles.proposalConfirmTtlMs (#4222) above it.
+      '2270': 'subscriptionPool.assistedRelogin.enabled',
     };
     const actual = attributeRealConfigDefaults();
     expect(actual).toEqual(EXPECTED);

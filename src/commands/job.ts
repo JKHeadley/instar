@@ -133,7 +133,8 @@ export async function jobHistory(
   const config = loadConfig();
   ensureStateDir(config.stateDir);
 
-  const history = new JobRunHistory(config.stateDir);
+  // skipCompaction: a rewrite from this process replaces the ledger under the running server and loses rows it appends meanwhile.
+  const history = new JobRunHistory(config.stateDir, { skipCompaction: true });
   const limit = options.limit ?? 10;
 
   const { runs, total } = history.query({ slug, limit: limit * 2 }); // over-fetch for handoff filter
@@ -183,7 +184,8 @@ export async function jobContinuity(slug: string): Promise<void> {
   const config = loadConfig();
   ensureStateDir(config.stateDir);
 
-  const history = new JobRunHistory(config.stateDir);
+  // skipCompaction: a rewrite from this process replaces the ledger under the running server and loses rows it appends meanwhile.
+  const history = new JobRunHistory(config.stateDir, { skipCompaction: true });
   const handoff = history.getLastHandoff(slug);
 
   if (!handoff) {
@@ -223,7 +225,8 @@ export async function jobHandoff(
   const config = loadConfig();
   ensureStateDir(config.stateDir);
 
-  const history = new JobRunHistory(config.stateDir);
+  // skipCompaction: a rewrite from this process replaces the ledger under the running server and loses rows it appends meanwhile.
+  const history = new JobRunHistory(config.stateDir, { skipCompaction: true });
 
   // Parse state snapshot if provided
   let stateSnapshot: Record<string, unknown> | undefined;

@@ -1410,7 +1410,7 @@ export class PresenceProxy {
       state.tier1FiredAt = Date.now();
       this.persistState(topicId, state);
       const remainingToTier2 = this.tier2DelayMs - (Date.now() - state.userMessageAt);
-      if (remainingToTier2 > 0) this.scheduleTier(topicId, 2, remainingToTier2);
+      this.scheduleTier(topicId, 2, Math.max(0, remainingToTier2)); // a late check still schedules the next tier
       console.log(
         `[PresenceProxy] Tier 1 suppressed for topic ${topicId} — agent acked since user message (post-ack); Tier 2 still scheduled for stall detection.`,
       );
@@ -1429,7 +1429,7 @@ export class PresenceProxy {
       state.tier1FiredAt = Date.now();
       this.persistState(topicId, state);
       const remainingToTier2 = this.tier2DelayMs - (Date.now() - state.userMessageAt);
-      if (remainingToTier2 > 0) this.scheduleTier(topicId, 2, remainingToTier2);
+      this.scheduleTier(topicId, 2, Math.max(0, remainingToTier2)); // a late check still schedules the next tier
       return;
     }
 
@@ -1477,10 +1477,10 @@ export class PresenceProxy {
     // Schedule Tier 2 — re-check cancelled after async sendProxyMessage
     // (agent may have responded while we were sending the tier 1 message)
     if (state.cancelled) return;
+    // Past the Tier 2 mark already (this check ran late: a busy or just-woken
+    // machine) still schedules Tier 2, at once. Skipping it ended the watch silently.
     const remainingToTier2 = this.tier2DelayMs - (Date.now() - state.userMessageAt);
-    if (remainingToTier2 > 0) {
-      this.scheduleTier(topicId, 2, remainingToTier2);
-    }
+    this.scheduleTier(topicId, 2, Math.max(0, remainingToTier2));
   }
 
   // ─── Tier 2: Progress Report ───────────────────────────────────────────
@@ -1554,7 +1554,7 @@ export class PresenceProxy {
       state.tier2FiredAt = Date.now();
       this.persistState(topicId, state);
       const remainingToTier3 = this.tier3DelayMs - (Date.now() - state.userMessageAt);
-      if (remainingToTier3 > 0) this.scheduleTier(topicId, 3, remainingToTier3);
+      this.scheduleTier(topicId, 3, Math.max(0, remainingToTier3)); // a late check still schedules the next tier
       return;
     }
 
@@ -1598,10 +1598,9 @@ export class PresenceProxy {
 
     // Schedule Tier 3 — re-check cancelled after async sendProxyMessage
     if (state.cancelled) return;
+    // Same as Tier 2: a late Tier 2 still schedules Tier 3, at once.
     const remainingToTier3 = this.tier3DelayMs - (Date.now() - state.userMessageAt);
-    if (remainingToTier3 > 0) {
-      this.scheduleTier(topicId, 3, remainingToTier3);
-    }
+    this.scheduleTier(topicId, 3, Math.max(0, remainingToTier3));
   }
 
   // ─── Tier 3: Stall Assessment ──────────────────────────────────────────

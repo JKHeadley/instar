@@ -1,5 +1,5 @@
 /** Identified, ephemeral confirmation controls. Prose never grants consent.
- * Governed by profile-confirmation-clarity: only exact yes + a delivered reply id.
+ * Only a single affirmative word + a delivered reply id grants consent.
  */
 import { randomBytes } from 'node:crypto';
 import type { ProfilePatchInput } from './topicProfileValidation.js';
@@ -28,16 +28,31 @@ const canonical = (v: unknown): string => {
   return JSON.stringify(v);
 };
 
+/** One unqualified affirmative word; capitalization from a phone is immaterial. */
+export function isExactProfileApproval(text: string): boolean {
+  return /^yes$/i.test(text.trim());
+}
+
+/** The batch control word: only valid as a native reply to a delivered "Which change do you mean?"
+ * list, and it covers only the requests that list named. A plain "yes" never batches. */
+export function isBatchProfileApproval(text: string): boolean {
+  return /^yes(?: to)? all$/i.test(text.trim().replace(/\s+/g, ' '));
+}
+
+/** A delivered clarification and the exact requests it showed, in the order shown. */
+interface ShownList { messageId: number; shownAt: number; items: Array<{ id: string; summary: string }> }
+
 export class ProfileProposalRequests {
   private requests = new Map<string, Stored>();
   private sends = new Map<string, number[]>();
   private replies = new Map<string, { at: number; complete: boolean; promise: Promise<ProposalReply> }>();
+  private shown = new Map<string, ShownList[]>();
   private readonly now: () => number;
   constructor(private readonly options: {
     now?: () => number; ttlMs?: () => number; maxSends?: number; windowMs?: number;
     receiptWaitMs?: number;
   } = {}) { this.now = options.now ?? Date.now; }
-  private ttl(): number { return this.options.ttlMs?.() ?? 300_000; }
+  private ttl(): number { return this.options.ttlMs?.() ?? 1_800_000; }
   private snapshot(r: Stored): ProfileProposal {
     const { attempts: _attempts, ordinal: _ordinal, ...p } = r;
     return copy(p);
@@ -46,9 +61,18 @@ export class ProfileProposalRequests {
     const now = this.now();
     for (const [id, r] of this.requests) if (now - r.armedAt > this.ttl()) {
       for (const a of r.attempts.values()) a.finish();
-      this.requests.delete(id);
+      r.attempts.clear();
+      // Keep the delivered receipt briefly after expiry so an exact native
+      // reply gets an honest expiry answer. It confers no write authority.
+      if (!r.receipts.length || now - r.armedAt > this.ttl() * 2) this.requests.delete(id);
     }
-    for (const [id, r] of this.replies) if (r.complete && now - r.at > this.ttl()) this.replies.delete(id);
+    // Keep the committed inbound result as long as its receipt tombstone, so
+    // late redelivery reports the original outcome rather than rewriting history.
+    for (const [id, r] of this.replies) if (r.complete && now - r.at > this.ttl() * 2) this.replies.delete(id);
+    for (const [topic, lists] of this.shown) {
+      const kept = lists.filter(l => now - l.shownAt <= this.ttl() * 2);
+      if (kept.length) this.shown.set(topic, kept); else this.shown.delete(topic);
+    }
     for (const [topic, times] of this.sends) {
       const kept = times.filter(t => now - t < (this.options.windowMs ?? 600_000));
       if (kept.length) this.sends.set(topic, kept); else this.sends.delete(topic);
@@ -88,7 +112,9 @@ export class ProfileProposalRequests {
   private attempt(r: Stored, created: boolean): ProposalSend {
     if (!this.reserveNotice(r.source)) return { ok: false, reason: 'send-budget' };
     const ordinal = ++r.ordinal;
-    const text = `${ordinal > 1 ? `Reminder ${ordinal}.\n` : ''}${r.core}\nRequest ${r.id}.\nReply to this message with yes.`;
+    const remainingMs = r.armedAt + this.ttl() - this.now();
+    const timeLeft = remainingMs < 60_000 ? 'less than a minute' : `about ${Math.ceil(remainingMs / 60_000)} minutes`;
+    const text = `${ordinal > 1 ? `Reminder ${ordinal}.\n` : ''}${r.core}\nRequest ${r.id}.\nReply Yes to this message to make the change above. If you do not approve it, today's setting stays. This question expires in ${timeLeft}.`;
     let finish!: () => void;
     const done = new Promise<void>(resolve => { finish = resolve; });
     const id = randomBytes(12).toString('hex');
@@ -129,8 +155,9 @@ export class ProfileProposalRequests {
   }
   /** Reserve before any await. The cached result excludes acknowledgment delivery. */
   reply(source: string, input: { text: string; messageId: number; replyTo: number; forwarded: boolean },
-    apply: (p: ProfileProposal) => Promise<ProfileWriteResult>): Promise<ProposalReply> {
-    if (input.forwarded || input.text.trim() !== 'yes' || !Number.isSafeInteger(input.messageId) || input.messageId <= 0 || !Number.isSafeInteger(input.replyTo) || input.replyTo <= 0) return Promise.resolve({ matched: false, reason: 'not-exact-consent' });
+    apply: (p: ProfileProposal) => Promise<ProfileWriteResult>,
+    eligible?: (p: ProfileProposal) => boolean): Promise<ProposalReply> {
+    if (input.forwarded || !isExactProfileApproval(input.text) || !Number.isSafeInteger(input.messageId) || input.messageId <= 0 || !Number.isSafeInteger(input.replyTo) || input.replyTo <= 0) return Promise.resolve({ matched: false, reason: 'not-exact-consent' });
     this.cleanup();
     const key = `${source}:${input.messageId}`;
     const old = this.replies.get(key);
@@ -144,16 +171,84 @@ export class ProfileProposalRequests {
       } };
       r ??= find();
       if (!r) return { matched: false, reason: 'unknown-request' };
-      if (r.consumed || this.now() - r.armedAt > this.ttl() || input.messageId <= input.replyTo) return {
+      if (this.now() - r.armedAt > this.ttl()) return {
+        matched: true, reason: 'expired-request', result: { ok: false,
+          reply: r.consumed
+            ? 'That confirmation question expired. This reply made no additional change. Check the current settings if you need to confirm the earlier result.'
+            : 'That confirmation question expired. This reply made no change. Please ask me to send a fresh question.',
+          refusal: { reason: 'expired-request' } },
+      };
+      if (r.consumed || input.messageId <= input.replyTo) return {
         matched: true, reason: 'inactive-request', result: { ok: false,
           reply: 'I did not apply a profile change from this reply. Ask me for a fresh question if needed.', refusal: { reason: 'inactive-request' } },
       };
+      if (eligible && !eligible(this.snapshot(r))) return { matched: true, reason: 'ineligible-owner', result: {
+        ok: false, reply: 'I did not make that change because this reply was not authorized for the question.',
+        refusal: { reason: 'ineligible-owner' },
+      } };
       r.consumed = true;
       return { matched: true, result: await apply(this.snapshot(r)) };
     }).catch((): ProposalReply => ({ matched: true, reason: 'write-failed', result: {
       ok: false, reply: 'I could not confirm that this change was saved. Ask me to check the current settings before trying again.',
       refusal: { reason: 'write-failed' },
     } }));
+    const entry = { at: this.now(), complete: false, promise };
+    this.replies.set(key, entry);
+    void promise.then(() => { entry.complete = true; });
+    return promise;
+  }
+  /** Record a delivered clarification that listed these requests. It grants nothing by itself:
+   * it only bounds which requests a later "yes to all" reply to THIS message may name. */
+  recordShownList(source: string, messageId: number, items: Array<{ id: string; summary: string }>): void {
+    if (!Number.isSafeInteger(messageId) || messageId <= 0 || items.length < 2) return;
+    this.cleanup();
+    const lists = this.shown.get(source) ?? [];
+    lists.push({ messageId, shownAt: this.now(), items: items.map(i => ({ id: i.id, summary: i.summary })) });
+    this.shown.set(source, lists);
+  }
+  /** "yes to all" as a native reply to a delivered list: each listed request is still checked and
+   * applied one by one through the same apply callback, with its own result line. A request
+   * created after the list was shown is never named by it, so it is never applied. */
+  replyAll(source: string, input: { text: string; messageId: number; replyTo: number; forwarded: boolean },
+    apply: (p: ProfileProposal) => Promise<ProfileWriteResult>,
+    eligible: (p: ProfileProposal) => boolean, authorized: () => boolean): Promise<ProposalReply> {
+    if (input.forwarded || !isBatchProfileApproval(input.text) || !Number.isSafeInteger(input.messageId) || input.messageId <= 0 || !Number.isSafeInteger(input.replyTo) || input.replyTo <= 0) return Promise.resolve({ matched: false, reason: 'not-batch-consent' });
+    this.cleanup();
+    const list = (this.shown.get(source) ?? []).find(l => l.messageId === input.replyTo);
+    if (!list) return Promise.resolve({ matched: false, reason: 'unknown-list' });
+    const key = `${source}:${input.messageId}`;
+    const old = this.replies.get(key);
+    if (old) return old.promise;
+    const promise = Promise.resolve().then(async (): Promise<ProposalReply> => {
+      const refuse = (reason: string, reply: string): ProposalReply => ({ matched: true, reason, result: { ok: false, reply, refusal: { reason } } });
+      if (input.messageId <= input.replyTo) return refuse('inactive-request', 'I did not apply a profile change from this reply.');
+      let ok = false; let authorizedNow = false;
+      try { authorizedNow = authorized(); } catch { authorizedNow = false; /* @silent-fallback-ok: an unreadable owner binding fails closed: nothing is applied and the refusal is returned */ }
+      if (!authorizedNow) return refuse('ineligible-owner', 'I did not make any of these changes because this reply was not authorized for the question.');
+      const lines: string[] = [];
+      for (const item of list.items) {
+        const label = `${item.summary} Request ${item.id}.`;
+        const r = this.requests.get(item.id);
+        if (!r || r.source !== source || this.now() - r.armedAt > this.ttl()) {
+          lines.push(`${label} This question expired, so I did not make this change. Ask me for a fresh question if you still want it.`); continue;
+        }
+        if (r.consumed) { lines.push(`${label} This change was already answered, so this reply made no further change.`); continue; }
+        let canApply = false;
+        try { canApply = eligible(this.snapshot(r)); } catch { canApply = false; /* @silent-fallback-ok: an unreadable eligibility check fails closed for this one request and is named in its result line */ }
+        if (!canApply) { lines.push(`${label} I did not make this change because this reply was not authorized for it.`); continue; }
+        r.consumed = true;
+        try {
+          const result = await apply(this.snapshot(r));
+          if (result.ok) ok = true;
+          lines.push(`${label} ${result.reply}`);
+        } catch (err) {
+          // @silent-fallback-ok: one failed write is named in its own line and logged; the others still run.
+          console.warn(`[topic-profile] batch confirmation write failed for ${item.id}: ${err instanceof Error ? err.message : String(err)}`);
+          lines.push(`${label} I could not confirm that this change was saved. Ask me to check the current settings before trying again.`);
+        }
+      }
+      return { matched: true, result: { ok, reply: lines.join('\n\n'), ...(ok ? {} : { refusal: { reason: 'batch-none-applied' } }) } };
+    });
     const entry = { at: this.now(), complete: false, promise };
     this.replies.set(key, entry);
     void promise.then(() => { entry.complete = true; });

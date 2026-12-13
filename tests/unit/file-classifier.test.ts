@@ -153,6 +153,8 @@ describe('FileClassifier', () => {
 
   describe('generated artifacts', () => {
     const generatedPaths = [
+      '.instar/state/boot-session-census',
+      '.instar/state/boot-session-census/1797063000000.json',
       'dist/bundle.js',
       'build/output.css',
       '.next/static/chunks/main.js',

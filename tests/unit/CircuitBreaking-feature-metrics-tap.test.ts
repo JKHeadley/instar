@@ -80,6 +80,31 @@ describe('CircuitBreakingIntelligenceProvider — feature metrics tap (Phase 1b)
     expect(JSON.stringify(recorded[0])).not.toContain('SECRET-PROMPT');
   });
 
+  it('a failure after the caller aborted its signal records timeout, not parse', async () => {
+    setFeatureMetricsRecorder(recorder);
+    const controller = new AbortController();
+    const inner: IntelligenceProvider = {
+      evaluate: async () => {
+        controller.abort(new Error('origin-stage-timeout'));
+        throw new Error('Codex exec-json aborted');
+      },
+    };
+    const p = new CircuitBreakingIntelligenceProvider(inner, fakeBreaker());
+    await expect(p.evaluate('x', { signal: controller.signal, attribution: { component: 'telegram-origin-recovery' } }))
+      .rejects.toThrow('Codex exec-json aborted');
+    expect(recorded[0]).toMatchObject({ feature: 'telegram-origin-recovery', outcome: 'error', errorClass: 'timeout' });
+  });
+
+  it('a genuine parse failure with a signal that was not aborted still records parse', async () => {
+    setFeatureMetricsRecorder(recorder);
+    const controller = new AbortController();
+    const inner: IntelligenceProvider = { evaluate: async () => { throw new Error('pi CLI returned an empty completion'); } };
+    const p = new CircuitBreakingIntelligenceProvider(inner, fakeBreaker());
+    await expect(p.evaluate('x', { signal: controller.signal, attribution: { component: 'telegram-origin-recovery' } })).rejects.toThrow();
+    expect(controller.signal.aborted).toBe(false);
+    expect(recorded[0]).toMatchObject({ feature: 'telegram-origin-recovery', outcome: 'error', errorClass: 'parse' });
+  });
+
   it('CMT-2289: a success row carries no error class', async () => {
     setFeatureMetricsRecorder(recorder);
     const p = new CircuitBreakingIntelligenceProvider({ evaluate: async () => 'ok' }, fakeBreaker());

@@ -2116,6 +2116,15 @@ ${argsXml}
         <key>INSTAR_SUPERVISED</key>
         <string>1</string>
     </dict>
+    <!-- Run the agent on the performance cores. Measured on a Mac Studio, a job
+         with no ProcessType ran at priority 20 on the efficiency cores, while local-verify runs
+         start as ProcessType Interactive jobs (localVerify/launchdSpawn.ts). On a
+         16-core Mac Studio a fixed CPU loop took 12.6 s on the efficiency cores and
+         1.2 s on the performance cores (2026-11-10), so the lead's own server starved
+         behind its own verify run (11 Dec 2026: health 8-34 s, two lifeline restarts).
+         Takes effect when launchd loads the job (login or reboot). -->
+    <key>ProcessType</key>
+    <string>Interactive</string>
     <key>ThrottleInterval</key>
     <integer>10</integer>
     <!-- Fork-bomb prevention belt (forkbomb-prevention-simple §D-CAP): an

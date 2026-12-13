@@ -25,14 +25,12 @@ let live: { store: OwnerRecordStore; sync: OwnerRecordSync | null } | null = nul
 /** Piece 3a: what the first-approver claim needs from this machine's record and mesh. */
 interface ClaimBase { stateDir: string; agentId: string; identity: MachineIdentityManager; selfMachineId: string | null; leaseHolder: (() => string | null) | null; splitBrain: (() => boolean) | null }
 let claimBase: ClaimBase | null = null;
-let approverFactsFn: (() => { unvouched: number; migratedAt?: string | null; retired?: string[] }) | null = null;
-let peerRetiredFn: ((hashes: string[]) => void) | null = null;
+let approverFactsFn: (() => { unvouched: number; migratedAt?: string | null }) | null = null;
 let peerMigrationsFn: ((earliest: string | null, allAnswered: boolean) => void) | null = null;
 let claimLiveFn: (() => boolean) | null = null;
 
 /** Piece 3a §3: the server tells the sync how many unvouched owner devices this machine has, and whether a claim is live. */
-export function setOwnerRecordApproverHooks(h: { approverFacts: () => { unvouched: number; migratedAt?: string | null; retired?: string[] }; claimLive: () => boolean; peerMigrations?: (earliest: string | null, allAnswered: boolean) => void; peerRetired?: (hashes: string[]) => void } | null): void {
-  peerRetiredFn = h?.peerRetired ?? null;
+export function setOwnerRecordApproverHooks(h: { approverFacts: () => { unvouched: number; migratedAt?: string | null }; claimLive: () => boolean; peerMigrations?: (earliest: string | null, allAnswered: boolean) => void } | null): void {
   approverFactsFn = h?.approverFacts ?? null;
   peerMigrationsFn = h?.peerMigrations ?? null;
   claimLiveFn = h?.claimLive ?? null;
@@ -201,7 +199,6 @@ export function startOwnerRecordSync(w: OwnerRecordSyncWiring): OwnerRecordSync 
     degradeFence: w.degradeFence,
     approverFacts: () => approverFactsFn?.() ?? { unvouched: 0 },
     onPeerMigrations: (earliest, allAnswered) => peerMigrationsFn?.(earliest, allAnswered),
-    onPeerRetired: (hashes) => peerRetiredFn?.(hashes),
     peerSince: (machineId) => { const t = Date.parse(String(w.identity.loadRegistry().machines?.[machineId]?.pairedAt ?? '')); return Number.isFinite(t) ? t : null; },
   });
   live.sync = sync;
@@ -228,7 +225,6 @@ export function resetOwnerRecordWiringForTests(): void {
   approverFactsFn = null;
   claimLiveFn = null;
   peerMigrationsFn = null;
-  peerRetiredFn = null;
 }
 
 /**

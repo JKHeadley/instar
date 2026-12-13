@@ -1,0 +1,33 @@
+{
+  "version": 3,
+  "slug": "merge-handoff-retry",
+  "sessionId": "fe333290-a31d-411a-ad40-ebfc450f858a",
+  "timestamp": "2026-12-10T16:28:28.573Z",
+  "artifactPath": "upgrades/side-effects/merge-handoff-retry.md",
+  "artifactSha256": "f24e4d5c915e51fabc26884571fcd8eceeb07168fb38abd3507b3e54521f8969",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/localVerifyWiring.ts",
+    "src/monitoring/GreenPrAutoMerger.ts",
+    "src/monitoring/MergeRunner.ts",
+    "tests/unit/localVerify/strandedGreenReoffer.test.ts",
+    "tests/unit/merge-runner.test.ts",
+    "upgrades/next/merge-handoff-retry.md",
+    "upgrades/side-effects/merge-handoff-retry.eli16.md",
+    "upgrades/side-effects/merge-handoff-retry.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "This reversible retry-only change makes one bounded attempt for a specific transient read failure and sends stale-base results through fresh verification; the existing merge watcher and safe-merge remain the only merge authority, with no persisted state.",
+  "eli16Path": "upgrades/side-effects/merge-handoff-retry.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/merge-handoff-retry.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "370389ce13f1",
+      "verified": true
+    }
+  }
+}

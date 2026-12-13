@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "origin-recovery-timeout-class",
+  "sessionId": "53a46c00-0e90-438e-bb03-ae4a75145a3f",
+  "timestamp": "2026-12-11T07:44:51.355Z",
+  "artifactPath": "upgrades/side-effects/origin-recovery-timeout-class.md",
+  "artifactSha256": "01baac768c0b0b00439a9eae2e435a9a47e9d1243086fc1849b3b9bb4c124fe7",
+  "coveredFiles": [
+    "src/core/CircuitBreakingIntelligenceProvider.ts",
+    "tests/unit/CircuitBreaking-feature-metrics-tap.test.ts",
+    "upgrades/next/origin-recovery-timeout-class.md",
+    "upgrades/side-effects/origin-recovery-timeout-class.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tier 1: Telegram origin-recovery diagnoses cut off by their 30 s cap were recorded in feature metrics as parse errors, because Codex rejects an aborted call with 'Codex exec-json aborted' and the classifier matches the word JSON. The metric row now records timeout when the caller's signal was aborted. Label only: thrown error, breaker, PromptGate backoff and the cap unchanged; no consumer acts on this label. Unit tests on both sides (aborted signal records timeout; live signal empty completion still records parse) and non-author review b1b87c5f. No credential. Patch-diff proof: restacked as e439c464 on main 4dc0b2f0; the diff of the 4 reviewed paths (index lines stripped) hashes sha256 ca40b1b814aa1349e19405a80212a63e3f392703abae64ce881a9bd7f065f992, equal to the reviewed staged patch, and all 4 blobs are byte-equal; Gap Fixes CONCUR b1b87c5f carries under Chief ac7e7261.",
+  "eli16Path": "upgrades/next/origin-recovery-timeout-class.md",
+  "sideEffectsPath": "upgrades/side-effects/origin-recovery-timeout-class.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

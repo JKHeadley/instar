@@ -51,7 +51,7 @@ describe('owned-repository routes', () => {
   const replica: OwnedRepoReplica = { repoId: 'c'.repeat(64), machineId: 'm_laptop', displayPath: '~/Projects/android', class: 'candidate', remotes: [], singleCopy: true, singleCopyCommitsBucket: 8, singleCopyBranchesBucket: 1, uncommitted: false, pastGrace: true, state: 'ok', gone: false };
 
   beforeAll(async () => {
-    userHome = fs.realpathSync(fs.mkdtempSync(path.join(os.homedir(), '.instar-test-repo-routes-')));
+    userHome = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'instar-test-repo-routes-')));
     const home = path.join(userHome, '.instar', 'agents', 'echo');
     const old = new Date(Date.now() - 3 * DAY);
     fs.mkdirSync(path.join(home, 'apps', 'instar-ios'), { recursive: true });
@@ -63,7 +63,7 @@ describe('owned-repository routes', () => {
     fs.writeFileSync(path.join(ios, 'App.swift'), 'x'); git(ios, ['add', '-A']); git(ios, ['commit', '-q', '-m', 'app'], old);
 
     registry = new OwnedRepoRegistry({
-      machineId: 'm_studio', machineName: () => 'Mac Studio', agentHome: home, userHome,
+      machineId: 'm_studio', machineName: () => 'Mac Studio', agentHome: home, userHome, tempRoots: [],
       stateFile: path.join(home, '.instar', 'state', 'owned-repos', 'm_studio.json'), git: readGit,
       roots: () => [], declaredRoots: () => [], otherAgentHomes: () => [],
     });
@@ -87,8 +87,11 @@ describe('owned-repository routes', () => {
   }, 60_000);
 
   afterAll(async () => {
-    await off.stop(); await on.stop();
-    SafeFsExecutor.safeRmSync(userHome, { recursive: true, force: true, operation: 'tests/integration/owned-repo-routes.test.ts' });
+    try {
+      await off?.stop(); await on?.stop();
+    } finally {
+      if (userHome) SafeFsExecutor.safeRmSync(userHome, { recursive: true, force: true, operation: 'tests/integration/owned-repo-routes.test.ts' });
+    }
   });
 
   it('503 when the registry is off, and the Needs-you model reads that as nothing waiting', async () => {

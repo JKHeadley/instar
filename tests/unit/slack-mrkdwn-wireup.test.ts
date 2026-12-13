@@ -160,6 +160,8 @@ describe('SlackAdapter → participant mentions', () => {
     usersFail?: string[];
     noBotField?: string[];
     membersDelayMs?: number;
+    /** The member read answers only once this settles (the lookup-timeout case holds it open). */
+    membersGate?: Promise<void>;
   } = {}) {
     const { adapter } = makeAdapter();
     const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
@@ -168,6 +170,7 @@ describe('SlackAdapter → participant mentions', () => {
         calls.push({ method, params });
         if (method === 'conversations.members') {
           if (opts.membersDelayMs) await new Promise((r) => setTimeout(r, opts.membersDelayMs));
+          if (opts.membersGate) await opts.membersGate;
           if (opts.members === 'fail') throw new Error('missing_scope');
           return { ok: true, members: opts.members ?? [HUMAN, BOT, LEFT] };
         }
@@ -217,11 +220,20 @@ describe('SlackAdapter → participant mentions', () => {
   });
 
   it('never holds a send past the lookup timeout', async () => {
-    const { adapter, posts } = makeParticipantAdapter({ membersDelayMs: 4000 });
-    const started = Date.now();
-    await adapter.sendToChannel('C123', `Thanks <@${HUMAN}>`);
-    expect(Date.now() - started).toBeLessThan(3500);
-    expect(posts()[0].params.text).toBe(`Thanks &lt;@${HUMAN}&gt;`);
+    // The member read stays unanswered until the send has finished, so the send can only complete
+    // through the 2.5 s lookup timeout: a send that waited for the lookup never finishes and the case
+    // times out. A wall-clock bound just above the timeout failed on loaded verifiers (3558-4357 ms
+    // against 3500, 26 Nov - 7 Dec) when the timer itself fired late, so the ceiling here only
+    // catches a timeout raised far past 2.5 s.
+    let release!: () => void;
+    const membersGate = new Promise<void>((resolve) => { release = resolve; });
+    const { adapter, posts } = makeParticipantAdapter({ membersGate });
+    try {
+      const started = Date.now();
+      await adapter.sendToChannel('C123', `Thanks <@${HUMAN}>`);
+      expect(Date.now() - started).toBeLessThan(8_000);
+      expect(posts()[0].params.text).toBe(`Thanks &lt;@${HUMAN}&gt;`);
+    } finally { release(); }
   }, 10_000);
 
   it('the explicit list still activates someone outside the conversation', async () => {

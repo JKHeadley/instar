@@ -74,6 +74,7 @@ vi.mock('node:child_process', () => {
 import { SessionManager } from '../../src/core/SessionManager.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import type { SessionManagerConfig } from '../../src/core/types.js';
+import { HEADLESS_STDIN_WRAPPER_SCRIPT } from '../../src/core/frameworkSessionLaunch.js';
 
 function findLastNewSessionCall(): string[] | undefined {
   const calls = capturedExecFileSyncCalls.filter(c => c.args[0] === 'new-session');
@@ -180,10 +181,14 @@ describe('SessionManager.spawnSession — Threadline A2A continuity flags (headl
     expect(args!.includes('--session-id')).toBe(false);
     expect(args!.includes('--resume')).toBe(false);
 
-    // The -p positional is still present and the prompt is the final argument.
+    // -p is still present and last; since CMT-169 the prompt arrives on stdin from a private file
+    // (the wrapper's $0), never as an argument.
     const dashPIdx = args!.indexOf('-p');
     expect(dashPIdx).toBeGreaterThan(-1);
-    expect(args![args!.length - 1]).toBe('job prompt');
+    expect(args![args!.length - 1]).toBe('-p');
+    expect(args!.includes('job prompt')).toBe(false);
+    const promptFile = args![args!.indexOf(HEADLESS_STDIN_WRAPPER_SCRIPT) + 1];
+    expect(fs.readFileSync(promptFile, 'utf8')).toBe('job prompt');
   });
 
   it('passes the uuid through verbatim (no normalization)', async () => {

@@ -1,37 +1,62 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, afterAll } from 'vitest';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { TreeGenerator } from '../../src/knowledge/TreeGenerator.js';
 import { SelfKnowledgeTree } from '../../src/knowledge/SelfKnowledgeTree.js';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 /**
- * Gate Test 3.6: Test tree generation with real agent state directories.
- * These tests read real agent AGENT.md files and configs to verify
- * the tree generates sensibly for production agents.
+ * Gate Test 3.6: Test tree generation with agent state directories laid out
+ * the way a production agent's are (.instar/AGENT.md, .instar/config.json with
+ * a messaging list, soul.md, MEMORY.md).
+ *
+ * These once read three real agent folders by absolute path under one
+ * person's home directory, so they ran on that one machine and were skipped
+ * everywhere else. The test now builds three agents of those shapes in a temp
+ * directory, so every machine runs the same checks.
  */
 describe('Real Agent Tree Generation (Gate Test 3.6)', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'real-agent-trees-'));
+  afterAll(() => {
+    SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: 'tests/unit/RealAgentTrees.test.ts' });
+  });
+
+  function makeAgent(slug: string, agentMd: string, messaging: unknown[], extra: Record<string, string> = {}) {
+    const projectDir = path.join(root, slug);
+    const stateDir = path.join(projectDir, '.instar');
+    fs.mkdirSync(stateDir, { recursive: true });
+    fs.writeFileSync(path.join(stateDir, 'AGENT.md'), agentMd);
+    // TreeGenerator reads AGENT.md from the project folder, so the fixture puts the same document there too.
+    fs.writeFileSync(path.join(projectDir, 'AGENT.md'), agentMd);
+    fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({ projectName: slug, messaging }));
+    fs.writeFileSync(path.join(stateDir, 'MEMORY.md'), '# Memory\n\n- learned something\n');
+    for (const [name, content] of Object.entries(extra)) fs.writeFileSync(path.join(stateDir, name), content);
+    return { projectDir, stateDir };
+  }
+
   const agents = [
     {
       name: 'AI Guy',
-      projectDir: '/Users/justin/Documents/Projects/ai-guy',
-      stateDir: '/Users/justin/Documents/Projects/ai-guy/.instar',
+      ...makeAgent('ai-guy',
+        '# AI Guy\n\nA helpful AI assistant.\n\n## Values\n\nBe helpful.\n\n## Voice\n\nFriendly.\n\n## Tools\n\n- CLI tools\n',
+        [{ type: 'telegram', enabled: true }],
+        { 'soul.md': '# Soul\n\nConvictions.\n' }),
     },
     {
       name: 'DeepSignal',
-      projectDir: '/Users/justin/Documents/Projects/deep-signal',
-      stateDir: '/Users/justin/Documents/Projects/deep-signal/.instar',
+      ...makeAgent('deep-signal', '# DeepSignal\n\nA monitoring agent.\n', [{ type: 'telegram' }]),
     },
     {
       name: 'SageMind',
-      projectDir: '/Users/justin/Documents/Projects/sagemind',
-      stateDir: '/Users/justin/Documents/Projects/sagemind/.instar',
+      ...makeAgent('sagemind',
+        '# SageMind\n\nAn AI consulting agent.\n\n## Values\n\nAccuracy.\n\n## Relationships\n\nClients.\n\n## Growth\n\nLearn.\n',
+        [{ type: 'slack', enabled: true }, { type: 'whatsapp', enabled: false }, { type: 'telegram' }]),
     },
   ];
 
   for (const agent of agents) {
-    const agentMdExists = fs.existsSync(path.join(agent.stateDir, 'AGENT.md'));
-
-    it.skipIf(!agentMdExists)(`generates valid tree for ${agent.name}`, () => {
+    it(`generates valid tree for ${agent.name}`, () => {
       const generator = new TreeGenerator();
 
       // Detect platforms from config
@@ -106,14 +131,14 @@ describe('Real Agent Tree Generation (Gate Test 3.6)', () => {
       console.log(`  ${agent.name}: ${totalNodes} nodes, platforms: [${platforms.join(', ')}]`);
     });
 
-    it.skipIf(!agentMdExists)(`${agent.name} tree validates without errors`, () => {
+    it(`${agent.name} tree validates without errors`, () => {
       const tree = new SelfKnowledgeTree({
         projectDir: agent.projectDir,
         stateDir: agent.stateDir,
         intelligence: null,
       });
 
-      // Generate tree (don't save — we don't want to modify real agent dirs)
+      // Generate tree (don't save — validate() needs no tree file for these checks)
       const generator = new TreeGenerator();
       generator.generate({
         projectDir: agent.projectDir,

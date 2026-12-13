@@ -78,10 +78,10 @@ function app(over: Record<string, NeedsSelfRead>, extra: Partial<NeedsDeps> = {}
 const gated = (over: Record<string, NeedsSelfRead>, extra: Partial<NeedsDeps> = {}) => app(over, { ownerCardCandidate: createOwnerNeedsSourceProvider(noisyTrust), ...extra });
 
 describe('dispositions (§1, §2)', () => {
-  it('every one of the 20 composer sources has a declared disposition; an unknown source is legacy', async () => {
+  it('every one of the 21 composer sources has a declared disposition; an unknown source is legacy', async () => {
     const { NEED_SOURCES } = await import(path.join(CONSOLE, 'needs-model.js'));
     const composer = ['attention', 'promises', ...NEED_SOURCES.map((s: { id: string }) => s.id)];
-    expect(composer).toHaveLength(20);
+    expect(composer).toHaveLength(21);
     for (const id of composer) expect(Object.hasOwn(OWNER_NEEDS_SOURCE_DISPOSITIONS, id), id).toBe(true);
     expect(ownerNeedsSourceDisposition('a-source-added-next-year')).toBe('legacy');
     const provider = createOwnerNeedsSourceProvider(null);

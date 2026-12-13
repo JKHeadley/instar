@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "floor-settings-say-why",
+  "sessionId": "53a46c00-0e90-438e-bb03-ae4a75145a3f",
+  "timestamp": "2026-12-12T17:58:49.501Z",
+  "artifactPath": "upgrades/side-effects/floor-settings-say-why.md",
+  "artifactSha256": "3bf533493561d68e7c79a11d1ebf932f33544aaa28cf8421b4c08ff58b219df8",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/StatusReconciler.ts",
+    "src/localVerify/floorGate.ts",
+    "src/localVerify/peer.ts",
+    "src/localVerify/reconcilerSeams.ts",
+    "tests/unit/localVerify/StatusReconciler.test.ts",
+    "tests/unit/localVerify/floorGate.test.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts",
+    "tests/unit/localVerify/reconcilerSeams-floorReadErrors.test.ts",
+    "upgrades/next/floor-settings-say-why.md",
+    "upgrades/next/lead-peer-status-fresh.md",
+    "upgrades/side-effects/floor-settings-say-why.md",
+    "upgrades/side-effects/lead-peer-status-fresh.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Re-cut of the screened test-line display pair (tree 098468df, screen 676 green) onto main d9f00083 (after #4621, group C): patch applied cleanly; changed src, test and record lines byte-equal to the screened tree. Lead peer status stays fresh and floor settings say why they were refused.",
+  "sideEffectsPath": "upgrades/side-effects/floor-settings-say-why.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "eli16Path": "upgrades/next/floor-settings-say-why.md",
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Record-only change: a failed settings read now carries its reason into existing audit rows, status and the existing one-per-episode local-floor-held signal. No restart, retry, spawn, notify or re-drive path is added; the refresh cadence and every floor decision are unchanged."
+  }
+}

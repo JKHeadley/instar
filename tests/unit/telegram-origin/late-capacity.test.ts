@@ -20,7 +20,7 @@ async function harness() {
 describe('ordinary capacity acquired at the network boundary', () => {
   it('binds local-refusal proof to one request and consumes it only once', async () => {
     const h = await harness();
-    vi.spyOn(h.runtime.service.options.capacity!, 'reserveExplained').mockResolvedValue({ grant: null, refusal: { cause: 'rate-window-full', leaseFreshness: null } });
+    vi.spyOn(h.runtime.service.options.capacity!, 'reserveExplained').mockResolvedValue({ grant: null, refusal: { cause: 'account-unknown', leaseFreshness: null } });
     let proof: unknown, originalRequest: Parameters<typeof consumeOriginLocalRefusal>[1] | undefined;
     const execute = h.runtime.service.executePreparedBot.bind(h.runtime.service);
     vi.spyOn(h.runtime.service, 'executePreparedBot').mockImplementation((operation, transport) => {
@@ -46,7 +46,7 @@ describe('ordinary capacity acquired at the network boundary', () => {
 
   it('keeps dispatch uncertain if local-refusal persistence fails before recovery', async () => {
     const h = await harness();
-    vi.spyOn(h.runtime.service.options.capacity!, 'reserveExplained').mockResolvedValue({ grant: null, refusal: { cause: 'rate-window-full', leaseFreshness: null } });
+    vi.spyOn(h.runtime.service.options.capacity!, 'reserveExplained').mockResolvedValue({ grant: null, refusal: { cause: 'account-unknown', leaseFreshness: null } });
     vi.spyOn(h.runtime.store, 'recordOutcome').mockRejectedValue(new Error('outcome storage unavailable'));
     await expect(h.send()).rejects.toMatchObject({ reason: 'origin-execution-state-unavailable' });
     expect(h.network).not.toHaveBeenCalled();
@@ -61,12 +61,12 @@ describe('ordinary capacity acquired at the network boundary', () => {
     if (method === 'claim') {
       const original = h.runtime.store.claim.bind(h.runtime.store);
       vi.spyOn(h.runtime.store, 'claim').mockImplementation(async input => {
-        const claimed = await original(input); await delay(300); return claimed;
+        const claimed = await original(input); await delay(300); return claimed; // fixed-wait-ok: slow store or capacity call deliberately outlives the grant
       });
     } else {
       const original = h.runtime.store.markDispatched.bind(h.runtime.store);
       vi.spyOn(h.runtime.store, 'markDispatched').mockImplementation(async input => {
-        const marked = await original(input); await delay(300); return marked;
+        const marked = await original(input); await delay(300); return marked; // fixed-wait-ok: slow store or capacity call deliberately outlives the grant
       });
     }
     expect((await h.send()).ok).toBe(true);
@@ -90,7 +90,7 @@ describe('ordinary capacity acquired at the network boundary', () => {
 
   it('retains local refusal audit without charging a transport attempt', async () => {
     const h = await harness(), capacity = h.runtime.service.options.capacity!;
-    const reserve = vi.spyOn(capacity, 'reserveExplained').mockResolvedValue({ grant: null, refusal: { cause: 'rate-window-full', leaseFreshness: null } });
+    const reserve = vi.spyOn(capacity, 'reserveExplained').mockResolvedValue({ grant: null, refusal: { cause: 'account-unknown', leaseFreshness: null } });
     const consume = vi.spyOn(capacity, 'consume');
     await expect(h.send()).rejects.toMatchObject({ reason: 'credential-capacity-unavailable' });
     expect(reserve).toHaveBeenCalledTimes(1); expect(consume).not.toHaveBeenCalled();
@@ -131,7 +131,7 @@ describe('ordinary capacity acquired at the network boundary', () => {
     const original = capacity.consume.bind(capacity);
     const consume = vi.spyOn(capacity, 'consume').mockImplementation(async grant => {
       if (mode === 'refused') return false;
-      const consumed = await original(grant); await delay(300); return consumed;
+      const consumed = await original(grant); await delay(300); return consumed; // fixed-wait-ok: slow store or capacity call deliberately outlives the grant
     });
     await expect(h.send()).rejects.toMatchObject({ reason: 'credential-capacity-unavailable' });
     expect(reserve).toHaveBeenCalledTimes(1); expect(consume).toHaveBeenCalledTimes(1);

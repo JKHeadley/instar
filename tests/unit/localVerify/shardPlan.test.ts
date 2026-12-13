@@ -3,7 +3,7 @@
  * Every lane file lands in exactly one shard; the plan only balances, it never drops.
  */
 import { describe, it, expect } from 'vitest';
-import { DURATIONS_MAX_FILES, filterOverlapGroups, mergeDurations, planShards } from '../../../src/localVerify/shardPlan.js';
+import { DURATIONS_MAX_FILES, filterOverlapGroups, mergeDurations, partitionFiles, planShards } from '../../../src/localVerify/shardPlan.js';
 
 const files = (n: number) => Array.from({ length: n }, (_, i) => `tests/e2e/f${String(i).padStart(3, '0')}.test.ts`);
 
@@ -47,6 +47,29 @@ describe('planShards', () => {
   it('one shard or no files is not a plan', () => {
     expect(planShards(files(5), 1, {})).toBeNull();
     expect(planShards([], 3, {})).toBeNull();
+  });
+});
+
+describe('partitionFiles', () => {
+  it('puts every input file in exactly one part, including files with no timing history', () => {
+    const fs = files(17);
+    const plan = partitionFiles(fs, 4, { [fs[0]]: 1000 });
+    const all = plan.flat();
+    expect(plan).toHaveLength(4);
+    expect(all.sort()).toEqual([...fs].sort());
+    expect(new Set(all).size).toBe(fs.length);
+  });
+  it('keeps substring-overlapping paths in one part and caps parts to non-empty groups', () => {
+    const fs = ['tests/unit/a.test.ts', 'tests/unit/nested/tests/unit/a.test.ts', 'tests/unit/b.test.ts'];
+    const plan = partitionFiles(fs, 9);
+    expect(plan).toHaveLength(2);
+    expect(plan.filter((p) => p.includes(fs[0]) || p.includes(fs[1]))).toHaveLength(1);
+    expect(plan.flat().sort()).toEqual([...fs].sort());
+    expect(new Set(plan.flat()).size).toBe(fs.length);
+  });
+  it('uses one part by default and returns no parts for an empty inventory', () => {
+    expect(partitionFiles(files(4), 1)).toEqual([files(4)]);
+    expect(partitionFiles([], 4)).toEqual([]);
   });
 });
 

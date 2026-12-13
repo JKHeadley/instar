@@ -236,7 +236,12 @@ describe('validateRecord — flakyRetried name fields', () => {
     });
     const first = named('tests/unit/first.test.ts', ['a', 'b']);
     expect(validateRecord(rec({ flakyRetried: [first, named('tests/unit/second.test.ts', ['c'])] as never })).ok).toBe(true);
-    expect(validateRecord(rec({ flakyRetried: [first, named('tests/unit/second.test.ts', ['c', 'd'])] as never })).ok).toBe(false);
+    // The cap counts named FILES (6, the re-run budget), not names: 2 + 2 names is fine, a seventh file is not.
+    expect(validateRecord(rec({ flakyRetried: [first, named('tests/unit/second.test.ts', ['c', 'd'])] as never })).ok).toBe(true);
+    const six = Array.from({ length: 6 }, (_, k) => named(`tests/unit/f${k}.test.ts`, ['a', 'b', 'c']));
+    expect(validateRecord(rec({ flakyRetried: six as never })).ok).toBe(true);
+    expect(validateRecord(rec({ flakyRetried: [...six, named('tests/unit/f6.test.ts', ['a'])] as never })).ok).toBe(false);
+    expect(validateRecord(rec({ flakyRetried: [named('tests/unit/many.test.ts', ['a', 'b', 'c', 'd'])] as never })).ok).toBe(false); // per entry still 3
   });
   const ev = (test: string) => ({ test, mainAt: '2026-11-16T10:00:00.000Z', mainLine: 'Error: x', prLine: 'Error: x', mainRunLog: 'a'.repeat(32) + '.log' });
   const clear = (over: Record<string, unknown> = {}) => entry({

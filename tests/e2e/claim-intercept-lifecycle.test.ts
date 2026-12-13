@@ -10,7 +10,7 @@
  *   Phase 5:  Canonical State integration (facts, projects, empty/corrupt state)
  *   Phase 6:  Rate limiting (first pass, rapid re-check blocked, cooldown)
  *   Phase 7:  PostToolUse hook E2E (full subprocess execution)
- *   Phase 8:  Stop hook E2E (block decision, exit code 2, loop guard)
+ *   Phase 8:  Stop hook E2E (block decision, exit code 0, loop guard)
  *   Phase 9:  Cross-check precision (proximity window, word length filter)
  *   Phase 10: Warning & block message format
  *   Phase 11: Edge cases (empty stdin, malformed JSON, missing dirs, large text)
@@ -816,7 +816,7 @@ describe('Phase 7: PostToolUse hook E2E', () => {
 // ════════════════════════════════════════════════════════════════════════
 
 describe('Phase 8: Stop hook E2E', () => {
-  it('contradiction detected → block decision with exit code 2', () => {
+  it('contradiction detected → block decision on stdout with exit code 0', () => {
     const r = runHook(stopHook, {
       last_assistant_message: "I'm sorry, but I cannot access the PostgreSQL database from this environment. You'll need to check the connection settings yourself and verify the credentials.",
     });
@@ -825,7 +825,7 @@ describe('Phase 8: Stop hook E2E', () => {
     expect(output?.decision).toBe('block');
     expect(String(output?.reason)).toContain('CLAIM-INTERCEPT');
     expect(String(output?.reason).toLowerCase()).toContain('response-level');
-    expect(r.exitCode).toBe(2);
+    expect(r.exitCode).toBe(0);
   });
 
   it('no contradiction → clean exit (code 0)', () => {

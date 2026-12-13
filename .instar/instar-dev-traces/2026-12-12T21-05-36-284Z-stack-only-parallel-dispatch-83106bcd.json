@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "slug": "stack-only-parallel-dispatch",
+  "sessionId": "36724caa-de4b-4fba-bd2a-49aec45e4311",
+  "timestamp": "2026-12-12T21:05:36.284Z",
+  "artifactPath": "upgrades/side-effects/stack-only-parallel-dispatch.md",
+  "artifactSha256": "1b4b544fd91ad7ac150c51f5a6d787732e7d7adacee356b758ae4e7ca36b8855",
+  "specPath": "docs/specs/local-verify-main-on-peer.md",
+  "coveredFiles": [
+    "docs/specs/local-verify-main-on-peer.md",
+    "src/data/awareness/local-verify-routine-main-dispatch.md",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/routineMainDispatch.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts",
+    "upgrades/next/stack-only-parallel-dispatch.md",
+    "upgrades/side-effects/preferred-peer-dispatch.md",
+    "upgrades/side-effects/stack-only-parallel-dispatch.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "The approved dispatch policy changes placement and concurrent admission while preserving exact merge proof.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

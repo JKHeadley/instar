@@ -1,0 +1,122 @@
+{
+  "ts": "2026-12-10T16:33:37.826Z",
+  "slug": "sec185-basic-kept-approver-revoke",
+  "headCommit": "2f50efd48b18873883e922d4e4d5b843ad27e10b",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 61,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/server/AgentServer.ts",
+      "src/server/mobileApproverRevoke.ts",
+      "src/server/mobilePairingRoutes.ts"
+    ],
+    "addedLines": 45,
+    "deletedLines": 16
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "This changes identity approval removal and durable local authorization state. The owner-confirmed local fallback is constrained to valid never-enrolled Basic state, and the last local approver remains protected.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-10T16-30-32-808Z-sec185-basic-kept-approver-revoke-54b21cf5.json",
+      "hash": "c9fb764c10159052ab64bbe3bc638eafd2ba4191",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/sec185-basic-kept-approver-revoke.md",
+      "hash": "8f7d05d0120550f09ee7f04fae6f51f858c41500",
+      "stagedHash": "8f7d05d0120550f09ee7f04fae6f51f858c41500"
+    },
+    "spec": {
+      "path": "docs/specs/identity-security-piece3a-approver-in-owner-record.md",
+      "hash": "e87903568bd07855db42b8bfa8675464683d0b91",
+      "stagedHash": "e87903568bd07855db42b8bfa8675464683d0b91",
+      "staged": false,
+      "convergenceReport": null
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 259
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 211
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 209
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 325
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 171
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 525
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 324
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 187
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 208
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 110
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 34
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 294
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "9fd4b41007c76adc866f539e2558946efc12a0ca",
+        "stagedBlob": "d958b1ede3720844c20af18504384ad6008811b7"
+      },
+      {
+        "path": "src/server/mobileApproverRevoke.ts",
+        "added": 41,
+        "deleted": 12,
+        "baseBlob": "4fedbdf7e9a9b3a238a3a0a6892079cb13fb0307",
+        "stagedBlob": "0e3d9f91cd20cb8cce5dce966c7fb45918ad129d"
+      },
+      {
+        "path": "src/server/mobilePairingRoutes.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "a1d44bd88b3012c93e7a3c18d7f7cc8e4e380183",
+        "stagedBlob": "667e4dcad83915ad244bf783873af63b7ba5c80f"
+      }
+    ]
+  }
+}

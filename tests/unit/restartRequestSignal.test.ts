@@ -27,21 +27,21 @@ describe('announceRestartRequested', () => {
     await expect(announceRestartRequested(announce)).resolves.toBeNull();
   });
   it('resolves with the confirmation when it lands before the deadline', async () => {
-    onRestartRequested(() => new Promise((r) => setTimeout(() => r('confirmed'), 500)));
+    onRestartRequested(() => new Promise((r) => setTimeout(() => r('confirmed'), 500))); // fixed-wait-ok: simulates delayed confirmation under an already advanced fake clock
     const p = announceRestartRequested(announce);
     await vi.advanceTimersByTimeAsync(600);
     await expect(p).resolves.toBe('confirmed');
   });
   it('resolves unconfirmed at the module deadline when the subscriber is slower', async () => {
     setRestartSignalDeadlineMs(2_000);
-    onRestartRequested(() => new Promise((r) => setTimeout(() => r('confirmed'), 10_000)));
+    onRestartRequested(() => new Promise((r) => setTimeout(() => r('confirmed'), 10_000))); // fixed-wait-ok: simulates confirmation after the fake-clock deadline
     const p = announceRestartRequested(announce);
     await vi.advanceTimersByTimeAsync(2_100);
     await expect(p).resolves.toBe('unconfirmed');
   });
   it('coalesces an announce that arrives while one is in flight', async () => {
     let calls = 0;
-    onRestartRequested(() => { calls++; return new Promise((r) => setTimeout(() => r('confirmed'), 300)); });
+    onRestartRequested(() => { calls++; return new Promise((r) => setTimeout(() => r('confirmed'), 300)); }); // fixed-wait-ok: keeps confirmation pending to test coalescing under the fake clock
     const a = announceRestartRequested(announce);
     const b = announceRestartRequested({ ...announce, requestedBy: 'auto-updater' });
     expect(b).toBe(a);

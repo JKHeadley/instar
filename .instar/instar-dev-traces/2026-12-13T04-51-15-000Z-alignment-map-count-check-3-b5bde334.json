@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "alignment-map-count-check-3",
+  "sessionId": "4dc59c53-b882-4c8d-97e7-d81526c2e82f",
+  "timestamp": "2026-12-13T04:51:15.000Z",
+  "artifactPath": "upgrades/side-effects/alignment-map-count-check-3.md",
+  "artifactSha256": "b5bde3341f9dfd575201e9826e4c3be9f3a4643115759e1d86a6f9d0e24bf752",
+  "sideEffectsPath": "upgrades/side-effects/alignment-map-count-check-3.md",
+  "eli16Path": "upgrades/eli16/alignment-map-count-check-3.md",
+  "coveredFiles": [
+    "scripts/lint-alignment-map-counts.mjs",
+    "tests/unit/lint-alignment-map-counts.test.ts",
+    "upgrades/eli16/alignment-map-count-check-3.md",
+    "upgrades/side-effects/alignment-map-count-check-3.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One guard line in a docs check script and one unit test; no agent behaviour changes. A malformed purpose-rule row failed the lint before (a crash) and fails it after (a named line). Asked for by a non-author reader of the second count check. One non-author reading concurred; the new test has not run before the screen.",
+  "secondPass": true,
+  "reviewerConcurred": true
+}

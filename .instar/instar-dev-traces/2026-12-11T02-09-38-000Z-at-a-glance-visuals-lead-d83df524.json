@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "at-a-glance-visuals-lead",
+  "sessionId": "b1964323-714d-45ba-8894-ff4714c9e2f3",
+  "timestamp": "2026-12-11T02:09:38.000Z",
+  "artifactPath": "upgrades/side-effects/at-a-glance-visuals-lead.md",
+  "artifactSha256": "d83df524e13a133c96750f57e7ebe143f404be36b93ca67a9771f1efc731bfeb",
+  "coveredFiles": [
+    "docs/DESIGN-STANDARD.md",
+    "docs/design-feedback/DF-0016-at-a-glance-wall-of-text.md",
+    "docs/design/rule-ids.lock.json",
+    "src/scaffold/templates.ts",
+    "tests/unit/design-standard-parser.test.ts",
+    "upgrades/next/at-a-glance-visuals-lead.md",
+    "upgrades/side-effects/at-a-glance-visuals-lead.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Docs and guidance text only: one review-checked design rule, its feedback entry and one guidance line (Chief bc0c1df5, CMT-3643). Reviewer: a non-author helper of the authoring session, concur.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

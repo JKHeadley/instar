@@ -71,88 +71,89 @@ describe('RevertDetector.tick (§3.2 close-or-open + cross-check)', () => {
     return new RevertDetector({ ledger, resolveByCommit: resolve, cwd: '/tmp', git: fakeGit(spec), onError: () => {} });
   }
 
-  it('closes a matching OPEN record when the cross-check passes (reachable + diff intersects)', () => {
+  it('closes a matching OPEN record when the cross-check passes (reachable + diff intersects)', async () => {
     const rec = seedOpen(ledger, { initiativeId: 'init-x', causeCommitOid: 'deadbeef1234' });
     const d = detector({
       logOut: log([{ hash: 'rev1', subject: 'Revert "feat"', body: 'This reverts commit deadbeef1234.' }]),
       files: { rev1: ['src/a.ts'], deadbeef1234: ['src/a.ts'] }, // intersect
     }, (oid) => (oid === 'deadbeef1234' ? { id: 'init-x' } : undefined));
-    expect(d.tick()).toBe(1);
+    expect(await d.tick()).toBe(1);
     expect(ledger.get(rec.id)!.status).toBe('resolved');
   });
 
-  it('does NOT close on a failed cross-check (no file intersection) — opens an inferred forensic record instead', () => {
+  it('does NOT close on a failed cross-check (no file intersection) — opens an inferred forensic record instead', async () => {
     const rec = seedOpen(ledger, { initiativeId: 'init-y', causeCommitOid: 'cafe00001111' });
     const d = detector({
       logOut: log([{ hash: 'rev2', subject: 'Revert "z"', body: 'This reverts commit cafe00001111.' }]),
       files: { rev2: ['src/other.ts'], cafe00001111: ['src/z.ts'] }, // NO intersection
     }, (oid) => (oid === 'cafe00001111' ? { id: 'init-y' } : undefined));
-    d.tick();
+    await d.tick();
     expect(ledger.get(rec.id)!.status).not.toBe('resolved'); // original NOT closed
     const reverts = ledger.list({ source: 'revert' as never });
     expect(reverts).toHaveLength(1);
     expect(reverts[0].attribution).toBe('inferred'); // untrusted → inferred
   });
 
-  it('opens a resolved forensic record when there is no matching open record (cross-check ok → automatic)', () => {
+  it('opens a resolved forensic record when there is no matching open record (cross-check ok → automatic)', async () => {
     const d = detector({
       logOut: log([{ hash: 'rev3', subject: 'Revert "w"', body: 'This reverts commit 99998888aaaa.' }]),
       files: { rev3: ['src/w.ts'], '99998888aaaa': ['src/w.ts'] },
     }, () => ({ id: 'init-w' }));
-    expect(d.tick()).toBe(1);
+    expect(await d.tick()).toBe(1);
     const reverts = ledger.list({ source: 'revert' as never });
     expect(reverts).toHaveLength(1);
     expect(reverts[0].status).toBe('resolved'); // forensic, excluded from active clustering
     expect(reverts[0].attribution).toBe('automatic');
   });
 
-  it('skips a revert-of-a-revert (re-land is not a failure)', () => {
+  it('skips a revert-of-a-revert (re-land is not a failure)', async () => {
     const d = detector({
       logOut: log([{ hash: 'rev4', subject: 'Revert "Revert ..."', body: 'This reverts commit 1212revertoid.' }]),
       subjects: { '1212revertoid': 'Revert "feat: original"' }, // the reverted commit is itself a revert
       files: { rev4: ['src/a.ts'], '1212revertoid': ['src/a.ts'] },
     });
-    expect(d.tick()).toBe(0);
+    expect(await d.tick()).toBe(0);
     expect(ledger.list({ source: 'revert' as never })).toHaveLength(0);
   });
 
-  it('treats an unreachable reverted OID as untrusted (never closes; inferred)', () => {
+  it('treats an unreachable reverted OID as untrusted (never closes; inferred)', async () => {
     const rec = seedOpen(ledger, { initiativeId: 'init-u', causeCommitOid: 'baadf00d5678' });
     const d = detector({
       logOut: log([{ hash: 'rev5', subject: 'Revert "u"', body: 'This reverts commit baadf00d5678.' }]),
       unreachable: new Set(['baadf00d5678']),
       files: { rev5: ['src/u.ts'] },
     }, () => ({ id: 'init-u' }));
-    d.tick();
+    await d.tick();
     expect(ledger.get(rec.id)!.status).not.toBe('resolved');
     expect(ledger.list({ source: 'revert' as never })[0].attribution).toBe('inferred');
   });
 
-  it('skips a revert mapped to a failure-learning-loop-origin initiative (loop self-exclusion §4.3)', () => {
+  it('skips a revert mapped to a failure-learning-loop-origin initiative (loop self-exclusion §4.3)', async () => {
     const d = detector({
       logOut: log([{ hash: 'rev6', subject: 'Revert "loop fix"', body: 'This reverts commit 7777loop8888.' }]),
       files: { rev6: ['src/a.ts'], '7777loop8888': ['src/a.ts'] },
     }, () => ({ id: 'failure-insight-x', origin: 'failure-learning-loop' }));
-    expect(d.tick()).toBe(0);
+    expect(await d.tick()).toBe(0);
     expect(ledger.list({ source: 'revert' as never })).toHaveLength(0);
   });
 
-  it('is idempotent — a second tick does not re-close or re-open for the same revert', () => {
+  it('is idempotent — a second tick does not re-close or re-open for the same revert', async () => {
     seedOpen(ledger, { initiativeId: 'init-i', causeCommitOid: 'abcdef001111' });
     const d = detector({
       logOut: log([{ hash: 'rev7', subject: 'Revert "i"', body: 'This reverts commit abcdef001111.' }]),
       files: { rev7: ['src/i.ts'], abcdef001111: ['src/i.ts'] },
     }, () => ({ id: 'init-i' }));
-    expect(d.tick()).toBe(1); // first closes
-    expect(d.tick()).toBe(0); // second: no open record left → no action
+    expect(await d.tick()).toBe(1); // first closes
+    expect(await d.tick()).toBe(0); // second: no open record left → no action
   });
 
-  it('fail-open: git log throwing files nothing and does not raise', () => {
+  it('fail-open: git log throwing files nothing and does not raise', async () => {
     const d = new RevertDetector({
       ledger, resolveByCommit: () => undefined, cwd: '/tmp',
       git: () => { throw new Error('not a git repo'); }, onError: () => {},
     });
-    expect(() => expect(d.tick()).toBe(0)).not.toThrow();
+    // A raise would reject the awaited tick and fail the test here.
+    expect(await d.tick()).toBe(0);
   });
 
   // EVO-003 regression: the scan's `git log` argv must never contain a value-form
@@ -160,7 +161,7 @@ describe('RevertDetector.tick (§3.2 close-or-open + cross-check)', () => {
   // `fatal: unrecognized argument`, which made the whole call throw every tick and
   // silently no-op'd revert detection fleet-wide. An injected, arg-recording git
   // proves both the argv shape AND that detection still works once the flag is gone.
-  it('builds a valid `git log` argv with no `=value` case flag (EVO-003 regression)', () => {
+  it('builds a valid `git log` argv with no `=value` case flag (EVO-003 regression)', async () => {
     const calls: string[][] = [];
     const recordingGit = (args: string[]): string => {
       calls.push(args);
@@ -177,7 +178,7 @@ describe('RevertDetector.tick (§3.2 close-or-open + cross-check)', () => {
       git: recordingGit, onError: () => {},
     });
     // Detection still fires after dropping the bad flag (forensic record opened).
-    expect(d.tick()).toBe(1);
+    expect(await d.tick()).toBe(1);
     expect(ledger.list({ source: 'revert' as never })).toHaveLength(1);
     // The grep scan call must not carry the invalid value-form flag.
     const logCall = calls.find((a) => a[0] === 'log' && a.some((x) => x.startsWith('--grep')));
@@ -191,7 +192,7 @@ describe('RevertDetector.tick (§3.2 close-or-open + cross-check)', () => {
   // `git revert` commit. This is the test that would have caught the original
   // bug — a malformed argv makes real git exit non-zero and detection silently
   // returns 0.
-  it('detects a real `git revert` commit using the default git runner (EVO-003 real-git)', () => {
+  it('detects a real `git revert` commit using the default git runner (EVO-003 real-git)', async () => {
     const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'revert-detector-'));
     const op = 'tests/unit/RevertDetector.test.ts:setup';
     try {
@@ -207,7 +208,7 @@ describe('RevertDetector.tick (§3.2 close-or-open + cross-check)', () => {
       SafeGitExecutor.execSync(['revert', '--no-edit', 'HEAD'], { cwd: repo, stdio: 'ignore', operation: op });
 
       const d = new RevertDetector({ ledger, resolveByCommit: () => undefined, cwd: repo });
-      expect(d.tick()).toBe(1);
+      expect(await d.tick()).toBe(1);
       const reverts = ledger.list({ source: 'revert' as never });
       expect(reverts).toHaveLength(1);
       expect(reverts[0].status).toBe('resolved'); // forensic entry

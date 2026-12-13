@@ -7,7 +7,7 @@
  * parsed family has a content-bound audit fact + independent ratio floor; the floor
  * is committed rather than read from generated output; and recording never lowers it.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -308,8 +308,18 @@ function writeFixtureEnforcementProof(): void {
   }, null, 2)}\n`);
 }
 
-beforeEach(() => {
-  repo = fs.mkdtempSync(path.join(os.tmpdir(), 'std-ratchet-'));
+// The healthy fixture is built ONCE (four real script runs) and copied per test. Every
+// file it writes is path-free (relative refs, content hashes, fixed timestamps), and the
+// one generated output (.instar/standards-coverage.json) is never read back by the script,
+// so each test starts from the same bytes the per-test build produced. Rebuilding it per
+// test spent four node spawns per case and could exceed the 10 s default hook timeout
+// under load.
+let fixtureTemplate = '';
+let templateAuditCounter: number;
+beforeAll(() => {
+  repo = fs.mkdtempSync(path.join(os.tmpdir(), 'std-ratchet-template-'));
+  // Recorded before any script runs, so afterAll removes a partly built template too.
+  fixtureTemplate = repo;
   auditCounter = 0;
   // A repo whose ONLY standard is guarded by a real ratchet test on disk → ratio 1,
   // zero dangling. src/ present so resolveRoot picks the repo.
@@ -327,6 +337,13 @@ beforeEach(() => {
   ].join('\n'));
   writeFixtureEnforcementProof();
   refreshAreaAudits();
+  templateAuditCounter = auditCounter;
+}, 120_000);
+afterAll(() => { if (fixtureTemplate) fs.rmSync(fixtureTemplate, { recursive: true, force: true }); });
+beforeEach(() => {
+  repo = fs.mkdtempSync(path.join(os.tmpdir(), 'std-ratchet-'));
+  fs.cpSync(fixtureTemplate, repo, { recursive: true });
+  auditCounter = templateAuditCounter;
 });
 afterEach(() => { fs.rmSync(repo, { recursive: true, force: true }); });
 
@@ -1316,7 +1333,14 @@ describe('standards-coverage ratchet script', () => {
     // 2026-11-29: 103 -> 104. Operator approval [source: telegram 144201 2026-11-29 13:43 PST, "yes"]: *A Design Composes With Instar's Shipped and In-Progress Designs*, a judgment-bound child of *Occam's Razor — Simplest Robust Route* (Building).
     if (!articleCountIsMains(branchRatchetScope())) {
       expect(presentTitles.has("A Design Composes With Instar's Shipped and In-Progress Designs")).toBe(true);
-      expect(report.total).toBe(104 + presentRatifiedAdditions.length);
+      // 2026-12-11: 104 -> 105. Operator approval [source: telegram 141385 2026-12-11 00:03 PT, "1) registry yes"]: *At a Glance — Visuals Lead, Detail Waits for a Tap*, a root article (Interaction).
+      expect(presentTitles.has('At a Glance — Visuals Lead, Detail Waits for a Tap')).toBe(true);
+      // 2026-12-01 (landed after the two above): 105 -> 107. Operator approval [source: owner approval 2026-12-01 18:07 PST].
+      expect(presentTitles).toContain('Claims Carry Their Evidence and Its Limits');
+      expect(presentTitles).toContain('Deadlines Reflect the Work and the Wait');
+      // 2026-12-12: 107 -> 108. PROPOSED, pending operator ratification (not an approval): *The Owner Needs Only a Phone and a Face or Fingerprint*, a child of *Mobile-Complete Operator Actions* (Interaction). Operator directive (his own message of 2026-11-24, 11:49 PST); the article wording has not been put to him.
+      expect(presentTitles.has('The Owner Needs Only a Phone and a Face or Fingerprint')).toBe(true);
+      expect(report.total).toBe(108 + presentRatifiedAdditions.length);
     }
     expect(report.enforcedRatio).toBe(0);
     expect(Object.keys(report.areas).sort()).toEqual([

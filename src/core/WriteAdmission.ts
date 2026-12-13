@@ -24,6 +24,7 @@
 
 import path from 'node:path';
 import { monitorEventLoopDelay, type IntervalHistogram } from 'node:perf_hooks';
+import { FreezeLog, takeLongestSpan, type FreezeRecord } from './eventLoopSpans.js';
 import { JsonlStore } from './storage/JsonlStore.js';
 import type { SessionOwnershipRecord, SessionOwnershipStatus } from './SessionOwnership.js';
 import {
@@ -222,6 +223,8 @@ export class WriteAdmission {
   private starvedWindows: number[] = [];
   private gaugeRing: Array<{ atMs: number; maxMs: number; p99Ms: number }> = [];
   private lastGauge: { p50: number; p99: number; max: number } = { p50: 0, p99: 0, max: 0 };
+  /** Freeze attribution: which wrapped span ran longest in each window that froze (observation only). */
+  private readonly freezeLog = new FreezeLog();
 
   constructor(deps: WriteAdmissionDeps, ownershipStore?: AdmissionOwnershipStore | null) {
     this.d = deps;
@@ -586,6 +589,9 @@ export class WriteAdmission {
     if (this.lastGauge.max >= STARVED_WINDOW_THRESHOLD_MS) {
       this.starvedWindows.push(this.d.now?.() ?? Date.now());
     }
+    // Name what ran: the longest wrapped synchronous span of this window is taken every
+    // window (so the next one starts clean) and logged only when the window froze.
+    this.freezeLog.sample(this.lastGauge.max, STARVED_WINDOW_THRESHOLD_MS, this.d.now?.() ?? Date.now(), takeLongestSpan());
     // lease-lapse-deferred-role-restart §2.3 — bounded per-window history, filled before the reset,
     // so a lapse record written minutes later can still read the window that held a stall.
     this.gaugeRing.push({ atMs: this.d.now?.() ?? Date.now(), maxMs: this.lastGauge.max, p99Ms: this.lastGauge.p99 });
@@ -621,6 +627,11 @@ export class WriteAdmission {
 
   eventLoopStats(): { p50: number; p99: number; max: number; starvedWindows24h: number } {
     return { ...this.lastGauge, starvedWindows24h: this.starvedWindows.length };
+  }
+
+  /** The last 50 windows that froze over 1 s, each with the longest wrapped span that ran in it. */
+  recentFreezes(): FreezeRecord[] {
+    return this.freezeLog.recentFreezes();
   }
 
   /** The GET /write-admission body (§6). */

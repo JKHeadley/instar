@@ -1,0 +1,36 @@
+{
+  "version": 3,
+  "slug": "main-verification-chain-heals-after-parent-green",
+  "sessionId": "109ff6b2-130d-4965-a4fa-72fdb6d0e9ed",
+  "timestamp": "2026-12-11T02:28:34.081Z",
+  "artifactPath": "upgrades/side-effects/main-verification-chain-heals-after-parent-green.md",
+  "artifactSha256": "7a59ea8c1b2900b400eab31077ad48465ca60cabe971bf25ec22198aef9632e4",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "upgrades/main-verification-chain-heals-after-parent-green.eli16.md",
+    "upgrades/next/main-verification-chain-heals-after-parent-green.md",
+    "upgrades/side-effects/main-verification-chain-heals-after-parent-green.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A small reversible scheduling correction; existing signed proof gates remain unchanged and the correction is fully reverted by reverting this change.",
+  "eli16Path": "upgrades/main-verification-chain-heals-after-parent-green.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/main-verification-chain-heals-after-parent-green.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "370389ce13f1",
+      "verified": true
+    },
+    "reviewSkills": [
+      {
+        "name": "Scaling the Test Line",
+        "outcome": "CONCUR",
+        "verified": false
+      }
+    ]
+  }
+}

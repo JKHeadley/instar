@@ -43,7 +43,9 @@ const LIGHT = 'gpt-6-luna';
 // 2026-11-17: medium and heavy moved to the GPT-6.2 family (live-probed on
 // every Codex account; CLI >= 0.166.0). No gpt-6.2-luna exists.
 const MEDIUM = 'gpt-6.2-sol';
-const HEAVY = 'gpt-6.2-astra';
+// 2026-12-11: heavy moved to gpt-6.3-astra on the owner's decision (CLI >= 0.177.1;
+// an older CLI launches gpt-6.2-astra). Light and medium did not move.
+const HEAVY = 'gpt-6.3-astra';
 /** The canonical tiers BOTH resolvers understand. */
 const GENERIC_TIERS = ['fast', 'balanced', 'capable'];
 /**
@@ -125,6 +127,24 @@ describe('codex model-tier resolution (post 2026-09-09 gpt-5.4/5.5 retirement)',
         expect(KNOWN_CODEX_MODEL_IDS as readonly string[]).toContain(
           resolveModelForFramework('codex-cli', tier),
         );
+      }
+    });
+  });
+
+  describe('2026-12-11 frontier move to gpt-6.3-astra', () => {
+    it('capable resolves to gpt-6.3-astra in both resolvers', () => {
+      expect(resolveCliModelFlag('capable')).toBe('gpt-6.3-astra');
+      expect(resolveModelForFramework('codex-cli', 'capable')).toBe('gpt-6.3-astra');
+    });
+    it('fast and balanced keep their models', () => {
+      expect(resolveCliModelFlag('fast')).toBe('gpt-6-luna');
+      expect(resolveCliModelFlag('balanced')).toBe('gpt-6.2-sol');
+      expect(resolveModelForFramework('codex-cli', 'fast')).toBe('gpt-6-luna');
+      expect(resolveModelForFramework('codex-cli', 'balanced')).toBe('gpt-6.2-sol');
+    });
+    it('the spawn allowlist accepts gpt-6.3-astra and still accepts its older-CLI fallbacks', () => {
+      for (const id of ['gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6-astra']) {
+        expect(KNOWN_CODEX_MODEL_IDS as readonly string[]).toContain(id);
       }
     });
   });

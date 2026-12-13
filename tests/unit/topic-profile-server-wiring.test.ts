@@ -25,6 +25,16 @@ import path from 'node:path';
 describe('server-boot wiring: Topic Profile orchestrator + carrier (TOPIC-PROFILE-SPEC §8)', () => {
   const src = fs.readFileSync(path.join(process.cwd(), 'src/commands/server.ts'), 'utf-8');
 
+  it('passes a phone-capitalized native reply through the same exact approval predicate as the request store', () => {
+    expect(src).toContain("import { isBatchProfileApproval, isExactProfileApproval } from '../core/ProfileProposalRequests.js'");
+    const ingress = src.slice(src.indexOf('async function handleTopicProfileIngress('), src.indexOf('async function handleTopicProfileIngress(') + 4500);
+    // A single yes still goes through the request store's exact predicate; "yes to all" (CMT-2196) is
+    // the store's own batch predicate and is only an alternative entry into the same reply handler.
+    expect(ingress).toContain('const batch = isBatchProfileApproval(text);');
+    expect(ingress).toContain('if ((isExactProfileApproval(text) || batch) && replyTo !== null && messageId !== null)');
+    expect(ingress).not.toContain("text.trim() === 'yes'");
+  });
+
   describe('orchestrator construction + late-bind (the recurring orchestrator:null fix)', () => {
     it('constructs a real TopicProfileOrchestrator from orchDeps', () => {
       expect(src).toContain('const orchDeps: TopicProfileOrchestratorDeps = {');
@@ -190,7 +200,7 @@ describe('server-boot wiring: Topic Profile orchestrator + carrier (TOPIC-PROFIL
       const tickIdx = src.indexOf('const tpOrchTickTimer = setInterval(');
       expect(tickIdx).toBeGreaterThan(0);
       const block = src.slice(tickIdx, tickIdx + 400);
-      expect(block).toContain('}, 30_000);');
+      expect(block).toContain('}), 30_000);');
       expect(block).toContain('tpOrchTickTimer.unref');
     });
 

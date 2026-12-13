@@ -1,0 +1,150 @@
+/**
+ * Event-loop freeze attribution: the server says itself what ran.
+ *
+ * The event-loop gauge in WriteAdmission counts 5 s windows that held a
+ * main-thread freeze over 1 s, but not what froze it, and a live profiler on
+ * a running server is not allowed. This module keeps, per gauge window, the
+ * single longest synchronous span that ran inside a named wrapper (a periodic
+ * callback via `timedTick`, an HTTP handler via `spanMiddleware`). The gauge
+ * takes it once a window; when the window froze, the freeze line names it.
+ *
+ * Cost per wrapped call: two `performance.now()` reads and one number compare.
+ * No stack capture, no allocation; a name string is only kept (by reference)
+ * when the span is the longest of its window. Observation only: a wrapped
+ * callback runs exactly as before, with the same return value and the same
+ * thrown error.
+ *
+ * An async callback is measured up to its first `await` (the part that holds
+ * the loop inside this call). Work it does after an await is not attributed.
+ */
+
+import { performance } from 'node:perf_hooks';
+import type { Request, Response, NextFunction } from 'express';
+
+let longestMs = 0;
+let longestName: string | null = null;
+
+/** Record a finished synchronous span. Kept only if it is the longest of the current window. */
+export function noteSpan(name: string, ms: number): void {
+  if (ms > longestMs) {
+    longestMs = ms;
+    longestName = name;
+  }
+}
+
+/**
+ * Wrap a periodic callback so its synchronous run time is attributed to `name`.
+ * Use at the registration site: `setInterval(timedTick('pool-beat', poolBeat), 30_000)`.
+ */
+export function timedTick<A extends unknown[], R>(name: string, fn: (...args: A) => R): (...args: A) => R {
+  // A plain function, so the timer's receiver and arguments reach `fn` unchanged.
+  return function (this: unknown, ...args: A): R {
+    const t0 = performance.now();
+    try {
+      return fn.apply(this, args);
+    } finally {
+      const ms = performance.now() - t0;
+      if (ms > longestMs) {
+        longestMs = ms;
+        longestName = name;
+      }
+    }
+  };
+}
+
+/**
+ * Express middleware: attributes the synchronous part of everything downstream
+ * of it (routers and the matched handler, up to the first await) to
+ * `METHOD route-pattern`. Mount it after the body parsers and auth, directly
+ * before the routes. The name uses the route PATTERN (`/jobs/:slug/history`),
+ * never the request URL, so no id, query string or token reaches the log; a
+ * request no route matched is named `METHOD (no route)`. The name is built
+ * only when the span is the longest of its window.
+ */
+export function spanMiddleware(): (req: Request, res: Response, next: NextFunction) => void {
+  return (req, _res, next) => {
+    const t0 = performance.now();
+    try {
+      next();
+    } finally {
+      const ms = performance.now() - t0;
+      if (ms > longestMs) {
+        longestMs = ms;
+        const routePath: unknown = (req as { route?: { path?: unknown } }).route?.path;
+        // The route pattern only: req.baseUrl is the concrete matched mount path, so a
+        // parameterised router mount would put real ids into the log and /health.
+        const mounted = typeof req.baseUrl === 'string' && req.baseUrl.length > 0 ? ' (mounted router)' : '';
+        longestName = `${req.method} ${typeof routePath === 'string' ? `${routePath}${mounted}` : '(no route)'}`;
+      }
+    }
+  };
+}
+
+/** The longest span since the last call, then start a new window. Called once per gauge window. */
+export function takeLongestSpan(): { name: string; ms: number } | null {
+  if (longestName === null) {
+    longestMs = 0;
+    return null;
+  }
+  const out = { name: longestName, ms: Math.round(longestMs) };
+  longestMs = 0;
+  longestName = null;
+  return out;
+}
+
+export interface FreezeRecord {
+  /** End of the gauge window that held the freeze (ISO). */
+  at: string;
+  /** Longest event-loop delay in the window, ms. */
+  maxMs: number;
+  /** Longest wrapped synchronous span in the window; null = nothing wrapped ran over 0 ms. */
+  spanName: string | null;
+  spanMs: number;
+}
+
+const RECENT_FREEZES_KEPT = 50;
+const FREEZE_LINES_PER_HOUR = 60;
+const HOUR_MS = 60 * 60 * 1000;
+
+/**
+ * The freeze record: last 50 in memory, and a capped log line per freeze.
+ * At most one line per window (one call per window) and at most 60 an hour;
+ * freezes past the cap are still kept in memory and are counted in one
+ * summary line when the hour ends.
+ */
+export class FreezeLog {
+  private readonly recent: FreezeRecord[] = [];
+  private hourStartMs = 0;
+  private linesThisHour = 0;
+  private suppressedThisHour = 0;
+  private readonly log: (line: string) => void;
+
+  constructor(log: (line: string) => void = (line) => console.warn(line)) {
+    this.log = log;
+  }
+
+  /** Call once per gauge window, freeze or not, so the hour summary is written on time. */
+  sample(windowMaxMs: number, thresholdMs: number, nowMs: number, span: { name: string; ms: number } | null): void {
+    if (nowMs - this.hourStartMs >= HOUR_MS) {
+      if (this.suppressedThisHour > 0) {
+        this.log(`[event-loop] ${this.suppressedThisHour} more freezes in the last hour were not logged (cap ${FREEZE_LINES_PER_HOUR} lines an hour); the last ${RECENT_FREEZES_KEPT} are on /health eventLoop.recentFreezes`);
+      }
+      this.hourStartMs = nowMs;
+      this.linesThisHour = 0;
+      this.suppressedThisHour = 0;
+    }
+    if (windowMaxMs < thresholdMs) return;
+    this.recent.push({ at: new Date(nowMs).toISOString(), maxMs: windowMaxMs, spanName: span?.name ?? null, spanMs: span?.ms ?? 0 });
+    if (this.recent.length > RECENT_FREEZES_KEPT) this.recent.shift();
+    if (this.linesThisHour >= FREEZE_LINES_PER_HOUR) {
+      this.suppressedThisHour++;
+      return;
+    }
+    this.linesThisHour++;
+    this.log(`[event-loop] freeze ${windowMaxMs} ms; longest span ${span?.name ?? 'none'} ${span?.ms ?? 0} ms`);
+  }
+
+  recentFreezes(): FreezeRecord[] {
+    return [...this.recent];
+  }
+}

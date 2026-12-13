@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "studio-routine-main-dispatch",
+  "sessionId": "36724caa-de4b-4fba-bd2a-49aec45e4311",
+  "timestamp": "2026-12-12T18:22:33.000Z",
+  "artifactPath": "upgrades/side-effects/studio-routine-main-dispatch.md",
+  "artifactSha256": "3ed2a317092a819b2070724bed2cf491211b1cd511943cda6070d6d7ca0e8143",
+  "specPath": "docs/specs/local-verify-main-on-peer.md",
+  "coveredFiles": [
+    "docs/specs/local-verify-main-on-peer.eli16.md",
+    "docs/specs/local-verify-main-on-peer.md",
+    "src/data/awareness/local-verify-routine-main-dispatch.md",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/localVerifyWiring.ts",
+    "src/localVerify/routineMainDispatch.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts",
+    "upgrades/next/studio-routine-main-dispatch.md",
+    "upgrades/side-effects/studio-routine-main-dispatch.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "The opt-in changes dispatch placement and can briefly defer routine main, so the review checks both scheduling paths and the existing health bounds.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

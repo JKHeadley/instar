@@ -14,7 +14,7 @@ import { MessageFormatter } from '../../src/messaging/MessageFormatter.js';
 import {
   DeliveryRetryManager, READ_CHECK_AFTER_MS, UNREAD_RESEND_REASON, UNREAD_FAIL_REASON,
 } from '../../src/messaging/DeliveryRetryManager.js';
-import { transcriptHolds, findLiveClaudeTranscript } from '../../src/messaging/recipientTranscriptRead.js';
+import { transcriptHolds, findLiveClaudeTranscript, findLiveCodexRollout, findSessionTranscript, recipientReadVerdict, type ReadCheckSession } from '../../src/messaging/recipientTranscriptRead.js';
 import { resolveFrameworkTranscriptPath } from '../../src/core/FrameworkSessionStore.js';
 import type { MessageEnvelope, MessageType } from '../../src/messaging/types.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -133,6 +133,135 @@ describe('delivered means read (rung 6 part B)', () => {
     expect((await store.get(env.message.id))!.delivery.phase).toBe('delivered');
     expect(typed).toBe(0);
   });
+
+  it('bounces to the sender a message typed into a session that has since ended', async () => {
+    // The recipient restarted or was moved to another account: a new session id.
+    const gone = new DeliveryRetryManager(store, new MessageDelivery(new MessageFormatter(), {
+      getForegroundProcess: () => 'bash', isSessionAlive: () => true, hasActiveHumanInput: () => false,
+      sendKeys: () => { typed++; return true; }, getOutputLineCount: () => 100,
+    }), {
+      agentName: 'test-agent',
+      onDeadLetter: (e, reason) => deadLetters.push({ id: e.message.id, reason }),
+      readByRecipient: () => false,
+      isPinnedSessionLive: () => false,
+    });
+    const env = delivered(); env.delivery.resolvedSession = 'target-session'; env.delivery.resolvedSessionId = 'old-id';
+    await store.save(env);
+    await gone.tick();
+    expect((await store.get(env.message.id))!.delivery.transitions.at(-1)?.reason).toBe(UNREAD_RESEND_REASON);
+    await gone.tick();
+    gone.stop();
+    expect((await store.get(env.message.id))!.delivery).toMatchObject({ phase: 'failed', failureReason: 'resolved-session-ended' });
+    expect(deadLetters).toEqual([{ id: env.message.id, reason: 'resolved-session-ended' }]);
+    expect(typed).toBe(0);
+  });
+
+  it('neither resends nor bounces a message whose ended session cannot tell (another framework)', async () => {
+    // A Gemini recipient restarted: the read check cannot tell, as while it ran.
+    const gone = new DeliveryRetryManager(store, new MessageDelivery(new MessageFormatter(), {
+      getForegroundProcess: () => 'bash', isSessionAlive: () => true, hasActiveHumanInput: () => false,
+      sendKeys: () => { typed++; return true; }, getOutputLineCount: () => 100,
+    }), {
+      agentName: 'test-agent',
+      onDeadLetter: (e, reason) => deadLetters.push({ id: e.message.id, reason }),
+      // The real verdict: the session it was typed into ended and ran Gemini.
+      readByRecipient: () => recipientReadVerdict({
+        name: 'target-session', pin: 'old-id', running: [],
+        pinnedRecord: () => ({ id: 'old-id', tmuxSession: 'target-session', framework: 'gemini-cli', claudeSessionId: crypto.randomUUID() }),
+        transcriptRead: () => false,
+      }),
+      isPinnedSessionLive: () => false,
+    });
+    const env = delivered(); env.delivery.resolvedSession = 'target-session'; env.delivery.resolvedSessionId = 'old-id';
+    await store.save(env);
+    await gone.tick();
+    await gone.tick();
+    gone.stop();
+    const after = (await store.get(env.message.id))!.delivery;
+    expect(after.phase).toBe('delivered');
+    expect(after.transitions.some((t) => t.reason === UNREAD_RESEND_REASON)).toBe(false);
+    expect(deadLetters).toEqual([]);
+    expect(typed).toBe(0);
+  });
+});
+
+describe('recipientReadVerdict', () => {
+  const claude = (id: string, tmux = 'target'): ReadCheckSession => ({ id, tmuxSession: tmux, claudeSessionId: crypto.randomUUID() });
+  const ask = (o: Partial<Parameters<typeof recipientReadVerdict>[0]>) => recipientReadVerdict({
+    name: 'target', pin: 'p1', running: [], pinnedRecord: () => null, transcriptRead: () => false, ...o,
+  });
+
+  it('asks the transcript of the session it was typed into while that session runs', () => {
+    expect(ask({ running: [claude('p1')], transcriptRead: () => true })).toBe(true);
+    expect(ask({ running: [claude('p1')], transcriptRead: () => null })).toBeNull();
+  });
+
+  it('cannot tell for a running session of another framework', () => {
+    let asked = false;
+    const gemini: ReadCheckSession = { id: 'p1', tmuxSession: 'target', framework: 'gemini-cli', claudeSessionId: crypto.randomUUID() };
+    expect(ask({ running: [gemini], transcriptRead: () => { asked = true; return false; } })).toBeNull();
+    expect(asked).toBe(false);
+  });
+
+  it('asks a running Codex session\'s rollout, as for a Claude one', () => {
+    const codex: ReadCheckSession = { id: 'p1', tmuxSession: 'target', framework: 'codex-cli', claudeSessionId: crypto.randomUUID() };
+    expect(ask({ running: [codex], transcriptRead: () => true })).toBe(true);
+    // Absent mid-turn proves nothing: Codex writes input typed during a turn only
+    // when the turn ends, so a running Codex session never answers not read.
+    expect(ask({ running: [codex], transcriptRead: () => false })).toBeNull();
+    expect(ask({ running: [codex], transcriptRead: () => null })).toBeNull();
+    // A running Claude session still answers not read.
+    expect(ask({ running: [claude('p1')], transcriptRead: () => false })).toBe(false);
+    // A Codex session with no thread id recorded cannot tell.
+    expect(ask({ running: [{ ...codex, claudeSessionId: undefined }], transcriptRead: () => false })).toBeNull();
+  });
+
+  it('answers not read when the pinned session was replaced and its old transcript lacks the message', () => {
+    expect(ask({ running: [claude('p2')], pinnedRecord: () => claude('p1') })).toBe(false);
+  });
+
+  it('answers read when the replaced session had already taken the message in', () => {
+    expect(ask({ running: [claude('p2')], pinnedRecord: () => claude('p1'), transcriptRead: () => true })).toBe(true);
+  });
+
+  it('answers not read when the pinned session ended and its record is missing or unreadable', () => {
+    expect(ask({})).toBe(false);
+    expect(ask({ pinnedRecord: () => { throw new Error('bad key'); } })).toBe(false);
+  });
+
+  it('cannot tell when the pinned session that ended ran another framework, as while it ran', () => {
+    const geminiEnded: ReadCheckSession = { id: 'p1', tmuxSession: 'target', framework: 'gemini-cli', claudeSessionId: crypto.randomUUID() };
+    let asked = false;
+    expect(ask({ running: [claude('p2')], pinnedRecord: () => geminiEnded, transcriptRead: () => { asked = true; return false; } })).toBeNull();
+    expect(ask({ pinnedRecord: () => geminiEnded })).toBeNull();
+    expect(asked).toBe(false);
+  });
+
+  it('answers an ended Codex session from its own rollout; unknown stays unknown', () => {
+    const codexEnded: ReadCheckSession = { id: 'p1', tmuxSession: 'target', framework: 'codex-cli', claudeSessionId: crypto.randomUUID() };
+    expect(ask({ running: [claude('p2')], pinnedRecord: () => codexEnded, transcriptRead: () => true })).toBe(true);
+    expect(ask({ pinnedRecord: () => codexEnded, transcriptRead: () => false })).toBe(false);
+    // Rollout not found: cannot tell, never "not read" (the 12 Dec false bounces).
+    expect(ask({ pinnedRecord: () => codexEnded, transcriptRead: () => null })).toBeNull();
+    expect(ask({ pinnedRecord: () => ({ ...codexEnded, claudeSessionId: undefined }) })).toBeNull();
+  });
+
+  it('cannot tell when the ended record was pruned and the session now under that name runs another framework', () => {
+    const codexNow: ReadCheckSession = { id: 'p2', tmuxSession: 'target', framework: 'codex-cli', claudeSessionId: crypto.randomUUID() };
+    expect(ask({ running: [codexNow] })).toBeNull();
+    expect(ask({ running: [codexNow], pinnedRecord: () => { throw new Error('bad key'); } })).toBeNull();
+    // A pruned record with a Claude session now under that name still answers not read.
+    expect(ask({ running: [claude('p2')] })).toBe(false);
+  });
+
+  it('still answers not read for an ended Claude session whose transcript lacks the message or cannot be read', () => {
+    expect(ask({ pinnedRecord: () => claude('p1'), transcriptRead: () => false })).toBe(false);
+    expect(ask({ pinnedRecord: () => claude('p1'), transcriptRead: () => null })).toBe(false);
+  });
+
+  it('cannot tell with no pin and no running session (unchanged)', () => {
+    expect(ask({ pin: undefined })).toBeNull();
+  });
 });
 
 describe('transcriptHolds', () => {
@@ -194,3 +323,62 @@ describe('transcriptHolds', () => {
   });
 });
 
+describe('findLiveCodexRollout', () => {
+  let home: string;
+  beforeEach(() => { home = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-codex-home-')); });
+  afterEach(() => { SafeFsExecutor.safeRmSync(home, { recursive: true, force: true, operation: OP }); });
+  const tid = '01a2691e-c2f4-73c3-a891-a5f529a076e3';
+  // A local start time: 23:19 on 11 Dec, so the day folder is 2026/12/11.
+  const started = new Date(2026, 11, 11, 23, 19, 13);
+  const line = (t: string, text: string) => JSON.stringify({ timestamp: t, type: 'response_item', payload: { role: 'user', content: [{ type: 'input_text', text }] } }) + '\n';
+  const put = (codexHome: string, day: Date, body: string, mtime?: Date) => {
+    const dir = path.join(home, codexHome, 'sessions', String(day.getFullYear()), String(day.getMonth() + 1).padStart(2, '0'), String(day.getDate()).padStart(2, '0'));
+    fs.mkdirSync(dir, { recursive: true });
+    const f = path.join(dir, `rollout-2026-12-11T23-19-13-${tid}.jsonl`);
+    fs.writeFileSync(f, body);
+    if (mtime) fs.utimesSync(f, mtime, mtime);
+    return f;
+  };
+  const rec = (): ReadCheckSession & { claudeSessionId: string } => ({ id: 'p1', tmuxSession: 't', framework: 'codex-cli', claudeSessionId: tid, startedAt: started.toISOString() });
+
+  it('finds the rollout in a per-account Codex home, and it answers read when it holds the id', () => {
+    const msg = '14ebde24-1111-4222-8333-944455556666';
+    const f = put('.codex-acct', started, line(ago(600_000), 'start') + line(ago(1000), `[AGENT MESSAGE] id: ${msg} GO`));
+    expect(findLiveCodexRollout(tid, started.toISOString(), home)).toBe(f);
+    const found = findSessionTranscript(rec(), '/nowhere', home)!;
+    expect(found).toBe(f);
+    expect(transcriptHolds(found, msg, Date.now() - 120_000)).toBe(true);
+  });
+
+  it('answers not read when the rollout was written since delivery and lacks the id', () => {
+    const f = put('.codex', started, line(ago(3_600_000), 'old') + line(ago(1000), 'other work'));
+    expect(transcriptHolds(findSessionTranscript(rec(), '/nowhere', home)!, 'abc-123', Date.now() - 60_000)).toBe(false);
+    expect(f).toContain(path.join('.codex', 'sessions'));
+  });
+
+  it('answers null when no rollout is found (wrong day, bad id, unknown start)', () => {
+    const far = new Date(started.getTime() + 5 * 86_400_000);
+    put('.codex-acct', far, line(ago(1000), 'x'));
+    expect(findLiveCodexRollout(tid, started.toISOString(), home)).toBeNull();
+    expect(findLiveCodexRollout('not-a-uuid', started.toISOString(), home)).toBeNull();
+    expect(findLiveCodexRollout(tid, undefined, home)).toBeNull();
+    expect(findSessionTranscript({ ...rec(), startedAt: undefined }, '/nowhere', home)).toBeNull();
+  });
+
+  it('searches the day before the start day (time-zone and midnight skew)', () => {
+    const f = put('.codex-acct', new Date(started.getTime() - 86_400_000), line(ago(1000), 'x'));
+    expect(findLiveCodexRollout(tid, started.toISOString(), home)).toBe(f);
+  });
+
+  it('picks the newest copy when a backup home holds an older one', () => {
+    const old = put('.codex-backup', started, line(ago(1000), 'x'), new Date(Date.now() - 86_400_000));
+    const live = put('.codex-acct', started, line(ago(1000), 'x'));
+    expect(findLiveCodexRollout(tid, started.toISOString(), home)).toBe(live);
+    expect(old).not.toBe(live);
+  });
+
+  it('does not look in Codex homes for a Claude session', () => {
+    put('.codex-acct', started, line(ago(1000), 'x'));
+    expect(findSessionTranscript({ ...rec(), framework: 'claude-code' }, '/nowhere', home)).toBeNull();
+  });
+});

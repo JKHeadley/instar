@@ -1,0 +1,83 @@
+{
+  "ts": "2026-12-10T13:45:14.777Z",
+  "slug": "stop-hook-block-exit0",
+  "headCommit": "ac7bfdece6a6cea84ef6397edecae3ffa0421500",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 1,
+  "loc": 12,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/PostUpdateMigrator.ts"
+    ],
+    "addedLines": 8,
+    "deletedLines": 4
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Tier 1: the generated response-review and claim-intercept-response Stop hooks wrote their block JSON to stdout then exited 2, so Claude Code and Codex read empty stderr and dropped the reason (Chief fe2013e8; named harm: a session blocked without a reason guesses and loops). Both now exit 0 in the stdout write callback, blocking in exactly the same cases. Checked by a unit test running response-review with a stand-in server (block JSON + exit 0 on fail, nothing on pass), the claim-intercept e2e block case on exit 0, a migrate() test showing both files rewritten, and non-author review 00212d8e. No route, config or credential.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-10T13-28-45-131Z-stop-hook-block-exit0-5a78e51d.json",
+      "hash": "06bdb27e54658c9588b79586f36d37079d0b1662",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/stop-hook-block-exit0.md",
+      "hash": "4981ee917e5c7d2610c2bb2d6edaba756dfa3849",
+      "stagedHash": "4981ee917e5c7d2610c2bb2d6edaba756dfa3849"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 55
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 525
+      },
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 283
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 9
+      },
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 54
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 565
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 8,
+        "deleted": 4,
+        "baseBlob": "5ada56d9eabe91eb8a7ec087a1e042052928ccfc",
+        "stagedBlob": "853dfdd51ca4a5095599e5c6144862908197caa7"
+      }
+    ]
+  }
+}

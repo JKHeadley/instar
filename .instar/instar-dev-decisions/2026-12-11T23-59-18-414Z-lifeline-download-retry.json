@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-11T23:59:18.414Z",
+  "slug": "lifeline-download-retry",
+  "headCommit": "f1a451954ed08731010ce14d4b3779e6f00d7926",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 79,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/lifeline/TelegramLifeline.ts",
+      "src/lifeline/telegramDownloadRetry.ts"
+    ],
+    "addedLines": 77,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Bounded retry: at most 3 attempts per incoming file, 1 s and 2 s apart, triggered only by a person's message; no loop of its own."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Tier 1: on 11 Dec 2026 15:09 PT an owner photo sent to the agent was lost: the lifeline's download failed once with 'fetch failed', there was no retry, and no file id was kept, so recovery needed a forward of the message. Both lifeline downloads (photo, document) now go through the existing retryWithBackoff: 3 attempts, 1 s then 2 s; a Telegram 4xx other than 429, or a getFile with no path, stops at once. A final failure appends the file id, message and topic to a machine-local ledger, with any bot token removed from the error; the write never throws (marked @silent-fallback-ok, logged). Placeholder, forward and queueing are unchanged. Checked by unit tests on both sides (retry then success; three failures give up; 429/5xx retried; 4xx and no-path final; ledger row; token redaction; unwritable ledger; wiring), screen run-573 green, and a non-author review that concurred. No credential.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-11T23-48-06-123Z-lifeline-download-retry-5a3b3978.json",
+      "hash": "75815083c8e84c03b8cb13085d0d7889509d2b8d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/lifeline-download-retry.md",
+      "hash": "154ac6bbc9c1e54476b08ea1610e39a0b74298de",
+      "stagedHash": "154ac6bbc9c1e54476b08ea1610e39a0b74298de"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 49
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 657
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 163
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 29
+      },
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 467
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 180
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 355
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 72
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 641
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/lifeline/TelegramLifeline.ts",
+        "added": 7,
+        "deleted": 2,
+        "baseBlob": "b7533a12c4409114a48dcbd44d3e75df9108afba",
+        "stagedBlob": "be1d3d2d4527b1198d4cf9992de69d149f06b1b7"
+      },
+      {
+        "path": "src/lifeline/telegramDownloadRetry.ts",
+        "added": 70,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "53015b1a883d7bc280ae802f16b74df557f65c47"
+      }
+    ]
+  }
+}

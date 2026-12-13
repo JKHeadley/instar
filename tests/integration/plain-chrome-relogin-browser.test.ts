@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { resolveChromeExecutable } from '../../src/core/ChromeCdpReloginBrowser.js';
 import { PlainChromeReloginBrowser } from '../../src/core/PlainChromeReloginBrowser.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
-import { useBrowserLane } from '../setup/browserLane.js';
+import { TEST_CHROME_ARGS, useBrowserLane } from '../setup/browserLane.js';
 
 useBrowserLane();
 
@@ -31,7 +31,7 @@ describe('PlainChromeReloginBrowser real process (normal Chrome, no debugging co
       <script>document.getElementById('pw').value = atob('aHVudGVyLTItc2VjcmV0');
       document.addEventListener('pointermove', () => { document.getElementById('go').disabled = false; }, { once: true });</script>
       </body></html>`;
-    const browser = new PlainChromeReloginBrowser({ userDataDir: profile, allowFixtureUrls: true, launchTimeoutMs: 30_000, operationTimeoutMs: 20_000 });
+    const browser = new PlainChromeReloginBrowser({ userDataDir: profile, allowFixtureUrls: true, launchTimeoutMs: 30_000, operationTimeoutMs: 20_000, extraChromeArgs: TEST_CHROME_ARGS });
     try {
       await browser.open(`data:text/html,${encodeURIComponent(html)}`);
       // No debugging connection was ever opened.
@@ -54,8 +54,8 @@ describe('PlainChromeReloginBrowser real process (normal Chrome, no debugging co
   it.skipIf(!runReal)('refuses a profile whose Chrome is already open and never touches that window', async () => {
     const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'plain-chrome-profile-'));
     dirs.push(profile);
-    const first = new PlainChromeReloginBrowser({ userDataDir: profile, allowFixtureUrls: true, launchTimeoutMs: 30_000, operationTimeoutMs: 20_000 });
-    const second = new PlainChromeReloginBrowser({ userDataDir: profile, allowFixtureUrls: true, launchTimeoutMs: 30_000, operationTimeoutMs: 20_000 });
+    const first = new PlainChromeReloginBrowser({ userDataDir: profile, allowFixtureUrls: true, launchTimeoutMs: 30_000, operationTimeoutMs: 20_000, extraChromeArgs: TEST_CHROME_ARGS });
+    const second = new PlainChromeReloginBrowser({ userDataDir: profile, allowFixtureUrls: true, launchTimeoutMs: 30_000, operationTimeoutMs: 20_000, extraChromeArgs: TEST_CHROME_ARGS });
     try {
       await first.open(`data:text/html,${encodeURIComponent('<title>mine</title>')}`);
       await expect(second.open(`data:text/html,${encodeURIComponent('<title>other</title>')}`)).rejects.toThrow('relogin-profile-in-use');

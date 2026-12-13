@@ -155,7 +155,7 @@ describe('ContextBudgetSentinel across a real crash', () => {
     expect(gate).toBeGreaterThan(sweep);
     expect(ctor).toBeGreaterThan(gate);
     expect(src).toContain('sentinelHeartbeatFresh: () => _contextBudgetSentinel?.heartbeatFresh() ?? false');
-    expect(src.slice(ctor, ctor + 6000)).toMatch(/setInterval\(\(\) => \{ void sentinelRef\.tick\(\); \}, 5 \* 60_000\)/);
+    expect(src.slice(ctor, ctor + 6000)).toMatch(/setInterval\(timedTick\('server:contextSentinel', \(\) => \{ void sentinelRef\.tick\(\); \}\), 5 \* 60_000\)/);
     expect(src).toContain("sentinelGovernor.for('context-budget-quarantine-reconcile')");
     expect(src.slice(gate, ctor)).toContain('productionSentinelSessionDeps({ sessions: sessionManager, projectDir: config.projectDir, tmuxPath: config.sessions.tmuxPath })');
   });

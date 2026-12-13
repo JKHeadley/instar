@@ -4,7 +4,7 @@
  * agent-message sender (type `request`), the wake admission, and the inventory readers (names only, never values).
  * Wiring integrity: every dep delegates to the handle it names.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { buildS12bDeps, type S12bServerHandles } from '../../src/server/projectMomentumS12bWiring.js';
 
 function handles(over: Partial<S12bServerHandles> = {}, remoteMomentum: boolean | null = true) {
@@ -23,8 +23,8 @@ function handles(over: Partial<S12bServerHandles> = {}, remoteMomentum: boolean 
   }) as unknown as typeof fetch;
   const h: S12bServerHandles = {
     port: 4042, authToken: 't', projectName: 'echo', selfMachineId: 'm-studio',
-    poolMachines: () => [{ machineId: 'm-studio' }, { machineId: 'm-win', lastKnownUrl: 'http://peer-down' }],
-    peerUrls: () => [{ machineId: 'm-mini', url: 'http://mini' }],
+    poolMachines: () => [{ machineId: 'm-studio' }, { machineId: 'm-win', lastKnownUrl: 'https://peer-down.local' }],
+    peerUrls: () => [{ machineId: 'm-mini', url: 'https://mini.local', kind: 'lan' }],
     chiefOfStaffConversation: () => 'telegram:141385',
     operatorConversation: () => 'telegram:2',
     localSessionForTopic: (t) => (t === 2 ? 'echo-lifeline' : null),
@@ -90,6 +90,41 @@ describe('the agent-message route and the wake admission', () => {
     expect(await b.deps.wake('telegram:141385', 'x', 'release-wake')).toEqual({ sent: true });
     expect(b.injects).toHaveLength(0);
     expect(b.sends[0]?.to).toMatchObject({ session: 'echo-cos-renamed', machine: 'm-mini' });
+  });
+});
+
+describe('the peer address policy', () => {
+  it.each(['selected', 'last-known'] as const)('skips a refused %s peer on both reads', async (source) => {
+    const url = 'https://unlisted.example.test';
+    const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async (input) =>
+      new Response(JSON.stringify(String(input).includes('/sessions?') ? {
+        sessions: [{ name: 'test-peer', telegramTopicId: 141385, machineId: 'm-mini' }],
+      } : { profiles: [] })));
+    const { deps, sends } = handles({
+      fetchImpl,
+      peerUrls: () => source === 'selected' ? [{ machineId: 'm-mini', url, kind: 'cloudflare' }] : [],
+      poolMachines: () => [{ machineId: 'm-mini', lastKnownUrl: source === 'last-known' ? url : null }],
+    });
+    expect(await deps.inventoryReaders.profileListings()).toContainEqual(
+      expect.objectContaining({ machineId: 'm-mini', ok: false, items: [] }));
+    expect(await deps.wake('telegram:141385', 'x', 'fix-wake')).toMatchObject({ sent: false });
+    expect(sends).toHaveLength(0);
+    expect(fetchImpl.mock.calls.every(([input]) => String(input).startsWith('http://127.0.0.1:'))).toBe(true);
+  });
+
+  it('uses the configured peer allowlist and treats redirects as unavailable', async () => {
+    const url = 'https://peer.example.test';
+    const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async (input) =>
+      String(input).startsWith(url) ? new Response(null, { status: 302 }) : new Response('{"profiles":[]}'));
+    const { deps } = handles({
+      fetchImpl, peerUrlAllowlist: ['example.test'],
+      peerUrls: () => [{ machineId: 'm-mini', url, kind: 'cloudflare' }],
+      poolMachines: () => [{ machineId: 'm-mini' }],
+    });
+    expect(await deps.inventoryReaders.profileListings()).toContainEqual(
+      expect.objectContaining({ machineId: 'm-mini', ok: false }));
+    expect(fetchImpl).toHaveBeenCalledWith(`${url}/playwright-profiles?view=accounts`,
+      expect.objectContaining({ redirect: 'manual' }));
   });
 });
 

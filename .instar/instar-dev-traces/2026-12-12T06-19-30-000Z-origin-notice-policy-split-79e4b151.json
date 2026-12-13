@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "origin-notice-policy-split",
+  "sessionId": "a0545cf2-4c64-4dfb-9c8e-7b0f295f6d7f",
+  "timestamp": "2026-12-12T06:19:30.000Z",
+  "artifactPath": "upgrades/side-effects/origin-notice-policy-split.md",
+  "artifactSha256": "78083a5c6fda73fe9e55a3fb20b340653dc33de568fc400e066ccde156e33525",
+  "coveredFiles": [
+    "tests/e2e/telegram-origin-notice-policy.test.ts",
+    "tests/e2e/telegram-origin-notice-suppression.test.ts",
+    "tests/helpers/originNoticeBoot.ts",
+    "tests/unit/test-fixed-wait-ratchet.baseline.json",
+    "upgrades/next/origin-notice-policy-split.md",
+    "upgrades/side-effects/origin-notice-policy-split.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer Scaling the test line CONCUR 1b7444e7-6838-4cca-ac72-40dcb55fe7e4",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

@@ -422,7 +422,10 @@ describe('Reap-notify + resume-queue E2E lifecycle (feature is alive)', () => {
         { drainIntervalSec: 60, requiredCalmTicks: 0, staleEmergencyPauseAutoResumeMin: 0, autoResumeStalePause: true },
       );
 
-      // Emergency-stop pauses the queue globally (R2.7 reach).
+      // Seed a LEGACY emergency pause directly. Since reaper-open-work-revival
+      // D1.1 no stop path writes this reason any more (a one-conversation stop
+      // never pauses the whole queue); a persisted copy is lifted at acquire
+      // (D1.7), and Layer 2 still covers an in-memory one, which this exercises.
       resumeQueue.pause('message-sentinel emergency stop');
       expect(resumeQueue.isPaused()).toBe(true);
       // A paused queue is observable over the live HTTP route.

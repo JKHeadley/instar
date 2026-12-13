@@ -1,0 +1,150 @@
+{
+  "ts": "2026-12-09T08:41:17.459Z",
+  "slug": "pool-roll-command",
+  "headCommit": "9652a7e03afd44716d6e6f0ab88685282ff4a543",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "migration / fleet-rollout surface: scripts/development-release.mjs touches release script (fleet publish path)",
+    "migration / fleet-rollout surface: scripts/signed-candidate-release.mjs touches release script (fleet publish path)",
+    "new capability: new route (router.<verb>() added",
+    "new capability: new config key added"
+  ],
+  "belowFloor": true,
+  "files": 10,
+  "loc": 223,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/development-release.mjs",
+      "scripts/signed-candidate-release.mjs",
+      "src/commands/server.ts",
+      "src/core/AutoUpdater.ts",
+      "src/core/UpdateChecker.ts",
+      "src/core/poolSignedReads.ts",
+      "src/localVerify/lineSteward/PeerSteward.ts",
+      "src/scheduler/JobScheduler.ts",
+      "src/server/middleware.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 215,
+    "deletedLines": 8
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "gate",
+      "citation": "scripts/development-release.mjs#roll",
+      "howCaught": "No self-triggered loop: the roll runs once per operator command over a fixed machine list, stops at the first red machine, and nothing schedules or retries it; rollAhead in PeerSteward is a single bounded wait (restartHoldMaxMs) that falls through to the existing drain path."
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Tier 1 under the Chief's one-review rule (Justin 2026-12-08, KISS): no converged spec; the design is rung1-merged-to-four-macs-road.md. One operator command plus an install route reusing the gated exact-version installer, a bounded steward wait, and restart-cut jobs not counted as failures. Non-author harm pass: one independent review subagent read the whole change on 2026-12-09 00:13 PT and found no real harm.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T08-14-58-144Z-pool-roll-command-282193bd.json",
+      "hash": "b6cc9c46c5c775f4a01eef91933d3d77e9b674cc",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/pool-roll-command.md",
+      "hash": "0776617027338d29f287938a7f56a2ddbe3610f4",
+      "stagedHash": "0776617027338d29f287938a7f56a2ddbe3610f4"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 436
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/development-release.mjs",
+        "added": 69,
+        "deleted": 1,
+        "baseBlob": "8c63947a1b6ff3551f0ed6689ca74a624df45145",
+        "stagedBlob": "911bd667d671aa1a6f954837edb24a6030e0bf86"
+      },
+      {
+        "path": "scripts/signed-candidate-release.mjs",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "8b977e7174efaebfaa37c2b47a4c5bf6059d55dd",
+        "stagedBlob": "120e1a379d4714b248ca6e4ffe0eeb6da840a484"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "63bd93ed1387d21488a1e327327ab042bbdd5e03",
+        "stagedBlob": "8969cfcb3338f9aa714b8035f0a77b45b2bbc39a"
+      },
+      {
+        "path": "src/core/AutoUpdater.ts",
+        "added": 6,
+        "deleted": 3,
+        "baseBlob": "cca2a6531f6e378c0c80742cae687932f582ff31",
+        "stagedBlob": "ed92aad875d74540932e1bc9600e04a349ac962e"
+      },
+      {
+        "path": "src/core/UpdateChecker.ts",
+        "added": 15,
+        "deleted": 1,
+        "baseBlob": "3dc2deaabd74eabf513d8361b2625a1845713c27",
+        "stagedBlob": "40073961e2e057aec2050d59e3ef49df3ca205d2"
+      },
+      {
+        "path": "src/core/poolSignedReads.ts",
+        "added": 15,
+        "deleted": 0,
+        "baseBlob": "d3a1f03fc3637eb61b4c3205a806d77c9e8586d7",
+        "stagedBlob": "30ae4a64e4b49f31f487a4e81e8ecb398c7e91a2"
+      },
+      {
+        "path": "src/localVerify/lineSteward/PeerSteward.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "23b698539307bed7290c6732f61b708de1f04eeb",
+        "stagedBlob": "50501c7e1c3a0ad4f07c926f5ad125693d398299"
+      },
+      {
+        "path": "src/scheduler/JobScheduler.ts",
+        "added": 23,
+        "deleted": 1,
+        "baseBlob": "d14fb30ca4253984862fb254d41f7b39a958fd35",
+        "stagedBlob": "8a46b8223abe662403378ce7a4f5368010869627"
+      },
+      {
+        "path": "src/server/middleware.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "46f6416eb6d515f94434d80f8cc41837e7f449a3",
+        "stagedBlob": "77ac7f244c3ef7e5704dc76ef68b7e181f4cbf09"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 76,
+        "deleted": 0,
+        "baseBlob": "53cab018b79f7128bcf45f0840e7ebd7285df4b3",
+        "stagedBlob": "25bd9078d418d557b4e4279a01e854806f9b6ff9"
+      }
+    ]
+  }
+}

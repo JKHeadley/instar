@@ -120,6 +120,20 @@ export function deriveOrderId(issuerConversationKey: string, retryId: string): s
   return `ord_${h.slice(0, 20)}`;
 }
 
+/**
+ * The retry id of an order captured from a sent message: the message's content, not its
+ * per-recipient message id. Harm it prevents: one instruction sent to eleven sessions
+ * became eleven open orders (2026-12-08 triage: 363 order rows held ~57 messages). With
+ * this id every copy derives the same order id, and the store's existing same-id
+ * dedupe keeps one order (owed by the first recipient).
+ */
+export function captureRetryId(subject: string, sentence: string, dueAtIso: string): string {
+  const norm = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
+  // Minute precision: "in 30 minutes" read 100 ms apart for each recipient is the same due time.
+  const h = crypto.createHash('sha256').update(`${norm(subject)}\u0000${norm(sentence)}\u0000${dueAtIso.slice(0, 16)}`).digest('hex');
+  return `cap_${h.slice(0, 32)}`;
+}
+
 export function orderExternalKey(orderId: string): string {
   return `${ORDER_EXTERNAL_KEY_PREFIX}${orderId}`;
 }

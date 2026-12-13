@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "slug": "local-verify-stacked-start",
+  "sessionId": "bf126f14-40d5-41f6-8e0a-bc2a2bd6e5f9",
+  "timestamp": "2026-12-12T07:05:57.372Z",
+  "artifactPath": "upgrades/side-effects/local-verify-stacked-start.md",
+  "artifactSha256": "3fd801291ef1bbc7add0d08d3674921176b53fae324af385c243d4562048a320",
+  "specPath": "docs/specs/local-verify-stacked-tree-handoff.md",
+  "coveredFiles": [
+    ".instar/instar-dev-decisions/2026-12-12T07-05-45-622Z-local-verify-stacked-start.json",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/localVerifyRoutes.ts",
+    "src/localVerify/orchestrator.ts",
+    "src/localVerify/peer.ts",
+    "src/localVerify/serviceSeams.ts",
+    "tests/e2e/local-verify-stacked-start-lifecycle.test.ts",
+    "tests/integration/local-verify-stacked-start.test.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts",
+    "tests/unit/localVerify/stackedStart.test.ts",
+    "upgrades/next/local-verify-stacked-start.md",
+    "upgrades/side-effects/local-verify-stacked-start.md"
+  ],
+  "phase": "complete",
+  "secondPass": "false",
+  "reviewerConcurred": null,
+  "gateInstallationOverridden": true,
+  "gateInstallationReason": "core.hooksPath is unset and .git/hooks/pre-commit does not exist"
+}

@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-18-ac3dec64",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-13T13:33:31.000Z",
+  "artifactPath": "upgrades/side-effects/group-18-ac3dec64.md",
+  "sideEffectsPath": "upgrades/side-effects/group-18-ac3dec64.md",
+  "artifactSha256": "7b4850087e531d43f504ab8e25d67f8fa89ba6bf827a3ebbafbedbe348f49e1c",
+  "coveredFiles": [
+    "src/core/AppConversationStore.ts",
+    "src/core/GraphWitnessClient.ts",
+    "src/core/graphInventoryFetch.ts",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/localVerifyWiring.ts",
+    "src/localVerify/peer.ts",
+    "src/server/ConversationGraphReplicationRuntime.ts",
+    "src/server/mobileConversationRoutes.ts",
+    "src/server/routes.ts",
+    "tests/integration/graph-inventory-start-once.test.ts",
+    "tests/integration/graph-inventory-transport.test.ts",
+    "tests/integration/mobile-native-conversations-gaps.test.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Combined Group 18 tree: three separately reviewed members on main ac3dec64, each retaining its own records and reviews.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "carried from the members: telegram-signed-history-boundary is a read path with no action; graph-inventory-fresh-connection removes a resend (one address at most); verify-peer-load-ceiling is off when absent and only restricts new offers."
+  }
+}

@@ -55,7 +55,18 @@ function setup() {
     svc.devices.applyConfirm(created.device.id, { ok: true });
     return { dev, presence, id: created.device.id };
   };
-  return { app, svc, dms, pair, dir };
+  return { app, svc, dms, pair, dir, config };
+}
+
+/** A valid machine-only Basic record, matching a pre-enrolment install with kept legacy approvers. */
+async function setupBasic() {
+  const c = setup();
+  const identity = new MachineIdentityManager(c.dir);
+  await identity.generateIdentity({ name: 'Basic test machine' });
+  resetOwnerRecordWiringForTests();
+  const store = wireOwnerRecordStore(c.config, identity)!;
+  store.bootstrap();
+  return c;
 }
 type Phone = ReturnType<ReturnType<typeof setup>['pair']>;
 let tick = 0;
@@ -183,6 +194,21 @@ describe('kept devices and removal (§5, §6)', () => {
     expect(mayApprove(c.svc, fresh.id)).toBe(false);
   });
 
+  it('a signed retirement remains enforced when the owner record is held as contested', () => {
+    const c = setup();
+    const kept = c.pair();
+    markApproverForTest(c.svc, kept.id, kept.presence.publicKey);
+    expect(mayApprove(c.svc, kept.id)).toBe(true);
+    const deps = ownerRecordRouteDeps()!;
+    const current = deps.store.state()!;
+    vi.spyOn(deps.store, 'state').mockReturnValue({
+      ...current,
+      status: 'contested',
+      retiredApproverHashes: [keyHashOf(kept.presence.publicKey)],
+    });
+    expect(mayApprove(c.svc, kept.id)).toBe(false);
+  });
+
   it('the token alone cannot remove an approving device: 202, and only the owner\'s tap removes it; the last owner key is refused', async () => {
     const c = setup();
     const first = c.pair();
@@ -200,7 +226,7 @@ describe('kept devices and removal (§5, §6)', () => {
 });
 
 describe('giving the right to another device (§4)', () => {
-  it('an approver signs the new device in; a kept device cannot; then removing one waits for the owner\'s tap', async () => {
+  it('an approver signs the new device in; a kept device cannot; and removal needs a signed owner-record entry', async () => {
     const c = setup();
     const first = c.pair();
     await becomeFirst(c, first);
@@ -226,29 +252,92 @@ describe('giving the right to another device (§4)', () => {
     const ok = await post(c.app, first, '/mobile/approver/grant/sign', { requestId: ask.body.requestId, entry: draft.body.entry, sig: first.presence.sign(draft.body.sign) });
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
     expect(mayApprove(c.svc, second.id)).toBe(true);
-    // two owner keys now: removing the first asks the owner, and the tap removes it
+    // A chat confirmation cannot propagate authority safely, so it does not remove the device.
     const r = await request(c.app).post(`/mobile/devices/${first.id}/revoke`).set('Authorization', 'Bearer tok-1').set('Host', HOST).send({});
     expect(r.status).toBe(202);
     const nonce = c.dms.at(-1)!.approve!.slice('md:a:'.length);
-    expect(takeApproverRevokeTap(c.svc, nonce, true, (id) => c.svc.devices.revoke(id, new Date().toISOString())).done).toBe(true);
-    // the removed phone pairs again and tries to register the same key: retired, refused
-    const back = c.pair();
-    const rb = await post(c.app, { ...back, presence: first.presence }, '/mobile/device/presence-key', { publicKey: first.presence.publicKey, proof: first.presence.sign(presenceEnrollMessage(back.id, HOST, first.presence.publicKey)) });
-    expect([rb.status, rb.body.error]).toEqual([403, 'approver-required']);
-    expect(mayApprove(c.svc, first.id)).toBe(false);
-    // the first key is still in the record but its device is gone, so the second is now the last live one
+    expect(takeApproverRevokeTap(c.svc, nonce, true, (id) => c.svc.devices.revoke(id, new Date().toISOString()))).toMatchObject({ done: false });
+    expect(mayApprove(c.svc, first.id)).toBe(true);
+    expect(mayApprove(c.svc, first.id)).toBe(true);
+    // The first phone's key is still live until its owner-signed removal lands.
     const last = await request(c.app).post(`/mobile/devices/${second.id}/revoke`).set('Authorization', 'Bearer tok-1').set('Host', HOST).send({});
-    expect([last.status, last.body.error]).toEqual([409, 'last-approver']);
-    // the approver signs the record's revocation of the first key
+    expect(last.status).toBe(202);
+    // The approver signs the exact presence-key retirement into the owner record.
     const firstKeyId = (await import('../../src/core/ownerApprover.js')).ownerKeyIdFor(first.presence.publicKey);
     const rd = await post(c.app, second, '/mobile/approver/revoke/draft', { keyId: firstKeyId });
     expect(rd.status, JSON.stringify(rd.body)).toBe(200);
     const rs = await post(c.app, second, '/mobile/approver/revoke/sign', { keyId: firstKeyId, entry: rd.body.entry, sig: second.presence.sign(rd.body.sign) });
     expect(rs.status, JSON.stringify(rs.body)).toBe(200);
+    expect(rd.body.entry.kind).toBe('revoke-approver');
     expect(ownerRecordRouteDeps()!.store.state()!.keys.some((k) => k.keyId === firstKeyId)).toBe(false);
+    expect(mayApprove(c.svc, first.id)).toBe(false);
+    // Now the second key is the last live approver and cannot be removed.
+    expect((await request(c.app).post(`/mobile/devices/${second.id}/revoke`).set('Authorization', 'Bearer tok-1').set('Host', HOST).send({})).body.error).toBe('last-approver');
     // and the last live owner key can't be revoked by its own signature either
     const selfId = (await import('../../src/core/ownerApprover.js')).ownerKeyIdFor(second.presence.publicKey);
     expect((await post(c.app, second, '/mobile/approver/revoke/draft', { keyId: selfId })).body.error).toBe('last-approver');
+  });
+
+  it('does not expose a kept-only key as a target for owner-record retirement', async () => {
+    const c = setup();
+    const first = c.pair();
+    await becomeFirst(c, first);
+    const kept = c.pair();
+    markApproverForTest(c.svc, kept.id, kept.presence.publicKey);
+    const getTime = String(Date.now() + (tick++ % 1000));
+    const list = await request(c.app).get('/mobile/approvers').set('Host', HOST)
+      .set('X-Instar-Device', first.id).set('X-Instar-Device-Time', getTime)
+      .set('X-Instar-Device-Sig', first.dev.sign(canonicalString(first.id, HOST, 'GET', '/mobile/approvers', getTime, Buffer.alloc(0))));
+    expect(list.status).toBe(200);
+    const row = list.body.holders.find((h: { deviceId: string }) => h.deviceId === kept.id);
+    expect(row).toMatchObject({ via: 'kept' });
+    expect(row.keyId).toBeUndefined();
+    const rd = await post(c.app, first, '/mobile/approver/revoke/draft', {
+      keyId: (await import('../../src/core/ownerApprover.js')).ownerKeyIdFor(kept.presence.publicKey),
+    });
+    expect(rd.status).toBe(404);
+    expect(rd.body.error).toBe('no-such-key');
+    expect(mayApprove(c.svc, kept.id)).toBe(true);
+  });
+
+  it('allows owner-confirmed local removal of a kept-only approver while the record is Basic', async () => {
+    const c = await setupBasic();
+    const removed = c.pair();
+    const survivor = c.pair();
+    markApproverForTest(c.svc, removed.id, removed.presence.publicKey);
+    markApproverForTest(c.svc, survivor.id, survivor.presence.publicKey);
+    expect(ownerRecordRouteDeps()!.store.state()).toMatchObject({ status: 'ok', level: 'basic', everEnrolled: false });
+
+    const ask = await request(c.app).post(`/mobile/devices/${removed.id}/revoke`).set('Authorization', 'Bearer tok-1').set('Host', HOST).send({});
+    expect(ask.status).toBe(202);
+    expect(c.dms.at(-1)!.text).toContain('this computer only');
+    const nonce = c.dms.at(-1)!.approve!.slice('md:a:'.length);
+    let localOnly = false;
+    const result = takeApproverRevokeTap(c.svc, nonce, true, (id, local) => {
+      localOnly = local === true;
+      return c.svc.devices.revoke(id, new Date().toISOString());
+    });
+
+    expect(result).toMatchObject({ done: true });
+    expect(result.text).toContain('this computer only');
+    expect(localOnly).toBe(true);
+    expect(c.svc.devices.get(removed.id)?.status).toBe('revoked');
+    expect(mayApprove(c.svc, removed.id)).toBe(false);
+    expect(mayApprove(c.svc, survivor.id)).toBe(true);
+    expect(ownerRecordRouteDeps()!.store.state()!.keys.some((k) => k.type === 'owner-key')).toBe(false);
+  });
+
+  it('refuses local removal of the last kept-only approver while the record is Basic', async () => {
+    const c = await setupBasic();
+    const only = c.pair();
+    markApproverForTest(c.svc, only.id, only.presence.publicKey);
+
+    const refused = await request(c.app).post(`/mobile/devices/${only.id}/revoke`).set('Authorization', 'Bearer tok-1').set('Host', HOST).send({});
+    expect(refused.status).toBe(409);
+    expect(refused.body.error).toBe('last-approver');
+    expect(c.dms).toHaveLength(0);
+    expect(c.svc.devices.get(only.id)?.status).toBe('active');
+    expect(mayApprove(c.svc, only.id)).toBe(true);
   });
 });
 
@@ -302,8 +391,8 @@ describe('the review fixes', () => {
   });
 });
 
-describe('removal takes effect safely (round 2)', () => {
-  it('two removals asked one after the other leave one device that approves', async () => {
+describe('removal needs a signed record entry', () => {
+  it('chat taps do not retire approval on any machine', async () => {
     const c = setup();
     const a = c.pair();
     await becomeFirst(c, a);
@@ -315,10 +404,11 @@ describe('removal takes effect safely (round 2)', () => {
     for (const p of [a, b]) expect((await request(c.app).post(`/mobile/devices/${p.id}/revoke`).set('Authorization', 'Bearer tok-1').set('Host', HOST).send({})).status).toBe(202);
     const nonces = c.dms.filter((m) => m.approve).slice(-2).map((m) => m.approve!.slice(5));
     const revoke = (id: string) => c.svc.devices.revoke(id, new Date().toISOString());
-    expect(takeApproverRevokeTap(c.svc, nonces[0]!, true, revoke).done).toBe(true);
+    expect(takeApproverRevokeTap(c.svc, nonces[0]!, true, revoke).done).toBe(false);
     const second = takeApproverRevokeTap(c.svc, nonces[1]!, true, revoke);
     expect(second.done).toBe(false);
-    expect(second.text).toContain('only device');
+    expect(second.text).toContain('sign the removal');
+    expect(mayApprove(c.svc, a.id)).toBe(true);
     expect(mayApprove(c.svc, b.id)).toBe(true);
   });
 

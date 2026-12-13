@@ -11,10 +11,11 @@ import { GraphWitnessService } from '../../src/core/GraphWitnessService.js';
 import { GraphWitnessClient } from '../../src/core/GraphWitnessClient.js';
 import { canonicalHash, GRAPH_SIGNATURE_DOMAINS, signGraphRecord, witnessActionPayload } from '../../src/core/GraphWitnessTypes.js';
 import { replicationFixture } from './conversation-graph-replication.fixtures.js';
+import { closeFixtureServer, holdFixtureSocketsOpen } from '../helpers/fixtureSockets.js';
 
 const directories: string[] = []; const services: GraphWitnessService[] = []; let server: Server | null = null;
 afterEach(async () => {
-  if (server) { const s = server; server = null; await new Promise<void>((resolve) => s.close(() => resolve())); }
+  if (server) { const s = server; server = null; await closeFixtureServer(s); }
   for (const service of services.splice(0)) service.close();
   for (const dir of directories.splice(0)) SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'replication-security-review:teardown' });
 });
@@ -46,7 +47,7 @@ describe('independent witness security regressions', () => {
   it('does not accept an unsigned final-state claim attached to a valid preparation proof', async () => {
     const f = await fixture(); const operation = f.service.operation('echo', f.r.packet.idempotencyKey)!;
     const app = express();let tamper=false;app.get('/v1/agents/echo/memberships/1',(_req,res)=>res.json(f.membership));app.get('/v1/agents/echo/operations/:key', (_req, res) => res.json(tamper?{ ...operation, state: 'certified', certificate: null }:operation));
-    server = await new Promise<Server>((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+    server = await new Promise<Server>((resolve) => { const s = holdFixtureSocketsOpen(app.listen(0, '127.0.0.1', () => resolve(s))); });
     const address = server.address(); if (!address || typeof address === 'string') throw new Error('listen-address-missing');
     const client = new GraphWitnessClient({ baseUrl: `http://127.0.0.1:${address.port}`, agentId: 'echo',
       witnessId: 'independent-witness', expectedFailureDomain: 'managed-external',

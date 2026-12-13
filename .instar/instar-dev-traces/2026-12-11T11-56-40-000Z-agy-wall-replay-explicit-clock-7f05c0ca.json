@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "agy-wall-replay-explicit-clock",
+  "sessionId": "a0545cf2-4c64-4dfb-9c8e-7b0f295f6d7f",
+  "timestamp": "2026-12-11T11:56:40.000Z",
+  "artifactPath": "upgrades/side-effects/agy-wall-replay-explicit-clock.md",
+  "artifactSha256": "261577900778ea7f11092edc09f7cc4448d940dd63ea82fd15597523d7a4159d",
+  "coveredFiles": [
+    "tests/e2e/agy-wall-held-message-replay-lifecycle.test.ts",
+    "upgrades/next/agy-wall-replay-explicit-clock.md",
+    "upgrades/side-effects/agy-wall-replay-explicit-clock.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer echo-topic-145097 CONCUR c66a0dd6-2ac0-486e-bb4f-895423854811",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

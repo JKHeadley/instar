@@ -67,6 +67,8 @@ export interface SavedQueueEntry {
 
 /** The waiting-list place a hold took out. */
 export interface SavedWaiter {
+  explicit?: true;
+  head?: { headSha: string; baseRefName: string };
   firstRefusedAt: number;
   lastOfferedAt: number;
   refusals: number;
@@ -88,6 +90,11 @@ export interface OperatorHold {
   reminded?: true;
   /** A release is in progress: written before the change is placed, cleared once it is durably placed. */
   releasing?: { by: string; at: number; tries?: number };
+  /**
+   * The exact `[HOLD: …] ` title prefix this hold's `blockMerge` added on GitHub. A release
+   * removes exactly this and nothing else; absent ⇒ this hold added no marker.
+   */
+  mergeMarker?: string;
 }
 
 export interface OperatorFront {
@@ -163,6 +170,11 @@ export function parseUntil(v: unknown): number | undefined | null {
  */
 export function cleanMergeHoldReason(v: unknown): string {
   return typeof v === 'string' ? v.replace(/[\]\n\r]/g, ' ').slice(0, 200) : '';
+}
+
+/** A stored merge marker: one `[HOLD: …] ` title prefix, as the merge watcher writes it. Pure. */
+export function isMergeMarker(v: unknown): v is string {
+  return typeof v === 'string' && v.length <= 300 && /^\[HOLD: [^\]\n\r]*\] $/.test(v);
 }
 
 /** When a hold's one reminder is due: at `until`, or 24 hours after it was set when there is none. */
@@ -247,7 +259,12 @@ function parseWaiter(w: unknown): SavedWaiter | null {
   const x = w as Record<string, unknown> | null;
   if (!x || typeof x !== 'object' || Array.isArray(x)) return null;
   if (!isValidTime(x.firstRefusedAt) || !isValidTime(x.lastOfferedAt) || !count(x.refusals) || (x.refusals as number) < 1) return null;
-  return { firstRefusedAt: x.firstRefusedAt, lastOfferedAt: x.lastOfferedAt, refusals: x.refusals as number };
+  const revision = x.head as Record<string, unknown> | undefined;
+  const head = revision && typeof revision.headSha === 'string' && typeof revision.baseRefName === 'string'
+    ? { headSha: revision.headSha, baseRefName: revision.baseRefName }
+    : undefined;
+  return { firstRefusedAt: x.firstRefusedAt, lastOfferedAt: x.lastOfferedAt, refusals: x.refusals as number,
+    ...(head ? { head } : {}), ...(x.explicit === true ? { explicit: true as const } : {}) };
 }
 
 /** What re-validation left out of a stored record: a whole hold or front mark, or only what a hold had saved. */
@@ -293,6 +310,8 @@ export function inspectOperatorRecord(v: unknown): { record: OperatorRecord | nu
         ...(waiter ? { waiter } : {}),
         ...(h.wanted === 'explicit' || h.wanted === 'watcher' ? { wanted: h.wanted } : {}),
         ...(h.reminded === true ? { reminded: true as const } : {}),
+        // A malformed marker is left out (never repaired); the hold itself stays in force.
+        ...(isMergeMarker(h.mergeMarker) ? { mergeMarker: h.mergeMarker } : {}),
         ...(rel ? { releasing: { by: cleanLabel(rel.by, OPERATOR_QUEUE_LIMITS.byChars) ?? 'unknown', at: rel.at as number, ...(rel.tries !== undefined ? { tries: rel.tries as number } : {}) } } : {}),
       };
     } else issues.push({ pr, what: 'hold-dropped' });

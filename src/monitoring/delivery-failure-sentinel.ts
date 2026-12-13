@@ -204,6 +204,14 @@ export class DeliveryFailureSentinel extends EventEmitter {
   private templatesValid = true;
   /** Restored on first start(); used to keep restore-purge a one-shot. */
   private restorePurged = false;
+  /**
+   * CMT-3286: delivery id + text hash this sentinel's own tone check already
+   * passed cleanly (value = when). A retry of the identical text skips only
+   * this local check; /telegram/reply still runs its full review on every
+   * send, so the text a person receives is always reviewed. Bounded, in memory.
+   */
+  private readonly localTonePassed = new Map<string, number>();
+  private static readonly LOCAL_TONE_PASS_MAX = 256;
 
   constructor(deps: SentinelDeps, config: SentinelConfig = {}) {
     super();
@@ -638,11 +646,18 @@ export class DeliveryFailureSentinel extends EventEmitter {
     // depth — they shouldn't be there in the first place, but we don't
     // want to amplify a leak by sending it to a third-party LLM).
     const text = redact(row.text.toString('utf-8'));
-    const toneResult = await checkToneLocally(this.deps.toneGate, text, {
-      channel: 'telegram',
-    });
-    if (!toneResult.passed) {
-      return this.finalizeToneGated(row, transitionOwned, toneResult.rule);
+    // CMT-3286: a retry of text this check already passed cleanly does not pay
+    // a second identical model call on the shared login; changed text does.
+    const passKey = `${row.delivery_id}\u0000${createHash('sha256').update(text).digest('hex')}`;
+    if (!this.hasLocalTonePass(passKey)) {
+      const toneResult = await checkToneLocally(this.deps.toneGate, text, {
+        channel: 'telegram',
+      });
+      if (!toneResult.passed) {
+        return this.finalizeToneGated(row, transitionOwned, toneResult.rule);
+      }
+      // Only a clean verdict is remembered; a fail-open is checked again next retry.
+      if (toneResult.reason === 'gate-passed') this.rememberLocalTonePass(passKey);
     }
 
     // POST /telegram/reply with the delivery-id header for server-side dedup.
@@ -703,6 +718,7 @@ export class DeliveryFailureSentinel extends EventEmitter {
         // is logged and dropped (spec §3e), never queued.
         this.deps.postReply(cfg.port, cfg.authToken, cfg.agentId, row.topic_id, marker, row.delivery_id, true)
           .catch((err) => {
+            // @silent-fallback-ok: the message itself was delivered; this follow-up marker is logged and dropped by design (spec §3e).
             console.warn(`[delivery-sentinel] recovered-marker send failed for ${shortId}:`, err);
           });
       }, 2000).unref();
@@ -712,6 +728,27 @@ export class DeliveryFailureSentinel extends EventEmitter {
     return this.handlePolicyDecision(row, decision, resp.status, transitionOwned);
     } finally {
       clearInterval(heartbeat);
+    }
+  }
+
+  private hasLocalTonePass(key: string): boolean {
+    const at = this.localTonePassed.get(key);
+    if (at === undefined) return false;
+    // A pass lives no longer than the queue row it was made for.
+    if (this.deps.now() - at >= TTL_MS) {
+      this.localTonePassed.delete(key);
+      return false;
+    }
+    return true;
+  }
+
+  private rememberLocalTonePass(key: string): void {
+    this.localTonePassed.delete(key);
+    this.localTonePassed.set(key, this.deps.now());
+    while (this.localTonePassed.size > DeliveryFailureSentinel.LOCAL_TONE_PASS_MAX) {
+      const oldest = this.localTonePassed.keys().next().value;
+      if (oldest === undefined) break;
+      this.localTonePassed.delete(oldest);
     }
   }
 

@@ -87,6 +87,9 @@ export class CreationPlacementSnapshot {
       const before = this.deps.version();
       this.attempted = before;
       if (before === null) { this.view = null; return; }
+      // The held view was built from exactly these files (get() already serves it for this version), so the
+      // Chief tick must not re-read the whole journal and every peer stream on the main thread to rebuild it.
+      if (this.view?.version === before) return;
       try {
         const union = this.deps.load();
         const after = this.deps.version();

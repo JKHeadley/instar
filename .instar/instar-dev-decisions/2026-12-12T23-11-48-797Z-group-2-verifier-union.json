@@ -1,0 +1,82 @@
+{
+  "ts": "2026-12-12T23:11:48.797Z",
+  "slug": "group-2-verifier-union",
+  "headCommit": "20227e79c618981426ece6151ad15cb1695f18f1",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 159,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/unhandledErrorsReporter.ts"
+    ],
+    "addedLines": 140,
+    "deletedLines": 19
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The five verifier changes share one combined screen and independent composition review.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-12T23-10-21-852Z-group-2-verifier-union-bc6541d1.json",
+      "hash": "8c438db8e476fc31261d0149d5e6be68529c6766",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-2-verifier-union.md",
+      "hash": "9f53b08dd4c3ab6e5d2aeea92a4f6790d589f048",
+      "stagedHash": "9f53b08dd4c3ab6e5d2aeea92a4f6790d589f048"
+    },
+    "spec": {
+      "path": "docs/specs/local-verify-squash-main-credit.md",
+      "hash": "ff7334af4c65a488dbf64a39ba94a4abcaee0e46",
+      "stagedHash": "ff7334af4c65a488dbf64a39ba94a4abcaee0e46",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/local-verify-squash-main-credit-convergence.md",
+        "stagedHash": "976b5942f22c22de2bd8202391ad1dac7d372db3"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 379
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 127,
+        "deleted": 17,
+        "baseBlob": "80beb315770066e551da2698d65545075ed0952c",
+        "stagedBlob": "ca7d408d353c303818152c1fd78c9b5d0178b992"
+      },
+      {
+        "path": "src/localVerify/unhandledErrorsReporter.ts",
+        "added": 13,
+        "deleted": 2,
+        "baseBlob": "6dec067ea0d6decbf8b4ff39c17d8d6d02c05778",
+        "stagedBlob": "db6130a9a23bdb2f745a4d07ddd401b8cdafa383"
+      }
+    ]
+  }
+}

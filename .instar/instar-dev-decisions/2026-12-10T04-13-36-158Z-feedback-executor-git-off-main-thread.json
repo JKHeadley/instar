@@ -1,0 +1,59 @@
+{
+  "ts": "2026-12-10T04:13:36.158Z",
+  "slug": "feedback-executor-git-off-main-thread",
+  "headCommit": "9c73cc01ba0875a501b840b294a5fdf8d6e0dff2",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 62,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/feedback-factory/execute/depsCache.ts",
+      "src/feedback-factory/execute/executorPorts.ts"
+    ],
+    "addedLines": 54,
+    "deletedLines": 8
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "one SIGKILL of its own timed-out git child per call; bounded by the call, no retry loop"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer Increasing Throughput CONCUR 0154a273",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-10T03-46-23-000Z-feedback-executor-git-off-main-thread-5e380800.json",
+      "hash": "e7eb7a0a023b915969f1de247f447c9f80fc4c07",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": null,
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": null,
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/feedback-factory/execute/depsCache.ts",
+        "added": 10,
+        "deleted": 2,
+        "baseBlob": "0a60740fe3798527e494dd80adb657b5f353c7b7",
+        "stagedBlob": "7b8103ab21096af091a168e90e03ce65368b5ae2"
+      },
+      {
+        "path": "src/feedback-factory/execute/executorPorts.ts",
+        "added": 44,
+        "deleted": 6,
+        "baseBlob": "686fe3078d29101928d8b799ae9befde1487e6f5",
+        "stagedBlob": "1e5a5993c9e651922002c9161b3cb53b97c18563"
+      }
+    ]
+  }
+}

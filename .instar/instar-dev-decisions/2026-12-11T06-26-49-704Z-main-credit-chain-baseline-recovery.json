@@ -1,0 +1,82 @@
+{
+  "ts": "2026-12-11T06:26:49.704Z",
+  "slug": "main-credit-chain-baseline-recovery",
+  "headCommit": "2f4c5575c433c4d3433e3e41f1e263799b6263c6",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 185,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/mainHealth.ts"
+    ],
+    "addedLines": 140,
+    "deletedLines": 45
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "This reversible correction binds equal-tree credit to successful health persistence at the health-store write boundary, preserves due-baseline behavior on refusal, and audits declined proof.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-11T06-04-32-434Z-main-credit-chain-baseline-recovery-54d16de0.json",
+      "hash": "ddcaf4090309e5dd663eb34f59c503bb751b3593",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/main-credit-chain-baseline-recovery.md",
+      "hash": "39ffae2a33fbd5af5bb3ecc21a422fd314a3bd1a",
+      "stagedHash": "39ffae2a33fbd5af5bb3ecc21a422fd314a3bd1a"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 477
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 354
+      },
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": {
+        "present": true,
+        "chars": 263
+      },
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 416
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 126,
+        "deleted": 43,
+        "baseBlob": "3d3140da1d30e31f6ac593c55329e637bb1eebd0",
+        "stagedBlob": "68baaf68381fd02551074243bf54d085ba42b555"
+      },
+      {
+        "path": "src/localVerify/mainHealth.ts",
+        "added": 14,
+        "deleted": 2,
+        "baseBlob": "4b212a24f26ba243886b875f21d1a5afe08614e6",
+        "stagedBlob": "2a0dcc631453ffba65321273370570ddc76afa35"
+      }
+    ]
+  }
+}

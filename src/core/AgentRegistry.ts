@@ -23,7 +23,7 @@ import lockfile from 'proper-lockfile';
 import type { AgentRegistry, AgentRegistryEntry, AgentType, AgentStatus } from './types.js';
 import { getInstarVersion } from './Config.js';
 import { SafeFsExecutor } from './SafeFsExecutor.js';
-import { measureSyncFs } from '../monitoring/SyncCallRecorder.js';
+import { measureSyncFs } from '../monitoring/timedSync.js';
 import { agentRegistryDir, agentRegistryPath } from './AgentRegistryPaths.js';
 
 // Resolve lazily so explicit trial isolation is inherited by each process.

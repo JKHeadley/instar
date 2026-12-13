@@ -1,3 +1,4 @@
+import { waitFor } from '../../helpers/setup.js';
 /**
  * The real exec seam's fail-fast stop: an aborted lane process is killed promptly and
  * reported as `aborted`, never as a deadline (a deadline is an infrastructure error).
@@ -12,7 +13,7 @@ describe('realExec — abort signal', () => {
     const ac = new AbortController();
     const t0 = Date.now();
     const p = realExec('sleep', ['30'], { cwd: process.cwd(), env, deadlineMs: 60_000, signal: ac.signal });
-    setTimeout(() => ac.abort(), 100);
+    setTimeout(() => ac.abort(), 100); // fixed-wait-ok: delayed abort is the scenario
     const r = await p;
     expect(r.aborted).toBe(true);
     expect(r.deadlineKilled).toBe(false);
@@ -47,7 +48,7 @@ describe('realExec — the whole process tree is stopped', () => {
     expect(Date.now() - t0).toBeLessThan(15_000);
     const sleeper = Number(r.stdout.trim().split('\n')[0]);
     expect(sleeper).toBeGreaterThan(0);
-    await new Promise((res) => setTimeout(res, 200));
+    await waitFor(() => !alive(sleeper), 1000);
     expect(alive(sleeper)).toBe(false);
   }, 30_000);
   it('a child that ignores SIGTERM is killed after the grace period', async () => {
@@ -62,7 +63,7 @@ describe('realExec — the whole process tree is stopped', () => {
   it('a deadline that fires first is a deadline, and a later abort does not relabel it', async () => {
     const ac = new AbortController();
     const p = realExec('sleep', ['30'], { cwd: process.cwd(), env, deadlineMs: 100, signal: ac.signal });
-    setTimeout(() => ac.abort(), 400);
+    setTimeout(() => ac.abort(), 400); // fixed-wait-ok: abort deliberately follows the earlier deadline
     const r = await p;
     expect(r.deadlineKilled).toBe(true);
     expect(r.aborted).toBeUndefined();
@@ -76,7 +77,7 @@ describe('realExec — the whole process tree is stopped', () => {
     expect(r.aborted).toBe(true);
     const stubborn = Number(r.stdout.trim().split('\n')[0]);
     expect(stubborn).toBeGreaterThan(0);
-    await new Promise((res) => setTimeout(res, 6_500));
+    await waitFor(() => !alive(stubborn), 6500);
     expect(alive(stubborn)).toBe(false);
   }, 30_000);
   it('a process that exits while a descendant holds its pipes settles boundedly once its deadline fires', async () => {

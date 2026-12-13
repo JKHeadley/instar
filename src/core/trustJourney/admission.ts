@@ -22,7 +22,7 @@ export type AdmissionDecision =
   /** "Don't do this": refused, naming the setting; no card is sent (spec section 2). */
   | { verdict: 'refused'; why: 'blocked' };
 
-export type AskReason = 'no-grant' | 'grant-asks' | 'unknown-scope' | 'always-ask-item' | 'sign-in' | 'unreadable-history' | 'holder-unreachable' | 'outside-repository';
+export type AskReason = 'no-grant' | 'grant-asks' | 'unknown-scope' | 'always-ask-item' | 'sign-in' | 'unreadable-history' | 'holder-unreachable' | 'handover-pending' | 'outside-repository';
 
 export interface AdmissionInputs {
   effect: DerivedEffect | null;
@@ -78,6 +78,7 @@ export function askSentence(reason: AskReason, sent: 'sent' | 'awaiting-acceptan
     'sign-in': 'signing in with a stored credential always needs the person',
     'unreadable-history': 'its approval history holds a record this version cannot read',
     'holder-unreachable': 'this machine does not hold the serving lease, and governed actions are admitted only there',
+    'handover-pending': 'this machine has just taken over serving and is still receiving the previous machine\'s records',
   };
   const where = deliveryMessage ? `${deliveryMessage}${sent === 'sent' ? ' Run the identical call again after they approve it.' : ''}`
     : (sent === 'sent' ? 'A card asking for approval is in their direct chat; run the identical call again after they approve it.'

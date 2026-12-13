@@ -116,6 +116,20 @@ describe('messages-reach-renamed-sessions routes', () => {
     expect(Object.values(stats.body.undelivered ?? {}).reduce((a: number, b) => a + (b as number), 0)).toBeGreaterThan(0);
   });
 
+  it('a sender that names no running session is told replies cannot reach it; the send still goes (car 8)', async () => {
+    const res = await send({ from: { agent: 'echo', session: 'echo', machine: 'm1' }, to: { agent: 'echo', session: 'echo-chief-of-staff', machine: 'local' }, type: 'handoff', priority: 'low', subject: 'S', body: 'B' });
+    expect(res.status).toBe(201);
+    expect(res.body.phase).toBe('delivered');
+    expect(res.body.senderNotice).toContain('no running session here is named "echo"');
+    expect(res.body.senderNotice).toContain('INSTAR_SESSION_NAME');
+  });
+
+  it('a sender that names its own running session gets no sender notice (car 8)', async () => {
+    const res = await send({ from: { agent: 'echo', session: 'echo-chief-of-staff', machine: 'm1' }, to: { agent: 'echo', session: 'echo-echo-machine-stewardship', machine: 'local' }, type: 'handoff', priority: 'low', subject: 'S', body: 'B' });
+    expect(res.status).toBe(201);
+    expect(res.body.senderNotice).toBeUndefined();
+  });
+
   it('a caller cannot create a delivery-notice', async () => {
     const res = await send({ from: { agent: 'echo', session: 's', machine: 'm1' }, to: { agent: 'echo', session: 'echo-chief-of-staff', machine: 'local' }, type: 'delivery-notice', priority: 'low', subject: 'S', body: 'B' });
     expect(res.status).toBe(400);

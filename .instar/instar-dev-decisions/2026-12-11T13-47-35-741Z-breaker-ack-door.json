@@ -1,0 +1,155 @@
+{
+  "ts": "2026-12-11T13:47:35.741Z",
+  "slug": "breaker-ack-door",
+  "headCommit": "e02c1bdb4745727de89f00929ae20a2328f7806f",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 9,
+  "loc": 232,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/console.css",
+      "dashboard/console/machines-model.js",
+      "dashboard/console/machines.js",
+      "dashboard/console/needs-model.js",
+      "src/data/awareness/test-line-repair-acknowledge.md",
+      "src/localVerify/lineSteward/LineSteward.ts",
+      "src/localVerify/lineSteward/lineStewardRoutes.ts",
+      "src/server/needsRoutes.ts",
+      "src/server/ownerNeedsSources.ts"
+    ],
+    "addedLines": 219,
+    "deletedLines": 13
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Adds a dashboard card, a Needs You item and a PIN-gated button that call the existing test-line repair acknowledgement; five read-only fields on an existing route and alarm wording; the breaker and the ack are unchanged; revert is one commit.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-11T13-37-13-330Z-breaker-ack-door-ac853aad.json",
+      "hash": "83c034d3b574eb902603c0630805bb188d465594",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/breaker-ack-door.md",
+      "hash": "ef98cab6da30665d43ec43686b0ce55b9e26b531",
+      "stagedHash": "ef98cab6da30665d43ec43686b0ce55b9e26b531"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 35
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 686
+      },
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 166
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 122
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 228
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 43
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 1540
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1278
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1681
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/console.css",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "afa6ee4d44ae1ad8f1ce12ff0253fe4eae500184",
+        "stagedBlob": "869340e321b7e3e25fb1dd52b5d6d5f6ae23b574"
+      },
+      {
+        "path": "dashboard/console/machines-model.js",
+        "added": 125,
+        "deleted": 1,
+        "baseBlob": "3f33b10d8f0780af242cbd530e911cf32bee32de",
+        "stagedBlob": "e98835754876fc221fcab05f565b00833a9108a6"
+      },
+      {
+        "path": "dashboard/console/machines.js",
+        "added": 51,
+        "deleted": 6,
+        "baseBlob": "7d15bb38dd18c0a9d5cbc58199415d0da89f5d3d",
+        "stagedBlob": "17a97ca78b27f751700720478ad6348d7f865da9"
+      },
+      {
+        "path": "dashboard/console/needs-model.js",
+        "added": 9,
+        "deleted": 0,
+        "baseBlob": "d0640e65145832dbba967a35859b0af44fe643f4",
+        "stagedBlob": "26072053681e7fba5d62cf0d9e0856bb9a3738f9"
+      },
+      {
+        "path": "src/data/awareness/test-line-repair-acknowledge.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "67379abb41ceeaa99521c8b615bb9333d82c0117"
+      },
+      {
+        "path": "src/localVerify/lineSteward/LineSteward.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "ed0fa16ed335b28f1f404ab1c6c17ba5105e4b7c",
+        "stagedBlob": "d4263fb7b5a355a9ada8a65df2675143828f4740"
+      },
+      {
+        "path": "src/localVerify/lineSteward/lineStewardRoutes.ts",
+        "added": 19,
+        "deleted": 3,
+        "baseBlob": "e390d48b870a2475cf4f64cfe83408a969b249a8",
+        "stagedBlob": "4467e2936f237824032878bf02f0849ea055676c"
+      },
+      {
+        "path": "src/server/needsRoutes.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "baaff3ce8e131c5b84aefead822a3a9b3f09bbf4",
+        "stagedBlob": "a177bb31c5d2e112f16aef4eb517c0fba04f086e"
+      },
+      {
+        "path": "src/server/ownerNeedsSources.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "1b7cc71d1e33542b8bf0385aca277ab99efc8f13",
+        "stagedBlob": "fa552e326b9c2a63d2477d6ee5dd41cef040e64e"
+      }
+    ]
+  }
+}

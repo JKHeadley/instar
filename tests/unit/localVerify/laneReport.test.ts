@@ -6,7 +6,11 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { parseVitestJson, evaluateRun, outcomeDigest, testOutcome, OUTCOME_DIGEST_DOMAIN, LaneReportParseError, FAILURE_MESSAGE_MAX, type LaneRunInput } from '../../../src/localVerify/laneReport.js';
+import {
+  parseVitestJson, evaluateRun, outcomeDigest, testOutcome, OUTCOME_DIGEST_DOMAIN,
+  LaneReportParseError, FAILURE_MESSAGE_MAX, successfulLaneFileTimings, topFileTimings,
+  type LaneRunInput,
+} from '../../../src/localVerify/laneReport.js';
 import { computeInventory, LANES, type LaneDefinition } from '../../../src/localVerify/inventory.js';
 
 const ROOT = '/Users/x/.instar/agents/echo/.worktrees/.verify/runs/abcdef012345';
@@ -65,6 +69,27 @@ describe('parseVitestJson', () => {
     const r = parseVitestJson(report([file('tests/unit/a.test.ts', [], 'failed')]), ROOT);
     expect(r.files.get('tests/unit/a.test.ts')!.message).toBe('file-level failure (status failed, no message from the reporter): no test results');
   });
+  it('a silent red file names the cause the lane reporter saw (2026-12-12 rows 7/8: cause unknown)', () => {
+    const causes = new Map([['tests/e2e/job-launch-lifecycle.test.ts', 'hook or suite error in "lifecycle": Error: server did not stop']]);
+    const r = parseVitestJson(report([file('tests/e2e/job-launch-lifecycle.test.ts', ['passed', 'passed'], 'failed')]), ROOT, { fileCauses: { causes, complete: true } });
+    expect(r.files.get('tests/e2e/job-launch-lifecycle.test.ts')!.message).toBe(
+      'file-level failure (status failed, no message from the reporter): 2 passed; cause: hook or suite error in "lifecycle": Error: server did not stop');
+  });
+  it('a silent red file the lane reporter named no cause for says which signals were checked', () => {
+    const r = parseVitestJson(report([file('tests/unit/a.test.ts', ['passed'], 'failed')]), ROOT, { fileCauses: { causes: new Map([['tests/unit/other.test.ts', 'x']]), complete: true } });
+    expect(r.files.get('tests/unit/a.test.ts')!.message).toBe(
+      'file-level failure (status failed, no message from the reporter): 1 passed; lane reporter checked suite/hook errors and unhandled errors for this file: none found');
+  });
+  it('a silent red file missing from an INCOMPLETE cause list is unknown: the message is unchanged, never "none found"', () => {
+    const r = parseVitestJson(report([file('tests/unit/a.test.ts', ['passed'], 'failed')]), ROOT, { fileCauses: { causes: new Map([['tests/unit/other.test.ts', 'x']]), complete: false } });
+    expect(r.files.get('tests/unit/a.test.ts')!.message).toBe('file-level failure (status failed, no message from the reporter): 1 passed');
+  });
+  it('a lane-reporter cause never changes a passing file, a named failure or the reporter message', () => {
+    const causes = new Map([['tests/unit/a.test.ts', 'hook or suite error in "s": Error: x']]);
+    expect(parseVitestJson(report([file('tests/unit/a.test.ts', ['passed'], 'passed')]), ROOT, { fileCauses: { causes, complete: true } }).files.get('tests/unit/a.test.ts')!.message).toBe('');
+    expect(parseVitestJson(report([file('tests/unit/a.test.ts', ['failed'])]), ROOT, { fileCauses: { causes, complete: true } }).files.get('tests/unit/a.test.ts')!.message).toBe('t0: boom');
+    expect(parseVitestJson(report([file('tests/unit/a.test.ts', ['passed'], 'failed', 'beforeAll hook timed out')]), ROOT, { fileCauses: { causes, complete: true } }).files.get('tests/unit/a.test.ts')!.message).toBe('beforeAll hook timed out');
+  });
   it("the reporter's own file message beats the fallback", () => {
     const r = parseVitestJson(report([file('tests/unit/a.test.ts', ['passed'], 'failed', 'beforeAll hook timed out')]), ROOT);
     expect(r.files.get('tests/unit/a.test.ts')!.message).toBe('beforeAll hook timed out');
@@ -97,6 +122,38 @@ describe('parseVitestJson', () => {
     expect(() => parseVitestJson('not json', ROOT)).toThrow(LaneReportParseError);
     expect(() => parseVitestJson('{"foo":1}', ROOT)).toThrow(LaneReportParseError);
     expect(() => parseVitestJson('{"testResults":[{"name":1}]}', ROOT)).toThrow(LaneReportParseError);
+  });
+});
+
+describe('successfulLaneFileTimings', () => {
+  it('records only the 20 slowest files from a complete successful lane', () => {
+    const entries = Array.from({ length: 25 }, (_, i) => ({
+      ...file(`tests/unit/timing-${i}.test.ts`, ['passed']), startTime: 0, endTime: (i + 1) * 1000,
+    }));
+    const parsed = parseVitestJson(report(entries), ROOT);
+    const paths = entries.map((entry) => entry.name.slice(ROOT.length + 1));
+
+    const summary = successfulLaneFileTimings(parsed, paths, 0)!;
+    expect(summary.fileCount).toBe(25);
+    expect(summary.measuredFileCount).toBe(25);
+    expect(summary.top).toHaveLength(20);
+    expect(summary.top[0]).toEqual({ file: 'tests/unit/timing-24.test.ts', ms: 25000 });
+    expect(summary.top[19]).toEqual({ file: 'tests/unit/timing-5.test.ts', ms: 6000 });
+  });
+
+  it('omits failed, incomplete, and unsafe-path timing data', () => {
+    const good = parseVitestJson(report([file('tests/unit/a.test.ts', ['passed'])]), ROOT);
+    expect(successfulLaneFileTimings(good, ['tests/unit/a.test.ts'], 1)).toBeNull();
+    expect(successfulLaneFileTimings(good, ['tests/unit/a.test.ts', 'tests/unit/missing.test.ts'], 0)).toBeNull();
+
+    const bad = parseVitestJson(report([file('tests/unit/a.test.ts', ['failed'])]), ROOT);
+    expect(successfulLaneFileTimings(bad, ['tests/unit/a.test.ts'], 0)).toBeNull();
+
+    const unsafe = { files: new Map([
+      ['/Users/private/tests/unit/a.test.ts', { passed: 1, failed: 0, skipped: 0, todo: 0, ms: 9999 }],
+      ['tests/unit/b.test.ts', { passed: 1, failed: 0, skipped: 0, todo: 0, ms: 1000 }],
+    ]) };
+    expect(topFileTimings(unsafe)).toEqual([{ file: 'tests/unit/b.test.ts', ms: 1000 }]);
   });
 });
 
@@ -176,6 +233,94 @@ describe('evaluateRun', () => {
     it('the same failure in a gating lane fails the run', () => {
       const r = evaluateRun(inv, runs({ e2e: [file('tests/e2e/c.test.ts', ['failed', 'passed'])] }));
       expect(r.outcome).toBe('failure');
+    });
+  });
+
+  describe('a lane killed by a signal the runner did not send (Studio reboot 2026-12-11)', () => {
+    type Lane = 'unit' | 'integration' | 'e2e';
+    const killed = (rs: LaneRunInput[], lanes: Lane[], signal = 'SIGTERM'): LaneRunInput[] =>
+      rs.map((r) => (lanes.includes(r.lane as Lane) ? { ...r, exitCode: null, killedBySignal: signal } : r));
+
+    it('every lane killed: only killed reasons, no file-not-run, and the run is marked killed-only (never a pass)', () => {
+      const r = evaluateRun(inv, killed(runs({ unit: null, integration: null, e2e: null }), ['unit', 'integration', 'e2e']));
+      expect(r.reasons).toEqual(['lane-killed-by-signal:unit:SIGTERM', 'lane-killed-by-signal:integration:SIGTERM', 'lane-killed-by-signal:e2e:SIGTERM']);
+      expect(r.killedBySignalOnly).toBe(true);
+      expect(r.outcome).toBe('failure');
+    });
+    it('one lane killed and the others clean: killed-only', () => {
+      const r = evaluateRun(inv, killed(runs({ e2e: null }), ['e2e'], 'SIGKILL'));
+      expect(r.reasons).toEqual(['lane-killed-by-signal:e2e:SIGKILL']);
+      expect(r.killedBySignalOnly).toBe(true);
+    });
+    it('MIXED: a killed lane next to a lane missing with no signal is not killed-only; the missing lane leads', () => {
+      const r = evaluateRun(inv, killed(runs({ unit: null, integration: null }), ['unit']));
+      expect(r.killedBySignalOnly).toBe(false);
+      expect(r.reasons[0]).toBe('lane-report-missing:integration');
+      expect(r.reasons).toContain('file-not-run:tests/integration/b.test.ts');
+      expect(r.reasons).toContain('lane-killed-by-signal:unit:SIGTERM');
+      expect(r.reasons).not.toContain('file-not-run:tests/unit/a.test.ts');
+    });
+    it('a reported failed file next to a killed lane is not killed-only; the failure leads', () => {
+      const r = evaluateRun(inv, killed(runs({ unit: null, e2e: [file('tests/e2e/c.test.ts', ['failed', 'passed'])] }), ['unit']));
+      expect(r.killedBySignalOnly).toBe(false);
+      expect(r.reasons[0]).toBe('lane-failed:e2e:1');
+      expect(r.reasons).toContain('file-failed:tests/e2e/c.test.ts:1');
+      expect(r.reasons[r.reasons.length - 1]).toBe('lane-killed-by-signal:unit:SIGTERM');
+    });
+    it('a non-zero exit in a reporting lane next to a killed lane is not killed-only', () => {
+      const r = evaluateRun(inv, killed(runs({ unit: null }, { integration: 1 }), ['unit']));
+      expect(r.killedBySignalOnly).toBe(false);
+      expect(r.reasons).toContain('lane-exit-nonzero:integration:1');
+    });
+    it('G3: lanes the runner stopped after a killed lane are allowed: still killed-only', () => {
+      const rs = killed(runs({ unit: null, e2e: null }), ['unit']).map((r) => (r.lane === 'e2e' ? { ...r, stoppedEarly: true } : r));
+      const r = evaluateRun(inv, rs);
+      expect(r.killedBySignalOnly).toBe(true);
+      expect(r.reasons).toEqual(['lane-killed-by-signal:unit:SIGTERM', 'lane-stopped-early:e2e']);
+      expect(r.outcome).toBe('failure');
+    });
+    it('G3: a stopped lane next to a killed lane AND a real failure is not killed-only', () => {
+      const rs = killed(runs({ unit: null, e2e: null, integration: [file('tests/integration/b.test.ts', ['failed'])] }), ['unit'])
+        .map((r) => (r.lane === 'e2e' ? { ...r, stoppedEarly: true } : r));
+      const r = evaluateRun(inv, rs);
+      expect(r.killedBySignalOnly).toBe(false);
+      expect(r.reasons[0]).toBe('lane-failed:integration:1');
+    });
+    it('G2: a killed lane keeps the report of its finished processes: those files count, the rest are not "not run"', () => {
+      const r = evaluateRun(inv, killed(runs({ unit: [file('tests/unit/a.test.ts', ['passed'])] }), ['unit']));
+      expect(r.reasons).toEqual(['lane-killed-by-signal:unit:SIGTERM']);
+      expect(r.killedBySignalOnly).toBe(true);
+      expect(r.lanes.find((l) => l.name === 'unit')).toMatchObject({ files: 1, passed: 1, failed: 0 });
+      expect(r.perFile['tests/unit/a.test.ts']).toMatchObject({ lane: 'unit', passed: 1 });
+    });
+    it('G2: a kept report with no file at all is not "zero passed"', () => {
+      const r = evaluateRun(inv, killed(runs({ e2e: [] }), ['e2e']));
+      expect(r.reasons).toEqual(['lane-killed-by-signal:e2e:SIGTERM']);
+      expect(r.killedBySignalOnly).toBe(true);
+    });
+    it('G2: a failed file in a kept report is a real failure and leads (the orchestrator never marks such a lane; this is the second guard)', () => {
+      const r = evaluateRun(inv, killed(runs({ unit: [file('tests/unit/a.test.ts', ['failed'])] }), ['unit']));
+      expect(r.killedBySignalOnly).toBe(false);
+      expect(r.reasons[0]).toBe('lane-failed:unit:1');
+      expect(r.reasons).toContain('file-failed:tests/unit/a.test.ts:1');
+      expect(r.reasons[r.reasons.length - 1]).toBe('lane-killed-by-signal:unit:SIGTERM');
+    });
+    it('a killed lane is never part of a pass, even when its kept report names every file', () => {
+      const r = evaluateRun(inv, killed(runs(), ['unit']));
+      expect(r.reasons).toEqual(['lane-killed-by-signal:unit:SIGTERM']);
+      expect(r.outcome).toBe('failure');
+      expect(r.killedBySignalOnly).toBe(true);
+    });
+    it('a clean run and a plain missing report are not killed-only', () => {
+      expect(evaluateRun(inv, runs()).killedBySignalOnly).toBe(false);
+      expect(evaluateRun(inv, runs({ integration: null })).killedBySignalOnly).toBe(false);
+    });
+    it('a killed NON-gating lane changes nothing: its files are still not run, and the run is not killed-only', () => {
+      const lanes: LaneDefinition[] = [...LANES, { name: 'flaky' as never, config: 'vitest.flaky.config.ts', include: ['tests/flaky/**'], gating: false }];
+      const inv2 = computeInventory([...tree, 'tests/flaky/f.test.ts'], lanes);
+      const r = evaluateRun(inv2, [...runs(), { lane: 'flaky' as never, seconds: 3, exitCode: null, report: null, killedBySignal: 'SIGTERM' }], lanes);
+      expect(r.reasons).toEqual(['file-not-run:tests/flaky/f.test.ts']);
+      expect(r.killedBySignalOnly).toBe(false);
     });
   });
 

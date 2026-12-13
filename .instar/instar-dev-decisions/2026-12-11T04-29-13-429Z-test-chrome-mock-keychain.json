@@ -1,0 +1,55 @@
+{
+  "ts": "2026-12-11T04:29:13.429Z",
+  "slug": "test-chrome-mock-keychain",
+  "headCommit": "ccbe7dbc541b72a3d1c46ec55c7afc4acfa2a45c",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 19,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/ChromeCdpReloginBrowser.ts",
+      "src/core/PlainChromeReloginBrowser.ts"
+    ],
+    "addedLines": 15,
+    "deletedLines": 4
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer echo-scaling-the-test-line CONCUR 70c6f0a4-8ad9-40d0-b750-10161b99f64c",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-11T02-48-41-000Z-test-chrome-mock-keychain-da0d8367.json",
+      "hash": "f3ddd39a4e390a775f5548a43b3ffe1f27f35c71",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": null,
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": null,
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/ChromeCdpReloginBrowser.ts",
+        "added": 12,
+        "deleted": 1,
+        "baseBlob": "38a71e2c60cbc2c143ebb4bf7092343939e3a1c4",
+        "stagedBlob": "9676b4a6664dd31d7e23c630c4b5b1644e0d1c1d"
+      },
+      {
+        "path": "src/core/PlainChromeReloginBrowser.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "6d89df910da9dda3e91fb556c29255852d899266",
+        "stagedBlob": "d7b04731fb7edfb664d080c82fe928792f3456b7"
+      }
+    ]
+  }
+}

@@ -981,8 +981,18 @@ export class WorktreeManager extends EventEmitter {
       child.on('exit', (code, signal) => {
         if (code === 0) { settle(); return; }
         killGroup(); // a failed git must not leave a helper still writing the tree
-        // One turn of the loop so stderr already in the pipe is read into the message.
-        setImmediate(() => settle(new Error(`${what} failed (${code === null ? `signal ${signal}` : `exit ${code}`}): ${stderr.trim()}`)));
+        // Wait for stderr to drain before building the message. One setImmediate is
+        // not enough on a loaded runner: 'exit' can fire before the pipe's last
+        // chunk is read, and the error then loses git's own words. Bounded, because
+        // a helper that outlives git can hold the pipe open.
+        const fail = (): void => settle(new Error(`${what} failed (${code === null ? `signal ${signal}` : `exit ${code}`}): ${stderr.trim()}`));
+        const s = child.stderr;
+        if (!s || s.readableEnded || s.destroyed) { setImmediate(fail); return; }
+        const drainCap = setTimeout(fail, 250);
+        drainCap.unref?.();
+        const done = (): void => { clearTimeout(drainCap); fail(); };
+        s.once('end', done);
+        s.once('close', done);
       });
     });
   }

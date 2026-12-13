@@ -1,5 +1,6 @@
 /** EVO-022: full memory custody, shared with the existing action auto-expiry archive. */
 import fs from 'node:fs';
+import { timedSync } from '../monitoring/timedSync.js';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import type { ActionArchiveEntry, ActionItem, CapabilityGap, EvolutionProposal, LearningEntry } from './types.js';
@@ -152,6 +153,10 @@ export class EvolutionArchive {
 
   /** Fsync archive contents and directory before readback; callers may evict only after return. */
   write(doc: EvolutionArchiveDocument): void {
+    timedSync('EvolutionArchive.write', () => this.writeUntimed(doc));
+  }
+
+  private writeUntimed(doc: EvolutionArchiveDocument): void {
     assertDocument(doc);
     const prior = this.read();
     if (doc.localOrigin !== undefined && doc.localOrigin !== this.origin) throw new Error('archive origin cannot change');

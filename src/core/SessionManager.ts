@@ -60,10 +60,11 @@ import { captureOriginHookSettings } from '../messaging/telegram-origin/OriginNa
 import { paneShowsClaudeWorking } from './claudeActivityIndicators.js';
 // ONE definition, imported by both this probe and the stand-down drain predicate
 // (a leaf module, so no load-order cycle — see baselineProcessPatterns.ts).
-import { BASELINE_PROCESS_PATTERNS, CLAUDE_TOOL_SHELL_PATTERN, isMcpLauncherShell, isToolShellCommand } from './baselineProcessPatterns.js';
+import { BASELINE_PROCESS_PATTERNS, CLAUDE_TOOL_SHELL_PATTERN, FRAMEWORK_RESIDENT_HELPER_PATTERNS, isMcpLauncherShell, isToolShellCommand } from './baselineProcessPatterns.js';
 import { chunkLiteralForTmux, buildLiteralSendArgs } from './tmuxLiteralSend.js';
 import { classifyTmuxFailure, describeTmuxFailure, formatExitValues, safeErrorDetail } from './safeErrorDetail.js';
 import { isReadyPromptTail, classifyPaneReadiness, type PaneReadiness } from './claudeReadinessProbe.js';
+import { answerAccountOwnerDialog, paneShowsAccountOwnerDialog } from './accountOwnerDialog.js';
 import { RerouteRefusedError } from './rerouteRefusedError.js';
 import { SessionCapacityRefusedError } from './sessionCapacityRefusedError.js';
 export { RerouteRefusedError } from './rerouteRefusedError.js';
@@ -74,6 +75,7 @@ import { extractGeminiFinalAssistantBlock, meaningfulTail, meaningfulNonBlankTai
 import { ensureClaudeFirstRunAnswered } from './ensureInteractiveReady.js';
 import { PROJECT_TRUST_SEEDERS } from '../providers/adapters/engineSessionHooks.js';
 import { withSyncOp } from './InFlightSyncOpMarker.js';
+import { runCleanTmuxServerCheck } from './tmuxCleanServer.js';
 import type { DegradedTmuxGuard } from '../monitoring/DegradedTmuxGuard.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -103,6 +105,8 @@ export interface SessionDiagnostics {
   totalMemoryMB: number;
   suggestions: string[];
 }
+import { CodexRunningModel } from '../monitoring/CodexRunningModel.js';
+import { findRolloutFileSync } from '../providers/adapters/openai-codex/observability/sessionPaths.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import { hostFreeMemPct, type MemReadDeps } from '../monitoring/hostMemoryPressure.js';
 import { detectRateLimited, nextIdleThrottleAction, RATE_LIMIT_SETTLED_CAPTURE_LINES, type ThrottleSettleState } from '../monitoring/rateLimitDetection.js';
@@ -144,6 +148,7 @@ import {
   clampAdvisorModel,
   clampCodeMode,
   interactiveLaunchRunsCodeMode,
+  moveHeadlessPromptToStdin,
   type LaunchIntentOutcome,
 } from './frameworkSessionLaunch.js';
 import { createCliVersionReader, defaultCliVersionReaderDeps, CLI_VERSION_UNKNOWN, type CliVersionReader } from './cliVersionReader.js';
@@ -1564,7 +1569,20 @@ export class SessionManager extends EventEmitter {
   private readonly localMachineId: () => string;
   private readonly machineIdProvider: (() => string | null | undefined) | null;
   private readonly ownerEpochForConversation: (conversationId: string) => number;
-  private readonly codexRolloutPathForSession: (session: Session) => string | null;
+  private readonly codexRolloutPathForSession: (session: Session, boundedLookup?: boolean) => string | null;
+  private readonly codexRunningModel = new CodexRunningModel(
+    session => this.codexRolloutPathForSession(session, true),
+    event => DegradationReporter.getInstance().report(event),
+  );
+  private codexProfileModel?: (session: Session) => string | undefined;
+
+  setCodexRunningModelProfile(resolve: (session: Session) => string | undefined): void {
+    this.codexProfileModel = resolve;
+  }
+
+  getCodexRunningModel(session: Session): string | null {
+    return this.codexRunningModel.get(session);
+  }
   private readonly stageCRecoveryEnabled: boolean;
   /**
    * Last pane tail the monitor saw for a session still in its STARTUP window.
@@ -1683,7 +1701,7 @@ export class SessionManager extends EventEmitter {
     this.localMachineId = opts.localMachineId ?? (() => 'local');
     this.machineIdProvider = opts.machineId ?? null;
     this.ownerEpochForConversation = opts.ownerEpochForConversation ?? (() => 0);
-    this.codexRolloutPathForSession = opts.codexRolloutPathForSession ?? ((session) => {
+    this.codexRolloutPathForSession = opts.codexRolloutPathForSession ?? ((session, boundedLookup) => {
       if (!session.claudeSessionId) return null;
       // The live incarnation may use a pooled account home. Looking only in
       // ~/.codex makes a real rollout appear missing and refuses owner input
@@ -1712,6 +1730,7 @@ export class SessionManager extends EventEmitter {
         const e = error as { status?: number; stderr?: unknown };
         if (e.status !== 1 || !/unknown variable: CODEX_HOME\s*$/.test(String(e.stderr ?? ''))) return null;
       }
+      if (boundedLookup) return findRolloutFileSync(session.claudeSessionId, codexHome);
       return resolveFrameworkTranscriptPath({
         framework: 'codex-cli', sessionId: session.claudeSessionId,
         projectDir: session.cwd ?? this.config.projectDir,
@@ -2328,6 +2347,20 @@ rm()  { "${shimRunner}" rm  "$@"; }
     }
     console.warn(`[SessionManager] tmux new-session for ${tmuxSession} unconfirmed after ${SessionManager.NEW_SESSION_TIMEOUT_MS}ms (attempt ${attemptId}; lookup saw ${observed === null ? 'no session or no answer' : 'another attempt'}). A late session is left to duplicate-session handling.`);
     throw new Error(`tmux session creation unconfirmed after ${Math.round(SessionManager.NEW_SESSION_TIMEOUT_MS / 1000)} s`);
+  }
+
+  /**
+   * CMT-169 (car 1 of CMT-136): a tmux server keeps the argv of the client that started it for its
+   * whole life, and every spawn's `new-session` argv carries `-e` secrets (INSTAR_AUTH_TOKEN and
+   * others). So before every `new-session`, prove that a persistent server (`exit-empty off`, read
+   * back) is already up, starting one from a clean argv when none runs. The `-e` values themselves
+   * stay: SEC-107 detection and the login refresh read them back from the session environment.
+   * When the server cannot be proven, this THROWS TmuxCleanServerUnavailableError and each caller's
+   * catch refuses the spawn before `new-session` runs (fail closed, Identity 6bafe147). Logic and
+   * accepted residuals: src/core/tmuxCleanServer.ts.
+   */
+  private ensureCleanTmuxServer(): void {
+    runCleanTmuxServerCheck(this.config.tmuxPath);
   }
 
   /** Client wait for `tmux new-session` (spec §2.3): worst case on the thread is this plus the lookup. */
@@ -4726,6 +4759,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     this.monitoringInProgress = true;
     try {
       const running = this.state.listSessions({ status: 'running' }, true);
+      const liveCodexIds = new Set<string>();
       // Sweep the permission-prompt resolver's bounded state once per tick (evict
       // entries for ended sessions + per-entry TTL). The resolver's sweep is internally
       // guarded (it never throws into the monitor loop), so no outer guard is needed.
@@ -4799,18 +4833,16 @@ rm()  { "${shimRunner}" rm  "$@"; }
         }
       }
       for (const session of running) {
-        // Grace period: don't check sessions that started less than 15 seconds ago.
-        // Claude Code takes several seconds to start — the process might not be
-        // visible in tmux yet when the monitor runs its first check.
         let ageMs: number | undefined;
-        if (session.startedAt) {
-          ageMs = Date.now() - new Date(session.startedAt).getTime();
-          if (ageMs < 15_000) continue;
-        }
+        if (session.startedAt) ageMs = Date.now() - new Date(session.startedAt).getTime();
 
         // Startup-window evidence sample (see `startupTails`). Taken BEFORE the
         // liveness probe: if the pane is already gone the capture is empty and
         // the previous sample is kept — which is exactly the evidence we want.
+        // Taken from the FIRST tick, before the grace period below: a session
+        // that died between 15 and 20 s after starting used to leave no sample
+        // at all (Studio, 11 Dec 2026: "No startup tail sample was available").
+        // An empty capture of a pane not yet visible stores nothing.
         if (ageMs !== undefined && ageMs < STARTUP_TAIL_WINDOW_MS) {
           try {
             const tail = await this.captureOutputMaybeAsync(session.tmuxSession, STARTUP_TAIL_LINES);
@@ -4819,6 +4851,11 @@ rm()  { "${shimRunner}" rm  "$@"; }
             }
           } catch { /* @silent-fallback-ok — evidence sampling must never affect the tick */ }
         }
+
+        // Grace period: don't check sessions that started less than 15 seconds ago.
+        // Claude Code takes several seconds to start — the process might not be
+        // visible in tmux yet when the monitor runs its first check.
+        if (ageMs !== undefined && ageMs < 15_000) continue;
 
         const alive = await this.isSessionAliveAsync(session.tmuxSession);
         // (A) tri-state: ONLY a definitive `false` (dead) marks the session
@@ -4835,6 +4872,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
           await this.completeExitedSession(session);
           continue;
         }
+
+        if (alive === true && session.framework === CODEX_CLI_FRAMEWORK) liveCodexIds.add(session.id);
 
         await this.recordBuildContextMaybeAsync(session.tmuxSession);
 
@@ -5349,6 +5388,18 @@ rm()  { "${shimRunner}" rm  "$@"; }
       const stillRunning = this.state.listSessions({ status: 'running' });
       this._cachedRunningSessions = stillRunning;
       this._cachedRunningCount = stillRunning.length;
+      this.codexRunningModel.prune(stillRunning);
+      if (liveCodexIds.size > 0) {
+        try {
+          this.codexRunningModel.sampleNext(
+            stillRunning.filter(session => liveCodexIds.has(session.id)),
+            session => this.codexProfileModel?.(session),
+          );
+        } catch (err) {
+          // A diagnostic failure cannot interrupt normal session monitoring.
+          console.warn('[CodexRunningModel] Could not check the running model:', err instanceof Error ? err.name : 'unknown error');
+        }
+      }
       // Stage-B observation shares the monitor's single-flight cadence. The
       // observer has its own bounded row/byte budgets and never queues an
       // overlapping sweep.
@@ -6434,6 +6485,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       omitAuthEnvFlags.push(...applyClaudeConfinement(headlessSpec.argv, options.confinement, { sessionId, tmuxSession, machineId: this.telemetryMachineId() },
         headlessSpec.envOverrides.CLAUDE_CONFIG_DIR ?? process.env.CLAUDE_CONFIG_DIR));
     }
+    let headlessStdinPrompt: { argv: string[]; promptFile: string } | null = null;
     try {
       // Origin-token preparation above can await. Recheck the LIVE policy/account/home
       // after it, immediately before the synchronous launch; a queued choice is not authority.
@@ -6444,6 +6496,10 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // (its synchronous timing is part of the spawn contract) but still funnels
       // through withSyncOp so a drift during the blocking spawn is classed as an
       // event-loop BLOCK, not sleep.
+      // CMT-169: on the FINAL argv (after every flag insertion), move the prompt to stdin for the
+      // frameworks that read it there, so it is not in the pane process's argv for the whole job.
+      headlessStdinPrompt = moveHeadlessPromptToStdin(headlessFramework, headlessSpec.argv, options.prompt);
+      this.ensureCleanTmuxServer(); // CMT-169: the server must not start from this secret-bearing argv
       this.runBoundedNewSession(this.captureLaunchRecord(headlessLaunchCapture, headlessBinaryPath, headlessSpec, options.thinkingMode, [
         'new-session', '-d',
         '-s', tmuxSession,
@@ -6522,7 +6578,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         ...omitAuthEnvFlags,
         // After the blanking: the narrow memory-session token is the session's only credential.
         ...(options.memorySessionToken ? ['-e', `INSTAR_AUTH_TOKEN=${options.memorySessionToken}`] : []),
-        ...headlessSpec.argv,
+        ...(headlessStdinPrompt?.argv ?? headlessSpec.argv),
       ], options.advisorModel, options.codeMode), tmuxSession, sessionId);
 
       // Increase tmux scrollback buffer for dashboard history support
@@ -6535,6 +6591,10 @@ rm()  { "${shimRunner}" rm  "$@"; }
       }
     } catch (err) {
       this.revokeOriginSession(sessionId);
+      // The wrapper never ran, so the prompt file it would have deleted is still there.
+      if (headlessStdinPrompt) {
+        try { SafeFsExecutor.safeRmSync(path.dirname(headlessStdinPrompt.promptFile), { recursive: true, force: true, operation: 'src/core/SessionManager.ts:headless-stdin-prompt-cleanup' }); } catch { /* @silent-fallback-ok: a leftover 0600 file in a private temp dir */ }
+      }
       if ((err as { code?: string } | null)?.code === 'codex-accounts-walled') throw err;
       throw new Error(`Failed to create tmux session: ${this.originSpawnError(err)}`);
     }
@@ -6974,6 +7034,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // §B: excluded from §A async conversion (spawn timing is contractual) but
       // funnels through withSyncOp so a drift during this blocking spawn reads as
       // an event-loop BLOCK, not sleep.
+      this.ensureCleanTmuxServer(); // CMT-169: the server must not start from this secret-bearing argv
       this.runBoundedNewSession(this.captureLaunchRecord(reroutedLaunchCapture, binaryPath, launchSpec, options.thinkingMode, [
         'new-session', '-d',
         '-s', tmuxSession,
@@ -7640,8 +7701,18 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * drift between paths (Map 2 risk #5). Given the pane shell PID and raw
    * `ps -eo pid,ppid,command` output, returns whether any non-baseline,
    * non-Claude descendant process is running.
+   *
+   * `extraBaseline` adds patterns counted as idle for ONE caller only. The swap
+   * work gate passes FRAMEWORK_RESIDENT_HELPER_PATTERNS; every other caller
+   * passes nothing, so the kill-side readers keep the shared list unchanged.
    */
-  private computeHasActiveProcesses(panePid: string, psOutput: string): boolean {
+  private computeHasActiveProcesses(
+    panePid: string,
+    psOutput: string,
+    extraBaseline: readonly RegExp[] = [],
+    /** A process matching one of these is skipped WITH everything it started. */
+    idleSubtrees: readonly RegExp[] = [],
+  ): boolean {
     // Build a map of PID → { ppid, command }
     const processes = new Map<string, { ppid: string; command: string }>();
     for (const line of psOutput.split('\n').slice(1)) { // skip header
@@ -7658,6 +7729,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       const parentPid = queue.shift()!;
       for (const [pid, info] of processes) {
         if (info.ppid === parentPid && pid !== panePid) {
+          if (idleSubtrees.some(pattern => pattern.test(info.command))) continue;
           descendants.push({ pid, command: info.command });
           queue.push(pid);
         }
@@ -7671,6 +7743,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     const activeProcesses = descendants.filter(p => {
       if (isMcpLauncherShell(p.command, processes.get(processes.get(p.pid)?.ppid ?? '')?.command)) return false;
       if (isToolShellCommand(p.command)) return true;
+      if (extraBaseline.some(pattern => pattern.test(p.command))) return false;
       return !BASELINE_PROCESS_PATTERNS.some(pattern => pattern.test(p.command));
     });
 
@@ -8091,7 +8164,23 @@ rm()  { "${shimRunner}" rm  "$@"; }
    *                      definitely-absent tmux session is affirmatively idle).
    *  - 'indeterminate' — a leg was attempted and could not be read.
    */
-  async checkSessionWorkState(tmuxSession: string): Promise<'working' | 'idle' | 'indeterminate'> {
+  async checkSessionWorkState(
+    tmuxSession: string,
+    opts?: {
+      /** Count a framework's resident helper (Codex's code-mode host) as idle.
+       *  Only the swap work gate sets it; see FRAMEWORK_RESIDENT_HELPER_PATTERNS
+       *  for why the other readers of this probe do not. */
+      residentHelpersIdle?: boolean;
+      /** With Claude's footer affirmatively idle, count Claude's own tool
+       *  shells (background Bash tasks, monitors) and what they started as
+       *  idle. Only the swap work gate sets it; see CLAUDE_TOOL_SHELL_PATTERN. */
+      ownBackgroundIdle?: boolean;
+      /** Out-param: set true when ownBackgroundIdle turned a working read into
+       *  idle, so the caller can tell the restarted session its background
+       *  tasks and monitors ended. */
+      report?: { ownBackgroundEnded?: boolean };
+    },
+  ): Promise<'working' | 'idle' | 'indeterminate'> {
     // Footer leg (the extended-think discriminator: a long think shows the
     // footer but spawns no child process and writes nothing to JSONL).
     let footer: 'working' | 'idle' | 'indeterminate';
@@ -8135,7 +8224,16 @@ rm()  { "${shimRunner}" rm  "$@"; }
         proc = 'idle';
       } else {
         const ps = await this.getPsSnapshotShared();
-        proc = ps === null ? 'indeterminate' : this.computeHasActiveProcesses(panePid, ps) ? 'working' : 'idle';
+        const extraBaseline = opts?.residentHelpersIdle ? FRAMEWORK_RESIDENT_HELPER_PATTERNS : [];
+        // A foreground Bash call always shows the working footer, so with the
+        // footer read as idle a live Claude tool shell is a background task or
+        // a monitor the session left running at its prompt, not a turn.
+        const idleSubtrees = opts?.ownBackgroundIdle && footer === 'idle' ? [CLAUDE_TOOL_SHELL_PATTERN] : [];
+        proc = ps === null ? 'indeterminate' : this.computeHasActiveProcesses(panePid, ps, extraBaseline, idleSubtrees) ? 'working' : 'idle';
+        if (proc === 'idle' && ps !== null && idleSubtrees.length > 0 && opts?.report
+          && this.computeHasActiveProcesses(panePid, ps, extraBaseline)) {
+          opts.report.ownBackgroundEnded = true;
+        }
       }
     }
     if (proc === 'working') return 'working';
@@ -9773,7 +9871,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
     }
     const selected = decision.swapped ? decision.model : requestedModel;
     // Older-CLI safety: the newer GPT-6.x ids (gpt-6.1-sol, gpt-6.2-sol,
-    // gpt-6.2-astra) need Codex CLI >= 0.166.0. A tier or an unset model is
+    // gpt-6.2-astra) need Codex CLI >= 0.166.0, and gpt-6.3-astra needs
+    // 0.177.1 (it falls back to gpt-6.2-astra, then gpt-6-astra). This covers a
+    // configured frameworkDefaultModels pin as well. A tier or an unset model is
     // resolved to the id the builder would launch, so the tier default
     // (balanced → gpt-6.2-sol) is covered too. A local-provider launch passes
     // its model verbatim and is never touched.
@@ -10759,6 +10859,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       }
 
       if (!telegramAudienceStillCurrent()) throw new MemoryPrivacyUnavailableError('Telegram privacy changed during startup');
+      this.ensureCleanTmuxServer(); // CMT-169: the server must not start from this secret-bearing argv
       this.runBoundedNewSession(tmuxArgs, tmuxSession, interactiveSessionId);
       interactiveTmuxCreated = true;
       this.retainFailedExitStatus(tmuxSession);
@@ -10807,8 +10908,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // interactive session must not display as a Claude one). Model is the
       // framework-resolved model THIS session was actually launched with —
       // we use launchDefaultModel (post Codex rate-limit swap), not the raw
-      // config default, so GET /sessions reports the real running model and an
-      // operator can confirm what a session picked up after a config change.
+      // config default, so GET /sessions records the model chosen at launch.
       // Left undefined only when no model was pinned (the CLI uses its own
       // account default).
       framework,
@@ -11591,6 +11691,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         tmuxArgs.push('--mcp-config', triageThreadline.claudeConfigPath);
       }
 
+      this.ensureCleanTmuxServer(); // CMT-169: the server must not start from this secret-bearing argv
       this.runBoundedNewSession(tmuxArgs, tmuxSession, triageSessionId);
       this.retainFailedExitStatus(tmuxSession);
 
@@ -13190,7 +13291,11 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * Wait for Claude to be ready in a tmux session by polling output.
    * Looks for Claude Code's prompt character (❯) which appears when ready for input.
    */
-  async waitForClaudeReady(tmuxSession: string, timeoutMs: number = 30000): Promise<boolean> {
+  async waitForClaudeReady(
+    tmuxSession: string,
+    timeoutMs: number = 30000,
+    ownerDialog: { attempted: boolean } = { attempted: false },
+  ): Promise<boolean> {
     const start = Date.now();
     // Wait a minimum startup delay before checking (Claude needs time to load)
     await new Promise(r => setTimeout(r, 3000));
@@ -13207,6 +13312,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
         console.error(`[SessionManager] Session "${tmuxSession}" exited during startup (dead pane)`);
         return false;
       }
+      // A resume under a different login opens the account-owner dialog; answer it (once)
+      // before any readiness read, so the first message waits for the real prompt.
+      await this.answerAccountOwnerDialogIfShown(tmuxSession, ownerDialog);
       if (this.detectClaudePrompt(tmuxSession)) {
         console.log(`[SessionManager] Session ready in "${tmuxSession}" after ${Date.now() - start}ms`);
         // The positive signal the start-failure tracker resets on: this machine
@@ -13241,7 +13349,52 @@ rm()  { "${shimRunner}" rm  "$@"; }
     if (!output) return null;
     const lines = output.split('\n').filter(l => l.trim());
     if (lines.length === 0) return null;
+    // The account-owner dialog is read on the wider capture too: a reworded version may push
+    // its headline above the 6-line tail, and its `❯` row would otherwise read as ready.
+    if (paneShowsAccountOwnerDialog(output)) return 'menu';
     return classifyPaneReadiness(lines.slice(-6).join('\n'));
+  }
+
+  /**
+   * Answer Claude Code's "This session belongs to another account" dialog, shown when a
+   * conversation is resumed under a different login than the one that started it (any
+   * account swap). Without this the first message's Enter selected the default
+   * "Exit Claude Code" and the resumed session quit with no model call.
+   *
+   * The only answer is "Copy to <login> and continue", then "Continue" on the "Copy this
+   * session to <login>?" confirmation it opens; each row is chosen by its words and verified
+   * by re-capture before Enter (accountOwnerDialog.ts). One attempt per readiness wait: an
+   * unrecognised dialog or an unverified focus sends no Enter, is reported loudly, and the
+   * pane is left alone (it then reads as a menu, so nothing is typed into it). Transcripts
+   * and their session-owner records are never touched.
+   */
+  private async answerAccountOwnerDialogIfShown(tmuxSession: string, state: { attempted: boolean }): Promise<void> {
+    if (state.attempted) return;
+    const pane = this.captureOutput(tmuxSession, 20);
+    if (!paneShowsAccountOwnerDialog(pane)) return;
+    // Never press keys into a pane mid-submit (CMT-2537); the next readiness poll retries.
+    if (this.injectionSequencer().isBusy(tmuxSession)) return;
+    state.attempted = true;
+    console.log(`[SessionManager] Account-owner dialog in "${tmuxSession}" (resumed under another login) — selecting "Copy to … and continue"`);
+    const outcome = await answerAccountOwnerDialog({
+      capture: () => this.captureOutput(tmuxSession, 20),
+      sendKey: (key) => this.sendKey(tmuxSession, key),
+      sleep: (ms) => new Promise(r => setTimeout(r, ms)),
+    });
+    if (outcome.kind === 'confirmed') {
+      console.log(`[SessionManager] Account-owner dialog in "${tmuxSession}": Copy and Continue confirmed (${outcome.moves} + ${outcome.confirmMoves} move(s)); waiting for the prompt`);
+      return;
+    }
+    if (outcome.kind === 'not-shown') return;
+    const why = outcome.reason;
+    console.error(`[SessionManager] ACCOUNT-OWNER DIALOG NOT ANSWERED in "${tmuxSession}" (${outcome.kind}): ${why}. No Enter was sent; the session is left at the dialog and no message will be typed into it.`);
+    DegradationReporter.getInstance().report({
+      feature: 'SessionManager.accountOwnerDialog',
+      primary: 'Continue a resumed conversation under the current login by choosing "Copy to <login> and continue"',
+      fallback: `Session "${tmuxSession}" left at the account-owner dialog; no Enter sent`,
+      reason: `${outcome.kind}: ${why}${outcome.kind === 'unrecognised' && outcome.rows.length ? ` (rows: ${outcome.rows.map(r => r.replace(/\S+@\S+/g, '<login>')).join(' | ')})` : ''}`,
+      impact: 'The resumed conversation does not start; its first message is not typed into the dialog (a menu) and is handled by the not-ready path. A Claude Code update may have changed the dialog wording.',
+    });
   }
 
   /**
@@ -13264,6 +13417,10 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // Claude Code shows "1. No, exit / 2. Yes, I accept" on first run or after updates.
     // If we don't accept, any injected text selects "No" and crashes the session.
     const fullText = lines.join('\n');
+    // The account-owner dialog is never ready: its focused row carries the input box's `❯`.
+    // waitForClaudeReady answers it separately (answerAccountOwnerDialogIfShown).
+    if (paneShowsAccountOwnerDialog(fullText)) return false;
+
     if (fullText.includes('Yes, I accept') && fullText.includes('No, exit')) {
       // D3: a confined session's only answerer is its startup driver (exact-match frames); this
       // generic auto-accept never presses a key in one. Readiness stays false; the driver decides.
@@ -13307,7 +13464,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * network latency. The extended phase catches sessions that are "almost ready."
    */
   private async waitForClaudeReadyWithRetry(tmuxSession: string, timeoutMs: number): Promise<boolean> {
-    const ready = await this.waitForClaudeReady(tmuxSession, timeoutMs);
+    // One account-owner dialog answer across both phases.
+    const ownerDialog = { attempted: false };
+    const ready = await this.waitForClaudeReady(tmuxSession, timeoutMs, ownerDialog);
     if (ready) return true;
 
     // Session not ready after primary timeout — check if it's still alive
@@ -13328,6 +13487,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       if (!this.tmuxSessionExists(tmuxSession)) {
         return false;
       }
+      await this.answerAccountOwnerDialogIfShown(tmuxSession, ownerDialog);
       if (this.detectClaudePrompt(tmuxSession)) {
         console.log(`[SessionManager] Session ready in "${tmuxSession}" during extended wait (${Date.now() - extendedStart}ms after primary timeout)`);
         this.emit('sessionStartSucceeded', { tmuxSession });

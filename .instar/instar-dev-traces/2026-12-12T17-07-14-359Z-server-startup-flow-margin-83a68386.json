@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "server-startup-flow-margin",
+  "sessionId": "d0c26376-8a2d-42b3-8ac0-da750f42857e",
+  "timestamp": "2026-12-12T17:07:14.359Z",
+  "artifactPath": "upgrades/side-effects/server-startup-flow-margin.md",
+  "artifactSha256": "1c5fb59fbae2d93db68c5ba13525adf526e6f8ff60552aaafcfa12303a87ed5c",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "upgrades/eli16/server-startup-flow-margin.md",
+    "upgrades/next/server-startup-flow-margin.md",
+    "upgrades/side-effects/server-startup-flow-margin.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Mechanical refactor of one file: twelve existing startup blocks are wrapped unchanged in the file's own awaited async-function pattern to restore type-checker margin; no behaviour, route, config or state change.",
+  "eli16Path": "upgrades/eli16/server-startup-flow-margin.md",
+  "sideEffectsPath": "upgrades/side-effects/server-startup-flow-margin.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

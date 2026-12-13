@@ -481,7 +481,7 @@ describe('identity-security-creation-provenance v5: propose with confirmIn', () 
     const proposed = bundle.confirmSlots.proposals.get('130715', r.body.requestId)!;
     let failAck = true; let ackAttempts = 0;
     const run = () => handleAndAcknowledgeProfileProposalReply({ requests: bundle.confirmSlots.proposals, surface: bundle.surface,
-      source: '130715', text: 'yes', messageId: 950, replyTo: proposed.receipts[0].messageId, forwarded: false,
+      source: '130715', text: 'Yes', messageId: 950, replyTo: proposed.receipts[0].messageId, forwarded: false,
       principal: { kind: 'operator', platform: 'telegram', uid: String(OWNER) }, eligible: () => true,
       placement: () => 'standalone', name: () => 'Scaling' }, async () => {
         ackAttempts++; if (failAck) throw new Error('Telegram acknowledgment unavailable');
@@ -505,7 +505,8 @@ describe('identity-security-creation-provenance v5: propose with confirmIn', () 
     expect(f.sends[0].topic).toBe(130715);
     expect(f.sends[0].category).toBe('owner-decision');
     expect(f.sends[0].text).toContain('framework' in patch ? 'Use Codex' : 'Model: opus');
-    expect(f.sends[0].text).toContain('Reply to this message with yes.');
+    expect(f.sends[0].text).toContain('Reply Yes to this message to make the change above.');
+    expect(f.sends[0].text).toContain("If you do not approve it, today's setting stays.");
     expect(f.sends[0].text).toContain('Change how “Scaling” runs?');
     expect(bundle.confirmSlots.proposals.list('130715')[0]?.target).toBe('23');
     expect(bundle.confirmSlots.peek('23')).toBeNull();

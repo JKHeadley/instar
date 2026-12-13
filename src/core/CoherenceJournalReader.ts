@@ -208,6 +208,12 @@ export class CoherenceJournalReader {
   private readonly archiveCap: number;
   private readonly now: () => Date;
   private readonly io: JournalFs;
+  /**
+   * The last query's merged rows, kept while the files it read are unchanged (same paths, sizes
+   * and mtimes). A consumer that pages (the ownership applier, every 15 s) repeated the whole
+   * read, parse, collapse and sort for every page and for every tick with nothing new.
+   */
+  private lastMerged: { key: string; sorted: ReaderEntry[]; skippedCorrupt: number; truncated: boolean } | null = null;
 
   constructor(config: CoherenceJournalReaderConfig) {
     this.stateDir = config.stateDir;
@@ -329,6 +335,20 @@ export class CoherenceJournalReader {
     // present we decode it (rejecting a mismatched/garbled one) before reading.
     const cursor = opts.cursor ? this.decodeCursor(opts.cursor, isPlacement) : undefined;
 
+    // Group discovered files by (source, machineId, kind) so we can scan a
+    // stream's current file + its archives newest-first as one logical stream.
+    const grouped = this.groupStreams(streams);
+
+    // Unchanged files and the same filters give the same merged rows: reuse them (one stat per
+    // file) instead of re-reading every file for each page. A file that cannot be stat'ed gives
+    // no signature, and the read below runs as it always did.
+    const signature = this.filesSignature(grouped);
+    const memoKey = signature === null ? null
+      : JSON.stringify([kindFilter ?? null, machineFilter ?? null, topicFilter ?? null, sessionKeyFilter ?? null]) + signature;
+    if (memoKey !== null && this.lastMerged && this.lastMerged.key === memoKey) {
+      return this.pageOf(this.lastMerged.sorted, cursor, isPlacement, limit, streams, this.lastMerged.skippedCorrupt, this.lastMerged.truncated);
+    }
+
     // Read entries from every matched stream, newest-first, under the shared
     // byte ceiling. The placement exemption (answer-complete) is applied per
     // stream while accumulating.
@@ -336,10 +356,6 @@ export class CoherenceJournalReader {
     let skippedCorrupt = 0;
     let truncated = false;
     let bytesRemaining = this.byteCeiling;
-
-    // Group discovered files by (source, machineId, kind) so we can scan a
-    // stream's current file + its archives newest-first as one logical stream.
-    const grouped = this.groupStreams(streams);
 
     for (const group of grouped) {
       // current first (newest), then archives newest→oldest.
@@ -372,13 +388,15 @@ export class CoherenceJournalReader {
         const fileSize = this.safeSize(f.file);
         bytesRemaining -= Math.min(fileSize, bytesRemaining);
 
+        // One stat per replica file, not one per row (it was up to 500 per file per query).
+        const recvTs = group.source === 'replica' ? this.recvTsFor(f.file) : undefined;
         for (const e of read.entries) {
           if (topicFilter !== undefined && e.topic !== topicFilter) continue;
           if (sessionKeyFilter !== undefined && (e.data as { sessionKey?: unknown } | undefined)?.sessionKey !== sessionKeyFilter) continue;
           collected.push({
             ...e,
             source: group.source,
-            ...(group.source === 'replica' ? { recvTs: this.recvTsFor(f.file) } : {}),
+            ...(group.source === 'replica' ? { recvTs } : {}),
           });
         }
       }
@@ -390,16 +408,26 @@ export class CoherenceJournalReader {
     // Merge-order across all streams.
     const sorted = this.sortMerged(deduped, isPlacement);
 
+    if (memoKey !== null) this.lastMerged = { key: memoKey, sorted, skippedCorrupt, truncated };
+    return this.pageOf(sorted, cursor, isPlacement, limit, streams, skippedCorrupt, truncated);
+  }
+
+  /** Cursor + page over already merged rows. Rows are copied so a caller cannot alter the kept ones. */
+  private pageOf(
+    sorted: ReaderEntry[],
+    cursor: Cursor | undefined,
+    isPlacement: boolean,
+    limit: number,
+    streams: DiscoveredStream[],
+    skippedCorrupt: number,
+    truncated: boolean,
+  ): ReaderQueryResult {
     // Apply the cursor (keyset: strictly AFTER the cursor in sort order).
     const afterCursor = cursor ? this.dropThroughCursor(sorted, cursor, isPlacement) : sorted;
 
-    // Page.
-    const page = afterCursor.slice(0, limit);
-    if (afterCursor.length > limit) {
-      // There's a next page; truncation here is paging, not a bound hit, so we
-      // do NOT set truncated for it — `truncated` is reserved for byte/archive
-      // bound hits per §3.5. (A consumer pages via the next cursor.)
-    }
+    // Page. A next page is paging, not a bound hit, so `truncated` is not set for it:
+    // it is reserved for byte/archive bound hits per §3.5. (A consumer pages via the next cursor.)
+    const page = afterCursor.slice(0, limit).map((e) => ({ ...e }));
 
     return {
       entries: page,
@@ -407,6 +435,22 @@ export class CoherenceJournalReader {
       skippedCorrupt,
       truncated,
     };
+  }
+
+  /** `path:size:mtime` for every file a query would read, or null when any of them cannot be stat'ed. */
+  private filesSignature(grouped: { files: DiscoveredStream[] }[]): string | null {
+    const parts: string[] = [];
+    for (const group of grouped) {
+      for (const f of group.files) {
+        try {
+          const st = this.io.statSync(f.file);
+          parts.push(`${f.file}:${st.size}:${st.mtimeMs}`);
+        } catch { // @silent-fallback-ok: no signature means no reuse; the query reads the files as before
+          return null;
+        }
+      }
+    }
+    return parts.join('|');
   }
 
   /**

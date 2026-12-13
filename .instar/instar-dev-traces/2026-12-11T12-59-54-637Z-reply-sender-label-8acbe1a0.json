@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "reply-sender-label",
+  "sessionId": "72487c45-0c2f-41c7-b50e-d6a6c8b31ecd",
+  "timestamp": "2026-12-11T12:59:54.637Z",
+  "artifactPath": "upgrades/side-effects/reply-sender-label.md",
+  "artifactSha256": "a4b0cb22ef5a09db045bb4fb2d7cf295f6e205ac050e9f27d784b1456fa8fe99",
+  "coveredFiles": [
+    "docs/specs/reply-sender-label.eli16.md",
+    "src/messaging/MessageFormatter.ts",
+    "src/messaging/MessageRouter.ts",
+    "src/messaging/types.ts",
+    "src/server/routes.ts",
+    "tests/unit/message-router-reply-sender.test.ts",
+    "upgrades/next/reply-sender-label.md",
+    "upgrades/side-effects/reply-sender-label.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Marks an agent message whose sender name is no running session as unverified in the receiver's header; never renames, refuses or delays; revert is one commit.",
+  "eli16Path": "docs/specs/reply-sender-label.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/reply-sender-label.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

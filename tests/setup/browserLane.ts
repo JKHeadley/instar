@@ -24,8 +24,10 @@
  * JOIN. A new test file that launches a real Chrome (ChromeCdpReloginBrowser,
  * PlainChromeReloginBrowser, or any Chrome binary) adds, right after its imports:
  *
- *   import { useBrowserLane } from '../setup/browserLane.js';
+ *   import { TEST_CHROME_ARGS, useBrowserLane } from '../setup/browserLane.js';
  *   useBrowserLane();
+ *
+ * and passes `extraChromeArgs: TEST_CHROME_ARGS` to every browser it constructs.
  *
  * Files that only script a fake CDP `send` (no Chrome process) do not join.
  */
@@ -36,6 +38,14 @@ import { afterAll, beforeAll } from 'vitest';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const OP = 'tests/setup/browserLane.ts';
+
+/**
+ * Switches every test-launched Chrome gets, so it never touches the macOS system keychain.
+ * On 10 Dec 2026 a headless test Chrome found no keychain under the run's temporary home and
+ * macOS put a "Keychain Not Found" dialog (with "Reset To Defaults") in front of the person
+ * at the Laptop. The same pair puppeteer and playwright pass by default.
+ */
+export const TEST_CHROME_ARGS: readonly string[] = Object.freeze(['--use-mock-keychain', '--password-store=basic']);
 
 /** How long a file waits for another file's Chrome to finish before failing. */
 export const BROWSER_LANE_WAIT_MS = 15 * 60_000;
@@ -126,9 +136,35 @@ export async function acquireBrowserLane(o: BrowserLaneOptions = {}): Promise<()
   return () => { if (readHolder(lockPath) === me) removeLock(lockPath); };
 }
 
-/** Hold the browser lane for the whole calling test file. Call once, at top level. */
+/**
+ * Hold the browser lane for the whole calling test file. Call once, at top level.
+ * The lane is given back at afterAll, or when the process exits without reaching it.
+ * No signal handler is installed: a runner that catches SIGINT/SIGTERM to cancel keeps
+ * the lane through its own teardown, and a worker killed outright leaves a lock whose
+ * dead pid the next waiter takes over (holderIsStale).
+ */
 export function useBrowserLane(): void {
-  let release: (() => void) | null = null;
-  beforeAll(async () => { release = await acquireBrowserLane(); }, BROWSER_LANE_WAIT_MS + 30_000);
-  afterAll(() => { release?.(); release = null; });
+  let teardown: (() => void) | null = null;
+  beforeAll(async () => {
+    teardown = holdUntilTeardown(await acquireBrowserLane());
+  }, BROWSER_LANE_WAIT_MS + 30_000);
+  afterAll(() => { teardown?.(); teardown = null; });
+}
+
+type ExitProcess = Pick<NodeJS.Process, 'once' | 'removeListener'>;
+
+/**
+ * Keep a taken lane until teardown or process exit, whichever comes first, and release
+ * it once. Returns the teardown (the afterAll path), which also removes the exit listener.
+ */
+export function holdUntilTeardown(release: () => void, proc: ExitProcess = process): () => void {
+  let held = true;
+  const releaseOnce = () => {
+    if (!held) return;
+    held = false;
+    proc.removeListener('exit', releaseOnce);
+    release();
+  };
+  proc.once('exit', releaseOnce);
+  return releaseOnce;
 }

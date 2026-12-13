@@ -30,7 +30,7 @@ import type {
   SubscriptionFramework,
 } from './SubscriptionPool.js';
 import { isLocallyExecutable, requiresOwnerRelogin } from './SubscriptionPool.js';
-import { rankAccounts, windowAwareBindingPct, windowNow, isValidState, compareWeeklyReset, singleFramework } from './windowAwareChoice.js';
+import { rankAccounts, windowAwareBindingPct, windowNow, isValidState, compareWeeklyReset, singleFramework, firstCreditExpiryMs, classifyLaunchModel } from './windowAwareChoice.js';
 import {
   AGY_POOL_FRAMEWORK,
   placeAntigravityWork,
@@ -66,7 +66,9 @@ export interface SelectionOptions {
    * stands now and rank in two tiers. Absent/false = today's selection, unchanged.
    */
   windowAware?: boolean;
-  /** The model the session will launch (window-aware only; Fable binds the Fable window). */
+  /** The model the session runs or will launch. A Fable model binds the Fable window on both
+   *  paths: window-aware ranks by it; the plain path skips accounts whose Fable window is at or
+   *  over the soft threshold while any account with Fable room exists. */
   model?: string | null;
   /** Fire-and-forget request for an out-of-cycle reading (window-aware only). */
   requestRead?: (accountId: string) => void;
@@ -136,7 +138,8 @@ function soonestResetMs(snap: AccountQuotaSnapshot | null | undefined): number {
 export function scoreAccount(a: SubscriptionAccount, nowMs: number): number {
   const util = bindingUtilization(a.lastQuota);
   const unusedHeadroom = Math.max(0, 100 - util);
-  const resetMs = soonestResetMs(a.lastQuota);
+  // CMT-3221: a banked reset credit expiring first is the earlier use-by date.
+  const resetMs = Math.min(soonestResetMs(a.lastQuota), firstCreditExpiryMs(a.lastQuota, nowMs));
   let urgency = 0.0001; // far/unknown reset → low urgency, headroom dominates
   if (Number.isFinite(resetMs)) {
     const hours = Math.max(0.25, (resetMs - nowMs) / 3_600_000);
@@ -150,6 +153,13 @@ export function scoreAccount(a: SubscriptionAccount, nowMs: number): number {
  * no eligible account exists. `excludeId` lets a reactive swap avoid re-picking
  * the account that just hit its limit.
  */
+/** A known Fable window reading at or over the threshold (an unknown or absent reading is not full). */
+function fableWindowFull(a: SubscriptionAccount, threshold: number): boolean {
+  const q = a.lastQuota;
+  const pct = q?.fable?.utilizationPct;
+  return !!q?.fable && q.fableUnknown !== true && typeof pct === 'number' && Number.isFinite(pct) && pct >= threshold;
+}
+
 export function selectAccount(
   accounts: SubscriptionAccount[],
   opts: SelectionOptions = {},
@@ -177,8 +187,17 @@ export function selectAccount(
       bindingUtilization(a.lastQuota) < soft,
   );
   if (eligible.length === 0) return null;
-  const sameFramework = singleFramework(eligible);
-  return eligible
+  // A Fable session placed on an account whose Fable window is full walls on its first call
+  // (2026-12-12: an exhausted-account swap put a Fable session on an account at Fable 100%,
+  // weekly 83%). Skip those while any account with Fable room exists; when none has room, the
+  // pick stays as before, the same fallback the window-aware ranking uses.
+  let pool = eligible;
+  if (classifyLaunchModel(opts.model) === 'fable') {
+    const withRoom = eligible.filter((a) => !fableWindowFull(a, soft));
+    if (withRoom.length > 0) pool = withRoom;
+  }
+  const sameFramework = singleFramework(pool);
+  return pool
     .map((a) => ({ a, s: scoreAccount(a, nowMs) }))
     .sort((x, y) => (sameFramework ? compareWeeklyReset(x.a, y.a, nowMs) : 0) || y.s - x.s)[0].a;
 }
@@ -318,10 +337,39 @@ export type RefreshFn = (opts: {
   /** The account id to record on the resumed session. */
   accountId: string;
   /** Work-gate caller class (swap-continuity-antithrash §4.2) — server-internal only (I11). */
-  callerClass?: 'proactive-swap' | 'reactive-swap' | 'interactive-refresh';
+  callerClass?: 'proactive-swap' | 'reactive-swap' | 'interactive-refresh' | 'recovery';
   /** Final synchronous consistency check after refresh work gates and before any kill. */
   beforeKill?: () => boolean;
-}) => Promise<boolean | { ok: boolean; code?: string; /** Round 2: the account the respawn actually runs on (a gated re-place may differ). */ accountId?: string }>;
+  /** Operator force on an interactive-refresh (repair) swap: a busy session is restarted with the
+   *  mitigation payload instead of refused session-busy. Never set for automatic swaps. */
+  force?: true;
+  /** swap-verify-resume: this call restarts a session whose resume just failed
+   *  (it may already have exited); routed to SessionRefresh.restoreAfterFailedResume. */
+  restore?: true;
+  /** swap-verify-resume: with `restore`, start without `--resume`. */
+  fresh?: boolean;
+}) => Promise<boolean | {
+  ok: boolean;
+  code?: string;
+  /** Round 2: the account the respawn actually runs on (a gated re-place may differ). */
+  accountId?: string;
+  /** swap-verify-resume: the tmux name the respawn runs under (checked before success is reported). */
+  newSessionName?: string;
+}>;
+
+/**
+ * swap-verify-resume: bounded proof that a restarted session is alive and
+ * answering (or at its ready prompt) after a settle window. Wraps
+ * `checkResumedSession` (resumedSessionCheck.ts) in production.
+ */
+export type ResumeCheckFn = (sessionName: string) => Promise<{ ok: true; evidence: string } | { ok: false; detail: string }>;
+
+/** swap-verify-resume: the honest outcomes when a resumed session did not come up. */
+export const RESUME_FAILED_RESTORED_OLD_ACCOUNT = 'resume-failed-restored-old-account';
+export const RESUME_FAILED_STARTED_FRESH = 'resume-failed-started-fresh';
+export const RESUME_FAILED_NOT_RESTORED = 'resume-failed-not-restored';
+/** A live session took over the name or conversation before the restore; it was left alone. */
+export const RESUME_FAILED_SUPERSEDED = 'resume-failed-superseded';
 
 export interface SwapResult {
   swapped: boolean;
@@ -332,6 +380,9 @@ export interface SwapResult {
   replaced?: true;
   /** Round 2: with `replaced`, the account the swap asked for. */
   requestedAccountId?: string;
+  /** swap-verify-resume: what the post-restart check saw, e.g. `answering`, `exited`,
+   *  or for a restore `exited; restore: ready-prompt`. */
+  resumeCheck?: string;
 }
 
 /**
@@ -364,6 +415,14 @@ export interface QuotaAwareSchedulerConfig {
   listAccounts: () => SubscriptionAccount[];
   /** Restarts a session resumed under a given account (wraps SessionRefresh). */
   refreshFn: RefreshFn;
+  /**
+   * swap-verify-resume: when set, a Claude Code swap reports `swapped-and-resumed`
+   * only after this check proves the restarted session alive and answering. On a
+   * failed check the session is restarted on the old account (resume) when that
+   * account is still eligible, else fresh on an eligible account, and the swap
+   * reports that outcome with `swapped: false`. Absent = today's behavior.
+   */
+  checkResumed?: ResumeCheckFn;
   /** Raised (deduped) when a session is at a wall with NO eligible alternate. */
   onNoAlternate?: (sessionName: string, exhaustedAccountId: string) => void;
   softThresholdPct?: number;
@@ -379,6 +438,9 @@ export interface QuotaAwareSchedulerConfig {
     failedReads?: (accountId: string) => number;
     pollIntervalMs?: () => number;
   };
+  /** The model a running session uses (its session record), so a swap picks an account with room
+   *  on that model's own window. Absent or throwing = no model is known, today's pick. */
+  sessionModel?: (sessionName: string) => string | null | undefined;
   logger?: { log: (m: string) => void; warn: (m: string) => void };
   /**
    * Round 2: would the Antigravity gates admit a session on this account right now (spawn
@@ -525,6 +587,13 @@ export class QuotaAwareScheduler {
      * active, locally executable, freshly read and below the soft threshold.
      */
     repairTargetAccountId?: string;
+    /**
+     * Operator force, honoured only with repairTargetAccountId (POST /subscription-pool/swap
+     * force:true): the work gate restarts a busy session with the mitigation payload instead of
+     * refusing it. Exists because a stale or walled subagent can keep a walled session "busy"
+     * with no way out (2026-12-12: a session walled at 100% refused every minute for 33 minutes).
+     */
+    force?: boolean;
     manualBalanceSourceCurrent?: () => boolean;
   }): Promise<SwapResult> {
     const { sessionName, exhaustedAccountId, nowMs, targetAccountId } = args;
@@ -617,10 +686,13 @@ export class QuotaAwareScheduler {
         }
       }
     } else {
-      // ── Reactive semantics — byte-identical to v1.3.722 (I6) ──
+      // ── Reactive semantics (I6), plus the session's model so a Fable session is never moved
+      // onto an account whose Fable window is full (2026-12-12) ──
+      let sessionModel: string | null = null;
+      try { sessionModel = this.cfg.sessionModel?.(sessionName) ?? null; } catch { sessionModel = null; } // @silent-fallback-ok: no model known = today's pick
       next = selectAccount(
         selectable,
-        { softThresholdPct: this.cfg.softThresholdPct, nowMs, framework, ...this.windowAwareOpts() },
+        { softThresholdPct: this.cfg.softThresholdPct, nowMs, framework, model: sessionModel, ...this.windowAwareOpts() },
         exhaustedAccountId,
       );
       if (!next) {
@@ -636,7 +708,8 @@ export class QuotaAwareScheduler {
       return { swapped: false, toAccountId: next.id, reason: AGY_SWAP_TARGET_NOT_ADMITTED };
     }
     if (isManual && !args.manualBalanceSourceCurrent?.()) return { swapped: false, toAccountId: next.id, reason: 'manual-balance-source-changed' };
-    let refreshOutcome: boolean | { ok: boolean; code?: string; accountId?: string };
+    // Typed from RefreshFn so newSessionName is visible (a narrower local type failed tsc, run-528).
+    let refreshOutcome: Awaited<ReturnType<RefreshFn>>;
     try {
       refreshOutcome = await this.cfg.refreshFn({
         sessionName,
@@ -645,6 +718,7 @@ export class QuotaAwareScheduler {
         accountId: next.id,
         callerClass,
         ...(isManual ? { beforeKill: args.manualBalanceSourceCurrent } : {}),
+        ...(isRepair && args.force === true ? { force: true as const } : {}),
       });
     } catch (err) {
       // §3.1/§3.6 fix-alongside: reactive execution failures were previously a
@@ -687,8 +761,33 @@ export class QuotaAwareScheduler {
     const actualId = typeof refreshOutcome === 'object' && refreshOutcome.accountId ? refreshOutcome.accountId : next.id;
     const replaced = actualId !== next.id;
     this.cfg.logger?.log(
-      `[QuotaAwareScheduler] ${sessionName}: resumed on ${actualId}${replaced ? ` (asked for ${next.id}; the gates placed it on ${actualId})` : ''} (was ${exhaustedAccountId}) — conversation preserved via --resume`,
+      // Unchecked frameworks keep the old wording; a checked Claude resume says
+      // "respawned" until the check proves it came up.
+      `[QuotaAwareScheduler] ${sessionName}: ${this.cfg.checkResumed && framework === CLAUDE_CODE_FRAMEWORK ? 'respawned' : 'resumed'} on ${actualId}${replaced ? ` (asked for ${next.id}; the gates placed it on ${actualId})` : ''} (was ${exhaustedAccountId}) ${this.cfg.checkResumed && framework === CLAUDE_CODE_FRAMEWORK ? 'with --resume, checking it comes up' : '— conversation preserved via --resume'}`,
     );
+    // swap-verify-resume: a spawned tmux session is not a resumed conversation. On
+    // 11 Dec 2026 a resumed CLI exited 20 s after start and the swap had already
+    // said "resumed"; nothing restarted it for 43 minutes. Claude Code only: the
+    // check reads Claude's pane signals, other frameworks keep today's behavior.
+    let resumeCheck: string | undefined;
+    if (this.cfg.checkResumed && framework === CLAUDE_CODE_FRAMEWORK) {
+      const newName = (typeof refreshOutcome === 'object' && refreshOutcome.newSessionName) || sessionName;
+      const verdict = await this.runResumeCheck(newName);
+      if (!verdict.ok) {
+        this.cfg.logger?.warn(
+          `[QuotaAwareScheduler] ${sessionName}: resumed on ${actualId} but the session did not come up (${verdict.detail}) — restoring it`,
+        );
+        const restored = await this.restoreAfterFailedResume({
+          sessionName: newName, exhaustedAccountId, failedAccountId: actualId, framework, detail: verdict.detail, nowMs,
+        });
+        if (!isProactive && !isManual && !isRepair) {
+          this.cfg.antiThrash?.onReactiveFailed?.({ session: sessionName, from: exhaustedAccountId, to: actualId, errorClass: restored.reason, nowMs });
+        }
+        return restored;
+      }
+      resumeCheck = verdict.evidence;
+      this.cfg.logger?.log(`[QuotaAwareScheduler] ${sessionName}: resumed on ${actualId} — came up (${verdict.evidence})`);
+    }
     if (!isProactive && !isManual && !isRepair) {
       this.cfg.antiThrash?.onReactiveExecuted?.({
         session: sessionName,
@@ -697,6 +796,76 @@ export class QuotaAwareScheduler {
         nowMs,
       });
     }
-    return { swapped: true, toAccountId: actualId, reason: 'swapped-and-resumed', ...(replaced ? { replaced: true as const, requestedAccountId: next.id } : {}) };
+    return {
+      swapped: true, toAccountId: actualId, reason: 'swapped-and-resumed',
+      ...(replaced ? { replaced: true as const, requestedAccountId: next.id } : {}),
+      ...(resumeCheck ? { resumeCheck } : {}),
+    };
+  }
+
+  private async runResumeCheck(sessionName: string): Promise<{ ok: true; evidence: string } | { ok: false; detail: string }> {
+    try {
+      return await this.cfg.checkResumed!(sessionName);
+    } catch (err) {
+      // An unanswerable check is not proof of life: never report success on it.
+      return { ok: false, detail: `check-failed: ${err instanceof Error ? err.message : String(err)}` };
+    }
+  }
+
+  /**
+   * swap-verify-resume: the resumed session did not come up. Restart it ONCE:
+   * on the old account with `--resume` when that account is still eligible
+   * (locally usable, no owner re-login, below the soft threshold), else fresh
+   * (no `--resume`) on the best eligible account. The restart is checked the
+   * same way; the result is never `swapped: true`.
+   */
+  private async restoreAfterFailedResume(a: {
+    sessionName: string;
+    exhaustedAccountId: string;
+    failedAccountId: string;
+    framework: SubscriptionFramework;
+    detail: string;
+    nowMs: number;
+  }): Promise<SwapResult> {
+    const nowMs = a.nowMs;
+    const accounts = this.cfg.listAccounts();
+    const opts = { softThresholdPct: this.cfg.softThresholdPct, nowMs, framework: a.framework, ...this.windowAwareOpts() };
+    const source = accounts.find((x) => x.id === a.exhaustedAccountId);
+    const oldEligible = !!source && !requiresOwnerRelogin(source) && selectAccount([source], opts) !== null;
+    const target = oldEligible ? source! : selectAccount(accounts, opts, a.exhaustedAccountId);
+    const notRestored = (why: string): SwapResult => {
+      this.cfg.logger?.warn(`[QuotaAwareScheduler] ${a.sessionName}: resume failed and the session was NOT restarted (${why})`);
+      return { swapped: false, toAccountId: null, reason: RESUME_FAILED_NOT_RESTORED, resumeCheck: `${a.detail}; restore: ${why}` };
+    };
+    if (!target) return notRestored('no-eligible-account');
+    const fresh = !oldEligible;
+    let out: Awaited<ReturnType<RefreshFn>>;
+    try {
+      out = await this.cfg.refreshFn({
+        sessionName: a.sessionName,
+        reason: `resume-failed-restore: ${a.failedAccountId} → ${target.id}${fresh ? ' (fresh)' : ''}`,
+        configHome: target.configHome,
+        accountId: target.id,
+        // The session is dead or wedged, not working: the work gate's recovery class.
+        callerClass: 'recovery',
+        restore: true,
+        ...(fresh ? { fresh: true } : {}),
+      });
+    } catch (err) {
+      return notRestored(`restart-threw: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    const ok = typeof out === 'boolean' ? out : out.ok;
+    if (!ok && typeof out === 'object' && out.code === 'superseded') {
+      this.cfg.logger?.warn(`[QuotaAwareScheduler] ${a.sessionName}: resume failed (${a.detail}); a live session already took over, left running, nothing restarted`);
+      return { swapped: false, toAccountId: null, reason: RESUME_FAILED_SUPERSEDED, resumeCheck: `${a.detail}; restore: superseded` };
+    }
+    if (!ok) return notRestored(typeof out === 'object' && out.code ? out.code : 'restart-failed');
+    const name = (typeof out === 'object' && out.newSessionName) || a.sessionName;
+    const usedId = (typeof out === 'object' && out.accountId) || target.id;
+    const check = await this.runResumeCheck(name);
+    if (!check.ok) return notRestored(`restart-did-not-come-up: ${check.detail}`);
+    const reason = fresh ? RESUME_FAILED_STARTED_FRESH : RESUME_FAILED_RESTORED_OLD_ACCOUNT;
+    this.cfg.logger?.log(`[QuotaAwareScheduler] ${a.sessionName}: resume failed (${a.detail}); ${fresh ? `started fresh on ${usedId}` : `restored on ${usedId}`}`);
+    return { swapped: false, toAccountId: usedId, reason, resumeCheck: `${a.detail}; restore: ${check.evidence}` };
   }
 }

@@ -19,6 +19,7 @@ import os from 'node:os';
 import { execSync, execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { waitDeadlineMs } from '../helpers/loadScale.js';
 
 // ── Test Setup ──────────────────────────────────────────────────
 
@@ -51,7 +52,7 @@ function runCapture(args: string[], env: Record<string, string> = {}): { status:
     const stdout = execFileSync(scriptPath, args, {
       cwd: tmpDir,
       env: fullEnv,
-      timeout: 10_000,
+      timeout: waitDeadlineMs(10_000), // the script spawns several tools; a loaded machine can take longer than 10 s
       encoding: 'utf-8',
     });
     return { status: 0, stdout, stderr: '' };
@@ -359,7 +360,7 @@ describe('serendipity-capture.sh', () => {
       fs.writeFileSync(patchFile, `--- a/src/utils.ts\n+++ b/src/utils.ts\n@@ -1 +1 @@\n-old code\n+new code\n`);
 
       const result = runCapture([...baseArgs(), '--patch-file', patchFile]);
-      expect(result.status).toBe(0);
+      expect(result.status, result.stderr).toBe(0);
 
       const files = listFindings();
       const finding = readFinding(files[0]);

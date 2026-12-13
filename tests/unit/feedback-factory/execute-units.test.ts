@@ -1292,7 +1292,8 @@ describe('dependency cache', () => {
     expect(fs.existsSync(path.join(a.dir, 'packages/a/index.js'))).toBe(false);
     expect((await cache.ensure('/src', 'b'.repeat(40))).ok).toBe(true);
     expect(installs).toHaveLength(1); // same manifests → same hash → reused
-    for (const v of ['1', '2', '3']) { files['package-lock.json'] = `{"v":${v}}`; await cache.ensure('/src', 'c'.repeat(40)); }
+    // A distinct base SHA per lockfile: one SHA's manifests never change, and ensure() remembers them.
+    for (const v of ['1', '2', '3']) { files['package-lock.json'] = `{"v":${v}}`; await cache.ensure('/src', v.repeat(40)); }
     const cacheDirs = fs.readdirSync(path.join(root, 'deps')).filter((n) => /^[0-9a-f]{20}$/.test(n));
     expect(cacheDirs).toHaveLength(4);
     // Eviction orders by the `.ready` mtime. The four caches above are built within a few
@@ -1325,6 +1326,31 @@ describe('dependency cache', () => {
     expect(fs.readdirSync(path.join(root, 'deps'))).toHaveLength(0);
     const noLock = new DepsCache({ ...(cache as unknown as { opts: ConstructorParameters<typeof DepsCache>[0] }).opts, readAtCommit: () => null });
     expect(await noLock.ensure('/src', 'a'.repeat(40))).toEqual({ ok: false, reason: 'lockfile-missing-at-base' });
+  });
+
+  it('reads a base SHA\'s manifests once while its cache is ready, and again after the cache is gone', async () => {
+    const root = tmp();
+    const reads: string[] = [];
+    let installs = 0;
+    const cache = new DepsCache({
+      root: path.join(root, 'deps'), agentHome: path.join(root, 'home'), trashRoot: path.join(root, '.instar', 'trash'),
+      runner: { available: () => ({ ok: true, version: '0.0.77' }), run: async () => ({ exitCode: 0, signal: null, stdout: '', stderr: '', timedOut: false, outputCapped: false }) },
+      readAtCommit: (_s, _sha, f) => { reads.push(f); return f === 'package.json' || f === 'package-lock.json' ? '{"name":"x"}' : null; }, listAtCommit: () => [],
+      install: async (dir) => { installs++; fs.mkdirSync(path.join(dir, 'node_modules'), { recursive: true }); },
+      hasPnpm: () => false, loadsNative: () => true, testRunnerHoldersFile: path.join(root, 'h.json'),
+    });
+    const first = await cache.ensure('/src', 'a'.repeat(40));
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    const afterFirst = reads.length;
+    expect(afterFirst).toBeGreaterThan(0);
+    expect(await cache.ensure('/src', 'a'.repeat(40))).toEqual(first);
+    expect(reads).toHaveLength(afterFirst);
+    SafeFsExecutor.safeRmSync(first.dir, { recursive: true, force: true, operation: 'tests/unit/feedback-factory/execute-units.test.ts' });
+    expect(await cache.ensure('/src', 'a'.repeat(40))).toEqual(first);
+    expect(reads.length).toBeGreaterThan(afterFirst);
+    expect(installs).toBe(2);
+    expect(fs.existsSync(path.join(first.dir, '.ready'))).toBe(true);
   });
 });
 

@@ -1,0 +1,121 @@
+{
+  "ts": "2026-12-12T07:05:45.622Z",
+  "slug": "local-verify-stacked-start",
+  "headCommit": "41065bb9a77fdf99d015f0324993ec01f015de1d",
+  "suggestedTier": 2,
+  "declaredTier": null,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 787,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/localVerifyRoutes.ts",
+      "src/localVerify/orchestrator.ts",
+      "src/localVerify/peer.ts",
+      "src/localVerify/serviceSeams.ts"
+    ],
+    "addedLines": 765,
+    "deletedLines": 22
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "missing",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-12T07-05-31-686Z-local-verify-stacked-start-0108d605.json",
+      "hash": "522dcb72cfe6fe4481f3593bb058eb90610dc250",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/local-verify-stacked-start.md",
+      "hash": "700cd3a062959cfd0ab436153c03b15ea36e8e56",
+      "stagedHash": "700cd3a062959cfd0ab436153c03b15ea36e8e56"
+    },
+    "spec": {
+      "path": "docs/specs/local-verify-stacked-tree-handoff.md",
+      "hash": "c3c4733daeb0f7f541f8367737e2dff6e3f7f3c8",
+      "stagedHash": "c3c4733daeb0f7f541f8367737e2dff6e3f7f3c8",
+      "staged": false,
+      "convergenceReport": null
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 623
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 256
+      },
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 837
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 643
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 412
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 522
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 149
+      }
+    },
+    "secondPassStatus": "not-done",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 700,
+        "deleted": 15,
+        "baseBlob": "33ccb5862d0b3ca94464feef23f8c298fb0a5181",
+        "stagedBlob": "04fd31e50f62c90326d73f9bc7db9e024ad81c54"
+      },
+      {
+        "path": "src/localVerify/localVerifyRoutes.ts",
+        "added": 26,
+        "deleted": 4,
+        "baseBlob": "cc8510676d1464319a627a33167e4276374f2c38",
+        "stagedBlob": "a9e7110d0285218757e31fa1d2a274acc4a2ec36"
+      },
+      {
+        "path": "src/localVerify/orchestrator.ts",
+        "added": 13,
+        "deleted": 1,
+        "baseBlob": "ef495d3572bd887c5ca0f328755268aa0731e8e8",
+        "stagedBlob": "6063aa4f505ae55deed4bb1c7b58ca91dcdceff2"
+      },
+      {
+        "path": "src/localVerify/peer.ts",
+        "added": 22,
+        "deleted": 1,
+        "baseBlob": "939fe18e31c782c4e34c8e584012b66642edf36c",
+        "stagedBlob": "4843dc797ee7b19add960aa94d086e0e0efe8b2a"
+      },
+      {
+        "path": "src/localVerify/serviceSeams.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "6608dc32bdcf3442379ffd8467abd81d8d13c807",
+        "stagedBlob": "d45e1ffc84783d01107c7133775d7768942d2d61"
+      }
+    ]
+  }
+}

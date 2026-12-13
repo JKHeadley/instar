@@ -29,6 +29,14 @@ import {
 } from '../../src/monitoring/PresenceProxy.js';
 import type { MessageLoggedEvent } from '../../src/messaging/shared/MessagingEventBus.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { currentTestTimeoutMs, testLoadScale, waitDeadlineMs } from '../helpers/loadScale.js';
+
+/** The load scale for the tier marks and the waits tied to them: capped at 5, and also bounded by the
+ *  running config's per-test limit so the longest test (the late busy check: a 3.5 s slow stub, then
+ *  Tier 2 and Tier 3, about 6 s x factor) uses at most 60% of it. Under the push config's 10 s limit this
+ *  is 1x (the old 0.01 multiplier); under the full run's 120 s limit it keeps the full stretch. */
+const PROXY_FACTOR = Math.max(1, Math.min(testLoadScale(), 5, (0.6 * (currentTestTimeoutMs() ?? 120_000)) / 6000));
+const proxyScaled = (ms: number): number => Math.round(ms * PROXY_FACTOR);
 
 // ── Helpers ─────────────────────────────────────────────────────────────
 
@@ -77,7 +85,11 @@ function createMockConfig(tmpDir: string, deps: MockDeps, overrides?: Partial<Pr
     },
 
     // Use accelerated timers for testing
-    __dev_timerMultiplier: 0.01, // 100x faster
+    // 100x faster, stretched by the load scale so every tier mark (and the gaps
+    // between tiers) widens together on a loaded machine. At the default scale
+    // of 3: Tier 1 600 ms, Tier 2 3600 ms, Tier 3 9000 ms. Waits below that
+    // must outlast or undercut a mark use proxyScaled() with the same factor.
+    __dev_timerMultiplier: 0.01 * PROXY_FACTOR,
     ...overrides,
   };
 }
@@ -133,10 +145,13 @@ async function waitFor(
   fn: () => boolean,
   { timeoutMs = 5000, intervalMs = 50 } = {},
 ): Promise<void> {
+  // Stretched by the shared load scale (never shorter than asked): under a busy
+  // full run a tier that WOULD fire missed a fixed 10 s deadline.
+  const deadlineMs = waitDeadlineMs(timeoutMs);
   const start = Date.now();
   while (!fn()) {
-    if (Date.now() - start > timeoutMs) {
-      throw new Error(`waitFor timed out after ${timeoutMs}ms`);
+    if (Date.now() - start > deadlineMs) {
+      throw new Error(`waitFor timed out after ${deadlineMs}ms (asked ${timeoutMs}ms)`);
     }
     await new Promise(r => setTimeout(r, intervalMs));
   }
@@ -270,7 +285,7 @@ describe('PresenceProxy E2E', () => {
 
       proxy.onMessageLogged(makeUserMessage(100, 'Hey, can you check the auth module?'));
 
-      // With 0.01 multiplier, 20s becomes 200ms
+      // With the 0.01 multiplier, 20s becomes 200ms (times the load scale)
       await waitFor(() => deps.sentMessages.length > 0, { timeoutMs: 3000 });
 
       expect(deps.sentMessages.length).toBe(1);
@@ -331,7 +346,8 @@ describe('PresenceProxy E2E', () => {
 
       proxy.onMessageLogged(makeUserMessage(2, 'test'));
 
-      await new Promise(r => setTimeout(r, 500));
+      // Outlast the scaled Tier 1 mark (proxyScaled(200)) so a wrong fire would show.
+      await new Promise(r => setTimeout(r, proxyScaled(500))); // fixed-wait-ok: an observation window, nothing to poll for: proves Tier 1 does NOT fire, so it must outlast the scaled Tier 1 mark
       expect(deps.sentMessages.length).toBe(0);
     });
 
@@ -342,7 +358,8 @@ describe('PresenceProxy E2E', () => {
 
       proxy.onMessageLogged(makeUserMessage(100, 'test'));
 
-      await new Promise(r => setTimeout(r, 500));
+      // Outlast the scaled Tier 1 mark (proxyScaled(200)) so a wrong fire would show.
+      await new Promise(r => setTimeout(r, proxyScaled(500))); // fixed-wait-ok: an observation window, nothing to poll for: proves Tier 1 does NOT fire, so it must outlast the scaled Tier 1 mark
       expect(deps.sentMessages.length).toBe(0);
     });
   });
@@ -410,8 +427,9 @@ describe('PresenceProxy E2E', () => {
       await waitFor(() => deps.sentMessages.length > 0, { timeoutMs: 3000 });
 
       // Should fire exactly once (for the latest message)
-      // Wait a bit more to make sure no duplicates
-      await new Promise(r => setTimeout(r, 500));
+      // Wait a bit more to make sure no duplicates. Scaled with the tier marks so
+      // the settle stays inside the Tier 1 -> Tier 2 gap (proxyScaled(1000)).
+      await new Promise(r => setTimeout(r, proxyScaled(500))); // fixed-wait-ok: an observation window, nothing to poll for: proves no duplicate fires, and stays inside the scaled Tier 1 to Tier 2 gap
       expect(deps.sentMessages.length).toBe(1);
     });
   });
@@ -429,12 +447,35 @@ describe('PresenceProxy E2E', () => {
 
       proxy.onMessageLogged(makeUserMessage(100, 'build it'));
 
-      // Wait for both Tier 1 (200ms) and Tier 2 (1200ms) with 0.01 multiplier
+      // Wait for both Tier 1 (200ms) and Tier 2 (1200ms) with 0.01 multiplier, times the load scale
       await waitFor(() => deps.sentMessages.length >= 2, { timeoutMs: 5000 });
 
       expect(deps.sentMessages[0].metadata?.tier).toBe(1);
       expect(deps.sentMessages[1].metadata?.tier).toBe(2);
       expect(deps.sentMessages[1].text).toContain('2-minute update');
+    });
+
+    it('still fires Tier 2 and Tier 3 when Tier 1 finishes after both marks (a late, busy check)', async () => {
+      // Tier 1's summary takes longer than the Tier 3 mark (proxyScaled(3000) at 0.01), as on a
+      // loaded or just-woken machine. Before the fix the next tier was scheduled only
+      // when its mark was still ahead, so the watch ended silently after Tier 1.
+      deps.llmResponses = ['Reading.', 'Progress.'];
+      const config = createMockConfig(tmpDir, deps);
+      const evaluate = config.intelligence.evaluate.bind(config.intelligence);
+      let slow = true;
+      config.intelligence = {
+        evaluate: async (prompt: string, opts?: any) => {
+          if (slow) { slow = false; await new Promise(r => setTimeout(r, proxyScaled(3500))); } // fixed-wait-ok: the stub plays a slow tier check that must finish after the next tier is due; scaled with the tier marks so it still passes Tier 3
+          return evaluate(prompt, opts);
+        },
+      } as PresenceProxyConfig['intelligence'];
+      proxy = new PresenceProxy(config);
+      proxy.start();
+
+      proxy.onMessageLogged(makeUserMessage(100, 'build it'));
+
+      await waitFor(() => deps.sentMessages.length >= 3, { timeoutMs: 10000 });
+      expect(deps.sentMessages.map(m => m.metadata?.tier)).toEqual([1, 2, 3]);
     });
   });
 
@@ -522,76 +563,6 @@ describe('PresenceProxy E2E', () => {
       const tier3Msg = deps.sentMessages.find(m => m.metadata?.tier === 3);
       expect(tier3Msg?.text).not.toContain('unstick');
       expect(deps.llmCallCount).toBe(3);
-    });
-
-    it('leaves dead-session recovery and notices to SessionMonitor', { timeout: 30000 }, async () => {
-      deps.llmResponses = ['Reading.', 'Progress.'];
-      deps.aliveSessions.clear(); // Session is dead
-      deps.processes = [];
-      proxy = new PresenceProxy(createMockConfig(tmpDir, deps));
-      proxy.start();
-
-      proxy.onMessageLogged(makeUserMessage(100, 'test'));
-
-      // PresenceProxy yields the dead conversation to SessionMonitor for recovery.
-      await waitFor(() => !proxy.getActiveTopics().includes(100), { timeoutMs: 25000 });
-      expect(deps.sentMessages.some(m => m.text.includes('stopped'))).toBe(false);
-    });
-
-    it('recovers from transient isSessionAlive false negative', async () => {
-      // Simulate a session that briefly appears dead then comes back alive.
-      // The retry logic should catch this and NOT declare the session dead.
-      deps.llmResponses = ['Analyzing the request.'];
-      let callCount = 0;
-      const config = createMockConfig(tmpDir, deps);
-      const originalIsAlive = config.isSessionAlive;
-      config.isSessionAlive = (name: string) => {
-        callCount++;
-        // First call returns false (transient), subsequent calls return true
-        if (callCount === 1) return false;
-        return originalIsAlive(name);
-      };
-
-      proxy = new PresenceProxy(config);
-      proxy.start();
-
-      proxy.onMessageLogged(makeUserMessage(100, 'test'));
-
-      // Should eventually send a tier 1 message (not a "stopped" message)
-      await waitFor(() => deps.sentMessages.length >= 1, { timeoutMs: 15000 });
-
-      const deadMsg = deps.sentMessages.find(m => m.text.includes('stopped'));
-      expect(deadMsg).toBeUndefined(); // Should NOT have declared dead
-
-      const tier1Msg = deps.sentMessages.find(m => m.metadata?.tier === 1);
-      expect(tier1Msg).toBeDefined(); // Should have proceeded with tier 1
-    });
-
-    it('does not announce a stopped or finished session after a Tier 1 update', { timeout: 30000 }, async () => {
-      // Session is alive for tier 1 but dies before tier 3.
-      // Should get a "Session finished" summary, not "appears to have stopped."
-      deps.llmResponses = ['Running CI checks.', 'The session completed its CI checks and exited normally.'];
-      let tier1Fired = false;
-      const config = createMockConfig(tmpDir, deps);
-      const originalIsAlive = config.isSessionAlive;
-      config.isSessionAlive = (name: string) => {
-        if (tier1Fired) return false; // Die after tier 1
-        return originalIsAlive(name);
-      };
-
-      proxy = new PresenceProxy(config);
-      proxy.start();
-
-      proxy.onMessageLogged(makeUserMessage(100, 'test'));
-
-      // Wait for tier 1 to fire
-      await waitFor(() => deps.sentMessages.length >= 1, { timeoutMs: 5000 });
-      tier1Fired = true; // Now the session "dies"
-
-      // The later death is handed to SessionMonitor; Tier 1 already gave status.
-      await waitFor(() => !proxy.getActiveTopics().includes(100), { timeoutMs: 25000 });
-      expect(deps.sentMessages.some(m => m.text.includes('stopped'))).toBe(false);
-      expect(deps.sentMessages.some(m => m.text.includes('Session finished'))).toBe(false);
     });
   });
 

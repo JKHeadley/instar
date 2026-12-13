@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "agent-home-not-dirty",
+  "sessionId": "53a46c00-0e90-438e-bb03-ae4a75145a3f",
+  "timestamp": "2026-12-10T17:05:30.659Z",
+  "artifactPath": "upgrades/side-effects/agent-home-not-dirty.md",
+  "artifactSha256": "b24a276067b357dd99aefee79429c41a726849a04228913b07fac3f4c7c74126",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/worktreeDirtyCheck.ts",
+    "tests/unit/worktreeDirtyCheck.test.ts",
+    "upgrades/next/agent-home-not-dirty.md",
+    "upgrades/side-effects/agent-home-not-dirty.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tier 1: the worktree dirty check gains excludeRoots and server.ts passes the agent home, whose ~640 standing uncommitted state files made every session working there read as mid-work and get queued for a commit-your-worktree revival it could not act on (Ladder Compass car 9, rung 4; 9 such reaps since 9 Dec). Closing is unchanged; only a false revival signal goes. Checked by unit tests (home gives false with no git call; <home>/.worktrees/feat still true; no excludeRoots unchanged; symlinked home matches) and non-author review f59681f8. No config or credential.",
+  "eli16Path": "upgrades/next/agent-home-not-dirty.md",
+  "sideEffectsPath": "upgrades/side-effects/agent-home-not-dirty.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

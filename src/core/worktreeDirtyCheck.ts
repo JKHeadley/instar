@@ -50,6 +50,14 @@ export interface WorktreeDirtyCheckDeps {
   /** Injectable for tests; defaults to fs.realpathSync. */
   realpath?: (p: string) => string;
   config?: Partial<WorktreeDirtyCheckConfig>;
+  /**
+   * Folders that never count as a dirty worktree (exact match after realpath;
+   * a worktree nested under one, e.g. <root>/.worktrees/x, is still checked).
+   * Used for the agent home, which always holds uncommitted agent-state files:
+   * without this, every session working there was logged "mid-work" and queued
+   * for a "commit your worktree" revival it could never act on (reap-revive loop).
+   */
+  excludeRoots?: readonly string[];
 }
 
 interface CacheEntry { dirty: boolean; at: number; }
@@ -107,6 +115,16 @@ export function makeWorktreeDirtyCheck(deps: WorktreeDirtyCheckDeps): (worktreeP
     cacheTtlMs: deps.config?.cacheTtlMs ?? DEFAULT_DIRTY_CHECK_CONFIG.cacheTtlMs,
   };
   const cache = new Map<string, CacheEntry>();
+  const excluded = new Set<string>();
+  for (const root of deps.excludeRoots ?? []) {
+    if (!root) continue;
+    try {
+      excluded.add(resolve(root));
+    } catch {
+      // @silent-fallback-ok: a root whose realpath fails is compared by its raw path.
+      excluded.add(root);
+    }
+  }
 
   return function dirtyCheck(worktreePath: string): boolean {
     // Resolve first (defeats symlink escapes; rejects a leading-dash path that
@@ -121,6 +139,9 @@ export function makeWorktreeDirtyCheck(deps: WorktreeDirtyCheckDeps): (worktreeP
       return false;
     }
     if (!resolved || resolved.startsWith('-')) return false;
+    // Agent home (or another excluded root): its standing uncommitted state is
+    // not session work, so it never yields dirty evidence. Checked before git.
+    if (excluded.has(resolved)) return false;
 
     const cached = cache.get(resolved);
     const t = now();

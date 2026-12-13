@@ -1218,6 +1218,42 @@
       }
     },
     {
+      "category": "audit-signin-profile-automation",
+      "description": "Sign-in profile guard record: one line per automated launch of a registered browser profile (time, tool, profile id, owner kind, origins, a 16-hex digest of the command, the decision). Never the command text, account identities or credentials.",
+      "scope": "machine-local",
+      "freshness": "n/a",
+      "conflictShape": "append-only",
+      "transport": "none",
+      "paths": [
+        "logs/signin-profile-automation.jsonl"
+      ],
+      "grandfathered": false,
+      "retention": {
+        "class": "A",
+        "access": "streamed",
+        "maxBytes": 8388608,
+        "keepSegments": 4
+      }
+    },
+    {
+      "category": "audit-hook-errors",
+      "description": "Hook error log: a hook that could not write its own record appends the failure here (hook name, kind, error message, the record it meant to write) so the failure is loud without blocking the tool call. No credentials.",
+      "scope": "machine-local",
+      "freshness": "n/a",
+      "conflictShape": "append-only",
+      "transport": "none",
+      "paths": [
+        "logs/hook-errors.jsonl"
+      ],
+      "grandfathered": false,
+      "retention": {
+        "class": "A",
+        "access": "streamed",
+        "maxBytes": 8388608,
+        "keepSegments": 4
+      }
+    },
+    {
       "category": "audit-autonomous-throughput-floor",
       "description": "Pull-only autonomous throughput observation audit stream. Append-only per-machine; records measurement and breaker outcomes but carries no actuation authority.",
       "scope": "machine-local",
@@ -2016,7 +2052,7 @@
     },
     {
       "category": "resume-queue",
-      "description": "Durable mid-work resume queue + single-writer lockfile + decision audit (reap-notify spec R2.3): entries for autonomously-reaped mid-work sessions awaiting ordered revival, plus the resurrection tombstone ledger. Machine-local BY DESIGN \u2014 entries reference local tmux sessions/worktrees; deliberately EXCLUDED from backup/restore and never replicated (a foreign-host lock disables the queue loudly).",
+      "description": "Durable mid-work resume queue + single-writer lockfile + decision audit (reap-notify spec R2.3): entries for autonomously-reaped mid-work sessions awaiting ordered revival, plus the resurrection tombstone ledger. Machine-local BY DESIGN \u2014 entries reference local tmux sessions/worktrees; deliberately EXCLUDED from backup/restore and never replicated. The lock carries a hardware machine key on macOS (reaper-open-work-revival-cmt2813 D2), so a renamed Mac is still the same machine and a copied lock is never mistaken for this one. A queue that cannot take its lock is disabled for now and retries by itself where it can (a free lock, a dead same-machine holder, a stale lock under the fleet gate on local storage); its disabled reason says plainly when it needs a restart or cannot recover by itself (a live holder, storage that does not read as local, or a lock from another machine with the gate off). It never writes the state file without the lock.",
       "scope": "machine-local",
       "freshness": "live",
       "conflictShape": "single-writer",
@@ -2423,6 +2459,23 @@
         "class": "fixed-cardinality",
         "maxRecords": 200,
         "note": "At most OPERATOR_QUEUE_LIMITS.maxRecords (200) changes; records of closed or merged changes are dropped first, then a new record is refused. Replaced in place, never appended; one previous copy. An unreadable file is moved aside once to operator-queue.json.corrupt-<ts> (operator-cleared; one per corruption event)."
+      }
+    },
+    {
+      "category": "local-verify-failure-rerun",
+      "description": "local-verify recorded-failure reruns (docs/specs/local-verify-recorded-failure-rerun.md): per repository, pull request and head, the one explicit full rerun of a recorded failure the admission session spent (the failure's reference, base, times and up to 20 failed files; who asked and why; the two readers' verdicts and rationale; when it was admitted, always counted as a first-pass rerun) and, once known, the rerun's outcome, base, finish time and source. Written atomically before the rerun's queue entry exists, so a restart or a second request never spends another; the journal keeps each listed failure's line through compaction. Read at boot and held in memory. Machine-local: it belongs to the queue on the machine holding the coordinator lease.",
+      "scope": "machine-local",
+      "freshness": "live",
+      "conflictShape": "single-writer",
+      "transport": "none",
+      "paths": [
+        "state/local-verify/failure-reruns.json"
+      ],
+      "grandfathered": false,
+      "retention": {
+        "class": "fixed-cardinality",
+        "maxRecords": 200,
+        "note": "At most FAILURE_RERUN_LIMITS.maxRecords (200) heads; the oldest admission is dropped first. Replaced in place, never appended. A file that cannot be read is left in place and every new spend is refused until it is readable."
       }
     },
     {

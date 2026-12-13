@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "late-clean-anchor-durable",
+  "sessionId": "d0c26376-8a2d-42b3-8ac0-da750f42857e",
+  "timestamp": "2026-12-12T16:28:52.543Z",
+  "artifactPath": "upgrades/side-effects/late-clean-anchor-durable.md",
+  "artifactSha256": "2fdfceaaa2a050b368498036beab78428821489049dceaa1ff14a2d33f9c4752",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "upgrades/eli16/late-clean-anchor-durable.md",
+    "upgrades/next/late-clean-anchor-durable.md",
+    "upgrades/side-effects/late-clean-anchor-durable.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One source file (about 62 lines): a credit the existing gate already granted now also saves the late parent's evidence, and a startup credit restore refuses while a retry-history attempt is unfinished. Reviewed at Tier 2 depth by two non-authors because it changes what a restarted server trusts.",
+  "eli16Path": "upgrades/eli16/late-clean-anchor-durable.md",
+  "sideEffectsPath": "upgrades/side-effects/late-clean-anchor-durable.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

@@ -260,7 +260,17 @@ export class CompactionCanary {
     this.engineInScope = o.engineInScope ?? (() => true);
   }
 
+  /**
+   * The ledger of a `scanYielding` in flight. Every load returns it until that
+   * scan saves: a press or epoch restart written from a disk copy between two
+   * transcripts would be overwritten by the scan's final save.
+   */
+  private live: CanaryLedger | null = null;
+  /** True while a `scanYielding` has not saved: PostCompact records are not matched yet. */
+  scanInFlight(): boolean { return this.live !== null; }
+
   private load(): CanaryLedger {
+    if (this.live) return this.live;
     const fresh = (resetAt?: number): CanaryLedger => ({ schema: 'compaction-canary/1', epochStartedAt: this.now(), switchOn: false, offsets: {}, open: {}, detections: [], presses: [], known: {}, ...(resetAt ? { ledgerResetAt: resetAt } : {}) });
     let raw: string;
     try { raw = fs.readFileSync(this.file, 'utf-8'); } catch { return fresh(); } // @silent-fallback-ok — no ledger yet
@@ -290,6 +300,31 @@ export class CompactionCanary {
   /** One pass: read new transcript bytes, record detections and recovery blocks, match PostCompact records. */
   scan(sessions: CanarySession[], switchOn: boolean): void {
     const l = this.load();
+    for (const s of this.scanBegin(l, sessions, switchOn)) this.scanTranscript(l, s);
+    this.scanFinish(l);
+  }
+
+  /**
+   * The same pass, with the event loop given a turn after each transcript: about
+   * 40 transcripts of up to MAX_READ_BYTES each, read back to back, held the
+   * server's main thread for seconds (the sentinel's timer path).
+   */
+  async scanYielding(sessions: CanarySession[], switchOn: boolean): Promise<void> {
+    // A second pass over the same ledger would save offsets the first is still moving.
+    if (this.live) throw new Error('the previous canary scan is still running');
+    const l = this.load();
+    this.live = l;
+    try {
+      for (const s of this.scanBegin(l, sessions, switchOn)) {
+        this.scanTranscript(l, s);
+        await new Promise<void>((resolve) => { setImmediate(resolve); });
+      }
+      this.scanFinish(l);
+    } finally { this.live = null; }
+  }
+
+  /** The epoch and known-transcript bookkeeping; returns the transcripts to read this pass. */
+  private scanBegin(l: CanaryLedger, sessions: CanarySession[], switchOn: boolean): CanarySession[] {
     this.skipped = 0;
     if (switchOn && !l.switchOn) l.epochStartedAt = this.now(); // the switch turned on: a new epoch
     l.switchOn = switchOn;
@@ -300,11 +335,16 @@ export class CompactionCanary {
     const inScope = new Map<string, boolean>();
     const scoped = (engine: string) => { if (!inScope.has(engine)) inScope.set(engine, this.engineInScope(engine)); return inScope.get(engine)!; };
     for (const s of sessions) if (scoped(s.engine)) known[s.transcriptPath] = { session: s, seenAt: now };
+    const toRead: CanarySession[] = [];
     for (const [p, k] of Object.entries(known)) {
       if (now - k.seenAt > KNOWN_IDLE_MS || !scoped(k.session.engine)) { delete known[p]; delete l.offsets[p]; delete l.open[p]; if (l.channel) delete l.channel[p]; continue; }
-      this.scanTranscript(l, k.session);
+      toRead.push(k.session);
     }
     l.known = known;
+    return toRead;
+  }
+
+  private scanFinish(l: CanaryLedger): void {
     // Match PostCompact records ONE-TO-ONE: a record belongs to the latest boundary
     // of its session at or before it (allowing clock skew), within the window, and
     // is never counted for a second boundary.

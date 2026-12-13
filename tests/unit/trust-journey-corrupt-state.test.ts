@@ -4,6 +4,8 @@
  * with unreadable history is unavailable (blocked). Also: an admitted governed effect gets an outcome
  * row labelled "not yet checked".
  */
+import { waitFor } from '../helpers/setup.js';
+import { TRUST_READER_VERSION } from '../../src/core/trustJourney/TrustJourneyStore.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -30,7 +32,7 @@ describe('corrupt trust profile at startup', () => {
     t1.grantTrust('gmail', 'delete', 'blocked', 'never');
     t1.grantTrust('gmail', 'write', 'approve-always', 'ask first');
     t1.grantTrust('gmail', 'write', 'log', 'x', issueOperatorProofForTesting({ kind: 'trust-grant', service: 'gmail', operation: 'write', level: 'log' }));
-    await new Promise((r) => setTimeout(r, 50));
+    await waitFor(() => fs.existsSync(path.join(dir, 'state', 'trust-profile.json')) && fs.readFileSync(path.join(dir, 'state', 'trust-profile.json'), 'utf8').includes('"log"'), 3000);
     const proven = fs.readFileSync(path.join(dir, 'state', 'trust-profile.json'), 'utf8');
     expect(proven).toContain('"log"');
     fs.writeFileSync(path.join(dir, 'state', 'trust-profile.json'), '{ this is not json');
@@ -53,7 +55,7 @@ describe('corrupt trust profile at startup', () => {
     const r1 = mk(t1);
     t1.grantTrust('gmail', 'modify', 'approve-always', 'ask');
     await new Promise((r) => setTimeout(r, 50));
-    await r1.store.write('change', { changeId: 'n', key: 'gmail.modify', from: 'approve-always', to: 'autonomous', direction: 'raise', source: 'x', minReader: 3 });
+    await r1.store.write('change', { changeId: 'n', key: 'gmail.modify', from: 'approve-always', to: 'autonomous', direction: 'raise', source: 'x', minReader: TRUST_READER_VERSION + 1 });
     fs.writeFileSync(path.join(dir, 'state', 'trust-profile.json'), 'garbage');
     const t2 = new AdaptiveTrust({ stateDir: dir });
     await mk(t2).checkAtLoad();

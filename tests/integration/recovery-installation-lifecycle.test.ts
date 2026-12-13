@@ -1,6 +1,8 @@
-// This suite and recovery-installation-update-lifecycle.test.ts intentionally own
-// independent hoisted mocks and fresh per-case runtimes. Keep fixture setup identical.
-import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
+// This suite, recovery-installation-control-lifecycle.test.ts and recovery-installation-update-lifecycle.test.ts
+// intentionally own independent hoisted mocks and fresh per-case runtimes. Keep fixture setup identical.
+// Each case still gets its own slot folder; tests/helpers/recoverySlotReuse.ts only spares a repeat of the
+// real build and smoke start for byte-identical inputs, and production verifies every copy in full.
+import {afterAll,afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import crypto from 'node:crypto';import {pathToFileURL} from 'node:url';
 
 const host=vi.hoisted(()=>({loaded:new Map<string,{file:string;content:string}>(),calls:[] as Array<{args:string[];holdPresent:boolean}>,failBootstrap:'',eioBootstrap:'',failPrint:'',home:'',holdFile:'',ownedNode:''}));
@@ -47,11 +49,16 @@ vi.mock('node:child_process',async(importOriginal)=>{
 vi.mock('../../src/recovery/RecoveryRuntimeSlot.js',async importOriginal=>{
  const actual=await importOriginal<typeof import('../../src/recovery/RecoveryRuntimeSlot.js')>();
  const {execFileSync}=await import('node:child_process');
- return{...actual,prepareRecoveryRuntimeSlot:(entrypoint:string,stateDir:string)=>{
-  if(!host.ownedNode)throw new Error('protected fixture interpreter missing');
+ const {recoverySlotReuse}=await import('../helpers/recoverySlotReuse.js');
+ // The real builder, smoke start included. It runs once per distinct input in this file.
+ const build=(entrypoint:string,stateDir:string)=>{
   const code=`const {prepareRecoveryRuntimeSlot}=await import(process.argv[1]);process.stdout.write(JSON.stringify(prepareRecoveryRuntimeSlot(process.argv[2],process.argv[3])));`;
   return JSON.parse(execFileSync(host.ownedNode,['--input-type=module','-e',code,pathToFileURL(path.resolve('dist/recovery/RecoveryRuntimeSlot.js')).href,entrypoint,stateDir],{
    encoding:'utf8',timeout:60000,maxBuffer:16384,stdio:['ignore','pipe','pipe'],cwd:host.home,env:{HOME:host.home,PATH:'/usr/bin:/bin',NODE_PATH:''}}));
+ };
+ return{...actual,prepareRecoveryRuntimeSlot:(entrypoint:string,stateDir:string)=>{
+  if(!host.ownedNode)throw new Error('protected fixture interpreter missing');
+  return recoverySlotReuse.prepare({entrypoint,stateDir,interpreter:host.ownedNode,build,verifyInstalled:actual.prepareRecoveryRuntimeSlot,capacity:actual.RECOVERY_RUNTIME_SLOT_CAPACITY});
  }};
 });
 
@@ -63,6 +70,8 @@ import {installRecoveryServices,stopRecoveryServices,recoveryServiceId,recoveryR
 import {loadRecoveryConfig,LaunchdRecoveryControl,RecoveryEngine,type RecoveryHostConfig} from '../../src/recovery/RecoveryEngine.js';
 import {recoveryKeyPair,signRecovery,OFFLINE_LEASE_MS,type RecoveryCertificate,type RecoveryCheckpoint,type RecoveryEnvelope} from '../../src/recovery/RecoveryProtocol.js';
 import {SafeFsExecutor} from '../../src/core/SafeFsExecutor.js';
+import {endBodyTiming,startSetupTiming} from '../helpers/phaseTiming.js';
+import {noteSlotTiming,recoverySlotReuse} from '../helpers/recoverySlotReuse.js';
 import {installBootWrapper} from '../../src/commands/setup.js';
 
 function sshPublicKey():string{
@@ -85,7 +94,7 @@ describe('production recovery enrollment and persistent installation lifecycle',
   fs.symlinkSync(fs.realpathSync('node_modules'),path.join(root,'node_modules'),'dir');
   return file;
  };
- beforeEach(async()=>{
+ beforeEach(async(ctx)=>{const setupDone=startSetupTiming(ctx.task);
   directory=fs.mkdtempSync(path.join(os.tmpdir(),'recovery-install-lifecycle-'));host.home=path.join(directory,'home');fs.mkdirSync(host.home,{mode:0o700});host.loaded.clear();host.calls=[];host.failBootstrap='';host.eioBootstrap='';host.failPrint='';host.holdFile='';
   host.ownedNode=path.join(directory,'owned-node');fs.copyFileSync(fs.realpathSync(process.execPath),host.ownedNode,fs.constants.COPYFILE_FICLONE);fs.chmodSync(host.ownedNode,0o500);
   expect(fs.statSync(host.ownedNode).mode&0o777).toBe(0o500);
@@ -102,8 +111,10 @@ describe('production recovery enrollment and persistent installation lifecycle',
   certificate=signRecovery<RecoveryCertificate>({domain:'instar-recovery-certificate-v1',agentId,publicKey:signer.publicKey,generation:1,issuedAt:now-1000,expiresAt:now+30*OFFLINE_LEASE_MS},root.privateKey);
   checkpoint=signRecovery<RecoveryCheckpoint>({domain:'instar-recovery-checkpoint-v1',agentId,targetMachineId:machineId,challenge:prepared.challenge,version:1,issuedAt:now,expiresAt:now+OFFLINE_LEASE_MS,principals:[{machineId:'peer',pairingEpoch:42,generation:1,sshPublicKey:peerSsh.publicKey,relayPublicKey:peerRelay.publicKey}],revoked:[]},signer.privateKey);
   advert=signRecovery<RecoveryEnrollmentAdvert>({domain:'instar-recovery-enrollment-v1',agentId,machineId:'peer',generation:1,sshPublicKey:peerSsh.publicKey,relayPublicKey:peerRelay.publicKey,sshClientPublicKey:sshPublicKey(),ssh:{host:'192.0.2.11',port:22,username:'fixture-peer',hostFingerprint:'a'.repeat(64)},relayUrl:'https://recovery.invalid',issuedAt:now,expiresAt:now+300000},peerMachine.privateKey);
+  setupDone();noteSlotTiming(ctx.task,'setup');
  });
- afterEach(()=>{Object.defineProperty(process,'platform',platformDescriptor);vi.restoreAllMocks();SafeFsExecutor.safeRmSync(directory,{recursive:true,force:true,operation:'recovery-installation-lifecycle.test:cleanup'});});
+ afterAll(()=>{recoverySlotReuse.dispose();});
+ afterEach((ctx)=>{endBodyTiming(ctx.task);noteSlotTiming(ctx.task,'body');Object.defineProperty(process,'platform',platformDescriptor);vi.restoreAllMocks();SafeFsExecutor.safeRmSync(directory,{recursive:true,force:true,operation:'recovery-installation-lifecycle.test:cleanup'});});
  const grantLines=()=>fs.readFileSync(path.join(host.home,'.ssh','authorized_keys'),'utf8');
  const planFile=(label:string)=>path.join(host.home,'Library','LaunchAgents',label+'.plist');
  const prepareNext=async(next:string)=>{const updated=new RecoveryEnrollment({...((enrollment as unknown as {o:ConstructorParameters<typeof RecoveryEnrollment>[0]}).o),entrypoint:next});await updated.prepare();config=loadRecoveryConfig(configFile);return config;};
@@ -118,68 +129,6 @@ describe('production recovery enrollment and persistent installation lifecycle',
   await installRecoveryServices(config,configFile,next);
   expect(host.calls.filter(c=>c.args[0]==='bootstrap'&&c.args[2]===planFile(sidecar))).toHaveLength(2);
   expect(host.loaded.get(sidecar)!.content).toContain(config.runtimeSlot!.entrypoint);
- });
- it('restarts an exact production job removed by its owned watchdog, rather than kickstarting a missing label',async()=>{
-  await enrollment.install(certificate,checkpoint,[advert]);config=loadRecoveryConfig(configFile);
-  host.loaded.set(config.serviceLabel,{file:config.mainService!.plist,content:fs.readFileSync(config.mainService!.plist,'utf8')});
-  const control=new LaunchdRecoveryControl(config);control.stopOwnedRuleTarget();expect(host.loaded.has(config.serviceLabel)).toBe(false);
-  await control.start();expect(host.loaded.get(config.serviceLabel)!.file).toBe(config.mainService!.plist);
-  const mainBootstraps=host.calls.filter(c=>c.args[0]==='bootstrap'&&c.args[2]===config.mainService!.plist);expect(mainBootstraps).toHaveLength(1);
-  // Ordinary source start keeps an already running owned service in place.
-  await control.start();expect(host.calls.filter(c=>c.args[0]==='bootstrap'&&c.args[2]===config.mainService!.plist)).toHaveLength(1);
- });
- it('keeps a production KeepAlive service stopped until an explicit start restores its pinned policy',async()=>{
-  await enrollment.install(certificate,checkpoint,[advert]);config=loadRecoveryConfig(configFile);
-  const content=fs.readFileSync(config.mainService!.plist,'utf8');host.loaded.set(config.serviceLabel,{file:config.mainService!.plist,content});
-  const control=new LaunchdRecoveryControl(config);host.calls=[];
-  await control.stop();expect(host.loaded.has(config.serviceLabel)).toBe(false);
-  await control.stop();expect(host.loaded.has(config.serviceLabel)).toBe(false);
-  expect(host.calls.some(call=>call.args[0]==='kill')).toBe(false);
-  expect(host.calls.filter(call=>call.args[0]==='bootout').every(call=>call.args[1].endsWith('/'+config.serviceLabel))).toBe(true);
-  expect(fs.readFileSync(config.mainService!.plist,'utf8')).toBe(content);
-  await control.start();expect(host.loaded.get(config.serviceLabel)).toEqual({file:config.mainService!.plist,content});
-  expect(host.calls.some(call=>call.args.some(arg=>arg.endsWith('/ai.instar.watchdog')))).toBe(false);
- });
- it('refuses a changed main policy or an uncertain launchctl inspection without bootstrapping anything',async()=>{
-  await enrollment.install(certificate,checkpoint,[advert]);config=loadRecoveryConfig(configFile);
-  const control=new LaunchdRecoveryControl(config),original=fs.readFileSync(config.mainService!.plist,'utf8');host.calls=[];
-  fs.appendFileSync(config.mainService!.plist,'<!-- unexpected policy -->');
-  await expect(control.start()).rejects.toThrow('recovery-main-service-policy-changed');
-  await expect(control.stop()).rejects.toThrow('recovery-main-service-policy-changed');
-  expect(host.calls).toHaveLength(0);
-  fs.writeFileSync(config.mainService!.plist,original);host.failPrint=config.serviceLabel;
-  await expect(control.start()).rejects.toThrow('recovery-main-inspection-unverified');
-  expect(host.calls.some(call=>call.args[0]==='bootstrap'||call.args[0]==='kickstart')).toBe(false);
- });
- it('does not infer a down main server from a missing credential and authenticates its own health read',async()=>{
-  await enrollment.install(certificate,checkpoint,[advert]);config=loadRecoveryConfig(configFile);
-  host.loaded.set(config.serviceLabel,{file:config.mainService!.plist,content:fs.readFileSync(config.mainService!.plist,'utf8')});
-  const unavailable=new LaunchdRecoveryControl({...config,mainAuthToken:undefined});expect(await unavailable.status()).toBe(false);
-  expect(await unavailable.repairDisposition()).toEqual({allowed:false,reason:'main-credential-unavailable'});
-  const fetchMock=vi.spyOn(globalThis,'fetch').mockImplementation(async(url,options)=>{
-   expect(options?.headers).toMatchObject({Authorization:'Bearer disposable-token','X-Instar-AgentId':agentId});
-   return new Response(JSON.stringify(String(url).endsWith('/whoami')?{agentId}:{status:'ok'}),{status:200});
-  });
-  const control=new LaunchdRecoveryControl(config);expect(await control.status()).toBe(true);expect(fetchMock).toHaveBeenCalledTimes(2);
- });
- it('re-arms an exhausted sidecar only for an actual installed build or protected configuration change',async()=>{
-  await enrollment.install(certificate,checkpoint,[advert]);config=loadRecoveryConfig(configFile);
-  const original=recoveryRuntimeRevision(entrypoint),originalPlan=host.loaded.get(sidecar)!.content;
-  const configRevision=crypto.createHash('sha256').update(fs.readFileSync(configFile)).digest('hex');
-  const cause=(runtimeRevision:string)=>({agentId,machineId,relayUrl:config.relayUrl,certificationRoot:config.certificationRoot,configRevision,runtimeRevision});
-  let now=Date.now();for(let i=0;i<3;i++)expect(admitRecoverySupervisor(config.stateDir,cause(original),now+i).admitted).toBe(true);
-  const first=admitRecoverySupervisor(config.stateDir,cause(original),now+3);now=first.retryAt;
-  for(let i=0;i<3;i++)expect(admitRecoverySupervisor(config.stateDir,cause(original),now+i).admitted).toBe(true);
-  expect(admitRecoverySupervisor(config.stateDir,cause(original),now+3).exhausted).toBe(true);
-  fs.utimesSync(entrypoint,new Date(),new Date());expect(recoveryRuntimeRevision(entrypoint)).toBe(original);
-  expect(admitRecoverySupervisor(config.stateDir,cause(original),now+3600000).admitted).toBe(false);
-  const engineFile=path.join(path.dirname(entrypoint),'..','dist','recovery','RecoveryEngine.js');fs.appendFileSync(engineFile,'\n// genuine installed recovery build change\n');
-  const updated=recoveryRuntimeRevision(entrypoint);expect(updated).not.toBe(original);
-  await prepareNext(entrypoint);await installRecoveryServices(config,configFile,entrypoint);expect(host.loaded.get(sidecar)!.content).not.toBe(originalPlan);
-  expect(host.loaded.get(sidecar)!.content).toContain('INSTAR_RECOVERY_RUNTIME_REVISION');
-  expect(admitRecoverySupervisor(config.stateDir,cause(updated),now+3600000).admitted).toBe(true);
-  const manifest=path.join(path.dirname(entrypoint),'..','package.json'),pkg=JSON.parse(fs.readFileSync(manifest,'utf8'));pkg.version+='-next';fs.writeFileSync(manifest,JSON.stringify(pkg));
-  expect(recoveryRuntimeRevision(entrypoint)).not.toBe(updated);
  });
  it('restores a durable owned hold before reloading either service and completes uninstall without touching operator keys',async()=>{
   await enrollment.install(certificate,checkpoint,[advert]);activeHold();host.calls=[];

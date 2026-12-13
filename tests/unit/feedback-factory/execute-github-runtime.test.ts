@@ -47,6 +47,62 @@ console.log('fixture-merge-authenticated');
   return { root, stateDir, vault, marker, ghPath, gateway: new GhGateway({ cwd: stateDir, ghPath, safeMergeScript }) };
 }
 
+/** A stand-in `git ls-remote` child: prints `listing`, then closes with exit 0 after `delayMs`. */
+function fakeTagListing(listing: string, delayMs = 0): ChildProcess {
+  const child = new EventEmitter() as unknown as ChildProcess;
+  (child as unknown as { stdout: EventEmitter }).stdout = new EventEmitter();
+  setTimeout(() => { child.stdout!.emit('data', Buffer.from(listing)); child.emit('close', 0, null); }, delayMs);
+  return child;
+}
+
+describe('release lookup in the server process', () => {
+  const sha = 'a'.repeat(40);
+  const localReads = () => vi.spyOn(SafeGitExecutor, 'readSync').mockImplementation((args) => (args.includes('log') ? '2026-11-06T12:00:00Z' : ''));
+
+  it('lists the release tags once for attempts checked in the same tick', async () => {
+    localReads();
+    const listings = vi.spyOn(SafeGitExecutor, 'readStream').mockImplementation(() => fakeTagListing(`${sha}\trefs/tags/v1.0.0\n`));
+    const git = new SafeAttemptGit();
+    expect(await git.firstReleaseContaining('/fixture-source', sha)).toMatchObject({ tag: 'v1.0.0' });
+    expect(await git.firstReleaseContaining('/fixture-source', 'b'.repeat(40))).toMatchObject({ tag: 'v1.0.0' });
+    expect(listings).toHaveBeenCalledTimes(1);
+  });
+
+  it('lists again once the listing is a minute old', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-11-06T12:00:00Z'));
+    localReads();
+    const listings = vi.spyOn(SafeGitExecutor, 'readStream').mockImplementation(() => fakeTagListing(`${sha}\trefs/tags/v1.0.0\n`));
+    const git = new SafeAttemptGit();
+    await git.firstReleaseContaining('/fixture-source', sha);
+    vi.setSystemTime(new Date('2026-11-06T12:01:01Z'));
+    await git.firstReleaseContaining('/fixture-source', sha);
+    expect(listings).toHaveBeenCalledTimes(2);
+  });
+
+  it('lets other work run while the tag listing is still on the network', async () => {
+    localReads();
+    vi.spyOn(SafeGitExecutor, 'readStream').mockImplementation(() => fakeTagListing(`${sha}\trefs/tags/v1.0.0\n`, 50));
+    let turned = false;
+    setImmediate(() => { turned = true; });
+    const pending = new SafeAttemptGit().firstReleaseContaining('/fixture-source', sha).then((result) => ({ result, turned }));
+    expect(await pending).toEqual({ result: { tag: 'v1.0.0', taggedAt: Date.parse('2026-11-06T12:00:00Z') }, turned: true });
+  });
+
+  it('a failed listing is undeterminable and is not remembered', async () => {
+    localReads();
+    const listings = vi.spyOn(SafeGitExecutor, 'readStream').mockImplementationOnce(() => {
+      const child = new EventEmitter() as unknown as ChildProcess;
+      setTimeout(() => child.emit('close', 128, null), 0);
+      return child;
+    }).mockImplementation(() => fakeTagListing(`${sha}\trefs/tags/v1.0.0\n`));
+    const git = new SafeAttemptGit();
+    expect(await git.firstReleaseContaining('/fixture-source', sha)).toBeNull();
+    expect(await git.firstReleaseContaining('/fixture-source', sha)).toMatchObject({ tag: 'v1.0.0' });
+    expect(listings).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('feedback GitHub explicit runtime', () => {
   it('reads the agent vault rather than stale inherited or saved CLI credentials', async () => {
     const { gateway } = fixture();
@@ -114,15 +170,15 @@ describe('feedback GitHub explicit runtime', () => {
       return child;
     });
     const reads = vi.spyOn(SafeGitExecutor, 'readSync').mockImplementation((args) => {
-      if (args.includes('ls-remote')) return `${sha}\trefs/tags/v1.0.0\n`;
       if (args.includes('log')) return '2026-11-06T12:00:00Z';
       if (args.includes('merge-base')) return '';
       return sha;
     });
+    const listings = vi.spyOn(SafeGitExecutor, 'readStream').mockImplementation(() => fakeTagListing(`${sha}\trefs/tags/v1.0.0\n`));
     expect(await git.fetchBase('/fixture-source')).toBe(sha);
     expect(await git.commitAndPush('/fixture-publish', { branch: 'feedback/item-a1', message: 'fixture', remoteUrl: 'https://github.com/fixture-owner/repo.git', authorName: 'Fixture', authorEmail: 'fixture@example.test', credentialHelper: '!wrong-seat' })).toBe(sha);
     expect(await git.firstReleaseContaining('/fixture-source', sha)).toMatchObject({ tag: 'v1.0.0' });
-    const network = [...writes.mock.calls, ...spawned.mock.calls, ...reads.mock.calls].filter(([args]) => ['fetch', 'push', 'ls-remote'].some((verb) => args.includes(verb)));
+    const network = [...writes.mock.calls, ...spawned.mock.calls, ...reads.mock.calls, ...listings.mock.calls].filter(([args]) => ['fetch', 'push', 'ls-remote'].some((verb) => args.includes(verb)));
     expect(network).toHaveLength(3);
     for (const [args, opts] of network) {
       expect(opts.env).toMatchObject({ GH_TOKEN: 'fixture-current-seat', GITHUB_TOKEN: 'fixture-current-seat', GIT_TERMINAL_PROMPT: '0' });

@@ -1,0 +1,100 @@
+{
+  "ts": "2026-12-11T13:13:07.356Z",
+  "slug": "at-a-glance-registry-article",
+  "headCommit": "c5b30640be7ad149d40eebe1eec399715fe85205",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 4,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/scaffold/templates.ts"
+    ],
+    "addedLines": 4,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Registry text and paperwork plus one header comment in a source file; no behaviour changes. Ordered by the Chief (658a7ec1) on the operator's word of 2026-12-11 00:03 PT, registry yes. Reviewer: a non-author helper of the authoring session read the final tree and concurred; its five required fixes were applied before this trace was written. Refreshed after the tree was moved onto main c5b30640 (fast-forward of the base only; the nine-path change is byte-identical to the reviewed one, patch compared before and after; registry checks re-run clean).",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-11T13-10-35-000Z-at-a-glance-registry-article-acaf1551.json",
+      "hash": "6393945786d8398c038eff3dfd0438155a0b4276",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/at-a-glance-registry-article.md",
+      "hash": "c9210c3fbea46e0688bf4e3490a2abbb6a7a3ea2",
+      "stagedHash": "c9210c3fbea46e0688bf4e3490a2abbb6a7a3ea2"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 99
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 287
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 472
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 72
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 107
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 940
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 313
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 214
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 155
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 90
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 174
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1116
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "42eab6cbcbc36310063c687bd76bd7938e2741e0",
+        "stagedBlob": "616392af5857fc49a79e72bef31989ce655a2a57"
+      }
+    ]
+  }
+}

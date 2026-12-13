@@ -13,6 +13,7 @@ import { newApprovalCode, acceptanceStatement, isAcceptanceReply, parseApproveCo
   type AdapterKind, type Receipt, type RequestRecord } from './accountPath.js';
 import { trustGrantProofSubject } from '../../data/effect-kinds.js';
 import { issueOperatorProofFromConsumedReceipt, proposalHashOf, type OperatorProof } from '../TrustRaiseGuard.js';
+import { openRequestCap, PR_DESCRIPTION_TUNING_DEFAULTS } from './prDescriptionTuning.js';
 import type { DeviceAcceptanceRecord, TrustChange, TrustJourneyStore } from './TrustJourneyStore.js';
 
 /**
@@ -128,6 +129,12 @@ export function proofSubject(change: TrustChange): unknown {
     case 'trust-grant': return trustGrantProofSubject(change.service, change.operation, change.level);
     case 'autonomy-profile': return { kind: 'autonomy-profile', from: change.from, to: change.to };
     case 'trust-recovery': return { kind: 'trust-recovery', incidentId: change.incidentId };
+    // Description route: exactly what the card shows and what the dispatch checks; the title is the escaped one shown.
+    // A replacement card (section 3, baseline release) also binds the earlier dispatches it releases.
+    case 'pr-description-diff': return { kind: 'pr-description-diff', entries: change.entries, title: change.title, actionIdentity: change.actionIdentity, oldBodySha: change.oldBodySha, newBodySha: change.newBodySha,
+      ...(change.replaces?.length ? { replaces: change.replaces } : {}),
+      // Section 3: a split part binds its split, index and predecessor; a full-diff card binds the view's diff sha.
+      ...(change.split ? { split: change.split } : {}), ...(change.fullDiff ? { fullDiff: change.fullDiff } : {}) };
     default: return change;
   }
 }
@@ -136,10 +143,16 @@ export type ProposeResult =
   | { status: 'not-a-raise' }
   | { status: 'no-approver'; message: string; requestId?: string }
   | { status: 'not-holder'; message: string }
-  | { status: 'awaiting-acceptance' | 'sent'; requestId: string; code: string; expiresAt: string; deduped?: boolean; via?: 'chat' | 'device'; message?: string }
+  | { status: 'awaiting-acceptance' | 'sent'; requestId: string; code: string; expiresAt: string; deduped?: boolean; via?: 'chat' | 'device'; message?: string;
+      /** The description route spec, section 4: a description card's caller closure capability, returned only in the answer to the caller's own request. */
+      callerCapability?: string }
   | { status: 'undelivered' | 'delivery-unconfirmed'; message: string; requestId?: string }
   | { status: 'not-recorded'; message: string }
   | { status: 'too-large' | 'too-many-open' | 'too-many-undelivered' | 'withdrawn-recently'; message: string }
+  /** Description route: a description diff that does not fit a card, and a description that could not be read. */
+  | { status: 'too-large-change' | 'baseline-unreadable' | 'baseline-taken' | 'no-change' | 'handover-pending'; message: string }
+  /** Round 8: a description request the server could not make durable, refused with its reason (never held in memory). */
+  | { status: 'not-kept'; reason: 'too-large-to-keep' | 'waiting-full' | 'not-recorded'; message: string }
   /** SEC-162: a settings change asked on a machine that does not hold the lease. An approval is
    *  consumed and applied on the holder, so it would change the holder's settings, not this machine's. */
   | { status: 'other-machine'; message: string };
@@ -170,8 +183,11 @@ export function appApprovalSummaryLines(summary: readonly string[]): string[] | 
   return lines;
 }
 
-/** Open, unexpired requests one person may have at a time. */
-export const MAX_OPEN_REQUESTS = 3;
+/**
+ * Open, unexpired requests one person may have at a time: the default. The live value is a tunable with a bounded
+ * operator override (prDescriptionTuning `openRequestCap`, default 3, bound 10); it is not a floor.
+ */
+export const MAX_OPEN_REQUESTS = PR_DESCRIPTION_TUNING_DEFAULTS.openRequestCap;
 
 export type ReceiptOutcome =
   | 'duplicate' | 'not-recorded' | 'acceptance-recorded' | 'not-for-us' | 'instruction-sent' | 'refused' | 'approved' | 'apply-failed';
@@ -332,18 +348,21 @@ export class AccountPathService {
     const live = this.d.store.openRequests().filter((r) => r.principal === principal && new Date(r.expiresAt) > this.now());
     // Chief 97f33cbd addition 1: a device request no accepted device can show neither counts nor holds a place.
     const deviceShowable = delivery.state === 'accepted';
-    if (this.deliveryCount(principal, deviceShowable) >= MAX_OPEN_REQUESTS) return { status: 'too-many-open', message: `There are already ${MAX_OPEN_REQUESTS} requests waiting for the person; no new card is sent until one is answered or expires.` };
+    const cap = openRequestCap();
+    if (this.deliveryCount(principal, deviceShowable) >= cap) return { status: 'too-many-open', message: `There are already ${cap} requests waiting for the person; no new card is sent until one is answered or expires.` };
     // Device requests nothing can show yet (app approvals still in setup) have their own bound, so they are never unlimited.
-    if (!deviceShowable && app && live.filter((r) => r.adapter === 'device').length >= MAX_OPEN_REQUESTS) return { status: 'too-many-undelivered', message: `There are already ${MAX_OPEN_REQUESTS} requests waiting for app approvals to be turned on. No new request is saved until approvals are on, or one is answered or expires.` };
-    if (live.filter((r) => r.adapter !== 'device' && !r.cardMessageId).length >= MAX_OPEN_REQUESTS) return { status: 'too-many-undelivered', message: `There are already ${MAX_OPEN_REQUESTS} requests waiting to be delivered. Answer, deliver or let one expire before creating another.` };
+    if (!deviceShowable && app && live.filter((r) => r.adapter === 'device').length >= cap) return { status: 'too-many-undelivered', message: `There are already ${cap} requests waiting for app approvals to be turned on. No new request is saved until approvals are on, or one is answered or expires.` };
+    if (live.filter((r) => r.adapter !== 'device' && !r.cardMessageId).length >= cap) return { status: 'too-many-undelivered', message: `There are already ${cap} requests waiting to be delivered. Answer, deliver or let one expire before creating another.` };
     const code = newApprovalCode((c) => this.d.store.codeTaken(c));
     const ttlMs = change.kind === 'board-policy-bound' && this.d.boundPolicy ? this.d.boundPolicy.requestTtlMs() : this.d.cardTtlDays() * 86_400_000;
     const expiresAt = new Date(this.now().getTime() + ttlMs).toISOString();
     const requestId = `tr-${proposalHash.slice(0, 12)}-${code}`;
     const carrier = app ? 'device' as const : adapter!;
     const ownerId = app ? '' : this.d.ownerPlatformId(adapter!)!;
+    // Description route: a description diff request is stamped minReader 3. An older reader accepts `request`
+    // records but cannot show this kind, so it closes the request as superseded instead of failing to render it.
     const base = { requestId, code, proposalHash, principal, adapter: carrier, approverPlatformId: ownerId, expiresAt, status: 'open' as const, change, summary, cardMessageId: '', cardChatId: '',
-      ...(change.kind === 'board-policy-bound' ? { minReader: 2 } : {}) };
+      ...(change.kind === 'board-policy-bound' ? { minReader: 2 } : change.kind === 'pr-description-diff' ? { minReader: change.split || change.fullDiff ? 4 : 3 } : {}) };
     if (!this.holds()) return { status: 'not-holder', message: HOLDER_MESSAGE };
     // Reserve before the durability await so an independent acceptance flush cannot take this slot.
     const creatorReserved = !app && this.d.store.acceptance(principal, adapter!)?.accountId === ownerId;
@@ -401,7 +420,7 @@ export class AccountPathService {
     if (!creatorReserved && this.deliveryReservations.has(req.requestId)) return { status: 'awaiting-acceptance', via: 'chat', requestId: req.requestId, code: req.code, expiresAt: req.expiresAt, deduped: true, message: 'Delivery of this existing request is already in progress.' };
     const ownsReservation = !creatorReserved;
     if (ownsReservation) {
-      if (this.deliveryCount(req.principal, deviceShowable) >= MAX_OPEN_REQUESTS) return { status: 'too-many-open', message: 'The existing approval delivery allowance is full. This pending request stays visible until another is answered or expires.' };
+      if (this.deliveryCount(req.principal, deviceShowable) >= openRequestCap()) return { status: 'too-many-open', message: 'The existing approval delivery allowance is full. This pending request stays visible until another is answered or expires.' };
       this.deliveryReservations.set(req.requestId, req.principal);
     }
     try {
@@ -483,7 +502,7 @@ export class AccountPathService {
       // Read once, before the synchronous room/selection/reservation steps, so no await separates them.
       const deviceShowable = (await this.approvingDevices(principal)).length > 0;
       const open = this.d.store.openRequests().filter((x) => x.principal === principal && new Date(x.expiresAt) > this.now());
-      const room = Math.max(0, MAX_OPEN_REQUESTS - this.deliveryCount(principal, deviceShowable));
+      const room = Math.max(0, openRequestCap() - this.deliveryCount(principal, deviceShowable));
       const undelivered = open.filter((x) => x.adapter === adapter && x.approverPlatformId === ownerId && !x.cardMessageId && !this.deliveryReservations.has(x.requestId)).sort((a, b) => (a.expiresAt < b.expiresAt ? 1 : a.expiresAt > b.expiresAt ? -1 : 0));
       for (const q of undelivered.slice(0, room)) {
         await this.sendCard(q, false, deviceShowable);

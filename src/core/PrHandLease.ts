@@ -96,7 +96,10 @@ export function canonicalPushKey(command: string, cwd: string, opts?: { execTime
   // (cd && git push, env-prefix, git -C path push, command git push, multiline).
   // We do not try to defeat obfuscation/aliases/script-bodies — that is an
   // accepted residual evasion of a cooperative guard (§2 non-goal).
-  const pushMatch = command.match(/\bgit\b[^\n;&|]*\bpush\b([^\n;&|]*)/);
+  // `push` must be git's subcommand (after only git's own options, such as -C
+  // <dir> or -c <key=value>), not any later word: `git log echo/push-x` reads,
+  // it does not push.
+  const pushMatch = command.match(/\bgit\b(?:[ \t]+(?:-[Cc][ \t]+\S+|--?[\w.-]+(?:=\S+)?))*[ \t]+push\b([^\n;&|]*)/);
   if (!pushMatch) return null;
   const tail = pushMatch[1] ?? '';
 

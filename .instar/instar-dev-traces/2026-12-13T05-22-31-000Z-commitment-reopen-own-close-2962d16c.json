@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "slug": "commitment-reopen-own-close",
+  "sessionId": "53a46c00-0e90-438e-bb03-ae4a75145a3f",
+  "timestamp": "2026-12-13T05:22:31.000Z",
+  "artifactPath": "upgrades/side-effects/commitment-reopen-own-close.md",
+  "artifactSha256": "a1c4d264acdcaac9fbacac959ecbf41141b6a0c3b330b4a6e1ce0c89c5e64fb3",
+  "coveredFiles": [
+    "src/data/awareness/commitment-reopen-own-close.md",
+    "src/monitoring/CommitmentTracker.ts",
+    "src/server/routes.ts",
+    "tests/unit/PromiseReview.test.ts",
+    "upgrades/next/commitment-reopen-own-close.md",
+    "upgrades/side-effects/commitment-reopen-own-close.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A promise closed in error by a session can be reopened, keeping the undone closure on the row",
+  "sideEffectsPath": "upgrades/side-effects/commitment-reopen-own-close.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "eli16Path": "upgrades/next/commitment-reopen-own-close.md",
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "one reopen per explicit call with a reason, no loop, retry or self-triggered action"
+  }
+}

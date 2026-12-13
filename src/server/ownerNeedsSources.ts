@@ -12,7 +12,7 @@ const OWNER_TRUST_CHANGES = new Set<TrustChange['kind']>([
   'autonomy-profile', 'board-policy', 'board-policy-bound', 'config-patch', 'slack-role', 'trust-grant', 'trust-recovery',
 ]);
 /** One-off operations are agent coordination, not an owner ask (needs-you-owner-source-adapters §2). */
-const AGENT_TRUST_CHANGES = new Set<TrustChange['kind']>(['one-action']);
+const AGENT_TRUST_CHANGES = new Set<TrustChange['kind']>(['one-action', 'pr-description-diff']);
 
 /** Kept as today: the source is not migrated for this kind of row, or a fact the adapter needs is unknown. */
 export const OWNER_NEEDS_LEGACY: OwnerNeedsSourceResult = Object.freeze({ legacy: true as const });
@@ -28,6 +28,7 @@ export const OWNER_NEEDS_SOURCE_DISPOSITIONS: Readonly<Record<string, 'hidden' |
   promises: 'legacy',
   health: 'mixed', // hidden when ownerAction === false
   repos: 'hidden',
+  'test-line': 'legacy', // a stopped test-line repair: the owner's Acknowledge, behind the PIN, on the Machines page
   // E2E-PAIRING: EXEMPT — one disposition value in an existing provider; no route added; GET /needs stays covered by
   // tests/e2e/needs-read-alive.test.ts and the composed read is tested in tests/unit/needs-owner-source-adapters.test.ts.
   // Legacy, not hidden (Design Standards ruling 2026-11-30, correcting the spec's §2 row): agent-only stops are already

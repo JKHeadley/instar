@@ -35,7 +35,9 @@ case "$*" in
   # The change-class check's file-list read (docs/specs/fix-classification.md): an empty diff
   # touches no shipped surface, so the class line is not required and these floor cases run.
   "api repos/"*"/pulls/"*"/files?per_page=100&page="*) echo '[]' ;;
-  "api repos/"*"/pulls/2302") echo '{"head":{"sha":"${HEAD}"},"base":{"ref":"main"},"body":"","user":{"login":"EchoOfDawn"},"labels":[]}' ;;
+  "api repos/"*"/pulls/2302") echo '{"state":"open","head":{"sha":"${HEAD}","ref":"feature","repo":{"full_name":"JKHeadley/instar"}},"base":{"ref":"main","repo":{"full_name":"JKHeadley/instar"}},"body":"","user":{"login":"EchoOfDawn"},"labels":[]}' ;;
+  # stacked-PR protection (#3924): no open pull request uses the parent branch as its base.
+  "api repos/JKHeadley/instar/pulls?state=open&base=feature&per_page=100 --paginate --slurp") echo '[[]]' ;;
   "api repos/"*"/commits/main") echo '{"sha":"${'b'.repeat(40)}"}' ;;
   "api repos/"*"/check-runs"*) echo '${runs}' ;;
   "api repos/"*"/actions/runs"*) echo '${wf}' ;;
@@ -125,6 +127,8 @@ describe('safe-merge --auto — zero GitHub Actions checks is not green', () => 
     expect(r.result?.result).toBe('merged');
     expect(r.calls).toContain('pr merge 2302');
     expect(r.calls).toContain(`--match-head-commit ${HEAD}`);
+    expect(r.calls).toContain('api repos/JKHeadley/instar/pulls?state=open&base=feature&per_page=100 --paginate --slurp');
+    expect(r.calls).not.toContain('--method PATCH');
     expect(r.calls).not.toContain('--auto');
     // fix-classification §6: the merge commit carries safe-merge's own decision record.
     expect(r.calls).toContain('--body');

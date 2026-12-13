@@ -1,3 +1,4 @@
+import { waitFor } from '../helpers/setup.js';
 /**
  * Zombie-kill behavior for sessions bound to live messaging topics.
  *
@@ -149,7 +150,7 @@ describe('Zombie-kill: topic-binding exemption', () => {
     manager.startMonitoring(50);
     const id = await Promise.race([
       completed,
-      new Promise<string>((_, reject) => setTimeout(() => reject(new Error('timeout')), 3000)),
+      new Promise<string>((_, reject) => setTimeout(() => reject(new Error('timeout')), 3000)), // fixed-wait-ok: deadline bounds the event-driven completion wait
     ]);
     expect(id).toBe(session.id);
     expect(mockTmuxSessions.has(session.tmuxSession)).toBe(false);
@@ -164,7 +165,7 @@ describe('Zombie-kill: topic-binding exemption', () => {
     manager.on('sessionComplete', () => { killed = true; });
 
     manager.startMonitoring(50);
-    await new Promise(r => setTimeout(r, 400));
+    await new Promise(r => setTimeout(r, 400)); // fixed-wait-ok: observe that a bound session survives repeated real monitor ticks
 
     expect(killed).toBe(false);
     expect(mockTmuxSessions.has(session.tmuxSession)).toBe(true);
@@ -182,7 +183,7 @@ describe('Zombie-kill: topic-binding exemption', () => {
     manager.startMonitoring(50);
     const id = await Promise.race([
       completed,
-      new Promise<string>((_, reject) => setTimeout(() => reject(new Error('timeout')), 3000)),
+      new Promise<string>((_, reject) => setTimeout(() => reject(new Error('timeout')), 3000)), // fixed-wait-ok: deadline bounds the event-driven completion wait
     ]);
     expect(id).toBe(session.id);
   });
@@ -198,7 +199,7 @@ describe('Zombie-kill: topic-binding exemption', () => {
     manager.startMonitoring(50);
     const id = await Promise.race([
       completed,
-      new Promise<string>((_, reject) => setTimeout(() => reject(new Error('timeout')), 3000)),
+      new Promise<string>((_, reject) => setTimeout(() => reject(new Error('timeout')), 3000)), // fixed-wait-ok: deadline bounds the event-driven completion wait
     ]);
     expect(id).toBe(session.id);
   });
@@ -215,7 +216,7 @@ describe('Zombie-kill: topic-binding exemption', () => {
     manager.startMonitoring(50);
     // Wait long enough for several monitor ticks; the unbound (1m threshold)
     // should be killed promptly, the bound (60m threshold) should survive.
-    await new Promise(r => setTimeout(r, 600));
+    await waitFor(() => completed.includes(unbound.id), 2000);
 
     expect(completed).toContain(unbound.id);
     expect(completed).not.toContain(bound.id);

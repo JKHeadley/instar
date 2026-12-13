@@ -161,7 +161,7 @@ export interface HoldEntryInput extends RepairInput {
 export interface RepairCandidate { pr: number; by: 'touches-file' | 'names-file' | 'reverts'; file: string }
 
 export type MainRedHoldDecision =
-  | { active: false; reason: 'disabled' | 'main-healthy' | 'no-red-head' | 'failing-files-unknown' }
+  | { active: false; reason: 'disabled' | 'main-healthy' | 'no-red-head' | 'failing-files-unknown' | 'repair-landed' }
   | {
       active: true;
       state: MainHealthSnapshot['state'];
@@ -190,10 +190,17 @@ export function decideMainRedHold(i: {
   inFlight?: HoldEntryInput | null;
   /** Candidates seen earlier in this red episode (kept by the caller until green). */
   remembered?: ReadonlyArray<RepairCandidate>;
+  /**
+   * The red head whose repair has landed: main's current head has exactly the tree of a PR merge
+   * that passed every gating lane. The hold lifts for that red head while the full main verify
+   * runs; a failure of that verify moves the red head, which ends the lift (the hold re-arms).
+   */
+  liftedRedHead?: string | null;
 }): MainRedHoldDecision {
   if (!i.enabled) return { active: false, reason: 'disabled' };
   if (i.health.state === 'healthy') return { active: false, reason: 'main-healthy' };
   if (!i.health.redHead) return { active: false, reason: 'no-red-head' };
+  if (i.liftedRedHead && i.liftedRedHead === i.health.redHead) return { active: false, reason: 'repair-landed' };
   const f = i.failure;
   if (!f || f.headSha !== i.health.redHead || f.files.length === 0) return { active: false, reason: 'failing-files-unknown' };
   const repairPrs: RepairCandidate[] = [];

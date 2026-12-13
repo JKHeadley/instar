@@ -2,30 +2,30 @@
   "schemaVersion": 2,
   "areas": {
     "Building": {
-      "lastAuditedAt": "2026-11-29T22:00:00.000Z",
-      "auditRef": "docs/audits/design-composes-with-in-progress-designs-building-2026-11-29.json",
-      "auditSha256": "cdb1602a91ab1faf8318e711241c6668eaaed32593ae980ffa67db4a2dfdcc72",
-      "areaSha256": "1de1977aedd7772beacff609e63268bd75984e53566733edfbd80152409f27ac",
+      "lastAuditedAt": "2026-12-12T20:27:09.000Z",
+      "auditRef": "docs/audits/runtime-proof-no-live-canary-building-2026-12-12.json",
+      "auditSha256": "59bb46c30742f2efa187adb294f107623c19e212c66ba4e79fc682f0544ef0aa",
+      "areaSha256": "e4f1b86a2cb153427a1a274ca363e194208deaa5c80aa6c2dbc1e92624d7f74d",
       "refResolutionFloor": {
         "enforced": 34,
         "total": 40
       }
     },
     "Interaction": {
-      "lastAuditedAt": "2026-12-01T00:02:43.000Z",
-      "auditRef": "docs/audits/ratified-security-articles-family-audit-2026-11-30.json",
-      "auditSha256": "47a8be33fbad85bbac442727aeec2c63f5051171b8064ca886e31f43854b3391",
-      "areaSha256": "fab9636a3967c057c04bdc6a76a1f38a3d10dcb5bb4e242c89e1cbd82cb995cb",
+      "lastAuditedAt": "2026-12-12T20:16:17.000Z",
+      "auditRef": "docs/audits/owner-needs-only-phone-and-biometric-interaction-family-audit-2026-12-12.json",
+      "auditSha256": "8966e18fb4809dfbe543aeca2af5f96284f24f94dd9beb26297b7e14d540f3e8",
+      "areaSha256": "0a62671c6b53436dd49827320ac0a67c79673418d4ed5a007f8352e873ec29d8",
       "refResolutionFloor": {
         "enforced": 8,
         "total": 13
       }
     },
     "Shipping": {
-      "lastAuditedAt": "2026-11-14T08:19:56.000Z",
-      "auditRef": "docs/audits/maturation-dated-owner-shipping-family-2026-11-14.json",
-      "auditSha256": "ecc6c0ae128fffd82094fcdea86b590c0638fd129837d41621ce7f8ebc55ee5e",
-      "areaSha256": "1fb87921b71fb3f94a795d35c5d8bc1cf3ba909efa31a7ba999bee53e993c424",
+      "lastAuditedAt": "2026-12-11T16:43:00.000Z",
+      "auditRef": "docs/audits/standards-countdown-redate-family-audit-2026-12-11.json",
+      "auditSha256": "a29903f652286850ea9af052c1c38bf501388bb3b156d44640a808240eb8b055",
+      "areaSha256": "a58b0d04789ce6ed35dbd71d32466d4ea2df2fc7aa88d9df9c15186ead4bc22c",
       "refResolutionFloor": {
         "enforced": 5,
         "total": 7
@@ -52,10 +52,10 @@
       }
     },
     "The Substrate": {
-      "lastAuditedAt": "2026-12-06T04:15:02.717Z",
-      "auditRef": "docs/audits/project-outcomes-substrate-family-audit-2026-12-05.json",
-      "auditSha256": "05c0e2193eb243b2be45cabb33b58fc5dc5ec8c58459acb3d3b7621f1eb62b5b",
-      "areaSha256": "d01c257ef8da07d6c6d9bc6e8f0d35979f5ce5644a3d20c6fc652fe1e30a6e62",
+      "lastAuditedAt": "2026-12-12T10:16:12.000Z",
+      "auditRef": "docs/audits/ratified-provenance-and-deadlines-family-audit-2026-12-12.json",
+      "auditSha256": "e498af2dfb45b45716be02af573c902102da954cce5f41dc42167cef386b5c16",
+      "areaSha256": "9197930f6f6f929b58d1d638cedcdc4f4b2ab7958ac248aa020f33ebe0291d6f",
       "refResolutionFloor": {
         "enforced": 16,
         "total": 26

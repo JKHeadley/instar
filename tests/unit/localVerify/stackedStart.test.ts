@@ -1,0 +1,1083 @@
+// safe-fs-allow: test file — SafeFsExecutor used for tmpdir cleanup.
+/**
+ * Tier-1 tests for the stacked start (POST /local-verify `stackOnPr`): a dependent PR verified
+ * while its one base PR is still running on another lane. Its green is provisional: no journal
+ * line, no index entry, no onRecord (status projection / merge watcher wake) and no merge offer
+ * until a fresh read proves the base merged and both the current main tree and the prospective
+ * dependent tree match. The dependent runs ON the pinned base head; its green never enters
+ * complete() before proof and lives in its own durable store, which a restart re-proves (never
+ * indexes). A red, a pin change or any failed proof falls back to an ordinary verify.
+ * Real fs in a temp state dir; the child process, gh and the clock are fakes.
+ */
+
+import { waitFor } from '../../helpers/setup.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
+import {
+  LocalVerifyService, STACKED_START_LIMITS, type LocalVerifyServiceSeams, type MergeHandoffContext, type PrView, type RequestResult,
+} from '../../../src/localVerify/LocalVerifyService.js';
+import { computePolicyHash } from '../../../src/localVerify/policy.js';
+import { executionKey, recordKey, type LocalVerifyRecord } from '../../../src/localVerify/record.js';
+import type { VerifyRunResult } from '../../../src/localVerify/orchestrator.js';
+import { parseVerifyRequestBody, statusForResult } from '../../../src/localVerify/localVerifyRoutes.js';
+import { projectLocal } from '../../../src/localVerify/statusProjection.js';
+
+const REPO = 'JKHeadley/instar';
+const sha = (c: string) => c.repeat(40);
+const dirs: string[] = [];
+afterEach(() => { for (const d of dirs.splice(0)) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'stackedStart.test.ts' }); });
+
+const M0 = sha('b'); // main when both runs start
+const M1 = sha('e'); // main after the base PR's squash merge
+const BASE_HEAD = sha('1');
+const DEP_HEAD = sha('2');
+const BASE_TREE = sha('3'); // the base PR's verified merge tree (= main's tree after it lands)
+const DEP_TREE = sha('4'); // the dependent's tested union tree (main + base + dependent)
+
+const lanes: LocalVerifyRecord['lanes'] = [
+  { name: 'unit', gating: true, files: 1, tests: 3, passed: 3, failed: 0, skipped: 0, todo: 0, seconds: 1 },
+  { name: 'integration', gating: true, files: 1, tests: 1, passed: 1, failed: 0, skipped: 0, todo: 0, seconds: 1 },
+  { name: 'e2e', gating: true, files: 1, tests: 1, passed: 1, failed: 0, skipped: 0, todo: 0, seconds: 1 },
+];
+
+function view(over: Partial<PrView> = {}): PrView {
+  return { author: { login: 'EchoOfDawn' }, isCrossRepository: false, headRefName: 'echo/x', headRefOid: sha('a'), baseRefName: 'main', baseRefOid: M0, ...over };
+}
+
+function record(over: Partial<LocalVerifyRecord> = {}): LocalVerifyRecord {
+  return {
+    repo: REPO, pr: 1, headSha: BASE_HEAD, baseSha: M0, baseRefName: 'main', mergeTree: BASE_TREE, lanes,
+    nodeVersion: 'v24', machineId: 'm1', startedAt: '2026-10-21T10:00:00.000Z', finishedAt: '2026-10-21T10:40:00.000Z',
+    outcome: 'success', harnessChanging: false, protectedPath: false, skipsAdded: false, testsRemoved: false,
+    verifierVersion: '1.0.0', policyHash: computePolicyHash(), ...over,
+  };
+}
+
+const ok = (r: LocalVerifyRecord): VerifyRunResult => ({ kind: 'record', record: r, reasons: [], overlaps: [], keptWorktree: null });
+
+interface Spawned { pid: number; args: string[]; resultPath: string; resolve: (x: { status: number | null; signal: string | null }) => void; input: Record<string, unknown> | null }
+
+function setup(opts: { stateDir?: string } = {}) {
+  const stateDir = opts.stateDir ?? fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lvstack-')));
+  if (!opts.stateDir) {
+    dirs.push(stateDir);
+    fs.mkdirSync(path.join(stateDir, 'state', 'local-verify'), { recursive: true });
+    fs.writeFileSync(path.join(stateDir, 'state', 'local-verify', 'main-health.json'), JSON.stringify({
+      v: 1, machineId: 'm1', state: 'healthy', redHead: null, lastGreenHead: M0, reason: 'green', updatedAt: '2026-10-21T00:00:00.000Z',
+    }));
+  }
+  const world = {
+    main: M0,
+    views: { 1: view({ headRefOid: BASE_HEAD }), 2: view({ headRefOid: DEP_HEAD }), 3: view({ headRefOid: sha('5') }) } as Record<number, PrView>,
+    open: { 1: true, 2: true, 3: true } as Record<number, boolean>,
+    mergedBase: false,
+    mainTree: BASE_TREE,
+    prospectiveTree: DEP_TREE,
+    prospectiveReady: true,
+  };
+  const spawned: Spawned[] = [];
+  const alive = new Set<number>();
+  const records: LocalVerifyRecord[] = [];
+  let pid = 7000;
+  let t = Date.parse('2026-10-21T12:00:00.000Z');
+  const seams: LocalVerifyServiceSeams = {
+    prView: async (pr) => world.views[pr] ?? null,
+    baseHead: async () => world.main,
+    isPrOpen: async (pr) => world.open[pr] ?? true,
+    spawnRun: (a) => {
+      const p = ++pid;
+      alive.add(p);
+      let input: Record<string, unknown> | null = null;
+      try { input = JSON.parse(fs.readFileSync(a.args[a.args.indexOf('--input') + 1], 'utf-8')); } catch { /* no input */ }
+      let resolve!: Spawned['resolve'];
+      const exited = new Promise<{ status: number | null; signal: string | null }>((r) => { resolve = r; });
+      spawned.push({ pid: p, args: [a.command, ...a.args], resultPath: a.args[a.args.indexOf('--result') + 1], resolve, input });
+      return { pid: p, exited };
+    },
+    isGroupAlive: (g) => alive.has(g),
+    killGroup: (g) => { alive.delete(g); },
+    readProcessArgs: async () => null,
+    foreignSuiteHolders: () => [],
+    suiteCapacity: () => 1,
+    onRecord: (r) => { records.push(r); },
+    mergedPr: async (pr, s, head) => world.mergedBase && pr === 1 && s === world.main && head === BASE_HEAD,
+    commitInfo: async (s) => (s === world.main ? { subject: 'squash of PR 1', parents: [M0], tree: world.mainTree, files: [] } : null),
+    prospectiveMergeTree: async (pr) => (pr === 2 && world.prospectiveReady ? {
+      state: 'OPEN', baseRefName: 'main', baseSha: world.main, headSha: world.views[2].headRefOid,
+      mergeable: 'MERGEABLE', commitSha: sha('f'), parents: [world.main, world.views[2].headRefOid], tree: world.prospectiveTree,
+    } : null),
+    now: () => t,
+    setTimer: () => { /* timers are not driven here */ },
+  };
+  const svc = new LocalVerifyService({
+    repo: REPO, stateDir, agentHome: '/agents/echo', expectedGhLogin: 'EchoOfDawn', operatorGhLogin: 'JKHeadley',
+    verifierVersion: '1.0.0', nodePath: '/usr/bin/node', mainEntry: '/opt/instar/dist/localVerify/runVerifyMain.js',
+    remoteUrl: 'https://github.com/JKHeadley/instar.git', machineId: 'm1', nodeVersion: 'v24',
+    protectedList: ['.github/'], baseEnv: { PATH: '/usr/bin' },
+  }, seams);
+  const flush = () => new Promise((r) => setImmediate(r));
+  const finish = async (i: number, result: VerifyRunResult) => {
+    const s = spawned[i];
+    fs.writeFileSync(s.resultPath, JSON.stringify(result));
+    alive.delete(s.pid);
+    s.resolve({ status: 0, signal: null });
+    await flush();
+  };
+  const handoffs: Array<{ record: LocalVerifyRecord; ctx: MergeHandoffContext }> = [];
+  const journal = () => (fs.existsSync(svc.journalPath) ? fs.readFileSync(svc.journalPath, 'utf-8') : '');
+  const audit = () => {
+    const p = path.join(stateDir, 'logs', 'local-verify.jsonl');
+    return fs.existsSync(p) ? fs.readFileSync(p, 'utf-8').trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>) : [];
+  };
+  const tickStacked = () => (svc as unknown as { tickStacked(): Promise<void> }).tickStacked();
+  return { svc, stateDir, world, spawned, records, handoffs, journal, audit, finish, flush, tickStacked, advance: (ms: number) => { t += ms; } };
+}
+
+type S = ReturnType<typeof setup>;
+
+const lvFile = (s: { stateDir: string }, name: string) => path.join(s.stateDir, 'state', 'local-verify', name);
+const internals = (s: S) => s.svc as unknown as {
+  execIndex: Map<string, LocalVerifyRecord>;
+  stackProvisional: Map<string, { record: LocalVerifyRecord }>;
+  seams: LocalVerifyServiceSeams;
+};
+
+/** Base PR 1 running here, dependent PR 2 stacked on it and run on the base head, base green, dependent green: provisional. */
+async function toProvisional(s: S): Promise<void> {
+  expect(await s.svc.request(1)).toMatchObject({ ok: true, status: 'queued' });
+  await waitFor(() => s.spawned.length === 1, 2000, 5);
+  expect(await s.svc.requestStacked(2, 1)).toMatchObject({ ok: true, status: 'queued' });
+  await s.finish(0, ok(record()));
+  await waitFor(() => s.spawned.length === 2, 2000, 5);
+  // The pin reaches the ACTUAL child input: the merge base is the pinned base PR head, and the flags
+  // and independent review are judged on the pinned main → dependent head (the exact union).
+  expect(s.spawned[1].input).toMatchObject({ pr: 2, headSha: DEP_HEAD, baseSha: BASE_HEAD, stackReviewBaseSha: M0 });
+  // The watcher is wired now, so a merge offer for the dependent would be seen.
+  s.svc.setMergeHandoff(async (rec, ctx) => { s.handoffs.push({ record: rec, ctx }); return { acted: false, reason: 'handoff-not-eligible:held' }; });
+  await s.finish(1, ok(depGreen()));
+  await waitFor(() => s.audit().some((l) => l.event === 'stacked-start-provisional'), 2000, 5);
+}
+
+/** The dependent's green as its stacked child reports it: run on the pinned base PR head. */
+function depGreen(over: Partial<LocalVerifyRecord> = {}): LocalVerifyRecord {
+  return record({ pr: 2, headSha: DEP_HEAD, baseSha: BASE_HEAD, mergeTree: DEP_TREE, ...over });
+}
+
+const queued = (s: S) => (s.svc as unknown as { queue: Array<{ pr: number; baseSha: string; stack?: unknown }> }).queue;
+
+/** The base PR squash-merged: main moved to its merge commit, whose tree is the base's verified tree. */
+function mergeBase(s: S): void {
+  s.world.open[1] = false;
+  s.world.mergedBase = true;
+  s.world.main = M1;
+}
+
+const depRecords = (s: S) => s.records.filter((r) => r.pr === 2);
+const depJournalLines = (s: { journal(): string }) => s.journal().split('\n').filter((l) => l.includes(DEP_HEAD));
+/** Every ordinary reader of a dependent green: index, execution cache, status listener, journal, merge offer. */
+function hidden(s: S): void {
+  expect(s.svc.getRecord(2, DEP_HEAD, 'main')).toBeNull();
+  expect([...internals(s).execIndex.values()].some((r) => r.headSha === DEP_HEAD)).toBe(false);
+  expect(depRecords(s)).toHaveLength(0);
+  expect(depJournalLines(s)).toHaveLength(0);
+  expect(s.handoffs.filter((h) => h.record.pr === 2)).toHaveLength(0);
+}
+
+describe('stacked start: admission', () => {
+  it('parses one optional stackOnPr and refuses lists, extra keys and a self stack', () => {
+    expect(parseVerifyRequestBody({ pr: 7 })).toEqual({ pr: 7 });
+    expect(parseVerifyRequestBody({ pr: 7, stackOnPr: 6 })).toEqual({ pr: 7, stackOnPr: 6 });
+    for (const b of [{ pr: 7, stackOnPr: 7 }, { pr: 7, stackOnPr: [6] }, { pr: 7, stackOnPr: '6' }, { pr: 7, stackOnPr: 0 },
+      { pr: 7, stackOnPr: 6, extra: 1 }, { stackOnPr: 6 }, { pr: 7, stackOnPrs: [6, 5] }]) {
+      expect(parseVerifyRequestBody(b)).toBeNull();
+    }
+    expect(statusForResult({ ok: true, status: 'stacked-pending' })).toBe(202);
+    for (const code of ['stack-nested', 'stack-base-not-active', 'stack-base-moved', 'stack-dependent-active', 'stack-base-behind-main'] as const) {
+      expect(statusForResult({ ok: false, code })).toBe(409);
+    }
+    expect(statusForResult({ ok: false, code: 'stack-invalid' })).toBe(400);
+  });
+
+  it('refuses a base that is not running on any lane', async () => {
+    const s = setup();
+    try {
+      expect(await s.svc.requestStacked(2, 1)).toEqual({ ok: false, code: 'stack-base-not-active' });
+      expect(s.spawned).toHaveLength(0);
+      expect(fs.existsSync(lvFile(s, 'stacked-intents.json'))).toBe(false);
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('refuses a base whose head moved after its run started (immutable base head)', async () => {
+    const s = setup();
+    try {
+      await s.svc.request(1);
+      await waitFor(() => s.spawned.length === 1, 2000, 5);
+      s.world.views[1] = view({ headRefOid: sha('9') });
+      expect(await s.svc.requestStacked(2, 1)).toEqual({ ok: false, code: 'stack-base-moved' });
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('refuses a base head that does not contain live main', async () => {
+    const s = setup();
+    try {
+      await s.svc.request(1);
+      await waitFor(() => s.spawned.length === 1, 2000, 5);
+      const asked: Array<[string, string]> = [];
+      internals(s).seams.isAncestor = async (a, d) => { asked.push([a, d]); return false; };
+      expect(await s.svc.requestStacked(2, 1)).toEqual({ ok: false, code: 'stack-base-behind-main' });
+      expect(asked).toEqual([[M0, BASE_HEAD]]); // live main (baseHead), never the PR view's baseRefOid
+      expect(s.svc.snapshot().queue.some((e) => e.pr === 2)).toBe(false);
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('refuses nested stacks in both directions and a second base for the same dependent', async () => {
+    const s = setup();
+    try {
+      await s.svc.request(1);
+      await waitFor(() => s.spawned.length === 1, 2000, 5);
+      expect(await s.svc.requestStacked(2, 1)).toMatchObject({ ok: true });
+      expect(await s.svc.requestStacked(3, 2)).toEqual({ ok: false, code: 'stack-nested' }); // base is itself stacked
+      expect(await s.svc.requestStacked(1, 3)).toEqual({ ok: false, code: 'stack-nested' }); // something stacks on the dependent
+      expect(await s.svc.requestStacked(2, 3)).toEqual({ ok: false, code: 'stack-invalid' }); // exactly one base
+      expect(await s.svc.requestStacked(2, 1)).toMatchObject({ ok: true, status: 'already-queued' }); // the same pair: no second entry
+      expect(s.svc.snapshot().queue.filter((e) => e.pr === 2)).toHaveLength(1);
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('refuses to bind a stack to an ordinary dependent entry that is already queued, and never reuses a cached result', async () => {
+    const s = setup();
+    try {
+      await s.svc.request(1);
+      await waitFor(() => s.spawned.length === 1, 2000, 5);
+      expect(await s.svc.request(2)).toMatchObject({ ok: true, status: 'queued' });
+      expect(await s.svc.requestStacked(2, 1)).toEqual({ ok: false, code: 'stack-dependent-active' });
+      expect(s.svc.stackedInfo()).toEqual([]);
+      expect(s.svc.snapshot().queue.find((e) => e.pr === 2)).toMatchObject({ baseSha: M0 });
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('unstacks to an ordinary verify when a pin changed before the actual start', async () => {
+    const s = setup();
+    try {
+      await s.svc.request(1);
+      await waitFor(() => s.spawned.length === 1, 2000, 5);
+      expect(await s.svc.requestStacked(2, 1)).toMatchObject({ ok: true, status: 'queued' });
+      s.world.views[1] = view({ headRefOid: sha('7') }); // the base was pushed while the dependent waited
+      await s.finish(0, ok(record()));
+      await waitFor(() => s.spawned.length === 2, 2000, 5);
+      expect(s.audit().some((l) => l.event === 'stacked-start-fallback' && l.reason === 'base-head-moved-or-unreadable')).toBe(true);
+      expect(s.spawned[1].input).toMatchObject({ pr: 2, headSha: DEP_HEAD, baseSha: M0 }); // ordinary, on live main
+      expect(s.svc.stackedInfo()).toEqual([]);
+    } finally { s.svc.shutdown(); }
+  });
+});
+
+describe('stacked start: the binding belongs to its own entry and attempt', () => {
+  it('never attaches to an ordinary dependent entry that is already queued, and leaves it ordinary', async () => {
+    const s = setup();
+    try {
+      await s.svc.request(1);
+      await waitFor(() => s.spawned.length === 1, 2000, 5);
+      expect(await s.svc.request(2)).toMatchObject({ ok: true, status: 'queued' }); // ordinary, waiting behind PR 1
+      expect(await s.svc.requestStacked(2, 1)).toEqual({ ok: false, code: 'stack-dependent-active' });
+      expect(statusForResult({ ok: false, code: 'stack-dependent-active' })).toBe(409);
+      expect(s.svc.stackedInfo()).toEqual([]);
+      expect(queued(s).find((e) => e.pr === 2)).toMatchObject({ baseSha: M0 });
+      expect(queued(s).find((e) => e.pr === 2)?.stack).toBeUndefined();
+      await s.finish(0, ok(record()));
+      await waitFor(() => s.spawned.length === 2, 2000, 5);
+      expect(s.spawned[1].input).toMatchObject({ pr: 2, baseSha: M0 });
+      expect(s.spawned[1].input).not.toHaveProperty('stackReviewBaseSha');
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('never reuses an ordinary record or cached result: a stacked request runs fresh on the pinned base', async () => {
+    const s = setup();
+    try {
+      await s.svc.request(2);
+      await waitFor(() => s.spawned.length === 1, 2000, 5);
+      await s.finish(0, ok(record({ pr: 2, headSha: DEP_HEAD, mergeTree: DEP_TREE }))); // an ordinary green on M0
+      await waitFor(() => depRecords(s).length === 1, 2000, 5);
+      expect(await s.svc.request(2)).toMatchObject({ ok: true, status: 'recorded' });
+      await s.svc.request(1);
+      await waitFor(() => s.spawned.length === 2, 2000, 5);
+      expect(await s.svc.requestStacked(2, 1)).toMatchObject({ ok: true, status: 'queued' });
+      await s.finish(1, ok(record()));
+      await waitFor(() => s.spawned.length === 3, 2000, 5);
+      expect(s.spawned[2].input).toMatchObject({ pr: 2, headSha: DEP_HEAD, baseSha: BASE_HEAD, stackReviewBaseSha: M0 });
+      expect(s.audit().some((l) => l.event === 'derived-at-start' && l.pr === 2)).toBe(false);
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('re-checks the pins at start: live main moved, so the dependent runs as an ordinary verify on live main', async () => {
+    const s = setup();
+    try {
+      await s.svc.request(1);
+      await waitFor(() => s.spawned.length === 1, 2000, 5);
+      expect(await s.svc.requestStacked(2, 1)).toMatchObject({ ok: true, status: 'queued' });
+      expect(queued(s).find((e) => e.pr === 2)).toMatchObject({ baseSha: BASE_HEAD, stack: { basePr: 1, baseHeadSha: BASE_HEAD, observedMainSha: M0 } });
+      const M2 = sha('d');
+      s.world.main = M2; // another change landed before the dependent's start
+      await s.finish(0, ok(record()));
+      await waitFor(() => s.spawned.length === 2, 2000, 5);
+      expect(s.audit().some((l) => l.event === 'stacked-start-fallback' && l.reason === 'main-moved')).toBe(true);
+      expect(s.spawned[1].input).toMatchObject({ pr: 2, baseSha: M2 });
+      expect(s.spawned[1].input).not.toHaveProperty('stackReviewBaseSha');
+      expect(s.svc.stackedInfo()).toEqual([]);
+      // Its green is an ordinary record (no stack, so nothing is held).
+      await s.finish(1, ok(record({ pr: 2, headSha: DEP_HEAD, baseSha: M2, mergeTree: DEP_TREE })));
+      await waitFor(() => depRecords(s).length === 1, 2000, 5);
+      expect(s.audit().some((l) => l.event === 'stacked-start-provisional')).toBe(false);
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('re-checks the pins at start: a base head pushed since admission runs the dependent ordinarily', async () => {
+    const s = setup();
+    try {
+      await s.svc.request(1);
+      await waitFor(() => s.spawned.length === 1, 2000, 5);
+      await s.svc.requestStacked(2, 1);
+      s.world.views[1] = view({ headRefOid: sha('9') });
+      await s.finish(0, ok(record()));
+      await waitFor(() => s.spawned.length >= 2, 2000, 5);
+      expect(s.audit().some((l) => l.event === 'stacked-start-fallback' && l.reason === 'base-head-moved-or-unreadable')).toBe(true);
+      const dep = s.spawned.find((x) => x.input?.pr === 2)!;
+      expect(dep.input).toMatchObject({ baseSha: M0 });
+      expect(dep.input).not.toHaveProperty('stackReviewBaseSha');
+    } finally { s.svc.shutdown(); }
+  });
+});
+
+describe('stacked start: provisional green stays out of complete() and every normal reader', () => {
+  it('writes no journal line, index entry, execution cache entry, status or merge offer before proof, and is not reused', async () => {
+    const s = setup();
+    try {
+      const completeSpy = vi.spyOn(s.svc as unknown as { complete: (...a: unknown[]) => unknown }, 'complete');
+      await toProvisional(s);
+      // complete() was never called with any dependent record: the green went to its own store.
+      expect(completeSpy.mock.calls.filter((c) => (c[0] as LocalVerifyRecord).pr === 2)).toHaveLength(0);
+      expect(s.records.map((r) => r.pr)).toEqual([1]); // the base's own record only
+      hidden(s);
+      // The durable provisional store holds it, in its own file.
+      const store = JSON.parse(fs.readFileSync(lvFile(s, 'stacked-provisional.json'), 'utf-8')) as { items: Array<{ key: string; record: LocalVerifyRecord }> };
+      expect(store.items).toEqual([expect.objectContaining({ key: `2:${DEP_HEAD}`, record: expect.objectContaining({ pr: 2, baseSha: BASE_HEAD, mergeTree: DEP_TREE }) })]);
+      // No normal result reuse: neither a watcher nor an explicit request gets a `recorded` answer, and nothing re-runs.
+      expect(await s.svc.request(2, { explicit: false })).toEqual({ ok: true, status: 'stacked-pending' });
+      expect(await s.svc.request(2)).toEqual({ ok: true, status: 'stacked-pending' });
+      expect(await s.svc.requestStacked(2, 1)).toEqual({ ok: true, status: 'stacked-pending' });
+      // A chain through a finished-but-unpromoted dependent is refused too.
+      expect(await s.svc.requestStacked(3, 2)).toEqual({ ok: false, code: 'stack-nested' });
+      expect(s.spawned).toHaveLength(2);
+      // A journal replay (the index rebuild) cannot find it either, nor can the stranded-green
+      // rescan that re-offers indexed greens to the merge watcher.
+      await s.svc.rebuildIndex();
+      const rescan = s.svc as unknown as { restoreStranded(): void; reofferStranded(): void };
+      rescan.restoreStranded();
+      rescan.reofferStranded();
+      hidden(s);
+      // While the base is still open the proof waits; still nothing is published.
+      await s.tickStacked();
+      hidden(s);
+      expect(s.audit().some((l) => l.event === 'stacked-start-pending' && l.reason === 'base-not-merged')).toBe(true);
+    } finally { s.svc.shutdown(); }
+  });
+
+  const redLanes = [{ ...lanes[0], passed: 2, failed: 1 }, lanes[1], lanes[2]];
+  it.each([
+    { name: 'a red', result: (): VerifyRunResult => ok(depGreen({ outcome: 'failure', lanes: redLanes })), reason: 'stacked-run-failure' },
+    { name: 'an error record', result: (): VerifyRunResult => ok(depGreen({ outcome: 'error', errorStep: 'install' })), reason: 'stacked-run-error' },
+    { name: 'a crash', result: (): VerifyRunResult => ({ kind: 'crash', detail: 'boom' }) as unknown as VerifyRunResult, reason: 'stacked-run-no-record' },
+  ])('$name stacked run publishes no ordinary verdict: it is discarded and the dependent gets an ordinary run', async ({ result, reason }) => {
+    const s = setup();
+    try {
+      await s.svc.request(1);
+      await waitFor(() => s.spawned.length === 1, 2000, 5);
+      await s.svc.requestStacked(2, 1);
+      await s.finish(0, ok(record()));
+      await waitFor(() => s.spawned.length === 2, 2000, 5);
+      await s.finish(1, result());
+      await waitFor(() => s.spawned.length === 3, 2000, 5);
+      expect(s.audit().some((l) => l.event === 'stacked-start-discarded' && l.reason === reason)).toBe(true);
+      expect(depRecords(s)).toHaveLength(0); // no status (red or error) from the stacked run
+      expect(depJournalLines(s)).toHaveLength(0);
+      expect(s.svc.stackedInfo()).toEqual([]);
+      // The ordinary verify: current main, no pin, no union classification.
+      expect(s.spawned[2].input).toMatchObject({ pr: 2, headSha: DEP_HEAD, baseSha: M0 });
+      expect(s.spawned[2].input).not.toHaveProperty('stackReviewBaseSha');
+      const red = record({ pr: 2, headSha: DEP_HEAD, mergeTree: DEP_TREE, outcome: 'failure', lanes: redLanes });
+      await s.finish(2, ok(red));
+      await waitFor(() => depRecords(s).length === 1, 2000, 5);
+      expect(depRecords(s)[0]).toMatchObject({ outcome: 'failure', baseSha: M0 }); // the ordinary verdict
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('rejects a completion whose actual base is not the pinned base head (no record, ordinary run)', async () => {
+    const s = setup();
+    try {
+      await s.svc.request(1);
+      await waitFor(() => s.spawned.length === 1, 2000, 5);
+      await s.svc.requestStacked(2, 1);
+      await s.finish(0, ok(record()));
+      await waitFor(() => s.spawned.length === 2, 2000, 5);
+      await s.finish(1, ok(depGreen({ baseSha: M0 }))); // a green, but not on the pinned base
+      await waitFor(() => s.spawned.length === 3, 2000, 5);
+      expect(s.audit().some((l) => l.event === 'stacked-start-discarded' && l.reason === 'actual-base-mismatch')).toBe(true);
+      expect(s.audit().some((l) => l.event === 'stacked-start-provisional')).toBe(false);
+      expect(depRecords(s)).toHaveLength(0);
+      expect(s.spawned[2].input).toMatchObject({ pr: 2, baseSha: M0 });
+    } finally { s.svc.shutdown(); }
+  });
+});
+
+describe('stacked start: exact proof promotes; any failed proof falls back', () => {
+  it('promotes only after the base merged at live main and both trees match, through complete() with the exact provisional record', async () => {
+    const s = setup();
+    try {
+      await toProvisional(s);
+      const held = internals(s).stackProvisional.get(`2:${DEP_HEAD}`)!.record;
+      const completeSpy = vi.spyOn(s.svc as unknown as { complete: (...a: unknown[]) => unknown }, 'complete');
+      mergeBase(s);
+      await s.tickStacked();
+      await waitFor(() => s.handoffs.some((h) => h.record.pr === 2), 2000, 5);
+      const depCalls = completeSpy.mock.calls.filter((c) => (c[0] as LocalVerifyRecord).pr === 2);
+      expect(depCalls).toHaveLength(1);
+      expect(depCalls[0][0]).toBe(held); // the identical object, never a copy
+      expect(depRecords(s)).toHaveLength(1);
+      expect(depJournalLines(s)).toHaveLength(1);
+      expect(s.svc.getRecord(2, DEP_HEAD, 'main')).toMatchObject({ baseSha: BASE_HEAD, outcome: 'success' });
+      expect(internals(s).execIndex.has(executionKey(DEP_HEAD, BASE_HEAD))).toBe(true);
+      const h = s.handoffs.find((x) => x.record.pr === 2)!;
+      expect(h.ctx.stackedTreeProof).toMatchObject({ expectedBaseSha: M1, testedBaseSha: BASE_HEAD, testedTree: DEP_TREE, prospectiveTree: DEP_TREE });
+      expect(s.spawned).toHaveLength(2); // no second full run
+      expect(s.audit().some((l) => l.event === 'stacked-start-proven')).toBe(true);
+      expect(s.svc.stackedInfo()).toEqual([]);
+      expect((JSON.parse(fs.readFileSync(lvFile(s, 'stacked-provisional.json'), 'utf-8')) as { items: unknown[] }).items).toEqual([]);
+    } finally { s.svc.shutdown(); }
+  });
+
+  it.each([
+    { name: 'the prospective dependent tree differs', change: (s: S) => { s.world.prospectiveTree = sha('c'); }, reason: 'prospective-tree-differs' },
+    { name: 'the current main tree is not the base verified tree', change: (s: S) => { s.world.mainTree = sha('c'); }, reason: 'main-tree-differs' },
+    { name: 'the base merge is not confirmed at live main', change: (s: S) => { s.world.mergedBase = false; }, reason: 'base-merge-not-confirmed-at-main' },
+    { name: 'the dependent head moved', change: (s: S) => { s.world.views[2] = view({ headRefOid: sha('6') }); }, reason: 'dependent-head-moved-or-unreadable' },
+    { name: 'the base head moved', change: (s: S) => { s.world.views[1] = view({ headRefOid: sha('7') }); }, reason: 'base-head-moved-or-unreadable' },
+  ])('falls back to an ordinary verify when $name', async ({ change, reason }) => {
+    const s = setup();
+    try {
+      await toProvisional(s);
+      mergeBase(s);
+      change(s);
+      await s.tickStacked();
+      await waitFor(() => s.spawned.length === 3, 2000, 5);
+      expect(s.audit().some((l) => l.event === 'stacked-start-fallback' && l.reason === reason)).toBe(true);
+      expect(s.spawned[2].input).toMatchObject({ pr: 2, baseSha: M1 }); // an ordinary run on current main
+      expect(depRecords(s)).toHaveLength(0); // the provisional green never published a status
+      expect(s.handoffs.filter((x) => x.record.pr === 2)).toHaveLength(0);
+      expect(s.svc.stackedInfo()).toEqual([]);
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('a flagged union still needs its independent review after promotion: tree equality never stands in for it', async () => {
+    const s = setup();
+    try {
+      await s.svc.request(1);
+      await waitFor(() => s.spawned.length === 1, 2000, 5);
+      await s.svc.requestStacked(2, 1);
+      await s.finish(0, ok(record()));
+      await waitFor(() => s.spawned.length === 2, 2000, 5);
+      s.svc.setMergeHandoff(async (rec, ctx) => { s.handoffs.push({ record: rec, ctx }); return { acted: false, reason: 'handoff-not-eligible:held' }; });
+      // The child classified main→dependent head (the union) and found a protected path with no covering review.
+      await s.finish(1, ok(depGreen({ protectedPath: true })));
+      await waitFor(() => s.audit().some((l) => l.event === 'stacked-start-provisional'), 2000, 5);
+      mergeBase(s);
+      await s.tickStacked();
+      await waitFor(() => depRecords(s).length === 1, 2000, 5);
+      const promoted = depRecords(s)[0];
+      expect(promoted.protectedPath).toBe(true);
+      expect(promoted.independentReview).toBeUndefined();
+      // The existing gate still holds it: the status projection says it awaits the independent review.
+      expect(projectLocal({ repo: REPO, record: promoted, verifying: false, mainHealth: { state: 'healthy', mainHeadSha: M1 },
+        pr: { number: 2, headSha: DEP_HEAD, baseRefName: 'main', eligible: true, floor: 'local' } } as Parameters<typeof projectLocal>[0]))
+        .toMatchObject({ state: 'pending', reason: 'awaiting-independent-review' });
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('unstacks at the start when the base went red first: no stacked run, an ordinary verify instead', async () => {
+    const s = setup();
+    try {
+      await s.svc.request(1);
+      await waitFor(() => s.spawned.length === 1, 2000, 5);
+      await s.svc.requestStacked(2, 1);
+      await s.finish(0, ok(record({ outcome: 'failure', lanes: [{ ...lanes[0], passed: 2, failed: 1 }, lanes[1], lanes[2]] })));
+      await waitFor(() => s.spawned.length === 2, 2000, 5);
+      expect(s.audit().some((l) => l.event === 'stacked-start-fallback' && l.reason === 'base-not-green')).toBe(true);
+      expect(s.spawned[1].input).toMatchObject({ pr: 2, headSha: DEP_HEAD, baseSha: M0 });
+      expect(s.spawned[1].input).not.toHaveProperty('stackReviewBaseSha');
+      expect(s.svc.stackedInfo()).toEqual([]);
+      hidden(s);
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('falls back with an audit line when the base record is red while the dependent green is held', async () => {
+    const s = setup();
+    try {
+      await toProvisional(s);
+      const index = (s.svc as unknown as { index: Map<string, LocalVerifyRecord> }).index;
+      index.set(recordKey(REPO, 1, BASE_HEAD, 'main'), record({ outcome: 'failure', lanes: [{ ...lanes[0], passed: 2, failed: 1 }, lanes[1], lanes[2]] }));
+      await s.tickStacked();
+      await waitFor(() => s.spawned.length === 3, 2000, 5);
+      expect(s.audit().some((l) => l.event === 'stacked-start-fallback' && l.reason === 'base-red')).toBe(true);
+      expect(s.spawned[2].input).toMatchObject({ pr: 2, baseSha: M0 });
+      hidden(s);
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('never promotes a stale preview (first parent is old main, equal trees); promotes on the next one whose actual first parent is live main, though the PR row base still lags', async () => {
+    const s = setup();
+    try {
+      await toProvisional(s);
+      mergeBase(s);
+      let fresh = false;
+      // #4605: GitHub kept the preview on the old main for several reads, with the same tree. The PR row's
+      // baseRefOid lags too (M0), so only the preview's actual first parent against the live main read counts.
+      internals(s).seams.prospectiveMergeTree = async (pr) => (pr !== 2 ? null : {
+        state: 'OPEN', baseRefName: 'main', baseSha: M0, headSha: DEP_HEAD, mergeable: 'MERGEABLE',
+        commitSha: fresh ? sha('f') : sha('8'), parents: [fresh ? M1 : M0, DEP_HEAD], tree: DEP_TREE,
+      });
+      for (let i = 0; i < 3; i++) await s.tickStacked();
+      expect(s.audit().some((l) => l.event === 'stacked-start-pending' && l.reason === 'prospective-merge-not-ready')).toBe(true);
+      expect(s.audit().some((l) => l.event === 'stacked-start-preview-stale' && l.previewFirstParent === M0 && l.liveMain === M1)).toBe(true);
+      expect(s.audit().some((l) => l.event === 'stacked-start-proven')).toBe(false);
+      hidden(s);
+      fresh = true;
+      await s.tickStacked();
+      await waitFor(() => s.handoffs.some((h) => h.record.pr === 2), 2000, 5);
+      expect(s.handoffs.find((h) => h.record.pr === 2)!.ctx.stackedTreeProof)
+        .toMatchObject({ expectedBaseSha: M1, testedBaseSha: BASE_HEAD, potentialMergeCommitSha: sha('f') });
+      expect(depRecords(s)).toHaveLength(1);
+      expect(s.spawned).toHaveLength(2); // no second full run
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('waits a bounded number of ticks for GitHub to compute the prospective merge, then falls back', async () => {
+    const s = setup();
+    try {
+      await toProvisional(s);
+      mergeBase(s);
+      s.world.prospectiveReady = false;
+      await s.tickStacked();
+      expect(s.audit().some((l) => l.event === 'stacked-start-pending' && l.reason === 'prospective-merge-not-ready')).toBe(true);
+      expect(s.spawned).toHaveLength(2);
+      for (let i = 0; i < 12 && s.spawned.length === 2; i++) await s.tickStacked();
+      await waitFor(() => s.spawned.length === 3, 2000, 5);
+      expect(s.audit().some((l) => l.event === 'stacked-start-fallback' && l.reason === 'prospective-merge-unavailable')).toBe(true);
+      expect(depRecords(s)).toHaveLength(0);
+    } finally { s.svc.shutdown(); }
+  });
+});
+
+describe('stacked start: restart', () => {
+  it('the durable provisional green survives a restart unindexed and is re-proved (no re-run), never indexed first', async () => {
+    const s = setup();
+    await toProvisional(s);
+    s.svc.shutdown();
+    const intents = JSON.parse(fs.readFileSync(lvFile(s, 'stacked-intents.json'), 'utf-8')) as { intents: Array<Record<string, unknown>> };
+    expect(intents.intents).toEqual([expect.objectContaining({ pr: 2, basePr: 1, headSha: DEP_HEAD, baseHeadSha: BASE_HEAD, observedMainSha: M0 })]);
+    const r = setup({ stateDir: s.stateDir });
+    try {
+      r.svc.setMergeHandoff(async (rec, ctx) => { r.handoffs.push({ record: rec, ctx }); return { acted: false, reason: 'handoff-not-eligible:held' }; });
+      await r.svc.boot();
+      await r.flush();
+      hidden(r);
+      expect(r.svc.stackedInfo()).toEqual([expect.objectContaining({ pr: 2, basePr: 1, provisional: true })]);
+      expect(r.audit().some((l) => l.event === 'stacked-start-provisional-restored')).toBe(true);
+      expect(r.audit().some((l) => l.event === 'stacked-start-fallback')).toBe(false);
+      expect(await r.svc.request(2)).toEqual({ ok: true, status: 'stacked-pending' });
+      expect(r.spawned).toHaveLength(0);
+      await r.tickStacked(); // base still open: waits, still hidden
+      hidden(r);
+      mergeBase(r);
+      await r.tickStacked();
+      await waitFor(() => r.svc.getRecord(2, DEP_HEAD, 'main') !== null, 2000, 5);
+      expect(r.svc.getRecord(2, DEP_HEAD, 'main')).toMatchObject({ baseSha: BASE_HEAD, mergeTree: DEP_TREE });
+      expect(r.records.filter((x) => x.pr === 2)).toHaveLength(1);
+      expect(r.spawned).toHaveLength(0); // the valid proof was not re-run
+    } finally { r.svc.shutdown(); }
+  });
+
+  it('a restart after the base merged but before promotion promotes on the retained base green (rebuildIndex leaves the merged base out), no re-run', async () => {
+    const s = setup();
+    await toProvisional(s);
+    // The base's exact green was copied onto the open stack when it was recorded, before any merge.
+    const saved = JSON.parse(fs.readFileSync(lvFile(s, 'stacked-intents.json'), 'utf-8')) as { intents: Array<Record<string, unknown>> };
+    expect(saved.intents[0]).toMatchObject({ basePr: 1, baseHeadSha: BASE_HEAD, baseGreen: { testedBaseSha: M0, mergeTree: BASE_TREE, verifierVersion: '1.0.0' } });
+    expect(s.audit().some((l) => l.event === 'stacked-start-base-green-retained' && l.basePr === 1)).toBe(true);
+    s.svc.shutdown();
+    // The base merges while the server is down: the rebuilt index has no record for the closed base PR.
+    const r = setup({ stateDir: s.stateDir });
+    mergeBase(r);
+    try {
+      r.svc.setMergeHandoff(async (rec, ctx) => { r.handoffs.push({ record: rec, ctx }); return { acted: false, reason: 'handoff-not-eligible:held' }; });
+      await r.svc.boot();
+      await r.flush();
+      expect(r.svc.getRecord(1, BASE_HEAD, 'main')).toBeNull();
+      hidden(r);
+      await r.tickStacked();
+      await waitFor(() => r.svc.getRecord(2, DEP_HEAD, 'main') !== null, 2000, 5);
+      expect(r.svc.getRecord(2, DEP_HEAD, 'main')).toMatchObject({ baseSha: BASE_HEAD, mergeTree: DEP_TREE });
+      expect(r.spawned).toHaveLength(0); // the valid dependent was not re-run
+      expect(r.audit().some((l) => l.event === 'stacked-start-fallback')).toBe(false);
+    } finally { r.svc.shutdown(); }
+  });
+
+  it('a failed write of the retained base green is not claimed: the next call retries it, and the copy then survives a restart', async () => {
+    const s = setup();
+    expect(await s.svc.request(1)).toMatchObject({ ok: true, status: 'queued' });
+    await waitFor(() => s.spawned.length === 1, 2000, 5);
+    expect(await s.svc.requestStacked(2, 1)).toMatchObject({ ok: true, status: 'queued' });
+    const memIntents = () => [...(s.svc as unknown as { stackIntents: Map<string, { baseGreen?: unknown }> }).stackIntents.values()];
+    const savedCopy = () => (JSON.parse(fs.readFileSync(lvFile(s, 'stacked-intents.json'), 'utf-8')) as { intents: Array<{ baseGreen?: unknown }> }).intents[0].baseGreen;
+    const realRename = fs.renameSync;
+    let fail = true;
+    const spy = vi.spyOn(fs, 'renameSync').mockImplementation(((from: fs.PathLike, to: fs.PathLike) => {
+      if (fail && String(to).endsWith('stacked-intents.json')) throw new Error('disk full (test)');
+      return realRename.call(fs, from, to);
+    }) as typeof fs.renameSync);
+    try {
+      await s.finish(0, ok(record()));
+      await waitFor(() => s.spawned.length === 2, 2000, 5);
+      expect(s.audit().some((l) => l.event === 'stacked-start-persist-failed' && l.file === 'intents')).toBe(true);
+      expect(s.audit().some((l) => l.event === 'stacked-start-base-green-retained')).toBe(false);
+      // Neither memory nor the file holds a copy, so the next call is not skipped.
+      expect(memIntents()[0].baseGreen).toBeUndefined();
+      expect(savedCopy()).toBeUndefined();
+      fail = false;
+    } finally { spy.mockRestore(); }
+    // The next call (an index hit) retries the write, and now it lands.
+    expect((s.svc as unknown as { stackBaseGreen(p: number, h: string): unknown }).stackBaseGreen(1, BASE_HEAD)).toEqual({ outcome: 'success', mergeTree: BASE_TREE });
+    expect(savedCopy()).toMatchObject({ testedBaseSha: M0, mergeTree: BASE_TREE, verifierVersion: '1.0.0', policyHash: computePolicyHash() });
+    expect(s.audit().some((l) => l.event === 'stacked-start-base-green-retained' && l.basePr === 1)).toBe(true);
+    s.svc.setMergeHandoff(async (rec, ctx) => { s.handoffs.push({ record: rec, ctx }); return { acted: false, reason: 'handoff-not-eligible:held' }; });
+    await s.finish(1, ok(depGreen()));
+    await waitFor(() => s.audit().some((l) => l.event === 'stacked-start-provisional'), 2000, 5);
+    s.svc.shutdown();
+    // The base merges while the server is down; the retried copy is what the restart promotes on.
+    const r = setup({ stateDir: s.stateDir });
+    mergeBase(r);
+    try {
+      r.svc.setMergeHandoff(async (rec, ctx) => { r.handoffs.push({ record: rec, ctx }); return { acted: false, reason: 'handoff-not-eligible:held' }; });
+      await r.svc.boot();
+      await r.flush();
+      expect(r.svc.getRecord(1, BASE_HEAD, 'main')).toBeNull();
+      await r.tickStacked();
+      await waitFor(() => r.svc.getRecord(2, DEP_HEAD, 'main') !== null, 2000, 5);
+      expect(r.spawned).toHaveLength(0);
+      expect(r.audit().some((l) => l.event === 'stacked-start-fallback')).toBe(false);
+    } finally { r.svc.shutdown(); }
+  });
+
+  it('a later accepted exact green with a different main, tested tree or policy replaces the first copy, and the restart uses it', async () => {
+    const OLD_POLICY = sha('0');
+    const M2 = sha('6');
+    const TREE2 = sha('7');
+    for (const variant of ['main-and-tree', 'policy'] as const) {
+      const s = setup();
+      await toProvisional(s);
+      const savedCopy = () => (JSON.parse(fs.readFileSync(lvFile(s, 'stacked-intents.json'), 'utf-8')) as { intents: Array<{ baseGreen?: Record<string, unknown> }> }).intents[0].baseGreen;
+      expect(savedCopy()).toMatchObject({ testedBaseSha: M0, mergeTree: BASE_TREE });
+      let expectTree = BASE_TREE;
+      if (variant === 'main-and-tree') {
+        // A later accepted exact green for the same base head, on a newer main with a different tree.
+        const later = record({ baseSha: M2, mergeTree: TREE2, finishedAt: '2026-10-21T11:20:00.000Z' });
+        (s.svc as unknown as { index: Map<string, LocalVerifyRecord> }).index.set(recordKey(REPO, 1, BASE_HEAD, 'main'), later);
+        expect((s.svc as unknown as { stackBaseGreen(p: number, h: string): unknown }).stackBaseGreen(1, BASE_HEAD)).toEqual({ outcome: 'success', mergeTree: TREE2 });
+        expect(savedCopy()).toMatchObject({ testedBaseSha: M2, mergeTree: TREE2, finishedAt: '2026-10-21T11:20:00.000Z' });
+        expectTree = TREE2;
+        s.svc.shutdown();
+      } else {
+        // The first copy was taken under an older policy; the current exact green (same head) replaces it.
+        s.svc.shutdown();
+        const f = lvFile(s, 'stacked-intents.json');
+        const o = JSON.parse(fs.readFileSync(f, 'utf-8')) as { intents: Array<{ baseGreen: Record<string, unknown> }> };
+        o.intents[0].baseGreen.policyHash = OLD_POLICY;
+        fs.writeFileSync(f, JSON.stringify(o));
+        const m = setup({ stateDir: s.stateDir });
+        try {
+          await m.svc.boot();
+          await m.flush();
+          expect((m.svc as unknown as { stackBaseGreen(p: number, h: string): unknown }).stackBaseGreen(1, BASE_HEAD)).toEqual({ outcome: 'success', mergeTree: BASE_TREE });
+          expect(savedCopy()).toMatchObject({ testedBaseSha: M0, mergeTree: BASE_TREE, policyHash: computePolicyHash() });
+          expect(m.audit().some((l) => l.event === 'stacked-start-base-green-retained' && l.replaced === 1)).toBe(true);
+        } finally { m.svc.shutdown(); }
+      }
+      // Restart after the base merged: main's tree is the LATER verified tree, so only the replaced copy proves it.
+      const r = setup({ stateDir: s.stateDir });
+      mergeBase(r);
+      r.world.mainTree = expectTree;
+      try {
+        r.svc.setMergeHandoff(async (rec, ctx) => { r.handoffs.push({ record: rec, ctx }); return { acted: false, reason: 'handoff-not-eligible:held' }; });
+        await r.svc.boot();
+        await r.flush();
+        expect(r.svc.getRecord(1, BASE_HEAD, 'main')).toBeNull();
+        await r.tickStacked();
+        await waitFor(() => r.svc.getRecord(2, DEP_HEAD, 'main') !== null, 2000, 5);
+        expect(r.spawned).toHaveLength(0);
+        expect(r.audit().some((l) => l.event === 'stacked-start-main-tree-differs')).toBe(false);
+        expect(r.audit().some((l) => l.event === 'stacked-start-fallback')).toBe(false);
+      } finally { r.svc.shutdown(); }
+    }
+  });
+
+  it('the same order without a retained base green (missing or for another verifier) falls back to an ordinary verify, never promoted', async () => {
+    for (const change of ['drop', 'other-verifier'] as const) {
+      const s = setup();
+      await toProvisional(s);
+      s.svc.shutdown();
+      const f = lvFile(s, 'stacked-intents.json');
+      const o = JSON.parse(fs.readFileSync(f, 'utf-8')) as { intents: Array<Record<string, unknown> & { baseGreen?: Record<string, unknown> }> };
+      if (change === 'drop') delete o.intents[0].baseGreen;
+      else o.intents[0].baseGreen!.verifierVersion = '0.9.0';
+      fs.writeFileSync(f, JSON.stringify(o));
+      const r = setup({ stateDir: s.stateDir });
+      mergeBase(r);
+      try {
+        await r.svc.boot();
+        await r.tickStacked();
+        await waitFor(() => r.spawned.some((x) => x.input?.pr === 2), 2000, 5);
+        expect(r.spawned.find((x) => x.input?.pr === 2)!.input).toMatchObject({ baseSha: M1 });
+        expect(r.audit().some((l) => l.event === 'stacked-start-fallback' && l.reason === 'base-not-verified-green')).toBe(true);
+        hidden(r);
+      } finally { r.svc.shutdown(); }
+    }
+  });
+
+  it('a restored provisional green whose proof then fails takes the ordinary path, never credited', async () => {
+    const s = setup();
+    await toProvisional(s);
+    s.svc.shutdown();
+    const r = setup({ stateDir: s.stateDir });
+    try {
+      await r.svc.boot();
+      mergeBase(r);
+      r.world.mainTree = sha('c'); // a third change landed: main's tree is not the base's verified tree
+      await r.tickStacked();
+      await waitFor(() => r.spawned.some((x) => x.input?.pr === 2), 2000, 5);
+      expect(r.spawned.find((x) => x.input?.pr === 2)!.input).toMatchObject({ baseSha: M1 });
+      hidden(r);
+      expect(r.svc.stackedInfo()).toEqual([]);
+    } finally { r.svc.shutdown(); }
+  });
+
+  it('a dependent still queued at restart stays stacked on its pins, so its later green is provisional too', async () => {
+    const s = setup();
+    await s.svc.request(1);
+    await waitFor(() => s.spawned.length === 1, 2000, 5);
+    await s.svc.requestStacked(2, 1);
+    s.svc.shutdown();
+    const saved = JSON.parse(fs.readFileSync(path.join(s.stateDir, 'state', 'local-verify', 'queue.json'), 'utf-8')) as { entries: Array<{ pr: number; baseSha: string; stack?: unknown }> };
+    expect(saved.entries.find((e) => e.pr === 2)).toMatchObject({ baseSha: BASE_HEAD, stack: { basePr: 1, baseHeadSha: BASE_HEAD, observedMainSha: M0 } });
+    const r = setup({ stateDir: s.stateDir });
+    try {
+      await r.svc.boot();
+      await r.flush();
+      expect(queued(r).find((e) => e.pr === 2)).toMatchObject({ baseSha: BASE_HEAD, stack: { basePr: 1, baseHeadSha: BASE_HEAD, observedMainSha: M0 } });
+      expect(r.svc.stackedInfo()).toEqual([expect.objectContaining({ pr: 2, basePr: 1, provisional: false })]);
+      expect(r.svc.snapshot().queue.find((e) => e.pr === 2)).toMatchObject({ baseSha: BASE_HEAD });
+      expect(r.audit().some((l) => l.event === 'stacked-start-fallback')).toBe(false);
+    } finally { r.svc.shutdown(); }
+  });
+
+  it('an interrupted stacked run past its retries is never recorded as an error at the base head; it falls back', async () => {
+    const s = setup();
+    await s.svc.request(1);
+    await waitFor(() => s.spawned.length === 1, 2000, 5);
+    await s.svc.requestStacked(2, 1);
+    await s.finish(0, ok(record()));
+    await waitFor(() => s.spawned.length === 2, 2000, 5);
+    // The server dies mid-run (no clean shutdown): the queue file still marks the stacked entry in flight.
+    const q = JSON.parse(fs.readFileSync(lvFile(s, 'queue.json'), 'utf-8')) as { entries: Array<Record<string, unknown>> };
+    const dep = q.entries.find((e) => e.pr === 2)!;
+    expect(dep).toMatchObject({ inFlight: true, baseSha: BASE_HEAD, stack: { basePr: 1, baseHeadSha: BASE_HEAD, observedMainSha: M0 } });
+    dep.errorRetries = 99;
+    fs.writeFileSync(lvFile(s, 'queue.json'), JSON.stringify(q));
+    const r = setup({ stateDir: s.stateDir });
+    try {
+      await r.svc.boot();
+      await waitFor(() => r.audit().some((l) => l.event === 'stacked-start-discarded' && l.reason === 'restart-retries-exhausted'), 2000, 5);
+      expect(depJournalLines(r)).toHaveLength(0);
+      expect(r.records.filter((x) => x.pr === 2)).toHaveLength(0);
+      await waitFor(() => r.spawned.some((x) => x.input?.pr === 2) || r.svc.snapshot().queue.some((e) => e.pr === 2 && !e.stack), 2000, 5);
+      expect(r.svc.stackedInfo()).toEqual([]);
+    } finally { r.svc.shutdown(); s.svc.shutdown(); }
+  });
+
+  it('an interrupted stacked run within its retries keeps its binding and re-runs on the pinned base head', async () => {
+    const s = setup();
+    await s.svc.request(1);
+    await waitFor(() => s.spawned.length === 1, 2000, 5);
+    await s.svc.requestStacked(2, 1);
+    await s.finish(0, ok(record()));
+    await waitFor(() => s.spawned.length === 2, 2000, 5);
+    const r = setup({ stateDir: s.stateDir });
+    try {
+      await r.svc.boot();
+      // Boot restores the interrupted entry with its binding (one error retry used) and starts nothing itself.
+      expect(r.audit().some((l) => l.event === 'queue-restore-unclean' && l.pr === 2)).toBe(true);
+      expect(queued(r).find((e) => e.pr === 2)).toMatchObject({ baseSha: BASE_HEAD, stack: { basePr: 1, baseHeadSha: BASE_HEAD, observedMainSha: M0 } });
+      expect(r.svc.stackedInfo()).toEqual([expect.objectContaining({ pr: 2, basePr: 1, provisional: false })]);
+      // The production tick is what pumps the restored queue: it re-reads the pins and starts the run.
+      await r.svc.tick();
+      await waitFor(() => r.spawned.some((x) => x.input?.pr === 2), 2000, 5);
+      expect(r.spawned.find((x) => x.input?.pr === 2)!.input).toMatchObject({ headSha: DEP_HEAD, baseSha: BASE_HEAD });
+      expect(r.svc.stackedInfo()).toEqual([expect.objectContaining({ pr: 2, provisional: false })]);
+      expect(depJournalLines(r)).toHaveLength(0);
+    } finally { r.svc.shutdown(); s.svc.shutdown(); }
+  });
+});
+
+// ---- fix pass 5 (Small Failures' non-author review of 9c5ba534): a stack that ends never strands its dependent ----
+
+const owedFile = (s: { stateDir: string }) => ((JSON.parse(fs.readFileSync(lvFile(s, 'stacked-intents.json'), 'utf-8')) as { owed?: Array<Record<string, unknown>> }).owed ?? []);
+const fallbackAsks = (s: { audit(): Array<Record<string, unknown>> }) => s.audit().filter((l) => l.event === 'stacked-start-fallback-requested' && l.pr === 2);
+
+describe('stacked start: a refused fallback stays owed until the dependent is queued (review bug 1, item 9)', () => {
+  it.each([
+    { code: 'pr-unreadable' as const, name: 'one failed GitHub read' },
+    { code: 'queue-full' as const, name: 'a full queue' },
+  ])('a fallback refused by $name leaves the dependent owed on disk, waits, retries from the tick and ends queued', async ({ code }) => {
+    const s = setup();
+    try {
+      await toProvisional(s);
+      mergeBase(s);
+      s.world.mainTree = sha('c'); // the proof fails: main is not the base's verified tree
+      const refusal: RequestResult = { ok: false, code };
+      const spy = vi.spyOn(s.svc, 'request').mockResolvedValueOnce(refusal).mockResolvedValueOnce(refusal);
+      await s.tickStacked();
+      await waitFor(() => fallbackAsks(s).length === 1, 2000, 5);
+      expect(fallbackAsks(s)[0]).toMatchObject({ result: code, tries: 1 });
+      // Neither stacked nor queued, but owed: in memory, on the read surface and on disk.
+      expect(s.svc.stackedInfo()).toEqual([]);
+      expect(s.svc.snapshot().queue.some((e) => e.pr === 2)).toBe(false);
+      expect(s.svc.stackedFallbacksOwed()).toEqual([expect.objectContaining({ pr: 2, headSha: DEP_HEAD, reason: 'main-tree-differs', tries: 1 })]);
+      expect(owedFile(s)).toEqual([expect.objectContaining({ pr: 2, headSha: DEP_HEAD, reason: 'main-tree-differs' })]);
+      expect(s.spawned).toHaveLength(2);
+      // Before the wait is over a tick asks nothing.
+      await s.tickStacked();
+      expect(fallbackAsks(s)).toHaveLength(1);
+      // First retry: refused again, still owed, the wait doubles.
+      s.advance(STACKED_START_LIMITS.fallbackRetryMs);
+      await s.tickStacked();
+      expect(fallbackAsks(s)).toHaveLength(2);
+      expect(s.svc.stackedFallbacksOwed()).toEqual([expect.objectContaining({ pr: 2, tries: 2 })]);
+      s.advance(STACKED_START_LIMITS.fallbackRetryMs);
+      await s.tickStacked();
+      expect(fallbackAsks(s)).toHaveLength(2); // 30 s after a second refusal is too early
+      // Second retry: the real request is accepted, and the row leaves memory and the file.
+      s.advance(STACKED_START_LIMITS.fallbackRetryMs);
+      await s.tickStacked();
+      await waitFor(() => s.spawned.length === 3, 2000, 5);
+      expect(spy).toHaveBeenCalledTimes(3);
+      expect(fallbackAsks(s)[2]).toMatchObject({ result: 'queued', tries: 3 });
+      expect(s.spawned[2].input).toMatchObject({ pr: 2, headSha: DEP_HEAD, baseSha: M1 }); // an ordinary run on current main
+      expect(s.spawned[2].input).not.toHaveProperty('stackReviewBaseSha');
+      expect(s.svc.stackedFallbacksOwed()).toEqual([]);
+      expect(owedFile(s)).toEqual([]);
+      expect(depRecords(s)).toHaveLength(0);
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('an owed fallback survives a restart: the next boot asks for the ordinary verify', async () => {
+    const s = setup();
+    await toProvisional(s);
+    mergeBase(s);
+    s.world.mainTree = sha('c');
+    vi.spyOn(s.svc, 'request').mockResolvedValue({ ok: false, code: 'pr-unreadable' });
+    await s.tickStacked();
+    await waitFor(() => fallbackAsks(s).length === 1, 2000, 5);
+    s.svc.shutdown();
+    expect(owedFile(s)).toEqual([expect.objectContaining({ pr: 2, headSha: DEP_HEAD })]);
+    const r = setup({ stateDir: s.stateDir });
+    mergeBase(r);
+    try {
+      await r.svc.boot();
+      await waitFor(() => fallbackAsks(r).length === 2, 2000, 5);
+      expect(r.audit().some((l) => l.event === 'stacked-start-fallback-owed-restored' && l.pr === 2)).toBe(true);
+      expect(fallbackAsks(r)[1]).toMatchObject({ result: 'queued' });
+      // Queued or already started: an ordinary entry on current main, with no stack.
+      await waitFor(() => r.spawned.some((x) => x.input?.pr === 2) || queued(r).some((e) => e.pr === 2), 2000, 5);
+      const started = r.spawned.find((x) => x.input?.pr === 2)?.input ?? null;
+      const waiting = queued(r).find((e) => e.pr === 2) ?? null;
+      expect(started ?? waiting).toMatchObject({ baseSha: M1 });
+      expect(started ? 'stackReviewBaseSha' in started : waiting?.stack !== undefined).toBe(false);
+      expect(r.svc.stackedFallbacksOwed()).toEqual([]);
+      expect(owedFile(r)).toEqual([]);
+      expect(r.svc.stackedInfo()).toEqual([]);
+    } finally { r.svc.shutdown(); }
+  });
+
+  it('a final refusal (the dependent closed) settles the owed fallback: no retry, nothing left on disk', async () => {
+    const s = setup();
+    try {
+      await toProvisional(s);
+      mergeBase(s);
+      s.world.mainTree = sha('c');
+      s.world.open[2] = false; // the dependent was closed while its green was held
+      await s.tickStacked();
+      await waitFor(() => fallbackAsks(s).length === 1, 2000, 5);
+      expect(fallbackAsks(s)[0]).toMatchObject({ result: 'pr-closed' });
+      expect(s.svc.stackedFallbacksOwed()).toEqual([]);
+      expect(owedFile(s)).toEqual([]);
+      s.advance(STACKED_START_LIMITS.fallbackRetryMaxMs);
+      await s.tickStacked();
+      expect(fallbackAsks(s)).toHaveLength(1);
+      expect(s.spawned).toHaveLength(2);
+    } finally { s.svc.shutdown(); }
+  });
+});
+
+describe('stacked start: review bugs 2 to 4', () => {
+  it('a promotion that complete() refuses falls back to an ordinary verify and frees the merge hold (bug 2)', async () => {
+    const s = setup();
+    try {
+      await toProvisional(s);
+      mergeBase(s);
+      const completeSpy = vi.spyOn(s.svc as unknown as { complete: (...a: unknown[]) => unknown }, 'complete').mockReturnValueOnce(null);
+      await s.tickStacked();
+      await waitFor(() => s.spawned.length === 3, 2000, 5);
+      expect(completeSpy.mock.calls.filter((c) => (c[0] as LocalVerifyRecord).pr === 2)).toHaveLength(1);
+      expect(s.audit().some((l) => l.event === 'stacked-start-fallback' && l.reason === 'promotion-refused')).toBe(true);
+      expect(fallbackAsks(s)[0]).toMatchObject({ result: 'queued' });
+      expect(s.spawned[2].input).toMatchObject({ pr: 2, headSha: DEP_HEAD, baseSha: M1 });
+      expect(s.spawned[2].input).not.toHaveProperty('stackReviewBaseSha');
+      expect((s.svc as unknown as { mergeHold: unknown }).mergeHold).toBeNull();
+      expect(s.svc.stackedInfo()).toEqual([]);
+      expect(s.svc.stackedFallbacksOwed()).toEqual([]);
+      hidden(s); // the refused record was never published
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('a repeated stackOnPr after a new push answers for the new head, never stacked-pending for the old one (bug 3)', async () => {
+    const s = setup();
+    try {
+      await toProvisional(s);
+      expect(await s.svc.requestStacked(2, 1)).toEqual({ ok: true, status: 'stacked-pending' }); // same head: the held green
+      const NEW_HEAD = sha('6');
+      s.world.views[2] = view({ headRefOid: NEW_HEAD }); // pushed while the green for DEP_HEAD is held
+      const answer = await s.svc.requestStacked(2, 1);
+      expect(answer).not.toEqual({ ok: true, status: 'stacked-pending' });
+      expect(answer).toMatchObject({ ok: true, status: 'queued' }); // the new head's own ordinary verify
+      expect(s.audit().some((l) => l.event === 'stacked-start-repeat-new-head' && l.stackedHead === DEP_HEAD && l.liveHead === NEW_HEAD)).toBe(true);
+      expect(s.audit().some((l) => l.event === 'stacked-start-dropped' && l.reason === 'dependent-head-moved')).toBe(true);
+      await waitFor(() => s.spawned.length === 3, 2000, 5);
+      expect(s.spawned[2].input).toMatchObject({ pr: 2, headSha: NEW_HEAD, baseSha: M0 });
+      expect(s.spawned[2].input).not.toHaveProperty('stackReviewBaseSha');
+      expect(s.svc.stackedInfo()).toEqual([]);
+      expect(s.svc.stackedFallbacksOwed()).toEqual([]);
+      expect((JSON.parse(fs.readFileSync(lvFile(s, 'stacked-provisional.json'), 'utf-8')) as { items: unknown[] }).items).toEqual([]);
+      expect(depRecords(s)).toHaveLength(0); // the old head's held green was never published
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('a repeated stackOnPr after a new push, while the old head is still queued stacked, replaces that entry with the new head (bug 3)', async () => {
+    const s = setup();
+    try {
+      await s.svc.request(1);
+      await waitFor(() => s.spawned.length === 1, 2000, 5);
+      expect(await s.svc.requestStacked(2, 1)).toMatchObject({ ok: true, status: 'queued' });
+      const NEW_HEAD = sha('6');
+      s.world.views[2] = view({ headRefOid: NEW_HEAD });
+      expect(await s.svc.requestStacked(2, 1)).toMatchObject({ ok: true, status: 'queued' });
+      expect(queued(s).filter((e) => e.pr === 2)).toHaveLength(1);
+      expect(queued(s).find((e) => e.pr === 2)).toMatchObject({ baseSha: M0 }); // ordinary, on live main
+      expect(queued(s).find((e) => e.pr === 2)?.stack).toBeUndefined();
+      expect(s.svc.stackedInfo()).toEqual([]);
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('refuses at admission a dependent that does not contain the base head: no intent, no queue entry, no lane spent (bug 4)', async () => {
+    const s = setup();
+    try {
+      await s.svc.request(1);
+      await waitFor(() => s.spawned.length === 1, 2000, 5);
+      const asked: Array<[string, string]> = [];
+      // Main is in the base head, but the base head is not in the dependent head.
+      internals(s).seams.isAncestor = async (a, d) => { asked.push([a, d]); return !(a === BASE_HEAD && d === DEP_HEAD); };
+      expect(await s.svc.requestStacked(2, 1)).toEqual({ ok: false, code: 'stack-dependent-not-on-base' });
+      expect(statusForResult({ ok: false, code: 'stack-dependent-not-on-base' })).toBe(409);
+      expect(asked).toEqual([[M0, BASE_HEAD], [BASE_HEAD, DEP_HEAD]]);
+      expect(s.audit().some((l) => l.event === 'stacked-start-refused' && l.reason === 'dependent-not-on-base')).toBe(true);
+      expect(s.svc.snapshot().queue.some((e) => e.pr === 2)).toBe(false);
+      expect(s.svc.stackedInfo()).toEqual([]);
+      expect(fs.existsSync(lvFile(s, 'stacked-intents.json'))).toBe(false);
+      // The caller's ordinary request still works.
+      expect(await s.svc.request(2)).toMatchObject({ ok: true, status: 'queued' });
+      expect(queued(s).find((e) => e.pr === 2)).toMatchObject({ baseSha: M0 });
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('admits when the dependent contains the base head', async () => {
+    const s = setup();
+    try {
+      await s.svc.request(1);
+      await waitFor(() => s.spawned.length === 1, 2000, 5);
+      internals(s).seams.isAncestor = async () => true;
+      expect(await s.svc.requestStacked(2, 1)).toMatchObject({ ok: true, status: 'queued' });
+      expect(s.audit().some((l) => l.event === 'stacked-start-ancestry-unknown')).toBe(false);
+    } finally { s.svc.shutdown(); }
+  });
+});
+
+describe('stacked start: review items 5 and 9', () => {
+  it('the merge re-offer and the stranded-green rescan never find a provisional green, before or after a restart (item 5)', async () => {
+    const s = setup();
+    await toProvisional(s);
+    const lists = (x: S) => x.svc as unknown as {
+      strandedGreens: Map<number, LocalVerifyRecord>; strandedRetry: LocalVerifyRecord[]; restoreStranded(): void; reofferStranded(): void;
+    };
+    for (let i = 0; i < 3; i++) { lists(s).restoreStranded(); lists(s).reofferStranded(); }
+    expect(lists(s).strandedGreens.has(2)).toBe(false);
+    expect(lists(s).strandedRetry.some((r) => r.pr === 2)).toBe(false);
+    expect(s.audit().some((l) => l.event === 'merge-handoff-reoffer' && l.pr === 2)).toBe(false);
+    hidden(s);
+    s.svc.shutdown();
+    // Boot runs the rescan itself (restoreStranded after rebuildIndex): still nothing to re-offer.
+    const r = setup({ stateDir: s.stateDir });
+    try {
+      r.svc.setMergeHandoff(async (rec, ctx) => { r.handoffs.push({ record: rec, ctx }); return { acted: false, reason: 'handoff-not-eligible:held' }; });
+      await r.svc.boot();
+      await r.flush();
+      for (let i = 0; i < 3; i++) { lists(r).restoreStranded(); lists(r).reofferStranded(); }
+      expect(lists(r).strandedGreens.has(2)).toBe(false);
+      expect(lists(r).strandedRetry.some((x) => x.pr === 2)).toBe(false);
+      expect(r.audit().some((l) => l.event === 'merge-handoff-reoffer' && l.pr === 2)).toBe(false);
+      expect(r.handoffs.filter((h) => h.record.pr === 2)).toHaveLength(0);
+      hidden(r);
+      expect(r.svc.stackedInfo()).toEqual([expect.objectContaining({ pr: 2, provisional: true })]);
+    } finally { r.svc.shutdown(); }
+  });
+
+  it.each([
+    { name: 'the base is closed unmerged', change: (s: S) => { s.world.open[1] = false; }, reason: 'base-merge-not-confirmed-at-main' },
+    { name: 'the base head moves while the base is still open', change: (s: S) => { s.world.views[1] = view({ headRefOid: sha('7') }); }, reason: 'base-head-moved-or-unreadable' },
+  ])('dependent green held first, then $name: back to an ordinary verify, with the audit lines (item 9)', async ({ change, reason }) => {
+    const s = setup();
+    try {
+      await toProvisional(s);
+      change(s);
+      await s.tickStacked();
+      await waitFor(() => s.spawned.length === 3, 2000, 5);
+      expect(s.audit().some((l) => l.event === 'stacked-start-dropped' && l.pr === 2 && l.reason === reason)).toBe(true);
+      expect(s.audit().some((l) => l.event === 'stacked-start-fallback' && l.pr === 2 && l.reason === reason)).toBe(true);
+      expect(fallbackAsks(s)[0]).toMatchObject({ result: 'queued' });
+      expect(s.spawned[2].input).toMatchObject({ pr: 2, headSha: DEP_HEAD, baseSha: M0 }); // main never moved
+      expect(s.spawned[2].input).not.toHaveProperty('stackReviewBaseSha');
+      expect(depRecords(s)).toHaveLength(0);
+      expect(s.handoffs.filter((h) => h.record.pr === 2)).toHaveLength(0);
+      expect(s.svc.stackedInfo()).toEqual([]);
+      expect(s.svc.stackedFallbacksOwed()).toEqual([]);
+    } finally { s.svc.shutdown(); }
+  });
+});

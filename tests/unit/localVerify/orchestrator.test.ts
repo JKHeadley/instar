@@ -247,7 +247,8 @@ function fake(o: FakeOpts = {}) {
       if (key === 'lint') return r(o.lintStatus ?? 0);
       if (key === 'build') return r(0);
       const out = args.find((a) => a.startsWith('--outputFile='))!.slice('--outputFile='.length);
-      const lane = key as 'unit' | 'integration' | 'e2e';
+      const cfg = args[args.indexOf('--config') + 1];
+      const lane = cfg === 'vitest.config.ts' ? 'unit' : cfg.includes('integration') ? 'integration' : 'e2e';
       if (o.hang?.includes(lane) && opts.signal) {
         const sig = opts.signal;
         await new Promise<void>((res) => { if (sig.aborted) res(); else sig.addEventListener('abort', () => res(), { once: true }); });
@@ -408,6 +409,50 @@ describe('runVerify — happy path', () => {
       expect(s.deadlineKilled).toBe(false);
     }
     expect(steps.map((s) => s.step)).toEqual(expect.arrayContaining(['npm-ci', 'build-lint', 'unit', ...Array.from({ length: LOCAL_VERIFY_LIMITS.integrationShards }, (_, k) => `integration-${k + 1}`), ...Array.from({ length: E2E_N }, (_, k) => `e2e-${k + 1}`)]));
+  });
+
+  it('logs host load at each lane part start and end only, never for npm-ci or build-lint, without changing the steps', async () => {
+    const plain = fake();
+    await runVerify(input(), plain.seams);
+    expect(plain.logs.some((l) => l.event === 'step-load')).toBe(false);
+
+    const f = fake();
+    const homes: string[] = [];
+    f.seams.sampleHost = async (home) => { homes.push(home); return { hostMemoryAvailableBytes: 1, hostSwapUsedBytes: 2, serverRssBytes: 3, cpuLoad1: 0.5 }; };
+    await runVerify(input(), f.seams);
+    await new Promise((r) => setImmediate(r));
+    const steps = f.logs.filter((l) => l.event === 'step').map((l) => l.step as string);
+    expect(steps).toEqual(plain.logs.filter((l) => l.event === 'step').map((l) => l.step));
+    expect(f.execCalls.map((c) => c.command)).toEqual(plain.execCalls.map((c) => c.command));
+    const loads = f.logs.filter((l) => l.event === 'step-load');
+    expect(loads.some((l) => l.step === 'npm-ci' || l.step === 'build-lint')).toBe(false);
+    const laneParts = ['unit', ...Array.from({ length: LOCAL_VERIFY_LIMITS.integrationShards }, (_, k) => `integration-${k + 1}`), ...Array.from({ length: E2E_N }, (_, k) => `e2e-${k + 1}`)];
+    expect(steps).toEqual(expect.arrayContaining(laneParts));
+    for (const step of laneParts) {
+      for (const phase of ['start', 'end']) {
+        const hits = loads.filter((l) => l.step === step && l.phase === phase);
+        expect(hits).toHaveLength(1);
+        expect(hits[0]).toMatchObject({ hostMemoryAvailableBytes: 1, hostSwapUsedBytes: 2, serverRssBytes: 3, cpuLoad1: 0.5 });
+        expect(new Date(hits[0].sampledAt as string).toISOString()).toBe(hits[0].sampledAt);
+      }
+    }
+    expect(new Set(homes)).toEqual(new Set([HOME]));
+  });
+
+  it('a failing host reader logs null step-load fields and the run verdict is unchanged', async () => {
+    const plain = fake();
+    const expected = await runVerify(input(), plain.seams);
+    const f = fake();
+    f.seams.sampleHost = async () => { throw new Error('reader down'); };
+    const r = await runVerify(input(), f.seams);
+    await new Promise((res) => setImmediate(res));
+    expect(r.kind).toBe(expected.kind);
+    expect(r.kind === 'record' && r.record.outcome).toBe(expected.kind === 'record' && expected.record.outcome);
+    const loads = f.logs.filter((l) => l.event === 'step-load');
+    expect(loads.length).toBeGreaterThan(0);
+    for (const l of loads) {
+      expect(l).toMatchObject({ hostMemoryAvailableBytes: null, hostSwapUsedBytes: null, serverRssBytes: null, cpuLoad1: null });
+    }
   });
 
   it('gives every step a UTF-8 locale when the base environment has none (CI parity)', async () => {
@@ -690,22 +735,57 @@ describe('runVerify — failures', () => {
     expect(result).not.toHaveProperty('flakyRetried');
   });
 
-  it.each([1, 4])('only re-runs a small named failure set that is not quarantined, failures=%s', async (count) => {
+  // A file's named retry costs one FILE of the budget however many tests failed in it (Chief
+  // 53556791, main adc2966c 2026-12-10). Under the old one-per-test cost, 4 named failures in one
+  // file were refused (4 > 3). A record entry names at most 3 tests, so 4 now take the whole-file
+  // re-run (no name filter) and still recover.
+  it.each([1, 4])('re-runs a named failure set of any size in one file, quarantined or not, failures=%s', async (count) => {
     const file = 'tests/unit/a.test.ts';
     const failures = Array.from({ length: count }, (_, i) => ({ name: `suite case ${i}`, status: 'failed' }));
     const f = fake({ diff: 'M\tsrc/index.ts\n', laneNamed: { unit: { [file]: failures } }, rerunNamed: {
       [file]: [failures.map((test) => ({ ...test, status: 'passed' }))],
     } });
     const result = await runVerify(input({ namedFlakeRetry: { quarantined: [] } }), f.seams);
-    expect(result).toMatchObject({ kind: 'record', record: { outcome: count === 1 ? 'success' : 'failure' } });
-    expect(f.execCalls.filter((call) => call.args.some((arg) => arg.startsWith('--testNamePattern')))).toHaveLength(count === 1 ? 1 : 0);
-    const quarantined = fake({ diff: 'M\tsrc/index.ts\n', laneNamed: { unit: { [file]: [failures[0]] } } });
+    expect(result).toMatchObject({ kind: 'record', record: { outcome: 'success' } });
+    expect(f.execCalls.filter((call) => call.args.some((arg) => arg.startsWith('--testNamePattern')))).toHaveLength(count <= 3 ? 1 : 0);
+    // A quarantined test that passes alone no longer fails the run (main adc2966c, 2026-12-10:
+    // a refused retry turned main red although the test passed alone each time).
+    const quarantined = fake({ diff: 'M\tsrc/index.ts\n', laneNamed: { unit: { [file]: [failures[0]] } }, rerunNamed: {
+      [file]: [[{ ...failures[0], status: 'passed' }]],
+    } });
     expect(await runVerify(input({ namedFlakeRetry: { quarantined: [{ file, test: failures[0].name }] } }), quarantined.seams))
+      .toMatchObject({ kind: 'record', record: { outcome: 'success' } });
+    expect(quarantined.execCalls.filter((call) => call.args.some((arg) => arg.startsWith('--testNamePattern')))).toHaveLength(1);
+    // One that fails alone again stays red.
+    const stillRed = fake({ diff: 'M\tsrc/index.ts\n', laneNamed: { unit: { [file]: [failures[0]] } }, rerunNamed: {
+      [file]: [[failures[0]]],
+    } });
+    expect(await runVerify(input({ namedFlakeRetry: { quarantined: [{ file, test: failures[0].name }] } }), stillRed.seams))
       .toMatchObject({ kind: 'record', record: { outcome: 'failure' } });
-    expect(quarantined.execCalls.some((call) => call.args.some((arg) => arg.startsWith('--testNamePattern')))).toBe(false);
   });
 
-  it('a failure the named retry cannot select falls back to the whole-file re-run, unless the file is quarantined', async () => {
+  it('one file with 3 failed named tests spends 1 of the budget: another lane\'s failed file still gets its alone re-run', async () => {
+    // Main adc2966c (2026-12-10): codexCapabilities.test.ts had 3 failed tests, its named retry
+    // cost 3 (the whole budget), and the integration files that failed on timing were refused.
+    const unitFile = 'tests/unit/a.test.ts';
+    const intFile = 'tests/integration/b.test.ts';
+    const three = [1, 2, 3].map((k) => ({ name: `suite case ${k}`, status: 'failed' }));
+    const one = [{ name: 'suite timing', status: 'failed' }];
+    const f = fake({ diff: 'M\tsrc/index.ts\n', laneNamed: { unit: { [unitFile]: three }, integration: { [intFile]: one } }, rerunNamed: {
+      [unitFile]: [three.map((test) => ({ ...test, status: 'passed' }))],
+      [intFile]: [one.map((test) => ({ ...test, status: 'passed' }))],
+    } });
+    const result = await runVerify(input({ namedFlakeRetry: { quarantined: [] } }), f.seams);
+    expect(result).toMatchObject({ kind: 'record', record: { outcome: 'success' } });
+    // Unit: the name-filtered run plus the whole-file proof every file with 2 or more tests gets.
+    expect(f.execCalls.filter((call) => call.args.some((arg) => arg.includes('/unit-rerun-')))).toHaveLength(2);
+    expect(f.execCalls.filter((call) => call.args.some((arg) => arg.includes('/integration-rerun-')))).toHaveLength(1);
+    expect(f.logs.some((l) => l.event === 'named-flake-retry-refused' || l.reason === 'rerun-budget-spent')).toBe(false);
+    // Named failures keep their text in failure-full lines; the first-message line is only for unnamed ones.
+    expect(f.logs.some((l) => l.event === 'failure-first-message')).toBe(false);
+  });
+
+  it('a failure the named retry cannot select falls back to the whole-file re-run, quarantined or not', async () => {
     // Studio main 8ef27fa1 (2026-12-06): one e2e file failed with no single named assertion, the
     // named retry refused, and with no fallback the run was red although the file passed alone.
     const file = 'tests/integration/b.test.ts';
@@ -717,10 +797,15 @@ describe('runVerify — failures', () => {
     expect(result).toMatchObject({ kind: 'record', record: { outcome: 'success' } });
     expect(f.execCalls.some((call) => call.args.some((arg) => arg.startsWith('--testNamePattern')))).toBe(false);
     expect(f.execCalls.filter((call) => call.args.some((arg) => arg.includes('/integration-rerun-')))).toHaveLength(1);
+    // No named test failed, so no failure-full line: the first message is kept in the run log instead
+    // (quiet anchor 6c03b98f, 2026-12-12: two whole-file e2e retries left no failure text on a green run).
+    expect(f.logs.filter((l) => l.event === 'failure-first-message')).toEqual([{ event: 'failure-first-message', lane: 'integration', file, message: expect.stringContaining('Hook timed out in 30000ms.') }]);
+    expect(f.logs.some((l) => l.event === 'failure-full' && l.file === file)).toBe(false);
+    // A quarantined file that passes alone is no longer a red run (main adc2966c, 2026-12-10).
     const q = fake(opts());
     expect(await runVerify(input({ namedFlakeRetry: { quarantined: [{ file, test: 'suite case' }] } }), q.seams))
-      .toMatchObject({ kind: 'record', record: { outcome: 'failure' } });
-    expect(q.execCalls.some((call) => call.args.some((arg) => arg.includes('/integration-rerun-')))).toBe(false);
+      .toMatchObject({ kind: 'record', record: { outcome: 'success' } });
+    expect(q.execCalls.filter((call) => call.args.some((arg) => arg.includes('/integration-rerun-')))).toHaveLength(1);
   });
 
   it('a failed test that fails again on its isolation re-run is a failure and the worktree is kept', async () => {
@@ -963,7 +1048,11 @@ describe('runVerify — single flight', () => {
     const r = await runVerify(input(), f.seams);
     expect(r.kind === 'record' && r.record.outcome).toBe('success');
   });
-  it('a shard killed by a signal (no report) fails the run even though the other shard passed', async () => {
+  // Changed on purpose (lanes-killed-by-signal, decision D-1): this used to assert `failure`.
+  // A shard the machine killed (a stop signal, no exit code, no report) beside shards that
+  // finished clean says nothing about the tests, so the run is an error to re-run, not a red.
+  // A crash signal in the same place keeps the failure (second case).
+  it('a shard killed by a stop signal (no report) beside shards that passed is an error to re-run, never a pass', async () => {
     const f = fake();
     const exec = f.seams.exec;
     f.seams.exec = async (c, a, o) => {
@@ -973,7 +1062,20 @@ describe('runVerify — single flight', () => {
       return { ...res, status: null, signal: 'SIGKILL' };
     };
     const r = await runVerify(input(), f.seams);
+    expect(r.kind === 'record' && r.record).toMatchObject({ outcome: 'error', errorStep: 'lanes-killed-by-signal' });
+  });
+  it('a shard that crashed (SIGSEGV, no report) fails the run even though the other shard passed', async () => {
+    const f = fake();
+    const exec = f.seams.exec;
+    f.seams.exec = async (c, a, o) => {
+      const res = await exec(c, a, o);
+      if (!(isE2e(a) && a.includes(`--shard=1/${E2E_N}`))) return res;
+      f.files.delete(a.find((x) => x.startsWith('--outputFile='))!.slice('--outputFile='.length));
+      return { ...res, status: null, signal: 'SIGSEGV' };
+    };
+    const r = await runVerify(input(), f.seams);
     expect(r.kind === 'record' && r.record.outcome).toBe('failure');
+    expect(r.kind === 'record' && r.reasons).toContain('lane-report-missing:e2e');
   });
 });
 
@@ -1188,19 +1290,39 @@ describe('runVerify — task-update RPC timeout in the complete unit lane', () =
       numTotalTests: statuses.length,
     });
   };
+  const completedReportMany = (byFile: Record<string, string[]>): string => {
+    const statuses = Object.values(byFile).flat();
+    const failed = statuses.filter(status => status === 'failed').length;
+    return JSON.stringify({
+      ...JSON.parse(vitestReportMany(byFile)),
+      success: failed === 0, numFailedTests: failed, numFailedTestSuites: failed ? 1 : 0, numPendingTestSuites: 0,
+      numPassedTests: statuses.filter(status => status === 'passed').length, numPendingTests: 0, numTodoTests: 0,
+      numTotalTests: statuses.length,
+    });
+  };
 
   const scenario = (options: {
     repeat?: boolean; initialMessages?: string[]; initialErrorCount?: number;
     initialStatuses?: string[]; initialFile?: string; incompleteSummary?: boolean;
-    retryStatuses?: string[]; omitRetryErrors?: boolean;
+    retryStatuses?: string[]; omitRetryErrors?: boolean; unitParts?: number;
   } = {}) => {
-    const f = fake();
+    const unitFiles = options.unitParts ? { 'tests/unit/a.test.ts': ['passed'], 'tests/unit/z.test.ts': ['passed'] } : null;
+    const f = fake(unitFiles ? { laneFiles: { unit: unitFiles } } : {});
     const exec = f.seams.exec;
     f.seams.exec = async (command, args, env) => {
       const result = await exec(command, args, env);
       const reportPath = args.find(a => a.startsWith('--outputFile='))?.slice('--outputFile='.length);
       if (!reportPath) return result;
       const errorPath = env.env.LOCAL_VERIFY_UNHANDLED_ERRORS_FILE!;
+      if (unitFiles && (/\/unit-\d+\.json$/.test(reportPath) || reportPath.endsWith('/' + retryFile))) {
+        const selected = reportPath.endsWith('/' + retryFile)
+          ? unitFiles
+          : Object.fromEntries(args.filter((arg) => arg in unitFiles).map((file) => [file, unitFiles[file]]));
+        const messages = reportPath.endsWith('/unit-1.json') ? Array(5).fill(timeout) : [];
+        f.files.set(reportPath, completedReportMany(selected));
+        f.files.set(errorPath, JSON.stringify({ v: 1, unhandledErrors: messages.length, messages }));
+        return { ...result, status: messages.length > 0 ? 1 : 0 };
+      }
       if (reportPath.endsWith('/unit.json')) {
         const messages = options.initialMessages ?? Array(5).fill(timeout);
         const report = completedReport(options.initialFile ?? TEST_FILES[0], options.initialStatuses ?? ['passed']);
@@ -1233,6 +1355,28 @@ describe('runVerify — task-update RPC timeout in the complete unit lane', () =
     expect(f.logs).toContainEqual(expect.objectContaining({ event: 'unit-task-update-retry-result', accepted: true }));
   });
 
+  it('treats the snapshot-saved worker timeout the same way, alone or mixed with task-update timeouts', async () => {
+    const snapshot = '[vitest-worker]: Timeout calling "snapshotSaved"';
+    for (const initialMessages of [[snapshot], [timeout, snapshot, timeout]]) {
+      const f = scenario({ initialMessages });
+      const r = await runVerify(input(), f.seams);
+      expect(r.kind === 'record' && r.record.outcome).toBe('success');
+      expect(f.execCalls.filter(call => call.args.some(a => a.endsWith('/' + retryFile)))).toHaveLength(1);
+      expect(f.logs).toContainEqual(expect.objectContaining({ event: 'unit-task-update-retry', timeouts: initialMessages.length }));
+      expect(f.logs).toContainEqual(expect.objectContaining({ event: 'unit-task-update-retry-result', accepted: true }));
+    }
+  });
+
+  it('confirms a clean timeout report from one of several unit parts with a whole-lane retry', async () => {
+    const f = scenario({ unitParts: 2 });
+    const r = await runVerify(input({ laneShards: { unitParts: 2 } }), f.seams);
+    expect(r.kind === 'record' && r.record.outcome).toBe('success');
+    const retry = f.execCalls.filter(call => call.args.some(a => a.endsWith('/' + retryFile)));
+    expect(retry).toHaveLength(1);
+    expect(f.logs).toContainEqual(expect.objectContaining({ event: 'unit-task-update-retry', timeouts: 5, files: 2 }));
+    expect(f.logs).toContainEqual(expect.objectContaining({ event: 'unit-task-update-retry-result', accepted: true }));
+  });
+
   it('keeps both process receipts when the retry has the same fault', async () => {
     const f = scenario({ repeat: true });
     const r = await runVerify(input(), f.seams);
@@ -1256,6 +1400,8 @@ describe('runVerify — task-update RPC timeout in the complete unit lane', () =
 
   it.each([
     { initialMessages: [timeout, 'unexpected worker exit'] },
+    { initialMessages: ['[vitest-worker]: Timeout calling "snapshotSaved"', 'unexpected worker exit'] },
+    { initialMessages: ['[vitest-worker]: Timeout calling "onCollected"'] },
     { initialMessages: Array(5).fill(timeout), initialErrorCount: 6 },
     { initialStatuses: ['failed'] },
     { initialStatuses: ['pending'] },
@@ -1340,9 +1486,9 @@ describe('runVerify — isolation re-run of failed files (evidence-per-run known
     expect(r.failures).toEqual([expect.objectContaining({ file: 'tests/unit/x.test.ts', message: expect.stringContaining('boom'), rerunMessage: expect.stringContaining('boom again') })]);
     expect(r.record.flakyRetried?.map((x) => x.file)).toEqual(['tests/unit/y.test.ts']);
   });
-  it('four failed files: a real break, no re-run', async () => {
-    const four = Object.fromEntries(['p', 'q', 'r', 's'].map((n) => [`tests/unit/${n}.test.ts`, ['failed']]));
-    const f = fake({ laneFiles: { unit: { 'tests/unit/a.test.ts': ['passed'], ...four } } });
+  it('more failed files than the per-lane cap: a real break, no re-run', async () => {
+    const over = Object.fromEntries(Array.from({ length: LOCAL_VERIFY_LIMITS.isolationRerunMaxFiles + 1 }, (_, k) => [`tests/unit/f${k}.test.ts`, ['failed']]));
+    const f = fake({ laneFiles: { unit: { 'tests/unit/a.test.ts': ['passed'], ...over } } });
     const r = await runVerify(input(), f.seams);
     expect(r.kind === 'record' && r.record.outcome).toBe('failure');
     if (r.kind === 'record') expect(r.record.failedFiles).toBeUndefined();
@@ -1365,15 +1511,18 @@ describe('runVerify — isolation re-run of failed files (evidence-per-run known
     const re = vitestCalls(f)[LANE_PROCS];
     expect(re.deadlineMs).toBeLessThanOrEqual(30_000);
   });
-  it('the cap covers the whole verify: 2 + 2 failed files re-run only the first lane\'s 2', async () => {
+  // The budget is 6 files (was 3, Chief 53556791): three lanes of 3 failed files each, so two
+  // lanes fit and the third is refused, whichever lane ends first.
+  it('the cap covers the whole verify: 3 + 3 + 3 failed files re-run only the first two lanes\' 6', async () => {
     const f = fake({
       laneFiles: {
-        unit: { 'tests/unit/a.test.ts': ['passed'], 'tests/unit/x.test.ts': ['failed'], 'tests/unit/y.test.ts': ['failed'] },
-        integration: { 'tests/integration/b.test.ts': ['passed'], 'tests/integration/m.test.ts': ['failed'], 'tests/integration/n.test.ts': ['failed'] },
+        unit: { 'tests/unit/a.test.ts': ['passed'], 'tests/unit/x.test.ts': ['failed'], 'tests/unit/y.test.ts': ['failed'], 'tests/unit/z.test.ts': ['failed'] },
+        integration: { 'tests/integration/b.test.ts': ['passed'], 'tests/integration/m.test.ts': ['failed'], 'tests/integration/n.test.ts': ['failed'], 'tests/integration/o.test.ts': ['failed'] },
+        e2e: { 'tests/e2e/c.test.ts': ['passed'], 'tests/e2e/p.test.ts': ['failed'], 'tests/e2e/q.test.ts': ['failed'], 'tests/e2e/s.test.ts': ['failed'] },
       },
     });
     const r = await runVerify(input(), f.seams);
-    expect(vitestCalls(f)).toHaveLength(LANE_PROCS + 2); // the lane processes + 2 re-runs
+    expect(vitestCalls(f)).toHaveLength(LANE_PROCS + 6); // the lane processes + 6 re-runs
     expect(r.kind === 'record' && r.record.outcome).toBe('failure');
     expect(f.logs.some((l) => l.event === 'isolation-rerun-skipped' && l.reason === 'rerun-budget-spent')).toBe(true);
   });
@@ -1647,8 +1796,9 @@ describe('runVerify — a failed file that imports a changed file, on named main
 
   it('three runs that do not fit the lane deadline: failed with its own outcome, not read as a test failure', async () => {
     const MINUTE = 60_000;
-    // Each solo run takes 15 of the unit lane's 40 minutes: the third is killed at the deadline.
-    const f = fake(related({ rerunMs: 15 * MINUTE }));
+    // Each solo run takes just over one third of the configured unit deadline, so the third is killed.
+    const rerunMs = Math.floor(LOCAL_VERIFY_DEADLINES.lanes.unit / 3) + MINUTE;
+    const f = fake(related({ rerunMs }));
     const r = rec(await runVerify(input({ isolation: iso(true) }), f.seams));
     expect(r.record.outcome).toBe('failure');
     expect(f.logs.filter((l) => l.event === 'isolation-rerun').map((l) => [l.run, l.outcome])).toEqual([[1, 'passed'], [2, 'passed'], [3, 'deadline']]);
@@ -1659,7 +1809,7 @@ describe('runVerify — a failed file that imports a changed file, on named main
     expect(solo).toHaveLength(3);
     expect(solo[0].deadlineMs).toBeGreaterThan(solo[1].deadlineMs);
     expect(solo[1].deadlineMs).toBeGreaterThan(solo[2].deadlineMs);
-    expect(solo[2].deadlineMs).toBeLessThan(15 * MINUTE);
+    expect(solo[2].deadlineMs).toBeLessThan(LOCAL_VERIFY_DEADLINES.lanes.unit - 2 * rerunMs);
 
     // The lane deadline passes after the first run: the second cannot start, and that is a deadline too.
     const g = fake(related());
@@ -1751,23 +1901,28 @@ describe('runVerify — a failed file that imports a changed file, on named main
     const f = fake(related({
       laneNamed: {
         unit: { [A]: [{ name: 'a', status: 'passed' }], [X]: LANE, [Y]: LANE },
-        integration: { 'tests/integration/b.test.ts': [{ name: 'b', status: 'passed' }], 'tests/integration/m.test.ts': [{ name: 'm', status: 'failed' }], 'tests/integration/n.test.ts': [{ name: 'n', status: 'failed' }] },
+        integration: { 'tests/integration/b.test.ts': [{ name: 'b', status: 'passed' }], 'tests/integration/m.test.ts': [{ name: 'm', status: 'failed' }], 'tests/integration/n.test.ts': [{ name: 'n', status: 'failed' }], 'tests/integration/o.test.ts': [{ name: 'o', status: 'failed' }] },
+        e2e: { 'tests/e2e/c.test.ts': [{ name: 'c', status: 'passed' }], 'tests/e2e/p.test.ts': [{ name: 'p', status: 'failed' }], 'tests/e2e/q.test.ts': [{ name: 'q', status: 'failed' }], 'tests/e2e/s.test.ts': [{ name: 's', status: 'failed' }] },
       },
       rerunNamed: { [X]: [[{ name: 's ok', status: 'passed' }, { name: 's flaky', status: 'failed', msg: 'AssertionError: again' }]], [Y]: [SOLO_OK] },
     }));
     const r = rec(await runVerify(input({ isolation: iso(true, [{ file: X, tests: [ev('s flaky')] }, { file: Y, tests: [ev('s flaky')] }]) }), f.seams));
     expect(r.record.outcome).toBe('failure');
     const solo = vitestCalls(f).slice(LANE_PROCS);
-    expect(solo.map((c) => c.args.at(-1))).toEqual([X, Y]); // one run each: x failed its first, y is detail only
-    expect(r.record.flakyRetried).toBeUndefined();
+    expect(solo.map((c) => c.args.at(-1)).filter((file) => file === X || file === Y)).toEqual([X, Y]); // one run each: x failed its first, y is detail only
+    // Neither unit file is recorded (with a budget of 6 another lane's files may now be).
+    expect((r.record.flakyRetried ?? []).filter((x) => x.file === X || x.file === Y)).toEqual([]);
     const y = r.failures!.find((x) => x.file === Y)!;
     expect(y.rerunMessage).toBe('solo run 1 of 1 (detail only, the lane had already failed): passed');
     expect(y.failed).toBe(1); // still failed, with the lane run's counts
     expect(r.reasons).toContain(`file-failed:${Y}:1`);
-    expect(f.logs.filter((l) => l.event === 'isolation-rerun' && l.file === Y)).toEqual([{ event: 'isolation-rerun', lane: 'unit', file: Y, outcome: 'passed', importRelated: true, run: 1, of: 1, detailOnly: true, seconds: 1 }]);
-    expect(f.logs.some((l) => l.event === 'failure-full')).toBe(false);
-    // It counted against the cap of 3 files: the other lane's two failed files no longer fit.
-    expect(f.logs.some((l) => l.event === 'isolation-rerun-skipped' && l.lane === 'integration' && l.reason === 'rerun-budget-spent')).toBe(true);
+    // seconds reads the shared fake clock, which the other lanes' re-runs (now inside the budget of 6) also move.
+    expect(f.logs.filter((l) => l.event === 'isolation-rerun' && l.file === Y)).toEqual([{ event: 'isolation-rerun', lane: 'unit', file: Y, outcome: 'passed', importRelated: true, run: 1, of: 1, detailOnly: true, seconds: expect.any(Number) }]);
+    // Neither unit file writes a full failure (another lane's files, now inside the budget of 6, may).
+    expect(f.logs.some((l) => l.event === 'failure-full' && (l.file === X || l.file === Y))).toBe(false);
+    // It counted against the budget of 6 files: after unit's 2, the other two lanes' 3 + 3 no longer
+    // both fit (the budget was 3 and the other lane had 2 files before Chief 53556791 raised it).
+    expect(f.logs.some((l) => l.event === 'isolation-rerun-skipped' && (l.lane === 'integration' || l.lane === 'e2e') && l.reason === 'rerun-budget-spent')).toBe(true);
   });
 
   it('a detail-only run that fails says so, bounded', async () => {
@@ -1953,6 +2108,297 @@ describe('runVerify — a lane deadline (brainstorm 2026-11-12 E2)', () => {
   });
 });
 
+describe('runVerify — lanes killed by a signal the runner did not send (Studio reboot 2026-12-11)', () => {
+  type Lane = 'unit' | 'integration' | 'e2e';
+  /** The lane of a lane process or of an isolation re-run; null for any other command. */
+  const laneOf = (c: string, a: string[]): Lane | null => {
+    if (!c.endsWith('vitest') || a.includes('vitest.push.config.ts') || !a.some((x) => x.startsWith('--outputFile='))) return null;
+    const cfg = a[a.indexOf('--config') + 1];
+    return cfg === 'vitest.config.ts' ? 'unit' : cfg.includes('integration') ? 'integration' : 'e2e';
+  };
+  const reportOf = (a: string[]) => a.find((x) => x.startsWith('--outputFile='))!.slice('--outputFile='.length);
+  /** The shard number of a lane process (0: not sharded). */
+  const shardNo = (a: string[]) => { const s = a.find((x) => x.startsWith('--shard=')); return s ? Number(s.slice('--shard='.length).split('/')[0]) : 0; };
+  /**
+   * KILL(sig) of the design matrix: the machine takes these processes down. No report, no exit
+   * code, a signal. A process the runner stopped itself (deadline, fail-fast) is left as it was.
+   */
+  const killWhere = (f: ReturnType<typeof fake>, pick: (lane: Lane, a: string[]) => boolean, signal: string | ((lane: Lane) => string) = 'SIGTERM') => {
+    const exec = f.seams.exec;
+    f.seams.exec = async (c, a, o) => {
+      const res = await exec(c, a, o);
+      const lane = laneOf(c, a);
+      if (!lane || !pick(lane, a) || res.aborted || res.deadlineKilled) return res;
+      f.files.delete(reportOf(a));
+      return { ...res, status: null, signal: typeof signal === 'string' ? signal : signal(lane) };
+    };
+  };
+  const killLanes = (f: ReturnType<typeof fake>, lanes: Lane[], signal: string | ((lane: Lane) => string) = 'SIGTERM') => killWhere(f, (lane) => lanes.includes(lane), signal);
+  /** Change what these processes return after they ran (their report stays unless `drop`). */
+  const alter = (f: ReturnType<typeof fake>, pick: (lane: Lane, a: string[]) => boolean, over: Partial<ExecResult>, drop = false) => {
+    const exec = f.seams.exec;
+    f.seams.exec = async (c, a, o) => {
+      const res = await exec(c, a, o);
+      const lane = laneOf(c, a);
+      if (!lane || !pick(lane, a)) return res;
+      if (drop) f.files.delete(reportOf(a));
+      return { ...res, ...over };
+    };
+  };
+  const main = (over: Partial<VerifyRunInput> = {}) => input({ kind: 'main', pr: 0, baseSha: HEAD, isolation: undefined, ...over });
+  const ALL: Lane[] = ['unit', 'integration', 'e2e'];
+  const rec = (r: VerifyRunResult) => { if (r.kind !== 'record') throw new Error(`not a record: ${r.kind}`); return r; };
+  const killedRows = (f: ReturnType<typeof fake>) => f.logs.filter((l) => l.event === 'lane-killed-by-signal');
+
+  // ── A. OS signals at reboot ──
+  it('A1/A8: every lane killed by SIGTERM in a main verify: an error to re-run, never a red; the log names the signal', async () => {
+    const f = fake();
+    killLanes(f, ALL);
+    const r = rec(await runVerify(main(), f.seams));
+    expect(r.record).toMatchObject({ outcome: 'error', errorStep: 'lanes-killed-by-signal' });
+    expect(r.reasons).toHaveLength(1);
+    for (const lane of ALL) expect(r.reasons[0]).toContain(`lane-killed-by-signal:${lane}:SIGTERM`);
+    expect(r.reasons[0]).not.toContain('lane-report-missing');
+    expect(r.reasons[0]).not.toContain('file-not-run');
+    expect(killedRows(f).map((l) => l.lane).sort()).toEqual([...ALL].sort());
+    // A8: each killed lane process's step row carries the signal; one row names the killed lanes.
+    const killedSteps = f.logs.filter((l) => l.event === 'step' && l.status === null);
+    expect(killedSteps).toHaveLength(LANE_PROCS);
+    for (const s of killedSteps) expect(s.signal).toBe('SIGTERM');
+    for (const s of f.logs.filter((l) => l.event === 'step' && l.status !== null)) expect('signal' in s).toBe(false);
+    const rows = f.logs.filter((l) => l.event === 'lanes-killed-by-signal');
+    expect(rows).toHaveLength(1);
+    expect([...(rows[0].lanes as string[])].sort()).toEqual(['e2e:SIGTERM', 'integration:SIGTERM', 'unit:SIGTERM']);
+  });
+  it('A2/D3: the same for a pull request verify with fail-fast, every lane killed by SIGKILL', async () => {
+    const f = fake();
+    killLanes(f, ALL, 'SIGKILL');
+    const r = rec(await runVerify(input({ failFast: true }), f.seams));
+    expect(r.record).toMatchObject({ outcome: 'error', errorStep: 'lanes-killed-by-signal' });
+    expect(r.reasons[0]).toContain(':SIGKILL');
+  });
+  it('A3: stop signals mixed per lane (SIGTERM, SIGKILL, SIGHUP): still the error', async () => {
+    const f = fake();
+    killLanes(f, ALL, (lane) => ({ unit: 'SIGTERM', integration: 'SIGKILL', e2e: 'SIGHUP' })[lane]);
+    const r = rec(await runVerify(main(), f.seams));
+    expect(r.record).toMatchObject({ outcome: 'error', errorStep: 'lanes-killed-by-signal' });
+    expect(r.reasons[0]).toContain('lane-killed-by-signal:e2e:SIGHUP');
+  });
+  it.each(['SIGINT', 'SIGQUIT'])('A3: %s is a stop signal too', async (sig) => {
+    const f = fake();
+    killLanes(f, ALL, sig);
+    expect(rec(await runVerify(main(), f.seams)).record).toMatchObject({ outcome: 'error', errorStep: 'lanes-killed-by-signal' });
+  });
+  it('A4: one lane killed late while the others passed: still the error', async () => {
+    const f = fake();
+    killLanes(f, ['e2e']);
+    const r = rec(await runVerify(main(), f.seams));
+    expect(r.record).toMatchObject({ outcome: 'error', errorStep: 'lanes-killed-by-signal' });
+    expect(killedRows(f).map((l) => l.lane)).toEqual(['e2e']);
+  });
+  it('A5: a lane killed after writing a clean report is still not a failure (unchanged)', async () => {
+    const f = fake({ laneExit: { unit: null } });
+    const r = rec(await runVerify(main(), f.seams));
+    expect(r.record.outcome).toBe('success');
+    expect(killedRows(f)).toEqual([]);
+  });
+  it.each(['SIGSEGV', 'SIGABRT', 'SIGBUS'])('A6 (G1): a crash signal (%s) on every lane stays a failure: the change under test can cause it', async (sig) => {
+    const f = fake();
+    killLanes(f, ALL, sig);
+    const r = rec(await runVerify(main(), f.seams));
+    expect(r.record.outcome).toBe('failure');
+    expect(r.record.errorStep).toBeUndefined();
+    expect(r.reasons[0]).toBe('lane-report-missing:unit');
+    expect(r.reasons).toContain('file-not-run:tests/unit/a.test.ts');
+    expect(killedRows(f)).toEqual([]);
+  });
+  it('A7: no exit code and no signal (a process that could not start) stays a failure', async () => {
+    const f = fake();
+    alter(f, () => true, { status: null, signal: null }, true);
+    const r = rec(await runVerify(main(), f.seams));
+    expect(r.record.outcome).toBe('failure');
+    expect(r.reasons).toContain('lane-report-missing:unit');
+    expect(killedRows(f)).toEqual([]);
+  });
+  it('a lane that exits with a code and no report is missing, not killed: a failure', async () => {
+    const f = fake();
+    alter(f, (lane) => lane === 'unit', { status: 1, signal: null }, true);
+    const r = rec(await runVerify(main(), f.seams));
+    expect(r.record.outcome).toBe('failure');
+    expect(r.reasons).toContain('lane-report-missing:unit');
+  });
+
+  // ── B. Reported reds stay red ──
+  it('B1: a genuine red (a reported failed file) alongside killed lanes: a failure, and the first reason is the real one', async () => {
+    const f = fake({ laneStatuses: { e2e: ['failed'] }, rerun: { 'tests/e2e/c.test.ts': ['failed'] } });
+    killLanes(f, ['unit', 'integration']);
+    const r = rec(await runVerify(main(), f.seams));
+    expect(r.record.outcome).toBe('failure');
+    expect(r.record.errorStep).toBeUndefined();
+    expect(r.reasons[0]).toMatch(/^lane-failed:e2e/);
+    expect(r.reasons).toContain('file-failed:tests/e2e/c.test.ts:1');
+    expect(r.reasons).toContain('lane-killed-by-signal:unit:SIGTERM');
+  });
+  it('B2: a lane that reported clean but exited 1 (an unhandled error) alongside killed lanes: a failure', async () => {
+    const f = fake({ unhandled: { unit: 1 }, laneExit: { unit: 1 } });
+    killLanes(f, ['integration', 'e2e']);
+    const r = rec(await runVerify(main(), f.seams));
+    expect(r.record.outcome).toBe('failure');
+    expect(r.record.errorStep).toBeUndefined();
+    expect(r.reasons.some((x) => x.startsWith('lane-exit-nonzero:unit'))).toBe(true);
+  });
+  it('B3 (G2): a shard that reported a failed file beside killed sibling shards: the lane is not killed: a failure', async () => {
+    const f = fake({ laneStatuses: { integration: ['failed'] } });
+    killWhere(f, (lane, a) => lane === 'integration' && shardNo(a) > 1);
+    const r = rec(await runVerify(main(), f.seams));
+    expect(r.record.outcome).toBe('failure');
+    expect(r.record.errorStep).toBeUndefined();
+    expect(r.reasons).toContain('lane-report-missing:integration');
+    expect(killedRows(f)).toEqual([]);
+  });
+  it('B4 (G2): a shard with a clean report but exit 1 beside killed sibling shards: a failure', async () => {
+    const f = fake();
+    alter(f, (lane, a) => lane === 'integration' && shardNo(a) === 1, { status: 1 });
+    killWhere(f, (lane, a) => lane === 'integration' && shardNo(a) > 1);
+    const r = rec(await runVerify(main(), f.seams));
+    expect(r.record.outcome).toBe('failure');
+    expect(r.reasons).toContain('lane-report-missing:integration');
+    expect(killedRows(f)).toEqual([]);
+  });
+  it('B5: a file that failed in its lane, whose re-run alone was killed, beside killed lanes: a failure', async () => {
+    const f = fake({ laneStatuses: { unit: ['failed'] } });
+    killWhere(f, (lane, a) => lane !== 'unit' || reportOf(a).includes('-rerun-'));
+    const r = rec(await runVerify(main(), f.seams));
+    expect(r.record.outcome).toBe('failure');
+    expect(r.record.errorStep).toBeUndefined();
+    expect(r.reasons).toContain('file-failed:tests/unit/a.test.ts:1');
+  });
+  it('B6: a dirty tree keeps the failure even when every lane was killed', async () => {
+    const f = fake({ porcelain: '?? tests/unit/leftover.txt\n' });
+    killLanes(f, ALL);
+    const r = rec(await runVerify(main(), f.seams));
+    expect(r.record.outcome).toBe('failure');
+    expect(r.reasons).toContain('dirty-tree');
+  });
+
+  // ── C. Runner deadlines ──
+  it('C2: the runner\'s own deadline kill is a deadline error, also next to a killed lane (unchanged)', async () => {
+    const f = fake({ durations: { integration: LOCAL_VERIFY_DEADLINES.lanes.integration + 1 }, hang: ['e2e'] });
+    killLanes(f, ['unit']);
+    const r = rec(await runVerify(input({ laneShards: { integration: 1, e2e: 1 } }), f.seams));
+    expect(r.record).toMatchObject({ outcome: 'error', errorStep: 'deadline:integration' });
+  });
+
+  // ── D. Fail-fast (pull request verifies) ──
+  it('D1: a real red stops the other lanes, one of them killed by the machine: still a failure, the real reason first', async () => {
+    const f = fake({ laneStatuses: { unit: ['failed'] }, rerun: { 'tests/unit/a.test.ts': ['failed'] }, hang: ['e2e'] });
+    killLanes(f, ['integration']);
+    const r = rec(await runVerify(input({ failFast: true }), f.seams));
+    expect(r.record.outcome).toBe('failure');
+    expect(r.record.errorStep).toBeUndefined();
+    expect(r.reasons[0]).toMatch(/^lane-failed:unit/);
+  });
+  it('D2 (G3): a killed lane stops its siblings on a fail-fast run: stopped-early lanes are allowed, the run is the error', async () => {
+    const f = fake({ hang: ['integration', 'e2e'] });
+    killLanes(f, ['unit']);
+    const r = rec(await runVerify(input({ failFast: true }), f.seams));
+    expect(r.record).toMatchObject({ outcome: 'error', errorStep: 'lanes-killed-by-signal' });
+    expect(r.reasons[0]).toContain('lane-killed-by-signal:unit:SIGTERM');
+    expect(r.reasons[0]).toContain('lane-stopped-early:integration');
+    expect(r.reasons[0]).toContain('lane-stopped-early:e2e');
+    expect(r.reasons[0]).not.toContain('lane-stopped-without-failure');
+    expect(killedRows(f).map((l) => l.lane)).toEqual(['unit']);
+  });
+  it('D7: fail-fast in the input of a main verify changes nothing: every lane killed is the error', async () => {
+    const f = fake();
+    killLanes(f, ALL);
+    expect(rec(await runVerify(main({ failFast: true }), f.seams)).record).toMatchObject({ outcome: 'error', errorStep: 'lanes-killed-by-signal' });
+  });
+  describe('a lane in two parts', () => {
+    const UNIT = { 'tests/unit/a.test.ts': ['passed'], 'tests/unit/b.test.ts': ['passed'], 'tests/unit/c.test.ts': ['passed'] };
+    const twoParts = () => input({ failFast: true, likelyFailingFirst: { setting: 'on', previous: [], list: ['tests/unit/b.test.ts'] } });
+    it('D4: the first part killed: the error', async () => {
+      const f = fake({ laneFiles: { unit: UNIT }, diff: 'M\tsrc/index.ts\n' });
+      killWhere(f, (_lane, a) => reportOf(a).endsWith('/unit-first.json'));
+      const r = rec(await runVerify(twoParts(), f.seams));
+      expect(r.record).toMatchObject({ outcome: 'error', errorStep: 'lanes-killed-by-signal' });
+    });
+    it('D6: the first part green, the rest killed: the error, and the first part\'s report is kept', async () => {
+      const f = fake({ laneFiles: { unit: UNIT }, diff: 'M\tsrc/index.ts\n' });
+      killWhere(f, (lane, a) => lane === 'unit' && a.some((x) => x.startsWith('--exclude=')));
+      const r = rec(await runVerify(twoParts(), f.seams));
+      expect(r.record).toMatchObject({ outcome: 'error', errorStep: 'lanes-killed-by-signal' });
+      expect(killedRows(f)).toEqual([expect.objectContaining({ lane: 'unit', killedParts: 1, finishedParts: 1 })]);
+    });
+  });
+
+  // ── E. Mixed missing reports ──
+  it('E1: MIXED missing: one lane killed by a signal, one lane missing its report with no signal: a failure', async () => {
+    const f = fake();
+    killLanes(f, ['unit']);
+    alter(f, (lane) => lane === 'integration', {}, true);
+    const r = rec(await runVerify(main(), f.seams));
+    expect(r.record.outcome).toBe('failure');
+    expect(r.record.errorStep).toBeUndefined();
+    expect(r.reasons[0]).toBe('lane-report-missing:integration');
+    expect(r.reasons).toContain('file-not-run:tests/integration/b.test.ts');
+    expect(r.reasons).toContain('lane-killed-by-signal:unit:SIGTERM');
+    expect(r.reasons).not.toContain('file-not-run:tests/unit/a.test.ts');
+  });
+  it('E2: a killed lane next to a lane whose report cannot be parsed (exit 1): a failure', async () => {
+    const f = fake();
+    killLanes(f, ['unit']);
+    const exec = f.seams.exec;
+    f.seams.exec = async (c, a, o) => {
+      const res = await exec(c, a, o);
+      if (laneOf(c, a) !== 'integration') return res;
+      f.files.set(reportOf(a), '{not json');
+      return { ...res, status: 1 };
+    };
+    const r = rec(await runVerify(main(), f.seams));
+    expect(r.record.outcome).toBe('failure');
+    expect(r.reasons).toContain('lane-report-missing:integration');
+  });
+  it('E4: a lane killed by SIGTERM next to a lane that crashed (SIGSEGV): a failure', async () => {
+    const f = fake();
+    killLanes(f, ['unit', 'integration'], (lane) => (lane === 'unit' ? 'SIGTERM' : 'SIGSEGV'));
+    const r = rec(await runVerify(main(), f.seams));
+    expect(r.record.outcome).toBe('failure');
+    expect(r.reasons[0]).toBe('lane-report-missing:integration');
+    expect(r.reasons).toContain('lane-killed-by-signal:unit:SIGTERM');
+  });
+  it('E6: a killed lane next to a lane that passed zero tests: a failure', async () => {
+    const f = fake({ laneStatuses: { integration: ['skipped'] } });
+    killLanes(f, ['unit']);
+    const r = rec(await runVerify(main(), f.seams));
+    expect(r.record.outcome).toBe('failure');
+    expect(r.reasons).toContain('lane-zero-passed:integration');
+  });
+  it('E7 (D-1): one shard killed while its sibling shards finished clean (exit 0, no failed test): the lane is killed: the error', async () => {
+    const f = fake();
+    killWhere(f, (lane, a) => lane === 'e2e' && shardNo(a) === 1);
+    const r = rec(await runVerify(main(), f.seams));
+    expect(r.record).toMatchObject({ outcome: 'error', errorStep: 'lanes-killed-by-signal' });
+    expect(killedRows(f)).toEqual([expect.objectContaining({ lane: 'e2e', signal: 'SIGTERM', killedParts: 1, finishedParts: E2E_N - 1 })]);
+  });
+  it('E7 (D-1): the shard that ran the files finished clean, the other shards were killed: the error', async () => {
+    const f = fake();
+    killWhere(f, (lane, a) => lane === 'e2e' && shardNo(a) > 1);
+    const r = rec(await runVerify(main(), f.seams));
+    expect(r.record).toMatchObject({ outcome: 'error', errorStep: 'lanes-killed-by-signal' });
+    expect(killedRows(f)).toEqual([expect.objectContaining({ lane: 'e2e', killedParts: E2E_N - 1, finishedParts: 1 })]);
+  });
+  it('E7 (D-1), the strict side: a finished shard that did not exit 0 (killed after its report) beside a killed shard: a failure', async () => {
+    const f = fake();
+    alter(f, (lane, a) => lane === 'e2e' && shardNo(a) === 1, { status: null, signal: 'SIGTERM' });
+    killWhere(f, (lane, a) => lane === 'e2e' && shardNo(a) > 1);
+    const r = rec(await runVerify(main(), f.seams));
+    expect(r.record.outcome).toBe('failure');
+    expect(r.reasons).toContain('lane-report-missing:e2e');
+    expect(killedRows(f)).toEqual([]);
+  });
+});
+
 describe('runVerify — balanced shards from duration history', () => {
   const INT = ['tests/integration/b.test.ts', 'tests/integration/b2.test.ts', 'tests/integration/b3.test.ts'];
   const E2E = ['tests/e2e/c.test.ts', 'tests/e2e/c2.test.ts', 'tests/e2e/c3.test.ts', 'tests/e2e/c4.test.ts'];
@@ -2024,6 +2470,35 @@ describe('runVerify — lane shard counts from the run input (monitoring.localVe
     const f = fake();
     await runVerify(input({ laneShards: { integration: 9, e2e: 1.5 } }), f.seams);
     expect(vitestCalls(f)).toHaveLength(LANE_PROCS);
+  });
+});
+
+describe('runVerify — configurable unit parts', () => {
+  it('defaults to one process and assigns every inventoried unit file to exactly one part when configured', async () => {
+    const unit = { 'tests/unit/a.test.ts': ['passed'], ...Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`tests/unit/part-${i}.test.ts`, ['passed']])) };
+    const f = fake({ laneFiles: { unit } });
+    const r = await runVerify(input({ laneShards: { unitParts: 3 } }), f.seams);
+    expect(r.kind === 'record' && r.record.outcome).toBe('success');
+    const calls = f.execCalls.filter((c) => c.command.endsWith('vitest') && c.args.includes('vitest.config.ts'));
+    expect(calls).toHaveLength(3);
+    const assigned = calls.flatMap((call) => call.args.filter((arg) => arg.startsWith('tests/unit/')));
+    expect(assigned.sort()).toEqual(Object.keys(unit).sort());
+    expect(new Set(assigned).size).toBe(Object.keys(unit).length);
+    const defaultRun = fake({ laneFiles: { unit } });
+    await runVerify(input(), defaultRun.seams);
+    expect(defaultRun.execCalls.filter((c) => c.command.endsWith('vitest') && c.args.includes('vitest.config.ts'))).toHaveLength(1);
+    const explicitOne = fake({ laneFiles: { unit } });
+    await runVerify(input({ laneShards: { unitParts: 1 } }), explicitOne.seams);
+    expect(explicitOne.execCalls.filter((c) => c.command.endsWith('vitest') && c.args.includes('vitest.config.ts'))).toHaveLength(1);
+  });
+  it('fails the unit lane when any part exits with a failure', async () => {
+    const unit = { 'tests/unit/a.test.ts': ['passed'], ...Object.fromEntries(Array.from({ length: 6 }, (_, i) => [`tests/unit/part-${i}.test.ts`, [i === 4 ? 'failed' : 'passed']])) };
+    const failedFile = 'tests/unit/part-4.test.ts';
+    const f = fake({ laneFiles: { unit }, rerun: { [failedFile]: ['failed'] } });
+    const r = await runVerify(input({ laneShards: { unitParts: 2 } }), f.seams);
+    expect(r.kind === 'record' && r.record.outcome).toBe('failure');
+    const calls = f.execCalls.filter((c) => c.command.endsWith('vitest') && c.args.includes('vitest.config.ts'));
+    expect(calls).toHaveLength(3); // two lane parts and the existing isolated retry of the red file
   });
 });
 
@@ -2128,6 +2603,20 @@ describe('runVerify — first parts on the shared fake (spec local-verify-likely
     expect(r.record.lanes.find((l) => l.name === 'unit')).toMatchObject({ files: 3, failed: 0 });
     const steps = f.logs.filter((l) => l.event === 'step').map((l) => l.step);
     expect(steps).toEqual(expect.arrayContaining(['unit-first', 'unit']));
+  });
+  it('keeps the serial first part and splits only the rest into the configured number of unit processes', async () => {
+    const f = fake({ laneFiles: { unit: UNIT }, diff: 'M\tsrc/index.ts\n' });
+    const r = await runVerify(input({
+      laneShards: { unitParts: 2 },
+      likelyFailingFirst: { setting: 'on', previous: [], list: ['tests/unit/b.test.ts'] },
+    }), f.seams);
+    expect(r.kind === 'record' && r.record.outcome).toBe('success');
+    const unitCalls = vitestArgs(f).filter((args) => args.includes('vitest.config.ts'));
+    expect(unitCalls).toHaveLength(3);
+    expect(unitCalls[0]).toContain('tests/unit/b.test.ts');
+    const rest = unitCalls.slice(1).flatMap((args) => args.filter((arg) => arg.startsWith('tests/unit/')));
+    expect(rest.sort()).toEqual(['tests/unit/a.test.ts', 'tests/unit/c.test.ts']);
+    expect(new Set([...unitCalls[0].filter((arg) => arg.startsWith('tests/unit/')), ...rest]).size).toBe(3);
   });
 });
 

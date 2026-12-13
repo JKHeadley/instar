@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "release-hold-review-date",
+  "sessionId": "f3bbf9c1-a1ca-4144-aca3-b2bef66033a8",
+  "timestamp": "2026-12-10T15:41:19.791Z",
+  "artifactPath": "upgrades/side-effects/release-hold-review-date.md",
+  "artifactSha256": "12447a1bc0dd576315c3b0c5e676f63eda569704b982c7b0187774da72054153",
+  "coveredFiles": [
+    ".instar/release-tier.json",
+    "upgrades/side-effects/release-hold-review-date.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tier 1, data-only: one reason string in .instar/release-tier.json; tier stays hold; resolver decides on tier only (scripts/resolve-release-tier.mjs 92-95, 124-148; reason echoed at 128). Chief d4a15021 go as a rider. Non-author CONCUR (subagent reviewer, 2026-12-10 07:41 PT): reason line carries Identity ce2ee53d lift condition and Fri 11 Dec 12:00 PT review date, no behaviour effect, none of the five harms.",
+  "sideEffectsPath": "upgrades/side-effects/release-hold-review-date.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

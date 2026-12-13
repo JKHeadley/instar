@@ -1,7 +1,11 @@
 import { isActionableApproval } from './trustJourney/approvalPresentation.js';
+import { addAgentSpeedDeadlines } from '../scaffold/agentSpeedDeadlines.js';
 import { installedSafeMergePath } from './installedSafeMerge.js';
 import { EXACT_READ_TOOL_NAMES } from '../data/effect-kinds.js';
+import { PR_DESCRIPTION_GUARD } from './prDescriptionGuard.js';
+import { migratePrDescriptionGuardEnforcement } from './trustJourney/prDescriptionReadiness.js';
 import { SQL_COMMAND_CONTEXT_CHECK } from './sqlCommandContext.js';
+import { DANGEROUS_COMMAND_ANCHOR_CHECK } from './dangerousCommandAnchor.js';
 import { ANTIGRAVITY_CLI_FRAMEWORK, type AntigravityCliFramework } from './frameworkFacts.js';
 // Governed by (docs/STANDARDS-REGISTRY.md cites this file as enforcement of):
 //   *Avoid TCC-Protected Directories — No Agent State Under ~/Documents on macOS*
@@ -10,6 +14,7 @@ import { ANTIGRAVITY_CLI_FRAMEWORK, type AntigravityCliFramework } from './frame
 import { migrateConversationSearchGuidance } from '../scaffold/conversationSearchGuidance.js';
 import { APPROVAL_WHERE_REQUIRED_SKILL_TEXT, applySkillSentenceChanges } from './approvalWhereRequiredSkillText.js';
 import { OrgPolicyGateHooks } from './OrgPolicyGateHooks.js';
+import { HOOK_TOKEN_REFRESH_JS } from './hookTokenRefresh.js';
 import { beginRecoveryAutostartUpdate } from '../recovery/RecoveryAutostartUpdate.js';
 import { beginRecoveryFleetUpdate } from '../recovery/RecoveryFleetUpdate.js';
 import { recoveryAwareness } from '../recovery/RecoveryAwareness.js';
@@ -227,10 +232,12 @@ import { readRegistryHighWater, setRegistryHighWater } from './registryHighWater
 import { ITERATIVE_CONVERGING_AUDIT_SKILL_CONTENT } from '../data/builtinSkillContent.js';
 import { SUBSCRIPTION_SIGNIN_SKILL_CONTENT } from '../data/builtinSkillContent.js';
 import { NORMAL_CHROME_BROWSER_WINDOWS_PICKER_MARKER, NORMAL_CHROME_BROWSER_WINDOWS_PICKER_NOTE } from '../data/builtinSkillContent.js';
+import { NORMAL_CHROME_BROWSER_MAC_INPUT_HEADING, NORMAL_CHROME_BROWSER_MAC_INPUT_SECTION, NORMAL_CHROME_BROWSER_MAC_INPUT_REPLACEMENTS, NORMAL_CHROME_BROWSER_WINDOWS_SECTION } from '../data/builtinSkillContent.js';
 import { NORMAL_CHROME_BROWSER_LINUX_SECTION, NORMAL_CHROME_BROWSER_SKILL_CONTENT, NORMAL_CHROME_BROWSER_SKILL_WINDOWS_APPENDIX, NORMAL_CHROME_BROWSER_WINDOWS_BLANK_PAGE_HEADING, NORMAL_CHROME_BROWSER_WINDOWS_BLANK_PAGE_NOTE, NORMAL_CHROME_BROWSER_PAGE_NOT_RENDERING_ROW, NORMAL_CHROME_BROWSER_PAGE_NOT_RENDERING_ROW_ANCHOR, NORMAL_CHROME_BROWSER_LAUNCH_ROW_ANCHOR, NORMAL_CHROME_BROWSER_LAUNCH_ROW_FLAG_SENTENCE } from '../data/builtinSkillContent.js';
 import { ensureAgentOwnedMemoryAllHomes } from './AgentOwnedMemory.js';
 import { migrateStageBReleaseConfig, verifyBundledStageBReleaseEvidence } from './StageBActivationGate.js';
 import { IMPORTED_HISTORY_PROJECT_PATH, IMPORTED_HISTORY_STATE_PATH } from './importedHistoryPaths.js';
+import { RESUME_QUEUE_TOPIC_STOP_REWRITES } from './resumeQueueTopicStopText.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -306,6 +313,30 @@ export function raiseLaunchdProcessCeilings(plistXml: string, floor: number): st
     if (!Number.isFinite(v) || v >= floor) return whole;
     return `${lead}${floor}${tail}`;
   });
+}
+
+/** `<key>ProcessType</key>` followed by its `<string>` value, whitespace-tolerant. */
+const LAUNCHD_PROCESS_TYPE_RE = /<key>\s*ProcessType\s*<\/key>\s*<string>\s*([^<]*?)\s*<\/string>/;
+
+/** The plist's declared launchd ProcessType, or null when it declares none. */
+export function readLaunchdProcessType(plistXml: string): string | null {
+  const m = LAUNCHD_PROCESS_TYPE_RE.exec(plistXml);
+  return m ? m[1] : null;
+}
+
+/**
+ * Add `ProcessType Interactive` to a launchd plist that declares no ProcessType, leaving
+ * every other byte alone. A plist that already names ANY ProcessType (or mentions the key
+ * at all) is returned untouched, so an operator's choice wins and a re-run is a no-op.
+ * A plist without the closing `</dict></plist>` shape is not ours and is returned untouched.
+ */
+export function addLaunchdInteractiveProcessType(plistXml: string): string {
+  if (/<key>\s*ProcessType\s*<\/key>/.test(plistXml)) return plistXml;
+  const m = /([ \t]*)<\/dict>(\s*)<\/plist>\s*$/.exec(plistXml);
+  if (!m) return plistXml;
+  const indent = '    ';
+  const insert = `${indent}<key>ProcessType</key>\n${indent}<string>Interactive</string>\n`;
+  return `${plistXml.slice(0, m.index)}${insert}${plistXml.slice(m.index)}`;
 }
 
 // The compact hook collects identity and recovery context before printing.
@@ -562,7 +593,7 @@ export function SCRIPT_JOBS_CLAUDEMD_SECTION(port: number): string {
   return `
 ${SCRIPT_JOBS_CLAUDEMD_MARKER} (no session unless one is needed)
 
-Seventeen existing built-in jobs can run as small scripts with NO Claude session: each run prints one result line (ok, skipped or failed) and the scheduler records it. The first development-agent wave enables only the deterministic llm-decision-grading job. Correction-class-review-backstop remains a session because its endpoint can call an LLM whose benchmark task is pending. The other converted jobs still run as sessions, and the new daily script-job-supervisor is inactive, even with a saved opt-in, until its model calls have benchmark and decision-quality audit coverage. On fleet agents all pre-existing converted jobs still run as sessions, so this update adds no daily session or model call there.
+Seventeen existing built-in jobs can run as small scripts with NO Claude session: each run prints one result line (ok, skipped or failed) and the scheduler records it. The first development-agent wave enables only the deterministic llm-decision-grading job. Correction-class-review-backstop remains a session because its endpoint can call an LLM whose benchmark task is pending. The other converted jobs still run as sessions, and the new daily script-job-supervisor is inactive, even with a saved opt-in, until its model calls have benchmark and decision-quality audit coverage. Script runners are on for every agent; on a fleet agent only the jobs left out of its \`jobs.scriptRunners.disabledSlugs\` (by default llm-decision-grading) run as scripts, and the rest keep their sessions, so turning runners on adds no session or model call.
 - **When health-check runs as a script**, it pushes critical problems at once (disk nearly full, reminders that could not be delivered). Other problems show as a calm attention item and send one message only if they last 6 hours or keep coming back.
 - **After both code gates open**, every trustworthy script result gets a decision record. Exact certified routine shapes may use a fixed rule; Jev judges the rest. Only during a Jev outage may benchmarked Haiku or Luna replace Jev for those judgment results. An uncertain answer keeps the result open and requests isolated diagnosis. Until benchmark and outcome-audit coverage is verified, the model path stays inactive. Active scripts still get a daily must-fail canary.
 - Where to look (Registry First — read it, never guess): \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/jobs\` (per job: \`runner\`, \`lockTrust\`, \`tokens\`, \`triage\`), \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/jobs/triage\` (recent triage decisions and the sessions they started) and \`curl -H "Authorization: Bearer $AUTH" "http://localhost:${port}/jobs/cost?sinceDays=7"\` (tokens per job against the baseline; \`?scope=pool\` for every machine). The Jobs dashboard tab shows the same.
@@ -766,7 +797,7 @@ export const LOCAL_VERIFY_WAITING_LIST_CLAUDEMD_LINE = '- Local Verify waiting l
  * Local Verify balanced shards — the awareness line appended to an existing CLAUDE.md's Local
  * Verify section (`migrateClaudeMd`, content-sniffed on the config key).
  */
-export const LOCAL_VERIFY_LANE_SHARDS_CLAUDEMD_LINE = '- Local Verify balanced shards: the integration lane runs as 2 processes and the e2e lane as 3, each given files planned from the per-file times of earlier runs on this machine (`<verifyRoot>/file-durations.json`, ignored above 2 MB) so the processes finish together; with too little history the lanes use vitest `--shard`. The history decides only which process runs a file, never whether it runs. Live setting `monitoring.localVerify.laneShards` (e.g. `{"integration": 1, "e2e": 2}` restores the old split; integration 1..5 and e2e 1..4; read at each start). When the user asks "why is each verify faster / why are there more test processes?" → this; if runs get slower or flaky under load, lower the counts.';
+export const LOCAL_VERIFY_LANE_SHARDS_CLAUDEMD_LINE = '- Local Verify balanced shards: the integration lane runs as 2 processes and the e2e lane as 3, each given files planned from the per-file times of earlier runs on this machine (`<verifyRoot>/file-durations.json`, ignored above 2 MB) so the processes finish together; with too little history the lanes use vitest `--shard`. The history decides only which process runs a file, never whether it runs. Live setting `monitoring.localVerify.laneShards` (e.g. `{"integration": 1, "e2e": 2}` restores the old split; integration 1..5 and e2e 1..4; read at each start; `unitParts` splits unit tests into 1..4 processes, defaulting to 1; with likely-failing-first, this count applies to the parallel rest after the existing serial first part). Unit parts assign every unit file to one process; any part failure fails the unit lane. When the user asks "why is each verify faster / why are there more test processes?" → this; if runs get slower or flaky under load, lower the counts.';
 export const LOCAL_VERIFY_PREFLIGHT_CLAUDEMD_LINE = '- Local Verify focused PR preflight: optional `monitoring.localVerify.preflightMode: off|observe|enforce` (default off) runs bounded changed tests after build/lint and before the full suite; `main` never uses it. Observe records a diagnostic and always continues. Enforce can stop an automatically rediscoverable PR on a repeated assertion failure, then schedules a full-suite replay without preflight; only the complete full-suite record can authorize a green merge. A skipped preflight is not a passed check. `GET /local-verify` → `preflight` shows mode and replay obligations. When a PR is red with `preflight-red` or appears to be waiting on a replay, read this status and its exact-head record before describing the result.';
 export const LOCAL_VERIFY_FAILED_FILE_DIAGNOSIS_CLAUDEMD_LINE = '- Local Verify failed-file diagnosis: optional `monitoring.localVerify.failedFileDiagnosis: off|observe|auto` (default off) asks one idle peer to run one to three failed test files on the exact PR merge and base. It is advisory: `GET /local-verify/record?pr=&head=&base=` includes a separate `diagnosis` projection, and `GET /local-verify/diagnosis?pr=&head=&base=` reads it directly. `pr-reproducible`, `machine-or-flake`, `base-or-shared`, and `inconclusive` describe file-level evidence only; no diagnosis changes the red record, merge gate, or main health. When a PR failure has named files and the user asks whether it reproduces elsewhere, read that projection before explaining. A full verify preempts any peer diagnosis.';
 
@@ -3429,7 +3460,11 @@ export class PostUpdateMigrator {
     this.migrateClaudeMd(result);
     this.migrateSafetyContext(result);
     this.migrateAgentMdReportDelivery(result);
+    this.migrateFrameworkShadowDeadlines(result);
     this.migrateFrameworkShadowCapabilities(result);
+    // Runs after the shadow mirror and after migrateClaudeMd's
+    // autoResumeStalePause / autoHealStaleHostLock sniff steps (both above).
+    this.migrateResumeQueueTopicStopText(result);
     this.migrateScripts(result);
     this.migrateSecretExternalizationSurvivability(result);
     this.migrateSettings(result);
@@ -3462,6 +3497,7 @@ export class PostUpdateMigrator {
     this.migrateAccountActionSafetySkill(result);
     this.migrateNormalChromeWindowsBlankPageNote(result);
     this.migrateNormalChromeWindowsPickerNote(result);
+    this.migrateNormalChromeMacInput(result);
     this.migrateAgentOwnedMemory(result);
     this.migrateTestAsSelfSkill(result);
     this.migrateInstarDevBuildLocationRegrounding(result);
@@ -3487,6 +3523,7 @@ export class PostUpdateMigrator {
     this.migrateAgentDataSpotlightExclusion(result);
     this.migrateBootWrapperToCjs(result);
     this.migrateLaunchdProcessCeiling(result);
+    this.migrateLaunchdProcessType(result);
     this.migrateSystemdKillMode(result);
     this.migrateSystemdSupervised(result);
     this.migrateSystemdStableStart(result);
@@ -6372,6 +6409,57 @@ export class PostUpdateMigrator {
   }
 
   /**
+   * Give the agent's launchd job `ProcessType Interactive` (Migration Parity: the setup
+   * template carries it for new agents; only this reaches deployed ones). Without it the
+   * agent and everything it starts run at priority 20 on the efficiency cores, while each
+   * local-verify run is its own Interactive job on the performance cores, so a lead
+   * stalled behind its own run (11 Dec 2026). Add-only: a plist that already names any
+   * ProcessType is left alone. launchd is NOT reloaded here (that would restart the running
+   * agent mid-update); the key takes effect when launchd next loads the job.
+   */
+  private migrateLaunchdProcessType(result: MigrationResult): void {
+    if (process.platform !== 'darwin') {
+      result.skipped.push('launchd process type: non-darwin, no plist');
+      return;
+    }
+    const plistPath = path.join(
+      process.env.HOME ?? '',
+      'Library',
+      'LaunchAgents',
+      `ai.instar.${this.config.projectName}.plist`,
+    );
+    let content: string;
+    try {
+      content = fs.readFileSync(plistPath, 'utf-8');
+    } catch {
+      result.skipped.push('launchd process type: no launchd plist present');
+      return;
+    }
+    const current = readLaunchdProcessType(content);
+    if (current !== null) {
+      result.skipped.push(`launchd process type: already ${current}`);
+      return;
+    }
+    const next = addLaunchdInteractiveProcessType(content);
+    if (next === content) {
+      result.skipped.push('launchd process type: plist shape not recognised, left alone');
+      return;
+    }
+    try {
+      const recoveryUpdate = beginRecoveryAutostartUpdate(this.config.projectDir, plistPath, next);
+      try {
+        fs.writeFileSync(`${plistPath}.bak-${Date.now()}`, content, 'utf-8');
+        fs.writeFileSync(plistPath, next, 'utf-8');
+        recoveryUpdate?.commit();
+      } catch (error) { recoveryUpdate?.rollback(); throw error; }
+      result.upgraded.push('launchd process type: added ProcessType Interactive (applies when launchd next loads the job)');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      result.errors.push(`launchd process type: ${msg}`);
+    }
+  }
+
+  /**
    * A Linux unit written by an install through npx started a bare `instar` (systemd refuses it:
    * 203/EXEC on every boot) with the npx cache on PATH (Cirrus, 2026-11-03). Rewrite such a unit
    * through installAutoStart, which now starts the agent's own copy of instar through the boot
@@ -7934,6 +8022,37 @@ export class PostUpdateMigrator {
       result.upgraded.push('skills/normal-chrome-browser/SKILL.md (Windows file picker and secret input)');
     } catch (err) {
       result.errors.push(`skills/normal-chrome-browser/SKILL.md picker note: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  /**
+   * Add the macOS real-input section (chrome-input.sh; the owner's ruling on 11 Dec 2026) once to an
+   * installed /normal-chrome-browser skill that lacks it: the section just before the Windows section
+   * heading (appended at the end when that heading is gone), and each previous shipped sentence that said
+   * the Mac tools cannot click replaced by its current wording wherever it still appears verbatim (an edited
+   * copy's appendix included). Edits elsewhere are kept, in the file's own line endings. An untouched copy
+   * of the previous shipped text ends byte-identical to a fresh install. Runs after the other skill
+   * migrations, so a copy replaced whole already carries the section and is left alone. Idempotent on the
+   * section heading; scoped to the built-in skill; a missing file is left to installBuiltinSkills.
+   */
+  private migrateNormalChromeMacInput(result: MigrationResult): void {
+    const file = path.join(this.config.projectDir, '.claude', 'skills', 'normal-chrome-browser', 'SKILL.md');
+    try {
+      if (!fs.existsSync(file)) return;
+      const current = fs.readFileSync(file, 'utf8');
+      if (!current.includes('name: normal-chrome-browser') || current.includes(NORMAL_CHROME_BROWSER_MAC_INPUT_HEADING)) return;
+      const crlf = current.includes('\r\n');
+      let next = crlf ? current.replace(/\r\n/g, '\n') : current;
+      for (const [oldText, newText] of NORMAL_CHROME_BROWSER_MAC_INPUT_REPLACEMENTS) next = next.split(oldText).join(newText);
+      const windowsHeading = NORMAL_CHROME_BROWSER_WINDOWS_SECTION.slice(0, NORMAL_CHROME_BROWSER_WINDOWS_SECTION.indexOf('\n'));
+      const at = next.indexOf('\n' + windowsHeading);
+      next = at >= 0
+        ? next.slice(0, at + 1) + NORMAL_CHROME_BROWSER_MAC_INPUT_SECTION + '\n\n' + next.slice(at + 1)
+        : next.replace(/\n*$/, '') + '\n\n' + NORMAL_CHROME_BROWSER_MAC_INPUT_SECTION + '\n';
+      fs.writeFileSync(file, crlf ? next.replace(/\n/g, '\r\n') : next);
+      result.upgraded.push('skills/normal-chrome-browser/SKILL.md (macOS real click and key press: chrome-input.sh)');
+    } catch (err) {
+      result.errors.push(`skills/normal-chrome-browser/SKILL.md macOS input: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 
@@ -10575,6 +10694,13 @@ setTimeout(() => process.exit(0), 2000);
     let content = migrateConversationSearchGuidance(heldFeatureNotes.text);
     let patched = content !== heldFeatureNotes.text;
     if (patched) result.upgraded.push('CLAUDE.md: replaced legacy memory search pointers with conversation search');
+    // Keep the legacy file as a prefix if appending would leave the heading inside a fence.
+    const withDeadlines = addAgentSpeedDeadlines(content, { appendOnly: true });
+    if (withDeadlines !== content) {
+      content = withDeadlines;
+      patched = true;
+      result.upgraded.push('CLAUDE.md: added Agent-speed deadlines guidance');
+    }
     // Gravity well "Someone Else's Work" (topic 10000002523): a deferral dressed
     // as a scope fact. Inserted after the "Ask Permission" trap when that
     // paragraph is present, else appended to the end of the file.
@@ -14526,6 +14652,15 @@ The server runs the full test suite on the exact code a pull request would merge
       patched = true;
       result.upgraded.push('CLAUDE.md: updated Local Verify integration shard limit');
     }
+    const laneShardsLine = content.split('\n').find((line) => line.includes('monitoring.localVerify.laneShards'));
+    if (laneShardsLine && !laneShardsLine.includes('unitParts')) {
+      const updatedLine = laneShardsLine.replace('; read at each start)', '; read at each start; unitParts 1..4 splits unit tests into that many processes, defaulting to 1; with likely-failing-first, the count applies to the parallel rest after the existing serial first part)');
+      if (updatedLine !== laneShardsLine) {
+        content = content.replace(laneShardsLine, updatedLine);
+        patched = true;
+        result.upgraded.push('CLAUDE.md: added Local Verify unit-parts setting awareness');
+      }
+    }
     if (content.includes('/local-verify') && !content.includes('monitoring.localVerify.preflightMode')) {
       content += '\n' + LOCAL_VERIFY_PREFLIGHT_CLAUDEMD_LINE + '\n';
       patched = true;
@@ -14760,7 +14895,7 @@ When narrating a ship, an update I just applied, or a restart I just completed (
 - The cap + budget gate is checked automatically when a job starts (\`GET /autonomous/can-start\`); a start is refused at the cap or under budget pressure.
 - Stop one topic's job: \`curl -X POST -H "Authorization: Bearer $AUTH" http://localhost:${port}/autonomous/sessions/TOPIC/stop\`
 - Stop every job: \`curl -X POST -H "Authorization: Bearer $AUTH" http://localhost:${port}/autonomous/stop-all\`
-- Proactive: "what autonomous jobs are running?" → GET /autonomous/sessions. "stop everything" → POST /autonomous/stop-all. "stop the job on topic X" → POST /autonomous/sessions/X/stop.
+- Proactive: "what autonomous jobs are running?" → GET /autonomous/sessions. "stop everything" in chat ends only that conversation (never promise a whole-agent halt); POST /autonomous/stop-all only on the owner's direct ask. "stop the job on topic X" → POST /autonomous/sessions/X/stop.
 `;
       content += '\n' + multiSessionSection;
       patched = true;
@@ -15826,8 +15961,8 @@ When sessions are shut down autonomously (resource pressure, quota, age limits),
 2. **Work interrupted mid-flight is queued for revival.** A session killed with strong work evidence (an active build/autonomous run, an open commitment, a live subagent) is tagged \`midWork:true\` and queued in a durable per-machine resume queue. Once the machine has been calm for several minutes AND quota allows, sessions are revived ONE AT A TIME in order (interactive before jobs, then first-in-first-out). Ships observe-only (dry-run) by default; jobs only participate when their definition sets \`resumeOnReap: true\`.
 
 - Queue state: \`curl -H "Authorization: Bearer $AUTH" "http://localhost:4040/sessions/resume-queue"\` → entries + paused/breaker/lastTickAt (a wedged drainer is visible here).
-- Levers: \`POST /sessions/resume-queue/:id/cancel\` · \`/:id/requeue\` (gave-up entries only; refused while paused) · \`/resume\` (unpause after an emergency stop) · \`/drain\` (one manual step; still gated on quota).
-- Emergency stops PAUSE the queue (entries intact, TTLs frozen); an explicit per-topic stop cancels that topic's entries. A topic that keeps getting reaped-and-revived hits a resurrection cap and gives up LOUDLY (one aggregated attention item — never a silent stop).
+- Levers: \`POST /sessions/resume-queue/:id/cancel\` · \`/:id/requeue\` (gave-up entries only; refused while paused) · \`/resume\` (unpause after a stop-all) · \`/drain\` (one manual step; still gated on quota).
+- An emergency stop ends only the conversation it was sent in and cancels that topic's entries; only \`POST /autonomous/stop-all\` pauses the queue (entries intact, TTLs frozen). A topic that keeps getting reaped-and-revived hits a resurrection cap and gives up LOUDLY (one aggregated attention item — never a silent stop).
 - Proactive: user asks "did my interrupted work come back?" / "is a restart queued?" / "why did my session restart by itself?" → GET /sessions/resume-queue and the reap-log, then explain in plain words. Spec: \`docs/specs/reap-notify-per-topic-and-midwork-resume-queue.md\`.
 `;
       content += '\n' + section;
@@ -15845,7 +15980,7 @@ When sessions are shut down autonomously (resource pressure, quota, age limits),
     // already present. Idempotent.
     if (content.includes('/sessions/resume-queue') && !content.includes('autoResumeStalePause')) {
       const staleNote = `
-- **A stale emergency-stop pause self-heals (resume-queue-stale-emergency-pause).** An emergency-stop pauses the WHOLE revival queue, and that pause used to never lift — silently stranding later, unrelated active-run revivals (the 2026-06-14 4-hour-silent-strand). Now: while the queue is paused with sessions waiting, you get ONE plain-English heads-up that revival is paused (Layer 1, always on); and if the pause is a stale emergency/sentinel stop AND an active autonomous run has since been recycled and queued well after the stop, the queue auto-resumes itself (Layer 2, on by default — \`monitoring.resumeQueue.autoResumeStalePause: false\` to disable; \`staleEmergencyPauseAutoResumeMin\` tunes the window, default 60). Any topic you actually stopped stays blocked by its per-topic operator-stop record even after the queue resumes, and a deliberate \`autonomous stop-all\` halt is NEVER auto-cleared. Proactive: user asks "why did my session restart by itself after a stop?" / "why is revival paused?" → GET /sessions/resume-queue (paused state) + the resume-queue audit log, then explain in plain words.`;
+- **An old emergency-stop pause is lifted (resume-queue-stale-emergency-pause).** Emergency stops used to pause the WHOLE revival queue; now a stop ends only the conversation it was sent in, and a queue still holding one of those old pauses lifts it the next time it takes its lock. While the queue is paused with sessions waiting (after a stop-all), you get ONE plain-English heads-up (Layer 1, always on); Layer 2 still auto-resumes a stale emergency/sentinel pause (on by default — \`monitoring.resumeQueue.autoResumeStalePause: false\` to disable; \`staleEmergencyPauseAutoResumeMin\` tunes the window, default 60). Any topic you actually stopped stays blocked by its per-topic stop record, and a deliberate \`autonomous stop-all\` halt is NEVER auto-cleared. Proactive: user asks "why did my session restart by itself after a stop?" / "why is revival paused?" → GET /sessions/resume-queue (paused state) and the resume-queue audit log, then explain in plain words.`;
       // Append the note inside the existing section by inserting after the
       // section's last resume-queue proactive line if present; otherwise append.
       content += '\n' + staleNote + '\n';
@@ -15863,7 +15998,7 @@ When sessions are shut down autonomously (resource pressure, quota, age limits),
     // phrase so it appends even when the parent section is already present.
     if (content.includes('/sessions/resume-queue') && !content.includes('autoHealStaleHostLock')) {
       const outliveNote = `
-- **An autonomous run must outlive its session (autonomous-run-outlives-session).** The revival queue takes a host-local lock so two machines can't share its state. A machine RENAME used to leave a stale lock the queue mistook for a shared-volume conflict → it silently disabled the whole revival guard (the 2026-06-15 incident). Now: on the dev agent, a stale FOREIGN-host lock that is provably a single-host rename (host-local disk + dead pid + ≥5min-stale heartbeat) is AUTO-HEALED instead of disabling (fail-closed on any uncertainty; \`monitoring.resumeQueue.autoHealStaleHostLock\`, fleet-default false). And a disabled revival queue now self-reports to the guard-posture inventory — it shows as \`off-runtime-divergent\` on \`GET /guards\` and raises one aggregated attention item, never silently inert. Proactive: user asks "why didn't my autonomous run come back after a restart/rename?" → GET /guards (is the resume queue off-runtime-divergent?) + GET /sessions/resume-queue (disabled reason), then explain.`;
+- **An autonomous run must outlive its session (autonomous-run-outlives-session).** The revival queue takes a lock so two machines can't share its state. On a Mac the lock carries a hardware machine key, so a RENAME of the same Mac (key match + host-local disk + dead pid) heals on its own on every agent; only a rename without a key (Linux, virtual machines, an unreadable key) still needs the fleet gate \`monitoring.resumeQueue.autoHealStaleHostLock\` (off fleet-wide, on for development agents). A disabled revival queue is no longer disabled for the life of the server: it retries by itself (about once a minute, backing off to 15 minutes), and its disabled reason says plainly when it cannot recover by itself. While disabled it shows as \`off-runtime-divergent\` on \`GET /guards\`. Before anyone removes the lock by hand, check that no other process or machine is using this agent's state folder. Proactive: user asks "why didn't my autonomous run come back after a restart/rename?" → GET /guards (is the resume queue off-runtime-divergent?) and GET /sessions/resume-queue (disabled reason), then explain.`;
       content += '\n' + outliveNote + '\n';
       patched = true;
       result.upgraded.push('CLAUDE.md: added autonomous-run-outlives-session note');
@@ -17141,7 +17276,7 @@ How it works:
 **If an operation is blocked**, you'll see an error message with the reason. Do NOT try to bypass it.
 **If an operation requires a plan**, show the plan to the user and get explicit approval before proceeding.
 
-**Emergency stop**: If the user says "stop everything", "emergency stop", "kill all sessions", or similar urgent commands, the MessageSentinel will intercept the message and halt operations immediately.
+**Emergency stop**: If the user says "stop everything", "emergency stop", "kill all sessions", or similar urgent commands, the MessageSentinel intercepts the message and ends the conversation it was sent in (its session and that topic's queued revivals) — not every session on the agent.
 
 **Trust levels**: Each service starts at a trust floor (supervised or collaborative). As operations succeed without issues, trust can be elevated automatically. Check trust status: \`GET http://localhost:${port}/trust\`
 
@@ -18151,6 +18286,23 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
     return { content, patched };
   }
 
+  private migrateFrameworkShadowDeadlines(result: MigrationResult): void {
+    for (const name of ['AGENTS.md', 'GEMINI.md']) {
+      const file = path.join(this.config.projectDir, name);
+      if (!fs.existsSync(file)) continue;
+      try {
+        const current = fs.readFileSync(file, 'utf-8');
+        const next = addAgentSpeedDeadlines(current);
+        if (next !== current) {
+          fs.writeFileSync(file, next);
+          result.upgraded.push(`${name}: added Agent-speed deadlines guidance`);
+        }
+      } catch (err) {
+        result.errors.push(`${name} deadline guidance: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+  }
+
   /**
    * Mirror capability-instruction sections from the freshly-patched CLAUDE.md
    * into any non-Claude framework shadows (AGENTS.md, GEMINI.md) that exist
@@ -18174,6 +18326,46 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
    * "minimal shim" decision — that would touch ~360 lines of inline content
    * in `migrateClaudeMd` and is high-risk for low marginal benefit.
    */
+  /**
+   * reaper-open-work-revival-cmt2813 "Agent text": an emergency stop no longer
+   * pauses the whole revival queue — it ends only the conversation it was sent
+   * in. Older instruction text said otherwise, and the shadow mirror only
+   * APPENDS missing sections, so it never rewrites text already in a copy. This
+   * content-sniffed step replaces each exact old string with its new text in
+   * CLAUDE.md, AGENTS.md and GEMINI.md where they exist. Idempotent: a file
+   * with none of the old strings is untouched.
+   */
+  private migrateResumeQueueTopicStopText(result: MigrationResult): void {
+    for (const name of ['CLAUDE.md', 'AGENTS.md', 'GEMINI.md']) {
+      const filePath = path.join(this.config.projectDir, name);
+      if (!fs.existsSync(filePath)) continue;
+      let content: string;
+      try {
+        content = fs.readFileSync(filePath, 'utf-8');
+      } catch (err) {
+        result.errors.push(`${name}: resume-queue topic-stop text read failed: ${err instanceof Error ? err.message : String(err)}`);
+        continue;
+      }
+      let next = content;
+      let replaced = 0;
+      for (const [oldText, newText] of RESUME_QUEUE_TOPIC_STOP_REWRITES) {
+        if (!next.includes(oldText)) continue;
+        next = next.split(oldText).join(newText);
+        replaced++;
+      }
+      if (replaced === 0) {
+        result.skipped.push(`${name}: resume-queue topic-stop text already current`);
+        continue;
+      }
+      try {
+        fs.writeFileSync(filePath, next);
+        result.upgraded.push(`${name}: rewrote ${replaced} emergency-stop / revival-queue line(s) (an emergency stop now ends only its conversation)`);
+      } catch (err) {
+        result.errors.push(`${name}: resume-queue topic-stop text write failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+  }
+
   private migrateFrameworkShadowCapabilities(result: MigrationResult): void {
     const claudeMdPath = path.join(this.config.projectDir, 'CLAUDE.md');
     if (!fs.existsSync(claudeMdPath)) {
@@ -19891,6 +20083,14 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
         patched = true;
         result.upgraded.push('config.json: memory privacy stays off for this existing agent');
       }
+    }
+
+    // Round 8 (pr-description-route, Migration Parity): an upgraded installation with no canary source gets
+    // `github.prDescriptionGuard.enforcement: 'after-readiness'`, so the guard observes until readiness is proven by a
+    // canary match and only then enforces. Only a missing value is added; an operator's choice is never rewritten.
+    if (migratePrDescriptionGuardEnforcement(config)) {
+      patched = true;
+      result.upgraded.push('config.json: the pull request description guard observes until its readiness is proven (no canary source yet)');
     }
 
     // Account-specific feedback triage is dark until the staged live-evidence
@@ -22609,6 +22809,7 @@ if [ -f "$INSTAR_DIR/config.json" ]; then
   SAFETY_LEVEL=$(python3 -c "import json; print(json.load(open('$INSTAR_DIR/config.json')).get('safety', {}).get('level', 1))" 2>/dev/null || echo "1")
 fi
 
+${DANGEROUS_COMMAND_ANCHOR_CHECK}
 # ALWAYS blocked (catastrophic, irreversible). The database-schema destruction rules match the
 # setup template (src/templates/hooks/dangerous-command-guard.sh); a parity test keeps them in step.
 # -e: a pattern that starts with "-" is a pattern, not a grep option.
@@ -22616,6 +22817,10 @@ fi
 # updated agents have long run without them and routine sqlite maintenance would start blocking (SEC-043).
 for pattern in "rm -rf /" "rm -rf ~" "> /dev/sda" "mkfs\\." "dd if=" ":(){:|:&};:" "--accept-data-loss" "prisma migrate reset" "instar[^ ]* nuke" "cli.js nuke"; do
   if echo "$INPUT" | grep -qi -e "$pattern"; then
+    # Only inside text that is data (a message, a heredoc body, a search): not a command.
+    guard_anchor_verdict "$pattern" >/dev/null 2>&1
+    if [ "$?" -eq 0 ]; then continue; fi
+    guard_log_refusal "$pattern"
     echo "BLOCKED: Catastrophic command detected: $pattern" >&2
     echo "This command is always refused. There is no approval for it, and no one is asked to run it. Stop and say plainly what you were trying to do." >&2
     exit 2
@@ -22627,11 +22832,13 @@ done
 # (argv-token incident, 2026-11-17). Read the secret inside the command instead; the shell expands it
 # and it never reaches the command line. Always blocked, regardless of safety level.
 if echo "$INPUT" | grep -qE -e '(gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60,}|sk-ant-[A-Za-z0-9_-]{20,}|xox[abprs]-[0-9A-Za-z-]{20,}|[0-9]{8,10}:AA[A-Za-z0-9_-]{33})'; then
+  guard_log_refusal "literal-credential"
   echo 'BLOCKED: this command carries a literal credential (a token, an API key or a bot token).' >&2
   echo 'A command line is visible to every process on this machine while it runs. Read the secret inside the command instead, for example GH_TOKEN="$(gh auth token)" or "$(node .instar/scripts/secret-get.mjs NAME)". To write a file that holds a fixture, use the Write tool.' >&2
   exit 2
 fi
 
+${PR_DESCRIPTION_GUARD}
 # Deployment/push commands — check coherence gate first
 for pattern in "vercel deploy" "vercel --prod" "git push" "npm publish" "npx wrangler deploy" "fly deploy" "railway up"; do
   if echo "$INPUT" | grep -qi -e "$pattern"; then
@@ -22679,10 +22886,14 @@ fi
 # Risky commands — behavior depends on safety level
 for pattern in "rm -rf \\." "git push --force" "git push -f" "git reset --hard" "git clean -fd" "git +([^|;&]* +)?reset +([^|;&]* +)?--hard" "git +([^|;&]* +)?clean +([^|;&]* +)?(-[a-zA-Z]*f|--force)" "git +([^|;&]* +)?push +([^|;&]* +)?(--force|-f)([^a-zA-Z0-9-]|$)" "prisma db push" "prisma migrate deploy"; do
   if echo "$INPUT" | grep -qiE -e "$pattern"; then
+    # Only inside text that is data (a message, a heredoc body, a search): not a command.
+    guard_anchor_verdict "$pattern" >/dev/null 2>&1
+    if [ "$?" -eq 0 ]; then continue; fi
     if [ "$FORCE_WITH_LEASE_OWN_BRANCH" -eq 1 ] && echo "$pattern" | grep -qiE 'git push (--force|-f)'; then
       continue
     fi
     if [ "$SAFETY_LEVEL" -eq 1 ]; then
+      guard_log_refusal "$pattern"
       echo "BLOCKED: Potentially destructive command detected: $pattern" >&2
       echo "No reply lifts this block: a yes from the user will not let this command run." >&2
       echo "Do not reach the same effect another way (a different command, a script or file, splitting it up, changing the safety level, or editing this guard). Use only a route that destroys nothing; if there is none, stop and tell the user plainly what is blocked and why — never ask them to run it themselves." >&2
@@ -22717,6 +22928,7 @@ for sql_spec in \\
     fi
     if [ "\$SQL_LITERAL_DATA" = "1" ]; then continue; fi
     if [ "\$SAFETY_LEVEL" -eq 1 ]; then
+      guard_log_refusal "\$pattern"
       echo "BLOCKED: Potentially destructive command detected: \$pattern" >&2
       echo "No reply lifts this block: a yes from the user will not let this command run." >&2
       echo "Do not reach the same effect another way (a different command, a script or file, splitting it up, changing the safety level, or editing this guard). Use only a route that destroys nothing; if there is none, stop and tell the user plainly what is blocked and why — never ask them to run it themselves." >&2
@@ -22974,7 +23186,7 @@ fi
       '  done <<< "$URLS_IN_MSG"',
       '',
       '  if [ -n "$UNFAMILIAR_URLS" ]; then',
-      '    ISSUES+=("URL_PROVENANCE: Your message contains URLs with unfamiliar domains:\\n${UNFAMILIAR_URLS}Before including a URL, verify it appeared in actual tool output in THIS session OR confirm it resolves with curl. A common confabulation: constructing domains from project names (e.g., \'deepsignal.xyz\' from project \'deep-signal\').")',
+      '    ISSUES+=("URL_PROVENANCE: Your message contains URLs with unfamiliar domains:\\n${UNFAMILIAR_URLS}Use a link only from known provenance on a supported host (it appeared in actual tool output in THIS session); otherwise omit the unrecognized link. A common confabulation: constructing domains from project names (e.g., \'deepsignal.xyz\' from project \'deep-signal\').")',
       '    ISSUE_COUNT=$((ISSUE_COUNT + 1))',
       '  fi',
       'fi',
@@ -25257,7 +25469,7 @@ process.stdin.on('end', async () => {
 
   private getPrHandLeaseGuardHook(): string {
     return `#!/usr/bin/env node
-// Parallel-Hand PR Lease guard — PreToolUse Bash hook (spec: parallel-hand-pr-lease.md).
+${HOOK_TOKEN_REFRESH_JS}// Parallel-Hand PR Lease guard — PreToolUse Bash hook (spec: parallel-hand-pr-lease.md).
 //
 // Before a session runs \`git push\`, this asks the server whether another LIVE
 // session of THIS agent already owns that branch's lease; if so the server says
@@ -25279,21 +25491,33 @@ process.stdin.on('end', async () => {
     // Only gate the Bash tool, and only a literal \`git push\` in the command.
     if (input.tool_name !== 'Bash') process.exit(0);
     const command = (input.tool_input && input.tool_input.command) || '';
-    if (typeof command !== 'string' || !/\\bgit\\b[^\\n;&|]*\\bpush\\b/.test(command)) process.exit(0);
+    if (typeof command !== 'string' || !/\\bgit\\b(?:[ \\t]+(?:-[Cc][ \\t]+\\S+|--?[\\w.-]+(?:=\\S+)?))*[ \\t]+push\\b/.test(command)) process.exit(0); // push must be git's subcommand, not a later word
 
     const { readFileSync } = await import('node:fs');
     const { join } = await import('node:path');
     let serverPort = 4040;
-    let authToken = '';
+    let configToken = '';
     let enabled = false;
     try {
       const cfg = JSON.parse(readFileSync(join(process.env.CLAUDE_PROJECT_DIR || '.', '.instar', 'config.json'), 'utf-8'));
       serverPort = cfg.port || 4040;
-      authToken = cfg.authToken || '';
+      // Kept only when it is a real value. Once secrets move to the secret
+      // store this field holds a placeholder (an object, not the token); sent
+      // as the token it made the server refuse every call, so the guard
+      // allowed every push without ever checking the lease.
+      if (typeof cfg.authToken === 'string' && cfg.authToken.trim() && cfg.authToken !== '[object Object]') configToken = cfg.authToken.trim();
       // Dev-gated dark: only the development agent runs the guard (matches the route gate).
       enabled = !!(cfg.developmentAgent === true || (cfg.monitoring && cfg.monitoring.prHandLease));
     } catch {}
     if (!enabled) process.exit(0);
+
+    // Token order: the value the session was started with, then the secret
+    // store, then the config file's own value. The token is never printed.
+    const authToken = process.env.INSTAR_AUTH_TOKEN || (await instarCurrentToken('')) || configToken;
+    if (!authToken) {
+      process.stderr.write('pr-hand-lease: no server token was found, so the push-lease check could not run; this push was allowed without it.\\n');
+      process.exit(0);
+    }
 
     const topicRaw = process.env.INSTAR_TELEGRAM_TOPIC;
     // INSTAR_SESSION_NAME is injected = the tmux session name (SessionManager spawn),
@@ -25309,12 +25533,12 @@ process.stdin.on('end', async () => {
     let decision = 'allow';
     let body = null;
     try {
-      const resp = await fetch('http://127.0.0.1:' + serverPort + '/pr-leases/evaluate', {
+      const resp = await instarFetch('pr-hand-lease-guard', authToken, (token) => fetch('http://127.0.0.1:' + serverPort + '/pr-leases/evaluate', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + authToken },
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
         body: JSON.stringify({ command, cwd, topicId, sessionName }),
         signal: controller.signal,
-      });
+      }));
       body = await resp.json();
       decision = (body && body.decision) || 'allow';
     } catch {
@@ -25532,7 +25756,7 @@ if (typeof module !== 'undefined' && module.exports && require.main !== module) 
    */
   private getStandDownGuardHook(): string {
     return `#!/usr/bin/env node
-// Duplicate-session stand-down muzzle — PreToolUse hook on the '*' matcher.
+${HOOK_TOKEN_REFRESH_JS}// Duplicate-session stand-down muzzle — PreToolUse hook on the '*' matcher.
 // Spec: docs/specs/duplicate-session-standdown.md
 //
 // Blocks NEW work in a session whose conversation is being served on another
@@ -25613,12 +25837,12 @@ process.stdin.on('end', async function () {
     var timer = setTimeout(function () { controller.abort(); }, 1500);
     var body = null;
     try {
-      var resp = await fetch('http://127.0.0.1:' + serverPort + '/standdown/evaluate', {
+      var resp = await instarFetch('standdown-guard', authToken, function (t) { return fetch('http://127.0.0.1:' + serverPort + '/standdown/evaluate', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + authToken },
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + t },
         body: JSON.stringify({ sessionName: sessionName, tool: toolName }),
         signal: controller.signal,
-      });
+      }); });
       body = await resp.json();
     } catch (e) {
       return process.exit(0); // server down/slow → fail-open
@@ -26027,6 +26251,9 @@ process.stdin.on('end', async () => {
       description,
       itemCount,
       sessionName: process.env.INSTAR_SESSION_NAME || '',
+      // Round 11: the server-issued session id (set by the spawn), so the server can bind a re-invocation or a pushed
+      // result to the session that really asked, never to a name a caller supplied.
+      sessionId: process.env.INSTAR_SESSION_ID || '',
       tool_name: toolName,
       tool_input: toolInputForServer,
     });
@@ -26036,17 +26263,41 @@ process.stdin.on('end', async () => {
     const timeout = setTimeout(() => controller.abort(), 8000);
 
     try {
-      const res = await fetch('http://127.0.0.1:' + port + '/operations/evaluate', {
+      const evaluate = (token) => fetch('http://127.0.0.1:' + port + '/operations/evaluate', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': 'Bearer ' + authToken,
+          'Authorization': 'Bearer ' + token,
         },
         body: postData,
         signal: controller.signal,
       });
-      const decision = await res.json();
+      let res = await evaluate(authToken);
+      let decision = await res.json();
+      // A session keeps the token it started with; after the token changes, the server refuses it
+      // (401/403 with no decision). Read the current token once from the secret store and ask again.
+      // Neither token is ever written anywhere: only the HTTP status is reported.
+      const credentialsRefused = () => (res.status === 401 || res.status === 403) && !(decision && decision.action);
+      if (credentialsRefused()) {
+        let current = '';
+        try {
+          const childProcess = await import('node:child_process');
+          const dir = process.env.CLAUDE_PROJECT_DIR || '.';
+          current = String(childProcess.execFileSync(process.execPath, [dir + '/.instar/scripts/secret-get.mjs', 'authToken'],
+            { cwd: dir, timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] })).trim();
+        } catch { current = ''; } // @silent-fallback-ok: no current token means the refusal below is reported as it is
+        if (current && current !== authToken) {
+          res = await evaluate(current);
+          decision = await res.json();
+        }
+        current = '';
+      }
       clearTimeout(timeout);
+      if (credentialsRefused()) {
+        process.stderr.write('BLOCKED: the agent server refused the credentials of this session (HTTP ' + res.status + '), so it could not admit this action. The token of this session is out of date; a restarted session gets the current one.\\n');
+        process.stderr.write('Service: ' + service + ', Action: ' + action + '\\n');
+        process.exit(2);
+      }
 
       const actionDecision = decision.action;
       const permitsOperation = actionDecision === 'proceed' || actionDecision === 'allow';
@@ -27096,7 +27347,7 @@ function findContradictions(text, state) {
   private getResponseReviewHook(): string {
     const port = this.config.port;
     return `#!/usr/bin/env node
-// Response Review — Stop hook for the Coherence Gate response review pipeline.
+${HOOK_TOKEN_REFRESH_JS}// Response Review — Stop hook for the Coherence Gate response review pipeline.
 //
 // Thin client: reads stdin JSON, posts to the Instar server's /review/evaluate
 // endpoint, and returns the verdict. All review logic lives server-side.
@@ -27181,15 +27432,15 @@ if (!reviewEnabled) {
     const timeout = setTimeout(() => controller.abort(), 8000);
 
     try {
-      const res = await fetch('http://127.0.0.1:' + serverPort + '/review/evaluate', {
+      const res = await instarFetch('response-review', authToken, (t) => fetch('http://127.0.0.1:' + serverPort + '/review/evaluate', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': 'Bearer ' + authToken,
+          'Authorization': 'Bearer ' + t,
         },
         body,
         signal: controller.signal,
-      });
+      }));
       clearTimeout(timeout);
 
       if (!res.ok) {
@@ -27202,11 +27453,14 @@ if (!reviewEnabled) {
       if (!result.pass) {
         // BLOCK — return feedback to the agent for revision
         const reason = result.feedback || 'Response did not pass coherence review.';
+        // Exit 0 with the decision on stdout: both Claude Code and Codex read a JSON block
+        // decision only on exit 0. On exit 2 they read stderr, which is empty here, so the
+        // reason never reached the session (Codex: "did not write a continuation prompt").
         process.stdout.write(JSON.stringify({
           decision: 'block',
           reason,
-        }));
-        process.exit(2);
+        }), () => process.exit(0));
+        return;
       }
 
       // PASS — optionally include warnings
@@ -27232,7 +27486,7 @@ if (!reviewEnabled) {
   private getAttributionGateHook(): string {
     const port = this.config.port;
     return `#!/usr/bin/env node
-// Attribution write gate (docs/specs/attribution-paper-trail.md).
+${HOOK_TOKEN_REFRESH_JS}// Attribution write gate (docs/specs/attribution-paper-trail.md).
 //
 // Thin client on the stop-gate-router pattern: the decision stays server-side. It exits at once for
 // any other tool or for a file out of scope (matched after realpath, since the memory folder is a
@@ -27300,12 +27554,12 @@ if (!reviewEnabled) {
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 20000);
-  const response = await fetch('http://127.0.0.1:' + serverPort + '/attribution/check', {
+  const response = await instarFetch('attribution-gate', authToken, (t) => fetch('http://127.0.0.1:' + serverPort + '/attribution/check', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + authToken },
+    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + t },
     body: JSON.stringify({ toolName: tool, toolInput }),
     signal: controller.signal,
-  });
+  }));
   clearTimeout(timer);
   if (!response.ok) process.exit(0);
   const answer = await response.json();
@@ -27325,7 +27579,7 @@ if (!reviewEnabled) {
     const STOP_GATE_HOOK_DEFAULT_WAIT_MS = DEFAULT_STOP_GATE_TIME_BUDGET_MS + STOP_GATE_HOOK_TRANSPORT_MARGIN_MS;
     const STOP_GATE_HOOK_MAX_WAIT_MS = MAX_STOP_GATE_TIME_BUDGET_MS + STOP_GATE_HOOK_TRANSPORT_MARGIN_MS;
     return `#!/usr/bin/env node
-// Unjustified Stop Gate router.
+${HOOK_TOKEN_REFRESH_JS}// Unjustified Stop Gate router.
 //
 // Thin client: reads Stop-hook JSON from stdin, asks the local Instar server
 // for hot-path state, and in shadow/enforce mode submits trusted evidence
@@ -27360,15 +27614,15 @@ if (!reviewEnabled) {
   function postJson(urlPath, payload, timeoutMs) {
     const controller = new AbortController();
     const timer = setTimeout(function () { controller.abort(); }, timeoutMs);
-    return fetch('http://127.0.0.1:' + serverPort + urlPath, {
+    return instarFetch('stop-gate-router', authToken, function (t) { return fetch('http://127.0.0.1:' + serverPort + urlPath, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': 'Bearer ' + authToken,
+        'Authorization': 'Bearer ' + t,
       },
       body: JSON.stringify(payload),
       signal: controller.signal,
-    }).then(async function (res) {
+    }); }).then(async function (res) {
       clearTimeout(timer);
       if (!res.ok) throw new Error('http ' + res.status);
       return res.json();
@@ -27381,10 +27635,10 @@ if (!reviewEnabled) {
   function getJson(urlPath, timeoutMs) {
     const controller = new AbortController();
     const timer = setTimeout(function () { controller.abort(); }, timeoutMs);
-    return fetch('http://127.0.0.1:' + serverPort + urlPath, {
-      headers: { 'Authorization': 'Bearer ' + authToken },
+    return instarFetch('stop-gate-router', authToken, function (t) { return fetch('http://127.0.0.1:' + serverPort + urlPath, {
+      headers: { 'Authorization': 'Bearer ' + t },
       signal: controller.signal,
-    }).then(async function (res) {
+    }); }).then(async function (res) {
       clearTimeout(timer);
       if (!res.ok) throw new Error('http ' + res.status);
       return res.json();
@@ -27854,8 +28108,9 @@ function findContradictions(text, state) {
     } catch {}
 
     // BLOCK the stop — force the agent to correct itself
-    process.stdout.write(JSON.stringify({ decision: 'block', reason: reason }));
-    process.exit(2);
+    // Exit 0 with the decision on stdout (see response-review): on exit 2 the reason is lost.
+    process.stdout.write(JSON.stringify({ decision: 'block', reason: reason }), () => process.exit(0));
+    return;
   } catch {}
   process.exit(0);
 })();

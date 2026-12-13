@@ -38,7 +38,7 @@ describe('discovery report key', () => {
 
 describe('boot restore failure code', () => {
   it('copies the graph codes this module throws', () => {
-    for (const code of ['graph-default-identity-recovery-required', 'graph-bootstrap-established-publication-missing', 'graph-default-existing-native-recovery-required']) {
+    for (const code of ['graph-default-identity-recovery-required', 'graph-bootstrap-established-publication-missing', 'graph-default-existing-native-recovery-required', 'graph-control-framing-frames-not-initialized', 'graph-control-framing-runtime-not-initialized', 'graph-control-framing-custody-authority-pending']) {
       expect(restoreFailureCode(new Error(code))).toBe(code);
     }
   });
@@ -52,7 +52,8 @@ describe('boot restore failure code', () => {
 describe('boot restore code list', () => {
   it('holds exactly the fixed codes the module throws', () => {
     const source = fs.readFileSync('src/server/ConversationGraphDefault.ts', 'utf8');
-    const thrown = new Set([...source.matchAll(/new Error\('(graph-[a-z-]+)'\)/g)].map((m) => m[1]));
+    // A code thrown with options (new Error('graph-x', { cause })) still counts.
+    const thrown = new Set([...source.matchAll(/new Error\('(graph-[a-z-]+)'[,)]/g)].map((m) => m[1]));
     expect([...GRAPH_DEFAULT_ERROR_CODES].sort()).toEqual([...thrown].sort());
   });
 });

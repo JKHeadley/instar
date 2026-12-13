@@ -1,0 +1,30 @@
+{
+  "version": 2,
+  "slug": "reaper-open-work-revival-cmt2813",
+  "sessionId": "53a46c00-0e90-438e-bb03-ae4a75145a3f",
+  "timestamp": "2026-12-09T21:18:01.145Z",
+  "artifactPath": "upgrades/side-effects/reaper-open-work-revival-cmt2813.md",
+  "artifactSha256": "120df463c23d5282fae1ece2e6395b15a8b9ee625ef065096fd6c3e7b499a9e0",
+  "coveredFiles": [
+    "src/monitoring/ResumeQueueDrainer.ts",
+    "upgrades/side-effects/reaper-open-work-revival-cmt2813.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Tier 2 change (CMT-2813); this addendum is one @silent-fallback-ok comment in ResumeQueueDrainer.status() for the no-silent-fallbacks push gate, no logic change. Tier 2: an owner's emergency stop is scoped to its own conversation (stop-all unchanged), the revival queue's lock carries an HMAC'd hardware key and retries instead of staying disabled, and a disabled queue never writes its state; routes gain read-only fields and 409/503 refusals. Converged spec docs/specs/reaper-open-work-revival-cmt2813.md. Named harm: interrupted work in every conversation never came back after one emergency stop (ten sessions stranded 7 Dec).",
+  "specPath": "docs/specs/reaper-open-work-revival-cmt2813.md",
+  "eli16Path": "docs/specs/reaper-open-work-revival-cmt2813.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/reaper-open-work-revival-cmt2813.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/self-action-convergence.test.ts",
+      "howCaught": "One full lock attempt per backoff window: RetryBackoff starts at one 60 s tick and doubles to the 15-minute cap, for good; between windows a tick does one lstat and a bounded read, no df or child process. A takeable lock signature acts at once, a present record at most once per 5 minutes. Registered as resume-queue-lock-retry (eternal sentinel, 60 s rate floor) and driven by the ratchet with the real RetryBackoff."
+    },
+    "component": "ResumeQueue"
+  }
+}

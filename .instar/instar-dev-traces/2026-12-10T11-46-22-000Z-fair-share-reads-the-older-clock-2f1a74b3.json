@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "slug": "fair-share-reads-the-older-clock",
+  "sessionId": "a0545cf2-4c64-4dfb-9c8e-7b0f295f6d7f",
+  "timestamp": "2026-12-10T11:46:22.000Z",
+  "artifactPath": "upgrades/side-effects/fair-share-reads-the-older-clock.md",
+  "artifactSha256": "980d6e4c58e583ccb243de34a191ac86869f2f32e9cc4f2ccb1a17614cafe11c",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "tests/unit/localVerify/fairShareOlderClock.test.ts",
+    "upgrades/next/fair-share-reads-the-older-clock.md",
+    "upgrades/side-effects/fair-share-reads-the-older-clock.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer Increasing Throughput CONCUR 3f147938",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

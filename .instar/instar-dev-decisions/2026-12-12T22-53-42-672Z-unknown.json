@@ -1,0 +1,31 @@
+{
+  "ts": "2026-12-12T22:53:42.672Z",
+  "slug": "unknown",
+  "headCommit": "5d0d5fc249584b088d232df0fe8e884ddc6c52e1",
+  "suggestedTier": 2,
+  "declaredTier": null,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 9,
+  "loc": 208,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/awareness/local-verify-routine-main-dispatch.md",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/routineMainDispatch.ts",
+      "src/messaging/telegram-origin/OriginEgressCapacity.ts",
+      "src/messaging/telegram-origin/OriginStoreBackend.ts",
+      "src/messaging/telegram-origin/TelegramOriginRuntime.ts",
+      "src/messaging/telegram-origin/TelegramOriginService.ts",
+      "src/server/ConversationGraphDefault.ts",
+      "src/server/ConversationGraphReplicationRuntime.ts"
+    ],
+    "addedLines": 179,
+    "deletedLines": 29
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass"
+}

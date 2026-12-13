@@ -78,6 +78,30 @@ describe('importRefusal', () => {
   it('imports a record that answers exactly the dispatched attempt', () => {
     expect(importRefusal(withAttempt(), marker(), ctx)).toBeNull();
   });
+  it('accepts only a signed answer for the same stacked reservation after JSON recovery', () => {
+    const stackPin = { basePr: 2, baseHeadSha: sha('b'), headSha: sha('a'), observedMainSha: sha('c') };
+    const req = runReq({ stackPin });
+    expect(parsePeerRunRequest(req)).toEqual(req);
+    const digest = requestDigest(req);
+    const recovered: RemoteMarker = JSON.parse(JSON.stringify(marker({
+      dispatched: { ...marker().dispatched, stackPin }, requestDigest: digest,
+    })));
+    expect(recovered.dispatched.stackPin).toEqual(stackPin);
+    const body = { record: withAttempt(), requestDigest: digest };
+    const sig = signPeerResult(peerSigner('peer1'), body);
+    const verify = (returned: typeof body, expected: string) =>
+      verifyPeerResult({ ...returned, sig }, { peerMachineId: 'peer1', requestDigest: expected }, pinnedPeerKeys(), 0);
+    expect(verify(body, recovered.requestDigest!)).toBeNull();
+    for (const replay of [runReq(), ...[{ basePr: 3 }, { observedMainSha: sha('d') }, { baseHeadSha: sha('d') }, { headSha: sha('d') }]
+      .map((change) => runReq({ headSha: change.headSha ?? req.headSha, baseSha: change.baseHeadSha ?? req.baseSha, stackPin: { ...stackPin, ...change } }))]) {
+      const other = requestDigest(replay);
+      expect(verify(body, other)).toBe('request-mismatch');
+      expect(verify({ ...body, requestDigest: other }, other)).toBe('signature-bad');
+    }
+    for (const change of [{ basePr: 1 }, { basePr: 0 }, { stackPin }, { observedMainSha: null }, { headSha: sha('e') }, { baseHeadSha: sha('e') }]) {
+      expect(parsePeerRunRequest({ ...runReq(), stackPin: { ...stackPin, ...change } })).toBeNull();
+    }
+  });
   it('preserves a peer early red only with valid, exact-head preflight evidence', () => {
     const preflight = { mode: 'enforce', outcome: 'red', reason: 'preflight-red', elapsedMs: 1200,
       changedFiles: 1, selectedFiles: ['tests/unit/example.test.ts'], selectedCases: 1,
@@ -233,13 +257,40 @@ describe('peer breaker and peer list', () => {
       { machineId: 'p3', url: 'http://p3:1' },
     ]);
   });
+  // One input per call: parsePeers stops at PEER_LIMITS.maxPeers (3), so a longer list would never reach the later entries.
+  it.each([
+    { label: 'valid', value: 0.85, want: 0.85 },
+    { label: 'upper boundary', value: 1, want: 1 },
+    { label: 'just above zero', value: 0.001, want: 0.001 },
+    { label: 'zero (lower boundary, excluded)', value: 0, want: null },
+    { label: 'above one', value: 1.5, want: null },
+    { label: 'negative', value: -0.2, want: null },
+    { label: 'numeric string', value: '0.85', want: null },
+    { label: 'NaN', value: Number.NaN, want: null },
+    { label: 'Infinity', value: Number.POSITIVE_INFINITY, want: null },
+    { label: 'null', value: null, want: null },
+  ])('parsePeers maxLoadPerCore: $label', ({ value, want }) => {
+    const peers = parsePeers([{ machineId: 'p1', url: 'http://p1:1', maxLoadPerCore: value }], 'self');
+    expect(peers).toHaveLength(1);
+    expect(peers[0].maxLoadPerCore).toBe(want);
+  });
+  it('parsePeers leaves maxLoadPerCore out when absent, and carries each value in a batch within the peer cap', () => {
+    expect(parsePeers([{ machineId: 'p1', url: 'http://p1:1' }], 'self')).toEqual([{ machineId: 'p1', url: 'http://p1:1' }]);
+    const batch = parsePeers([
+      { machineId: 'p1', url: 'http://p1:1', maxLoadPerCore: 0.85 },
+      { machineId: 'p2', url: 'http://p2:1' },
+      { machineId: 'p3', url: 'http://p3:1', maxLoadPerCore: 0 },
+    ], 'self');
+    expect(batch).toHaveLength(PEER_LIMITS.maxPeers);
+    expect(batch.map((p) => ('maxLoadPerCore' in p ? p.maxLoadPerCore : 'absent'))).toEqual([0.85, 'absent', null]);
+  });
 });
 
 // ── service harness ────────────────────────────────────────────────────
 
 interface Spawned { pid: number; args: string[]; resultPath: string; inputPath: string; resolve: (x: { status: number | null; signal: string | null }) => void }
 
-function harness(opts: { peerOnly?: boolean; machineId?: string; stateDir?: string; views?: Record<number, PrView>; spawnThrows?: boolean; watermark?: Record<string, unknown> } = {}) {
+function harness(opts: { peerOnly?: boolean; machineId?: string; stateDir?: string; views?: Record<number, PrView>; spawnThrows?: boolean; watermark?: Record<string, unknown>; onDegradation?: LocalVerifyServiceSeams['onDegradation'] } = {}) {
   const stateDir = opts.stateDir ?? fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lvpeer-')));
   if (!opts.stateDir) {
     dirs.push(stateDir);
@@ -274,6 +325,7 @@ function harness(opts: { peerOnly?: boolean; machineId?: string; stateDir?: stri
     killGroup: (pgid, signal) => { killed.push({ pgid, signal }); },
     readProcessArgs: async () => null,
     foreignSuiteHolders: () => foreignHolders,
+    ...(opts.onDegradation ? { onDegradation: opts.onDegradation } : {}),
     setSuitePriority: (active) => { priorities.push(active); },
     signal: (key) => { signals.push(key); },
     now: () => t,
@@ -349,7 +401,8 @@ function fakePeer() {
 
 import { generateSigningKeyPair, sign as edSign } from '../../../src/core/MachineIdentity.js';
 import { signerKeyHashOf, type MachineKeyLookup, type MachineSigner } from '../../../src/core/AppRecordSignatures.js';
-import { requestDigest, signPeerResult } from '../../../src/localVerify/peerResultSignature.js';
+import { requestDigest, signPeerResult, verifyPeerResult } from '../../../src/localVerify/peerResultSignature.js';
+import { stackImportProblem } from '../../../src/localVerify/LocalVerifyService.js';
 import { registerLocalVerifyRestartHold, updatePendingFromAutoUpdater } from '../../../src/localVerify/localVerifyWiring.js';
 import { AutoUpdater } from '../../../src/core/AutoUpdater.js';
 import type { UpdateChecker } from '../../../src/core/UpdateChecker.js';
@@ -1587,6 +1640,155 @@ describe('code review round 2 fixes', () => {
 
 // ── resource-aware placement §4: peers respect size and load ───────────
 
+// ── per-peer offer ceiling (maxLoadPerCore; PR #4028 rebuilt on CMT-2085 D2b) ──
+
+describe('coordinator — per-peer load ceiling at offer time', () => {
+  type Fit = { eligible: boolean; reason: string; score: number | null };
+  // `flipTo`: the configured ceiling changes to this value right after the first fit reading of mini
+  // (the dispatch ordering), i.e. while the offer is being reserved.
+  function ceilingPeers(peerFit: (id: string) => Fit, ceiling: unknown, opts: { optIn?: true; onDegradation?: LocalVerifyServiceSeams['onDegradation']; flipTo?: unknown } = {}) {
+    const h = harness({ onDegradation: opts.onDegradation });
+    let current = ceiling;
+    let flipped = false;
+    const fit = (id: string): Fit => {
+      const reading = peerFit(id);
+      if (id === 'mini' && 'flipTo' in opts && !flipped) { flipped = true; current = opts.flipTo; }
+      return reading;
+    };
+    const peer = fakePeer();
+    const sentTo: string[] = [];
+    const client: PeerClient = { ...peer.client, run: async (p, req) => { sentTo.push(p.machineId); return peer.client.run(p, req); } };
+    h.svc.setPeerWiring({
+      peers: () => [
+        { machineId: 'mini', url: 'http://mini:4042', maxLoadPerCore: current, ...(opts.optIn ? { takesWorkWhenBusy: true as const } : {}) },
+        { machineId: 'm5pro', url: 'http://m5pro:4042' },
+      ],
+      client,
+      lease: { holdsLease: () => true, leaseEpoch: () => 7, holderMachineId: () => 'coord' },
+      peerFit: fit,
+      keyLookupFactory: pinnedPeerKeys,
+    });
+    return { ...h, sentTo, flipped: () => flipped };
+  }
+  const ceilingSkips = (c: { stateDir: string }) => fs.readFileSync(path.join(c.stateDir, 'logs', 'local-verify.jsonl'), 'utf-8')
+    .trim().split('\n').map((line) => JSON.parse(line)).filter((event) => event.event === 'peer-skipped-ceiling');
+
+  // The other peer reads busy, so a held mini means nothing is sent: the ceiling alone decides.
+  it.each([
+    { score: 0.834, ceiling: 0.85, sent: ['mini'] },
+    { score: 0.85, ceiling: 0.85, sent: [] },
+    { score: 0.9, ceiling: 0.85, sent: [] },
+    { score: null, ceiling: 0.85, sent: [] },
+    { score: 0.1, ceiling: '0.85', sent: [] },
+  ])('holds or offers by the strict ceiling (score $score, ceiling $ceiling)', async ({ score, ceiling, sent }) => {
+    const c = ceilingPeers((id) => (id === 'mini' ? { eligible: true, reason: 'fits', score } : { eligible: false, reason: 'machine-busy', score: null }), ceiling);
+    c.setForeignHolders([9001]);
+    await c.svc.request(1);
+    await c.runTimers();
+    expect(c.sentTo).toEqual(sent);
+  });
+
+  it('a peer held by its ceiling leaves the work to another peer, which has no ceiling', async () => {
+    const c = ceilingPeers((id) => ({ eligible: true, reason: 'fits', score: id === 'mini' ? 0.85 : 0.95 }), 0.85);
+    c.setForeignHolders([9001]);
+    await c.svc.request(1);
+    await c.runTimers();
+    expect(c.sentTo).toEqual(['m5pro']);
+  });
+
+  it.each([
+    { score: 0.85, ceiling: 0.85, reason: 'over-ceiling' },
+    { score: 0.1, ceiling: '0.85', reason: 'ceiling-invalid' },
+    { score: null, ceiling: 0.85, reason: 'load-unknown' },
+  ])('audits $reason once inside the peer skip window; only an invalid value raises a degradation', async ({ score, ceiling, reason }) => {
+    const onDegradation = vi.fn();
+    const c = ceilingPeers((id) => (id === 'mini' ? { eligible: true, reason: 'fits', score } : { eligible: false, reason: 'machine-busy', score: null }), ceiling, { onDegradation });
+    c.setForeignHolders([9001]);
+    await c.svc.request(1);
+    await c.runTimers();
+    await c.svc.request(2);
+    await c.runTimers();
+    expect(c.sentTo).toEqual([]);
+    expect(ceilingSkips(c)).toEqual([expect.objectContaining({
+      machineId: 'mini', reason,
+      score: reason === 'over-ceiling' ? score : null,
+      ceiling: typeof ceiling === 'number' ? ceiling : null,
+    })]);
+    if (reason === 'ceiling-invalid') {
+      expect(onDegradation).toHaveBeenCalledTimes(1);
+      expect(onDegradation).toHaveBeenCalledWith(expect.objectContaining({ feature: 'local-verify-peer-load-ceiling', reason: 'Invalid maxLoadPerCore for mini' }));
+    } else {
+      expect(onDegradation).not.toHaveBeenCalled();
+    }
+  });
+
+  // A throwing reader: fitPeers and the D2b re-check keep the peer (their own unreadable fallbacks), so the
+  // throw reaches the ceiling check, which fails closed: held, one load-unreadable row, no raw error text.
+  it.each([
+    { label: 'every reading throws', throwFrom: 1 },
+    { label: 'only the ceiling reading throws', throwFrom: 3 },
+  ])('holds the offer and audits load-unreadable once when the load reading throws ($label)', async ({ throwFrom }) => {
+    const onDegradation = vi.fn();
+    let miniReads = 0;
+    const c = ceilingPeers((id): Fit => {
+      if (id !== 'mini') return { eligible: false, reason: 'machine-busy', score: null };
+      miniReads++;
+      if (miniReads >= throwFrom) throw new Error('secret-ish reader failure /private/path');
+      return { eligible: true, reason: 'fits', score: 0.1 };
+    }, 0.85, { onDegradation });
+    c.setForeignHolders([9001]);
+    await c.svc.request(1);
+    await c.runTimers();
+    await c.svc.request(2);
+    await c.runTimers();
+    expect(miniReads).toBeGreaterThanOrEqual(3);
+    expect(c.sentTo).toEqual([]);
+    const skips = ceilingSkips(c);
+    expect(skips).toEqual([expect.objectContaining({ machineId: 'mini', reason: 'load-unreadable', score: null, ceiling: 0.85 })]);
+    expect(skips[0]).not.toHaveProperty('detail');
+    expect(JSON.stringify(skips)).not.toContain('reader failure');
+    expect(onDegradation).not.toHaveBeenCalled();
+  });
+
+  it('only narrows: a busy opted-in peer below its ceiling is still offered work, and above it is held', async () => {
+    const busy = (s: number) => (id: string): Fit => (id === 'mini' ? { eligible: false, reason: 'machine-busy', score: s } : { eligible: false, reason: 'machine-busy', score: null });
+    const below = ceilingPeers(busy(0.5), 0.85, { optIn: true });
+    below.setForeignHolders([9001]);
+    await below.svc.request(1);
+    await below.runTimers();
+    expect(below.sentTo).toEqual(['mini']);
+    const above = ceilingPeers(busy(0.9), 0.85, { optIn: true });
+    above.setForeignHolders([9001]);
+    await above.svc.request(1);
+    await above.runTimers();
+    expect(above.sentTo).toEqual([]);
+    expect(ceilingSkips(above)).toEqual([expect.objectContaining({ machineId: 'mini', reason: 'over-ceiling', score: 0.9, ceiling: 0.85 })]);
+  });
+
+  it.each([
+    { from: 0.85, to: 0.4, sent: [] as string[], audited: [{ reason: 'over-ceiling', score: 0.5, ceiling: 0.4 }] },
+    { from: 0.4, to: 0.85, sent: ['mini'], audited: [] },
+    { from: 0.85, to: 'bad', sent: [] as string[], audited: [{ reason: 'ceiling-invalid', score: null, ceiling: null }] },
+  ])('reads the ceiling live while reserving: $from changed to $to', async ({ from, to, sent, audited }) => {
+    const c = ceilingPeers((id) => (id === 'mini' ? { eligible: true, reason: 'fits', score: 0.5 } : { eligible: false, reason: 'machine-busy', score: null }), from, { flipTo: to });
+    c.setForeignHolders([9001]);
+    await c.svc.request(1);
+    await c.runTimers();
+    expect(c.flipped()).toBe(true);
+    expect(c.sentTo).toEqual(sent);
+    expect(ceilingSkips(c)).toEqual(audited.map((a) => expect.objectContaining({ machineId: 'mini', ...a })));
+  });
+
+  it('an ineligible peer without the opt-in stays held by the fit check, not reported as a ceiling hold', async () => {
+    const c = ceilingPeers((id) => (id === 'mini' ? { eligible: false, reason: 'machine-too-small', score: 0.1 } : { eligible: false, reason: 'machine-busy', score: null }), 0.85);
+    c.setForeignHolders([9001]);
+    await c.svc.request(1);
+    await c.runTimers();
+    expect(c.sentTo).toEqual([]);
+    expect(ceilingSkips(c)).toEqual([]);
+  });
+});
+
 describe('coordinator — peer fit (resource-aware placement)', () => {
   function twoPeers(peerFit?: (id: string) => { eligible: boolean; reason: string; score: number | null; reading?: { cpuIdlePctWindow: number | null; loadPerCore: number | null; chargePts: number; loadThreshold: number; verdict?: string; signals?: string[] } }, optIn: { mini?: true; m5pro?: true } = {}) {
     const h = harness();
@@ -1963,6 +2165,34 @@ describe('a main verify on whichever host is free', () => {
       expect(c.signals).toContain('local-verify:peer-main-disagreement:peer1');
     });
 
+    // Planned gaps: an arbitration is a full main run, so a gap on the arbiter that holds main keeps it from arbitrating.
+    it.each([[true, 0], [false, 1]] as const)('an arbiter inside a planned gap that holds main: %s -> %i arbitration(s) sent', async (holdsMain, sent) => {
+      const { c } = await peerGreen();
+      c.peer.signAs('self');
+      c.svc.setPeerWiring({ peers: () => [{ machineId: 'peer1', url: 'http://peer1:4042' }, { machineId: 'peer2', url: 'http://peer2:4042' }] });
+      // A live window on peer2 for the whole test; it holds main only when holdsMain is true.
+      c.seams.plannedGapAdmission = (q) => (q.machine === 'peer2' && (!q.isMain || holdsMain)
+        ? { blocked: true, gapId: 'PG-arb', phase: 'window', startAt: new Date(c.now() - 60_000).toISOString(), endAt: new Date(c.now() + 10 * H).toISOString(), purpose: 'install' }
+        : { blocked: false });
+      c.advance(2.5 * H + 60_000);
+      await c.svc.tick();
+      c.setForeignHolders([]);
+      await c.svc.tick();
+      await c.runTimers();
+      await mainRun(c, 0, 'failure');
+      await c.flush();
+      await c.svc.tick();
+      await c.runTimers();
+      await mainRun(c, 1, 'failure');
+      await c.flush();
+      expect(c.peer.runs().filter((r) => r.kind === 'main-arbitration')).toHaveLength(sent);
+      if (sent === 0) {
+        // The one-shot behaviour is kept: no arbiter, so the owner is told once, and the episode is marked arbitrated.
+        expect(c.signals).toContain('local-verify:peer-main-disagreement:peer1');
+        expect((trustOf(c.stateDir).quarantine['peer1'] as { arbitrated?: boolean }).arbitrated).toBe(true);
+      }
+    });
+
     // Throughput's condition on amendment 1: a peer admitted only by its busy opt-in never arbitrates.
     it.each([
       ['machine-busy', true, 0], ['machine-busy-cpu', true, 0], ['load-unknown', true, 0],
@@ -2149,6 +2379,119 @@ describe('a main verify on whichever host is free', () => {
       await due.runTimers();
       expect(due.peer.runs().map((r) => r.kind ?? r.pr)).toEqual(['main']);
       expect(due.svc.snapshot().queue.some((e) => e.pr === 1 && !e.remote)).toBe(true); // the PR keeps its place
+    });
+
+    it('holds a routine main on both dispatch paths during grace while a peer can still take a waiting PR', async () => {
+      const c = coordinator({ mainOnPeers: true, watermark: KNOWN_AGE });
+      c.svc.setRoutineMainDispatch(() => ({
+        enabled: true, groupPr: 12, expectedReadyAt: '2026-10-21T12:01:00.000Z',
+      }));
+      try {
+        c.svc.noteMainHead(HEAD);
+        await c.runTimers();
+        expect(fs.readFileSync(c.svc.auditPath, 'utf8')).toContain('"event":"routine-main-grace"');
+        expect(c.spawned).toHaveLength(0);
+        expect(c.peer.runs()).toHaveLength(0);
+        expect(c.svc.mainHealth().pendingMainHead).toBe(HEAD);
+
+        c.setForeignHolders([9001]);
+        await c.svc.request(1);
+        await c.runTimers();
+        expect(c.peer.runs().map((run) => run.pr)).toEqual([1]);
+        expect(c.svc.mainHealth().pendingMainHead).toBe(HEAD);
+      } finally { c.svc.shutdown(); }
+    });
+
+    it.each(['free', 'busy', 'nominated-local'] as const)(
+      'offers an ordinary ready change to the selected peer once (%s)',
+      async (scenario) => {
+        const c = coordinator();
+        c.svc.setRoutineMainDispatch(() => ({
+          enabled: true, preferredPeerMachineId: 'peer1', ...(scenario === 'nominated-local' ? { groupPr: 1 } : {}),
+        }));
+        if (scenario === 'busy') c.peer.setStatus({
+          inFlight: null, slotBusy: true, verifierVersion: '1.0.0', policyHash: POLICY, signerKeyHash: PEER_KEY_HASH,
+        });
+        try {
+          await c.svc.request(1);
+          expect(c.spawned).toHaveLength(scenario === 'nominated-local' ? 1 : 0);
+          await c.runTimers();
+          expect(c.peer.runs().map((run) => run.pr)).toEqual(scenario === 'free' ? [1] : []);
+          expect(c.spawned).toHaveLength(scenario === 'free' ? 0 : 1);
+        } finally { c.svc.shutdown(); }
+      },
+    );
+
+    it('keeps an independent peer change waiting while the nominated Studio change runs', async () => {
+      const c = coordinator();
+      c.svc.setRoutineMainDispatch(() => ({ enabled: true, groupPr: 1, preferredPeerMachineId: 'peer1' }));
+      try {
+        await c.svc.request(1);
+        expect(c.spawned).toHaveLength(1);
+        await c.svc.request(2);
+        await c.runTimers();
+        expect(c.peer.runs()).toEqual([]);
+        expect(c.svc.snapshot().queue).toEqual(expect.arrayContaining([
+          expect.objectContaining({ pr: 2 }),
+        ]));
+      } finally { c.svc.shutdown(); }
+    });
+
+    it('keeps even a correctly pinned peer dependent waiting behind a Studio change', async () => {
+      const c = coordinator({ watermark: { lastGreenHead: sha('b'), lastGreenAt: '2026-10-21T12:00:00.000Z' } });
+      c.svc.setRoutineMainDispatch(() => ({ enabled: true, groupPr: 1, preferredPeerMachineId: 'peer1' }));
+      try {
+        // Observe the base without triggering the separate startup-main run.
+        c.svc.noteMainHead(sha('b'), false);
+        await c.svc.request(1);
+        await c.runTimers();
+        expect(c.spawned).toHaveLength(1);
+        expect(JSON.parse(fs.readFileSync(c.spawned[0].inputPath, 'utf8'))).toMatchObject({ pr: 1 });
+        expect(await c.svc.requestStacked(2, 1)).toMatchObject({ ok: true });
+        await c.runTimers();
+        expect(c.peer.runs()).toEqual([]);
+        expect(c.svc.stackedInfo()).toEqual([expect.objectContaining({ pr: 2, basePr: 1 })]);
+      } finally { c.svc.shutdown(); }
+    });
+
+    it('starts only a dependent pinned to the active peer attempt on the Studio', async () => {
+      const c = coordinator({ watermark: { lastGreenHead: sha('b'), lastGreenAt: '2026-10-21T12:00:00.000Z' } });
+      c.svc.setRoutineMainDispatch(() => ({ enabled: true, preferredPeerMachineId: 'peer1' }));
+      try {
+        // Observe the base without triggering the separate startup-main run.
+        c.svc.noteMainHead(sha('b'), false);
+        await c.svc.request(1);
+        await c.runTimers();
+        expect(c.peer.runs().map((run) => run.pr)).toEqual([1]);
+        await c.svc.request(3);
+        await c.runTimers();
+        expect(c.spawned).toHaveLength(0);
+        expect(await c.svc.requestStacked(2, 1)).toMatchObject({ ok: true });
+        await c.runTimers();
+        expect(c.spawned).toHaveLength(1);
+        expect(JSON.parse(fs.readFileSync(c.spawned[0].inputPath, 'utf8'))).toMatchObject({ pr: 2 });
+        expect(c.peer.runs().map((run) => run.pr)).toEqual([1]);
+      } finally { c.svc.shutdown(); }
+    });
+
+    it('falls back locally after the short offer expires during a status read', async () => {
+      const c = coordinator();
+      c.svc.setRoutineMainDispatch(() => ({ enabled: true, preferredPeerMachineId: 'peer1' }));
+      const status = c.peer.client.status;
+      let release!: () => void;
+      const wait = new Promise<void>((resolve) => { release = resolve; });
+      c.peer.client.status = async (peer) => { await wait; return status(peer); };
+      try {
+        await c.svc.request(1);
+        await c.runTimers();
+        expect(c.spawned).toHaveLength(0);
+        c.advance(2_001);
+        await c.runTimers();
+        expect(c.spawned).toHaveLength(1);
+        release();
+        await c.flush();
+        expect(c.peer.runs()).toHaveLength(0);
+      } finally { release(); c.svc.shutdown(); }
     });
 
     it('a green main record from the peer feeds main health, never the PR index', async () => {
@@ -2937,6 +3280,38 @@ describe('protected-main read immediately before dispatch', () => {
     },
   );
 
+  it.each([true, false])('uses exact local evidence before offering a retargeted main to the peer (tree matches: %s)', async (matches) => {
+    const parent = sha('b');
+    const c = coordinator({ mainOnPeers: true, watermark: { lastGreenHead: parent } });
+    const fixture = JSON.parse(fs.readFileSync(path.join(__dirname,
+      '../../fixtures/local-verify-equal-tree/pr4339-4346.json'), 'utf8')) as { records: LocalVerifyRecord[] };
+    const local = record({ machineId: 'coord', baseSha: parent, mergeTree: matches ? sha('f') : sha('0'),
+      startedAt: '2026-10-21T11:00:00.000Z', finishedAt: '2026-10-21T11:50:00.000Z',
+      lanes: fixture.records[1].lanes });
+    fs.appendFileSync(c.svc.journalPath, JSON.stringify({ v: 1, writtenAt: local.finishedAt, source: 'run', record: local }) + '\n');
+    try {
+      c.setForeignHolders([9001]);
+      c.seams.readMainForDispatch = async () => newHead;
+      c.svc.noteMainHead(oldHead);
+      expect(c.svc.snapshot().queue.map(entry => entry.headSha)).toEqual([oldHead]);
+      c.seams.commitInfo = async head => head === newHead
+        ? { subject: 'Squash landing', parents: [parent], tree: sha('f'), files: [] } : null;
+      c.seams.squashLanding = async () => ({ pr: local.pr, headSha: local.headSha });
+      c.seams.squashAuditInputsUnchanged = async () => true;
+      c.seams.baseHead = async () => newHead;
+      await c.runTimers();
+      expect(c.spawned).toHaveLength(0);
+      if (matches) {
+        expect(c.svc.mainHealth().lastGreenHead).toBe(newHead);
+        expect(c.peer.runs()).toEqual([]);
+        expect(c.svc.snapshot().queue).toEqual([]);
+      } else {
+        expect(c.svc.mainHealth().lastGreenHead).toBe(parent);
+        expect(c.peer.runs()).toEqual([expect.objectContaining({ kind: 'main', headSha: newHead, baseSha: newHead })]);
+      }
+    } finally { c.svc.shutdown(); }
+  });
+
   it('keeps work pending after an unreadable ref and only offers the freshly read head to the peer', async () => {
     const c = coordinator({ mainOnPeers: true });
     c.setForeignHolders([9001]);
@@ -2952,5 +3327,299 @@ describe('protected-main read immediately before dispatch', () => {
     await c.svc.tick();
     await c.runTimers();
     expect(c.peer.runs()).toEqual([expect.objectContaining({ kind: 'main', headSha: newHead, baseSha: newHead })]);
+  });
+});
+
+// ── stacked start, peer lane ───────────────────────────────────────────
+
+describe('stacked start — peer lane', () => {
+  const notHolder = { holdsLease: false, holderMachineId: 'coord' };
+  const PIN = { basePr: 1, baseHeadSha: sha('a'), headSha: sha('c'), observedMainSha: sha('b') };
+  const auditOf = (dir: string) => fs.readFileSync(path.join(dir, 'logs', 'local-verify.jsonl'), 'utf-8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>);
+
+  /** Base PR 1 runs on the coordinator; dependent PR 2 is stacked on it and dispatched to the peer. */
+  async function stackedDispatch() {
+    const c = coordinator();
+    await c.svc.request(1);
+    await c.runTimers();
+    expect(c.spawned).toHaveLength(1); // the base runs here
+    expect(await c.svc.requestStacked(2, 1)).toMatchObject({ ok: true, status: 'queued' });
+    await c.runTimers();
+    return { c, req: c.peer.runs()[0] };
+  }
+
+  /** An exact green: every gating lane complete, as the promotion precheck requires (hasCompleteGreenGatingLanes). */
+  const GREEN_LANES: LocalVerifyRecord['lanes'] = [
+    { name: 'unit', gating: true, files: 1, tests: 3, passed: 3, failed: 0, skipped: 0, todo: 0, seconds: 1 },
+    { name: 'integration', gating: true, files: 1, tests: 1, passed: 1, failed: 0, skipped: 0, todo: 0, seconds: 1 },
+    { name: 'e2e', gating: true, files: 1, tests: 1, passed: 1, failed: 0, skipped: 0, todo: 0, seconds: 1 },
+  ];
+
+  /**
+   * The peer answers the stacked run green and the production tick imports it. The same tick then
+   * tries to promote it (tickStacked), so the fixture must be a coordinator that CAN prove a stack:
+   * the four proof seams wired (baseHead comes from the harness) and an exact green record. The base
+   * PR is held open, so the proof waits ("base-not-merged") and the signed green stays provisional.
+   * Without these the tick ends the stack (record-not-exact-green, then proof-seams-missing) and
+   * nothing is held: that was run-625.
+   */
+  async function stackedGreenHeld() {
+    const { c, req } = await stackedDispatch();
+    c.seams.mergedPr = async () => false; // the base PR has not landed
+    c.seams.commitInfo = async () => null;
+    c.seams.prospectiveMergeTree = async () => null;
+    c.setPrOpen(true); // the base PR stays open for the whole test
+    const green = record({ pr: 2, headSha: sha('c'), baseSha: sha('a'), lanes: GREEN_LANES, attempt: { id: req.attemptId, coordinatorMachineId: 'coord', leaseEpoch: 7 } });
+    c.peer.setResult(() => ({ state: 'done', record: green }));
+    await c.svc.tick();
+    await c.runTimers();
+    // The tick imported the signed green and kept it: the stack is open and waits only on the base merge.
+    const audit = auditOf(c.stateDir);
+    expect(audit.filter((l) => l.event === 'stacked-start-discarded' || l.event === 'stacked-start-fallback')).toEqual([]);
+    expect(audit.find((l) => l.event === 'stacked-start-pending')).toMatchObject({ pr: 2, basePr: 1, reason: 'base-not-merged' });
+    expect(c.svc.stackedInfo()).toEqual([expect.objectContaining({ pr: 2, basePr: 1, provisional: true })]);
+    return { c };
+  }
+
+  it('the coordinator pins the dispatched request: base = the base PR head, with the stack pin the peer signs back', async () => {
+    const { c, req } = await stackedDispatch();
+    expect(req).toMatchObject({ pr: 2, headSha: sha('c'), baseSha: sha('a'), stackPin: PIN });
+    expect(parsePeerRunRequest(JSON.parse(JSON.stringify(req)))).toBeTruthy();
+    const atSend = c.peer.queueAtSend() as { entries: Array<{ pr: number; baseSha: string; stack?: unknown; remote?: { dispatched: Record<string, unknown>; requestDigest?: string } }> };
+    const e = atSend.entries.find((x) => x.pr === 2)!;
+    expect(e).toMatchObject({ baseSha: sha('a'), stack: { basePr: 1, baseHeadSha: sha('a'), observedMainSha: sha('b') } });
+    expect(e.remote!.dispatched.stackPin).toEqual(PIN);
+    expect(e.remote!.requestDigest).toBe(requestDigest(req)); // the signed digest covers the pin
+  });
+
+  it('the peer child runs on the pinned base head and classifies main→head; a moved base head is refused', async () => {
+    const { req } = await stackedDispatch();
+    const h = harness({ peerOnly: true, machineId: 'peer1' });
+    h.svc.setPeerWiring({ peerRoleEnabled: () => true });
+    expect(await h.svc.peerRun(parsePeerRunRequest(JSON.parse(JSON.stringify(req)))!, notHolder)).toEqual({ ok: true, attemptId: req.attemptId });
+    const input = JSON.parse(fs.readFileSync(h.spawned[0].inputPath, 'utf-8')) as Record<string, unknown>;
+    expect(input).toMatchObject({ pr: 2, headSha: sha('c'), baseSha: sha('a'), stackReviewBaseSha: sha('b') });
+
+    const moved = harness({ peerOnly: true, machineId: 'peer1', views: { 1: view({ headRefOid: sha('9') }), 2: view({ headRefOid: sha('c') }) } });
+    moved.svc.setPeerWiring({ peerRoleEnabled: () => true });
+    expect(await moved.svc.peerRun(parsePeerRunRequest(JSON.parse(JSON.stringify(req)))!, notHolder)).toEqual({ ok: false, reason: 'head-moved' });
+    expect(moved.spawned).toHaveLength(0);
+  });
+
+  it('a red stacked answer is never imported as an ordinary red: discarded, and the dependent is verified ordinarily', async () => {
+    const { c, req } = await stackedDispatch();
+    const red = record({ pr: 2, headSha: sha('c'), baseSha: sha('a'), outcome: 'failure',
+      lanes: [{ name: 'unit', gating: true, files: 1, tests: 3, passed: 2, failed: 1, skipped: 0, todo: 0, seconds: 1 }],
+      attempt: { id: req.attemptId, coordinatorMachineId: 'coord', leaseEpoch: 7 } });
+    c.peer.setResult(() => ({ state: 'done', record: red }));
+    await c.svc.tick();
+    await c.runTimers();
+    expect(c.svc.getRecord(2, sha('c'), 'main')).toBeNull();
+    expect(auditOf(c.stateDir).find((l) => l.event === 'stacked-start-discarded')).toMatchObject({ pr: 2, reason: 'stacked-run-failure' });
+    expect(c.svc.stackedInfo()).toEqual([]);
+    // The ordinary verify of the dependent: current main, no pin.
+    const again = c.peer.runs().slice(1).find((r) => r.pr === 2)
+      ?? (c.svc as unknown as { queue: Array<{ pr: number; baseSha: string; stack?: unknown }> }).queue.find((e) => e.pr === 2);
+    expect(again).toMatchObject({ pr: 2, baseSha: sha('b') });
+    expect((again as { stackPin?: unknown; stack?: unknown }).stackPin ?? (again as { stack?: unknown }).stack).toBeUndefined();
+  });
+
+  it('a green stacked answer is held with its exact signed evidence, unindexed, and restores from its own file on the same bytes', async () => {
+    const { c } = await stackedGreenHeld();
+    const key = `2:${sha('c')}`;
+    type Prov = { record: unknown; source: string; signedImport?: { res: { record: unknown }; m: { dispatched: { stackPin?: unknown } } } };
+    const held = (c.svc as unknown as { stackProvisional: Map<string, Prov> }).stackProvisional.get(key)!;
+    expect(held.source).toBe('peer');
+    expect(held.record).toBe(held.signedImport!.res.record); // the signed object itself, never a copy
+    expect(held.signedImport!.m.dispatched.stackPin).toEqual(PIN);
+    expect(c.svc.getRecord(2, sha('c'), 'main')).toBeNull();
+    const file = path.join(c.stateDir, 'state', 'local-verify', 'stacked-provisional.json');
+    const stored = JSON.parse(fs.readFileSync(file, 'utf-8')) as { items: Array<Record<string, unknown>> };
+    expect(stored.items).toHaveLength(1);
+    expect(stored.items[0]).toMatchObject({ key, source: 'peer', signedImport: { m: { dispatched: { stackPin: PIN } } } });
+    expect(stored.items[0]).not.toHaveProperty('record'); // only the signed answer, as received
+    // A second service on the same state reads the intents and the store: the held record is the stored signed record.
+    const again = harness({ stateDir: c.stateDir });
+    const internals = again.svc as unknown as { loadStackIntents(): void; loadStackProvisional(): void; stackProvisional: Map<string, Prov> };
+    internals.loadStackIntents();
+    internals.loadStackProvisional();
+    const restored = internals.stackProvisional.get(key)!;
+    expect(restored.record).toBe(restored.signedImport!.res.record);
+    expect(restored.record).toEqual(JSON.parse(JSON.stringify(held.record)));
+    expect(again.svc.getRecord(2, sha('c'), 'main')).toBeNull();
+    again.svc.shutdown();
+  });
+
+  it('before promotion a restored peer green is checked again: pins and signature under current trust; a changed or unverifiable receipt is refused', async () => {
+    const { c } = await stackedGreenHeld();
+    const key = `2:${sha('c')}`;
+    const file = path.join(c.stateDir, 'state', 'local-verify', 'stacked-provisional.json');
+    const saved = fs.readFileSync(file, 'utf-8');
+    type Internals = {
+      loadStackIntents(): void; loadStackProvisional(): void;
+      stackIntents: Map<string, unknown>; stackProvisional: Map<string, unknown>;
+      stackSignedEvidenceProblem(intent: unknown, prov: unknown): string | null;
+    };
+    /** A fresh coordinator on the same state (a restart), with the given key lookup, reading the given saved file. */
+    const restarted = (fileText: string, keyLookupFactory: (() => MachineKeyLookup) | null) => {
+      fs.writeFileSync(file, fileText);
+      const r = harness({ stateDir: c.stateDir });
+      r.svc.setPeerWiring({ keyLookupFactory });
+      const i = r.svc as unknown as Internals;
+      i.loadStackIntents();
+      i.loadStackProvisional();
+      const prov = i.stackProvisional.get(key);
+      const why = prov ? i.stackSignedEvidenceProblem(i.stackIntents.get(key), prov) : 'not-restored';
+      r.svc.shutdown();
+      return why;
+    };
+    // The saved green survives the restart and its signed evidence still holds, checked fresh.
+    expect(restarted(saved, pinnedPeerKeys)).toBeNull();
+    // Changed receipt: the record bytes no longer match the peer's signature.
+    const o = JSON.parse(saved) as { items: Array<{ signedImport: { res: { record: Record<string, unknown> }; m: { dispatched: { stackPin: Record<string, unknown> } } } }> };
+    const tampered = JSON.parse(JSON.stringify(o));
+    tampered.items[0].signedImport.res.record.finishedAt = '2026-10-21T12:25:00.000Z';
+    expect(restarted(JSON.stringify(tampered), pinnedPeerKeys)).toBe('signed-evidence-signature-bad');
+    // Changed pin in the saved marker (still shape-valid, so the load keeps it): refused against the open intent.
+    const repinned = JSON.parse(JSON.stringify(o));
+    repinned.items[0].signedImport.m.dispatched.stackPin.observedMainSha = sha('e');
+    expect(restarted(JSON.stringify(repinned), pinnedPeerKeys)).toBe('stack-pin-mismatch');
+    // Unverifiable: the peer's key is no longer pinned here (revoked or rotated since the import).
+    expect(restarted(saved, () => () => ({ status: 'unknown' }))).toBe('signed-evidence-signature-unknown-key');
+    // No key lookup wired yet: never promoted on unchecked evidence (the precheck waits, bounded by provisionalMaxMs).
+    expect(restarted(saved, null)).toBe('signed-evidence-lookup-unavailable');
+  });
+
+  it('never attaches a stack to an ordinary dependent already running on a peer', async () => {
+    const c = coordinator();
+    await c.svc.request(1);
+    await c.runTimers();
+    await c.svc.request(2); // ordinary, reserved by the peer
+    await c.runTimers();
+    expect(c.peer.runs().map((r) => r.pr)).toEqual([2]);
+    expect(await c.svc.requestStacked(2, 1)).toEqual({ ok: false, code: 'stack-dependent-active' });
+    expect(c.peer.runs()[0].stackPin).toBeUndefined();
+    expect(c.svc.stackedInfo()).toEqual([]);
+  });
+
+  it('stackImportProblem accepts only the exact pinned inputs', () => {
+    const entry = { headSha: sha('c'), stack: { basePr: 1, baseHeadSha: sha('a'), observedMainSha: sha('b') } };
+    const m = { dispatched: { ...marker().dispatched, pr: 2, headSha: sha('c'), baseSha: sha('a'), stackPin: PIN } };
+    const rec = { headSha: sha('c'), baseSha: sha('a') };
+    expect(stackImportProblem(entry, m, rec)).toBeNull();
+    expect(stackImportProblem({ headSha: sha('c') }, m, rec)).toBe('stack-pin-missing');
+    expect(stackImportProblem(entry, { dispatched: { ...m.dispatched, stackPin: undefined } }, rec)).toBe('stack-pin-missing');
+    for (const change of [{ basePr: 3 }, { baseHeadSha: sha('d') }, { observedMainSha: sha('d') }, { headSha: sha('d') }]) {
+      expect(stackImportProblem(entry, { dispatched: { ...m.dispatched, stackPin: { ...PIN, ...change } } }, rec)).toBe('stack-pin-mismatch');
+    }
+    expect(stackImportProblem(entry, { dispatched: { ...m.dispatched, baseSha: sha('b') } }, rec)).toBe('stack-pin-mismatch');
+    expect(stackImportProblem(entry, m, { headSha: sha('c'), baseSha: sha('b') })).toBe('stacked-base-not-pinned');
+  });
+});
+
+// ── lead view of a busy or draining peer (upgrades/next/lead-peer-status-fresh.md) ──
+
+describe('coordinator — the lead view of a peer running its attempt stays fresh', () => {
+  type PeerRow = { machineId: string; status: PeerStatus | null; statusAgeMs: number | null; outstandingAttemptId: string | null; consecutiveFailures: number };
+  const row = (c: ReturnType<typeof coordinator>): PeerRow => c.svc.snapshot().peers.configured.find((p) => p.machineId === 'peer1') as PeerRow;
+  const statusCalls = (c: ReturnType<typeof coordinator>) => c.peer.calls.filter((x) => x.kind === 'status').length;
+  const DRAIN = { until: null, reason: 'owner needs the machine', setAt: '2026-10-21T12:00:30.000Z', setBy: 'owner' };
+
+  /** PR 1 handed to peer1 (the local slot is held by another suite); returns the attempt id. */
+  async function busyPeer() {
+    const c = coordinator();
+    c.setForeignHolders([9001]);
+    await c.svc.request(1);
+    await c.runTimers();
+    expect(c.peer.runs().map((r) => r.pr)).toEqual([1]);
+    return { c, attemptId: c.peer.runs()[0].attemptId };
+  }
+
+  it('re-reads the busy peer after statusMs and shows its inFlight and drain; no read within statusMs', async () => {
+    const { c, attemptId } = await busyPeer();
+    const before = statusCalls(c);
+    // The peer now runs our attempt and its owner drained it.
+    c.peer.setStatus({ inFlight: { attemptId, pr: 1 }, verifierVersion: '1.0.0', policyHash: POLICY, slotBusy: true, signerKeyHash: PEER_KEY_HASH, draining: DRAIN });
+    c.advance(PEER_LIMITS.statusMs - 1);
+    await c.svc.tick();
+    await c.runTimers();
+    expect(statusCalls(c)).toBe(before); // still within the throttle: no extra read
+    expect(row(c).status?.inFlight).toBeNull(); // the pre-dispatch snapshot, with its age shown
+    expect(row(c).statusAgeMs).toBe(PEER_LIMITS.statusMs - 1);
+    c.advance(1);
+    await c.svc.tick();
+    await c.runTimers();
+    expect(statusCalls(c)).toBe(before + 1);
+    const r = row(c);
+    expect(r.status?.inFlight).toEqual({ attemptId, pr: 1 });
+    expect(r.status?.slotBusy).toBe(true);
+    expect(r.status?.draining).toMatchObject({ reason: 'owner needs the machine', setBy: 'owner' });
+    expect(r.statusAgeMs).toBe(0);
+    expect(r.outstandingAttemptId).toBe(attemptId);
+  });
+
+  it('never dispatches to the busy peer, even when its fresh status reads idle', async () => {
+    const { c, attemptId } = await busyPeer();
+    await c.svc.request(2);
+    for (let i = 0; i < 4; i++) { c.advance(PEER_LIMITS.statusMs); await c.svc.tick(); await c.runTimers(); }
+    expect(c.peer.runs().map((r) => r.pr)).toEqual([1]); // one outstanding attempt per peer, as before
+    expect(c.svc.snapshot().peers.reserved).toEqual([expect.objectContaining({ pr: 1, peer: 'peer1', attemptId })]);
+    expect(c.svc.snapshot().queue.find((e) => e.pr === 2)?.remote).toBeUndefined();
+  });
+
+  it('a failed status read on the busy peer counts nothing and leaves its attempt alone', async () => {
+    const { c, attemptId } = await busyPeer();
+    c.peer.setStatus(null); // the status endpoint stops answering; the result poll still answers "running"
+    for (let i = 0; i < PEER_LIMITS.breakerFailures + 2; i++) { c.advance(PEER_LIMITS.statusMs); await c.svc.tick(); await c.runTimers(); }
+    expect(c.signals.filter((s) => s.startsWith('local-verify:peer-breaker'))).toEqual([]);
+    expect(c.peer.calls.filter((x) => x.kind === 'cancel')).toEqual([]);
+    expect(c.peer.runs()).toHaveLength(1);
+    expect(c.svc.snapshot().peers.reserved).toEqual([expect.objectContaining({ pr: 1, attemptId })]);
+    const r = row(c);
+    expect(r.status).toBeNull(); // shown as unread, with its age, never as idle
+    expect(r.statusAgeMs).toBe(0);
+    expect(r.consecutiveFailures).toBe(0);
+    expect(r.outstandingAttemptId).toBe(attemptId);
+  });
+
+  it('a never-read peer shows a null age; a peer with no attempt of ours shows no attempt marker', async () => {
+    const fresh = coordinator();
+    expect(row(fresh)).toMatchObject({ status: null, statusAgeMs: null, outstandingAttemptId: null });
+    const c = coordinator({ peerIds: ['peer1', 'peer2'] });
+    c.setForeignHolders([9001]);
+    await c.svc.request(1);
+    await c.runTimers();
+    const rows = c.svc.snapshot().peers.configured as PeerRow[];
+    expect(rows.find((p) => p.machineId === 'peer1')).toMatchObject({ outstandingAttemptId: c.peer.runs()[0].attemptId, statusAgeMs: 0 });
+    expect(rows.find((p) => p.machineId === 'peer2')).toMatchObject({ outstandingAttemptId: null });
+  });
+
+  it('a status read taken while busy is re-read before the peer is offered work again, and the next PR then goes to it', async () => {
+    const { c, attemptId } = await busyPeer();
+    const req = c.peer.runs()[0];
+    // Time T: a pump (no tick, so no result poll) runs the dispatch; its busy-time read sees our attempt running.
+    c.advance(PEER_LIMITS.statusMs);
+    c.peer.setStatus({ inFlight: { attemptId, pr: 1 }, verifierVersion: '1.0.0', policyHash: POLICY, slotBusy: true, signerKeyHash: PEER_KEY_HASH });
+    const beforeBusy = statusCalls(c);
+    await c.svc.request(2); // stays queued: the local slot is held by another suite and peer1 holds PR 1
+    await c.runTimers();
+    expect(statusCalls(c)).toBe(beforeBusy + 1);
+    expect(c.peer.runs().map((r) => r.pr)).toEqual([1]);
+    // Before T + statusMs: the attempt finishes while the cached status still shows it in flight.
+    c.advance(1);
+    expect(row(c).status?.inFlight).toEqual({ attemptId, pr: 1 });
+    c.peer.setStatus({ inFlight: null, verifierVersion: '1.0.0', policyHash: POLICY, slotBusy: false, signerKeyHash: PEER_KEY_HASH });
+    c.peer.setResult(() => ({ state: 'done', record: record({
+      pr: req.pr, headSha: req.headSha, baseSha: req.baseSha, machineId: 'peer1', startedAt: new Date(Date.parse('2026-10-21T12:00:00.000Z') + 60_000).toISOString(),
+      attempt: { id: req.attemptId, coordinatorMachineId: 'coord', leaseEpoch: 7 },
+    }) }));
+    const beforeEnd = statusCalls(c);
+    await c.svc.tick(); // the result poll imports PR 1; the dispatch that follows re-reads peer1 although its read is 1 ms old
+    await c.runTimers();
+    expect(c.svc.snapshot().queue.some((e) => e.pr === 1)).toBe(false);
+    expect(statusCalls(c)).toBe(beforeEnd + 1);
+    expect(c.peer.runs().map((r) => r.pr)).toEqual([1, 2]);
+    expect(c.svc.snapshot().peers.reserved).toEqual([expect.objectContaining({ pr: 2, peer: 'peer1' })]);
+    expect(row(c).status?.inFlight).toBeNull();
   });
 });

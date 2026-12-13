@@ -66,6 +66,7 @@ import { isEphemeralCredentialCommand } from './ephemeralCredentialCommand.js';
 import { ServerSupervisor } from './ServerSupervisor.js';
 import { createProductionSessionRecoveryConsumer, stageCActivationLeaseIsLive } from '../core/CodexLifecycleProductionComposition.js';
 import { retryWithBackoff } from './retryWithBackoff.js';
+import { downloadWithRetry, recordDownloadFailure } from './telegramDownloadRetry.js';
 import { notifyMessageDropped } from './droppedMessages.js';
 import {
   ForwardTransientError,
@@ -1638,13 +1639,15 @@ export class TelegramLifeline {
     const safeCaption = escapeTypedPathTags(caption);
     let media: LifelineForwardMedia[] | undefined;
     try {
-      photoPath = await this.downloadPhoto(photo.file_id, msg.message_id);
+      photoPath = await downloadWithRetry(() => this.downloadPhoto(photo.file_id, msg.message_id),
+        { onRetry: (n, e) => console.warn(`[lifeline] photo download attempt ${n} after: ${e.message}`) });
       content = safeCaption ? `[image:${photoPath}] ${safeCaption}` : `[image:${photoPath}]`;
       media = [{ kind: 'photo', platformMessageId: String(msg.message_id), filename: path.basename(photoPath), localPath: photoPath }];
     } catch (err) {
       // Download failed — forward caption or placeholder so message isn't silently dropped
       content = safeCaption ? `[image:download-failed] ${safeCaption}` : '[image:download-failed]';
       console.error(`[lifeline] Failed to download photo: ${err}`);
+      recordDownloadFailure(this.projectConfig.stateDir, { kind: 'photo', messageId: msg.message_id, topicId, fileId: photo.file_id, error: String(err) });
     }
 
     const serverWasHealthy = this.supervisor.healthy;
@@ -1750,12 +1753,14 @@ export class TelegramLifeline {
     const safeCaption = escapeTypedPathTags(caption);
     let media: LifelineForwardMedia[] | undefined;
     try {
-      documentPath = await this.downloadDocument(doc.file_id, msg.message_id, doc.file_name);
+      documentPath = await downloadWithRetry(() => this.downloadDocument(doc.file_id, msg.message_id, doc.file_name),
+        { onRetry: (n, e) => console.warn(`[lifeline] document download attempt ${n} after: ${e.message}`) });
       content = safeCaption ? `[document:${documentPath}] ${safeCaption}` : `[document:${documentPath}]`;
       media = [{ kind: 'document', platformMessageId: String(msg.message_id), filename: doc.file_name || path.basename(documentPath), localPath: documentPath }];
     } catch (err) {
       content = safeCaption ? `[document:download-failed] ${safeCaption}` : '[document:download-failed]';
       console.error(`[lifeline] Failed to download document: ${err}`);
+      recordDownloadFailure(this.projectConfig.stateDir, { kind: 'document', messageId: msg.message_id, topicId, fileId: doc.file_id, ...(doc.file_name ? { fileName: doc.file_name } : {}), error: String(err) });
     }
 
     const serverWasHealthy = this.supervisor.healthy;

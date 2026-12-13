@@ -40,8 +40,8 @@ export interface RevertDetectorOptions {
   resolveByCommit: (oid: string) => RevertInitiativeRef | undefined;
   /** Repo dir for git reads. */
   cwd: string;
-  /** Injectable git runner (args → stdout). Default: SafeGitExecutor.readSync. */
-  git?: (args: string[]) => string;
+  /** Injectable git runner (args → stdout, plain or awaited). Default: SafeGitExecutor.read. */
+  git?: (args: string[]) => string | Promise<string>;
   isLeaseHolder?: () => boolean;
   intervalMs?: number;
   /** How many recent commits to scan per tick. Default 100. */
@@ -59,7 +59,7 @@ export class RevertDetector {
   private readonly ledger: FailureLedger;
   private readonly resolveByCommit: (oid: string) => RevertInitiativeRef | undefined;
   private readonly cwd: string;
-  private readonly git: (args: string[]) => string;
+  private readonly git: (args: string[]) => string | Promise<string>;
   private readonly isLeaseHolder: () => boolean;
   private readonly intervalMs: number;
   private readonly scanWindow: number;
@@ -78,7 +78,9 @@ export class RevertDetector {
     // SourceTreeGuard blocks every tick on agents whose projectDir IS the
     // instar checkout (notably Echo — surfaced 2026-05-29 by the silent-fail
     // warnings in server-stderr.log).
-    this.git = opts.git ?? ((args) => SafeGitExecutor.readSync(args, {
+    // Awaited read, not readSync: a tick runs up to ~400 git commands, and the
+    // blocking form held the server's main thread for all of them.
+    this.git = opts.git ?? ((args) => SafeGitExecutor.read(args, {
       cwd: this.cwd,
       operation: 'failure-learning:revert-detect',
       sourceTreeReadOk: true,
@@ -91,8 +93,11 @@ export class RevertDetector {
 
   start(): void {
     if (this.timer) return;
-    queueMicrotask(() => this.tick());
-    this.timer = setInterval(() => this.tick(), this.intervalMs);
+    // tick() reports its own failures through onError; the catch is for an
+    // onError that itself throws, which would otherwise be an unhandled rejection.
+    const run = (): void => { this.tick().catch((err) => console.warn('[revert-detector]', err)); }; // @silent-fallback-ok: logged, not swallowed; tick reports its own failures through onError
+    queueMicrotask(run);
+    this.timer = setInterval(run, this.intervalMs);
     if (typeof this.timer.unref === 'function') this.timer.unref();
   }
 
@@ -115,23 +120,23 @@ export class RevertDetector {
     return out;
   }
 
-  private touchedFiles(oid: string): string[] {
+  private async touchedFiles(oid: string): Promise<string[]> {
     try {
-      return this.git(['show', '--name-only', '--pretty=format:', oid])
+      return (await this.git(['show', '--name-only', '--pretty=format:', oid]))
         .split('\n').map((s) => s.trim()).filter(Boolean);
     } catch { return []; }
   }
 
-  private isReachable(oid: string): boolean {
-    try { this.git(['cat-file', '-e', `${oid}^{commit}`]); return true; } catch { return false; }
+  private async isReachable(oid: string): Promise<boolean> {
+    try { await this.git(['cat-file', '-e', `${oid}^{commit}`]); return true; } catch { return false; }
   }
 
-  private isRevertCommit(oid: string): boolean {
-    try { return /^Revert\b/.test(this.git(['log', '-1', '--format=%s', oid]).trim()); } catch { return false; }
+  private async isRevertCommit(oid: string): Promise<boolean> {
+    try { return /^Revert\b/.test((await this.git(['log', '-1', '--format=%s', oid])).trim()); } catch { return false; }
   }
 
   /** One scan. Public for tests. Returns # ledger writes (opens + closes). */
-  tick(): number {
+  async tick(): Promise<number> {
     if (this.running) return 0;
     this.running = true;
     let acted = 0;
@@ -145,7 +150,7 @@ export class RevertDetector {
         // `fatal: unrecognized argument`, which made this whole call throw every
         // tick and silently no-op'd revert detection (EVO-003). Case-sensitive
         // matching is git's default for --grep, which is exactly what we want.
-        logOut = this.git([
+        logOut = await this.git([
           'log', `-n`, String(this.scanWindow), '--grep=^Revert',
           `--format=%H${SEP_FIELD}%s${SEP_FIELD}%b${SEP_REC}`,
         ]);
@@ -153,11 +158,11 @@ export class RevertDetector {
       for (const rev of this.parseReverts(logOut)) {
         try {
           // Revert² / re-land is not a failure.
-          if (this.isRevertCommit(rev.revertedOid)) continue;
+          if (await this.isRevertCommit(rev.revertedOid)) continue;
           // Cross-check gates auto-close (§3.2): reachable + diff intersects.
-          const reachable = this.isReachable(rev.revertedOid);
-          const revertFiles = new Set(this.touchedFiles(rev.hash));
-          const revertedFiles = this.touchedFiles(rev.revertedOid);
+          const reachable = await this.isReachable(rev.revertedOid);
+          const revertFiles = new Set(await this.touchedFiles(rev.hash));
+          const revertedFiles = await this.touchedFiles(rev.revertedOid);
           const intersects = revertedFiles.some((f) => revertFiles.has(f));
           const crossCheckOk = reachable && intersects;
 

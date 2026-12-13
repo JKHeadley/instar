@@ -74,7 +74,15 @@ export function offeredFlakyOnMain(marker: { offeredFlakyOnMain?: unknown }): Ma
   return out;
 }
 
+export interface StackPin {
+  basePr: number;
+  baseHeadSha: string;
+  headSha: string;
+  observedMainSha: string;
+}
+
 export interface DispatchedInputs {
+  stackPin?: StackPin;
   pr: number;
   headSha: string;
   baseSha: string;
@@ -323,6 +331,12 @@ export interface PeerTarget {
   busyLoadPerCore?: number;
   /** Fields of this entry that were present but out of range and so ignored (for the configuration audit). */
   ignoredFields?: Array<'deadlineScale' | 'busyLoadPerCore'>;
+  /**
+   * Optional strict offer ceiling on this peer's fresh per-core load, in (0, 1]: a new verify is offered
+   * only when the reading is below it. `null` means the setting is present but invalid, which holds new
+   * offers to this peer (never silently ignored, unlike the fields above). Absent = no ceiling.
+   */
+  maxLoadPerCore?: number | null;
 }
 
 /** The coordinator's narrow HTTP seam to its peers (Bearer auth lives in the implementation). */
@@ -402,13 +416,26 @@ function importRelatedIsolationOk(iso: Record<string, unknown>): boolean {
   });
 }
 
+function validStackPin(value: unknown, inputs: {
+  pr?: unknown; headSha?: unknown; baseSha?: unknown; baseRefName?: unknown; kind?: unknown;
+}): value is StackPin {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const pin = value as Record<string, unknown>;
+  return inputs.kind === undefined && inputs.baseRefName === 'main'
+    && onlyKeys(pin, ['basePr', 'baseHeadSha', 'headSha', 'observedMainSha'])
+    && typeof pin.basePr === 'number' && Number.isSafeInteger(pin.basePr) && pin.basePr > 0 && pin.basePr !== inputs.pr
+    && SHA_LIKE(pin.headSha) && pin.headSha === inputs.headSha
+    && SHA_LIKE(pin.baseHeadSha) && pin.baseHeadSha === inputs.baseSha && SHA_LIKE(pin.observedMainSha);
+}
+
 /** Parse and validate a peer-run body. Exactly the fields of PeerRunRequest; nothing else. */
 export function parsePeerRunRequest(body: unknown): PeerRunRequest | null {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
   const b = body as Record<string, unknown>;
   const keys = ['attemptId', 'pr', 'headSha', 'baseSha', 'baseRefName', 'verifierVersion', 'policyHash', 'coordinatorMachineId', 'leaseEpoch'];
   const extra = Object.keys(b).filter((k) => !keys.includes(k));
-  if (!keys.every((k) => k in b) || extra.some((k) => k !== 'isolation' && k !== 'preflightRediscoverable' && k !== 'kind' && k !== 'fileCounts' && k !== 'likelyFailing' && k !== 'firstPartGroup' && k !== 'smallPeerTrial' && k !== 'deadlineScale')) return null;
+  if (!keys.every((k) => k in b) || extra.some((k) => k !== 'isolation' && k !== 'preflightRediscoverable' && k !== 'kind' && k !== 'fileCounts' && k !== 'likelyFailing' && k !== 'firstPartGroup' && k !== 'smallPeerTrial' && k !== 'deadlineScale' && k !== 'stackPin')) return null;
+  if (b.stackPin !== undefined && !validStackPin(b.stackPin, b)) return null;
   if (b.smallPeerTrial !== undefined && (b.kind !== undefined || !parseSmallPeerTrialPolicy(b.smallPeerTrial))) return null;
   // The likely-failing field is bounded and strict: a malformed one refuses the whole request.
   if (b.likelyFailing !== undefined && parseLikelyFailingWire(b.likelyFailing) === null) return null;
@@ -560,6 +587,8 @@ export interface PeerHealth {
   openUntil: number | null;
   status: PeerStatus | null;
   statusAt: number;
+  /** `status` was read for the lead view while this lead's attempt ran on the peer; dispatch re-reads before offering work. */
+  statusReadWhileBusy?: boolean;
 }
 
 export function peerHealthy(h: PeerHealth | undefined, now: number): boolean {
@@ -580,6 +609,11 @@ export function noteFailure(h: PeerHealth, now: number): boolean {
 export function noteSuccess(h: PeerHealth): void {
   h.consecutiveFailures = 0;
   h.openUntil = null;
+}
+
+/** A peer's `maxLoadPerCore`: a finite number in (0, 1], else null (present but invalid: holds offers). */
+function validMaxLoadPerCore(v: unknown): number | null {
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= 1 ? v : null;
 }
 
 /** Validate a configured peer list (at most PEER_LIMITS.maxPeers; http(s) URLs; distinct ids). */
@@ -605,6 +639,7 @@ export function parsePeers(v: unknown, selfMachineId: string): PeerTarget[] {
       ...(ignored.length > 0 ? { ignoredFields: ignored } : {}),
       // Exactly `true` only: a string, a number or a typo never opts a machine in.
       ...((p as { takesWorkWhenBusy?: unknown }).takesWorkWhenBusy === true ? { takesWorkWhenBusy: true as const } : {}),
+      ...('maxLoadPerCore' in p ? { maxLoadPerCore: validMaxLoadPerCore((p as { maxLoadPerCore?: unknown }).maxLoadPerCore) } : {}),
     });
     if (out.length >= PEER_LIMITS.maxPeers) break;
   }

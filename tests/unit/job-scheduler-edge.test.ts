@@ -7,7 +7,7 @@
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { JobScheduler } from '../../src/scheduler/JobScheduler.js';
-import { createTempProject, createMockSessionManager } from '../helpers/setup.js';
+import { createTempProject, createMockSessionManager, waitFor } from '../helpers/setup.js';
 import type { TempProject, MockSessionManager } from '../helpers/setup.js';
 import type { JobSchedulerConfig, JobDefinition } from '../../src/core/types.js';
 import fs from 'node:fs';
@@ -71,7 +71,7 @@ describe('JobScheduler edge cases', () => {
       ]);
       scheduler.start();
       await scheduler.triggerJob('test', 'manual');
-      await new Promise(r => setTimeout(r, 50));
+      await waitFor(() => mockSM._lastSpawnArgs?.prompt?.includes('Check the weather') === true, 3000);
 
       expect(mockSM._lastSpawnArgs?.prompt).toContain('Check the weather');
     });
@@ -82,7 +82,7 @@ describe('JobScheduler edge cases', () => {
       ]);
       scheduler.start();
       await scheduler.triggerJob('test', 'manual');
-      await new Promise(r => setTimeout(r, 50));
+      await waitFor(() => mockSM._lastSpawnArgs?.prompt?.includes('/scan') === true, 3000);
 
       expect(mockSM._lastSpawnArgs?.prompt).toContain('/scan');
     });
@@ -93,7 +93,7 @@ describe('JobScheduler edge cases', () => {
       ]);
       scheduler.start();
       await scheduler.triggerJob('test', 'manual');
-      await new Promise(r => setTimeout(r, 50));
+      await waitFor(() => mockSM._lastSpawnArgs?.prompt?.includes('/scan --deep') === true, 3000);
 
       expect(mockSM._lastSpawnArgs?.prompt).toContain('/scan --deep');
     });
@@ -106,7 +106,7 @@ describe('JobScheduler edge cases', () => {
       ]);
       scheduler.start();
       const result = await scheduler.triggerJob('test', 'manual');
-      await new Promise(r => setTimeout(r, 50));
+      await new Promise(r => setTimeout(r, 50)); // fixed-wait-ok: observe that script execution does not spawn a model session
 
       expect(result).toBe('triggered');
       expect(mockSM._spawnCount).toBe(0);
@@ -119,7 +119,7 @@ describe('JobScheduler edge cases', () => {
       ]);
       scheduler.start();
       await scheduler.triggerJob('test', 'manual');
-      await new Promise(r => setTimeout(r, 50));
+      await waitFor(() => mockSM._lastSpawnArgs?.model === 'haiku', 3000);
 
       expect(mockSM._lastSpawnArgs?.model).toBe('haiku');
     });
@@ -130,7 +130,7 @@ describe('JobScheduler edge cases', () => {
       ]);
       scheduler.start();
       await scheduler.triggerJob('my-job', 'manual');
-      await new Promise(r => setTimeout(r, 50));
+      await waitFor(() => mockSM._lastSpawnArgs?.jobSlug === 'my-job', 3000);
 
       expect(mockSM._lastSpawnArgs?.jobSlug).toBe('my-job');
     });
@@ -257,7 +257,7 @@ describe('JobScheduler edge cases', () => {
         consecutiveFailures: 0,
       } as any);
       scheduler.start();
-      await new Promise(r => setTimeout(r, 50));
+      await waitFor(() => mockSM._spawnCount === 1, 3000);
 
       // The job should have been triggered as a "missed" job
       expect(mockSM._spawnCount).toBe(1);
@@ -269,7 +269,7 @@ describe('JobScheduler edge cases', () => {
       // registered moments ago waits for its schedule instead of firing now.
       createScheduler([makeJob('brand-new', { schedule: '0 */4 * * *' })], { startupGraceMs: 0 });
       scheduler.start();
-      await new Promise(r => setTimeout(r, 50));
+      await new Promise(r => setTimeout(r, 50)); // fixed-wait-ok: observe no missed-job spawn for a brand-new job
 
       expect(mockSM._spawnCount).toBe(0);
     });
@@ -283,11 +283,11 @@ describe('JobScheduler edge cases', () => {
       mockSM.spawnSession = async () => { throw new Error('boom'); };
 
       await scheduler.triggerJob('fail-job', 'test-1');
-      await new Promise(r => setTimeout(r, 50));
+      await waitFor(() => project.state.getJobState('fail-job')?.consecutiveFailures === 1, 3000);
       expect(project.state.getJobState('fail-job')?.consecutiveFailures).toBe(1);
 
       await scheduler.triggerJob('fail-job', 'test-2');
-      await new Promise(r => setTimeout(r, 50));
+      await waitFor(() => project.state.getJobState('fail-job')?.consecutiveFailures === 2, 3000);
       expect(project.state.getJobState('fail-job')?.consecutiveFailures).toBe(2);
     });
 
@@ -298,7 +298,7 @@ describe('JobScheduler edge cases', () => {
       // Fail first
       mockSM.spawnSession = async () => { throw new Error('boom'); };
       await scheduler.triggerJob('recover-job', 'test-1');
-      await new Promise(r => setTimeout(r, 50));
+      await waitFor(() => project.state.getJobState('recover-job')?.consecutiveFailures === 1, 3000);
       expect(project.state.getJobState('recover-job')?.consecutiveFailures).toBe(1);
 
       // Then succeed
@@ -310,7 +310,7 @@ describe('JobScheduler edge cases', () => {
         return session;
       };
       await scheduler.triggerJob('recover-job', 'test-2');
-      await new Promise(r => setTimeout(r, 50));
+      await waitFor(() => project.state.getJobState('recover-job')?.consecutiveFailures === 0, 3000);
       expect(project.state.getJobState('recover-job')?.consecutiveFailures).toBe(0);
     });
   });

@@ -1,3 +1,4 @@
+import { waitFor } from '../helpers/setup.js';
 /** Actual detached supervisor, inert nonce-tagged workers, disposable directory; no Mac calls. */
 import { describe, it, expect } from 'vitest';
 import { spawn, spawnSync } from 'node:child_process';
@@ -14,7 +15,7 @@ async function fixture(duration = 2_500, independentDriver = false) {
   const nonce = crypto.randomBytes(16).toString('hex');
   const workers = Array.from({ length: independentDriver ? 3 : 2 }, () => spawn('python3', [SCRIPT, 'test-worker', `watch-end-test:${nonce}`], { stdio: ['ignore', 'pipe', 'ignore'] }));
   await Promise.all(workers.map(worker => new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('inert worker readiness timeout')), 3_000);
+    const timer = setTimeout(() => reject(new Error('inert worker readiness timeout')), 3_000); // fixed-wait-ok: deadline bounds the event-driven worker readiness wait
     worker.stdout!.once('data', data => { clearTimeout(timer); data.toString().trim() === 'ready' ? resolve() : reject(new Error('unexpected worker readiness')); });
     worker.once('exit', () => { clearTimeout(timer); reject(new Error('worker exited before readiness')); });
   })));
@@ -33,7 +34,7 @@ async function fixture(duration = 2_500, independentDriver = false) {
   const clean = async () => {
     if (fs.existsSync(path.join(root, 'receipt.json')) && fs.statSync(path.join(root, 'receipt.json')).isFile()) { call('finish'); await wait(); }
     for (const worker of workers) { worker.kill('SIGCONT'); worker.kill('SIGTERM'); }
-    await delay(50);
+    await waitFor(() => workers.every(worker => worker.exitCode !== null || worker.signalCode !== null), 1000);
     SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: 'test supervisor fixture cleanup' });
   };
   return { root, workers, call, receipt, wait, clean, context, plan };
@@ -130,7 +131,7 @@ print("atomic-read-safe")`;
     try {
       expect(f.call('arm')).toMatchObject({ status: 0, stderr: '' }); expect(f.call('freeze')).toMatchObject({ status: 0, stderr: '' });
       fs.writeFileSync(path.join(f.root, 'receipt.json'), '{broken');
-      await delay(400);
+      await waitFor(() => { try { return ['recovered', 'recovery-failed'].includes(f.receipt().state); } catch { return false; } }, 4000);
       const ended = await f.wait();
       expect(ended.state, JSON.stringify(ended)).toBe('recovery-failed');
       expect(ended.results.guard.continued).toBe(true); expect(ended.results.server.continued).toBe(true);
@@ -145,7 +146,7 @@ print("atomic-read-safe")`;
       fs.renameSync(path.join(f.root, 'receipt.json'), path.join(f.root, 'original-receipt.json'));
       // A directory makes read and atomic replacement fail; other writes remain observable.
       fs.mkdirSync(path.join(f.root, 'receipt.json'));
-      for (let i = 0; i < 50 && !fs.existsSync(path.join(f.root, 'test-lock.json')); i++) await delay(100);
+      await waitFor(() => fs.existsSync(path.join(f.root, 'test-lock.json')), 4000);
       expect(fs.existsSync(path.join(f.root, 'test-lock.json'))).toBe(true);
       for (const worker of f.workers) {
         const observed = spawnSync('/bin/ps', ['-p', String(worker.pid), '-o', 'stat='], { encoding: 'utf8', timeout: 1_000 });
@@ -160,7 +161,7 @@ print("atomic-read-safe")`;
     const locker = spawn('python3', ['-c', 'import fcntl,time,sys; f=open(sys.argv[1],"r+"); fcntl.flock(f,fcntl.LOCK_EX); open(sys.argv[2],"w").close(); time.sleep(15)',
       path.join(f.root, 'test-state.lock'), path.join(f.root, 'locker-ready')], { stdio: 'ignore' });
     try {
-      for (let i = 0; i < 30 && !fs.existsSync(path.join(f.root, 'locker-ready')); i++) await delay(50);
+      await waitFor(() => fs.existsSync(path.join(f.root, 'locker-ready')), 1500);
       expect(fs.existsSync(path.join(f.root, 'locker-ready'))).toBe(true);
       expect(f.call('arm')).toMatchObject({ status: 0, stderr: '' });
       const start = Date.now(); const blocked = f.call('freeze');

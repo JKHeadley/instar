@@ -18,6 +18,11 @@ interface SlotManifest {version:1;digest:string;files:Array<{path:string;sha256:
 const HASH=/^[a-f0-9]{64}$/;
 const MAX_FILES=20_000,MAX_BYTES=768*1024*1024;
 const NATIVE_LIBRARY_SCAN_TIMEOUT_MS=10_000;
+// The smoke check runs synchronously, and in the server it can sit on the recovery
+// advert RPC path (35 s caller deadline), so production keeps 15 s. A caller that
+// cannot starve server requests (the integration tests under test-line load) may
+// pass a longer limit.
+export const RUNTIME_SLOT_SMOKE_TIMEOUT_MS=15_000;
 export const RECOVERY_RUNTIME_SLOT_CAPACITY=8;
 function allocationStore(stateDir:string):RecoveryAdmission{return new RecoveryAdmission({stateDir,agentId:'runtime-allocation',machineId:'runtime-allocation',certificationRoot:'',bootId:'allocation-only'});}
 function owned(st:fs.Stats):boolean{return [0,process.getuid?.()].includes(st.uid)&&!(st.mode&0o022);}
@@ -76,7 +81,9 @@ export function verifyRecoveryRuntimeSlot(slot:RecoveryRuntimeSlot,stateDir:stri
   for(const required of [slot.node,slot.entrypoint,slot.updateEntrypoint])if(!manifest.files.some(entry=>path.join(slot.directory,entry.path)===required))throw new Error('recovery-runtime-slot-invalid');
   return slot;
 }
-export function prepareRecoveryRuntimeSlot(sourceEntrypoint:string,stateDir:string):RecoveryRuntimeSlot {
+export function prepareRecoveryRuntimeSlot(sourceEntrypoint:string,stateDir:string,options:{smokeTimeoutMs?:number}={}):RecoveryRuntimeSlot {
+  const requested=options.smokeTimeoutMs;
+  const smokeTimeoutMs=typeof requested==='number'&&Number.isInteger(requested)&&requested>0?requested:RUNTIME_SLOT_SMOKE_TIMEOUT_MS;
   if(!path.isAbsolute(sourceEntrypoint)||!path.isAbsolute(stateDir))throw new Error('recovery-runtime-source-invalid');
   const root=path.join(path.dirname(stateDir),'runtime-slots');directory(root);
   const existing=path.basename(path.dirname(path.dirname(sourceEntrypoint)));
@@ -148,7 +155,7 @@ export function prepareRecoveryRuntimeSlot(sourceEntrypoint:string,stateDir:stri
     // binding before either route is switched. No source-package NODE_PATH or
     // preload environment is available to make an incomplete slot appear valid.
     const smoke=`const{createRequire}=await import('node:module');await import(process.argv[1]);await import(process.argv[2]);const Database=createRequire(process.argv[1])('better-sqlite3');const db=new Database(':memory:');if(db.prepare('SELECT 1 AS n').get().n!==1)throw Error('native-storage');db.close();process.stdout.write('recovery-slot-ok');`;
-    const result=withSyncOp(()=>execFileSync(path.join(stage,'bin','node'),['--input-type=module','-e',smoke,pathToFileURL(path.join(stage,'dist','recovery','RecoveryEngine.js')).href,pathToFileURL(path.join(stage,'dist','recovery','RecoveryEntrypoint.js')).href],{encoding:'utf8',timeout:15000,maxBuffer:8192,cwd:stage,env:{HOME:stage,PATH:'/usr/bin:/bin',NODE_PATH:''}}));
+    const result=withSyncOp(()=>execFileSync(path.join(stage,'bin','node'),['--input-type=module','-e',smoke,pathToFileURL(path.join(stage,'dist','recovery','RecoveryEngine.js')).href,pathToFileURL(path.join(stage,'dist','recovery','RecoveryEntrypoint.js')).href],{encoding:'utf8',timeout:smokeTimeoutMs,maxBuffer:8192,cwd:stage,env:{HOME:stage,PATH:'/usr/bin:/bin',NODE_PATH:''}}));
     if(result!=='recovery-slot-ok')throw new Error('recovery-runtime-slot-smoke-failed');
 
     const manifestFiles=[...files].sort().map(relative=>{const data=fileBytes(path.join(stage,relative),256*1024*1024);return{path:relative,sha256:crypto.createHash('sha256').update(data).digest('hex'),size:data.length,executable:!!(fs.statSync(path.join(stage,relative)).mode&0o111)};});

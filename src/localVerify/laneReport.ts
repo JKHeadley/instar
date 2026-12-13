@@ -72,6 +72,61 @@ export interface ParsedLaneReport {
   completeAndClean?: boolean;
 }
 
+export interface FileTimingSummary {
+  file: string;
+  ms: number;
+}
+
+export interface SuccessfulLaneFileTimings {
+  fileCount: number;
+  measuredFileCount: number;
+  top: FileTimingSummary[];
+}
+
+function isSafeTimingEntry(file: string, counts: FileCounts): counts is FileCounts & { ms: number } {
+  return file.startsWith('tests/') && file.length <= 200 && !/[\u0000-\u001f\u007f]/.test(file)
+    && !file.split('/').some((part) => part === '..')
+    && typeof counts.ms === 'number' && Number.isFinite(counts.ms) && counts.ms >= 0;
+}
+
+/**
+ * The slowest reported test files, bounded for a single run-log event.
+ * Absolute, parent-traversal and malformed paths are omitted so host paths
+ * cannot escape into the shared run journal.
+ */
+export function topFileTimings(report: ParsedLaneReport, limit = 20): FileTimingSummary[] {
+  const boundedLimit = Number.isFinite(limit) ? Math.max(0, Math.min(20, Math.floor(limit))) : 20;
+  if (boundedLimit === 0) return [];
+  const timed: FileTimingSummary[] = [];
+  for (const [file, counts] of report.files) {
+    if (!isSafeTimingEntry(file, counts)) continue;
+    timed.push({ file, ms: counts.ms });
+  }
+  timed.sort((a, b) => b.ms - a.ms || a.file.localeCompare(b.file));
+  return timed.slice(0, boundedLimit);
+}
+
+/** A bounded duration sample only when a lane's complete expected report passed. */
+export function successfulLaneFileTimings(
+  report: ParsedLaneReport | null,
+  expectedFiles: readonly string[],
+  exitCode: number | null | undefined,
+  limit = 20,
+): SuccessfulLaneFileTimings | null {
+  if (exitCode !== 0 || !report || expectedFiles.length === 0 || new Set(expectedFiles).size !== expectedFiles.length
+      || report.files.size !== expectedFiles.length) return null;
+  let passed = 0;
+  for (const file of expectedFiles) {
+    const counts = report.files.get(file);
+    if (!counts || counts.failed !== 0 || counts.message || counts.passed + counts.skipped + counts.todo === 0) return null;
+    passed += counts.passed;
+  }
+  if (passed === 0) return null;
+  const top = topFileTimings(report, limit);
+  const measuredFileCount = [...report.files].filter(([file, counts]) => isSafeTimingEntry(file, counts)).length;
+  return { fileCount: report.files.size, measuredFileCount, top };
+}
+
 /** Bound on a stored failure message (record and audit stay small). */
 export const FAILURE_MESSAGE_MAX = 400;
 
@@ -164,8 +219,13 @@ function relativize(name: string, rootDir: string): string {
  * The message for a file that failed with no failed test and no reporter message: the file's
  * status and how its tests ended, e.g. `file-level failure (status failed, no message from the
  * reporter): 3 passed, 4 skipped`. Every part comes from the report; nothing is guessed.
+ *
+ * `cause` is what the lane's own reporter (unhandledErrorsReporter `fileCauses`) saw for this file,
+ * which the JSON report leaves out (a hook failing inside a describe, an unhandled error raised
+ * while the file ran): a string names it, `null` says the reporter ran and named none, and
+ * `undefined` (its output unknown) keeps the message exactly as it was before this existed.
  */
-export function fileLevelFallbackMessage(status: unknown, assertionResults: readonly unknown[]): string {
+export function fileLevelFallbackMessage(status: unknown, assertionResults: readonly unknown[], cause?: string | null): string {
   const counts = new Map<string, number>();
   for (const a of assertionResults) {
     const s = a && typeof a === 'object' ? (a as { status?: unknown }).status : undefined;
@@ -174,7 +234,11 @@ export function fileLevelFallbackMessage(status: unknown, assertionResults: read
   }
   const tests = counts.size === 0 ? 'no test results' : [...counts].map(([s, n]) => `${n} ${s}`).join(', ');
   const st = typeof status === 'string' && status ? status.slice(0, 40) : 'missing';
-  return `file-level failure (status ${st}, no message from the reporter): ${tests}`;
+  const base = `file-level failure (status ${st}, no message from the reporter): ${tests}`;
+  if (cause === undefined) return base;
+  return cause === null
+    ? `${base}; lane reporter checked suite/hook errors and unhandled errors for this file: none found`
+    : `${base}; cause: ${cause}`;
 }
 
 /**
@@ -193,10 +257,14 @@ export function fileLevelFallbackMessage(status: unknown, assertionResults: read
  * two entries for one path in a report count as one file. `opts.solo` (a report of one file run
  * alone) adds the passed names. No count changes.
  *
+ * `opts.fileCauses` (root-relative path → cause, from the lane reporter) completes the message of
+ * a red file that has no failed test and no reporter message; see `fileLevelFallbackMessage`. A file
+ * missing from an incomplete list is unknown (message unchanged), not 'none found'.
+ *
  * `opts.outcomeDigest` adds each file's `outcomeDigest` (borrowed helpers). Without it the output
  * is exactly what it was before the option existed: no field is added, renamed or reordered.
  */
-export function parseVitestJson(text: string, rootDir: string, opts: { solo?: boolean; outcomeDigest?: boolean; namedRetry?: boolean; checkCompletion?: boolean } = {}): ParsedLaneReport {
+export function parseVitestJson(text: string, rootDir: string, opts: { solo?: boolean; outcomeDigest?: boolean; namedRetry?: boolean; checkCompletion?: boolean; fileCauses?: { causes: ReadonlyMap<string, string>; complete: boolean } } = {}): ParsedLaneReport {
   let doc: unknown;
   try {
     doc = JSON.parse(text);
@@ -274,7 +342,7 @@ export function parseVitestJson(text: string, rootDir: string, opts: { solo?: bo
     // kept record said nothing, with the raw report already gone.
     // Kept aside and applied after every entry for this path is read, so a later entry's real
     // message (the same file can appear more than once) always wins over it.
-    if (r.status !== 'passed' && assertionFailures === 0) n.fallback ??= fileLevelFallbackMessage(r.status, r.assertionResults);
+    if (r.status !== 'passed' && assertionFailures === 0) n.fallback ??= fileLevelFallbackMessage(r.status, r.assertionResults, opts.fileCauses ? (opts.fileCauses.causes.get(path) ?? (opts.fileCauses.complete ? null : undefined)) : undefined);
     if (typeof r.startTime === 'number' && typeof r.endTime === 'number' && r.endTime >= r.startTime) {
       c.ms = (c.ms ?? 0) + Math.round(r.endTime - r.startTime);
     }
@@ -340,6 +408,17 @@ export interface LaneRunInput {
    * `lane-stopped-without-failure` when nothing else failed). Only meaningful with a report.
    */
   cutShort?: boolean;
+  /**
+   * The machine took the lane down (a reboot's SIGTERM): every process of the lane that wrote no
+   * report ended on a stop signal with no exit code, the runner sent none itself (no deadline
+   * kill, no fail-fast stop), and every process that did finish exited 0 with no failed test.
+   * `report` is then null, or only the finished processes' files. Such a lane says nothing about
+   * the tests it did not run. A run whose only reasons are killed lanes (plus lanes the runner
+   * stopped because of them) is an error to re-run, not a red (Studio reboot 2026-12-11 23:09 PT:
+   * main run 1a0e8b63 lost all three lanes in one second and held main red about 40 minutes with
+   * no failed test).
+   */
+  killedBySignal?: string;
 }
 
 export interface LaneTotals {
@@ -360,6 +439,14 @@ export interface RunEvaluation {
   lanes: LaneTotals[];
   /** Per-file counts keyed by path, for the record's audit detail. */
   perFile: Record<string, FileCounts & { lane: LaneName }>;
+  /**
+   * True only when at least one gating lane was killed by the machine and the run has no other
+   * reason than those lanes and lanes the runner stopped early (a killed lane stops its siblings
+   * on a fail-fast run). Any failed file, missing report, non-zero exit or file that did not run
+   * outside a killed lane makes it false. The outcome here stays 'failure' (never a pass); the
+   * orchestrator records such a run as an error, which is re-run and never counts as a red.
+   */
+  killedBySignalOnly: boolean;
 }
 
 export function evaluateRun(
@@ -371,6 +458,9 @@ export function evaluateRun(
   /** Appended last, so the run's first reason is always a real failure, never a stopped lane. */
   const stopped: string[] = [];
   const stoppedLanes = new Set<LaneName>();
+  /** Appended after the real failures too, so a killed lane never hides a failed file as the first reason. */
+  const killed: string[] = [];
+  const killedLanes = new Set<LaneName>();
   const gatingOf = new Map(lanes.map((l) => [l.name, l.gating]));
   const runs = new Map<LaneName, LaneRunInput>();
   for (const r of laneRuns) {
@@ -409,8 +499,15 @@ export function evaluateRun(
       totals.push(t);
       continue;
     }
+    // Gating lanes only: the killed reason is always pushed, so skipping this lane's
+    // `file-not-run` entries can never turn the run into a pass.
+    const killedLane = def.gating && !!run?.killedBySignal;
+    if (killedLane) {
+      killedLanes.add(def.name);
+      killed.push(`lane-killed-by-signal:${def.name}:${run!.killedBySignal}`);
+    }
     if (!run || !run.report) {
-      if (def.gating) reasons.push(`lane-report-missing:${def.name}`);
+      if (def.gating && !killedLane) reasons.push(`lane-report-missing:${def.name}`);
       totals.push(t);
       continue;
     }
@@ -432,7 +529,8 @@ export function evaluateRun(
     if (def.gating) {
       if (t.failed > 0) reasons.push(`lane-failed:${def.name}:${t.failed}`);
       // A lane cut short after its first part is judged on what ran; "nothing passed" needs the whole lane.
-      if (t.passed === 0 && !run.cutShort) reasons.push(`lane-zero-passed:${def.name}`);
+      // The same for a killed lane's kept report: it holds only the processes that finished.
+      if (t.passed === 0 && !run.cutShort && !killedLane) reasons.push(`lane-zero-passed:${def.name}`);
       if (t.failed === 0 && run.exitCode != null && run.exitCode !== 0) {
         reasons.push(`lane-exit-nonzero:${def.name}:${run.exitCode}`);
       }
@@ -444,6 +542,7 @@ export function evaluateRun(
     const where = appearances.get(f.path) ?? [];
     if (where.length === 0) {
       if (stoppedLanes.has(f.lane)) continue; // its lane was stopped after another lane failed
+      if (killedLanes.has(f.lane)) continue; // its lane was killed by a signal: the lane's own reason covers it
       reasons.push(`file-not-run:${f.path}`);
       continue;
     }
@@ -459,9 +558,11 @@ export function evaluateRun(
   }
 
   // A stopped lane only exists because another lane failed; it is never the run's only reason.
-  if (stopped.length > 0 && reasons.length === 0) reasons.push('lane-stopped-without-failure');
-  reasons.push(...stopped);
-  return { outcome: reasons.length === 0 ? 'success' : 'failure', reasons, lanes: totals, perFile };
+  if (stopped.length > 0 && reasons.length === 0 && killed.length === 0) reasons.push('lane-stopped-without-failure');
+  // Stopped lanes are allowed: with no other reason, only a killed lane can have stopped them.
+  const killedBySignalOnly = killed.length > 0 && reasons.length === 0;
+  reasons.push(...killed, ...stopped);
+  return { outcome: reasons.length === 0 ? 'success' : 'failure', reasons, lanes: totals, perFile, killedBySignalOnly };
 }
 
 // ── Isolation re-run of failed files (the evidence-per-run "known-flaky") ──

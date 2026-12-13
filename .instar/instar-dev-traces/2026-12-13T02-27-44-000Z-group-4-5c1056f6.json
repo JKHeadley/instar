@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "slug": "group-4-5c1056f6",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-13T02:27:44.000Z",
+  "artifactPath": "upgrades/side-effects/group-4-5c1056f6.md",
+  "sideEffectsPath": "upgrades/side-effects/group-4-5c1056f6.md",
+  "artifactSha256": "3bc26cc3ccb38555bb372a07babb95a87a7eafffba3b8f03ad5e74dce213a6db",
+  "coveredFiles": [
+    "src/core/ChromeCdpReloginBrowser.ts",
+    "src/data/awareness/local-verify-cancel-run.md",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/localVerifyRoutes.ts",
+    "src/localVerify/policy.ts",
+    "src/localVerify/staleRunRetire.ts",
+    "src/monitoring/GreenPrAutoMerger.ts",
+    "src/server/ConversationGraphDefault.ts",
+    "tests/e2e/local-verify-stale-run-retire-lifecycle.test.ts",
+    "tests/integration/local-verify-cancel-run-route.test.ts",
+    "tests/integration/local-verify-routes.test.ts",
+    "tests/integration/passkey-browser-fixture.test.ts",
+    "tests/unit/conversation-graph-default-report-throttle.test.ts",
+    "tests/unit/green-pr-local-floor.test.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "tests/unit/localVerify/firstPartFlow.test.ts",
+    "tests/unit/localVerify/orchestrator.test.ts",
+    "tests/unit/localVerify/staleRunRetire.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Combined Group 4 tree: the Group 3 composition plus the stale-base local PR run retire change, each retaining its own records and reviews; the two parts change separate files.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "novel",
+    "closure": "n/a",
+    "reason": "a composition of reviewed members; no new loop or self-triggered action"
+  }
+}

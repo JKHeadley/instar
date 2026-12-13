@@ -1,0 +1,121 @@
+{
+  "ts": "2026-12-10T06:10:18.438Z",
+  "slug": "sec-185-signed-approver-retirement",
+  "headCommit": "9c73cc01ba0875a501b840b294a5fdf8d6e0dff2",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 8,
+  "loc": 220,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/ownerRecord.ts",
+      "src/core/ownerRecordStore.ts",
+      "src/core/ownerRecordSync.ts",
+      "src/core/ownerRecordWiring.ts",
+      "src/server/AgentServer.ts",
+      "src/server/mobileApprover.ts",
+      "src/server/mobileApproverGrant.ts",
+      "src/server/mobileApproverRevoke.ts"
+    ],
+    "addedLines": 126,
+    "deletedLines": 94
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Security fix on the owner-record and approver surfaces (src/core ownerRecord*, src/server mobileApprover*, AgentServer wiring): risk floor 2. Written after the last edit (release-fragment heading), on main 9c73cc01. Independent non-author reviewer sec185_review: PASS at 1474d3ef (code unchanged since; only the review section and release fragment added).",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-10T05-32-26-309Z-sec-185-signed-approver-retirement-db0dcaee.json",
+      "hash": "d46bc9af7af4725da9fbe95a9b7d1ecc11490c33",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/sec-185-signed-approver-retirement.md",
+      "hash": "7fd3da9d2c59b60cf10580798ec41ab9ab832ff8",
+      "stagedHash": "7fd3da9d2c59b60cf10580798ec41ab9ab832ff8"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 378
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/ownerRecord.ts",
+        "added": 75,
+        "deleted": 20,
+        "baseBlob": "5d023f070e208afa9c3783c3c9b2672e7e7b418f",
+        "stagedBlob": "5d7a5e98a490371708e17d99a3356318f50b62bc"
+      },
+      {
+        "path": "src/core/ownerRecordStore.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "6ff4a8c3ab33c71be12361ac326a64aca3fd2f2f",
+        "stagedBlob": "4ddeb6a81b9da7199a65bb837daeb71386e56129"
+      },
+      {
+        "path": "src/core/ownerRecordSync.ts",
+        "added": 10,
+        "deleted": 12,
+        "baseBlob": "708b4b7ce51222c2a0e0620bdcc6b4777bacd255",
+        "stagedBlob": "a915912a0b8c1043cce01dfa805f3123d6d59127"
+      },
+      {
+        "path": "src/core/ownerRecordWiring.ts",
+        "added": 2,
+        "deleted": 6,
+        "baseBlob": "5b910bd188097959f382319bcbe7f43996310368",
+        "stagedBlob": "d5c1cf3647f37f54a7cee42ffa8532c40dff39a1"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 2,
+        "deleted": 3,
+        "baseBlob": "a6f2421057c49f67027509d016874ccb485715aa",
+        "stagedBlob": "55bb9608047905c629f1d21a0476353093fa25ce"
+      },
+      {
+        "path": "src/server/mobileApprover.ts",
+        "added": 9,
+        "deleted": 18,
+        "baseBlob": "037babfc74125147ba462ec99bd9f24db529c314",
+        "stagedBlob": "3ed91f35b1330e0f413c2a4df0e1c962a495d85c"
+      },
+      {
+        "path": "src/server/mobileApproverGrant.ts",
+        "added": 14,
+        "deleted": 10,
+        "baseBlob": "db75e3635e370a38136a5576fa2b13c8033f7d25",
+        "stagedBlob": "65bc061f84e9e84318a5c9c15a081790b887cae7"
+      },
+      {
+        "path": "src/server/mobileApproverRevoke.ts",
+        "added": 10,
+        "deleted": 24,
+        "baseBlob": "63ef8bbc91c80696fadd0f39ee7d404a49199830",
+        "stagedBlob": "4fedbdf7e9a9b3a238a3a0a6892079cb13fb0307"
+      }
+    ]
+  }
+}

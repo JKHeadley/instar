@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "sec-185-signed-approver-retirement",
+  "sessionId": "d318c317-9bd6-4927-9eee-7b9aa8f7bde9",
+  "timestamp": "2026-12-10T05:32:26.309Z",
+  "artifactPath": "upgrades/side-effects/sec-185-signed-approver-retirement.md",
+  "artifactSha256": "0c7b9326bc1c7d84a1b3b84cd5961721252cd378dbcf1476c1557cc087dab117",
+  "coveredFiles": [
+    "src/core/ownerRecord.ts",
+    "src/core/ownerRecordStore.ts",
+    "src/core/ownerRecordSync.ts",
+    "src/core/ownerRecordWiring.ts",
+    "src/server/AgentServer.ts",
+    "src/server/mobileApprover.ts",
+    "src/server/mobileApproverGrant.ts",
+    "src/server/mobileApproverRevoke.ts",
+    "tests/unit/identity-piece2a-owner-record.test.ts",
+    "tests/unit/identity-piece3a-approver-claim.test.ts",
+    "upgrades/next/sec-185-signed-approver-retirement.md",
+    "upgrades/side-effects/sec-185-signed-approver-retirement.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Security fix on the owner-record and approver surfaces (src/core ownerRecord*, src/server mobileApprover*, AgentServer wiring): risk floor 2. Written after the last edit (release-fragment heading), on main 9c73cc01. Independent non-author reviewer sec185_review: PASS at 1474d3ef (code unchanged since; only the review section and release fragment added).",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

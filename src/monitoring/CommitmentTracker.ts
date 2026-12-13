@@ -18,6 +18,7 @@
  */
 
 import { EventEmitter } from 'node:events';
+import { timedSync } from './timedSync.js';
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
@@ -206,7 +207,7 @@ export interface Commitment {
   /** Stamped by every promise-review decision, including "keep". */
   lastReviewedAt?: string;
   reviewCount?: number;
-  /** Set ONLY when the promise review closed this row (the reopen route's precondition). */
+  /** Set ONLY when the promise review closed this row (its caps count these; any close can be reopened). */
   closedBy?: 'promise-review';
   /** The review run that last touched this row. */
   reviewRunId?: string;
@@ -215,6 +216,8 @@ export interface Commitment {
   reopenedAt?: string;
   reopenReason?: string;
   reopenCount?: number;
+  /** Each closure a reopen undid, newest last (capped at 20), so a reopen never loses who closed it, when and why. */
+  priorClosures?: Array<{ status: 'delivered' | 'withdrawn'; resolvedAt?: string; resolution?: string; closedBy?: 'promise-review'; reopenedAt: string; reopenReason: string }>;
   /** A sentinel capture whose request + promise text matched this open row in the same topic within 24 h (a signal for the review, never a merge). */
   duplicateCandidateOf?: string;
   /** True when the promise review wrote `supersededBy` (reopen then clears it). */
@@ -242,8 +245,11 @@ export interface Commitment {
   expiresAt?: string;
 
   /** For one-time-action: verification method */
-  verificationMethod?: 'config-value' | 'file-exists' | 'manual' | 'threadline-reply';
-  /** For one-time-action with file-exists: the path to check */
+  verificationMethod?: 'config-value' | 'file-exists' | 'manual' | 'threadline-reply' | 'pr-merged';
+  /**
+   * For file-exists: the path to check. For pr-merged: the pull request whose
+   * merge delivers this promise, as `owner/repo#N`.
+   */
   verificationPath?: string;
 
   /**
@@ -498,6 +504,8 @@ export interface CommitmentStore {
    *  replica wholesale on incarnation change instead of stranding behind a
    *  higher remembered seq (the journal §3.4 rule 3 cure). */
   storeIncarnation?: string;
+  /** 1 once the one-time tied-seq paging repair re-minted the incarnation. */
+  tiedPagingRepair?: number;
   /** Content-free daily missing-sample counters, bounded to 30 UTC days. */
   blockerEpisodeDropBuckets?: Record<string, { request: number; clear: number }>;
 }
@@ -543,10 +551,23 @@ export interface CommitmentTrackerConfig {
    *  commitment (P1.5 §3.1). Absent on single-machine agents pre-mesh; records
    *  created without it are legacy-local by definition. */
   originMachineId?: string;
+  /**
+   * CMT-2821: the live per-session identity (the running session's
+   * claudeSessionId) of the session currently serving `topicId`, or null when
+   * none is known. Stamped as `sessionEpoch` on a NEW commitment when the caller
+   * gave none, so PromiseBeacon can tell a restarted or replaced session from
+   * the one that made the promise. Absent → no stamp (legacy behavior).
+   */
+  resolveSessionEpoch?: (topicId: number) => string | null;
   /** Dark measure-only blocker lifecycle instrumentation. */
   blockerLifecycleEnabled?: boolean;
   /** Check interval in ms. Default: 60_000 (1 minute) */
   checkIntervalMs?: number;
+  /**
+   * Reads a pull request's state (`owner/repo#N`). null = could not read.
+   * Absent = pr-merged promises are never closed automatically.
+   */
+  readPrState?: (ref: string) => Promise<{ state: string; mergedAt: string | null } | null>;
   /** Auto-expire old agent-owned open commitments. Defaults: enabled, 21d, 6h, dry-run. */
   autoExpiry?: CommitmentAutoExpiryConfig;
   /**
@@ -621,6 +642,7 @@ export class CommitmentTracker extends EventEmitter {
   private storePath: string;
   private rulesPath: string;
   private interval: ReturnType<typeof setInterval> | null = null;
+  private prMergeInterval: ReturnType<typeof setInterval> | null = null;
   private autoExpiryInterval: ReturnType<typeof setInterval> | null = null;
   private autoExpiryInitialTimeout: ReturnType<typeof setTimeout> | null = null;
   /** CMT-1118: durable per-sweep record of would-expire / expired ids. */
@@ -668,6 +690,7 @@ export class CommitmentTracker extends EventEmitter {
     this.rulesPath = path.join(config.stateDir, 'state', 'commitment-rules.md');
     this.autoExpiryLedger = new AutoExpiryLedger({ stateDir: config.stateDir, feature: 'commitments' });
     this.store = this.loadStore();
+    this.applyTiedPagingRepair();
     this.nextId = this.computeNextId();
     this.backfillUnverifiableOneTimeActions();
     this.rebuildThreadIdIndex();
@@ -738,6 +761,12 @@ export class CommitmentTracker extends EventEmitter {
     this.interval = setInterval(() => this.verify(), intervalMs);
     this.interval.unref();
 
+    // A merged PR closes the promise it delivers (else done work stays "owed").
+    if (this.config.readPrState) {
+      this.prMergeInterval = setInterval(() => { void this.closeMergedPrPromises(); }, 10 * 60_000);
+      this.prMergeInterval.unref();
+    }
+
     if (autoExpiry.enabled) {
       this.autoExpiryInitialTimeout = setTimeout(() => {
         this.autoExpiryInitialTimeout = null;
@@ -762,6 +791,10 @@ export class CommitmentTracker extends EventEmitter {
     if (this.interval) {
       clearInterval(this.interval);
       this.interval = null;
+    }
+    if (this.prMergeInterval) {
+      clearInterval(this.prMergeInterval);
+      this.prMergeInterval = null;
     }
     if (this.autoExpiryInitialTimeout) {
       clearTimeout(this.autoExpiryInitialTimeout);
@@ -788,7 +821,7 @@ export class CommitmentTracker extends EventEmitter {
     configExpectedValue?: unknown;
     behavioralRule?: string;
     expiresAt?: string;
-    verificationMethod?: 'config-value' | 'file-exists' | 'manual' | 'threadline-reply';
+    verificationMethod?: 'config-value' | 'file-exists' | 'manual' | 'threadline-reply' | 'pr-merged';
     verificationPath?: string;
     relatedThreadId?: string;
     relatedAgent?: string;
@@ -891,7 +924,11 @@ export class CommitmentTracker extends EventEmitter {
       throw new Error('an order must not carry topicId');
     }
     if (!CommitmentTracker.supportsVerificationMethod(input.verificationMethod)) {
-      throw new Error('verificationMethod must be manual, config-value, file-exists, or threadline-reply');
+      throw new Error('verificationMethod must be manual, config-value, file-exists, threadline-reply, or pr-merged');
+    }
+    if (input.verificationMethod === 'pr-merged'
+      && (input.type !== 'one-time-action' || !CommitmentTracker.PR_REF_RE.test(input.verificationPath ?? ''))) {
+      throw new Error('verificationMethod must be paired with type one-time-action and verificationPath owner/repo#N for pr-merged');
     }
     if (input.type === 'config-change' && (!input.configPath || input.configExpectedValue === undefined)) {
       throw new Error('config-change requires configPath and configExpectedValue');
@@ -1017,7 +1054,7 @@ export class CommitmentTracker extends EventEmitter {
       checkInAt: input.checkInAt,
       softDeadlineAt: input.softDeadlineAt,
       hardDeadlineAt: autoHardDeadlineAt,
-      sessionEpoch: input.sessionEpoch,
+      sessionEpoch: input.sessionEpoch ?? this.creatingSessionEpoch(input.topicId),
       // WS3.2 (MULTI-MACHINE-SEAMLESSNESS-SPEC, closes F19): ownerMachineId is
       // recorded at creation — defaulting to the creating machine, which IS the
       // machine serving the topic when the promise is made. Previously this was
@@ -1230,6 +1267,35 @@ export class CommitmentTracker extends EventEmitter {
     console.log(`[CommitmentTracker] Delivered ${id}`);
     this.emit('delivered', updated);
     return updated;
+  }
+
+  static readonly PR_REF_RE = /^[\w.-]+\/[\w.-]+#\d{1,7}$/;
+  private prMergeCheckBusy = false;
+
+  /**
+   * Deliver every open pr-merged promise whose pull request has MERGED, with the
+   * PR as the evidence. An open, closed-unmerged or unreadable PR leaves the
+   * promise open (the safe direction). Returns the ids delivered.
+   */
+  async closeMergedPrPromises(): Promise<string[]> {
+    const read = this.config.readPrState;
+    if (!read || this.prMergeCheckBusy) return [];
+    this.prMergeCheckBusy = true;
+    const out: string[] = [];
+    try {
+      const rows = this.getActive().filter(c => c.type === 'one-time-action'
+        && c.verificationMethod === 'pr-merged' && CommitmentTracker.PR_REF_RE.test(c.verificationPath ?? '')
+        && !(this.config.originMachineId && c.originMachineId && c.originMachineId !== this.config.originMachineId));
+      for (const c of rows) {
+        const pr = await read(c.verificationPath!).catch(() => null);
+        // @silent-fallback-ok: an unreadable PR leaves the promise open; the next 10-minute sweep retries.
+        if (pr?.state !== 'MERGED' || !pr.mergedAt) continue;
+        if (this.deliver(c.id, undefined, `PR ${c.verificationPath} merged ${pr.mergedAt}`)) out.push(c.id);
+      }
+    } finally {
+      this.prMergeCheckBusy = false;
+    }
+    return out;
   }
 
   /**
@@ -1452,34 +1518,56 @@ export class CommitmentTracker extends EventEmitter {
   }
 
   /**
-   * Undo a closure the promise review made (§2.4). Only `closedBy:
-   * 'promise-review'` rows inside the window; anything else is not this route's
-   * decision to undo.
+   * Undo a closure made in error (§2.4): one the promise review made, or a
+   * deliver or withdraw by a session. Inside the window only. The closure
+   * being undone is kept in `priorClosures`, so the row keeps its history and
+   * the correction is on record. A row a card superseded stays closed: the card
+   * owns that work.
    */
   reopenFromReview(id: string, reason: string, windowDays: number, now = new Date()):
     | { ok: true; commitment: Commitment }
-    | { ok: false; error: 'not-found' | 'not-review-closed' | 'reopen-window-passed' | 'reopen-unsupported-minted-topic' } {
+    | { ok: false; error: 'not-found' | 'not-closed' | 'reopen-superseded' | 'reopen-behavioral-withdrawn' | 'reopen-window-passed' | 'reopen-unsupported-minted-topic' } {
     const existing = this.store.commitments.find(c => c.id === id);
     if (!existing) return { ok: false, error: 'not-found' };
     // A minted (negative) conversation id's binding was released on close;
     // re-acquiring it is the binder's job, not this route's. Refuse honestly.
     if (typeof existing.topicId === 'number' && existing.topicId < 0) return { ok: false, error: 'reopen-unsupported-minted-topic' };
-    if (existing.closedBy !== 'promise-review' || !['delivered', 'withdrawn'].includes(existing.status)) {
-      return { ok: false, error: 'not-review-closed' };
+    if (existing.status !== 'delivered' && existing.status !== 'withdrawn') {
+      return { ok: false, error: 'not-closed' };
+    }
+    // A card superseded it: the graveyard reconciler would re-close it, and the card owns the work.
+    if (existing.supersededBy && !existing.reviewSetSupersededBy) {
+      return { ok: false, error: 'reopen-superseded' };
+    }
+    // A withdrawn behavioral rule would go back into every session's injected rules. The row
+    // does not record whether the operator or a session withdrew it, and no proof an agent cannot
+    // produce reaches this route, so only the review's own withdraw is undone here. A rule the
+    // operator wants back is recorded fresh from their own words.
+    if (existing.type === 'behavioral' && existing.status === 'withdrawn' && existing.closedBy !== 'promise-review') {
+      return { ok: false, error: 'reopen-behavioral-withdrawn' };
     }
     const resolvedMs = Date.parse(existing.resolvedAt ?? '');
     if (!Number.isFinite(resolvedMs) || now.getTime() - resolvedMs > windowDays * 86_400_000) {
       return { ok: false, error: 'reopen-window-passed' };
     }
     const at = now.toISOString();
+    const why = String(reason).trim().slice(0, 500);
     const updated = this.mutateSync(id, c => ({
       ...c,
+      priorClosures: [...(c.priorClosures ?? []), {
+        status: c.status as 'delivered' | 'withdrawn',
+        ...(c.resolvedAt ? { resolvedAt: c.resolvedAt } : {}),
+        ...(c.resolution ? { resolution: c.resolution } : {}),
+        ...(c.closedBy ? { closedBy: c.closedBy } : {}),
+        reopenedAt: at,
+        reopenReason: why,
+      }].slice(-20),
       status: 'pending' as CommitmentStatus,
       resolvedAt: undefined,
       resolution: undefined,
       closedBy: undefined,
       reopenedAt: at,
-      reopenReason: String(reason).trim().slice(0, 500),
+      reopenReason: why,
       reopenCount: (c.reopenCount ?? 0) + 1,
       lastReviewedAt: at,
       // The review wrote supersededBy; left in place the graveyard reconciler
@@ -1729,13 +1817,14 @@ export class CommitmentTracker extends EventEmitter {
     const m = c.verificationMethod;
     // Old HTTP callers could persist arbitrary prose here. An unsupported
     // method is not evidence of a broken promise; do not add a violation on
-    // every sweep. Preserve the raw value for diagnosis.
+    // every sweep. Preserve the raw value for diagnosis. pr-merged lands here
+    // too: closeMergedPrPromises() resolves it, never the synchronous sweep.
     return m !== 'config-value' && m !== 'file-exists' && m !== 'threadline-reply';
   }
 
   static supportsVerificationMethod(value: unknown): boolean {
     return value === undefined || value === null || value === 'manual' ||
-      value === 'config-value' || value === 'file-exists' || value === 'threadline-reply';
+      value === 'config-value' || value === 'file-exists' || value === 'threadline-reply' || value === 'pr-merged';
   }
 
   /**
@@ -2820,6 +2909,22 @@ export class CommitmentTracker extends EventEmitter {
   }
 
   /**
+   * CMT-2821: the epoch of the session serving `topicId` at creation time, or
+   * undefined when there is no topic, no resolver, or no known session. A
+   * resolver failure never blocks recording the promise.
+   */
+  private creatingSessionEpoch(topicId: number | undefined): string | undefined {
+    if (typeof topicId !== 'number' || !this.config.resolveSessionEpoch) return undefined;
+    try {
+      const epoch = this.config.resolveSessionEpoch(topicId);
+      return typeof epoch === 'string' && epoch.length > 0 ? epoch : undefined;
+    } catch {
+      // @silent-fallback-ok — an unknown epoch only leaves the stamp unset (the pre-fix state).
+      return undefined;
+    }
+  }
+
+  /**
    * Insert a brand-new commitment under the mutate discipline. Used by
    * record(); creates an initial version-0 record, then serialises future
    * writes through mutate(id, fn).
@@ -2909,7 +3014,28 @@ export class CommitmentTracker extends EventEmitter {
       lastModified: new Date().toISOString(),
       replicationSeq: 1,
       storeIncarnation: randomUUID(),
+      tiedPagingRepair: 1,
     };
+  }
+
+  /**
+   * One-time repair: before tied-seq paging was fixed, a pull from 0 ended a
+   * page inside the group of records sharing lastMutatedSeq 1 and skipped the
+   * rest, so peers hold incomplete copies whose cursors already passed those
+   * records. A fresh incarnation makes every peer replay from 0 once. It is
+   * written to disk BEFORE anything can advertise it (the constructor runs
+   * before any sync handler reads getReplicationAdvert), and a failed write
+   * keeps the old incarnation, so a restart never re-mints repeatedly.
+   */
+  private applyTiedPagingRepair(): void {
+    if (this.store.tiedPagingRepair === 1) return;
+    const before = { incarnation: this.store.storeIncarnation, marker: this.store.tiedPagingRepair };
+    this.store.storeIncarnation = randomUUID();
+    this.store.tiedPagingRepair = 1;
+    if (this.saveStore().state !== 'committed') {
+      this.store.storeIncarnation = before.incarnation;
+      if (before.marker === undefined) delete this.store.tiedPagingRepair; else this.store.tiedPagingRepair = before.marker;
+    }
   }
 
   private beginSaveBatch(): void {
@@ -2937,7 +3063,11 @@ export class CommitmentTracker extends EventEmitter {
     for (const { before, after } of releases) this.emitPersistedMutationEffects(before, after);
   }
 
-  private saveStore(): { state: 'committed' } | { state: 'deferred' } | {
+  private saveStore(): ReturnType<CommitmentTracker['saveStoreUntimed']> {
+    return timedSync('CommitmentTracker.saveStore', () => this.saveStoreUntimed());
+  }
+
+  private saveStoreUntimed(): { state: 'committed' } | { state: 'deferred' } | {
     state: 'failed'; errorClass: 'mkdir' | 'temp-write' | 'rename';
   } {
     // Coalesce writes during a batched sweep (see `batchingSaves`): mark dirty

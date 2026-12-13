@@ -1,0 +1,95 @@
+{
+  "ts": "2026-12-10T16:54:28.633Z",
+  "slug": "queue-release-removes-hold-marker",
+  "headCommit": "2f50efd48b18873883e922d4e4d5b843ad27e10b",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 7,
+  "loc": 146,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/awareness/local-verify-queue-controls.md",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/localVerifyRoutes.ts",
+      "src/localVerify/operatorQueue.ts",
+      "src/monitoring/GreenPrAutoMerger.ts",
+      "src/monitoring/greenPrAutomergeWiring.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 131,
+    "deletedLines": 15
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer echo-increasing-throughput CONCUR 4ee46bf4-d60e-4119-b05c-51e31898a3f8",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-10T16-43-52-000Z-queue-release-removes-hold-marker-187e49f5.json",
+      "hash": "640be0f0784ead86ae43c29015b9afcdbae249d1",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": null,
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": null,
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/awareness/local-verify-queue-controls.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "f80fc056a2a1e0f0b4277f9fe4e3e0c4a96e9094",
+        "stagedBlob": "b01088e9666c7f5c7dd34d649a494ffa4806388b"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 20,
+        "deleted": 1,
+        "baseBlob": "e0cdb2a09d55cf80ea67efd1fec83a9095046e82",
+        "stagedBlob": "0a41f5d8aeeefdb36558937d7c1b95ae0ab0ba3f"
+      },
+      {
+        "path": "src/localVerify/localVerifyRoutes.ts",
+        "added": 40,
+        "deleted": 6,
+        "baseBlob": "dd89468cd1acab271440695d7c930461ffd0ea1f",
+        "stagedBlob": "cc8510676d1464319a627a33167e4276374f2c38"
+      },
+      {
+        "path": "src/localVerify/operatorQueue.ts",
+        "added": 12,
+        "deleted": 0,
+        "baseBlob": "2b90d1fafc096a3a5bb2c89bf14993e3bc44a3ea",
+        "stagedBlob": "9b47f76b4e5b6b299a0aac79d8d2eda22f14f66f"
+      },
+      {
+        "path": "src/monitoring/GreenPrAutoMerger.ts",
+        "added": 29,
+        "deleted": 4,
+        "baseBlob": "d58b57220add3f043d0a988ace8833a0a400d630",
+        "stagedBlob": "f46d0032731444a488309106b77dcc9a4ac77016"
+      },
+      {
+        "path": "src/monitoring/greenPrAutomergeWiring.ts",
+        "added": 27,
+        "deleted": 3,
+        "baseBlob": "50fd2776b27d44d01ef57b60cfc823f6c73313cf",
+        "stagedBlob": "bd6c0d24829297b9a7d7e22979c9a45f500571fe"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "e3a35390acf65aa655b2119044bde1dcf137af47",
+        "stagedBlob": "35b8c6003a2466d448d670a83a2789337bb97b2b"
+      }
+    ]
+  }
+}

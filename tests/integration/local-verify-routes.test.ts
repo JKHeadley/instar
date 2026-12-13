@@ -248,7 +248,7 @@ describe('local-verify routes (integration)', () => {
     expect(q.status).toBe(202);
     expect(q.body).toMatchObject({ ok: true, status: 'queued' });
     expect(s.children).toHaveLength(1);
-    expect((await request(a).get('/local-verify')).body.inFlight).toEqual({ pr: 7, headSha: sha('a') });
+    expect((await request(a).get('/local-verify')).body.inFlight).toEqual({ pr: 7, headSha: sha('a'), attemptRef: expect.stringMatching(/^[0-9a-f]{16}$/) });
 
     const query = `/local-verify/record?pr=7&head=${sha('a')}&base=main`;
     expect((await request(a).get(query)).status).toBe(404);
@@ -327,8 +327,64 @@ describe('local-verify routes (integration)', () => {
     await new Promise((r) => setImmediate(r));
     const after = (await request(a).get('/local-verify')).body;
     expect(after.mergeLine).toMatchObject({ hold: null, handoffs: 1, merged: 1, lastOutcome: 'merged' });
-    expect(after.inFlight).toEqual({ pr: 8, headSha: sha('c') });
+    expect(after.inFlight).toEqual({ pr: 8, headSha: sha('c'), attemptRef: expect.stringMatching(/^[0-9a-f]{16}$/) });
     expect(s.children).toHaveLength(2);
+  });
+
+  // current-base-read-retry (#4661, 12 Dec 2026).
+  it('merge line over HTTP: a current-main hand-off that failed on a read shows as a kept retry, the hold is released, and a successful reconciliation hands it off once', async () => {
+    const s = setup({ 7: view() });
+    const answers = [{ acted: false, reason: 'current-base-main-unreadable' }, { acted: true, reason: 'merged' }];
+    const handed: Array<{ pr: number; expectedBaseSha?: string }> = [];
+    s.svc.setMergeHandoff(async (rec, ctx) => { handed.push({ pr: rec.pr, expectedBaseSha: ctx.expectedBaseSha }); return answers.shift()!; });
+    const a = app(baseCtx(s.stateDir, { localVerify: s.svc }));
+    expect((await request(a).post('/local-verify').send({ pr: 7 })).status).toBe(202);
+    fs.writeFileSync(s.children[0].resultPath, JSON.stringify({ kind: 'record', record: record(), reasons: [], overlaps: [], keptWorktree: null }));
+    s.children[0].resolve({ status: 0, signal: null });
+    await s.svc.whenIdle();
+    for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r));
+    const kept = (await request(a).get('/local-verify')).body;
+    expect(handed).toEqual([{ pr: 7, expectedBaseSha: sha('b') }]);
+    expect(kept.mergeLine).toMatchObject({ hold: null, handoffs: 1, merged: 0, lastOutcome: 'current-base-main-unreadable' });
+    expect(kept.mergeLine.readRetries).toEqual([expect.objectContaining({ pr: 7, headSha: sha('a'), reason: 'current-base-main-unreadable', waitingFor: 'status-reconciled' })]);
+    expect(s.children).toHaveLength(1); // no new verification for a transient read failure
+
+    s.svc.onStatusReconciled(sha('a'), Date.now() + 1);
+    for (let i = 0; i < 3; i++) { await new Promise((r) => setImmediate(r)); await s.svc.whenIdle(); }
+    const after = (await request(a).get('/local-verify')).body;
+    expect(handed).toHaveLength(2);
+    expect(after.mergeLine).toMatchObject({ hold: null, handoffs: 2, merged: 1, lastOutcome: 'merged', readRetries: [] });
+    s.svc.onStatusReconciled(sha('a'), Date.now() + 2);
+    await new Promise((r) => setImmediate(r));
+    expect(handed).toHaveLength(2);
+    expect(s.children).toHaveLength(1);
+    s.svc.shutdown();
+  });
+
+  // r1 (Chief f86afa3e): exhaustion is visible over HTTP, with the watcher-paging dependency named.
+  it('merge line over HTTP: a retry that fails again is exhausted, counted in readRetryEnded, and never verified again', async () => {
+    const s = setup({ 7: view() });
+    const answers = [{ acted: false, reason: 'current-base-main-unreadable' }, { acted: false, reason: 'handoff-read-failed' }];
+    const handed: number[] = [];
+    s.svc.setMergeHandoff(async (rec) => { handed.push(rec.pr); return answers.shift() ?? { acted: false, reason: 'unexpected' }; });
+    const a = app(baseCtx(s.stateDir, { localVerify: s.svc }));
+    expect((await request(a).post('/local-verify').send({ pr: 7 })).status).toBe(202);
+    fs.writeFileSync(s.children[0].resultPath, JSON.stringify({ kind: 'record', record: record(), reasons: [], overlaps: [], keptWorktree: null }));
+    s.children[0].resolve({ status: 0, signal: null });
+    await s.svc.whenIdle();
+    for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r));
+    s.svc.onStatusReconciled(sha('a'), Date.now() + 1);
+    for (let i = 0; i < 3; i++) { await new Promise((r) => setImmediate(r)); await s.svc.whenIdle(); }
+    const body = (await request(a).get('/local-verify')).body;
+    expect(handed).toEqual([7, 7]);
+    expect(body.mergeLine.readRetries).toEqual([]);
+    expect(body.mergeLine.readRetryEnded).toMatchObject({ counts: { exhausted: 1 }, last: { pr: 7, ending: 'exhausted', why: 'handoff-read-failed' },
+      leftFor: 'ordinary-watcher', dependsOn: 'complete-watcher-paging', budgetSpent: true });
+    s.svc.onStatusReconciled(sha('a'), Date.now() + 2);
+    await new Promise((r) => setImmediate(r));
+    expect(handed).toHaveLength(2);
+    expect(s.children).toHaveLength(1);
+    s.svc.shutdown();
   });
 
   it('a run killed by a server stop shows on GET after the restart: counted, interrupted, and first ahead of the boot-time main verify', async () => {
@@ -352,7 +408,7 @@ describe('local-verify routes (integration)', () => {
     await s2.svc.settle();
     await s2.svc.tick();
     const after = (await request(a2).get('/local-verify')).body;
-    expect(after.inFlight).toEqual({ pr: 7, headSha: sha('a') });
+    expect(after.inFlight).toEqual({ pr: 7, headSha: sha('a'), attemptRef: expect.stringMatching(/^[0-9a-f]{16}$/) });
     expect(after.queue.map((e: { pr: number; kind?: string }) => e.kind ?? e.pr)).toEqual(['main', 8]);
   });
 

@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "slug": "group-13-e3326943",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-13T10:08:30.000Z",
+  "artifactPath": "upgrades/side-effects/group-13-e3326943.md",
+  "sideEffectsPath": "upgrades/side-effects/group-13-e3326943.md",
+  "artifactSha256": "30f5ae6c8fa7972f1831f6a33e76d9200b6f58b916d46a9a28ce59c21a0da671",
+  "coveredFiles": [
+    "scripts/safe-merge.mjs",
+    "src/core/hostTestRunnerSemaphore.ts",
+    "src/localVerify/orchestratorSeams.ts",
+    "src/localVerify/serviceSeams.ts",
+    "tests/helpers/recoverySlotReuse.ts",
+    "tests/integration/recovery-installation-control-lifecycle.test.ts",
+    "tests/integration/recovery-installation-lifecycle.test.ts",
+    "tests/integration/recovery-installation-refusal-lifecycle.test.ts",
+    "tests/integration/recovery-installation-update-lifecycle.test.ts",
+    "tests/integration/safe-merge-change-class-second-read.test.ts",
+    "tests/integration/safe-merge-no-checks-ran.test.ts",
+    "tests/setup/browserLane.ts",
+    "tests/unit/browser-lane.test.ts",
+    "tests/unit/dashboard-viewport-scroll.test.ts",
+    "tests/unit/host-test-runner-semaphore.test.ts",
+    "tests/unit/recovery-slot-reuse.test.ts",
+    "tests/unit/safe-merge-hardening.test.ts",
+    "tests/unit/safe-merge-stacked-base.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Combined Group 13 tree: four separately reviewed members on #4662's head e3326943, each retaining its own records and reviews.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "reason": "carried from the members' own traces: safe-merge-protect-stacked-prs (guard: retargeting processes the initial dependent list once, each update is confirmed, and a final guard checks the parent before merging); verify-semaphore-capacity-read (n/a: only a diagnostic read changes); recovery-fixture-setup and browser-lane-teardown are tests only."
+  }
+}

@@ -1,0 +1,47 @@
+{
+  "ts": "2026-12-11T07:48:22.014Z",
+  "slug": "telegraph-outage-skip",
+  "headCommit": "1c20cbff6e582563dbaba929502d0307a8cdd957",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 35,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/publishing/TelegraphService.ts"
+    ],
+    "addedLines": 28,
+    "deletedLines": 7
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer echo-increasing-throughput CONCUR be4683df-f6ab-424b-9995-5885e4afbc96 Refreshed 11 Dec 07:44Z on main 4dc0b2f0 (group commit 62fd87a3 on origin-timeout), records only: the group patch is byte-identical to #4564 (empty patch diff), so Throughput CONCUR be4683df carries under Chief ac7e7261.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-11T07-44-48-000Z-telegraph-outage-skip-refresh.json",
+      "hash": "b9321b1f772e3b601c418bd2634a8c94d8d633fc",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": null,
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": null,
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/publishing/TelegraphService.ts",
+        "added": 28,
+        "deleted": 7,
+        "baseBlob": "10c2d8a9dd9b98760be1e370d36f433389825a12",
+        "stagedBlob": "361db26834fc05792163e03be95e63a0e4dd5e6d"
+      }
+    ]
+  }
+}

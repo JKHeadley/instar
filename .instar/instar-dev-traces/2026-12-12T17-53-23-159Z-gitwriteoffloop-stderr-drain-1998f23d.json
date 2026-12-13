@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "gitwriteoffloop-stderr-drain",
+  "sessionId": "42ba2102-7ccf-418b-a1b6-3aa89f3d88a8",
+  "timestamp": "2026-12-12T17:53:23.159Z",
+  "artifactPath": "upgrades/side-effects/gitwriteoffloop-stderr-drain.md",
+  "artifactSha256": "c10df4ba3cc874f74deeccce8db3a545ddac066bf3b9e53b6b989ef32e2094c1",
+  "coveredFiles": [
+    "src/core/WorktreeManager.ts",
+    "upgrades/next/gitwriteoffloop-stderr-drain.md",
+    "upgrades/side-effects/gitwriteoffloop-stderr-drain.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One bounded change to how a failure message is built in one function; no gate, state or protocol changes.",
+  "eli16Path": "upgrades/next/gitwriteoffloop-stderr-drain.md",
+  "sideEffectsPath": "upgrades/side-effects/gitwriteoffloop-stderr-drain.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "At most one unref'd 250 ms timer per failed git write; nothing repeats."
+  }
+}

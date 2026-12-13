@@ -14,6 +14,7 @@ import { spawnSync } from 'node:child_process';
 import { SessionManager } from '../../src/core/SessionManager.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { waitFor } from '../helpers/setup.js';
 
 const which = spawnSync('which', ['tmux'], { encoding: 'utf-8' });
 const tmuxPath = which.status === 0 ? which.stdout.trim() : '';
@@ -80,7 +81,14 @@ describe.skipIf(!tmuxPath)('reaper live-tool-shell probes vs real tmux', () => {
       protectedSessions: [],
       completionPatterns: [],
     }, new StateManager(stateDir));
-    await new Promise((r) => setTimeout(r, 500)); // let the panes fork their children
+    // Wait until the panes have forked the children the cases below check (a fixed
+    // sleep was late under load). A vanished pane throws here, never reads as ready.
+    await waitFor(() => {
+      const busy = toolShells(BUSY);
+      return busy.length === 1
+        && descendants(busy[0].pid).some((p) => /\bsleep 60\b/.test(p.command))
+        && toolShells(BETWEEN).length === 1;
+    }, 10_000);
   });
 
   afterAll(() => {

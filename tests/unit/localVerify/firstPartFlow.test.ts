@@ -429,28 +429,32 @@ describe('a failure in the first part', () => {
     expect(laneCalls(h, 'unit')[0].ran).toEqual([u(2), u(4), u(5)]);
   });
 
-  it('more than 3 failures in a first part: no re-run alone, the verify ends there', async () => {
-    const flaky = Object.fromEntries([1, 2, 3, 4].map((n) => [u(n), 'flaky' as Behaviour]));
-    const h = await run({ files, behaviour: flaky }, on({ list: [u(1), u(2), u(3), u(4)] }));
+  it('more failures in a first part than the per-lane cap: no re-run alone, the verify ends there', async () => {
+    const over = LOCAL_VERIFY_LIMITS.isolationRerunMaxFiles + 1;
+    const wide = { ...files, unit: range(over + 1, u) };
+    const flaky = Object.fromEntries(range(over, u).map((f) => [f, 'flaky' as Behaviour]));
+    const h = await run({ files: wide, behaviour: flaky }, on({ list: range(over, u) }));
     expect(h.r.record.outcome).toBe('failure');
     expect(h.calls.filter((c) => c.solo)).toEqual([]);
     expect(h.logs).toContainEqual({ event: 'isolation-rerun-skipped', lane: 'unit', reason: 'too-many-failures', part: 'first' });
     expect(keys(h)).not.toContain('unit');
-    expect(h.r.record.failedFiles).toBeUndefined(); // four files: a record names at most three
+    expect(h.r.record.failedFiles).toBeUndefined(); // more than three files: a record names at most three
     expect(h.r.firstPart).toMatchObject({ endedInFirstPart: true });
   });
 
-  it('2 in the first part and 2 in the rest: the rest counts the lane’s failures so far, as if the lane had run in one piece', async () => {
-    const flaky = Object.fromEntries([1, 2, 3, 4].map((n) => [u(n), 'flaky' as Behaviour]));
-    const h = await run({ files, behaviour: flaky }, on({ list: [u(1), u(2)] }));
+  it('2 in the first part and the rest over the cap: the rest counts the lane’s failures so far, as if the lane had run in one piece', async () => {
+    const over = LOCAL_VERIFY_LIMITS.isolationRerunMaxFiles + 1;
+    const wide = { ...files, unit: range(over + 1, u) };
+    const flaky = Object.fromEntries(range(over, u).map((f) => [f, 'flaky' as Behaviour]));
+    const h = await run({ files: wide, behaviour: flaky }, on({ list: [u(1), u(2)] }));
     expect(h.r.record.outcome).toBe('failure');
-    // The first part's two passed alone; the rest's two got no re-run (4 failed files in the lane).
+    // The first part's two passed alone; the rest got no re-run (the lane's failed files exceed the cap).
     expect(h.r.record.flakyRetried?.map((x) => x.file).sort()).toEqual([u(1), u(2)]);
     expect(h.calls.filter((c) => c.solo).map((c) => c.ran[0]).sort()).toEqual([u(1), u(2)]);
     expect(h.logs).toContainEqual({ event: 'isolation-rerun-skipped', lane: 'unit', reason: 'too-many-failures' });
-    expect(h.r.record.failedFiles).toEqual([u(3), u(4)]);
-    // In one piece the same lane fails too (four failed files, no re-run).
-    const whole = await run({ files, behaviour: flaky }, {});
+    expect(h.r.record.failedFiles).toBeUndefined(); // the rest's failed files exceed three: a record names at most three
+    // In one piece the same lane fails too (over the cap, no re-run).
+    const whole = await run({ files: wide, behaviour: flaky }, {});
     expect(whole.r.record.outcome).toBe('failure');
   });
 
@@ -473,19 +477,22 @@ describe('a failure in the first part', () => {
   });
 
   it('the re-run budget is one budget for the verify, across first parts and the rest', async () => {
-    // Three fail-then-pass files in three different parts: all three get their re-run.
-    const three = await run({ files, behaviour: { [u(1)]: 'flaky', [u(3)]: 'flaky', [i(1)]: 'flaky' } }, on({ list: [u(1), i(1)] }));
-    expect(three.r.record.outcome).toBe('success');
-    expect(three.calls.filter((c) => c.solo)).toHaveLength(3);
-    // A fourth anywhere is refused: the budget is spent.
-    const four = await run({ files, behaviour: { [u(1)]: 'flaky', [u(3)]: 'flaky', [i(1)]: 'flaky', [e(2)]: 'flaky' } }, on({ list: [u(1), i(1)] }));
-    expect(four.r.record.outcome).toBe('failure');
-    expect(four.calls.filter((c) => c.solo)).toHaveLength(3);
-    expect(four.logs.some((l) => l.event === 'isolation-rerun-skipped' && l.reason === 'rerun-budget-spent')).toBe(true);
-    // Two first parts with two each: one is served, the other refused whole.
-    const two = await run({ files, behaviour: { [u(1)]: 'flaky', [u(2)]: 'flaky', [i(1)]: 'flaky', [i(2)]: 'flaky' } }, on({ list: [u(1), u(2), i(1), i(2)] }));
+    // The budget is 6 files (was 3, Chief 53556791 after main adc2966c went red on 2026-12-10).
+    // Six fail-then-pass files across first parts and the rest: all six get their re-run.
+    const sixFlaky = { [u(1)]: 'flaky', [u(3)]: 'flaky', [i(1)]: 'flaky', [i(3)]: 'flaky', [e(1)]: 'flaky', [e(2)]: 'flaky' } as const;
+    const six = await run({ files, behaviour: { ...sixFlaky } }, on({ list: [u(1), i(1)] }));
+    expect(six.r.record.outcome).toBe('success');
+    expect(six.calls.filter((c) => c.solo)).toHaveLength(6);
+    // A seventh is refused: the budget is spent, and never more than 6 files are re-run.
+    const seven = await run({ files, behaviour: { ...sixFlaky, [e(3)]: 'flaky' } }, on({ list: [u(1), i(1)] }));
+    expect(seven.r.record.outcome).toBe('failure');
+    expect(seven.calls.filter((c) => c.solo).length).toBeLessThanOrEqual(6);
+    expect(seven.logs.some((l) => l.event === 'isolation-rerun-skipped' && l.reason === 'rerun-budget-spent')).toBe(true);
+    // Two first parts with three each and one more file in a rest: a part that does not fit is
+    // refused whole (6 or 4 re-runs, never 5).
+    const two = await run({ files, behaviour: { [u(1)]: 'flaky', [u(2)]: 'flaky', [u(3)]: 'flaky', [i(1)]: 'flaky', [i(2)]: 'flaky', [i(3)]: 'flaky', [e(1)]: 'flaky' } }, on({ list: [u(1), u(2), u(3), i(1), i(2), i(3)] }));
     expect(two.r.record.outcome).toBe('failure');
-    expect(two.calls.filter((c) => c.solo)).toHaveLength(2);
+    expect([4, 6]).toContain(two.calls.filter((c) => c.solo).length);
   });
 
   it('another lane’s first part that fails finally stops this lane: cut short after a clean first part, it reports only that part', async () => {
@@ -524,12 +531,15 @@ describe('with fail-fast switched off, nothing ends early', () => {
   });
 
   it('a first part that failed finally only changes the order: the rest still runs, and its failures are counted with the first part’s', async () => {
-    const files = { unit: range(8, u) };
-    // One final failure first, then three fail-then-pass files in the rest: four in the lane, so no re-run for the rest.
-    const h = await run({ files, behaviour: { [u(1)]: 'fail', [u(3)]: 'flaky', [u(4)]: 'flaky', [u(5)]: 'flaky' } }, { ...on({ list: [u(1)] }), failFast: false });
+    // One final failure first, then as many fail-then-pass files in the rest as the per-lane cap:
+    // one over the cap in the lane, so no re-run for the rest.
+    const cap = LOCAL_VERIFY_LIMITS.isolationRerunMaxFiles;
+    const files = { unit: range(cap + 4, u) };
+    const flaky = Array.from({ length: cap }, (_, k) => u(k + 3));
+    const h = await run({ files, behaviour: { [u(1)]: 'fail', ...Object.fromEntries(flaky.map((f) => [f, 'flaky' as Behaviour])) } }, { ...on({ list: [u(1)] }), failFast: false });
     expect(h.r.record.outcome).toBe('failure');
     expect(h.calls.filter((c) => c.solo).map((c) => c.ran[0])).toEqual([u(1)]);
-    expect(h.r.failures!.map((x) => x.file).sort()).toEqual([u(1), u(3), u(4), u(5)]);
+    expect(h.r.failures!.map((x) => x.file).sort()).toEqual([u(1), ...flaky].sort());
   });
 });
 
@@ -566,7 +576,9 @@ describe('the lane deadline', () => {
   });
 
   it('the rest running past what is left of the lane deadline is the lane’s deadline error', async () => {
-    const h = await run({ files, ms: (k) => (k === 'unit-first' ? 30 * MIN : k === 'unit' ? 15 * MIN : 1000) }, on({ list: [u(2)] }));
+    const firstPartMs = LOCAL_VERIFY_DEADLINES.lanes.unit - 5 * MIN;
+    const restPartMs = 6 * MIN;
+    const h = await run({ files, ms: (k) => (k === 'unit-first' ? firstPartMs : k === 'unit' ? restPartMs : 1000) }, on({ list: [u(2)] }));
     expect(h.r.record.outcome).toBe('error');
     expect(h.r.record.errorStep).toBe('deadline:unit');
   });
@@ -723,8 +735,8 @@ describe('equal outcome: for tests that give the same result wherever they run, 
       const withParts = await run(sim, on({ list: [u(1), i(1)] }));
       const whole = await run(sim, {});
       expect(withParts.r.record.outcome, `flaky=${Object.keys(behaviour).join(',')}`).toBe(whole.r.record.outcome);
-      // Three or fewer fail-then-pass files in the whole verify pass; four or more do not.
-      expect(whole.r.record.outcome).toBe(Object.keys(behaviour).length <= 3 ? 'success' : 'failure');
+      // Up to the budget (6 files) of fail-then-pass files in the whole verify pass; five spots always fit.
+      expect(whole.r.record.outcome).toBe(Object.keys(behaviour).length <= LOCAL_VERIFY_LIMITS.isolationRerunBudget ? 'success' : 'failure');
       n++;
     }
     expect(n).toBe(32);

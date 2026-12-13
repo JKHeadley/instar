@@ -1,0 +1,154 @@
+{
+  "ts": "2026-12-12T13:53:16.007Z",
+  "slug": "planned-gap-dispatch",
+  "headCommit": "6c03b98f0372bf7718786ff6b410760638697456",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new config key added"
+  ],
+  "belowFloor": true,
+  "files": 8,
+  "loc": 353,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/local-verify-book-gap.mjs",
+      "src/commands/server.ts",
+      "src/data/awareness/local-verify-planned-gaps.md",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/PlannedGapStore.ts",
+      "src/localVerify/localVerifyMachineId.ts",
+      "src/localVerify/localVerifyWiring.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 329,
+    "deletedLines": 24
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "the only timer added is a one-shot pump at a planned gap's end (earliest pending end only; gaps are at most 30 minutes and 500 rows); the pump is the existing queue pump; no restart, spawn, kill, retry, notify or re-drive is added"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Ladder car (Chief): the dispatcher half of the converged, approved planned-gap-record spec (#4322), plus the Chief's 30-minute and 10-minute booking limits and the ladder-car window-only rule. Inert until plannedGaps.bookerSession is set; revert removes it. Second pass: Increasing Throughput CONCUR 05:39 PT (static delta from f3ffbc16); Mac mini run-718 GREEN.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-12T13-49-53-000Z-planned-gap-dispatch-7926bf23.json",
+      "hash": "06723ce83f7859f61a07d4c5c330739c45e50f9b",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/planned-gap-dispatch.md",
+      "hash": "408ea3abf909a4d7fc4c3b775ec16bb6132eabb1",
+      "stagedHash": "408ea3abf909a4d7fc4c3b775ec16bb6132eabb1"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 551
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 491
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 147
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 346
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 129
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 808
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 175
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 378
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 90
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 992
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/local-verify-book-gap.mjs",
+        "added": 87,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "d11042b1663b17bdd2152789242a19bd3455779e"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "95eb8c5d5731acfe6c2b79d29e4d2e69a818b308",
+        "stagedBlob": "7a014515f86cecf9bdf1b1519b9d4dbe261dde25"
+      },
+      {
+        "path": "src/data/awareness/local-verify-planned-gaps.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "9e335adf510c7d03acc613d2d344d99521a2cca8",
+        "stagedBlob": "29d4810694b75dc7586f59aaa8892c1197a33ac5"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 104,
+        "deleted": 3,
+        "baseBlob": "f2501fbb76983fcc38c19c6fd7fc1637817d1197",
+        "stagedBlob": "b10057095998dc9483bd4b6fbc95dc31a5b07b2c"
+      },
+      {
+        "path": "src/localVerify/PlannedGapStore.ts",
+        "added": 94,
+        "deleted": 18,
+        "baseBlob": "179686b60df9ea58fe0b29de2effcd6b2e3618a4",
+        "stagedBlob": "28c099c0bc6bfb703b3ee4f053ea46f3cf9b82ed"
+      },
+      {
+        "path": "src/localVerify/localVerifyMachineId.ts",
+        "added": 22,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "c77dc7c798138ac9f24b3e53feb252d182a21558"
+      },
+      {
+        "path": "src/localVerify/localVerifyWiring.ts",
+        "added": 16,
+        "deleted": 0,
+        "baseBlob": "f3e2ac4bf665c7a13a7a20a36856d391c4971f1e",
+        "stagedBlob": "95bde474a28e392c2c3ac38e77453b1ab762559c"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "fe8d7b634d28dd1d431b32677e028ff3f7ecd0ba",
+        "stagedBlob": "dd3827544188f3a810cab8a4f2e0016bdaed6d61"
+      }
+    ]
+  }
+}

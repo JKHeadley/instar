@@ -341,12 +341,19 @@ describe('skew, out-of-line, ack, probe', () => {
     const a = app(runtime);
     const skew = await request(a).get('/local-verify/skew').set(auth()).expect(200);
     expect(skew.body.leadMachineId).toBe('m_self');
+    expect(skew.body.leaseHolder).toBe('m_self'); // the dashboard picks the lead's file by this
+    expect(skew.body.acks).toEqual({});
+    expect(typeof skew.body.flappingWindowMs).toBe('number');
+    expect(typeof skew.body.ackExpiryMs).toBe('number');
+    expect(typeof skew.body.flappingEpisodes).toBe('number');
     expect(skew.body.skew.open).toEqual({});
     const ool = await request(a).get('/local-verify/out-of-line').set(auth()).expect(200);
     expect(ool.body.episodes.machines).toEqual({});
     await request(a).post('/local-verify/out-of-line/m_peer/ack').set(auth()).expect(403);
     const acked = await request(a).post('/local-verify/out-of-line/m_peer/ack').set(auth()).set('X-Instar-Operator-Session', OP_SESSION).expect(200);
     expect(acked.body).toMatchObject({ ok: true, ackedBy: 'person' });
+    const after = await request(a).get('/local-verify/skew').set(auth()).expect(200);
+    expect(after.body.acks.m_peer).toMatchObject({ by: 'person', expiresAt: acked.body.expiresAt }); // the card hides while the ack is in force
     await request(a).post('/local-verify/out-of-line/bad%20id/ack').set(auth()).set('X-Instar-Operator-Session', OP_SESSION).expect(400);
   });
 

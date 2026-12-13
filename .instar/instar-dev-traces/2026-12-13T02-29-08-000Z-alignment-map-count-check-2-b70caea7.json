@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "alignment-map-count-check-2",
+  "sessionId": "4dc59c53-b882-4c8d-97e7-d81526c2e82f",
+  "timestamp": "2026-12-13T02:29:08.000Z",
+  "artifactPath": "upgrades/side-effects/alignment-map-count-check-2.md",
+  "artifactSha256": "b70caea7086fc5863376fe662bd1691f183ed72a6723a7c07b8f2c834901fcea",
+  "sideEffectsPath": "upgrades/side-effects/alignment-map-count-check-2.md",
+  "eli16Path": "upgrades/eli16/alignment-map-count-check-2.md",
+  "coveredFiles": [
+    "scripts/lint-alignment-map-counts.mjs",
+    "tests/unit/lint-alignment-map-counts.test.ts",
+    "upgrades/eli16/alignment-map-count-check-2.md",
+    "upgrades/side-effects/alignment-map-count-check-2.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Round 2: adds the purpose-rule figures (13 2.0-only, 6 partial) to the same docs check script, after the owner ruled map line 16 correct; round 1's 12/7 was an author miscount. Four comparisons in one docs check script and their unit tests; no agent behaviour changes. Script run on the real map (clean) and edited copies (each purpose figure fires); the unit tests, lint and type check passed on the screening machine (screen 832). Non-author readings: one held round 1 on text only, one cleared round 2, and One Decision Card concurred on the final tree.",
+  "secondPass": true,
+  "reviewerConcurred": true
+}

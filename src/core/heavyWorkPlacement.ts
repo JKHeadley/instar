@@ -12,6 +12,7 @@
 
 import type { MachineCapacity } from './types.js';
 import { PlacementExecutor, type PlacementDecision } from './PlacementExecutor.js';
+import { peerAuthRefusals, refusedWhy } from './peerAuthRefusals.js';
 import {
   PendingHeavyWork, effectivePending, freshLoadPerCore, heavyFit, inferWorkWeight, profileOf,
   type WorkWeight,
@@ -69,16 +70,24 @@ export function previewPlacement(o: {
 }): PlacementPreview {
   const nowMs = o.nowMs ?? Date.now();
   const exec = o.executor ?? heavyPlacementExecutor();
-  const decision = exec.decide({ sessionKey: 'placement-preview', topicMetadata: {}, machineRegistry: o.capacities, reason: 'new', workWeight: o.workWeight });
+  // A peer whose last authenticated call was refused (bad credentials) still looks
+  // live and idle; it is left out of the decision so no work is sent there to fail.
+  const refusedOf = (id: string) => (id === o.selfMachineId ? null : peerAuthRefusals.get(id));
+  for (const m of o.capacities) peerAuthRefusals.noteNickname(m.machineId, m.nickname);
+  const candidates = o.capacities.filter((m) => refusedOf(m.machineId) === null);
+  const decision = exec.decide({ sessionKey: 'placement-preview', topicMetadata: {}, machineRegistry: candidates, reason: 'new', workWeight: o.workWeight });
   const nick = (id: string | null) => (id ? o.capacities.find((c) => c.machineId === id)?.nickname ?? null : null);
   const machines: PreviewRow[] = o.capacities.map((m) => {
     const pending = effectivePending(m, heavyReservations.count(m.machineId));
     const fit = heavyFit(m, pending, nowMs);
     const prof = profileOf(m);
     const lpc = freshLoadPerCore(m, nowMs);
+    const refused = refusedOf(m.machineId);
     const why = !m.online
       ? 'offline'
-      : o.workWeight === 'heavy'
+      : refused
+        ? refusedWhy(refused)
+        : o.workWeight === 'heavy'
         ? fit.reason
         : lpc === null ? 'load-unknown' : 'fits';
     return {
@@ -96,7 +105,7 @@ export function previewPlacement(o: {
       verdict: m.loadVerdict ?? 'unknown',
       headroom: fit.headroom,
       pendingHeavy: pending,
-      eligible: m.online && (o.workWeight === 'heavy' ? fit.eligible : true),
+      eligible: m.online && refused === null && (o.workWeight === 'heavy' ? fit.eligible : true),
       why,
     };
   });

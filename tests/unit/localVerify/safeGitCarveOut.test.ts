@@ -19,7 +19,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 import { SafeGitExecutor, isLocalVerifyClonePath, isWellFormedLocalVerifyRoot, type SafeGitOptions } from '../../../src/core/SafeGitExecutor.js';
 import { SourceTreeGuardError } from '../../../src/core/SourceTreeGuard.js';
-import { isLocalVerifyTempPath, localVerifyTempRoot, removeScopedTree } from '../../../src/localVerify/orchestratorSeams.js';
+import { isLocalVerifyTempPath, localVerifyTempRoot, markTempOwner, realSeams, removeScopedTree, tempOwnedBy, TEMP_OWNER_FILE } from '../../../src/localVerify/orchestratorSeams.js';
 
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'safeGitCarveOut.test.ts' }); });
@@ -125,6 +125,8 @@ describe('localVerifyCloneOk', () => {
     const run = path.join(verify, 'runs', head.slice(0, 12));
     SafeGitExecutor.run(['worktree', 'add', '--detach', run, commit], o);
     expect(fs.readFileSync(path.join(run, 'src', 'b.ts'), 'utf8')).toContain('b = 2');
+    // The orphan sweep's exact call (cwd = verifyRoot, GIT_DIR = the bare clone) lists the run checkout.
+    expect(SafeGitExecutor.run(['worktree', 'list', '--porcelain'], o)).toContain(`worktree ${fs.realpathSync(run)}`);
     const adminDir = fs.readFileSync(path.join(run, '.git'), 'utf8').replace(/^gitdir:\s*/, '').trim();
     const wt: SafeGitOptions = { cwd: run, operation: 't', localVerifyCloneOk: { verifyRoot: verify, gitDir: adminDir, workTree: run } };
     expect(SafeGitExecutor.run(['status', '--porcelain'], wt).trim()).toBe('');
@@ -145,6 +147,7 @@ describe('localVerifyCloneOk', () => {
     expect(() => SafeGitExecutor.execSync(['update-ref', 'refs/heads/main', head], o)).toThrow(SourceTreeGuardError);
     expect(() => SafeGitExecutor.execSync(['checkout', '--detach', head], o)).toThrow(SourceTreeGuardError);
     expect(() => SafeGitExecutor.execSync(['worktree', 'prune'], o)).toThrow(SourceTreeGuardError);
+    expect(() => SafeGitExecutor.run(['worktree', 'list', '--porcelain'], o)).toThrow(SourceTreeGuardError);
     // Also from a cwd inside the damaged clone itself.
     const inside = bareOpts(verify, bare, bare);
     expect(() => SafeGitExecutor.execSync(['update-ref', 'refs/heads/main', head], inside)).toThrow(SourceTreeGuardError);
@@ -255,5 +258,31 @@ describe('removeScopedTree (anchored)', () => {
     SafeFsExecutor.safeRmSync(mine, { recursive: true, force: true, operation: 't', localVerifyScopeOk: { verifyRoot: verify } });
     expect(fs.existsSync(mine)).toBe(false);
     expect(fs.existsSync(theirs)).toBe(true);
+  });
+});
+
+describe('lane temp owner marker', () => {
+  it("the real seam marks lv-tmp- folders with this agent's verifyRoot; foreign, missing and symlinked markers are not ours", () => {
+    const { verify, root } = agentHome();
+    const seams = realSeams(() => {}, verify);
+    const own = seams.fs.mkdtemp('lv-tmp-');
+    dirs.push(own);
+    expect(tempOwnedBy(own, verify)).toBe(true);
+    expect(seams.fs.ownsTemp?.(own)).toBe(true);
+    const tmux = seams.fs.mkdtemp('lv-tmux-');
+    dirs.push(tmux);
+    expect(fs.existsSync(path.join(tmux, TEMP_OWNER_FILE))).toBe(false);
+    const other = fs.mkdtempSync(path.join(localVerifyTempRoot(), 'lv-tmp-'));
+    dirs.push(other);
+    markTempOwner(other, path.join(root, 'other-agent', '.worktrees', '.verify'));
+    expect(tempOwnedBy(other, verify)).toBe(false);
+    const unmarked = fs.mkdtempSync(path.join(localVerifyTempRoot(), 'lv-tmp-'));
+    dirs.push(unmarked);
+    expect(tempOwnedBy(unmarked, verify)).toBe(false);
+    // A marker that is a symlink to a file naming this owner is never followed.
+    const linked = fs.mkdtempSync(path.join(localVerifyTempRoot(), 'lv-tmp-'));
+    dirs.push(linked);
+    fs.symlinkSync(path.join(own, TEMP_OWNER_FILE), path.join(linked, TEMP_OWNER_FILE));
+    expect(tempOwnedBy(linked, verify)).toBe(false);
   });
 });

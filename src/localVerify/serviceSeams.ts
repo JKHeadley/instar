@@ -113,18 +113,50 @@ export function buildDefaultServiceSeams(opts: DefaultServiceSeamOpts): Omit<Loc
     async prView(pr: number): Promise<PrView | null> {
       // title/body/files feed the main-red repair match (mainRedHold.ts); gh lists the first 100 files.
       // labels: `merge-throughput` ranks the PR ahead of ordinary PRs (prPriority).
-      const out = await gh(['pr', 'view', String(pr), '--repo', opts.repo, '--json', 'author,isCrossRepository,headRefName,headRefOid,baseRefName,baseRefOid,title,body,files,labels']);
+      const out = await gh(['pr', 'view', String(pr), '--repo', opts.repo, '--json', 'author,isCrossRepository,headRefName,headRefOid,baseRefName,baseRefOid,mergeable,title,body,files,labels,isDraft']);
       if (!out) return null;
       try {
         const v = JSON.parse(out) as PrView & { files?: unknown };
         const files = Array.isArray(v.files) ? (v.files as Array<{ path?: unknown }>).filter((f) => !!f && typeof f.path === 'string').map((f) => ({ path: f.path as string })) : null;
         const raw = v as { labels?: unknown };
         const labels = Array.isArray(raw.labels) ? (raw.labels as Array<{ name?: unknown }>).filter((l) => !!l && typeof l.name === 'string').map((l) => ({ name: l.name as string })) : null;
-        return { ...v, files, labels };
-      } catch { return null; }
+        const mergeable = v.mergeable === 'MERGEABLE' || v.mergeable === 'CONFLICTING' || v.mergeable === 'UNKNOWN' ? v.mergeable : null;
+        return { ...v, mergeable, files, labels };
+      } catch {
+        // @silent-fallback-ok: malformed GitHub PR data cannot provide base or head proof, so callers refuse the hand-off.
+        return null;
+      }
     },
     baseHead: branchHead,
     readMainForDispatch: () => branchHead('main'),
+    async prospectiveMergeTree(pr) {
+      const [owner, name] = opts.repo.split('/');
+      if (!Number.isSafeInteger(pr) || pr < 1 || !owner || !name) return null;
+      const query = 'query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){state baseRefName baseRefOid headRefOid mergeable potentialMergeCommit{oid tree{oid} parents(first:2){nodes{oid}}}}}}';
+      const out = await gh(['api', 'graphql', '-f', `query=${query}`, '-F', `owner=${owner}`, '-F', `name=${name}`, '-F', `number=${pr}`]);
+      if (!out) return null;
+      try {
+        const root = JSON.parse(out) as { data?: { repository?: { pullRequest?: unknown } } };
+        const row = root.data?.repository?.pullRequest as {
+          state?: unknown; baseRefName?: unknown; baseRefOid?: unknown; headRefOid?: unknown; mergeable?: unknown;
+          potentialMergeCommit?: { oid?: unknown; tree?: { oid?: unknown }; parents?: { nodes?: Array<{ oid?: unknown }> } } | null;
+        } | null;
+        const commit = row?.potentialMergeCommit;
+        const parents = commit?.parents?.nodes?.map((parent) => parent?.oid);
+        if (row?.state !== 'OPEN' || typeof row.baseRefName !== 'string'
+          || typeof row.baseRefOid !== 'string' || !/^[0-9a-f]{40}$/.test(row.baseRefOid)
+          || typeof row.headRefOid !== 'string' || !/^[0-9a-f]{40}$/.test(row.headRefOid)
+          || row.mergeable !== 'MERGEABLE' || !commit
+          || typeof commit.oid !== 'string' || !/^[0-9a-f]{40}$/.test(commit.oid)
+          || typeof commit.tree?.oid !== 'string' || !/^[0-9a-f]{40}$/.test(commit.tree.oid)
+          || !parents || parents.length !== 2 || typeof parents[0] !== 'string' || !/^[0-9a-f]{40}$/.test(parents[0]) || parents[1] !== row.headRefOid) return null;
+        // parents[0] is NOT compared with baseRefOid here: that PR field can lag live main (a fresh
+        // preview on live main would be dropped, and a stale one kept). Callers compare parents[0]
+        // with the live main SHA they read independently.
+        return { state: row.state, baseRefName: row.baseRefName, baseSha: row.baseRefOid, headSha: row.headRefOid,
+          mergeable: row.mergeable, commitSha: commit.oid, parents: parents as string[], tree: commit.tree.oid };
+      } catch { return null; } // @silent-fallback-ok: missing or stale GitHub potential merge evidence requires a full verify
+    },
     async commitInfo(sha) {
       if (!/^[0-9a-f]{40}$/.test(sha)) return null;
       const out = await gh(['api', `repos/${opts.repo}/commits/${sha}`, '--jq', '{subject: (.commit.message | split("\n")[0]), parents: [.parents[].sha], tree: .commit.tree.sha, files: [(.files // [])[] | {filename, patch}]}']);
@@ -230,7 +262,7 @@ export function buildDefaultServiceSeams(opts: DefaultServiceSeamOpts): Omit<Loc
     },
     foreignSuiteHolders(): Array<{ pid: number }> {
       try {
-        return getHostTestRunnerSemaphore().status().liveHolders.map((h) => ({ pid: h.pid }));
+        return getHostTestRunnerSemaphore().status({ includeRecentEvents: false }).liveHolders.map((h) => ({ pid: h.pid }));
       } catch {
         return []; // @silent-fallback-ok: the bound is watch-only; an unreadable holders file is no observation
       }
@@ -241,7 +273,7 @@ export function buildDefaultServiceSeams(opts: DefaultServiceSeamOpts): Omit<Loc
         // The verifier child receives scrubbedEnv(), which drops the server's
         // per-process cap override. Its cap is the shared tuning-file value.
         // Reserve the next slot whenever either side sees a cap of one.
-        const serverCap = semaphore.status().cap;
+        const serverCap = semaphore.resolveContext().suiteCap.cap;
         const childCap = resolveCap('suite', scrubbedEnv(), semaphore.resolveContext().tuning.file).cap;
         return Math.min(serverCap, childCap);
       } catch { return 1; } // @silent-fallback-ok: unknown capacity keeps a runnable verifier's next-slot claim

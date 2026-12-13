@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "group-14-12db18a4",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-13T10:55:47.000Z",
+  "artifactPath": "upgrades/side-effects/group-14-12db18a4.md",
+  "sideEffectsPath": "upgrades/side-effects/group-14-12db18a4.md",
+  "artifactSha256": "31218f8531aa0bb77a621acfc7ca86d7370c7c97427946f0e2c27c0e413cadd2",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/operatorQueue.ts",
+    "src/localVerify/serviceSeams.ts",
+    "src/localVerify/waitingList.ts",
+    "tests/e2e/conversation-graph-normal-cli-owned-boot.test.ts",
+    "tests/helpers/graph-owned-cold-read.mjs",
+    "tests/integration/graph-native-planned-act.test.ts",
+    "tests/unit/localVerify/operatorHoldService.test.ts",
+    "tests/unit/localVerify/waitingList.test.ts",
+    "tests/unit/localVerify/waitingListService.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Combined Group 14 tree: three separately reviewed and separately screened members on main 12db18a4 (Group 13 landed), each retaining its own records and reviews.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "reason": "carried from local-verify-durable-waiters' own trace: the retry batch is bounded by the sweep size, interval, queue cap, line health and exact revision, and reuses ordinary admission; normal-cli-boot-offline-npm and planned-act-await-debt are tests only."
+  }
+}

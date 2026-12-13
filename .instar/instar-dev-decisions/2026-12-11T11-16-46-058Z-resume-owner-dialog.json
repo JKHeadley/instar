@@ -1,0 +1,108 @@
+{
+  "ts": "2026-12-11T11:16:46.058Z",
+  "slug": "resume-owner-dialog",
+  "headCommit": "447f1619bf975de27fa899c465baa4684563abe7",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 435,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/SessionManager.ts",
+      "src/core/accountOwnerDialog.ts",
+      "src/core/claudeReadinessProbe.ts"
+    ],
+    "addedLines": 433,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Tier 1: every Claude account move that resumed a conversation died through Claude Code's 'session belongs to another account' dialog: the pane read as ready and the first message's Enter chose the default Exit (reproduced live on the Studio, 11 Dec). Both dialogs now read as menus; Copy-and-continue then Continue are chosen by their words with focus verified by re-capture before each Enter; anything unrecognised sends nothing and is reported. Live check of the dialog sequence on a throwaway resume; two non-author reviews CONCUR 01:18 and 01:27. No credential.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-11T10-51-48-234Z-resume-owner-dialog-b73212dd.json",
+      "hash": "6b06ddcc779bb6a570a1d4d924a39dac90afe462",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/resume-owner-dialog.md",
+      "hash": "829dbad02eaac1c8b446e0dbfd176fd345949a40",
+      "stagedHash": "829dbad02eaac1c8b446e0dbfd176fd345949a40"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 424
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 705
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 298
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 292
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 105
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 712
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 169
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 85
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 49
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1089
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 62,
+        "deleted": 2,
+        "baseBlob": "b1eb00bcd752aa85e74b1de257e65534fd332667",
+        "stagedBlob": "e972734905c34f659b93ce9449d7be72e5fa6b69"
+      },
+      {
+        "path": "src/core/accountOwnerDialog.ts",
+        "added": 363,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "3c604648bb282ea5061278b7ba1cca41af58b686"
+      },
+      {
+        "path": "src/core/claudeReadinessProbe.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "47110ba8d70e4744a51201fec5fce035c2079458",
+        "stagedBlob": "7913aa61632613a000e06a70a3c72ec096d6a0e3"
+      }
+    ]
+  }
+}

@@ -1,0 +1,91 @@
+{
+  "ts": "2026-12-12T11:57:09.237Z",
+  "slug": "commitments-sync-tied-seq-paging",
+  "headCommit": "b78ac45eadff0453a780eacfaf4ce57b69fca22d",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 100,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/CommitmentsSync.ts",
+      "src/monitoring/CommitmentTracker.ts"
+    ],
+    "addedLines": 85,
+    "deletedLines": 15
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "one-time marker-guarded incarnation re-mint at construction; no recurring, timer or self-triggered action"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Ladder car (Chief 03:16): commitment sync pages never split a tied seq group; one-time incarnation repair; replica kept through replay. Reviewer Identity CONCUR on ca1f1b7e.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-12T11-26-27-000Z-commitments-sync-tied-seq-paging-ca1f1b7e.json",
+      "hash": "7372af481d56d94429188f4a7ae58fe35160f635",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/commitments-sync-tied-seq-paging.md",
+      "hash": "22856ba578b6a478124e2a61dca9760a6cd0c478",
+      "stagedHash": "22856ba578b6a478124e2a61dca9760a6cd0c478"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 193
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 111
+      },
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 524
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "95eb8c5d5731acfe6c2b79d29e4d2e69a818b308",
+        "stagedBlob": "f80ff2fedb18217805c678c4a5bd5397d343f389"
+      },
+      {
+        "path": "src/core/CommitmentsSync.ts",
+        "added": 60,
+        "deleted": 15,
+        "baseBlob": "03384654da273321c34cdc6d909b43f56ca6cbbf",
+        "stagedBlob": "b0d1e53c2abbd77c3772961b142a2b4df5b9a4f7"
+      },
+      {
+        "path": "src/monitoring/CommitmentTracker.ts",
+        "added": 24,
+        "deleted": 0,
+        "baseBlob": "1ec722d7a9005df8891741a417ca2719b4ef49cf",
+        "stagedBlob": "9588a3448a4b44e3457b5c6a8a16103b23a5df11"
+      }
+    ]
+  }
+}

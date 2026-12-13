@@ -10,6 +10,7 @@ import {
   buildCodexLiveUsageReaderDetailed,
   capUtf8,
   CODEX_REFUSAL_TEXT_MAX_BYTES,
+  mapResetCredits,
 } from '../../src/providers/adapters/openai-codex/observability/codexLiveRateLimitReader.js';
 
 /**
@@ -149,6 +150,12 @@ function scriptedChild(opts: {
   readErrorObject?: Record<string, unknown>;
   /** Text the child writes to stderr before every reply (must never surface in a result). */
   stderrText?: string;
+  /** CMT-3221: the experimentalApi handshake (id 1) is refused; the plain retry (id 4) succeeds. */
+  capabilityRefused?: boolean;
+  /** CMT-3221: the credit read (id 3) reply; defaults to a reply without a credit block. */
+  creditResult?: Record<string, unknown>;
+  creditError?: boolean;
+  creditSilent?: boolean;
 }): { child: FakeChild; spawnImpl: () => ChildProcessWithoutNullStreams } {
   const child = new FakeChild();
   child.stdin.on('written', (raw: string) => {
@@ -167,9 +174,15 @@ function scriptedChild(opts: {
         child.stdout.emit('data', Buffer.from(`${JSON.stringify(payload)}\n`));
       });
     };
-    if (msg.id === 1) {
-      if (opts.initErrorObject) reply({ id: 1, error: opts.initErrorObject });
-      else reply(opts.initError ? { id: 1, error: { message: 'nope' } } : { id: 1, result: {} });
+    if (msg.id === 1 || msg.id === 4) {
+      const id = msg.id;
+      if (opts.capabilityRefused) reply(id === 1 ? { id, error: { message: 'unknown capability' } } : { id, result: {} });
+      else if (opts.initErrorObject) reply({ id, error: opts.initErrorObject });
+      else reply(opts.initError ? { id, error: { message: 'nope' } } : { id, result: {} });
+    } else if (msg.id === 3) {
+      if (opts.creditSilent) return;
+      if (opts.creditError) reply({ id: 3, error: { message: 'experimental api not enabled' } });
+      else reply({ id: 3, result: opts.creditResult ?? liveResult() });
     } else if (msg.id === 2) {
       if (opts.readErrorObject) reply({ id: 2, error: opts.readErrorObject });
       else if (opts.readErrorMessage) reply({ id: 2, error: { code: -32600, message: opts.readErrorMessage } });
@@ -407,5 +420,105 @@ describe('readLiveCodexRateLimitsDetailed refusal text (spec codex-device-limit-
   it('the non-detailed reader is unchanged: null on every refusal', async () => {
     expect(await readLiveCodexRateLimits({ nowMs: NOW_MS, spawnImpl: scriptedChild({ initErrorObject: { message: 'x' } }).spawnImpl })).toBeNull();
     expect(await readLiveCodexRateLimits({ nowMs: NOW_MS, spawnImpl: scriptedChild({ readErrorObject: { message: 'Unauthorized' } }).spawnImpl })).toBeNull();
+  });
+});
+
+// ── CMT-3221: banked reset credits (optional; never costs the weekly reading) ──
+
+const creditBlock = {
+  rateLimitResetCredits: {
+    availableCount: 2,
+    credits: [
+      { status: 'available', expiresAt: 1797000000 },
+      { status: 'redeemed', expiresAt: 1795000000 },
+      { status: 'available', expiresAt: 1796000000 },
+    ],
+  },
+};
+
+describe('mapResetCredits', () => {
+  it('two available credits and one redeemed map to available: 2 and two sorted ISO dates', () => {
+    expect(mapResetCredits(liveResult(creditBlock))).toEqual({
+      available: 2,
+      expiresAt: [new Date(1796000000 * 1000).toISOString(), new Date(1797000000 * 1000).toISOString()],
+    });
+  });
+
+  it('a reply without the block, or a malformed block, leaves resetCredits absent', () => {
+    expect(mapResetCredits(liveResult())).toBeUndefined();
+    expect(mapResetCredits(liveResult({ rateLimitResetCredits: { credits: 'lots' } }))).toBeUndefined();
+    expect(mapResetCredits(liveResult({ rateLimitResetCredits: { credits: [{ status: 'available', expiresAt: 1e20 }] } }))).toBeUndefined();
+  });
+
+  it('skips credits without an integer expiry above 0', () => {
+    expect(mapResetCredits(liveResult({ rateLimitResetCredits: { credits: [
+      { status: 'available', expiresAt: 0 }, { status: 'available', expiresAt: 1.5 }, { status: 'available' }, null,
+      { status: 'available', expiresAt: 1796000000 },
+    ] } }))).toEqual({ available: 1, expiresAt: [new Date(1796000000 * 1000).toISOString()] });
+  });
+});
+
+describe('readLiveCodexRateLimitsDetailed with the credit read', () => {
+  it('withCredits asks for experimentalApi and sends a separate id-3 credit read; id 2 is unchanged', async () => {
+    const { child, spawnImpl } = scriptedChild({});
+    await readLiveCodexRateLimitsDetailed({ nowMs: NOW_MS, withCredits: true, spawnImpl });
+    const sent = child.stdin.written.map((w) => JSON.parse(w) as { id?: number; method: string; params?: Record<string, unknown> });
+    expect(sent.map((m) => m.method)).toEqual(['initialize', 'initialized', 'account/rateLimits/read', 'account/rateLimits/read']);
+    expect(sent[0].params?.capabilities).toEqual({ experimentalApi: true });
+    expect(sent[2]).toMatchObject({ id: 2, params: {} });
+    expect(sent[3]).toMatchObject({ id: 3, params: { excludeResetCreditDetails: false } });
+  });
+
+  it('without withCredits the sends are exactly today\'s: plain initialize, id 2 with params {}', async () => {
+    const { child, spawnImpl } = scriptedChild({ creditResult: liveResult(creditBlock) });
+    const read = await readLiveCodexRateLimitsDetailed({ nowMs: NOW_MS, spawnImpl });
+    expect(child.stdin.written).toEqual([
+      `${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { clientInfo: { name: 'instar-quota-poller', title: 'Instar quota poller', version: '1' } } })}\n`,
+      `${JSON.stringify({ jsonrpc: '2.0', method: 'initialized' })}\n`,
+      `${JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'account/rateLimits/read', params: {} })}\n`,
+    ]);
+    expect(read.kind).toBe('ok');
+    if (read.kind === 'ok') expect(read.snapshot).not.toHaveProperty('resetCredits');
+  });
+
+  it('carries the credits onto the weekly reading', async () => {
+    const read = await readLiveCodexRateLimitsDetailed({ nowMs: NOW_MS, withCredits: true, spawnImpl: scriptedChild({ creditResult: liveResult(creditBlock) }).spawnImpl });
+    expect(read.kind).toBe('ok');
+    if (read.kind === 'ok') {
+      expect(read.snapshot.primary!.usedPercent).toBe(86);
+      expect(read.snapshot.resetCredits?.available).toBe(2);
+    }
+  });
+
+  it('a reply without the block leaves resetCredits absent', async () => {
+    const read = await readLiveCodexRateLimitsDetailed({ nowMs: NOW_MS, withCredits: true, spawnImpl: scriptedChild({}).spawnImpl });
+    expect(read.kind).toBe('ok');
+    if (read.kind === 'ok') expect(read.snapshot).not.toHaveProperty('resetCredits');
+  });
+
+  it('the credit reply erroring, timing out, or being malformed still returns the normal weekly reading', async () => {
+    for (const o of [
+      { creditError: true },
+      { creditSilent: true },
+      { creditResult: liveResult({ rateLimitResetCredits: 'garbage' }) },
+    ]) {
+      const { child, spawnImpl } = scriptedChild(o);
+      const read = await readLiveCodexRateLimitsDetailed({ nowMs: NOW_MS, withCredits: true, spawnImpl, timeoutMs: 50 });
+      expect(read.kind).toBe('ok');
+      if (read.kind === 'ok') {
+        expect(read.snapshot.primary!.usedPercent).toBe(86);
+        expect(read.snapshot).not.toHaveProperty('resetCredits');
+      }
+      expect(child.killed).toBe(true);
+    }
+  });
+
+  it('a refused experimentalApi handshake retries the plain one and still returns the weekly reading, without a credit read', async () => {
+    const { child, spawnImpl } = scriptedChild({ capabilityRefused: true });
+    const read = await readLiveCodexRateLimitsDetailed({ nowMs: NOW_MS, withCredits: true, spawnImpl });
+    expect(read.kind).toBe('ok');
+    const sent = child.stdin.written.map((w) => JSON.parse(w) as { id?: number; params?: Record<string, unknown> });
+    expect(sent.find((m) => m.id === 4)?.params).not.toHaveProperty('capabilities');
+    expect(sent.some((m) => m.id === 3)).toBe(false);
   });
 });

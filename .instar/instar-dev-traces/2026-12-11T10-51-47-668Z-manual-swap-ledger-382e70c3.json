@@ -1,0 +1,30 @@
+{
+  "version": 2,
+  "slug": "manual-swap-ledger",
+  "sessionId": "53a46c00-0e90-438e-bb03-ae4a75145a3f",
+  "timestamp": "2026-12-11T10:51:47.668Z",
+  "artifactPath": "upgrades/side-effects/manual-swap-ledger.md",
+  "artifactSha256": "8d2e532416a7cfde83cb4aef93d16a811b16aa687440854f71a3fa29d0c265ff",
+  "coveredFiles": [
+    "src/core/SwapAntiThrash.ts",
+    "src/core/SwapLedger.ts",
+    "src/server/routes.ts",
+    "tests/integration/subscription-pool-swap-manual-ledger.test.ts",
+    "tests/unit/manual-swap-ledger-row.test.ts",
+    "tests/unit/swap-antithrash-engine.test.ts",
+    "upgrades/next/manual-swap-ledger.md",
+    "upgrades/side-effects/manual-swap-ledger.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tier 1: manual account moves through the swap route left no ledger row, so swap-death audits were a floor (Studio 11 Dec, M5 8 Dec). The route appends one manual row per move via the existing SwapLedger writer; anti-thrash hydration skips manual rows. Unit and integration tests on both sides; non-author review CONCUR 01:20. No credential.",
+  "eli16Path": "upgrades/next/manual-swap-ledger.md",
+  "sideEffectsPath": "upgrades/side-effects/manual-swap-ledger.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Adds no action: the manual swap route now appends one ledger row describing a move an operator or agent asked for. The detector matched the words swap and failed in the row fields. The anti-thrash engine skips manual rows, so the record cannot trigger or feed any self-action."
+  }
+}

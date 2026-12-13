@@ -1,0 +1,109 @@
+{
+  "ts": "2026-12-11T16:26:58.258Z",
+  "slug": "placement-skip-refused-peer",
+  "headCommit": "89f84bf40a4bd8954dd05434f80767806c3981d8",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 4,
+  "loc": 170,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/agentSessionPlacement.ts",
+      "src/core/heavyWorkPlacement.ts",
+      "src/core/peerAuthRefusals.ts",
+      "src/server/poolPeerFetch.ts"
+    ],
+    "addedLines": 166,
+    "deletedLines": 4
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Tier 1: placement kept choosing a pool peer that refused every authenticated call (Mama PC, 403 invalid auth token, 11 Dec) and nobody was told. poolPeerFetch records each peer's last authenticated outcome (auth refusal marks, 2xx clears; other failures record nothing, caller response untouched, recording cannot throw). Placement preview, heavy-work spawn and agent session placement skip a refused peer and say why; one deduped degradation per refused peer, re-armed on recovery. In-memory, capped at 64. Unit tests on both sides of each boundary; non-author review CONCUR. No credential.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-11T16-12-16-336Z-placement-skip-refused-peer-98f397a4.json",
+      "hash": "b3c78527c215bbe46b9a91fbb41d8786872d41f6",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/placement-skip-refused-peer.md",
+      "hash": "6317c4eaa6d0eaea26b760958972db1b430b9060",
+      "stagedHash": "6317c4eaa6d0eaea26b760958972db1b430b9060"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 475
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 348
+      },
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 238
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 264
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 134
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 124
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1363
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/agentSessionPlacement.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "7b7ddbb4cadfe5210bc3aebda95b680b6ea497a3",
+        "stagedBlob": "6891111d30fa13476bba24bc6123e3a079f2c1b9"
+      },
+      {
+        "path": "src/core/heavyWorkPlacement.ts",
+        "added": 12,
+        "deleted": 3,
+        "baseBlob": "c7d6ddbad8a58812489f5d19b1a2f97278a52099",
+        "stagedBlob": "4963fb2fd960d7b7aa3f546ffec99fc84c6495f0"
+      },
+      {
+        "path": "src/core/peerAuthRefusals.ts",
+        "added": 122,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "a8a72589d2d33a4a4adba02c923a5cc0d5a03cda"
+      },
+      {
+        "path": "src/server/poolPeerFetch.ts",
+        "added": 28,
+        "deleted": 1,
+        "baseBlob": "20cee5fe80987db48cbba933c481f85a3d4f3711",
+        "stagedBlob": "8152b24308ed47cd80400aad122e2b24ac7cdd85"
+      }
+    ]
+  }
+}

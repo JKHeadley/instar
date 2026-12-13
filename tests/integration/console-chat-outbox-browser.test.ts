@@ -7,7 +7,7 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { ChromeCdpReloginBrowser, resolveChromeExecutable } from '../../src/core/ChromeCdpReloginBrowser.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
-import { useBrowserLane } from '../setup/browserLane.js';
+import { TEST_CHROME_ARGS, useBrowserLane } from '../setup/browserLane.js';
 
 useBrowserLane();
 
@@ -37,7 +37,7 @@ describe.skipIf(!HAS_CHROME)('browser pending-send IndexedDB — real isolated C
   async function open(profile?: string) {
     const dir = profile || fs.mkdtempSync(path.join(os.tmpdir(), 'instar-chat-outbox-'));
     if (!profile) dirs.push(dir);
-    const browser = new ChromeCdpReloginBrowser({ userDataDir: dir, headless: true, passkeyMode: true, launchTimeoutMs: 30_000, operationTimeoutMs: 20_000, originPolicy: { holderOrigin: origin, apexHost: 'localhost', allowInsecure: true } });
+    const browser = new ChromeCdpReloginBrowser({ userDataDir: dir, headless: true, passkeyMode: true, launchTimeoutMs: 30_000, operationTimeoutMs: 20_000, extraChromeArgs: TEST_CHROME_ARGS, originPolicy: { holderOrigin: origin, apexHost: 'localhost', allowInsecure: true } });
     browsers.push(browser); await browser.open(origin); await browser.runInPage(`(async()=>{${setup};return true})()`);
     return { browser, dir };
   }

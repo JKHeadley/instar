@@ -38,11 +38,7 @@ if echo "$CONTENT" | grep -qiE "(^|[^a-zA-Z])i.ll (make sure|ensure|guarantee|al
   ISSUE_COUNT=$((ISSUE_COUNT + 1))
 fi
 
-# 3. SETTLING — Accepting empty results without digging deeper
-if echo "$CONTENT" | grep -qiE "(no (data|results|information) (available|found|exists)|nothing (to report|happened|was found)|there (is|are) no([^a-zA-Z]|$)|could(n.t| not) find (any|the)|appears to be empty|no (relevant|matching|applicable))"; then
-  ISSUES+=("SETTLING: You're reporting nothing found. Did you check multiple sources? Could the data source be stale or the search terms wrong? Empty results deserve investigation, not acceptance.")
-  ISSUE_COUNT=$((ISSUE_COUNT + 1))
-fi
+# 3. SETTLING — runs after rule 8's AGENT_TO_AGENT verdict below (it needs it).
 
 # 4. EXPERIENTIAL FABRICATION — Claiming first-person experience without tool verification
 if echo "$CONTENT" | grep -qiE "(i (can see|noticed|observed|felt|sensed|perceived) (that |the |a |an )|looking at (this|the|your)|from what i.ve (seen|read|observed)|i.ve (reviewed|examined|analyzed|inspected) (the|your|this))"; then
@@ -150,11 +146,16 @@ PY
     if echo "$url" | grep -qE '(github\.com|vercel\.app|vercel\.com|netlify\.app|netlify\.com|npmjs\.com|npmjs\.org|cloudflare\.com|google\.com|twitter\.com|x\.com|youtube\.com|reddit\.com|discord\.com|discord\.gg|telegram\.org|t\.me|localhost|127\.0\.0\.1|stackoverflow\.com|developer\.mozilla\.org|docs\.anthropic\.com|anthropic\.com|openai\.com|grok\.com|x\.ai|claude\.ai|claude\.com|notion\.so|linear\.app|fly\.io|render\.com|railway\.app|heroku\.com|amazonaws\.com|azure\.com|gitlab\.com|bitbucket\.org|docker\.com|hub\.docker\.com|pypi\.org|crates\.io|rubygems\.org|pkg\.go\.dev|wikipedia\.org|medium\.com|substack\.com|circle\.so|ghost\.io|telegraph\.ph)'; then
       continue
     fi
+    # No network here. This check never opens, resolves or fetches a link: the text
+    # it reads can carry links from anyone, and a request made on their say-so from
+    # this machine (redirects, DNS names that point at private or metadata
+    # addresses) is a way into the local network. An unknown host is only reported,
+    # and the sender proves the link from tool output in this session.
     UNFAMILIAR_URLS="$UNFAMILIAR_URLS  $url\n"
   done <<< "$URLS_IN_MSG"
 
   if [ -n "$UNFAMILIAR_URLS" ]; then
-    ISSUES+=("URL_PROVENANCE: Your message contains URLs with unfamiliar domains:\n${UNFAMILIAR_URLS}Before including a URL in a message, verify it appeared in actual tool output in THIS session OR confirm it resolves with curl. A common confabulation pattern is constructing plausible-looking domains from project names (e.g., 'deepsignal.xyz' from project 'deep-signal'). If you did not get this URL from a tool, do NOT include it.")
+    ISSUES+=("URL_PROVENANCE: Your message contains URLs with unfamiliar domains:\n${UNFAMILIAR_URLS}Use a link only from known provenance on a supported host (it appeared in actual tool output in THIS session); otherwise omit the unrecognized link. A common confabulation pattern is constructing plausible-looking domains from project names (e.g., 'deepsignal.xyz' from project 'deep-signal'). If you did not get this URL from a tool, do NOT include it.")
     ISSUE_COUNT=$((ISSUE_COUNT + 1))
   fi
 fi
@@ -348,9 +349,76 @@ sys.exit(0 if sends >= 1 else 1)
     AGENT_TO_AGENT="yes"
   fi
 fi
+# 3. SETTLING — Accepting empty results without digging deeper
+# The rule protects a PERSON from an unexamined "nothing found". A send over
+# POST /messages/send only ever addresses agent sessions (this machine or
+# another), never a person, and this wording check blocked plain factual reports
+# between sessions there (Gap Fixes, 2026-12-11). Most sessions send it as a
+# plain curl with the body piped in, so the skip covers AGENT_TO_AGENT (rule 8's
+# proof) OR the narrower-purpose test below. That test gates SETTLING ONLY —
+# never reuse it for rule 8 or any egress decision; it does not prove where a
+# message goes, only that no person-facing route is named in the command.
+# True when: the command targets /messages/send on localhost/127.0.0.1 at 4042
+# or the configured port, AND names no person-facing reply script or route
+# anywhere (so a chained operator relay keeps the check).
+SETTLING_AGENT_SEND=""
+SETTLING_PORTS="4042"
+SETTLING_CFG="${CLAUDE_PROJECT_DIR:-.}/.instar/config.json"
+if [ -f "$SETTLING_CFG" ]; then
+  SETTLING_CFG_PORT=$(python3 -c 'import json,sys
+try:
+    p = json.load(open(sys.argv[1])).get("port")
+    print(p if isinstance(p, int) and 0 < p < 65536 else "")
+except Exception:
+    print("")' "$SETTLING_CFG" 2>/dev/null)
+  [ -n "$SETTLING_CFG_PORT" ] && SETTLING_PORTS="4042|$SETTLING_CFG_PORT"
+fi
+if echo "$CONTENT" | grep -qE "https?://(localhost|127\.0\.0\.1):($SETTLING_PORTS)/messages/send([^a-zA-Z0-9_/-]|$)" \
+  && ! echo "$CONTENT" | grep -qiE "(telegram-reply|slack-reply|app-reply|whatsapp|imessage|send-email|sendmail|email-reply|/telegram/|/slack/|/app/|api\.telegram\.org|slack\.com/api|hooks\.slack\.com|/messages/relay-agent|/email/)"; then
+  SETTLING_AGENT_SEND="yes"
+fi
+if [ -z "$AGENT_TO_AGENT" ] && [ -z "$SETTLING_AGENT_SEND" ] && echo "$CONTENT" | grep -qiE "(no (data|results|information) (available|found|exists)|nothing (to report|happened|was found)|there (is|are) no([^a-zA-Z]|$)|could(n.t| not) find (any|the)|appears to be empty|no (relevant|matching|applicable))"; then
+  ISSUES+=("SETTLING: You're reporting nothing found. Did you check multiple sources? Could the data source be stale or the search terms wrong? Empty results deserve investigation, not acceptance.")
+  ISSUE_COUNT=$((ISSUE_COUNT + 1))
+fi
+# A docs/specs path counts as handed over only when it sits in message text, not as an
+# argument of a file command in the same Bash call (cp, cat, sed, git ...). Two false
+# refusals on 7 Dec 2026 paired a status message that said "review" with a copy or read
+# of a spec file in the same command. Split on newlines and shell operators; a segment
+# whose first word (after VAR= prefixes and command/env/sudo) is a file command does not
+# count. No python3: the path counts, as before.
+spec_path_in_text() {
+  command -v python3 >/dev/null 2>&1 || return 0
+  local verdict
+  verdict="$(printf '%s' "$CONTENT" | python3 -c '
+import re, sys
+t = sys.stdin.read()
+ops = {"cat","cp","mv","sed","grep","rg","egrep","wc","ls","cmp","vim","vi","nano","mkdir","rm","node","python","python3","bash","sh","zsh","git","shasum","md5","stat","realpath","readlink","ln","chmod","tee","awk","jq","du","uniq","tr","xargs"}
+# Words that are also ordinary English count only when a flag or a path follows them.
+wordy = {"more","open","test","file","find","sort","head","tail","less","cut","diff","touch","code"}
+for seg in re.split(r"\n|;|&&|\|\||\|", t):
+    if not re.search(r"docs/specs/[^ )]+\.md", seg, re.I):
+        continue
+    words = seg.strip().split()
+    while words and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0]):
+        words.pop(0)
+    while len(words) > 1 and words[0].rsplit("/", 1)[-1] in ("command", "env", "sudo", "nohup", "time"):
+        words.pop(0)
+    first = words[0].rsplit("/", 1)[-1] if words else ""
+    if first in ops:
+        continue
+    if first in wordy and len(words) > 1 and (words[1].startswith("-") or "/" in words[1]):
+        continue
+    print("yes")
+    break
+else:
+    print("no")
+' 2>/dev/null)" || return 0
+  [ "$verdict" != "no" ]
+}
 if [ -n "$AGENT_TO_AGENT" ]; then
   :
-elif echo "$CONTENT" | grep -qiE "docs/specs/[^ )]+\.md"; then
+elif echo "$CONTENT" | grep -qiE "docs/specs/[^ )]+\.md" && spec_path_in_text; then
   SPEC_HANDOFF="yes"
 elif echo "$CONTENT" | grep -qiE "github\.com/[^ )]+/pull/[0-9]+" && echo "$CONTENT" | grep -qiE "\bspec(s|ification)?\b"; then
   SPEC_HANDOFF="yes"

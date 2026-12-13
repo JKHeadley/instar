@@ -41,9 +41,95 @@ import {
 import type { GuardLatchStore } from './GuardLatchStore.js';
 import { mergeDefaults } from '../core/mergeDefaults.js';
 import { selectMergeFloor, reviewPrecheckPasses, reviewRequired, type RulesetReviewPolicy } from '../../scripts/local-verify-floor.mjs';
+import { OPEN_PR_LIST_MAX_PAGES, OPEN_PR_LIST_PAGE_SIZE } from './greenPrOpenPrList.js';
 
 /** A namespace candidate's head must be unchanged this long before a verify is requested (§2). */
 export const VERIFY_HEAD_STABLE_MS = 5 * 60_000;
+/**
+ * Automatic verify requests made in one pass, at most. Before its own dedupe and queue check,
+ * each ordinary request costs Local Verify three GitHub reads (LocalVerifyService.request:
+ * `gh pr view` for the PR, `gh pr view` for its state, then the base branch head through
+ * `gh api repos/.../branches/main`), so an unbounded pass cost three reads for every stable
+ * ready head without a record, even with the queue full (2026-12-13: 55 extra heads meant
+ * 165 reads a pass). Discovery and merge selection are not bounded by this: only the requests.
+ */
+export const AUTO_VERIFY_REQUESTS_PER_PASS = 3;
+/**
+ * Most heads one verify-request cycle holds: the listing's own page cap (40 pages of 15), so a
+ * complete listing always fits in one cycle and nothing is cut. Stored state never exceeds it.
+ */
+export const VERIFY_CYCLE_MAX = OPEN_PR_LIST_PAGE_SIZE * OPEN_PR_LIST_MAX_PAGES;
+
+/** One stored cycle slot: a PR and the head that was stable and ready when the cycle began. */
+export interface VerifyCycleSlot { pr: number; head: string }
+
+/**
+ * The stored cycle, or an empty one: anything malformed (including the r1 cursor's state, or a
+ * hand-edited file) starts a fresh cycle instead of throwing. Duplicates are dropped and the
+ * result never exceeds VERIFY_CYCLE_MAX.
+ */
+export function parseVerifyCycle(raw: unknown): VerifyCycleSlot[] {
+  if (!Array.isArray(raw)) return [];
+  const out: VerifyCycleSlot[] = [];
+  const seen = new Set<number>();
+  for (const e of raw) {
+    if (out.length >= VERIFY_CYCLE_MAX) break;
+    if (!e || typeof e !== 'object') continue;
+    const { pr, head } = e as { pr?: unknown; head?: unknown };
+    if (typeof pr !== 'number' || !Number.isSafeInteger(pr) || pr < 1 || typeof head !== 'string' || !head || seen.has(pr)) continue;
+    seen.add(pr);
+    out.push({ pr, head });
+  }
+  return out;
+}
+
+/**
+ * Which stable ready heads get this pass's automatic verify requests (at most
+ * AUTO_VERIFY_REQUESTS_PER_PASS), from a finite cycle rather than a moving cursor.
+ *
+ * - A cycle is a snapshot of the ready heads, in readiness order, taken when the previous cycle
+ *   is used up (mid-pass too, so the budget is not wasted). Heads that become ready during a
+ *   cycle, wherever they sort, wait for the next snapshot: later arrivals can never keep an
+ *   earlier head from its turn, and every cycle ends.
+ * - Each slot is consumed once, before its request, whatever the answer.
+ * - `ready` is this pass's freshly computed eligibility: a slot whose PR is no longer ready, or
+ *   whose head moved, is skipped and dropped without spending the budget (the new head joins
+ *   the next cycle once it is stable again).
+ * - A head is never requested twice in one pass: when a new cycle starts mid-pass, heads served
+ *   earlier in the same pass go to its end, and the pass stops on reaching one.
+ * - At most one new cycle starts a pass, and its size is capped at VERIFY_CYCLE_MAX.
+ *
+ * So a head that is ready and stays ready is requested within the rest of the current cycle
+ * plus its place in the next one: at most ceil(C1 / 3) + ceil(C2 / 3) passes for cycle sizes
+ * C1, C2 (each at most VERIFY_CYCLE_MAX), however the other heads churn.
+ */
+export function nextVerifySlots<T extends { number: number; headRefOid: string }>(
+  ready: readonly T[],
+  stored: unknown,
+): { picks: T[]; cycle: VerifyCycleSlot[]; startedCycle: boolean } {
+  const byPr = new Map(ready.map((p) => [p.number, p] as const));
+  let cycle = parseVerifyCycle(stored);
+  const picks: T[] = [];
+  const served = new Set<number>();
+  let startedCycle = false;
+  while (picks.length < AUTO_VERIFY_REQUESTS_PER_PASS) {
+    if (cycle.length === 0) {
+      if (startedCycle) break;
+      startedCycle = true;
+      const order = [...ready.filter((p) => !served.has(p.number)), ...ready.filter((p) => served.has(p.number))];
+      cycle = order.slice(0, VERIFY_CYCLE_MAX).map((p) => ({ pr: p.number, head: p.headRefOid }));
+      continue;
+    }
+    const slot = cycle[0];
+    const pr = byPr.get(slot.pr);
+    if (!pr || pr.headRefOid !== slot.head) { cycle.shift(); continue; }
+    if (served.has(pr.number)) break;
+    cycle.shift();
+    served.add(pr.number);
+    picks.push(pr);
+  }
+  return { picks, cycle, startedCycle };
+}
 
 /** The one attention line while an unresolved merge-attempt orphan blocks new merges. */
 export const ORPHAN_UNRESOLVED_LINE = 'Auto-merge is paused: an earlier merge attempt\'s process is still running and I could not confirm it is mine, so I will not start another or kill it. It resumes by itself once that process exits.';
@@ -68,11 +154,36 @@ export interface LocalVerifyHook {
   postStatuses?(): boolean;
 }
 
+/**
+ * An exact merge hand-off target. `proof` names the base proof the caller carries
+ * (`current-base`: the record was verified on live main; `stacked`: a stacked-tree proof),
+ * so a failed read is labeled for the proof actually held. Absent ⇒ stacked labels (legacy).
+ */
+export interface HandoffTarget { pr: number; head: string; expectedBaseSha?: string; proof?: 'current-base' | 'stacked' }
+
+/**
+ * Pure: why a current-main hand-off is refused after its exact reads, or null. A thrown PR
+ * read never reaches here (`handoff-read-failed`). `null` target = GitHub answered the PR is
+ * absent or not an eligible open PR to main (verified, not transient). A row for another PR or
+ * without a valid head is malformed (transient). An unreadable main is not a moved main.
+ */
+export function currentBaseHandoffRefusal(target: PrSummary | null, pr: number, expectedBaseSha: string,
+  actualMainSha: string | null | undefined): string | null {
+  if (!target) return 'current-base-pr-absent';
+  if (target.number !== pr || typeof target.headRefOid !== 'string' || !/^[0-9a-f]{40}$/i.test(target.headRefOid)) return 'current-base-pr-unreadable';
+  if (target.baseRefName !== 'main') return 'current-base-pr-not-main';
+  if (!actualMainSha || !/^[0-9a-f]{40}$/i.test(actualMainSha)) return 'current-base-main-unreadable';
+  if (actualMainSha !== expectedBaseSha) return 'current-base-moved';
+  return null;
+}
+
 /** The arguments a merge attempt is launched with. */
 export interface MergeAttempt {
   pr: number;
   headRefOid: string;
   repo: string;
+  /** Base pinned by the stacked-tree proof; safe-merge re-reads it at act time. */
+  expectedBaseSha?: string;
   /**
    * Per-attempt strategy override (local-verify-merge-authority §2): the local
    * floor always merges with `sync` (neither --auto nor --admin), whatever the
@@ -98,6 +209,8 @@ export interface MergeRunResult {
    * `refused:verify-record-unmeasurable` names which check could not be read.
    */
   reasons?: string[];
+  /** Fixed, scrubbed category for an unreadable CI-context check, never free text. */
+  detail?: string;
   /**
    * How a surviving in-flight record from an EARLIER attempt was resolved at
    * the start of this run (e.g. reaped-open, merged-by-other,
@@ -130,7 +243,7 @@ export interface MergeRunResult {
  * waiting hand-off. Owned, never a shared field: an overlapping tick that did not spawn
  * has nothing to release, so it can neither free a waiter early nor drop the real release.
  */
-interface ActResult { acted: boolean; outcome: string | null; settle?: () => void }
+interface ActResult { acted: boolean; outcome: string | null; detail?: string; settle?: () => void }
 
 /**
  * The act-path engine (Step 4): probes the safe-merge contract, records a
@@ -188,6 +301,8 @@ export interface GreenPrAutoMergerDeps {
   listOpenPrs(): Promise<PrSummary[]>;
   /** One current authenticated-author open/main candidate; exact handoffs never depend on discovery limits. */
   refetchHandoffPr?(pr: number): Promise<PrSummary | null>;
+  /** Authenticated live refs/heads/main read for proof-bearing handoffs. */
+  readMainHead?(): Promise<string | null>;
   /** Which code-owned files this PR's diff touches (enumerated to exhaustion). */
   codeOwnedPaths(pr: PrSummary): Promise<CodeOwnedPathsVerdict>;
   /**
@@ -208,6 +323,8 @@ export interface GreenPrAutoMergerDeps {
   refetchPr(pr: number): Promise<
     | (Pick<PrSummary, 'title' | 'labels' | 'isDraft' | 'headRefOid'> & {
         state: string;
+        baseRefName?: string;
+        baseRefOid?: string;
         mergeCommitOid?: string | null;
         autoMergeRequest?: { enabledAt?: string | null; expectedHeadOid?: string | null } | null;
       })
@@ -225,8 +342,16 @@ export interface GreenPrAutoMergerDeps {
   /**
    * Apply a `[HOLD: …]` title prefix to a PR via gh (the conversational-hold
    * assist, R3). Returns whether it landed; the caller validated namespace + open.
+   * A string is the exact prefix this call added; `true` means the title was already held
+   * (nothing added).
    */
-  applyHoldMarker(pr: number, reason: string): Promise<boolean>;
+  applyHoldMarker(pr: number, reason: string): Promise<boolean | string>;
+  /**
+   * Remove exactly `marker` (a prefix `applyHoldMarker` returned) from the front of a PR's
+   * title. `absent`: the title no longer starts with it, so nothing is changed. Optional:
+   * absent ⇒ the removal is unavailable.
+   */
+  removeHoldMarker?(pr: number, marker: string): Promise<'removed' | 'absent' | 'failed'>;
   /** Re-fetch a PR's head namespace + open state for the /hold route's guard. */
   holdEligible(pr: number): Promise<{ ok: boolean; status?: number; detail?: string }>;
   /**
@@ -311,6 +436,15 @@ export interface GreenPrState {
   headSeen?: Record<number, { head: string; firstSeenAt: number }>;
   /** When each PR's review precheck started passing (cleared when it stops). */
   reviewReadySince?: Record<number, number>;
+  /**
+   * The automatic verify-request cycle still to serve: a finite snapshot of the stable ready
+   * (PR, head) slots, in readiness order, taken when the previous cycle ran out. Each pass
+   * consumes up to AUTO_VERIFY_REQUESTS_PER_PASS slots, whatever the request answers; heads that
+   * become ready meanwhile join the next snapshot. At most VERIFY_CYCLE_MAX entries.
+   */
+  verifyCycle?: Array<{ pr: number; head: string }>;
+  /** Legacy (watcher paging r1, never shipped): a moving cursor. Read as "no cycle" and dropped. */
+  verifyRotation?: unknown;
 }
 
 export interface GreenPrAutoMergerConfig {
@@ -600,12 +734,14 @@ export class GreenPrAutoMerger extends EventEmitter {
    * originates wherever the session lives. Honest non-2xx on failure (a hold
    * that silently failed to apply would be merged ~10 minutes later).
    */
-  async applyHold(pr: number, reason: string): Promise<{ ok: boolean; status?: number; detail?: string; pr: number }> {
+  async applyHold(pr: number, reason: string): Promise<{ ok: boolean; status?: number; detail?: string; pr: number; marker?: string }> {
     const elig = await this.deps.holdEligible(pr);
     if (!elig.ok) return { ok: false, status: elig.status ?? 404, detail: elig.detail ?? 'PR not eligible for hold', pr };
     try {
       const applied = await this.deps.applyHoldMarker(pr, reason);
       if (!applied) return { ok: false, status: 502, detail: 'gh failed to apply the hold marker', pr };
+      // The prefix this call added (absent when the title was already held), for a caller that must remove exactly it later.
+      const added = typeof applied === 'string' ? { marker: applied } : {};
       this.deps.audit({ kind: 'green-pr-automerge', event: 'hold-applied', pr });
 
       // The HOLD-label/title path does NOT stop GitHub native auto-merge (GitHub
@@ -625,12 +761,27 @@ export class GreenPrAutoMerger extends EventEmitter {
         } else {
           this.deps.audit({ kind: 'green-pr-automerge', event: 'disarm-failed', pr, reason: 'hold' });
           this.deps.saveState(state);
-          return { ok: false, status: 502, detail: 'hold marker applied but could not disable the in-flight auto-merge — PR may still merge; disable it on GitHub directly', pr };
+          return { ok: false, status: 502, detail: 'hold marker applied but could not disable the in-flight auto-merge — PR may still merge; disable it on GitHub directly', pr, ...added };
         }
       }
-      return { ok: true, pr };
+      return { ok: true, pr, ...added };
     } catch (e) { /* @silent-fallback-ok: green-pr-automerge fail-safe — skip/refuse, never over-merge; safe-merge is the act-time authority */
       return { ok: false, status: 502, detail: String((e as Error)?.message).slice(0, 200), pr };
+    }
+  }
+
+  /**
+   * Remove exactly the `[HOLD: …] ` prefix a hold added (the `marker` `applyHold` returned), and
+   * nothing else: a title that no longer starts with it is left alone (`absent`).
+   */
+  async removeHold(pr: number, marker: string): Promise<{ ok: boolean; result: 'removed' | 'absent' | 'failed' | 'unavailable'; detail?: string }> {
+    if (!this.deps.removeHoldMarker) return { ok: false, result: 'unavailable', detail: 'the merge watcher cannot remove a marker on this machine' };
+    try {
+      const r = await this.deps.removeHoldMarker(pr, marker);
+      if (r === 'removed') this.deps.audit({ kind: 'green-pr-automerge', event: 'hold-removed', pr });
+      return r === 'failed' ? { ok: false, result: 'failed', detail: 'gh failed to remove the hold marker' } : { ok: true, result: r };
+    } catch (e) { /* @silent-fallback-ok: a failed removal is reported in the answer, never claimed done */
+      return { ok: false, result: 'failed', detail: String((e as Error)?.message).slice(0, 200) };
     }
   }
 
@@ -644,7 +795,7 @@ export class GreenPrAutoMerger extends EventEmitter {
    * busy-skip breaker and requests no verifies. It retries only an unknown
    * mergeability read for the same head before candidate evaluation.
    */
-  async tick(opts: { manual?: boolean; handoff?: { pr: number; head: string } } = {}): Promise<{ acted: boolean; reason: string }> {
+  async tick(opts: { manual?: boolean; handoff?: HandoffTarget } = {}): Promise<{ acted: boolean; reason: string; detail?: string }> {
     const discovery: { candidates?: PrSummary[]; leaseCurrent?: () => boolean } = {};
     const result = await this.runTick(opts, (candidates, leaseCurrent) => {
       discovery.candidates = candidates;
@@ -657,9 +808,9 @@ export class GreenPrAutoMerger extends EventEmitter {
   }
 
   private async runTick(
-    opts: { manual?: boolean; handoff?: { pr: number; head: string } },
+    opts: { manual?: boolean; handoff?: HandoffTarget },
     onDiscovery: (candidates: PrSummary[], leaseCurrent: () => boolean) => void,
-  ): Promise<{ acted: boolean; reason: string }> {
+  ): Promise<{ acted: boolean; reason: string; detail?: string }> {
     this.tickCount += 1;
     let state = this.deps.loadState();
     state.lastTickAt = this.deps.now();
@@ -763,7 +914,8 @@ export class GreenPrAutoMerger extends EventEmitter {
     let candidates: PrSummary[];
     try {
       if (opts.handoff && this.deps.refetchHandoffPr) {
-        const { pr, head } = opts.handoff;
+        const { pr, head, expectedBaseSha } = opts.handoff;
+        const currentBase = !!expectedBaseSha && opts.handoff.proof === 'current-base';
         if (!leaseCurrent()) return { acted: false, reason: 'not-lease-holder' };
         let target = await this.deps.refetchHandoffPr(pr);
         for (const backoffMs of [250, 750]) {
@@ -773,8 +925,38 @@ export class GreenPrAutoMerger extends EventEmitter {
           target = await this.deps.refetchHandoffPr(pr);
         }
         if (!leaseCurrent()) return { acted: false, reason: 'not-lease-holder' };
+        let actualMainSha: string | null | undefined;
+        if (currentBase) {
+          // A current-main proof names each failed read on its own (never "stacked"), and a
+          // thrown main read is an unreadable main, not a failed PR read.
+          try { actualMainSha = (await this.deps.readMainHead?.()) ?? null; } catch { actualMainSha = null; } // @silent-fallback-ok: an unreadable live main refuses this hand-off as current-base-main-unreadable
+          if (!leaseCurrent()) return { acted: false, reason: 'not-lease-holder' };
+          const refusal = currentBaseHandoffRefusal(target, pr, expectedBaseSha!, actualMainSha);
+          if (refusal) {
+            this.deps.audit({ kind: 'green-pr-automerge', event: 'current-base-handoff-refused', pr, reason: refusal,
+              expectedBaseSha, actualMainSha, prBaseRefOid: target?.baseRefOid ?? null });
+            this.deps.saveState(state);
+            return { acted: false, reason: refusal };
+          }
+          // The floor can change while the reads are awaited (a settings read failed meanwhile).
+          if (this.currentFloor() !== 'local') {
+            this.deps.audit({ kind: 'green-pr-automerge', event: 'handoff-skipped', pr, reason: 'floor-actions', during: 'handoff-read' });
+            this.deps.saveState(state);
+            return { acted: false, reason: 'floor-actions' };
+          }
+        } else if (expectedBaseSha) {
+          actualMainSha = await this.deps.readMainHead?.();
+        }
+        if (expectedBaseSha && !currentBase && (!target || target.baseRefName !== 'main' || !actualMainSha || actualMainSha !== expectedBaseSha)) {
+          const reason = target && actualMainSha ? 'stacked-base-moved' : 'stacked-base-unreadable';
+          this.deps.audit({ kind: 'green-pr-automerge', event: 'stacked-handoff-refused', pr, reason,
+            expectedBaseSha, actualMainSha: actualMainSha ?? null, prBaseRefOid: target?.baseRefOid ?? null });
+          this.deps.saveState(state);
+          return { acted: false, reason };
+        }
         candidates = target && target.number === pr ? [target] : [];
-        this.deps.audit({ kind: 'green-pr-automerge', event: 'handoff-read', pr, found: candidates.length === 1, mergeable: target?.mergeable });
+        this.deps.audit({ kind: 'green-pr-automerge', event: 'handoff-read', pr, found: candidates.length === 1, mergeable: target?.mergeable,
+          ...(expectedBaseSha ? { expectedBaseSha, actualMainSha: actualMainSha ?? null, prBaseRefOid: target?.baseRefOid ?? null } : {}) });
       } else {
         candidates = await this.deps.listOpenPrs();
         state.lastSuccessfulListAt = this.deps.now();
@@ -790,7 +972,7 @@ export class GreenPrAutoMerger extends EventEmitter {
     }
 
     // Build the candidate set (cheap fields) + the Layer-2 snapshot.
-    const { eligible, snapshotEntries } = await this.gather(candidates, state, floor);
+    const { eligible, snapshotEntries, handoffWait } = await this.gather(candidates, state, floor, opts.handoff?.pr);
     // A direct target is not a discovery snapshot: its absent neighbors were not
     // re-read, so it cannot clear their ownership/red alerts or refresh list state.
     let namespaceMismatch = false;
@@ -835,7 +1017,7 @@ export class GreenPrAutoMerger extends EventEmitter {
         const row = candidates.find((p) => p.number === h.pr);
         const why = !row ? 'not-listed'
           : row.headRefOid !== h.head ? 'head-moved'
-            : (classifyCandidate(row, this.cfg.agentNamespace, { floor, hasRecord: this.recordFor(row), expectedGhLogin: this.cfg.expectedGhLogin }).skip ?? 'waiting');
+            : handoffWait ?? 'waiting';
         this.deps.audit({ kind: 'green-pr-automerge', event: 'handoff-not-eligible', pr: h.pr, head: h.head, reason: why });
         this.deps.saveState(state);
         return { acted: false, reason: `handoff-not-eligible:${why}` };
@@ -848,12 +1030,12 @@ export class GreenPrAutoMerger extends EventEmitter {
       this.deps.audit({ kind: 'green-pr-automerge', event: 'handoff', pr: target.number, head: target.headRefOid });
       let r: ActResult = { acted: false, outcome: null };
       try {
-        r = await this.act(target, state, floor);
+        r = await this.act(target, state, floor, h.expectedBaseSha, h.proof);
         this.deps.saveState(state);
       } finally {
         r.settle?.(); // only an attempt THIS call spawned has a settle: released after the save
       }
-      return { acted: r.acted, reason: r.outcome ?? (r.acted ? 'merged' : 'skipped') };
+      return { acted: r.acted, reason: r.outcome ?? (r.acted ? 'merged' : 'skipped'), ...(r.detail ? { detail: r.detail } : {}) };
     }
 
     // Verify requests (local-verify §2 "Who starts a verify"): under either floor,
@@ -897,10 +1079,12 @@ export class GreenPrAutoMerger extends EventEmitter {
 
   // ---- candidate gathering -----------------------------------------------
 
-  private async gather(prs: PrSummary[], state: GreenPrState, floor: 'local' | 'actions' = 'actions'): Promise<{ eligible: PrSummary[]; snapshotEntries: GreenPrSnapshotEntry[] }> {
+  private async gather(prs: PrSummary[], state: GreenPrState, floor: 'local' | 'actions' = 'actions', handoffPr?: number):
+    Promise<{ eligible: PrSummary[]; snapshotEntries: GreenPrSnapshotEntry[]; handoffWait?: string }> {
     const eligible: PrSummary[] = [];
     const snapshotEntries: GreenPrSnapshotEntry[] = [];
     const nowMs = this.deps.now();
+    let handoffWait: string | undefined;
 
     for (const pr of prs) {
       // Skip an already-armed PR (mergerunner-auto-arm-handoff Blocker 2 — re-arm
@@ -912,6 +1096,7 @@ export class GreenPrAutoMerger extends EventEmitter {
       const localArmed = state.episodes[pr.number]?.armedAt != null;
       const githubArmed = pr.autoMergeArmed === true;
       if (localArmed || githubArmed) {
+        if (pr.number === handoffPr) handoffWait = 'already-armed';
         this.deps.audit({ kind: 'green-pr-automerge', event: 'skipped:already-armed', pr: pr.number, source: localArmed ? 'local-episode' : 'github' });
         snapshotEntries.push({ pr: pr.number, headRefName: pr.headRefName, headRefOid: pr.headRefOid, kind: 'mergeable' });
         continue;
@@ -927,6 +1112,7 @@ export class GreenPrAutoMerger extends EventEmitter {
       if (deb.mem) state.holdMemory[pr.number] = deb.mem; else delete state.holdMemory[pr.number];
 
       if (!verdict.eligible) {
+        if (pr.number === handoffPr) handoffWait = verdict.skip;
         if (verdict.skip === 'held' && deb.transition === 'released') {
           this.deps.audit({ kind: 'green-pr-automerge', event: 'hold-released', pr: pr.number });
         }
@@ -947,11 +1133,15 @@ export class GreenPrAutoMerger extends EventEmitter {
         continue;
       }
       // verdict.eligible but the hold debounce may still hold it back this tick.
-      if (heldNow || !deb.resumeEligible) continue;
+      if (heldNow || !deb.resumeEligible) {
+        if (pr.number === handoffPr) handoffWait = heldNow ? 'held' : 'hold-release-debounce';
+        continue;
+      }
       // This head was refused for want of an independent review: nothing changes until a
       // new head (the committed trace) arrives, so do not spawn safe-merge again for it.
       const prior = state.episodes[pr.number];
       if (prior?.lastOutcome === NEEDS_INDEPENDENT_REVIEW && prior.headRefOid === pr.headRefOid) {
+        if (pr.number === handoffPr) handoffWait = 'needs-independent-review';
         snapshotEntries.push({ pr: pr.number, headRefName: pr.headRefName, headRefOid: pr.headRefOid, kind: 'mergeable' });
         continue;
       }
@@ -968,10 +1158,12 @@ export class GreenPrAutoMerger extends EventEmitter {
         co = { touches: false, files: [], unverifiable: true };
       }
       if (co.unverifiable) {
+        if (pr.number === handoffPr) handoffWait = 'code-owners-unverifiable';
         this.deps.audit({ kind: 'green-pr-automerge', event: 'waiting', class: 'code-owners-unverifiable', pr: pr.number });
         continue;
       }
       if (co.touches && pr.reviewDecision !== 'APPROVED' && co.ownerApproved !== true) {
+        if (pr.number === handoffPr) handoffWait = 'code-owner-review';
         // Waits for the code owner's review on GitHub (GitHub enforces it; this only avoids a refused merge).
         snapshotEntries.push({ pr: pr.number, headRefName: pr.headRefName, headRefOid: pr.headRefOid, kind: 'code-owner-review', title: String(pr.title ?? '').slice(0, 256), ownerFiles: co.files.slice(0, 50) });
         this.deps.audit({ kind: 'green-pr-automerge', event: 'waiting', class: 'code-owner-review', pr: pr.number, files: co.files.slice(0, 10) });
@@ -992,6 +1184,7 @@ export class GreenPrAutoMerger extends EventEmitter {
           rv = { ok: false, unverifiable: true, problem: 'review-read-failed' };
         }
         if (!rv.ok) {
+          if (pr.number === handoffPr) handoffWait = 'needs-independent-review';
           this.deps.audit({ kind: 'green-pr-automerge', event: 'waiting', class: 'needs-independent-review', pr: pr.number, head: pr.headRefOid, problem: rv.problem ?? null });
           continue;
         }
@@ -999,7 +1192,7 @@ export class GreenPrAutoMerger extends EventEmitter {
       eligible.push(pr);
       snapshotEntries.push({ pr: pr.number, headRefName: pr.headRefName, headRefOid: pr.headRefOid, kind: 'mergeable' });
     }
-    return { eligible, snapshotEntries };
+    return { eligible, snapshotEntries, handoffWait };
   }
 
   /**
@@ -1057,7 +1250,8 @@ export class GreenPrAutoMerger extends EventEmitter {
   /**
    * Request a verify for each namespace candidate (not held, not draft,
    * mergeable) with no record for its current (pr, head, base) whose head has
-   * been unchanged for VERIFY_HEAD_STABLE_MS — oldest-ready first. None while
+   * been unchanged for VERIFY_HEAD_STABLE_MS — oldest-ready first, at most
+   * AUTO_VERIFY_REQUESTS_PER_PASS a pass from a finite cycle (nextVerifySlots). None while
    * `main` is not healthy (an unreadable health is not healthy). The service
    * dedupes and caps the queue.
    */
@@ -1102,13 +1296,28 @@ export class GreenPrAutoMerger extends EventEmitter {
       .filter((pr) => !this.recordFor(pr))
       .filter((pr) => nowMs - next[pr.number].firstSeenAt >= VERIFY_HEAD_STABLE_MS)
       .sort((a, b) => (readyAt(a) - readyAt(b)) || (a.number - b.number));
-    for (const pr of ready) {
+    const { picks, cycle, startedCycle } = nextVerifySlots(ready, state.verifyCycle);
+    // Every chosen slot is consumed before its request: a refusal, a queue-full answer or a
+    // throw never puts it back, so the cycle always ends after at most ceil(size / budget) passes.
+    state.verifyCycle = cycle;
+    delete state.verifyRotation;
+    for (const pr of picks) {
       try {
         const r = await lv.requestVerify(pr.number);
         this.deps.audit({ kind: 'green-pr-automerge', event: 'verify-requested', pr: pr.number, head: pr.headRefOid, result: summarize(r) });
-      } catch (e) { /* @silent-fallback-ok: local-verify fail-safe — a failed request is retried next tick */
+      } catch (e) { /* @silent-fallback-ok: local-verify fail-safe — a failed request is retried next cycle */
         this.deps.audit({ kind: 'green-pr-automerge', event: 'verify-request-failed', pr: pr.number, detail: String((e as Error)?.message).slice(0, 200) });
       }
+    }
+    if (ready.length > picks.length) {
+      // Ready heads not requested this pass: still in this cycle, or deferred to the next one.
+      const inCycle = new Set(cycle.map((c) => c.pr));
+      const picked = new Set(picks.map((p) => p.number));
+      this.deps.audit({
+        kind: 'green-pr-automerge', event: 'verify-requests-bounded', ready: ready.length, requested: picks.length,
+        cycleRemaining: cycle.length, nextCycle: ready.filter((p) => !inCycle.has(p.number) && !picked.has(p.number)).length,
+        cycleStarted: startedCycle, budget: AUTO_VERIFY_REQUESTS_PER_PASS,
+      });
     }
   }
 
@@ -1116,7 +1325,8 @@ export class GreenPrAutoMerger extends EventEmitter {
    * One merge attempt for `target`. `acted` = a real, intended terminal action (merged or
    * armed), `outcome` = the classified result or the skip reason (the hand-off's answer).
    */
-  private async act(target: PrSummary, state: GreenPrState, floor: 'local' | 'actions' = 'actions'): Promise<ActResult> {
+  private async act(target: PrSummary, state: GreenPrState, floor: 'local' | 'actions' = 'actions', expectedBaseSha?: string,
+    proof?: HandoffTarget['proof']): Promise<ActResult> {
     const skip = (outcome: string): ActResult => ({ acted: false, outcome });
     // fix-classification §2: a rate limit is the account's, so no PR is attempted until the reset.
     if (state.rateLimitedUntil && this.deps.now() < state.rateLimitedUntil) return skip('deferred:rate-limited');
@@ -1152,7 +1362,16 @@ export class GreenPrAutoMerger extends EventEmitter {
     }
 
     // Re-fetch hold/state immediately before acting (R3 residual window bound).
-    const live = await this.deps.refetchPr(target.number);
+    let live: Awaited<ReturnType<GreenPrAutoMergerDeps['refetchPr']>>;
+    try {
+      live = await this.deps.refetchPr(target.number);
+    } catch (e) {
+      // A current-main hand-off names a thrown pre-attempt PR read as the transient read failure it is.
+      if (proof !== 'current-base') throw e;
+      this.deps.audit({ kind: 'green-pr-automerge', event: 'current-base-handoff-refused', pr: target.number, reason: 'handoff-read-failed', stage: 'pre-act',
+        detail: String((e as Error)?.message).slice(0, 200) });
+      return skip('handoff-read-failed');
+    }
     if (!live) { this.deps.audit({ kind: 'green-pr-automerge', event: 'skipped:vanished', pr: target.number }); return skip('skipped:vanished'); }
     if (live.state !== 'OPEN') { const o = live.state === 'MERGED' ? 'merged-by-other' : 'closed-by-other'; this.recordOutcome(state, target, o); return skip(o); }
     if (live.isDraft || holdReasonOf({ isDraft: live.isDraft, title: live.title, labels: live.labels })) {
@@ -1175,6 +1394,25 @@ export class GreenPrAutoMerger extends EventEmitter {
     if (live.headRefOid !== target.headRefOid) {
       this.deps.audit({ kind: 'green-pr-automerge', event: 'skipped:head-moved', pr: target.number });
       return skip('skipped:head-moved');
+    }
+    if (expectedBaseSha) {
+      let actualMainSha: string | null = null;
+      try { actualMainSha = await this.deps.readMainHead?.() ?? null; } catch { /* @silent-fallback-ok: unreadable live main refuses a proof-bearing handoff */ }
+      const baseMatches = live.baseRefName === 'main' && actualMainSha === expectedBaseSha;
+      const mainHealthy = this.localVerify?.mainHealth() === 'healthy';
+      if (proof === 'current-base' && !baseMatches) {
+        // Still before any merge attempt: an unreadable main stays distinct from a moved one.
+        const reason = live.baseRefName !== 'main' ? 'current-base-pr-not-main'
+          : actualMainSha === null || !/^[0-9a-f]{40}$/i.test(actualMainSha) ? 'current-base-main-unreadable' : 'current-base-moved';
+        this.deps.audit({ kind: 'green-pr-automerge', event: 'current-base-handoff-refused', pr: target.number,
+          reason, expectedBaseSha, actualMainSha, prBaseRefOid: live.baseRefOid ?? null, stage: 'pre-act' });
+        return skip(reason);
+      }
+      if (!baseMatches || !mainHealthy) {
+        this.deps.audit({ kind: 'green-pr-automerge', event: 'stacked-handoff-refused', pr: target.number,
+          reason: !baseMatches ? 'stacked-base-moved' : 'main-not-healthy', expectedBaseSha, actualMainSha, prBaseRefOid: live.baseRefOid ?? null });
+        return skip(!baseMatches ? 'stacked-base-moved' : 'main-not-healthy');
+      }
     }
 
     // In-process single flight, re-checked HERE (the top-of-tick check happened several awaits
@@ -1201,6 +1439,7 @@ export class GreenPrAutoMerger extends EventEmitter {
       // whatever mergeStrategy says (local-verify-merge-authority §2/§3).
       result = await this.deps.runner.run({
         pr: target.number, headRefOid: target.headRefOid, repo: this.cfg.repo,
+        ...(expectedBaseSha ? { expectedBaseSha } : {}),
         ...(floor === 'local' ? { strategy: 'sync' as const } : {}),
       });
     } catch (e) { /* @silent-fallback-ok: green-pr-automerge fail-safe — skip/refuse, never over-merge; safe-merge is the act-time authority */
@@ -1246,7 +1485,7 @@ export class GreenPrAutoMerger extends EventEmitter {
     // — NOT "did the PR merge." Both `merged` (immediate) and `armed`
     // (terminal-success-pending; GitHub now owns the merge, the slot is freed,
     // the episode is stamped armedAt) are real terminal actions → acted:true.
-    return { acted: outcome === 'merged' || outcome === 'armed', outcome };
+    return { acted: outcome === 'merged' || outcome === 'armed', outcome, ...(result.detail ? { detail: result.detail } : {}) };
   }
 
   private recordOutcome(state: GreenPrState, target: PrSummary, outcome: string, armedHead?: string, reasons?: string[]): void {

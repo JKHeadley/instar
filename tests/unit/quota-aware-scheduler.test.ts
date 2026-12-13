@@ -234,3 +234,24 @@ describe('QuotaAwareScheduler — either-window pressure', () => {
     expect(selectAccount([hot], { nowMs: NOW, softThresholdPct: 90 })).toBeNull();
   });
 });
+
+// CMT-3221: a banked reset credit expiring first is the earlier use-by date for urgency.
+describe('QuotaAwareScheduler — banked reset credit urgency', () => {
+  it('urgency follows the credit expiry when it is the earliest date', () => {
+    const late = acct('late', 40, '2026-06-12T00:00:00Z'); // resets in 5d
+    const banked: SubscriptionAccount = {
+      ...late,
+      id: 'banked',
+      lastQuota: { ...late.lastQuota!, resetCredits: { available: 1, expiresAt: ['2026-06-07T06:00:00.000Z'] } }, // expires in 6h
+    };
+    const soon = acct('soon', 40, '2026-06-07T06:00:00Z'); // resets in 6h
+    expect(scoreAccount(banked, NOW)).toBeGreaterThan(scoreAccount(late, NOW));
+    expect(scoreAccount(banked, NOW)).toBeCloseTo(scoreAccount(soon, NOW));
+    // An expired credit adds nothing.
+    const expired: SubscriptionAccount = {
+      ...late,
+      lastQuota: { ...late.lastQuota!, resetCredits: { available: 1, expiresAt: ['2026-06-06T00:00:00.000Z'] } },
+    };
+    expect(scoreAccount(expired, NOW)).toBe(scoreAccount(late, NOW));
+  });
+});

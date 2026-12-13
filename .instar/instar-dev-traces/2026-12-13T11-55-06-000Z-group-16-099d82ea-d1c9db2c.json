@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-16-099d82ea",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-13T11:55:06.000Z",
+  "artifactPath": "upgrades/side-effects/group-16-099d82ea.md",
+  "sideEffectsPath": "upgrades/side-effects/group-16-099d82ea.md",
+  "artifactSha256": "effb5a21ad9027fc18336d1c36ab3a21fe26ef2b797c9f2023f7619f9b91cf4d",
+  "coveredFiles": [
+    "src/data/awareness/local-verify-handoff-read-retry.md",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/StatusReconciler.ts",
+    "src/localVerify/handoffReadRetry.ts",
+    "src/localVerify/localVerifyWiring.ts",
+    "src/monitoring/GreenPrAutoMerger.ts",
+    "tests/e2e/local-verify-lifecycle.test.ts",
+    "tests/integration/local-verify-routes.test.ts",
+    "tests/unit/green-pr-current-base-handoff-reads.test.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "tests/unit/localVerify/StatusReconciler.test.ts",
+    "tests/unit/localVerify/handoffReadRetry.test.ts",
+    "tests/unit/localVerify/mergeLineWiring.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Combined Group 16 tree: one separately reviewed member on main 099d82ea (Group 15 landed as #4665), retaining its own records and reviews.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "carried from the member record: handoff-read-retry adds a bounded self-action, one re-offer per PR/head across causes, at most 16 waiting, each at most 10 minutes, triggered only by a lease-gated status pass."
+  }
+}

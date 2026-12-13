@@ -771,6 +771,7 @@
         "dashboard/console/costs-model.js",
         "dashboard/console/costs.js",
         "dashboard/console/display-identity.js",
+        "dashboard/console/fleet-usage.js",
         "dashboard/console/topic-names.js",
         "dashboard/console/unreachable-model.js",
         "dashboard/console/usage-model.js",

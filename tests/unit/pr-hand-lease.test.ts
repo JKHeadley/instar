@@ -33,6 +33,14 @@ describe('canonicalPushKey', () => {
     expect(canonicalPushKey('GIT_SSH_COMMAND=ssh git push origin foo', cwd)).toBe('branch:refs/heads/foo');
   });
 
+  it('only git\'s push subcommand counts: a git read that names a branch containing "push" derives no key', () => {
+    expect(canonicalPushKey('git log echo/push-x', cwd)).toBeNull();
+    expect(canonicalPushKey('git -C repo log -1 echo/push-lease-x', cwd)).toBeNull();
+    expect(canonicalPushKey("ssh laptop '~/publisher/publish lane echo/push-x h t o'", cwd)).toBeNull();
+    expect(canonicalPushKey('git -C repo push origin foo', cwd)).toBe('branch:refs/heads/foo');
+    expect(canonicalPushKey('git -c core.x=y --no-pager push origin foo', cwd)).toBe('branch:refs/heads/foo');
+  });
+
   it('a non-push git command derives no key (fail-open)', () => {
     expect(canonicalPushKey('git status', cwd)).toBeNull();
     expect(canonicalPushKey('ls -la', cwd)).toBeNull();

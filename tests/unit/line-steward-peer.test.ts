@@ -532,4 +532,23 @@ describe('PeerSteward (Part B)', () => {
     expect(audit.some((a) => a.event === 'steward-waiting' && Array.isArray(a.alarmOnly) && (a.alarmOnly as string[]).includes('node'))).toBe(true);
     expect(applied).toEqual([]);
   });
+
+  it('pool roll: a development build ahead of the lead waits for the lead instead of reinstalling the lead\'s older version', async () => {
+    const DEV = `${LEAD_V}-dev.1794096000.123456789abc`;
+    self = { ...PEER_OLD, instarVersion: DEV }; running = DEV;
+    const s = build();
+    await stabilise(s);
+    expect(await s.tick()).toMatchObject({ acted: false, waiting: 'lead-update-pending' });
+    expect(applied).toEqual([]);
+    expect(pauses).toEqual([]);
+  });
+
+  it('pool roll: a development build BEHIND the lead\'s release is still repaired to the lead\'s version', async () => {
+    const DEV = '1.3.2133-dev.1794096000.123456789abc';
+    self = { ...PEER_OLD, instarVersion: DEV }; running = DEV;
+    const s = build();
+    await stabilise(s);
+    expect(await s.tick()).toMatchObject({ acted: true, action: 'installed-restart-requested' });
+    expect(applied).toEqual([{ version: LEAD_V, episodeId: 'ep-lead-1' }]);
+  });
 });

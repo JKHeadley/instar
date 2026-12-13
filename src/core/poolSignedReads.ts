@@ -19,8 +19,10 @@ import fs from 'node:fs';
  */
 import type { MeshRpcClientResult } from './MeshRpcClient.js';
 
-export type SignedReadKind = 'transcript' | 'list' | 'historyPool' | 'lineEpisodes';
-export const SIGNED_READ_KINDS: readonly SignedReadKind[] = ['transcript', 'list', 'historyPool', 'lineEpisodes'];
+// `accounts` (pool-account-view-signed-read): a machine's own plain GET /subscription-pool over the
+// signed mesh, so the pool account view and the sibling reach read peers without a shared token.
+export type SignedReadKind = 'transcript' | 'list' | 'historyPool' | 'lineEpisodes' | 'accounts';
+export const SIGNED_READ_KINDS: readonly SignedReadKind[] = ['transcript', 'list', 'historyPool', 'lineEpisodes', 'accounts'];
 /** The kinds that HAVE a bearer route to fall back to; `lineEpisodes` never does. */
 export const BEARER_FALLBACK_KINDS: readonly SignedReadKind[] = ['transcript', 'list', 'historyPool'];
 
@@ -48,6 +50,21 @@ export function versionAtLeast(actual: string | null | undefined, minimum: strin
     if (a[i] < b[i]) return false;
   }
   return true;
+}
+
+/**
+ * Whether build `a` is older than build `b`: a lower x.y.z, or the same x.y.z with a lower development
+ * number. For the signed candidates the pool installs (`x.y.z-dev.<run id><3-digit attempt>.<12-char sha>`)
+ * that number grows with every publish.yml run, and a candidate is only ever built for the head of main, so
+ * it orders builds the way main orders commits. A stable release counts as 0, so a development build of a
+ * release is never older than that release. Do not mix in an unsigned `development-release.mjs pack` build
+ * (`-dev.<commit time>.`): its ten-digit number always reads as older than any signed candidate.
+ */
+export function olderBuild(a: string, b: string): boolean {
+  if (!versionAtLeast(a, b)) return true;
+  if (!versionAtLeast(b, a)) return false;
+  const devTime = (v: string): number => Number(/-dev\.(\d+)\./.exec(v)?.[1] ?? 0);
+  return devTime(a) < devTime(b);
 }
 
 /** Whether a signed answer permits the bearer hop for this kind of read. */
@@ -171,6 +188,7 @@ export class SignedReadCapability {
       list: !!m?.get('list') && 'signedAt' in m.get('list')!,
       historyPool: !!m?.get('historyPool') && 'signedAt' in m.get('historyPool')!,
       lineEpisodes: !!m?.get('lineEpisodes') && 'signedAt' in m.get('lineEpisodes')!,
+      accounts: !!m?.get('accounts') && 'signedAt' in m.get('accounts')!,
     };
   }
 

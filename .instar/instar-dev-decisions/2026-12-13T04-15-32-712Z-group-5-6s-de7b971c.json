@@ -1,0 +1,192 @@
+{
+  "ts": "2026-12-13T04:15:32.712Z",
+  "slug": "group-5-6s-de7b971c",
+  "headCommit": "de7b971c2ef3639212a5411dc12741aa51878544",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new route (router.<verb>() added",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": false,
+  "files": 15,
+  "loc": 724,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/lint-alignment-map-counts.mjs",
+      "src/commands/server.ts",
+      "src/core/AutoUpdater.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/ResumeHeartbeat.ts",
+      "src/core/SessionManager.ts",
+      "src/core/SessionRefresh.ts",
+      "src/core/SwapWorkGate.ts",
+      "src/data/awareness/local-verify-rerun-failure.md",
+      "src/data/state-coherence-registry.json",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/localVerifyRoutes.ts",
+      "src/localVerify/recordedFailureRerun.ts",
+      "src/messaging/recipientTranscriptRead.ts",
+      "src/templates/scripts/convergence-check.sh"
+    ],
+    "addedLines": 675,
+    "deletedLines": 49
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "novel",
+    "closure": "n/a",
+    "reason": "a composition of reviewed members; no new loop or self-triggered action"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Combined Groups 5 and 6s: eight separately reviewed members on main de7b971c (a pure re-parent of the tested #4656 tree plus four small fixes), each retaining its own records and reviews.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-13T04-10-40-000Z-group-5-6s-de7b971c-40f37262.json",
+      "hash": "b345beb5e0e0700f9da75e6a099268cf7237a071",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-5-6s-de7b971c.md",
+      "hash": "7de21da49a9d6cd722178625a781b1111feb5761",
+      "stagedHash": "7de21da49a9d6cd722178625a781b1111feb5761"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 31
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 79
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 182
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/lint-alignment-map-counts.mjs",
+        "added": 180,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "1843f304b7fabf6cbb6c5a7d5563f42efcc32b88"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "bf2c411bcfff841f325b134f3ee4a14d91080f7c",
+        "stagedBlob": "7c2bb1c08512592355653680c31d5060ed19f729"
+      },
+      {
+        "path": "src/core/AutoUpdater.ts",
+        "added": 27,
+        "deleted": 8,
+        "baseBlob": "6a7fec3bb8b6bcf839ba85e23d3df9eb326d9610",
+        "stagedBlob": "2a130b4c833cfa1e9ab5ded701acb9de8fcf037f"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "389e96f843350fe539f0a42c668e72e28ae535d9",
+        "stagedBlob": "d983c24660051bfffc7d74d1649fd3489acc7f62"
+      },
+      {
+        "path": "src/core/ResumeHeartbeat.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "1eb4b74b1aaa1cb9d4a801142d34b42b1da805e3",
+        "stagedBlob": "8f5270142487974056799137113c1e9ef5ede096"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 25,
+        "deleted": 2,
+        "baseBlob": "cdc9754b6fd0fed053a92431ae61059dfd690418",
+        "stagedBlob": "728ca1edb5852858c84147edecb44dbd8f7420f2"
+      },
+      {
+        "path": "src/core/SessionRefresh.ts",
+        "added": 13,
+        "deleted": 3,
+        "baseBlob": "0192b1b1cd27cfd1e4a6bcac5620ccdefc3f4539",
+        "stagedBlob": "b7d9eddb429bb3c1d1712da0338e27d78455cba3"
+      },
+      {
+        "path": "src/core/SwapWorkGate.ts",
+        "added": 7,
+        "deleted": 2,
+        "baseBlob": "b3f1ab02e5f88776b3cc1bc8993818c034054d4a",
+        "stagedBlob": "5bdff5d22b1ffd433917e7efd7c68ee7919c4d93"
+      },
+      {
+        "path": "src/data/awareness/local-verify-rerun-failure.md",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "6a56c6906b407f2efe78529d15328798352218a5"
+      },
+      {
+        "path": "src/data/state-coherence-registry.json",
+        "added": 17,
+        "deleted": 0,
+        "baseBlob": "5f0f48e638d3177368ee3a50e39a2d4b7e75232d",
+        "stagedBlob": "2496bff07210dfb834c8443a52af46fed6381845"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 134,
+        "deleted": 8,
+        "baseBlob": "6bed88f514d09120fbff51af822abecbb2e67b5d",
+        "stagedBlob": "25a01c999fa6dc499d25f9f388c0f969f6dda460"
+      },
+      {
+        "path": "src/localVerify/localVerifyRoutes.ts",
+        "added": 18,
+        "deleted": 1,
+        "baseBlob": "2578c904fd7fce8ab6c7e8acfcd71222610facf5",
+        "stagedBlob": "d6669bd5d92cbfe9dcda88d778ce569959124750"
+      },
+      {
+        "path": "src/localVerify/recordedFailureRerun.ts",
+        "added": 222,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "315f43f04bb2cb53448f242ac4005c6740a48fdf"
+      },
+      {
+        "path": "src/messaging/recipientTranscriptRead.ts",
+        "added": 10,
+        "deleted": 1,
+        "baseBlob": "2727be057cfd06f2a527fcc3eb073aba3e5d6dca",
+        "stagedBlob": "522dd411c911d2d23b857e7ea469184dda227dca"
+      },
+      {
+        "path": "src/templates/scripts/convergence-check.sh",
+        "added": 6,
+        "deleted": 20,
+        "baseBlob": "3c9b5f125393b2bde618340d666661d6bf6fde93",
+        "stagedBlob": "d5dd899ba804b8b45e670f32ce01db542a122ea6"
+      }
+    ]
+  }
+}

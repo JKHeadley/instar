@@ -129,7 +129,9 @@ const launchOf = (argv: string[], bin: string) => argv.slice(argv.indexOf(bin));
 /** Normalise the per-spawn values (session ids, names, origin tokens) so two launches compare. */
 const norm = (argv: string[]) => argv.map((a) => a
   .replace(/^(INSTAR_SESSION_ID|INSTAR_ORIGIN_TOKEN|INSTAR_BIND_TOKEN|INSTAR_JOB_FAILURE_FILE)=.*/, '$1=*')
-  .replace(/INSTAR_JOB_COMPLETE_[a-z0-9]+|piece 3: [a-z0-9]+/g, 'X'));
+  .replace(/INSTAR_JOB_COMPLETE_[a-z0-9]+|piece 3: [a-z0-9]+/g, 'X')
+  // CMT-169: each headless launch writes its prompt to a fresh private file (the stdin wrapper's $0).
+  .replace(/instar-prompt-[A-Za-z0-9]+\/prompt\.txt$/, 'instar-prompt-*/prompt.txt'));
 
 describe('Threadline MCP spawn wiring — every SessionManager spawn path', () => {
   let tmpDir: string;

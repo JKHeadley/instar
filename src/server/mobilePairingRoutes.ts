@@ -1,7 +1,7 @@
 import { recordMobileChatServingRefusal } from './mobileChatServingAudit.js';
 import { telegramTopicKnown } from '../messaging/telegramTopicKnown.js';
 import { approverClaimDeviceId, dropApproverClaimFor, mountApproverClaimRoutes } from './mobileApproverClaim.js';
-import { askOwnerToRevokeApprover, isLastOwnerKey } from './mobileApproverRevoke.js';
+import { askOwnerToRevokeApprover, isLastApprover } from './mobileApproverRevoke.js';
 import { mountApproverGrantRoutes } from './mobileApproverGrant.js';
 import { mayApprove } from './mobileApprover.js';
 import { maskInbound } from '../messaging/inboundCredentialMask.js';
@@ -2102,7 +2102,7 @@ export function createMobilePairingRouter(svc: MobilePairingService, deps: Mobil
     // identity-security piece 3a §6: a device that can approve is removed only with the owner's yes in the
     // private chat (a device removing itself excepted). The last one can't be removed until recovery exists.
     if (requestedBy !== id && mayApprove(svc, id)) {
-      if (isLastOwnerKey(svc, id)) { res.status(409).json({ error: 'last-approver', detail: 'This is the only device that can approve changes. Add another one first: removing it would leave nothing able to approve.' }); return; }
+      if (isLastApprover(svc, id)) { res.status(409).json({ error: 'last-approver', detail: 'This is the only device that can approve changes. Add another one first: removing it would leave nothing able to approve.' }); return; }
       const ask = await askOwnerToRevokeApprover(svc, id);
       if (ask.kind === 'sent') { res.status(202).json({ pending: 'pending-owner-confirm', detail: 'This device approves changes, so the owner confirms removing it in their private chat. It keeps working until then.' }); return; }
       if (ask.kind === 'no-private-chat') { res.status(409).json({ error: 'approver-signature-required', detail: 'This device approves changes. Remove it from another device that can approve.' }); return; }

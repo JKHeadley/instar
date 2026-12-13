@@ -31,6 +31,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { SafeFsExecutor } from '../../core/SafeFsExecutor.js';
+import { olderBuild } from '../../core/poolSignedReads.js';
 import type { MachineSigner } from '../../core/AppRecordSignatures.js';
 import type { VerifierAdvertBlock, VerifierComponents } from '../../core/verifierAdvertShape.js';
 import type { ResolvedSelfHealConfig } from './config.js';
@@ -319,7 +320,11 @@ export class PeerSteward {
       if (posture.active.some((r) => r.clearsWhen === 'manual')) return this.waiting('manual-fence', episodeId);
       if (posture.active.some((r) => r.reasonCode === 'qualification')) return this.waiting('qualification', episodeId);
       if (posture.active.some((r) => r.reasonCode === 'memory') || this.d.memoryHold()) return this.waiting('memory', episodeId);
-      if (block.installedVersion && block.installedVersion !== block.instarVersion) {
+      // A development build ahead of the lead is a pool roll in progress (followers first, lead last). Wait
+      // for the lead, bounded like the lead's own pending update, instead of reinstalling the lead's older
+      // version (harm: the roll is undone and this machine restarts twice for nothing).
+      const rollAhead = skew && /-dev\./.test(self.instarVersion) && olderBuild(block.instarVersion, self.instarVersion);
+      if ((block.installedVersion && block.installedVersion !== block.instarVersion) || rollAhead) {
         this.leadUpdatePendingSince ??= this.now();
         if (this.now() - this.leadUpdatePendingSince < c.restartHoldMaxMs) return this.waiting('lead-update-pending', episodeId, { leadInstalled: block.installedVersion });
       } else this.leadUpdatePendingSince = null;

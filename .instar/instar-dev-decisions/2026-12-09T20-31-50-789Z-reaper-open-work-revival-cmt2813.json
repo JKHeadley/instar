@@ -1,0 +1,271 @@
+{
+  "ts": "2026-12-09T20:31:50.789Z",
+  "slug": "reaper-open-work-revival-cmt2813",
+  "headCommit": "82913f0fbb083e385fd7a93b0ab7961eaa8bf135",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter",
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": false,
+  "files": 22,
+  "loc": 3103,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/AppConversationService.ts",
+      "src/core/AutonomousSessions.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/processIdentity.ts",
+      "src/core/readHostKey.ts",
+      "src/core/resumeQueueTopicStopText.ts",
+      "src/data/awareness/resume-queue-topic-stop.md",
+      "src/data/state-coherence-registry.json",
+      "src/messaging/EmergencyStopOutcomeStore.ts",
+      "src/messaging/TelegramAdapter.ts",
+      "src/messaging/shared/emergencyStopUserMessage.ts",
+      "src/monitoring/AutonomousLivenessReconciler.ts",
+      "src/monitoring/ResumeQueue.ts",
+      "src/monitoring/ResumeQueueDrainer.ts",
+      "src/monitoring/operatorStopTopic.ts",
+      "src/monitoring/resumeQueueLateInit.ts",
+      "src/scaffold/templates.ts",
+      "src/server/AgentServer.ts",
+      "src/server/CapabilityIndex.ts",
+      "src/server/routes.ts",
+      "src/testing/selfActionRegistry.ts"
+    ],
+    "addedLines": 2636,
+    "deletedLines": 467
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/self-action-convergence.test.ts",
+      "howCaught": "One full lock attempt per backoff window: RetryBackoff starts at one 60 s tick and doubles to the 15-minute cap, for good; between windows a tick does one lstat and a bounded read, no df or child process. A takeable lock signature acts at once, a present record at most once per 5 minutes. Registered as resume-queue-lock-retry (eternal sentinel, 60 s rate floor) and driven by the ratchet with the real RetryBackoff."
+    },
+    "component": "ResumeQueue"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Tier 2: an owner's emergency stop is scoped to its own conversation (stop-all unchanged), the revival queue's lock carries an HMAC'd hardware key and retries instead of staying disabled, and a disabled queue never writes its state; routes gain read-only fields and 409/503 refusals. Converged spec docs/specs/reaper-open-work-revival-cmt2813.md. Named harm: interrupted work in every conversation never came back after one emergency stop (ten sessions stranded 7 Dec).",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T20-19-34-411Z-reaper-open-work-revival-cmt2813.json",
+      "hash": "6bd05320c8542487e89b6c20494f9092922a5d53",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/reaper-open-work-revival-cmt2813.md",
+      "hash": "3e07ce0081964aeefd7a45332101f208f147a207",
+      "stagedHash": "3e07ce0081964aeefd7a45332101f208f147a207"
+    },
+    "spec": {
+      "path": "docs/specs/reaper-open-work-revival-cmt2813.md",
+      "hash": "5bc297e404cef0c99b446aa82c37f7f0ae35f2be",
+      "stagedHash": "5bc297e404cef0c99b446aa82c37f7f0ae35f2be",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/reaper-open-work-revival-cmt2813-convergence.md",
+        "stagedHash": "8021979402423fbdb4319da348986d7e6900f7ed"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 164
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 165
+      },
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 176
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 289
+      },
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 98
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1071
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 269,
+        "deleted": 45,
+        "baseBlob": "e3426caab93251297c3ebc96244a73d273abab1e",
+        "stagedBlob": "7441885182df5612c693f6206dee2220d30a6490"
+      },
+      {
+        "path": "src/core/AppConversationService.ts",
+        "added": 7,
+        "deleted": 1,
+        "baseBlob": "5e94c636666d0da5a1b62095250e0fc1353b794e",
+        "stagedBlob": "4e7f9e6ae26433bbdf0e557074cd8800b35925d8"
+      },
+      {
+        "path": "src/core/AutonomousSessions.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "b063b8a5df1bed4f6c382b9398ee1ab56d927926",
+        "stagedBlob": "6d737cd1d4934d110db976df5ed9a27b3bf5f59b"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 50,
+        "deleted": 6,
+        "baseBlob": "4cb4dd29f056f993045c06dfa6c96008037e1788",
+        "stagedBlob": "6802d8eec1e4d5be7a01adab254307f112565b19"
+      },
+      {
+        "path": "src/core/processIdentity.ts",
+        "added": 34,
+        "deleted": 0,
+        "baseBlob": "b3731592b64cfe161b0220614c1b1e250dc89b3c",
+        "stagedBlob": "46290e15a28289091aa7c9ef8695b62647d20510"
+      },
+      {
+        "path": "src/core/readHostKey.ts",
+        "added": 118,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "6dc0a8ecf669d2941c2c98f51c9c71c203a46615"
+      },
+      {
+        "path": "src/core/resumeQueueTopicStopText.ts",
+        "added": 32,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "d180e0f4b83aab1b38bffb529fc1941576c9ab5d"
+      },
+      {
+        "path": "src/data/awareness/resume-queue-topic-stop.md",
+        "added": 10,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "2e6f052b50c75fc539b33b4ffab11e33a5ec77e7"
+      },
+      {
+        "path": "src/data/state-coherence-registry.json",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "42d822b50c574518308ae8b6cf0e735958e44c40",
+        "stagedBlob": "5f0f48e638d3177368ee3a50e39a2d4b7e75232d"
+      },
+      {
+        "path": "src/messaging/EmergencyStopOutcomeStore.ts",
+        "added": 21,
+        "deleted": 7,
+        "baseBlob": "346fe1cba046bf467146f0856810aa74e868fdbe",
+        "stagedBlob": "5b407b70ca20ed081c7a52d441748addaab02bd8"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 34,
+        "deleted": 8,
+        "baseBlob": "8a08aff085209643606309fd07fa70e19f76c730",
+        "stagedBlob": "5f4742537ee5ac0f1935dba8d87774c00374565d"
+      },
+      {
+        "path": "src/messaging/shared/emergencyStopUserMessage.ts",
+        "added": 13,
+        "deleted": 2,
+        "baseBlob": "f162cd08fb9dd9ad31221d8e59713fa1bb20aaef",
+        "stagedBlob": "c1afe4dcde3033653a41e9c6980624e394dbc5df"
+      },
+      {
+        "path": "src/monitoring/AutonomousLivenessReconciler.ts",
+        "added": 29,
+        "deleted": 6,
+        "baseBlob": "bdfe820981ee18ab6e4dd34fceb6a5ef747646ef",
+        "stagedBlob": "604941b5119595db4bb357b12d1ec4609769e59f"
+      },
+      {
+        "path": "src/monitoring/ResumeQueue.ts",
+        "added": 1560,
+        "deleted": 349,
+        "baseBlob": "4db3ba67256fcbe474666c1c337cf901ee706cf9",
+        "stagedBlob": "54ab9373952584fb8bd784e27b848d470c282315"
+      },
+      {
+        "path": "src/monitoring/ResumeQueueDrainer.ts",
+        "added": 51,
+        "deleted": 6,
+        "baseBlob": "531c6e3633d708e2d240efddd25275c9c15f87e9",
+        "stagedBlob": "c28114972086fd433fcc35793804aa5b46304bb7"
+      },
+      {
+        "path": "src/monitoring/operatorStopTopic.ts",
+        "added": 70,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "2cc47090eee37b2772dececc9aad93efb94b7a29"
+      },
+      {
+        "path": "src/monitoring/resumeQueueLateInit.ts",
+        "added": 140,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "fc4ca454b37862ca0639062e2179a59a30b6cfb5"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 4,
+        "deleted": 4,
+        "baseBlob": "75b22505a0550c5d2c99ca3f94fe918351f531c9",
+        "stagedBlob": "3a93d4173e348e7a6ae275826980c55f017ee466"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 20,
+        "deleted": 3,
+        "baseBlob": "e091e7e39d07dbbb823e2a930910106eaead5313",
+        "stagedBlob": "19d0bb60f2b1721fc884edd96cb18477bb9c774b"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "d2003a948437617df00971e5ae3ca046cdddfde0",
+        "stagedBlob": "c024896e52b0f20aa06af522a9841036736407e4"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 129,
+        "deleted": 27,
+        "baseBlob": "76c988f6c1854d46e0062c039cc09a95983b4d24",
+        "stagedBlob": "226d73179e5f37bc232c3aba22964ab7f91d95a5"
+      },
+      {
+        "path": "src/testing/selfActionRegistry.ts",
+        "added": 38,
+        "deleted": 0,
+        "baseBlob": "dc3ad008de7864dd590b555813373d30b72cbef8",
+        "stagedBlob": "68d7f60bcb72e14423f31fc8c94a567fa84c984f"
+      }
+    ]
+  }
+}

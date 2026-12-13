@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "pool-account-view-signed-read",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-09T18:01:24.178Z",
+  "artifactPath": "upgrades/side-effects/pool-account-view-signed-read.md",
+  "artifactSha256": "e8e13f3af8960e978e4915d99f9f45e5b24adfa332bd69070e1a3090c893f883",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/MeshRpc.ts",
+    "src/core/meshVerbFenceClass.ts",
+    "src/core/poolSignedReads.ts",
+    "src/server/routes.ts",
+    "tests/integration/pool-reads-signed.test.ts",
+    "tests/unit/signedPoolReads-awareness-migration.test.ts",
+    "upgrades/next/pool-account-view-signed-read.md",
+    "upgrades/side-effects/pool-account-view-signed-read.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Read-only verb joining an existing read-class list; same body the bearer read already returned to the same machines; no write, no token on the signed path, revert-only rollback",
+  "eli16Path": "upgrades/next/pool-account-view-signed-read.md",
+  "sideEffectsPath": "upgrades/side-effects/pool-account-view-signed-read.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

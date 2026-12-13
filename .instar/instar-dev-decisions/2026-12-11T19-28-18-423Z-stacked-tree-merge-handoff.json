@@ -1,0 +1,135 @@
+{
+  "ts": "2026-12-11T19:28:18.423Z",
+  "slug": "stacked-tree-merge-handoff",
+  "headCommit": "e12d602221b04a8c159b3aa199f1342dc26a20fa",
+  "suggestedTier": 2,
+  "declaredTier": null,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 9,
+  "loc": 452,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/safe-merge.mjs",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/localVerifyWiring.ts",
+      "src/localVerify/serviceSeams.ts",
+      "src/monitoring/GreenPrAutoMerger.ts",
+      "src/monitoring/MergeRunner.ts",
+      "src/monitoring/greenPrAutomergeWiring.ts",
+      "src/monitoring/greenPrLogic.ts",
+      "src/monitoring/greenPrOpenPrList.ts"
+    ],
+    "addedLines": 409,
+    "deletedLines": 43
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "missing",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-11T18-39-14-192Z-stacked-tree-merge-handoff-e37adec5.json",
+      "hash": "0fa574af3658c983dfd892dabb2d1a29b18523f6",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/stacked-tree-merge-handoff.md",
+      "hash": "ab860b4dda36c4c9b977ed41cb83a521ead6e510",
+      "stagedHash": "ab860b4dda36c4c9b977ed41cb83a521ead6e510"
+    },
+    "spec": {
+      "path": "docs/specs/local-verify-stacked-tree-handoff.md",
+      "hash": "e2e00b6bf78b0be8c9bd3119d024cbbf60dc9b31",
+      "stagedHash": "e2e00b6bf78b0be8c9bd3119d024cbbf60dc9b31",
+      "staged": true,
+      "convergenceReport": null
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 2360
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/safe-merge.mjs",
+        "added": 59,
+        "deleted": 6,
+        "baseBlob": "f15ea61258a627a90146dc9585fce2684766050d",
+        "stagedBlob": "14890372796a019607ae2a918e2ca50805c5e047"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 274,
+        "deleted": 24,
+        "baseBlob": "a7523e81c37ca78947af51612a03cb69cf5338a1",
+        "stagedBlob": "a287447f9b273fe6925cd016114a61d76a4b7052"
+      },
+      {
+        "path": "src/localVerify/localVerifyWiring.ts",
+        "added": 5,
+        "deleted": 3,
+        "baseBlob": "0526fd5f9cf64a697e31776b92084f529e71ee5c",
+        "stagedBlob": "f3e2ac4bf665c7a13a7a20a36856d391c4971f1e"
+      },
+      {
+        "path": "src/localVerify/serviceSeams.ts",
+        "added": 29,
+        "deleted": 1,
+        "baseBlob": "15a2035880af4e112bc0a16676b1980eca8503cc",
+        "stagedBlob": "6608dc32bdcf3442379ffd8467abd81d8d13c807"
+      },
+      {
+        "path": "src/monitoring/GreenPrAutoMerger.ts",
+        "added": 28,
+        "deleted": 6,
+        "baseBlob": "3198855dd4376085df602798fc804eb91466cab1",
+        "stagedBlob": "d4433c87082ea54963891b0f9d8fc709cc946e46"
+      },
+      {
+        "path": "src/monitoring/MergeRunner.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "3501cda1a5cb1dba10d9536d58fc23dd2a0eb001",
+        "stagedBlob": "0387e1fcd07dbf131b0b950fb499301d180dbd5d"
+      },
+      {
+        "path": "src/monitoring/greenPrAutomergeWiring.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "bd6c0d24829297b9a7d7e22979c9a45f500571fe",
+        "stagedBlob": "97cf2c125ece8bc8c0f49a813e4503cb064f4db7"
+      },
+      {
+        "path": "src/monitoring/greenPrLogic.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "e36ab01f85ebcad6b15268b203d52066f29a76c8",
+        "stagedBlob": "4e40fbf1cf1e253e3156a3487a9dde33875d55e4"
+      },
+      {
+        "path": "src/monitoring/greenPrOpenPrList.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "d1d8b9a6b4d71186ec324980baf24da860d64fa1",
+        "stagedBlob": "429b249cde45ef30b64d1c95ebdbea4a6f8bb91d"
+      }
+    ]
+  }
+}

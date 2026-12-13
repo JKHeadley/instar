@@ -7,7 +7,11 @@
 import type {Server} from 'node:http';
 import request from 'supertest';
 import {afterEach,describe,expect,it,vi} from 'vitest';
-import {setupGraphRuntimeFixture as setup} from '../helpers/conversation-graph-runtime.js';
+import {setupGraphRuntimeFixture} from '../helpers/conversation-graph-runtime.js';
+import {GRAPH_PEER_REQUEST_TIMEOUT_MS} from '../../src/server/ConversationGraphReplicationRuntime.js';
+
+/** These cases are about the production 5 s per-address deadline itself, so they keep it. */
+const setup=()=>setupGraphRuntimeFixture({peerRequestTimeoutMs:GRAPH_PEER_REQUEST_TIMEOUT_MS});
 
 vi.setConfig({testTimeout:120_000});
 const extra:Server[]=[];
@@ -33,6 +37,17 @@ describe('graph peer request offered through two addresses of one machine',()=>{
    await expect(runtime.requestCustodyTransition(peer.machineId,{kind:'proof-request',nonce:'slow'})).resolves.toEqual({received:{kind:'proof-request',nonce:'slow'},runs:1});
   }finally{spy.mockRestore();}
   expect(bodies).toHaveLength(2);expect(bodies[0]).toBe(bodies[1]);expect(runs).toBe(1);
+ });
+
+ it('with the fixture deadline, a peer slower than 5 s answers on the first address: a loaded test machine is not an unavailable peer',async()=>{
+  const fixture=await setupGraphRuntimeFixture();const {runtime,peer}=fixture;
+  const urls=await secondAddress(fixture);expect(urls).toHaveLength(2);
+  let runs=0;peer.setCustodyTransitionHandler(async payload=>{runs++;await new Promise(resolve=>setTimeout(resolve,6500));return {received:payload,runs};}); // fixed-wait-ok: the simulated peer itself answers in 6.5 s, past the 5 s production deadline; the test awaits the answer, never a clock
+  const bodies:string[]=[];const real=globalThis.fetch;const spy=vi.spyOn(globalThis,'fetch').mockImplementation(async(input,init)=>{if(String(input).includes('/replicate'))bodies.push(String(init?.body));return real(input as never,init);});
+  try{
+   await expect(runtime.requestCustodyTransition(peer.machineId,{kind:'proof-request',nonce:'loaded'})).resolves.toEqual({received:{kind:'proof-request',nonce:'loaded'},runs:1});
+  }finally{spy.mockRestore();}
+  expect(bodies).toHaveLength(1);expect(runs).toBe(1);
  });
 
  it('still refuses a request id reused with different bytes, and an exact late repeat gets the same signed answer',async()=>{

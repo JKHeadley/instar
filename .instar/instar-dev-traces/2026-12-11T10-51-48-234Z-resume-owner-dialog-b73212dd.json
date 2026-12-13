@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "resume-owner-dialog",
+  "sessionId": "53a46c00-0e90-438e-bb03-ae4a75145a3f",
+  "timestamp": "2026-12-11T10:51:48.234Z",
+  "artifactPath": "upgrades/side-effects/resume-owner-dialog.md",
+  "artifactSha256": "c747140b2c1a11337ddde00cf35b90b41369d059838b699561274e41078976ce",
+  "coveredFiles": [
+    "specs/provider-portability/06-state-detector-registry.md",
+    "src/core/SessionManager.ts",
+    "src/core/accountOwnerDialog.ts",
+    "src/core/claudeReadinessProbe.ts",
+    "tests/unit/account-owner-dialog.test.ts",
+    "tests/unit/session-manager-account-owner-dialog.test.ts",
+    "upgrades/next/resume-owner-dialog.md",
+    "upgrades/side-effects/resume-owner-dialog.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tier 1: every Claude account move that resumed a conversation died through Claude Code's 'session belongs to another account' dialog: the pane read as ready and the first message's Enter chose the default Exit (reproduced live on the Studio, 11 Dec). Both dialogs now read as menus; Copy-and-continue then Continue are chosen by their words with focus verified by re-capture before each Enter; anything unrecognised sends nothing and is reported. Live check of the dialog sequence on a throwaway resume; two non-author reviews CONCUR 01:18 and 01:27. No credential.",
+  "eli16Path": "upgrades/next/resume-owner-dialog.md",
+  "sideEffectsPath": "upgrades/side-effects/resume-owner-dialog.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

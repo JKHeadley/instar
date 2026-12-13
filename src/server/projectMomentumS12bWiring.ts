@@ -16,6 +16,7 @@
 import { maskIdentity, type HeldAccessReaders, type InventoryItem, type MachineListing } from '../core/MomentumHeldAccess.js';
 import type { Recipient } from '../core/MomentumOwnerFixService.js';
 import type { SourceReading } from '../core/MomentumWaitCheck.js';
+import { isPeerUrlAllowedForCredentials, type PeerEndpointSelection } from './peerUrlGuard.js';
 
 export interface S12bRuntimeDeps {
   inventoryReaders: HeldAccessReaders;
@@ -37,7 +38,8 @@ export interface S12bServerHandles {
   /** Every pool machine (this one included), with its last known URL and when it joined, when known. */
   poolMachines: () => Array<{ machineId: string; lastKnownUrl?: string | null; joinedAt?: number | null }>;
   /** Peer URLs the pool reaches now (the sibling-machine path). */
-  peerUrls: () => Array<{ machineId: string; url: string }>;
+  peerUrls: () => Array<{ machineId: string } & PeerEndpointSelection>;
+  peerUrlAllowlist?: readonly string[];
   /** The Chief of Staff conversation (by role), or null when this agent has none. */
   chiefOfStaffConversation: () => string | null;
   /** The operator-facing conversation (the fallback recipient). */
@@ -57,7 +59,7 @@ const service = (s: unknown): string | null => { const t = String(s ?? '').trim(
 
 async function getJson(fetchImpl: typeof fetch, url: string, token: string, timeoutMs = 5_000): Promise<unknown | null> {
   try {
-    const r = await fetchImpl(url, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(timeoutMs) });
+    const r = await fetchImpl(url, { headers: { Authorization: `Bearer ${token}` }, redirect: 'manual', signal: AbortSignal.timeout(timeoutMs) });
     if (!r.ok) return null;
     return await r.json();
   } catch { return null; } // @silent-fallback-ok: an unreadable source is null; the inventory then reads incomplete, never "nothing held"
@@ -74,6 +76,10 @@ function accountsToItems(body: unknown, machineId: string): InventoryItem[] | nu
 export function buildS12bDeps(h: S12bServerHandles): S12bRuntimeDeps {
   const f = h.fetchImpl ?? fetch;
   const local = `http://127.0.0.1:${h.port}`;
+  const peerUrl = (selected?: PeerEndpointSelection, lastKnownUrl?: string | null): string | null => {
+    const peer = selected ?? (lastKnownUrl ? { url: lastKnownUrl, kind: 'last-known-url' as const } : null);
+    return peer && isPeerUrlAllowedForCredentials(peer, h.peerUrlAllowlist).ok ? peer.url : null;
+  };
   const resolveConversation = async (conversationKey: string): Promise<Recipient | null> => {
     const m = /^telegram:(\d+)$/.exec(conversationKey);
     const topic = m ? Number(m[1]) : null;
@@ -95,12 +101,12 @@ export function buildS12bDeps(h: S12bServerHandles): S12bRuntimeDeps {
     inventoryReaders: {
       profileListings: async () => {
         const out: MachineListing[] = [];
-        const peers = new Map(h.peerUrls().map((p) => [p.machineId, p.url]));
+        const peers = new Map(h.peerUrls().map((p) => [p.machineId, p]));
         const machines = h.poolMachines();
         const ids = new Set([h.selfMachineId, ...machines.map((m) => m.machineId)]);
         for (const id of ids) {
           const meta = machines.find((m) => m.machineId === id);
-          const url = id === h.selfMachineId ? local : (peers.get(id) ?? meta?.lastKnownUrl ?? null);
+          const url = id === h.selfMachineId ? local : peerUrl(peers.get(id), meta?.lastKnownUrl);
           const body = url ? await getJson(f, `${url}/playwright-profiles?view=accounts`, h.authToken) : null;
           const items = body ? accountsToItems(body, id) : null;
           out.push({ machineId: id, ok: items !== null, items: items ?? [], joinedAt: meta?.joinedAt ?? null });
@@ -151,7 +157,8 @@ export function buildS12bDeps(h: S12bServerHandles): S12bRuntimeDeps {
       if (!to) return { sent: false, reason: 'no-session' };
       // S6: a wake for another machine's session goes out only when that machine has Project Momentum switched on.
       if (to.machineId !== h.selfMachineId) {
-        const url = new Map(h.peerUrls().map((p) => [p.machineId, p.url])).get(to.machineId) ?? h.poolMachines().find((x) => x.machineId === to.machineId)?.lastKnownUrl ?? null;
+        const url = peerUrl(h.peerUrls().find((p) => p.machineId === to.machineId),
+          h.poolMachines().find((machine) => machine.machineId === to.machineId)?.lastKnownUrl);
         const on = url ? await getJson(f, `${url}/work/projects/momentum/enrolled`, h.authToken) as { enabled?: unknown } | null : null;
         if (!on || on.enabled !== true) return { sent: false, reason: 'remote-momentum-off' };
       }

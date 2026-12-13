@@ -1,0 +1,94 @@
+{
+  "ts": "2026-12-12T03:02:51.070Z",
+  "slug": "codex-idle-helper-busy",
+  "headCommit": "1b0ecfc6156c8d20e8d85ae7991863c7986c394b",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 52,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/SessionManager.ts",
+      "src/core/baselineProcessPatterns.ts"
+    ],
+    "addedLines": 47,
+    "deletedLines": 5
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No self-action: no loop, retry, restart or notify path added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Tier 1: an idle Codex session read as busy because Codex's resident helper process (codex-code-mode-host) was counted as work, so the account-swap route refused every move with session-busy and a Codex session on a walled account could never be rescued. The fix is scoped to the swap work gate only: a separate resident-helper pattern list, an optional extra-baseline argument on the process check, and a flag on checkSessionWorkState that only the SwapWorkGate wiring passes. The shared idle-process list is unchanged because the wake reaper, the rebalance and move gates and other readers would otherwise newly close or move idle Codex sessions (consumer-by-consumer analysis in the side-effects file). In-flight Codex work still reads busy via the pane footer, tool shells and helper children. Unit tests on both sides of the boundary and on the wiring; non-author CONCUR recorded. No credential.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-12T03-00-08-855Z-codex-idle-helper-busy-f5968fdb.json",
+      "hash": "def4c8081d8a3d5e1161dd42f238fad839d57f72",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/codex-idle-helper-busy.md",
+      "hash": "8a34c5549ba051136d04216bb3db46aeaa7b02e1",
+      "stagedHash": "8a34c5549ba051136d04216bb3db46aeaa7b02e1"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 110
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 396
+      },
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 207
+      },
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 1132
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "71f6299336e9e3260a3e59a6552e0d2501b2b4ba",
+        "stagedBlob": "6f378fd8dccbfcf37f02b4bd568d4d90fb2c7595"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 18,
+        "deleted": 4,
+        "baseBlob": "e972734905c34f659b93ce9449d7be72e5fa6b69",
+        "stagedBlob": "22e43ed85161533b163c9938e3ef7bebe833e17d"
+      },
+      {
+        "path": "src/core/baselineProcessPatterns.ts",
+        "added": 25,
+        "deleted": 0,
+        "baseBlob": "db7f918f7efb65077df93213b5e0f55c8892069b",
+        "stagedBlob": "070302b508225476e9f23bbd15941666a4abe7fa"
+      }
+    ]
+  }
+}

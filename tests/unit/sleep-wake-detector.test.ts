@@ -31,14 +31,14 @@ describe('SleepWakeDetector', () => {
 
     // First tick — normal (no drift)
     realNow += 60;
-    await new Promise(r => setTimeout(r, 60));
+    await new Promise(r => setTimeout(r, 60)); // fixed-wait-ok: allow a normal real timer tick before simulating wake drift
 
     // Second tick — simulate a wake (large time jump)
     realNow += 5000; // 5 second sleep
 
     const event = await Promise.race([
       wakePromise,
-      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 500)),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 500)), // fixed-wait-ok: bound the wake-event promise with a timeout
     ]);
 
     expect(event).toHaveProperty('sleepDurationSeconds');
@@ -57,7 +57,7 @@ describe('SleepWakeDetector', () => {
     detector.start();
 
     // Wait for a few normal ticks
-    await new Promise(r => setTimeout(r, 200));
+    await new Promise(r => setTimeout(r, 200)); // fixed-wait-ok: observe no wake across normal timer ticks
 
     expect(wakeSpy).not.toHaveBeenCalled();
   });
@@ -71,7 +71,7 @@ describe('SleepWakeDetector', () => {
     detector.on('wake', wakeSpy);
     detector.start();
     detector.stop();
-    await new Promise(r => setTimeout(r, 200));
+    await new Promise(r => setTimeout(r, 200)); // fixed-wait-ok: observe no wake after stopping the detector
     expect(wakeSpy).not.toHaveBeenCalled();
   });
 
@@ -104,7 +104,7 @@ describe('SleepWakeDetector', () => {
 
     // Simulate 10s of jitter (well under 15s threshold)
     realNow += 10_000;
-    await new Promise(r => setTimeout(r, 100));
+    await new Promise(r => setTimeout(r, 100)); // fixed-wait-ok: observe no wake for sub-threshold simulated jitter
 
     expect(wakeSpy).not.toHaveBeenCalled();
   });

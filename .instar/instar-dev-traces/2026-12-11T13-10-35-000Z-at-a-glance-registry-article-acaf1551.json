@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "at-a-glance-registry-article",
+  "sessionId": "b1964323-714d-45ba-8894-ff4714c9e2f3",
+  "timestamp": "2026-12-11T13:10:35.000Z",
+  "artifactPath": "upgrades/side-effects/at-a-glance-registry-article.md",
+  "artifactSha256": "acaf15515e23bac739444cb81f5521b61644be45d7c7e8d5426c908c2ffe892f",
+  "sideEffectsPath": "upgrades/side-effects/at-a-glance-registry-article.md",
+  "eli16Path": "upgrades/eli16/at-a-glance-registry-article.md",
+  "coveredFiles": [
+    "docs/STANDARDS-REGISTRY.md",
+    "docs/audits/at-a-glance-interaction-family-audit-2026-12-11.json",
+    "docs/specs/reports/at-a-glance-interaction-family-review-2026-12-11.md",
+    "docs/standards-registry-area-audits.json",
+    "src/scaffold/templates.ts",
+    "tests/unit/standards-coverage-ratchet.test.ts",
+    "upgrades/eli16/at-a-glance-registry-article.md",
+    "upgrades/next/at-a-glance-registry-article.md",
+    "upgrades/side-effects/at-a-glance-registry-article.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Registry text and paperwork plus one header comment in a source file; no behaviour changes. Ordered by the Chief (658a7ec1) on the operator's word of 2026-12-11 00:03 PT, registry yes. Reviewer: a non-author helper of the authoring session read the final tree and concurred; its five required fixes were applied before this trace was written. Refreshed after the tree was moved onto main c5b30640 (fast-forward of the base only; the nine-path change is byte-identical to the reviewed one, patch compared before and after; registry checks re-run clean).",
+  "secondPass": true,
+  "reviewerConcurred": true
+}

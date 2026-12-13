@@ -335,6 +335,9 @@ describe('C.2/C.3: markerCurrent and the adoption decision (pure)', () => {
 
 describe('E: progress judgment (pure)', () => {
   const lanes = LOCAL_VERIFY_DEADLINES.lanes;
+  it('gives the unit lane a bounded 60-minute hang limit', () => {
+    expect(lanes.unit).toBe(60 * MIN);
+  });
   const prog = (over: Partial<PeerProgress> = {}): PeerProgress => ({ finishedFiles: 40, lastFinishedAt: T0 + 59 * MIN, running: [{ file: 'tests/integration/a.test.ts', seconds: 30, lane: 'integration', recordedMs: 5 * MIN }], slowdown: 1, ...over });
   it('stallMs: twice the longest recorded running file, times the slowdown; a file with no history uses its lane deadline', () => {
     expect(stallWindowMs(prog(), lanes)).toBe(10 * MIN);

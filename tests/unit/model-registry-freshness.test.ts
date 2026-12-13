@@ -61,11 +61,19 @@ describe('STALENESS tooth', () => {
     expect(r.findings.filter((f: string) => f.startsWith('STALENESS'))).toHaveLength(0);
   });
 
-  it('fails LOUDLY when lastReviewedAt is older than the window', () => {
-    const r = run({ ...freshManifest, lastReviewedAt: '2026-01-01' });
-    const stale = r.findings.filter((f: string) => f.startsWith('STALENESS'));
+  it('warns LOUDLY, but never gates, when lastReviewedAt is older than the window (a calendar day must not turn main red)', () => {
+    const manifestPath = writeManifest(root, { ...freshManifest, enforcement: 'strict', lastReviewedAt: '2026-01-01' });
+    const r = checkModelRegistryFreshness({ manifestPath, repoRoot: root, now: NOW, forceStrict: false });
+    expect(r.findings.filter((f: string) => f.startsWith('STALENESS'))).toHaveLength(0);
+    const stale = r.warnings.filter((w: string) => w.startsWith('STALENESS'));
     expect(stale).toHaveLength(1);
     expect(stale[0]).toContain('exceeds the 45d window');
+  });
+
+  it('warns a week before the review lapses', () => {
+    const r = run({ ...freshManifest, lastReviewedAt: '2026-05-25' }); // 39d before NOW, window 45d
+    expect(r.warnings.some((w: string) => w.startsWith('STALENESS') && w.includes('lapses in 6d'))).toBe(true);
+    expect(r.findings.filter((f: string) => f.startsWith('STALENESS'))).toHaveLength(0);
   });
 
   it('fails when lastReviewedAt is missing/unparseable', () => {

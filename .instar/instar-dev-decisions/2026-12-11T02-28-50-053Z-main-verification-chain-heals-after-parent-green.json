@@ -1,0 +1,74 @@
+{
+  "ts": "2026-12-11T02:28:50.053Z",
+  "slug": "main-verification-chain-heals-after-parent-green",
+  "headCommit": "ae87f8a24e1f5087203dfb237fd41fae9db3f470",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 66,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts"
+    ],
+    "addedLines": 64,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A small reversible scheduling correction; existing signed proof gates remain unchanged and the correction is fully reverted by reverting this change.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-11T02-28-34-081Z-main-verification-chain-heals-after-parent-green-ef3d88c2.json",
+      "hash": "1a22e528d7fec0a7ce261cb7456577afb219f641",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/main-verification-chain-heals-after-parent-green.md",
+      "hash": "518fe7e844f6f0bbd4972210dcd1b827e90f59a2",
+      "stagedHash": "518fe7e844f6f0bbd4972210dcd1b827e90f59a2"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 355
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 364
+      },
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": {
+        "present": true,
+        "chars": 208
+      },
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 372
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 64,
+        "deleted": 2,
+        "baseBlob": "12d928f68482bab5d85cb0fc22357a669aa09a4a",
+        "stagedBlob": "6428665846532dcc10d50b4bbe7bd8f57656a3d1"
+      }
+    ]
+  }
+}

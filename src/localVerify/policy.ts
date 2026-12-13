@@ -31,9 +31,8 @@ export const LOCAL_VERIFY_DEADLINES: Readonly<LocalVerifyDeadlines> = Object.fre
   fetchMs: 5 * MIN,
   npmCiMs: 10 * MIN,
   buildLintMs: 15 * MIN,
-  // Hang limits, not speed targets: about twice the measured normal (2026-11-12: the unit lane
-  // had grown to ~19 of its 20 min and the limit was killing healthy runs).
-  lanes: Object.freeze({ unit: 40 * MIN, integration: 45 * MIN, e2e: 60 * MIN }),
+  // Hang limits, not speed targets: the two-worker unit lane measured about 43 minutes on 2026-12-10.
+  lanes: Object.freeze({ unit: 60 * MIN, integration: 45 * MIN, e2e: 60 * MIN }),
   totalActiveMs: 120 * MIN,
   gitStepMs: 2 * MIN,
 });
@@ -55,9 +54,20 @@ export const LOCAL_VERIFY_LIMITS = Object.freeze({
    * problem is 1..N failed files re-runs exactly those files, one at a time: once, or
    * `isolationRerunImportRelatedPasses` times for an import-related file whose failed tests
    * `main` has shown flaky (spec local-verify-import-related-rerun.md). More than N failed
-   * files is a real break (no re-run). N is also the cap across a whole verify; it counts files.
+   * files is a real break (no re-run). The cap across a whole verify is `isolationRerunBudget`.
+   * N equals that budget (was 3): one shared cause, such as a loaded machine, hits several files
+   * at once, and a cap of 3 refused exactly that case (Studio main a53ed93f, 12 Dec 2026: five
+   * integration files, none re-run; Chief 12:02). A real break still fails, because a file clears
+   * only by passing alone, and the whole-verify budget still bounds the cost.
    */
-  isolationRerunMaxFiles: 3,
+  isolationRerunMaxFiles: 6,
+  /**
+   * The alone re-run budget shared by every lane of one verify. It counts FILES: a named retry
+   * of one file costs 1 however many of its tests failed. Was 3, shared with the per-lane cap
+   * above: on main adc2966c (2026-12-10) one unit file's 3 failed tests spent it all and three
+   * integration files that failed on timing got no re-run, so main was red (Chief 53556791).
+   */
+  isolationRerunBudget: 6,
   /** Consecutive solo passes, each by name, that clear an import-related file with main evidence. */
   isolationRerunImportRelatedPasses: 3,
   /**

@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "quarantine-group-6",
+  "sessionId": "a0545cf2-4c64-4dfb-9c8e-7b0f295f6d7f",
+  "timestamp": "2026-12-11T15:14:21.000Z",
+  "artifactPath": "upgrades/side-effects/quarantine-group-6.md",
+  "artifactSha256": "f90718a57396e937d0a1f1c46e07c034423b51225ce074118faa21ec8bb53ad3",
+  "coveredFiles": [
+    "tests/e2e/threadline/pairing-invite-production-path.test.ts",
+    "tests/helpers/npmPackJson.ts",
+    "tests/integration/npm-pack-json-helper.test.ts",
+    "upgrades/next/quarantine-group-5.md",
+    "upgrades/next/quarantine-group-6.md",
+    "upgrades/side-effects/quarantine-group-5.md",
+    "upgrades/side-effects/quarantine-group-6.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer echo-scaling-the-test-line CONCUR 80eb4ac3-4212-432d-b9f9-a9f9d50ec67e Refreshed 11 Dec 15:14Z on main 8b25bb5f, records only: the patch is byte-identical to the screened, concurred tree 0f9711ff (empty patch diff), so echo-scaling-the-test-line CONCUR 80eb4ac3-4212-432d-b9f9-a9f9d50ec67e carries under Chief ac7e7261.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

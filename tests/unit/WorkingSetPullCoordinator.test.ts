@@ -14,6 +14,7 @@
  * cleared); reflex rate limit + coalescing; pressure defer leaves the op-key
  * unrecorded (re-triggerable).
  */
+import { waitFor } from '../helpers/setup.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -145,13 +146,13 @@ describe('WorkingSetPullCoordinator — trigger gating (§3.3)', () => {
     writeRunStream('peers', PEER_A, [runEntry(PEER_A, 1, 10, '2026-06-06T00:00:01.000Z')]);
     const first = makeCoordinator({});
     first.coord.onTopicAccepted(10);
-    await new Promise((r) => setTimeout(r, 50)); // let the async trigger run
+    await waitFor(() => first.pulls.length === 1, 3000);
     expect(first.pulls).toEqual([`${PEER_A}:10`]);
 
     // "Restart": a NEW instance over the same stateDir — same (topic, epoch).
     const second = makeCoordinator({});
     second.coord.onTopicAccepted(10);
-    await new Promise((r) => setTimeout(r, 50));
+    await new Promise((r) => setTimeout(r, 50)); // fixed-wait-ok: observe no pull after durable deduplication
     expect(second.pulls).toEqual([]); // deduped from the durable window
   });
 
@@ -160,12 +161,12 @@ describe('WorkingSetPullCoordinator — trigger gating (§3.3)', () => {
     const opts: MakeOpts = { pressure: true };
     const { coord, pulls } = makeCoordinator(opts);
     coord.onTopicAccepted(10);
-    await new Promise((r) => setTimeout(r, 50));
+    await new Promise((r) => setTimeout(r, 50)); // fixed-wait-ok: observe no pull under pressure
     expect(pulls).toEqual([]);
     // Pressure clears → the SAME (topic,epoch) fires (op-key was not burned).
     opts.pressure = false;
     coord.onTopicAccepted(10);
-    await new Promise((r) => setTimeout(r, 50));
+    await waitFor(() => pulls.length === 1, 3000);
     expect(pulls).toEqual([`${PEER_A}:10`]);
   });
 
@@ -194,7 +195,7 @@ describe('WorkingSetPullCoordinator — trigger gating (§3.3)', () => {
     );
     const { coord, pulls } = makeCoordinator({});
     coord.onTopicAccepted(10);
-    await new Promise((r) => setTimeout(r, 50));
+    await new Promise((r) => setTimeout(r, 50)); // fixed-wait-ok: observe no pull for a cleared topic
     expect(pulls).toEqual([]);
   });
 });
@@ -273,7 +274,7 @@ describe('WorkingSetPullCoordinator — staggered drain (§3.4)', () => {
     });
 
     coord.onPeerRecorded(PEER_A);
-    await new Promise((r) => setTimeout(r, 100));
+    await waitFor(async () => order.length === 2 && (await ledger.all()).length === 0, 3000);
     // Most-recent-epoch-first: topic 1 (epoch 5) before topic 2 (epoch 3);
     // topic 3 cleared (not owner), never pulled.
     expect(order).toEqual(['pull:1', 'pull:2']);

@@ -32,6 +32,7 @@
  *  on purpose: `last-known-url` is not a rope. */
 import { isPeerUrlAllowedForCredentials, type PeerEndpointSelection } from './peerUrlGuard.js';
 import { isPeerBooting } from './BootReadiness.js';
+import { isAuthRefusal, peerAuthRefusals } from '../core/peerAuthRefusals.js';
 
 export type RopeKind = 'tailscale' | 'lan' | 'cloudflare';
 
@@ -131,7 +132,7 @@ export async function poolPeerFetch(
         void res.body?.cancel().catch(() => {});
         throw new PoolPeerBootingError(peer.machineId);
       }
-      if (!edge) { void lastEdge?.body?.cancel().catch(() => {}); return res; }
+      if (!edge) { void lastEdge?.body?.cancel().catch(() => {}); await noteAuthOutcome(peer.machineId, init, res); return res; }
       void lastEdge?.body?.cancel().catch(() => {});
       lastEdge = res;
     } catch (err) {
@@ -147,6 +148,32 @@ export async function poolPeerFetch(
   }
   if (lastEdge) return lastEdge;
   throw lastError;
+}
+
+/** Whether the request carried a Bearer credential (only those say anything about trust). */
+function carriesBearer(init: Parameters<typeof fetch>[1] | undefined): boolean {
+  try {
+    const v = new Headers(init?.headers as ConstructorParameters<typeof Headers>[0]).get('authorization');
+    return typeof v === 'string' && v.startsWith('Bearer ');
+  } catch { return false; /* @silent-fallback-ok — unreadable headers record nothing */ }
+}
+
+/**
+ * Record the auth outcome of an authenticated call that got a real reply: 2xx
+ * clears a refusal, an auth-middleware refusal (401, or 403 bad token / agent-id
+ * mismatch) marks the peer refused so placement skips it. Any other status says
+ * nothing about the credentials and records nothing. Reads a CLONE of the body,
+ * only for 401/403, so the caller's Response is untouched. Never throws.
+ */
+async function noteAuthOutcome(machineId: string, init: Parameters<typeof fetch>[1] | undefined, res: Response): Promise<void> {
+  try {
+    if (!carriesBearer(init)) return;
+    if (res.status >= 200 && res.status < 300) { peerAuthRefusals.recordAccepted(machineId); return; }
+    if (res.status !== 401 && res.status !== 403) return;
+    let body: unknown = null;
+    try { body = await res.clone().json(); } catch { body = null; /* @silent-fallback-ok — a 403 without a readable body is not counted as an auth refusal */ }
+    if (isAuthRefusal(res.status, body)) peerAuthRefusals.recordRefused(machineId, res.status);
+  } catch { /* @silent-fallback-ok — recording is observational; the caller's reply is returned unchanged */ }
 }
 
 // E2E-PAIRING: EXEMPT — no route added or changed; this is the dial helper under the existing pool routes, covered by unit tests.

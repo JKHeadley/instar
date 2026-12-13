@@ -12,6 +12,10 @@ import {
   GreenPrAutoMerger,
   freshState,
   VERIFY_HEAD_STABLE_MS,
+  AUTO_VERIFY_REQUESTS_PER_PASS,
+  VERIFY_CYCLE_MAX,
+  nextVerifySlots,
+  parseVerifyCycle,
   type GreenPrAutoMergerDeps,
   type GreenPrState,
   type LocalVerifyHook,
@@ -45,6 +49,7 @@ function harness(prs: PrSummary[], policy: { reviewsRequired: boolean; lastPushA
     holdsLease: () => true,
     leaseEpoch: () => 1,
     listOpenPrs: async () => prs,
+    readMainHead: async () => 'a'.repeat(40),
     ...(policy === 'absent' ? {} : { rulesetReviewPolicy: async () => { if (policy === 'throw') throw new Error('ruleset unreadable'); return policy; } }),
     codeOwnedPaths: async () => ({ touches: false, files: [], unverifiable: false }),
     refetchPr: async (n) => {
@@ -474,6 +479,56 @@ describe('merge line hand-off (CMT-980): tick({ handoff })', () => {
     expect(h.runCalls).toEqual([expect.objectContaining({ pr: 3714, headRefOid: 'sha3714', strategy: 'sync' })]);
   });
 
+  it('uses live main rather than stale PR base metadata and refuses moved base or unhealthy main', async () => {
+    const expectedBaseSha = 'a'.repeat(40);
+    const target = pr({ number: 3715, headRefOid: 'sha3715', headRefName: 'echo/stacked-followup',
+      baseRefName: 'main', baseRefOid: 'c'.repeat(40), authorLogin: 'echo-bot', isCrossRepository: false });
+    const h = harness([]);
+    h.deps.refetchHandoffPr = async () => target;
+    h.deps.refetchPr = async () => ({ title: target.title, labels: [], isDraft: false, headRefOid: target.headRefOid,
+      baseRefName: 'main', baseRefOid: expectedBaseSha, state: 'OPEN' });
+    const w = new GreenPrAutoMerger(h.deps, cfg);
+    w.attachLocalVerify(hook({ records: new Set(['3715:sha3715:main']) }).lv);
+    expect(await w.tick({ handoff: { pr: 3715, head: 'sha3715', expectedBaseSha } })).toEqual({ acted: true, reason: 'merged' });
+    expect(h.runCalls[0]).toMatchObject({ expectedBaseSha });
+
+    const moved = harness([]);
+    moved.deps.refetchHandoffPr = async () => target;
+    moved.deps.readMainHead = async () => 'b'.repeat(40);
+    moved.deps.refetchPr = async () => ({ title: target.title, labels: [], isDraft: false, headRefOid: target.headRefOid,
+      baseRefName: 'main', baseRefOid: 'b'.repeat(40), state: 'OPEN' });
+    const movedWatcher = new GreenPrAutoMerger(moved.deps, cfg);
+    movedWatcher.attachLocalVerify(hook({ records: new Set(['3715:sha3715:main']) }).lv);
+    expect(await movedWatcher.tick({ handoff: { pr: 3715, head: 'sha3715', expectedBaseSha } })).toEqual({ acted: false, reason: 'stacked-base-moved' });
+    expect(moved.runCalls).toHaveLength(0);
+
+    const red = harness([]);
+    red.deps.refetchHandoffPr = async () => target;
+    red.deps.refetchPr = async () => ({ title: target.title, labels: [], isDraft: false, headRefOid: target.headRefOid,
+      baseRefName: 'main', baseRefOid: 'c'.repeat(40), state: 'OPEN' });
+    const redWatcher = new GreenPrAutoMerger(red.deps, cfg);
+    redWatcher.attachLocalVerify(hook({ records: new Set(['3715:sha3715:main']), health: 'main-red' }).lv);
+    expect(await redWatcher.tick({ handoff: { pr: 3715, head: 'sha3715', expectedBaseSha } })).toEqual({ acted: false, reason: 'main-not-healthy' });
+    expect(red.runCalls).toHaveLength(0);
+  });
+
+  it('refuses when live main moves after the admission read but before the act-time read', async () => {
+    const expectedBaseSha = 'a'.repeat(40);
+    const target = pr({ number: 3716, headRefOid: 'sha3716', baseRefName: 'main', baseRefOid: 'c'.repeat(40),
+      authorLogin: 'echo-bot', isCrossRepository: false });
+    const h = harness([]);
+    h.deps.refetchHandoffPr = async () => target;
+    let reads = 0;
+    h.deps.readMainHead = async () => ++reads === 1 ? expectedBaseSha : 'b'.repeat(40);
+    h.deps.refetchPr = async () => ({ title: target.title, labels: [], isDraft: false, headRefOid: target.headRefOid,
+      baseRefName: 'main', baseRefOid: target.baseRefOid, state: 'OPEN' });
+    const w = new GreenPrAutoMerger(h.deps, cfg);
+    w.attachLocalVerify(hook({ records: new Set(['3716:sha3716:main']) }).lv);
+    expect(await w.tick({ handoff: { pr: 3716, head: 'sha3716', expectedBaseSha } })).toEqual({ acted: false, reason: 'stacked-base-moved' });
+    expect(reads).toBe(2);
+    expect(h.runCalls).toHaveLength(0);
+  });
+
   it.each([
     ['settled', 'MERGEABLE', 'sha3714', 2, 'merged'],
     ['still unknown', 'UNKNOWN', 'sha3714', 3, 'handoff-not-eligible:not-mergeable'],
@@ -708,12 +763,12 @@ describe('merge line hand-off (CMT-980): tick({ handoff })', () => {
     expect(stored.episodes[100]).toMatchObject({ lastOutcome: 'refused:needs-independent-review' }); // and survived the waiter's save
   }, 8000);
 
-  it('a refused merge answers its outcome and the hand-off does not retry', async () => {
+  it.each(['refused:approval-required', 'refused:constitution-counterpart'] as const)('returns %s without retrying', async (outcome) => {
     const h = harness(two());
-    h.deps.runner.run = async (a) => { h.runCalls.push(a); return { outcome: 'refused:approval-required', confirmedMerged: false }; };
+    h.deps.runner.run = async (a) => { h.runCalls.push(a); return { outcome, confirmedMerged: false }; };
     const w = new GreenPrAutoMerger(h.deps, cfg);
     w.attachLocalVerify(hook({ records: both }).lv);
-    expect(await w.tick({ handoff: { pr: 100, head: 'sha100' } })).toEqual({ acted: false, reason: 'refused:approval-required' });
+    expect(await w.tick({ handoff: { pr: 100, head: 'sha100' } })).toEqual({ acted: false, reason: outcome });
     expect(h.runCalls).toHaveLength(1);
   });
 
@@ -722,7 +777,7 @@ describe('merge line hand-off (CMT-980): tick({ handoff })', () => {
     h.deps.codeOwnedPaths = async (p) => (p.number === 100 ? { touches: true, files: ['docs/STANDARDS-REGISTRY.md'], unverifiable: false } : { touches: false, files: [], unverifiable: false });
     const w = new GreenPrAutoMerger(h.deps, cfg);
     w.attachLocalVerify(hook({ records: both }).lv);
-    expect(await w.tick({ handoff: { pr: 100, head: 'sha100' } })).toEqual({ acted: false, reason: 'handoff-not-eligible:waiting' });
+    expect(await w.tick({ handoff: { pr: 100, head: 'sha100' } })).toEqual({ acted: false, reason: 'handoff-not-eligible:code-owner-review' });
     expect(h.runCalls).toHaveLength(0);
     expect(h.audits.some((a) => a.event === 'waiting' && a.class === 'code-owner-review' && a.pr === 100)).toBe(true);
   });
@@ -735,5 +790,173 @@ describe('merge line hand-off (CMT-980): tick({ handoff })', () => {
     await w.tick({ handoff: { pr: 100, head: 'sha100' } });
     expect(h.runCalls).toHaveLength(1);
     expect(h.audits.some((a) => a.class === 'code-owner-review' && a.pr === 100)).toBe(false);
+  });
+});
+
+describe('verify requests — at most the budget a pass, from a finite readiness cycle (watcher paging r2, 2026-12-13 Pacific)', () => {
+  const many = (n: number, from = 1) => Array.from({ length: n }, (_, i) => pr({ number: from + i, headRefOid: `sha${from + i}` }));
+  const PASS = 10 * 60_000;
+  async function seeded(prs: PrSummary[], answer: (p: number) => Promise<unknown> = async () => ({ ok: true, status: 'queued' })) {
+    const h = harness(prs);
+    const w = new GreenPrAutoMerger(h.deps, cfg);
+    const k = hook();
+    k.lv.requestVerify = async (p) => { k.requested.push(p); return answer(p); };
+    w.attachLocalVerify(k.lv);
+    await w.tick(); // first sight of every head
+    h.clock.t += VERIFY_HEAD_STABLE_MS;
+    const pass = async (watcher: GreenPrAutoMerger = w): Promise<number[]> => {
+      const before = k.requested.length; await watcher.tick(); h.clock.t += PASS; return k.requested.slice(before);
+    };
+    return { h, w, k, pass };
+  }
+  const without = (prs: PrSummary[], ...gone: number[]) => { for (const n of gone) { const i = prs.findIndex((p) => p.number === n); if (i >= 0) prs.splice(i, 1); } };
+  const repush = (prs: PrSummary[], n: number, tag: string) => { prs[prs.findIndex((p) => p.number === n)] = pr({ number: n, headRefOid: `sha${n}-${tag}` }); };
+
+  it('the budget is small and explicit; a cycle holds at most one complete listing', () => {
+    expect(AUTO_VERIFY_REQUESTS_PER_PASS).toBe(3);
+    expect(VERIFY_CYCLE_MAX).toBe(600);
+  });
+
+  it('requests at most the budget a pass in readiness order; a used-up cycle is followed by the next one in the same pass', async () => {
+    const { pass, h } = await seeded(many(8));
+    expect(await pass()).toEqual([1, 2, 3]);
+    expect(await pass()).toEqual([4, 5, 6]);
+    expect(await pass()).toEqual([7, 8, 1]);
+    expect(await pass()).toEqual([2, 3, 4]);
+    expect(h.audits.filter((a) => a.event === 'verify-requests-bounded')[0])
+      .toMatchObject({ ready: 8, requested: 3, cycleRemaining: 5, nextCycle: 0, cycleStarted: true, budget: 3 });
+  });
+
+  it('a single ready head is still requested on every pass, and never twice in one pass', async () => {
+    const { pass, h } = await seeded([pr()]);
+    expect(await pass()).toEqual([100]);
+    expect(await pass()).toEqual([100]);
+    expect(h.audits.some((a) => a.event === 'verify-requests-bounded')).toBe(false);
+    const two = await seeded(many(2));
+    expect(await two.pass()).toEqual([1, 2]);
+    expect(await two.pass()).toEqual([1, 2]);
+  });
+
+  it.each([
+    ['refused with queue-full', async () => ({ ok: false, code: 'queue-full' })],
+    ['refused as a duplicate', async () => ({ ok: true, status: 'already-queued' })],
+    ['a throw', async () => { throw new Error('queue down'); }],
+  ] as Array<[string, () => Promise<unknown>]>)('every slot is consumed once whatever the answer: %s', async (_name, answer) => {
+    const { pass, h } = await seeded(many(7), answer);
+    expect(await pass()).toEqual([1, 2, 3]);
+    expect(await pass()).toEqual([4, 5, 6]);
+    expect(await pass()).toEqual([7, 1, 2]);
+    expect(h.state.verifyCycle?.map((c) => c.pr)).toEqual([3, 4, 5, 6, 7]);
+  });
+
+  it('sustained arrivals: later cohorts replace served heads every pass, and the continuously ready oldest head keeps getting turns', async () => {
+    // Review scenario (Scaling r1 finding 1): stable #1-#6; #1 stays ready after queue-full; every
+    // pass the served heads other than #1 leave and as many later heads arrive (stable one pass later).
+    const prs = many(6);
+    const { pass } = await seeded(prs, async (p) => (p === 1 ? { ok: false, code: 'queue-full' } : { ok: true, status: 'queued' }));
+    let next = 100;
+    const turnsOf1: number[] = [];
+    for (let i = 0; i < 12; i++) {
+      const served = await pass();
+      if (served.includes(1)) turnsOf1.push(i);
+      expect(served.length).toBeLessThanOrEqual(AUTO_VERIFY_REQUESTS_PER_PASS);
+      expect(new Set(served).size).toBe(served.length);
+      // Replace each served head (other than #1) with a later arrival: a constant-size set.
+      const gone = served.filter((n) => n !== 1);
+      without(prs, ...gone);
+      prs.push(...many(gone.length, next)); next += gone.length;
+    }
+    // A moving cursor never came back to #1 here; the finite cycle returns to it every few passes.
+    expect(turnsOf1[0]).toBe(0);
+    expect(turnsOf1.length).toBeGreaterThanOrEqual(4);
+    for (let j = 1; j < turnsOf1.length; j++) expect(turnsOf1[j] - turnsOf1[j - 1]).toBeLessThanOrEqual(3);
+  });
+
+  it('an older head refused under queue pressure is accepted in a later cycle; arrivals wait for the next snapshot', async () => {
+    let full = true;
+    const answers: Array<[number, string]> = [];
+    const prs = many(5);
+    const { pass } = await seeded(prs, async (p) => { const a = full ? 'queue-full' : 'queued'; answers.push([p, a]); return full ? { ok: false, code: 'queue-full' } : { ok: true, status: 'queued' }; });
+    expect(await pass()).toEqual([1, 2, 3]);
+    prs.push(...many(3, 10)); // arrive mid-cycle
+    expect(await pass()).toEqual([4, 5, 1]); // #10-#12 are not stable yet: the new cycle (taken now) is #1-#5
+    full = false;
+    expect(await pass()).toEqual([2, 3, 4]); // #10-#12 are stable now, but wait for the next snapshot
+    expect(await pass()).toEqual([5, 1, 2]);
+    expect(answers.filter(([p]) => p === 1).map(([, a]) => a)).toEqual(['queue-full', 'queue-full', 'queued']);
+    expect(await pass()).toEqual([3, 4, 10]);
+    expect(await pass()).toEqual([11, 12, 5]);
+  });
+
+  it('head movement, disappearance and insertion behind the cursor: changed slots are skipped, the new head joins the next cycle in its place', async () => {
+    const prs = many(9);
+    const { pass, h } = await seeded(prs);
+    expect(await pass()).toEqual([1, 2, 3]);
+    repush(prs, 5, 'v2'); // head moved before its slot came up
+    without(prs, 6); // gone
+    prs.push(pr({ number: 20, headRefOid: 'sha20' })); // a later arrival
+    expect(await pass()).toEqual([4, 7, 8]); // #5's old head and #6 are skipped without spending the budget
+    expect(h.state.verifyCycle?.map((c) => c.pr)).toEqual([9]);
+    // #5's new head is stable again and sorts behind the cursor (it keeps its PR's readiness); it waits for the next cycle.
+    expect(await pass()).toEqual([9, 1, 2]);
+    expect(await pass()).toEqual([3, 4, 5]);
+    expect(h.state.verifyCycle?.find((c) => c.pr === 5)).toBeUndefined();
+    expect(await pass()).toEqual([7, 8, 20]);
+  });
+
+  it('a restart continues the stored cycle where it was', async () => {
+    const { pass, h } = await seeded(many(8));
+    expect(await pass()).toEqual([1, 2, 3]);
+    const restarted = new GreenPrAutoMerger(h.deps, cfg);
+    const k2 = hook();
+    const got: number[] = [];
+    k2.lv.requestVerify = async (p) => { got.push(p); return { ok: true, status: 'queued' }; };
+    restarted.attachLocalVerify(k2.lv);
+    await restarted.tick();
+    expect(got).toEqual([4, 5, 6]);
+  });
+
+  it('legacy or malformed stored state starts a fresh cycle and drops the old cursor', async () => {
+    const { pass, h } = await seeded(many(5));
+    (h.state as unknown as Record<string, unknown>).verifyRotation = { readyAt: 1, pr: 4 };
+    (h.state as unknown as Record<string, unknown>).verifyCycle = { not: 'an array' };
+    expect(await pass()).toEqual([1, 2, 3]);
+    expect('verifyRotation' in h.state).toBe(false);
+    expect(h.state.verifyCycle?.map((c) => c.pr)).toEqual([4, 5]);
+  });
+
+  it('parseVerifyCycle keeps only well-formed, distinct slots and never more than VERIFY_CYCLE_MAX', () => {
+    expect(parseVerifyCycle([{ pr: 1, head: 'a' }, { pr: 1, head: 'b' }, null, { pr: 0, head: 'x' }, { pr: 2.5, head: 'x' }, { pr: 3, head: '' }, { pr: 4 }, { pr: 5, head: 'e' }]))
+      .toEqual([{ pr: 1, head: 'a' }, { pr: 5, head: 'e' }]);
+    expect(parseVerifyCycle('nope')).toEqual([]);
+    const huge = Array.from({ length: VERIFY_CYCLE_MAX + 50 }, (_, i) => ({ pr: i + 1, head: `h${i + 1}` }));
+    expect(parseVerifyCycle(huge)).toHaveLength(VERIFY_CYCLE_MAX);
+  });
+
+  it('nextVerifySlots: a stored slot first, then the new cycle; a head served this pass goes last and stops the pass', () => {
+    const a = { number: 1, headRefOid: 'a' }, b = { number: 2, headRefOid: 'b' };
+    expect(nextVerifySlots([a, b], [{ pr: 2, head: 'b' }])).toEqual({ picks: [b, a], cycle: [{ pr: 2, head: 'b' }], startedCycle: true });
+    expect(nextVerifySlots([a, b], [])).toEqual({ picks: [a, b], cycle: [], startedCycle: true });
+    expect(nextVerifySlots([], [{ pr: 2, head: 'b' }])).toEqual({ picks: [], cycle: [], startedCycle: true });
+    const ready = Array.from({ length: VERIFY_CYCLE_MAX + 10 }, (_, i) => ({ number: i + 1, headRefOid: `h${i + 1}` }));
+    const r = nextVerifySlots(ready, undefined);
+    expect(r.picks.map((p) => p.number)).toEqual([1, 2, 3]);
+    expect(r.cycle).toHaveLength(VERIFY_CYCLE_MAX - 3);
+  });
+
+  it('a verified later PR still merges on a pass with a full request backlog', async () => {
+    const prs = many(20);
+    const h = harness(prs);
+    const w = new GreenPrAutoMerger(h.deps, cfg);
+    const records = new Set<string>();
+    const k = hook({ records });
+    w.attachLocalVerify(k.lv);
+    await w.tick();
+    expect(h.runCalls).toEqual([]);
+    h.clock.t += VERIFY_HEAD_STABLE_MS;
+    records.add('20:sha20:main'); // #20, last in readiness order, is verified while 19 heads wait
+    await w.tick();
+    expect(k.requested).toEqual([1, 2, 3]);
+    expect(h.runCalls.map((c) => c.pr)).toEqual([20]);
   });
 });

@@ -42,6 +42,16 @@ describe.skipIf(process.platform !== 'darwin')('same-Mac path-free receipt',() =
     fs.mkdirSync(capture,{recursive:true,mode:0o700});
     const file = path.join(capture,'export.zip'); fs.writeFileSync(file,bytes,{mode:0o600});return file;
   };
+  // 2026-12-12 main check: the final accept below once failed `ZipRefused: The downloaded archive is
+  // empty` and passed alone, cause unknown. On failure, say what the native file held at that moment.
+  const withFileState = async <T,>(pending:Promise<T>,file:string):Promise<T> => {
+    try { return await pending; } catch (error) {
+      let state:string;
+      try { const bytes=fs.readFileSync(file); state=`native file exists, ${bytes.length} bytes, ${sha(bytes)===sha(zip)?'matches':'does not match'} the receipt (${zip.length} bytes)`; }
+      catch (e) { state=`native file unreadable (${(e as NodeJS.ErrnoException).code ?? 'error'})`; }
+      throw new Error(`${(error as Error)?.name ?? 'Error'}: ${(error as Error)?.message ?? String(error)} [at failure: ${state}; archive staged: ${new AcquisitionArchives(dir).hasArchive(id)}]`,{cause:error});
+    }
+  };
   const restart = async (native=true) => { await worker.close(); worker = new HistoryAcquisitionWorker({...options,nativeCapture:native?options.nativeCapture:undefined}); };
   it('binds a single issued UUID to the installation; copies only verified bytes; replays an exact acknowledgment after restart',async () => {
     const lease=issue(); expect(issue()).toEqual(lease);
@@ -70,7 +80,7 @@ describe.skipIf(process.platform !== 'darwin')('same-Mac path-free receipt',() =
     fs.writeFileSync(file,zip.subarray(0,8));
     await expect(worker.receiveNativeCapture(caller,r)).rejects.toThrow();
     expect(archives.hasArchive(id)).toBe(false);
-    fs.writeFileSync(file,zip); expect(await worker.receiveNativeCapture(caller,r)).toEqual({accepted:true});
+    fs.writeFileSync(file,zip); expect(await withFileState(worker.receiveNativeCapture(caller,r),file)).toEqual({accepted:true});
   });
   it('recovers after verified archive publication but before the receipt ACK commit, without reopening a missing native file',async () => {
     const {captureId}=issue(); const file=write(captureId,Buffer.alloc(zip.length)); const r=receipt(captureId);

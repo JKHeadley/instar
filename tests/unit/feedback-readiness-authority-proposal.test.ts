@@ -164,9 +164,15 @@ describe('proposal-built authority vs the arbiter, on recorded live shapes', () 
     expect(decisions[0]).toMatchObject({ clusterId: 'c1', outcome: 'ready' });
   });
 
-  it('since 2026-11-17 the proposal binds gpt-6.2-astra, and the arbiter accepts that shape', async () => {
-    expect(authority()).toMatchObject({ provider: 'codex-cli', modelFamily: 'gpt-6.2-astra' });
-    const decisions = await arbiterWith({ model: 'gpt-6.2-astra', framework: 'codex-cli' }).decideBatch(authority(), [candidate]);
+  it('an authority approved for gpt-6.2-astra (the 2026-11-17 proposal) still accepts and decides', async () => {
+    const approvedBefore: AuthorityRecord = { ...authority(), modelFamily: 'gpt-6.2-astra' };
+    const decisions = await arbiterWith({ model: 'gpt-6.2-astra', framework: 'codex-cli' }).decideBatch(approvedBefore, [candidate]);
+    expect(decisions[0]).toMatchObject({ clusterId: 'c1', outcome: 'ready' });
+  });
+
+  it('since 2026-12-11 the proposal binds gpt-6.3-astra, and the arbiter accepts that shape', async () => {
+    expect(authority()).toMatchObject({ provider: 'codex-cli', modelFamily: 'gpt-6.3-astra' });
+    const decisions = await arbiterWith({ model: 'gpt-6.3-astra', framework: 'codex-cli' }).decideBatch(authority(), [candidate]);
     expect(decisions[0]).toMatchObject({ clusterId: 'c1', outcome: 'ready' });
   });
 
@@ -187,7 +193,9 @@ describe('a codex proposal names a model this machine can run', () => {
   it.each([
     ['codex-cli 0.165.0', 'gpt-6-astra'],
     ['codex-cli 0.169.0', 'gpt-6.2-astra'],
-    ['unreadable', 'gpt-6.2-astra'],
+    ['codex-cli 0.172.0', 'gpt-6.2-astra'],
+    ['codex-cli 0.177.1', 'gpt-6.3-astra'],
+    ['unreadable', 'gpt-6.3-astra'],
   ])('CLI "%s" proposes %s (after the route warms the version cache)', async (version, expected) => {
     __resetCodexCapabilityCache();
     const { bin, dir } = fakeCodex(version);
@@ -202,6 +210,6 @@ describe('a codex proposal names a model this machine can run', () => {
     }
   });
   it('without a binary path the tier map decides', () => {
-    expect(buildReadinessAuthorityProposal({ ...BASE, route }).proposal?.modelFamily).toBe('gpt-6.2-astra');
+    expect(buildReadinessAuthorityProposal({ ...BASE, route }).proposal?.modelFamily).toBe('gpt-6.3-astra');
   });
 });

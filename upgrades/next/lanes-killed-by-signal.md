@@ -1,0 +1,12 @@
+<!-- bump: patch -->
+## What Changed
+Local Verify no longer records a test run as failed when the machine itself took the test processes down. A test lane counts as killed by the machine when every one of its processes that wrote no report ended on a stop signal (SIGTERM, SIGKILL, SIGHUP, SIGINT or SIGQUIT) with no exit code, the runner sent no stop itself (no deadline kill, no fail-fast stop), and every process of the lane that did finish exited 0 with no failed test. If the run has no other reason than such lanes, and lanes the runner stopped because of them, and the tree is clean, the run is recorded as an error with the step `lanes-killed-by-signal`. An error is run again with the usual backoff and never counts as a red. Anything else is unchanged: a reported test failure next to a killed lane is still a failure, a lane whose report is missing without a stop signal is still a failure, a crash signal such as SIGSEGV or SIGABRT is still a failure, and a deadline kill behaves as before. The run log now names the signal a test process ended on.
+
+## What to Tell Your User
+When a test machine restarted in the middle of a full test run, the run used to be recorded as a real test failure, and that blocked merging until someone looked or the next run finished. Now a run that was simply cut off by the machine is recognised as interrupted and is run again by itself. A real test failure, and a test process that crashed, are still treated as real failures. You do not need to do anything.
+
+## Summary of New Capabilities
+No new capability. Local Verify tells a run that the machine interrupted apart from a run whose tests failed.
+
+## Evidence
+Studio, 2026-12-11 23:09 PT: the machine rebooted during main run 1a0e8b63. All three lanes (unit, integration, e2e) received SIGTERM in the same second and wrote no report. The run was recorded as a failure (lane-report-missing for all three lanes), which held main red (main-suspect) for about 40 minutes with no failed test. Unit tests cover both sides: every lane killed, one lane killed, one shard killed beside clean shards, and a killed lane that stopped its siblings give the error; a killed lane next to a lane missing without a signal, next to a reported failed file, next to a non-zero exit, next to a crashed lane, or with a dirty tree stays a failure; a crash signal on every lane stays a failure; the deadline error is unchanged.

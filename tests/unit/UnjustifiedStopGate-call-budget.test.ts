@@ -3,7 +3,7 @@
  * hook is answered, so it may give the authority more than the 2s blocking
  * budget. The option may only LENGTHEN the configured default, never shorten it.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { UnjustifiedStopGate, MAX_CALL_TIMEOUT_MS, type EvaluateInput } from '../../src/core/UnjustifiedStopGate.js';
 import type { IntelligenceProvider } from '../../src/core/types.js';
 
@@ -55,14 +55,18 @@ describe('UnjustifiedStopGate — per-call timeout option', () => {
   });
 
   it('onProviderSettled fires when the provider call really ends, after a timeout resolved evaluate', async () => {
-    const gate = new UnjustifiedStopGate({ intelligence: slowProvider(150), clientTimeoutMs: 40, breakerThreshold: 0 });
-    let settledAt = 0;
-    const t0 = Date.now();
-    const outcome = await gate.evaluate(INPUT, { onProviderSettled: () => { settledAt = Date.now(); } });
+    // Order, not elapsed time: on a loaded machine a timer can fire early against the wall clock.
+    let providerEnded = false;
+    let endedBeforeSettled: boolean | undefined;
+    const provider: IntelligenceProvider = {
+      evaluate: () => new Promise(resolve => setTimeout(() => { providerEnded = true; resolve(ALLOW); }, 150)),
+    };
+    const gate = new UnjustifiedStopGate({ intelligence: provider, clientTimeoutMs: 40, breakerThreshold: 0 });
+    const outcome = await gate.evaluate(INPUT, { onProviderSettled: () => { endedBeforeSettled = providerEnded; } });
     expect(outcome.ok).toBe(false);
-    expect(settledAt).toBe(0); // provider still running after the timeout
-    await new Promise(r => setTimeout(r, 200));
-    expect(settledAt - t0).toBeGreaterThanOrEqual(140);
+    expect(endedBeforeSettled).toBeUndefined(); // provider still running after the timeout
+    await vi.waitFor(() => expect(endedBeforeSettled).toBeDefined(), { timeout: 5_000, interval: 10 });
+    expect(endedBeforeSettled).toBe(true); // it fired only once the provider call had really ended
   });
 
   it('onProviderSettled fires once at once when no provider call is made (breaker open)', async () => {

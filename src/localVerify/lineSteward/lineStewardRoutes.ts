@@ -161,15 +161,31 @@ export function registerLineStewardRoutes(router: Router, d: LineStewardRouteDep
     res.status(r.ok ? (r.alreadyActive ? 200 : 201) : r.reason === 'too-many-active' || r.reason === 'cas-failed' ? 409 : r.reason === 'unknown-posture' ? 403 : 400).json(r);
   });
 
+  /** Acks in force per machine ({ by, expiresAt }), from a lead file's episodes: read-only, for the dashboard's breaker card. */
+  const acksIn = (episodes: LineEpisodesFile | null | undefined): Record<string, { by: string; expiresAt: string }> => {
+    const out: Record<string, { by: string; expiresAt: string }> = {};
+    const now = Date.now();
+    for (const [id, m] of Object.entries(episodes?.machines ?? {})) {
+      const a = m?.ack;
+      if (a && typeof a.expiresAt === 'string' && Date.parse(a.expiresAt) > now) out[id] = { by: a.by, expiresAt: a.expiresAt };
+    }
+    return out;
+  };
+
   const poolView = async (res: Response, pick: 'skew' | 'episodes', scope: string | undefined): Promise<void> => {
     const steward = d.steward()!;
     const own = steward.view();
-    if (scope !== 'pool' || !d.poolRead) { res.json({ machineId: d.selfMachineId, leadMachineId: own.leadMachineId, holdsLease: own.holdsLease, [pick]: own[pick] }); return; }
+    // Which machine holds the lease now, so a reader can tell the lead's file from a stale copy on a former lead.
+    let leaseHolder: string | null = null;
+    try { leaseHolder = d.lease?.holderMachineId() ?? null; } catch { leaseHolder = null; } // @silent-fallback-ok — an unreadable lease is reported as unknown (null), never guessed
+    // The skew read also carries, read-only, the flapping window and episode limit, how long an ack lasts, and each file's acks in force (the breaker card needs both).
+    const extra = pick === 'skew' ? { flappingWindowMs: d.config().flappingWindowMs, flappingEpisodes: d.config().flappingEpisodes, ackExpiryMs: d.config().ackExpiryMs, acks: acksIn(own.episodes) } : {};
+    if (scope !== 'pool' || !d.poolRead) { res.json({ machineId: d.selfMachineId, leadMachineId: own.leadMachineId, holdsLease: own.holdsLease, leaseHolder, ...extra, [pick]: own[pick] }); return; }
     const others = d.poolMachines().filter((m) => m !== d.selfMachineId);
     const results = await Promise.all(others.map(async (m) => {
-      try { const r = await d.poolRead!(m); return { machineId: m, ok: !!r, [pick]: r ? r[pick] : null }; } catch { return { machineId: m, ok: false, [pick]: null }; } // @silent-fallback-ok — a peer that cannot be read is reported as unread, never dropped silently
+      try { const r = await d.poolRead!(m); return { machineId: m, ok: !!r, [pick]: r ? r[pick] : null, ...(pick === 'skew' && r ? { acks: acksIn(r.episodes) } : {}) }; } catch { return { machineId: m, ok: false, [pick]: null }; } // @silent-fallback-ok — a peer that cannot be read is reported as unread, never dropped silently
     }));
-    res.json({ scope: 'pool', machineId: d.selfMachineId, leadMachineId: own.leadMachineId, holdsLease: own.holdsLease, [pick]: own[pick], machines: results });
+    res.json({ scope: 'pool', machineId: d.selfMachineId, leadMachineId: own.leadMachineId, holdsLease: own.holdsLease, leaseHolder, ...extra, [pick]: own[pick], machines: results });
   };
 
   router.get('/local-verify/skew', async (req: Request, res: Response) => {

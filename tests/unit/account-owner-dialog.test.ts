@@ -1,0 +1,432 @@
+/**
+ * The "This session belongs to another account" dialog (Claude Code 2.1.337).
+ *
+ * INCIDENT (2026-12-11, reproduced on the Studio): instar resumed a conversation
+ * (`claude --resume <uuid>`) under a different login than the one that started it. Within
+ * ~0.8 s the CLI painted this dialog over the transcript. Its rows carry no numbers, so the
+ * menu test missed it, and the focused row's `❯` read as the input box. instar typed its first
+ * message and pressed Enter, which selected the default "Exit Claude Code": the session quit
+ * with code 0, "/exit" in its history and no model call.
+ *
+ * The fixtures are the captured pane text (the login replaced by user@example.com).
+ */
+
+import { describe, it, expect } from 'vitest';
+import {
+  parseAccountOwnerDialog,
+  paneShowsAccountOwnerDialog,
+  answerAccountOwnerDialog,
+  parseCopyConfirmDialog,
+  MAX_OWNER_DIALOG_MOVES,
+} from '../../src/core/accountOwnerDialog.js';
+import { classifyPaneReadiness, isReadyPromptTail } from '../../src/core/claudeReadinessProbe.js';
+
+/** Captured at 0.79 s after `claude --resume` (tmux 200x50), login replaced. */
+const OWNER_DIALOG_CAPTURE = [
+  '  Message ID: 62bd1f92-9975-4749-8795-49b527a12633',
+  '  ' + '─'.repeat(80),
+  '',
+  '  Ran 1 shell command',
+  '',
+  '⏺ The Chief asked me to drop my wording about a 58.40 GB Laptop hold, since no such rule exists. I\'ve dropped it.',
+  '',
+  '  The Laptop limits I work to are its documented stop below 12 GiB and my own report floor.',
+  '',
+  '✻ Cooked for 23s · done Thursday 11:34 PM',
+  '▔'.repeat(200),
+  '  This session belongs to another account',
+  '',
+  '  Started as    another account',
+  '  Logged in as  user@example.com',
+  '',
+  '  ❯ Exit Claude Code',
+  '    Change login',
+  '    Copy to user@example.com and continue',
+  '',
+  '',
+  '  Enter to confirm · Esc to exit',
+  '',
+].join('\n');
+
+/** Captured on the same machine (claude 2.1.337): the folder-trust dialog. Must be untouched. */
+const TRUST_DIALOG_CAPTURE = [
+  '─'.repeat(200),
+  ' Accessing workspace:',
+  '',
+  ' /private/tmp/claude-501/s/516166997560/scratchpad/resume-repro',
+  '',
+  ' Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known open source project, or work from your team). If not, take a moment to review what\'s in this',
+  ' folder first.',
+  '',
+  ' Claude Code\'ll be able to read, edit, and execute files here.',
+  '',
+  ' Security guide',
+  '',
+  ' ❯ No, exit',
+  '   Yes, I trust this folder',
+  '',
+  ' Enter to confirm · Esc to cancel',
+  '',
+].join('\n');
+
+/** A normal ready prompt after a resume. */
+const READY_CAPTURE = [
+  '✻ Cooked for 23s · done Thursday 11:34 PM',
+  '╭──────────────────────────────╮',
+  '│ ❯                            │',
+  '╰──────────────────────────────╯',
+  '  ⏵⏵ bypass permissions on (shift+tab to cycle)',
+].join('\n');
+
+function tail6(text: string): string {
+  return text.split('\n').filter(l => l.trim()).slice(-6).join('\n');
+}
+
+/** Build an owner-dialog pane with the given rows and focused index (2.1.337 layout). */
+function ownerPane(rows: string[], focused: number, login = 'user@example.com'): string {
+  return [
+    '✻ Cooked for 23s · done Thursday 11:34 PM',
+    '  This session belongs to another account',
+    '',
+    '  Started as    another account',
+    `  Logged in as  ${login}`,
+    '',
+    ...rows.map((r, i) => (i === focused ? `  ❯ ${r}` : `    ${r}`)),
+    '',
+    '  Enter to confirm · Esc to exit',
+  ].join('\n');
+}
+
+const ROWS = ['Exit Claude Code', 'Change login', 'Copy to user@example.com and continue'];
+
+const WARNING = '  Continuing this conversation in a new account shares its history, including the files that Claude read, with that account.';
+
+/** Captured 0.01 s after Enter on the Copy row (claude 2.1.337): no row focused yet. */
+const COPY_CONFIRM_UNFOCUSED = [
+  '✻ Cooked for 23s · done Thursday 11:34 PM',
+  '▔'.repeat(200),
+  '  Copy this session to user@example.com?',
+  '',
+  WARNING,
+  '',
+  '    Continue',
+  '    Go Back',
+  '',
+  '',
+  '  Enter to confirm · Esc to cancel',
+  '',
+].join('\n');
+
+/** Captured 0.62 s after Enter: the focus has settled on "Go Back" (the default). */
+const COPY_CONFIRM_FOCUSED = COPY_CONFIRM_UNFOCUSED.replace('    Go Back', '  ❯ Go Back');
+
+function confirmPane(rows: string[], focused: number, login = 'user@example.com'): string {
+  return [
+    '✻ Cooked for 23s · done Thursday 11:34 PM',
+    `  Copy this session to ${login}?`,
+    '',
+    WARNING,
+    '',
+    ...rows.map((r, i) => (i === focused ? `  ❯ ${r}` : `    ${r}`)),
+    '',
+    '  Enter to confirm · Esc to cancel',
+  ].join('\n');
+}
+
+const CONFIRM_ROWS = ['Continue', 'Go Back'];
+
+/**
+ * A fake pane that behaves like the real two-step flow: arrows move the focus (no wrap), Enter
+ * on Copy opens the confirmation (unfocused for `unfocusedCaptures` reads, then on Go Back),
+ * Enter on Continue reaches the prompt. Enter on any other row "exits".
+ */
+function fakePane(rows: string[], focused: number, opts: {
+  ignoreArrows?: boolean;
+  confirmRows?: string[];
+  confirmLogin?: string;
+  unfocusedCaptures?: number;
+  skipConfirm?: boolean;
+} = {}) {
+  const confirmRows = opts.confirmRows ?? CONFIRM_ROWS;
+  const state = {
+    phase: 'owner' as 'owner' | 'confirm' | 'ready' | 'exited',
+    focused,
+    confirmFocused: -1,
+    unfocusedLeft: opts.unfocusedCaptures ?? 3,
+    keys: [] as string[],
+  };
+  const text = (): string => {
+    if (state.phase === 'owner') return ownerPane(rows, state.focused);
+    if (state.phase === 'confirm') {
+      if (state.confirmFocused < 0) {
+        if (state.unfocusedLeft > 0) state.unfocusedLeft--;
+        else state.confirmFocused = Math.max(0, confirmRows.indexOf('Go Back'));
+      }
+      return confirmPane(confirmRows, state.confirmFocused, opts.confirmLogin);
+    }
+    return state.phase === 'ready' ? READY_CAPTURE : 'EXITED';
+  };
+  return {
+    state,
+    deps: {
+      capture: () => text(),
+      sendKey: (key: 'Up' | 'Down' | 'Enter') => {
+        state.keys.push(key);
+        if (state.phase === 'owner') {
+          if (key === 'Enter') {
+            state.phase = /^Copy to /.test(rows[state.focused]) ? (opts.skipConfirm ? 'ready' : 'confirm') : 'exited';
+          } else if (!opts.ignoreArrows) {
+            state.focused = key === 'Down' ? Math.min(rows.length - 1, state.focused + 1) : Math.max(0, state.focused - 1);
+          }
+        } else if (state.phase === 'confirm' && state.confirmFocused >= 0) {
+          if (key === 'Enter') state.phase = confirmRows[state.confirmFocused] === 'Continue' ? 'ready' : 'owner';
+          else if (!opts.ignoreArrows) {
+            state.confirmFocused = key === 'Down' ? Math.min(confirmRows.length - 1, state.confirmFocused + 1) : Math.max(0, state.confirmFocused - 1);
+          }
+        }
+        return true;
+      },
+      sleep: async () => {},
+    },
+  };
+}
+
+describe('account-owner dialog — recognition', () => {
+  it('parses the captured dialog: three rows, Exit focused, Copy row found by its words', () => {
+    const view = parseAccountOwnerDialog(OWNER_DIALOG_CAPTURE);
+    expect(view).not.toBeNull();
+    expect(view!.rows).toEqual(ROWS);
+    expect(view!.focusedIndex).toBe(0);
+    expect(view!.copyIndex).toBe(2);
+    expect(view!.login).toBe('user@example.com');
+  });
+
+  it('the captured dialog is a MENU, never ready (full capture and the 6-line tail)', () => {
+    expect(paneShowsAccountOwnerDialog(OWNER_DIALOG_CAPTURE)).toBe(true);
+    expect(classifyPaneReadiness(tail6(OWNER_DIALOG_CAPTURE))).toBe('menu');
+    expect(isReadyPromptTail(tail6(OWNER_DIALOG_CAPTURE))).toBe(false);
+  });
+
+  it('a normal ready prompt is unchanged', () => {
+    expect(paneShowsAccountOwnerDialog(READY_CAPTURE)).toBe(false);
+    expect(classifyPaneReadiness(tail6(READY_CAPTURE))).toBe('ready');
+  });
+
+  it('the folder-trust dialog is not mistaken for it (same footer shape)', () => {
+    expect(paneShowsAccountOwnerDialog(TRUST_DIALOG_CAPTURE)).toBe(false);
+    expect(parseAccountOwnerDialog(TRUST_DIALOG_CAPTURE)).toBeNull();
+  });
+
+  it('a dialog that has scrolled up (footer no longer the last line) is not on screen', () => {
+    expect(paneShowsAccountOwnerDialog(`${OWNER_DIALOG_CAPTURE}\n${READY_CAPTURE}`)).toBe(false);
+  });
+
+  it('a REWORDED dialog (headline kept, layout changed) is still recognised as the dialog', () => {
+    const reworded = [
+      '  This session belongs to another account',
+      '  It was started by a different login.',
+      '  ❯ Quit',
+      '    Use this login instead',
+      '  Enter to confirm · Esc to exit',
+    ].join('\n');
+    expect(paneShowsAccountOwnerDialog(reworded)).toBe(true);
+    expect(parseAccountOwnerDialog(reworded)).toBeNull();
+  });
+});
+
+describe('account-owner dialog — the "Copy this session" confirmation (recognition)', () => {
+  it('parses the captured confirmation: unfocused at first, then focused on Go Back', () => {
+    expect(parseCopyConfirmDialog(COPY_CONFIRM_UNFOCUSED)).toEqual({
+      login: 'user@example.com', rows: CONFIRM_ROWS, focusedIndex: -1, continueIndex: 0,
+    });
+    expect(parseCopyConfirmDialog(COPY_CONFIRM_FOCUSED)).toEqual({
+      login: 'user@example.com', rows: CONFIRM_ROWS, focusedIndex: 1, continueIndex: 0,
+    });
+  });
+
+  it('is a MENU, never ready, focused or not (full capture and the 6-line tail)', () => {
+    for (const pane of [COPY_CONFIRM_UNFOCUSED, COPY_CONFIRM_FOCUSED]) {
+      expect(paneShowsAccountOwnerDialog(pane)).toBe(true);
+      expect(classifyPaneReadiness(tail6(pane))).toBe('menu');
+    }
+  });
+
+  it('strict: other row words are not the recognised confirmation (still never ready)', () => {
+    const reworded = confirmPane(['Yes, copy it', 'Go Back'], 1);
+    expect(parseCopyConfirmDialog(reworded)).toBeNull();
+    expect(paneShowsAccountOwnerDialog(reworded)).toBe(true);
+  });
+});
+
+describe('account-owner dialog — the answer', () => {
+  it('full two-step path: Copy (verified) → Enter → Continue (verified) → Enter', async () => {
+    const pane = fakePane(ROWS, 0);
+    const outcome = await answerAccountOwnerDialog(pane.deps);
+    expect(outcome).toEqual({ kind: 'confirmed', moves: 2, confirmMoves: 1 });
+    expect(pane.state.keys).toEqual(['Down', 'Down', 'Enter', 'Up', 'Enter']);
+    expect(pane.state.phase).toBe('ready');
+  });
+
+  it('the confirmation unfocused for a while, then focused, is handled (no key while unfocused)', async () => {
+    const pane = fakePane(ROWS, 0, { unfocusedCaptures: 6 });
+    const outcome = await answerAccountOwnerDialog(pane.deps);
+    expect(outcome.kind).toBe('confirmed');
+    expect(pane.state.keys).toEqual(['Down', 'Down', 'Enter', 'Up', 'Enter']);
+  });
+
+  it('works from the captured screen text itself (both dialogs)', async () => {
+    const keys: string[] = [];
+    let text = OWNER_DIALOG_CAPTURE;
+    let confirmReads = 0;
+    const capture = () => {
+      if (text === COPY_CONFIRM_UNFOCUSED && ++confirmReads > 3) text = COPY_CONFIRM_FOCUSED;
+      return text;
+    };
+    const outcome = await answerAccountOwnerDialog({
+      capture,
+      sendKey: (key) => {
+        keys.push(key);
+        if (text === OWNER_DIALOG_CAPTURE || text.includes('This session belongs to another account')) {
+          if (key === 'Enter') { text = COPY_CONFIRM_UNFOCUSED; return true; }
+          // Move the real capture's cursor down one row.
+          const lines = text.split('\n');
+          const at = lines.findIndex(l => l.trimStart().startsWith('❯ '));
+          let next = at + 1;
+          while (!lines[next].trim()) next++;
+          lines[at] = lines[at].replace('❯ ', '  ');
+          lines[next] = lines[next].replace(/^(\s*)  /, '$1❯ ');
+          text = lines.join('\n');
+        } else if (key === 'Up') {
+          text = COPY_CONFIRM_UNFOCUSED.replace('    Continue', '  ❯ Continue');
+        } else if (key === 'Enter') {
+          text = READY_CAPTURE;
+        }
+        return true;
+      },
+      sleep: async () => {},
+    });
+    expect(outcome.kind).toBe('confirmed');
+    expect(keys).toEqual(['Down', 'Down', 'Enter', 'Up', 'Enter']);
+    expect(text).toBe(READY_CAPTURE);
+  });
+
+  it('chooses by words, not position: Copy listed first, Continue listed below Go Back', async () => {
+    const pane = fakePane([ROWS[2], ROWS[0], ROWS[1]], 0, { confirmRows: ['Go Back', 'Continue'] });
+    // The fake settles the confirmation focus on Go Back (index 0); Continue is below it.
+    expect(await answerAccountOwnerDialog(pane.deps)).toEqual({ kind: 'confirmed', moves: 0, confirmMoves: 1 });
+    expect(pane.state.keys).toEqual(['Enter', 'Down', 'Enter']);
+  });
+
+  it('moves Up when the Copy row is above the focus', async () => {
+    const pane = fakePane([ROWS[2], ROWS[0], ROWS[1]], 2);
+    expect((await answerAccountOwnerDialog(pane.deps)).kind).toBe('confirmed');
+    expect(pane.state.keys).toEqual(['Up', 'Up', 'Enter', 'Up', 'Enter']);
+  });
+
+  it('confirmation reworded → no key after the first Enter, reported as unrecognised', async () => {
+    const pane = fakePane(ROWS, 0, { confirmRows: ['Yes, copy it', 'Go Back'] });
+    const outcome = await answerAccountOwnerDialog(pane.deps);
+    expect(outcome.kind).toBe('unrecognised');
+    expect(outcome.kind === 'unrecognised' && outcome.reason).toMatch(/Copy this session/);
+    expect(pane.state.keys).toEqual(['Down', 'Down', 'Enter']);
+  });
+
+  it('confirmation naming a different login → no key after the first Enter, unrecognised', async () => {
+    const pane = fakePane(ROWS, 0, { confirmLogin: 'other@example.com' });
+    expect((await answerAccountOwnerDialog(pane.deps)).kind).toBe('unrecognised');
+    expect(pane.state.keys).toEqual(['Down', 'Down', 'Enter']);
+  });
+
+  it('confirmation never focused → no key after the first Enter, unverified', async () => {
+    const pane = fakePane(ROWS, 0, { unfocusedCaptures: 1000 });
+    const outcome = await answerAccountOwnerDialog(pane.deps);
+    expect(outcome.kind).toBe('unverified');
+    expect(pane.state.keys).toEqual(['Down', 'Down', 'Enter']);
+  });
+
+  it('confirmation never appears → nothing more sent, unverified', async () => {
+    const pane = fakePane(ROWS, 0, { skipConfirm: true });
+    const outcome = await answerAccountOwnerDialog(pane.deps);
+    expect(outcome.kind).toBe('unverified');
+    expect(outcome.kind === 'unverified' && outcome.reason).toMatch(/did not appear/);
+    expect(pane.state.keys).toEqual(['Down', 'Down', 'Enter']);
+  });
+
+  it('focus that does not move on the confirmation → no second Enter, unverified', async () => {
+    const pane = fakePane(ROWS, 0);
+    const send = pane.deps.sendKey;
+    let enters = 0;
+    pane.deps.sendKey = (key) => {
+      if (key === 'Enter') enters++;
+      if (enters >= 1 && key === 'Up') { pane.state.keys.push(key); return true; } // swallowed
+      return send(key);
+    };
+    const outcome = await answerAccountOwnerDialog(pane.deps);
+    expect(outcome.kind).toBe('unverified');
+    expect(pane.state.keys).toEqual(['Down', 'Down', 'Enter', 'Up']);
+  });
+
+  it('Copy row worded differently → NO key at all, reported as unrecognised', async () => {
+    const pane = fakePane(['Exit Claude Code', 'Change login', 'Copy conversation to this account'], 0);
+    const outcome = await answerAccountOwnerDialog(pane.deps);
+    expect(outcome.kind).toBe('unrecognised');
+    expect(pane.state.keys).toEqual([]);
+  });
+
+  it('Copy row missing → NO key at all, reported as unrecognised', async () => {
+    const pane = fakePane(['Exit Claude Code', 'Change login'], 0);
+    expect((await answerAccountOwnerDialog(pane.deps)).kind).toBe('unrecognised');
+    expect(pane.state.keys).toEqual([]);
+  });
+
+  it('Copy row naming a different login than "Logged in as" → NO key, unrecognised', async () => {
+    const pane = fakePane(['Exit Claude Code', 'Change login', 'Copy to other@example.com and continue'], 0);
+    expect((await answerAccountOwnerDialog(pane.deps)).kind).toBe('unrecognised');
+    expect(pane.state.keys).toEqual([]);
+  });
+
+  it('an unrecognised (reworded) dialog → NO key at all, reported with a reason', async () => {
+    const keys: string[] = [];
+    const reworded = [
+      '  This session belongs to another account',
+      '  ❯ Quit',
+      '    Continue here',
+      '  Enter to confirm · Esc to exit',
+    ].join('\n');
+    const outcome = await answerAccountOwnerDialog({
+      capture: () => reworded,
+      sendKey: (k) => { keys.push(k); return true; },
+      sleep: async () => {},
+    });
+    expect(outcome.kind).toBe('unrecognised');
+    expect(outcome.kind === 'unrecognised' && outcome.reason).toMatch(/not the recognised one/);
+    expect(keys).toEqual([]);
+  });
+
+  it('focus that does not move after an arrow → no Enter, unverified', async () => {
+    const pane = fakePane(ROWS, 0, { ignoreArrows: true });
+    const outcome = await answerAccountOwnerDialog(pane.deps);
+    expect(outcome.kind).toBe('unverified');
+    expect(pane.state.keys).toEqual(['Down']);
+  });
+
+  it('bounded: a Copy row further than the move cap is never confirmed', async () => {
+    const rows = ['Exit Claude Code', 'A', 'B', 'C', 'Copy to user@example.com and continue'];
+    const pane = fakePane(rows, 0);
+    const outcome = await answerAccountOwnerDialog(pane.deps);
+    expect(outcome.kind).toBe('unverified');
+    expect(pane.state.keys.filter(k => k === 'Down')).toHaveLength(MAX_OWNER_DIALOG_MOVES);
+    expect(pane.state.keys).not.toContain('Enter');
+  });
+
+  it('no dialog on screen → nothing sent', async () => {
+    const keys: string[] = [];
+    const outcome = await answerAccountOwnerDialog({
+      capture: () => READY_CAPTURE,
+      sendKey: (k) => { keys.push(k); return true; },
+      sleep: async () => {},
+    });
+    expect(outcome).toEqual({ kind: 'not-shown' });
+    expect(keys).toEqual([]);
+  });
+});

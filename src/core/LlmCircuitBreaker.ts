@@ -305,6 +305,12 @@ export class LlmCircuitBreaker {
    * is firstOpenedAt + currentOpenMs.
    */
   private currentOpenMs: number;
+  /**
+   * One child breaker per login (pool account), made on first use (CMT-3286). A rate limit
+   * that names its login opens only that login's child, so one bad login no longer pauses
+   * every call on this framework; a limit with no known login still opens this breaker.
+   */
+  private readonly loginBreakers = new Map<string, LlmCircuitBreaker>();
 
   constructor(opts: LlmCircuitBreakerOptions = {}) {
     this.openMs = opts.openMs && opts.openMs > 0 ? opts.openMs : DEFAULT_OPEN_MS;
@@ -320,6 +326,37 @@ export class LlmCircuitBreaker {
   configure(opts: { openMs?: number; enabled?: boolean }): void {
     if (typeof opts.openMs === 'number' && opts.openMs > 0) this.openMs = opts.openMs;
     if (typeof opts.enabled === 'boolean') this.enabled = opts.enabled;
+    for (const child of this.loginBreakers.values()) child.configure(opts);
+  }
+
+  /**
+   * The breaker for one login under this breaker (CMT-3286), with this breaker's settings.
+   * While it is open, isLoginCircuitOpen(accountId) answers true so internal account picks
+   * leave that login out instead of calling into it again.
+   */
+  forLogin(accountId: string): LlmCircuitBreaker {
+    const existing = this.loginBreakers.get(accountId);
+    if (existing) return existing;
+    const made = new LlmCircuitBreaker({
+      openMs: this.openMs,
+      enabled: this.enabled,
+      now: this.now,
+      log: (line) => this.log(`${line} [login ${accountId}]`),
+      sleep: this.sleep,
+      probePollMs: this.probePollMs,
+    });
+    made.onTrip(() => {
+      const until = made.status().openUntil;
+      if (until !== null) openLoginUntil.set(accountId, until);
+    });
+    made.onRecover(() => { openLoginUntil.delete(accountId); });
+    this.loginBreakers.set(accountId, made);
+    return made;
+  }
+
+  /** The login's breaker if one was ever made, without making one (a success need not). */
+  peekLogin(accountId: string): LlmCircuitBreaker | undefined {
+    return this.loginBreakers.get(accountId);
   }
 
   /**
@@ -521,7 +558,29 @@ export class LlmCircuitBreaker {
     this.firstOpenedAt = 0;
     this.probeInFlight = false;
     this.currentOpenMs = this.openMs;
+    for (const [accountId, child] of this.loginBreakers) {
+      child.reset();
+      openLoginUntil.delete(accountId);
+    }
   }
+}
+
+/**
+ * When each login's breaker reopens for calls, across every breaker in this process
+ * (CMT-3286). Internal picks are made before a call knows its breaker, so they read this.
+ * Account ids only, in memory only: a restart forgets it, as it forgets every breaker.
+ */
+const openLoginUntil = new Map<string, number>();
+
+/** True while a rate limit on this login keeps its breaker open (non-mutating). */
+export function isLoginCircuitOpen(accountId: string, nowMs: number = Date.now()): boolean {
+  const until = openLoginUntil.get(accountId);
+  return until !== undefined && nowMs < until;
+}
+
+/** Test-only: forget every open login. */
+export function __resetLoginCircuitsForTest(): void {
+  openLoginUntil.clear();
 }
 
 let _singleton: LlmCircuitBreaker | null = null;

@@ -51,6 +51,7 @@ import type { MachineCapacity } from '../core/types.js';
 import { AppFlagTracker, AppPoolEnforcer } from '../core/appConversationPool.js';
 import type { SessionOwnershipRecord } from '../core/SessionOwnership.js';
 import { HostSpawnSemaphore } from '../core/hostSpawnSemaphore.js';
+import { RetryBackoff } from '../monitoring/ResumeQueue.js';
 import { CHROME_UPGRADE_INTERVAL_MS, MAX_INSTALL_ATTEMPTS, decideProvision, type BackoffRecord, type MachineFacts, type ProvisionRecord } from '../core/linuxBrowserProvision.js';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -106,8 +107,13 @@ import { AGY_REPAIR_DEDUPE_MS, agyRepairEmitDue } from '../providers/adapters/an
 import { AGY_SIGN_IN_HANDOFF_MAX_BACKOFF_MS, ANTIGRAVITY_READER_CHECK_MS, agySignInHandOffNextAtMs, antigravityReadDueAfterMs } from '../providers/adapters/antigravity-cli/quotaReader.js';
 import { AGY_HELD_MESSAGE_TTL_MS, AGY_REPLAY_RETRY_BASE_MS, agyHeldReplayDecision, agyHeldReplayPending } from '../core/agyCapacityWait.js';
 import { ANTIGRAVITY_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
+import { readbackAfterFailedRead, readbackChiefStep, readbackReadDue, readbackRepairNext, type ReadbackReadState } from '../core/trustJourney/prDescriptionReadback.js';
+import { DEGRADE_REPEAT_MS, READINESS_CHECK_MS, READINESS_HEARTBEAT_MS, degradeReportDue, readinessRecordDue, readinessRepoNextCheckMs } from '../core/trustJourney/prDescriptionReadiness.js';
+import { CANARY_BACKOFF_START_MS, CANARY_MAX_RUNS_PER_DAY, canaryRunDecision } from '../core/trustJourney/prDescriptionCanary.js';
+import type { PrDescriptionCanaryRecord } from '../core/trustJourney/TrustJourneyStore.js';
 import { AGY_SWAP_GATES_NOT_READY, AGY_SWAP_TARGET_NOT_ADMITTED, agySwapSelectable } from '../core/QuotaAwareScheduler.js';
 import { codexNeverStartedDecision } from '../core/codexNeverStartedPolicy.js';
+import { StartupDeathRetryBudget } from '../core/startupDeathRestart.js';
 
 /** A deterministic virtual clock — no real time, no randomness (a fixed adversary). */
 export interface VirtualClock {
@@ -3734,23 +3740,23 @@ const localVerifyStatusPassBackoff: SelfActionController = {
  * local-verify-import-related-rerun.md); its first run that does not pass ends its sequence.
  * Pinned worst case (targetAlwaysRejects): every lane of every verify has 3 failing files, all
  * of them import-related with main evidence, and every solo run passes, so each file gets all
- * three runs. Per verify: lane 1 re-runs its 3 files three times each, lanes 2 and 3 none (the
- * cap is spent) ⇒ ≤ 3 × 3 = 9 solo runs, each file at most 3. The model drives ONE verify
+ * three runs. Per verify: lanes 1 and 2 re-run their 3 files three times each, lane 3 none (the
+ * budget of 6 files is spent) ⇒ ≤ 6 × 3 = 18 solo runs, each file at most 3. The model drives ONE verify
  * (verifies themselves are bounded by the queue's own controllers), so the bound is
  * horizon-independent.
  */
 const localVerifyFlakeRerun: SelfActionController = {
   id: 'local-verify-flake-rerun',
   actionVerb: 'retry-failed-test-file',
-  models: 'src/localVerify/orchestrator.ts (isolationRerun ← decideIsolationRerun, cap LOCAL_VERIFY_LIMITS.isolationRerunMaxFiles files per verify, LOCAL_VERIFY_LIMITS.isolationRerunImportRelatedPasses runs per import-related file)',
+  models: 'src/localVerify/orchestrator.ts (isolationRerun ← decideIsolationRerun, cap LOCAL_VERIFY_LIMITS.isolationRerunBudget files per verify, LOCAL_VERIFY_LIMITS.isolationRerunImportRelatedPasses runs per import-related file)',
   modelsPath: 'src/localVerify/orchestrator.ts',
   restartPosture: { pressureSurvives: false, resetSafeReason: 'The re-run budget lives inside one verify run (the child process); a restart ends that run, and the next run is a new verify bounded by the queue controllers.' },
-  boundK: LOCAL_VERIFY_LIMITS.isolationRerunMaxFiles * LOCAL_VERIFY_LIMITS.isolationRerunImportRelatedPasses,
+  boundK: LOCAL_VERIFY_LIMITS.isolationRerunBudget * LOCAL_VERIFY_LIMITS.isolationRerunImportRelatedPasses,
   perTargetBoundK: LOCAL_VERIFY_LIMITS.isolationRerunImportRelatedPasses,
   ticks: 3, // one tick per lane of a single verify
   tickMs: 10 * 60_000,
   makeUnderPressure(f, sink) {
-    let budget = LOCAL_VERIFY_LIMITS.isolationRerunMaxFiles;
+    let budget = LOCAL_VERIFY_LIMITS.isolationRerunBudget;
     let lane = 0;
     return {
       tick() {
@@ -6119,6 +6125,33 @@ const codexNeverStartedRestart: SelfActionController = {
   },
 };
 
+/** startup-death-restart: a topic-bound session that stops on its own while starting up is
+ * restarted through respawnSessionForTopic. Pressure: the topic's session dies during startup on
+ * every tick for three days. The budget restarts twice, then raises one attention item and stops;
+ * a death streak is never reset while deaths keep arriving. */
+const startupDeathRestart: SelfActionController = {
+  id: 'startup-death-restart',
+  actionVerb: 'respawnSessionForTopic',
+  models: 'src/core/startupDeathRestart.ts StartupDeathRetryBudget; acted on by wireStartupDeathRestart in src/commands/server.ts',
+  modelsPath: 'src/commands/server.ts',
+  restartPosture: { pressureSurvives: false, resetSafeReason: 'The budget is in memory: a server restart allows at most two more restarts per topic, and a server restart is itself rare and operator- or update-driven, so the bound per server lifetime holds.' },
+  boundK: 3,
+  perTargetBoundK: 2,
+  ticks: 2 * 60 * 24 * 3,
+  tickMs: 30_000,
+  makeUnderPressure(f, sink) {
+    const budget = new StartupDeathRetryBudget();
+    return {
+      tick() {
+        sink.considered += 1;
+        const decision = budget.recordStartupDeath(1, f.clock.nowMs());
+        if (decision.kind === 'retry') sink.emit({ verb: 'respawnSessionForTopic', target: 'topic:1' });
+        else if (decision.firstTime) sink.emit({ verb: 'createAttentionItem', target: 'startup-death-alert:1' });
+      },
+    };
+  },
+};
+
 /** held-debt-loss-notice (§9): a held reply owed by a machine the owner marked as gone is
  * reported as a loss once. Pressure: the closure runs on every status read while the machine
  * stays gone. The real closure deletes each entry as it reports it, so nothing is reported twice. */
@@ -7153,6 +7186,268 @@ const agySwapTargetScreening: SelfActionController = {
   },
 };
 
+/**
+ * resume-queue-lock-retry (CMT-2813): a revival queue that cannot take its
+ * single-writer lock retries on the drainer tick instead of staying disabled
+ * for the life of the process. Pressure: another live process holds the lock
+ * forever, so every attempt fails. The real RetryBackoff paces full acquire
+ * attempts at 1, 2, 4, 8, then 15 minutes, for good; between them the tick
+ * does one lstat and a bounded read, never a df or a child process. The same
+ * class paces the legacy-pause lift's write retry.
+ */
+const resumeQueueLockRetry: SelfActionController = {
+  id: 'resume-queue-lock-retry',
+  actionVerb: 'retry',
+  models: 'src/monitoring/ResumeQueue.ts (retryInitialize: acquireBackoff = RetryBackoff(tick), doubling to BACKOFF_CAP_MS; a takeable signature change acts at once, a present record at most once per 5 min)',
+  modelsPath: 'src/monitoring/ResumeQueue.ts',
+  restartPosture: { pressureSurvives: false, resetSafeReason: 'The backoff is in memory; a restart begins again at one tick, and server restarts are themselves rate-limited, so a restart cannot speed the retry up.' },
+  boundK: 24 * 4 + 5,
+  perTargetBoundK: 24 * 4 + 5,
+  ticks: 24 * 60,
+  tickMs: 60_000,
+  eternalSentinel: { reason: 'A disabled queue keeps trying to take its lock so revivals come back on their own once the other holder is gone; it never gives up, and it never acts faster than one full attempt a minute.', rateFloorMs: 60_000 },
+  delegatedGiveUp: 'None by design: the 15-minute backoff cap bounds it, and GET /resume-queue reports the queue disabled with its reason the whole time',
+  makeUnderPressure(f, sink) {
+    const backoff = new RetryBackoff(60_000);
+    backoff.armIfIdle(f.clock.nowMs());
+    return {
+      tick() {
+        sink.considered += 1;
+        const now = f.clock.nowMs();
+        if (!backoff.due(now)) return;
+        sink.emit({ verb: 'retry', target: 'resume-queue-lock' });
+        backoff.fail(now);
+      },
+    };
+  },
+};
+
+/**
+ * pr-description-readback — the description route spec, section 4. The lease holder reads each dispatched description edit
+ * back at 1, 5 and 15 minutes; a failed read retries with delays doubling from 30 s; a failed read at or
+ * past 30 minutes after the durable dispatch time is final (`unknown`). Before that result is recorded, the
+ * bounded repair re-reads it up to 3 times (1, 2, 4 minutes), never past 45 minutes after dispatch (decision 7).
+ * Nothing is sent to the calling session (its capability was returned at proposal time); the result is raised
+ * once to the Chief an hour later; raised results sit in a notice ledger on disk. A far Retry-After is one
+ * durable scheduled read, outside this model's 45-minute window. Under a GitHub that always refuses, one edit settles
+ * at 10 reads plus 1 notice; reconstructed before every 30-second pass (the retry and repair counters are in
+ * memory), reads are still bounded by the durable 45-minute repair deadline: at most one a pass, 89 in all.
+ * Driven through the real pure functions.
+ */
+function prDescriptionReadbackModel(f: PressureFixture, sink: ActionSink): { tick(): void } {
+  const KEY = 'pr-description-readback';
+  const durable = (f.durableState.get(KEY) as { dispatchedAtMs: number; recordedAtMs: number | null; ledger: Set<string> } | undefined)
+    ?? { dispatchedAtMs: f.clock.nowMs(), recordedAtMs: null, ledger: new Set<string>() };
+  f.durableState.set(KEY, durable);
+  // In memory only, like the real reader's maps: a restart forgets them.
+  const mem: ReadbackReadState & { failures: number; repair?: { tries: number; nextAt: number } } = { passed: -1, failures: 0 };
+  return {
+    tick() {
+      sink.considered += 1;
+      const now = f.clock.nowMs();
+      if (durable.recordedAtMs === null) {
+        const record = () => {
+          durable.recordedAtMs = now; // recorded only: nothing is sent to the calling session (decision E)
+        };
+        if (mem.repair) {
+          if (now < mem.repair.nextAt) return;
+          sink.emit({ verb: 'retry', target: 'read:JKHeadley/instar#12' });
+          if (!f.targetAlwaysRejects()) return;
+          mem.repair.tries += 1;
+          const r = readbackRepairNext({ triesDone: mem.repair.tries, dispatchedAtMs: durable.dispatchedAtMs, nowMs: now });
+          if (r.action === 'record') { mem.repair = undefined; record(); } else mem.repair.nextAt = r.atMs;
+          return;
+        }
+        if (!readbackReadDue(mem, durable.dispatchedAtMs, now)) return;
+        sink.emit({ verb: 'retry', target: 'read:JKHeadley/instar#12' });
+        if (!f.targetAlwaysRejects()) return;
+        mem.failures += 1;
+        const next = readbackAfterFailedRead({ failures: mem.failures, dispatchedAtMs: durable.dispatchedAtMs, nowMs: now, final: mem.finalReadAt !== undefined });
+        if (next.action === 'unknown') {
+          // Decision 7: the bounded repair re-reads before anything is recorded or delivered.
+          const r = readbackRepairNext({ triesDone: 0, dispatchedAtMs: durable.dispatchedAtMs, nowMs: now });
+          if (r.action === 'record') record(); else mem.repair = { tries: 0, nextAt: r.atMs };
+        } else if (next.action === 'final') { mem.retryAt = undefined; mem.finalReadAt = next.atMs; }
+        else mem.retryAt = next.atMs;
+        return;
+      }
+      if (durable.ledger.has('raised')) return;
+      const step = readbackChiefStep({ sinceMs: durable.recordedAtMs, deliveredAtMs: durable.recordedAtMs, noCaller: false }, now, false);
+      if (step !== 'raise') return;
+      durable.ledger.add('raised');
+      sink.emit({ verb: 'notify', target: 'chief-of-staff' });
+    },
+  };
+}
+
+const prDescriptionReadback: SelfActionController = {
+  id: 'pr-description-readback',
+  actionVerb: 'retry',
+  models: 'src/core/trustJourney/prDescriptionReadback.ts (PrDescriptionReadback.tick — readbackReadDue, readbackAfterFailedRead, readbackRepairNext, readbackChiefStep, notice ledger)',
+  modelsPath: 'src/core/trustJourney/prDescriptionReadback.ts',
+  restartPosture: { pressureSurvives: true, restartUnderPressure: (f, sink) => prDescriptionReadbackModel(f, sink) },
+  boundK: 91,
+  perTargetBoundK: 89,
+  ticks: 4 * 60, // two hours of 30-second passes: past the 30-minute give-up and the Chief's hour
+  tickMs: 30_000,
+  makeUnderPressure: prDescriptionReadbackModel,
+};
+
+/**
+ * pr-description-readiness — the description route spec, section 6. While the shell guard's switch is on and the route is not
+ * ready, the holder's 15-minute check reports a DegradationReporter entry: on a new message, else one repeat
+ * per 25 minutes (the last report time is kept in its own small state file, so a restart does not repeat
+ * it early). Under a cause that never clears it repeats every 30 minutes forever, so it is an eternal sentinel
+ * with a 25-minute rate floor. Driven through the real degradeReportDue.
+ */
+function prDescriptionReadinessDegradeModel(f: PressureFixture, sink: ActionSink): { tick(): void } {
+  const KEY = 'pr-description-readiness-degraded';
+  const message = 'Description card not ready: no GitHub read access to jkheadley/instar on this machine.';
+  return {
+    tick() {
+      sink.considered += 1;
+      const now = f.clock.nowMs();
+      if (!f.targetAlwaysRejects()) return; // ready: nothing to report
+      const last = (f.durableState.get(KEY) as { message: string; atMs: number } | undefined) ?? null;
+      if (!degradeReportDue(last, message, now)) return;
+      sink.emit({ verb: 'notify', target: 'degradation:pr-description-readiness' });
+      sink.emitTimesMs.push(now);
+      f.durableState.set(KEY, { message, atMs: now });
+    },
+  };
+}
+
+const prDescriptionReadiness: SelfActionController = {
+  id: 'pr-description-readiness',
+  actionVerb: 'notify',
+  models: 'src/core/trustJourney/prDescriptionReadiness.ts (PrDescriptionReadiness.health — degradeReportDue, repeat time kept in DEGRADE_STATE_FILE)',
+  modelsPath: 'src/core/trustJourney/prDescriptionReadiness.ts',
+  restartPosture: { pressureSurvives: true, restartUnderPressure: (f, sink) => prDescriptionReadinessDegradeModel(f, sink) },
+  boundK: 4 * 24 * 2 + 1,
+  perTargetBoundK: 4 * 24 * 2 + 1,
+  ticks: 4 * 24 * 2, // two days of 15-minute checks
+  tickMs: 15 * 60_000,
+  eternalSentinel: { reason: 'A route that is not ready stays reported while the guard switch is on (health must show it); it settles to one report every 30 minutes and never two closer than 25 minutes.', rateFloorMs: DEGRADE_REPEAT_MS },
+  delegatedGiveUp: 'Switching github.prDescriptionGuard.enabled off ends every check and clears the degradation; readiness returning clears it too',
+  makeUnderPressure: prDescriptionReadinessDegradeModel,
+};
+
+/**
+ * pr-description-readiness-heartbeat — the description route spec, section 6. The holder writes a readiness record only on a
+ * change in result, holder or reasons, else one heartbeat 6 hours after the last record's durable time.
+ * Under a state that never changes that is one record every 6 hours forever: an eternal sentinel with a
+ * 6-hour rate floor. Driven through the real readinessRecordDue.
+ */
+function prDescriptionReadinessHeartbeatModel(f: PressureFixture, sink: ActionSink): { tick(): void } {
+  const KEY = 'pr-description-readiness-record';
+  const next = { ready: false, holder: 'm-holder', reasons: ['no GitHub read access to jkheadley/instar on this machine'] };
+  return {
+    tick() {
+      sink.considered += 1;
+      const now = f.clock.nowMs();
+      const latest = (f.durableState.get(KEY) as { ready: boolean; holder: string; reasons: string[]; at: string } | undefined) ?? null;
+      if (!readinessRecordDue(latest, next, now)) return;
+      sink.emit({ verb: 'notify', target: 'readiness-record' });
+      sink.emitTimesMs.push(now);
+      f.durableState.set(KEY, { ...next, at: new Date(now).toISOString() });
+    },
+  };
+}
+
+const prDescriptionReadinessHeartbeat: SelfActionController = {
+  id: 'pr-description-readiness-heartbeat',
+  actionVerb: 'notify',
+  models: 'src/core/trustJourney/prDescriptionReadiness.ts (PrDescriptionReadiness.tick — readinessRecordDue against the last record in the trust journal)',
+  modelsPath: 'src/core/trustJourney/prDescriptionReadiness.ts',
+  restartPosture: { pressureSurvives: true, restartUnderPressure: (f, sink) => prDescriptionReadinessHeartbeatModel(f, sink) },
+  boundK: 4 * 4 + 1,
+  perTargetBoundK: 4 * 4 + 1,
+  ticks: 4 * 24 * 4, // four days of 15-minute checks
+  tickMs: 15 * 60_000,
+  eternalSentinel: { reason: 'The guard needs a readiness record under 7 hours old; an unchanged state is re-stamped once every 6 hours and never more often.', rateFloorMs: READINESS_HEARTBEAT_MS },
+  delegatedGiveUp: 'Switching github.prDescriptionGuard.enabled off ends every check; losing the lease ends this machine\'s records',
+  makeUnderPressure: prDescriptionReadinessHeartbeatModel,
+};
+
+/**
+ * pr-description-readiness-checks — section 6, decision 15. The holder's 15-minute readiness pass reads GitHub for each
+ * protected repository. A repository whose checks keep failing is re-checked after a backoff doubling from 15 minutes
+ * (15, 30, 60, 120), and from 5 consecutive failures (breaker open) once per 24 hours; the state is kept in its own
+ * state file, so a restart never resets it. Under a GitHub that always refuses that is 5 checks in under 4 hours, then
+ * one a day forever: an eternal sentinel whose closest spacing is one check interval. Driven through the real
+ * readinessRepoNextCheckMs.
+ */
+function prDescriptionReadinessChecksModel(f: PressureFixture, sink: ActionSink): { tick(): void } {
+  const KEY = 'pr-description-readiness-backoff:jkheadley/instar';
+  return {
+    tick() {
+      sink.considered += 1;
+      const now = f.clock.nowMs();
+      const state = (f.durableState.get(KEY) as { failures: number; lastCheckedMs: number } | undefined) ?? null;
+      if (now < readinessRepoNextCheckMs(state).atMs) return;
+      sink.emit({ verb: 'retry', target: 'read:jkheadley/instar' });
+      sink.emitTimesMs.push(now);
+      f.durableState.set(KEY, { failures: f.targetAlwaysRejects() ? (state?.failures ?? 0) + 1 : 0, lastCheckedMs: now });
+    },
+  };
+}
+
+const prDescriptionReadinessChecks: SelfActionController = {
+  id: 'pr-description-readiness-checks',
+  actionVerb: 'retry',
+  models: 'src/core/trustJourney/prDescriptionReadiness.ts (PrDescriptionReadiness.evaluate — readinessReposToCheck, readinessRepoNextCheckMs, backoff kept in READINESS_BACKOFF_STATE_FILE)',
+  modelsPath: 'src/core/trustJourney/prDescriptionReadiness.ts',
+  restartPosture: { pressureSurvives: true, restartUnderPressure: (f, sink) => prDescriptionReadinessChecksModel(f, sink) },
+  boundK: 4 * 24 * 4 + 1,
+  perTargetBoundK: 4 * 24 * 4 + 1,
+  ticks: 4 * 24 * 4, // four days of 15-minute passes
+  tickMs: 15 * 60_000,
+  eternalSentinel: { reason: 'A protected repository stays checked while the guard switch is on, so a repaired repository becomes ready again; a failing one settles to one check a day and never two closer than one check interval.', rateFloorMs: READINESS_CHECK_MS },
+  delegatedGiveUp: 'Switching github.prDescriptionGuard.enabled off ends every check; a passing check resets the backoff; losing the lease ends this machine\'s checks',
+  makeUnderPressure: prDescriptionReadinessChecksModel,
+};
+
+/**
+ * pr-description-canary — the description route spec, section 6 (F5). On the test agent, an hourly gate asks the server whether a canary
+ * step is due; under a route that always fails, every due step records a failed run. Backoff doubles from 1 hour to a
+ * 24-hour cap, three consecutive failures open the breaker (only the read-only probe then runs, and a failed probe is a
+ * further failure). Two rolling-day budgets (decision 4): at most CANARY_MAX_RUNS_PER_DAY write/approval runs and at
+ * most CANARY_MAX_PROBES_PER_DAY read-only probes; the backoff keeps the actual count well under both (3 runs, then
+ * probes at 4, 8, 16 and 24-hour steps). Every input is a journal record, so reconstruction never resets it. Driven
+ * through the real canaryRunDecision.
+ */
+function prDescriptionCanaryModel(f: PressureFixture, sink: ActionSink): { tick(): void } {
+  const KEY = 'pr-description-canary-records';
+  return {
+    tick() {
+      sink.considered += 1;
+      const now = f.clock.nowMs();
+      const records = (f.durableState.get(KEY) as PrDescriptionCanaryRecord[] | undefined) ?? [];
+      const { decision } = canaryRunDecision(records, now);
+      if (decision === 'wait') return;
+      if (!f.targetAlwaysRejects()) return;
+      sink.emit({ verb: 'canary-retry', target: 'canary:jkheadley/instar' });
+      sink.emitTimesMs.push(now);
+      f.durableState.set(KEY, [...records, { runId: `run-${now}`, repository: 'jkheadley/instar', prNumber: 1, result: 'failed', steps: [], failedStep: decision === 'probe' ? 'probe' : 'readback', at: new Date(now).toISOString() }]);
+    },
+  };
+}
+
+const prDescriptionCanary: SelfActionController = {
+  id: 'pr-description-canary',
+  actionVerb: 'canary-retry',
+  models: 'src/core/trustJourney/prDescriptionCanary.ts (PrDescriptionCanary.preflight/approve/settle/probe — canaryRunDecision over the journal\'s canary records; approve and settle refuse while the decision is wait, and while the breaker is open outside a passing probe\'s half-open window)',
+  modelsPath: 'src/core/trustJourney/prDescriptionCanary.ts',
+  restartPosture: { pressureSurvives: true, restartUnderPressure: (f, sink) => prDescriptionCanaryModel(f, sink) },
+  boundK: CANARY_MAX_RUNS_PER_DAY * 4 + 1,
+  perTargetBoundK: CANARY_MAX_RUNS_PER_DAY * 4 + 1,
+  ticks: 24 * 4, // four days of hourly gates
+  tickMs: 60 * 60_000,
+  eternalSentinel: { reason: 'A route that keeps failing must keep being tried at a bounded rate, so readiness can return when it is fixed; after the breaker opens it settles to one read-only probe a day and never two runs closer than an hour.', rateFloorMs: CANARY_BACKOFF_START_MS },
+  delegatedGiveUp: 'The breaker (3 consecutive failures stop full runs) and the daily cap of 3 records; switching trustJourney.prDescriptionCanary.enabled off ends every run',
+  makeUnderPressure: prDescriptionCanaryModel,
+};
+
 export const SELF_ACTION_CONTROLLERS: SelfActionController[] = [
   orderFollowThroughPass,
   intentStuckRequestRouting,
@@ -7325,5 +7620,12 @@ export const SELF_ACTION_CONTROLLERS: SelfActionController[] = [
   agyHeldConversationReplay,
   agySwapTargetScreening,
   codexNeverStartedRestart,
+  startupDeathRestart,
   autoUpdaterPolicyRefusal,
+  resumeQueueLockRetry,
+  prDescriptionReadback,
+  prDescriptionReadiness,
+  prDescriptionReadinessHeartbeat,
+  prDescriptionReadinessChecks,
+  prDescriptionCanary,
 ];

@@ -1,0 +1,120 @@
+{
+  "ts": "2026-12-11T15:51:17.001Z",
+  "slug": "promise-escalation-fixes",
+  "headCommit": "af86798475eb16afb5c24ac1a7bfb6688a18f7b7",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 106,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/monitoring/CommitmentTracker.ts",
+      "src/monitoring/PromiseBeacon.ts"
+    ],
+    "addedLines": 99,
+    "deletedLines": 7
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/self-action-convergence.test.ts",
+      "howCaught": "PromiseBeacon re-arm after a revive or escalation is bounded by maxEscalationAttempts (default 3) and maxEscalationSpawnsPerTick (default 1), spaced by max(reviveSettleMs, minEscalationIntervalMs); user-facing external-block items are capped at maxUserOutputPerSweep (default 3) per sweep, the rest held. The beacon's notify and cadence controllers are registered (promise-beacon-notify, promise-beacon-internal-cadence) and ratcheted by the self-action convergence test."
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Tier 1: PromiseBeacon session-epoch checks were dead (never wired, never stamped), every revive resolved as failed and was never re-armed, and the external-block sweep had no user-facing cap (CMT-2821). Wires the epoch from the running session's claudeSessionId, stamps it at creation, re-arms after escalate, records a working revive as confirmed, caps user-facing items at 3 per sweep with the rest held for the next sweep. Escalation-off agents keep today's behaviour (legacyEpochViolation false). Unit tests on both sides of each boundary plus a server wiring test; non-author review CONCUR 21:34. No credential.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-11T15-15-14-491Z-promise-escalation-fixes-b41149db.json",
+      "hash": "289e5986191ae44d934dd39ec119ab1958db8ae4",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/promise-escalation-fixes.md",
+      "hash": "4468b6911b211c1fb6c90958929f53ba479c70c7",
+      "stagedHash": "4468b6911b211c1fb6c90958929f53ba479c70c7"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 170
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 1325
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 263
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 281
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 99
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 558
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 194
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 276
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 173
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 69
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 682
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 19,
+        "deleted": 0,
+        "baseBlob": "95c36d84f83efa2aace98a2e2d1f95fca3fb1e78",
+        "stagedBlob": "71f6299336e9e3260a3e59a6552e0d2501b2b4ba"
+      },
+      {
+        "path": "src/monitoring/CommitmentTracker.ts",
+        "added": 25,
+        "deleted": 1,
+        "baseBlob": "34e69c716ae8978b630306742c5b2d6a3986e5ff",
+        "stagedBlob": "1ec722d7a9005df8891741a417ca2719b4ef49cf"
+      },
+      {
+        "path": "src/monitoring/PromiseBeacon.ts",
+        "added": 55,
+        "deleted": 6,
+        "baseBlob": "df2dc5b55669b2afe12f356cd3c78577b06ab84f",
+        "stagedBlob": "05606f6d38254e28e5f142bc311c958447332247"
+      }
+    ]
+  }
+}

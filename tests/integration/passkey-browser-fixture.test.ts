@@ -5,7 +5,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { ChromeCdpReloginBrowser, resolveChromeExecutable, type WebAuthnCredential } from '../../src/core/ChromeCdpReloginBrowser.js';
 import { startPasskeyFixture, type PasskeyFixture } from '../../src/core/PasskeyWebAuthnFixture.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
-import { useBrowserLane } from '../setup/browserLane.js';
+import { scaled } from '../helpers/loadScale.js';
+import { TEST_CHROME_ARGS, useBrowserLane } from '../setup/browserLane.js';
 
 useBrowserLane();
 
@@ -18,7 +19,7 @@ useBrowserLane();
 // re-injection (portability).
 
 const HAS_CHROME = resolveChromeExecutable() !== null;
-const LAUNCH = { headless: true, launchTimeoutMs: 30_000, operationTimeoutMs: 20_000 } as const;
+const LAUNCH = { headless: true, launchTimeoutMs: 30_000, operationTimeoutMs: scaled(20_000), extraChromeArgs: TEST_CHROME_ARGS } as const;
 
 describe.skipIf(!HAS_CHROME)('ChromeCdpReloginBrowser — passkey mode against the local WebAuthn fixture', () => {
   let fixture: PasskeyFixture;
@@ -43,7 +44,17 @@ describe.skipIf(!HAS_CHROME)('ChromeCdpReloginBrowser — passkey mode against t
     return creds[0];
   };
 
-  beforeAll(async () => { fixture = await startPasskeyFixture(); });
+  beforeAll(async () => {
+    fixture = await startPasskeyFixture();
+    // Warm-up: the first Chrome start in a CI worker is cold (binary, profile and font caches
+    // unpaged) and, under a full shard, took 20-41s, so whichever test ran first timed out at
+    // Target.setAutoAttach while every later launch took 1.5-5s. Pay that cost here, once,
+    // so no case's verdict depends on running first. A failed warm-up is not a test result:
+    // the cases below launch their own browsers and fail on their own if Chrome is broken.
+    const warm = new ChromeCdpReloginBrowser({ userDataDir: profile(), passkeyMode: true, originPolicy: fixture.policy, ...LAUNCH });
+    try { await warm.open('about:blank'); } catch { /* @silent-fallback-ok — warm-up only; real failures surface in the cases */ }
+    await warm.close().catch(() => {});
+  }, 90_000);
   afterAll(async () => { await fixture.close(); });
   afterEach(async () => {
     for (const b of browsers.splice(0)) await b.close().catch(() => {});
@@ -91,7 +102,7 @@ describe.skipIf(!HAS_CHROME)('ChromeCdpReloginBrowser — passkey mode against t
     const b = await open(`${fixture.otherOrigin}/other`);
     await expect(b.addCredential(cred)).rejects.toThrow('passkey-origin-not-allowed');
     expect(b.hasCredential()).toBe(false);
-  }, 60_000);
+  }, scaled(60_000));
 
   it('removes the credential BEFORE a top-level navigation to another RP-family origin', async () => {
     const cred = await mint();

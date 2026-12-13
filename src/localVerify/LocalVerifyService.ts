@@ -44,6 +44,7 @@
  * `onMainHealthChange` (event-driven withdrawal), `signal` (main-red, main-unverified).
  */
 
+import { parseRoutineMainDispatchPolicy, routineMainGroupLatestStart, ROUTINE_MAIN_GRACE_MS, PREFERRED_PEER_OFFER_MS } from './routineMainDispatch.js';
 import { studioTraceBegin, studioTraceEnd } from '../monitoring/StudioServingTrace.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -64,20 +65,23 @@ import { IMPORT_RELATED_RERUN, LOCAL_VERIFY_DEADLINES, LOCAL_VERIFY_LIMITS, comp
 import { readPeerDrain, type PeerDrainView } from './peerDrain.js';
 import { boundedHead } from '../core/boundedInput.js';
 import { WaitingList, type Waiter } from './waitingList.js';
-import { OPERATOR_QUEUE_LIMITS, OperatorQueueStore, bootReason, holdReminderDue, isValidTime, safeIso, type OperatorRecord, type SavedQueueEntry } from './operatorQueue.js';
+import { OPERATOR_QUEUE_LIMITS, OperatorQueueStore, bootReason, holdReminderDue, isMergeMarker, isValidTime, safeIso, type OperatorRecord, type SavedQueueEntry } from './operatorQueue.js';
 import { readLastRestartRequest } from '../core/restartRequestAttribution.js';
 import { decideMainRedHold, holdReasonText, mainFailureFromRunDetail, prMatchText, repairVerdict, type MainFailureDetail, type MainRedHoldDecision, type RepairCandidate } from './mainRedHold.js';
 import type { RestartHold } from '../core/UpdateGate.js';
-import { MAX_LANE_SHARDS, MAX_UNIT_WORKERS, PROGRESS_MAX_BYTES, verifyPaths, type FailureDetail, type FlakyOnMainFile, type FlakyOnMainTest, type IsolationInput, type IsolationRefusals, type VerifyRunInput, type VerifyRunResult, type RunDegradation } from './orchestrator.js';
+import { MAX_LANE_SHARDS, MAX_UNIT_PARTS, MAX_UNIT_WORKERS, PROGRESS_MAX_BYTES, verifyPaths, type FailureDetail, type FlakyOnMainFile, type FlakyOnMainTest, type IsolationInput, type IsolationRefusals, type VerifyRunInput, type VerifyRunResult, type RunDegradation } from './orchestrator.js';
 import { PREFLIGHT_LIMITS } from './preflight.js';
+import { STALE_PREVIEW_LIMITS, decideIndependentMerge, decideStalePreview, type IndependentMergeResult, type PreviewView, type StalePreviewStack } from './stalePreviewProof.js';
 import { RULE_TESTS_LIMITS } from './ruleTestsFirst.js';
 import { readProgress } from './unhandledErrorsReporter.js';
 import { DURATIONS_MAX_BYTES } from './shardPlan.js';
 import { requestDigest, signPeerResult, verifyPeerResult, type PeerResultRefusal } from './peerResultSignature.js';
 import { SIGNED_IMPORT_PROOF_COMPACT_AT_BYTES, SignedImportProofStore, buildSignedImportProof, qualifySignedImport, type SignedImportVerdict } from './signedImportProof.js';
-import { holdingDecision, matchingLocalMainReceipt, keptHolding, noteDuration, refreshAgeMs, noteLocallyVerified, olderClock, peerMainRoutingAllowed, peersGreenOn, readPeerTrust, rememberPeerGreen, resetHoldingState, writePeerTrust, type PeerTrustState } from './peerTrust.js';
+import { holdingDecision, matchingLocalMainReceipt, keptHolding, noteDuration, refreshAgeMs, noteLocallyVerified, olderClock, peerMainRoutingAllowed, peersGreenOn, readPeerTrust, rememberPeerGreen, resetHoldingState, validMainCreditReceipt, writePeerTrust, type MainCreditReceipt, type PeerTrustState } from './peerTrust.js';
 import type { MachineKeyLookup, MachineSignature, MachineSigner } from '../core/AppRecordSignatures.js';
 import type { MainRunEnd, MainRunObserver, MainRunStart } from './mainRunObserver.js';
+import { attemptRef, ATTEMPT_REF_RE, retireExclusion, treeVerdict } from './staleRunRetire.js';
+import { FailureRerunStore, failureRefOf, type FailureRerunRecord, type FailureRerunRefusal, type FailureRerunRequest } from './recordedFailureRerun.js';
 import type { BorrowedHttpAnswer, BorrowedRunSeam } from './mainRunObserver.js';
 import {
   PEER_LIMITS, cleanMarkerExtras, importRefusal, judgePeerAttempt, laneOfKey, markerCurrent, markerEpochDecision, noteFailure, noteSuccess, parsePeerMainRun, parsePeers, peerHealthy,
@@ -92,8 +96,11 @@ import { SAMPLE_DEADLINE_MS, readSmallPeerMemory, smallPeerMemoryAllows, smallPe
 import { FIRST_PART_LIMITS, boundLikelyFailingWire, parseFirstPartSetting, type FirstPartGroup, type FirstPartInput, type FirstPartSetting, type FirstPartSummary, type LikelyFailingWire } from './firstPart.js';
 import { LikelyFailingStore, type LikelyFailingInfo } from './likelyFailingList.js';
 import { SharedFailureWatch, type SharedFailure } from './sharedFailureWatch.js';
+import { MainRedNotice, type LineNotice } from './mainRedNotice.js';
 import { FirstPartGroups } from './firstPartTrial.js';
 import { FirstPartReport, observation, redMainEpisode, type FirstPartEvidence, type ObservationDetail } from './firstPartReport.js';
+import { PLANNED_GAP_DEFERRED_EVENT, type AdmissionDecision, type AdmissionQuery } from './PlannedGapStore.js';
+import { HandoffReadRetryStore, LEFT_FOR_WATCHER, isRetryableHandoffReadFailure, type PendingHandoffReadRetry } from './handoffReadRetry.js';
 
 /** A verify peer's fit for a full verify (resource-aware placement §4). */
 export interface PeerFit {
@@ -146,6 +153,14 @@ export const PEER_BUSY_OVERRIDABLE: ReadonlySet<string> = new Set(['machine-busy
 export const FLAKY_REPEAT = Object.freeze({ count: 3, windowMs: 7 * 24 * 60 * 60_000, keep: 20 });
 const NAMED_FLAKE_OWNER = 'Scaling the Test Line';
 const NAMED_FLAKE_HISTORY_LIMIT = 500;
+/** A test file retried in a local main or an accepted PR credit blocks a repeat retry for one day. */
+export const EQUAL_TREE_REPEAT_RETRY_WINDOW_MS = 24 * 60 * 60_000;
+/**
+ * A queued main check retargeted at start to a fresh landing tries the existing exact-tree proof
+ * for at most this long before the full run starts anyway (Throughput, #4603). The proof is a few
+ * GitHub reads; a slow or hung read must not hold the main run.
+ */
+export const RETARGET_CREDIT_LIMITS = Object.freeze({ proofMs: 30_000 });
 
 interface NamedFlakeHistory {
   file: string;
@@ -153,6 +168,28 @@ interface NamedFlakeHistory {
   seen: string[];
   quarantinedAt: string | null;
   owner: string;
+}
+
+interface RetriedMainCandidate {
+  head: string;
+  tree: string;
+  coverage: string;
+  headRevision: number;
+  attempt: string;
+  finishedAt: number;
+  generation: number;
+  epoch: number;
+  holder: string;
+}
+
+interface EqualTreeRetryHistory {
+  v: 1;
+  known: boolean;
+  files: Array<{ file: string; seenAt: number }>;
+  cleanMain: { headSha: string; finishedAt: string } | null;
+  anchor: PeerTrustState['anchor'];
+  holding: PeerTrustState['holding'];
+  writtenAt: string;
 }
 
 /**
@@ -168,7 +205,30 @@ interface FlakyHistory {
   files: Record<string, { seen: string[]; escalatedAt: string | null; mainSeen?: FlakyOnMainTest[]; mainSeenCut?: string }>;
   greenMain: { headSha: string; finishedAt: string; notClean: string[]; origin?: 'local' } | null;
   named?: NamedFlakeHistory[];
+  equalTreeRetryHistory?: EqualTreeRetryHistory;
   unreadable?: true;
+}
+
+function validEqualTreeRetryHistory(value: unknown): value is EqualTreeRetryHistory {
+  if (!value || typeof value !== 'object') return false;
+  const h = value as Partial<EqualTreeRetryHistory>;
+  const a = h.anchor as Partial<NonNullable<PeerTrustState['anchor']>> | null | undefined;
+  const holding = h.holding as Partial<NonNullable<PeerTrustState['holding']>> | null | undefined;
+  const clean = h.cleanMain as { headSha?: unknown; finishedAt?: unknown } | null | undefined;
+  const validAnchor = a === null || (!!a && a.fullEvidence === true && typeof a.head === 'string' && isValidSha(a.head)
+    && typeof a.finishedAt === 'string' && Number.isFinite(Date.parse(a.finishedAt))
+    && typeof a.machineId === 'string' && typeof a.verifierVersion === 'string'
+    && typeof a.policyHash === 'string' && typeof a.nodeVersion === 'string');
+  const validHolding = holding === null || (!!holding && (holding.holder === null || typeof holding.holder === 'string')
+    && (holding.epoch === null || (typeof holding.epoch === 'number' && Number.isSafeInteger(holding.epoch)))
+    && (holding.since === undefined || holding.since === null || (typeof holding.since === 'number' && Number.isSafeInteger(holding.since))));
+  return h.v === 1 && typeof h.known === 'boolean' && Array.isArray(h.files) && h.files.length <= 5000
+    && h.files.every((row) => !!row && typeof row.file === 'string' && row.file.length > 0
+      && typeof row.seenAt === 'number' && Number.isFinite(row.seenAt))
+    && (clean === null || (!!clean && typeof clean.headSha === 'string' && isValidSha(clean.headSha)
+      && typeof clean.finishedAt === 'string' && Number.isFinite(Date.parse(clean.finishedAt))))
+    && validAnchor && validHolding
+    && typeof h.writtenAt === 'string' && Number.isFinite(Date.parse(h.writtenAt));
 }
 
 /**
@@ -241,12 +301,15 @@ function usableMainSeen(e: unknown): e is FlakyOnMainTest {
 // ── Eligibility ────────────────────────────────────────────────────────
 
 export interface PrView {
+  isDraft?: boolean;
   author: { login: string } | null;
   isCrossRepository: boolean;
   headRefName: string;
   headRefOid: string;
   baseRefName: string;
   baseRefOid: string;
+  /** GitHub's mergeability for this exact base; absent/UNKNOWN is not a conflict. */
+  mergeable?: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN' | null;
   /** Title + body + changed files (gh `--json title,body,files`; files = the first 100). Absent on older seams ⇒ unknown. */
   title?: string | null;
   body?: string | null;
@@ -325,6 +388,8 @@ export interface LocalVerifyServiceSeams {
    * PR view's `baseRefOid` is used (test seams only).
    */
   baseHead?(baseRefName: string): Promise<string | null>;
+  /** GitHub's computed potential merge commit, with its exact base/head parents and prospective tree. */
+  prospectiveMergeTree?(pr: number): Promise<{ state: string; baseRefName: string; baseSha: string; headSha: string; mergeable: string; commitSha: string; parents: string[]; tree: string } | null>;
   /** `gh pr view <pr> --json author,isCrossRepository,headRefName,headRefOid,baseRefName,baseRefOid`; null on read failure. */
   prView(pr: number): Promise<PrView | null>;
   /** true/false, or null when it cannot be read (the entry is then kept out of the index but not deleted). */
@@ -384,10 +449,28 @@ export interface LocalVerifyServiceSeams {
   /** A `main` head's subject and parents (release collapse); null when unreadable (verify as usual). */
   commitInfo?(sha: string): Promise<CommitInfo | null>;
   mergedPr?(pr: number, sha: string, headSha: string): Promise<boolean>;
+  /**
+   * The independent, read-only prospective merge of exact `mainSha` (first) and `headSha`
+   * (second) in an isolated scratch repository (stalePreviewProof.computeIndependentMerge).
+   * Absent ⇒ a stale preview is never proved (the ordinary bounded wait applies).
+   */
+  independentMergeTree?(input: { mainSha: string; headSha: string; ancestorSha: string }): Promise<IndependentMergeResult>;
   squashLanding?(sha: string): Promise<{ pr: number; headSha: string } | null>;
   squashAuditInputsUnchanged?(baseSha: string, landedSha: string): Promise<boolean>;
   readMainForDispatch?(): Promise<string | null>;
   firstPartHistory?(green: string, red: string): Promise<Array<{ head: string; message: string }> | null>;
+  /**
+   * Planned gaps (PlannedGapStore.isAdmissionBlocked, binding gaps read fresh from disk): asked
+   * before a queued run starts on this machine and before one is reserved for a peer. Absent ⇒
+   * no gap holds anything.
+   */
+  plannedGapAdmission?(q: AdmissionQuery): AdmissionDecision;
+  /**
+   * The id planned gaps name this machine by, read live (localVerifyMachineId: the identity's id,
+   * else `m_host_<hostname>`), the same accessor the planned-gaps route and booking script use.
+   * Absent or throwing ⇒ `cfg.machineId`.
+   */
+  plannedGapSelfMachineId?(): string;
   now?(): number;
   setTimer?(fn: () => void, ms: number): void;
   /** The draw that assigns a pull request to the first-part trial's `with` or `without` (0..1). Absent ⇒ Math.random. */
@@ -457,6 +540,14 @@ export interface QueueEntry {
   kind?: 'main';
   /** Not started before this time (backoff of a `main` error re-run). */
   notBefore?: number;
+  /**
+   * A `main` entry that must run in full: an explicit rerun (`enqueueMain(…, 'rerun')`: a red-main
+   * second strike, a re-arm, a failed retry-history write) or a deliberate full check queued as
+   * `head-changed` (a shared failure, a local corroboration). `enqueueMain` carries the mark across
+   * coalescing and replacement. It never takes equal-tree credit when it is retargeted at start.
+   * In memory only: a persisted `main` entry is peer-reserved and never retargeted.
+   */
+  explicitRerun?: true;
   /** Time spent paused for a pending update; subtracted from the starved clock. */
   pausedMs?: number;
   /** When `baseSha` was last read from the base branch (request, in-place update or pre-start refresh). */
@@ -492,6 +583,23 @@ export interface QueueEntry {
   peerFirstPartGroup?: FirstPartGroup;
   /** Peer: the deadline scale the coordinator sent (CMT-2085 D1), in (1, 2]; absent = 1. In memory only (the attempt file keeps it). */
   peerDeadlineScale?: number;
+  /**
+   * Coordinator, stacked start: this entry verifies the dependent on top of ONE base PR. `baseSha`
+   * is then the pinned base PR head (never refreshed to main), and the pins are re-read at start.
+   * Persisted, so a restart keeps the binding of the exact attempt. Its result never enters
+   * complete() directly: it goes to the provisional store until the base merge is proven.
+   */
+  stack?: QueueStack;
+}
+
+/** The pins of a stacked entry (see QueueEntry.stack). */
+export interface QueueStack { basePr: number; baseHeadSha: string; observedMainSha: string }
+
+function isQueueStack(v: unknown, headSha: string, baseSha: string, pr: number): v is QueueStack {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+  const s = v as Record<string, unknown>;
+  return Object.keys(s).length === 3 && isValidPr(s.basePr as number) && s.basePr !== pr
+    && isValidSha(s.baseHeadSha) && s.baseHeadSha === baseSha && isValidSha(s.observedMainSha) && headSha !== baseSha;
 }
 
 export { MAIN_VERIFY_LIMITS };
@@ -511,12 +619,151 @@ export interface MergeHandoffContext {
   /** Whether the record's base is the `main` head the reconcile loop last observed; null when unknown or not a `main` PR. */
   baseIsCurrentMain: boolean | null;
   currentMainHead: string | null;
+  /** Freshly read main base pinned for an ordinary current-base hand-off. */
+  expectedBaseSha?: string;
+  /** Present only when a fresh potential merge commit proved a stacked run yields this exact tree. */
+  stackedTreeProof?: { expectedBaseSha: string; testedBaseSha: string; testedTree: string; prospectiveTree: string; potentialMergeCommitSha: string };
 }
 
-export type MergeHandoffResult = { acted: boolean; reason: string };
+export type MergeHandoffResult = { acted: boolean; reason: string; detail?: string };
 
 /** The late-bound merge watcher: one attempt for exactly this (pr, head), through every existing gate. */
 export type MergeHandoff = (record: LocalVerifyRecord, ctx: MergeHandoffContext) => Promise<MergeHandoffResult>;
+
+interface StackedMergeCandidate {
+  pr: number;
+  headSha: string;
+  recordBaseSha: string;
+  testedTree: string;
+  testedBaseTree: string;
+  expectedBaseSha: string;
+  expectedBaseTree?: string;
+  potentialMergeCommitSha: string;
+  preparedAt: number;
+  generation: number;
+  leaseEpoch: number | null;
+  leaseHolder: string | null;
+  /** Present only when GitHub's preview was stale and the independent merge proved the tree (stalePreviewProof.ts). */
+  stalePreview?: StalePreviewEvidence;
+}
+
+/**
+ * The evidence behind ONE stale-preview decision: what GitHub showed (stale) and what the
+ * independent calculation found (fresh), kept apart so the old preview is never described as current.
+ */
+interface StalePreviewEvidence {
+  basePr: number;
+  baseHeadSha: string;
+  observedMainSha: string;
+  baseVerifiedTree: string;
+  stale: { previewCommitSha: string; previewFirstParent: string; previewTree: string; prBaseRefOid: string };
+  fresh: { liveMain: string; mainParents: string[]; mainTree: string; computedTree: string; mergeBase: string; gitMs: number; usedAlternates: boolean };
+  path: 'stack' | 'reoffer';
+  provenAt: string;
+}
+
+type StalePreviewOutcome =
+  | { kind: 'not-applicable' }
+  | { kind: 'proven'; evidence: StalePreviewEvidence }
+  | { kind: 'unavailable'; reason: string }
+  | { kind: 'differs'; reason: string };
+
+/**
+ * Stacked start (POST /local-verify `stackOnPr`): a dependent PR verified while its ONE base PR
+ * is still being verified on another lane. Both heads are pinned here and never follow a push.
+ * Durable (stacked-intents.json) so a restart can neither lose nor promote a provisional green.
+ */
+interface StackIntent { pr: number; headSha: string; basePr: number; baseHeadSha: string; observedMainSha: string; at: number; baseGreen?: StackBaseGreen }
+/** Stacked start: an ordinary verify still owed to a dependent whose stack ended. Durable (stacked-intents.json `owed`) and retried until it is accepted or the PR can no longer be verified. */
+interface StackFallbackOwed { pr: number; headSha: string; reason: string; since: number; tries: number; nextAt: number; busy?: boolean }
+/** Answers that end an owed fallback without a queue entry: nothing a retry could change (a hold notes the request for its release; a new push is requested by the watcher). */
+const STACK_FALLBACK_FINAL: ReadonlySet<string> = new Set(['pr-closed', 'untrusted-head', 'held', 'merge-conflict', 'invalid-pr', 'peer-only']);
+
+/**
+ * The base PR's exact green at its pinned head, copied onto the durable intent the moment it is
+ * recorded (or seen in the index). rebuildIndex leaves out merged PRs, so after a restart between
+ * the base's merge and the dependent's promotion the index no longer has it; this retained copy
+ * does. It is used only while its verifier version and policy are still the current ones.
+ */
+interface StackBaseGreen { attemptId: string | null; testedBaseSha: string; mergeTree: string; verifierVersion: string; policyHash: string; finishedAt: string }
+
+function isStackBaseGreen(v: unknown): v is StackBaseGreen {
+  const g = v as Partial<StackBaseGreen> | null;
+  return !!g && typeof g === 'object' && (g.attemptId === null || (typeof g.attemptId === 'string' && /^[0-9a-f]{32}$/.test(g.attemptId)))
+    && isValidSha(g.testedBaseSha) && isValidSha(g.mergeTree) && typeof g.verifierVersion === 'string' && typeof g.policyHash === 'string'
+    && typeof g.finishedAt === 'string';
+}
+
+/**
+ * A stacked entry's pins (re-checked by checkStackPinsAtStart, which stamps baseResolvedAt) are good
+ * for this long before a local start or a peer send; older, they are re-read first.
+ */
+const STACK_PIN_CHECK_FRESH_MS = 60_000;
+
+/**
+ * Coordinator import of a stacked peer answer: the signed request (its digest covers `stackPin`)
+ * and the record must be exactly this entry's pinned inputs. null = the answer is for this attempt.
+ */
+export function stackImportProblem(entry: Pick<QueueEntry, 'headSha' | 'stack'>, m: Pick<RemoteMarker, 'dispatched'>, record: Pick<LocalVerifyRecord, 'baseSha' | 'headSha'>): string | null {
+  const s = entry.stack;
+  const p = m.dispatched.stackPin;
+  if (!s || !p) return 'stack-pin-missing';
+  if (p.basePr !== s.basePr || p.baseHeadSha !== s.baseHeadSha || p.observedMainSha !== s.observedMainSha || p.headSha !== entry.headSha
+    || m.dispatched.baseSha !== s.baseHeadSha || m.dispatched.headSha !== entry.headSha) return 'stack-pin-mismatch';
+  if (record.headSha !== entry.headSha || record.baseSha !== s.baseHeadSha) return 'stacked-base-not-pinned';
+  return null;
+}
+
+/**
+ * A green dependent record held OUT of complete(): no journal line, no index entry, no execution
+ * cache, no onRecord (status) and no merge offer until the exact proof succeeds. DURABLE in its own
+ * file (stacked-provisional.json, atomic write), never in journal.jsonl: a restart re-proves it
+ * from that file and never indexes it first. A signed peer import keeps the exact `res`/`m` it was
+ * verified with, and `record` IS `signedImport.res.record`, so promotion records provenance on the
+ * identical bytes.
+ */
+interface StackProvisional {
+  record: LocalVerifyRecord;
+  source: 'run' | 'peer';
+  signedImport?: { res: Extract<PeerResult, { state: 'done' }>; m: RemoteMarker };
+  at: number;
+  prospectivePending: number;
+  /** In memory only. */
+  proving: boolean;
+  /** In memory only. */
+  lastPending?: string;
+  /** In memory only: why the last stale preview could not be proved (the tenth-read fallback names it). */
+  lastStaleRefusal?: string;
+}
+
+type StackProof =
+  | { kind: 'ok'; candidate: StackedMergeCandidate }
+  | { kind: 'pending'; reason: string }
+  | { kind: 'fail'; reason: string };
+
+/** Bounds of the stacked start. */
+export const STACKED_START_LIMITS = Object.freeze({
+  /** At most this many open stacks (one per dependent PR; the PR queue cap bounds them too). */
+  maxIntents: 10,
+  /** A provisional green waiting longer than this for its base to merge falls back to a full run. */
+  provisionalMaxMs: 6 * 60 * 60_000,
+  /** Ticks a not-yet-computed GitHub prospective merge is waited for before falling back. */
+  prospectivePendingMax: 10,
+  /** An owed fallback (the ordinary verify after a stack ended) that was refused is asked again after this long, doubling up to fallbackRetryMaxMs. */
+  fallbackRetryMs: 30_000,
+  fallbackRetryMaxMs: 10 * 60_000,
+  /** One audit line when an owed fallback has been refused this many times (it keeps being retried). */
+  fallbackStuckTries: 10,
+  /** At most this many owed fallbacks are kept (one per PR; the oldest is dropped with an audit line). */
+  maxFallbackOwed: 50,
+});
+
+interface CurrentMainBaseProof {
+  expectedBaseSha: string;
+  generation: number;
+  leaseEpoch: number | null;
+  leaseHolder: string | null;
+}
 
 /**
  * Should a PR entry re-read its base head before it starts? Yes when `main` moved
@@ -682,6 +929,7 @@ export interface FairShareState {
  * 90 min + one PR verify + its own verify stays under it); before that, PRs go first.
  */
 export const MAIN_FAIR_SHARE_MS = 90 * 60_000;
+const MANUAL_MERGE_MAIN_GRACE_MS = 60_000;
 
 export interface InFlightIntent {
   pr: number;
@@ -709,9 +957,19 @@ export interface MainRedHoldInfo {
 
 export type RequestResult =
   | { ok: true; status: 'queued' | 'already-queued' | 'in-flight'; position?: number; hold?: MainRedHoldInfo; /** Admitted over the cap by an operator front or release. */ operatorOverCap?: true }
-  | { ok: true; status: 'recorded'; record: LocalVerifyRecord }
+  /** A recorded failure also carries its `failureRef` and whether its one explicit rerun is spent (docs/specs/local-verify-recorded-failure-rerun.md). */
+  | { ok: true; status: 'recorded'; record: LocalVerifyRecord; failureRef?: string; failureRerun?: 'not-spent' | 'spent' }
+  /** Stacked start: a green for this exact head is held provisionally until its base PR's merge is proven. */
+  | { ok: true; status: 'stacked-pending' }
   /** `held`: the operator holds this change (queue controls). `overflow-full`: an operator admission found the queue and its overflow full. */
-  | { ok: false; code: 'invalid-pr' | 'pr-unreadable' | 'pr-closed' | 'untrusted-head' | 'queue-full' | 'pr-invalid-shas' | 'main-unhealthy' | 'stopping' | 'peer-only' | 'held' | 'overflow-full' };
+  | { ok: false; waitingRecorded?: false; code: 'invalid-pr' | 'pr-unreadable' | 'pr-closed' | 'untrusted-head' | 'queue-full' | 'pr-invalid-shas' | 'main-unhealthy' | 'stopping' | 'peer-only' | 'held' | 'overflow-full' | 'merge-conflict'
+    /** Stacked start refusals (POST `stackOnPr`): bad pair or second base; a chain; base not running on a lane; base head moved; intent not durable;
+     * the dependent is already queued or running as an ordinary verify; the base head does not contain live main. */
+    | 'stack-invalid' | 'stack-nested' | 'stack-base-not-active' | 'stack-base-moved' | 'stack-state-unwritable' | 'stack-dependent-active' | 'stack-base-behind-main'
+    /** The dependent head does not contain the base head, so its stacked run could never be credited. */
+    | 'stack-dependent-not-on-base'
+    /** Recorded-failure rerun only (never on an ordinary request): see FailureRerunRefusal. */
+    | 'head-moved' | 'failure-not-current' | 'rerun-spent' | 'state-unwritable' | 'lease-lost' };
 
 // ---- operator queue controls (spec local-verify-queue-controls.md) ----
 
@@ -729,6 +987,17 @@ export type OperatorReleaseResult =
 export type OperatorFrontResult =
   | { ok: true; pr: number; status: 'fronted' | 'admitted' | 'running' | 'held' | 'recorded'; order?: number; overCap?: true; /** Its place among the fronted changes: 1 = the next change to start. */ rank?: number; where?: 'here' | 'peer' }
   | { ok: false; code: OperatorRefusal | RequestRefusal | 'front-limit'; fronted?: Array<{ pr: number; reason: string; by: string; at: string | null }> };
+
+/** POST /local-verify/queue/rerun-failure (docs/specs/local-verify-recorded-failure-rerun.md). */
+export type FailureRerunResult =
+  | { ok: true; status: 'admitted' | 'already-admitted'; pr: number; headSha: string; failureRef: string; position?: number; admission: FailureRerunRecord }
+  /** Identical merge inputs were already verified green: that record answers, and nothing is spent. */
+  | { ok: true; status: 'recorded'; pr: number; headSha: string; record: LocalVerifyRecord }
+  | { ok: false; code: FailureRerunRefusal | 'already-running'; admission?: FailureRerunRecord };
+
+export type OperatorCancelRunResult =
+  | { ok: true; pr: number; headSha: string; attemptRef: string; cancelled: true }
+  | { ok: false; code: 'peer-only' | 'stopping' | 'lease-lost' | 'stale-attempt' | 'main-check' | 'remote-run' | 'pinned-run' };
 
 export type OperatorUnfrontResult =
   | { ok: true; pr: number; unfronted: true }
@@ -766,6 +1035,12 @@ interface InFlight {
   runInput?: VerifyRunInput;
   /** The borrowed helper named when this run started (a setting switched off mid-run cannot lose its record). */
   borrowedHelper?: string | null;
+  /**
+   * Set when protected main moved under this PR run (base tree differs): the entry that takes
+   * its place. Persisted with the queue BEFORE the child is signalled, and queued only once this
+   * child's exit is handled, so the old and new run never overlap.
+   */
+  replacement?: QueueEntry;
 }
 
 /** Peer side: what this machine knows about the attempts coordinators handed it. */
@@ -904,6 +1179,8 @@ export interface PersistedQueueEntry {
   peerRefunded?: true;
   preflightBypassRetry?: true;
   ruleTestsBypassRetry?: true;
+  /** Stacked start pins (QueueEntry.stack); a malformed one turns the entry back into an ordinary verify at boot. */
+  stack?: QueueStack;
 }
 
 /** What the AutoUpdater tells the verifier (spec §2 Restarts rule (b)); null = unknown (never pauses). */
@@ -977,6 +1254,8 @@ export function restartHoldUntil(
 interface JournalLine {
   v: 1;
   writtenAt: string;
+  /** Where this coordinator obtained the record. Older lines have no source and never qualify as local proof. */
+  source?: 'run' | 'derived' | 'peer';
   record: LocalVerifyRecord;
 }
 
@@ -1005,8 +1284,48 @@ export class LocalVerifyService {
   private mainRunOnCurrentHead: string | null = null;
   private localMainBaselineAt: number | null = null;
   private lastMainBaselineRequestAt: number | null = null;
+  private retriedMainHeadRevision = 0;
+  private retriedMainCompletionRevision = 0;
+  private retriedMainCandidate: RetriedMainCandidate | null = null;
+  private retriedMainConfirmationHead: string | null = null;
+  private retriedMainBaseline = false;
   private localMainRunLease: { generation: number; epoch: number | null; holder: string | null } | null = null;
   private equalTreeMainCredits = 0;
+  /** Files retried since the last clean local main, held only in this process for a rolling 24 hours. */
+  private readonly equalTreeRepeatRetryFiles = new Map<string, number>();
+  /** Retry history is unknown until a clean full local main or an exact durable receipt restores it. */
+  private equalTreeRetryHistoryKnown = false;
+  private equalTreeCleanMain: { headSha: string; finishedAt: string } | null = null;
+  /**
+   * Diagnostic only, never a gate: what last cleared the independent baseline, the last startup
+   * receipt that was refused, and the last green local main that could not become the baseline.
+   * Read by the `independent-baseline-missing` decline so a missing baseline names its cause.
+   */
+  private mainBaselineClearedBy: { cause: string; at: string; detail?: string } | null = null;
+  private mainStartupReceiptRefused: { headSha: string; at: string; reason: string } | null = null;
+  private mainBaselineRefusedMain: { headSha: string; at: string; failedChecks: string[]; retriedFiles: number; retryHistoryKnown: boolean } | null = null;
+  /** Gives pending markers a process identity so a later boot can replace only stale attempts. */
+  private readonly equalTreeRetryHistoryProcessToken = crypto.randomBytes(16).toString('hex');
+  /** A repeat-retry decline invalidates proofs but still needs its full-run fallback dispatched. */
+  private equalTreeRepeatRetryFallback: { headSha: string; generation: number } | null = null;
+  /** Heads already credited in this process, so a late noteMainHead lookup cannot re-queue them. */
+  private equalTreeMainCreditedHeads = new Set<string>();
+  /** The retarget credit bound (#4603); an instance field so a test can shorten it. */
+  private retargetProofMs = RETARGET_CREDIT_LIMITS.proofMs;
+  private readonly equalTreeMainCreditPending = new Map<string, Promise<boolean>>();
+  /** The head whose saved credit receipt is being re-proved after a start (see restoreCreditedMainAtStartup). */
+  private startupCreditProofHead: string | null = null;
+  /** Hold only this queued main head while its completed local parent is checked for equal-tree credit. */
+  private mainParentCreditPendingHead: string | null = null;
+  /**
+   * The full local evidence of a parent main check that finished after main moved, held only until
+   * the exact child's fresh-parent credit is decided. A granted credit writes it down durably
+   * (adoptLateCleanParent); a refused one leaves disk as it was.
+   */
+  private lateParentEvidence: {
+    head: string; finishedAt: string; clean: boolean; generation: number; epoch: number | null; holder: string | null;
+    machineId: string; verifierVersion: string; policyHash: string; nodeVersion: string;
+  } | null = null;
   private mainCreditGeneration = 0;
   private baselinePriorityUsed = false;
   /** When this process restored its queue: a restored `main` reservation's silence is counted from here. */
@@ -1018,6 +1337,8 @@ export class LocalVerifyService {
   private readonly execIndex = new Map<string, LocalVerifyRecord>();
   /** Bases a failed (pr, head, baseRef) record was already re-run against. */
   private readonly failureReruns = new Map<string, Set<string>>();
+  /** The one explicit same-head rerun of a recorded failure, spent durably per (repo, pr, head). */
+  private readonly failureRerunStore: FailureRerunStore;
   private idleWaiters: Array<() => void> = [];
   private readonly health: MainHealth;
   /** Main-head debounce state. */
@@ -1025,6 +1346,10 @@ export class LocalVerifyService {
     { head: null, since: 0, firstUnverifiedAt: null, handled: null, immediate: true, oldestUnverifiedAt: null };
   private readonly mainErrorRetries = new Map<string, number>();
   private readonly pendingMainWork: Array<Promise<unknown>> = [];
+  /** A confirmed conflict is kept out of the line until a later main observation proves it mergeable. */
+  private readonly mergeConflicts = new Map<number, { headSha: string; baseSha: string }>();
+  private readonly mergeConflictNotices = new Set<string>();
+  private mergeConflictCheckHead: string | null = null;
   /** Set by shutdown(): nothing new starts, no timers are armed. */
   private stopped = false;
   /** Fair-share bookkeeping (decideStart). */
@@ -1051,9 +1376,42 @@ export class LocalVerifyService {
   private verifierHold: VerifierHold | null = null;
   /** Merge line (CMT-980): the late-bound watcher, the open hold, and when `main` last moved. */
   private mergeHandoff: MergeHandoff | null = null;
+  /** Ephemeral extra proof for a verified stacked PR. Restart loses it and falls back to a full run. */
+  private readonly stackedCandidatesByLandingKey = new Map<string, StackedMergeCandidate>();
+  /** Stacked start: open stacks by `${dependentPr}:${dependentHead}` (durable). */
+  private readonly stackIntents = new Map<string, StackIntent>();
+  /** Stacked start: green dependent records held out of complete() until proven (durable: stacked-provisional.json). */
+  private readonly stackProvisional = new Map<string, StackProvisional>();
+  /** Stacked start: ordinary verifies owed to dependents whose stack ended, by PR (durable; retried by the tick). */
+  private readonly stackFallbackOwed = new Map<number, StackFallbackOwed>();
   /** The live kill switch (`monitoring.localVerify.mergeLine`); absent ⇒ on. */
   private mergeLineEnabled: (() => boolean) | null = null;
   private mergeHold: { pr: number; headSha: string; since: number } | null = null;
+  /**
+   * Green records whose hand-off was refused because the head's posted status was not yet
+   * `success` (`status-*`, e.g. pending while main was suspect). The watcher's routine tick
+   * reads only the oldest open PRs, so without this a refused green waited forever
+   * (#4526, 10 Dec 2026). Re-offered once each time main is green, one at a time.
+   */
+  private readonly strandedGreens = new Map<number, LocalVerifyRecord>();
+  private strandedRetry: LocalVerifyRecord[] = [];
+  private readonly healthDeclinedGreens = new Map<number, {
+    record: LocalVerifyRecord; leaseEpoch: number | null; leaseHolder: string | null;
+  }>();
+  /** One automatic retry per exact PR/head for transient CI-context read failures. */
+  private readonly transientHandoffRetried = new Set<string>();
+  private readonly transientHandoffReady = new Set<string>();
+  private readonly strandedStatusKeys = new Set<string>();
+  /**
+   * Current-main greens whose hand-off failed on a read before any merge attempt, waiting for
+   * the next successful status reconciliation of their head (handoffReadRetry.ts). They share
+   * `transientHandoffRetried`: one extra attempt per PR/head across every transient cause.
+   */
+  private readonly handoffReadRetry = new HandoffReadRetryStore<LocalVerifyRecord>({
+    now: () => this.now(),
+    setTimer: (f, ms) => { if (this.seams.setTimer) this.seams.setTimer(f, ms); else setTimeout(f, ms).unref?.(); },
+    audit: (e) => this.audit(e),
+  });
   /** A PR entry re-reading its base head right before it starts (pump starts nothing meanwhile). */
   private starting: QueueEntry | null = null;
   private mainMovedAt: number | null = null;
@@ -1135,6 +1493,13 @@ export class LocalVerifyService {
   private queueCapSetting: (() => unknown) | null = null;
   private warnedInvalidQueueCap = false;
   private namedFlakeRetryEnabled: (() => boolean) | null = null;
+  /** `monitoring.localVerify.stalePreviewProof`, read live at every decision and again before promotion. Absent ⇒ off. */
+  private stalePreviewProofEnabled: (() => boolean) | null = null;
+  /** Stale-preview decisions that proved a stacked green, kept for a later re-offer of that exact head (memory only; a restart stays strict). */
+  private stalePreviewProofs = new Map<string, { stack: StalePreviewStack; expectedBaseSha: string }>();
+  /** Counters for GET /local-verify `stacked.stalePreview` (memory only; the audit log is the durable measure). */
+  private stalePreviewStats = { proven: 0, unavailable: 0, differs: 0, refused: 0, fallbacksAfterStale: 0,
+    reasons: {} as Record<string, number>, last: null as null | { at: string; pr: number; headSha: string; outcome: string; reason: string | null } };
   private runLogsSweptAt = 0;
   /** `monitoring.localVerify.likelyFailingFirst`, read live at the start of each verify this machine runs. Absent ⇒ off. */
   private likelyFailingFirstSetting: (() => unknown) | null = null;
@@ -1157,6 +1522,10 @@ export class LocalVerifyService {
   private failedFileDiagnosisPeer: FailedFileDiagnosisPeerService | null = null;
   private replayAdmissionRunning = false;
   private replayWakeAt = 0;
+  /** Planned gaps: (gap, PR, head) already audited as held back (one row each), the pending wake at a gap's end, the last error audited. */
+  private readonly plannedGapDeferred = new Set<string>();
+  private plannedGapWakeAt = 0;
+  private plannedGapErrorAudited: string | null = null;
   private replayCapacitySweepAt = 0;
   private replayCapacitySweepCursor = 0;
   /** Processes per slow lane (`monitoring.localVerify.laneShards`; absent ⇒ the policy defaults). */
@@ -1180,6 +1549,14 @@ export class LocalVerifyService {
   private holdSignalled: string | null = null;
   /** Repair candidates seen this episode (kept after they leave the queue, until green). */
   private readonly repairSeen = new Map<number, RepairCandidate>();
+  /**
+   * Red-main recovery (2026-12-09: main stayed held ~50 minutes after its repair merged, waiting
+   * for a full main verify). Set when main's head has exactly the tree a passing PR verify built
+   * on the red head: `redHead` is the red head it lifts, `head` the merged main head.
+   */
+  private recoveryLift: { redHead: string; head: string; pr: number } | null = null;
+  /** The red head whose overlapping failures were already re-run (once per red episode). */
+  private rerunDoneFor: string | null = null;
   private holdIdleAudited: string | null = null;
   private suitePriorityClaimed = false;
   /** PRs refused for a full queue, oldest first refusal first (fb-7fde7f49-8ee). Lease holder only. */
@@ -1225,6 +1602,7 @@ export class LocalVerifyService {
     this.firstPartGroups = new FirstPartGroups(path.join(this.lvStateDir, 'first-part-groups.json'), this.now, (e) => this.audit(e), () => (seams.random ? seams.random() : Math.random()));
     this.firstPartReport = new FirstPartReport(this.cfg.stateDir, this.now, (e) => this.audit(e));
     this.operator = new OperatorQueueStore(path.join(this.lvStateDir, 'operator-queue.json'), this.now, (e) => this.audit(e));
+    this.failureRerunStore = new FailureRerunStore(this.lvStateDir, this.now);
   }
 
   async wireFailedFileDiagnosis(modeSetting: () => unknown, client: DiagnosisPeerClient): Promise<void> {
@@ -1295,6 +1673,9 @@ export class LocalVerifyService {
 
   private get lvStateDir(): string { return path.join(this.cfg.stateDir, 'state', 'local-verify'); }
   get journalPath(): string { return path.join(this.lvStateDir, 'journal.jsonl'); }
+  get stackIntentsPath(): string { return path.join(this.lvStateDir, 'stacked-intents.json'); }
+  /** Stacked start: the durable provisional greens (never the journal). */
+  get stackProvisionalPath(): string { return path.join(this.lvStateDir, 'stacked-provisional.json'); }
   get inFlightPath(): string { return path.join(this.lvStateDir, 'inflight.json'); }
   get queuePath(): string { return path.join(this.lvStateDir, 'queue.json'); }
   private get closedSeenPath(): string { return path.join(this.lvStateDir, 'closed-seen.json'); }
@@ -1327,11 +1708,11 @@ export class LocalVerifyService {
     try { return this.peerWorksThroughRestartSetting ? this.peerWorksThroughRestartSetting() === true : false; } catch { return false; } // @silent-fallback-ok: an unreadable setting reads as off (today's behaviour)
   }
 
-  private laneShards(): { integration?: number; e2e?: number; unitWorkers?: number } | null {
+  private laneShards(): { integration?: number; e2e?: number; unitWorkers?: number; unitParts?: number } | null {
     let v: unknown;
     try { v = this.laneShardsSetting ? this.laneShardsSetting() : null; } catch { return null; } // @silent-fallback-ok: an unreadable setting means the policy defaults
     if (!v || typeof v !== 'object') return null;
-    const out: { integration?: number; e2e?: number; unitWorkers?: number } = {};
+    const out: { integration?: number; e2e?: number; unitWorkers?: number; unitParts?: number } = {};
     for (const k of ['integration', 'e2e'] as const) {
       const n = (v as Record<string, unknown>)[k];
       if (typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= MAX_LANE_SHARDS[k]) out[k] = n;
@@ -1340,6 +1721,9 @@ export class LocalVerifyService {
     // while its 4-worker unit lane hit the 20-min deadline). Which files run never changes.
     const u = (v as Record<string, unknown>).unitWorkers;
     if (typeof u === 'number' && Number.isInteger(u) && u >= 1 && u <= MAX_UNIT_WORKERS) out.unitWorkers = u;
+    // Parallel unit rest processes remain at one unless this machine explicitly opts into more parts.
+    const p = (v as Record<string, unknown>).unitParts;
+    if (typeof p === 'number' && Number.isInteger(p) && p >= 1 && p <= MAX_UNIT_PARTS) out.unitParts = p;
     return Object.keys(out).length ? out : null;
   }
 
@@ -1350,6 +1734,8 @@ export class LocalVerifyService {
   setImportRelatedRerunEnabled(fn: (() => boolean) | null): void { this.importRelatedRerunEnabled = fn; }
 
   setQueueCap(fn: () => unknown): void { this.queueCapSetting = fn; }
+
+  setRoutineMainDispatch(fn: () => unknown): void { this.routineMainDispatchSetting = fn; }
 
   private queueCap(): number {
     const value = this.queueCapSetting?.();
@@ -1370,6 +1756,82 @@ export class LocalVerifyService {
   }
 
   setNamedFlakeRetryEnabled(fn: () => boolean): void { this.namedFlakeRetryEnabled = fn; }
+
+  /** `monitoring.localVerify.stalePreviewProof` (docs/specs/local-verify-stale-preview-proof.md): on only by a real `true`. */
+  setStalePreviewProofEnabled(fn: (() => boolean) | null): void { this.stalePreviewProofEnabled = fn; }
+
+  private stalePreviewOn(): boolean {
+    try { return this.stalePreviewProofEnabled?.() === true; } catch { return false; } // @silent-fallback-ok: an unreadable switch reads as off (the strict wait)
+  }
+
+  /** GET /local-verify `stacked.stalePreview`: the switch and what the exception decided since this process started. */
+  stalePreviewInfo(): { enabled: boolean; proven: number; unavailable: number; differs: number; refused: number; fallbacksAfterStale: number;
+    reasons: Record<string, number>; last: { at: string; pr: number; headSha: string; outcome: string; reason: string | null } | null } {
+    const s = this.stalePreviewStats;
+    return { enabled: this.stalePreviewOn(), proven: s.proven, unavailable: s.unavailable, differs: s.differs, refused: s.refused,
+      fallbacksAfterStale: s.fallbacksAfterStale, reasons: { ...s.reasons }, last: s.last ? { ...s.last } : null };
+  }
+
+  private noteStalePreview(pr: number, headSha: string, outcome: 'proven' | 'unavailable' | 'differs' | 'refused', reason: string | null): void {
+    const s = this.stalePreviewStats;
+    s[outcome]++;
+    if (reason) s.reasons[reason] = (s.reasons[reason] ?? 0) + 1;
+    s.last = { at: new Date(this.now()).toISOString(), pr, headSha, outcome, reason };
+  }
+
+  /**
+   * One stale-preview decision (docs/specs/local-verify-stale-preview-proof.md). Shared by the
+   * stacked proof and a later re-offer of the same promoted head; both pass the SAME stack
+   * evidence. Only the preview's first parent may be stale; everything else is exact, and the
+   * independent merge must equal both the tested tree and the preview tree.
+   */
+  private async proveStalePreview(stack: StalePreviewStack, liveMain: string, mainInfo: CommitInfo | null, p: PreviewView | null,
+    baseMergedAtMain: boolean, via: 'stack' | 'reoffer'): Promise<StalePreviewOutcome> {
+    const d = decideStalePreview({ enabled: this.stalePreviewOn(), stack, liveMain, preview: p, mainInfo, baseMergedAtMain });
+    if (d.kind === 'not-applicable') return { kind: 'not-applicable' };
+    const base = { pr: stack.pr, headSha: stack.headSha, basePr: stack.basePr, baseHeadSha: stack.baseHeadSha, via,
+      observedMainSha: stack.observedMainSha, liveMain, previewFirstParent: p?.parents[0] ?? null, prBaseRefOid: p?.baseSha ?? null,
+      previewCommitSha: p?.commitSha ?? null, previewTree: p?.tree ?? null, testedTree: stack.testedTree,
+      mainParents: mainInfo?.parents ?? null, mainTree: mainInfo?.tree ?? null };
+    if (d.kind === 'refused') {
+      this.noteStalePreview(stack.pr, stack.headSha, 'refused', d.reason);
+      this.audit({ event: 'stacked-start-stale-preview-refused', ...base, reason: d.reason });
+      return { kind: 'unavailable', reason: d.reason };
+    }
+    if (!this.seams.independentMergeTree) {
+      this.noteStalePreview(stack.pr, stack.headSha, 'unavailable', 'git-seam-missing');
+      this.audit({ event: 'stacked-start-stale-preview-refused', ...base, reason: 'git-seam-missing' });
+      return { kind: 'unavailable', reason: 'git-seam-missing' };
+    }
+    const r: IndependentMergeResult = await this.seams.independentMergeTree({ mainSha: liveMain, headSha: stack.headSha, ancestorSha: stack.baseHeadSha })
+      .catch((e): IndependentMergeResult => ({ ok: false, reason: 'merge-failed', detail: String(e).slice(0, 160), ms: 0 })); // @silent-fallback-ok: a thrown calculation gives no proof (the bounded wait continues)
+    const v = decideIndependentMerge(r, { liveMainParents: mainInfo!.parents, testedTree: stack.testedTree, previewTree: p!.tree });
+    const fresh = r.ok ? { computedTree: r.tree, mergeBase: r.mergeBase, gitMainParents: r.mainParents, childHasBaseHead: r.childHasBaseHead, usedAlternates: r.usedAlternates }
+      : { gitRefusal: r.reason, gitDetail: r.detail ?? null };
+    if (v.kind !== 'proven') {
+      this.noteStalePreview(stack.pr, stack.headSha, v.kind, v.reason);
+      this.audit({ event: v.kind === 'differs' ? 'stacked-start-stale-preview-differs' : 'stacked-start-stale-preview-refused', ...base, ...fresh, gitMs: r.ms, reason: v.reason });
+      return v;
+    }
+    const okr = r as Extract<IndependentMergeResult, { ok: true }>;
+    const evidence: StalePreviewEvidence = {
+      basePr: stack.basePr, baseHeadSha: stack.baseHeadSha, observedMainSha: stack.observedMainSha, baseVerifiedTree: stack.baseVerifiedTree,
+      stale: { previewCommitSha: p!.commitSha, previewFirstParent: p!.parents[0], previewTree: p!.tree, prBaseRefOid: p!.baseSha },
+      fresh: { liveMain, mainParents: [...mainInfo!.parents], mainTree: mainInfo!.tree!, computedTree: okr.tree, mergeBase: okr.mergeBase, gitMs: okr.ms, usedAlternates: okr.usedAlternates },
+      path: via, provenAt: new Date(this.now()).toISOString(),
+    };
+    this.noteStalePreview(stack.pr, stack.headSha, 'proven', null);
+    this.audit({ event: 'stacked-start-stale-preview-checked', ...base, ...fresh, gitMs: okr.ms });
+    return { kind: 'proven', evidence };
+  }
+
+  private rememberStalePreviewProof(key: string, stack: StalePreviewStack, expectedBaseSha: string): void {
+    this.stalePreviewProofs.delete(key);
+    this.stalePreviewProofs.set(key, { stack, expectedBaseSha });
+    while (this.stalePreviewProofs.size > STALE_PREVIEW_LIMITS.maxRememberedProofs) {
+      this.stalePreviewProofs.delete(this.stalePreviewProofs.keys().next().value as string);
+    }
+  }
 
   private namedFlakeRetryInput(): VerifyRunInput['namedFlakeRetry'] {
     try {
@@ -1425,6 +1887,18 @@ export class LocalVerifyService {
     try { return this.mainRedHoldEnabled ? this.mainRedHoldEnabled() !== false : true; } catch { return true; } // @silent-fallback-ok: an unreadable switch reads as on (the hold is the safe default: it only delays doomed runs)
   }
 
+  /** The line may admit PR verifies: main is healthy, or its repair landed on the exact verified tree (main health itself is unchanged). */
+  private lineHealthy(): boolean {
+    if (this.health.isHealthy()) return true;
+    return this.liftApplies();
+  }
+
+  /** The lift holds only while main is still exactly the head whose tree was verified (Scaling: a later head was never shown to match). */
+  private liftApplies(): boolean {
+    const lift = this.recoveryLift;
+    return lift !== null && lift.redHead === this.health.snapshot().redHead && lift.head === this.mainObs.head;
+  }
+
   /** The main-red hold over the current queue (pure decision over health, the kept failure detail and the queue). */
   private holdDecision(): MainRedHoldDecision {
     const h = this.health.snapshot();
@@ -1437,6 +1911,7 @@ export class LocalVerifyService {
       queue: this.queue.map(asInput),
       inFlight: f && !f.cancelled ? asInput(f.entry) : null,
       remembered: [...this.repairSeen.values()],
+      liftedRedHead: this.liftApplies() ? this.recoveryLift!.redHead : null,
     });
   }
 
@@ -1466,13 +1941,20 @@ export class LocalVerifyService {
   }
 
   /** The merge line's state: wired or not, the live switch, the open hold, and the hand-off counters (`merged` counts acted hand-offs). */
-  mergeLine(): { wired: boolean; enabled: boolean; hold: { pr: number; headSha: string; since: string } | null; handoffs: number; merged: number; lastOutcome: string | null; lastPr: number | null } {
+  mergeLine(): { wired: boolean; enabled: boolean; hold: { pr: number; headSha: string; since: string } | null; handoffs: number; merged: number; lastOutcome: string | null; lastPr: number | null;
+    readRetries: ReturnType<HandoffReadRetryStore<LocalVerifyRecord>['list']>;
+    readRetryEnded: ReturnType<HandoffReadRetryStore<LocalVerifyRecord>['ended']> } {
     const h = this.mergeHold;
     return {
       wired: this.mergeHandoff !== null,
       enabled: this.mergeHandoff !== null && this.mergeLineOn(),
       hold: h ? { pr: h.pr, headSha: h.headSha, since: new Date(h.since).toISOString() } : null,
       ...this.mergeLineStats,
+      // Greens kept for one retry after a transient read failure, with why and until when.
+      readRetries: this.handoffReadRetry.list(),
+      // How kept greens ended without a retry (expired, evicted, invalidated, exhausted): each one is
+      // left to the ordinary watcher, which can only see it once watcher paging is complete.
+      readRetryEnded: this.handoffReadRetry.ended(),
     };
   }
 
@@ -1492,7 +1974,7 @@ export class LocalVerifyService {
     } catch { return null; }
   }
 
-  snapshot(): { queue: Array<QueueEntry & { held?: { reason: 'main-red'; why: 'no-overlap' | 'files-unknown' } }>; inFlight: { pr: number; headSha: string; kind?: 'main' } | null; blocked: boolean; verifierHold: { since: string; detail: string; where: VerifierHold['where'] } | null; records: number; flakyFiles: Record<string, { count: number; lastSeen: string; lane: string }>; mergeLine: ReturnType<LocalVerifyService['mergeLine']>; mainRedHold: ReturnType<LocalVerifyService['mainRedHold']>; peers: ReturnType<LocalVerifyService['peersInfo']>; waiting: Array<Waiter & { live: boolean }>; operator?: OperatorQueueView; preflight: { mode: 'off' | 'observe' | 'enforce'; replayStoreReady: boolean; replays: Array<{ pr: number; headSha: string; baseRefName: string; state: PreflightReplay['state']; admissionAttempts: number; executionAttempts: number; blockedReason?: string }> }; likelyFailingFirst: ReturnType<LocalVerifyService['likelyFailingFirstStatus']> } {
+  snapshot(): { queue: Array<QueueEntry & { held?: { reason: 'main-red'; why: 'no-overlap' | 'files-unknown' } }>; inFlight: { pr: number; headSha: string; kind?: 'main'; attemptRef: string; cancelling?: true; replacementQueued?: true } | null; blocked: boolean; verifierHold: { since: string; detail: string; where: VerifierHold['where'] } | null; records: number; flakyFiles: Record<string, { count: number; lastSeen: string; lane: string }>; mergeLine: ReturnType<LocalVerifyService['mergeLine']>; mainRedHold: ReturnType<LocalVerifyService['mainRedHold']>; peers: ReturnType<LocalVerifyService['peersInfo']>; waiting: Array<Waiter & { live: boolean }>; operator?: OperatorQueueView; preflight: { mode: 'off' | 'observe' | 'enforce'; replayStoreReady: boolean; replays: Array<{ pr: number; headSha: string; baseRefName: string; state: PreflightReplay['state']; admissionAttempts: number; executionAttempts: number; blockedReason?: string }> }; likelyFailingFirst: ReturnType<LocalVerifyService['likelyFailingFirstStatus']> } {
     const h = this.verifierHold;
     const hold = this.holdDecision();
     const heldWhy = new Map<number, 'no-overlap' | 'files-unknown'>(hold.active ? hold.heldPrs.map((x) => [x.pr, x.reason] as const) : []);
@@ -1508,7 +1990,8 @@ export class LocalVerifyService {
           state: r.state, admissionAttempts: r.admissionAttempts, executionAttempts: r.executionAttempts,
           ...(r.blockedReason ? { blockedReason: r.blockedReason } : {}) })) ?? [] },
       inFlight: this.inFlight
-        ? { pr: this.inFlight.entry.pr, headSha: this.inFlight.entry.headSha, ...(this.inFlight.entry.kind ? { kind: this.inFlight.entry.kind } : {}) }
+        ? { pr: this.inFlight.entry.pr, headSha: this.inFlight.entry.headSha, ...(this.inFlight.entry.kind ? { kind: this.inFlight.entry.kind } : {}),
+          attemptRef: attemptRef(this.inFlight.token), ...(this.inFlight.cancelled ? { cancelling: true as const } : {}), ...(this.inFlight.replacement ? { replacementQueued: true as const } : {}) }
         : null,
       blocked: this.blockedBy !== null,
       verifierHold: h ? { since: new Date(h.since).toISOString(), detail: h.detail, where: h.where } : null,
@@ -1566,8 +2049,9 @@ export class LocalVerifyService {
 
   async boot(): Promise<void> {
     this.auditBoot();
-    this.resetMainCreditBudget();
+    this.resetMainCreditBudget('service-boot');
     this.health.load();
+    this.restoreEqualTreeRetryHistory();
     this.mainFailure = this.readMainFailure();
     this.mainObs.immediate = true; // the boot-time `main` verify skips the debounce
     // Order matters: the orphan reap runs first, and a still-blocked reap keeps every
@@ -1579,9 +2063,13 @@ export class LocalVerifyService {
     this.loadPeerState(); // after the reap: an interrupted peer attempt is tombstoned, never resumed
     await this.sweepLeftovers('boot');
     await this.rebuildIndex();
+    if (!this.cfg.peerOnly) this.restoreStranded();
     if (!this.cfg.peerOnly) await this.reconcilePreflightReplays();
     if (!this.cfg.peerOnly) this.waiting.load();
+    if (!this.cfg.peerOnly) this.loadStackIntents(); // before the queue: a restored stacked entry keeps its binding
+    if (!this.cfg.peerOnly) this.loadStackProvisional(); // the durable provisional greens: re-proved by the tick, never indexed
     if (!this.cfg.peerOnly) await this.restoreQueue();
+    if (!this.cfg.peerOnly) this.reconcileStackIntentsAtBoot();
     if (!this.cfg.peerOnly) await this.bootOperator();
     this.scheduleReplayAdmission();
   }
@@ -1728,6 +2216,10 @@ export class LocalVerifyService {
         ...(e.ruleTestsBypassRetry ? { ruleTestsBypassRetry: true as const } : {}),
         ...(e.interruptions ? { interruptions: e.interruptions } : {}),
         ...(e.resumeFirst ? { resumeFirst: true as const } : {}),
+        // Stacked start: the binding of this exact attempt survives the restart; its pins are
+        // re-read at start (baseResolvedAt 0 above). A restored entry whose stack is no longer
+        // open (no intent) is turned into an ordinary verify by reconcileStackIntentsAtBoot.
+        ...(e.stack ? { stack: e.stack } : {}),
       };
       if (e.inFlight) {
         // The server stopped without a clean shutdown while this ran: also an interruption.
@@ -1741,7 +2233,10 @@ export class LocalVerifyService {
           // dying under still raises its alarm (otherwise the drop hides the second kill).
           this.raiseStarvedIfDue(entry);
           drops['server-restarted']++;
-          this.complete(this.syntheticError(entry, 'server-restarted'), 'run');
+          // Stacked: never an ordinary error record for the dependent at the base head; the
+          // stack ends and the dependent gets an ordinary verify (after the boot, see reconcile).
+          if (entry.stack) this.stackNonGreen(entry, 'restart-retries-exhausted');
+          else this.complete(this.syntheticError(entry, 'server-restarted'), 'run');
           this.audit({ event: 'queue-restore-stopped', pr: e.pr, headSha: e.headSha, reason: 'server-restarted' });
           continue;
         }
@@ -1767,9 +2262,10 @@ export class LocalVerifyService {
   private startupReceiptAllowed = true;
 
   onLeaseAcquired(opts: { foreignHolder: boolean; epoch?: number | null }): void {
-    this.resetMainCreditBudget();
+    this.resetMainCreditBudget('lease-acquired');
     this.startupReceiptAllowed = !opts.foreignHolder;
     this.health.load({ foreignHolder: opts.foreignHolder, epoch: opts.epoch });
+    this.restoreEqualTreeRetryHistory();
     // Own machine: unchanged. A different holder in between: the age is now unknown (null here, due in decideStart).
     this.mainObs.oldestUnverifiedAt = this.health.unverifiedAge().oldestUnverifiedAt;
     this.mainObs.immediate = true;
@@ -1783,18 +2279,42 @@ export class LocalVerifyService {
    * verify whenever it differs from the last enqueued or verified head, debounced.
    */
   noteMainHead(sha: string | null, schedule = true): void {
+    if (sha === null || sha !== this.mainObs.head) this.retriedMainHeadRevision++;
+    if (sha !== this.retriedMainCandidate?.head) this.retriedMainCandidate = null;
+    if (sha !== this.retriedMainConfirmationHead) this.retriedMainConfirmationHead = null;
     if (sha === null || !isValidSha(sha)) {
       // One failed read ⇒ the current head is unknown ⇒ no repair admission
       // (the repair exception compares against the CURRENT main head).
       this.mainObs.head = null;
       this.mainObs.since = this.now();
+      this.mergeConflictCheckHead = null;
+      this.pump();
       return;
     }
     const now = this.now();
     const o = this.mainObs;
     this.sharedFailures.noteHead(sha, now);
     // A head different from the last one observed: queued PR entries resolved before now re-read their base at start.
-    if (o.head !== null && o.head !== sha) this.mainMovedAt = now;
+    const headChanged = o.head !== sha;
+    if (o.head !== null && headChanged) this.mainMovedAt = now;
+    if (headChanged) this.considerStaleRetire(sha);
+    if (headChanged) {
+      this.mergeConflictCheckHead = sha;
+      const work = this.recheckMergeConflicts(sha);
+      this.pendingMainWork.push(work);
+      void work.finally(() => {
+        const i = this.pendingMainWork.indexOf(work);
+        if (i >= 0) this.pendingMainWork.splice(i, 1);
+        if (this.mergeConflictCheckHead === sha) {
+          this.mergeConflictCheckHead = null;
+          this.pump();
+        }
+      });
+      // Waiters do not occupy a runner yet. Check and notify them without holding
+      // dispatch; request() checks mergeability again when any waiter is admitted.
+      void Promise.resolve().then(() => this.recheckWaitingMergeConflicts(sha))
+        .catch((e) => this.audit({ event: 'merge-conflict-waiter-check-error', mainHead: sha, detail: String(e).slice(0, 160) }));
+    }
     noteHeadSuperseded(this.mainSupersededAt, o.head, sha, now);
     // The age of the oldest unverified merge lives in the main-health watermark (it survives a restart).
     // The first unverified head after a boot with no usable stored value makes it unknown, never `now`.
@@ -1810,10 +2330,12 @@ export class LocalVerifyService {
       return;
     }
     if (schedule && !this.cfg.peerOnly && this.leaseState().holds && o.handled === sha && !o.immediate
+      && this.startupCreditProofHead !== sha
       && (this.localMainBaselineAt === null || now - this.localMainBaselineAt >= MAIN_VERIFY_LIMITS.independentBaselineMs)
       && (this.lastMainBaselineRequestAt === null || now - this.lastMainBaselineRequestAt >= MAIN_VERIFY_LIMITS.independentBaselineMs)) {
       this.enqueueMain(sha, 'head-changed');
     }
+    if (!this.health.isHealthy() && !this.cfg.peerOnly) this.onRedMainHead(sha);
     const generation = this.mainCreditGeneration;
     const observedLease = this.leaseState();
     const currentObservation = () => {
@@ -1821,24 +2343,62 @@ export class LocalVerifyService {
       return this.mainObs.head === sha && !this.stopped && generation === this.mainCreditGeneration
         && live.holds && live.epoch === observedLease.epoch && live.holder === observedLease.holder;
     };
+    const currentHeadAndLease = () => {
+      const live = this.leaseState();
+      return this.mainObs.head === sha && !this.stopped
+        && live.holds && live.epoch === observedLease.epoch && live.holder === observedLease.holder;
+    };
+    const repeatRetryFallbackStillCurrent = () => this.equalTreeRepeatRetryFallback?.headSha === sha
+      && this.equalTreeRepeatRetryFallback.generation === this.mainCreditGeneration && currentHeadAndLease();
     const startupObservation = o.immediate;
     const d = decideMainHeadEnqueue(o, sha, now, MAIN_VERIFY_LIMITS, { healthy: this.health.isHealthy() });
     o.head = d.next.head; o.since = d.next.since; o.firstUnverifiedAt = d.next.firstUnverifiedAt;
     o.handled = d.next.handled; o.immediate = d.next.immediate;
     if (d.enqueue && schedule) {
-      if (startupObservation && this.startupReceiptAllowed && !this.cfg.peerOnly && this.health.isHealthy()
-        && this.health.snapshot().lastGreenHead === sha && this.installedVerifierMatches()) {
+      if (startupObservation && !this.cfg.peerOnly && this.health.snapshot().lastGreenHead === sha) {
         const lease = this.leaseState();
         const epochKnown = !this.leaseView || (typeof lease.epoch === 'number' && Number.isSafeInteger(lease.epoch) && lease.epoch >= 0);
-        const receipt = epochKnown ? matchingLocalMainReceipt(this.trust(), {
-          head: sha, machineId: this.cfg.machineId, verifierVersion: this.cfg.verifierVersion,
-          policyHash: this.policyHash, nodeVersion: this.cfg.nodeVersion, now,
-        }, lease) : null;
+        const receiptHistoryValid = this.startupAnchorHistoryValid(sha);
+        const receipt = this.startupReceiptAllowed && this.health.isHealthy() && this.installedVerifierMatches()
+          && epochKnown && receiptHistoryValid
+          ? matchingLocalMainReceipt(this.trust(), {
+            head: sha, machineId: this.cfg.machineId, verifierVersion: this.cfg.verifierVersion,
+            policyHash: this.policyHash, nodeVersion: this.cfg.nodeVersion, now,
+          }, lease)
+          : null;
         if (receipt) {
           this.localMainBaselineAt = Date.parse(receipt.finishedAt);
-          this.audit({ event: 'main-startup-receipt-reused', headSha: sha, finishedAt: receipt.finishedAt });
+          this.audit({ event: 'main-startup-receipt-reused', headSha: sha, finishedAt: receipt.finishedAt,
+            retryHistoryKnown: this.equalTreeRetryHistoryKnown,
+            ...(this.equalTreeRetryHistoryKnown ? { retryHistoryFiles: this.equalTreeRepeatRetryFiles.size } : { retryHistoryReason: 'retry-history-unknown' }) });
           return;
         }
+        // The head was credited rather than run: its own receipt is re-proved against live
+        // evidence, and a full check is queued the moment any part of that proof fails.
+        if (this.startupReceiptAllowed && this.health.isHealthy() && this.installedVerifierMatches() && epochKnown
+          && this.trust().mainCredit?.head === sha) {
+          // Until this proof settles the baseline reads as missing; a repeated observation of the
+          // same head must not queue the very run the proof may make unnecessary.
+          this.startupCreditProofHead = sha;
+          const work = this.restoreCreditedMainAtStartup(sha, lease, currentObservation)
+            .finally(() => { if (this.startupCreditProofHead === sha) this.startupCreditProofHead = null; });
+          this.pendingMainWork.push(work);
+          void work.finally(() => { const i = this.pendingMainWork.indexOf(work); if (i >= 0) this.pendingMainWork.splice(i, 1); });
+          return;
+        }
+        // The watermark says this exact head was green, but the receipt cannot prove
+        // that the current process, lease, verifier, policy, and machine still match.
+        // Do not let later release-collapse logic turn that unknown into a fresh baseline.
+        const receiptRefusal = !this.startupReceiptAllowed ? 'foreign-holder' : !this.health.isHealthy() ? 'unhealthy-watermark'
+          : !this.installedVerifierMatches() ? 'verifier-mismatch' : !epochKnown ? 'lease-epoch-unknown'
+            : !receiptHistoryValid ? 'prior-main-not-clean-or-unknown' : 'receipt-mismatch';
+        this.mainStartupReceiptRefused = { headSha: sha, at: new Date(now).toISOString(), reason: receiptRefusal };
+        this.audit({ event: 'main-startup-receipt-rejected', headSha: sha, reason: receiptRefusal });
+        // A stale or unusable receipt requires a local baseline, even when a peer
+        // already has this same head reserved. `rerun` bypasses remote-main dedupe;
+        // a peer's green cannot establish this machine's independent baseline.
+        this.enqueueMain(sha, 'rerun');
+        return;
       }
       if (!this.seams.commitInfo) this.enqueueMain(sha, 'head-changed');
       else {
@@ -1862,8 +2422,14 @@ export class LocalVerifyService {
             || this.queue.some((entry) => entry.kind === 'main' && !entry.remote && entry.headSha === parent)
           );
           if (parent === null || this.mainBaselineRequired() && !parentHasLocalRun) {
+            if (this.equalTreeMainCreditedHeads.has(sha)) return;
             if (await this.maybeCreditEqualTreeMain(sha, info)) return;
-            if (currentObservation()) this.enqueueMain(sha, 'head-changed');
+            // A repeated retry intentionally advances the credit generation to invalidate
+            // competing proofs. Preserve only that exact fallback under the same head and lease.
+            if (currentObservation() || repeatRetryFallbackStillCurrent()) {
+              this.equalTreeRepeatRetryFallback = null;
+              this.enqueueMain(sha, 'head-changed');
+            }
             return;
           }
           this.releaseAlias.set(sha, parent);
@@ -1877,73 +2443,771 @@ export class LocalVerifyService {
     }
   }
 
-  private resetMainCreditBudget(): void {
+  private async recheckMergeConflicts(mainHead: string): Promise<void> {
+    // Only PRs already occupying the bounded runnable queue need to hold starts
+    // while their conflict state is checked. The waiting list can hold 200 PRs.
+    const prs = new Set(this.queue.filter((e) => e.kind !== 'main' && e.baseRefName === 'main').map((e) => e.pr));
+    await this.checkMergeConflictPrs(mainHead, prs, true);
+  }
+
+  private async recheckWaitingMergeConflicts(mainHead: string): Promise<void> {
+    // This scan only updates notices and waiter membership; it never gates starts.
+    // Any waiter that leaves this scan and is later admitted is checked again by request().
+    const queued = new Set(this.queue.filter((e) => e.kind !== 'main' && e.baseRefName === 'main').map((e) => e.pr));
+    const prs = new Set([...this.waiting.list().map((w) => w.pr), ...this.mergeConflicts.keys()]);
+    for (const pr of queued) prs.delete(pr);
+    await this.checkMergeConflictPrs(mainHead, prs, false);
+  }
+
+  private async checkMergeConflictPrs(mainHead: string, prs: ReadonlySet<number>, holdsStarts: boolean): Promise<void> {
+    const current = () => !this.stopped && (holdsStarts
+      ? this.mergeConflictCheckHead === mainHead
+      : this.mainObs.head === mainHead);
+    for (const pr of prs) {
+      if (!current()) return;
+      const [view, open] = await Promise.all([
+        this.seams.prView(pr).catch(() => null),
+        this.seams.isPrOpen(pr).catch(() => null),
+      ]);
+      if (!current()) return;
+      if (open === false) {
+        const prior = this.mergeConflicts.get(pr);
+        if (prior) this.clearMergeConflict(pr, prior.headSha);
+        continue;
+      }
+      if (!view || view.baseRefName !== 'main' || view.baseRefOid !== mainHead || !isValidSha(view.headRefOid)) continue;
+      if (view.mergeable === 'CONFLICTING') {
+        this.noteMergeConflict(pr, view.headRefOid, mainHead);
+      } else if (this.mergeConflicts.has(pr) && view.mergeable === 'MERGEABLE') {
+        const prior = this.mergeConflicts.get(pr)!;
+        this.clearMergeConflict(pr, prior.headSha);
+        await this.request(pr, { explicit: false });
+      }
+    }
+  }
+
+  private noteMergeConflict(pr: number, headSha: string, baseSha: string): void {
+    const previous = this.mergeConflicts.get(pr);
+    if (previous && previous.headSha !== headSha) this.clearMergeConflict(pr, previous.headSha);
+    this.mergeConflicts.set(pr, { headSha, baseSha });
+    const queued = this.queue.find((e) => e.kind !== 'main' && e.pr === pr);
+    if (queued) {
+      if (queued.remote) this.abandonRemote(queued, 'merge-conflict', { failure: false, cancel: true });
+      this.queue.splice(this.queue.indexOf(queued), 1);
+      this.persistQueue();
+      this.audit({ event: 'dequeued', pr, headSha: queued.headSha, reason: 'merge-conflict', baseSha });
+    }
+    this.waiting.remove(pr, 'merge-conflict');
+    const noticeKey = `${pr}:${headSha}`;
+    if (this.mergeConflictNotices.has(noticeKey)) return;
+    this.mergeConflictNotices.add(noticeKey);
+    const key = `local-verify:merge-conflict:${pr}:${headSha.slice(0, 12)}`;
+    const note = `PR #${pr}, head ${headSha.slice(0, 12)}, conflicts with main ${baseSha.slice(0, 12)}. It is out of the Local Verify line until its conflict is resolved.`;
+    this.audit({ event: 'merge-conflict-detected', pr, headSha, baseSha, ...(previous ? { repeatedForHead: true } : {}) });
+    this.signal(key, { note, pr, headSha, baseSha });
+    const send = this.operatorNotifier;
+    if (send) {
+      void send({ subject: `Local Verify: PR #${pr} conflicts with main`, body: note })
+        .then((r) => this.audit({ event: 'merge-conflict-notice', pr, headSha, sent: r.sent, phase: r.phase ?? null }))
+        .catch((e) => this.audit({ event: 'merge-conflict-notice', pr, headSha, sent: false, why: (e instanceof Error ? e.message : String(e)).slice(0, 120) }));
+    }
+  }
+
+  private clearMergeConflict(pr: number, headSha: string): void {
+    this.mergeConflicts.delete(pr);
+    try { this.seams.clearSignal?.(`local-verify:merge-conflict:${pr}:${headSha.slice(0, 12)}`, 'the pull request is mergeable again'); }
+    catch { /* @silent-fallback-ok: the attention lifecycle still expires the row */ }
+  }
+
+  /**
+   * Is the saved local main for `head` the full-evidence anchor, and was it clean (or were its
+   * retried files all in a known retry history)? Missing, unreadable or mismatched history is no.
+   */
+  private startupAnchorHistoryValid(head: string): boolean {
+    const flakyHistory = this.readFlakyHistory();
+    const priorGreenMain = flakyHistory.greenMain as FlakyHistory['greenMain'] | null;
+    const savedAnchor = this.trust().anchor;
+    const priorMainWasClean = !flakyHistory.unreadable && !!priorGreenMain && priorGreenMain.headSha === head
+      && priorGreenMain.origin === 'local' && Array.isArray(priorGreenMain.notClean) && priorGreenMain.notClean.length === 0
+      && savedAnchor?.fullEvidence === true && priorGreenMain.finishedAt === savedAnchor.finishedAt;
+    const retryingReceipt = (priorGreenMain?.notClean?.length ?? 0) > 0;
+    const retryFilesCovered = (priorGreenMain?.notClean ?? []).every((file) =>
+      this.equalTreeRepeatRetryFiles.has(file));
+    const retryReceiptKnown = retryingReceipt && this.equalTreeRetryHistoryKnown && retryFilesCovered;
+    return priorMainWasClean || retryReceiptKnown;
+  }
+
+  /**
+   * Write (or drop) the durable receipt of the newest equal-tree credit. Only a clean credit whose
+   * baseline can be read again from evidence is kept; anything else leaves no receipt, so the next
+   * restart pays for a full check of that head.
+   */
+  private saveMainCreditReceipt(receipt: MainCreditReceipt | null): boolean {
+    const trust = this.trust();
+    if (receipt === null && !trust.mainCredit) return true;
+    if (receipt) trust.mainCredit = receipt; else delete trust.mainCredit;
+    return this.saveTrust();
+  }
+
+  /**
+   * A deliberate full check now covers `head`: void that head's restart receipt. A local queued
+   * main entry is not saved across a restart, so until the check has run a restart must pay for a
+   * full check of the head. The receipt is gone from memory at once, which an in-flight startup
+   * proof reads after its awaits. A deletion that cannot be written leaves the old receipt on disk;
+   * the persistence guard then clears the baseline and the receipt authority for this process.
+   * Harm prevented: a restart restoring a credit over a suspicion-driven check that never ran.
+   */
+  private voidMainCreditReceiptForMustRun(head: string): void {
+    if (this.trust().mainCredit?.head !== head) return;
+    this.audit({ event: 'main-credit-receipt-voided', headSha: head, reason: 'must-run-check-owed' });
+    if (!this.saveMainCreditReceipt(null)) this.failEqualTreeRetryHistoryPersistence('main-credit-receipt-delete-failed');
+  }
+
+  /**
+   * After a restart (or a same-holder lease acquisition) the current main head was credited, not
+   * run. Keep that credit only when the saved receipt is proved again: same head and tree, same
+   * machine, verifier, policy and Node, an unbroken lease holding, and the exact evidence record
+   * still retained and complete. The baseline time is read from that evidence, never from the
+   * receipt and never from the clock, and the credit count is restored as recorded, so a restart
+   * neither refreshes the baseline nor returns spent budget nor counts this head again.
+   */
+  private async restoreCreditedMainAtStartup(
+    sha: string,
+    lease: { holds: boolean; epoch: number | null; holder: string | null; unreadable?: true },
+    stillCurrent: () => boolean,
+  ): Promise<void> {
+    const reject = (reason: string, detail: Record<string, unknown> = {}): void => {
+      this.audit({ event: 'main-startup-credit-rejected', headSha: sha, reason, ...detail });
+      // `rerun`: a peer's green cannot stand in for this machine's own check of the head.
+      if (stillCurrent()) this.enqueueMain(sha, 'rerun');
+    };
+    const trust = this.trust();
+    const credit = trust.mainCredit;
+    if (!validMainCreditReceipt(credit, MAIN_VERIFY_LIMITS.maxEqualTreeCredits)) return reject('receipt-malformed');
+    if (credit.head !== sha) return reject('receipt-head-mismatch');
+    const identity: Array<[string, string, string]> = [
+      ['machineId', credit.machineId, this.cfg.machineId], ['verifierVersion', credit.verifierVersion, this.cfg.verifierVersion],
+      ['policyHash', credit.policyHash, this.policyHash], ['nodeVersion', credit.nodeVersion, this.cfg.nodeVersion],
+    ];
+    const changed = identity.find(([, actual, expected]) => actual !== expected);
+    if (changed) return reject('receipt-identity-mismatch', { field: changed[0] });
+    // An outstanding retry-history attempt means the repeat ledger may not hold what the last process
+    // saw (its restore refuses for the same reason), so the credit budget cannot be restored either.
+    if (fs.existsSync(this.equalTreeRetryPendingPath)) return reject('retry-history-pending-attempt');
+    if (!trust.holding || !lease.holds || holdingDecision(trust.holding, lease, this.cfg.machineId) !== 'keep') {
+      return reject('lease-not-continuous');
+    }
+    const creditedAt = Date.parse(credit.creditedAt);
+    if (creditedAt > this.now()) return reject('receipt-in-future');
+
+    const q = { repo: this.cfg.repo, pr: credit.pr, headSha: credit.prHead, baseSha: credit.proofBaseSha, baseRefName: 'main' };
+    let record: LocalVerifyRecord | null;
+    if (credit.evidenceSource === 'signed-import') {
+      const signed = this.retainedSignedImport(q);
+      record = signed?.verdict.qualifies && signed.verdict.proof.attemptId === credit.attemptId ? signed.record : null;
+    } else {
+      record = this.retainedLocalRun(q);
+    }
+    if (!record) return reject('evidence-missing', { evidenceSource: credit.evidenceSource });
+    const evidenceField = record.outcome !== 'success' ? 'outcome' : record.mergeTree !== credit.tree ? 'mergeTree'
+      : record.verifierVersion !== this.cfg.verifierVersion ? 'verifierVersion' : record.policyHash !== this.policyHash ? 'policyHash'
+        : record.nodeVersion !== this.cfg.nodeVersion ? 'nodeVersion' : record.borrowed ? 'borrowed'
+          : !hasCompleteGreenGatingLanes(record) ? 'gatingLanes' : record.flakyRetried?.length ? 'flakyRetried' : null;
+    if (evidenceField) return reject('evidence-mismatch', { field: evidenceField });
+
+    // The baseline is whatever the evidence says it was. For a signed import that is the full local
+    // main this machine ran (the anchor), which is never newer than the baseline the credit used.
+    let baselineAt: number;
+    if (credit.evidenceSource === 'signed-import') {
+      const anchor = trust.anchor;
+      if (!credit.anchor || anchor?.fullEvidence !== true || anchor.head !== credit.anchor.head
+        || anchor.finishedAt !== credit.anchor.finishedAt || !this.startupAnchorHistoryValid(anchor.head)
+        || !matchingLocalMainReceipt(trust, {
+          head: anchor.head, machineId: this.cfg.machineId, verifierVersion: this.cfg.verifierVersion,
+          policyHash: this.policyHash, nodeVersion: this.cfg.nodeVersion, now: this.now(),
+        }, lease)) return reject('baseline-anchor-mismatch');
+      baselineAt = Date.parse(anchor.finishedAt);
+    } else {
+      baselineAt = Date.parse(record.finishedAt);
+    }
+    if (!Number.isFinite(baselineAt) || baselineAt > creditedAt || baselineAt > this.now()
+      || this.now() - baselineAt >= MAIN_VERIFY_LIMITS.independentBaselineMs) {
+      return reject('baseline-expired-or-invalid', { baselineAt: Number.isFinite(baselineAt) ? baselineAt : null });
+    }
+
+    const info = this.seams.commitInfo ? await this.seams.commitInfo(sha).catch(() => null) : null; // @silent-fallback-ok: missing commit info rejects startup credit with an audit row and a full check.
+    if (!info || info.tree !== credit.tree) return reject('landing-tree-mismatch', { landingTree: info?.tree ?? null });
+    const protectedHead = this.seams.baseHead ? await this.seams.baseHead('main').catch(() => null) : null; // @silent-fallback-ok: an unreadable protected head rejects startup credit with an audit row and a full check.
+    if (!stillCurrent()) {
+      // A newer head, a stop or a lease change owns scheduling now.
+      this.audit({ event: 'main-startup-credit-rejected', headSha: sha, reason: 'observation-superseded' });
+      return;
+    }
+    if (protectedHead === null) return reject('protected-main-unreadable');
+    if (protectedHead !== sha) {
+      this.audit({ event: 'main-startup-credit-rejected', headSha: sha, reason: 'protected-main-head-moved' });
+      // As in the credit itself: the protected read owns the next dispatch.
+      this.mainObs.handled = null;
+      this.noteMainHead(protectedHead);
+      return;
+    }
+    const liveTrust = this.trust();
+    // A deliberate full check asked for while this proof awaited has voided the receipt and already
+    // covers the head: the credit is given up, and no second run is queued beside that check.
+    const mustRunCovers = (entry: QueueEntry | undefined): boolean =>
+      !!entry && entry.kind === 'main' && !entry.remote && entry.headSha === sha && entry.explicitRerun === true;
+    if (liveTrust.mainCredit?.head !== sha
+      && (this.queue.some(mustRunCovers) || mustRunCovers(this.starting ?? undefined)
+        || (!!this.inFlight && !this.inFlight.cancelled && mustRunCovers(this.inFlight.entry)))) {
+      this.audit({ event: 'main-startup-credit-rejected', headSha: sha, reason: 'must-run-check-owed' });
+      return;
+    }
+    if (!this.health.isHealthy() || this.health.snapshot().lastGreenHead !== sha || !this.installedVerifierMatches()
+      || fs.existsSync(this.equalTreeRetryPendingPath)
+      || liveTrust.mainCredit?.head !== sha || liveTrust.mainCredit.creditedAt !== credit.creditedAt
+      || (credit.anchor !== null && (liveTrust.anchor?.fullEvidence !== true || liveTrust.anchor.head !== credit.anchor.head
+        || liveTrust.anchor.finishedAt !== credit.anchor.finishedAt))) {
+      return reject('state-changed-during-proof');
+    }
+    this.localMainBaselineAt = baselineAt;
+    this.equalTreeMainCredits = credit.credits;
+    this.equalTreeMainCreditedHeads.add(sha);
+    this.audit({ event: 'main-startup-credit-restored', headSha: sha, pr: credit.pr, tree: credit.tree,
+      evidenceSource: credit.evidenceSource, creditedAt: credit.creditedAt,
+      baselineAt: new Date(baselineAt).toISOString(), creditsSinceLocalBaseline: credit.credits });
+  }
+
+  private resetMainCreditBudget(cause: 'service-boot' | 'lease-acquired'): void {
+    this.retriedMainCandidate = null;
+    this.retriedMainConfirmationHead = null;
+    this.retriedMainBaseline = false;
+    this.mainBaselineClearedBy = { cause, at: new Date(this.now()).toISOString() };
     this.mainCreditGeneration++;
     this.baselinePriorityUsed = false;
     this.localMainBaselineAt = null;
     this.lastMainBaselineRequestAt = null;
     this.equalTreeMainCredits = 0;
+    this.equalTreeMainCreditedHeads.clear();
+    this.equalTreeRepeatRetryFiles.clear();
+    this.equalTreeRetryHistoryKnown = false;
+    this.equalTreeCleanMain = null;
+    this.equalTreeRepeatRetryFallback = null;
+  }
+
+  private pruneEqualTreeRepeatRetryFiles(now = this.now()): void {
+    for (const [file, seenAt] of this.equalTreeRepeatRetryFiles) {
+      if (!Number.isFinite(seenAt) || now - seenAt >= EQUAL_TREE_REPEAT_RETRY_WINDOW_MS) this.equalTreeRepeatRetryFiles.delete(file);
+    }
+  }
+
+  private inspectEqualTreeRetryFiles(record: LocalVerifyRecord, now = this.now()): { files: string[]; repeats: string[] } {
+    this.pruneEqualTreeRepeatRetryFiles(now);
+    const files = [...new Set((record.flakyRetried ?? []).map((retry) => retry.file))];
+    const repeats = files.filter((file) => this.equalTreeRepeatRetryFiles.has(file));
+    return { files, repeats };
+  }
+
+  private rememberEqualTreeRetryFiles(files: string[], now = this.now()): void {
+    for (const file of files) this.equalTreeRepeatRetryFiles.set(file, now);
+  }
+
+  private invalidateMainBaselineForRepeatRetry(): void {
+    this.mainBaselineClearedBy = { cause: 'repeat-retry', at: new Date(this.now()).toISOString() };
+    this.mainCreditGeneration++;
+    this.localMainBaselineAt = null;
+    this.baselinePriorityUsed = false;
+    this.lastMainBaselineRequestAt = null;
+    this.equalTreeMainCredits = 0;
+    this.equalTreeMainCreditedHeads.clear();
+    const trust = this.trust();
+    if (trust.anchor) delete trust.anchor.fullEvidence;
+    delete trust.mainCredit;
+    this.saveTrust();
+  }
+
+  private reportEqualTreeRepeatRetry(files: string[], detail: Record<string, unknown>): void {
+    for (const file of files) this.signal(`local-verify:flaky:${file}`, {
+      owner: 'Small Failures', category: 'repeated-retry', file, ...detail,
+    });
   }
 
   private mainBaselineRequired(): boolean {
-    return this.localMainBaselineAt === null
-      || this.now() < this.localMainBaselineAt
-      || this.now() - this.localMainBaselineAt >= MAIN_VERIFY_LIMITS.independentBaselineMs
-      || this.equalTreeMainCredits >= MAIN_VERIFY_LIMITS.maxEqualTreeCredits;
+    return this.mainBaselineRequiredReason() !== null;
   }
 
-  private async maybeCreditEqualTreeMain(sha: string, info: CommitInfo | null): Promise<boolean> {
-    if (this.cfg.peerOnly || !this.health.isHealthy() || this.mainBaselineRequired()
-      || this.mainSupersededAt.has(sha) || !info || !this.seams.baseHead || !isValidSha(info.tree)) return false;
+  private mainBaselineRequiredReason(): string | null {
+    if (this.localMainBaselineAt === null) return 'independent-baseline-missing';
+    if (this.now() < this.localMainBaselineAt) return 'independent-baseline-in-future';
+    if (this.now() - this.localMainBaselineAt >= MAIN_VERIFY_LIMITS.independentBaselineMs) return 'independent-baseline-expired';
+    if (this.equalTreeMainCredits >= MAIN_VERIFY_LIMITS.maxEqualTreeCredits) return 'equal-tree-credit-cap-reached';
+    return null;
+  }
+
+  /**
+   * Why `independent-baseline-missing` was returned, from state this process already holds:
+   * no network read, and only heads, times, counts and check names (no secrets).
+   */
+  private independentBaselineMissingDiagnostic(): Record<string, unknown> {
     const lease = this.leaseState();
-    if (!lease.holds) return false;
+    const anchor = this.trust().anchor;
+    return {
+      clearedBy: this.mainBaselineClearedBy,
+      startupReceiptRefused: this.mainStartupReceiptRefused,
+      lastGreenLocalMainRefusedAsBaseline: this.mainBaselineRefusedMain,
+      retryHistoryKnown: this.equalTreeRetryHistoryKnown,
+      retryHistoryFiles: this.equalTreeRepeatRetryFiles.size,
+      cleanMainHead: this.equalTreeCleanMain?.headSha ?? null,
+      anchorHead: anchor?.head ?? null,
+      anchorFullEvidence: anchor?.fullEvidence === true,
+      generation: this.mainCreditGeneration,
+      leaseHeld: lease.holds, leaseEpoch: lease.epoch,
+      mainRunInFlightOnHead: this.mainRunOnCurrentHead,
+      lastBaselineRequestAt: this.lastMainBaselineRequestAt,
+    };
+  }
+
+  /**
+   * `owner` (a retargeted queued main, #4603): whether the caller still owns this proof. It is read at
+   * the last async boundary and again in the synchronous health-commit guard, so a proof whose caller
+   * timed out or whose queue entry was replaced during an inner read never commits health.
+   */
+  private async maybeCreditEqualTreeMain(sha: string, info: CommitInfo | null, freshParentGreen = false, owner?: () => boolean): Promise<boolean> {
+    if (this.equalTreeMainCreditedHeads.has(sha)) return true;
+    const pendingCredit = this.equalTreeMainCreditPending.get(sha);
+    if (pendingCredit) return pendingCredit;
+    let comparedRecord: LocalVerifyRecord | null = null;
+    let comparedSource = 'unknown';
+    const decline = (reason: string, pr?: number, comparison?: Record<string, unknown>): false => {
+      const lease = this.leaseState();
+      const health = this.health.snapshot();
+      this.audit({ event: 'main-equal-tree-credit-declined', headSha: sha, reason, ...(pr ? { pr } : {}), comparison: comparison ?? {
+        condition: reason, currentHead: this.mainObs.head, lastGreenHead: health.lastGreenHead,
+        mainHealthy: this.health.isHealthy(), leaseHeld: lease.holds, leaseEpoch: lease.epoch,
+        leaseHolder: lease.holder, baselineAt: this.localMainBaselineAt,
+        creditsSinceBaseline: this.equalTreeMainCredits, generation: this.mainCreditGeneration,
+        landingTree: info?.tree ?? null, landingParents: info?.parents.slice(0, 2) ?? null,
+        record: comparedRecord ? {
+          source: comparedSource,
+          outcome: comparedRecord.outcome, mergeTree: comparedRecord.mergeTree,
+          verifierVersion: comparedRecord.verifierVersion, policyHash: comparedRecord.policyHash,
+          nodeVersion: comparedRecord.nodeVersion, borrowed: comparedRecord.borrowed,
+          gatingLanes: comparedRecord.lanes.filter((lane) => lane.gating).map((lane) => ({
+            name: lane.name, files: lane.files, tests: lane.tests, passed: lane.passed,
+            failed: lane.failed, skipped: lane.skipped, todo: lane.todo,
+          })),
+          retriedFiles: (comparedRecord.flakyRetried ?? []).slice(0, 10).map((retry) => retry.file),
+        } : null,
+      } });
+      return false;
+    };
+    if (this.cfg.peerOnly) return decline('peer-only-service');
+    if (!this.health.isHealthy()) return decline('main-not-healthy');
+    if (this.mainSupersededAt.has(sha)) return decline('head-superseded');
+    if (!info) return decline('commit-info-unavailable');
+    if (!this.seams.baseHead) return decline('main-head-reader-unavailable');
+    const landingTree = info.tree;
+    if (!isValidSha(landingTree)) return decline('invalid-landing-tree');
+    const lease = this.leaseState();
+    if (!lease.holds) return decline('lease-not-held');
     const generation = this.mainCreditGeneration;
     const [baseSha, mergeParentHead] = info.parents;
-    if (!isValidSha(baseSha) || this.health.snapshot().lastGreenHead !== baseSha) return false;
+    if (!isValidSha(baseSha)) return decline('invalid-landing-parent');
 
     let landing: { pr: number; headSha: string } | null;
     if (info.parents.length === 1 && this.seams.squashLanding) {
       landing = await this.seams.squashLanding(sha).catch(() => null);
     } else if (info.parents.length === 2 && this.seams.mergedPr && isValidSha(mergeParentHead)) {
       const pr = Number(/^Merge pull request #(\d+) from /.exec(info.subject)?.[1]);
-      landing = isValidPr(pr) && await this.seams.mergedPr(pr, sha, mergeParentHead).catch(() => false)
+      landing = isValidPr(pr) && await this.seams.mergedPr(pr, sha, mergeParentHead).catch(() => false) // @silent-fallback-ok: an unreadable landing association denies credit rather than guessing which PR landed.
         ? { pr, headSha: mergeParentHead } : null;
     } else {
-      return false;
+      return decline('landing-not-squash-or-merge');
     }
-    if (!landing || !isValidPr(landing.pr) || !isValidSha(landing.headSha)) return false;
+    if (!landing) return decline('landing-association-unavailable');
+    if (!isValidPr(landing.pr) || !isValidSha(landing.headSha)) return decline('landing-association-invalid');
+    // A lease can change during the landing lookup; stop this proof attempt before
+    // baseline checks so the next observation owns scheduling.
+    if (generation !== this.mainCreditGeneration) return decline('credit-generation-changed-during-proof', landing.pr);
     const { pr, headSha } = landing;
-    const signed = this.retainedSignedImport({ repo: this.cfg.repo, pr, headSha, baseSha, baseRefName: 'main' });
-    if (!signed?.verdict.qualifies) return false;
-    const { record } = signed;
-    if (record.outcome !== 'success' || record.mergeTree !== info.tree
-      || record.verifierVersion !== this.cfg.verifierVersion || record.policyHash !== this.policyHash
-      || record.nodeVersion !== this.cfg.nodeVersion || record.borrowed || record.flakyRetried?.length
-      || !hasCompleteGreenGatingLanes(record)) return false;
-
-    if (info.parents.length === 1 && !await this.seams.squashAuditInputsUnchanged?.(baseSha, sha).catch(() => false)) {
-      this.audit({ event: 'main-equal-tree-audit-inputs-unproved', headSha: sha, pr });
+    const stackedKey = `${pr}:${headSha}`;
+    const stackedCandidate = this.stackedCandidatesByLandingKey.get(stackedKey) ?? null;
+    if (!stackedCandidate && this.health.snapshot().lastGreenHead !== baseSha) return decline('landing-parent-not-last-green', pr, {
+      field: 'landingParent', actual: baseSha, expected: this.health.snapshot().lastGreenHead,
+    });
+    let proofBaseSha = baseSha;
+    const refuseStackedProof = (reason: 'stacked-landing-tree-differs' | 'stacked-landing-base-differs', comparison: Record<string, unknown>): false => {
+      this.stackedCandidatesByLandingKey.delete(stackedKey);
+      this.audit({ event: 'main-equal-tree-credit-declined', headSha: sha, pr, reason, comparison });
+      this.enqueueMain(sha, 'head-changed');
       return false;
+    };
+    if (stackedCandidate) {
+      const parent = await this.seams.commitInfo?.(baseSha).catch(() => null) ?? null;
+      if (this.now() - stackedCandidate.preparedAt >= MERGE_LINE.handoffMaxMs
+        || stackedCandidate.generation !== this.mainCreditGeneration
+        || stackedCandidate.pr !== pr || stackedCandidate.headSha !== headSha) {
+        return refuseStackedProof('stacked-landing-base-differs', {
+          actualParent: baseSha, actualParentTree: parent?.tree ?? null,
+          expectedParentTree: stackedCandidate.expectedBaseTree, testedBaseSha: stackedCandidate.recordBaseSha,
+          expectedBaseSha: stackedCandidate.expectedBaseSha,
+        });
+      }
+      if (info.tree !== stackedCandidate.testedTree) {
+        return refuseStackedProof('stacked-landing-tree-differs', {
+          actualLandingTree: info.tree, testedTree: stackedCandidate.testedTree,
+          prospectiveTree: stackedCandidate.testedTree, potentialMergeCommitSha: stackedCandidate.potentialMergeCommitSha,
+        });
+      }
+      const parentMismatch = stackedCandidate.expectedBaseTree
+        ? !parent?.tree || parent.tree !== stackedCandidate.expectedBaseTree
+        : baseSha !== stackedCandidate.expectedBaseSha;
+      if (parentMismatch) {
+        return refuseStackedProof('stacked-landing-base-differs', {
+          actualParent: baseSha, actualParentTree: parent?.tree ?? null,
+          expectedParent: stackedCandidate.expectedBaseSha, expectedParentTree: stackedCandidate.expectedBaseTree,
+          testedBaseSha: stackedCandidate.recordBaseSha,
+        });
+      }
+      proofBaseSha = stackedCandidate.recordBaseSha;
+    }
+    const signed = this.retainedSignedImport({ repo: this.cfg.repo, pr, headSha, baseSha: proofBaseSha, baseRefName: 'main' });
+    const localRun = this.retainedLocalRun({ repo: this.cfg.repo, pr, headSha, baseSha: proofBaseSha, baseRefName: 'main' });
+    const useSigned = !!signed?.verdict.qualifies;
+    comparedSource = useSigned ? 'signed-import' : localRun ? 'local-run' : 'unknown';
+    if (!useSigned && !localRun) {
+      return decline(signed ? 'signed-import-proof-unqualified' : 'signed-import-proof-missing', pr, {
+        field: 'evidence', expected: 'qualified signed import or exact local run',
+        actual: signed ? (signed.verdict.qualifies ? 'qualified signed import' : signed.verdict.reason) : 'missing',
+      });
+    }
+    const record = useSigned ? signed!.record : localRun!;
+    comparedRecord = record;
+    const proofAttemptId = signed?.verdict.qualifies ? signed.verdict.proof.attemptId : undefined;
+    const sourceLabel = useSigned ? 'signed-record' : 'local-run-record';
+    const declineRecordCheck = (field: string, reason: string, actual: unknown, expected: unknown): false =>
+      decline(reason, pr, { source: sourceLabel, field, actual, expected });
+    if (record.outcome !== 'success') return declineRecordCheck('outcome', 'record-outcome-mismatch', record.outcome, 'success');
+    if (record.mergeTree !== info.tree) return declineRecordCheck('mergeTree', 'record-tree-mismatch', record.mergeTree, info.tree);
+    if (record.verifierVersion !== this.cfg.verifierVersion) return declineRecordCheck('verifierVersion', 'record-verifier-mismatch', record.verifierVersion, this.cfg.verifierVersion);
+    if (record.policyHash !== this.policyHash) return declineRecordCheck('policyHash', 'record-policy-mismatch', record.policyHash, this.policyHash);
+    if (record.nodeVersion !== this.cfg.nodeVersion) return declineRecordCheck('nodeVersion', 'record-node-version-mismatch', record.nodeVersion, this.cfg.nodeVersion);
+    if (record.borrowed) return declineRecordCheck('borrowed', 'record-borrowed', record.borrowed, false);
+    if (!hasCompleteGreenGatingLanes(record)) {
+      const required = LANES.filter((lane) => lane.gating).map((lane) => lane.name);
+      const actual = record.lanes.map((lane) => ({ name: lane.name, gating: lane.gating, files: lane.files,
+        tests: lane.tests, passed: lane.passed, failed: lane.failed, skipped: lane.skipped, todo: lane.todo }));
+      return declineRecordCheck('gatingLanes', 'record-gating-lanes-incomplete', actual,
+        { required, rule: 'each required gating lane has counted files and tests, at least one pass, and no failures' });
+    }
+
+    const retryState = this.inspectEqualTreeRetryFiles(record);
+    if (retryState.files.length > 0 && !this.equalTreeRetryHistoryKnown) {
+      return decline('retry-history-unknown', pr, {
+        field: 'retryHistory', actual: 'unknown after service start or lease change',
+        expected: 'a clean, complete, current local main run in this process',
+        retriedFiles: retryState.files,
+      });
+    }
+    if (retryState.repeats.length > 0) {
+      const repeated = retryState.repeats.map((file) => ({ file, firstSeenAt: this.equalTreeRepeatRetryFiles.get(file) ?? null }));
+      this.rememberEqualTreeRetryFiles(retryState.files);
+      this.invalidateMainBaselineForRepeatRetry();
+      this.equalTreeRepeatRetryFallback = { headSha: sha, generation: this.mainCreditGeneration };
+      this.reportEqualTreeRepeatRetry(retryState.repeats, { pr, headSha: sha, phase: 'credit' });
+      return decline('repeat-retry', pr, {
+        field: 'flakyRetried.files', actual: repeated,
+        expected: { noRepeatWithinMs: EQUAL_TREE_REPEAT_RETRY_WINDOW_MS },
+      });
+    }
+    const localRunFinishedAt = localRun && !useSigned && !record.flakyRetried?.length ? Date.parse(record.finishedAt) : null;
+    const localRunStillFresh = (): boolean => localRunFinishedAt === null
+      || (Number.isFinite(localRunFinishedAt) && localRunFinishedAt <= this.now()
+        && this.now() - localRunFinishedAt < MAIN_VERIFY_LIMITS.independentBaselineMs);
+    if (!localRunStillFresh()) {
+      return decline('local-run-baseline-expired', pr, {
+        field: 'finishedAt', actual: record.finishedAt,
+        expected: { notFuture: true, maxAgeMs: MAIN_VERIFY_LIMITS.independentBaselineMs, now: this.now() },
+      });
+    }
+    const baselineReason = freshParentGreen || localRunFinishedAt !== null ? null : this.mainBaselineRequiredReason();
+    if (baselineReason) return decline(baselineReason, pr, {
+      field: 'independentBaseline', actual: { completedAt: this.localMainBaselineAt, credits: this.equalTreeMainCredits, now: this.now() },
+      expected: { maxAgeMs: MAIN_VERIFY_LIMITS.independentBaselineMs, maxCredits: MAIN_VERIFY_LIMITS.maxEqualTreeCredits },
+      ...(baselineReason === 'independent-baseline-missing' ? { diagnostic: this.independentBaselineMissingDiagnostic() } : {}),
+    });
+
+    if (info.parents.length === 1 && !await this.seams.squashAuditInputsUnchanged?.(proofBaseSha, sha).catch(() => false)) {
+      this.audit({ event: 'main-equal-tree-audit-inputs-unproved', headSha: sha, pr });
+      return decline('squash-audit-inputs-unproved', pr);
     }
     const current = await this.seams.baseHead('main').catch(() => null);
     const live = this.leaseState();
-    if (this.stopped || this.mainObs.head !== sha || this.mainSupersededAt.has(sha) || generation !== this.mainCreditGeneration
-      || !live.holds || live.epoch !== lease.epoch || live.holder !== lease.holder
-      || !this.health.isHealthy() || this.health.snapshot().lastGreenHead !== baseSha || this.mainBaselineRequired()) return false;
+    if (this.stopped) return decline('service-stopped', pr);
+    if (owner && !owner()) return decline('retarget-proof-not-owned', pr);
+    if (this.mainObs.head !== sha) return decline('main-head-changed-during-proof', pr);
+    if (this.mainSupersededAt.has(sha)) return decline('head-superseded-during-proof', pr);
+    if (generation !== this.mainCreditGeneration) return decline('credit-generation-changed', pr);
+    if (!live.holds) return decline('lease-not-held-after-proof', pr);
+    if (live.epoch !== lease.epoch) return decline('lease-epoch-changed', pr);
+    if (live.holder !== lease.holder) return decline('lease-holder-changed', pr);
+    if (!this.health.isHealthy()) return decline('main-not-healthy-after-proof', pr);
+    if (!stackedCandidate && this.health.snapshot().lastGreenHead !== baseSha) return decline('landing-parent-no-longer-last-green', pr);
+    const finalBaselineReason = freshParentGreen || localRunFinishedAt !== null ? null : this.mainBaselineRequiredReason();
+    if (finalBaselineReason) return decline(finalBaselineReason, pr, {
+      field: 'independentBaseline', actual: { completedAt: this.localMainBaselineAt, credits: this.equalTreeMainCredits, now: this.now() },
+      expected: { maxAgeMs: MAIN_VERIFY_LIMITS.independentBaselineMs, maxCredits: MAIN_VERIFY_LIMITS.maxEqualTreeCredits },
+      ...(finalBaselineReason === 'independent-baseline-missing' ? { diagnostic: this.independentBaselineMissingDiagnostic() } : {}),
+    });
+    // A competing observation may have completed the same proof while this one awaited GitHub.
+    // The pending-write map below shares its health write so one head consumes only one credit.
+    if (this.equalTreeMainCreditedHeads.has(sha)) return true;
     if (current !== sha) {
       // Invalidate the pending observation. The next protected read owns dispatch.
       this.mainObs.handled = null;
       this.noteMainHead(current);
+      return decline('protected-main-head-moved-during-proof', pr);
+    }
+    // Share an in-progress health write with competing observations, but reserve no
+    // credited head or budget until that durable write succeeds.
+    let localRunExpiredAtCommit = false;
+    let retryHistoryCreditPending = false;
+    let retryHistoryAttemptToken: string | null = null;
+    if (retryState.files.length > 0) {
+      retryHistoryAttemptToken = crypto.randomBytes(16).toString('hex');
+      retryHistoryCreditPending = this.beginEqualTreeRetryHistoryAttempt(retryHistoryAttemptToken);
+      if (!retryHistoryCreditPending) return decline('retry-history-persistence-failed', pr, {
+        field: 'retryHistory', actual: 'could not durably create pending marker', expected: 'durable retry-state write before credit',
+      });
+    }
+    const creditWrite = (async (): Promise<boolean> => {
+      const healthAction = await this.health.onVerify(sha, 'success', undefined, { oldestUnverifiedAt: null }, () => {
+        const beforeWriteLease = this.leaseState();
+        if (!localRunStillFresh()) {
+          localRunExpiredAtCommit = true;
+          return false;
+        }
+        return !this.stopped && (!owner || owner()) && this.mainObs.head === sha && generation === this.mainCreditGeneration
+          && beforeWriteLease.holds && beforeWriteLease.epoch === lease.epoch && beforeWriteLease.holder === lease.holder
+          && this.health.isHealthy() && this.health.snapshot().lastGreenHead === baseSha;
+      });
+      if (healthAction === 'stale') {
+        return decline(localRunExpiredAtCommit ? 'local-run-baseline-expired-before-health-commit' : 'health-write-guard-rejected', pr, {
+          field: localRunExpiredAtCommit ? 'finishedAt' : 'healthWriteGuard',
+          actual: localRunExpiredAtCommit ? record.finishedAt : { head: this.mainObs.head, lease: this.leaseState() },
+          expected: localRunExpiredAtCommit ? { maxAgeMs: MAIN_VERIFY_LIMITS.independentBaselineMs, now: this.now() } : { currentHead: sha, leaseEpoch: lease.epoch, leaseHolder: lease.holder },
+        });
+      }
+      if (generation !== this.mainCreditGeneration) return decline('credit-generation-changed-during-health-write', pr);
+      if (this.mainObs.head !== sha) return decline('main-head-changed-during-health-write', pr);
+      const writtenLease = this.leaseState();
+      if (!writtenLease.holds) return decline('lease-not-held-after-health-write', pr);
+      if (writtenLease.epoch !== lease.epoch) return decline('lease-epoch-changed-during-health-write', pr);
+      if (writtenLease.holder !== lease.holder) return decline('lease-holder-changed-during-health-write', pr);
+      if (this.equalTreeMainCreditedHeads.has(sha)) return true;
+      // A retry enters the repeat set only after its durable health credit succeeded.
+      if (retryState.files.length > 0) {
+        this.rememberEqualTreeRetryFiles(retryState.files);
+        if (!this.persistEqualTreeRetryHistory(false)) {
+          retryHistoryCreditPending = false; // the pending marker deliberately remains: restart must fail closed
+          return decline('retry-history-persistence-failed', pr);
+        }
+        if (!this.clearEqualTreeRetryHistoryAttempt(retryHistoryAttemptToken)) {
+          retryHistoryCreditPending = false;
+          this.failEqualTreeRetryHistoryPersistence('retry-credit-pending-marker-clear-failed');
+          return decline('retry-history-persistence-failed', pr);
+        }
+        retryHistoryCreditPending = false;
+      }
+      // A direct local run tests this exact landed tree, so the run itself is an independent
+      // baseline. Its finish time bounds freshness; a partial or old run never gets here.
+      if (localRunFinishedAt !== null) {
+        this.localMainBaselineAt = localRunFinishedAt;
+        this.baselinePriorityUsed = false;
+        this.lastMainBaselineRequestAt = null;
+        this.equalTreeMainCredits = 0;
+        this.equalTreeMainCreditedHeads.clear();
+      } else if (freshParentGreen) {
+        // A just-completed full parent green establishes the baseline for this exact child
+        // only after the signed proof and credited health record both succeed. The parent's own
+        // evidence is written down here too, so a restart finds the baseline it rests on.
+        if (!this.adoptLateCleanParent(baseSha, lease)) return decline('late-parent-adoption-persistence-failed', pr);
+        this.localMainBaselineAt = this.now();
+        this.baselinePriorityUsed = false;
+        this.lastMainBaselineRequestAt = null;
+        this.equalTreeMainCredits = 0;
+        this.equalTreeMainCreditedHeads.clear();
+      }
+      if (localRunFinishedAt === null) this.equalTreeMainCredits++;
+      this.equalTreeMainCreditedHeads.add(sha);
+      if (stackedCandidate) this.stackedCandidatesByLandingKey.delete(stackedKey);
+      // Equal-tree credit does not advance the existing trust clock.
+      if (this.mainObs.head === sha) this.mainObs.oldestUnverifiedAt = null;
+      // Durable receipt for a compatible restart. A retried run, a missing holding, or a baseline
+      // that cannot be read back from the full-evidence anchor leaves none (a restart then re-checks).
+      const creditTrust = this.trust();
+      const creditAnchor = creditTrust.anchor?.fullEvidence === true ? creditTrust.anchor : null;
+      const anchorIsBaseline = !!creditAnchor && this.localMainBaselineAt !== null
+        && Date.parse(creditAnchor.finishedAt) <= this.localMainBaselineAt;
+      // A local queued main check is not saved across a restart, so a must-run check of this head
+      // must not be outlived by a receipt that would restore the credit without it.
+      const mustRunOwed = (entry: QueueEntry | undefined): boolean =>
+        !!entry && entry.kind === 'main' && !entry.remote && entry.headSha === sha && entry.explicitRerun === true;
+      const receiptKept = !this.retriedMainBaseline && !record.flakyRetried?.length && !!creditTrust.holding
+        && !this.queue.some(mustRunOwed) && !mustRunOwed(this.starting ?? undefined) && !mustRunOwed(this.inFlight?.entry)
+        && (localRunFinishedAt !== null || (!!proofAttemptId && anchorIsBaseline));
+      this.saveMainCreditReceipt(receiptKept ? {
+        head: sha, tree: landingTree, pr, prHead: headSha, proofBaseSha,
+        evidenceSource: localRunFinishedAt !== null ? 'local-run' : 'signed-import',
+        attemptId: localRunFinishedAt !== null ? null : proofAttemptId!,
+        creditedAt: new Date(this.now()).toISOString(), credits: this.equalTreeMainCredits,
+        machineId: this.cfg.machineId, verifierVersion: this.cfg.verifierVersion,
+        policyHash: this.policyHash, nodeVersion: this.cfg.nodeVersion,
+        anchor: localRunFinishedAt !== null || !creditAnchor ? null : { head: creditAnchor.head, finishedAt: creditAnchor.finishedAt },
+      } : null);
+      this.audit({ event: 'main-equal-tree-credit', headSha: sha, pr, tree: info.tree,
+        ...(proofAttemptId ? { attemptId: proofAttemptId, evidenceSource: 'signed-import' } : { evidenceSource: 'local-run' }),
+        ...(record.flakyRetried?.length ? { flakyRetried: record.flakyRetried.slice(0, 10).map((retry) => ({
+          file: retry.file, lane: retry.lane,
+          failedTests: retry.failedTests?.slice(0, 20) ?? [],
+          failedTestsTotal: retry.failedTestsTotal ?? retry.failedTests?.length ?? 0,
+        })) } : {}),
+        creditsSinceLocalBaseline: this.equalTreeMainCredits });
+      return true;
+    })().finally(() => {
+      if (retryHistoryCreditPending) this.failEqualTreeRetryHistoryPersistence('retry-credit-not-committed');
+    });
+    this.equalTreeMainCreditPending.set(sha, creditWrite);
+    try { return await creditWrite; }
+    finally { if (this.equalTreeMainCreditPending.get(sha) === creditWrite) this.equalTreeMainCreditPending.delete(sha); }
+  }
+
+  /**
+   * Durable side of the fresh-parent credit (blocker one, 12 Dec): the exact parent whose late
+   * clean check the credit just adopted becomes the full-evidence anchor, and a clean parent makes
+   * the retry history known (the repeat set is kept, not cleared). Only for the parent the child
+   * credit names, under the same credit generation and lease, and only when the plain anchor and
+   * the saved local green already name that same run, so the pair a restart reads stays one pair.
+   * Anything else adopts nothing and the credit proceeds as before. Returns false only when the
+   * durable write failed; the persistence failure path has then already dropped the baseline.
+   */
+  private adoptLateCleanParent(parentHead: string, lease: { epoch?: number | null; holder?: string | null }): boolean {
+    const p = this.lateParentEvidence;
+    if (!p || p.head !== parentHead || p.generation !== this.mainCreditGeneration
+      || p.epoch !== (lease.epoch ?? null) || p.holder !== (lease.holder ?? null)) return true;
+    const t = this.trust();
+    const history = this.readFlakyHistory();
+    if (!t.holding || t.anchor?.head !== p.head || t.anchor.finishedAt !== p.finishedAt || history.unreadable
+      || history.greenMain?.origin !== 'local' || history.greenMain.headSha !== p.head || history.greenMain.finishedAt !== p.finishedAt) {
+      this.audit({ event: 'main-late-parent-adoption-skipped', parentHead, reason: 'saved-pair-does-not-name-this-run' });
+      return true;
+    }
+    t.anchor = {
+      head: p.head, finishedAt: p.finishedAt, fullEvidence: true,
+      machineId: p.machineId, verifierVersion: p.verifierVersion, policyHash: p.policyHash, nodeVersion: p.nodeVersion,
+    };
+    if (p.clean) {
+      this.equalTreeRetryHistoryKnown = true;
+      this.equalTreeCleanMain = { headSha: p.head, finishedAt: p.finishedAt };
+    }
+    // The anchor must be on disk before anything rests on it: a history or receipt written over an
+    // anchor that exists only in memory would let a restart trust what was never saved.
+    if (!this.saveTrust()) {
+      this.failEqualTreeRetryHistoryPersistence('late-parent-anchor-write-failed');
       return false;
     }
-
-    // Equal-tree credit does not advance the independent local baseline or trust clock.
-    this.equalTreeMainCredits++;
-    await this.health.onVerify(sha, 'success', undefined, { oldestUnverifiedAt: null });
-    if (this.mainObs.head === sha) this.mainObs.oldestUnverifiedAt = null;
-    this.audit({ event: 'main-equal-tree-credit', headSha: sha, pr, tree: info.tree, attemptId: signed.verdict.proof.attemptId,
-      creditsSinceLocalBaseline: this.equalTreeMainCredits });
+    if (!this.persistEqualTreeRetryHistory(false)) return false;
+    this.lateParentEvidence = null;
+    this.audit({ event: 'main-late-parent-adopted', parentHead, finishedAt: p.finishedAt, retryHistoryKnown: this.equalTreeRetryHistoryKnown });
     return true;
+  }
+
+  /**
+   * A merge can land while its parent main verify is running. The first observation
+   * correctly refuses credit until that parent turns green; retry once the full local
+   * result is recorded, and remove only the matching queued full verify if the proof fits.
+   * A must-run entry (`explicitRerun`) is never removed: the credit stands and the full check runs.
+   */
+  private async creditCurrentLandingAfterParentGreen(parentHead: string): Promise<void> {
+    const decline = (reason: string, headSha?: string): void => {
+      this.audit({ event: 'main-equal-tree-credit-declined', parentHead, ...(headSha ? { headSha } : {}), reason,
+        comparison: { condition: reason, expectedParent: parentHead, actualLastGreen: this.health.snapshot().lastGreenHead,
+          currentHead: this.mainObs.head, healthy: this.health.isHealthy(), lease: this.leaseState() } });
+    };
+    if (this.cfg.peerOnly) { decline('peer-only-service'); return; }
+    if (!this.health.isHealthy()) { decline('main-not-healthy-after-parent'); return; }
+    if (this.health.snapshot().lastGreenHead !== parentHead) { decline('parent-not-last-green'); return; }
+    const head = this.mainObs.head;
+    if (!head || head === parentHead) return;
+    if (!isValidSha(head)) { decline('invalid-current-main-head', head); return; }
+    if (this.mainSupersededAt.has(head)) { decline('child-head-superseded', head); return; }
+    const info = this.seams.commitInfo ? await this.seams.commitInfo(head).catch(() => null) : null;
+    if (!info) { decline('child-commit-info-unavailable', head); return; }
+    if (info.parents.length !== 1 && info.parents.length !== 2) { decline('child-not-squash-or-merge', head); return; }
+    if (info.parents[0] !== parentHead) { decline('child-parent-does-not-match-verified-parent', head); return; }
+    if (this.mainObs.head !== head) { decline('main-head-changed-during-child-read', head); return; }
+    if (!await this.maybeCreditEqualTreeMain(head, info, true)) return;
+
+    const index = this.queue.findIndex((entry) => entry.kind === 'main' && !entry.remote && entry.headSha === head);
+    if (index >= 0) {
+      // Read here, after every await above: a must-run entry (an explicit rerun, a shared-failure
+      // check, a local corroboration) can be queued for this head, or the queued entry marked, while
+      // the proof awaits. The credit stands (the landing is green on its exact proof); the deliberate
+      // full check is kept and runs. Harm prevented: a suspicion-driven main check cancelled by a credit.
+      if (this.queue[index].explicitRerun === true) {
+        this.audit({ event: 'main-equal-tree-queued-verify-kept', headSha: head, parentHead, reason: 'must-run' });
+        return;
+      }
+      this.queue.splice(index, 1);
+      this.persistQueue();
+      this.audit({ event: 'main-equal-tree-queued-verify-dropped', headSha: head, parentHead });
+    }
+  }
+
+  /* @self-action-controller: local-verify-red-main-recovery */
+  /**
+   * A new main head while main is red (red-main recovery, Chief 2026-12-09):
+   * (a) the hold lifts when this head has exactly the tree a passing PR verify built on the red
+   *     head, so every gating lane, the failing files included, passed on it; the full main
+   *     verify still runs and re-arms the hold if it fails;
+   * (c) a repair candidate verified against an older base is verified again against this head,
+   *     instead of waiting at `repair-only` (#4505 sat there an hour after main moved).
+   */
+  private onRedMainHead(sha: string): void {
+    const red = this.health.snapshot().redHead;
+    if (!red || !this.leaseState().holds) return;
+    const work = Promise.resolve().then(async () => {
+      if (this.seams.commitInfo && this.recoveryLift?.redHead !== red) {
+        const info = await this.seams.commitInfo(sha).catch(() => null);
+        const landing = info && info.parents[0] === red ? await this.landingOf(sha, info) : null;
+        const record = landing ? this.getRecord(landing.pr, landing.headSha, 'main') : null;
+        if (landing && info && record && record.outcome === 'success' && record.baseSha === red && record.mergeTree === info.tree
+          && !record.flakyRetried?.length && hasCompleteGreenGatingLanes(record)
+          && this.mainObs.head === sha && this.health.snapshot().redHead === red) {
+          this.recoveryLift = { redHead: red, head: sha, pr: landing.pr };
+          this.audit({ event: 'main-red-hold-lifted', redHead: red, headSha: sha, pr: landing.pr, tree: info.tree });
+          await this.rerunFailures(red);
+        }
+      }
+      for (const c of [...this.repairSeen.values()]) {
+        if (this.queue.some((e) => e.pr === c.pr) || (this.inFlight && this.inFlight.entry.pr === c.pr)) continue;
+        const res = await this.request(c.pr, { explicit: true, staleRepair: true });
+        this.audit({ event: 'repair-reverify-on-new-main', pr: c.pr, headSha: sha, result: res.ok ? res.status : res.code });
+      }
+      this.pump();
+    }).catch((e) => this.audit({ event: 'red-main-recovery-error', detail: e instanceof Error ? e.message : String(e) }));
+    this.pendingMainWork.push(work);
+    void work.finally(() => { const i = this.pendingMainWork.indexOf(work); if (i >= 0) this.pendingMainWork.splice(i, 1); });
+  }
+
+  /** The PR whose merge made `sha` (squash or merge commit), or null when it cannot be told. */
+  private async landingOf(sha: string, info: CommitInfo): Promise<{ pr: number; headSha: string } | null> {
+    if (info.parents.length === 1 && this.seams.squashLanding) return this.seams.squashLanding(sha).catch(() => null);
+    const mergeParentHead = info.parents[1];
+    if (info.parents.length === 2 && this.seams.mergedPr && isValidSha(mergeParentHead)) {
+      const pr = Number(/^Merge pull request #(\d+) from /.exec(info.subject)?.[1]);
+      return isValidPr(pr) && await this.seams.mergedPr(pr, sha, mergeParentHead).catch(() => false) ? { pr, headSha: mergeParentHead } : null;
+    }
+    return null;
   }
 
   private noteMainHeadVerified(sha: string): void {
@@ -1971,10 +3235,19 @@ export class LocalVerifyService {
       });
     } catch { /* @silent-fallback-ok: a signal sink failure never changes the line */ }
     const snap = this.health.snapshot();
-    if (snap.state === 'healthy' || (snap.state === 'main-suspect' && snap.redHead === null)) this.enqueueMain(head, 'head-changed');
+    if (snap.state === 'healthy' || (snap.state === 'main-suspect' && snap.redHead === null)) this.enqueueMain(head, 'head-changed', true);
   }
 
-  private enqueueMain(sha: string, why: 'head-changed' | 'rerun'): void {
+  /**
+   * `mustRun`: the request is a deliberate full check (every rerun; a shared failure or a local
+   * corroboration queued as `head-changed`). The entry that ends up covering it is marked
+   * `explicitRerun`, so a later retarget to an already-proven landing cannot credit it away.
+   * Harm prevented: a suspicion-driven main check cancelled by evidence older than the suspicion.
+   */
+  private enqueueMain(sha: string, why: 'head-changed' | 'rerun', mustRun = why === 'rerun'): void {
+    // A deliberate full check of the credited head voids its restart receipt, also when a run of
+    // that head already in flight covers the request (that run is lost with the process).
+    if (mustRun) this.voidMainCreditReceiptForMustRun(sha);
     const f = this.inFlight;
     // A `main` verify running on a peer counts as in flight: it is never replaced (that would
     // cancel it), and a newer head queues behind it exactly as behind a local run.
@@ -1986,16 +3259,30 @@ export class LocalVerifyService {
       inFlightMain: f?.entry.kind === 'main' ? { headSha: f.entry.headSha, cancelled: f.cancelled } : remote ? { headSha: remote.headSha, cancelled: false } : null,
       pendingMainHead: i >= 0 ? this.queue[i].headSha : null,
     });
-    if (d.action === 'skip') return;
+    if (d.action === 'skip') {
+      // The pending entry covers this request, so it inherits "run in full": a rerun (also one for
+      // another head, which the newer pending head covers) or a deliberate check of the pending head.
+      if (mustRun && i >= 0 && (why === 'rerun' || this.queue[i].headSha === sha)) {
+        this.queue[i].explicitRerun = true;
+        // A rerun for an older head is covered by the pending head: that head's receipt goes too.
+        this.voidMainCreditReceiptForMustRun(this.queue[i].headSha);
+      }
+      return;
+    }
+    let carried = false;
     if (d.action === 'replace') {
       const old = this.queue[i];
+      carried = old.explicitRerun === true; // the replaced entry's must-run intent moves to its replacement
       this.queue.splice(i, 1); // a newer head replaces a pending one; a running one is never cancelled
       this.audit({ event: 'main-replaced', oldHead: old.headSha, newHead: sha });
     }
     this.queue.push({
       id: crypto.randomBytes(6).toString('hex'), pr: MAIN_VERIFY_PR, headSha: sha, baseSha: sha, baseRefName: 'main',
       firstQueuedAt: this.now(), attempts: 0, errorRetries: 0, starvedRaised: false, priority: MAIN_VERIFY_LIMITS.priority, kind: 'main',
+      ...(mustRun || carried ? { explicitRerun: true as const } : {}),
     });
+    // A must-run mark carried over from a replaced entry binds this head as well.
+    if (carried) this.voidMainCreditReceiptForMustRun(sha);
     if (this.mainBaselineRequired()) this.lastMainBaselineRequestAt = this.now();
     this.audit({ event: 'main-queued', headSha: sha, why });
     this.pump();
@@ -2080,7 +3367,10 @@ export class LocalVerifyService {
     keep.sort((a, b) => (a.writtenAt < b.writtenAt ? -1 : a.writtenAt > b.writtenAt ? 1 : 0));
     // A pending replay's red proof must survive journal compaction even when a later
     // infrastructure-error record superseded it in the latest-value index.
-    const essential = [...replayReds.values()];
+    // A recorded failure whose one rerun was spent keeps its line: the rerun is linked to it.
+    const rerunRefs = this.failureRerunStore.failureRefs();
+    const rerunFailures = rerunRefs.size === 0 ? [] : lines.filter((l) => l.record.outcome === 'failure' && l.record.kind !== 'main' && rerunRefs.has(failureRefOf(l.record)));
+    const essential = [...new Set([...replayReds.values(), ...rerunFailures])];
     const ordinary = keep.filter((l) => !essential.includes(l));
     const ordinaryRoom = Math.max(0, LOCAL_VERIFY_LIMITS.journalCap - essential.length);
     const capped = [...(ordinaryRoom > 0 ? ordinary.slice(-ordinaryRoom) : []), ...essential]
@@ -2163,6 +3453,17 @@ export class LocalVerifyService {
     return record ? { record, verdict: this.signedImportProvenance(record) } : null;
   }
 
+  /** Exact record from this machine's own completed run; imports and derived aliases are not local evidence. */
+  retainedLocalRun(q: { repo: string; pr: number; headSha: string; baseSha: string; baseRefName: string }): LocalVerifyRecord | null {
+    let found: JournalLine | null = null;
+    for (const line of this.readJournal()) {
+      const r = line.record;
+      if (r.repo === q.repo && r.pr === q.pr && r.headSha === q.headSha && r.baseSha === q.baseSha
+        && r.baseRefName === q.baseRefName) found = line;
+    }
+    return found?.source === 'run' && found.record.machineId === this.cfg.machineId ? found.record : null;
+  }
+
   get signedImportProofsPath(): string { return this.signedImportProofs.path; }
 
   /** Repair both crash windows around red-record publication and replay-marker persistence. */
@@ -2216,10 +3517,19 @@ export class LocalVerifyService {
 
   async request(pr: number, opts: {
     explicit?: boolean; force?: boolean; replay?: boolean; rerunAfterGreen?: boolean;
+    /** Red-main recovery: a repair whose green record was built on an older base is verified again on the current one. */
+    staleRepair?: boolean;
+    /** Automatic re-offer of a durable waiter (tickWaitingList): bound to the waiter's saved revision. */
+    waitingRetry?: Waiter;
     /** Queue controls: an admission made by an operator front or release (its own bounded overflow; ignored while the switch is off). */
     operator?: 'front' | 'release';
     /** Queue controls: what a released change carries back (its first refusal, and the time it was held). */
     carry?: { firstRefusedAt?: number; pausedMs?: number };
+    /**
+     * The one explicit rerun of a recorded failure (operatorRerunRecordedFailure only). Checked after
+     * every asynchronous read: the head, the exact failure, the lease and the durable spend.
+     */
+    failureRerun?: { headSha: string; failureRef: string; lease: { epoch: number | null; holder: string | null }; spend: (failure: LocalVerifyRecord) => FailureRerunRecord | null };
   } = {}): Promise<RequestResult> {
     const explicit = opts.explicit ?? true;
     if (!isValidPr(pr)) return { ok: false, code: 'invalid-pr' };
@@ -2238,11 +3548,12 @@ export class LocalVerifyService {
     }
     // While `main` is unhealthy the watcher requests no PR verifies (they fail by
     // construction); POSTed ones still run, which is how a repair gets its record.
-    if (!explicit && !this.health.isHealthy()) return { ok: false, code: 'main-unhealthy' };
+    if ((!explicit || opts.waitingRetry) && !this.lineHealthy()) return { ok: false, code: 'main-unhealthy' };
     const view = await this.seams.prView(pr).catch(() => null);
     if (!view) return { ok: false, code: 'pr-unreadable' };
     // A merged or closed PR has nothing to verify (an unknown answer queues it: the pre-start check asks again).
-    if ((await this.seams.isPrOpen(pr).catch(() => null)) === false) {
+    const open = await this.seams.isPrOpen(pr).catch(() => null);
+    if (open === false) {
       for (const marker of this.preflightReplays?.list().filter((r) => r.pr === pr) ?? []) this.preflightReplays?.cancel(marker.key);
       this.audit({ event: 'refused', pr, reason: 'pr-closed' });
       this.waiting.remove(pr, 'closed');
@@ -2258,6 +3569,18 @@ export class LocalVerifyService {
       }
       return { ok: false, code: 'pr-closed' };
     }
+    const waitingRetry = opts.waitingRetry;
+    if (waitingRetry) {
+      if (open !== true || typeof view.isDraft !== 'boolean' || this.waiting.get(pr) !== waitingRetry) {
+        return { ok: false, code: 'pr-unreadable' };
+      }
+      if (view.isDraft || (waitingRetry.head && (
+        waitingRetry.head.headSha !== view.headRefOid || waitingRetry.head.baseRefName !== view.baseRefName
+      ))) {
+        this.waiting.remove(pr, 'revision-changed');
+        return { ok: false, code: 'pr-unreadable' };
+      }
+    }
     if (!checkEligibility(view, this.logins()).eligible) {
       this.audit({ event: 'refused', pr, reason: 'untrusted-head' });
       this.waiting.remove(pr, 'untrusted-head');
@@ -2270,9 +3593,38 @@ export class LocalVerifyService {
       if (!currentBase) return { ok: false, code: 'pr-unreadable' };
     }
     if (!isValidSha(view.headRefOid) || !isValidSha(currentBase)) return { ok: false, code: 'pr-invalid-shas' };
+    if (waitingRetry && this.waiting.get(pr) !== waitingRetry) return { ok: false, code: 'pr-unreadable' };
     const headSha = view.headRefOid;
     const baseSha = currentBase;
     const baseRefName = view.baseRefName;
+    // A recorded-failure rerun names its head: a new head goes through ordinary admission (and this
+    // check comes before anything below could cancel or replace a run for the old head).
+    if (opts.failureRerun && headSha !== opts.failureRerun.headSha) return { ok: false, code: 'head-moved' };
+    // Stacked start: a provisional green for this exact head is not reused and not re-run;
+    // it is promoted by proof or falls back to an ordinary verify on its own.
+    if (this.stackProvisional.has(`${pr}:${headSha}`)) return { ok: true, status: 'stacked-pending' };
+    const priorConflict = this.mergeConflicts.get(pr);
+    if (baseRefName === 'main' && view.baseRefOid === baseSha && view.mergeable === 'CONFLICTING') {
+      this.noteMergeConflict(pr, headSha, baseSha);
+      this.pump();
+      return { ok: false, code: 'merge-conflict' };
+    }
+    if (priorConflict) {
+      if (priorConflict.headSha !== headSha || baseRefName !== 'main') {
+        this.clearMergeConflict(pr, priorConflict.headSha);
+      } else if (baseRefName === 'main' && view.baseRefOid === baseSha && view.mergeable === 'MERGEABLE') {
+        this.clearMergeConflict(pr, priorConflict.headSha);
+      } else {
+        return { ok: false, code: 'merge-conflict' };
+      }
+    }
+    if (waitingRetry && !waitingRetry.head && !this.waiting.bindHead(waitingRetry, { headSha, baseRefName })) {
+      return { ok: false, code: 'pr-unreadable' };
+    }
+    const previousWaitingHead = this.waiting.get(pr)?.head;
+    if (previousWaitingHead && (previousWaitingHead.headSha !== headSha || previousWaitingHead.baseRefName !== baseRefName)) {
+      this.waiting.remove(pr, 'revision-changed');
+    }
     for (const marker of this.preflightReplays?.list().filter((r) => r.pr === pr
       && (r.headSha !== headSha || r.baseRefName !== baseRefName || r.policyHash !== this.policyHash)) ?? []) this.preflightReplays?.cancel(marker.key);
     const key = recordKey(this.cfg.repo, pr, headSha, baseRefName);
@@ -2290,7 +3642,19 @@ export class LocalVerifyService {
     let keptPlace: { index: number; firstQueuedAt: number; pausedMs?: number; starvedRaised: boolean; resumeFirst?: true; firstRefusedAt?: number } | null = null;
     // A moved head (or retarget) cancels the in-flight run for the old one.
     const f = this.inFlight;
-    if (f && f.entry.pr === pr) {
+    if (f && f.entry.pr === pr && f.cancelled && f.replacement) {
+      const r = f.replacement;
+      // A run retired because main moved: its replacement is waiting for the old child to exit.
+      if (r.headSha === headSha && r.baseRefName === baseRefName) {
+        if (!explicit) r.preflightRediscoverable = true;
+        return { ok: true, status: 'already-queued', position: 0, ...this.holdFor(pr) };
+      }
+      // A newer head (or retarget) wins: it takes the replacement's place, and the replacement goes.
+      delete f.replacement;
+      keptPlace = { index: 0, firstQueuedAt: r.firstQueuedAt, pausedMs: r.pausedMs, starvedRaised: r.starvedRaised, resumeFirst: r.resumeFirst, firstRefusedAt: r.firstRefusedAt };
+      this.audit({ event: 'stale-base-replacement-superseded', pr, headSha: r.headSha, newHeadSha: headSha });
+      this.persistQueue();
+    } else if (f && f.entry.pr === pr) {
       if (f.entry.headSha !== headSha || f.entry.baseRefName !== baseRefName) {
         this.cancelInFlight('head-moved');
         keptPlace = { index: 0, firstQueuedAt: f.entry.firstQueuedAt, pausedMs: f.entry.pausedMs, starvedRaised: f.entry.starvedRaised, resumeFirst: f.entry.resumeFirst, firstRefusedAt: f.entry.firstRefusedAt };
@@ -2302,12 +3666,14 @@ export class LocalVerifyService {
       if (e.headSha === headSha && e.baseRefName === baseRefName) {
         if (!explicit) e.preflightRediscoverable = true;
         // A reserved entry keeps the base it was handed to its peer with (the marker decides import).
-        if (e.baseSha !== baseSha && !e.remote) {
+        // A stacked entry keeps its pinned base PR head: refreshing it to main would turn the
+        // union run into an ordinary one still bound to the stack.
+        if (e.baseSha !== baseSha && !e.remote && !e.stack) {
           const oldBase = e.baseSha;
           e.baseSha = baseSha;
           this.audit({ event: 'base-updated', pr, headSha, oldBase, newBase: baseSha, position: pendingIdx, firstQueuedAt: e.firstQueuedAt });
         }
-        e.baseResolvedAt = this.now(); // the base was just read: no pre-start re-read needed for a while
+        if (!e.stack) e.baseResolvedAt = this.now(); // the base was just read: no pre-start re-read needed for a while
         e.priority = requestedPriority; // replay never inherits a throughput label
         e.files = prFiles; // the title/body may have been edited to name the failing check: re-read it
         e.text = prText;
@@ -2318,6 +3684,7 @@ export class LocalVerifyService {
       // A new head abandons any peer attempt for the old one (its result can no longer be imported).
       if (e.remote) this.abandonRemote(e, 'head-moved', { failure: false, cancel: true });
       this.queue.splice(pendingIdx, 1);
+      if (e.stack) this.dropStackIntent(`${e.pr}:${e.headSha}`, 'dependent-head-moved');
       keptPlace = { index: pendingIdx, firstQueuedAt: e.firstQueuedAt, pausedMs: e.pausedMs, starvedRaised: e.starvedRaised, resumeFirst: e.resumeFirst, firstRefusedAt: e.firstRefusedAt };
       this.persistQueue();
       this.audit({ event: 'dequeued', pr, reason: 'head-moved', headSha: e.headSha });
@@ -2326,19 +3693,35 @@ export class LocalVerifyService {
     const existing = this.index.get(key);
     // The new base a failure re-run spends; marked only once the entry is admitted (fb-7fde7f49-8ee:
     // a capacity refusal — full queue or an older waiter's place — must not spend the PR's one re-run).
-    let spendRerun: (() => void) | null = null;
-    if (existing) {
+    let spendRerun: (() => boolean) | null = null;
+    if (opts.failureRerun) {
+      // Everything here is synchronous up to the admission below, so these checks hold when it spends.
+      const fr = opts.failureRerun;
+      const lease = this.leaseState();
+      if (!lease.holds || lease.epoch !== fr.lease.epoch || lease.holder !== fr.lease.holder) return { ok: false, code: 'lease-lost' };
+      if (!existing || existing.outcome !== 'failure' || failureRefOf(existing) !== fr.failureRef) return { ok: false, code: 'failure-not-current' };
+      const prior = this.failureRerunStore.get(this.cfg.repo, pr, headSha);
+      if (prior && prior.result) return { ok: false, code: 'rerun-spent' };
+      if (prior) {
+        // Spent, never run: the server stopped between the spend and the queue write. The same spend is placed again.
+        this.audit({ event: 'recorded-failure-rerun-resumed', pr, headSha, failureRef: fr.failureRef });
+        spendRerun = () => true;
+      } else {
+        const failure = existing;
+        spendRerun = () => fr.spend(failure) !== null;
+      }
+    } else if (existing) {
       if (existing.outcome === 'success') {
         // The mark is read after the asynchronous PR/base lookup: an intervening unfront
         // withdraws the request, and a front placed during a hold survives until release.
         const frontOnNewBase = opts.operator && this.queueControlsOn() && this.operator.get(pr)?.front && existing.baseSha !== baseSha;
-        if (!frontOnNewBase) return this.recordedAnswer(pr, existing);
+        if (!frontOnNewBase && !(opts.staleRepair && existing.baseSha !== baseSha)) return this.recordedAnswer(pr, existing);
       }
       if (existing.outcome === 'failure') {
         const tried = this.failureReruns.get(key) ?? new Set<string>();
         const newBase = existing.baseSha !== baseSha && !tried.has(baseSha);
         if (!opts.force && (!explicit || !newBase)) return this.recordedAnswer(pr, existing);
-        spendRerun = () => { tried.add(baseSha); this.failureReruns.set(key, tried); };
+        spendRerun = () => { tried.add(baseSha); this.failureReruns.set(key, tried); return true; };
       } else if (!explicit) {
         return this.recordedAnswer(pr, existing);
       }
@@ -2346,7 +3729,7 @@ export class LocalVerifyService {
 
     // Execution dedupe: identical merge inputs already verified under this policy.
     const exec = this.execIndex.get(executionKey(headSha, baseSha));
-    if (exec && exec.preflight?.reason !== 'preflight-red' && !(opts.force && exec.outcome === 'failure') && !(existing && existing.outcome === 'failure' && exec === existing)) {
+    if (exec && exec.preflight?.reason !== 'preflight-red' && !(opts.force && exec.outcome === 'failure') && !(opts.failureRerun && exec.outcome !== 'success') && !(existing && existing.outcome === 'failure' && exec === existing)) {
       const derived = this.complete({ ...exec, pr, baseRefName }, 'derived');
       if (derived) return this.recordedAnswer(pr, derived);
     }
@@ -2384,10 +3767,10 @@ export class LocalVerifyService {
         && this.prQueueLength() < capFor(QUEUE_PRIORITY.mergeThroughput, queueCap);
       if (!repair && !throughput) {
         // fb-7fde7f49-8ee: the refusal keeps a place in line (replays keep their own durable admission).
-        const w = replayPriority ? null : this.waiting.refused(pr);
+        const w = replayPriority ? null : this.waiting.refused(pr, { headSha, baseRefName }, explicit);
         this.audit({ event: 'queue-full', pr, ...(hold.active ? { mainRedHold: true } : {}),
-          ...(w ? { firstRefusedAt: w.firstRefusedAt, refusals: w.refusals, waitPosition: this.waiting.liveAhead(pr).length + 1 } : {}) });
-        return { ok: false, code: 'queue-full' };
+          ...(w ? { firstRefusedAt: w.firstRefusedAt, refusals: w.refusals, waitPosition: this.waiting.liveAhead(pr).length + 1 } : { waitingRecorded: false }) });
+        return { ok: false, code: 'queue-full', ...(w ? {} : { waitingRecorded: false }) };
       }
       if (repair) this.audit({ event: 'queue-full-repair-admitted', pr, headSha, redHead: hold.active ? hold.redHead : null });
       else this.audit({ event: 'queue-full-throughput-admitted', pr, headSha, ...(agedWaiter ? { agedWaiter: true } : {}) });
@@ -2400,19 +3783,22 @@ export class LocalVerifyService {
       // again); a repair needs a red `main`, when the list reserves nothing.
       const ahead = this.waitingAhead(pr, queueCap);
       if (ahead.length > 0) {
-        const w = this.waiting.refused(pr);
-        this.audit({ event: 'queue-full-waiting', pr, firstRefusedAt: w.firstRefusedAt, refusals: w.refusals,
+        const w = this.waiting.refused(pr, { headSha, baseRefName }, explicit);
+        this.audit({ event: 'queue-full-waiting', pr, ...(w ? { firstRefusedAt: w.firstRefusedAt, refusals: w.refusals } : { waitingRecorded: false }),
           waitPosition: ahead.length + 1, ahead: ahead.slice(0, 5).map((x) => x.pr), freeSlots: queueCap - this.prQueueLength() });
-        return { ok: false, code: 'queue-full' };
+        return { ok: false, code: 'queue-full', ...(w ? {} : { waitingRecorded: false }) };
       }
     }
-    spendRerun?.();
+    // The durable spend comes before the entry exists; an unwritable spend admits nothing.
+    if (spendRerun && !spendRerun()) {
+      this.audit({ event: 'recorded-failure-rerun-unwritable', pr, headSha });
+      return { ok: false, code: 'state-unwritable' };
+    }
     // Admitted: a waiter leaves the list and carries its first refusal onto the entry (a kept place carries its own).
     const waited = this.waiting.get(pr);
     const firstRefusedAt = keptPlace ? keptPlace.firstRefusedAt : (waited?.firstRefusedAt ?? opts.carry?.firstRefusedAt);
     // Time a change spent held is not waiting time (queue controls: a release carries it here).
     const carriedPausedMs = keptPlace ? keptPlace.pausedMs : opts.carry?.pausedMs;
-    if (waited && !keptPlace) this.waiting.remove(pr, 'admitted');
     const entry: QueueEntry = {
       id: crypto.randomBytes(6).toString('hex'), pr, headSha, baseSha, baseRefName,
       ...(!explicit ? { preflightRediscoverable: true } : {}),
@@ -2425,6 +3811,13 @@ export class LocalVerifyService {
     };
     if (keptPlace && keptPlace.index < this.queue.length) this.queue.splice(keptPlace.index, 0, entry);
     else this.queue.push(entry);
+    if (waited && !keptPlace) {
+      if (!this.persistQueue()) {
+        this.queue.splice(this.queue.indexOf(entry), 1);
+        return { ok: false, code: 'queue-full' };
+      }
+      this.waiting.remove(pr, 'admitted');
+    }
     // The first-part trial's assignment is drawn once, here, when the pull request is first queued.
     this.firstPartGroups.assign(pr);
     if (operatorOverCap && operatorAdmit) {
@@ -2454,6 +3847,12 @@ export class LocalVerifyService {
   /** A `recorded` answer: the PR has nothing left to queue for this head, so it leaves the waiting list. */
   private recordedAnswer(pr: number, record: LocalVerifyRecord): RequestResult {
     this.waiting.remove(pr, 'recorded');
+    // A recorded failure is answered, never re-run by itself; its reference lets the admission
+    // session ask for the one explicit rerun (POST /local-verify/queue/rerun-failure).
+    if (record.outcome === 'failure' && record.kind !== 'main') {
+      const spent = this.failureRerunStore.get(record.repo, record.pr, record.headSha);
+      return { ok: true, status: 'recorded', record, failureRef: failureRefOf(record), failureRerun: spent ? 'spent' : 'not-spent' };
+    }
     return { ok: true, status: 'recorded', record };
   }
 
@@ -2463,19 +3862,34 @@ export class LocalVerifyService {
    * never sit idle for a reservation), or when there are more free slots than waiters ahead.
    */
   private waitingAhead(pr: number, queueCap: number): Waiter[] {
-    if (!this.health.isHealthy() || this.prQueueLength() === 0) return [];
+    if (!this.lineHealthy() || this.prQueueLength() === 0) return [];
     const ahead = this.waiting.liveAhead(pr);
     return ahead.length >= queueCap - this.prQueueLength() ? ahead : [];
   }
 
-  /** Service tick: the waiting clock follows `main` health; idle waiters drop; closed or merged PRs leave (bounded batch). */
+  /** Revalidate durable waiters in bounded batches and retry normal admission when there is room. */
   private async tickWaitingList(): Promise<void> {
-    this.waiting.setHealthy(this.health.isHealthy());
+    this.waiting.setHealthy(this.lineHealthy());
     this.waiting.tick();
     for (const pr of this.waiting.sweepBatch()) {
       if (this.stopped) return;
       const open = await this.seams.isPrOpen(pr).catch(() => null);
       if (open === false) { this.waiting.remove(pr, 'closed'); this.operatorOnClosed(pr); }
+    }
+    const queueCap = this.queueCap();
+    if (!this.lineHealthy() || this.prQueueLength() >= queueCap) {
+      this.waiting.noteRetry(null);
+      return;
+    }
+    for (const waiter of this.waiting.retryBatch()) {
+      if (this.stopped || this.prQueueLength() >= queueCap) return;
+      const result = await this.request(waiter.pr, { explicit: waiter.explicit === true, waitingRetry: waiter });
+      if (result.ok && result.status !== 'recorded') {
+        if (this.waiting.get(waiter.pr) === waiter) this.waiting.remove(waiter.pr, 'admitted');
+        this.waiting.noteRetry(null);
+      } else {
+        this.waiting.noteRetry(waiter);
+      }
     }
   }
 
@@ -2659,6 +4073,51 @@ export class LocalVerifyService {
     this.audit({ event: 'peer-fit-decision', machineId, decision, reason: fit.reason, ...fitReading(fit) });
   }
 
+  /**
+   * Per-peer offer ceiling (`maxLoadPerCore`, docs/specs/verify-peer-load-ceiling.eli16.md): checked only at the
+   * moment a NEW offer is reserved, so a run the peer already accepted still delivers its result. Strict: a fresh
+   * per-core reading at or above the ceiling holds the offer, and so does no reading or an invalid setting. It only
+   * narrows: eligibility, the busy opt-in and every other check stay with the fit re-check above it.
+   */
+  private meetsPeerLoadCeiling(peer: PeerTarget): boolean {
+    const ceiling = peer.maxLoadPerCore;
+    if (ceiling === undefined) return true;
+    if (ceiling === null) { this.auditPeerCeilingSkip(peer, 'ceiling-invalid', null); return false; }
+    let score: number | null = null;
+    try {
+      const reading = this.peerFitFn?.(peer.machineId, peer)?.score;
+      if (typeof reading === 'number' && Number.isFinite(reading) && reading >= 0) score = reading;
+    } catch { // @silent-fallback-ok: fail closed on purpose; an unreadable load holds new offers to this one peer, audited as load-unreadable (no raw error text)
+      this.auditPeerCeilingSkip(peer, 'load-unreadable', null);
+      return false;
+    }
+    if (score === null) { this.auditPeerCeilingSkip(peer, 'load-unknown', null); return false; }
+    if (score >= ceiling) { this.auditPeerCeilingSkip(peer, 'over-ceiling', score); return false; }
+    return true;
+  }
+
+  /** One `peer-skipped-ceiling` row per (peer, reason) per PEER_SKIP_AUDIT_MS; an invalid setting also reaches the degradation reporter once. */
+  private auditPeerCeilingSkip(peer: PeerTarget, reason: string, score: number | null): void {
+    const key = `ceiling:${peer.machineId}:${reason}`;
+    const last = this.peerSkipAudited.get(key);
+    const now = this.now();
+    if (last !== undefined && now - last < PEER_SKIP_AUDIT_MS) return;
+    this.peerSkipAudited.set(key, now);
+    this.audit({ event: 'peer-skipped-ceiling', machineId: peer.machineId, reason, score, ceiling: peer.maxLoadPerCore ?? null });
+    if (reason !== 'ceiling-invalid' || last !== undefined) return;
+    try {
+      this.seams.onDegradation?.({
+        feature: 'local-verify-peer-load-ceiling',
+        primary: 'configured peer load ceiling',
+        fallback: 'hold new offers to the peer',
+        reason: `Invalid maxLoadPerCore for ${peer.machineId}`,
+        impact: 'Set maxLoadPerCore to a number above zero and at most one, or remove the optional setting.',
+      });
+    } catch (error) {
+      this.audit({ event: 'peer-ceiling-degradation-report-failed', machineId: peer.machineId, detail: String(error) });
+    }
+  }
+
   private smallPeerPolicy(machineId: string): SmallPeerTrialPolicy | null {
     let p: SmallPeerTrialPolicy | null;
     try { p = parseSmallPeerTrialPolicy(this.smallPeerTrialSetting?.()); }
@@ -2750,9 +4209,10 @@ export class LocalVerifyService {
     return this.trustState;
   }
 
-  private saveTrust(): void {
-    try { writePeerTrust(this.peerTrustPath, this.trust()); } catch (e) {
+  private saveTrust(): boolean {
+    try { writePeerTrust(this.peerTrustPath, this.trust()); return true; } catch (e) {
       this.audit({ event: 'peer-trust-write-failed', detail: e instanceof Error ? e.message : String(e) });
+      return false;
     }
   }
 
@@ -2778,6 +4238,7 @@ export class LocalVerifyService {
     // An anchor without a prior holding cannot establish receipt continuity. Keep the older
     // peer-trust clocks when creating an initial holding, but strip receipt authority.
     if (!t.holding && t.anchor) delete t.anchor.fullEvidence;
+    if (!t.holding) delete t.mainCredit;
     // docs/specs/local-verify-peer-works-through-restart.md C.1: `since` is kept on an ordinary keep and
     // set to this epoch on first creation or when missing/invalid (resetHoldingState sets it on a reset).
     const next = keptHolding(t.holding, this.cfg.machineId, read.epoch);
@@ -2810,7 +4271,7 @@ export class LocalVerifyService {
     if (this.queue.some((e) => e.kind === 'main') || this.inFlight?.entry.kind === 'main' || this.starting?.kind === 'main') return;
     this.corroborationFiredFor = key;
     this.audit({ event: 'main-local-corroboration', headSha: head, notLocallyVerifiedSinceMs: this.now() - t.notLocallyVerifiedAt });
-    this.enqueueMain(head, 'head-changed');
+    this.enqueueMain(head, 'head-changed', true);
   }
 
   /**
@@ -2851,6 +4312,9 @@ export class LocalVerifyService {
       if (!this.peerPinned(peer.machineId, st.signerKeyHash)) continue;
       // Again at the moment of sending: the reading may have moved while an earlier candidate or this status was awaited.
       if (this.optedInWithoutRoom(peer)) continue;
+      // Planned gaps: an arbitration is a full `main` run, so a gap on this peer that holds main
+      // keeps it from arbitrating (the next candidate is tried; none ⇒ the owner is told, as before).
+      if (this.plannedGapHolds({ pr: MAIN_VERIFY_PR, headSha: head, kind: 'main', priority: QUEUE_PRIORITY.main }, peer.machineId)) continue;
       const req: PeerRunRequest = {
         attemptId: crypto.randomBytes(16).toString('hex'), pr: MAIN_VERIFY_PR, headSha: head, baseSha: head, baseRefName: 'main',
         verifierVersion: this.cfg.verifierVersion, policyHash: this.policyHash, coordinatorMachineId: this.cfg.machineId, leaseEpoch: lease.epoch, kind: 'main-arbitration',
@@ -3031,6 +4495,16 @@ export class LocalVerifyService {
       if (!view) return refuse('pr-unreadable');
       if (!checkEligibility(view, this.logins()).eligible) return refuse('untrusted-head');
       if (view.headRefOid !== req.headSha || view.baseRefName !== req.baseRefName) return refuse('head-moved');
+      if (req.stackPin) {
+        // Stacked start, the peer lane: the base PR head and live main must still be the pinned
+        // ones before this machine starts (the coordinator checked them at its send too).
+        const [baseView, main] = await Promise.all([
+          this.seams.prView(req.stackPin.basePr).catch(() => null), // @silent-fallback-ok: unreadable refuses the attempt.
+          this.seams.baseHead ? this.seams.baseHead('main').catch(() => null) : Promise.resolve(null), // @silent-fallback-ok: unreadable refuses the attempt.
+        ]);
+        if (!baseView || !isValidSha(main)) return refuse('pr-unreadable');
+        if (baseView.headRefOid !== req.stackPin.baseHeadSha || baseView.baseRefName !== 'main' || main !== req.stackPin.observedMainSha) return refuse('head-moved');
+      }
     }
     // The read awaited: re-check everything that could have changed meanwhile, the role and the
     // lease included (live, not the request-time snapshot).
@@ -3074,6 +4548,7 @@ export class LocalVerifyService {
       firstQueuedAt: this.now(), attempts: 0, errorRetries: 0, starvedRaised: false, priority: QUEUE_PRIORITY.ordinary,
       ...((req.kind === 'main' || req.kind === 'main-arbitration') ? { kind: 'main' as const } : {}),
       peerAttempt: { id: req.attemptId, coordinatorMachineId: req.coordinatorMachineId, leaseEpoch: req.leaseEpoch },
+      ...(req.stackPin ? { stack: { basePr: req.stackPin.basePr, baseHeadSha: req.stackPin.baseHeadSha, observedMainSha: req.stackPin.observedMainSha } } : {}),
       ...(req.preflightRediscoverable === true ? { preflightRediscoverable: true } : {}),
       ...(trial ? { smallPeerTrial: trial } : {}),
       ...(req.isolation ? { peerIsolation: req.isolation } : {}),
@@ -3527,11 +5002,46 @@ export class LocalVerifyService {
   private scheduleDispatch(): void {
     if (this.dispatchScheduled || this.cfg.peerOnly || !this.peerClient) return;
     this.dispatchScheduled = true;
-    const run = () => { this.dispatchScheduled = false; void this.dispatchOnce().catch((e) => this.audit({ event: 'peer-dispatch-error', detail: e instanceof Error ? e.message : String(e) })); };
+    const run = () => {
+      this.dispatchScheduled = false;
+      const offer = this.preferredPeerOffer;
+      void this.dispatchOnce().catch((e) => this.audit({ event: 'peer-dispatch-error', detail: e instanceof Error ? e.message : String(e) }))
+        .finally(() => { if (offer && this.preferredPeerOffer === offer) this.finishPreferredPeerOffer(offer); });
+    };
     if (this.seams.setTimer) this.seams.setTimer(run, 0); else setImmediate(run);
   }
 
+  private readonly parallelStackAttempts = new WeakMap<QueueEntry, string>();
+
+  private parallelChangeAllowed(entry: QueueEntry, placement: 'local' | 'peer'): boolean {
+    if (entry.kind === 'main' || !this.readRoutineMainDispatch()) return true;
+
+    const remote = this.queue.filter((item) => item.kind !== 'main' && item.remote);
+    if (placement === 'peer') {
+      return remote.length === 0
+        && (!this.starting || this.starting.kind === 'main')
+        && (!this.inFlight || this.inFlight.entry.kind === 'main');
+    }
+
+    if (remote.length === 0) return true;
+    const base = remote[0];
+    return remote.length === 1 && base.remote?.state === 'accepted'
+      && this.parallelStackMatches(entry, base, base.remote.attemptId);
+  }
+
+  private parallelStackMatches(entry: QueueEntry, base: QueueEntry, attempt: string): boolean {
+    const stack = entry.stack;
+    return !!stack && !base.stack && base.baseRefName === 'main'
+      && stack.basePr === base.pr && stack.baseHeadSha === base.headSha
+      && stack.observedMainSha === base.baseSha && stack.observedMainSha === this.mainObs.head
+      && this.parallelStackAttempts.get(entry) === attempt;
+  }
+
   private dispatchable(e: QueueEntry, heldPrs: Set<number>): boolean {
+    if (!this.parallelChangeAllowed(e, 'peer')) return false;
+    if (this.manualMergeDefersMain(e)) return false;
+    if (e.kind === 'main' && e.headSha === this.mainParentCreditPendingHead) return false;
+    if (e.kind !== 'main' && this.mergeConflictCheckHead !== null) return false;
     // The replay marker is coordinator-owned and changes state at local child
     // start. Keep these entries local until peer handoff carries that authority.
     if (this.preflightReplays?.get(replayKey({ repo: this.cfg.repo, ...e, policyHash: this.policyHash }))) return false;
@@ -3547,6 +5057,10 @@ export class LocalVerifyService {
     // refresh age: `main` runs here, so a peer's green can never carry main past the 3 h bound alone.
     if (e.kind === 'main' && !peerMainRoutingAllowed(this.trust(), this.now(), MAIN_HEALTH_LIMITS.unverifiedSuspectMs).allowed) return false;
     if (e.kind === 'main' && (this.inFlight?.entry.kind === 'main' || this.starting?.kind === 'main' || this.remoteMain())) return false;
+    // The same active grace holds a routine main on either path. Rechecked at
+    // reservation after the peer/protected-head awaits; PR choices remain eligible.
+    if (e.kind === 'main' && this.routineMainGrace
+      && this.applyRoutineMainDispatch(e, [e], this.fairShareState(), this.now(), false) === null) return false;
     return !e.remote && !e.peerAttempt && e !== this.dispatching && e !== this.starting && this.inFlight?.entry !== e
       && !heldPrs.has(e.pr) && (e.remoteAttempts ?? 0) < PEER_LIMITS.maxAttemptsPerEntry && !(e.notBefore && e.notBefore > this.now())
       // Queue controls: a change the operator holds is never handed to a peer.
@@ -3556,7 +5070,19 @@ export class LocalVerifyService {
   /* @self-action-controller: local-verify-peer-dispatch */
   private async dispatchOnce(): Promise<void> {
     if (this.dispatchRunning) return;
+    // Lead view only: a peer running an attempt of ours is re-read before any early return below
+    // (upgrades/next/lead-peer-status-fresh.md). Decides nothing; no peer is offered work here.
+    const leadClient = this.peerClient;
+    if (leadClient && !this.stopped && this.queue.some((e) => e.remote)) {
+      this.dispatchRunning = true;
+      try { await this.refreshOutstandingPeerStatus(leadClient); } finally { this.dispatchRunning = false; }
+    }
     const peers = this.fitPeers(this.configuredPeers());
+    const offer = this.preferredPeerOffer;
+    if (offer && this.now() < offer.until && this.readRoutineMainDispatch()?.preferredPeerMachineId === offer.peer) {
+      const index = peers.findIndex((peer) => peer.machineId === offer.peer);
+      if (index > 0) peers.unshift(peers.splice(index, 1)[0]);
+    }
     const client = this.peerClient;
     if (!client || peers.length === 0) return;
     if (this.stopped || this.restoring || this.blockedBy || this.mergeHold || this.verifierHold) return;
@@ -3586,10 +5112,13 @@ export class LocalVerifyService {
         this.peerHealth.set(peer.machineId, h);
         if (!peerHealthy(h, now)) continue;
         if (this.queue.some((e) => e.remote?.machineId === peer.machineId)) continue; // one outstanding attempt per peer
-        if (now - h.statusAt >= PEER_LIMITS.statusMs || !h.status) {
+        // `statusReadWhileBusy`: a status read for the lead view while our attempt ran there never stands
+        // in for the read that offers this peer work, so the dispatch reads exactly as it did before.
+        if (now - h.statusAt >= PEER_LIMITS.statusMs || !h.status || h.statusReadWhileBusy) {
           const st = await client.status(peer).catch(() => null);
           h.statusAt = this.now();
           h.status = st;
+          h.statusReadWhileBusy = false;
           if (!st) { this.peerFailure(peer, h, 'status-unreachable'); continue; }
           // A disabled peer answered: reachable, so it clears the breaker; it takes no work (below).
           if (st.enabled === false) { noteSuccess(h); continue; }
@@ -3619,13 +5148,22 @@ export class LocalVerifyService {
           // (arbitration is chosen separately and excludes both: startArbitration).
           const busyAdmitted = this.peerBusyAllowedNow.has(peer.machineId);
           const prOnly = restartPause || !!trial || carrierScale(peer) > 1 || busyAdmitted;
-          let chosen = sorted.find((e) => (!prOnly || e.kind !== 'main') && this.dispatchable(e, held));
+          // Planned gaps: an entry a binding gap on this peer holds back is passed over, so the next
+          // eligible one (a ladder car during a drain, say) can still go to it.
+          let gapHeld = false;
+          const eligible = (e: QueueEntry) => {
+            if (!this.dispatchable(e, held) || !this.preferredPeerAllows(e, peer.machineId)) return false;
+            if (this.plannedGapHolds(e, peer.machineId)) { gapHeld = true; return false; }
+            return true;
+          };
+          let chosen = sorted.find((e) => (!prOnly || e.kind !== 'main') && eligible(e));
           // Nothing for a pull-request-only peer ends its turn only: a later peer may still take `main`.
-          if (!chosen) return busyAdmitted || carrierScale(peer) > 1 ? 'skip-peer' : null;
+          // Nothing because a gap on this peer holds it ends this peer's turn only, too.
+          if (!chosen) return busyAdmitted || carrierScale(peer) > 1 || gapHeld ? 'skip-peer' : null;
           if (chosen.kind === 'main') {
             // A free peer takes `main` under the same fair share as the local slot (never by
             // priority alone, which would hand it every opening and starve the waiting PRs).
-            const pr = sorted.find((e) => e.kind !== 'main' && this.dispatchable(e, held));
+            const pr = sorted.find((e) => e.kind !== 'main' && eligible(e));
             const turn = pr ? decideStart({ foreignHolders: 0, queue: [chosen, pr], now: this.now(), fairShare: this.fairShareState() }) : null;
             // A peer that keeps failing to confirm main's head is offered PRs only, for a while.
             // SEC-113 D2.4: a quarantined peer is never sent `main` (it still takes PRs).
@@ -3639,15 +5177,28 @@ export class LocalVerifyService {
         if (picked === null) return;
         if (picked === 'skip-peer') continue;
         const entry: QueueEntry = picked;
+        // A short offer must never acquire an unbounded base-refresh reservation.
+        if (offer?.entry === entry && (entry.stack || decideBaseRefresh(entry, { now: this.now(), mainMovedAt: this.mainMovedAt }))) continue;
         let mainAtDispatch: string | null = null;
         if (entry.kind === 'main' && this.seams.readMainForDispatch) {
           this.dispatching = entry;
-          try { mainAtDispatch = await this.readQueuedMainTarget(entry); }
-          finally { this.dispatching = null; }
-          if (mainAtDispatch === null) continue;
+          let retarget: 'credited' | 'start' | 'stale' = 'start';
+          try {
+            mainAtDispatch = await this.readQueuedMainTarget(entry);
+            // The same bounded exact-tree try as a local start (#4603): a credited landing sends nothing.
+            // Asked only when eligible, so an ordinary dispatch gains no extra turn before it is sent.
+            if (mainAtDispatch !== null && this.retargetCreditEligible(entry, mainAtDispatch)) retarget = await this.creditRetargetedMainBeforeStart(entry, mainAtDispatch);
+          } finally { this.dispatching = null; }
+          if (mainAtDispatch === null || retarget !== 'start') continue;
         }
+        // Stacked: the same start-time pin check a local start uses (the peer checks them again).
+        if (entry.stack && (this.stackPinsStale(entry) || decideBaseRefresh(entry, { now: this.now(), mainMovedAt: this.mainMovedAt }))) {
+          this.dispatching = entry;
+          try { await this.checkStackPinsAtStart(entry); }
+          finally { this.dispatching = null; }
+          if (!this.queue.includes(entry)) continue;
         // Today's base first: the same conditional refresh a local start uses.
-        if (entry.kind !== 'main' && decideBaseRefresh(entry, { now: this.now(), mainMovedAt: this.mainMovedAt })) {
+        } else if (entry.kind !== 'main' && decideBaseRefresh(entry, { now: this.now(), mainMovedAt: this.mainMovedAt })) {
           this.dispatching = entry;
           const [fresh, open] = await Promise.all([
             this.seams.baseHead ? this.seams.baseHead(entry.baseRefName).catch(() => null) : Promise.resolve(null),
@@ -3676,7 +5227,8 @@ export class LocalVerifyService {
         const lease2 = this.leaseState();
         const hold2 = this.holdDecision();
         const held2 = new Set(hold2.active ? hold2.heldPrs.map((x) => x.pr) : []);
-        if (!this.queue.includes(entry) || !this.dispatchable(entry, held2) || !lease2.holds || lease2.epoch !== lease.epoch) continue;
+        if (!this.queue.includes(entry) || !this.dispatchable(entry, held2) || !this.preferredPeerAllows(entry, peer.machineId)
+          || !lease2.holds || lease2.epoch !== lease.epoch) continue;
         // The scheduling holds again too: a merge hand-off (or anything else that holds the queue)
         // that began during the awaits means the next verify must wait for it, remote or local.
         if (this.stopped || this.restoring || this.blockedBy || this.mergeHold || this.verifierHold) return;
@@ -3708,6 +5260,12 @@ export class LocalVerifyService {
         }
         if (trial && (JSON.stringify(this.smallPeerPolicy(peer.machineId)) !== JSON.stringify(trial)
           || !this.peerFitFn?.(peer.machineId, peer).smallPeerHeadroom || entry.kind === 'main')) continue;
+        // Per-peer load ceiling, read from live configuration at the moment of reserving (new offers only;
+        // an accepted run's result still imports). A peer that left the configuration is not offered either.
+        const currentPeer = this.configuredPeers().find((target) => target.machineId === peer.machineId && target.url === peer.url);
+        if (!currentPeer || !this.meetsPeerLoadCeiling(currentPeer)) continue;
+        // Planned gaps, again at the moment of reserving (the gap may have begun during the awaits above).
+        if (this.plannedGapHolds(entry, peer.machineId)) continue;
         // The head is fixed here, before the snapshot: a reserved entry is never retargeted.
         if (mainAtDispatch !== null) {
           // A peer only accepts the current protected head. Keep an older second strike local.
@@ -3721,7 +5279,9 @@ export class LocalVerifyService {
           machineId: peer.machineId, attemptId: crypto.randomBytes(16).toString('hex'), leaseEpoch: lease.epoch,
           sentAt: this.now(), state: 'sending',
           dispatched: { pr: entry.pr, headSha: entry.headSha, baseSha: entry.baseSha, baseRefName: entry.baseRefName, verifierVersion: this.cfg.verifierVersion, policyHash: this.policyHash,
-            ...(entry.kind === 'main' ? { kind: 'main' as const } : {}) },
+            ...(entry.kind === 'main' ? { kind: 'main' as const } : {}),
+            // Stacked start: the pins go into the signed request (requestDigest) and the durable marker.
+            ...(entry.stack ? { stackPin: { basePr: entry.stack.basePr, baseHeadSha: entry.stack.baseHeadSha, headSha: entry.headSha, observedMainSha: entry.stack.observedMainSha } } : {}) },
           // Files and test names only (no failure lines): what a returned import-related clear is checked against.
           ...(iso && iso.flakyOnMain.length > 0 ? { offeredFlakyOnMain: iso.flakyOnMain.map((f) => ({ file: f.file, tests: f.tests.map((t) => t.test) })) } : {}),
           // CMT-2085 D1: fixed at dispatch from the peer entry; a main verify is never scaled (and never offered to a scaled peer).
@@ -3858,6 +5418,28 @@ export class LocalVerifyService {
     if (!this.peerResultTampered.delete(machineId) && this.peerResultTamperedCleared.has(machineId)) return;
     this.peerResultTamperedCleared.add(machineId);
     try { this.seams.clearSignal?.(`local-verify:peer-result-unverified:${machineId}`, 'the peer sent a verified result again'); } catch { /* @silent-fallback-ok: the attention item's own lifecycle still closes it */ }
+  }
+
+  /**
+   * Lead view (`GET /local-verify` peers): a peer holding an attempt of this lead is skipped by dispatch
+   * (one outstanding attempt per peer), and is often left out by the fit filter because the run itself
+   * loads it, so its cached status stayed the idle pre-dispatch snapshot for the whole run, with no
+   * drain shown. Re-read each such peer on the same PEER_LIMITS.statusMs throttle. This decides nothing:
+   * a failed read is not counted toward the breaker (the result poll already judges this peer's health,
+   * and the breaker never ends an outstanding attempt), no helper notice is passed on, and the read is
+   * marked so the dispatch path still re-reads before it offers this peer work again.
+   */
+  private async refreshOutstandingPeerStatus(client: PeerClient): Promise<void> {
+    for (const peer of this.configuredPeers()) {
+      if (!this.queue.some((e) => e.remote?.machineId === peer.machineId)) continue;
+      const h = this.peerHealth.get(peer.machineId) ?? { consecutiveFailures: 0, openUntil: null, status: null, statusAt: 0 };
+      this.peerHealth.set(peer.machineId, h);
+      if (this.now() - h.statusAt < PEER_LIMITS.statusMs) continue;
+      const st = await client.status(peer).catch(() => null); // @silent-fallback-ok: an unread status shows as null with its age; dispatch re-reads it
+      h.status = st;
+      h.statusAt = this.now();
+      h.statusReadWhileBusy = true;
+    }
   }
 
   private peerFailure(peer: PeerTarget, h: PeerHealth, why: string): void {
@@ -4089,7 +5671,9 @@ export class LocalVerifyService {
           }
         }
         this.clearPeerResultTampered(peer.machineId);
-        if (res.record.outcome === 'error') {
+        // Stacked start: a stacked answer (pinned in the signed request) never takes the ordinary error retry or import.
+        const stackedAnswer = entry.kind !== 'main' && (!!entry.stack || !!m.dispatched.stackPin);
+        if (res.record.outcome === 'error' && !stackedAnswer) {
           this.audit({ event: 'peer-record-error', pr: entry.pr, peer: peer.machineId, attemptId: m.attemptId, errorStep: res.record.errorStep });
           if (this.preflightErrorNeedsBypass(res.record.errorStep)) entry.preflightBypassRetry = true;
           if (this.ruleTestsErrorNeedsBypass(res.record.errorStep)) entry.ruleTestsBypassRetry = true;
@@ -4120,7 +5704,14 @@ export class LocalVerifyService {
         this.audit({ event: 'peer-imported', pr: entry.pr, peer: peer.machineId, attemptId: m.attemptId, outcome: res.record.outcome });
         if (entry.kind === 'main') {
           // A `main` verify feeds main health only (never the PR index, the journal or the merge line).
-          this.completeMain(res.record, entry, res.run, m.sentAt, 'peer');
+        this.completeMain(res.record, entry, res.run, m.sentAt, 'peer');
+        } else if (entry.stack) {
+          // Stacked start: the signed answer goes to the provisional store, never into complete().
+          this.stackFinish(entry, res.record, 'peer', { res, m });
+        } else if (m.dispatched.stackPin) {
+          // A pinned answer for an entry that lost its stack is never an ordinary record (its base is the base PR head).
+          this.audit({ event: 'stacked-start-discarded', pr: entry.pr, headSha: entry.headSha, reason: 'pin-without-stack' });
+          this.stackFallback(entry.pr, entry.headSha, 'pin-without-stack');
         } else {
           // SEC-113 D2.1: a peer record is imported, but its flaky list is not taken into flaky history.
           // The signed-import proof is written inside complete(), right after the journal line and
@@ -4158,7 +5749,7 @@ export class LocalVerifyService {
   }
 
   /** Coordinator view of the peers for `GET /local-verify`. */
-  peersInfo(): { configured: Array<{ machineId: string; healthy: boolean; status: PeerStatus | null; consecutiveFailures: number; openUntil: string | null; deadlineScale: number; busyLoadPerCore: number | null }>;
+  peersInfo(): { configured: Array<{ machineId: string; healthy: boolean; status: PeerStatus | null; statusAgeMs: number | null; outstandingAttemptId: string | null; consecutiveFailures: number; openUntil: string | null; deadlineScale: number; busyLoadPerCore: number | null }>;
     reserved: Array<{ pr: number; peer: string; attemptId: string; state: string; sentAt: string; sentDuringPause: string | null; adoptedEpoch: number | null; deadlineScale: number }>;
     trust: ReturnType<LocalVerifyService['peerTrustInfo']>;
     worksThroughRestart: boolean; restartEpisode: { id: string; startedAt: string } | null } {
@@ -4166,7 +5757,11 @@ export class LocalVerifyService {
     return {
       configured: this.configuredPeers().map((p) => {
         const h = this.peerHealth.get(p.machineId);
-        return { machineId: p.machineId, healthy: peerHealthy(h, now), status: h?.status ?? null, consecutiveFailures: h?.consecutiveFailures ?? 0, openUntil: h?.openUntil ? new Date(h.openUntil).toISOString() : null,
+        const outstanding = this.queue.find((e) => e.remote?.machineId === p.machineId)?.remote;
+        return { machineId: p.machineId, healthy: peerHealthy(h, now), status: h?.status ?? null,
+          // How old `status` is (null = never read), and this lead's own attempt running there (known here, no read).
+          statusAgeMs: h && h.statusAt > 0 ? Math.max(0, now - h.statusAt) : null, outstandingAttemptId: outstanding?.attemptId ?? null,
+          consecutiveFailures: h?.consecutiveFailures ?? 0, openUntil: h?.openUntil ? new Date(h.openUntil).toISOString() : null,
           // CMT-2085: the peer's configured time-limit scale (1 = normal) and its load-average fallback threshold.
           deadlineScale: carrierScale(p), busyLoadPerCore: p.busyLoadPerCore ?? null };
       }),
@@ -4231,6 +5826,7 @@ export class LocalVerifyService {
     if (!this.cfg.peerOnly) await this.pollArbitration().catch((e) => this.audit({ event: 'peer-arbitration-error', detail: e instanceof Error ? e.message : String(e) }));
     if (!this.cfg.peerOnly) await this.sweepReplayCapacity();
     if (!this.cfg.peerOnly) await this.tickWaitingList();
+    if (!this.cfg.peerOnly) await this.tickStacked().catch((e) => this.audit({ event: 'stacked-start-tick-error', detail: e instanceof Error ? e.message : String(e) })); // @silent-fallback-ok: audited; open stacks are retried next tick.
     if (!this.cfg.peerOnly) await this.tickOperator().catch((e) => this.audit({ event: 'operator-tick-error', detail: e instanceof Error ? e.message : String(e) }));
     this.checkPeerAttempt();
     this.borrowedCall('tick', (b) => b.tick(), undefined);
@@ -4881,6 +6477,7 @@ export class LocalVerifyService {
     this.sweepOperatorHeld(); // queue controls: a queue entry of a held change goes to held before anything is chosen
     this.persistQueue();
     this.scheduleReplayAdmission();
+    this.reofferHealthDeclinedGreen();
     if (this.inFlight && !this.inFlight.suiteSlotAcquired &&
         this.seams.foreignSuiteHolders().some((h) => h.pid === this.inFlight!.pgid)) {
       // The child's own holder is an acknowledgement that it has the suite
@@ -4901,7 +6498,7 @@ export class LocalVerifyService {
       this.reconcileSuitePriority();
       return;
     }
-    const next = this.nextRunnableQueuedEntry();
+    const next = this.nextRunnableQueuedEntry(true);
     if (!next) { this.publishSuitePriority(false); return; }
     // This claim is written BEFORE checking an occupied slot. Once that slot
     // releases, ordinary suites yield and the next pump can start this verify.
@@ -4915,7 +6512,8 @@ export class LocalVerifyService {
       this.audit({ event: 'overlap', where: 'before-start', holders: holders.map((h) => h.pid) });
       return;
     }
-    if (next.kind !== 'main' && decideBaseRefresh(next, { now: this.now(), mainMovedAt: this.mainMovedAt })) {
+    if (this.offerPreferredPeerFirst(next)) return;
+    if (next.kind !== 'main' && (this.stackPinsStale(next) || decideBaseRefresh(next, { now: this.now(), mainMovedAt: this.mainMovedAt }))) {
       // The verify tests the merge with TODAY's base: re-read it right before the start, and
       // confirm the PR is still open (a PR merged or closed while it waited is dropped, not run).
       this.starting = next;
@@ -4967,13 +6565,110 @@ export class LocalVerifyService {
     this.mainObs.firstUnverifiedAt = null;
   }
 
+  /**
+   * Whether a queued `main` entry about to be retargeted to `fresh` may first try equal-tree credit.
+   * Only an ordinary retarget does: a must-run entry (an explicit rerun, a shared-failure check, a
+   * local corroboration) and a pinned red-main second strike always run in full, a due independent
+   * baseline is run in full, and a
+   * peer-only service never credits main.
+   */
+  private retargetCreditEligible(entry: QueueEntry, fresh: string): boolean {
+    return entry.kind === 'main' && !entry.remote && entry.explicitRerun !== true
+      && entry.headSha !== fresh && !this.isPinnedMainSecondStrike(entry, fresh)
+      && !this.cfg.peerOnly && !!this.seams.commitInfo && this.health.isHealthy() && !this.mainBaselineRequired();
+  }
+
+  /**
+   * Throughput (#4603): a queued `main` check whose start-time protected read finds a newer landing
+   * is retargeted to it, and that retarget marks the landing handled, so the head observation's
+   * equal-tree credit never runs for it. Before the retarget, give the landing one bounded try of
+   * the existing exact proof (maybeCreditEqualTreeMain: same tree, same verifier, policy and node,
+   * complete green gating lanes, lease and baseline rules unchanged).
+   * Harm prevented: a full main run spent on a landing whose exact tree already passed.
+   * 'credited': the landing is green and the entry was dropped. 'start': run the entry on `fresh`.
+   * 'stale': the head, lease or entry moved during the proof; the caller starts nothing on `fresh`.
+   * 'stale' wins over a credit: a landing credited by a shared proof stays green, but this caller
+   * drops nothing and marks nothing once its entry, head or lease moved.
+   */
+  private async creditRetargetedMainBeforeStart(entry: QueueEntry, fresh: string): Promise<'credited' | 'start' | 'stale'> {
+    if (!this.retargetCreditEligible(entry, fresh)) return 'start';
+    const oldHead = entry.headSha;
+    const lease = this.leaseState();
+    // The proof requires the observed head to be the landing; the retarget would record it anyway.
+    if (this.mainObs.head !== fresh) this.noteMainHead(fresh, false);
+    const stillCurrent = (): boolean => {
+      const live = this.leaseState();
+      return !this.stopped && this.queue.includes(entry) && entry.headSha === oldHead && !entry.remote
+        && this.mainObs.head === fresh && live.holds && live.epoch === lease.epoch && live.holder === lease.holder;
+    };
+    // Live eligibility (#4603 review 33518d21): enqueueMain(..., 'rerun') can mark this same queued
+    // object an explicit rerun while the proof awaits, and a baseline can come due; either keeps the
+    // full run. The credit cap is not rechecked: while this entry is current only this landing can be
+    // credited, and its own credit may reach the cap.
+    const stillEligible = (): boolean => {
+      const baseline = this.mainBaselineRequiredReason();
+      return entry.explicitRerun !== true && !this.isPinnedMainSecondStrike(entry, fresh)
+        && (baseline === null || baseline === 'equal-tree-credit-cap-reached');
+    };
+    let timedOut = false;
+    const proofMs = this.retargetProofMs;
+    const deadline = this.now() + proofMs;
+    // Live ownership, read inside the proof at its last await and at the health commit: the race
+    // below times out only this caller, so a late proof must see that it no longer owns the start.
+    const owned = (): boolean => !timedOut && this.now() < deadline && stillCurrent() && stillEligible();
+    const proof = (async (): Promise<boolean> => {
+      const info = await this.seams.commitInfo!(fresh).catch(() => null); // @silent-fallback-ok: no commit info declines the proof; the full run stays
+      if (!owned()) return false;
+      return this.maybeCreditEqualTreeMain(fresh, info, false, owned);
+    })().catch((): boolean => false); // @silent-fallback-ok: a failed proof keeps the full main run
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const bounded = Promise.race([proof, new Promise<boolean>((resolve) => {
+      const t = setTimeout(() => { timedOut = true; resolve(false); }, proofMs);
+      t.unref?.();
+      timer = t;
+    })]).finally(() => { if (timer) clearTimeout(timer); });
+    this.pendingMainWork.push(bounded);
+    void bounded.finally(() => { const i = this.pendingMainWork.indexOf(bounded); if (i >= 0) this.pendingMainWork.splice(i, 1); });
+    const credited = await bounded;
+    // Guard first (#4603 hold 00088ea9): a shared credit of the landing can resolve true after the
+    // observed main moved or this coordinator lost its lease. Nothing below touches the queue or the
+    // observation unless this caller still holds the same entry, head and lease.
+    if (!stillCurrent()) {
+      this.audit({ event: 'main-retarget-credit-missed', oldHead, headSha: fresh, reason: 'moved-during-proof' });
+      return 'stale';
+    }
+    // A shared proof (an observation's pending or finished credit of the same head) never read
+    // `owned`, so eligibility is read again here before the entry is dropped.
+    if (credited && this.equalTreeMainCreditedHeads.has(fresh) && stillEligible()) {
+      // stillCurrent() held just above, with no await since: the entry is queued on its old head,
+      // not peer-reserved, and the observed head is the landing.
+      this.queue.splice(this.queue.indexOf(entry), 1);
+      this.persistQueue();
+      this.mainObs.handled = fresh;
+      this.mainObs.immediate = false;
+      this.mainObs.firstUnverifiedAt = null;
+      this.audit({ event: 'main-retarget-credited', oldHead, headSha: fresh });
+      return 'credited';
+    }
+    const reason = !stillEligible() ? 'not-eligible-after-proof' : timedOut ? 'proof-timeout' : 'proof-declined';
+    this.audit({ event: 'main-retarget-credit-missed', oldHead, headSha: fresh, reason });
+    return 'start';
+  }
+
   private async refreshMainThenStart(entry: QueueEntry): Promise<void> {
     const lease = this.leaseState();
     let fresh: string | null;
-    try { fresh = await this.readQueuedMainTarget(entry); }
-    finally { this.starting = null; }
+    let retarget: 'credited' | 'start' | 'stale' = 'start';
+    try {
+      fresh = await this.readQueuedMainTarget(entry);
+      // `starting` stays set through the proof so no other start overtakes this one. The proof is
+      // awaited only when eligible: an ordinary start (same head, must-run, baseline due) keeps the
+      // turn it had before #4603, with no added yield between the protected read and the start.
+      if (fresh !== null && this.retargetCreditEligible(entry, fresh)) retarget = await this.creditRetargetedMainBeforeStart(entry, fresh);
+    } finally { this.starting = null; }
     const currentLease = this.leaseState();
     if (!currentLease.holds || currentLease.epoch !== lease.epoch) return;
+    if (retarget !== 'start') { this.pump(); return; }
     if (fresh !== null && this.nextRunnableQueuedEntry() === entry &&
       this.seams.foreignSuiteHolders().length === 0 &&
       !this.failedFileDiagnosisPeer?.busy()) {
@@ -4987,6 +6682,10 @@ export class LocalVerifyService {
   private startQueuedEntry(next: QueueEntry): void {
     const [entry] = this.queue.splice(this.queue.indexOf(next), 1);
     this.lastStartWasMain = entry.kind === 'main';
+    if (entry.kind !== 'main' && this.routineMainGrace?.groupPr === entry.pr && this.now() < this.routineMainGrace.until) {
+      this.audit({ event: 'routine-main-grace-group-started', pr: entry.pr, headSha: entry.headSha });
+      this.routineMainGrace.until = this.now();
+    }
     // SEC-113: a main verify started here while peers could have served it, because D2.3 kept it local.
     if (entry.kind === 'main' && !this.cfg.peerOnly && this.mainOnPeersOn() && !peerMainRoutingAllowed(this.trust(), this.now(), MAIN_HEALTH_LIMITS.unverifiedSuspectMs).allowed) this.mainKeptLocalCount++;
     this.start(entry);
@@ -5019,7 +6718,9 @@ export class LocalVerifyService {
       || (this.localMainBaselineAt === null && health.redHead === null
         && (health.reason === 'lease-foreign' || health.reason === 'lease-epoch-gap'));
     return { mainHealthy: health.state === 'healthy', mainRed: health.state === 'main-red',
-      oldestUnverifiedMainAt: this.mainObs.oldestUnverifiedAt, oldestUnverifiedMainUnknown: this.health.unverifiedAge().unknownSince !== null,
+      // The older of the two clocks, as the 3-hour suspect check reads it (SEC-113 D2.2): a peer's green moves only the
+      // pool clock, so reading that alone let the Studio's own clock reach 3 h before main was due (01:37 PT, 10 Dec 2026).
+      oldestUnverifiedMainAt: olderClock(this.mainObs.oldestUnverifiedAt, this.cfg.peerOnly ? null : this.trust().notLocallyVerifiedAt), oldestUnverifiedMainUnknown: this.health.unverifiedAge().unknownSince !== null,
       localBaselineOverdue: this.mainCreditGeneration > 0 && !this.baselinePriorityUsed
         && baselineHasPriority && this.mainBaselineRequired(),
       lastStartWasMain: this.lastStartWasMain };
@@ -5037,7 +6738,58 @@ export class LocalVerifyService {
     this.publishSuitePriority(this.nextRunnableQueuedEntry() !== null);
   }
 
-  private nextRunnableQueuedEntry(): QueueEntry | null {
+  // Keep the completed grace on its head so another held handoff cannot renew it.
+  private manualMergeMainGrace: { proof: CurrentMainBaseProof; until: number; deferred: boolean } | null = null;
+
+  private manualMergeMainDeadline(): number | null {
+    const share = this.fairShareState();
+    const oldest = share.oldestUnverifiedMainAt;
+    return share.mainHealthy && this.health.snapshot().redHead === null
+      && !this.mainBaselineRequired() && !share.oldestUnverifiedMainUnknown
+      && oldest !== null && oldest <= this.now() ? oldest + MAIN_FAIR_SHARE_MS : null;
+  }
+
+  private manualMergeDefersMain(entry: QueueEntry): boolean {
+    const grace = this.manualMergeMainGrace;
+    if (entry.kind !== 'main' || entry.explicitRerun || !grace
+      || this.now() >= grace.until || this.mainObs.head !== grace.proof.expectedBaseSha
+      || entry.headSha !== grace.proof.expectedBaseSha) return false;
+    const lease = this.leaseState();
+    if (!lease.holds || lease.epoch !== grace.proof.leaseEpoch || lease.holder !== grace.proof.leaseHolder
+      || this.mainCreditGeneration !== grace.proof.generation) return false;
+    const deadline = this.manualMergeMainDeadline();
+    if (deadline === null || this.now() >= deadline) return false;
+    grace.deferred = true;
+    return true;
+  }
+
+  private holdMainForManualMerge(pr: number, proof: CurrentMainBaseProof): void {
+    const head = proof.expectedBaseSha;
+    if (!this.operatorHeld(pr) || !this.operatorMergeMarker(pr)
+      || this.mainObs.head !== head || this.manualMergeMainGrace?.proof.expectedBaseSha === head) return;
+    const deadline = this.manualMergeMainDeadline();
+    const now = this.now();
+    if (deadline === null || deadline <= now) return;
+    const until = Math.min(now + MANUAL_MERGE_MAIN_GRACE_MS, deadline);
+    const grace = { proof, until, deferred: false };
+    this.manualMergeMainGrace = grace;
+    this.audit({ event: 'manual-merge-main-grace', pr, headSha: head, until: new Date(until).toISOString() });
+    const setTimer = this.seams.setTimer ?? ((fn: () => void, ms: number) => { const timer = setTimeout(fn, ms); timer.unref?.(); });
+    setTimer(() => {
+      if (this.stopped) return;
+      if (this.manualMergeMainGrace === grace && grace.deferred && this.mainObs.head === head && this.now() >= until) {
+        this.audit({ event: 'manual-merge-main-grace-expired-unused', pr, headSha: head });
+      }
+      this.pump();
+    }, until - now);
+  }
+
+  private routineMainDispatchSetting: (() => unknown) | null = null;
+  private preferredPeerOffer: { entry: QueueEntry; peer: string; until: number } | null = null;
+  private readonly preferredPeerOffered = new WeakSet<QueueEntry>();
+  private routineMainGrace: { anchorAt: string; groupPr: number; until: number } | null = null;
+
+  private nextRunnableQueuedEntry(allowRoutineGrace = false): QueueEntry | null {
     // A merge hand-off holds the queue (bounded): the next PR is verified on top of the merge, not against it.
     if (this.stopped || this.restoring || this.blockedBy || this.mergeHold || this.verifierHold || this.queue.length === 0) {
       return null;
@@ -5066,7 +6818,11 @@ export class LocalVerifyService {
     // An entry reserved for a peer attempt (or being prepared for one) is the peer's, never started here.
     // One `main` verify at a time: a pending one waits while a peer runs another.
     const mainOnPeer = !!this.remoteMain();
-    let admissible: QueueEntry[] = ordered.filter((e) => !e.remote && e !== this.dispatching && !(mainOnPeer && e.kind === 'main'));
+    let admissible: QueueEntry[] = ordered.filter((e) => !e.remote && e !== this.dispatching
+      && this.parallelChangeAllowed(e, 'local')
+      && !this.manualMergeDefersMain(e)
+      && !(mainOnPeer && e.kind === 'main')
+      && !(e.kind === 'main' && e.headSha === this.mainParentCreditPendingHead));
     // Queue controls, the start check: a change the operator holds never starts (its entry is
     // normally already out of the queue; this covers one that could not be moved yet).
     if (this.queueControlsOn() && this.operator.anyHold()) admissible = admissible.filter((e) => e.kind === 'main' || !this.operator.isHeld(e.pr));
@@ -5082,11 +6838,163 @@ export class LocalVerifyService {
         return null;
       }
     }
-    const d = decideStart({
-      foreignHolders: 0, queue: admissible, now: this.now(),
-      fairShare: this.fairShareState(),
-    });
-    return d.kind === 'start' ? admissible[d.index] : null;
+    // Planned gaps: an entry a binding gap on this machine holds back keeps its place and waits for the gap's end.
+    if (this.seams.plannedGapAdmission) {
+      const self = this.plannedGapSelfMachineId();
+      admissible = admissible.filter((e) => !this.plannedGapHolds(e, self));
+    }
+    const fairShare = this.fairShareState();
+    const d = decideStart({ foreignHolders: 0, queue: admissible, now, fairShare });
+    return d.kind === 'start'
+      ? this.applyRoutineMainDispatch(admissible[d.index], admissible, fairShare, now, allowRoutineGrace)
+      : null;
+  }
+
+  private readRoutineMainDispatch(): ReturnType<typeof parseRoutineMainDispatchPolicy> {
+    try { return parseRoutineMainDispatchPolicy(this.routineMainDispatchSetting?.()); }
+    catch { return null; } // @silent-fallback-ok: unreadable opt-in leaves ordinary scheduling in control
+  }
+
+  private preferredPeerAllows(entry: QueueEntry, machineId: string): boolean {
+    const offer = this.preferredPeerOffer;
+    return !offer || offer.entry !== entry || this.now() >= offer.until
+      || this.readRoutineMainDispatch()?.preferredPeerMachineId !== offer.peer || offer.peer === machineId;
+  }
+
+  private finishPreferredPeerOffer(offer: NonNullable<LocalVerifyService['preferredPeerOffer']>): void {
+    if (this.preferredPeerOffer !== offer) return;
+    this.preferredPeerOffer = null;
+    if (!this.stopped) this.pump();
+  }
+
+  private offerPreferredPeerFirst(entry: QueueEntry): boolean {
+    if (entry.kind === 'main' || entry.stack || entry.resumeFirst || !this.peerClient || !this.health.isHealthy()) return false;
+    const policy = this.readRoutineMainDispatch();
+    const peer = policy?.preferredPeerMachineId;
+    if (!peer || policy.groupPr === entry.pr) return false;
+    const now = this.now();
+    const previous = this.preferredPeerOffer;
+    if (previous?.entry === entry) {
+      if (previous.peer === peer && now < previous.until) return true;
+      this.preferredPeerOffer = null;
+    }
+    if (this.preferredPeerOffer || this.preferredPeerOffered.has(entry)
+      || decideBaseRefresh(entry, { now, mainMovedAt: this.mainMovedAt })
+      || !this.dispatchable(entry, new Set())
+      || !this.configuredPeers().some((target) => target.machineId === peer)
+      || this.queue.some((other) => other.remote?.machineId === peer)) return false;
+    this.preferredPeerOffered.add(entry);
+    const offer = { entry, peer, until: now + PREFERRED_PEER_OFFER_MS };
+    this.preferredPeerOffer = offer;
+    this.audit({ event: 'preferred-peer-offer', pr: entry.pr, headSha: entry.headSha, peer, until: new Date(offer.until).toISOString() });
+    const setTimer = this.seams.setTimer ?? ((fn: () => void, ms: number) => { const t = setTimeout(fn, ms); t.unref?.(); });
+    const wake = () => {
+      if (this.preferredPeerOffer !== offer) return;
+      const remaining = offer.until - this.now();
+      if (remaining > 0) { setTimer(wake, remaining); return; }
+      this.finishPreferredPeerOffer(offer);
+    };
+    setTimer(wake, PREFERRED_PEER_OFFER_MS);
+    return true;
+  }
+
+  private applyRoutineMainDispatch(
+    selected: QueueEntry, admissible: QueueEntry[], fairShare: FairShareState, now: number, allowGrace: boolean,
+  ): QueueEntry | null {
+    const policy = this.readRoutineMainDispatch();
+    const oldest = fairShare.oldestUnverifiedMainAt;
+    const anchorAt = this.trust().anchor?.finishedAt;
+    const lease = this.leaseState();
+    if (!policy?.groupPr || !fairShare.mainHealthy || fairShare.oldestUnverifiedMainUnknown
+      || oldest === null || oldest > now || !anchorAt || !this.mainObs.head
+      || !lease.holds || lease.epoch === null || lease.holder !== this.cfg.machineId
+      || this.mainBaselineRequired()) return selected;
+    const main = admissible.find((entry) => entry.kind === 'main' && (entry.notBefore === undefined || entry.notBefore <= now));
+    if (!main || main.explicitRerun || this.queue.some((entry) => entry.kind === 'main' && entry.explicitRerun)) return selected;
+    const latest = routineMainGroupLatestStart(oldest, MAIN_FAIR_SHARE_MS, MAIN_HEALTH_LIMITS.unverifiedSuspectMs);
+    if (selected.kind !== 'main') {
+      // Normal ordering already picks a ready group. Keep it local through the
+      // existing starting/dispatching reservation, only if its runtime fits.
+      return selected.pr === policy.groupPr && !selected.resumeFirst && now > latest ? main : selected;
+    }
+    if (now >= latest || policy.expectedReadyAt === null || policy.expectedReadyAt > Math.min(latest, now + ROUTINE_MAIN_GRACE_MS)
+      || this.queue.some((entry) => entry.pr === policy.groupPr && (entry.remote || entry === this.dispatching))) return selected;
+    const prior = this.routineMainGrace;
+    if (prior?.anchorAt === anchorAt) {
+      return prior.groupPr === policy.groupPr && now < prior.until ? null : selected;
+    }
+    if (!allowGrace || policy.expectedReadyAt < now || this.seams.foreignSuiteHolders().length > 0) return selected;
+    const until = Math.min(now + ROUTINE_MAIN_GRACE_MS, latest);
+    this.routineMainGrace = { anchorAt, groupPr: policy.groupPr, until };
+    this.audit({ event: 'routine-main-grace', headSha: selected.headSha, groupPr: policy.groupPr, until: new Date(until).toISOString() });
+    const setTimer = this.seams.setTimer ?? ((fn: () => void, ms: number) => { const t = setTimeout(fn, ms); t.unref?.(); });
+    setTimer(() => { if (!this.stopped) this.pump(); }, until - now);
+    return null;
+  }
+
+  /**
+   * Does a binding planned gap on `machine` hold this entry back now? Held ⇒ one
+   * `planned-gap-deferred` audit row per (gap, PR, head) and a pump armed at the gap's end, so the
+   * entry starts when the gap ends with no other event needed. Only admission is asked: a running
+   * check is never cancelled. A ladder car (the merge-throughput label level) is held by the
+   * window only, never by the drain. A seam that throws, or a record that cannot be read, admits
+   * (a broken gap record must never stop the line) and is audited once per distinct error.
+   */
+  private plannedGapSelfMachineId(): string {
+    try {
+      const id = this.seams.plannedGapSelfMachineId?.();
+      if (typeof id === 'string' && id.length > 0) return id;
+    } catch { /* @silent-fallback-ok — the service's own id, which the fallback accessor also produces on a host without an identity */ }
+    return this.cfg.machineId;
+  }
+
+  private plannedGapHolds(entry: Pick<QueueEntry, 'pr' | 'headSha' | 'kind' | 'priority'>, machine: string): boolean {
+    const ask = this.seams.plannedGapAdmission;
+    if (!ask) return false;
+    let d: AdmissionDecision;
+    try {
+      d = ask.call(this.seams, {
+        machine, now: this.now(), isMain: entry.kind === 'main',
+        windowOnly: entry.kind !== 'main' && entry.priority === QUEUE_PRIORITY.mergeThroughput,
+      });
+    } catch (err) {
+      this.notePlannedGapError(err instanceof Error ? err.message : String(err));
+      return false; // @silent-fallback-ok — audited once above; a gap check that cannot answer admits, so the line never stops on it
+    }
+    if (!d.blocked) {
+      if (d.recordError) this.notePlannedGapError(d.recordError);
+      return false;
+    }
+    const key = `${d.gapId}:${entry.pr}:${entry.headSha}`;
+    if (!this.plannedGapDeferred.has(key)) {
+      if (this.plannedGapDeferred.size >= 2000) this.plannedGapDeferred.clear(); // bounded: at worst a repeated row, never growth
+      this.plannedGapDeferred.add(key);
+      this.audit({ event: PLANNED_GAP_DEFERRED_EVENT, gapId: d.gapId, pr: entry.pr, head: entry.headSha, machine, phase: d.phase, endAt: d.endAt });
+    }
+    const end = Date.parse(d.endAt);
+    if (Number.isFinite(end)) this.wakePlannedGapAt(end);
+    return true;
+  }
+
+  private notePlannedGapError(detail: string): void {
+    const cut = detail.slice(0, 200);
+    if (this.plannedGapErrorAudited === cut) return;
+    this.plannedGapErrorAudited = cut;
+    this.audit({ event: 'planned-gap-check-error', detail: cut, decision: 'admitted' });
+  }
+
+  /** Pump once just after a gap ends (the earliest pending end wins; a later one is re-armed by that pump). */
+  private wakePlannedGapAt(at: number): void {
+    if (this.stopped || (this.plannedGapWakeAt !== 0 && this.plannedGapWakeAt <= at)) return;
+    this.plannedGapWakeAt = at;
+    const run = () => {
+      if (this.plannedGapWakeAt !== at) return;
+      this.plannedGapWakeAt = 0;
+      if (!this.stopped) this.pump();
+    };
+    const delay = Math.max(1, at - this.now() + 1);
+    if (this.seams.setTimer) this.seams.setTimer(run, delay);
+    else { const timer = setTimeout(run, delay); timer.unref?.(); }
   }
 
   private publishSuitePriority(active: boolean): void {
@@ -5107,6 +7015,13 @@ export class LocalVerifyService {
    * green under this policy derive a record instead of re-running. Then pump again.
    */
   private async refreshBaseThenPump(entry: QueueEntry): Promise<void> {
+    if (entry.stack) {
+      // Stacked: the pins and live main are re-read at the actual start; any change unstacks it.
+      await this.checkStackPinsAtStart(entry);
+      this.starting = null;
+      this.pump();
+      return;
+    }
     const [fresh, open] = await Promise.all([
       this.seams.baseHead ? this.seams.baseHead(entry.baseRefName).catch(() => null) : Promise.resolve(null),
       this.seams.isPrOpen(entry.pr).catch(() => null),
@@ -5131,7 +7046,7 @@ export class LocalVerifyService {
       }
       entry.baseResolvedAt = this.now();
       const exec = this.execIndex.get(executionKey(entry.headSha, entry.baseSha));
-      if (exec && exec.outcome === 'success') {
+      if (exec && exec.outcome === 'success' && !entry.stack) {
         this.queue.splice(this.queue.indexOf(entry), 1);
         this.audit({ event: 'derived-at-start', pr: entry.pr, headSha: entry.headSha, baseSha: entry.baseSha });
         this.complete({ ...exec, pr: entry.pr, baseRefName: entry.baseRefName }, 'derived');
@@ -5146,52 +7061,1264 @@ export class LocalVerifyService {
    * attempt settles (or `MERGE_LINE.handoffMaxMs`), so the next verify starts on top of
    * the merge. One hand-off per record; one hold at a time; every merge gate (lease,
    * latches, breaker, holds, code owners, independent review, safe-merge) stays the
-   * watcher's. A hand-off never retries: a refused merge waits for the watcher's tick.
+   * watcher's. One transient CI-context read refusal may be retried once through that watcher.
    */
-  private offerMerge(record: LocalVerifyRecord): void {
+  private offerMerge(record: LocalVerifyRecord, requireCurrentBase = false): void {
+    const currentMainHead = this.mainObs.head;
     const d = decideMergeHandoff({ outcome: record.outcome, kind: record.kind, wired: this.mergeHandoff !== null, enabled: this.mergeLineOn(), stopped: this.stopped, holdOpen: this.mergeHold !== null });
+    const needsMainBaseProof = record.baseRefName === 'main';
     if (!d.handoff) {
-      if (d.skip === 'hold-active') this.audit({ event: 'merge-handoff-skipped', pr: record.pr, headSha: record.headSha, reason: d.skip, holdPr: this.mergeHold?.pr });
+      if (d.skip === 'hold-active') {
+        this.audit({ event: 'merge-handoff-skipped', pr: record.pr, headSha: record.headSha, reason: d.skip, holdPr: this.mergeHold?.pr });
+        // A green cannot be re-offered safely while another merge owns the hold.
+        // Queue a full current-base run after it releases; cached main may lag.
+        if (needsMainBaseProof) this.requestFreshStaleBase(record, currentMainHead);
+      }
       return;
     }
-    const fn = this.mergeHandoff!;
-    const currentMainHead = this.mainObs.head;
-    const baseIsCurrentMain = record.baseRefName !== 'main' || currentMainHead === null ? null : currentMainHead === record.baseSha;
+    if (needsMainBaseProof) {
+      const key = `${record.pr}:${record.headSha}`;
+      this.handoffReadRetry.supersedePr(record.pr, 'fresh-offer');
+      const existing = this.stackedCandidatesByLandingKey.get(key);
+      if (!requireCurrentBase && existing && this.now() - existing.preparedAt < MERGE_LINE.handoffMaxMs) {
+        this.startMergeHandoff(record, existing, currentMainHead);
+        return;
+      }
+      if (existing) this.stackedCandidatesByLandingKey.delete(key);
+      const hold = { pr: record.pr, headSha: record.headSha, since: this.now() };
+      this.mergeHold = hold;
+      const leaseAtHandoff = this.leaseState();
+      this.writeMergeHold('handoff');
+      void this.prepareMainBaseHandoff(record, hold, requireCurrentBase).then((prepared) => {
+        // Ownership is sampled here, after preparation's final await and before acting on its
+        // answer: a lost hold, lease (holder or epoch) or service wins over every main answer.
+        const lostNow = this.handoffOwnershipLost(hold, leaseAtHandoff.epoch, leaseAtHandoff.holder);
+        if (lostNow && !(prepared && 'ownershipLost' in prepared)) prepared = { ownershipLost: lostNow };
+        if (prepared && 'unhealthyMain' in prepared && this.mergeHold === hold) {
+          this.mergeHold = null;
+          this.clearMergeHold();
+          const retain = !requireCurrentBase
+            && (this.healthDeclinedGreens.has(record.pr) || this.healthDeclinedGreens.size < this.queueCap());
+          if (retain) {
+            this.healthDeclinedGreens.set(record.pr, {
+              record, leaseEpoch: leaseAtHandoff.epoch ?? null, leaseHolder: leaseAtHandoff.holder ?? null,
+            });
+          }
+          this.audit({ event: 'merge-handoff-main-unhealthy', pr: record.pr, headSha: record.headSha,
+            recordedBase: record.baseSha, currentMainHead: record.baseSha,
+            mainHealth: prepared.unhealthyMain, action: retain ? 'retained-until-main-healthy' : 'fresh-verify-requested' });
+          if (!retain) this.requestFreshStaleBase(record, record.baseSha, 'main-unhealthy');
+          this.pump();
+          return;
+        }
+        if (prepared && 'unreadableMain' in prepared && this.mergeHold === hold) {
+          // A failed live-main read proves nothing about the base: release the hold and keep
+          // the green for one retry instead of requesting a new verification.
+          this.mergeHold = null;
+          this.clearMergeHold();
+          this.audit({ event: 'merge-handoff-main-base-unreadable', pr: record.pr, headSha: record.headSha,
+            recordedBase: record.baseSha, stage: prepared.unreadableMain });
+          this.armHandoffReadRetry(record, record.baseSha, 'current-base-main-unreadable', requireCurrentBase || prepared.unreadableMain === 'stability-read', hold.since);
+          this.pump();
+          return;
+        }
+        if (prepared && 'ownershipLost' in prepared) {
+          // The hold, the lease or the service went away while main was read. Nothing about main is
+          // proven: no fresh verification, no read retry, and only this hand-off's own hold is released
+          // (another owner's hold is never cleared). The ordinary watcher still sees the green.
+          if (this.mergeHold === hold) { this.mergeHold = null; this.clearMergeHold(); }
+          this.audit({ event: 'merge-handoff-ownership-lost', pr: record.pr, headSha: record.headSha,
+            recordedBase: record.baseSha, why: prepared.ownershipLost, action: 'none' });
+          this.pump();
+          return;
+        }
+        if (!prepared || 'unhealthyMain' in prepared || 'unreadableMain' in prepared || this.mergeHold !== hold) {
+          if (this.mergeHold === hold) { this.mergeHold = null; this.clearMergeHold(); }
+          this.audit({ event: 'merge-handoff-stale-base', pr: record.pr, headSha: record.headSha,
+            recordedBase: record.baseSha, currentMainHead, action: 'fresh-verify-requested',
+            stackedProof: prepared ? 'invalidated-before-handoff' : 'unavailable-or-mismatched' });
+          this.requestFreshStaleBase(record, currentMainHead);
+          this.pump();
+          return;
+        }
+        if ('stackedCandidate' in prepared) {
+          const candidate = prepared.stackedCandidate;
+          this.stackedCandidatesByLandingKey.set(key, candidate);
+          while (this.stackedCandidatesByLandingKey.size > 50) {
+            this.stackedCandidatesByLandingKey.delete(this.stackedCandidatesByLandingKey.keys().next().value as string);
+          }
+          this.audit({ event: 'merge-handoff-stacked-tree-accepted', pr: record.pr, headSha: record.headSha,
+            testedBaseSha: candidate.recordBaseSha, currentBaseSha: candidate.expectedBaseSha,
+            testedTree: candidate.testedTree, prospectiveTree: candidate.testedTree,
+            potentialMergeCommitSha: candidate.potentialMergeCommitSha, ...(candidate.stalePreview ? { stalePreview: candidate.stalePreview } : {}) });
+          this.startMergeHandoff(record, candidate, currentMainHead, hold);
+        } else {
+          this.audit({ event: 'merge-handoff-main-base-accepted', pr: record.pr, headSha: record.headSha,
+            testedBaseSha: record.baseSha, currentBaseSha: prepared.currentBaseProof.expectedBaseSha });
+          this.startMergeHandoff(record, null, currentMainHead, hold, prepared.currentBaseProof);
+        }
+      }).catch((error) => {
+        // @silent-fallback-ok: proof-read errors release the hold and queue a fresh full verification.
+        const lostOnError = this.handoffOwnershipLost(hold, leaseAtHandoff.epoch, leaseAtHandoff.holder);
+        if (this.mergeHold === hold) { this.mergeHold = null; this.clearMergeHold(); }
+        this.audit({ event: 'merge-handoff-stacked-tree-declined', pr: record.pr, headSha: record.headSha,
+          reason: 'proof-read-error', detail: String(error).slice(0, 160), ...(lostOnError ? { ownershipLost: lostOnError } : {}) });
+        if (lostOnError) { this.pump(); return; } // a stale owner never requests a repair
+        this.requestFreshStaleBase(record, currentMainHead);
+        this.pump();
+      });
+      return;
+    }
+    if (!d.handoff) {
+      this.audit({ event: 'merge-handoff-skipped', pr: record.pr, headSha: record.headSha, reason: d.skip, holdPr: this.mergeHold?.pr });
+      return;
+    }
     const hold = { pr: record.pr, headSha: record.headSha, since: this.now() };
     this.mergeHold = hold;
     this.writeMergeHold('handoff'); // a planned restart waits (bounded) for this merge attempt
+    this.startMergeHandoff(record, null, currentMainHead, hold);
+  }
+
+  /**
+   * Whether this hand-off still owns the merge line: the service is running, `hold` is still the
+   * current merge hold, and the lease is held by the same holder at the same epoch it was proven
+   * under. Callers sample it after their final await, immediately before acting.
+   */
+  private handoffOwnershipLost(hold: { pr: number; headSha: string; since: number },
+    epoch: number | null, holder: string | null): 'stopping' | 'hold-lost' | 'lease-lost' | null {
+    if (this.stopped) return 'stopping';
+    if (this.mergeHold !== hold) return 'hold-lost';
+    const live = this.leaseState();
+    return !live.holds || live.epoch !== epoch || live.holder !== holder ? 'lease-lost' : null;
+  }
+
+  private async prepareMainBaseHandoff(record: LocalVerifyRecord, hold: { pr: number; headSha: string; since: number },
+    requireCurrentBase: boolean): Promise<
+    { currentBaseProof: CurrentMainBaseProof } | { stackedCandidate: StackedMergeCandidate }
+    | { unhealthyMain: MainHealthSnapshot['state'] } | { unreadableMain: 'first-read' | 'stability-read' }
+    | { ownershipLost: 'stopping' | 'hold-lost' | 'lease-lost' } | null> {
+    if (!this.seams.baseHead || record.baseRefName !== 'main' || record.outcome !== 'success'
+      || record.pr < 1 || !isValidSha(record.baseSha) || !isValidSha(record.headSha)) return null;
+    const lease = this.leaseState();
+    // Ownership lost (stop, hold, lease) proves nothing about main: never a stale-base repair.
+    const lost = (): { ownershipLost: 'stopping' | 'hold-lost' | 'lease-lost' } | null => {
+      const why = this.handoffOwnershipLost(hold, lease.epoch, lease.holder);
+      return why ? { ownershipLost: why } : null;
+    };
+    const lostAtStart = lost();
+    if (lostAtStart) return lostAtStart;
+    const healthBefore = this.health.snapshot();
+    const wasUnhealthy = healthBefore.state !== 'healthy' || healthBefore.redHead !== null;
+    const freshBase = await this.seams.baseHead('main').catch(() => null); // @silent-fallback-ok: an unreadable authoritative base refuses this hand-off and keeps the green for one read retry.
+    // Sampled after the read, before any answer: lost ownership wins over an unreadable,
+    // unchanged or moved first read (a stale owner never asks for a repair).
+    const lostAfterFirst = lost();
+    if (lostAfterFirst) return lostAfterFirst;
+    if (!freshBase || !isValidSha(freshBase)) return { unreadableMain: 'first-read' };
+    if (freshBase !== record.baseSha) {
+      if (wasUnhealthy || requireCurrentBase) return null;
+      const stackedCandidate = await this.prepareStackedMergeCandidate(record, hold);
+      return lost() ?? (stackedCandidate ? { stackedCandidate } : null);
+    }
+    const stableBase = await this.seams.baseHead('main').catch(() => null); // @silent-fallback-ok: a failed second read cannot establish a stable current-base proof; it is kept for one read retry.
+    const lostAfter = lost();
+    if (lostAfter) return lostAfter;
+    if (stableBase === null || !isValidSha(stableBase)) return { unreadableMain: 'stability-read' };
+    if (stableBase !== freshBase) return null; // a proven moved main: the stale-base repair
+    const healthAfter = this.health.snapshot();
+    if (wasUnhealthy || healthAfter.state !== 'healthy' || healthAfter.redHead !== null) {
+      return { unhealthyMain: wasUnhealthy ? healthBefore.state : healthAfter.state };
+    }
+    return { currentBaseProof: { expectedBaseSha: freshBase, generation: this.mainCreditGeneration,
+      leaseEpoch: lease.epoch, leaseHolder: lease.holder } };
+  }
+
+  private async prepareStackedMergeCandidate(record: LocalVerifyRecord, hold: { pr: number; headSha: string; since: number }): Promise<StackedMergeCandidate | null> {
+    if (!this.seams.baseHead
+      || record.baseRefName !== 'main' || record.pr < 1 || record.outcome !== 'success'
+      || record.borrowed || !isValidSha(record.baseSha) || !isValidSha(record.headSha) || !isValidSha(record.mergeTree)
+      || record.verifierVersion !== this.cfg.verifierVersion || record.policyHash !== this.policyHash
+      || record.nodeVersion !== this.cfg.nodeVersion || !hasCompleteGreenGatingLanes(record)) return null;
+    // A stale preview is accepted here ONLY for the exact head an earlier stacked proof promoted on
+    // a stale preview, re-proved from the same stack evidence (memory only: after a restart, strict).
+    const remembered = this.stalePreviewProofs.get(`${record.pr}:${record.headSha}`) ?? null;
+    let staleTried = false;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const lease = this.leaseState();
+      if (this.stopped || this.mergeHold !== hold || !this.health.isHealthy() || this.health.snapshot().redHead !== null || !lease.holds) return null;
+      const freshBase = await this.seams.baseHead('main').catch(() => null); // @silent-fallback-ok: an unreadable base cannot authorize stacked-tree proof.
+      if (!freshBase || !isValidSha(freshBase)) return null;
+      const stacked = freshBase !== record.baseSha;
+      const prospective = stacked ? await this.seams.prospectiveMergeTree?.(record.pr).catch(() => null) ?? null : null; // @silent-fallback-ok: missing prospective-tree evidence refuses the shortcut and falls back to full verification.
+      let stale: StalePreviewEvidence | null = null;
+      if (stacked && !staleTried && remembered && prospective && prospective.parents[0] !== freshBase
+        && remembered.stack.baseHeadSha === record.baseSha && remembered.stack.testedTree === record.mergeTree
+        && this.seams.commitInfo && this.seams.mergedPr) {
+        staleTried = true;
+        const [mainInfo, merged] = await Promise.all([
+          this.seams.commitInfo(freshBase).catch(() => null), // @silent-fallback-ok: an unreadable main gives no stale-preview proof (strict).
+          this.seams.mergedPr(remembered.stack.basePr, freshBase, remembered.stack.baseHeadSha).catch(() => false), // @silent-fallback-ok: an unconfirmed landing gives no stale-preview proof (strict).
+        ]);
+        const sp = await this.proveStalePreview(remembered.stack, freshBase, mainInfo, prospective, merged, 'reoffer');
+        if (sp.kind === 'proven') {
+          const live = await this.seams.prView(record.pr).catch(() => null); // @silent-fallback-ok: an unreadable head gives no proof (strict).
+          if (live && live.headRefOid === record.headSha && live.baseRefName === 'main') stale = sp.evidence;
+        }
+      }
+      const exactProspective = freshBase === record.baseSha || stale !== null || (prospective?.state === 'OPEN' && prospective.baseRefName === 'main'
+        && prospective.baseSha === freshBase && prospective.headSha === record.headSha
+        && prospective.mergeable === 'MERGEABLE' && prospective.parents.length === 2
+        && prospective.parents[0] === freshBase && prospective.parents[1] === record.headSha
+        && prospective.tree === record.mergeTree);
+      if (!exactProspective) {
+        this.audit({ event: 'merge-handoff-stacked-tree-recheck', pr: record.pr, headSha: record.headSha,
+          attempt: attempt + 1, reason: prospective ? 'potential-merge-not-current-or-tree-differs' : 'potential-merge-pending-or-unavailable',
+          expectedBaseSha: freshBase, actualBaseSha: prospective?.baseSha ?? null,
+          expectedHeadSha: record.headSha, actualHeadSha: prospective?.headSha ?? null,
+          testedTree: record.mergeTree, prospectiveTree: prospective?.tree ?? null,
+          potentialMergeCommitSha: prospective?.commitSha ?? null });
+        if (attempt < 2) await new Promise<void>((resolve) => setTimeout(resolve, 250));
+        continue;
+      }
+      let testedBaseTree = '';
+      let expectedBaseTree: string | undefined;
+      if (stacked) {
+        if (!this.seams.commitInfo) return null;
+        const testedBasePromise = this.seams.commitInfo(record.baseSha).catch(() => null); // @silent-fallback-ok: unreadable tested-base metadata rejects stacked proof.
+        const currentBasePromise = this.seams.commitInfo(freshBase).catch(() => null); // @silent-fallback-ok: unreadable current-base metadata rejects stacked proof.
+        const [testedBase, currentBase] = await Promise.all([testedBasePromise, currentBasePromise]);
+        if (!testedBase?.tree || !currentBase?.tree || testedBase.tree !== currentBase.tree) {
+          this.audit({ event: 'merge-handoff-stacked-tree-declined', pr: record.pr, headSha: record.headSha,
+            reason: 'tested-base-tree-differs', testedBaseSha: record.baseSha, testedBaseTree: testedBase?.tree ?? null,
+            currentBaseSha: freshBase, currentBaseTree: currentBase?.tree ?? null });
+          return null;
+        }
+        testedBaseTree = testedBase.tree;
+        expectedBaseTree = currentBase.tree;
+      }
+      const stableBase = await this.seams.baseHead('main').catch(() => null); // @silent-fallback-ok: a failed stability read declines proof and requests a fresh full verification.
+      const afterLease = this.leaseState();
+      if (stableBase !== freshBase || this.mergeHold !== hold || !this.health.isHealthy() || this.health.snapshot().redHead !== null
+        || !afterLease.holds || afterLease.epoch !== lease.epoch || afterLease.holder !== lease.holder
+        || (stale !== null && !this.stalePreviewOn())) {
+        if (attempt < 2) await new Promise<void>((resolve) => setTimeout(resolve, 250));
+        continue;
+      }
+      return { pr: record.pr, headSha: record.headSha, recordBaseSha: record.baseSha,
+        testedTree: record.mergeTree, testedBaseTree, expectedBaseSha: freshBase,
+        ...(expectedBaseTree ? { expectedBaseTree } : {}), potentialMergeCommitSha: prospective?.commitSha ?? '',
+        preparedAt: this.now(), generation: this.mainCreditGeneration, leaseEpoch: lease.epoch, leaseHolder: lease.holder,
+        ...(stale ? { stalePreview: stale } : {}) };
+    }
+    return null;
+  }
+
+  // ---- stacked start (POST /local-verify `stackOnPr`) ----
+  //
+  // One dependent PR may start while its ONE base PR is still being verified on another lane.
+  // The dependent's queue entry carries the pins (QueueEntry.stack) and is verified with the
+  // pinned base PR head as its base, here or on a peer (the signed peer request carries the same
+  // pins). Its green never enters complete(): it is written to its own durable store
+  // (stacked-provisional.json) and stays out of the journal, the record index, the execution
+  // cache, `onRecord` (status projection) and the merge line until a fresh read proves the named
+  // base PR merged, the current main tree is the base's verified tree, and GitHub's prospective
+  // merge of the pinned dependent head onto that exact main is the tree the dependent tested.
+  // Only that proof calls complete(). A red, an error, a pin change or any failed proof discards
+  // the stacked evidence and requests an ordinary verify of the dependent.
+
+  /**
+   * Admit `pr` stacked on `basePr`. Exactly one base; no chains (the base may not itself be
+   * stacked, queued, running or provisional, and nothing may already stack on `pr`); the base must
+   * be running here or reserved by a peer right now; both heads and live main are pinned now.
+   * Never reuses a record or a cached result, and never converts an ordinary dependent entry.
+   */
+  async requestStacked(pr: number, basePr: number): Promise<RequestResult> {
+    if (!isValidPr(pr) || !isValidPr(basePr) || pr === basePr) return { ok: false, code: 'stack-invalid' };
+    if (this.cfg.peerOnly) return { ok: false, code: 'peer-only' };
+    if (this.stopped) return { ok: false, code: 'stopping' };
+    if (this.restoring) await this.restoring.catch(() => undefined); // @silent-fallback-ok: a failed restore still lets the request read live state.
+    const refuse = (code: Extract<RequestResult, { ok: false }>['code'], reason: string, extra: Record<string, unknown> = {}): RequestResult => {
+      this.audit({ event: 'stacked-start-refused', pr, basePr, reason, ...extra });
+      return { ok: false, code };
+    };
+    // A chain: the base is itself a dependent (its intent stays while queued, running or provisional), or something stacks on `pr`.
+    const nested = (): boolean => [...this.stackIntents.values()].some((i) => i.pr === basePr || i.basePr === pr)
+      || this.queue.some((e) => e.pr === basePr && !!e.stack) || (!!this.inFlight && this.inFlight.entry.pr === basePr && !!this.inFlight.entry.stack);
+    if (nested()) return refuse('stack-nested', 'nested');
+    const prior = [...this.stackIntents.values()].find((i) => i.pr === pr) ?? null;
+    if (prior && prior.basePr !== basePr) return refuse('stack-invalid', 'second-base');
+    if (prior) {
+      // The same pair again: answer the one open stack, never a second entry or run. The live
+      // dependent head first: a head pushed since has no stacked run and is never answered as covered.
+      const live = await this.seams.prView(pr).catch(() => null); // @silent-fallback-ok: an unreadable dependent is refused on the next line.
+      if (!live || !isValidSha(live.headRefOid)) return { ok: false, code: 'pr-unreadable' };
+      const key = `${prior.pr}:${prior.headSha}`;
+      // Re-read after the await: a stack that ended meanwhile is no longer answered (admission below decides).
+      if (this.stackIntents.get(key) === prior) {
+        if (live.headRefOid !== prior.headSha) {
+          this.audit({ event: 'stacked-start-repeat-new-head', pr, basePr, stackedHead: prior.headSha, liveHead: live.headRefOid });
+          if (this.stackProvisional.has(key)) {
+            // The held green is for a head that is gone: end that stack and owe the live head an ordinary verify.
+            this.oweStackFallback(pr, prior.headSha, 'dependent-head-moved');
+            return (await this.settleStackFallback(pr)) ?? { ok: false, code: this.stopped ? 'stopping' : 'pr-unreadable' };
+          }
+          // Queued or running for the old head: the ordinary path replaces that entry (ending its stack) and answers for the live head.
+          return this.request(pr, { explicit: true });
+        }
+        if (this.stackProvisional.has(key)) return { ok: true, status: 'stacked-pending' };
+        const f = this.inFlight;
+        if (f && !f.cancelled && f.entry.pr === pr && f.entry.stack) return { ok: true, status: 'in-flight' };
+        const idx = this.queue.findIndex((e) => e.pr === pr && !!e.stack);
+        if (idx >= 0) return { ok: true, status: 'already-queued', position: idx };
+        this.dropStackIntent(key, 'stale-intent');
+      }
+    }
+    // An ordinary entry of the dependent is never re-bound to a stack (its binding is its own attempt).
+    const ordinaryActive = (): boolean => (!!this.inFlight && !this.inFlight.cancelled && this.inFlight.entry.kind !== 'main' && this.inFlight.entry.pr === pr)
+      || this.queue.some((e) => e.kind !== 'main' && e.pr === pr);
+    if (ordinaryActive()) return refuse('stack-dependent-active', 'dependent-active');
+    if (this.operatorHeld(pr)) return { ok: false, code: 'held' };
+    const activeBase = (): QueueEntry | null => {
+      const where = this.operatorRunning(basePr);
+      const e = where === 'here' ? this.inFlight?.entry ?? null
+        : where === 'peer' ? this.queue.find((q) => q.kind !== 'main' && q.pr === basePr && !!q.remote) ?? null : null;
+      return e && e.baseRefName === 'main' && !e.stack ? e : null;
+    };
+    if (!activeBase()) return refuse('stack-base-not-active', 'base-not-active');
+    const [baseView, depView, depOpen] = await Promise.all([
+      this.seams.prView(basePr).catch(() => null), // @silent-fallback-ok: an unreadable base refuses the stack.
+      this.seams.prView(pr).catch(() => null), // @silent-fallback-ok: an unreadable dependent refuses the stack.
+      this.seams.isPrOpen(pr).catch(() => null), // @silent-fallback-ok: unknown is re-asked at start.
+    ]);
+    if (!baseView || !depView) return { ok: false, code: 'pr-unreadable' };
+    if (depOpen === false) return refuse('pr-closed', 'dependent-closed');
+    if (!checkEligibility(depView, this.logins()).eligible) return refuse('untrusted-head', 'untrusted-head');
+    if (depView.baseRefName !== 'main' || baseView.baseRefName !== 'main' || !isValidSha(depView.headRefOid) || depView.headRefOid === baseView.headRefOid) {
+      return refuse('stack-invalid', 'not-a-main-pair');
+    }
+    // Live refs/heads/main, never the PR's baseRefOid (the stale field #4597 fixed).
+    const liveMain = this.seams.baseHead ? await this.seams.baseHead('main').catch(() => null) : baseView.baseRefOid; // @silent-fallback-ok: unreadable main refuses below.
+    if (!isValidSha(liveMain)) return { ok: false, code: 'pr-unreadable' };
+    const runningBase = activeBase();
+    if (!runningBase) return refuse('stack-base-not-active', 'base-not-active');
+    const runningAttempt = runningBase.remote?.attemptId;
+    if (baseView.headRefOid !== runningBase.headSha) return refuse('stack-base-moved', 'base-head-moved', { running: runningBase.headSha, current: baseView.headRefOid });
+    // The base head must contain current main, or the union run misses main's newer commits.
+    // Unknown (the object is not in the local clone) admits with an audit: the exact-tree proof
+    // still refuses any green that is not the union of main, the base and the dependent.
+    const contains = this.seams.isAncestor ? await this.seams.isAncestor(liveMain, runningBase.headSha).catch(() => null) : null; // @silent-fallback-ok: unknown is audited; the tree proof still decides.
+    if (contains === false) return refuse('stack-base-behind-main', 'base-behind-main', { liveMain, baseHeadSha: runningBase.headSha });
+    // The dependent head must contain the base head: the stacked child refuses to classify a union
+    // without it, so such a run spends a full lane and can never be credited. Unknown admits (audited below).
+    const onBase = this.seams.isAncestor ? await this.seams.isAncestor(runningBase.headSha, depView.headRefOid).catch(() => null) : null; // @silent-fallback-ok: unknown is audited; the child and the tree proof still decide.
+    if (onBase === false) return refuse('stack-dependent-not-on-base', 'dependent-not-on-base', { baseHeadSha: runningBase.headSha, headSha: depView.headRefOid });
+    // Re-read after the awaits: still running, unpushed, not nested, not busy as an ordinary verify.
+    const base = activeBase();
+    if (!base || base.headSha !== runningBase.headSha) return refuse('stack-base-not-active', 'base-not-active');
+    if (nested()) return refuse('stack-nested', 'nested');
+    if (ordinaryActive()) return refuse('stack-dependent-active', 'dependent-active');
+    if ([...this.stackIntents.values()].some((i) => i.pr === pr)) return refuse('stack-invalid', 'concurrent-request');
+    if (this.stackIntents.size >= STACKED_START_LIMITS.maxIntents || this.prQueueLength() >= this.queueCap()) return refuse('queue-full', 'queue-full');
+    if (contains === null || onBase === null) this.audit({ event: 'stacked-start-ancestry-unknown', pr, basePr, liveMain, baseHeadSha: base.headSha, mainInBase: contains, baseInDependent: onBase });
+    const headSha = depView.headRefOid;
+    const key = `${pr}:${headSha}`;
+    const intent: StackIntent = { pr, headSha, basePr, baseHeadSha: base.headSha, observedMainSha: liveMain, at: this.now() };
+    // Durable BEFORE admission, so a restart never finds a stacked entry without its stack.
+    // The PR is stacked again: an ordinary verify still owed to it leaves the file in the same write.
+    const owedBefore = this.stackFallbackOwed.get(pr);
+    this.stackIntents.set(key, intent);
+    this.stackFallbackOwed.delete(pr);
+    if (!this.persistStackIntents()) {
+      this.stackIntents.delete(key);
+      if (owedBefore) this.stackFallbackOwed.set(pr, owedBefore);
+      return { ok: false, code: 'stack-state-unwritable' };
+    }
+    const entry: QueueEntry = {
+      id: crypto.randomBytes(6).toString('hex'), pr, headSha, baseSha: base.headSha, baseRefName: 'main',
+      firstQueuedAt: this.now(), attempts: 0, errorRetries: 0, starvedRaised: false, priority: prPriority(depView),
+      // 0: the pins and live main are re-read at the actual start (checkStackPinsAtStart).
+      baseResolvedAt: 0, files: viewFiles(depView), text: prMatchText(depView.title, depView.body),
+      stack: { basePr, baseHeadSha: base.headSha, observedMainSha: liveMain },
+    };
+    if (base === runningBase && runningAttempt
+      && runningAttempt === base.remote?.attemptId) {
+      this.parallelStackAttempts.set(entry, runningAttempt);
+    }
+    this.queue.push(entry);
+    this.firstPartGroups.assign(pr);
+    this.audit({ event: 'stacked-start-admitted', pr, headSha, basePr, baseHeadSha: base.headSha, observedMainSha: liveMain });
+    const position = this.queue.indexOf(entry);
+    this.pump();
+    return { ok: true, status: 'queued', position };
+  }
+
+  /**
+   * The actual start of a stacked entry (local start and peer send): the base head, the dependent
+   * head and live main must still be the pinned ones. Any change or unreadable read ends the stack
+   * and the dependent gets an ordinary verify; a closed dependent leaves the queue.
+   */
+  private async checkStackPinsAtStart(entry: QueueEntry): Promise<void> {
+    const st = entry.stack!;
+    const [main, baseView, depView, depOpen] = await Promise.all([
+      this.seams.baseHead ? this.seams.baseHead('main').catch(() => null) : Promise.resolve(null), // @silent-fallback-ok: unreadable main unstacks below.
+      this.seams.prView(st.basePr).catch(() => null), // @silent-fallback-ok: an unreadable base unstacks below.
+      this.seams.prView(entry.pr).catch(() => null), // @silent-fallback-ok: an unreadable dependent unstacks below.
+      this.seams.isPrOpen(entry.pr).catch(() => null), // @silent-fallback-ok: unknown keeps the entry; the pins decide.
+    ]);
+    if (this.stopped || !entry.stack || !this.queue.includes(entry) || entry.remote) return;
+    if (depOpen === false) {
+      this.queue.splice(this.queue.indexOf(entry), 1);
+      this.audit({ event: 'dequeued', pr: entry.pr, reason: 'closed', headSha: entry.headSha });
+      this.operatorOnClosed(entry.pr);
+      this.dropStackIntent(`${entry.pr}:${entry.headSha}`, 'dependent-closed');
+      this.persistQueue();
+      return;
+    }
+    const why = !isValidSha(main) ? 'main-unreadable' : main !== st.observedMainSha ? 'main-moved'
+      : !baseView || baseView.headRefOid !== st.baseHeadSha || baseView.baseRefName !== 'main' ? 'base-head-moved-or-unreadable'
+        : !depView || depView.headRefOid !== entry.headSha || depView.baseRefName !== 'main' ? 'dependent-head-moved-or-unreadable'
+          : this.stackBasePinProblem(st);
+    if (why) { this.unstackEntry(entry, why); return; }
+    entry.baseResolvedAt = this.now();
+    this.audit({ event: 'stacked-start-pins-checked', pr: entry.pr, headSha: entry.headSha, basePr: st.basePr, baseHeadSha: st.baseHeadSha, main });
+  }
+
+  /** A queued stacked entry whose pins no longer hold: it leaves the queue and an ordinary verify is requested. */
+  private unstackEntry(entry: QueueEntry, reason: string): void {
+    const i = this.queue.indexOf(entry);
+    if (i >= 0) this.queue.splice(i, 1);
+    if (entry.remote) this.abandonRemote(entry, `stack-ended:${reason}`, { failure: false, cancel: true });
+    this.persistQueue();
+    this.stackFallback(entry.pr, entry.headSha, reason);
+  }
+
+  /**
+   * The one finish path of a stacked run (local child or signed peer import), used INSTEAD of
+   * complete(). Only an exact green (the pinned dependent head, tested on the pinned base head;
+   * for a peer, the signed pin equal to the entry's) is held, durably, in the provisional store.
+   * Anything else discards the stacked evidence: a red can come from the base change, so it is
+   * never published as an ordinary record of the dependent.
+   */
+  private stackFinish(entry: QueueEntry, record: LocalVerifyRecord | null, source: 'run' | 'peer',
+    signedImport?: { res: Extract<PeerResult, { state: 'done' }>; m: RemoteMarker }): void {
+    const st = entry.stack!;
+    const key = `${entry.pr}:${entry.headSha}`;
+    const intent = this.stackIntents.get(key);
+    const why = !intent || intent.basePr !== st.basePr || intent.baseHeadSha !== st.baseHeadSha ? 'stack-intent-missing'
+      : !record ? 'stacked-run-no-record'
+        : !validateRecord(record).ok || record.repo !== this.cfg.repo ? 'stacked-record-invalid'
+          : record.pr !== entry.pr || record.headSha !== entry.headSha || record.baseSha !== st.baseHeadSha || record.baseRefName !== 'main' || record.kind !== undefined ? 'actual-base-mismatch'
+            : source === 'peer' && (!signedImport || signedImport.res.record !== record) ? 'peer-pin-mismatch'
+              : source === 'peer' ? stackImportProblem(entry, signedImport!.m, record) ?? (record.outcome !== 'success' ? `stacked-run-${record.outcome}` : null)
+              : record.outcome !== 'success' ? `stacked-run-${record.outcome}` : null;
+    if (why || !record) { this.stackNonGreen(entry, why ?? 'stacked-run-no-record'); return; }
+    const prov: StackProvisional = { record, source, ...(signedImport ? { signedImport } : {}), at: this.now(), prospectivePending: 0, proving: false };
+    this.stackProvisional.set(key, prov);
+    if (!this.persistStackProvisional()) {
+      this.stackProvisional.delete(key);
+      this.stackNonGreen(entry, 'provisional-unwritable');
+      return;
+    }
+    this.audit({ event: 'stacked-start-provisional', pr: record.pr, headSha: record.headSha, baseSha: record.baseSha,
+      basePr: st.basePr, baseHeadSha: st.baseHeadSha, mergeTree: record.mergeTree, source });
+  }
+
+  /** A stacked run that did not give an exact green: its evidence is discarded, never recorded; the dependent gets an ordinary verify. */
+  private stackNonGreen(entry: QueueEntry, reason: string): void {
+    this.audit({ event: 'stacked-start-discarded', pr: entry.pr, headSha: entry.headSha, basePr: entry.stack?.basePr ?? null, reason });
+    this.stackFallback(entry.pr, entry.headSha, reason);
+  }
+
+  /** A stacked entry whose pins were not re-checked within STACK_PIN_CHECK_FRESH_MS re-reads them before it starts or is sent. */
+  private stackPinsStale(e: QueueEntry): boolean {
+    return !!e.stack && !(this.now() - (e.baseResolvedAt ?? 0) < STACK_PIN_CHECK_FRESH_MS);
+  }
+
+  /** The dependent's pinned head is queued here as a stacked entry, reserved by a peer, or running here. */
+  private stackDependentPending(intent: StackIntent): boolean {
+    // Only an entry that carries THIS binding: an ordinary entry for the same head is not the stacked attempt.
+    const bound = (e: QueueEntry): boolean => e.kind !== 'main' && e.pr === intent.pr && e.headSha === intent.headSha
+      && e.stack?.basePr === intent.basePr && e.stack.baseHeadSha === intent.baseHeadSha;
+    const f = this.inFlight;
+    if (f && !f.cancelled && bound(f.entry)) return true;
+    return this.queue.some(bound);
+  }
+
+  /**
+   * At start: the base must still be running at its pinned head (here or on a peer), or already
+   * have its own green record at that head. A red base, or a base whose run vanished, unstacks.
+   */
+  private stackBasePinProblem(s: QueueStack): string | null {
+    const baseRecord = this.index.get(recordKey(this.cfg.repo, s.basePr, s.baseHeadSha, 'main'));
+    if (baseRecord) return baseRecord.outcome === 'success' ? null : 'base-not-green';
+    if (this.stackBaseGreen(s.basePr, s.baseHeadSha)) return null; // green retained on an intent (merged since)
+    return this.stackBaseActive(s) ? null : 'base-not-active';
+  }
+
+  /** A record that counts as the base's exact green at the pinned head, under the current verifier and policy. */
+  private isExactBaseGreen(r: LocalVerifyRecord | undefined, basePr: number, baseHeadSha: string): r is LocalVerifyRecord {
+    return !!r && r.repo === this.cfg.repo && r.pr === basePr && r.headSha === baseHeadSha && r.baseRefName === 'main' && r.kind === undefined
+      && r.outcome === 'success' && isValidSha(r.mergeTree) && r.verifierVersion === this.cfg.verifierVersion && r.policyHash === this.policyHash;
+  }
+
+  /**
+   * Retain the base's exact green on every open intent stacked on it, durably, BEFORE anything can
+   * merge it (called from complete() before the merge offer, and from stackBaseGreen on an index hit).
+   * The latest accepted exact green wins: a copy whose main, tested tree, verifier or policy differs
+   * is replaced. A copy counts as held only once it is on disk: if the write fails, the intents keep
+   * what the file has, so the next call retries.
+   */
+  private retainStackBaseGreen(r: LocalVerifyRecord): void {
+    const prev = new Map<StackIntent, StackBaseGreen | undefined>();
+    for (const i of this.stackIntents.values()) {
+      if (!this.isExactBaseGreen(r, i.basePr, i.baseHeadSha)) continue;
+      const g = i.baseGreen;
+      if (g && g.testedBaseSha === r.baseSha && g.mergeTree === r.mergeTree && g.verifierVersion === r.verifierVersion && g.policyHash === r.policyHash) continue;
+      prev.set(i, g);
+      i.baseGreen = { attemptId: r.attempt?.id ?? null, testedBaseSha: r.baseSha, mergeTree: r.mergeTree, verifierVersion: r.verifierVersion,
+        policyHash: r.policyHash, finishedAt: r.finishedAt };
+    }
+    if (prev.size === 0) return;
+    if (this.persistStackIntents()) {
+      this.audit({ event: 'stacked-start-base-green-retained', basePr: r.pr, baseHeadSha: r.headSha, attemptId: r.attempt?.id ?? null,
+        replaced: [...prev.values()].filter(Boolean).length });
+      return;
+    }
+    // Not on disk: undo, so memory never claims a copy a restart would not have (the next call retries).
+    for (const [i, g] of prev) { if (g) i.baseGreen = g; else delete i.baseGreen; }
+  }
+
+  /**
+   * The base's exact green at its pinned head: the index (open PR) first, else the copy retained on
+   * an intent (the base merged and a restart dropped it from the index). null = no proof; the
+   * caller falls back to an ordinary verify, never promotes.
+   */
+  private stackBaseGreen(basePr: number, baseHeadSha: string): { outcome: 'success'; mergeTree: string } | null {
+    const r = this.index.get(recordKey(this.cfg.repo, basePr, baseHeadSha, 'main'));
+    if (r) {
+      if (!this.isExactBaseGreen(r, basePr, baseHeadSha)) return null;
+      this.retainStackBaseGreen(r);
+      return { outcome: 'success', mergeTree: r.mergeTree };
+    }
+    for (const i of this.stackIntents.values()) {
+      const g = i.baseGreen;
+      if (i.basePr === basePr && i.baseHeadSha === baseHeadSha && g && g.verifierVersion === this.cfg.verifierVersion && g.policyHash === this.policyHash) {
+        return { outcome: 'success', mergeTree: g.mergeTree };
+      }
+    }
+    return null;
+  }
+
+  /** The named base is running here or reserved by a peer at exactly its pinned head. */
+  private stackBaseActive(s: QueueStack): boolean {
+    const where = this.operatorRunning(s.basePr);
+    const e = where === 'here' ? this.inFlight?.entry ?? null
+      : where === 'peer' ? this.queue.find((q) => q.kind !== 'main' && q.pr === s.basePr && !!q.remote) ?? null : null;
+    return !!e && e.headSha === s.baseHeadSha;
+  }
+
+  private dropStackIntent(key: string, reason: string): void {
+    const intent = this.stackIntents.get(key);
+    if (this.stackProvisional.delete(key)) this.persistStackProvisional();
+    if (!intent) return;
+    this.stackIntents.delete(key);
+    this.persistStackIntents();
+    this.audit({ event: 'stacked-start-dropped', pr: intent.pr, headSha: intent.headSha, basePr: intent.basePr, reason });
+  }
+
+  /**
+   * End the stack (discarding any provisional green) and request an ordinary verify of the dependent.
+   * The request is OWED, durably, until it is answered: a refusal that a later try can change (one
+   * failed GitHub read, a full queue) is retried by the tick, so the PR always ends stacked or queued.
+   */
+  private stackFallback(pr: number, headSha: string, reason: string): void {
+    this.oweStackFallback(pr, headSha, reason);
+    void this.settleStackFallback(pr);
+  }
+
+  /** The stack ends and the ordinary verify is owed, in ONE file write: a crash never finds the PR with neither. */
+  private oweStackFallback(pr: number, headSha: string, reason: string): void {
+    const key = `${pr}:${headSha}`;
+    const hadIntent = this.stackIntents.has(key);
+    this.stackFallbackOwed.delete(pr); // one row per PR; the newest goes last
+    this.stackFallbackOwed.set(pr, { pr, headSha, reason: reason.slice(0, 120), since: this.now(), tries: 0, nextAt: 0 });
+    while (this.stackFallbackOwed.size > STACKED_START_LIMITS.maxFallbackOwed) {
+      const oldest = this.stackFallbackOwed.keys().next().value as number;
+      const o = this.stackFallbackOwed.get(oldest)!;
+      this.stackFallbackOwed.delete(oldest);
+      this.audit({ event: 'stacked-start-fallback-owed-overflow', pr: o.pr, headSha: o.headSha, reason: o.reason, tries: o.tries });
+    }
+    this.dropStackIntent(key, reason); // persists the intents file, which now carries the owed row
+    if (!hadIntent) this.persistStackIntents();
+    this.audit({ event: 'stacked-start-fallback', pr, headSha, reason });
+  }
+
+  /**
+   * Ask for the owed ordinary verify once. Any accepted answer (queued, already queued, running,
+   * recorded, held as a new stack) or a final refusal (STACK_FALLBACK_FINAL) settles it; anything
+   * else keeps it owed with a doubling wait. null = nothing was asked (none owed, one in flight, stopping).
+   */
+  private async settleStackFallback(pr: number): Promise<RequestResult | null> {
+    const o = this.stackFallbackOwed.get(pr);
+    if (!o || o.busy || this.stopped) return null;
+    o.busy = true;
+    const r = await this.request(pr, { explicit: true }).catch(() => null); // @silent-fallback-ok: audited below as request-error; the row stays owed and the tick retries.
+    o.busy = false;
+    this.audit({ event: 'stacked-start-fallback-requested', pr, headSha: o.headSha, result: r ? (r.ok ? r.status : r.code) : 'request-error', tries: o.tries + 1 });
+    if (this.stackFallbackOwed.get(pr) !== o) return r; // replaced by a newer row, or the PR was stacked again
+    if (r && (r.ok || STACK_FALLBACK_FINAL.has(r.code))) {
+      this.stackFallbackOwed.delete(pr);
+      this.persistStackIntents();
+      return r;
+    }
+    o.tries++;
+    o.nextAt = this.now() + Math.min(STACKED_START_LIMITS.fallbackRetryMs * 2 ** Math.min(o.tries - 1, 10), STACKED_START_LIMITS.fallbackRetryMaxMs);
+    if (o.tries === STACKED_START_LIMITS.fallbackStuckTries) {
+      this.audit({ event: 'stacked-start-fallback-stuck', pr, headSha: o.headSha, reason: o.reason, tries: o.tries, since: new Date(o.since).toISOString() });
+    }
+    return r;
+  }
+
+  private persistStackIntents(): boolean {
+    try {
+      fs.mkdirSync(this.lvStateDir, { recursive: true });
+      const tmp = this.stackIntentsPath + '.tmp';
+      const owed = [...this.stackFallbackOwed.values()].map((o) => ({ pr: o.pr, headSha: o.headSha, reason: o.reason, since: o.since }));
+      fs.writeFileSync(tmp, JSON.stringify({ v: 2, intents: [...this.stackIntents.values()], owed }), { mode: 0o600 }); /* state-registry: local-verify-queue */
+      fs.renameSync(tmp, this.stackIntentsPath);
+      return true;
+    } catch (e) { // @silent-fallback-ok: audited; the caller refuses the stack (stack-state-unwritable).
+      this.audit({ event: 'stacked-start-persist-failed', file: 'intents', detail: e instanceof Error ? e.message : String(e) });
+      return false;
+    }
+  }
+
+  /**
+   * The provisional store, its own file (never journal.jsonl, which rebuildIndex and outside
+   * readers treat as finished runs). A peer item keeps the signed `res` and `m` as received and no
+   * separate record copy: on load, `record` is `res.record` again, the bytes that were signed.
+   */
+  private persistStackProvisional(): boolean {
+    try {
+      fs.mkdirSync(this.lvStateDir, { recursive: true });
+      const items = [...this.stackProvisional.entries()].map(([key, p]) => ({
+        key, source: p.source, at: p.at, prospectivePending: p.prospectivePending,
+        ...(p.signedImport ? { signedImport: p.signedImport } : { record: p.record }),
+      }));
+      const tmp = this.stackProvisionalPath + '.tmp';
+      fs.writeFileSync(tmp, JSON.stringify({ v: 1, items }), { mode: 0o600 }); /* state-registry: local-verify-queue */
+      fs.renameSync(tmp, this.stackProvisionalPath);
+      return true;
+    } catch (e) { // @silent-fallback-ok: audited; the caller discards the stacked green (ordinary verify).
+      this.audit({ event: 'stacked-start-persist-failed', file: 'provisional', detail: e instanceof Error ? e.message : String(e) });
+      return false;
+    }
+  }
+
+  /** Boot: read the open stacks. An unreadable file starts empty (restored stacked entries are then unstacked to ordinary verifies). */
+  private loadStackIntents(): void {
+    let raw: string;
+    try { raw = fs.readFileSync(this.stackIntentsPath, 'utf-8'); } catch { return; } // @silent-fallback-ok: no file = no open stacks.
+    try {
+      const o = JSON.parse(raw) as { v?: unknown; intents?: unknown; owed?: unknown };
+      if (o.v !== 2 || !Array.isArray(o.intents)) throw new Error('shape');
+      // Ordinary verifies still owed from before the restart (a file written before this field has none).
+      for (const w of (Array.isArray(o.owed) ? o.owed : []) as Array<Partial<StackFallbackOwed>>) {
+        if (!w || !isValidPr(w.pr) || !isValidSha(w.headSha) || typeof w.reason !== 'string' || typeof w.since !== 'number') continue;
+        if (this.stackFallbackOwed.size >= STACKED_START_LIMITS.maxFallbackOwed) break;
+        this.stackFallbackOwed.set(w.pr, { pr: w.pr, headSha: w.headSha, reason: w.reason.slice(0, 120), since: w.since, tries: 0, nextAt: 0 });
+      }
+      for (const i of o.intents as Array<Partial<StackIntent>>) {
+        if (!i || !isValidPr(i.pr) || !isValidPr(i.basePr) || i.pr === i.basePr || !isValidSha(i.headSha) || !isValidSha(i.baseHeadSha)
+          || !isValidSha(i.observedMainSha) || typeof i.at !== 'number') continue;
+        if (this.stackIntents.size >= STACKED_START_LIMITS.maxIntents) break;
+        // A malformed base-green copy is dropped (never trusted); the proof then needs the index or falls back.
+        const { baseGreen, ...rest } = i;
+        this.stackIntents.set(`${i.pr}:${i.headSha}`, { ...(rest as StackIntent), ...(isStackBaseGreen(baseGreen) ? { baseGreen } : {}) });
+      }
+    } catch (e) { // @silent-fallback-ok: audited; restored stacked entries without an intent become ordinary verifies.
+      this.audit({ event: 'stacked-start-restore-unreadable', file: 'intents', detail: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
+  /** Boot, after the intents: the durable provisional greens. Each must still match its open stack exactly. */
+  private loadStackProvisional(): void {
+    let raw: string;
+    try { raw = fs.readFileSync(this.stackProvisionalPath, 'utf-8'); } catch { return; } // @silent-fallback-ok: no file = nothing provisional.
+    let dropped = 0;
+    try {
+      const o = JSON.parse(raw) as { v?: unknown; items?: unknown };
+      if (o.v !== 1 || !Array.isArray(o.items)) throw new Error('shape');
+      for (const it of o.items as Array<Record<string, unknown>>) {
+        const key = typeof it?.key === 'string' ? it.key : '';
+        const intent = this.stackIntents.get(key);
+        const source = it?.source === 'peer' ? 'peer' : it?.source === 'run' ? 'run' : null;
+        const signedImport = it?.signedImport as StackProvisional['signedImport'] | undefined;
+        const record = (source === 'peer' ? signedImport?.res?.record : it?.record) as LocalVerifyRecord | undefined;
+        const ok = !!intent && !!source && !!record && validateRecord(record).ok && record.repo === this.cfg.repo
+          && record.outcome === 'success' && record.pr === intent.pr && record.headSha === intent.headSha
+          && record.baseSha === intent.baseHeadSha && record.baseRefName === 'main' && record.kind === undefined
+          && (source === 'run' || (!!signedImport?.m && isRemoteMarker(signedImport.m) && !!signedImport.m.dispatched.stackPin))
+          && typeof it.at === 'number' && Number.isSafeInteger(it.prospectivePending);
+        if (!ok) { dropped++; continue; }
+        this.stackProvisional.set(key, { record: record!, source: source!, ...(signedImport && source === 'peer' ? { signedImport } : {}),
+          at: it.at as number, prospectivePending: it.prospectivePending as number, proving: false });
+      }
+    } catch (e) { // @silent-fallback-ok: audited; those stacks fall back to ordinary verifies at reconcile.
+      this.audit({ event: 'stacked-start-restore-unreadable', file: 'provisional', detail: e instanceof Error ? e.message : String(e) });
+    }
+    if (dropped > 0) this.audit({ event: 'stacked-start-provisional-restore-dropped', dropped });
+  }
+
+  /**
+   * Boot, after the queue is restored. A restored stacked entry without its open stack becomes an
+   * ordinary verify. Per open stack: already promoted (its record is in the journal) → closed; a
+   * durable provisional green → kept and re-proved by the tick (never indexed first); a stacked
+   * entry still queued → kept; otherwise → ordinary verify.
+   */
+  private reconcileStackIntentsAtBoot(): void {
+    for (const e of [...this.queue]) {
+      if (!e.stack) continue;
+      const i = this.stackIntents.get(`${e.pr}:${e.headSha}`);
+      if (!i || i.basePr !== e.stack.basePr || i.baseHeadSha !== e.stack.baseHeadSha || i.observedMainSha !== e.stack.observedMainSha) this.unstackEntry(e, 'restored-without-intent');
+    }
+    for (const [key, intent] of [...this.stackIntents]) {
+      const recorded = this.index.get(recordKey(this.cfg.repo, intent.pr, intent.headSha, 'main'));
+      if (recorded && recorded.baseSha === intent.baseHeadSha) this.dropStackIntent(key, 'already-promoted');
+      else if (this.stackProvisional.has(key)) this.audit({ event: 'stacked-start-provisional-restored', pr: intent.pr, headSha: intent.headSha, basePr: intent.basePr });
+      else if (!this.stackDependentPending(intent)) this.stackFallback(intent.pr, intent.headSha, 'restart-no-provisional');
+    }
+    for (const key of [...this.stackProvisional.keys()]) if (!this.stackIntents.has(key)) this.stackProvisional.delete(key);
+    this.persistStackProvisional();
+    // Ordinary verifies owed from before the restart are asked for now (a row just added above is already in flight).
+    for (const o of [...this.stackFallbackOwed.values()]) {
+      if (o.busy) continue;
+      this.audit({ event: 'stacked-start-fallback-owed-restored', pr: o.pr, headSha: o.headSha, reason: o.reason });
+      void this.settleStackFallback(o.pr);
+    }
+  }
+
+  /** Service tick: drop stacks whose dependent run vanished; try to prove each provisional green. */
+  private async tickStacked(): Promise<void> {
+    for (const [key, intent] of [...this.stackIntents]) {
+      if (this.stopped) return;
+      if (!this.stackProvisional.has(key)) {
+        if (!this.stackDependentPending(intent)) this.dropStackIntent(key, 'dependent-not-pending');
+        continue;
+      }
+      await this.tryPromoteStacked(key);
+    }
+    // Owed ordinary verifies whose wait is over are asked for again (one at a time).
+    for (const o of [...this.stackFallbackOwed.values()]) {
+      if (this.stopped) return;
+      if (this.now() >= o.nextAt) await this.settleStackFallback(o.pr);
+    }
+  }
+
+  private async tryPromoteStacked(key: string): Promise<void> {
+    const intent = this.stackIntents.get(key);
+    const prov = this.stackProvisional.get(key);
+    if (!intent || !prov || prov.proving || this.stopped) return;
+    prov.proving = true;
+    let proof: StackProof;
+    let hold: { pr: number; headSha: string; since: number } | null = null;
+    const pendingBefore = prov.prospectivePending;
+    try {
+      // Cheap reads first, WITHOUT the merge hold: while the base is unmerged nothing else waits on us.
+      const pre = await this.stackPrecheck(intent, prov);
+      if (pre.kind !== 'ready') proof = pre;
+      else {
+        if (this.mergeHold !== null) proof = { kind: 'pending', reason: 'merge-hold-busy' };
+        else {
+          hold = { pr: intent.pr, headSha: intent.headSha, since: this.now() };
+          this.mergeHold = hold;
+          this.writeMergeHold('handoff');
+          proof = await this.stackMergedProof(intent, prov, hold);
+        }
+      }
+    } catch (e) { // @silent-fallback-ok: a proof read error falls back to an ordinary verify.
+      proof = { kind: 'fail', reason: 'proof-read-error' };
+      this.audit({ event: 'stacked-start-proof-error', pr: intent.pr, detail: String(e).slice(0, 160) });
+    } finally {
+      prov.proving = false;
+    }
+    const ownHold = hold !== null && this.mergeHold === hold;
+    if (proof.kind === 'ok' && (!ownHold || this.stopped || this.stackProvisional.get(key) !== prov)) proof = { kind: 'pending', reason: 'hold-lost' };
+    if (proof.kind !== 'ok' && ownHold) { this.mergeHold = null; this.clearMergeHold(); }
+    if (proof.kind === 'pending') {
+      if (prov.prospectivePending !== pendingBefore) this.persistStackProvisional(); // the bounded wait survives a restart
+      if (prov.lastPending !== proof.reason) {
+        prov.lastPending = proof.reason;
+        this.audit({ event: 'stacked-start-pending', pr: intent.pr, headSha: intent.headSha, basePr: intent.basePr, reason: proof.reason });
+      }
+      return;
+    }
+    if (proof.kind === 'fail') {
+      if (this.stackProvisional.get(key) === prov) this.stackFallback(intent.pr, intent.headSha, proof.reason);
+      return;
+    }
+    const candidate = proof.candidate;
+    this.stackedCandidatesByLandingKey.set(key, candidate);
+    while (this.stackedCandidatesByLandingKey.size > 50) {
+      this.stackedCandidatesByLandingKey.delete(this.stackedCandidatesByLandingKey.keys().next().value as string);
+    }
+    this.audit({ event: 'stacked-start-proven', pr: intent.pr, headSha: intent.headSha, basePr: intent.basePr,
+      baseHeadSha: intent.baseHeadSha, testedBaseSha: prov.record.baseSha, currentMainSha: candidate.expectedBaseSha,
+      mainTree: candidate.expectedBaseTree, testedTree: candidate.testedTree, potentialMergeCommitSha: candidate.potentialMergeCommitSha,
+      ...(candidate.stalePreview ? { stalePreview: candidate.stalePreview, provisionalAgeMs: this.now() - prov.at, pendingReads: prov.prospectivePending } : {}) });
+    if (candidate.stalePreview) {
+      const sp = candidate.stalePreview;
+      this.rememberStalePreviewProof(key, { pr: intent.pr, headSha: intent.headSha, testedTree: candidate.testedTree, basePr: sp.basePr,
+        baseHeadSha: sp.baseHeadSha, observedMainSha: sp.observedMainSha, baseVerifiedTree: sp.baseVerifiedTree }, candidate.expectedBaseSha);
+    }
+    // Only now does the record reach complete(): the journal, the index, the execution cache,
+    // onRecord and the merge line. The exact provisional object (for a peer, the signed one) goes in.
+    const rec = this.complete(prov.record, prov.source, null, prov.signedImport, { hold: hold!, candidate });
+    // After complete(): a crash in between finds the record journaled and closes the stack at boot.
+    if (rec) this.dropStackIntent(key, 'proven');
+    else {
+      // complete() refused the record: nothing was published, so the dependent gets an ordinary verify (never just dropped).
+      if (this.mergeHold === hold) { this.mergeHold = null; this.clearMergeHold(); }
+      this.stackFallback(intent.pr, intent.headSha, 'promotion-refused');
+    }
+    this.pump();
+  }
+
+  /**
+   * A peer provisional's signed evidence, checked again before promotion (the saved file was only
+   * shape-checked at load): every pin field in the signed request's marker against the open intent,
+   * the record against the pinned heads and this attempt, the saved signed bytes against the record
+   * that will be promoted, and the peer's signature with the CURRENT pinned-key lookup at this
+   * machine's time (a revoked or rotated key, a changed receipt or a missing lookup all fail, and
+   * the stack falls back to an ordinary verify). null = the evidence holds; a local run has none.
+   */
+  private stackSignedEvidenceProblem(intent: StackIntent, prov: StackProvisional): string | null {
+    if (prov.source !== 'peer') return null;
+    const si = prov.signedImport;
+    if (!si || !isRemoteMarker(si.m) || si.res?.state !== 'done' || si.res.record !== prov.record) return 'signed-evidence-missing';
+    const { res, m } = si;
+    const pinWhy = stackImportProblem({ headSha: intent.headSha, stack: { basePr: intent.basePr, baseHeadSha: intent.baseHeadSha, observedMainSha: intent.observedMainSha } }, m, res.record);
+    if (pinWhy) return pinWhy;
+    if (m.dispatched.pr !== intent.pr || m.dispatched.baseRefName !== 'main' || res.record.pr !== intent.pr) return 'stack-pin-mismatch';
+    const a = res.record.attempt;
+    if (!a || a.id !== m.attemptId || a.coordinatorMachineId !== this.cfg.machineId) return 'signed-attempt-mismatch';
+    // The bytes the signature covers must be the record that is promoted.
+    if (res.raw && JSON.stringify(res.raw.record) !== JSON.stringify(res.record)) return 'signed-record-changed';
+    if (!this.peerKeyLookupFactory) return 'signed-evidence-lookup-unavailable'; // not wired yet: the precheck waits (bounded by provisionalMaxMs)
+    const unverified = this.peerResultUnverified(res, m, m.machineId);
+    return unverified ? `signed-evidence-${unverified}` : null;
+  }
+
+  /** Proof part 1, no hold: exact green record, both heads still pinned, and the base PR closed. */
+  private async stackPrecheck(intent: StackIntent, prov: StackProvisional): Promise<Exclude<StackProof, { kind: 'ok' }> | { kind: 'ready' }> {
+    const rec = prov.record;
+    if (rec.baseRefName !== 'main' || rec.outcome !== 'success' || rec.borrowed || !isValidSha(rec.mergeTree)
+      || rec.verifierVersion !== this.cfg.verifierVersion || rec.policyHash !== this.policyHash
+      || rec.nodeVersion !== this.cfg.nodeVersion || !hasCompleteGreenGatingLanes(rec)) return { kind: 'fail', reason: 'record-not-exact-green' };
+    if (!this.seams.baseHead || !this.seams.mergedPr || !this.seams.commitInfo || !this.seams.prospectiveMergeTree) return { kind: 'fail', reason: 'proof-seams-missing' };
+    if (this.now() - prov.at >= STACKED_START_LIMITS.provisionalMaxMs) return { kind: 'fail', reason: 'provisional-expired' };
+    const evidenceWhy = this.stackSignedEvidenceProblem(intent, prov);
+    if (evidenceWhy === 'signed-evidence-lookup-unavailable') return { kind: 'pending', reason: evidenceWhy };
+    if (evidenceWhy) {
+      this.audit({ event: 'stacked-start-evidence-refused', pr: intent.pr, headSha: intent.headSha, reason: evidenceWhy });
+      return { kind: 'fail', reason: evidenceWhy };
+    }
+    const [depView, baseView, baseOpen] = await Promise.all([
+      this.seams.prView(intent.pr).catch(() => null), // @silent-fallback-ok: an unreadable dependent fails the proof.
+      this.seams.prView(intent.basePr).catch(() => null), // @silent-fallback-ok: an unreadable base fails the proof.
+      this.seams.isPrOpen(intent.basePr).catch(() => null), // @silent-fallback-ok: an unknown base state fails the proof.
+    ]);
+    if (!depView || depView.headRefOid !== intent.headSha || depView.baseRefName !== 'main') return { kind: 'fail', reason: 'dependent-head-moved-or-unreadable' };
+    if (!baseView || baseView.headRefOid !== intent.baseHeadSha) return { kind: 'fail', reason: 'base-head-moved-or-unreadable' };
+    const indexed = this.index.get(recordKey(this.cfg.repo, intent.basePr, intent.baseHeadSha, 'main')) ?? null;
+    if (indexed && indexed.outcome === 'failure') return { kind: 'fail', reason: 'base-red' };
+    if (baseOpen === null) return { kind: 'fail', reason: 'base-state-unreadable' };
+    if (baseOpen) return { kind: 'pending', reason: 'base-not-merged' };
+    // The index first, else the exact green retained on the intent (rebuildIndex skips a merged base).
+    const baseGreen = this.stackBaseGreen(intent.basePr, intent.baseHeadSha);
+    if (!baseGreen) return { kind: 'fail', reason: 'base-not-verified-green' };
+    if (!this.health.isHealthy() || this.health.snapshot().redHead !== null) return { kind: 'pending', reason: 'main-not-healthy' };
+    if (!this.leaseState().holds) return { kind: 'pending', reason: 'lease-not-held' };
+    return { kind: 'ready' };
+  }
+
+  /**
+   * Proof part 2, under the merge hold: fresh confirmation that THIS base PR at its pinned head
+   * is the commit at live main, live main's tree is the base's verified tree, GitHub's prospective
+   * merge of the pinned dependent head onto that exact main is the dependent's tested tree, and
+   * live main, the lease and main health did not move during the reads.
+   */
+  private async stackMergedProof(intent: StackIntent, prov: StackProvisional, hold: { pr: number; headSha: string; since: number }): Promise<StackProof> {
+    const rec = prov.record;
+    const baseRecord = this.stackBaseGreen(intent.basePr, intent.baseHeadSha);
+    if (!baseRecord) return { kind: 'fail', reason: 'base-not-verified-green' };
+    const lease = this.leaseState();
+    if (!lease.holds) return { kind: 'pending', reason: 'lease-not-held' };
+    const main = await this.seams.baseHead!('main').catch(() => null); // @silent-fallback-ok: unreadable main fails the proof.
+    if (!main || !isValidSha(main)) return { kind: 'fail', reason: 'main-unreadable' };
+    const merged = await this.seams.mergedPr!(intent.basePr, main, intent.baseHeadSha).catch(() => false); // @silent-fallback-ok: an unconfirmed merge fails the proof.
+    if (!merged) return { kind: 'fail', reason: 'base-merge-not-confirmed-at-main' };
+    const mainInfo = await this.seams.commitInfo!(main).catch(() => null); // @silent-fallback-ok: an unreadable main tree fails the proof.
+    if (!mainInfo?.tree || mainInfo.tree !== baseRecord.mergeTree) {
+      this.audit({ event: 'stacked-start-main-tree-differs', pr: intent.pr, basePr: intent.basePr, main, mainTree: mainInfo?.tree ?? null, baseVerifiedTree: baseRecord.mergeTree });
+      return { kind: 'fail', reason: 'main-tree-differs' };
+    }
+    const p = await this.seams.prospectiveMergeTree!(intent.pr).catch(() => null); // @silent-fallback-ok: missing evidence waits (bounded), then falls back.
+    // The hard check is the preview's actual first parent against the live main read above, never
+    // the PR row's baseRefOid (which can lag): a stale preview is waited out, never promoted.
+    const computed = !!p && p.state === 'OPEN' && p.baseRefName === 'main' && p.headSha === intent.headSha
+      && p.mergeable === 'MERGEABLE' && p.parents.length === 2 && p.parents[0] === main && p.parents[1] === intent.headSha;
+    if (p && !computed && p.parents[0] !== main) this.audit({ event: 'stacked-start-preview-stale', pr: intent.pr, previewFirstParent: p.parents[0] ?? null, prBaseRefOid: p.baseSha, liveMain: main });
+    // One read of the bounded wait (STACKED_START_LIMITS.prospectivePendingMax): the tenth falls back to an ordinary verify.
+    const pendingRead = (): StackProof => {
+      prov.prospectivePending++;
+      if (prov.prospectivePending < STACKED_START_LIMITS.prospectivePendingMax) return { kind: 'pending', reason: 'prospective-merge-not-ready' };
+      if (prov.lastStaleRefusal) {
+        this.stalePreviewStats.fallbacksAfterStale++;
+        this.audit({ event: 'stacked-start-stale-preview-fallback', pr: intent.pr, headSha: intent.headSha, basePr: intent.basePr,
+          lastRefusal: prov.lastStaleRefusal, reads: prov.prospectivePending, provisionalAgeMs: this.now() - prov.at, liveMain: main });
+      }
+      return { kind: 'fail', reason: 'prospective-merge-unavailable' };
+    };
+    // The narrow exception (docs/specs/local-verify-stale-preview-proof.md): a preview whose ONLY
+    // defect is its first parent, proved by an independent merge on exact live main. Off unless set.
+    let stale: StalePreviewEvidence | null = null;
+    const stack: StalePreviewStack = { pr: intent.pr, headSha: intent.headSha, testedTree: rec.mergeTree, basePr: intent.basePr,
+      baseHeadSha: intent.baseHeadSha, observedMainSha: intent.observedMainSha, baseVerifiedTree: baseRecord.mergeTree };
+    if (!computed && p && p.parents[0] !== main) {
+      const sp = await this.proveStalePreview(stack, main, mainInfo, p, true, 'stack');
+      if (sp.kind === 'proven') { stale = sp.evidence; prov.lastStaleRefusal = undefined; }
+      else if (sp.kind === 'differs') return { kind: 'fail', reason: sp.reason === 'independent-merge-conflict' ? 'prospective-merge-conflict' : 'prospective-tree-differs' };
+      else if (sp.kind === 'unavailable') prov.lastStaleRefusal = sp.reason;
+    }
+    if (!computed && !stale) return pendingRead();
+    if (p!.tree !== rec.mergeTree) {
+      this.audit({ event: 'stacked-start-prospective-tree-differs', pr: intent.pr, testedTree: rec.mergeTree, prospectiveTree: p!.tree, potentialMergeCommitSha: p!.commitSha });
+      return { kind: 'fail', reason: 'prospective-tree-differs' };
+    }
+    if (stale) {
+      // The dependent's live head after the calculation: a push during it ends the stack.
+      const live = await this.seams.prView(intent.pr).catch(() => null); // @silent-fallback-ok: an unreadable dependent fails the proof.
+      if (!live || live.headRefOid !== intent.headSha || live.baseRefName !== 'main') return { kind: 'fail', reason: 'dependent-head-moved-or-unreadable' };
+    }
+    const stable = await this.seams.baseHead!('main').catch(() => null); // @silent-fallback-ok: a failed stability read fails the proof.
+    const after = this.leaseState();
+    if (stable !== main || this.mergeHold !== hold || this.stopped || !this.health.isHealthy() || this.health.snapshot().redHead !== null
+      || !after.holds || after.epoch !== lease.epoch || after.holder !== lease.holder) return { kind: 'fail', reason: 'main-moved-during-proof' };
+    // The signed peer evidence once more, under the hold, right before promotion (a key revoked meanwhile counts).
+    const evidenceWhy = this.stackSignedEvidenceProblem(intent, prov);
+    if (evidenceWhy) return { kind: 'fail', reason: evidenceWhy };
+    if (stale && !this.stalePreviewOn()) {
+      // Switched off during the calculation: no promotion on this evidence (the bounded wait continues).
+      this.audit({ event: 'stacked-start-stale-preview-refused', pr: intent.pr, headSha: intent.headSha, basePr: intent.basePr, reason: 'disabled-during-proof', liveMain: main });
+      this.noteStalePreview(intent.pr, intent.headSha, 'refused', 'disabled-during-proof');
+      prov.lastStaleRefusal = 'disabled-during-proof';
+      return pendingRead();
+    }
+    return { kind: 'ok', candidate: { pr: intent.pr, headSha: intent.headSha, recordBaseSha: rec.baseSha,
+      testedTree: rec.mergeTree, testedBaseTree: '', expectedBaseSha: main, expectedBaseTree: mainInfo.tree,
+      potentialMergeCommitSha: p!.commitSha, preparedAt: this.now(), generation: this.mainCreditGeneration,
+      leaseEpoch: lease.epoch, leaseHolder: lease.holder, ...(stale ? { stalePreview: stale } : {}) } };
+  }
+
+  /** The proven dependent goes to the watcher under the hold its proof took, with the stacked-tree proof. */
+  private offerStackedPromotion(record: LocalVerifyRecord, p: { hold: { pr: number; headSha: string; since: number }; candidate: StackedMergeCandidate }): void {
+    const d = decideMergeHandoff({ outcome: record.outcome, kind: record.kind, wired: this.mergeHandoff !== null, enabled: this.mergeLineOn(), stopped: this.stopped, holdOpen: false });
+    if (!d.handoff || this.mergeHold !== p.hold) {
+      if (this.mergeHold === p.hold) { this.mergeHold = null; this.clearMergeHold(); }
+      this.audit({ event: 'merge-handoff-skipped', pr: record.pr, headSha: record.headSha, reason: d.skip ?? 'stacked-hold-lost' });
+      return;
+    }
+    this.audit({ event: 'merge-handoff-stacked-tree-accepted', pr: record.pr, headSha: record.headSha,
+      testedBaseSha: p.candidate.recordBaseSha, currentBaseSha: p.candidate.expectedBaseSha,
+      testedTree: p.candidate.testedTree, prospectiveTree: p.candidate.testedTree,
+      potentialMergeCommitSha: p.candidate.potentialMergeCommitSha, stackedStart: true,
+      ...(p.candidate.stalePreview ? { stalePreview: p.candidate.stalePreview } : {}) });
+    this.startMergeHandoff(record, p.candidate, this.mainObs.head, p.hold);
+  }
+
+  /** Ordinary verifies owed to dependents whose stack ended and whose request has not been accepted yet (GET /local-verify `stacked.fallbackOwed`). */
+  stackedFallbacksOwed(): Array<{ pr: number; headSha: string; reason: string; since: string; tries: number; nextTryAt: string | null }> {
+    return [...this.stackFallbackOwed.values()].map((o) => ({ pr: o.pr, headSha: o.headSha, reason: o.reason, since: new Date(o.since).toISOString(),
+      tries: o.tries, nextTryAt: o.nextAt > 0 ? new Date(o.nextAt).toISOString() : null }));
+  }
+
+  /** Open stacks for the read surface (GET /local-verify `stacked.open`). */
+  stackedInfo(): Array<{ pr: number; headSha: string; basePr: number; baseHeadSha: string; since: string; provisional: boolean }> {
+    return [...this.stackIntents.entries()].map(([key, i]) => ({ pr: i.pr, headSha: i.headSha, basePr: i.basePr, baseHeadSha: i.baseHeadSha,
+      since: new Date(i.at).toISOString(), provisional: this.stackProvisional.has(key) }));
+  }
+
+  private requestFreshStaleBase(record: LocalVerifyRecord, observedMainHead: string | null,
+    cause: 'stale-base' | 'main-unhealthy' = 'stale-base'): void {
+    if (this.strandedGreens.get(record.pr) === record) this.strandedGreens.delete(record.pr);
+    this.strandedRetry = this.strandedRetry.filter((candidate) => candidate.pr !== record.pr || candidate.headSha !== record.headSha);
+    if (this.strandedStatusKeys.delete(`${record.pr}:${record.headSha}`)) this.writeStrandedKeys();
+    this.transientHandoffReady.delete(`${record.pr}:${record.headSha}`);
+    const event = cause === 'main-unhealthy' ? 'merge-handoff-main-unhealthy-reverify' : 'merge-handoff-stale-base-reverify';
+    void this.request(record.pr, { explicit: true, staleRepair: true }).then((result) => {
+      this.audit({ event, pr: record.pr, headSha: record.headSha,
+        currentMainHead: observedMainHead, result: result.ok ? result.status : result.code });
+    }, () => {
+      this.audit({ event, pr: record.pr, headSha: record.headSha,
+        currentMainHead: observedMainHead, result: 'request-error' });
+    });
+  }
+
+  private startMergeHandoff(record: LocalVerifyRecord, stackedCandidate: StackedMergeCandidate | null, currentMainHead: string | null,
+    existingHold?: { pr: number; headSha: string; since: number }, currentBaseProof?: CurrentMainBaseProof): void {
+    const fn = this.mergeHandoff;
+    const hold = existingHold ?? { pr: record.pr, headSha: record.headSha, since: this.now() };
+    if (!fn || this.mergeHold !== hold) return;
+    const baseIsCurrentMain = stackedCandidate || currentBaseProof ? true
+      : record.baseRefName !== 'main' || currentMainHead === null ? null : currentMainHead === record.baseSha;
+    if (!existingHold) { this.mergeHold = hold; this.writeMergeHold('handoff'); }
     this.mergeLineStats.handoffs++;
     this.mergeLineStats.lastPr = record.pr;
     this.audit({ event: 'merge-handoff', pr: record.pr, headSha: record.headSha, baseSha: record.baseSha, baseIsCurrentMain, currentMainHead });
     let settled = false;
-    const finish = (outcome: string, acted: boolean) => {
+    const finish = (outcome: string, acted: boolean, detail?: string) => {
       if (settled) {
         // The watcher answered after the hold timed out (a long in-flight wait plus its own merge).
         // The hold is gone, but a landed merge still moves main: the next start re-reads its base.
         if (outcome !== 'timeout') {
           if (acted) this.mainMovedAt = this.now();
+          if (!acted && stackedCandidate) this.stackedCandidatesByLandingKey.delete(`${record.pr}:${record.headSha}`);
           this.audit({ event: 'merge-handoff-late-answer', pr: record.pr, headSha: record.headSha, outcome, acted, heldMs: this.now() - hold.since, inFlight: this.inFlight?.entry.pr ?? null });
         }
         return;
       }
       settled = true;
-      if (this.mergeHold === hold) { this.mergeHold = null; this.clearMergeHold(); }
+      if (this.mergeHold === hold) {
+        if (!acted && outcome === 'handoff-not-eligible:held' && currentBaseProof) {
+          this.holdMainForManualMerge(record.pr, currentBaseProof);
+        }
+        this.mergeHold = null;
+        this.clearMergeHold();
+      }
       this.mergeLineStats.lastOutcome = outcome;
       if (acted) {
         this.mergeLineStats.merged++;
         this.mainMovedAt = this.now(); // the next PR verify re-reads its base: it is tested on top of this merge
       }
-      this.audit({ event: 'merge-handoff-result', pr: record.pr, headSha: record.headSha, outcome, acted, heldMs: this.now() - hold.since });
+      const safeDetail = detail && /^(?:http-status:[1-5]\d\d|network:(?:ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|ENETUNREACH)|unclassified-read-error)$/.test(detail) ? detail : undefined;
+      this.audit({ event: 'merge-handoff-result', pr: record.pr, headSha: record.headSha, outcome, acted, heldMs: this.now() - hold.since, ...(safeDetail ? { detail: safeDetail } : {}) });
+      if (!acted && stackedCandidate && outcome !== 'timeout') {
+        this.stackedCandidatesByLandingKey.delete(`${record.pr}:${record.headSha}`);
+        this.audit({ event: 'merge-handoff-stacked-tree-declined', pr: record.pr, headSha: record.headSha,
+          reason: outcome === 'refused:stacked-base-moved' ? 'base-moved-before-merge' : 'handoff-not-acted', outcome });
+        if (outcome === 'refused:stacked-base-moved' || outcome === 'refused:stacked-base-unreadable') {
+          this.requestFreshStaleBase(record, this.mainObs.head);
+        }
+      }
+      if (!acted && currentBaseProof && outcome !== 'timeout'
+        && (outcome === 'refused:main-base-moved' || outcome === 'current-base-moved')) {
+        this.audit({ event: 'merge-handoff-current-base-declined', pr: record.pr, headSha: record.headSha,
+          reason: outcome, expectedBaseSha: currentBaseProof.expectedBaseSha });
+        this.requestFreshStaleBase(record, this.mainObs.head);
+      }
+      if (!acted && outcome.startsWith('status-')) {
+        this.strandedGreens.set(record.pr, record);
+        this.strandedStatusKeys.add(`${record.pr}:${record.headSha}`);
+        this.writeStrandedKeys(); // survives a restart before main is green again
+        this.audit({ event: 'merge-handoff-stranded', pr: record.pr, headSha: record.headSha, outcome });
+      } else if (!acted && outcome === 'refused:contexts-unverifiable'
+        && (safeDetail !== undefined && (/^http-status:(?:408|425|429|5\d\d)$/.test(safeDetail)
+          || /^network:(?:ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|ENETUNREACH)$/.test(safeDetail)))) {
+        const retryKey = `${record.pr}:${record.headSha}`;
+        if (!this.transientHandoffRetried.has(retryKey)) {
+          this.transientHandoffRetried.add(retryKey);
+          this.strandedGreens.set(record.pr, record);
+          this.audit({ event: 'merge-handoff-retry-scheduled', pr: record.pr, headSha: record.headSha, reason: 'contexts-unverifiable', delayMs: 30_000, maxAttempts: 1 });
+          setTimer(() => {
+            if (this.strandedGreens.get(record.pr) !== record) return;
+            this.transientHandoffReady.add(retryKey);
+            if (!this.health.isHealthy()) {
+              this.audit({ event: 'merge-handoff-retry-waiting-main-green', pr: record.pr, headSha: record.headSha, reason: 'contexts-unverifiable' });
+              return;
+            }
+            this.strandedGreens.delete(record.pr);
+            this.transientHandoffReady.delete(retryKey);
+            this.strandedRetry.push(record);
+            this.audit({ event: 'merge-handoff-retry-ready', pr: record.pr, headSha: record.headSha, reason: 'contexts-unverifiable' });
+            this.reofferStranded();
+          }, 30_000);
+        } else {
+          this.strandedGreens.delete(record.pr);
+          this.transientHandoffReady.delete(retryKey);
+          this.audit({ event: 'merge-handoff-retry-exhausted', pr: record.pr, headSha: record.headSha, reason: 'contexts-unverifiable', attempts: 1 });
+        }
+      } else {
+        this.strandedGreens.delete(record.pr);
+        if (this.strandedStatusKeys.delete(`${record.pr}:${record.headSha}`)) this.writeStrandedKeys();
+        this.transientHandoffReady.delete(`${record.pr}:${record.headSha}`);
+        // A current-main hand-off that failed on a read before any merge attempt keeps its
+        // green for one retry on the next successful status reconciliation (never a new verify).
+        if (!acted && currentBaseProof && isRetryableHandoffReadFailure(outcome)) {
+          this.armHandoffReadRetry(record, currentBaseProof.expectedBaseSha, outcome, true, hold.since);
+        }
+      }
+      this.reofferStranded();
       this.pump();
     };
     const setTimer = this.seams.setTimer ?? ((f: () => void, ms: number) => { const t = setTimeout(f, ms); t.unref?.(); });
     setTimer(() => finish('timeout', false), MERGE_LINE.handoffMaxMs);
     Promise.resolve()
-      .then(() => fn(record, { baseIsCurrentMain, currentMainHead }))
+      .then(async () => {
+        if (stackedCandidate) {
+          const fresh = await this.seams.baseHead?.('main').catch(() => null) ?? null; // @silent-fallback-ok: an unreadable main refuses the stacked shortcut (stacked policy below)
+          // Ownership is sampled after the read, immediately before acting: a stale owner neither
+          // merges nor asks for the stacked repair (stacked-ownership-lost).
+          if (this.handoffOwnershipLost(hold, stackedCandidate.leaseEpoch, stackedCandidate.leaseHolder)) {
+            return { acted: false, reason: 'stacked-ownership-lost' };
+          }
+          const valid = this.stackedCandidatesByLandingKey.get(`${record.pr}:${record.headSha}`) === stackedCandidate
+            && stackedCandidate.generation === this.mainCreditGeneration
+            && this.health.isHealthy() && this.health.snapshot().redHead === null
+            && fresh === stackedCandidate.expectedBaseSha;
+          if (!valid) return { acted: false, reason: 'refused:stacked-base-moved' };
+        }
+        if (currentBaseProof) {
+          const fresh = await this.seams.baseHead?.('main').catch(() => null) ?? null; // @silent-fallback-ok: an unreadable main refuses this attempt and is kept for one read retry below
+          // Ownership is sampled after the read, immediately before acting (stop, hold, lease holder
+          // or epoch): nothing about main is proven, so neither a fresh verification nor a read
+          // retry follows, and lost ownership wins over an unreadable, unchanged or moved main.
+          if (this.handoffOwnershipLost(hold, currentBaseProof.leaseEpoch, currentBaseProof.leaseHolder)) {
+            return { acted: false, reason: 'current-base-ownership-lost' };
+          }
+          const pinsHold = currentBaseProof.generation === this.mainCreditGeneration
+            && this.health.isHealthy() && this.health.snapshot().redHead === null;
+          // An unreadable main is not a moved main: it never asks for a new verification.
+          if (fresh === null || !isValidSha(fresh)) return { acted: false, reason: 'current-base-main-unreadable' };
+          // Only a proven changed main asks for a fresh verification (the stale-base repair).
+          if (fresh !== currentBaseProof.expectedBaseSha) return { acted: false, reason: 'refused:main-base-moved' };
+          // Same main, but its health or credit generation changed since the proof: not a moved base.
+          // Kept for the one budgeted retry, which waits for a healthy main and proves everything again.
+          if (!pinsHold) return { acted: false, reason: 'current-base-pins-changed' };
+        }
+        return fn(record, { baseIsCurrentMain, currentMainHead: stackedCandidate?.expectedBaseSha ?? currentBaseProof?.expectedBaseSha ?? currentMainHead,
+          ...(currentBaseProof ? { expectedBaseSha: currentBaseProof.expectedBaseSha } : {}),
+          ...(stackedCandidate ? { stackedTreeProof: { expectedBaseSha: stackedCandidate.expectedBaseSha,
+            testedBaseSha: stackedCandidate.recordBaseSha, testedTree: stackedCandidate.testedTree,
+            prospectiveTree: stackedCandidate.testedTree, potentialMergeCommitSha: stackedCandidate.potentialMergeCommitSha } } : {}) });
+      })
       .then(
-        (r) => finish(r && typeof r.reason === 'string' ? r.reason : 'unknown', r?.acted === true),
-        (e) => finish(`error:${(e instanceof Error ? e.message : String(e)).slice(0, 80)}`, false),
+        (r) => finish(r && typeof r.reason === 'string' ? r.reason : 'unknown', r?.acted === true, r?.detail),
+        () => finish('error:handoff', false, 'unclassified-read-error'),
       );
+  }
+
+  private reofferHealthDeclinedGreen(): void {
+    if (this.healthDeclinedGreens.size === 0 || this.stopped || this.restoring || this.cfg.peerOnly
+      || this.blockedBy || this.verifierHold || this.mergeHold || !this.mergeHandoff || !this.mergeLineOn()
+      || !this.health.isHealthy() || this.health.snapshot().redHead !== null
+      || this.inFlight || this.starting || this.dispatching || this.queue.some((entry) => entry.remote)) return;
+    const lease = this.leaseState();
+    if (!lease.holds) return;
+    for (const [pr, waiting] of this.healthDeclinedGreens) {
+      if (this.operatorHeld(pr)) continue;
+      this.healthDeclinedGreens.delete(pr);
+      const { record } = waiting;
+      const newer = [...this.index.values()].some((r) => r.pr === pr && r !== record && Date.parse(r.finishedAt) > Date.parse(record.finishedAt));
+      if (newer) continue;
+      if ((lease.epoch ?? null) !== waiting.leaseEpoch || (lease.holder ?? null) !== waiting.leaseHolder) {
+        this.requestFreshStaleBase(record, this.mainObs.head);
+        return;
+      }
+      this.audit({ event: 'merge-handoff-main-healthy-reoffer', pr, headSha: record.headSha, testedBase: record.baseSha });
+      this.offerMerge(record, true);
+      return;
+    }
+  }
+
+  /**
+   * Keep a current-main green whose hand-off failed on a read before any merge attempt, for ONE
+   * retry woken by the next successful status reconciliation of its head. The per-head transient
+   * budget is shared with the CI-context retry: a head that already used it is not kept (the
+   * ordinary watcher can still find it). Never requests a new verification.
+   */
+  private armHandoffReadRetry(record: LocalVerifyRecord, expectedBaseSha: string, reason: string,
+    requireCurrentBase: boolean, handoffStartedAt: number): void {
+    const key = `${record.pr}:${record.headSha}`;
+    if (this.transientHandoffRetried.has(key)) {
+      this.handoffReadRetry.noteExhausted(record.pr, record.headSha, reason);
+      this.audit({ event: 'merge-handoff-retry-exhausted', pr: record.pr, headSha: record.headSha, reason, attempts: 1, ...LEFT_FOR_WATCHER });
+      return;
+    }
+    const lease = this.leaseState();
+    if (this.stopped || this.cfg.peerOnly || !lease.holds) {
+      this.audit({ event: 'merge-handoff-read-retry-not-armed', pr: record.pr, headSha: record.headSha, reason,
+        why: this.stopped ? 'stopping' : this.cfg.peerOnly ? 'peer-only' : 'lease-not-held' });
+      return;
+    }
+    // Arming spends the budget now: an entry that later expires, is evicted or is invalidated has
+    // still used it, so nothing ever turns an ended entry into a second, unbudgeted attempt.
+    this.transientHandoffRetried.add(key);
+    const p = this.handoffReadRetry.arm({ key, pr: record.pr, headSha: record.headSha, record, reason, expectedBaseSha,
+      requireCurrentBase, handoffStartedAt, leaseEpoch: lease.epoch ?? null, leaseHolder: lease.holder ?? null });
+    this.audit({ event: 'merge-handoff-retry-scheduled', pr: record.pr, headSha: record.headSha, reason, maxAttempts: 1,
+      waitFor: 'status-reconciled', expectedBaseSha, expiresAt: new Date(p.expiresAt).toISOString(), budgetSpent: true,
+      sinceHandoffMs: p.armedAt - handoffStartedAt });
+  }
+
+  /**
+   * The status loop finished a successful reconciliation of `headSha` with GitHub's settings
+   * readable, no local-floor hold, and a success status for the head. `passStartedAt` is when
+   * that pass's reads began: only a green kept before then is woken (a pass that read before
+   * the failure proves nothing). Level-triggered: every such pass wakes it, so a recovery that
+   * raced the failure waits one pass at most. No-op when nothing is kept.
+   */
+  onStatusReconciled(headSha: string, passStartedAt: number): void {
+    if (this.handoffReadRetry.size === 0) return;
+    for (const p of this.handoffReadRetry.due(headSha, passStartedAt)) this.fireHandoffReadRetry(p);
+  }
+
+  private fireHandoffReadRetry(p: PendingHandoffReadRetry<LocalVerifyRecord>): void {
+    const record = p.record;
+    const lease = this.leaseState();
+    // Invalidated: the kept green can no longer be the one this machine hands off.
+    const invalid = this.stopped ? 'stopping'
+      : !lease.holds || (lease.epoch ?? null) !== p.leaseEpoch || (lease.holder ?? null) !== p.leaseHolder ? 'lease-changed'
+        : this.getRecord(record.pr, record.headSha, record.baseRefName) !== record
+          || [...this.index.values()].some((r) => r.pr === record.pr && r !== record && Date.parse(r.finishedAt) > Date.parse(record.finishedAt)) ? 'superseded'
+          : record.verifierVersion !== this.cfg.verifierVersion || record.policyHash !== this.policyHash ? 'record-no-longer-valid'
+            : null;
+    if (invalid) { this.handoffReadRetry.invalidate(p, invalid); return; }
+    // Deferred: a normal gate is closed right now; the next successful pass wakes it again.
+    const defer = this.restoring ? 'restoring'
+      : !this.mergeHandoff || !this.mergeLineOn() ? 'merge-line-off'
+        : this.mergeHold ? 'hold-active'
+          : this.blockedBy || this.verifierHold ? 'queue-held'
+            : !this.health.isHealthy() || this.health.snapshot().redHead !== null ? 'main-not-healthy'
+              : this.operatorHeld(record.pr) ? 'operator-held'
+                : null;
+    // A verify running, starting or being dispatched is NOT a reason to wait: the ordinary hand-off
+    // (offerMerge on complete()) runs beside a running check too, and the merge hold it opens is what
+    // keeps the next start behind the merge. The running check is never cancelled or delayed by this.
+    if (defer) {
+      if (p.lastDeferReason !== defer) {
+        p.lastDeferReason = defer;
+        this.audit({ event: 'merge-handoff-read-retry-deferred', pr: record.pr, headSha: record.headSha, reason: p.reason, why: defer });
+      }
+      return;
+    }
+    if (!this.handoffReadRetry.take(p)) return; // another wake already took it
+    const now = this.now();
+    this.audit({ event: 'merge-handoff-retry-ready', pr: record.pr, headSha: record.headSha, reason: p.reason,
+      trigger: 'status-reconciled', waitedMs: now - p.armedAt, sinceHandoffMs: now - p.handoffStartedAt });
+    this.offerMerge(record, p.requireCurrentBase);
+  }
+
+  /** Re-offer the next stranded green (one hold at a time), only while main is healthy and it is still its PR's latest record. */
+  private reofferStranded(): void {
+    while (this.strandedRetry.length > 0 && this.mergeHold === null && this.health.isHealthy()) {
+      const rec = this.strandedRetry.shift()!;
+      const newer = [...this.index.values()].some((r) => r.pr === rec.pr && r !== rec && Date.parse(r.finishedAt) > Date.parse(rec.finishedAt));
+      if (newer) { this.audit({ event: 'merge-handoff-reoffer-skipped', pr: rec.pr, headSha: rec.headSha, reason: 'superseded' }); continue; }
+      this.audit({ event: 'merge-handoff-reoffer', pr: rec.pr, headSha: rec.headSha });
+      this.offerMerge(rec);
+      return;
+    }
   }
 
   private start(entry: QueueEntry): void {
@@ -5212,6 +8339,15 @@ export class LocalVerifyService {
       }
     }
     const token = crypto.randomBytes(16).toString('hex');
+    const managesRetryHistory = !entry.peerAttempt && !this.cfg.peerOnly;
+    if (managesRetryHistory && !this.beginEqualTreeRetryHistoryAttempt(token)) {
+      entry.notBefore = this.now() + 60_000;
+      this.queue.unshift(entry);
+      this.persistQueue();
+      const retryTimer = this.seams.setTimer ?? ((fn: () => void, ms: number) => { const timer = setTimeout(fn, ms); timer.unref?.(); });
+      retryTimer(() => this.pump(), 60_000);
+      return;
+    }
     fs.mkdirSync(this.runsDir, { recursive: true });
     this.sweepRunLogs();
     const inputPath = path.join(this.runsDir, `${token}.input.json`);
@@ -5219,6 +8355,8 @@ export class LocalVerifyService {
     const logFile = path.join(this.runsDir, `${token}.log`);
     const input: VerifyRunInput = {
       repo: this.cfg.repo, pr: entry.pr, headSha: entry.headSha, baseSha: entry.baseSha, baseRefName: entry.baseRefName,
+      // Stacked start: baseSha is the pinned base PR head; the flags and the independent review are judged on main→head.
+      ...(entry.kind !== 'main' && entry.stack ? { stackReviewBaseSha: entry.stack.observedMainSha } : {}),
       agentHome: this.cfg.agentHome, remoteUrl: this.cfg.remoteUrl, nodeVersion: this.cfg.nodeVersion,
       machineId: this.cfg.machineId, verifierVersion: this.cfg.verifierVersion, policyHash: this.policyHash,
       protectedList: this.cfg.protectedList, extraHarnessGlobs: this.cfg.extraHarnessGlobs, baseEnv: this.cfg.baseEnv,
@@ -5292,12 +8430,20 @@ export class LocalVerifyService {
         this.finishPeerAttempt({ entry, cancelled: false, runInput: input, token }, { kind: 'crash' });
         return;
       }
+      if (entry.stack) {
+        // Stacked: no ordinary error record for the dependent at the base head; ordinary verify instead.
+        this.audit({ event: 'spawn-failed', pr: entry.pr, detail: e instanceof Error ? e.message : String(e), stacked: true });
+        this.stackNonGreen(entry, 'stacked-spawn-failed');
+        this.pump();
+        return;
+      }
       const failed = this.syntheticError(entry, 'spawn');
       if (input.firstPartEvidence) failed.firstPart = input.firstPartEvidence;
       this.complete(failed, 'run');
       this.noteFirstPart({ runInput: input, token }, { kind: 'record', record: failed });
       this.audit({ event: 'spawn-failed', pr: entry.pr, detail: e instanceof Error ? e.message : String(e) });
       if (!entry.preflightReplay) this.handleErrorRetry(entry);
+      this.persistEqualTreeRetryHistory(true, token);
       this.pump();
       return;
     }
@@ -5384,10 +8530,197 @@ export class LocalVerifyService {
     if (removed > 0) this.audit({ event: 'run-logs-swept', removed, keepDays: IMPORT_RELATED_RERUN.runLogKeepMs / (24 * 60 * 60_000) });
   }
 
+  // ---- a PR run whose base moved, and the operator's cancel (docs/specs/local-verify-stale-run-retire.md) ----
+
+  /** (attempt token, main head) pairs being checked, so a repeated observation never starts a second check. */
+  private staleRetireChecks = new Set<string>();
+
+  /**
+   * Protected main moved while a local PR run is going. The run is retired only when its tested
+   * base TREE differs from the new main's tree: the same rule the merge hand-off applies, which
+   * would refuse its green anyway. Equal or unreadable trees keep it running. Every async read is
+   * followed by a check of the exact run, live main and the continuous lease.
+   */
+  private considerStaleRetire(newMain: string): void {
+    const f = this.inFlight;
+    if (!f || f.cancelled || f.settled || f.replacement || this.stopped || this.cfg.peerOnly || !this.seams.commitInfo) return;
+    if (retireExclusion(f.entry, { trial: !!f.trialHandle, newMain }) !== null) return;
+    const lease = this.leaseState();
+    if (!lease.holds) return;
+    const key = `${f.token}:${newMain}`;
+    if (this.staleRetireChecks.has(key)) return;
+    this.staleRetireChecks.add(key);
+    const testedBase = f.entry.baseSha;
+    const ref = attemptRef(f.token);
+    const still = (): boolean => {
+      const live = this.leaseState();
+      return this.inFlight === f && !f.cancelled && !f.settled && !f.replacement && !this.stopped
+        && this.mainObs.head === newMain && f.entry.baseSha === testedBase
+        && live.holds && live.epoch === lease.epoch && live.holder === lease.holder;
+    };
+    const keep = (reason: string, extra: Record<string, unknown> = {}) =>
+      this.audit({ event: 'stale-base-kept', pr: f.entry.pr, headSha: f.entry.headSha, testedBaseSha: testedBase, mainSha: newMain, attemptRef: ref, reason, ...extra });
+    const commitInfo = this.seams.commitInfo.bind(this.seams);
+    const work = Promise.all([
+      commitInfo(testedBase).catch(() => null), // @silent-fallback-ok: an unreadable tree keeps the run (audited below)
+      commitInfo(newMain).catch(() => null), // @silent-fallback-ok: an unreadable tree keeps the run (audited below)
+    ]).then(([tested, main]) => {
+      if (!still()) return; // a newer observation, the run's own exit, a cancel or a lease change decides instead
+      const verdict = treeVerdict(tested?.tree, main?.tree);
+      if (verdict !== 'differs') { keep(verdict === 'equal' ? 'base-tree-equal' : 'base-tree-unreadable'); return; }
+      if (this.operatorHeld(f.entry.pr)) { keep('operator-held'); return; }
+      // A result already on disk is a finished run: the merge hand-off's own base check decides it.
+      if (this.readResult(f.resultPath)) { keep('result-on-disk'); return; }
+      this.retireStaleRun(f, newMain, { testedBaseTree: tested!.tree!, mainTree: main!.tree! });
+    }).catch((e) => {
+      this.audit({ event: 'stale-base-check-error', pr: f.entry.pr, attemptRef: ref, detail: String(e).slice(0, 160) });
+    }).finally(() => { this.staleRetireChecks.delete(key); });
+    this.pendingMainWork.push(work);
+    void work.finally(() => { const i = this.pendingMainWork.indexOf(work); if (i >= 0) this.pendingMainWork.splice(i, 1); });
+  }
+
+  /**
+   * Persist one replacement entry, then signal the exact old child. The replacement keeps the
+   * entry's age, priority, interruptions and backoff; its start is not counted as an attempt
+   * (a moved main is not a failure) and its base is re-read by the normal pre-start refresh.
+   * It is queued only when the old child's exit is handled (placeReplacement).
+   */
+  private retireStaleRun(f: InFlight, newMain: string, trees: { testedBaseTree: string; mainTree: string }): void {
+    const e = f.entry;
+    const replacement: QueueEntry = { ...e, id: crypto.randomBytes(6).toString('hex'), baseSha: newMain, baseResolvedAt: 0, attempts: Math.max(0, e.attempts - 1) };
+    f.replacement = replacement;
+    if (!this.persistQueue()) {
+      // Without a durable replacement a crash would lose the PR's place: keep the run instead.
+      delete f.replacement;
+      this.persistQueue();
+      this.audit({ event: 'stale-base-kept', pr: e.pr, headSha: e.headSha, testedBaseSha: e.baseSha, mainSha: newMain, attemptRef: attemptRef(f.token), reason: 'replacement-unpersisted' });
+      return;
+    }
+    this.audit({ event: 'stale-base-retired', pr: e.pr, headSha: e.headSha, testedBaseSha: e.baseSha, mainSha: newMain, attemptRef: attemptRef(f.token), ...trees });
+    this.cancelInFlight('main-moved');
+  }
+
+  /** The retired run's child has exited: its replacement takes the queue place (unless a newer head already did). */
+  private placeReplacement(f: InFlight): void {
+    const r = f.replacement;
+    delete f.replacement;
+    if (!r) return;
+    if (this.queue.some((q) => q.pr === r.pr && q.kind !== 'main')) {
+      this.audit({ event: 'stale-base-replacement-dropped', pr: r.pr, headSha: r.headSha, reason: 'already-queued' });
+      this.persistQueue();
+      return;
+    }
+    this.queue.unshift(r);
+    this.audit({ event: 'stale-base-replacement-queued', pr: r.pr, headSha: r.headSha, firstQueuedAt: r.firstQueuedAt });
+    this.sweepOperatorHeld(); // a hold placed meanwhile wins: the entry goes to held, not to a run
+    this.persistQueue();
+  }
+
+  /**
+   * One explicit full rerun of a recorded failure (POST /local-verify/queue/rerun-failure; spec
+   * docs/specs/local-verify-recorded-failure-rerun.md). The admission session asks, naming the exact
+   * head and failure and the two readers who judged it unrelated; the route's existing queue-control
+   * authority authorizes it, and `by` and the readers are audit evidence, not proof of identity.
+   * One spend per (repo, pr, head), durable before the entry exists. Never automatic.
+   */
+  async operatorRerunRecordedFailure(req: FailureRerunRequest): Promise<FailureRerunResult> {
+    if (!this.queueControlsOn()) return { ok: false, code: 'disabled' };
+    if (this.cfg.peerOnly) return { ok: false, code: 'peer-only' };
+    if (this.stopped) return { ok: false, code: 'stopping' };
+    const lease = this.leaseState();
+    if (!lease.holds) return { ok: false, code: 'lease-lost' };
+    const live = (): boolean => (this.inFlight !== null && !this.inFlight.cancelled && this.inFlight.entry.pr === req.pr && this.inFlight.entry.headSha === req.headSha)
+      || (this.inFlight?.replacement?.pr === req.pr && this.inFlight.replacement.headSha === req.headSha)
+      || this.queue.some((e) => e.pr === req.pr && e.headSha === req.headSha && e.kind !== 'main');
+    const prior = this.failureRerunStore.get(this.cfg.repo, req.pr, req.headSha);
+    if (prior) {
+      // A repeat: the admission it already has, or spent. A spend that never reached the queue is placed again below.
+      if (prior.result || prior.failureRef !== req.failureRef) return { ok: false, code: 'rerun-spent', admission: prior };
+      if (live()) return { ok: true, status: 'already-admitted', pr: req.pr, headSha: req.headSha, failureRef: prior.failureRef, admission: prior };
+    }
+    let spent: FailureRerunRecord | null = null;
+    const r = await this.request(req.pr, {
+      explicit: true,
+      failureRerun: {
+        headSha: req.headSha, failureRef: req.failureRef, lease: { epoch: lease.epoch, holder: lease.holder },
+        spend: (failure) => {
+          const rec: FailureRerunRecord = {
+            repo: this.cfg.repo, pr: req.pr, headSha: req.headSha, baseRefName: failure.baseRefName, failureRef: req.failureRef,
+            failure: { baseSha: failure.baseSha, startedAt: failure.startedAt, finishedAt: failure.finishedAt, ...(failure.failedFiles ? { failedFiles: failure.failedFiles.slice(0, 20) } : {}) },
+            by: req.by, reason: req.reason, readers: req.readers.map((x) => ({ ...x })),
+            admittedAt: new Date(this.now()).toISOString(), counts: 'first-pass-rerun',
+          };
+          spent = this.failureRerunStore.spend(rec) ? rec : null;
+          return spent;
+        },
+      },
+    });
+    const admission = this.failureRerunStore.get(this.cfg.repo, req.pr, req.headSha);
+    if (!r.ok) {
+      const code = r.code as FailureRerunRefusal;
+      if (code === 'state-unwritable' && this.failureRerunStore.unreadable) this.audit({ event: 'recorded-failure-rerun-store-unreadable', pr: req.pr, path: path.basename(this.failureRerunStore.path) });
+      return { ok: false, code, ...(admission ? { admission } : {}) };
+    }
+    if (r.status === 'recorded') return { ok: true, status: 'recorded', pr: req.pr, headSha: req.headSha, record: r.record };
+    if (r.status === 'queued' && admission) {
+      if (spent) {
+        this.audit({ event: 'recorded-failure-rerun-admitted', actor: 'admission-session', by: req.by, pr: req.pr, headSha: req.headSha,
+          failureRef: req.failureRef, reason: req.reason, readers: req.readers, counts: 'first-pass-rerun', position: r.position ?? null });
+      }
+      return { ok: true, status: spent ? 'admitted' : 'already-admitted', pr: req.pr, headSha: req.headSha, failureRef: admission.failureRef, ...(r.position !== undefined ? { position: r.position } : {}), admission };
+    }
+    // Queued or running already: its own admission when this head spent one, otherwise an ordinary run for this head.
+    if (admission && !admission.result) return { ok: true, status: 'already-admitted', pr: req.pr, headSha: req.headSha, failureRef: admission.failureRef, admission };
+    return { ok: false, code: 'already-running' };
+  }
+
+  /** The rerun's result, linked to the failure it answers. Counted as a first-pass rerun, never a first-pass green. */
+  private settleFailureRerun(record: LocalVerifyRecord, source: string): void {
+    const a = this.failureRerunStore.get(record.repo, record.pr, record.headSha);
+    if (!a || a.result || a.baseRefName !== record.baseRefName) return;
+    if (failureRefOf(record) === a.failureRef) return; // the original failure itself (a replayed line), not the rerun
+    const done = this.failureRerunStore.settle(record.repo, record.pr, record.headSha, { outcome: record.outcome, baseSha: record.baseSha, finishedAt: record.finishedAt, source });
+    if (!done) return;
+    this.audit({ event: 'recorded-failure-rerun-result', pr: record.pr, headSha: record.headSha, failureRef: a.failureRef, outcome: record.outcome,
+      source, baseSha: record.baseSha, counts: 'first-pass-rerun', firstPassGreen: false, routeClosed: true });
+  }
+
+  /** The spent reruns for GET /local-verify (newest first, at most 20). */
+  failureRerunsInfo(): FailureRerunRecord[] {
+    return this.failureRerunStore.list().sort((a, b) => (a.admittedAt < b.admittedAt ? 1 : -1)).slice(0, 20);
+  }
+
+  /**
+   * The operator cancels one exact local PR run (POST /local-verify/queue/cancel-run). The route
+   * has already verified the owner's console session; `by` is only the audit label. The run is
+   * named by its non-secret `attemptRef`, so a stale page never cancels a newer attempt. It is not
+   * run again by itself: the change stays eligible for an explicit request. GitHub state is untouched.
+   */
+  operatorCancelRun(req: { pr: number; attemptRef: string; by: string; reason: string }): OperatorCancelRunResult {
+    if (this.cfg.peerOnly) return { ok: false, code: 'peer-only' };
+    if (this.stopped) return { ok: false, code: 'stopping' };
+    if (!this.leaseState().holds) return { ok: false, code: 'lease-lost' };
+    if (!ATTEMPT_REF_RE.test(req.attemptRef)) return { ok: false, code: 'stale-attempt' };
+    const f = this.inFlight;
+    const exact = !!f && !f.cancelled && !f.settled && attemptRef(f.token) === req.attemptRef;
+    if (!exact || !f) {
+      return { ok: false, code: this.queue.some((e) => e.pr === req.pr && e.remote) ? 'remote-run' : 'stale-attempt' };
+    }
+    if (f.entry.kind === 'main') return { ok: false, code: 'main-check' };
+    if (f.entry.peerAttempt) return { ok: false, code: 'remote-run' };
+    if (f.entry.pr !== req.pr) return { ok: false, code: 'stale-attempt' };
+    if (f.entry.stack || f.entry.preflightReplay || f.trialHandle) return { ok: false, code: 'pinned-run' };
+    this.audit({ event: 'operator-cancel', actor: 'owner', by: req.by, pr: f.entry.pr, headSha: f.entry.headSha, attemptRef: req.attemptRef, reason: req.reason });
+    this.cancelInFlight('operator-cancel');
+    this.persistQueue();
+    return { ok: true, pr: f.entry.pr, headSha: f.entry.headSha, attemptRef: req.attemptRef, cancelled: true };
+  }
+
   private cancelInFlight(reason: string, opts: { armKillTimer?: boolean } = {}): void {
     const f = this.inFlight;
     if (!f || f.cancelled) return;
     f.cancelled = true;
+    if (f.entry.kind === 'main') this.invalidateRetriedMainPair();
     if (f.trialHandle) { f.trialHandle.cancelTrial?.(reason); return; }
     this.publishSuitePriority(false);
     this.audit({ event: 'cancel', pr: f.entry.pr, headSha: f.entry.headSha, reason });
@@ -5459,8 +8792,13 @@ export class LocalVerifyService {
       for (const w of waiters) w();
       return;
     }
+    if (f.entry.kind === 'main' && (f.cancelled || result?.kind === 'requeue' || isVerifierMismatch(result))) {
+      this.invalidateRetriedMainPair();
+    }
     if (f.cancelled) {
       this.audit({ event: 'cancelled', pr: f.entry.pr, headSha: f.entry.headSha, exit });
+      if (f.replacement) this.placeReplacement(f);
+      if (f.entry.kind === 'main' && !f.entry.peerAttempt && !this.cfg.peerOnly) this.persistEqualTreeRetryHistory(true, f.token);
     } else if (isVerifierMismatch(result)) {
       // The run child found the installed verifier differs from this server's (an update landed
       // on disk; the restart follows). Not this entry's fault and not an attempt: it goes back
@@ -5473,10 +8811,17 @@ export class LocalVerifyService {
     } else if (f.entry.kind === 'main' && result?.kind !== 'requeue') {
       if (!result || result.kind === 'crash' || result.kind === 'invalid') {
         this.audit({ event: 'run-error', kind: 'main', headSha: f.entry.headSha, exit });
-        this.completeMain(this.syntheticError(f.entry, !result || result.kind === 'crash' ? 'crash' : 'invalid-record'), f.entry);
+        this.completeMain(this.syntheticError(f.entry, !result || result.kind === 'crash' ? 'crash' : 'invalid-record'), f.entry,
+          undefined, undefined, 'local', f.token);
       } else {
-        this.completeMain(result.record, f.entry, { reasons: result.reasons, failures: result.failures, runLog: `${f.token}.log`, flakyTestLines: result.flakyTestLines, fileCounts: result.fileCounts });
+        this.completeMain(result.record, f.entry, { reasons: result.reasons, failures: result.failures, runLog: `${f.token}.log`, flakyTestLines: result.flakyTestLines, fileCounts: result.fileCounts, retriedMainEvidence: result.retriedMainEvidence }, undefined, 'local', f.token);
       }
+    } else if (f.entry.stack && result?.kind !== 'requeue') {
+      // Stacked start: the run's result goes to the provisional store (exact green) or is discarded
+      // (red, error, crash, wrong base) for an ordinary verify. Never complete() before proof.
+      if (!result || result.kind !== 'record') this.audit({ event: 'run-error', pr: f.entry.pr, step: !result || result.kind === 'crash' ? 'crash' : 'invalid-record', exit, stacked: true });
+      else for (const o of result.overlaps) this.audit({ event: 'overlap', where: `before-${o.beforeLane}`, holders: o.holders });
+      this.stackFinish(f.entry, result?.kind === 'record' ? result.record : null, 'run');
     } else if (!result || result.kind === 'crash' || result.kind === 'invalid') {
       const step = !result ? 'crash' : result.kind === 'crash' ? 'crash' : 'invalid-record';
       this.audit({ event: 'run-error', pr: f.entry.pr, step, exit, detail: result && 'detail' in result ? result.detail : undefined });
@@ -5493,6 +8838,7 @@ export class LocalVerifyService {
         catch (e) { this.audit({ event: 'preflight-replay-capacity-release-failed', pr: f.entry.pr, detail: String(e) }); }
       }
       this.audit({ event: 'requeued', pr: f.entry.pr, reason: result.reason, overlaps: result.overlaps.length });
+      if (f.entry.kind === 'main' && !f.entry.peerAttempt && !this.cfg.peerOnly) this.persistEqualTreeRetryHistory(true, f.token);
       this.retry(f.entry);
     } else {
       for (const o of result.overlaps) this.audit({ event: 'overlap', where: `before-${o.beforeLane}`, holders: o.holders });
@@ -5521,6 +8867,7 @@ export class LocalVerifyService {
         ...(rr ? { mergeTree: rr.record.mergeTree } : {}), ...(rr?.fileCounts ? { fileCounts: rr.fileCounts } : {}), ...(rr?.confirmedFailed ? { confirmedFailed: rr.confirmedFailed } : {}),
       });
     }
+    if (f.entry.kind !== 'main' && !f.entry.peerAttempt && !this.cfg.peerOnly) this.persistEqualTreeRetryHistory(true, f.token);
     const waiters = this.idleWaiters;
     this.idleWaiters = [];
     for (const w of waiters) w();
@@ -5555,6 +8902,39 @@ export class LocalVerifyService {
       // @silent-fallback-ok: no marker means no merge hold; the restart proceeds as before this feature.
       this.audit({ event: 'merge-hold-write-failed', phase, detail: String(e).slice(0, 200) });
     }
+  }
+  /** Stranded greens (`strandedStatusKeys`) on disk, so a restart before main is green again does not drop their re-offer (#4542, 10 Dec 2026). */
+  private strandedPath(): string { return path.join(path.dirname(mergeHoldPath(this.cfg.stateDir)), 'stranded-greens.json'); }
+  private writeStrandedKeys(): void {
+    try {
+      const entries = [...this.strandedStatusKeys].map((k) => { const i = k.indexOf(':'); return { pr: Number(k.slice(0, i)), headSha: k.slice(i + 1) }; });
+      SafeFsExecutor.atomicWriteJsonSync(this.strandedPath(), { v: 1, entries }, { operation: 'local-verify:stranded-greens', mode: 0o600 });
+    } catch (e) {
+      // @silent-fallback-ok: the in-memory set still re-offers; only a restart before main is green loses it, as before this file.
+      this.audit({ event: 'stranded-greens-write-failed', detail: String(e).slice(0, 200) });
+    }
+  }
+  /** Boot: put back each stranded green that is still its PR's latest success record (the same newest test as reofferStranded). */
+  private restoreStranded(): void {
+    let entries: Array<{ pr?: unknown; headSha?: unknown }>;
+    try {
+      const raw = JSON.parse(fs.readFileSync(this.strandedPath(), 'utf-8')) as { entries?: unknown };
+      entries = Array.isArray(raw?.entries) ? raw.entries as Array<{ pr?: unknown; headSha?: unknown }> : [];
+    } catch { return; } // @silent-fallback-ok: no file (or a torn one) means nothing stranded to restore
+    if (entries.length === 0) return;
+    const all = [...this.index.values()];
+    let restored = 0;
+    for (const e of entries) {
+      // A damaged or older file must never stop boot: an entry that is not { pr: number, headSha: string } is dropped.
+      if (!e || typeof e !== 'object' || typeof e.pr !== 'number' || typeof e.headSha !== 'string') continue;
+      const rec = all.find((r) => r.kind !== 'main' && r.pr === e.pr && r.headSha === e.headSha && r.outcome === 'success');
+      if (!rec || all.some((r) => r.pr === rec.pr && r !== rec && Date.parse(r.finishedAt) > Date.parse(rec.finishedAt))) continue;
+      this.strandedGreens.set(rec.pr, rec);
+      this.strandedStatusKeys.add(`${rec.pr}:${rec.headSha}`);
+      restored++;
+    }
+    this.writeStrandedKeys();
+    this.audit({ event: 'merge-handoff-stranded-restored', restored, dropped: entries.length - restored });
   }
   private clearMergeHold(): void {
     if (this.mergeHoldFile === null) return;
@@ -5607,14 +8987,113 @@ export class LocalVerifyService {
     };
   }
 
+  private invalidateRetriedMainPair(): void {
+    this.retriedMainCompletionRevision++;
+    this.retriedMainCandidate = null;
+  }
+
+  private async considerRetriedMainBaseline(
+    candidate: RetriedMainCandidate, previous: RetriedMainCandidate | null, completionRevision: number,
+  ): Promise<void> {
+    const head = await this.seams.baseHead?.('main').catch(() => null); // @silent-fallback-ok: without a protected read, no fallback grant
+    const lease = this.leaseState();
+    if (this.stopped || head !== candidate.head || this.mainObs.head !== head || !this.health.isHealthy()
+      || this.health.snapshot().lastGreenHead !== head || !lease.holds || lease.epoch !== candidate.epoch
+      || lease.holder !== candidate.holder || this.mainCreditGeneration !== candidate.generation
+      || candidate.headRevision !== this.retriedMainHeadRevision
+      || completionRevision !== this.retriedMainCompletionRevision
+      || !this.installedVerifierMatches() || this.equalTreeRetryHistoryKnown || this.localMainBaselineAt !== null
+      || !Number.isFinite(candidate.finishedAt) || candidate.finishedAt > this.now()) return;
+    if (previous) {
+      if (previous.head !== head || previous.tree !== candidate.tree || previous.coverage !== candidate.coverage
+        || previous.headRevision !== candidate.headRevision
+        || previous.generation !== candidate.generation || previous.epoch !== candidate.epoch
+        || previous.holder !== candidate.holder || previous.attempt === candidate.attempt
+        || previous.finishedAt >= candidate.finishedAt
+        || this.now() - previous.finishedAt >= EQUAL_TREE_REPEAT_RETRY_WINDOW_MS) return;
+      if (!this.saveMainCreditReceipt(null)) {
+        this.failEqualTreeRetryHistoryPersistence('retried-main-stale-receipt-clear-failed');
+        return;
+      }
+      this.retriedMainBaseline = true;
+      this.equalTreeRetryHistoryKnown = true;
+      this.equalTreeCleanMain = null;
+      this.localMainBaselineAt = candidate.finishedAt;
+      this.equalTreeMainCredits = 0;
+      this.equalTreeMainCreditedHeads.clear();
+      this.baselinePriorityUsed = false;
+      this.lastMainBaselineRequestAt = null;
+      this.audit({ event: 'main-retried-baseline-established', headSha: head, coverage: candidate.coverage });
+      return;
+    }
+    if (this.retriedMainConfirmationHead === head) return;
+    this.retriedMainCandidate = candidate;
+    this.retriedMainConfirmationHead = head;
+    this.audit({ event: 'main-retried-baseline-confirmation-queued', headSha: head, coverage: candidate.coverage });
+    this.enqueueMain(head, 'rerun');
+  }
+
   /** Completion of a `main` verify: feeds main health only, never the PR index or journal. */
-  private completeMain(record: LocalVerifyRecord, entry: QueueEntry, run?: { reasons: string[]; failures?: FailureDetail[]; runLog?: string; flakyTestLines?: unknown; fileCounts?: unknown }, dispatchedAt?: number, source: 'local' | 'peer' = 'local'): void {
+  private completeMain(record: LocalVerifyRecord, entry: QueueEntry, run?: { reasons: string[]; failures?: FailureDetail[]; runLog?: string; flakyTestLines?: unknown; fileCounts?: unknown; retriedMainEvidence?: { coverage: string; failedFiles: string[] } }, dispatchedAt?: number, source: 'local' | 'peer' = 'local', attemptToken?: string): void {
+    const previousRetriedMain = this.retriedMainCandidate;
+    this.invalidateRetriedMainPair();
+    const completionRevision = this.retriedMainCompletionRevision;
     const v = validateRecord(record);
     if (!v.ok || record.kind !== 'main' || record.headSha !== entry.headSha) {
       this.audit({ event: 'record-rejected', kind: 'main', errors: v.ok ? ['kind-or-head'] : v.errors });
       return;
     }
     const head = record.headSha;
+    const retryEvidence = run?.retriedMainEvidence;
+    const started = this.localMainRunLease;
+    const retryHistory = source === 'local' && retryEvidence && !this.equalTreeRetryHistoryKnown
+      ? this.readFlakyHistory() : null;
+    const now = this.now();
+    // Unrestorable history cannot grant credit. Retain its unexpired negative evidence so a
+    // first fallback candidate doesn't erase an earlier retry before the second run is compared.
+    for (const { file, seenAt } of retryHistory?.equalTreeRetryHistory?.files ?? []) {
+      if (seenAt <= now && now - seenAt < EQUAL_TREE_REPEAT_RETRY_WINDOW_MS && !this.equalTreeRepeatRetryFiles.has(file)) {
+        this.equalTreeRepeatRetryFiles.set(file, seenAt);
+      }
+    }
+    const mainRetryState = this.inspectEqualTreeRetryFiles(record);
+    const retriedMain = source === 'local' && !this.cfg.peerOnly && record.outcome === 'success'
+      && this.localMainBaselineAt === null && !this.equalTreeRetryHistoryKnown && !this.retriedMainBaseline
+      && attemptToken && started && typeof started.epoch === 'number' && started.holder === this.cfg.machineId
+      && this.mainObs.head === head && this.mainRunOnCurrentHead === head && record.baseSha === head
+      && !record.borrowed && record.machineId === this.cfg.machineId && record.verifierVersion === this.cfg.verifierVersion
+      && record.policyHash === this.policyHash && record.nodeVersion === this.cfg.nodeVersion
+      && hasCompleteGreenGatingLanes(record) && isValidSha(record.mergeTree)
+      && retryEvidence && /^[a-f0-9]{64}$/.test(retryEvidence.coverage) && Array.isArray(retryEvidence.failedFiles)
+      && mainRetryState.files.length > 0 && mainRetryState.files.length === record.flakyRetried?.length
+      && mainRetryState.files.every((file) => /^tests\/(?:[^/\\\s]+\/)*[^/\\\s]+$/.test(file)
+        && !file.split('/').some((part) => part === '.' || part === '..') && retryEvidence.failedFiles.includes(file))
+      && retryEvidence.failedFiles.length === mainRetryState.files.length
+      && mainRetryState.repeats.length === 0 && !retryHistory?.unreadable
+      ? { head, tree: record.mergeTree, coverage: retryEvidence.coverage, headRevision: this.retriedMainHeadRevision, attempt: attemptToken,
+        finishedAt: Date.parse(record.finishedAt), generation: started.generation, epoch: started.epoch, holder: started.holder }
+      : null;
+    const repeatedMainFiles = this.equalTreeRetryHistoryKnown
+      ? mainRetryState.repeats.map((file) => ({ file, firstSeenAt: this.equalTreeRepeatRetryFiles.get(file) ?? null })) : [];
+    const repeatedMainRetry = this.equalTreeRetryHistoryKnown && mainRetryState.repeats.length > 0;
+    const cleanLocalMainCandidate = record.outcome === 'success' && source === 'local'
+      && mainRetryState.files.length === 0;
+    // One retry rule for both ways this green can become the baseline (directly below, or through a
+    // child that landed during the run): no retry, or a first retry while retry history is known.
+    // Fixed here, before any state below changes; a clean run that makes history known has no retry.
+    const mainRetryDeclineReason = repeatedMainRetry ? 'parent-repeat-retry'
+      : mainRetryState.files.length > 0 && !this.equalTreeRetryHistoryKnown ? 'parent-retry-history-unknown' : null;
+    if (mainRetryState.files.length > 0) this.rememberEqualTreeRetryFiles(mainRetryState.files);
+    if (mainRetryState.files.length > 0 && !this.equalTreeRetryHistoryKnown) {
+      this.audit({ event: 'main-baseline-declined', headSha: head, reason: 'retry-history-unknown',
+        retriedFiles: mainRetryState.files, expected: 'clean, complete, current local main in this process' });
+    }
+    if (repeatedMainRetry) {
+      this.invalidateMainBaselineForRepeatRetry();
+      this.audit({ event: 'main-equal-tree-repeat-retry', headSha: head, reason: 'repeat-retry', files: repeatedMainFiles,
+        windowMs: EQUAL_TREE_REPEAT_RETRY_WINDOW_MS });
+      this.reportEqualTreeRepeatRetry(mainRetryState.repeats, { headSha: head, phase: 'main' });
+    }
     // `finishedAt` with the head identifies this verify (a replica is merged on it); `lanesCompleted`
     // says which lanes ran to their end with a report, so a rate counts only real observations.
     this.audit({
@@ -5671,6 +9150,7 @@ export class LocalVerifyService {
         this.queue.push({ ...entry, id: crypto.randomBytes(6).toString('hex'), notBefore: d.notBefore });
         this.audit({ event: 'main-error-retry', headSha: head, attempt: n });
       }
+      if (source === 'local' && !this.cfg.peerOnly) this.persistEqualTreeRetryHistory(true, attemptToken);
       return;
     }
     const current = this.mainObs.head;
@@ -5699,12 +9179,43 @@ export class LocalVerifyService {
             t.anchor = { head, finishedAt: record.finishedAt };
             const live = this.leaseState();
             const started = this.localMainRunLease;
+            const establishesRetryHistory = cleanLocalMainCandidate && isCurrent && this.mainObs.head === head
+              && started?.generation === this.mainCreditGeneration
+              && live.holds && started.epoch === live.epoch && started.holder === live.holder
+              && !record.borrowed && record.machineId === this.cfg.machineId
+              && record.verifierVersion === this.cfg.verifierVersion && record.nodeVersion === this.cfg.nodeVersion
+              && record.policyHash === this.policyHash && hasCompleteGreenGatingLanes(record);
+            if (establishesRetryHistory) {
+              this.retriedMainBaseline = false;
+              this.equalTreeRepeatRetryFiles.clear();
+              this.equalTreeRetryHistoryKnown = true;
+              this.equalTreeCleanMain = { headSha: head, finishedAt: record.finishedAt };
+            }
+            const baselineFailedChecks = [
+              ...(isCurrent ? [] : ['head-not-current']),
+              ...(started ? [] : ['run-lease-not-recorded']),
+              ...(started && started.generation !== this.mainCreditGeneration ? ['credit-generation-mismatch'] : []),
+              ...(live.holds ? [] : ['lease-not-held']),
+              ...(started && started.epoch !== live.epoch ? ['lease-epoch-mismatch'] : []),
+              ...(started && started.holder !== live.holder ? ['lease-holder-mismatch'] : []),
+              ...(record.borrowed ? ['result-borrowed'] : []),
+              ...(record.machineId !== this.cfg.machineId ? ['machine-mismatch'] : []),
+              ...(record.verifierVersion !== this.cfg.verifierVersion ? ['verifier-mismatch'] : []),
+              ...(record.nodeVersion !== this.cfg.nodeVersion ? ['node-version-mismatch'] : []),
+              ...(record.policyHash !== this.policyHash ? ['policy-mismatch'] : []),
+              ...(hasCompleteGreenGatingLanes(record) ? [] : ['gating-lanes-incomplete']),
+              ...(mainRetryDeclineReason ? [mainRetryDeclineReason] : []),
+            ];
+            if (baselineFailedChecks.length > 0) {
+              this.mainBaselineRefusedMain = { headSha: head, at: new Date(this.now()).toISOString(), failedChecks: baselineFailedChecks,
+                retriedFiles: mainRetryState.files.length, retryHistoryKnown: this.equalTreeRetryHistoryKnown };
+            }
             if (isCurrent && started && started.generation === this.mainCreditGeneration
               && live.holds && started.epoch === live.epoch && started.holder === live.holder
               && !record.borrowed && record.machineId === this.cfg.machineId
               && record.verifierVersion === this.cfg.verifierVersion && record.nodeVersion === this.cfg.nodeVersion
               && record.policyHash === this.policyHash && hasCompleteGreenGatingLanes(record)
-              && !record.flakyRetried?.length) {
+              && mainRetryDeclineReason === null && !this.retriedMainBaseline) {
               t.anchor = {
                 head, finishedAt: record.finishedAt, fullEvidence: true,
                 machineId: record.machineId, verifierVersion: record.verifierVersion,
@@ -5714,6 +9225,7 @@ export class LocalVerifyService {
               this.baselinePriorityUsed = false;
               this.lastMainBaselineRequestAt = null;
               this.equalTreeMainCredits = 0;
+              this.equalTreeMainCreditedHeads.clear();
             }
           }
         } else {
@@ -5732,10 +9244,76 @@ export class LocalVerifyService {
       if (Number.isFinite(ms)) noteDuration(this.trust(), ms);
       this.saveTrust();
     }
+    const parentRunLease = this.localMainRunLease;
+    const currentLease = this.leaseState();
+    let parentEvidenceDeclineReason: string | null = null;
+    if (source !== 'local') parentEvidenceDeclineReason = 'parent-result-not-local';
+    else if (record.outcome !== 'success') parentEvidenceDeclineReason = 'parent-result-not-green';
+    else if (this.cfg.peerOnly) parentEvidenceDeclineReason = 'peer-only-service';
+    else if (this.mainRunOnCurrentHead !== head) parentEvidenceDeclineReason = 'parent-run-not-started-on-observed-head';
+    else if (record.borrowed) parentEvidenceDeclineReason = 'parent-result-borrowed';
+    else if (record.machineId !== this.cfg.machineId) parentEvidenceDeclineReason = 'parent-machine-mismatch';
+    else if (record.verifierVersion !== this.cfg.verifierVersion) parentEvidenceDeclineReason = 'parent-verifier-mismatch';
+    else if (record.nodeVersion !== this.cfg.nodeVersion) parentEvidenceDeclineReason = 'parent-node-version-mismatch';
+    else if (record.policyHash !== this.policyHash) parentEvidenceDeclineReason = 'parent-policy-mismatch';
+    else if (!hasCompleteGreenGatingLanes(record)) parentEvidenceDeclineReason = 'parent-gating-lanes-incomplete';
+    // The parent's retry refuses the child only where it refuses the parent as a
+    // baseline (a repeat, or a retry while history is unknown). A known first retry passes this line
+    // and the child still has to clear every proof gate in maybeCreditEqualTreeMain.
+    else if (mainRetryDeclineReason) parentEvidenceDeclineReason = mainRetryDeclineReason;
+    else if (this.retriedMainBaseline && mainRetryState.files.length > 0) parentEvidenceDeclineReason = 'parent-fallback-needs-clean-run';
+    else if (parentRunLease?.generation !== this.mainCreditGeneration) parentEvidenceDeclineReason = 'parent-credit-generation-mismatch';
+    else if (!currentLease.holds) parentEvidenceDeclineReason = 'lease-not-held-at-parent-completion';
+    else if (parentRunLease.epoch !== currentLease.epoch) parentEvidenceDeclineReason = 'parent-lease-epoch-mismatch';
+    else if (parentRunLease.holder !== currentLease.holder) parentEvidenceDeclineReason = 'parent-lease-holder-mismatch';
+    const localParentFullEvidence = parentEvidenceDeclineReason === null;
+    const pendingChildHead = this.mainObs.head;
+    if (pendingChildHead && pendingChildHead !== head && isValidSha(pendingChildHead) && !localParentFullEvidence) {
+      this.audit({ event: 'main-equal-tree-credit-declined', parentHead: head, headSha: pendingChildHead, reason: parentEvidenceDeclineReason ?? 'parent-full-evidence-unavailable',
+        ...(mainRetryDeclineReason && parentEvidenceDeclineReason === mainRetryDeclineReason ? { comparison: {
+          field: 'parent.flakyRetried.files', retriedFiles: mainRetryState.files.slice(0, 10), repeatedFiles: repeatedMainFiles.slice(0, 10),
+          retryHistoryKnown: this.equalTreeRetryHistoryKnown,
+          expected: 'no retry, or a first retry while retry history is known',
+        } } : {}) });
+    }
+    // A moved main head does not refresh the ordinary baseline unless the exact child is
+    // credited below; otherwise SEC-113 still schedules a full check of the current head.
+    const pendingCreditHead = localParentFullEvidence && this.mainObs.head !== head ? this.mainObs.head : null;
+    if (pendingCreditHead && isValidSha(pendingCreditHead)) this.mainParentCreditPendingHead = pendingCreditHead;
+    this.lateParentEvidence = localParentFullEvidence && pendingCreditHead && isValidSha(pendingCreditHead) ? {
+      head, finishedAt: record.finishedAt, clean: cleanLocalMainCandidate, generation: this.mainCreditGeneration,
+      epoch: currentLease.epoch ?? null, holder: currentLease.holder ?? null,
+      machineId: record.machineId, verifierVersion: record.verifierVersion, policyHash: record.policyHash, nodeVersion: record.nodeVersion,
+    } : null;
     this.mainRunOnCurrentHead = null;
     // A green verify hands the age over, so it is written in the same watermark write as the green head (and ends an unknown age).
+    const redBefore = this.health.snapshot().redHead;
     const work = this.health.onVerify(head, record.outcome, detail, record.outcome === 'success' ? { oldestUnverifiedAt: this.mainObs.oldestUnverifiedAt } : undefined).then(async (action) => {
-      if (this.health.isHealthy()) this.clearMainFailure();
+      if (this.health.isHealthy()) {
+        this.clearMainFailure();
+        if (this.strandedGreens.size > 0) {
+          for (const [pr, stranded] of this.strandedGreens) {
+            const retryKey = `${pr}:${stranded.headSha}`;
+            if (!this.strandedStatusKeys.has(retryKey) && !this.transientHandoffReady.has(retryKey)) continue;
+            this.strandedRetry.push(stranded);
+            this.strandedGreens.delete(pr);
+            this.strandedStatusKeys.delete(retryKey);
+            this.transientHandoffReady.delete(retryKey);
+          }
+          this.writeStrandedKeys();
+          this.reofferStranded();
+        }
+      }
+      if (action === 'cleared') {
+        // Close the main-red row so the next red opens a visibly new item (it stayed open from 20 Nov to 9 Dec).
+        try { this.seams.clearSignal?.('local-verify:main-red', `main is green on ${head.slice(0, 12)}`); } catch { /* @silent-fallback-ok: the attention lifecycle still expires the row */ }
+        this.tellOperator(this.mainRedNotice.onGreen(head));
+      }
+      const redNow = this.health.snapshot();
+      if (redNow.state === 'main-red' && redNow.redHead) {
+        const f = this.mainFailure ? this.holdLists(this.mainFailure) : { failingFiles: [], heldPrs: [] };
+        this.tellOperator(this.mainRedNotice.onRed(redNow.redHead, f.failingFiles, f.heldPrs.length));
+      }
       try {
         if (this.health.isHealthy()) this.firstPartReport.green();
         const snapshot = this.health.snapshot();
@@ -5747,28 +9325,74 @@ export class LocalVerifyService {
           void Promise.resolve().then(async () => {
             const history = snapshot.lastGreenHead ? await this.seams.firstPartHistory?.(snapshot.lastGreenHead, snapshot.redHead!).catch(() => null) : null;
             this.firstPartReport.completeEpisode(redMainEpisode(episode.redHead, episode.lastGreenHead, episode.at, history, records));
-          }).catch((e) => this.audit({ event: 'first-part-episode-write-failed', detail: String(e) }));
+          }).catch((e) => { // @silent-fallback-ok: first-part episode bookkeeping is diagnostic and cannot change verify or queue decisions
+            this.audit({ event: 'first-part-episode-write-failed', detail: String(e) });
+          });
         }
-      } catch (e) { this.audit({ event: 'first-part-episode-write-failed', detail: String(e) }); }
+      } catch (e) { this.audit({ event: 'first-part-episode-write-failed', detail: String(e) }); } // @silent-fallback-ok: the write failure is recorded in the audit log
       // SEC-113 D2.4: this machine's own red on a head a peer called green (after the two-strike rerun).
       if (source === 'local' && record.outcome === 'failure' && !this.cfg.peerOnly) {
         const snap = this.health.snapshot();
         if (snap.state === 'main-red' && snap.redHead === head) this.judgePeerDisagreement(head);
       }
       if (action === 'rerun') this.enqueueMain(head, 'rerun');
-      else if (action === 'cleared') await this.rerunFailures();
+      else if (action === 'cleared') { this.recoveryLift = null; if (redBefore) await this.rerunFailures(redBefore); }
+      if (localParentFullEvidence && pendingCreditHead) {
+        try { await this.creditCurrentLandingAfterParentGreen(head); }
+        finally {
+          if (this.mainParentCreditPendingHead === pendingCreditHead) this.mainParentCreditPendingHead = null;
+          if (this.lateParentEvidence?.head === head) this.lateParentEvidence = null;
+        }
+      }
+      if (source === 'local' && !this.cfg.peerOnly) {
+        const historySaved = this.persistEqualTreeRetryHistory(true, attemptToken);
+        if (historySaved && retriedMain && action !== 'stale' && action !== 'rerun') {
+          await this.considerRetriedMainBaseline(retriedMain, previousRetriedMain, completionRevision);
+        }
+      }
       this.pump(); // a hold that just lifted (or just engaged) changes what may start
-    }).catch((e) => this.audit({ event: 'main-health-error', detail: e instanceof Error ? e.message : String(e) }));
+    }).catch((e) => {
+      if (localParentFullEvidence && pendingCreditHead) {
+        // @silent-fallback-ok: clears only the pending parent credit so the queued full check still runs; the error is audited.
+        if (this.mainParentCreditPendingHead === pendingCreditHead) this.mainParentCreditPendingHead = null;
+        this.pump();
+        this.audit({ event: 'main-equal-tree-credit-declined', parentHead: head, headSha: pendingCreditHead, reason: 'parent-health-processing-error' });
+      }
+      this.audit({ event: 'main-health-error', detail: e instanceof Error ? e.message : String(e) });
+    });
     this.pendingMainWork.push(work);
   }
 
-  /** Red → green: re-run failed PR verifies, oldest first, up to the queue cap; overflow stays failed and is logged. */
-  private async rerunFailures(): Promise<void> {
-    const failed = [...this.index.values()]
-      .filter((r) => r.outcome === 'failure' && r.kind === undefined)
+  /**
+   * Red → green (or the repair landed): re-run the PR verifies that failed AGAINST the red main,
+   * once per red episode, oldest first, up to the queue cap; overflow stays failed and is logged.
+   * Only a PR's latest record counts, and only when its base was the red head or built on it: a
+   * failure on a green base is the PR's own (2026-12-09: #4478, #4480 and #4488 were all re-queued
+   * whether the red main had touched them or not).
+   */
+  private async rerunFailures(redHead: string): Promise<void> {
+    if (this.rerunDoneFor === redHead) return;
+    this.rerunDoneFor = redHead;
+    const all = [...this.index.values()].filter((r) => r.kind === undefined);
+    const latest = new Map<number, LocalVerifyRecord>();
+    for (const r of all) { const l = latest.get(r.pr); if (!l || r.finishedAt > l.finishedAt) latest.set(r.pr, r); }
+    const failed = [...latest.values()]
+      .filter((r) => r.outcome === 'failure')
       .sort((a, b) => (a.finishedAt < b.finishedAt ? -1 : a.finishedAt > b.finishedAt ? 1 : 0));
-    const seen = new Set<number>();
+    // Confirmed descendants of the red head go first, then unknown ancestry: when ancestry reads
+    // fail, old unrelated failures must not fill the queue cap ahead of the red episode's own
+    // (Scaling review of 0dd8c906, 10 Dec 2026). Each group keeps its oldest-first order.
+    const confirmed: LocalVerifyRecord[] = [];
+    const unknown: LocalVerifyRecord[] = [];
     for (const r of failed) {
+      const anc = r.baseSha === redHead ? true : await (this.seams.isAncestor?.(redHead, r.baseSha) ?? Promise.resolve(null)).catch(() => null);
+      // Unknown ancestry re-runs (Scaling: skipping it would leave a red-caused failure un-retried for the episode).
+      if (anc === true) confirmed.push(r);
+      else if (anc === false) this.audit({ event: 'rerun-after-green-skipped', pr: r.pr, headSha: r.headSha, baseSha: r.baseSha, redHead });
+      else unknown.push(r);
+    }
+    const seen = new Set<number>();
+    for (const r of [...confirmed, ...unknown]) {
       if (seen.has(r.pr)) continue;
       seen.add(r.pr);
       // Skipped at the ordinary cap BEFORE asking (an overflow is audited and left failed, as
@@ -5884,7 +9508,8 @@ export class LocalVerifyService {
    * the execution key (dedupe by merge-tree inputs).
    */
   private complete(record: LocalVerifyRecord, source: 'run' | 'derived' | 'peer', startHelper: string | null = null,
-    signedImport?: { res: Extract<PeerResult, { state: 'done' }>; m: RemoteMarker }): LocalVerifyRecord | null {
+    signedImport?: { res: Extract<PeerResult, { state: 'done' }>; m: RemoteMarker },
+    stackedPromotion?: { hold: { pr: number; headSha: string; since: number }; candidate: StackedMergeCandidate }): LocalVerifyRecord | null {
     const asSigned = record;
     const v = validateRecord(record);
     if (!v.ok || record.repo !== this.cfg.repo) {
@@ -5898,6 +9523,14 @@ export class LocalVerifyService {
       this.audit({ event: 'record-rejected', pr: record.pr, errors: ['borrowed-helper-unknown'] });
       return null;
     }
+    // Stacked start, defence in depth: a stacked run's results go through stackFinish(), never
+    // here. A record of an open stack's dependent tested on its pinned base PR head reaches the
+    // journal, the index, the cache, status and the merge line ONLY through a proven promotion.
+    const openStack = record.kind !== 'main' ? this.stackIntents.get(`${record.pr}:${record.headSha}`) : undefined;
+    if (!stackedPromotion && openStack && record.baseSha === openStack.baseHeadSha) {
+      this.audit({ event: 'record-rejected', pr: record.pr, headSha: record.headSha, source, errors: ['stacked-record-outside-proof'] });
+      return null;
+    }
     const enforcedRed = record.preflight?.mode === 'enforce' && record.preflight.outcome === 'red' && record.preflight.reason === 'preflight-red';
     if (enforcedRed) {
       try {
@@ -5908,11 +9541,15 @@ export class LocalVerifyService {
         record = { ...record, outcome: 'error', errorStep: 'preflight-replay-persist', preflight: undefined };
       }
     }
-    const line: JournalLine = { v: 1, writtenAt: new Date(this.now()).toISOString(), record };
+    const line: JournalLine = { v: 1, writtenAt: new Date(this.now()).toISOString(), source, record };
     fs.mkdirSync(path.dirname(this.journalPath), { recursive: true });
     fs.appendFileSync(this.journalPath, JSON.stringify(line) + '\n'); /* state-registry: local-verify-journal */
     const key = recordKey(record.repo, record.pr, record.headSha, record.baseRefName);
     this.index.set(key, record);
+    if (record.kind !== 'main') this.settleFailureRerun(record, source);
+    // Stacked start: a base's green is retained on its open stacks NOW, before the merge offer below
+    // can land it (a merged base leaves the index at the next rebuild).
+    if (this.stackIntents.size > 0) this.retainStackBaseGreen(record);
     // Provenance only for a verified peer import whose journal line is the exact signed record
     // (a rewrite to an error is a new object and gets none). Before every reader below.
     if (signedImport && source === 'peer' && record === asSigned) this.recordSignedImportProof(record, signedImport.res, signedImport.m);
@@ -5944,7 +9581,8 @@ export class LocalVerifyService {
     }
     this.seams.onRecord?.(record);
     this.operatorOnResult(record);
-    this.offerMerge(record);
+    if (stackedPromotion) this.offerStackedPromotion(record, stackedPromotion);
+    else this.offerMerge(record);
     if (enforcedRed || this.preflightReplays?.get(replayKey(record))?.state === 'retryable-error') this.scheduleReplayAdmission();
     if (record.outcome !== 'error') {
       const ek = executionKey(record.headSha, record.baseSha);
@@ -5952,7 +9590,7 @@ export class LocalVerifyService {
       if (record.preflight?.reason === 'preflight-red') return record; // another PR cannot inherit this liveness-costly early red
       for (let i = this.queue.length - 1; i >= 0; i--) {
         const e = this.queue[i];
-        if (!e.remote && e.headSha === record.headSha && e.baseSha === record.baseSha && !(e.pr === record.pr && e.baseRefName === record.baseRefName)) {
+        if (!e.remote && !e.stack && e.headSha === record.headSha && e.baseSha === record.baseSha && !(e.pr === record.pr && e.baseRefName === record.baseRefName)) {
           this.queue.splice(i, 1);
           this.complete({ ...record, pr: e.pr, baseRefName: e.baseRefName }, 'derived');
         }
@@ -6044,12 +9682,13 @@ export class LocalVerifyService {
   }
 
   private savedEntryOf(e: QueueEntry): SavedQueueEntry {
+    // A held stacked entry loses its stack (the next tick ends it): it returns ordinary, on the pinned main, re-read before start.
     return {
-      headSha: e.headSha, baseSha: e.baseSha, baseRefName: e.baseRefName, firstQueuedAt: e.firstQueuedAt,
+      headSha: e.headSha, baseSha: e.stack ? e.stack.observedMainSha : e.baseSha, baseRefName: e.baseRefName, firstQueuedAt: e.firstQueuedAt,
       attempts: e.attempts, errorRetries: e.errorRetries, starvedRaised: e.starvedRaised,
       ...(e.firstRefusedAt !== undefined ? { firstRefusedAt: e.firstRefusedAt } : {}),
       ...(e.pausedMs ? { pausedMs: e.pausedMs } : {}),
-      ...(e.baseResolvedAt ? { baseResolvedAt: e.baseResolvedAt } : {}),
+      ...(e.baseResolvedAt && !e.stack ? { baseResolvedAt: e.baseResolvedAt } : {}),
       ...(e.interruptions ? { interruptions: e.interruptions } : {}),
       ...(e.resumeFirst ? { resumeFirst: true as const } : {}),
       ...(e.priority === QUEUE_PRIORITY.mergeThroughput ? { priority: e.priority } : {}),
@@ -6101,7 +9740,7 @@ export class LocalVerifyService {
       if (h.entry) saved.firstQueuedAt = Math.min(saved.firstQueuedAt, h.entry.firstQueuedAt);
       h.entry = saved;
     }
-    if (waiter) h.waiter = { firstRefusedAt: waiter.firstRefusedAt, lastOfferedAt: waiter.lastOfferedAt, refusals: waiter.refusals };
+    if (waiter) h.waiter = { firstRefusedAt: waiter.firstRefusedAt, lastOfferedAt: waiter.lastOfferedAt, refusals: waiter.refusals, ...(waiter.head ? { head: waiter.head } : {}), ...(waiter.explicit ? { explicit: true as const } : {}) };
     h.takenAt = this.now();
     if (!this.operator.persist()) { this.operator.restore(pr, before); return null; }
     if (idx >= 0) this.queue.splice(idx, 1);
@@ -6307,6 +9946,9 @@ export class LocalVerifyService {
     const heldMs = h.takenAt !== undefined ? Math.max(0, this.now() - h.takenAt) : 0;
     const pending = (why: string): OperatorReleaseResult => {
       const cur = this.operator.get(pr)?.hold;
+      // Only an unreadable change spends the retry budget. A full waiting list or a failed write is
+      // not a reason to give up the hold: it stays pending (and durable) until it is placed.
+      if (why === 'waiting-list-full' || why === 'queue-unwritable') return { ok: true, pr, released: false, placed: 'pending', detail: why };
       if (retry && cur?.releasing) {
         cur.releasing.tries = (cur.releasing.tries ?? 0) + 1;
         if (cur.releasing.tries > OPERATOR_QUEUE_LIMITS.pendingRetries) {
@@ -6328,9 +9970,10 @@ export class LocalVerifyService {
       const full = this.prQueueLength() >= this.queueCap();
       if (full && this.operatorOverflowUsed() >= OPERATOR_QUEUE_LIMITS.overflow) {
         // The queue and its operator overflow are full: the head of the waiting list, so it takes the next free place.
-        // The waiting list holds only the change number, so what the saved entry carried (a re-test
-        // against a newer base, its attempts) is not kept: the answer and the audit row say so.
-        this.waiting.put(pr, h.entry.firstRefusedAt ?? h.entry.firstQueuedAt, { head: true });
+        // Preserve the revision. The saved queue entry's run attempts are not carried.
+        if (!this.waiting.put(pr, h.entry.firstRefusedAt ?? h.entry.firstQueuedAt, {
+          head: true, revision: { headSha: h.entry.headSha, baseRefName: h.entry.baseRefName }, explicit: true,
+        })) return pending('waiting-list-full');
         placed = 'waiting-list';
         savedEntryDropped = true;
         detail = 'placed on the waiting list; the saved re-test was not kept';
@@ -6349,7 +9992,7 @@ export class LocalVerifyService {
       }
     } else if (h.waiter || h.wanted) {
       const r = await this.request(pr, {
-        explicit: h.wanted !== 'watcher', operator: 'release',
+        explicit: h.waiter?.explicit === true || h.wanted !== 'watcher', operator: 'release',
         carry: { ...(h.waiter ? { firstRefusedAt: h.waiter.firstRefusedAt } : {}), ...(heldMs > 0 ? { pausedMs: heldMs } : {}) },
       });
       const cur = this.operator.get(pr)?.hold;
@@ -6360,7 +10003,9 @@ export class LocalVerifyService {
       if (r.ok && r.status === 'recorded') detail = 'recorded';
       else if (r.ok) { placed = 'queue'; overCap = r.status === 'queued' && r.operatorOverCap === true; }
       else if (r.code === 'overflow-full') {
-        this.waiting.put(pr, h.waiter?.firstRefusedAt ?? this.now(), { head: true, ...(h.waiter ? { refusals: h.waiter.refusals } : {}) });
+        if (!this.waiting.put(pr, h.waiter?.firstRefusedAt ?? this.now(), {
+          head: true, ...(h.waiter ? { refusals: h.waiter.refusals, revision: h.waiter.head, explicit: h.waiter.explicit } : {}),
+        })) return pending('waiting-list-full');
         placed = 'waiting-list';
       } else if (r.code === 'pr-unreadable' || r.code === 'pr-invalid-shas' || r.code === 'stopping') return pending(r.code);
       else detail = r.code;
@@ -6484,6 +10129,25 @@ export class LocalVerifyService {
     this.audit({ event: 'operator-unfront', pr: a.pr, by: a.by });
     this.pump();
     return { ok: true, pr: a.pr, unfronted: true };
+  }
+
+  /**
+   * Remember on a hold the exact `[HOLD: …] ` prefix its `blockMerge` added on GitHub, so the
+   * release removes exactly that. Kept only while the change is held (not being released).
+   */
+  operatorNoteMergeMarker(pr: number, marker: string): boolean {
+    const h = this.operator.get(pr)?.hold;
+    if (!h || h.releasing || !isMergeMarker(marker)) return false;
+    const before = this.operator.copyOf(pr);
+    h.mergeMarker = marker;
+    if (!this.operator.persist()) { this.operator.restore(pr, before); return false; }
+    this.audit({ event: 'operator-merge-marker-noted', pr });
+    return true;
+  }
+
+  /** The `[HOLD: …] ` prefix this change's hold added on GitHub, or null when it added none. */
+  operatorMergeMarker(pr: number): string | null {
+    return this.operator.get(pr)?.hold?.mergeMarker ?? null;
   }
 
   /** The operator's holds and front marks for `GET /local-verify`; null while the switch is off. */
@@ -6654,6 +10318,8 @@ export class LocalVerifyService {
       if (f?.admitting) {
         // A front that was still admitting when the switch went off: one ordinary request, then nothing pending.
         const res = await this.request(r.pr, { explicit: true });
+        // Refused for a full queue and not recorded on the waiting list: the demand stays, asked again next tick.
+        if (!res.ok && res.code === 'queue-full' && res.waitingRecorded === false) continue;
         if (!res.ok && (res.code === 'pr-unreadable' || res.code === 'pr-invalid-shas') && (f.tries = (f.tries ?? 0) + 1) <= OPERATOR_QUEUE_LIMITS.pendingRetries) { changed = true; continue; }
         const cur = this.operator.get(r.pr)?.front;
         if (cur) { delete cur.admitting; delete cur.tries; changed = true; }
@@ -6668,10 +10334,15 @@ export class LocalVerifyService {
           placed = 'queue';
         } else if (h.entry || h.waiter) {
           // No free place (or it was waiting): the waiting list, with the time it first waited.
-          this.waiting.put(r.pr, h.waiter?.firstRefusedAt ?? h.entry?.firstRefusedAt ?? h.entry?.firstQueuedAt ?? this.now(), h.waiter ? { refusals: h.waiter.refusals } : {});
+          if (!this.waiting.put(r.pr, h.waiter?.firstRefusedAt ?? h.entry?.firstRefusedAt ?? h.entry?.firstQueuedAt ?? this.now(),
+            h.waiter ? { refusals: h.waiter.refusals, revision: h.waiter.head, explicit: h.waiter.explicit }
+              // A saved queue entry keeps its revision: a moved head starts a new wait instead of inheriting this place.
+              : h.entry ? { revision: { headSha: h.entry.headSha, baseRefName: h.entry.baseRefName }, explicit: true } : {})) continue;
           placed = 'waiting-list';
         } else if (h.wanted) {
           const res = await this.request(r.pr, { explicit: h.wanted !== 'watcher' });
+          // Refused for a full queue and not recorded on the waiting list: the wanted mark stays, asked again next tick.
+          if (!res.ok && res.code === 'queue-full' && res.waitingRecorded === false) continue;
           if (!res.ok && (res.code === 'pr-unreadable' || res.code === 'pr-invalid-shas')) {
             // Asked again on the next tick, a bounded number of times; then the request is given up (audited below).
             const tries = (this.operatorReadmitTries.get(r.pr) ?? 0) + 1;
@@ -6750,7 +10421,10 @@ export class LocalVerifyService {
     try {
       const entries: QueueEntry[] = [];
       const f = this.inFlight;
-      if (f && !f.cancelled && f.entry.kind !== 'main' && !f.entry.peerAttempt) entries.push(f.entry);
+      if (f && !f.cancelled && !f.replacement && f.entry.kind !== 'main' && !f.entry.peerAttempt) entries.push(f.entry);
+      // A run retired because main moved: its replacement holds the run's place (unmarked, so a
+      // crash before the old child is reaped restores one entry, not an interruption).
+      if (f && f.replacement) entries.push(f.replacement);
       // A `main` entry is saved only while a peer holds it: the reservation must outlive a restart.
       for (const e of this.queue) if ((e.kind !== 'main' || e.remote) && !e.peerAttempt && !entries.includes(e)) entries.push(e);
       const out: PersistedQueueEntry[] = entries.map((e) => ({
@@ -6768,6 +10442,7 @@ export class LocalVerifyService {
         ...(e.peerRefunded ? { peerRefunded: true as const } : {}),
         ...(e.preflightBypassRetry ? { preflightBypassRetry: true as const } : {}),
         ...(e.ruleTestsBypassRetry ? { ruleTestsBypassRetry: true as const } : {}),
+        ...(e.stack ? { stack: { ...e.stack } } : {}),
         // The running entry is marked: a clean shutdown re-queues it unmarked, so a marked
         // entry found at boot means the server died mid-run.
         ...(f && !f.cancelled && f.entry === e ? { inFlight: true as const } : {}),
@@ -6807,7 +10482,12 @@ export class LocalVerifyService {
       const x = e as PersistedQueueEntry;
       const prOk = x && x.kind === 'main' ? x.pr === MAIN_VERIFY_PR && isRemoteMarker(x.remote) && x.remote.dispatched.kind === 'main' : !!x && x.kind === undefined && isValidPr(x.pr);
       return !!x && prOk && isValidSha(x.headSha) && isValidSha(x.baseSha) && typeof x.baseRefName === 'string'
-        && Number.isFinite(x.firstQueuedAt) && Number.isFinite(x.attempts) && Number.isFinite(x.errorRetries);
+        && Number.isFinite(x.firstQueuedAt) && Number.isFinite(x.attempts) && Number.isFinite(x.errorRetries)
+        // Stacked start: a malformed pin, or a peer marker pinned to a stack the entry no longer
+        // carries, is never guessed into an ordinary entry (its base is a base PR head, not main).
+        && (x.stack === undefined
+          ? !(x.remote && typeof x.remote === 'object' && (x.remote as { dispatched?: { stackPin?: unknown } }).dispatched?.stackPin !== undefined)
+          : x.kind === undefined && x.baseRefName === 'main' && isQueueStack(x.stack, x.headSha, x.baseSha, x.pr));
     }).map((x) => ({
       ...x, starvedRaised: x.starvedRaised === true,
       firstRefusedAt: Number.isFinite(x.firstRefusedAt) && (x.firstRefusedAt as number) > 0 ? x.firstRefusedAt : undefined,
@@ -6822,6 +10502,7 @@ export class LocalVerifyService {
       ruleTestsBypassRetry: x.ruleTestsBypassRetry === true ? true as const : undefined,
       interruptions: Number.isInteger(x.interruptions) && (x.interruptions as number) > 0 ? x.interruptions : undefined,
       resumeFirst: x.resumeFirst === true ? true as const : undefined,
+      stack: isQueueStack(x.stack, x.headSha, x.baseSha, x.pr) ? x.stack : undefined,
     }));
     if (valid.length !== o.entries.length) this.audit({ event: 'queue-restore-invalid-entries', skipped: o.entries.length - valid.length });
     return valid;
@@ -6866,7 +10547,9 @@ export class LocalVerifyService {
       if (!raw.trim()) continue;
       try {
         const l = JSON.parse(raw) as JournalLine;
-        if (l && l.v === 1 && typeof l.writtenAt === 'string' && validateRecord(l.record).ok) out.push(l);
+        if (l && l.v === 1 && typeof l.writtenAt === 'string'
+          && (l.source === undefined || l.source === 'run' || l.source === 'derived' || l.source === 'peer')
+          && validateRecord(l.record).ok) out.push(l);
       } catch { /* @silent-fallback-ok: a torn last line is skipped */ }
     }
     return out;
@@ -7051,37 +10734,245 @@ export class LocalVerifyService {
   }
 
   private get flakyHistoryPath(): string { return path.join(this.lvStateDir, 'flaky-history.json'); }
+  private get equalTreeRetryPendingPath(): string { return path.join(this.lvStateDir, 'equal-tree-retry-history.pending.json'); }
+
+  private syncRetryHistoryDirectory(): void {
+    const fd = fs.openSync(this.lvStateDir, 'r');
+    try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+  }
+
+  /** A durable pending marker makes a failed state rewrite fail closed across restart. */
+  private beginEqualTreeRetryHistoryAttempt(token: string): boolean {
+    try {
+      let attempts: Array<{ attemptToken: string; at: string }> = [];
+      if (fs.existsSync(this.equalTreeRetryPendingPath)) {
+        let existing: unknown;
+        try { existing = JSON.parse(fs.readFileSync(this.equalTreeRetryPendingPath, 'utf8')); }
+        catch (error) {
+          this.audit({ event: 'equal-tree-retry-history-write-failed', phase: 'pending-marker-unreadable', detail: String(error).slice(0, 160) });
+          return false; // @silent-fallback-ok: an unreadable marker refuses a new run instead of losing an outstanding attempt
+        }
+        if (existing && typeof existing === 'object') {
+          const marker = existing as { v?: unknown; processToken?: unknown; attempts?: unknown; attemptToken?: unknown; at?: unknown };
+          if (marker.v === 1 && typeof marker.processToken === 'string' && marker.processToken === this.equalTreeRetryHistoryProcessToken
+            && Array.isArray(marker.attempts) && marker.attempts.every((row) => row && typeof row.attemptToken === 'string'
+              && typeof row.at === 'string' && Number.isFinite(Date.parse(row.at)))) {
+            attempts = marker.attempts as Array<{ attemptToken: string; at: string }>;
+          } else if (marker.v === 1 && typeof marker.processToken === 'string'
+            && marker.processToken !== this.equalTreeRetryHistoryProcessToken) {
+            // A previous process cannot still have an in-flight attempt. Its marker already made
+            // restore fail closed, so the first new local run can replace that stale process's list.
+            attempts = [];
+          } else if (typeof marker.attemptToken === 'string' && typeof marker.at === 'string') {
+            // A single-token marker from the pre-array format belongs to an earlier process.
+            attempts = [];
+          } else {
+            this.audit({ event: 'equal-tree-retry-history-write-failed', phase: 'pending-marker-unreadable' });
+            return false;
+          }
+        }
+      }
+      if (!attempts.some((row) => row.attemptToken === token)) attempts.push({ attemptToken: token, at: new Date(this.now()).toISOString() });
+      if (attempts.length > 100) {
+        this.audit({ event: 'equal-tree-retry-history-write-failed', phase: 'pending-marker-cap' });
+        return false;
+      }
+      SafeFsExecutor.atomicWriteJsonSync(this.equalTreeRetryPendingPath,
+        { v: 1, processToken: this.equalTreeRetryHistoryProcessToken, attempts },
+        { operation: 'local-verify:equal-tree-retry-pending', mode: 0o600 });
+      this.syncRetryHistoryDirectory();
+      return true;
+    } catch (error) {
+      // @silent-fallback-ok: a failed pending-marker write aborts the local attempt and keeps retry evidence untrusted
+      this.audit({ event: 'equal-tree-retry-history-write-failed', phase: 'pending-marker', detail: String(error).slice(0, 160) });
+      return false;
+    }
+  }
+
+  private clearEqualTreeRetryHistoryAttempt(attemptToken?: string | null): boolean {
+    try {
+      if (fs.existsSync(this.equalTreeRetryPendingPath)) {
+        let pending: unknown;
+        try { pending = JSON.parse(fs.readFileSync(this.equalTreeRetryPendingPath, 'utf8')); }
+        catch { return false; } // @silent-fallback-ok: an unreadable marker remains on disk so restart cannot trust stale retry history
+        const marker = pending && typeof pending === 'object'
+          ? pending as { processToken?: unknown; attempts?: unknown; attemptToken?: unknown } : null;
+        if (!marker || marker.processToken !== this.equalTreeRetryHistoryProcessToken
+          || !Array.isArray(marker.attempts) || !attemptToken) {
+          this.audit({ event: 'equal-tree-retry-history-pending-retained', reason: 'attempt-token-mismatch' });
+          return true;
+        }
+        const remaining = marker.attempts.filter((row) => !!row && typeof row === 'object'
+          && (row as { attemptToken?: unknown }).attemptToken !== attemptToken);
+        if (remaining.length === marker.attempts.length) {
+          this.audit({ event: 'equal-tree-retry-history-pending-retained', reason: 'attempt-token-not-found' });
+          return true;
+        }
+        if (remaining.length > 0) {
+          SafeFsExecutor.atomicWriteJsonSync(this.equalTreeRetryPendingPath,
+            { v: 1, processToken: this.equalTreeRetryHistoryProcessToken, attempts: remaining },
+            { operation: 'local-verify:equal-tree-retry-pending', mode: 0o600 });
+        } else {
+          SafeFsExecutor.safeUnlinkSync(this.equalTreeRetryPendingPath, { operation: 'local-verify:equal-tree-retry-pending' });
+        }
+        this.syncRetryHistoryDirectory();
+      }
+      return true;
+    } catch (error) {
+      // @silent-fallback-ok: marker-clear failure returns false so the caller disables retry history and keeps recovery fail-closed
+      this.audit({ event: 'equal-tree-retry-history-write-failed', phase: 'clear-pending-marker', detail: String(error).slice(0, 160) });
+      return false;
+    }
+  }
+
+  private failEqualTreeRetryHistoryPersistence(reason: string): void {
+    this.mainBaselineClearedBy = { cause: 'retry-history-persistence-failed', at: new Date(this.now()).toISOString(), detail: reason };
+    this.equalTreeRetryHistoryKnown = false;
+    this.equalTreeCleanMain = null;
+    this.localMainBaselineAt = null;
+    this.mainCreditGeneration++;
+    this.equalTreeMainCredits = 0;
+    this.equalTreeMainCreditedHeads.clear();
+    const trust = this.trust();
+    if (trust.anchor) delete trust.anchor.fullEvidence;
+    delete trust.mainCredit;
+    this.saveTrust();
+    this.audit({ event: 'equal-tree-retry-history-disabled', reason });
+    if (!this.cfg.peerOnly && this.mainObs.head) this.enqueueMain(this.mainObs.head, 'rerun');
+  }
+
+  private restoreEqualTreeRetryHistory(): boolean {
+    this.equalTreeRetryHistoryKnown = false;
+    this.equalTreeRepeatRetryFiles.clear();
+    this.equalTreeCleanMain = null;
+    if (this.cfg.peerOnly || !this.startupReceiptAllowed || !this.health.isHealthy()) return false;
+    if (fs.existsSync(this.equalTreeRetryPendingPath)) {
+      this.audit({ event: 'equal-tree-retry-history-restore-refused', reason: 'pending-attempt' });
+      return false;
+    }
+    const history = this.readFlakyHistory();
+    const state = history.equalTreeRetryHistory;
+    const trust = this.trust();
+    const anchor = trust.anchor;
+    const lease = this.leaseState();
+    if (!state?.known || !state.cleanMain || !state.anchor?.fullEvidence || !anchor?.fullEvidence || !trust.holding
+      || !lease.holds || holdingDecision(state.holding, lease, this.cfg.machineId) !== 'keep'
+      || holdingDecision(trust.holding, lease, this.cfg.machineId) !== 'keep'
+      || !matchingLocalMainReceipt(trust, { head: anchor.head, machineId: this.cfg.machineId,
+        verifierVersion: this.cfg.verifierVersion, policyHash: this.policyHash,
+        nodeVersion: this.cfg.nodeVersion, now: this.now() }, lease)
+      || state.anchor?.head !== anchor.head || state.anchor.finishedAt !== anchor.finishedAt
+      || state.anchor.machineId !== this.cfg.machineId || state.anchor.verifierVersion !== this.cfg.verifierVersion
+      || state.anchor.policyHash !== this.policyHash || state.anchor.nodeVersion !== this.cfg.nodeVersion
+      || history.greenMain?.origin !== 'local' || history.greenMain.headSha !== anchor.head
+      || history.greenMain.finishedAt !== anchor.finishedAt
+      || !Number.isFinite(Date.parse(state.cleanMain.finishedAt)) || Date.parse(state.cleanMain.finishedAt) > Date.parse(anchor.finishedAt)
+      || !isValidSha(state.cleanMain.headSha)
+      || history.greenMain.notClean.some((file) => !state.files.some((row) => row.file === file))) {
+      this.audit({ event: 'equal-tree-retry-history-restore-refused', reason: 'receipt-or-identity-mismatch' });
+      return false;
+    }
+    const now = this.now();
+    if (state.files.some((row) => row.seenAt > now || !row.file || row.file.includes('\0'))) {
+      this.audit({ event: 'equal-tree-retry-history-restore-refused', reason: 'invalid-or-future-entry' });
+      return false;
+    }
+    for (const row of state.files) {
+      if (now - row.seenAt < EQUAL_TREE_REPEAT_RETRY_WINDOW_MS) this.equalTreeRepeatRetryFiles.set(row.file, row.seenAt);
+    }
+    this.equalTreeCleanMain = state.cleanMain;
+    this.equalTreeRetryHistoryKnown = true;
+    this.audit({ event: 'equal-tree-retry-history-restored', headSha: anchor.head,
+      finishedAt: anchor.finishedAt, files: this.equalTreeRepeatRetryFiles.size });
+    return true;
+  }
+
+  /** Persist retry state under the same full-evidence anchor and continuous lease that guard startup receipts. */
+  private persistEqualTreeRetryHistory(clearPendingMarker = true, attemptToken?: string): boolean {
+    this.pruneEqualTreeRepeatRetryFiles();
+    const trust = this.trust();
+    const anchor = trust.anchor?.fullEvidence ? trust.anchor : null;
+    const state: EqualTreeRetryHistory = {
+      v: 1,
+      known: this.equalTreeRetryHistoryKnown && !!anchor && !!this.equalTreeCleanMain,
+      files: [...this.equalTreeRepeatRetryFiles].map(([file, seenAt]) => ({ file, seenAt })).sort((a, b) => a.file.localeCompare(b.file)),
+      cleanMain: this.equalTreeCleanMain,
+      anchor,
+      holding: trust.holding,
+      writtenAt: new Date(this.now()).toISOString(),
+    };
+    const history = this.readFlakyHistory();
+    if (anchor && (history.greenMain?.origin !== 'local' || history.greenMain.headSha !== anchor.head
+      || history.greenMain.finishedAt !== anchor.finishedAt)) {
+      this.audit({ event: 'equal-tree-retry-history-write-failed', phase: 'green-main-anchor-mismatch' });
+      this.failEqualTreeRetryHistoryPersistence('green-main-anchor-mismatch');
+      return false;
+    }
+    history.equalTreeRetryHistory = state;
+    if (!this.writeFlakyHistory(history)) {
+      this.failEqualTreeRetryHistoryPersistence('history-write-failed');
+      return false;
+    }
+    try { this.syncRetryHistoryDirectory(); }
+    catch (error) {
+      // @silent-fallback-ok: directory sync failure disables retry history and blocks the baseline before credit can continue
+      this.audit({ event: 'equal-tree-retry-history-write-failed', phase: 'sync-state-directory', detail: String(error).slice(0, 160) });
+      this.failEqualTreeRetryHistoryPersistence('sync-state-directory-failed');
+      return false;
+    }
+    if (clearPendingMarker && !this.clearEqualTreeRetryHistoryAttempt(attemptToken)) {
+      this.failEqualTreeRetryHistoryPersistence('pending-marker-clear-failed');
+      return false;
+    }
+    return true;
+  }
 
   private readFlakyHistory(): FlakyHistory {
     try {
       const o = JSON.parse(fs.readFileSync(this.flakyHistoryPath, 'utf-8')) as Partial<FlakyHistory>;
       if (o && o.v === 1 && o.files && typeof o.files === 'object') {
+        const green = o.greenMain ?? null;
+        if (green !== null && (!green || typeof green !== 'object' || typeof green.headSha !== 'string'
+          || !isValidSha(green.headSha) || typeof green.finishedAt !== 'string'
+          || !Number.isFinite(Date.parse(green.finishedAt)) || !Array.isArray(green.notClean)
+          || !green.notClean.every((file) => typeof file === 'string')
+          || green.origin !== undefined && green.origin !== 'local')) {
+          return { v: 1, files: o.files, greenMain: null, unreadable: true };
+        }
         if (o.named !== undefined && (!Array.isArray(o.named) || !o.named.every((row) => row
           && typeof row.file === 'string' && typeof row.test === 'string' && typeof row.owner === 'string'
           && Array.isArray(row.seen) && row.seen.every((at) => typeof at === 'string' && Number.isFinite(Date.parse(at)))
           && (row.quarantinedAt === null || (typeof row.quarantinedAt === 'string' && Number.isFinite(Date.parse(row.quarantinedAt))))))) {
           return { v: 1, files: o.files, greenMain: o.greenMain ?? null, unreadable: true };
         }
-        return { v: 1, files: o.files, greenMain: o.greenMain ?? null, ...(o.named ? { named: o.named } : {}) };
+        return { v: 1, files: o.files, greenMain: o.greenMain ?? null, ...(o.named ? { named: o.named } : {}),
+          ...(validEqualTreeRetryHistory(o.equalTreeRetryHistory) ? { equalTreeRetryHistory: o.equalTreeRetryHistory } : {}) };
       }
     } catch (error) {
+      // @silent-fallback-ok: missing history starts unknown and cannot authorize retry-bearing credit or baseline reuse
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { v: 1, files: {}, greenMain: null };
     }
     return { v: 1, files: {}, greenMain: null, unreadable: true };
   }
 
-  private writeFlakyHistory(h: FlakyHistory): void {
-    if (h.unreadable) return;
+  private writeFlakyHistory(h: FlakyHistory): boolean {
+    if (h.unreadable) return false;
     try {
       // Bounded: newest 500 files.
       const entries = Object.entries(h.files).sort(([, a], [, b]) => ((a.seen.at(-1) ?? '') < (b.seen.at(-1) ?? '') ? 1 : -1)).slice(0, 500);
-      const out: FlakyHistory = { v: 1, files: Object.fromEntries(entries), greenMain: h.greenMain, ...(h.named ? { named: h.named } : {}) };
+      const out: FlakyHistory = { v: 1, files: Object.fromEntries(entries), greenMain: h.greenMain,
+        ...(h.named ? { named: h.named } : {}), ...(h.equalTreeRetryHistory ? { equalTreeRetryHistory: h.equalTreeRetryHistory } : {}) };
       fs.mkdirSync(this.lvStateDir, { recursive: true });
       const tmp = this.flakyHistoryPath + '.tmp';
       fs.writeFileSync(tmp, JSON.stringify(out)); /* state-registry: local-verify-flaky */
+      const fd = fs.openSync(tmp, 'r');
+      try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
       fs.renameSync(tmp, this.flakyHistoryPath);
+      return true;
     } catch (e) {
+      // @silent-fallback-ok: a failed history write returns false; retry-history callers disable credit and retain pending state
       this.audit({ event: 'flaky-history-write-failed', detail: e instanceof Error ? e.message : String(e) });
+      return false;
     }
   }
 
@@ -7122,6 +11013,16 @@ export class LocalVerifyService {
    * when the red head or the sorted fixing list changes, so a second session does not write
    * the same fix.
    */
+  private readonly mainRedNotice = new MainRedNotice();
+
+  /** Tell the operating session (monitoring.localVerify.operatorSession) once; the attention row stays the record. */
+  private tellOperator(m: LineNotice | null): void {
+    const send = this.operatorNotifier;
+    if (!m || !send) return;
+    void send(m).then((r) => this.audit({ event: 'main-red-notice', subject: m.subject, sent: r.sent, phase: r.phase ?? null }),
+      (e) => this.audit({ event: 'main-red-notice', subject: m.subject, sent: false, why: (e instanceof Error ? e.message : String(e)).slice(0, 120) }));
+  }
+
   private noteHold(d: Extract<MainRedHoldDecision, { active: true }>): void {
     for (const r of d.repairPrs) if (!this.repairSeen.has(r.pr)) this.repairSeen.set(r.pr, r);
     for (const h of d.heldPrs) {
@@ -7130,6 +11031,7 @@ export class LocalVerifyService {
       this.audit({ event: 'main-red-held', pr: h.pr, redHead: d.redHead, reason: h.reason, failingFiles: d.failingFiles, state: d.state });
     }
     if (d.state !== 'main-red') return;
+    this.tellOperator(this.mainRedNotice.onRed(d.redHead, d.failingFiles, d.heldPrs.length));
     // Sorted: the same PRs in another order (one started, one was remembered, a label re-sorted
     // the queue) is the same news and must not repost the item or reopen an acknowledged row.
     const prs = d.repairPrs.map((r) => r.pr).sort((a, b) => a - b);

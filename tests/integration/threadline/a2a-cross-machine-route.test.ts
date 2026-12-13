@@ -467,7 +467,7 @@ describe('A2A cross-machine route — two servers of one agent, a real relay, a 
     const messageId = String(r.body.messageId);
     const threadId = String(r.body.threadId);
     await waitFor(() => peerInbox.length > before);
-    await sleep(400);
+    await sleep(400); // fixed-wait-ok: observe that no duplicate delivery arrives during this period
     const copies = peerInbox.slice(before);
     expect(copies).toHaveLength(1);
     expect(copies[0]).toMatchObject({ from: holderFp, text: 'hello from my standby', messageId, threadId });
@@ -499,7 +499,7 @@ describe('A2A cross-machine route — two servers of one agent, a real relay, a 
     expect(second.status).toBe(409);
     expect(await second.json()).toMatchObject({ ok: false, reason: 'replayed-nonce' });
     await waitFor(() => peerInbox.length > before);
-    await sleep(400);
+    await sleep(400); // fixed-wait-ok: observe that no duplicate delivery arrives during this period
     expect(peerInbox.slice(before)).toHaveLength(1);
   });
 
@@ -510,7 +510,7 @@ describe('A2A cross-machine route — two servers of one agent, a real relay, a 
     const res = await c.send({ machineId: 'm_holder', url: urls.m_holder }, { type: 'a2a-relay-forward', targetAgent: PEER, body: 'x', messageId: 'msg-stranger', resend: false }, 0);
     expect(res.ok).toBe(false);
     expect(res.status).toBe(401);
-    await sleep(300);
+    await sleep(300); // fixed-wait-ok: observe that refused forwarding delivers nothing during this period
     expect(peerInbox.length).toBe(before);
   });
 
@@ -521,7 +521,7 @@ describe('A2A cross-machine route — two servers of one agent, a real relay, a 
     expect(r.status).toBe(503);
     expect(r.body).toEqual({ success: false, error: 'Relay not connected and local delivery unavailable' });
     expect(logs.some((l) => l.endsWith('to=the holder outcome=not-executed:relay-forward-disabled'))).toBe(true);
-    await sleep(300);
+    await sleep(300); // fixed-wait-ok: observe that refused forwarding delivers nothing during this period
     expect(peerInbox.length).toBe(before);
   });
 

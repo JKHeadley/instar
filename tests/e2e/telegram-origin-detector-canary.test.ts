@@ -7,6 +7,11 @@ import { OriginConfigReader } from '../../src/messaging/telegram-origin/OriginCo
 import * as nativeCanary from '../../src/messaging/telegram-origin/OriginCodexModelCanary.js';
 import { detectorFixture, detectorWorkers } from '../helpers/originDetectorBoot.js';
 import { unixSocketPath } from '../../src/core/unixSocketPath.js';
+import { scaled } from '../helpers/loadScale.js';
+// The real 60s startup floor is proven with fake timers in
+// tests/unit/telegram-origin-canary-scheduling.test.ts; here a short wait still
+// proves no probe runs during the cooldown and one runs after it.
+const STARTUP_MS = scaled(2_000);
 let workers: Awaited<ReturnType<typeof detectorWorkers>>;
 beforeAll(async () => { workers = await detectorWorkers(); });
 const cleanup: Array<() => Promise<void>> = [];
@@ -21,7 +26,7 @@ it('wires the default configured native resolver and isolated adapter into fresh
   const invoke = vi.spyOn(nativeCanary, 'runCodexNativeModelCanary').mockResolvedValue({ state: 'passed', cleanupVerified: true,
     scope: 'native-cli-format-with-loopback-provider', harness: 'codex-cli', providerExecutionVerified: false,
     cliVersion: '0.153.4', cliDigest: 'a'.repeat(64), parserDigest: 'b'.repeat(64), isolationControls: [], twoTurnChecks: [], reason: 'fixture-proof', sampledAt: Date.now() });
-  const boot = await bootTelegramOrigin(fixture.options); cleanup.push(boot.close);
+  const boot = await bootTelegramOrigin({ ...fixture.options, canaryStartupDelayMs: STARTUP_MS }); cleanup.push(boot.close);
   expect(invoke).not.toHaveBeenCalled();
   expect((boot.runtime.options.readDetectorHealth!() as any).canaries.nativeModels.reason).toBe('native-canary-startup-cooldown');
   await vi.waitFor(() => expect((boot.runtime.options.readDetectorHealth!() as any).canaries.nativeModels).toMatchObject({
@@ -32,10 +37,10 @@ it('wires the default configured native resolver and isolated adapter into fresh
 }, 90_000);
 it('starts real owned canaries in production Boot and recovers actual vault-source health independently of canary success', async () => {
   const fixture = await detectorFixture(workers); cleanup.push(fixture.cleanup);
-  const boot = await fixture.boot(); cleanup.push(boot.close);
+  const boot = await fixture.boot({ canaryStartupDelayMs: STARTUP_MS }); cleanup.push(boot.close);
   const health = () => boot.runtime.options.readDetectorHealth!() as any;
   expect(health().canaries.ownedContracts.state).toBe('pending');
-  // Startup 60s + two attempts of 6s checks and 30s cleanup, with scheduling margin.
+  // Startup STARTUP_MS + two attempts of 6s checks and 30s cleanup, with scheduling margin.
   await vi.waitFor(() => expect(health().canaries.ownedContracts).toMatchObject({ state: 'pass', scope: 'owned-file-backed-secretstore-fixture', osKeychainVerified: false }), { timeout: 145_000 });
   await vi.waitFor(() => expect(health().sources).toMatchObject({ config: { state: 'healthy' }, noticePolicy: { state: 'healthy' } }), { timeout: 20_000 });
   expect(health().canaries.nativeModels.state).toBe('unavailable');

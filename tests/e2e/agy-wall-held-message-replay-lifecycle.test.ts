@@ -81,6 +81,7 @@ import { agyWallUntilMs, classifyAgyFailure } from '../../src/providers/adapters
 import { resetAgyModelSnapshotForTests } from '../../src/providers/adapters/antigravity-cli/models.js';
 import { ANTIGRAVITY_CLI_FRAMEWORK } from '../../src/core/frameworkFacts.js';
 import { makeSignedInAgyHome, setFakeAgyControl, writeFakeAgy } from '../helpers/fakeAgy.js';
+import { waitDeadlineMs } from '../helpers/loadScale.js';
 import { createAppInboundDispatch, type AppInboundDispatchDeps } from '../../src/core/appInboundDispatch.js';
 import { SessionChannelRegistry } from '../../src/messaging/shared/SessionChannelRegistry.js';
 import { AgyNoticeOutbox, sendAgyAppNotice, type AgyAppNoticeSink } from '../../src/providers/adapters/antigravity-cli/agyServerWiring.js';
@@ -114,9 +115,9 @@ function cliReading(fiveRemaining: number, measuredAtMs: number): AccountQuotaSn
   } as unknown as AccountQuotaSnapshot;
 }
 
-/** Wait (bounded) for an async effect the production chain fires without awaiting. */
+/** Wait (bounded, load-scaled) for an async effect the production chain fires without awaiting. */
 async function until(cond: () => boolean, ms = 5_000): Promise<void> {
-  const end = Date.now() + ms;
+  const end = Date.now() + waitDeadlineMs(ms);
   while (!cond()) {
     if (Date.now() > end) throw new Error('timed out waiting for the production chain');
     await new Promise((r) => setTimeout(r, 10));
@@ -224,11 +225,13 @@ describe('D92 e2e: wall → held message → lift → the session answers that m
 
     // 3. A fresh CLI /usage reading shows room; the next ordinary admission lifts the wall
     //    early, and the gate's onWallLifted replays the held conversation.
-    cliSnapshots.set(account.id, cliReading(80, Date.now()));
-    const job = placeAntigravityWork([account], { lane: 'job', nowMs: Date.now(), gate });
+    // One clock value for the reading, the placement and the finish.
+    const t3 = Date.now();
+    cliSnapshots.set(account.id, cliReading(80, t3));
+    const job = placeAntigravityWork([account], { lane: 'job', nowMs: t3, gate });
     expect(job.kind).toBe('antigravity');
-    if (job.kind === 'antigravity') finishAgyPlacement(gate, job.account.id, job.reservationId, Date.now());
-    expect(gate.wallUntil(account.id, Date.now())).toBeNull();
+    if (job.kind === 'antigravity') finishAgyPlacement(gate, job.account.id, job.reservationId, t3);
+    expect(gate.wallUntil(account.id, t3)).toBeNull();
     await until(() => !!manager.agyHeldConversations()[0]?.replaySession);
     expect(newSessions).toHaveLength(1);
     expect(newSessions[0]).toContain(`HOME=${workHome}`);
@@ -287,6 +290,12 @@ describe('D92 e2e: wall → held message → lift → the session answers that m
     const failed = runFakeAgy(bin, workHome, 'a job prompt');
     const t1 = Date.now();
     cliSnapshots.set(account.id, cliReading(0, t1 - 2_000));
+    // The gate judges the empty reading before the wall, as the next admission would. Without
+    // this the last reading it judged is wave 1's 80% one; once a loaded machine takes over a
+    // second between that reading and this wall, D6 marks that reading suspect (room shown just
+    // before an exhaustion), and a CLI-only reading can never clear it before the reset, so the
+    // lift below fell back. With the empty reading judged last, D6 cannot apply at any speed.
+    expect(gate.readingFor(account, 'gemini', t1 - 1_500).reading?.fiveHourRemainingPct).toBe(0);
     gate.markWalled(account.id, agyWallUntilMs(failed.stderr, failed.result, t1 - 1_000), t1 - 1_000, 'gemini', null, undefined, { source: 'run-error' });
     expect(gate.wallUntil(account.id, Date.now())).not.toBeNull();
 
@@ -302,10 +311,12 @@ describe('D92 e2e: wall → held message → lift → the session answers that m
     expect(appEvents[0]).toMatchObject({ role: 'agent' });
 
     // 3. A fresh reading with room; the next ordinary admission lifts the wall; the replay starts and is bound.
-    cliSnapshots.set(account.id, cliReading(80, Date.now()));
-    const job = placeAntigravityWork([account], { lane: 'job', nowMs: Date.now(), gate });
+    // One clock value, never before t1, for the reading, the placement and the finish.
+    const t3 = Math.max(Date.now(), t1);
+    cliSnapshots.set(account.id, cliReading(80, t3));
+    const job = placeAntigravityWork([account], { lane: 'job', nowMs: t3, gate });
     expect(job.kind).toBe('antigravity');
-    if (job.kind === 'antigravity') finishAgyPlacement(gate, job.account.id, job.reservationId, Date.now());
+    if (job.kind === 'antigravity') finishAgyPlacement(gate, job.account.id, job.reservationId, t3);
     await until(() => !!manager.agyHeldConversations().find((h) => h.key === `app:${KEY}`)?.replaySession);
     expect(newSessions.length).toBe(before + 1);
     expect(injected.at(-1)).toContain('can you check the booking?');

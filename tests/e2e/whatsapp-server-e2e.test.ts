@@ -12,6 +12,7 @@
  */
 
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { waitFor } from '../helpers/setup.js';
 import express from 'express';
 import request from 'supertest';
 import type { Express } from 'express';
@@ -229,7 +230,7 @@ describe('WhatsApp Server Integration — E2E', () => {
       adapter.onMessage(async (msg) => { received.push(msg.content); });
       const res = await request(app).post('/webhooks/whatsapp').send(forged('forged unsigned'));
       expect(res.status).toBe(401);
-      await new Promise(resolve => setTimeout(resolve, 50));
+      await new Promise(resolve => setTimeout(resolve, 50)); // fixed-wait-ok: observes no delivery for an unsigned webhook
       expect(received).not.toContain('forged unsigned');
     });
 
@@ -238,7 +239,7 @@ describe('WhatsApp Server Integration — E2E', () => {
       adapter.onMessage(async (msg) => { received.push(msg.content); });
       const res = await signedPost(forged('forged wrong secret'), 'not-the-app-secret');
       expect(res.status).toBe(401);
-      await new Promise(resolve => setTimeout(resolve, 50));
+      await new Promise(resolve => setTimeout(resolve, 50)); // fixed-wait-ok: observes no delivery for a wrongly signed webhook
       expect(received).not.toContain('forged wrong secret');
     });
   });
@@ -277,7 +278,7 @@ describe('WhatsApp Server Integration — E2E', () => {
       expect(res.status).toBe(200);
 
       // Give async processing a moment
-      await new Promise(resolve => setTimeout(resolve, 50));
+      await waitFor(() => handlers.onMessage.mock.calls.length > 0 && received.includes('E2E message through webhook'), 1000);
 
       expect(handlers.onMessage).toHaveBeenCalled();
       expect(received).toContain('E2E message through webhook');

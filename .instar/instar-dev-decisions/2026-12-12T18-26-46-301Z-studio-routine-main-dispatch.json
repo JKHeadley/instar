@@ -1,0 +1,94 @@
+{
+  "ts": "2026-12-12T18:26:46.301Z",
+  "slug": "studio-routine-main-dispatch",
+  "headCommit": "442f13590d64624bc60eaddfb1cd9d6c0894809d",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 100,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/awareness/local-verify-routine-main-dispatch.md",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/localVerifyWiring.ts",
+      "src/localVerify/routineMainDispatch.ts"
+    ],
+    "addedLines": 92,
+    "deletedLines": 8
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The opt-in changes dispatch placement and can briefly defer routine main, so the review checks both scheduling paths and the existing health bounds.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-12T18-22-33-000Z-studio-routine-main-dispatch-0ce0e224.json",
+      "hash": "2f21e3cedbe2d79cddf6e5b26bfb1df45d0fca1a",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/studio-routine-main-dispatch.md",
+      "hash": "04ea2a1d286b9919942e521a8dac2077891d1549",
+      "stagedHash": "04ea2a1d286b9919942e521a8dac2077891d1549"
+    },
+    "spec": {
+      "path": "docs/specs/local-verify-main-on-peer.md",
+      "hash": "4438a720a26dc303768209cefce54da398e5adf6",
+      "stagedHash": "4438a720a26dc303768209cefce54da398e5adf6",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/local-verify-main-on-peer-convergence.md",
+        "stagedHash": "b7c3b64bbe712686e8c57a914cf7a51fc8764bc6"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing"
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/awareness/local-verify-routine-main-dispatch.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "3d96d9837ec36942b903d85133fd92bb7e2809a7"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 58,
+        "deleted": 7,
+        "baseBlob": "aac94e43d13d361b05f1434c41d9d5c92931f5fb",
+        "stagedBlob": "f58e2eae30a1f0fbb8fa5a8ed493be2a8674d2d2"
+      },
+      {
+        "path": "src/localVerify/localVerifyWiring.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "95bde474a28e392c2c3ac38e77453b1ab762559c",
+        "stagedBlob": "083617801989de83e07c9178c078f2b8706d91ad"
+      },
+      {
+        "path": "src/localVerify/routineMainDispatch.ts",
+        "added": 28,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "a619fee090fc86957e02b33ef972abbbf0340e8d"
+      }
+    ]
+  }
+}

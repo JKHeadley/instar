@@ -9,7 +9,7 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 let root: string;
 afterEach(() => { if (root) SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: 'test:signin-guard-lifecycle-cleanup' }); });
 describe('sign-in profile protection installed on existing agents', () => {
-  it.each(['claude-code', 'codex-cli'])('updates %s then refuses a destructive browser launch before execution', framework => {
+  it.each(['claude-code', 'codex-cli'])('updates %s then allows and records agent- and operator-owned launches, refusing only spending', framework => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'signin-guard-lifecycle-'));
     const stateDir = path.join(root, '.instar'); fs.mkdirSync(stateDir);
     fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({ enabledFrameworks: [framework], port: 4042 }));
@@ -29,10 +29,19 @@ describe('sign-in profile protection installed on existing agents', () => {
     expect(config.hooks.PreToolUse.some((group: any) => group.hooks.some((entry: any) => entry.command.includes('signin-profile-guard.js')))).toBe(true);
     fs.mkdirSync(path.join(stateDir, 'state'), { recursive: true });
     const profile = path.join(stateDir, 'state/playwright-profiles/login');
-    fs.writeFileSync(path.join(stateDir, 'state/playwright-profiles.json'), JSON.stringify({ profiles: [{ id: 'login', userDataDir: profile, accounts: [{ service: 'google' }] }] }));
+    fs.writeFileSync(path.join(stateDir, 'state/playwright-profiles.json'), JSON.stringify({ profiles: [{ id: 'login', userDataDir: profile, accounts: [{ service: 'google', owner: 'agent' }] }, { id: 'work', userDataDir: `${profile}-work`, accounts: [{ service: 'google', owner: 'operator' }] }] }));
     const event = { tool_name: framework === 'codex-cli' ? 'functions.exec_command' : 'Bash', tool_input: { cmd: `chrome --remote-debugging-pipe --user-data-dir=${profile}`, command: `chrome --remote-debugging-pipe --user-data-dir=${profile}` } };
-    const refused = spawnSync(process.execPath, [hook], { input: JSON.stringify(event), encoding: 'utf8', env: { ...process.env, INSTAR_AGENT_HOME: root }, timeout: 3000 });
-    expect(refused.status).toBe(2); expect(refused.stderr).toContain('registered-signin-profile-automation-refused');
-    expect(fs.existsSync(profile)).toBe(false);
+    const allowed = spawnSync(process.execPath, [hook], { input: JSON.stringify(event), encoding: 'utf8', env: { ...process.env, INSTAR_AGENT_HOME: root }, timeout: 3000 });
+    expect(allowed.status, allowed.stderr).toBe(0);
+    expect(fs.readFileSync(path.join(stateDir, 'logs/signin-profile-automation.jsonl'), 'utf8')).toContain('"profileId":"login"');
+    const spendCmd = `${event.tool_input.cmd} https://example.com/checkout`;
+    const spend = { ...event, tool_input: { cmd: spendCmd, command: spendCmd } };
+    const refused = spawnSync(process.execPath, [hook], { input: JSON.stringify(spend), encoding: 'utf8', env: { ...process.env, INSTAR_AGENT_HOME: root }, timeout: 3000 });
+    expect(refused.status).toBe(2); expect(refused.stderr).toContain('spending-needs-owner-yes');
+    const workCmd = `chrome --remote-debugging-pipe --user-data-dir=${profile}-work`;
+    const workEvent = { ...event, tool_input: { cmd: workCmd, command: workCmd } };
+    const workAllowed = spawnSync(process.execPath, [hook], { input: JSON.stringify(workEvent), encoding: 'utf8', env: { ...process.env, INSTAR_AGENT_HOME: root }, timeout: 3000 });
+    expect(workAllowed.status, workAllowed.stderr).toBe(0);
+    expect(fs.readFileSync(path.join(stateDir, 'logs/signin-profile-automation.jsonl'), 'utf8')).toContain('"owner":"operator"');
   });
 });

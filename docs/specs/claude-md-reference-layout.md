@@ -17,6 +17,7 @@ single-run-completable: true
 frontloaded-decisions: 8
 cheap-to-change-tags: 0
 contested-then-cleared: 0
+related-work-review-sha256: d43ff32f6419bcb2240ba47dc81e89edb9a7ae1b9b88ca3a9744e8d4bdd9625a
 ---
 
 # Small CLAUDE.md: core rules + dispatch table, reference files on demand
@@ -451,3 +452,122 @@ INDEX.md is unchanged and stays the complete list. Outside the list, the core gr
 ## 8. Open questions
 
 *(none)*
+
+## Related work
+
+```related-work-json
+{
+  "observedAt": "2026-12-09T05:20:09Z",
+  "paths": [
+    "src/scaffold/claudeMdLayout.ts",
+    "src/scaffold/templates.ts",
+    "src/core/PostUpdateMigrator.ts"
+  ],
+  "keywords": [
+    "CLAUDE.md",
+    "reference files",
+    "core headroom",
+    "capability list",
+    "always-loaded"
+  ],
+  "semanticScope": "Splitting the agent CLAUDE.md into a small always-loaded core plus on-demand reference files, and the size budgets on that core.",
+  "mergedLookbackHours": 5000,
+  "sources": {
+    "open-projects": {
+      "coverage": "checked",
+      "evidence": "GET /projects on the development agent (33 items) read 2026-12-09 05:20Z; projects whose purpose touches agent instructions or context size were considered.",
+      "locator": "evidence:get-projects-20261209",
+      "matchCount": 1,
+      "matches": [
+        {
+          "ref": "project:context-budget",
+          "decision": "set-aside",
+          "reason": "Layered summaries of conversation context; this spec governs the instruction file, not conversation context."
+        }
+      ]
+    },
+    "open-specs": {
+      "coverage": "checked",
+      "evidence": "git grep -l -i for reference file, claude-md-reference-layout and always-loaded on origin/main 9652a7e03a under docs/specs.",
+      "locator": "repo:docs/specs",
+      "matchCount": 4,
+      "matches": [
+        {
+          "ref": "docs/specs/claude-md-core-budget-84k.eli16.md",
+          "decision": "extend",
+          "reason": "Sets the core size budget this layout must stay under."
+        },
+        {
+          "ref": "docs/specs/claude-md-core-headroom-gate-trim.eli16.md",
+          "decision": "extend",
+          "reason": "Trims the core to restore headroom under the same gate; amendment (a) bounds the capability list for the same reason."
+        },
+        {
+          "ref": "docs/specs/core-instruction-headroom.eli16.md",
+          "decision": "extend",
+          "reason": "Short lookup rows and an early size guard on the same core (PR 3489)."
+        },
+        {
+          "ref": "docs/specs/awareness-entry-registry.md",
+          "decision": "reuse",
+          "reason": "Source of the awareness entries the reference files and capability list are built from."
+        }
+      ]
+    },
+    "open-prs": {
+      "coverage": "partial",
+      "evidence": "gh pr list --state open --limit 50 with changed files, filtered for claudeMdLayout and docs/specs/claude-md paths; plus title searches for CLAUDE.md reference and reference layout.",
+      "limit": "Only the 50 most recent open pull requests were scanned by file; older open pull requests were checked by title search only.",
+      "locator": "https://github.com/JKHeadley/instar/pulls",
+      "matchCount": 2,
+      "matches": [
+        {
+          "ref": "PR 4443",
+          "decision": "set-aside",
+          "reason": "Carries the same amendment (a) text already merged in PR 4439 (it and its stacked PRs 4445 and 4446 were cut before 4439 landed); no further change to this spec."
+        },
+        {
+          "ref": "PR 4349",
+          "decision": "set-aside",
+          "reason": "A verification train that touches claudeMdLayout and its tests for other members; no design change to this layout."
+        }
+      ]
+    },
+    "recently-merged-prs": {
+      "coverage": "checked",
+      "evidence": "gh pr list --state all title searches and git log origin/main -- docs/specs/claude-md-reference-layout.md, read 2026-12-09 05:20Z.",
+      "locator": "https://github.com/JKHeadley/instar/pulls?q=is%3Amerged",
+      "matchCount": 4,
+      "matches": [
+        {
+          "ref": "PR 2655",
+          "decision": "reuse",
+          "reason": "Landed this spec, the layout module and its convergence report."
+        },
+        {
+          "ref": "PR 4439",
+          "decision": "reuse",
+          "reason": "Added amendment (a), the 6,000-character capability list budget (CMT-3230), to this spec."
+        },
+        {
+          "ref": "PR 3489",
+          "decision": "extend",
+          "reason": "Restored room in the core with short lookup rows and an early size guard."
+        },
+        {
+          "ref": "PR 4201",
+          "decision": "extend",
+          "reason": "Restored room in the core agent instructions again."
+        }
+      ]
+    },
+    "project-registry": {
+      "coverage": "checked",
+      "evidence": "Same GET /projects read; no registered project owns the CLAUDE.md layout.",
+      "locator": "evidence:get-projects-20261209",
+      "matchCount": 0,
+      "matches": []
+    }
+  }
+}
+```

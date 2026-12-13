@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { JobScheduler } from '../../src/scheduler/JobScheduler.js';
-import { createTempProject, createMockSessionManager, createSampleJobsFile } from '../helpers/setup.js';
+import { createTempProject, createMockSessionManager, createSampleJobsFile, waitFor } from '../helpers/setup.js';
 import type { TempProject, MockSessionManager } from '../helpers/setup.js';
 import type { JobSchedulerConfig, JobDefinition } from '../../src/core/types.js';
 import fs from 'node:fs';
@@ -156,7 +156,7 @@ describe('JobScheduler', () => {
       scheduler.start();
 
       await scheduler.triggerJob('health-check', 'test');
-      await new Promise(r => setTimeout(r, 50));
+      await waitFor(() => mockSM._lastSpawnArgs?.prompt.includes('original body') === true, 1000);
       expect(mockSM._lastSpawnArgs?.prompt).toContain('original body');
 
       const jobs = JSON.parse(fs.readFileSync(jobsFile, 'utf-8')) as Array<Record<string, unknown>>;
@@ -205,7 +205,7 @@ describe('JobScheduler', () => {
 
         const result = await scheduler.triggerJob('live-agentmd', 'test');
         expect(result).toBe('triggered');
-        await new Promise(r => setTimeout(r, 50));
+        await waitFor(() => mockSM._lastSpawnArgs?.prompt.includes('updated markdown body') === true, 1000);
         expect(mockSM._lastSpawnArgs?.prompt).toContain('updated markdown body');
       } finally {
         agent.cleanup();
@@ -426,7 +426,7 @@ describe('JobScheduler', () => {
       await scheduler.triggerJob('health-check', 'test');
 
       // Wait for the async rejection to be handled
-      await new Promise(r => setTimeout(r, 50));
+      await waitFor(() => project.state.getJobState('health-check')?.lastResult === 'failure', 1000);
 
       const jobState = project.state.getJobState('health-check');
       expect(jobState?.lastResult).toBe('failure');
@@ -469,7 +469,7 @@ describe('JobScheduler', () => {
       await scheduler.triggerJob('health-check', 'manual');
 
       // Wait for async spawn to complete
-      await new Promise(r => setTimeout(r, 50));
+      await waitFor(() => project.state.queryEvents({ type: 'job_triggered' }).length === 1, 1000);
 
       const events = project.state.queryEvents({ type: 'job_triggered' });
       expect(events).toHaveLength(1);
@@ -650,7 +650,7 @@ describe('JobScheduler', () => {
       createScheduler();
       scheduler.start();
       await scheduler.triggerJob('health-check', 'test');
-      await new Promise(r => setTimeout(r, 50));
+      await waitFor(() => mockSM._sessions.length > 0, 1000);
       const session = mockSM._sessions[mockSM._sessions.length - 1];
       session.status = status;
       project.state.saveSession(session);
@@ -694,7 +694,7 @@ describe('JobScheduler', () => {
       createScheduler();
       scheduler.start();
       await scheduler.triggerJob('health-check', 'test');
-      await new Promise(r => setTimeout(r, 50));
+      await waitFor(() => mockSM._sessions.length > 0, 1000);
       const session = mockSM._sessions[mockSM._sessions.length - 1];
       session.status = 'completed';
       project.state.saveSession(session);
@@ -743,7 +743,7 @@ describe('JobScheduler', () => {
       scheduler.start();
 
       await scheduler.triggerJob('health-check', 'test');
-      await new Promise(r => setTimeout(r, 50));
+      await waitFor(() => mockSM._sessions.length > 0, 1000);
 
       const session = mockSM._sessions[mockSM._sessions.length - 1];
       session.status = 'completed';
@@ -865,7 +865,7 @@ describe('JobScheduler', () => {
 
       // Trigger a job to create session state
       await scheduler.triggerJob('health-check', 'test');
-      await new Promise(r => setTimeout(r, 50));
+      await waitFor(() => mockSM._sessions.length > 0, 1000);
 
       // Get the spawned session
       const sessions = mockSM._sessions;
@@ -889,7 +889,7 @@ describe('JobScheduler', () => {
 
       // Trigger a job to create session state
       await scheduler.triggerJob('health-check', 'test');
-      await new Promise(r => setTimeout(r, 50));
+      await waitFor(() => mockSM._sessions.length > 0, 1000);
 
       const sessions = mockSM._sessions;
       const session = sessions[sessions.length - 1];
@@ -910,7 +910,7 @@ describe('JobScheduler', () => {
       scheduler.start();
 
       await scheduler.triggerJob('health-check', 'test');
-      await new Promise(r => setTimeout(r, 50));
+      await waitFor(() => mockSM._sessions.length > 0, 1000);
 
       const sessions = mockSM._sessions;
       const session = sessions[sessions.length - 1];

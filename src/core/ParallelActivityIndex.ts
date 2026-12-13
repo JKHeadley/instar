@@ -18,6 +18,13 @@ import { describeActionNote, type ActionNote, type TopicActionNoteStore } from '
 /** Action notes older than this no longer shape a topic's focus/tags (default 24h). */
 export const ACTION_NOTE_WINDOW_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * How long activities() reuses its per-topic file reads. Without it every call does
+ * 2-3 synchronous file reads per topic on the server's main thread (hundreds to
+ * thousands of topics, as often as every 5 s from the autonomous heartbeat).
+ */
+const FILE_ROWS_TTL_MS = 30_000;
+
 /** A topic's current parallel-work snapshot, derived from its intent refs. */
 export interface TopicActivity {
   topicId: number;
@@ -157,11 +164,32 @@ export class ParallelActivityIndex {
     return [...ids].sort((a, b) => a - b);
   }
 
-  /** Build the cross-topic snapshot. nowMs lets tests pin time; defaults to live. */
-  activities(nowMs: number = Date.now()): Array<TopicActivity & { nickname: string | null; running: boolean }> {
-    return this.listTopicIds().map((topicId) => {
-      const refs = this.safeRefs(topicId, nowMs);
-      const note = this.safeLatestNote(topicId, nowMs);
+  /** The file-read part of the last snapshot (topic list, refs, latest note) and when it was read. */
+  private fileRows?: { atMs: number; rows: Array<{ topicId: number; refs: EstablishedRef[]; note: ActionNote | null }> };
+
+  /**
+   * Build the cross-topic snapshot. nowMs lets tests pin time; defaults to live.
+   * The per-topic file reads are reused for FILE_ROWS_TTL_MS; focus, tags, purpose,
+   * nickname and running are recomputed on every call. `fresh: true` re-reads the
+   * files now, for a caller that must see a note or intent written a moment ago.
+   */
+  activities(
+    nowMs: number = Date.now(),
+    opts: { fresh?: boolean } = {},
+  ): Array<TopicActivity & { nickname: string | null; running: boolean }> {
+    const age = this.fileRows ? nowMs - this.fileRows.atMs : -1;
+    // age < 0: nothing read yet, or the caller's clock went backwards (pinned test times).
+    if (opts.fresh || !this.fileRows || age < 0 || age >= FILE_ROWS_TTL_MS) {
+      this.fileRows = {
+        atMs: nowMs,
+        rows: this.listTopicIds().map((topicId) => ({
+          topicId,
+          refs: this.safeRefs(topicId, nowMs),
+          note: this.safeLatestNote(topicId, nowMs),
+        })),
+      };
+    }
+    return this.fileRows.rows.map(({ topicId, refs, note }) => {
       const refsUpdatedAt = refs.reduce<number | null>((acc, r) => {
         const ms = tsOf(r);
         return ms !== null && (acc === null || ms > acc) ? ms : acc;

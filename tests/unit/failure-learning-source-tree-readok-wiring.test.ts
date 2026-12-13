@@ -33,14 +33,13 @@ const REPO_ROOT = path.resolve(__dirname, '../..');
  * — across multiple lines, with the option potentially anywhere in the opts
  * object.
  */
-function readSyncBlocksIn(file: string): Array<{ opsIdx: number; hasFlag: boolean; operation: string }> {
+function readSyncBlocksIn(file: string, needle = 'SafeGitExecutor.readSync('): Array<{ opsIdx: number; hasFlag: boolean; operation: string }> {
   const src = fs.readFileSync(file, 'utf-8');
   // Match SafeGitExecutor.readSync(…, { …opts… }) across multiple lines.
   // Greedy across the args + opts. We scan with an iterative regex on
   // `SafeGitExecutor.readSync(` and balance-count parens to find the call's
   // end — robust to nested options.
   const out: Array<{ opsIdx: number; hasFlag: boolean; operation: string }> = [];
-  const needle = 'SafeGitExecutor.readSync(';
   let i = 0;
   while ((i = src.indexOf(needle, i)) !== -1) {
     const start = i + needle.length;
@@ -69,8 +68,9 @@ function readSyncBlocksIn(file: string): Array<{ opsIdx: number; hasFlag: boolea
 describe('Failure-learning sources: sourceTreeReadOk wiring', () => {
   it('RevertDetector default git invocation passes sourceTreeReadOk: true', () => {
     const file = path.join(REPO_ROOT, 'src/monitoring/RevertDetector.ts');
-    const calls = readSyncBlocksIn(file).filter(c => c.operation.startsWith('failure-learning:'));
-    expect(calls.length, 'expected ≥1 SafeGitExecutor.readSync call tagged failure-learning:*').toBeGreaterThan(0);
+    // The detector's git read is the awaited SafeGitExecutor.read (off the main thread).
+    const calls = readSyncBlocksIn(file, 'SafeGitExecutor.read(').filter(c => c.operation.startsWith('failure-learning:'));
+    expect(calls.length, 'expected ≥1 SafeGitExecutor.read call tagged failure-learning:*').toBeGreaterThan(0);
     const bad = calls.filter(c => !c.hasFlag);
     expect(
       bad.map(c => c.operation),
@@ -108,7 +108,8 @@ describe('Failure-learning sources: sourceTreeReadOk wiring', () => {
     const offenders: Array<{ file: string; operation: string }> = [];
     for (const f of filesToCheck) {
       if (!fs.existsSync(f)) continue;
-      for (const c of readSyncBlocksIn(f)) {
+      // Both read forms: an awaited read without the flag fails the same way.
+      for (const c of [...readSyncBlocksIn(f), ...readSyncBlocksIn(f, 'SafeGitExecutor.read(')]) {
         if (c.operation.startsWith('failure-learning:') && !c.hasFlag) {
           offenders.push({ file: path.relative(REPO_ROOT, f), operation: c.operation });
         }

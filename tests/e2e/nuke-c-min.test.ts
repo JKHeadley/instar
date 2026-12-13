@@ -9,6 +9,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { git, install, seedKept, snapshot, keptNames, reviewNotice, backupNotice } from '../helpers/nuke-c-min.js';
+import { currentTestTimeoutMs, waitDeadlineMs } from '../helpers/loadScale.js';
 
 const cli = fileURLToPath(new URL('../../dist/cli.js', import.meta.url));
 const loader = fileURLToPath(new URL('../helpers/nuke-c-min-secret-loader.mjs', import.meta.url));
@@ -40,12 +41,19 @@ beforeEach(() => {
 });
 afterEach(() => { fs.rmSync(home, { recursive: true, force: true }); });
 
+// A CLI run may take 30 s stretched by the load scale, capped so the most runs one test makes (two: init,
+// then nuke) still report "CLI timed out" before the test's own timeout. At scale 1 it is the old 30 s.
+const MAX_RUNS_PER_TEST = 2;
+function cliTimeoutMs(): number {
+  return waitDeadlineMs(30_000, (currentTestTimeoutMs() ?? 120_000) / MAX_RUNS_PER_TEST);
+}
+
 function run(args: string[], answer?: boolean): Promise<{ code: number | null; output: string }> {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ['--loader', loader, cli, ...args], { cwd: home, env, stdio: ['pipe', 'pipe', 'pipe'] });
     let output = '';
     let sent = false;
-    const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error(`CLI timed out: ${output}`)); }, 30_000);
+    const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error(`CLI timed out: ${output}`)); }, cliTimeoutMs());
     const receive = (chunk: Buffer) => {
       output += chunk.toString();
       // Wait for the actual Inquirer prompt, not the earlier removal heading.

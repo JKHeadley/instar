@@ -1,0 +1,83 @@
+{
+  "ts": "2026-12-11T08:46:02.171Z",
+  "slug": "studio-run-equal-tree-credit",
+  "headCommit": "e7a22b86db4ad81e0045119b1c5616c4c4d374c7",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 77,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts"
+    ],
+    "addedLines": 61,
+    "deletedLines": 16
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Local Verify credit eligibility and durable proof provenance require complete fail-closed evidence and independent review.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-11T08-39-15-777Z-studio-run-equal-tree-credit-93a547a8.json",
+      "hash": "5364d16207e37530f1762ce5f61fcfa3f4c46921",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/studio-run-equal-tree-credit.md",
+      "hash": "feba0a4c7d39eeff1ea998c53a9e905b00eb78a7",
+      "stagedHash": "feba0a4c7d39eeff1ea998c53a9e905b00eb78a7"
+    },
+    "spec": {
+      "path": "docs/specs/local-verify-squash-main-credit.md",
+      "hash": "77aa5bb40a9a4e1257d8325f80bdb8ceca1f74f7",
+      "stagedHash": "77aa5bb40a9a4e1257d8325f80bdb8ceca1f74f7",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/local-verify-squash-main-credit-convergence.md",
+        "stagedHash": "976b5942f22c22de2bd8202391ad1dac7d372db3"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 242
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 349
+      },
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": {
+        "present": true,
+        "chars": 243
+      },
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 769
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 61,
+        "deleted": 16,
+        "baseBlob": "68baaf68381fd02551074243bf54d085ba42b555",
+        "stagedBlob": "2efc0ff4ab6ec5b0a4692eddffffadc5117685e9"
+      }
+    ]
+  }
+}

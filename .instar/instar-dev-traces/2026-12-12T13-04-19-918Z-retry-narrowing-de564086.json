@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "retry-narrowing",
+  "sessionId": "a37f49f2-38af-4550-aff7-312bde564086",
+  "timestamp": "2026-12-12T13:04:19.918Z",
+  "artifactPath": "upgrades/side-effects/retry-narrowing.md",
+  "artifactSha256": "fc3ca4faaf6a4f0da4792b51e09751a05f03e8234669b3e8c1a6600aafa1b119",
+  "specPath": "docs/specs/local-verify-squash-main-credit.md",
+  "coveredFiles": [
+    "docs/specs/local-verify-squash-main-credit.eli16.md",
+    "docs/specs/local-verify-squash-main-credit.md",
+    "src/localVerify/LocalVerifyService.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "upgrades/next/retry-narrowing.md",
+    "upgrades/side-effects/retry-narrowing.md"
+  ],
+  "phase": "complete",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

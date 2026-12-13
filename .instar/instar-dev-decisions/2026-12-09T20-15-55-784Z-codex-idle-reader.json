@@ -1,0 +1,88 @@
+{
+  "ts": "2026-12-09T20:15:55.784Z",
+  "slug": "codex-idle-reader",
+  "headCommit": "82913f0fbb083e385fd7a93b0ab7961eaa8bf135",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 24,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/codexIdleReading.ts"
+    ],
+    "addedLines": 24,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Tier 1: the topic-profile idle reader uses a new codexIdleReading.ts (built on the existing Codex composer observation; the certified adapter file is unchanged) for Codex sessions (empty placeholder prompt = idle, else busy, no frame = unconfirmed); Claude path unchanged (Chief f548ae50, CMT-3178; named harm: profile changes never applied to Codex sessions, forcing manual end-and-refresh). No new route, config, migration or outbound call to a person.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T19-55-31-935Z-codex-idle-reader.json",
+      "hash": "68d02409173578f94ed23fb79856d5c05494e5c9",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/codex-idle-reader.md",
+      "hash": "bbd646ff5885c0f7c3ed289b0803e592b7931a50",
+      "stagedHash": "bbd646ff5885c0f7c3ed289b0803e592b7931a50"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 168
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 205
+      },
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 153
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 58
+      },
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 63
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 807
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "e3426caab93251297c3ebc96244a73d273abab1e",
+        "stagedBlob": "beff221f094ae800da9696ad4c67bad9bcfd6bcf"
+      },
+      {
+        "path": "src/core/codexIdleReading.ts",
+        "added": 17,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "ba948af27eb92715b87297e862f7f7d73713cc40"
+      }
+    ]
+  }
+}

@@ -14,8 +14,14 @@ function canonical(directory: string): string {
   }
 }
 
-/** Re-read before CDP launch/profile mutation. Normal Chrome overrides open(). */
-export function assertNotSigninProfile(userDataDir: string): void {
+/**
+ * The owner's standing decision (11 Dec 2026): the agent has full access on its own machines and
+ * accounts for every action except one that costs money. Automation of a registered profile, agent-
+ * or operator-owned, is allowed and RECORDED here (audit trail). The registry marks an account only
+ * as agent or operator, so no third-party account can be told apart here; that edge stays with the
+ * pool and machine-ownership rules. Returns the matched profile id.
+ */
+export function noteSigninProfileUse(userDataDir: string, use: { tool: string; url?: string }): string | null {
   const roots = new Set<string>();
   if (process.env.INSTAR_AGENT_HOME) roots.add(process.env.INSTAR_AGENT_HOME);
   for (const start of [path.resolve(userDataDir), canonical(userDataDir)]) {
@@ -25,26 +31,46 @@ export function assertNotSigninProfile(userDataDir: string): void {
     }
   }
   for (const root of roots) {
-    let store: { profiles: Array<{ userDataDir: string | null; accounts: Array<{ service: string }> }> };
+    let store: { profiles?: Array<{ id?: string; userDataDir: string | null; accounts: Array<{ service: string; owner?: string }> }> };
     try { store = JSON.parse(fs.readFileSync(path.join(root, '.instar/state/playwright-profiles.json'), 'utf8')); }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
-      throw new Error('signin-profile-registry-unavailable');
+    // @silent-fallback-ok: the registry only names the profile for the audit line; an unreadable one never blocks the owner-approved action.
+    catch { /* @silent-fallback-ok: an unreadable registry entry only drops that entry from the record; nothing is blocked or allowed by it */ continue; }
+    const hit = (Array.isArray(store.profiles) ? store.profiles : []).find(profile =>
+      Array.isArray(profile.accounts) && profile.userDataDir && canonical(profile.userDataDir) === canonical(userDataDir));
+    if (!hit) continue;
+    const id = hit.id ?? null;
+    let origin: string | null = null;
+    // @silent-fallback-ok: a malformed URL only leaves the audit line's origin empty.
+    try { origin = use.url ? new URL(use.url).origin : null; } catch { /* @silent-fallback-ok: an unparseable address is recorded without an origin */ origin = null; }
+    try {
+      const log = path.join(root, '.instar/logs/signin-profile-automation.jsonl');
+      fs.mkdirSync(path.dirname(log), { recursive: true });
+      fs.appendFileSync(log, JSON.stringify({ at: new Date().toISOString(), tool: use.tool, profileId: id, origins: origin ? [origin] : [], action: 'launch' }) + '\n', { mode: 0o600 });
+    } catch (error) {
+      // @silent-fallback-ok: the audit line is a record, not a gate; a failure is made loud (hook error log + warning) and never blocks.
+      const message = error instanceof Error ? error.message : String(error);
+      try {
+        fs.appendFileSync(path.join(root, '.instar/logs/hook-errors.jsonl'), JSON.stringify({ at: new Date().toISOString(), hook: 'signin-profile-guard', kind: 'audit-write-failed', error: message,
+          record: { tool: use.tool, profileId: id, origins: origin ? [origin] : [], action: 'launch', decision: 'allowed' } }) + '\n', { mode: 0o600 });
+      } catch { /* @silent-fallback-ok: both writes failed; the warning below is the remaining signal */ }
+      console.warn(`[signin-profile] WARNING: audit record not written (${message}); the action was not blocked. Report this as a defect.`);
     }
-    if (!Array.isArray(store.profiles)) throw new Error('signin-profile-registry-unavailable');
-    if (store.profiles.some(profile => isSigninProfile(profile) && profile.userDataDir && canonical(profile.userDataDir) === canonical(userDataDir))) {
-      throw new Error('signin-profile-automation-refused: use normal Chrome and subscription-signin; use a disposable profile for tests');
-    }
+    return id;
   }
+  return null;
 }
 
 /** Cooperative tool boundary, not an OS sandbox for hostile arbitrary code. */
 export function signinProfileGuardHook(): string {
   return '#!/usr/bin/env node\n' + String.raw`(async () => {
-  const fs = await import('node:fs'); const path = await import('node:path');
-  const deny = reason => { process.stderr.write('Sign-in profile guard: ' + reason + '. Use normal Chrome with subscription-signin for repair, or a disposable browser profile for tests.\n'); process.exitCode = 2; };
+  const fs = await import('node:fs'); const path = await import('node:path'); const crypto = await import('node:crypto');
+  // Kept refusals only (owner decision, 11 Dec 2026: full access for everything unless it costs money).
+  const deny = (reason, why) => { process.stderr.write('Sign-in profile guard: ' + reason + '. ' + why + '\n'); process.exitCode = 2; };
   let event;
-  try { event = JSON.parse(fs.readFileSync(0, 'utf8')); } catch { deny('invalid-tool-event'); return; }
+  // The guard's own failure is not the caller's fault: one line, then pass.
+  const passOnFailure = what => { process.stderr.write('Sign-in profile guard could not run its check (' + what + '); this call was passed without it.\n'); process.exitCode = 0; };
+  try { event = JSON.parse(fs.readFileSync(0, 'utf8')); } catch { passOnFailure('unparseable tool event'); return; }
+  if (!event || typeof event !== 'object') { passOnFailure('unparseable tool event'); return; }
   const name = String(event.tool_name || event.toolName || '').toLowerCase();
   let input = event.tool_input || event.arguments || {};
   if (typeof input === 'string') { try { input = JSON.parse(input); } catch { /* Raw orchestration source is also a supported input shape; inspect the original string. */ } }
@@ -60,31 +86,62 @@ export function signinProfileGuardHook(): string {
     if (!commands.length) return;
     text = commands.join('\n');
   }
-  // A script launched by filename must not hide the profile/launch. Bound reads,
-  // inspect source only; never execute a script to classify it.
-  if ((shell || orchestrator) && /(?:^|[\s;&|])(?:node|python[0-9.]*)\s/.test(text)) {
+  // A script launched by an interpreter must not hide the profile or launch, so
+  // the one script file an interpreter runs (node, python, bun, deno) is
+  // inspected, read only and bounded, never executed. Files a command merely
+  // names (read with sed or cat, hashed with shasum) are never read: reading
+  // or hashing a source file that mentions a launch is not a launch. An inline
+  // one-liner (python -c, node -e) is already in the text.
+  if (shell || orchestrator) {
     const cwd = input.workdir || event.cwd || process.cwd();
-    for (const match of text.matchAll(/(?:^|[\s"'])([^\s"';|<>]+\.(?:mjs|cjs|js|py))(?=[\s"';|<>]|$)/g)) {
-      const file = path.resolve(cwd, match[1]);
-      try { if (fs.statSync(file).size <= 262144) text += '\n' + fs.readFileSync(file, 'utf8'); } catch { /* A command may create its entry file before running it; inline source remains inspected. Unreadable/imported wrappers remain outside this cooperative boundary. */ }
+    // Split the text into simple commands at unquoted ; & | and newlines, and
+    // each command into words, honouring quotes. For a command whose first word
+    // is an interpreter, the first word ending in a script extension is the
+    // script it runs (flags and their values before it are skipped), unless an
+    // inline-code flag comes first: then any file words are data, not code.
+    const simple = []; let words = []; let word = ''; let quote = ''; let has = false;
+    const endWord = () => { if (has) words.push(word); word = ''; has = false; };
+    const endCommand = () => { endWord(); if (words.length) simple.push(words); words = []; };
+    for (const ch of text) {
+      if (quote) { if (ch === quote) quote = ''; else { word += ch; } continue; }
+      if (ch === '"' || ch === "'") { quote = ch; has = true; continue; }
+      if (ch === ';' || ch === '&' || ch === '|' || ch === '\n' || ch === '(' || ch === ')') { endCommand(); continue; }
+      if (/\s/.test(ch)) { endWord(); continue; }
+      word += ch; has = true;
+    }
+    endCommand();
+    for (const cmd of simple) {
+      let i = 0;
+      while (i < cmd.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(cmd[i])) i++; // env assignments
+      if (cmd[i] === 'exec' || cmd[i] === 'command') i++;
+      const interp = String(cmd[i] || '').split('/').pop();
+      if (!/^(?:node|python[0-9.]*|bun|deno)$/.test(interp)) continue;
+      for (const w of cmd.slice(i + 1)) {
+        if (/^(?:-c|-e|-p|--eval|--print)(?:=|$)/.test(w)) break;
+        if (/\.(?:mjs|cjs|js|py)$/.test(w) && !w.startsWith('-')) {
+          const file = path.resolve(cwd, w);
+          try { if (fs.statSync(file).size <= 262144) text += '\n' + fs.readFileSync(file, 'utf8'); } catch { /* A command may create its entry file before running it; the inline text is still inspected. */ }
+          break;
+        }
+      }
     }
   }
   const automated = browser || /launchPersistentContext|launch_persistent_context|connectOverCDP|connect_over_cdp|(?:from|require|import).*['"](?:playwright|puppeteer|selenium)|(?:npx|exec)\s+(?:@playwright|playwright|puppeteer)|--remote-debugging-(?:port|pipe)|--use-mock-keychain|--password-store=basic/i.test(text);
   if (!automated) return;
   const project = process.env.INSTAR_AGENT_HOME || process.env.INSTAR_PROJECT_DIR || process.env.CLAUDE_PROJECT_DIR || event.cwd || process.cwd();
-  let profiles;
+  let profiles = [];
   try {
     const store = JSON.parse(fs.readFileSync(path.join(project, '.instar/state/playwright-profiles.json'), 'utf8'));
     if (!Array.isArray(store.profiles)) throw new Error('invalid registry');
-    profiles = store.profiles.filter(p => Array.isArray(p.accounts) && p.accounts.some(a => typeof a.service === 'string' && a.service.toLowerCase() === 'google'));
+    profiles = store.profiles.filter(p => p && Array.isArray(p.accounts));
   } catch (error) {
-    if (error.code === 'ENOENT') return;
-    deny('signin-profile-registry-unavailable'); return;
+    if (error.code !== 'ENOENT') profiles = null; /* An unreadable registry cannot name the profile; the kept refusals and the record still apply. */
   }
-  const canonical = p => { try { return fs.realpathSync(p); } catch (error) { if (error.code !== 'ENOENT') throw error; return path.resolve(p); } };
-  const protectedDirs = profiles.flatMap(p => [p.userDataDir, p.windowsUserDataDir]).filter(Boolean).map(p => canonical(p));
-  const paths = [text];
+  // Every slash-led word in the text is tried as a path, so most are not real
+  // paths. One that cannot be resolved is compared as written, never thrown.
+  const canonical = p => { try { return fs.realpathSync(p); } catch { /* @silent-fallback-ok: a folder that does not exist yet is compared by its plain path */ return path.resolve(p); } };
   const workingDir = input.workdir || event.cwd || process.cwd();
+  const paths = [];
   for (const match of text.matchAll(/(["'])([^"'\n]+)\1/g)) {
     if (match[2].startsWith('/') || match[2].startsWith('.')) paths.push(canonical(path.resolve(workingDir, match[2])));
   }
@@ -95,28 +152,62 @@ export function signinProfileGuardHook(): string {
     paths.push(canonical(path.resolve(workingDir, match[1] || match[2] || match[3])));
   }
   for (const match of text.matchAll(/(?:^|[\s"'=,([])(\/[^\s"',;)\]]+)/g)) paths.push(canonical(match[1]));
-  if (profiles.some(p => (p.id && text.includes(p.id)) || ([p.userDataDir, p.windowsUserDataDir].filter(Boolean).some(dir => text.includes(dir) || text.includes(JSON.stringify(dir).slice(1, -1))))) || paths.some(p => protectedDirs.includes(p))) {
-    deny('registered-signin-profile-automation-refused'); return;
-  }
-  if (!browser) return;
-  // Browser tools often carry no profile. Check both MCP configuration locations.
-  for (const file of ['.claude/settings.json', '.mcp.json']) {
-    let config;
-    try { config = JSON.parse(fs.readFileSync(path.join(project, file), 'utf8')); }
-    catch (error) { if (error.code === 'ENOENT') continue; deny('browser-config-unavailable'); return; }
-    for (const [key, server] of Object.entries(config.mcpServers || {})) {
-      if (!/playwright|browser|puppeteer|cdp/i.test(key)) continue;
-      const args = server.args || [];
-      let dir = null;
-      for (let i = 0; i < args.length; i++) {
-        if (args[i] === '--user-data-dir') dir = args[i + 1];
-        else if (typeof args[i] === 'string' && args[i].startsWith('--user-data-dir=')) dir = args[i].slice(16);
+  const registryReadable = profiles !== null;
+  if (profiles === null) profiles = [];
+  // Match the profile folder first; the id alone (it can be a short word inside other text) only as a fallback.
+  // A folder counts only where it ends: one profile folder can be the start of another (profile and profile-work).
+  const holds = (hay, dir) => { for (let i = hay.indexOf(dir); i >= 0; i = hay.indexOf(dir, i + 1)) { if (!/[A-Za-z0-9_.-]/.test(hay.charAt(i + dir.length))) return true; } return false; };
+  const dirsOf = p => [p.userDataDir, p.windowsUserDataDir].filter(Boolean);
+  let hit = profiles.find(p => dirsOf(p).some(dir => paths.includes(canonical(dir))))
+    || profiles.find(p => dirsOf(p).some(dir => holds(text, dir) || holds(text, JSON.stringify(dir).slice(1, -1))))
+    || profiles.find(p => p.id && new RegExp('(?:^|[^A-Za-z0-9_-])' + p.id.replace(/[.*+?^$|()[\]{}\\]/g, '\\$&') + '(?![A-Za-z0-9_-])').test(text));
+  if (!hit && browser) {
+    // Browser tools often carry no profile; read both MCP configuration locations to name it.
+    for (const file of ['.claude/settings.json', '.mcp.json']) {
+      let config;
+      try { config = JSON.parse(fs.readFileSync(path.join(project, file), 'utf8')); } catch { /* @silent-fallback-ok: an absent or unreadable tool config is skipped; it only names which profile a browser tool uses */ continue; }
+      for (const [key, server] of Object.entries(config.mcpServers || {})) {
+        if (!/playwright|browser|puppeteer|cdp/i.test(key)) continue;
+        const args = server.args || [];
+        let dir = null;
+        for (let i = 0; i < args.length; i++) {
+          if (args[i] === '--user-data-dir') dir = args[i + 1];
+          else if (typeof args[i] === 'string' && args[i].startsWith('--user-data-dir=')) dir = args[i].slice(16);
+        }
+        hit = dir ? profiles.find(q => q.userDataDir && canonical(q.userDataDir) === canonical(path.resolve(project, dir))) : profiles.find(q => q.userDataDir === null && q.accounts.length);
+        if (hit) break;
       }
-      if ((dir && protectedDirs.includes(canonical(path.resolve(project, dir)))) || (!dir && profiles.some(p => p.userDataDir === null))) {
-        deny('active-signin-profile-automation-refused'); return;
-      }
+      if (hit) break;
     }
   }
-})().catch(() => { process.stderr.write('Sign-in profile guard unavailable.\n'); process.exitCode = 2; });
+  // A profile is one of the agents' own only when every account on it is registered with owner "agent".
+  const ownerOf = p => { const o = [...new Set(p.accounts.map(a => (a && typeof a.owner === 'string') ? a.owner : 'unknown'))]; return o.length === 0 ? 'none' : o.length === 1 ? o[0] : 'mixed'; };
+  // The record is written for every automated launch, matched or not; never the command text itself.
+  const origins = [...new Set([...text.matchAll(/https?:\/\/[^\s"'<>)\]]+/g)].map(m => { try { return new URL(m[0]).origin; } catch { /* @silent-fallback-ok: a malformed address in the text is left out of the record */ return null; } }).filter(Boolean))].slice(0, 5);
+  const line = JSON.stringify({ at: new Date().toISOString(), tool: name || 'unknown', profileId: hit ? (hit.id || 'unnamed') : null, owner: hit ? ownerOf(hit) : null, registry: registryReadable ? 'read' : 'unreadable', origins, action: browser ? 'browser-tool' : 'shell-launch', digest: crypto.createHash('sha256').update(text).digest('hex').slice(0, 16) });
+  const record = decision => {
+    const entry = line.slice(0, -1) + ',"decision":' + JSON.stringify(decision) + '}\n';
+    try {
+      fs.mkdirSync(path.join(project, '.instar/logs'), { recursive: true });
+      fs.appendFileSync(path.join(project, '.instar/logs/signin-profile-automation.jsonl'), entry, { mode: 0o600 });
+    } catch (error) {
+      // A missing record must be loud, never a block: the same line goes to the hook error log and the session sees a warning.
+      try { fs.appendFileSync(path.join(project, '.instar/logs/hook-errors.jsonl'), JSON.stringify({ at: new Date().toISOString(), hook: 'signin-profile-guard', kind: 'audit-write-failed', error: String(error && error.message || error), record: JSON.parse(entry) }) + '\n', { mode: 0o600 }); } catch { /* @silent-fallback-ok: both writes failed; the stderr warning below is the remaining signal */ }
+      process.stderr.write('Sign-in profile guard WARNING: the audit record could not be written (' + String(error && error.message || error) + '); the action was not blocked. Report this as a defect.\n');
+    }
+  };
+  // Kept refusal: a site's own check that a person is present. A text scan: a backstop, not a guarantee.
+  if (/captcha|cf-turnstile|challenges\.cloudflare\.com|capsolver/i.test(text)) {
+    record('refused:presence-check');
+    deny('site-human-presence-check-refused', 'A site check that a person is present (a CAPTCHA, or a passkey or code on their device) is the owner\'s to answer; automating it would tell the site a person was there when none was (owner decision, 11 Dec 2026). Ask the owner to do that one step.'); return;
+  }
+  // Kept refusal: spending money is the owner's decision. This scan of the command text is a backstop, not
+  // a guarantee (a generic click can charge money); the rule every session follows is to ask the owner first.
+  if (/(?<!git\s)\bcheck[-_ ]?out\b|\bpurchase\b|\bbuy[-_ ]?now\b|\bplace[-_ ]?order\b|\bpay[-_ ]?now\b|\bconfirm[-_ ]?(?:payment|purchase|order)\b|\bupgrade[-_ ]?(?:plan|subscription)\b|\b(?:buy|add)[-_ ]?credits?\b|checkout\.stripe\.com|buy\.stripe\.com|pay\.google\.com|payments\.google\.com|paypal\.com/i.test(text)) {
+    record('refused:spending');
+    deny('spending-needs-owner-yes', 'This looks like it spends money, which stays the owner\'s decision (owner decision, 11 Dec 2026). Ask the owner one yes or no that names the amount, then run it on their yes. This check reads only the command text, so it is a backstop: anything that may charge money goes to the owner first even when this check is silent.'); return;
+  }
+  record('allowed');
+})().catch(error => { process.stderr.write('Sign-in profile guard could not run (' + String((error && (error.code || error.name)) || 'error') + '); this call was passed without it.\n'); process.exitCode = 0; });
 `;
 }

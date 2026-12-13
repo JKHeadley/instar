@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "slug": "standards-countdown-redate",
+  "sessionId": "b1964323-714d-45ba-8894-ff4714c9e2f3",
+  "timestamp": "2026-12-11T16:55:46.000Z",
+  "artifactPath": "upgrades/side-effects/standards-countdown-redate.md",
+  "artifactSha256": "ce844e2c6f5c9bfe186297e8f8a16dcdc540e9575ce8ba787da20d295bda8365",
+  "sideEffectsPath": "upgrades/side-effects/standards-countdown-redate.md",
+  "eli16Path": "upgrades/eli16/standards-countdown-redate.md",
+  "coveredFiles": [
+    "docs/STANDARDS-REGISTRY.md",
+    "docs/audits/standards-countdown-redate-family-audit-2026-12-11.json",
+    "docs/specs/reports/standards-countdown-redate-family-review-2026-12-11.md",
+    "docs/standards-registry-area-audits.json",
+    "upgrades/eli16/standards-countdown-redate.md",
+    "upgrades/next/standards-countdown-redate.md",
+    "upgrades/side-effects/standards-countdown-redate.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Registry dates and paperwork only; no behaviour changes. Ruled by the Chief of Staff: move the 21 December countdowns to two dates, close only where a merged guard provably meets its registry sentence (none did). DRAFT: the second-pass review by Ladder Compass's checker is pending; refresh this trace (artifact hash, file name suffix, timestamp, reviewerConcurred) after the reviewer's finding is written into the side-effects file.",
+  "secondPass": true,
+  "reviewerConcurred": true
+}

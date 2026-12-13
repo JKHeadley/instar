@@ -1,0 +1,117 @@
+{
+  "ts": "2026-12-12T10:30:36.178Z",
+  "slug": "event-loop-freeze-attribution",
+  "headCommit": "21fa1819073db86aad0c9685ea2362616f027f7a",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 6,
+  "loc": 552,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/WriteAdmission.ts",
+      "src/core/eventLoopSpans.ts",
+      "src/data/awareness/event-loop-freeze-attribution.md",
+      "src/server/AgentServer.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 361,
+    "deletedLines": 191
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "observation only: the wrappers time existing timer callbacks and HTTP handlers and change no call; the only output is one log line per 5 s gauge window whose max is 1000 ms or more, capped at 60 lines an hour plus one summary line, and a bounded list of the last 50 on the authed /health; no timer, retry, kill, restart, notify or re-drive is added"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Stall car (Chief 8ef69a1e, 588e6527): small, capped log. Reviewer Throughput CONCUR 52781a61 on the source; run-640 GREEN.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-12T10-28-00-000Z-event-loop-freeze-attribution-6733ed40.json",
+      "hash": "8d511f9c8af936b9d056ab39f4219bd085336a86",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/event-loop-freeze-attribution.md",
+      "hash": "3ab738e45714c7827c2f754a005acd3c9780ba57",
+      "stagedHash": "3ab738e45714c7827c2f754a005acd3c9780ba57"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 43
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 966
+      },
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 422
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 131,
+        "deleted": 130,
+        "baseBlob": "88b8a7f3af98e32892bc278df51c42e171e41c0b",
+        "stagedBlob": "762bff7a03a53ce50f19d3e97bfed378462a6395"
+      },
+      {
+        "path": "src/core/WriteAdmission.ts",
+        "added": 11,
+        "deleted": 0,
+        "baseBlob": "8c08215552d74363f34828d0d0dc9ab3927133d3",
+        "stagedBlob": "1d53c306200ba486c471120b558f8b75f176abeb"
+      },
+      {
+        "path": "src/core/eventLoopSpans.ts",
+        "added": 150,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "b9541398d57155f69eaceeee498e2f24a1b83ed8"
+      },
+      {
+        "path": "src/data/awareness/event-loop-freeze-attribution.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "0b2670c9335ce9149c14977c1fed0e98a4224b04"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 64,
+        "deleted": 60,
+        "baseBlob": "10b45e7353c3ad359f9f414dfcfb64a4929b12d2",
+        "stagedBlob": "b89ce783e7f1602cd493d78ef32ce183be5ec5fc"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "84201087a4432338eaf50ced2321e1d9182ac67b",
+        "stagedBlob": "ff93158599c39929ccbb9516019fbd22014b8021"
+      }
+    ]
+  }
+}

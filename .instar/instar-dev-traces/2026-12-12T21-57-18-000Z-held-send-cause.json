@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "held-send-cause",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-12T21:57:18.000Z",
+  "artifactPath": "upgrades/side-effects/held-send-cause.md",
+  "sideEffectsPath": "upgrades/side-effects/held-send-cause.md",
+  "artifactSha256": "4d6fc8509a4daafaf328c4d5da770f379a27a8d4889defa43d067ca5bbd9b6aa",
+  "coveredFiles": [
+    "src/messaging/telegram-origin/OriginEgressCapacity.ts",
+    "src/messaging/telegram-origin/OriginStoreBackend.ts",
+    "src/messaging/telegram-origin/TelegramOriginRuntime.ts",
+    "src/messaging/telegram-origin/TelegramOriginService.ts",
+    "tests/unit/telegram-origin/lease-freshness-lapse.test.ts",
+    "upgrades/next/held-send-cause.md",
+    "upgrades/side-effects/held-send-cause.md",
+    "tests/unit/telegram-origin/adapter-authored-format.test.ts",
+    "tests/unit/telegram-origin/recovered-history-format.test.ts",
+    "tests/unit/telegram-origin/late-capacity.test.ts",
+    "tests/integration/telegram-origin-routes.test.ts",
+    "tests/e2e/telegram-held-retry-format-lifecycle.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Telegram origin send path: quick-clearing capacity refusals get the existing 2 s step and armed short retry; every capacity refusal logs its cause; durable reason, schema and notice path unchanged.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "closed",
+    "reason": "the only added action arms the existing short-retry episode, bounded by its four steps and per-lifetime wake budget"
+  }
+}

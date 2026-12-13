@@ -118,8 +118,50 @@ export function runGitWithoutBlocking(args: string[], opts: SafeGitOptions & { t
   });
 }
 
+/**
+ * A read whose output is wanted (the release tag listing is a network call of 1 to 60 seconds).
+ * Same checks as readSync, through SafeGitExecutor.readStream, without stopping the event loop.
+ */
+export function readGitWithoutBlocking(args: string[], opts: SafeGitOptions & { timeout: number }): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = SafeGitExecutor.readStream(args, { ...opts, stdio: ['ignore', 'pipe', 'ignore'] });
+    const chunks: Buffer[] = [];
+    child.stdout?.on('data', (chunk: Buffer) => { chunks.push(chunk); });
+    // As above: the timeout settles the promise itself, so a held stdout pipe cannot wedge the tick.
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      child.stdout?.destroy();
+      reject(new Error(`Command failed: git ${args.join(' ')}\ntimed out after ${opts.timeout} ms`));
+    }, opts.timeout);
+    child.once('error', (error) => { clearTimeout(timer); reject(error); });
+    child.once('close', (code) => {
+      clearTimeout(timer);
+      if (code === 0) resolve(Buffer.concat(chunks).toString('utf8'));
+      else reject(new Error(`Command failed: git ${args.join(' ')} (exit ${code})`));
+    });
+  });
+}
+
+const RELEASE_TAGS_FRESH_MS = 60_000;
+
 export class SafeAttemptGit implements AttemptGit {
+  private releaseTags: { source: string; at: number; listed: string } | null = null;
+
   constructor(private readonly resolveGitHubRuntime?: () => AuthenticatedGitHubCliRuntime) {}
+
+  /**
+   * Every merged, not yet released attempt is checked back to back in one tick. One listing serves
+   * them all; without this each attempt paid its own network round trip.
+   */
+  private async listReleaseTags(sourceRepoPath: string): Promise<string> {
+    const held = this.releaseTags;
+    if (held && held.source === sourceRepoPath && Date.now() - held.at < RELEASE_TAGS_FRESH_MS) return held.listed;
+    const runtime = this.resolveGitHubRuntime?.();
+    const listed = await readGitWithoutBlocking([...(runtime ? githubCredentialArgs(runtime) : []), 'ls-remote', '--tags', 'origin', 'refs/tags/v*'],
+      { cwd: sourceRepoPath, operation: 'feedback-execute list release tags', sourceTreeReadOk: true, timeout: 60_000, ...(runtime ? { env: { ...runtime.env, ...gitEnv() } } : {}) });
+    this.releaseTags = { source: sourceRepoPath, at: Date.now(), listed };
+    return listed;
+  }
 
   async fetchBase(sourceRepoPath: string): Promise<string> {
     const runtime = this.resolveGitHubRuntime?.();
@@ -192,15 +234,11 @@ export class SafeAttemptGit implements AttemptGit {
 
   async firstReleaseContaining(sourceRepoPath: string, commit: string): Promise<{ tag: string; taggedAt: number } | 'none' | null> {
     if (!/^[0-9a-f]{7,40}$/.test(commit)) return null;
-    const read = (args: string[], operation: string) => {
-      const runtime = args[0] === 'ls-remote' ? this.resolveGitHubRuntime?.() : undefined;
-      return SafeGitExecutor.readSync([...(runtime ? githubCredentialArgs(runtime) : []), ...args],
-        { cwd: sourceRepoPath, operation, sourceTreeReadOk: true, timeout: 60_000, ...(runtime ? { env: { ...runtime.env, ...gitEnv() } } : {}) });
-    };
+    const read = (args: string[], operation: string) => SafeGitExecutor.readSync(args, { cwd: sourceRepoPath, operation, sourceTreeReadOk: true, timeout: 60_000 });
     try {
       // Release tags point at release commits on main, which fetchBase already brought in, so no
       // tag refs are written: ls-remote lists them and merge-base checks ancestry locally.
-      const listed = read(['ls-remote', '--tags', 'origin', 'refs/tags/v*'], 'feedback-execute list release tags');
+      const listed = await this.listReleaseTags(sourceRepoPath);
       const peeled = new Map<string, string>();
       for (const row of listed.split('\n')) {
         const m = /^([0-9a-f]{40})\s+refs\/tags\/(v\d+\.\d+\.\d+)(\^\{\})?$/.exec(row.trim());

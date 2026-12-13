@@ -55,7 +55,13 @@ describe('Feedback Routes', () => {
     },
   };
 
+  // Every webhook POST in this file is answered offline here, so no test can reach the
+  // configured example.com webhook, even one that adds a forward without its own stub or
+  // that throws before putting a per-test stub back. Tests that need an answer stub over it.
+  const realFetch = globalThis.fetch;
+
   beforeAll(() => {
+    globalThis.fetch = (async () => { throw new Error('offline (feedback-routes fixture)'); }) as typeof fetch;
     project = createTempProject();
     mockSM = createMockSessionManager();
 
@@ -85,6 +91,7 @@ describe('Feedback Routes', () => {
   });
 
   afterAll(() => {
+    globalThis.fetch = realFetch;
     project.cleanup();
   });
 

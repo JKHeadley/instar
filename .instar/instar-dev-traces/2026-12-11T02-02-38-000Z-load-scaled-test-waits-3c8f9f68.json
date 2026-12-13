@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "load-scaled-test-waits",
+  "sessionId": "a0545cf2-4c64-4dfb-9c8e-7b0f295f6d7f",
+  "timestamp": "2026-12-11T02:02:38.000Z",
+  "artifactPath": "upgrades/side-effects/load-scaled-test-waits.md",
+  "artifactSha256": "38ce0afe5e60dc13d298e2c6fa9beb8d4081ff7758bcb92e14ac5804a45648ac",
+  "coveredFiles": [
+    "tests/integration/passkey-browser-fixture.test.ts",
+    "tests/integration/telegram-origin-test-groups.test.ts",
+    "tests/integration/timed-sync-log.test.ts",
+    "upgrades/next/load-scaled-test-waits.md",
+    "upgrades/side-effects/load-scaled-test-waits.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer echo-scaling-the-test-line CONCUR 23bf5011-134c-4026-b63a-8ebdff5e11bd",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

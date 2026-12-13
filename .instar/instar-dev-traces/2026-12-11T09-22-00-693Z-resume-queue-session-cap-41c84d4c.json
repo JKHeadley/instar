@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "resume-queue-session-cap",
+  "sessionId": "53a46c00-0e90-438e-bb03-ae4a75145a3f",
+  "timestamp": "2026-12-11T09:22:00.693Z",
+  "artifactPath": "upgrades/side-effects/resume-queue-session-cap.md",
+  "artifactSha256": "07f8fdf26ca37ab0f42e920cf11148260d90b06594d984bc9df40f193905aed3",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/configuredMaxSessions.ts",
+    "tests/unit/configured-max-sessions.test.ts",
+    "upgrades/next/resume-queue-session-cap.md",
+    "upgrades/side-effects/resume-queue-session-cap.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tier 1: the resume-queue drainer and liveness reconciler shared a session-cap gate that read only the legacy top-level maxSessions and fell back to 10, so with 17 of 24 sessions running the Studio drainer never revived anything (36 session-cap blocks after the pause lifted; CMT-3590). One pure reader (sessions.maxSessions, then legacy, then default) used at that gate. Every other gate and SessionManager's own cap unchanged; stale entries are invalidated by the existing live-session check. Unit tests on both sides of each fallback plus a server wiring test; non-author review CONCUR 00:17. No credential.",
+  "eli16Path": "upgrades/next/resume-queue-session-cap.md",
+  "sideEffectsPath": "upgrades/side-effects/resume-queue-session-cap.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

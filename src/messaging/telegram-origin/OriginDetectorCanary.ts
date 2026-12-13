@@ -27,10 +27,12 @@ export class OriginDetectorCanary {
   private cancel?: () => void;
   private health: OriginCanaryHealth;
   constructor(private readonly options: { intervalMs?: number; workerUrl?: URL; configWorkerUrl?: URL; timeoutMs?: number; cleanupTimeoutMs?: number;
-    /** Test-only clock seam. Production uses actual monotonic schedule timers. */ now?: () => number } = {}) {
+    /** Test-only clock seam. Production uses actual monotonic schedule timers. */ now?: () => number;
+    /** Test-only startup wait (1..60000). Production never sets it and keeps the 60s floor. */ startupDelayMs?: number } = {}) {
     this.intervalMs = originDetectorCanaryInterval({ detectorCanary: { intervalMs: options.intervalMs } });
     if (options.timeoutMs !== undefined && (!Number.isSafeInteger(options.timeoutMs) || options.timeoutMs < 1 || options.timeoutMs > 6_000)) throw new Error('invalid-canary-timeout');
     if (options.cleanupTimeoutMs !== undefined && (!Number.isSafeInteger(options.cleanupTimeoutMs) || options.cleanupTimeoutMs < 1 || options.cleanupTimeoutMs > 30_000)) throw new Error('invalid-canary-cleanup-timeout');
+    if (options.startupDelayMs !== undefined && (!Number.isSafeInteger(options.startupDelayMs) || options.startupDelayMs < 1 || options.startupDelayMs > 60_000)) throw new Error('invalid-canary-startup-delay');
     this.health = { scope: 'owned-file-backed-secretstore-fixture', osKeychainVerified: false, state: 'pending', reason: 'canary-not-run', attemptedAt: null, finishedAt: null, validUntil: null, attempts: 0, intervalMs: this.intervalMs, checks: [] };
   }
   private now() { return this.options.now?.() ?? Date.now(); }
@@ -48,7 +50,7 @@ export class OriginDetectorCanary {
     };
     // Every new instance waits before its first automatic probe. A restart
     // therefore cannot turn the startup probe into an unbounded retry loop.
-    this.timer = setTimeout(() => { this.timer = undefined; void cycle(); }, 60_000);
+    this.timer = setTimeout(() => { this.timer = undefined; void cycle(); }, this.options.startupDelayMs ?? 60_000);
     this.timer.unref();
   }
   run(): Promise<void> {

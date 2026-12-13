@@ -4,6 +4,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import crypto from 'node:crypto';
+import { keyHashOf } from '../../src/core/MobileDeviceKeys.js';
 import { evaluateOwnerRecord, signOwnerRecordEntry, OWNER_RECORD_MAX_INPUT, type EvaluateOptions, type OwnerRecordEntry, type OwnerRecordKind, type SignerType } from '../../src/core/ownerRecord.js';
 
 const AGENT = 'agent-1';
@@ -90,6 +91,62 @@ describe('the first owner key', () => {
     const byOwner = entry('policy', [own.id], { path: 'level', value: 'phone' }, O(o1));
     expect(evaluateOwnerRecord([g.entry, own.entry, byMachine.entry], OPTS).rejected.find((r) => r.id === byMachine.id)?.reason).toBe('machine-key-after-owner');
     expect(evaluateOwnerRecord([g.entry, own.entry, byOwner.entry], OPTS).level).toBe('phone');
+  });
+});
+
+describe('owner-signed approver retirement', () => {
+  it('retires the exact presence-key hash and prevents that key from signing a later grant', () => {
+    const { g, own } = enrolled();
+    const add2 = entry('add-owner-key', [own.id], { keyId: o2.id, publicKey: o2.pub, label: 'phone 2' }, O(o1));
+    const retired = entry('revoke-approver', [add2.id], { presenceKeyHash: keyHashOf(o2.pub) }, O(o1));
+    const o3 = { ...keypair(), id: 'o_late' };
+    const lateGrant = entry('add-owner-key', [add2.id], { keyId: o3.id, publicKey: o3.pub, label: 'late' }, O(o2));
+    const state = evaluateOwnerRecord([g.entry, own.entry, add2.entry, retired.entry, lateGrant.entry], OPTS);
+    expect(state.retiredApproverHashes).toEqual([keyHashOf(o2.pub)]);
+    expect(state.revoked).toContain(o2.id);
+    expect(state.keys.map((k) => k.keyId)).not.toContain(o2.id);
+    expect(state.keys.map((k) => k.keyId)).not.toContain(o3.id);
+    expect(state.rejected.find((r) => r.id === lateGrant.id)?.reason).toBe('signer-retired');
+  });
+
+  it('records a kept-key tombstone even when that presence key was never added to the owner record', () => {
+    const { g, own } = enrolled();
+    const hash = keyHashOf(Buffer.alloc(65, 7).toString('base64url'));
+    const retired = entry('revoke-approver', [own.id], { presenceKeyHash: hash }, O(o1));
+    const state = evaluateOwnerRecord([g.entry, own.entry, retired.entry], OPTS);
+    expect(state.retiredApproverHashes).toEqual([hash]);
+  });
+
+  it('a removed signer cannot revoke another owner key from a stale sibling branch', () => {
+    const { g, own } = enrolled();
+    const add2 = entry('add-owner-key', [own.id], { keyId: o2.id, publicKey: o2.pub, label: 'phone 2' }, O(o1));
+    // P and Q act from the same old head on different machines: P revokes Q while Q removes P.
+    const staleRevoke = entry('revoke-key', [add2.id], { keyId: o2.id }, O(o1));
+    const removeP = entry('revoke-approver', [add2.id], { presenceKeyHash: keyHashOf(o1.pub) }, O(o2));
+    const state = evaluateOwnerRecord([g.entry, own.entry, add2.entry, staleRevoke.entry, removeP.entry], OPTS);
+    expect(state.status).toBe('ok');
+    expect(state.revoked).not.toContain(o2.id);
+    expect(state.revoked).toContain(o1.id);
+    expect(state.keys.map((k) => k.keyId)).toContain(o2.id);
+    expect(state.rejected.find((r) => r.id === staleRevoke.id)?.reason).toBe('signer-retired');
+  });
+
+  it('holds on conflicting concurrent removals instead of silently accepting either stale branch', () => {
+    const { g, own } = enrolled();
+    const add2 = entry('add-owner-key', [own.id], { keyId: o2.id, publicKey: o2.pub, label: 'phone 2' }, O(o1));
+    const remove1 = entry('revoke-approver', [add2.id], { presenceKeyHash: keyHashOf(o1.pub) }, O(o2));
+    const remove2 = entry('revoke-approver', [add2.id], { presenceKeyHash: keyHashOf(o2.pub) }, O(o1));
+    const state = evaluateOwnerRecord([g.entry, own.entry, add2.entry, remove1.entry, remove2.entry], OPTS);
+    expect(state.status).toBe('contested');
+    expect(state.keys.map((k) => k.keyId)).toEqual(expect.arrayContaining([o1.id, o2.id]));
+  });
+
+  it('does not let a Basic machine key create an approver tombstone', () => {
+    const g = genesisOf();
+    const retired = entry('revoke-approver', [g.id], { presenceKeyHash: 'a'.repeat(64) }, M(mA));
+    const state = evaluateOwnerRecord([g.entry, retired.entry], OPTS);
+    expect(state.retiredApproverHashes).toEqual([]);
+    expect(state.rejected.find((r) => r.id === retired.id)?.reason).toBe('machine-key-not-allowed-for-kind');
   });
 });
 

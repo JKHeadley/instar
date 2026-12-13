@@ -20,6 +20,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { FailureEvidence, FAILURE_EVIDENCE_FILE, keepRawReports } from './failureEvidence.js';
 import type { UnitProcessOutput } from './unitProcessOutput.js';
+import { createRunLoadSampler, NO_HOST_SAMPLE, type HostNowSample } from './runLoadSample.js';
 
 export interface UnitProcessTranscript {
   step: string;
@@ -29,13 +30,13 @@ export interface UnitProcessTranscript {
   stderr: UnitProcessOutput;
 }
 import { computeInventory, isInventoried, LANES, type LaneName } from './inventory.js';
-import { readProgress, readTaskUpdateTimeouts, readUnhandledErrors } from './unhandledErrorsReporter.js';
+import { FILE_CAUSES_SUFFIX, readFileCauses, readProgress, readTaskUpdateTimeouts, readUnhandledErrors } from './unhandledErrorsReporter.js';
 import { clearNamedFlakeFailures, namedFlakeRetryPassed, namedFlakeRetryPattern, namedFlakeRetrySelection } from './namedFlakeRetry.js';
 
 /** A progress snapshot larger than this is ignored (it is at most ~10 short paths). */
 export const PROGRESS_MAX_BYTES = 64 * 1024;
 import {
-  decideIsolationRerun, evaluateRun, importRelatedEligibility, parseVitestJson, passedByName, withoutNames,
+  decideIsolationRerun, evaluateRun, importRelatedEligibility, parseVitestJson, passedByName, successfulLaneFileTimings, withoutNames,
   type FileCounts, type FlakyOnMainFile, type FlakyOnMainTest, type ImportRelatedRefusal, type LaneRunInput, type LaneTotals, type ParsedLaneReport,
 } from './laneReport.js';
 import { boundedTail } from '../core/boundedInput.js';
@@ -50,7 +51,7 @@ import { runRuleTestsFirst } from './runRuleTestsFirst.js';
 import { measureSwitchedOff, parseUniverseOutput, universeScript, withOneRetry, type EvalResult, type SwitchedOff } from './switchedOffSet.js';
 import { IMPORT_RELATED_RERUN, LOCAL_VERIFY_DEADLINES, LOCAL_VERIFY_IDENTITY, LOCAL_VERIFY_LIMITS, type LocalVerifyDeadlines } from './policy.js';
 export type { FlakyOnMainFile, FlakyOnMainTest, ImportRelatedRefusal } from './laneReport.js';
-import { DURATIONS_MAX_BYTES, mergeDurations, planShards, type FileDurations } from './shardPlan.js';
+import { DURATIONS_MAX_BYTES, filterOverlapGroups, mergeDurations, partitionFiles, planShards, type FileDurations } from './shardPlan.js';
 import type { LeftoverPrefix, ReapOptions, ReapResult } from './leftoverReaper.js';
 import { firstPartActive, selectFirstPart, type FirstPartInput, type FirstPartLaneSummary, type FirstPartSelection, type FirstPartSummary } from './firstPart.js';
 import { validFirstPartEvidence, type FirstPartEvidence, type ObservationDetail, type FileFailure } from './firstPartReport.js';
@@ -63,6 +64,8 @@ import {
 export const MAX_LANE_SHARDS = { integration: 5, e2e: 4 } as const;
 /** Upper bound for the per-machine unit-lane worker setting (`laneShards.unitWorkers`). */
 export const MAX_UNIT_WORKERS = 12;
+/** Upper bound for per-machine unit-lane processes (`laneShards.unitParts`). */
+export const MAX_UNIT_PARTS = 4;
 
 // ── Seams ──────────────────────────────────────────────────────────────
 
@@ -117,6 +120,12 @@ export interface OrchestratorFs {
    * the orphan sweep is skipped.
    */
   inUse?(dir: string): boolean | null;
+  /** The folder `mkdtemp` creates run temp folders in. Absent seam ⇒ leftover `lv-tmp-` folders are not swept. */
+  tempRoot?(): string;
+  /** Modification time (ms) of a real directory, never following a symlink; null for anything else or when unreadable. */
+  dirMtimeMs?(p: string): number | null;
+  /** True only when the lane temp folder's owner marker names this agent's verifier; false when absent, foreign or unreadable. */
+  ownsTemp?(dir: string): boolean;
   /** Bytes under `dir` (every file, recursively); null when that cannot be read. Absent seam ⇒ kept entries are listed without a size. */
   treeSize?(dir: string): number | null;
   /**
@@ -185,7 +194,16 @@ export interface OrchestratorSeams {
    * own user only, never this process or its ancestors; SIGCONT then SIGKILL). Absent ⇒ no reap.
    */
   reapLeftovers?(prefixes: LeftoverPrefix[], opts?: ReapOptions): Promise<ReapResult>;
+  /**
+   * One host reading for diagnostics: free memory, swap, the agent server's memory and the
+   * 1-minute load (runLoadSample.sampleHostNow). Never throws; unknown parts are null.
+   * Absent ⇒ no step-load events and the run-load sample keeps those fields null.
+   */
+  sampleHost?(agentHome: string): Promise<StepLoadSample>;
 }
+
+/** A sampleHost reading: the host sample plus the 1-minute load average. */
+export type StepLoadSample = HostNowSample & { cpuLoad1: number | null };
 
 /**
  * The run's own folders as reaper prefixes: its run worktree and every temp folder it made,
@@ -259,10 +277,13 @@ export interface VerifyRunInput {
   fileCounts?: true;
   /**
    * Processes per slow lane (`monitoring.localVerify.laneShards`, 1..5 for integration and 1..4 for e2e),
-   * and the per-machine unit-lane worker count `unitWorkers` (1..MAX_UNIT_WORKERS).
+   * and the per-machine unit-lane worker count `unitWorkers` (1..MAX_UNIT_WORKERS) and part count
+   * `unitParts` (1..MAX_UNIT_PARTS; absent ⇒ 1, preserving the single-process lane). With a
+   * likely-failing-first part, this bounds the parallel rest processes; the serial first part is
+   * the existing prelude and is unchanged.
    * Absent ⇒ `LOCAL_VERIFY_LIMITS.integrationShards` / `e2eShards` / `unitWorkersParallel`.
    */
-  laneShards?: { integration?: number; e2e?: number; unitWorkers?: number };
+  laneShards?: { integration?: number; e2e?: number; unitWorkers?: number; unitParts?: number };
   extraHarnessGlobs?: readonly string[];
   /**
    * PR verifies only (spec local-verify-likely-failing-first.md): this machine's setting is `on`
@@ -286,6 +307,13 @@ export interface VerifyRunInput {
   /** CMT-2085 D1: the peer deadline scale these deadlines were derived from (absent = 1). */
   deadlineScale?: number;
   namedFlakeRetry?: { quarantined: ReadonlyArray<{ file: string; test: string }>; unavailable?: true };
+  /**
+   * Stacked start only: `baseSha` is the pinned base PR head and this is the main pinned with it.
+   * The flags and the independent-review search then read main→head, the exact union the combined
+   * change brings to main, and the pinned base head must be in the dependent head (else the
+   * classification fails closed as unreadable). Absent: classified on baseSha→head as before.
+   */
+  stackReviewBaseSha?: string;
 }
 
 /** The isolation block of a run input (built by the service; sent whole to a peer). */
@@ -354,6 +382,8 @@ export type VerifyRunResult = (
     /** Present when the run input carried `likelyFailingFirst`: the assignment, the setting, and each lane's first part as numbers. */
     firstPart?: FirstPartSummary;
     observation?: ObservationDetail;
+    /** Complete first-pass failed-file inventory and lane coverage for a local main fallback. */
+    retriedMainEvidence?: { coverage: string; failedFiles: string[] };
     /** Present when a borrowed helper took part: what it was sent, finished and how its results compared (the server alone updates the practice record). */
     borrowed?: BorrowedFlowResult;
     /** `main` verifies with per-file counts asked for: files that failed in their lane and failed again alone (at most 200). */
@@ -458,9 +488,18 @@ class Requeue extends Error {
 
 // ── The run ────────────────────────────────────────────────────────────
 
+/**
+ * Signals a machine sends to stop a process (shutdown, reboot, a session ending). Only these make
+ * a lane "killed by the machine"; a crash signal (SIGSEGV, SIGABRT, ...) can come from the change
+ * under test and stays a failure.
+ */
+const STOP_SIGNALS: ReadonlySet<string> = new Set(['SIGTERM', 'SIGKILL', 'SIGHUP', 'SIGINT', 'SIGQUIT']);
+
 export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams): Promise<VerifyRunResult> {
   const d = input.deadlines ?? LOCAL_VERIFY_DEADLINES;
   const p = verifyPaths(input.agentHome, input.headSha);
+  const sampleHost = seams.sampleHost ? (() => seams.sampleHost!(input.agentHome)) : null;
+  const runLoadSample = createRunLoadSampler(p.verifyRoot, (sample) => seams.log(sample), sampleHost ? { sampleHost } : {});
   const startedAtMs = seams.now();
   // Written at the start, so a set-up failure and a verify with empty first parts stay in their group.
   const firstPartInput = input.kind === 'main' ? undefined : input.likelyFailingFirst;
@@ -551,7 +590,24 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
   runEnv.PATH = [binDir, input.baseEnv.PATH ?? ''].filter(Boolean).join(path.delimiter);
 
   /** Run one process step; a deadline is an error naming the step. */
-  const exec = async (command: string, args: string[], step: string, deadline: { ms: number; capped: boolean }, env = runEnv, signal?: AbortSignal, captureUnitOutput = false) => {
+  /** Host load at a lane part's start or end (metadata only). Never awaited by the step; a failed read logs nulls. */
+  const logStepLoad = (step: string, phase: 'start' | 'end'): void => {
+    if (!sampleHost) return;
+    const sampledAt = new Date(seams.now()).toISOString();
+    const write = (h: StepLoadSample): void => {
+      try {
+        seams.log({ event: 'step-load', step, phase, sampledAt, hostMemoryAvailableBytes: h.hostMemoryAvailableBytes,
+          hostSwapUsedBytes: h.hostSwapUsedBytes, serverRssBytes: h.serverRssBytes, cpuLoad1: h.cpuLoad1 });
+      } catch { /* @silent-fallback-ok: diagnostics never change the step */ }
+    };
+    let pending: Promise<StepLoadSample>;
+    try { pending = sampleHost(); } catch { pending = Promise.reject(new Error('sampleHost threw')); } // @silent-fallback-ok: a throwing reader logs nulls below
+    void pending.then(write, () => write({ ...NO_HOST_SAMPLE, cpuLoad1: null })); // @silent-fallback-ok: a failed host read logs nulls
+  };
+
+  /** `sampleLoad`: a lane part (one vitest process) logs step-load at its start and end; short steps do not. */
+  const exec = async (command: string, args: string[], step: string, deadline: { ms: number; capped: boolean }, env = runEnv, signal?: AbortSignal, captureUnitOutput = false, sampleLoad = false) => {
+    if (sampleLoad) logStepLoad(step, 'start');
     const t0 = seams.now();
     const r = await seams.exec(command, args, {
       cwd: p.runDir, env, deadlineMs: deadline.ms,
@@ -560,7 +616,8 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       ...(captureUnitOutput ? { captureUnitOutput } : {}),
     });
     // Per-step timing (metadata only): the Acceptance measurement reads these.
-    seams.log({ event: 'step', step, ms: seams.now() - t0, status: r.status ?? null, deadlineKilled: r.deadlineKilled, ...(r.aborted ? { stoppedEarly: true } : {}) });
+    seams.log({ event: 'step', step, ms: seams.now() - t0, status: r.status ?? null, deadlineKilled: r.deadlineKilled, ...(r.signal ? { signal: r.signal } : {}), ...(r.aborted ? { stoppedEarly: true } : {}) });
+    if (sampleLoad) logStepLoad(step, 'end');
     if (r.deadlineKilled) throw new RunError(deadline.capped ? 'deadline:total' : `deadline:${step}`, `${command} hit its deadline`);
     return r;
   };
@@ -586,7 +643,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
   let borrowedResult: BorrowedFlowResult | null = null;
   /** Counting lanes that admitted helper passes: the final local pass each runs if the verify ends with more than five disagreements. */
   const lateFinalPasses = new Map<FlowLane, (run: LaneRunInput) => Promise<void>>();
-  let rerunBudget = LOCAL_VERIFY_LIMITS.isolationRerunMaxFiles;
+  let rerunBudget = LOCAL_VERIFY_LIMITS.isolationRerunBudget;
   const reporter = seams.unhandledErrorsReporter?.() ?? null;
   let changedForIsolation: Set<string> | null = null;
   let outcome: LocalVerifyRecord['outcome'] = 'success';
@@ -828,13 +885,16 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       try {
         const lanesIn = LANES.map((lane) => {
           const shards = lane.name === 'e2e' ? shardCount('e2e', input.laneShards?.e2e, LOCAL_VERIFY_LIMITS.e2eShards)
-            : lane.name === 'integration' ? shardCount('integration', input.laneShards?.integration, LOCAL_VERIFY_LIMITS.integrationShards) : 1;
+            : lane.name === 'integration' ? shardCount('integration', input.laneShards?.integration, LOCAL_VERIFY_LIMITS.integrationShards)
+              : unitPartCount(input.laneShards?.unitParts);
           const uw = input.laneShards?.unitWorkers;
           const workers = typeof uw === 'number' && Number.isInteger(uw) && uw >= 1 && uw <= MAX_UNIT_WORKERS ? uw : LOCAL_VERIFY_LIMITS.unitWorkersParallel;
           const files = inventory.byLane[lane.name] ?? [];
           return {
-            lane: lane.name as FlowLane, files, procs: shards, balanced: shards === 1 || planShards(files, shards, durations) !== null,
-            firstPart: firstParts.has(lane.name), wallPerMs: lane.name === 'unit' ? LANE_FLOW.unitWallFactor / workers : 1 / shards,
+            lane: lane.name as FlowLane, files, procs: shards, balanced: shards === 1 || (lane.name === 'unit' && files.length > 0
+              ? partitionFiles(files, shards, durations).length === Math.min(shards, filterOverlapGroups(files).length)
+              : planShards(files, shards, durations) !== null),
+            firstPart: firstParts.has(lane.name), wallPerMs: lane.name === 'unit' ? LANE_FLOW.unitWallFactor / (workers * shards) : 1 / shards,
           };
         });
         flow.planLanes(lanesIn, durations);
@@ -844,8 +904,8 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
           if (!lp || lp.mode !== 'count') continue;
           const held = new Set(lp.sent);
           const own = l.files.filter((f) => !held.has(f));
-          const shardPlan = l.procs > 1 ? planShards(own, l.procs, durations) : null;
-          if (l.procs > 1 && shardPlan === null) { flow.demote(l.lane); continue; }
+          const shardPlan = l.procs > 1 ? (l.lane === 'unit' ? partitionFiles(own, l.procs, durations) : planShards(own, l.procs, durations)) : null;
+          if (l.procs > 1 && (!shardPlan || shardPlan.length === 0)) { flow.demote(l.lane); continue; }
           const w = (f: string) => (Number.isFinite(durations[f]) ? durations[f] : LANE_FLOW.unknownFileMs);
           const ownMs = shardPlan ? shardPlan.map((xs) => xs.reduce((n, f) => n + w(f), 0)) : [own.reduce((n, f) => n + w(f), 0)];
           flow.setPortions(l.lane, ownMs, durations);
@@ -885,7 +945,8 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
 
     async function runLane(lane: (typeof LANES)[number]): Promise<LaneRunInput> {
       const shards = lane.name === 'e2e' ? shardCount('e2e', input.laneShards?.e2e, LOCAL_VERIFY_LIMITS.e2eShards)
-        : lane.name === 'integration' ? shardCount('integration', input.laneShards?.integration, LOCAL_VERIFY_LIMITS.integrationShards) : 1;
+        : lane.name === 'integration' ? shardCount('integration', input.laneShards?.integration, LOCAL_VERIFY_LIMITS.integrationShards)
+          : unitPartCount(input.laneShards?.unitParts);
       const laneFiles = inventory.byLane[lane.name] ?? [];
       // The rest of the lane (spec local-verify-likely-failing-first.md D): every file that is not
       // in the first part. Without a first part it is the whole lane, planned exactly as before.
@@ -900,7 +961,8 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       const helperPlan = flow && !first ? flow.lanePlan(lane.name as FlowLane) : null;
       const counting = helperPlan?.mode === 'count' && borrowedShards.has(lane.name);
       const heldOut = counting ? new Set(helperPlan!.sent) : null;
-      let plan = counting ? borrowedShards.get(lane.name) ?? null : shards > 1 ? planShards(restFiles, shards, durations) : null;
+      let plan = counting ? borrowedShards.get(lane.name) ?? null : shards > 1
+        ? (lane.name === 'unit' ? partitionFiles(restFiles, shards, durations) : planShards(restFiles, shards, durations)) : null;
       // Fewer files left than processes: one process runs them by name (a first part is closed
       // under path overlap, so a named rest file can never match a first-part file).
       if (first && shards > 1 && plan === null && restFiles.length > 0 && restFiles.length < shards) plan = [[...restFiles].sort()];
@@ -908,12 +970,12 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       // The unit lane (one process, no file list) and a sharded lane without a plan: the first
       // part's files are excluded by name.
       const excludes = first ? first.files.map((f) => `--exclude=${f}`) : heldOut && !plan ? [...heldOut].sort().map((f) => `--exclude=${f}`) : [];
-      if (shards > 1) seams.log({ event: 'shard-plan', lane: lane.name, shards, balanced: plan !== null });
+      if (shards > 1) seams.log({ event: lane.name === 'unit' ? 'unit-parts-plan' : 'shard-plan', lane: lane.name, shards, actualParts: plan?.length ?? shards, balanced: plan !== null });
       const laneEnv: NodeJS.ProcessEnv = { ...runEnv };
       let unitWorkers: number | null = null;
       if (lane.name === 'unit') {
-        // 4 workers whatever the bound's posture: the nested clamp only applies while it
-        // enforces, and the parallel lanes' worker total (4 + 1 + 1 + 1) is the claim.
+        // Keep the per-process worker setting separate from the opt-in unit process count.
+        // The nested clamp only applies while it enforces; this verify already owns the suite slot.
         const uw = input.laneShards?.unitWorkers;
         const workers = typeof uw === 'number' && Number.isInteger(uw) && uw >= 1 && uw <= MAX_UNIT_WORKERS ? uw : LOCAL_VERIFY_LIMITS.unitWorkersParallel;
         laneEnv.INSTAR_TEST_WORKERS = String(workers);
@@ -931,7 +993,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       }
       const t = seams.now();
       const laneDeadlineAt = t + d.lanes[lane.name];
-      type Part = { report: ParsedLaneReport | null; status: number | null; unhandled: number | null; aborted: boolean; taskUpdateTimeouts?: number };
+      type Part = { report: ParsedLaneReport | null; status: number | null; signal: string | null; unhandled: number | null; aborted: boolean; taskUpdateTimeouts?: number };
       /**
        * One vitest process of this lane. `afterFirst`: it runs the rest of a lane whose first part
        * already ran, so it gets what is left of the lane's deadline (the deadline covers both parts).
@@ -958,6 +1020,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
         if (key === `${lane.name}-first`) collectEvidence(() => { startedFirstParts.add(lane.name); });
         let r: Awaited<ReturnType<typeof exec>>;
         try {
+          runLoadSample.start();
           // The signal is always passed: a deadline anywhere ends the run as an error, so the
           // sibling lanes stop then too (fail-fast or not); before, they ran on for up to
           // ~11 min holding the suite slot for a run already lost (brainstorm 2026-11-12 E2).
@@ -965,7 +1028,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
             path.join(binDir, 'vitest'),
             ['run', '--config', lane.config, '--allowOnly=false', '--reporter=json', ...(reporter ? [`--reporter=${reporter}`] : []), `--outputFile=${reportPath}`,
               ...fileArgs],
-            key, stepBudget(), env, stopLanes.signal, lane.name === 'unit',
+            key, stepBudget(), env, stopLanes.signal, lane.name === 'unit', true,
           );
         } catch (e) {
           if (e instanceof RunError && e.step.startsWith('deadline:')) {
@@ -985,7 +1048,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
           }
           throw e;
         }
-        if (r.aborted) return { report: null, status: null, unhandled: null, aborted: true };
+        if (r.aborted) return { report: null, status: null, signal: null, unhandled: null, aborted: true };
         const errors = reporter ? seams.fs.readFile(errorsPath) : null;
         const unhandled = readUnhandledErrors(errors, !!input.namedFlakeRetry || key === 'unit-task-update-retry');
         const taskUpdateTimeouts = lane.name === 'unit' && r.status === 1 && !r.signal
@@ -994,9 +1057,11 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
         const text = seams.fs.readFile(reportPath);
         if (text != null) {
           const wantDigest = wantFileCounts || flow !== null;
+          // What the reporter saw for a red file the JSON leaves silent (message text only).
+          const fileCauses = reporter ? readFileCauses(seams.fs.readFile(`${errorsPath}${FILE_CAUSES_SUFFIX}`), p.runDir) : null;
           try { report = parseVitestJson(text, p.runDir, {
-            outcomeDigest: wantDigest, namedRetry: !!input.namedFlakeRetry,
-            checkCompletion: taskUpdateTimeouts !== null || key === 'unit-task-update-retry',
+            outcomeDigest: wantDigest, namedRetry: !!input.namedFlakeRetry, ...(fileCauses ? { fileCauses } : {}),
+            checkCompletion: taskUpdateTimeouts !== null || key === 'unit-task-update-retry' || (lane.name === 'unit' && procs > 1),
           }); } catch { report = null; }
           if (report && wantDigest) {
             // The digest is taken aside and removed again, so the lane report every later step
@@ -1022,7 +1087,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
             failureEvidence.captureUnitExit({ step: key, status: r.status, signal: r.signal, stdout: r.stdout, stderr: r.stderr }, errors);
           } catch { seams.log({ event: 'failure-evidence-capture-failed' }); }
         }
-        return { report, status: r.status, unhandled, aborted: false, ...(taskUpdateTimeouts === null ? {} : { taskUpdateTimeouts }) };
+        return { report, status: r.status, signal: r.signal, unhandled, aborted: false, ...(taskUpdateTimeouts === null ? {} : { taskUpdateTimeouts }) };
       };
       /** The lane's usual processes, side by side. allSettled: every process has exited before the lane settles, even when one hits its deadline (nothing is left running outside the slot or the cleanup). */
       const runProcs = async (afterFirst: boolean): Promise<Part[]> => {
@@ -1135,9 +1200,10 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
           if (!part.report || !report) { report = null; continue; }
           for (const [f, c] of part.report.files) {
             // Every lane's files are recorded, unit included (docs/specs/local-verify-borrowed-unit-slices.md, A):
-            // planShards only ever reads a lane's own files, and a unit first part is sized by file count
-            // alone (firstPart.ts: unit is not a timed lane), so unit entries change no plan and no first part
-            // while the history stays under its caps (20,000 files, 2 MB: about 5,600 files and 0.3 MB with
+            // shard planners only read a lane's own files. Unit timings can balance opted-in unit parts,
+            // but the unit first part is still sized by file count alone (firstPart.ts: unit is not a timed lane),
+            // so unit entries do not change integration/e2e plans or first-part selection. The history stays
+            // under its caps (20,000 files, 2 MB: about 5,600 files and 0.3 MB with
             // the unit lane in, 2026-11-19). Past 20,000 files the oldest-inserted entries go first, whatever
             // their lane; a history file over 2 MB is not read at all for that run (`durations-ignored`).
             if (typeof c.ms === 'number') observed[f] = c.ms;
@@ -1156,6 +1222,28 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       const combineExit = (codes: ReadonlyArray<number | null>): number | null => {
         const nonZero = codes.find((x) => typeof x === 'number' && x !== 0);
         return nonZero !== undefined ? nonZero : codes.some((x) => x === null) ? null : 0;
+      };
+      /**
+       * A lane the machine took down (a reboot). Every process WITHOUT a report must have ended on
+       * a stop signal with no exit code, none of them stopped by this runner (a deadline kill
+       * throws before a part exists; a fail-fast stop is `aborted`). Every process WITH a report
+       * must have exited 0 with no failed test: a red inside a half-killed lane stays a missing
+       * report and a failure. Crash signals (SIGSEGV, SIGABRT, any other) are not in the class:
+       * the change under test can cause those. The finished processes' reports are kept as the
+       * lane's report, so the record and `evaluateRun` still see every file that did run.
+       */
+      const killedMark = (report: ParsedLaneReport | null, parts: readonly Part[]): { killedBySignal?: string; report?: ParsedLaneReport } => {
+        if (report) return {};
+        const lost = parts.filter((x) => !x.report);
+        if (lost.length === 0) return {}; // every process reported: the lane report is untrusted for another reason
+        if (!lost.every((x) => !x.aborted && x.status === null && x.signal !== null && STOP_SIGNALS.has(x.signal))) return {};
+        const finished = parts.filter((x) => x.report);
+        if (!finished.every((x) => x.status === 0 && [...x.report!.files.values()].every((c) => c.failed === 0))) return {};
+        const kept = finished.length > 0 ? mergeParts(finished) : null;
+        if (finished.length > 0 && !kept) return {}; // the finished reports disagree (a file in two shards): untrusted
+        const signal = lost[0].signal as string;
+        seams.log({ event: 'lane-killed-by-signal', lane: lane.name, signal, killedParts: lost.length, finishedParts: finished.length });
+        return { killedBySignal: signal, ...(kept ? { report: kept } : {}) };
       };
       /** Whether any file of this lane was re-run alone (marks the unit wall-factor row, below). */
       let reran = false;
@@ -1181,21 +1269,26 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
           ...(priorFailed > 0 ? { priorFailed } : {}),
         });
         if (decision.reason === 'eligible' && decision.rerun.length > 0 && report) {
-          const named = input.namedFlakeRetry ? namedFlakeRetrySelection(report, decision.rerun) : null;
-          const cost = named ? [...named.values()].reduce((sum, names) => sum + names.length, 0) : decision.rerun.length;
+          // A record entry names at most 3 tests (record.ts), so a file with more failed tests takes
+          // the whole-file re-run below instead of a name filter.
+          const selected = input.namedFlakeRetry ? namedFlakeRetrySelection(report, decision.rerun) : null;
+          const named = selected && [...selected.values()].every((names) => names.length <= 3) ? selected : null;
+          // The budget counts files: a named retry of one file costs 1 however many of its tests
+          // failed (main adc2966c, 2026-12-10: one file's 3 named tests spent the whole budget).
+          const cost = named ? named.size : decision.rerun.length;
           // A failure that is not one uniquely named assertion (a test timeout, a hook or file-level
           // error) cannot be proved by a name filter. It falls back to the ordinary whole-file re-run
           // below, the same proof every lane used before named retries. With no fallback, Studio main
           // 1680e43f, 549dc15c and 8ef27fa1 (2026-12-05/06) each lost a 50-minute run to one e2e file
-          // that passed alone. A quarantined file or an unreadable history still gets no retry.
+          // that passed alone. An unreadable history still gets no retry. A quarantined test is
+          // re-run alone like any other: refusing it made a test that only fails under load a
+          // certain red for every run for 7 days (main adc2966c, 2026-12-10). Its quarantine row,
+          // audit event and owner stay, and the run's flake record still names it.
           const nfr = input.namedFlakeRetry;
           const refusedBy = !nfr ? null
             : nfr.unavailable ? 'history-unavailable'
             : exit !== 1 ? 'lane-exit'
             : named && cost > rerunBudget ? 'budget'
-            : (named
-              ? nfr.quarantined.some(({ file, test }) => named.get(file)?.includes(test))
-              : nfr.quarantined.some(({ file }) => decision.rerun.includes(file))) ? 'quarantined'
             : null;
           if (refusedBy) {
             seams.log({ event: 'named-flake-retry-refused', lane: lane.name, reason: refusedBy, ...(part ? { part } : {}) });
@@ -1216,8 +1309,8 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       };
       const seconds = () => Math.round((seams.now() - t) / 1000);
       /**
-       * Same spec, A: how far the unit lane's wall time is from its file time spread over the workers
-       * (1.22 on the Studio, 11-18). Later slice and lane projections scale by it. Written once, for a
+       * Same spec, A: how far the unit lane's wall time is from its file time spread over its parallel
+       * workers (1.22 on the Studio, 11-18). Later slice and lane projections scale by it. Written once, for a
        * unit lane that ran to its end with a readable report. Two marks say when a row is not a clean
        * sample, so a reader can leave it out: `firstPart` (the lane used a first part, whose own run is
        * inside the wall time) and `reran` (files were re-run alone: the wall time holds those re-runs,
@@ -1228,27 +1321,39 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
         const laneMs = seams.now() - t;
         let fileMs = 0;
         for (const c of report.files.values()) if (typeof c.ms === 'number') fileMs += c.ms;
-        const ideal = fileMs / unitWorkers;
-        if (ideal > 0) seams.log({ event: 'unit-wall-factor', workers: unitWorkers, fileSeconds: Math.round(fileMs / 1000), laneSeconds: Math.round(laneMs / 1000), factor: Math.round((laneMs / ideal) * 100) / 100, ...(firstPartUsed ? { firstPart: true } : {}), ...(reran ? { reran: true } : {}) });
+        const parallelWorkers = unitWorkers * procs;
+        const ideal = fileMs / parallelWorkers;
+        if (ideal > 0) seams.log({ event: 'unit-wall-factor', workers: unitWorkers, ...(procs > 1 ? { parts: procs } : {}), fileSeconds: Math.round(fileMs / 1000), laneSeconds: Math.round(laneMs / 1000), factor: Math.round((laneMs / ideal) * 100) / 100, ...(firstPartUsed ? { firstPart: true } : {}), ...(reran ? { reran: true } : {}) });
+      };
+      /** Keep only a bounded, path-safe sample from a complete successful lane report. */
+      const noteSuccessfulFileTimings = (report: ParsedLaneReport | null, exitCode: number | null): void => {
+        // Counting lanes can combine local and peer timings. The journal has no per-file source
+        // attribution, so omit those samples rather than label a peer's time as this host's.
+        if (counting) return;
+        const summary = successfulLaneFileTimings(report, laneFiles, exitCode);
+        if (!summary) return;
+        seams.log({ event: 'lane-file-timings', lane: lane.name, files: summary.fileCount,
+          measuredFiles: summary.measuredFileCount, top: summary.top, ...(reran ? { includesIsolationRerun: true } : {}) });
       };
 
       if (!first) {
         let parts = counting ? await runProcsWithTakeBack() : await runProcs(false);
-        const original = parts[0];
-        if (lane.name === 'unit' && !counting && parts.length === 1
-            && original.taskUpdateTimeouts !== undefined && original.report?.completeAndClean
-            && original.report.files.size === laneFiles.length
-            && laneFiles.every(file => {
-              const counts = original.report?.files.get(file);
-              return counts?.failed === 0 && !counts.message;
-            })
+        const hasTaskUpdateTimeouts = parts.some((part) => part.taskUpdateTimeouts !== undefined);
+        const originalReport = lane.name === 'unit' && !counting && hasTaskUpdateTimeouts ? mergeParts(parts) : null;
+        const taskUpdateTimeouts = parts.reduce((sum, part) => sum + (part.taskUpdateTimeouts ?? 0), 0);
+        const originalUnhandled = combineUnhandled(parts.map((part) => part.unhandled));
+        if (lane.name === 'unit' && !counting && taskUpdateTimeouts > 0
+            && parts.every(part => part.report?.completeAndClean
+              && [...part.report.files.values()].every(counts => counts.failed === 0 && !counts.message))
+            && originalReport !== null && originalReport.files.size === laneFiles.length
+            && laneFiles.every(file => originalReport.files.has(file))
             && !stopLanes.signal.aborted && seams.now() < laneDeadlineAt) {
-          seams.log({ event: 'unit-task-update-retry', step: 'unit', timeouts: original.taskUpdateTimeouts,
-            files: original.report.files.size, remainingMs: laneDeadlineAt - seams.now() });
+          seams.log({ event: 'unit-task-update-retry', step: 'unit', timeouts: taskUpdateTimeouts,
+            files: originalReport.files.size, remainingMs: laneDeadlineAt - seams.now() });
           reran = true;
           const retry = await runPart('unit-task-update-retry', [], true);
-          const comparable = retry.report?.completeAndClean && retry.report.files.size === original.report.files.size
-            && [...original.report.files].every(([file, counts]) => {
+          const comparable = retry.report?.completeAndClean && retry.report.files.size === originalReport.files.size
+            && [...originalReport.files].every(([file, counts]) => {
               const observed = retry.report?.files.get(file);
               return observed?.passed === counts.passed && observed.failed === 0
                 && observed.skipped === counts.skipped && observed.todo === counts.todo && !observed.message;
@@ -1261,7 +1366,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
           else if (retryFailedTests) {
             // Preserve the assertion failure and the original worker error. A
             // file isolation pass cannot substitute for a clean full retry.
-            parts = [{ ...retry, unhandled: combineUnhandled([original.unhandled, retry.unhandled]) }];
+            parts = [{ ...retry, unhandled: combineUnhandled([originalUnhandled, retry.unhandled]) }];
           }
         }
         if (parts.some((x) => x.aborted)) {
@@ -1280,7 +1385,8 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
           stopLanes.abort();
         }
         noteUnitWallFactor(report, false);
-        return { lane: lane.name, report, seconds: seconds(), exitCode };
+        noteSuccessfulFileTimings(report, exitCode);
+        return { lane: lane.name, report, seconds: seconds(), exitCode, ...killedMark(report, parts) };
       }
 
       // ── A lane in two parts (spec local-verify-likely-failing-first.md A, C, D) ──
@@ -1310,11 +1416,15 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
           stopLanes.abort();
         }
         // A first part with no readable report is a missing lane report, as for any lane.
-        return firstReport ? cutShort() : { lane: lane.name, report: null, seconds: seconds(), exitCode: firstExit };
+        return firstReport ? cutShort() : { lane: lane.name, report: null, seconds: seconds(), exitCode: firstExit, ...killedMark(null, [fp]) };
       }
       seams.log({ event: 'first-part', lane: lane.name, files: first.files.length, ms: note.ms, failedFinally: firstFinal, endedHere: false });
       // The whole lane fitted in its first part: the lane is completed from that one report.
-      if (restFiles.length === 0) { noteUnitWallFactor(firstReport, true); return { lane: lane.name, report: firstReport, seconds: seconds(), exitCode: firstExit }; }
+      if (restFiles.length === 0) {
+        noteUnitWallFactor(firstReport, true);
+        noteSuccessfulFileTimings(firstReport, firstExit);
+        return { lane: lane.name, report: firstReport, seconds: seconds(), exitCode: firstExit, ...killedMark(firstReport, [fp]) };
+      }
       if (stopLanes.signal.aborted) {
         seams.log({ event: 'lane-stopped-early', lane: lane.name, part: 'rest' });
         return cutShort();
@@ -1347,12 +1457,17 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
         stopLanes.abort();
       }
       noteUnitWallFactor(report, true);
-      return { lane: lane.name, report, seconds: seconds(), exitCode };
+      noteSuccessfulFileTimings(report, exitCode);
+      return { lane: lane.name, report, seconds: seconds(), exitCode, ...killedMark(report, [fp, ...rest]) };
     }
 
     /** Invalid settings fall back to the lane default. */
     function shardCount(lane: keyof typeof MAX_LANE_SHARDS, v: number | undefined, fallback: number): number {
       return typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= MAX_LANE_SHARDS[lane] ? v : fallback;
+    }
+    /** Absent is deliberately one: fleet behavior changes only after a machine opts in. */
+    function unitPartCount(v: number | undefined): number {
+      return typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= MAX_UNIT_PARTS ? v : 1;
     }
 
     /**
@@ -1375,6 +1490,15 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
 
     const ev = evaluateRun(inventory, laneRuns);
     evaluationReasons = ev.reasons;
+    // Every lane without a full report was taken down by a stop signal this runner did not send,
+    // and nothing else is wrong (lanes the runner stopped after a killed lane are allowed): the
+    // run says nothing about the tests. An error is re-run with backoff and never counts as a
+    // red; a failure here held main red for about 40 minutes after the Studio reboot of
+    // 2026-12-11 with no failed test. A dirty tree keeps the failure.
+    if (ev.killedBySignalOnly && !dirty) {
+      seams.log({ event: 'lanes-killed-by-signal', lanes: laneRuns.filter((r) => r.killedBySignal).map((r) => `${r.lane}:${r.killedBySignal}`) });
+      throw new RunError('lanes-killed-by-signal', `the machine ended these lanes with a stop signal the runner did not send: ${ev.reasons.join(', ')}`.slice(0, 500));
+    }
     failures = Object.entries(ev.perFile)
       .filter(([, c]) => c.failed > 0)
       .slice(0, FAILURE_DETAILS_MAX)
@@ -1437,6 +1561,19 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
     detail.failuresTotal = observedFailures.size;
     detail.failures = [...observedFailures.values()].slice(0, 50);
   });
+  const retriedMainEvidence = input.kind === 'main' && !input.attempt && outcome === 'success'
+    && !detail.incomplete && observedFailures.size > 0 && observedFailures.size <= FLAKY_RETRIED_MAX
+    && LANES.every((lane) => {
+      const planned = expectedFiles[lane.name];
+      const report = laneRuns.find((run) => run.lane === lane.name)?.report;
+      return planned && report && planned.length === report.files.size;
+    })
+    && [...observedFailures.values()].every((failure) => failure.result === 'passed-on-rerun')
+    ? {
+      coverage: filesDigest(LANES.map((lane) => `${lane.name}:${filesDigest(expectedFiles[lane.name]!)}`)),
+      failedFiles: [...observedFailures.keys()].sort(),
+    }
+    : null;
   const lanes = laneTotals(laneRuns);
   const record: LocalVerifyRecord = {
     repo: input.repo, pr: input.pr, headSha: input.headSha, baseSha: input.baseSha, baseRefName: input.baseRefName,
@@ -1500,6 +1637,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
     kind: 'record', record, reasons: evaluationReasons, overlaps, keptWorktree: kept, failures, ...(flakyRetried.length ? { flakyRetried } : {}),
     ...(isolationRefusals ? { isolationRefusals } : {}),
     ...(input.kind === 'main' && Object.keys(flakyTestLines).length > 0 ? { flakyTestLines } : {}),
+    ...(retriedMainEvidence ? { retriedMainEvidence } : {}),
     ...(wantFileCounts ? { fileCounts: mainFileCounts } : {}),
     ...(wantFileCounts && soloFailed.size > 0 ? { confirmedFailed: [...soloFailed].sort().slice(0, 200) } : {}),
     ...(firstPartSummary ? { firstPart: firstPartSummary } : {}),
@@ -1715,6 +1853,10 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       flakyRetried.push(entry);
       // The pointer to the full output: one event per named failed test of the entry, whole (bounded keeping the end).
       for (const x of named.slice(0, L.recordNames)) seams.log({ event: 'failure-full', lane, file, test: x.name, message: x.full });
+      // A failure with no named test (a test or hook timeout, a file-level error) leaves no failure-full line, and a
+      // green run keeps no failure evidence: record its first message so a retried green can still be attributed.
+      // Record-only: no outcome, budget or re-run decision reads it.
+      if (named.length === 0 && first.message) seams.log({ event: 'failure-first-message', lane, file, message: boundedTail(first.message, L.rerunMessageChars) });
       if (input.kind === 'main') flakyTestLines[file] = named.slice(0, L.recordNames).map((x) => ({ test: x.name, line: x.line, ...(x.lineCut ? { lineCut: true as const } : {}) }));
     }
     return all;
@@ -1800,7 +1942,12 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
     const out: Flags = { harnessChanging: false, protectedPath: false, skipsAdded: false, testsRemoved: false };
     let rows: Array<{ status: string; path: string }> | null = null;
     try {
-      const mb = (await gitOk(['merge-base', input.baseSha, input.headSha], 'merge-base')).trim();
+      if (input.stackReviewBaseSha) {
+        // Stacked start: main→dependent head is the whole union only when the dependent contains the pinned base head.
+        const inHead = await git(['merge-base', '--is-ancestor', input.baseSha, input.headSha], 'merge-base');
+        if (inHead.status !== 0) throw new Error('stacked base head is not in the dependent head');
+      }
+      const mb = (await gitOk(['merge-base', input.stackReviewBaseSha ?? input.baseSha, input.headSha], 'merge-base')).trim();
       const diff = await gitOk(['diff', '--name-status', '--no-renames', mb, input.headSha], 'diff');
       rows = parseNameStatus(diff);
       const show = async (rev: string, file: string): Promise<string | null> => {
@@ -1916,6 +2063,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
 
   async function cleanup(failed: boolean): Promise<string | null> {
     let kept: string | null = null;
+    runLoadSample.finish();
     // First, end whatever the run's tests left running (a detached tmux server, a stopped
     // helper): every lane is over, so a process still pointing into this run's own folders
     // is a leftover. Before the folders go, so nothing still holds them open.
@@ -2041,6 +2189,7 @@ export function readKeptList(seams: OrchestratorSeams, p: VerifyPaths): { ok: tr
 export async function sweepOrphanVerifyRuns(seams: OrchestratorSeams, p: VerifyPaths): Promise<{ removed: string[]; kept: string[]; skipped?: string }> {
   const removed: string[] = [];
   const kept: string[] = [];
+  await sweepOrphanTempDirs(seams);
   try {
     if (!seams.fs.list || !seams.fs.inUse) return { removed, kept, skipped: 'no-list-seam' };
     const kl = readKeptList(seams, p);
@@ -2096,6 +2245,47 @@ export async function sweepOrphanVerifyRuns(seams: OrchestratorSeams, p: VerifyP
     seams.log({ event: 'orphan-sweep', removed: removed.length, kept: kept.length, keptEntries });
   } catch (e) {
     seams.log({ event: 'orphan-sweep-failed', detail: e instanceof Error ? e.message : String(e) });
+  }
+  return { removed, kept };
+}
+
+/**
+ * A lane temp folder older than this is no live run's: a run ends (or is ended) within its
+ * total active deadline, and the doubling covers slot waits that deadline does not count.
+ */
+export const ORPHAN_TMP_MIN_AGE_MS = 2 * LOCAL_VERIFY_DEADLINES.totalActiveMs;
+
+/**
+ * Remove `lv-tmp-*` folders directly in the run temp root that this agent's verifier made
+ * (owner marker names it; the root is shared by every agent on the machine) and no live run
+ * owns: older than ORPHAN_TMP_MIN_AGE_MS by modification time and used by no running process. A run cut by a
+ * server restart never reaches its own cleanup, so its lane temp stayed behind (Studio,
+ * 2026-12-10: 13 folders, 1.55 GiB). Real directories only, never through a symlink; removal
+ * goes through the same scoped seam as the run-end cleanup. Never throws.
+ */
+export async function sweepOrphanTempDirs(seams: OrchestratorSeams): Promise<{ removed: string[]; kept: string[] }> {
+  const removed: string[] = [];
+  const kept: string[] = [];
+  try {
+    const fsx = seams.fs;
+    if (!fsx.tempRoot || !fsx.list || !fsx.dirMtimeMs || !fsx.inUse || !fsx.ownsTemp) return { removed, kept };
+    const root = fsx.tempRoot();
+    const now = seams.now();
+    for (const name of fsx.list(root) ?? []) {
+      if (!/^lv-tmp-/.test(name)) continue;
+      const dir = path.join(root, name);
+      const mtime = fsx.dirMtimeMs(dir);
+      // Another agent's folder (foreign or no marker) is not ours to judge: skipped, not counted.
+      if (!fsx.ownsTemp(dir)) continue;
+      if (mtime === null || now - mtime < ORPHAN_TMP_MIN_AGE_MS || fsx.inUse(dir) !== false) { kept.push(dir); continue; }
+      try { await fsx.removeTree(dir); } catch { /* still present: listed as kept below */ }
+      if (fsx.exists(dir)) kept.push(dir);
+      else removed.push(dir);
+    }
+    seams.log({ event: 'orphan-tmp-sweep', removed: removed.length, kept: kept.length });
+  } catch (e) {
+    // @silent-fallback-ok: a failed sweep only leaves old temp folders for the next run; it is logged.
+    seams.log({ event: 'orphan-tmp-sweep-failed', detail: e instanceof Error ? e.message : String(e) });
   }
   return { removed, kept };
 }

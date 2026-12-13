@@ -5,7 +5,7 @@ import type { OutboundEnvelope } from '../NotificationSelectivityGate.js';
 // Governed by: Telegram Message Origin Is Mandatory; Its Display Is Optional
 // (docs/STANDARDS-REGISTRY.md). Recording and presentation are independent.
 import { sealOriginAdmission, validOriginAdmission } from './OriginAdmissionSeal.js';
-import { OriginCapacityUnavailable, ORIGIN_LEASE_REFUSAL_REASONS, originLocalRefusalReason } from './OriginEgressCapacity.js';
+import { OriginCapacityUnavailable, ORIGIN_CAPACITY_CLEARS_SOON, ORIGIN_LEASE_REFUSAL_REASONS, originCapacityRefusalCause, originLocalRefusalReason } from './OriginEgressCapacity.js';
 import { consumeOriginLocalRefusal } from './OriginBotEgress.js';
 import { recordTelegramEditRejection } from '../TelegramEditRejection.js';
 import type { OriginCapacityAuthority } from './OriginEgressCapacity.js';
@@ -89,7 +89,9 @@ export interface OriginServiceOptions {
   reviewLegacyRecovery?: (text: string) => Promise<boolean>;
   spoolEvidence: (record: StoredOriginInput) => Promise<unknown>;
   peerEvidence?: (record: StoredOriginInput) => Promise<unknown>;
-  onHold: (input: { operationId: string; reason: string; producerKind: string; operationKind: string; destination: { accountId: string; chatId: string | null; topicId: string | null }; deadlineAt?: number }) => void;
+  onHold: (input: { operationId: string; reason: string; producerKind: string; operationKind: string; destination: { accountId: string; chatId: string | null; topicId: string | null }; deadlineAt?: number;
+    /** A capacity refusal that clears within seconds: the runtime arms the same short retry as a lease refusal. */
+    retrySoon?: true }) => void;
   /** lease-freshness-lapse-retry — an operation completed after its accepted outcome was recorded (first sends and
    * recovery replays both end here, after the in-memory hold is cleared). Observability only; never a gate. */
   onDelivered?: (input: { operationId: string; deliveredAt: number }) => void;
@@ -597,7 +599,7 @@ export class TelegramOriginService {
     }
     throw new TelegramOriginHoldError('all-durable-recording-sinks-unavailable');
   }
-  #hold(operation: OriginPreparedBotOperation, reason: string): never {
+  #hold(operation: OriginPreparedBotOperation, reason: string, retrySoon = false): never {
     this.pruneExpiredHolds();
     const id = operation.record.operationId;
     if (!this.#held.has(id)) {
@@ -612,7 +614,7 @@ export class TelegramOriginService {
     // sticky set so the §2(b) hand-back bound does not depend on which gate noticed first.
     if ((reason === 'lease-not-held' || ORIGIN_LEASE_REFUSAL_REASONS.includes(reason)) && this.#leaseHeldIds.size < 10_000) this.#leaseHeldIds.add(id);
     this.options.onHold({ operationId: id, reason, producerKind: operation.record.producerKind, operationKind: operation.record.operationKind, destination: operation.record.destination,
-      deadlineAt: operation.admission.deadlineAt });
+      deadlineAt: operation.admission.deadlineAt, ...(retrySoon ? { retrySoon: true as const } : {}) });
     throw new TelegramOriginHoldError(reason, id);
   }
   /** §4.2 — a refused destination is one of two facts: a foreign chat
@@ -738,7 +740,7 @@ export class TelegramOriginService {
   async sendBot(input: { method: string; accountId: string; params: BotParameters; attachments?: import('./OriginMultipart.js').PreparedOriginAttachments },
     network: OriginBotTransport): Promise<Response> {
     const operation = this.prepareBot(input);
-    return this.runFirstSend(operation.record.operationId, async () => { try {
+    return this.runFirstSend(operation.record.operationId, async () => { let stage: ExecutionStage = 'logical-send-lookup'; try {
       if (this.#scope.getStore()?.logicalSendKey) {
         if (!this.options.store.getOperation) throw new TelegramOriginHoldError('logical-send-index-unavailable', operation.record.operationId);
         const existing = await this.options.store.getOperation(operation.record.operationId);
@@ -767,11 +769,19 @@ export class TelegramOriginService {
             existing.operation?.state === 'outcome-unknown' ? 'outcome-unknown' : 'held');
         }
       }
+      stage = 'bind-revision';
       await this.bindRevision(operation);
+      stage = 'admit';
       await this.admit(operation);
+      stage = 'execute';
       return await this.executePreparedBot(operation, network);
     } catch (error) {
       if (error instanceof QuietRecordedError || error instanceof TelegramOriginHoldError) throw error;
+      // Name where it failed before holding: this catch covers any unexpected failure, and without
+      // this line the operator sees only an unknown outcome (two operator sends on 12 Dec 2026 left
+      // no cause at all). Only fixed labels are logged, never error text, which may echo private
+      // message content. The hold itself is unchanged.
+      console.warn(`[telegram-origin] origin-execution-state-unavailable: held ${operation.record.operationId} at ${stage} (${executionFailureCategory(error)})`);
       return this.#hold(operation, 'origin-execution-state-unavailable');
     } });
   }
@@ -923,6 +933,12 @@ export class TelegramOriginService {
             const reason = localRefusal ? originLocalRefusalReason(error)
               : error instanceof OriginTransportUnsent ? 'telegram-connect-failed' : 'telegram-request-cancelled-before-network';
             const leaseRefusal = localRefusal && ORIGIN_LEASE_REFUSAL_REASONS.includes(reason);
+            const capacityCause = localRefusal && !leaseRefusal ? originCapacityRefusalCause(error) : null;
+            const clearsSoon = capacityCause !== null && capacityCause !== 'unexplained' && ORIGIN_CAPACITY_CLEARS_SOON.includes(capacityCause);
+            if (capacityCause !== null) {
+              // One line per capacity refusal: the operation id and the refusing evaluation's cause. No token, no chat, no text.
+              console.warn(`[telegram-origin] ${reason} (${capacityCause}): held ${operation.record.operationId} at the network boundary — retried in ${clearsSoon ? 'about 2 s' : 'about 30 s'}`);
+            }
             if (error instanceof OriginTransportUnsent) {
               console.warn(`[telegram-origin] connect failed before request for ${operation.record.operationId}: ${error.code}`);
             }
@@ -936,7 +952,7 @@ export class TelegramOriginService {
             }
             // Only a request-bound proof from the egress closure returns budget.
             // A crash without that proof remains uncertain on recovery.
-            const nextAttemptAt = leaseRefusal
+            const nextAttemptAt = leaseRefusal || clearsSoon
               ? nextOriginLeaseLapse(this.#now(), operation.admission.deadlineAt)
               : localRefusal
               ? nextOriginLocalRefusal(this.#now(), operation.admission.deadlineAt)
@@ -945,7 +961,7 @@ export class TelegramOriginService {
             await this.options.store.recordOutcome({ ...claim.child, outcome: 'known-failed', reason,
               ...(localRefusal ? { localRefusal: true } : {}),
               ...(nextAttemptAt === undefined ? {} : { nextAttemptAt }) });
-            return this.#hold(operation, reason);
+            return this.#hold(operation, reason, clearsSoon && nextAttemptAt !== undefined);
           }
           // The reason stays the stable class name; the network error itself is
           // written to the log so the cause of an unknown outcome is never invisible.
@@ -1078,6 +1094,22 @@ export class TelegramOriginService {
 }
 
 /** One line naming a failed network call: its message and error code, never a credential. */
+/** Where the first send was when an unexpected failure reached the catch-all hold. */
+export type ExecutionStage = 'logical-send-lookup' | 'bind-revision' | 'admit' | 'execute';
+
+/**
+ * A fixed category for an unexpected failure. It never reads the error's name, message, cause,
+ * stack or code, and never converts the thrown value to a string (that can throw, or echo private
+ * message text), so it cannot fail and cannot leak.
+ */
+export function executionFailureCategory(error: unknown): 'type-error' | 'range-error' | 'syntax-error' | 'error' | 'non-error-thrown' {
+  if (error instanceof TypeError) return 'type-error';
+  if (error instanceof RangeError) return 'range-error';
+  if (error instanceof SyntaxError) return 'syntax-error';
+  if (error instanceof Error) return 'error';
+  return 'non-error-thrown';
+}
+
 function describeTransportFailure(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
   const code = fetchFailureCode(error);

@@ -8,6 +8,7 @@ import { LocalFileTrustSink, TrustJourneyStore } from '../../src/core/trustJourn
 import { approvalPresentation, isActionableApproval, traceApprovalRefusal, REFUSAL_TRACE_MAX_BYTES } from '../../src/core/trustJourney/approvalPresentation.js';
 import { acceptanceStatement } from '../../src/core/trustJourney/accountPath.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { bindPrDescriptionTuning } from '../../src/core/trustJourney/prDescriptionTuning.js';
 const dirs: string[] = [];
 afterEach(() => { vi.restoreAllMocks(); for (const d of dirs.splice(0)) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/unit/approval-request-delivery.test.ts' }); });
 function rig() {
@@ -166,24 +167,47 @@ describe('local approval evidence', () => {
     expect(gate.status).toBe('sent');
     expect(r.store.openRequests()).toHaveLength(1);
   });
+  it('the open-request cap is a tunable default: a raised cap admits a fourth, the default refuses it, and a large value is taken as configured (round 7: no ceiling)', async () => {
+    const phone = { deviceId: 'phone', name: 'phone', active: true, keyFingerprint: 'PHON-0000-0000-0000', presenceKeyHash: 'h', deviceKind: 'phone', localInstall: true, firstPairing: true };
+    const fill = async (n: number) => {
+      const r = rig();
+      r.svc.bindDevices({ get: (id: string) => (id === 'phone' ? phone : null), list: () => [phone], enabled: () => true } as never);
+      const out: string[] = [];
+      for (let i = 0; i < n; i++) out.push((await r.svc.propose({ ...r.change, service: `cap${i}` })).status);
+      return out;
+    };
+    try {
+      bindPrDescriptionTuning(null);
+      expect((await fill(4))[3]).toBe('too-many-undelivered');
+      bindPrDescriptionTuning(() => ({ trustJourney: { prDescription: { tuning: { openRequestCap: 4 } } } }));
+      const four = await fill(5);
+      expect(four[3]).toBe('awaiting-acceptance');
+      expect(four[4]).toBe('too-many-undelivered');
+      // Round 7 (Judgment Within Floors): only readbackMaxConcurrent keeps a ceiling; this cap is taken as configured.
+      bindPrDescriptionTuning(() => ({ trustJourney: { prDescription: { tuning: { openRequestCap: 12 } } } }));
+      const twelve = await fill(13);
+      expect(twelve[11]).toBe('awaiting-acceptance');
+      expect(twelve[12]).toBe('too-many-undelivered');
+    } finally { bindPrDescriptionTuning(null); }
+  });
   it('records the raising session as its own record, never as a request field; the first raiser stands (Chief 97f33cbd addition 2)', async () => {
     const r = rig(); await r.accept();
-    const ask = await r.svc.proposeForAdmission(r.change, 'owner', { raisedBy: 'echo-build-one' });
+    const ask = await r.svc.proposeForAdmission(r.change, 'owner', { raisedBy: 'test-session-one' });
     expect(ask.status).toBe('sent');
     const id = r.store.openRequests()[0].requestId;
-    expect(r.store.requestOrigin(id)?.raisedBy).toBe('echo-build-one');
+    expect(r.store.requestOrigin(id)?.raisedBy).toBe('test-session-one');
     const lines = fs.readFileSync(path.join(r.dir, 'trust.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
     const rows = lines.map((l) => l.data ?? l);
     expect(rows.filter((x) => x.recordType === 'request').every((x) => !('raisedBy' in x))).toBe(true);
     expect(rows.filter((x) => x.recordType === 'request-origin')).toHaveLength(1);
-    await r.svc.proposeForAdmission(r.change, 'owner', { raisedBy: 'echo-other' });
-    expect(r.store.requestOrigin(id)?.raisedBy).toBe('echo-build-one');
+    await r.svc.proposeForAdmission(r.change, 'owner', { raisedBy: 'test-session-two' });
+    expect(r.store.requestOrigin(id)?.raisedBy).toBe('test-session-one');
   });
   it('a failed origin write changes nothing about the request or its delivery', async () => {
     const r = rig(); await r.accept();
     const original = r.store.write.bind(r.store);
     vi.spyOn(r.store, 'write').mockImplementation((type, fields, key) => type === 'request-origin' ? Promise.resolve({ ok: false, recordKey: key }) : original(type, fields, key));
-    const ask = await r.svc.proposeForAdmission(r.change, 'owner', { raisedBy: 'echo-build-one' });
+    const ask = await r.svc.proposeForAdmission(r.change, 'owner', { raisedBy: 'test-session-one' });
     expect(ask.status).toBe('sent'); expect(approvalPresentation(ask).action).toBe('ask');
     expect(r.store.requestOrigin(r.store.openRequests()[0].requestId)).toBeNull();
   });

@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "codex-idle-reader",
+  "sessionId": "53a46c00-0e90-438e-bb03-ae4a75145a3f",
+  "timestamp": "2026-12-09T19:55:31.935Z",
+  "artifactPath": "upgrades/side-effects/codex-idle-reader.md",
+  "artifactSha256": "1316bd761e6a799425fb07131f0368885398aaa0baaaf133b0d638f11f8d24ea",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/codexIdleReading.ts",
+    "tests/unit/codexIdleReading.test.ts",
+    "upgrades/next/codex-idle-reader.md",
+    "upgrades/side-effects/codex-idle-reader.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tier 1: the topic-profile idle reader uses a new codexIdleReading.ts (built on the existing Codex composer observation; the certified adapter file is unchanged) for Codex sessions (empty placeholder prompt = idle, else busy, no frame = unconfirmed); Claude path unchanged (Chief f548ae50, CMT-3178; named harm: profile changes never applied to Codex sessions, forcing manual end-and-refresh). No new route, config, migration or outbound call to a person.",
+  "eli16Path": "upgrades/next/codex-idle-reader.md",
+  "sideEffectsPath": "upgrades/side-effects/codex-idle-reader.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

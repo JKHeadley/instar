@@ -1,4 +1,4 @@
-import { assertNotSigninProfile } from './SigninProfileGuard.js';
+import { noteSigninProfileUse } from './SigninProfileGuard.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -60,6 +60,13 @@ export interface ChromeCdpReloginBrowserOptions {
   passkeyMode?: boolean;
   /** Where the credential may be present. Production: the Google policy (default). */
   originPolicy?: OriginPolicy;
+  /**
+   * Tests only: extra switches added to every Chrome launch. Production passes none, so a
+   * real profile keeps using the real keychain for its saved sign-ins. Test files pass
+   * TEST_CHROME_ARGS (tests/setup/browserLane.ts) so a test Chrome never opens the macOS
+   * keychain (10 Dec 2026: a "Keychain Not Found" dialog with "Reset To Defaults").
+   */
+  extraChromeArgs?: readonly string[];
 }
 
 /** Closed structural floor for OpenAI's device confirmation; consent prose can never enter this class. */
@@ -187,6 +194,7 @@ export class ChromeCdpReloginBrowser implements ReloginBrowserPort {
   protected readonly operationTimeoutMs: number;
   private readonly passkeyMode: boolean;
   private readonly policy: OriginPolicy;
+  protected readonly extraChromeArgs: readonly string[];
   private child: ChildProcess | null = null;
   private transport: CdpTransport | null = null;
   /** TCP mode: the debugging port, the main page target, the targets present at open, and the target the socket is on now. */
@@ -226,6 +234,7 @@ export class ChromeCdpReloginBrowser implements ReloginBrowserPort {
     this.operationTimeoutMs = Math.max(1_000, Math.min(30_000, options.operationTimeoutMs ?? 10_000));
     this.passkeyMode = options.passkeyMode ?? false;
     this.policy = options.originPolicy ?? GOOGLE_ORIGIN_POLICY;
+    this.extraChromeArgs = options.extraChromeArgs ?? [];
   }
 
   // ── Lifecycle ────────────────────────────────────────────────────────
@@ -233,7 +242,7 @@ export class ChromeCdpReloginBrowser implements ReloginBrowserPort {
   async open(url: string): Promise<void> {
     if (this.transport) throw new Error('relogin-browser-already-open');
     if (!fs.existsSync(this.chromePath)) throw new Error('chrome-not-installed');
-    assertNotSigninProfile(this.userDataDir);
+    noteSigninProfileUse(this.userDataDir, { tool: 'cdp-relogin-browser', url });
     fs.mkdirSync(this.userDataDir, { recursive: true, mode: 0o700 });
     fs.chmodSync(this.userDataDir, 0o700);
     if (this.passkeyMode) return this.openPipe(url);
@@ -251,7 +260,7 @@ export class ChromeCdpReloginBrowser implements ReloginBrowserPort {
     const target = new URL(url);
     if (target.protocol !== 'https:') throw new Error('relogin-warm-up-url-refused');
     const args = [`--user-data-dir=${this.userDataDir}`, '--no-first-run', '--no-default-browser-check',
-      '--disable-sync', '--disable-component-update', target.toString()];
+      '--disable-sync', '--disable-component-update', ...this.extraChromeArgs, target.toString()];
     if (this.headless) args.unshift('--headless=new');
     const child = spawn(this.chromePath, args, { stdio: 'ignore' });
     try {
@@ -282,6 +291,7 @@ export class ChromeCdpReloginBrowser implements ReloginBrowserPort {
       '--no-default-browser-check',
       '--disable-sync',
       '--disable-component-update',
+      ...this.extraChromeArgs,
       'about:blank',
     ];
     if (this.headless) args.unshift('--headless=new');
@@ -304,7 +314,7 @@ export class ChromeCdpReloginBrowser implements ReloginBrowserPort {
     await this.connectWs(target.webSocketDebuggerUrl);
     await this.send('Page.enable');
     await this.send('Runtime.enable');
-    await this.wait(500);
+    await this.waitForMainPageReady(url !== 'about:blank');
   }
 
   /**
@@ -320,6 +330,7 @@ export class ChromeCdpReloginBrowser implements ReloginBrowserPort {
       '--no-default-browser-check',
       '--disable-sync',
       '--disable-component-update',
+      ...this.extraChromeArgs,
       'about:blank',
     ];
     if (this.headless) args.unshift('--headless=new');
@@ -352,13 +363,19 @@ export class ChromeCdpReloginBrowser implements ReloginBrowserPort {
       if (s && !s.authenticatorId && typeof params.url === 'string' && params.url !== 'about:blank') this.navigationBeforeAttach = true;
     });
 
-    await this.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true });
+    // This is the FIRST command Chrome receives after spawn, so its answer is the launch
+    // handshake: until Chrome replies, a slow answer is a slow launch, not a slow operation.
+    // It gets launchTimeoutMs. On a loaded CI runner the first cold Chrome start of a test
+    // file took 20-41s and failed here with cdp-timeout:Target.setAutoAttach under the 20s
+    // operation timeout, while every later launch in the same file took 1.5-5s (instar CI,
+    // 13 shard failures 2026-11-19..24, always the file's first test).
+    await this.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, undefined, this.launchTimeoutMs);
     await Promise.race([
       promise,
       new Promise<never>((_, reject) => setTimeout(() => reject(new Error('chrome-launch-timeout')), this.launchTimeoutMs)),
     ]);
     await this.send('Page.navigate', { url }, this.mainSessionId ?? undefined);
-    await this.wait(500);
+    await this.waitForMainPageReady(url !== 'about:blank');
   }
 
   private async onAttached(params: Record<string, unknown>): Promise<void> {
@@ -622,11 +639,22 @@ export class ChromeCdpReloginBrowser implements ReloginBrowserPort {
     if (!this.transport) throw new Error('relogin-browser-not-open');
     await this.followMainPage();
     await this.send('Page.navigate', { url }, this.mainSessionId ?? undefined);
+    await this.waitForMainPageReady(false);
+  }
+
+  /**
+   * Poll the MAIN page (the one being navigated, not a live popup) until its document is
+   * interactive, or throw `browser-navigation-timeout` at the operation deadline. Used by
+   * open() and navigateTo() so no caller acts on a page that has not loaded yet (a fixed
+   * sleep is too short on a loaded machine). `notBlank`: also require the page to have left
+   * the initial about:blank document, whose readyState is already complete.
+   */
+  private async waitForMainPageReady(notBlank: boolean): Promise<void> {
+    const expression = `(document.readyState === 'complete' || document.readyState === 'interactive')${notBlank ? ` && location.href !== 'about:blank'` : ''}`;
     const deadline = Date.now() + this.operationTimeoutMs;
     for (;;) {
       try {
-        // Poll the MAIN page (the one being navigated), not a live popup.
-        const ready = await this.evaluate<boolean>(`document.readyState === 'complete' || document.readyState === 'interactive'`, false, this.mainSessionId);
+        const ready = await this.evaluate<boolean>(expression, false, this.mainSessionId);
         if (ready) return;
       } catch {
         // @silent-fallback-ok — mid-navigation the execution context is being replaced; poll until the deadline, then throw below
@@ -1155,12 +1183,12 @@ export class ChromeCdpReloginBrowser implements ReloginBrowserPort {
     this.eventHandlers.set(method, list);
   }
 
-  private send(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<Record<string, unknown>> {
+  private send(method: string, params: Record<string, unknown> = {}, sessionId?: string, timeoutMs: number = this.operationTimeoutMs): Promise<Record<string, unknown>> {
     const transport = this.transport;
     if (!transport || !transport.open) return Promise.reject(new Error('cdp-not-connected'));
     const id = ++this.requestId;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { this.pending.delete(id); reject(new Error(`cdp-timeout:${method}`)); }, this.operationTimeoutMs);
+      const timer = setTimeout(() => { this.pending.delete(id); reject(new Error(`cdp-timeout:${method}`)); }, timeoutMs);
       this.pending.set(id, { resolve, reject, timer });
       try {
         transport.send(JSON.stringify(sessionId ? { id, method, params, sessionId } : { id, method, params }));

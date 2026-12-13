@@ -283,19 +283,40 @@ export class TelegraphService {
       if (v !== undefined) body[k] = v;
     }
 
-    const response = await fetch(`${TELEGRAPH_API}/${method}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
+    // `host` (and `status` / `telegraphError`) let a caller tell a Telegraph
+    // outage apart from a fault in our own request; the message is unchanged.
+    // An answered request is tagged with the host that actually answered
+    // (after any redirect); a network failure keeps the request host.
+    const host = new URL(TELEGRAPH_API).host;
+    let response: Response;
+    try {
+      response = await fetch(`${TELEGRAPH_API}/${method}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        // The body carries the access token: never let a redirect carry it to another host.
+        // The API does not redirect; a redirect now fails the call instead of following it.
+        redirect: 'error',
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      throw Object.assign(new Error(msg, { cause: err }), { host });
+    }
 
+    const answeredHost = response.url ? new URL(response.url).host : host;
     if (!response.ok) {
-      throw new Error(`Telegraph API error: ${response.status} ${response.statusText}`);
+      throw Object.assign(
+        new Error(`Telegraph API error: ${response.status} ${response.statusText}`),
+        { status: response.status, host: answeredHost },
+      );
     }
 
     const data = await response.json() as { ok: boolean; result?: T; error?: string };
     if (!data.ok || !data.result) {
-      throw new Error(`Telegraph API error: ${data.error || 'Unknown error'}`);
+      throw Object.assign(
+        new Error(`Telegraph API error: ${data.error || 'Unknown error'}`),
+        { telegraphError: data.error, host: answeredHost },
+      );
     }
 
     return data.result;

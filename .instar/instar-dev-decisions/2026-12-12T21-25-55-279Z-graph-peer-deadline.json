@@ -1,0 +1,83 @@
+{
+  "ts": "2026-12-12T21:25:55.279Z",
+  "slug": "graph-peer-deadline",
+  "headCommit": "64e41955d09e94ac814f1b189b03354e59c69460",
+  "suggestedTier": 1,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 11,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/server/ConversationGraphDefault.ts",
+      "src/server/ConversationGraphReplicationRuntime.ts"
+    ],
+    "addedLines": 8,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "fixed-deadline-under-load",
+    "closure": "closed",
+    "reason": "every graph-fixture peer call takes the fixture deadline; tests of the production deadline pass it explicitly"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Graph replication peer-call deadline becomes an option; production keeps 5 s, the shared test fixture uses 30 s.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-12T20-58-25-000Z-graph-peer-deadline.json",
+      "hash": "0089e485997154f7ae16e386030ce9f19652597a",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/graph-peer-deadline.md",
+      "hash": "f06470ea4364e8981a4204bcb1ce36502889251d",
+      "stagedHash": "f06470ea4364e8981a4204bcb1ce36502889251d"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 39
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 46
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 924
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/server/ConversationGraphDefault.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "1c90e8c0b92964d8d21568aa986634597a618e29",
+        "stagedBlob": "96de0e08f24d6f51dd65fed80b27fd7889416722"
+      },
+      {
+        "path": "src/server/ConversationGraphReplicationRuntime.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "8d4418b99736f36255fe001be607b699543c5501",
+        "stagedBlob": "3d20bcda44a38cd8342b7987ff9c19ae61a211b2"
+      }
+    ]
+  }
+}

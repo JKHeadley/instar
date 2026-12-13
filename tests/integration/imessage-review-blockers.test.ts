@@ -16,6 +16,7 @@
  * - connectedAt accuracy
  */
 
+import { waitFor } from '../helpers/setup.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import Database from 'better-sqlite3';
 import fs from 'node:fs';
@@ -414,7 +415,7 @@ describe('Full adapter lifecycle with mock database', () => {
     backend._poll();
 
     // Wait for async handler
-    await new Promise(r => setTimeout(r, 50));
+    await waitFor(() => received.length === 1, 3000);
 
     expect(received).toHaveLength(1);
     expect(received[0].content).toBe('Test message');
@@ -443,7 +444,7 @@ describe('Full adapter lifecycle with mock database', () => {
     backend.lastRowId = 0;
     backend._poll();
 
-    await new Promise(r => setTimeout(r, 50));
+    await new Promise(r => setTimeout(r, 50)); // fixed-wait-ok: observe no delivery from an unauthorized sender
 
     // Unauthorized sender should be rejected
     expect(received).toHaveLength(0);
@@ -471,9 +472,9 @@ describe('Full adapter lifecycle with mock database', () => {
 
     // Poll twice — same messages
     backend._poll();
-    await new Promise(r => setTimeout(r, 50));
+    await waitFor(() => received.length === 1, 3000);
     backend._poll();
-    await new Promise(r => setTimeout(r, 50));
+    await new Promise(r => setTimeout(r, 50)); // fixed-wait-ok: observe no duplicate delivery after the second poll
 
     // Should only receive once (dedup by messageId)
     expect(received).toHaveLength(1);
@@ -560,7 +561,7 @@ describe('Full adapter lifecycle with mock database', () => {
     const backend = (adapter as any).backend;
     backend.lastRowId = 0;
     backend._poll();
-    await new Promise(r => setTimeout(r, 50));
+    await waitFor(() => events.length === 1, 3000);
 
     expect(events).toHaveLength(1);
     expect(events[0].text).toBe('EventBus test');

@@ -90,6 +90,8 @@
  *   <!-- tracked: CMT-1044 -->
  */
 
+import { paneShowsAccountOwnerDialog } from './accountOwnerDialog.js';
+
 /**
  * What a captured pane tail shows.
  *
@@ -220,6 +222,12 @@ export function classifyPaneReadiness(tail: string): PaneReadiness {
   // A menu is checked FIRST and wins over every positive marker below, because it
   // carries the same `❯` the input box does. Typing here selects an option.
   if (tailShowsMenu(tail)) return 'menu';
+
+  // Claude Code's "This session belongs to another account" dialog (resume under a
+  // different login) is a menu with UNNUMBERED rows, so tailShowsMenu does not see it,
+  // and its focused row's `❯` read as the input box: the first message's Enter selected
+  // the default "Exit Claude Code". See accountOwnerDialog.ts.
+  if (paneShowsAccountOwnerDialog(tail)) return 'menu';
 
   // The framework prompt character. Codex uses ›; keeping this probe Claude-only
   // previously delayed continuation bootstraps to the full timeout. Reads the SAME

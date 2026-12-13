@@ -62,6 +62,8 @@ export async function bootTelegramOrigin(options: {
   detectorCanaryWorkerUrl?: URL;
   /** Only a verified isolated native adapter may enroll; no provider fallback. */
   nativeModelCanary?: OriginNativeCanary;
+  /** Test-only: shorter first-probe wait for both canaries (1..60000). Production never sets it; the 60s floor stays. */
+  canaryStartupDelayMs?: number;
   token?: string;
   noticeOwner: boolean;
   /** The server runs store retention; a second process doing it only collides with
@@ -181,14 +183,14 @@ export async function bootTelegramOrigin(options: {
   };
   const noticePolicyObserver = options.readAlertDestinationPolicy ? null : await OriginNoticePolicyObserver.open({
     stateDir: config.stateDir, accountId: options.token?.split(':')[0] ?? 'unresolved-tokenless-source', token: options.token, configReader });
-  const detectorCanary = new OriginDetectorCanary({ intervalMs: canaryIntervalMs, workerUrl: options.detectorCanaryWorkerUrl, configWorkerUrl: options.configWorkerUrl });
+  const detectorCanary = new OriginDetectorCanary({ intervalMs: canaryIntervalMs, workerUrl: options.detectorCanaryWorkerUrl, configWorkerUrl: options.configWorkerUrl, startupDelayMs: options.canaryStartupDelayMs });
   const codexPath = resolveFrameworkBinaryPath({ framework: 'codex-cli', frameworkBinaryPaths: config.sessions?.frameworkBinaryPaths });
   const nativeModelCanary: OriginNativeCanary | undefined = options.nativeModelCanary ?? (codexPath ? async input => {
     const cliPath = await resolveCodexNativeCanaryBinary(codexPath);
     if (!cliPath || input.signal.aborted) return { state: 'unavailable', cleanupVerified: true };
     return runCodexNativeModelCanary({ ...input, cliPath, scratchParent: os.tmpdir() });
   } : undefined);
-  const nativeCanary = new OriginNativeCanaryLane(canaryIntervalMs, nativeModelCanary);
+  const nativeCanary = new OriginNativeCanaryLane(canaryIntervalMs, nativeModelCanary, options.canaryStartupDelayMs);
   const runtime = await TelegramOriginRuntime.open({ storage: { stateDir: config.stateDir, agentId: config.projectName, auditRetentionDays: (originConfig as { auditRetentionDays?: number } | undefined)?.auditRetentionDays }, workerUrl: options.workerUrl,
     identity: { agentId: config.projectName, agentName: config.projectName, originMachineId: identity.machineId, originMachineName: publicMachineName },
     onRecoveredMessage: options.onRecoveredMessage,

@@ -1,5 +1,6 @@
 import { unixSocketPath } from '../core/unixSocketPath.js';
 import { publishRestartRequestFileAsync } from '../core/restartRequestFile.js';
+import { configuredMaxSessions } from '../core/configuredMaxSessions.js';
 import { creationPlacementSourceVersion } from '../core/CreationPlacementSnapshot.js';
 import { readPeerMessageGeneration } from '../messaging/peerMessageTarget.js';
 import { resolveStallReconfirm } from '../core/StallReconfirm.js';
@@ -7,8 +8,10 @@ import {ConversationGraphDelegationManager} from '../server/ConversationGraphDel
 import { crossTopicEligible, applyCrossTopicConfirm, safeConversationName } from '../core/topicCreationProvenance.js';
 import { profileProposalPlacement } from '../core/profileProposalPlacement.js';
 import { handleAndAcknowledgeProfileProposalReply, profileProposalConversationContext } from '../core/handleProfileProposalReply.js';
+import { isBatchProfileApproval, isExactProfileApproval } from '../core/ProfileProposalRequests.js';
 import { TeamConfinement } from '../users/TeamConfinement.js';
 import { ALWAYS_AVAILABLE_REFUSAL, daemonRunsAgent } from '../core/alwaysAvailable.js';
+import { confirmLaunchdRunning, defaultLaunchctl, defaultSleep, waitForBootoutComplete } from './launchdRestart.js';
 import { boundedHead, boundedTail, BOUNDED_INPUT_MIN_CHARS } from '../core/boundedInput.js';
 import { inlineIMessageAttachments, type IMessageAttachmentRef } from '../messaging/imessage/inlineAttachments.js';
 import { messageTypeOf, toWireMedia, parseInboundMediaField, escapeTypedPathTags, type InboundMediaLocal, type InboundMediaRef } from '../core/inboundMedia.js';
@@ -190,6 +193,7 @@ import { createInboundDeliveryTransferHandler, createInboundDeliveryTransferStep
 import { applyStageBStartupReadiness } from '../core/StageBStartupReadiness.js';
 import { inboundDeliveryStoreOptionsFromQueue } from '../core/InboundDeliveryStore.js';
 import { paneIdleWithEmptyInput } from '../core/ModelSwapService.js';
+import { codexComposerIdleReading } from '../core/codexIdleReading.js';
 import { escalatedModelIds, normalizeTierEscalationConfig, type TierEscalationConfig } from '../core/ModelTierEscalation.js';
 import { activeAutonomousJobs, autonomousRunRemainingForTopic, listAutonomousJobs, readAutonomousRunMarkers, stopAutonomousTopic, structuralLongWorkActive } from '../core/AutonomousSessions.js';
 import { AGE_LIMIT_ACTIVE_RUN_REASON, COMMITMENT_ACTIVE_RUN_REASON } from '../core/WorkEvidence.js';
@@ -222,10 +226,10 @@ import { StuckInputSentinel } from '../core/StuckInputSentinel.js';
 import { SessionRecoveryChannel } from '../core/SessionRecoveryChannel.js';
 import { JobScheduler } from '../scheduler/JobScheduler.js';
 import { IntegrationGate } from '../scheduler/IntegrationGate.js';
-import { JobRunHistory } from '../scheduler/JobRunHistory.js';
 import { AgentServer } from '../server/AgentServer.js';
 import { BootHealthBeacon } from '../server/BootHealthBeacon.js';
 import { resolveBootClaimSafety, resolvePlannedRestartLeaseContinuity, UNSIGNED_WINDOW_CEILING_MS } from '../core/BootClaimHold.js';
+import { captureBootSessionCensusAtStartup, armBootSessionCensusNotice } from '../core/bootSessionCensusStartup.js';
 import { instarMachineMarker } from '../core/HttpLeaseTransport.js';
 import { TelegramAdapter, TOPIC_STYLE, selectTopicEmoji } from '../messaging/TelegramAdapter.js';
 import { getTelegramInboundDir, writePrivateInboundFile, ensurePrivateDir } from '../messaging/shared/telegramInboundFiles.js';
@@ -234,7 +238,7 @@ import { sendRespawnCollisionNotice } from '../messaging/ColdStartFallbackReply.
 import { RelationshipManager } from '../core/RelationshipManager.js';
 import { ClaudeCliIntelligenceProvider } from '../core/ClaudeCliIntelligenceProvider.js';
 import { wrapIntelligenceWithCircuitBreaker, getFeatureMetricsRecorder } from '../core/CircuitBreakingIntelligenceProvider.js';
-import { configureLlmCircuitBreaker, llmCircuitAvailable } from '../core/LlmCircuitBreaker.js';
+import { configureLlmCircuitBreaker, isLoginCircuitOpen, llmCircuitAvailable } from '../core/LlmCircuitBreaker.js';
 import { computeSelfQuotaState, computeSignedInUsable } from '../core/selfQuotaState.js';
 import { SessionStartFailureTracker } from '../core/startFailureTracker.js';
 import { isClaudeForbidden } from '../core/claudeForbiddenGuard.js';
@@ -310,7 +314,8 @@ import { formatForwardedTopicContext, crossMachineReplyEvidence, INCOMPLETE_TOPI
 import { CoherenceJournalReader } from '../core/CoherenceJournalReader.js';
 import { createTopicHistoryPullHandler, createTopicHistoryPoolHandler, pullMovedTopicHistory, TOPIC_HISTORY_PULL_MAX_MESSAGES, TOPIC_HISTORY_PULL_TIMEOUT_MS } from '../core/topicHistoryPull.js';
 import { createSessionTranscriptPullHandler, findSessionTranscriptFile, sessionConversations } from '../core/sessionTranscriptPull.js';
-import { redactForDevice } from '../server/mobileSessionTerminalRoutes.js';
+import { redactForDevice, peerRowsMatch, PEER_LOOKUP_MAX, PEER_LOOKUP_TIMEOUT_MS } from '../server/mobileSessionTerminalRoutes.js';
+import { soleHolderMachine, type HolderAnswer } from '../messaging/holderElsewhere.js';
 import { LastingLinkLedger, lastingLinkUnproved } from '../core/lastingLink.js';
 import { resolveAdvertisedMeshUrl, advertiseSelfMeshUrl, detectTailscaleIp, pickPrimaryLanIp, computeSelfMeshEndpoints, advertiseSelfMeshEndpoints, resolveMeshBindHost } from '../core/MeshUrlAdvertiser.js';
 import { PeerEndpointResolver } from '../core/PeerEndpointResolver.js';
@@ -372,6 +377,8 @@ import { DispatchScopeEnforcer } from '../core/DispatchScopeEnforcer.js';
 import { TrustRecovery } from '../core/TrustRecovery.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import { pairingPolicyFenceState as pairingPolicyFenceStateForConfig } from '../threadline/pairingPolicyServer.js';
+import { emergencyStopDegradationReporter } from '../monitoring/EmergencyStopDegradationReporter.js';
+import { normalizeStopTopicId, withdrawYieldSafetyCommitments, yieldSafetyCommitmentKey } from '../monitoring/operatorStopTopic.js';
 import { classifyLoginExpired } from '../core/LoginExpiredSignature.js';
 import * as ownerRecordWiring from '../core/ownerRecordWiring.js';
 import { unreportedRegistryDegradations } from '../awareness/registry.js';
@@ -413,6 +420,7 @@ import { resolveTelegramStartupTopology, wireTelegramSendSide } from '../messagi
 import { MessageStore } from '../messaging/MessageStore.js';
 import { attributeEarlierSessionCloseout, earlierSessionCloseoutNotice, recordCloseoutNoticesSent, replayEarlierSessionCloseouts } from '../messaging/earlierSessionCloseout.js';
 import { wireCodexNeverStartedRestart } from '../core/codexNeverStartedPolicy.js';
+import { wireStartupDeathRestart } from '../core/startupDeathRestart.js';
 import { MessageFormatter } from '../messaging/MessageFormatter.js';
 import { MessageDelivery } from '../messaging/MessageDelivery.js';
 import type { TmuxOperations } from '../messaging/MessageDelivery.js';
@@ -485,6 +493,9 @@ import { isConfigureOnlyMandate } from '../coordination/AccountFollowMeMandateDe
 import { CLAUDE_CODE_FRAMEWORK, CODEX_CLI_FRAMEWORK, ANTIGRAVITY_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
 import * as agyWiring from './antigravityWiring.js';
 import { effectiveFrameworkModelDefaults } from '../core/frameworkModelDefaults.js';
+import { PrDescriptionHandover } from '../core/trustJourney/prDescriptionHandover.js';
+import { resolveBoundCaller } from '../core/trustJourney/prDescriptionCallerBinding.js';
+import { timedTick } from '../core/eventLoopSpans.js';
 
 /** Helper-death alert: the tail of the helper's last message (see the helper-failed wiring). */
 export const HELPER_DEATH_SNIPPET_CHARS = 160 + BOUNDED_INPUT_MIN_CHARS;
@@ -1611,6 +1622,12 @@ let _slackConversationRespawner: ((sessionName: string, routingKey: string, foll
 let _appRelayReady: (() => { ready: true } | { ready: false; reason: string }) | null = null;
 /** Work Board (docs/specs/work-board-asks.md): the runtime, null while off or before app conversations are wired. */
 let _workBoardRuntime: import('../core/WorkBoardRuntime.js').WorkBoardRuntime | null = null;
+/**
+ * Round 11 (docs/specs/pr-description-route.md §3 J): the description route's handover evidence. Fed by every completed
+ * journal exchange (only where journal replication runs) and every lease observation; null while replication is off,
+ * so the runtime falls back to the handover timer (round 14: an unproven gap, backstopped by the readback; spec residuals).
+ */
+let _prDescriptionHandover: import('../core/trustJourney/prDescriptionHandover.js').PrDescriptionHandover | null = null;
 /** Trust journey account path (docs/specs/trust-journey.md stage 0 part B); built before the AgentServer. */
 let _trustJourneyRuntime: import('../core/trustJourney/TrustJourneyRuntime.js').TrustAccountPathRuntime | null = null;
 /** CMT-2662: the phone push for a trust-journey owner notice, bound once the server's pairing service exists. */
@@ -1731,6 +1748,9 @@ export type AgyServerLate = typeof agyServerLate;
  *  funnel is constructed BEFORE the registry (which needs the session manager),
  *  so the funnel closes over this getter rather than the value. */
 let _standDownRegistryRef: () => import('../core/StandDownRegistry.js').StandDownRegistry | null = () => null;
+// Startup-death restart (startup-death-restart.md): disposed at shutdown so no
+// pending restart fires while the server is going down.
+let _startupDeathRestart: import('../core/startupDeathRestart.js').StartupDeathRestartHandle | null = null;
 // U4.4 offer transport (assigned where the MeshRpcClient exists). Null = no
 // mesh client yet → sendOffer reports 'timeout' and the holder keeps holding.
 // U4.4 — used consent-token keys on the RECEIVING side (single-use; the token
@@ -2289,7 +2309,7 @@ export async function spawnSessionForTopic(
   // The heartbeat (refreshResumeMappings) has a proper single-session guard and
   // will safely fill in the mapping within 60s if hooks haven't fired yet.
   if (_topicResumeMap) {
-    setTimeout(() => {
+    setTimeout(timedTick('server:resumeMapBootSave', () => {
       try {
         const sessions = sessionManager.listRunningSessions();
         const session = sessions.find(s => s.tmuxSession === newSessionName);
@@ -2300,7 +2320,7 @@ export async function spawnSessionForTopic(
       } catch (err) {
         console.error(`[spawnSessionForTopic] Proactive UUID save failed:`, err);
       }
-    }, 8000);
+    }), 8000);
   }
 
   if (contextWallForcesFresh) {
@@ -2996,13 +3016,19 @@ async function handleTopicProfileIngress(
   const rawReply = msg.metadata?.replyToMessageId;
   const replyTo = typeof rawReply === 'number' && Number.isSafeInteger(rawReply) && rawReply > 0 ? rawReply : null;
   if (slots && !forwarded) {
-    if (text.trim() === 'yes' && replyTo !== null && messageId !== null) {
+    const batch = isBatchProfileApproval(text);
+    if ((isExactProfileApproval(text) || batch) && replyTo !== null && messageId !== null) {
+      const ownsSource = (): boolean => {
+        const bound = _agentServerRef?.getTopicOperatorStore()?.getOperator(source);
+        return !!bound && bound.platform === 'telegram' && bound.uid === String(telegramUserId);
+      };
       const result = await handleAndAcknowledgeProfileProposalReply({
         requests: slots.proposals, surface, source, text, messageId, replyTo, forwarded,
         principal: { kind: 'operator', platform: 'telegram', uid: String(telegramUserId) },
+        // "yes to all" counts only as a native reply to a delivered list of pending changes.
+        ...(batch ? { authorized: ownsSource } : {}),
         eligible: target => {
-          const bound = _agentServerRef?.getTopicOperatorStore()?.getOperator(source);
-          if (!bound || bound.platform !== 'telegram' || bound.uid !== String(telegramUserId)) return false;
+          if (!ownsSource()) return false;
           return target === source || (_crossTopicEligibility?.(telegram, String(telegramUserId), target, source).ok ?? false);
         },
         placement: target => _proposalPlacementSnapshot?.(source, target) ?? null,
@@ -4762,7 +4788,7 @@ async function ensureChiefOfStaffTopicFor(
   // One retry chain at a time, whichever pass (boot or adoption) started it.
   if (outcome.outcome === 'held-no-owner' && attempt < 3 && (attempt > 0 || !_cosTopicRetryPending)) {
     _cosTopicRetryPending = true;
-    setTimeout(() => { void ensureChiefOfStaffTopicFor(telegram, state, live, cfg, attempt + 1).catch(() => { /* @silent-fallback-ok: the next boot or adoption pass retries */ }); }, 60_000).unref();
+    setTimeout(timedTick('server:chiefOfStaffTopicRetry', () => { void ensureChiefOfStaffTopicFor(telegram, state, live, cfg, attempt + 1).catch(() => { /* @silent-fallback-ok: the next boot or adoption pass retries */ }); }), 60_000).unref();
   } else if (outcome.outcome !== 'held-no-owner' || attempt >= 3) {
     _cosTopicRetryPending = false;
   }
@@ -4924,7 +4950,7 @@ async function wireDiskSteward(h: {
     });
     diskSteward.start(_dsInterval);
     // A multi-machine holder ensures the topic at boot, so a standby with a low disk always has one to adopt.
-    const bootTopic = setTimeout(() => {
+    const bootTopic = setTimeout(timedTick('server:bootTopic', () => {
       if (state.readOnly || !telegram || _dsPeers().length === 0) return;
       if (state.get<number>(_sysKeys.diskSpace)) return;
       void (async () => {
@@ -4944,7 +4970,7 @@ async function wireDiskSteward(h: {
           });
         }
       })();
-    }, 60_000);
+    }), 60_000);
     bootTopic.unref?.();
     console.log(pc.green('  DiskSteward enabled (disk watch on this machine)'));
     return () => ({ steward: diskSteward, runner: diskStewardRunner, machineId: _dsMachineId, peers: _dsPeers, recordRopeResult: _dsRecord, authToken: config.authToken });
@@ -5316,16 +5342,16 @@ function setupServerLog(stateDir: string): void {
 
 export async function startServer(options: StartOptions): Promise<void> {
   const config = loadConfig(options.dir);
+  // Sync-call recorder: names every synchronous child process (execFileSync/spawnSync/execSync)
+  // that holds the event loop >= 250 ms — command basename, duration, caller — in
+  // logs/sync-calls.jsonl. Installed first so every later subsystem's calls are covered. Signal only.
+  installSyncCallRecorder(config as { projectDir: string; monitoring?: { syncCallRecorder?: { enabled?: boolean; thresholdMs?: number } } });
   // A13: put back the default engine an Antigravity downgrade repointed (antigravityWiring.ts).
   await agyWiring.restoreAgyDefaultAtBoot(config);
   await agyWiring.armAgySpawnGatesAtBoot(config); // B3: refuse Antigravity spawns until the gates are configured
   installStudioServingTrace(
     config.stateDir, process.env.INSTAR_STUDIO_TRACE_BUILD_SHA256, process.env.INSTAR_STUDIO_TRACE_MODULE_SHA256,
   );
-  // Sync-call recorder: names every synchronous child process (execFileSync/spawnSync/execSync)
-  // that holds the event loop >= 250 ms — command basename, duration, caller — in
-  // logs/sync-calls.jsonl. Installed first so every later subsystem's calls are covered. Signal only.
-  installSyncCallRecorder(config as { projectDir: string; monitoring?: { syncCallRecorder?: { enabled?: boolean; thresholdMs?: number } } });
   // Boot slow-callback attributor (fb-756ec068-89d): for the first 2 min after boot, logs any
   // callback that holds the event loop over 1 s, with the stack that scheduled it. Observation
   // only; dev-gated (live on development agents, dark on the fleet).
@@ -5602,8 +5628,13 @@ export async function startServer(options: StartOptions): Promise<void> {
     // is refused. A standby on a DIFFERENT host with its own state dir boots
     // freely. Override with INSTAR_ALLOW_SECOND_INSTANCE=1.
     const silCfg = config.monitoring?.singleInstanceLock;
+    // Machine key (CMT-2885): read once here and reused by the revival queue below. A lock carrying
+    // this key is ours whatever hostname it names, so a DHCP rename no longer refuses our own boot.
+    const { readHostKey } = await import('../core/readHostKey.js');
+    const bootHostKeyResult = readHostKey(config.projectName);
     const singleInstanceLock = new SingleInstanceLock({
       stateDir: config.stateDir,
+      hostKey: bootHostKeyResult.hostKey,
       // Hostname-flap auto-heal (2026-07-08 wedge). Operator override wins; else
       // the dev-agent gate flips it LIVE on a development agent, DARK on the fleet
       // (mirrors resumeQueue.autoHealStaleHostLock). Fail-closed inside acquire().
@@ -5771,7 +5802,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     // WhatsApp, iMessage and Slack bodies now live in this folder too, so a long-running server
     // must not keep them past the 7-day limit just because it has not restarted).
     cleanupTelegramTempFiles();
-    setInterval(cleanupTelegramTempFiles, 24 * 60 * 60 * 1000).unref();
+    setInterval(timedTick('server:cleanupTelegramTempFiles', cleanupTelegramTempFiles), 24 * 60 * 60 * 1000).unref();
 
     // Pre-flight: ensure better-sqlite3 bindings are compiled for the current Node.js version.
     // Must run before TopicMemory or SemanticMemory initialize. See ensureSqliteBindings() for rationale.
@@ -6202,6 +6233,8 @@ export async function startServer(options: StartOptions): Promise<void> {
               stateDir: config.stateDir,
               guardWrite: (p) => state.guardJournalWrite(p),
               logger: (m) => console.log(pc.dim(`  [journal-sync] ${m}`)),
+              // The peer meta write leaves the main thread (4.5 s stall on 12 Dec 2026); shutdown flushes it.
+              asyncMetaWrite: true,
             });
           } catch (e) { /* @silent-fallback-ok: journal observability must never endanger the observed operation (COHERENCE-JOURNAL-SPEC §3.1) */
             journalSyncApplier = undefined;
@@ -6293,7 +6326,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 }
               } catch { /* @silent-fallback-ok: journal observability must never endanger the observed operation (COHERENCE-JOURNAL-SPEC §3.1) */ /* skip-tick; never compounds (P19) */ }
             };
-            const cjScanTimer = setInterval(() => { void cjScan(); }, cjScannerMs);
+            const cjScanTimer = setInterval(timedTick('server:cjScanTimer', () => { void cjScan(); }), cjScannerMs);
             cjScanTimer.unref?.();
             void cjScan(); // prime at boot (re-emits dedupe via op keys)
           }
@@ -7265,6 +7298,9 @@ export async function startServer(options: StartOptions): Promise<void> {
     // (the Phase-0 scenario) must ALREADY have it so its role-change push fires.
     // Only an awake machine pulls+pushes at boot; the durable registry push is
     // driven by the RegistrySyncDebouncer below, gated on authority.
+    // Its own async function so its branches stay out of the startup function's flow chain, which is at the
+    // compiler's limit (TS2563). Nothing here returns early and nothing it declares escapes.
+    await (async () => {
     if (coordinator.enabled && coordinator.identity) {
       const idMgr = coordinator.managers.identityManager;
       const selfMachineId = coordinator.identity.machineId;
@@ -8131,6 +8167,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         console.log(pc.yellow(`  Lease/transport setup: ${err instanceof Error ? err.message : String(err)}`));
       }
     }
+    })();
 
     // Per-agent Codex threadline MCP override. Codex reads a SHARED
     // ~/.codex/config.toml whose [mcp_servers."threadline"] is last-writer-wins
@@ -8793,6 +8830,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             enabled?: boolean;
             dryRun?: boolean;
             switchNowConfirmTtlMs?: number;
+            proposalConfirmTtlMs?: number;
             defaults?: Record<string, { model?: string; thinkingMode?: string; effort?: string }>;
             groupDefaults?: { issues?: { framework?: IntelligenceFramework; model?: string } };
           };
@@ -8872,6 +8910,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         };
         _topicProfileConfirmSlots = new ProfileConfirmSlots({
           ttlMs: () => topicProfilesCfg?.switchNowConfirmTtlMs ?? 300_000,
+          proposalTtlMs: () => topicProfilesCfg?.proposalConfirmTtlMs ?? 1_800_000,
           audit: (event) => { appendTopicProfileAudit(config.stateDir, event); },
         });
         _topicProfileWriteSurface = new TopicProfileWriteSurface({
@@ -9770,7 +9809,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           } catch { /* keep the last snapshot — the guards row must never throw */ }
         };
         refreshTestRunnerGuard();
-        setInterval(refreshTestRunnerGuard, 60_000).unref();
+        setInterval(timedTick('server:refreshTestRunnerGuard', refreshTestRunnerGuard), 60_000).unref();
         guardRegistry.register('intelligence.testRunnerCap', () => testRunnerGuardSnapshot);
       } catch { /* guard registration is observability — never gates boot */ }
     }
@@ -9928,7 +9967,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       reconcileRole();
     });
     // A change inside the restart window, or a failed request, is retried until the role matches.
-    setInterval(() => { reconcileRole(); leaseLapseRecorder?.tick(); }, 60_000).unref?.();
+    setInterval(timedTick('server:reconcileRole+leaseLapseRecorder', () => { reconcileRole(); leaseLapseRecorder?.tick(); }), 60_000).unref?.();
 
     if (config.scheduler.enabled && coordinator.isAwake) { // awake-boot-ingress: scheduler
       scheduler = new JobScheduler(config.scheduler, sessionManager, state, config.stateDir);
@@ -9991,7 +10030,9 @@ export async function startServer(options: StartOptions): Promise<void> {
       const integrationGate = new IntegrationGate({
         stateDir: config.stateDir,
         intelligence: sharedIntelligence ?? null,
-        runHistory: new JobRunHistory(config.stateDir),
+        // The scheduler's own instance: a second one re-read and re-parsed the whole
+        // ledger (75 MB) before listening and held a second parsed copy for the process's life.
+        runHistory: scheduler.getRunHistory(),
       });
       scheduler.setIntegrationGate(integrationGate);
 
@@ -10061,8 +10102,8 @@ export async function startServer(options: StartOptions): Promise<void> {
           }
         };
         const clpInitialDelay = clpCfg.initialPassDelayMs ?? 10 * 60_000;
-        if (clpInitialDelay > 0) setTimeout(runCrashLoopPass, clpInitialDelay).unref?.();
-        const clpInterval = setInterval(runCrashLoopPass, clpCfg.intervalMs ?? 60 * 60_000);
+        if (clpInitialDelay > 0) setTimeout(timedTick('server:runCrashLoopPass(first)', runCrashLoopPass), clpInitialDelay).unref?.();
+        const clpInterval = setInterval(timedTick('server:runCrashLoopPass', runCrashLoopPass), clpCfg.intervalMs ?? 60 * 60_000);
         clpInterval.unref?.();
         // Registered as a real guard: it is no longer scheduler-internal
         // mechanics once it is constructed and running on its own cadence.
@@ -10502,6 +10543,27 @@ export async function startServer(options: StartOptions): Promise<void> {
       await wireTopicNameReplication(telegram);
     }
 
+    // Operator-stop record for the drainer's R2.6 validation (in-memory map +
+    // the durable autonomous-emergency-stop flag file's mtime as global stop).
+    // Declared HERE, above the server-polling adapter's construction, so a stop
+    // that arrives at the first poll after a restart is recorded and then held
+    // at drain time (reaper-open-work-revival-cmt2813 D1.5).
+    const operatorStopsByTopic = new Map<number, number>();
+    let globalOperatorStopAt = 0;
+    const recordOperatorStop = (topicId: number | null): void => {
+      if (topicId == null) globalOperatorStopAt = Date.now();
+      else operatorStopsByTopic.set(topicId, Date.now());
+    };
+    // The time of the last `/autonomous/stop-all` this process ran (D1.3): read
+    // with the per-topic and global stops by the reconciler's future-run check
+    // and by the drain-time stop check, so a stop-all whose flag write failed
+    // still holds within this process's life.
+    let stopAllOperatorStopAt = 0;
+    const recordStopAll = (): void => { stopAllOperatorStopAt = Date.now(); };
+    // Captured before the stop hooks bind: an agent with the revival queue
+    // switched off in config has no queue to cancel, so its stop is clean.
+    const resumeQueueConfigured = (config.monitoring?.resumeQueue?.enabled ?? true) !== false;
+
     if (telegramTopology?.mode === 'server-polling' && telegramConfig) {
       telegram = new TelegramAdapter(
         {
@@ -10548,6 +10610,25 @@ export async function startServer(options: StartOptions): Promise<void> {
       armHolderForwardWait(telegram);
       _hubNoticeAdapter = telegram;
       telegram.intelligence = sharedIntelligence ?? null;
+      // reaper-open-work-revival D1.5: the stop recorder is bound BEFORE polling
+      // starts, so the first poll after a restart can record a stop. The topic
+      // goes through the shared normalizer; a topic that does not normalize is
+      // never recorded (and never as a global `null` stop).
+      telegram.onSentinelStopRecord = (topicId: number) => {
+        const topic = normalizeStopTopicId(topicId);
+        if (topic === null) {
+          emergencyStopDegradationReporter.report({
+            feature: 'telegram-stop.topic',
+            primary: 'Apply the stop to this conversation',
+            fallback: 'Skip the per-conversation stop record for an invalid conversation id',
+            reason: 'The stop carried a conversation id that is not a valid number.',
+            impact: 'A revival queued before the stop is not held for this conversation.',
+            internalOnly: true,
+          });
+          return;
+        }
+        recordOperatorStop(topic);
+      };
       await wireTopicNameReplication(telegram);
       await telegram.start();
       bootReadiness().mark('messaging');
@@ -10603,11 +10684,11 @@ export async function startServer(options: StartOptions): Promise<void> {
           }
         };
         // Periodic relay timeout checker (every 60s)
-        const relayPruneTimer = setInterval(() => {
+        const relayPruneTimer = setInterval(timedTick('server:relayPruneTimer', () => {
           telegram!.pruneExpiredRelays().catch(err => {
             console.error(`[PromptGate] Relay prune error: ${err instanceof Error ? err.message : err}`);
           });
-        }, 60_000);
+        }), 60_000);
         if (relayPruneTimer.unref) relayPruneTimer.unref();
         console.log(pc.green('  Prompt Gate: Telegram relay wired'));
       }
@@ -11319,6 +11400,9 @@ export async function startServer(options: StartOptions): Promise<void> {
     // Built OUTSIDE the Slack-configured block, so it exists on an agent with no Slack and no
     // Telegram. The gate is read once, here, at boot. AgentServer takes this instance (and shares
     // its request store with the Telegram chat route).
+    // Its own async function so its branches stay out of the startup function's flow chain, which is at the
+    // compiler's limit (TS2563). Nothing here returns early and nothing it declares escapes.
+    await (async () => {
     if (_appNativeOn) {
       try {
         const [{ AppConversationService, VOICE_TRANSCRIBE_PROVIDER_TIMEOUT_MS }, { createAppInboundDispatch, createAppSessionStarter }, { MobileChatRequestStore }, { appOwnerName }, relayMod, replMod] = await Promise.all([
@@ -11373,11 +11457,14 @@ export async function startServer(options: StartOptions): Promise<void> {
           dispatch: () => appDispatch,
           killSession: (name) => sessionManager.killSessionByTmuxName(name),
           pauseSession: (name) => { sessionManager.sendKey(name, 'Escape'); },
-          // The same stop side effects as the Telegram path: pause the resume queue, cancel this
-          // conversation's queued revivals, clear its autonomous run, record the operator stop.
-          // (resumeQueue / recordOperatorStop are bound later in boot; this runs at request time.)
-          onEmergencyStop: (alias, scope) => {
-            try { if (scope !== 'conversation') resumeQueue?.pause('message-sentinel emergency stop'); resumeQueue?.cancelByTopic(alias); } catch { /* @silent-fallback-ok — the kill itself already ran */ }
+          // The same stop side effects as the Telegram path: cancel this conversation's queued
+          // revivals, clear its autonomous run, record the operator stop. A stop ends exactly one
+          // conversation, so it never pauses the whole revival queue, whoever sent it and whatever
+          // the scope (reaper-open-work-revival-cmt2813 D1.1). An incomplete cancel is recorded by
+          // the queue's own `cancel-by-topic-incomplete` row; the app reply is unchanged (D1.5).
+          // (resumeQueue is bound later in boot; this runs at request time.)
+          onEmergencyStop: (alias, _scope) => {
+            try { resumeQueue?.cancelByTopic(alias); } catch { /* @silent-fallback-ok — the kill itself already ran */ }
             try { stopAutonomousTopic(config.stateDir, String(alias)); } catch { /* @silent-fallback-ok — best-effort, as on the Telegram path */ }
             try { recordOperatorStop(alias); } catch { /* @silent-fallback-ok — the stop record is observability */ }
           },
@@ -11696,7 +11783,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               try { wbRuntime.onNoteEvent(ev.conversationKey, ev.eventId, ev.at); } catch { /* @silent-fallback-ok: the boot seed scan finds it on the next takeover */ }
             });
             wbRuntime.start();
-            const wbLeaseWatch = setInterval(() => { try { wbRuntime.noteLeaseHolder(); } catch { /* @silent-fallback-ok: a lease read fault is retried on the next 15 s tick */ } }, 15_000);
+            const wbLeaseWatch = setInterval(timedTick('server:wbLeaseWatch', () => { try { wbRuntime.noteLeaseHolder(); } catch { /* @silent-fallback-ok: a lease read fault is retried on the next 15 s tick */ } }), 15_000);
             wbLeaseWatch.unref();
             // Project apps part 2: a stopped custom app's serve card reads as settled (read lazily: the
             // custom-app source is wired later in boot, and absent ⇒ no card is one).
@@ -11705,6 +11792,9 @@ export async function startServer(options: StartOptions): Promise<void> {
               ready: () => !_projectAppCustom || _projectAppCustom.isIndexed(),
               warm: () => _projectAppCustom?.scheduleWarm(),
             });
+            // agent-withdraw-own-card: an agent withdrawal never takes effect on a phone-only card (a custom app's version
+            // card). Read lazily (the source is wired later); a throw counts as phone-only inside the service.
+            wbRuntime.svc.setPhoneOnlyCardCheck((cardId) => (_projectAppCustom ? _projectAppCustom.isVersionCard(cardId) === true : false));
             _workBoardRuntime = wbRuntime;
             console.log(pc.dim(`  [work-board] live: ${wbRuntime.svc.cardIds().length} card(s), ${wbRuntime.svc.totalRecords()} record(s)`));
           } catch (err) { // @silent-fallback-ok: not silent — warned and reported through DegradationReporter just below
@@ -11731,6 +11821,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         console.warn(`  [app-conversations] wiring failed: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
+    })();
 
     // docs/specs/conversation-graph-suggestions-replicated-decisions.md: the owner's suggestion decisions reach every
     // machine. Built wherever the journal, the emitter and the peer reader exist, outside the app-conversations
@@ -11952,6 +12043,9 @@ export async function startServer(options: StartOptions): Promise<void> {
     };
 
     const slackConfig = config.messaging?.find(m => m.type === 'slack' && m.enabled);
+    // Its own async function so its branches stay out of the startup function's flow chain, which is at the
+    // compiler's limit (TS2563). Nothing here returns early and nothing it declares escapes.
+    await (async () => {
     if (slackConfig) {
       try {
         const { SlackAdapter } = await import('../messaging/slack/index.js');
@@ -12983,6 +13077,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         });
       }
     }
+    })();
 
     // ── iMessage adapter initialization ────────────────────────────────
     let imessageAdapter: import('../messaging/imessage/IMessageAdapter.js').IMessageAdapter | undefined;
@@ -13326,8 +13421,8 @@ export async function startServer(options: StartOptions): Promise<void> {
     // not in ConfigDefaults so the later fleet flip of the shipped default
     // takes effect. Classified in DARK_GATE_EXCLUSIONS (cost-bearing).
     const rqCfg = config.monitoring?.resumeQueue ?? {};
-    let resumeQueue: import('../monitoring/ResumeQueue.js').ResumeQueue | null = null;
-    let resumeDrainer: import('../monitoring/ResumeQueueDrainer.js').ResumeQueueDrainer | null = null;
+    let resumeQueue = null as import('../monitoring/ResumeQueue.js').ResumeQueue | null;
+    let resumeDrainer = null as import('../monitoring/ResumeQueueDrainer.js').ResumeQueueDrainer | null;
     // Constructed later in boot than the resume queue. These late-bound refs let
     // the queue's callbacks recover an unbound warm Threadline worker without
     // weakening boot ordering or inventing a second recovery loop.
@@ -13347,9 +13442,9 @@ export async function startServer(options: StartOptions): Promise<void> {
     // mesh block once the lease, ownership, journal and identity seams exist; null until then and
     // whenever the dev-gated flag resolves off. The other run producers read it through
     // `_cosStandDownFor` (an open CoS intent, or a CoS-started run whose operator lease expired).
-    let _cosProtocol: import('../core/ChiefOfStaffActionProtocol.js').ChiefOfStaffActionProtocol | null = null;
+    let _cosProtocol = null as import('../core/ChiefOfStaffActionProtocol.js').ChiefOfStaffActionProtocol | null;
     let _cosRunRecordRead: ((topicId: number) => { cosNoRespawn?: boolean } | null) | null = null;
-    let _cosLoop: import('../core/ChiefOfStaffLoop.js').ChiefOfStaffLoop | null = null;
+    let _cosLoop = null as import('../core/ChiefOfStaffLoop.js').ChiefOfStaffLoop | null;
     /** The Chief of Staff's own conversation (Telegram topic id) — set by PR 4's ensureChiefOfStaffTopic via the system-topic state key; null until then. */
     const _cosTopicId = (): number | null => {
       try { const v = (state as unknown as { get<T>(k: string): T | null }).get<number | string>('chief-of-staff-topic'); const n = Number(v); return Number.isSafeInteger(n) && n > 1 ? n : null; } catch { /* @silent-fallback-ok: no state ⇒ no CoS topic yet ⇒ nothing to renew against or send to */ return null; }
@@ -13367,14 +13462,14 @@ export async function startServer(options: StartOptions): Promise<void> {
         return null;
       } catch { /* @silent-fallback-ok: a throwing Chief of Staff read makes the producer STAND DOWN (the safe side), never act */ return 'cos-dep-threw'; }
     };
-    let autonomousLivenessReconciler:
+    let autonomousLivenessReconciler = null as
       | import('../monitoring/AutonomousLivenessReconciler.js').AutonomousLivenessReconciler
-      | null = null;
+      | null;
     let autonomousThroughputFloor: import('../monitoring/AutonomousThroughputFloor.js').AutonomousThroughputFloor | null = null;
     let enforcedTerminationWatchdog:
       | import('../monitoring/EnforcedTerminationWatchdog.js').EnforcedTerminationWatchdog
       | null = null;
-    let prHandLease: import('../core/PrHandLease.js').PrHandLease | null = null;
+    let prHandLease = null as import('../core/PrHandLease.js').PrHandLease | null;
     // GAP-B Part A surface (spec: autonomous-registration-guarantee.md) — the
     // aggregated-attention chokepoint reference, hoisted to the handler's scope.
     // Assigned inside the `if (rqCfg.enabled)` block (where raiseResumeAggregated
@@ -13425,14 +13520,31 @@ export async function startServer(options: StartOptions): Promise<void> {
         staleCommitmentWindowMs: gapBStaleWindowMs,
         recentUserMessage: recentUserMessageShared,
       });
-    // Operator-stop record for the drainer's R2.6 validation (in-memory map +
-    // the durable autonomous-emergency-stop flag file's mtime as global stop).
-    const operatorStopsByTopic = new Map<number, number>();
-    let globalOperatorStopAt = 0;
-    const recordOperatorStop = (topicId: number | null): void => {
-      if (topicId == null) globalOperatorStopAt = Date.now();
-      else operatorStopsByTopic.set(topicId, Date.now());
+    // (The operator-stop record — `operatorStopsByTopic`, `globalOperatorStopAt`,
+    // `recordOperatorStop` — is declared above the server-polling Telegram
+    // adapter's construction: reaper-open-work-revival D1.5.)
+    //
+    // D3: the shared operator-stop check reads only the in-memory stop records
+    // and the flag file, none of which depends on the queue, so it is assigned
+    // on EVERY agent — a disabled queue, or one switched off in config, included.
+    // An unparseable `sinceIso` is read as 0, so any recorded stop holds.
+    const sharedOperatorStopSince = (topicId: number, sinceIso: string): boolean => {
+      const parsedSince = Date.parse(sinceIso);
+      const since = Number.isFinite(parsedSince) ? parsedSince : 0;
+      const perTopic = operatorStopsByTopic.get(topicId) ?? 0;
+      let flagAt = 0;
+      try {
+        flagAt = fs.statSync(path.join(_projectDir, '.instar', 'autonomous-emergency-stop')).mtimeMs;
+      } catch { /* @silent-fallback-ok — no flag file means no flag-based stop */ }
+      return Math.max(perTopic, globalOperatorStopAt, stopAllOperatorStopAt, flagAt) > since;
     };
+    _sharedOperatorStopSince = sharedOperatorStopSince;
+    // D3: the part of the queue block built once, at the first successful
+    // acquire (boot or later). Closed at shutdown.
+    let resumeQueueLateInit: import('../monitoring/resumeQueueLateInit.js').ResumeQueueLateInit | null = null;
+    // Its own async function so its branches stay out of the startup function's flow chain, which is at the
+    // compiler's limit (TS2563). Nothing here returns early and nothing it declares escapes.
+    await (async () => {
     if (rqCfg.enabled ?? true) {
       const { ResumeQueue } = await import('../monitoring/ResumeQueue.js');
       const {
@@ -13504,11 +13616,44 @@ export async function startServer(options: StartOptions): Promise<void> {
         });
       }
 
+      // D2: this machine's hardware key and this process's start time, read
+      // once at boot (before the listener starts). Absent key ⇒ today's
+      // hostname rules; a failed read is an internalOnly degradation.
+      const { processStartMs } = await import('../core/processIdentity.js');
+      const reportResumeQueueDegradation = (ev: { feature: string; reason: string; count: number }): void => {
+        try {
+          DegradationReporter.getInstance().report({
+            feature: ev.feature,
+            primary: 'Revival queue working normally',
+            fallback: 'Revival queue keeps its safe defaults and retries',
+            reason: ev.reason,
+            impact: 'Sessions closed mid-work may wait longer to come back until this clears.',
+            internalOnly: true,
+          });
+        } catch { /* @silent-fallback-ok — reporting never endangers boot */ }
+      };
+      const hostKeyResult = bootHostKeyResult;
+      if (hostKeyResult.degraded) {
+        reportResumeQueueDegradation({
+          feature: 'resume-queue.host-key',
+          reason: `The machine key could not be read (${hostKeyResult.absentReason}); the revival queue lock uses hostnames only.`,
+          count: 1,
+        });
+      }
+      let ownProcStart: number | null = null;
+      try { ownProcStart = processStartMs(process.pid); } catch { /* @silent-fallback-ok — no procStart ⇒ reused-pid check treats the holder as alive */ }
+
       resumeQueue = new ResumeQueue(
         {
           stateDir: path.join(_projectDir, '.instar'),
           audit: auditResumeQueue,
           raiseAggregated: raiseResumeAggregated,
+          hostKey: hostKeyResult.hostKey,
+          procStart: ownProcStart,
+          // Boot only (a runtime retry never spawns a child process).
+          processStartOf: (pid) => processStartMs(pid),
+          reportDegradation: reportResumeQueueDegradation,
+          retryTickMs: (rqCfg.drainIntervalSec ?? 60) * 1000,
         },
         {
           enabled: rqCfg.enabled ?? true,
@@ -13541,14 +13686,13 @@ export async function startServer(options: StartOptions): Promise<void> {
         guardRegistry.register('monitoring.resumeQueue.enabled', () => rqForGuard.guardStatus());
       }
       if (!queueStarted) {
-        console.log(pc.yellow(`  ResumeQueue disabled: ${resumeQueue.isDisabled()}`));
-      } else {
-        // Feed the notifier's "restart is queued" line (live, non-dry-run only).
+        // D3: not disabled for life any more — the drainer's tick retries it.
+        console.log(pc.yellow(`  ResumeQueue disabled for now (retrying): ${resumeQueue.isDisabled()}`));
+      }
+      // D3: the drainer and the closures its constructor needs are ALWAYS built;
+      // the rest of the block is built once, at the first successful acquire.
+      {
         const rq = resumeQueue;
-        // OWNERSHIP (paused-blind) → I2 double-spawn guard at :11980.
-        resumeQueuedForSession = (tmuxSession) => rq.hasLiveQueuedEntryFor(tmuxSession);
-        // CLAIMABILITY (paused-aware) → ReapNotifier "restart is queued" copy.
-        resumeClaimableForSession = (tmuxSession) => rq.hasClaimableQueuedEntryFor(tmuxSession);
 
         const resolveTopicForTmux = (tmuxSession: string): number | null => {
           try {
@@ -13570,9 +13714,11 @@ export async function startServer(options: StartOptions): Promise<void> {
         // the operator-stop file-mtime arm in particular cannot be forgotten). ──
         const sharedCanSpawnSession = (): boolean =>
           quotaManager ? quotaManager.canSpawnSession().allowed : true;
+        // Reads the live sessions.maxSessions key (it read only the legacy top-level
+        // key, so the drainer stayed capped at 10 and never drained).
         const sharedSessionCountOk = (): boolean =>
           sessionManager.listRunningSessions().length <
-          ((config as { maxSessions?: number }).maxSessions ?? 10);
+          configuredMaxSessions(config as { sessions?: { maxSessions?: number }; maxSessions?: number }, 10);
         const sharedMigrationInFlight = (): boolean => quotaManager?.isMigrationInFlight() ?? false;
         const sharedLiveSessionForTopic = (topicId: number): boolean =>
           sessionManager.listRunningSessions().some((s) => resolveTopicForTmux(s.tmuxSession) === topicId);
@@ -13584,17 +13730,6 @@ export async function startServer(options: StartOptions): Promise<void> {
           const owner = reg.ownerOf(String(topicId));
           return !!owner && owner !== self;
         };
-        const sharedOperatorStopSince = (topicId: number, sinceIso: string): boolean => {
-          const since = Date.parse(sinceIso);
-          const perTopic = operatorStopsByTopic.get(topicId) ?? 0;
-          let flagAt = 0;
-          try {
-            flagAt = fs.statSync(path.join(_projectDir, '.instar', 'autonomous-emergency-stop')).mtimeMs;
-          } catch { /* no flag */ }
-          return Math.max(perTopic, globalOperatorStopAt, flagAt) > since;
-        };
-
-        _sharedOperatorStopSince = sharedOperatorStopSince;
         resumeDrainer = new ResumeQueueDrainer(
           {
             queue: rq,
@@ -13701,7 +13836,11 @@ export async function startServer(options: StartOptions): Promise<void> {
             onWorktreeRevival: resolveDevAgentGate(config.monitoring?.yieldSafety?.enabled, config)
               ? (entry) => {
                   if (!commitmentTracker || entry.topicId == null) return;
-                  const externalKey = `yield-safety:${entry.stableKey}`;
+                  // D1.2: a revival spawn already in flight when an operator stop
+                  // lands must not re-create the obligation the stop withdrew.
+                  if (sharedOperatorStopSince(entry.topicId, entry.queuedAt)) return;
+                  // ONE key builder shared with the stop-time withdrawal (D1.2).
+                  const externalKey = yieldSafetyCommitmentKey(entry.topicId);
                   try {
                     if (commitmentTracker.getActive().some((c) => c.externalKey === externalKey)) return; // dedup
                     commitmentTracker.record({
@@ -13718,6 +13857,12 @@ export async function startServer(options: StartOptions): Promise<void> {
               : undefined,
             raiseAggregated: raiseResumeAggregated,
             audit: auditResumeQueue,
+            // D3: the built-once part of the block (closed over by reference;
+            // assigned just below, before the first tick can run).
+            lateInit: {
+              run: () => resumeQueueLateInit?.run(),
+              pending: () => resumeQueueLateInit?.pending() ?? ['consumer-assignments'],
+            },
             tier1Check: async (entry) => {
               // Observe-only Tier 1 sanity check via the shared LlmQueue
               // (P7). Throws when the LLM substrate is unavailable — the
@@ -13762,14 +13907,16 @@ export async function startServer(options: StartOptions): Promise<void> {
           },
         );
         resumeDrainer.start();
-        console.log(pc.green(`  ResumeQueue started (${(rqCfg.dryRun ?? !resolveDevAgentGate(undefined, config)) ? 'dry-run observe-only' : 'LIVE'}; drainer ${rqCfg.drainIntervalSec ?? 60}s tick)`));
+        console.log(pc.green(`  ResumeQueue ${queueStarted ? 'started' : 'drainer retrying'} (${(rqCfg.dryRun ?? !resolveDevAgentGate(undefined, config)) ? 'dry-run observe-only' : 'LIVE'}; drainer ${rqCfg.drainIntervalSec ?? 60}s tick)`));
 
         // Boot reconciliation half 2 (R2.4): re-enqueue recent mid-work reaps
         // the queue lost to a crash window. Deferred 30s so the Telegram
         // adapter (topic resolution) exists; topic-bound candidates only —
         // job entries rely on cron recurrence and opt-in we cannot
-        // reconstruct from the reap-log.
-        const reconcileTimer = setTimeout(() => {
+        // reconstruct from the reap-log. Boot only: it does not run after a
+        // runtime re-acquire (unchanged; CMT-2934).
+        if (queueStarted) {
+        const reconcileTimer = setTimeout(timedTick('server:reapQueueBootReconcile', () => {
           try {
             const ttlMs = (rqCfg.entryTtlHours ?? 24) * 3600_000;
             const cutoff = Date.now() - ttlMs;
@@ -13804,8 +13951,9 @@ export async function startServer(options: StartOptions): Promise<void> {
           } catch (err) {
             console.warn('[resume-queue] boot reconciliation failed (non-fatal):', err);
           }
-        }, 30_000);
+        }), 30_000);
         if (typeof reconcileTimer.unref === 'function') reconcileTimer.unref();
+        }
 
         // ── AutonomousLivenessReconciler (spec: autonomous-liveness-reconciler.md) ──
         // Level-triggered self-heal for a "dead but marked active" autonomous run.
@@ -13814,8 +13962,13 @@ export async function startServer(options: StartOptions): Promise<void> {
         // closures are in scope. Gated by the dev-agent gate (enabled OMITTED in
         // ConfigDefaults). Reuses the SAME shared closures as the drainer.
         const livenessCfgRaw = config.monitoring?.autonomousLivenessReconciler ?? {};
-        if (resolveDevAgentGate(livenessCfgRaw.enabled, config)) {
+        // D3: a late-init step (built once, at the first successful acquire).
+        const buildLivenessReconciler = async (): Promise<void> => {
+          if (!resolveDevAgentGate(livenessCfgRaw.enabled, config)) return;
+          if (autonomousLivenessReconciler) return;
           const { AutonomousLivenessReconciler } = await import('../monitoring/AutonomousLivenessReconciler.js');
+          // Shutdown may have begun while the import was pending: build nothing.
+          if (resumeQueueLateInit?.isClosed()) return;
           const livenessAuditPath = path.join(_projectDir, 'logs', 'autonomous-liveness.jsonl');
           const auditLiveness = (entry: Record<string, unknown>): void => {
             try {
@@ -13894,6 +14047,11 @@ export async function startServer(options: StartOptions): Promise<void> {
               topicInResumeQueue: (topicId) =>
                 rq.list().some((e) => e.topicId === topicId && (e.status === 'queued' || e.status === 'starting')),
               operatorStoppedSince: sharedOperatorStopSince,
+              // D1.3 hardening: for a run whose `started_at` is in the future,
+              // ask only whether THIS process recorded a stop for the topic (or a
+              // global / stop-all stop) — never the never-deleted flag file's age.
+              topicHasOperatorStop: (topicId: number) =>
+                (operatorStopsByTopic.get(topicId) ?? 0) > 0 || globalOperatorStopAt > 0 || stopAllOperatorStopAt > 0,
               topicOwnerElsewhere: sharedTopicOwnerElsewhere,
               // DEFAULTS TO HELD on a single-machine agent (coordinator.holdsLease()
               // returns _role==='awake' ⇒ true when no lease coordinator is wired).
@@ -14053,9 +14211,16 @@ export async function startServer(options: StartOptions): Promise<void> {
           );
           reconciler.start();
           autonomousLivenessReconciler = reconciler;
-          guardRegistry.register('monitoring.autonomousLivenessReconciler.enabled', () => reconciler.guardStatus());
+          // Registered in the same step that built it, so a guard is never marked
+          // done before its component exists (one registration per guard).
+          registerLivenessGuard();
           console.log(pc.green(`  AutonomousLivenessReconciler started (${(livenessCfgRaw.dryRun ?? true) ? 'dry-run observe-only' : 'LIVE'})`));
-        }
+        };
+        const registerLivenessGuard = (): void => {
+          const reconciler = autonomousLivenessReconciler;
+          if (!reconciler) return;
+          guardRegistry.register('monitoring.autonomousLivenessReconciler.enabled', () => reconciler.guardStatus());
+        };
 
         // ── EnforcedTerminationWatchdog (spec: enforced-termination-watchdog.md) ──
         // The counterweight to the reconciler: it keeps a run from outliving its
@@ -14067,9 +14232,14 @@ export async function startServer(options: StartOptions): Promise<void> {
         const etCfgRaw = (config.monitoring as {
           enforcedTermination?: { enabled?: boolean; dryRun?: boolean; graceSeconds?: number; absoluteCeilingSeconds?: number; maxIterations?: number; tickIntervalSec?: number; maxTerminationsPerWindow?: number; confirmThreshold?: number };
         } | undefined)?.enforcedTermination ?? {};
-        if (resolveDevAgentGate(etCfgRaw.enabled, config)) {
+        // D3: a late-init step (built once, at the first successful acquire).
+        const buildEnforcedTermination = async (): Promise<void> => {
+          if (!resolveDevAgentGate(etCfgRaw.enabled, config)) return;
+          if (enforcedTerminationWatchdog) return;
           const { EnforcedTerminationWatchdog } = await import('../monitoring/EnforcedTerminationWatchdog.js');
           const { buildEnforcedTerminationListRuns, buildEnforcedTerminationAudit } = await import('../monitoring/enforcedTerminationWiring.js');
+          // Shutdown may have begun while the imports were pending: build nothing.
+          if (resumeQueueLateInit?.isClosed()) return;
           const etTerminate = async (topicId: string): Promise<boolean> => {
             const tnum = Number(topicId);
             let fileDeleted = false;
@@ -14115,14 +14285,62 @@ export async function startServer(options: StartOptions): Promise<void> {
           );
           etWatchdog.start();
           enforcedTerminationWatchdog = etWatchdog;
+          registerEnforcedTerminationGuard();
+          console.log(pc.green(`  EnforcedTerminationWatchdog started (${(etCfgRaw.dryRun ?? true) ? 'dry-run observe-only' : 'LIVE'})`));
+        };
+        const registerEnforcedTerminationGuard = (): void => {
+          const etWatchdog = enforcedTerminationWatchdog;
+          if (!etWatchdog) return;
           guardRegistry.register('monitoring.enforcedTermination.enabled', () => {
             const s = etWatchdog.guardStatus();
             return { enabled: s.enabled, dryRun: s.dryRun, lastTickAt: s.lastTickAt ?? undefined };
           });
-          console.log(pc.green(`  EnforcedTerminationWatchdog started (${(etCfgRaw.dryRun ?? true) ? 'dry-run observe-only' : 'LIVE'})`));
-        }
+        };
+
+        // D3: the built-once steps. The closure assignments run first and hold
+        // draining until done (the escalation ladder then sees the queue's real
+        // answer); the reconciler, the watchdog and their guard registrations
+        // never hold draining. Each has its own done flag, single-flight and
+        // backoff; a step finishing after shutdown starts nothing.
+        const { ResumeQueueLateInit } = await import('../monitoring/resumeQueueLateInit.js');
+        resumeQueueLateInit = new ResumeQueueLateInit(
+          [
+            {
+              name: 'consumer-assignments',
+              blocksDrain: true,
+              run: () => {
+                // OWNERSHIP (paused-blind) → I2 double-spawn guard.
+                resumeQueuedForSession = (tmuxSession) => rq.hasLiveQueuedEntryFor(tmuxSession);
+                // CLAIMABILITY (paused-aware) → ReapNotifier "restart is queued" copy.
+                resumeClaimableForSession = (tmuxSession) => rq.hasClaimableQueuedEntryFor(tmuxSession);
+              },
+            },
+            {
+              name: 'liveness-reconciler',
+              blocksDrain: false,
+              run: buildLivenessReconciler,
+              onClosedAfterBuild: () => { try { autonomousLivenessReconciler?.stop(); } catch { /* shutting down */ } },
+            },
+            {
+              name: 'enforced-termination',
+              blocksDrain: false,
+              run: buildEnforcedTermination,
+              onClosedAfterBuild: () => { try { enforcedTerminationWatchdog?.stop(); } catch { /* shutting down */ } },
+            },
+          ],
+          {
+            baseMs: (rqCfg.drainIntervalSec ?? 60) * 1000,
+            reportDegradation: reportResumeQueueDegradation,
+            audit: auditResumeQueue,
+          },
+        );
+        // At boot with the lock held, build the whole block now, as today
+        // (awaited, so it is complete before the server listens). Otherwise the
+        // drainer's tick builds it at the first successful acquire.
+        if (queueStarted) await resumeQueueLateInit.runAll();
       }
     }
+    })();
     // ── F7 Verify-After Topic Reachability (PURE SIGNAL, dev-gated dark/fleet) ──
     // After a destructive mutation it verifies the topic is still inbound-reachable and
     // SURFACES a genuine orphan (one NORMAL attention item). It mutates NOTHING. The
@@ -14172,13 +14390,13 @@ export async function startServer(options: StartOptions): Promise<void> {
         })
       : null;
     if (topicReachabilityVerifier) {
-      const _trvTick = setInterval(() => {
+      const _trvTick = setInterval(timedTick('server:_trvTick', () => {
         try {
           topicReachabilityVerifier.tick();
         } catch {
           /* @silent-fallback-ok: a verifier tick error must never crash the server. */
         }
-      }, 15_000);
+      }), 15_000);
       _trvTick.unref?.();
       guardRegistry.register('monitoring.topicReachabilityVerifier.enabled', () => ({
         enabled: true,
@@ -14253,6 +14471,45 @@ export async function startServer(options: StartOptions): Promise<void> {
           }
         } catch { /* a placement signal must never disturb the monitor loop */ }
       }
+    });
+    // A topic-bound session that stopped on its own while starting up is
+    // restarted, at most twice (30 s, then 120 s), through the same topic
+    // respawn the recovery paths use; a third startup death raises ONE
+    // attention item. Nothing else restarts it: the revival queue only hears
+    // reaper kills, and the dropped-message restart needs a waiting message
+    // (Studio, 11 Dec 2026: "Disk Steward" sat dead 43 minutes after an
+    // account-swap resume). Skips an operator stop, a stand-down, and a topic
+    // that already has a running session.
+    /* @self-action-controller: startup-death-restart */
+    _startupDeathRestart = wireStartupDeathRestart(sessionManager, {
+      topicForSession: (tmuxSession) => telegram?.getTopicForSession(tmuxSession) ?? null,
+      hasLiveSessionForTopic: (topicId) => sessionManager.listRunningSessions()
+        .some((s) => s.telegramTopicId === topicId || telegram?.getTopicForSession(s.tmuxSession) === topicId),
+      // Unknown (the stop record is not built yet) reads as stopped: never restart against a stop we cannot see.
+      operatorStoppedSince: (topicId, sinceIso) => (_sharedOperatorStopSince ? _sharedOperatorStopSince(topicId, sinceIso) : true),
+      isStandingDown: (topicId) => {
+        const reg = _standDownRegistryRef();
+        return reg ? reg.isEnforcing(reg.getByTopic(topicId)) : false;
+      },
+      respawn: async (tmuxSession, topicId) => {
+        if (!telegram) throw new Error('no Telegram adapter to restart a topic session');
+        await respawnSessionForTopic(sessionManager, telegram, tmuxSession, topicId, undefined, topicMemory, undefined,
+          'Your previous session stopped on its own while it was starting up, so it was restarted.', { silent: true });
+      },
+      raiseExhausted: ({ topicId, sessionName }) => {
+        void telegram?.createAttentionItem({
+          id: `startup-death-restart-${topicId}`,
+          title: `${sessionName} keeps stopping while it starts`,
+          summary: `${sessionName} keeps stopping while it starts; I tried twice`,
+          description:
+            `The session for this conversation stopped on its own while starting up, and both automatic `
+            + 'restarts stopped the same way, so I have stopped restarting it. A new message in the '
+            + 'conversation will try again.',
+          category: 'session',
+          priority: 'HIGH',
+          sourceContext: 'startup-death-restart',
+        }).catch((err: unknown) => console.warn('[startup-death-restart] attention item failed:', err instanceof Error ? err.message : String(err)));
+      },
     });
     // A Codex CLI 429 can terminate the process outright. The normal throttle
     // sentinel only sees live prompts, so report this terminal failure at the
@@ -14402,7 +14659,10 @@ export async function startServer(options: StartOptions): Promise<void> {
       // Runs BEFORE the notifier so the "restart is queued" line can see the
       // fresh entry. Never endangers the kill path.
       try {
-        if (resumeQueue && !resumeQueue.isDisabled()) {
+        // D3: offered to a disabled queue too — it is NOT kept (unchanged;
+        // CMT-2884), but leaves an audit-only `enqueue-skipped` trace with
+        // `why: 'queue-disabled'` and a count in GET `refusedWhileDisabled`.
+        if (resumeQueue) {
           const rawTopic = telegram?.getTopicForSession(e.session.tmuxSession);
           let topicId =
             rawTopic == null ? null : Number.isFinite(Number(rawTopic)) ? Number(rawTopic) : null;
@@ -14494,6 +14754,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             origin: e.origin ?? 'autonomous',
             workEvidence: candidateWorkEvidence,
             ...(e.seenWorkingPastAgeLimit ? { seenWorkingPastAgeLimit: true } : {}),
+            ...(e.midWork !== undefined ? { midWork: e.midWork } : {}),
           });
         }
       } catch (err) {
@@ -14526,11 +14787,19 @@ export async function startServer(options: StartOptions): Promise<void> {
       });
     });
 
+    // Boot session census (restart-lock-continuity A): taken BEFORE the purge below
+    // rewrites dead sessions' records; wiring lives in bootSessionCensusStartup.ts.
+    await captureBootSessionCensusAtStartup({ stateDir: config.stateDir, projectName: config.projectName, listSessions: () => state.listSessions() });
+
     // Fast startup purge — remove session records for dead tmux sessions BEFORE
     // monitoring starts. Prevents the death spiral where stale sessions overwhelm
     // the health endpoint (synchronous tmux has-session calls) and cause the
     // lifeline to restart the server in a tight loop.
     await sessionManager.purgeDeadSessions();
+
+    // Boot census notice (A.5): armed AFTER the purge; fires once per boot 15 min on.
+    // The tracker is read lazily (declared later in this function) when the timer fires.
+    armBootSessionCensusNotice({ config, getObjects: () => ({ state, sessionManager, commitmentTracker, ownMachineId: _meshSelfId ?? undefined }) });
 
     // ── A2A inbound message-id ledger (docs/specs/a2a-inbound-id-ledger.md) ──
     // Opened HERE, at the inbound-queue sweep's boot site and BEFORE
@@ -14573,6 +14842,9 @@ export async function startServer(options: StartOptions): Promise<void> {
     // quarantined for the sentinel; orphan carriers are released loudly. In
     // Phase 0 no fold can begin (no sentinel heartbeat yet), so
     // on a healthy agent this finds nothing.
+    // Its own async function so its branches stay out of the startup function's flow chain, which is at the
+    // compiler's limit (TS2563). Nothing here returns early and nothing it declares escapes.
+    await (async () => {
     try {
       const { buildFoldCoordinator, poolLiveOwner } = await import('../monitoring/foldCoordinatorBoot.js');
       const { inboundQueuePoolGateOpen: foldPoolGateOpen } = await import('../core/inboundQueueConfig.js');
@@ -14851,12 +15123,13 @@ export async function startServer(options: StartOptions): Promise<void> {
           audit: (e) => { if (e.event !== 'gate:attempt-finished') console.log(pc.dim(`  [context-budget-sentinel] ${e.event}${e.reason ? `: ${e.reason}` : ''}`)); },
         });
         const sentinelRef = _contextBudgetSentinel;
-        setTimeout(() => { void sentinelRef.tick(); }, 30_000).unref?.();
-        setInterval(() => { void sentinelRef.tick(); }, 5 * 60_000).unref?.();
+        setTimeout(timedTick('server:contextSentinel(first)', () => { void sentinelRef.tick(); }), 30_000).unref?.();
+        setInterval(timedTick('server:contextSentinel', () => { void sentinelRef.tick(); }), 5 * 60_000).unref?.();
       }
     } catch (err) {
       console.error(`[server] fold boot sweep failed (non-fatal): ${err instanceof Error ? err.message : String(err)}`);
     }
+    })();
 
     // ── Durable Inbound Message Queue: unconditional boot sweep (§5.3) ──
     // MUST run BEFORE recoverPendingInjects (boot ordering, spec §3.4): the
@@ -14946,7 +15219,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       // close the handle — custody is NEVER silently stranded (§5.3), through
       // ANY non-construction path. One-shot; a no-op when the engine is live.
       if (sweepRes.store) {
-        const orphanTimer = setTimeout(() => {
+        const orphanTimer = setTimeout(timedTick('server:orphanTimer', () => {
           if (!_sweptInboundStore || _inboundQueue) return;
           try {
             const store = _sweptInboundStore;
@@ -14969,7 +15242,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           } catch (e) {
             console.warn(`[inbound-queue] orphan-store backstop failed (next boot's sweep retries): ${e instanceof Error ? e.message : String(e)}`);
           }
-        }, 90_000);
+        }), 90_000);
         orphanTimer.unref?.();
       }
     } catch (err) {
@@ -15078,7 +15351,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       // a claude-code session's transcript check never enters the Codex or
       // Gemini archive discovery (2026-10-13 server-loop freeze).
       const slackForHeartbeat = _slackAdapter;
-      const resumeHeartbeatInterval = setInterval(() => {
+      const resumeHeartbeatInterval = setInterval(timedTick('server:resumeHeartbeatInterval', () => {
         void runResumeHeartbeatTick({
           topicResumeMap: _topicResumeMap!,
           listRunningSessions: () => sessionManager.listRunningSessions(),
@@ -15093,7 +15366,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         }).catch((err) => {
           console.error('[server] Resume heartbeat error:', err);
         });
-      }, 60_000);
+      }), 60_000);
       // Don't prevent process exit
       resumeHeartbeatInterval.unref();
       console.log(pc.green('  Resume heartbeat: active (60s interval)'));
@@ -15464,7 +15737,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       const scanIntervalMs = resolveSentinelScanIntervalMs(config.monitoring.episodicSentinel);
       if (scanIntervalMs !== null) {
         const scanMinutes = Math.round(scanIntervalMs / 60_000);
-        const activityScanTimer = setInterval(() => {
+        const activityScanTimer = setInterval(timedTick('server:activityScanTimer', () => {
           // Only the awake machine scans — mirrors the scheduler gating so
           // standby machines in a multi-machine setup don't double-digest.
           if (coordinator.enabled && !coordinator.isAwake) return; // awake-boot-ingress: live-role-check
@@ -15475,7 +15748,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           }).catch((err) => {
             console.error(`[ActivitySentinel] Periodic scan failed: ${err instanceof Error ? err.message : err}`);
           });
-        }, scanIntervalMs);
+        }), scanIntervalMs);
         if (activityScanTimer.unref) activityScanTimer.unref();
         console.log(pc.dim(`  Episodic memory sentinel: periodic scan every ${scanMinutes}min`));
       }
@@ -15487,6 +15760,9 @@ export async function startServer(options: StartOptions): Promise<void> {
     // Initialize WorkingMemoryAssembler — token-budgeted context assembly for session-start hooks.
     // Placed after activitySentinel so episodicMemory can be wired from the sentinel.
     // Skipped in minimal-config setups where neither memory system is available.
+    // Build the episode digest index in the background now: the first theme query after a restart
+    // otherwise read every digest on the main thread (20.9 s on the Studio, 12 Dec 2026).
+    void activitySentinel?.getEpisodicMemory()?.startIndexWarmup();
     if (semanticMemory || activitySentinel || topicIntentStore) {
       workingMemory = new WorkingMemoryAssembler({
         semanticMemory,
@@ -17515,7 +17791,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     // with per-session re-probe. Ships DARK (default off); rollback = set it false.
     // Best-effort + non-blocking.
     if (rlsCfg.codexUsageDetection === true) {
-      const codexRateLimitPoll = setInterval(() => {
+      const codexRateLimitPoll = setInterval(timedTick('server:codexRateLimitPoll', () => {
         void (async () => {
           try {
             const codexSessions = sessionManager
@@ -17534,7 +17810,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             /* @silent-fallback-ok best-effort codex-throttle detection; never crash the poll */
           }
         })();
-      }, 60_000);
+      }), 60_000);
       codexRateLimitPoll.unref?.();
     }
     // Observability: every RateLimitSentinel lifecycle transition → the shared
@@ -18044,6 +18320,12 @@ export async function startServer(options: StartOptions): Promise<void> {
     // Commitment Tracker — durable promise enforcement for agent commitments.
     // When users ask agents to change settings/behavior, this ensures it sticks.
     const { CommitmentTracker } = await import('../monitoring/CommitmentTracker.js');
+    // CMT-2821: one per-session identity for promises — the running session's
+    // claudeSessionId, the same identity the window runtime registry matches a
+    // commitment's sessionEpoch against. Stamped at creation (below) and read
+    // by PromiseBeacon to detect a restarted/replaced session and confirm a revive.
+    const sessionEpochForName = (sessionName: string): string | null =>
+      sessionManager.listRunningSessions().find(s => s.tmuxSession === sessionName)?.claudeSessionId ?? null;
     const commitmentTracker = new CommitmentTracker({
       stateDir: config.stateDir,
       liveConfig,
@@ -18057,6 +18339,18 @@ export async function startServer(options: StartOptions): Promise<void> {
       // P1.5 §3.1: the creator stamp — (originMachineId, id) is the
       // cross-machine identity (ids are per-machine sequential counters).
       ...(cjOwnMachineId ? { originMachineId: cjOwnMachineId } : {}),
+      // A pr-merged promise closes when its PR merges (CommitmentTracker.closeMergedPrPromises).
+      readPrState: async (ref) => {
+        const [repo, num] = ref.split('#');
+        const { stdout } = await execFileAsync('gh', ['pr', 'view', num, '--repo', repo, '--json', 'state,mergedAt'],
+          { encoding: 'utf8', timeout: 15_000, maxBuffer: 64 * 1024 });
+        const pr = JSON.parse(String(stdout)) as { state?: string; mergedAt?: string | null };
+        return { state: String(pr.state ?? ''), mergedAt: pr.mergedAt ?? null };
+      },
+      resolveSessionEpoch: (topicId) => {
+        const name = telegram?.getSessionForTopic(topicId) ?? null;
+        return name ? sessionEpochForName(name) : null;
+      },
       onViolation: (commitment, detail) => {
         notify('IMMEDIATE', 'commitment',
           `You asked me to "${commitment.userRequest}" but it looks like that setting reverted. ${detail}`
@@ -18128,13 +18422,16 @@ export async function startServer(options: StartOptions): Promise<void> {
           framework === 'codex-cli'
             ? process.env['CODEX_HOME'] || path.join(os.homedir(), '.codex')
             : null,
-      // A Codex account a call just found at its usage limit is no sibling (CMT-2876).
-      }).filter((sib) => framework !== CODEX_CLI_FRAMEWORK || !isInternalCodexAccountHeld(sib.accountId));
+      // A Codex account a call just found at its usage limit is no sibling (CMT-2876), nor is
+      // a login whose own breaker a rate limit opened (CMT-3286).
+      }).filter((sib) => framework !== CODEX_CLI_FRAMEWORK || (!isInternalCodexAccountHeld(sib.accountId) && !isLoginCircuitOpen(sib.accountId)));
     // Internal Codex calls run on the Codex account with the most room, not only the ambient
     // login (fb-feb1652a-948). intelligence.codexAccountSelection.enabled=false ⇒ ambient.
     setInternalCodexAccountSource(config.intelligence?.codexAccountSelection?.enabled === false
       // isHeld: an account a call just found at its usage limit sits out the pick (CMT-2876).
-      ? null : (isHeld) => pickInternalCallAccount(subscriptionPool.list().filter((a) => !isHeld(a.id)), CODEX_CLI_FRAMEWORK));
+      // A login whose own breaker is open sits out too, or pooled calls would keep landing on
+      // it now that its limit no longer pauses every Codex call (CMT-3286).
+      ? null : (isHeld) => pickInternalCallAccount(subscriptionPool.list().filter((a) => !isHeld(a.id) && !isLoginCircuitOpen(a.id)), CODEX_CLI_FRAMEWORK));
     // One JSONL row per account per finished hour: which account served the internal calls
     // (/metrics/features counts them per component only). Bounded: ~accounts x 24 rows a day.
     {
@@ -18164,6 +18461,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         deriveSubscriptionAccountMetaRecordKey,
         buildSubscriptionAccountMetaData,
         buildSubscriptionAccountMetaTombstoneData,
+        accountMetaChangeKey,
       } = await import('../core/SubscriptionAccountMetaReplicatedStore.js');
       // Every quota change re-projects an account, so one row per op and outcome per ten minutes. No account ids.
       const followMeEvidence = (op: 'put' | 'delete', outcome: string): void => {
@@ -18174,21 +18472,36 @@ export async function startServer(options: StartOptions): Promise<void> {
           context: { op, outcome },
         });
       };
+      // The pool emits on every mutation, changed or not (about a row a minute here, into a store each
+      // peer keeps untrimmed: 132 MB). An unchanged row is not appended again. In memory on purpose:
+      // the first mutation after a restart re-announces the account.
+      const lastEmittedMeta = new Map<string, string>();
+      // No code reads this store's witness, and reading one can re-read the whole store on the main
+      // thread (while the witness index is untrusted), so none is read.
+      const noWitness = { observed: null };
       subscriptionPool.setMetaReplicationEmitter({
         emitPut: (acct) => {
+          const changeKey = accountMetaChangeKey(acct);
+          // 'skipped' is the emitter's own no-op outcome; the pool ignores the return value.
+          if (lastEmittedMeta.get(acct.id) === changeKey) return { outcome: 'skipped' as const };
           const projected = emitter.emit(
             SUBSCRIPTION_ACCOUNT_META_STORE_KEY,
             deriveSubscriptionAccountMetaRecordKey(acct.id),
             (hlc, origin, observed) => buildSubscriptionAccountMetaData({ account: acct, hlc, origin, observed }),
+            noWitness,
           );
+          // Only an accepted row counts as sent: a dropped or disabled emit must be tried again.
+          if (projected.outcome === 'emitted') lastEmittedMeta.set(acct.id, changeKey);
           followMeEvidence('put', projected.outcome);
           return projected;
         },
         emitDelete: (accountId, deletedAt) => {
+          lastEmittedMeta.delete(accountId); // a later re-add must emit
           const projected = emitter.emit(
             SUBSCRIPTION_ACCOUNT_META_STORE_KEY,
             deriveSubscriptionAccountMetaRecordKey(accountId),
             (hlc, origin, observed) => buildSubscriptionAccountMetaTombstoneData({ accountId, hlc, origin, deletedAt, observed }),
+            noWitness,
           );
           followMeEvidence('delete', projected.outcome);
           return projected;
@@ -18619,14 +18932,14 @@ export async function startServer(options: StartOptions): Promise<void> {
       3_600_000,
       Math.max(60_000, config.subscriptionPool?.credentialRepointing?.balancer?.passIntervalMs ?? 300_000),
     );
-    const credRebalancerTimer = setInterval(() => {
+    const credRebalancerTimer = setInterval(timedTick('server:credRebalancerTimer', () => {
       if (credRebalancerTickInFlight) return; // reentrancy guard — skip if the prior tick is still running
       credRebalancerTickInFlight = true;
       void credentialRebalancer
         .tick()
         .catch((e) => console.warn(`[CredentialRebalancer] tick error: ${e instanceof Error ? e.message : String(e)}`))
         .finally(() => { credRebalancerTickInFlight = false; });
-    }, credRebalancerPassMs);
+    }), credRebalancerPassMs);
     credRebalancerTimer.unref?.();
 
     // B3c — the periodic NON-DESTRUCTIVE identity audit. THE FIX for the inert-optimizer bug:
@@ -18692,9 +19005,9 @@ export async function startServer(options: StartOptions): Promise<void> {
     // Boot one-shot (delayed so it never races the boot seed) — refreshes stale verification
     // immediately on restart so a long-running agent's rebalancer has fresh targets without
     // waiting a full cadence.
-    const credAuditBootTimer = setTimeout(() => void runCredentialIdentityAudit('boot'), 90_000);
+    const credAuditBootTimer = setTimeout(timedTick('server:credAuditBootTimer', () => void runCredentialIdentityAudit('boot')), 90_000);
     credAuditBootTimer.unref?.();
-    const credAuditTimer = setInterval(() => void runCredentialIdentityAudit('periodic'), credAuditIntervalMs);
+    const credAuditTimer = setInterval(timedTick('server:credAuditTimer', () => void runCredentialIdentityAudit('periodic')), credAuditIntervalMs);
     credAuditTimer.unref?.();
 
     // QuotaPoller — per-account live quota reader (P1.2 of the Subscription &
@@ -19173,7 +19486,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     // a mismatch is HELD, never auto-enrolled) instead of waiting forever at a code
     // prompt. This makes the submit-code route's "the reissue/complete sweep finishes
     // it" contract true.
-    const enrollReissueTimer = setInterval(() => {
+    const enrollReissueTimer = setInterval(timedTick('server:enrollReissueTimer', () => {
       enrollmentWizard
         .reissueExpired(alreadySignedIn)
         .catch(() => { /* @silent-fallback-ok — one bad sweep is retried next tick */ });
@@ -19202,7 +19515,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           }
         })
         .catch(() => { /* @silent-fallback-ok — one bad sweep is retried next tick */ });
-    }, config.subscriptionPool?.enrollment?.reissueSweepMs ?? 5 * 60_000);
+    }), config.subscriptionPool?.enrollment?.reissueSweepMs ?? 5 * 60_000);
     if (enrollReissueTimer.unref) enrollReissueTimer.unref();
 
     // ── WS5.2 R12 — Account Follow-Me revocation data-plane wiring (PER-SERVER model, OQ6) ──
@@ -19257,13 +19570,13 @@ export async function startServer(options: StartOptions): Promise<void> {
     // sweepDeadlines() is a strict no-op while the feature resolves dark (the gate lives INSIDE it),
     // so the timer can always run. Reentrancy is irrelevant (synchronous); unref'd so it never holds
     // the process open. Cleared on shutdown alongside the other subscription timers.
-    const accountFollowMeRevocationSweepTimer = setInterval(() => {
+    const accountFollowMeRevocationSweepTimer = setInterval(timedTick('server:accountFollowMeRevocationSweepTimer', () => {
       try {
         accountFollowMeRevocation.sweepDeadlines();
       } catch (e) {
         console.warn(`[account-follow-me] revocation deadline sweep error: ${e instanceof Error ? e.message : String(e)}`);
       }
-    }, 5 * 60_000);
+    }), 5 * 60_000);
     accountFollowMeRevocationSweepTimer.unref?.();
 
     // Commitment Sentinel — LLM-powered scanner that finds unregistered commitments.
@@ -19374,6 +19687,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       turnFinishedCloseoutChecks?: number;
       aggregateByTopic?: boolean;
       userOutputEnabled?: boolean;
+      maxUserOutputPerSweep?: number;
     };
     const sharedLlmQueue = new SharedLlmQueueCls({
       maxConcurrent: 3,
@@ -19382,8 +19696,11 @@ export async function startServer(options: StartOptions): Promise<void> {
     });
     // Assisted subscription re-login — explicit opt-in, dry-run/observe by default.
     // Constructed from the existing authority owners; no credential/token is copied.
-    let subscriptionReloginRuntime: import('../core/SubscriptionReloginRuntime.js').SubscriptionReloginRuntime | null = null;
+    let subscriptionReloginRuntime = null as import('../core/SubscriptionReloginRuntime.js').SubscriptionReloginRuntime | null;
     const reloginCfg = config.subscriptionPool?.assistedRelogin;
+    // Its own async function so its branches stay out of the startup function's flow chain, which is at the
+    // compiler's limit (TS2563). Nothing here returns early and nothing it declares escapes.
+    await (async () => {
     if (reloginCfg?.enabled === true && subscriptionLoginLedger && subscriptionPoolMachineId && sharedIntelligence) {
       try {
         const [{ createSubscriptionReloginRuntime, resolveReloginNavigation, takeFirstBackupCode, buildReloginHelperSessionPorts }, { PlaywrightProfileRegistry }, { SecretStore },
@@ -19638,6 +19955,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         subscriptionReloginRuntime?.close(); subscriptionReloginRuntime = null;
       }
     }
+    })();
     // sharedLlmQueue is wired into both PromiseBeacon (background lane) and
     // PresenceProxy (interactive lane) below.
 
@@ -20907,7 +21225,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             // + skipped while the breaker is open. unref()'d so it never holds the
             // process open. Only armed when the backlog is active.
             if (captureBacklog) {
-              const backlogTimer = setInterval(() => maybeDrainBacklog(), 5 * 60_000);
+              const backlogTimer = setInterval(timedTick('server:backlogTimer', () => maybeDrainBacklog()), 5 * 60_000);
               if (typeof backlogTimer.unref === 'function') backlogTimer.unref();
             }
             (globalThis as Record<string, unknown>).__instarCorrectionLearningWired = true;
@@ -21053,6 +21371,12 @@ export async function startServer(options: StartOptions): Promise<void> {
             captureSessionOutput: (name, lines) => sessionManager.captureOutput(name, lines),
             getSessionForTopic: (topicId) => telegram?.getSessionForTopic(topicId) ?? null,
             isSessionAlive: (name) => sessionManager.isSessionAlive(name),
+            // CMT-2821: without this the epoch checks were dead code and every
+            // revive resolved as failed.
+            getSessionEpoch: (name) => sessionEpochForName(name),
+            // A resume rotates claudeSessionId while a successor carries the topic;
+            // with escalation off that must not close the promise (CMT-2821).
+            legacyEpochViolation: false,
             // Double-spawn detector input (escalation §6): count live sessions
             // bound to a topic. Same resolution the ResumeQueue drainer uses.
             liveSessionCountForTopic: (topicId) =>
@@ -21103,6 +21427,8 @@ export async function startServer(options: StartOptions): Promise<void> {
             // opted back in. Missing config is OFF, including on existing agents
             // before add-missing migration persists the new default.
             userOutputEnabled: promiseBeaconCfg.userOutputEnabled === true,
+            // CMT-2821: cap on user-facing items per sweep (beacon default 3).
+            maxUserOutputPerSweep: promiseBeaconCfg.maxUserOutputPerSweep,
             // B2 turn-finished detection — "is the session still generating now?"
             looksActivelyWorking: (frame: string, name: string) =>
               _beaconLooksGeneratingNow(frame, sessionManager.frameworkForSession(name)),
@@ -21530,7 +21856,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     // trustworthy-machine-load B1: the load sampler + the event-loop-lag reader are
     // declared here (before the wake handler and the pool registry) so neither
     // closure can hit a temporal-dead-zone read during startup.
-    let _machineLoadSampler: import('../core/machineLoadReport.js').MachineLoadSampler | null = null;
+    let _machineLoadSampler = null as import('../core/machineLoadReport.js').MachineLoadSampler | null;
     let _workAdmission: import('../core/workAdmission.js').WorkAdmission | null = null;
     let _eventLoopLagReader: (() => number | null) | null = null;
     let wakeTunnelRecoveryInFlight = false;
@@ -21703,14 +22029,14 @@ export async function startServer(options: StartOptions): Promise<void> {
       // fully up yet. Proactive reconnect after a short delay is more reliable.
       if (slackAdapter) {
         // Wait 2s for network to stabilize after wake before reconnecting
-        setTimeout(async () => {
+        setTimeout(timedTick('server:slackReconnect', async () => {
           try {
             await slackAdapter!.reconnect();
             console.log('[SleepWake] Slack reconnected');
           } catch (err) {
             console.error('[SleepWake] Slack reconnect failed:', (err as Error).message);
           }
-        }, 2000);
+        }), 2000);
       }
 
       // Reap stuck job runs — sessions that were running when the host slept
@@ -22361,8 +22687,59 @@ export async function startServer(options: StartOptions): Promise<void> {
         return null;
       };
       // Durable Inbound Message Queue §3.6: emergency stop reaches custody.
-      telegram.onSentinelStopCustody = (topicId: number) => {
+      // reaper-open-work-revival D1.5: the server-polling stop also cancels the
+      // topic's queued revivals and withdraws the queue's own yield-safety
+      // commitment, at request time (both are bound later in boot). Returns true
+      // only when every step completed; the adapter treats anything else as
+      // custody unknown. A queue not yet bound counts as unavailable, unless the
+      // queue is switched off in config (nothing to cancel → clean).
+      telegram.onSentinelStopCustody = (topicId: number): boolean => {
         _inboundQueueStop?.(String(topicId));
+        const topic = normalizeStopTopicId(topicId);
+        if (topic === null) {
+          emergencyStopDegradationReporter.report({
+            feature: 'telegram-stop.topic',
+            primary: 'Apply the stop to this conversation',
+            fallback: 'Skip per-conversation cleanup for an invalid conversation id',
+            reason: 'The stop carried a conversation id that is not a valid number.',
+            impact: 'Queued work for this conversation may remain.',
+            internalOnly: true,
+          });
+          return false;
+        }
+        let clean = true;
+        try {
+          if (resumeQueue) {
+            const r = resumeQueue.cancelByTopic(topic);
+            if (r.refused > 0 || r.unavailable) clean = false;
+          } else if (resumeQueueConfigured) {
+            clean = false; // queue configured but not bound yet (boot window) → unavailable
+          }
+        } catch (error) {
+          clean = false;
+          emergencyStopDegradationReporter.report({
+            feature: 'telegram-stop.queue-cleanup',
+            primary: 'Clear queued work for the stopped session',
+            fallback: 'Report that queued work could not be verified',
+            reason: 'The queued-work stop handler failed.',
+            impact: 'Previously queued work may remain.',
+            internalOnly: true,
+          }, error);
+        }
+        try {
+          if (commitmentTracker) withdrawYieldSafetyCommitments(commitmentTracker, topic);
+        } catch (error) {
+          clean = false;
+          emergencyStopDegradationReporter.report({
+            feature: 'telegram-stop.commitment',
+            primary: 'Withdraw the revival queue’s follow-up promise for the stopped conversation',
+            fallback: 'Report that queued work could not be verified',
+            reason: 'The follow-up promise could not be withdrawn.',
+            impact: 'A follow-up reminder may still bring the stopped conversation back.',
+            internalOnly: true,
+          }, error);
+        }
+        return clean;
       };
       telegram.onSentinelSessionIdentity = (sessionName) =>
         sessionManager.listRunningSessions().find((session) => session.tmuxSession === sessionName)?.id ?? null;
@@ -22461,7 +22838,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       const queueNotice = (closed: import('../messaging/earlierSessionCloseout.js').EarlierSessionCloseout): void => {
         pending.push({ sessionKey: closed.conversationId, deliveryId: closed.deliveryId });
         if (flush) return;
-        flush = setTimeout(() => { flush = null; sendNotices(pending.splice(0)); }, 2_000);
+        flush = setTimeout(timedTick('server:noticeFlush', () => { flush = null; sendNotices(pending.splice(0)); }), 2_000);
         flush.unref?.();
       };
       sessionManager.on('codexEarlierSessionRowClosed', (closed: import('../messaging/earlierSessionCloseout.js').EarlierSessionCloseout) => {
@@ -22635,6 +23012,24 @@ export async function startServer(options: StartOptions): Promise<void> {
     const senderNotifier = new SenderNotifier({
       localMachine: machineId,
       localAgent: config.projectName,
+      // Rung 6: a "no session holds" notice names the one other pool machine that runs
+      // the name, asked the way the phone terminal asks (each peer's /sessions, 3 s).
+      holderElsewhere: async (name) => {
+        const peers = (_resolvePeerUrls?.() ?? []).slice(0, PEER_LOOKUP_MAX);
+        if (peers.length === 0) return null;
+        const { poolPeerFetch } = await import('../server/poolPeerFetch.js');
+        const answers = await Promise.all(peers.map(async (p): Promise<HolderAnswer> => {
+          try {
+            const r = await poolPeerFetch(_recordRopeResult ?? undefined, p, '/sessions', {
+              headers: { Authorization: `Bearer ${config.authToken}` },
+              signal: AbortSignal.timeout(PEER_LOOKUP_TIMEOUT_MS),
+            });
+            if (!r.ok) return { machineId: p.machineId, failed: true };
+            return { machineId: p.machineId, found: peerRowsMatch(await r.json(), name) };
+          } catch { return { machineId: p.machineId, failed: true }; } // @silent-fallback-ok: an unanswered peer is not counted as a holder
+        }));
+        return soleHolderMachine(answers);
+      },
       isRunningExact: (name) => sessionManager.listRunningSessions().some((s) => s.tmuxSession === name),
       typeInto: async (session, text) => {
         try {
@@ -22736,7 +23131,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     const dropResult = await pickupDroppedMessages(config.projectName, messageStore, { mode: bootDropMode, stateDir: config.stateDir, pass: 'boot' });
     if (dropResult.held > 0) {
       console.log(`[relay-agent-signature] holding ${dropResult.held} unproven dropped message(s); second pass in 5 minutes`);
-      dropSecondPassTimer = setTimeout(() => {
+      dropSecondPassTimer = setTimeout(timedTick('server:dropSecondPassTimer', () => {
         dropSecondPassTimer = null;
         const mode = dropSignatureMode();
         console.log(`[relay-agent-signature] drop pickup (second pass) mode=${mode}`);
@@ -22755,7 +23150,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             }
           })
           .catch((err) => console.warn(`[relay-agent-signature] second pass failed: ${err instanceof Error ? err.message : String(err)}`));
-      }, 5 * 60_000);
+      }), 5 * 60_000);
       dropSecondPassTimer.unref();
     }
     const dropSummary = dropResult.ingested > 0
@@ -22785,20 +23180,25 @@ export async function startServer(options: StartOptions): Promise<void> {
     }
 
     // Rung 6 part B: a delivered message counts as read once its id is in the
-    // recipient session's own transcript. Claude Code sessions only for now; any
-    // other framework, or no transcript, answers "cannot tell" (null), which keeps
-    // today's behaviour.
-    const { transcriptHolds, findLiveClaudeTranscript } = await import('../messaging/recipientTranscriptRead.js');
+    // recipient session's own transcript (a Claude Code transcript or a Codex
+    // rollout); any other framework, or no transcript, answers "cannot tell" (null),
+    // which keeps today's behaviour.
+    const { transcriptHolds, findSessionTranscript, recipientReadVerdict } = await import('../messaging/recipientTranscriptRead.js');
     const { getLastDeliveredAt: lastDeliveredAt } = await import('../messaging/types.js');
     const readByRecipient = (envelope: import('../messaging/types.js').MessageEnvelope): boolean | null => {
-      const name = envelope.delivery.resolvedSession ?? envelope.message.to.session;
       const pin = envelope.delivery.resolvedSessionId;
-      const s = sessionManager.listRunningSessions().find((x) => x.tmuxSession === name && (!pin || x.id === pin));
-      if (!s || (s.framework ?? CLAUDE_CODE_FRAMEWORK) !== CLAUDE_CODE_FRAMEWORK || !s.claudeSessionId) return null;
-      const file = findLiveClaudeTranscript(s.claudeSessionId, s.cwd ?? config.projectDir);
-      if (!file) return null;
       const since = Date.parse(lastDeliveredAt(envelope.delivery) ?? envelope.message.createdAt);
-      return transcriptHolds(file, envelope.message.id, since);
+      return recipientReadVerdict({
+        name: envelope.delivery.resolvedSession ?? envelope.message.to.session,
+        pin,
+        running: sessionManager.listRunningSessions(),
+        // A pinned session that ended or was replaced: its own record, for its transcript.
+        pinnedRecord: () => (pin ? state.getSession(pin) : null),
+        transcriptRead: (s) => {
+          const file = findSessionTranscript(s, config.projectDir);
+          return file ? transcriptHolds(file, envelope.message.id, since) : null;
+        },
+      });
     };
 
     // Start delivery retry manager for automatic retries, watchdog, and TTL expiry
@@ -23337,7 +23737,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     });
     // Place sessions: idle end and live re-admission, on their own tick, whatever the warm flag says (§4).
     /* @self-action-controller: peer-place-session-tick */
-    const placeTick = setInterval(() => {
+    const placeTick = setInterval(timedTick('server:placeTick', () => {
       try {
         for (const rec of placeSessionRegistry.idle()) {
           if (rec.sessionName) endPlaceSession(rec.sessionName, 'idle');
@@ -23350,7 +23750,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       } catch (err) { // @silent-fallback-ok — the next tick retries; refusal still ends sessions on the next peer message
         console.warn(`[peer-place] tick failed: ${err instanceof Error ? err.message : String(err)}`);
       }
-    }, 60_000);
+    }), 60_000);
     placeTick.unref();
     // The registry is in memory and a restart revokes every mps_ token, so a place session
     // left from a previous server is ended at boot.
@@ -23365,7 +23765,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     // message resumes via #746).
     let warmReapTimer: ReturnType<typeof setInterval> | null = null;
     if (warmEnabled && warmSessionPool) {
-      warmReapTimer = setInterval(() => {
+      warmReapTimer = setInterval(timedTick('server:warmReapTimer', () => {
         try {
           const expired = warmSessionPool.reapExpired();
           for (const rec of expired) {
@@ -23375,7 +23775,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         } catch (err) {
           console.warn(`[warm-session] reap tick failed: ${err instanceof Error ? err.message : String(err)}`);
         }
-      }, 60_000);
+      }), 60_000);
       warmReapTimer.unref();
     }
     sessionManager.on('sessionComplete', (session: import('../core/types.js').Session) => {
@@ -23671,6 +24071,9 @@ export async function startServer(options: StartOptions): Promise<void> {
 
     // Pipe Session Spawner — lightweight claude -p sessions for simple queries (Phase 2)
     let pipeSpawner: import('../threadline/PipeSessionSpawner.js').PipeSessionSpawner | undefined;
+    // Its own async function so its branches stay out of the startup function's flow chain, which is at the
+    // compiler's limit (TS2563). Nothing here returns early and nothing it declares escapes.
+    await (async () => {
     if (config.threadline?.relayEnabled) {
       try {
         const { PipeSessionSpawner } = await import('../threadline/PipeSessionSpawner.js');
@@ -23719,6 +24122,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         console.log(pc.dim(`  Pipe sessions: not available (${err instanceof Error ? err.message : err})`));
       }
     }
+    })();
 
     console.log(pc.green(`  Inter-agent messaging: enabled (token: ${agentToken.slice(0, 8)}...)${dropSummary}`));
 
@@ -23900,6 +24304,9 @@ export async function startServer(options: StartOptions): Promise<void> {
     // through enforcePairingPolicy (this process is the only writer) with the reporter attached.
     const { assertPairingAllowedForServer } = await import('../threadline/pairingPolicyServer.js');
     const serverPairingPolicyGuard = (action: string): void => assertPairingAllowedForServer(config.stateDir, action);
+    // Its own async function so its branches stay out of the startup function's flow chain, which is at the
+    // compiler's limit (TS2563). Nothing here returns early and nothing it declares escapes.
+    await (async () => {
     try {
       const threadline = await bootstrapThreadline({
         pairingPolicyGuard: serverPairingPolicyGuard,
@@ -24071,7 +24478,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       if (threadline.trustManager && telegram) {
         const hbTrust = threadline.trustManager;
         const hbTelegram = telegram;
-        const hbTimer = setTimeout(() => {
+        const hbTimer = setTimeout(timedTick('server:threadlineTrustBackfill', () => {
           void (async () => {
             try {
               const { backfillPeerHomebases, displayNameCollides, peerHomebaseEnabled } = await import('../threadline/peerHomebase.js');
@@ -24098,7 +24505,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               console.warn(`[homebase] backfill skipped: ${err instanceof Error ? err.message : String(err)}`);
             }
           })();
-        }, 90_000);
+        }), 90_000);
         hbTimer.unref?.();
       }
 
@@ -24673,6 +25080,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       // Non-fatal — agent works without Threadline
       console.warn(pc.yellow(`  Threadline: failed to bootstrap — ${err instanceof Error ? err.message : String(err)}`));
     }
+    })();
 
     // threadline-machine-local-pairing-policy: the 5 s policy tick. Outside the Threadline try so it
     // runs with the relay off too (it then only commits pending transitions and keeps the readback
@@ -25831,11 +26239,11 @@ export async function startServer(options: StartOptions): Promise<void> {
       }),
     });
     // Tick once a minute; .unref() so the timer never keeps the process alive.
-    const projectAutoAdvanceTimer = setInterval(() => {
+    const projectAutoAdvanceTimer = setInterval(timedTick('server:projectAutoAdvanceTimer', () => {
       projectAutoAdvancePoller.tick().catch((err: unknown) => {
         console.error('[ProjectAutoAdvancePoller] tick error:', err);
       });
-    }, 60_000);
+    }), 60_000);
     if (typeof projectAutoAdvanceTimer.unref === 'function') projectAutoAdvanceTimer.unref();
 
     // Post-restore reconciler — downgrade any round still flagged
@@ -26046,7 +26454,10 @@ export async function startServer(options: StartOptions): Promise<void> {
       // 15 min = the QuotaPoller's default cadence (pollIntervalMs ?? 15*60_000).
       for (const w of crossKnobWarnings(antiThrashKnobsGetter(), 15 * 60_000)) console.warn(w);
       _swapWorkGate = new SwapWorkGate({
-        checkSessionWorkState: (tmux) => sessionManager.checkSessionWorkState(tmux),
+        // Only the swap gate counts a framework's resident helper as idle: an
+        // idle Codex session otherwise always read busy and could never move
+        // off a walled account. The kill-side readers keep the shared list.
+        checkSessionWorkState: (tmux, report) => sessionManager.checkSessionWorkState(tmux, { residentHelpersIdle: true, ownBackgroundIdle: true, report }),
         getClaudeSessionId: (tmux) =>
           state.listSessions({ status: 'running' }).find((s) => s.tmuxSession === tmux)?.claudeSessionId ?? null,
         hasActiveSubagents: (id) => subagentTracker.hasActiveSubagents(id),
@@ -26579,6 +26990,8 @@ export async function startServer(options: StartOptions): Promise<void> {
       const { agySwapTargetAdmitted: agySwapTargetAdmittedFn } = await import('../providers/adapters/antigravity-cli/transport/agySessionPlacement.js');
       _quotaAwareScheduler = new QuotaAwareScheduler({
         listAccounts: () => subscriptionPool.list(),
+        // The session's own model, so a swap skips an account whose window for that model is full.
+        sessionModel: (tmux) => state.listSessions({ status: 'running' }).find((s) => s.tmuxSession === tmux)?.model ?? null,
         softThresholdPct: config.subscriptionPool?.swapSoftThresholdPct,
         // Round 2: an Antigravity swap lands only on an account the gates would admit.
         agyTargetAdmitted: (acct, nowMs) => agySwapTargetAdmittedFn(acct, nowMs),
@@ -26626,7 +27039,14 @@ export async function startServer(options: StartOptions): Promise<void> {
           : undefined,
         refreshFn: async (o) => {
           if (!_sessionRefresh) return false;
-          const r = await _sessionRefresh.refreshSession({
+          // swap-verify-resume: the single restart after a resume that did not come up.
+          const r = o.restore ? await _sessionRefresh.restoreAfterFailedResume({
+            sessionName: o.sessionName,
+            reason: o.reason,
+            configHome: o.configHome,
+            accountId: o.accountId,
+            fresh: o.fresh === true,
+          }) : await _sessionRefresh.refreshSession({
             sessionName: o.sessionName,
             reason: o.reason,
             configHome: o.configHome,
@@ -26635,6 +27055,8 @@ export async function startServer(options: StartOptions): Promise<void> {
             // the one caller that knows its lane (proactive funnel vs reactive).
             callerClass: o.callerClass,
             beforeKill: o.beforeKill,
+            // Operator force on a repair swap only (the scheduler sets it for nothing else).
+            ...(o.force === true ? { force: true } : {}),
           });
           // Object form: surfaces the structured refusal code so the
           // anti-thrash observation layer can classify failures (§3.1/§3.6).
@@ -26642,7 +27064,16 @@ export async function startServer(options: StartOptions): Promise<void> {
           // Round 2: the account the respawn actually landed on (a gated Antigravity re-place may differ).
           const newName = 'newSessionName' in r ? r.newSessionName : undefined;
           const usedId = newName ? state.listSessions({ status: 'running' }).find((s) => s.tmuxSession === newName)?.subscriptionAccountId : undefined;
-          return usedId ? { ok: true, accountId: usedId } : { ok: true };
+          return { ok: true, ...(usedId ? { accountId: usedId } : {}), ...(newName ? { newSessionName: newName } : {}) };
+        },
+        // swap-verify-resume: a swap says "resumed" only once the restarted session
+        // is alive past the settle window and answering or at its ready prompt.
+        checkResumed: async (tmuxSession) => {
+          const { checkResumedSession } = await import('../core/resumedSessionCheck.js');
+          return checkResumedSession({
+            alive: () => sessionManager.isSessionAliveNonBlocking(tmuxSession),
+            pane: () => sessionManager.captureOutput(tmuxSession, 30),
+          });
         },
         onNoAlternate: telegramRef ? (sessionName, exhaustedAccountId) => {
           void telegramRef.createAttentionItem({
@@ -26713,7 +27144,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       });
       const wallRescue = _usageWallRescue;
       void wallRescue.refreshDefaultAccount();
-      const wallRescueDefaultTimer = setInterval(() => { void wallRescue.refreshDefaultAccount(); }, 60_000);
+      const wallRescueDefaultTimer = setInterval(timedTick('server:wallRescueDefaultTimer', () => { void wallRescue.refreshDefaultAccount(); }), 60_000);
       wallRescueDefaultTimer.unref?.();
       // The trigger: the watchdog's settled usage-wall signal.
       if (watchdog) {
@@ -26968,6 +27399,8 @@ export async function startServer(options: StartOptions): Promise<void> {
           sourceTreeWorktreeManagerOk: true,
         }),
         config: { residueDenylist: ysCfg.residueDenylist, cacheTtlMs: ysCfg.dirtyCheckCacheTtlMs },
+        // The agent home always holds uncommitted agent state; never revival evidence.
+        excludeRoots: [config.projectDir],
       });
       // The age-limit kill collects the same pre-kill evidence as the reaper.
       sessionManager.setWorktreeDirtyCheck(_yieldSafetyDirtyCheck);
@@ -27050,9 +27483,9 @@ export async function startServer(options: StartOptions): Promise<void> {
       // triggers this tick. A thrown pass is swallowed (previous snapshot ages to
       // stale → 'unknown'); the loop is never wedged.
       const _jitter = 1 + (Math.random() * 0.2 - 0.1);
-      const _snapshotTimer = setInterval(() => {
+      const _snapshotTimer = setInterval(timedTick('server:_snapshotTimer', () => {
         void _closeoutSnapshot!.refresh().catch(() => { /* @silent-fallback-ok — bad pass ages to stale → unknown */ });
-      }, Math.round(_reaperTick * 1000 * _jitter));
+      }), Math.round(_reaperTick * 1000 * _jitter));
       if (typeof _snapshotTimer.unref === 'function') _snapshotTimer.unref();
       console.log(pc.green('  SessionReaper closeoutLivenessGate ON (post-transfer closeout liveness-gated — live)'));
     }
@@ -27676,9 +28109,9 @@ export async function startServer(options: StartOptions): Promise<void> {
       guardRegistry.register('monitoring.externalHogSentinel.enabled', () => externalHogSentinel!.guardRuntimeStatus());
       if (_externalHogEnabled) {
         const ehRef = externalHogSentinel;
-        const ehTimer = setInterval(() => {
+        const ehTimer = setInterval(timedTick('server:ehTimer', () => {
           void ehRef.tick().catch((e) => console.error('[external-hog] tick error:', e instanceof Error ? e.message : String(e))); // @silent-fallback-ok: NOT silent — every tick error is logged; an interval callback must never throw (it would crash the server for a scan hiccup)
-        }, ehScanIntervalMs);
+        }), ehScanIntervalMs);
         if (typeof ehTimer.unref === 'function') ehTimer.unref();
         console.log(pc.green(`  ExternalHogSentinel enabled (external-hog zombie auto-kill — ${ehCfg.dryRun === false ? 'config live; needs PIN arm to kill' : 'watch-only dryRun'})`));
       }
@@ -28129,13 +28562,13 @@ export async function startServer(options: StartOptions): Promise<void> {
         transport: sendTransport,
         logger: (m) => console.log(pc.dim(m)),
       });
-      const liveTailTimer = setInterval(() => {
+      const liveTailTimer = setInterval(timedTick('server:liveTailTimer', () => {
         // Only the lease holder streams (mirrors the scheduler/sentinel gating).
         if (!coordinator.holdsLease()) return;
         liveTailSource.pushTick().catch((err) => {
           console.error(`[live-tail] push tick failed: ${err instanceof Error ? err.message : err}`);
         });
-      }, seamlessness.liveTailPushRateMs);
+      }), seamlessness.liveTailPushRateMs);
       if (liveTailTimer.unref) liveTailTimer.unref();
       console.log(pc.dim(`  Live-tail streaming active (holder pushes every ${seamlessness.liveTailPushRateMs}ms when peers present)`));
 
@@ -28460,6 +28893,8 @@ export async function startServer(options: StartOptions): Promise<void> {
           hooks: lvHooks,
           // Machine memory care: the load sampler is constructed later in boot; read it live.
           selfMemoryPressure: () => _machineLoadSampler?.memoryPressure() ?? null,
+          // Planned gaps: who may approve one, read live, so setting it needs no restart.
+          plannedGapsConfig: () => liveConfig.get<unknown>('monitoring.localVerify.plannedGaps', null),
         });
         if (built.service) {
           localVerifyService = built.service;
@@ -28541,7 +28976,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             );
             // An automatic update restart waits for a running verify (a manual apply does not).
             wiring.registerLocalVerifyRestartHold(autoUpdater, svc);
-            localVerifyTimer = setInterval(() => { void svc.tick().catch(() => { /* a failed tick retries next interval */ }); }, 30_000);
+            localVerifyTimer = setInterval(timedTick('server:localVerifyTimer', () => { void svc.tick().catch(() => { /* a failed tick retries next interval */ }); }), 30_000);
             localVerifyTimer.unref();
             console.log(pc.green(svc.isPeerOnly() ? '  local-verify peer-only (runs verifies a coordinator hands this machine; never merges)' : '  local-verify enabled (server-run test verification for merges)'));
           } catch (e) {
@@ -28706,6 +29141,9 @@ export async function startServer(options: StartOptions): Promise<void> {
       return cap?.online === true;
     }
     void isOwnerReachableShared; // referenced from the late deps closures (hoisted)
+    // Its own async function so its branches stay out of the startup function's flow chain, which is at the
+    // compiler's limit (TS2563). Nothing here returns early and nothing it declares escapes.
+    await (async () => {
     try {
       const poolMod = await import('../core/MachinePoolRegistry.js');
       const osMod = await import('node:os');
@@ -29014,7 +29452,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 // WS1.1 capability advertisement (spec invariant 5): a bounded
                 // fixed-size summary, never an inventory. Reported live each
                 // heartbeat so a queue going dark withdraws the capability.
-                seamlessnessFlags: { ws11DeliverReceive: !!_inboundQueue, ws12DrainReceive: !!_drainRunner, appConversationsPool: _appPoolAdvertised(), memoryPrivacyEnforced: _memoryPrivacyEnforced(), dashboardCreateReceive: _sessionPoolStage() !== 'dark' && !!telegram && !!_topicProfileCtxRef?.spawnForTopic, ws44PoolLinks: !!_poolLink, ws44PoolCache: !!_poolPollCache, ws43JournalLease: JOB_LEASE_POOL_AUTHORITY_READY && resolveDevAgentGate(config.multiMachine?.seamlessness?.ws43JournalLease, config) && (config.multiMachine?.seamlessness?.ws43JournalLeaseDryRun ?? !resolveDevAgentGate(undefined, config)) !== true, stateSyncReceive: selfStateSyncReceive(), pinBudgetPoolWide: _pinShare?.state().enabled ?? false, pinShare: _pinShare ? _pinShare.state().share : null, documentsDecisionRows: true, teamLogComputerRows: true, documentsOrigin: (config.tunnel as { type?: string; hostname?: string } | undefined)?.type === 'named' && (config.tunnel as { hostname?: string } | undefined)?.hostname ? `https://${String((config.tunnel as { hostname?: string }).hostname).toLowerCase()}` : null, undatedActionStateOwnerMachineId: config.evolutionActions?.undatedResurfacer?.stateOwnerMachineId?.trim() || null, conversationGraphImportAuthority: true },
+                seamlessnessFlags: { ws11DeliverReceive: !!_inboundQueue, ws12DrainReceive: !!_drainRunner, appConversationsPool: _appPoolAdvertised(), memoryPrivacyEnforced: _memoryPrivacyEnforced(), dashboardCreateReceive: _sessionPoolStage() !== 'dark' && !!telegram && !!_topicProfileCtxRef?.spawnForTopic, ws44PoolLinks: !!_poolLink, ws44PoolCache: !!_poolPollCache, ws43JournalLease: JOB_LEASE_POOL_AUTHORITY_READY && resolveDevAgentGate(config.multiMachine?.seamlessness?.ws43JournalLease, config) && (config.multiMachine?.seamlessness?.ws43JournalLeaseDryRun ?? !resolveDevAgentGate(undefined, config)) !== true, stateSyncReceive: selfStateSyncReceive(), pinBudgetPoolWide: _pinShare?.state().enabled ?? false, pinShare: _pinShare ? _pinShare.state().share : null, documentsDecisionRows: true, agentArchiveReader: true, teamLogComputerRows: true, documentsOrigin: (config.tunnel as { type?: string; hostname?: string } | undefined)?.type === 'named' && (config.tunnel as { hostname?: string } | undefined)?.hostname ? `https://${String((config.tunnel as { hostname?: string }).hostname).toLowerCase()}` : null, undatedActionStateOwnerMachineId: config.evolutionActions?.undatedResurfacer?.stateOwnerMachineId?.trim() || null, conversationGraphImportAuthority: true },
                 // Machine-coherence advert (machine-coherence-guard §3.2).
                 // Emission is UNCONDITIONAL (M3, normative): it ships live with
                 // the code, regardless of the sentinel's dev-gate/enabled/dryRun
@@ -29130,7 +29568,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             // agent-sessions-placed-by-load §1b: reconcile helpers placed on peers (no-op when off).
             void agentSessionPlacementMod.getActiveAgentSessionPlacement()?.tick().catch(() => { /* @silent-fallback-ok — a failed pass changes no entry; the next tick retries */ });
           };
-          const poolTimer = setInterval(poolBeat, 30_000);
+          const poolTimer = setInterval(timedTick('server:poolBeat', poolBeat), 30_000);
           if (typeof poolTimer.unref === 'function') poolTimer.unref();
 
           // Boot-time pool-flag-coherence check (multi-machine-replicated-store-
@@ -29167,13 +29605,14 @@ export async function startServer(options: StartOptions): Promise<void> {
             }
           };
           checkStateSyncCoherence();
-          const coherenceTimer = setInterval(checkStateSyncCoherence, 60_000);
+          const coherenceTimer = setInterval(timedTick('server:checkStateSyncCoherence', checkStateSyncCoherence), 60_000);
           if (typeof coherenceTimer.unref === 'function') coherenceTimer.unref();
         }
       }
     } catch (err) { // @silent-fallback-ok: pool registry wiring is optional; the logged error leaves the server in explicit single-machine mode
       console.log(pc.dim(`  [pool] registry not wired: ${err instanceof Error ? err.message : String(err)}`));
     }
+    })();
 
     // trustworthy-machine-load C4: deterministic self-help on SUSTAINED overload —
     // ONE attention item per closed episode naming the top processes by CPU and
@@ -29669,7 +30108,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             log: (line) => console.log(pc.dim(`  [session-priority] ${line}`)),
           });
           prioMod.setActiveSessionPriorityLowerer(lowerer);
-          const t = setInterval(() => { void lowerer.tick(); }, 15_000);
+          const t = setInterval(timedTick('server:sessionPriorityLowerer', () => { void lowerer.tick(); }), 15_000);
           t.unref?.();
         }
         const st = waConfig();
@@ -29712,8 +30151,9 @@ export async function startServer(options: StartOptions): Promise<void> {
         sessionForTopic: (topicId) => tg.getSessionForTopic(topicId) ?? null,
         isAlive: (s) => sessionManager.isSessionAlive(s),
         claim: (topicId) => (_claimOwnershipForAutonomousSpawn ? _claimOwnershipForAutonomousSpawn(topicId) : 'unwired'),
-        // Fails closed: with the resume queue off or not started, the stop record is not wired,
-        // and an unreadable stop must never be read as "not stopped".
+        // The stop record is wired on every agent now (reaper-open-work-revival D3), with the
+        // queue disabled or switched off too; the 'unknown' arm is only a defensive fallback
+        // (an unreadable stop must never be read as "not stopped").
         operatorStoppedSince: (topicId, since) => (_sharedOperatorStopSince ? _sharedOperatorStopSince(topicId, since) : 'unknown'),
         standDown: (topicId) => _cosStandDownFor(topicId),
         // An unbound topic runs in this project; a bound one only in its project or one nested
@@ -29737,7 +30177,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     // can boot-warm its ownership index from it + register the interface-level
     // onCommit hook. Stays null on pool-dark installs (the index warms empty;
     // scoped domains collapse to the legacy lease boolean anyway).
-    let _writeAdmissionOwnershipStore: import('../core/SessionOwnershipRegistry.js').SessionOwnershipStore | null = null;
+    let _writeAdmissionOwnershipStore = null as import('../core/SessionOwnershipRegistry.js').SessionOwnershipStore | null;
 
     // ── Judgment-provenance log (llm-decision-quality-meter §5.7/FD9) ──
     // Constructed UNCONDITIONALLY — the decision-quality settlement seam needs
@@ -30062,11 +30502,11 @@ export async function startServer(options: StartOptions): Promise<void> {
           // remain parked forever after their first attempt. The timer is only a
           // wake-up source: tick() is single-flight and the durable episode owns
           // all attempt timing/budget decisions.
-          const identityReannounceRetryTimer = setInterval(() => {
+          const identityReannounceRetryTimer = setInterval(timedTick('server:identityReannounceRetryTimer', () => {
             void identityReannounceClaimant?.tick().catch((err) => { // @silent-fallback-ok: scheduled retry failure is logged and the durable episode retries later
               console.warn(`[identity-reannounce] scheduled retry failed: ${err instanceof Error ? err.message : String(err)}`);
             });
-          }, 30_000);
+          }), 30_000);
           if (typeof identityReannounceRetryTimer.unref === 'function') identityReannounceRetryTimer.unref();
           if (continuityBootstrap) {
             identityReannounceClaimant.openContinuityRecovery();
@@ -30093,7 +30533,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               return tryEstablishIdentityRecoveryBearer();
             },
           });
-          const recoveryBearerRetryTimer = setInterval(() => {
+          const recoveryBearerRetryTimer = setInterval(timedTick('server:recoveryBearerRetryTimer', () => {
             void (async () => {
               // Until first establishment retry every 30s. Once converged,
               // re-check the elected root only every 15 minutes so a root that
@@ -30105,7 +30545,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             })().catch((err) => { // @silent-fallback-ok: recovery-channel failure is logged; cadence retries without minting authority
               console.warn(`[identity-reannounce] recovery-channel retry failed: ${err instanceof Error ? err.message : String(err)}`);
             });
-          }, 30_000);
+          }), 30_000);
           if (typeof recoveryBearerRetryTimer.unref === 'function') recoveryBearerRetryTimer.unref();
         }
         const meshClockToleranceMs = config.multiMachine?.sessionPool?.meshRpcClockToleranceMs ?? 30000;
@@ -30833,14 +31273,14 @@ export async function startServer(options: StartOptions): Promise<void> {
                 clearInFlight: () => { SafeFsExecutor.safeRmSync(proofMarker, { force: true, operation: 'rebalance-proof: run finished' }); },
                 log: (line) => console.log(pc.dim(`  [rebalance-proof] ${line}`)),
               }));
-              _overloadShedTimer = setInterval(() => {
+              _overloadShedTimer = setInterval(timedTick('server:_overloadShedTimer', () => {
                 // The scan is cheap to skip: it only matters while this machine is a source.
                 shedTick = {};
                 try {
                   if (planner.status().isSource === true) void quietScanner.refresh(); else quietScanner.clear();
                   try { planner.tick(); } catch (err) { console.log(pc.yellow(`  [overload-shed] tick failed: ${err instanceof Error ? err.message : String(err)}`)); /* @silent-fallback-ok (logged) — the next tick retries */ }
                 } finally { shedTick = null; }
-              }, 15_000);
+              }), 15_000);
               _overloadShedTimer.unref?.();
               console.log(pc.green(`  Overload shed enabled${shedCfg().dryRun ? ' (dry-run: logs would-move, moves nothing)' : ''}`));
             }
@@ -30981,7 +31421,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               console.error('[OwnershipReconciler] tick failed:', err instanceof Error ? err.message : String(err));
             }
           };
-          const ws13Timer = setInterval(() => runWs13Tick('cadence'), tickMs);
+          const ws13Timer = setInterval(timedTick('server:ws13Timer', () => runWs13Tick('cadence')), tickMs);
           ws13Timer.unref?.();
           // U4.1 §2D — becoming placement router (lease acquisition or boot)
           // triggers ONE immediate reconciler tick: replay is a reconciler INPUT,
@@ -30994,7 +31434,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             holdsLease: () => (leaseCoordinatorRef ? leaseCoordinatorRef.holdsLease() : coordinator.holdsLease()),
             onAcquired: () => runWs13Tick('lease-acquired'),
           });
-          const ws13LeaseWatch = setInterval(() => ws13AcquisitionTrigger.poll(), 5000);
+          const ws13LeaseWatch = setInterval(timedTick('server:ws13LeaseWatch', () => ws13AcquisitionTrigger.poll()), 5000);
           ws13LeaseWatch.unref?.();
         }
         // ── Transfer fix §7.2: OwnershipApplier ─────────────────────────────────
@@ -31027,7 +31467,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         if (ownershipApplier) {
           try { ownershipApplier.tick(); } catch { /* @silent-fallback-ok — boot tick best-effort; the interval converges */ }
           _ownershipNudgeTick = () => { ownershipApplier.tick(); };
-          const applierTimer = setInterval(() => {
+          const applierTimer = setInterval(timedTick('server:applierTimer', () => {
             try {
               const r = ownershipApplier.tick();
               if (r.materialized) console.log(pc.dim(`  [OwnershipApplier] materialized ${r.materialized}/${r.examined} topic(s) from replicated placements (${r.pagesScanned ?? 1} page(s))`));
@@ -31040,7 +31480,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             } catch (err) {
               console.error('[OwnershipApplier] tick failed:', err instanceof Error ? err.message : String(err));
             }
-          }, 15000);
+          }), 15000);
           applierTimer.unref?.();
         }
         // Coherence journal §3.3: the emit is a thin wrapper at every CAS call
@@ -31875,7 +32315,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         // token, so the signed answer carries exactly what the bearer answer did. A transcript is
         // read directly: the verb serves the agent's own machines, and each answer names the
         // conversations the session served so the machine answering a person applies the audience.
-        let _poolReadServers: { history: ReturnType<typeof createTopicHistoryPoolHandler>; transcript: ReturnType<typeof createSessionTranscriptPullHandler> } | null = null;
+        let _poolReadServers: { history: ReturnType<typeof createTopicHistoryPoolHandler>; transcript: ReturnType<typeof createSessionTranscriptPullHandler>; subscriptionPool: () => Promise<{ ok: true; pool: unknown } | { ok: false; reason: string }> } | null = null;
         const _servePoolReads = () => {
           if (_poolReadServers) return _poolReadServers;
           const clean = (t: string) => redactForDevice(t, [config.authToken, config.dashboardPin]);
@@ -31921,6 +32361,14 @@ export async function startServer(options: StartOptions): Promise<void> {
                 return Array.isArray(body) ? body : null;
               },
             }),
+            // pool-account-view-signed-read: this machine's own plain account list, the same
+            // body the bearer hop returned, so the signed answer carries exactly what it did.
+            subscriptionPool: async () => {
+              const body = await ownRead('/subscription-pool') as { accounts?: unknown } | null;
+              return body && typeof body === 'object' && Array.isArray(body.accounts)
+                ? { ok: true as const, pool: body }
+                : { ok: false as const, reason: 'pool-unavailable' };
+            },
           };
           return _poolReadServers;
         };
@@ -32311,6 +32759,8 @@ export async function startServer(options: StartOptions): Promise<void> {
             // session list over the signed mesh, so no read needs a shared API token.
             'session-transcript-pull': (cmd) => _servePoolReads().transcript(cmd as import('../core/sessionTranscriptPull.js').SessionTranscriptPullCommand),
             // test-machine-version-self-heal A3: the lead's skew rows and out-of-line episodes for a takeover or a pool view.
+            // pool-account-view-signed-read: this machine's account list for a peer's pool view.
+            'subscription-pool-pull': () => _servePoolReads().subscriptionPool(),
             'line-episodes-pull': (cmd) => _lineSteward ? _lineSteward.pullHandler(cmd as import('../localVerify/lineSteward/lineEpisodesPull.js').LineEpisodesPullCommand) : Promise.resolve({ ok: false as const, reason: 'line-steward-off' as const }),
             'session-live-probe': async (cmd) => {
               const { platform, platformId } = cmd as { platform?: unknown; platformId?: unknown };
@@ -32787,7 +33237,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               }
             });
             // Catch up at start: take the newest membership any peer holds (§Multi-machine).
-            setTimeout(() => {
+            setTimeout(timedTick('server:orgPackCatchUp', () => {
               void (async () => {
                 const { handleOrgApply } = await import('../server/orgPackRoutes.js');
                 for (const m of meshIdMgr.getActiveMachines()) {
@@ -32804,7 +33254,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                   });
                 }
               })().catch(() => { /* @silent-fallback-ok — catch-up is retried at the next start */ });
-            }, 30_000).unref?.();
+            }), 30_000).unref?.();
           }
           // ── Chief of Staff action protocol (docs/specs/chief-of-staff-topic.md §2.4) ──
           // Dev-gated: `chiefOfStaff.enabled` omitted ⇒ live on a development agent, dark on the
@@ -32919,7 +33369,9 @@ export async function startServer(options: StartOptions): Promise<void> {
                 },
                 resumeQueueHolds: (conversationKey) => {
                   const t = topicOf(conversationKey);
-                  return t === null ? false : (resumeQueue?.list().some((e) => e.topicId === t) ?? false);
+                  // D3: only `queued` and `starting` hold; a never-initialized queue
+                  // reads its file fresh, and an unreadable file holds every topic.
+                  return t === null ? false : (resumeQueue?.chiefOfStaffHolds(t) ?? false);
                 },
                 moveInProgress: (conversationKey) => {
                   const t = topicOf(conversationKey);
@@ -33213,7 +33665,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 loop.recordRenewal({ renewedVia: 'telegram', principal: `telegram:${telegramUserId}`, eventRef: `telegram:${topicId}:${messageId}`, sign: (c) => idMod.sign(c, localSigningKeyPem) });
               };
               prCache.clear();
-              setInterval(() => prCache.clear(), 60_000).unref();
+              setInterval(timedTick('server:prCacheClear', () => prCache.clear()), 60_000).unref();
               console.log(pc.dim('  [chief-of-staff] action protocol + check-in loop wired (dev-gated; renewals need the CoS topic from PR 4)'));
             }
           } catch (err) { /* @silent-fallback-ok: Chief of Staff seam read failed — the protocol resolves an unreadable seam to refuse/stand down, never to act */
@@ -33654,9 +34106,9 @@ export async function startServer(options: StartOptions): Promise<void> {
           // The repair sweep: retries pending moves, gaps, rows a rebuild lost and accepted rows
           // nobody carried, a bounded batch per minute (only while the carrier is on).
           if (_topicRowPulls) {
-            const rowSweep = setInterval(() => {
+            const rowSweep = setInterval(timedTick('server:rowSweep', () => {
               if (_topicRowCarrier?.enabled()) void _topicRowPulls?.sweep().catch(() => { /* @silent-fallback-ok — sweep() never throws; the next pass retries */ });
-            }, 60_000);
+            }), 60_000);
             if (typeof rowSweep.unref === 'function') rowSweep.unref();
           }
           _pullRouterHistory = async (topic) => {
@@ -33945,7 +34397,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             }
           };
           void convergeSelfNickname();
-          const selfNickTimer = setInterval(() => { void convergeSelfNickname(); }, 60_000);
+          const selfNickTimer = setInterval(timedTick('server:selfNickTimer', () => { void convergeSelfNickname(); }), 60_000);
           if (typeof selfNickTimer.unref === 'function') selfNickTimer.unref();
           // ── Topic-profile transfer carrier (TOPIC-PROFILE-SPEC §5.3) ──
           // Pull-at-acquire follow: when THIS machine acquires a topic, pull
@@ -34023,9 +34475,9 @@ export async function startServer(options: StartOptions): Promise<void> {
               });
               // §5.3(e) drain: the slow retry tick (10 min) — retries pending
               // pulls whose backoff is due and drops expired (7d) records.
-              const tpcTickTimer = setInterval(() => {
+              const tpcTickTimer = setInterval(timedTick('server:tpcTickTimer', () => {
                 void _topicProfileCarrier?.tick().catch(() => {});
-              }, 600_000);
+              }), 600_000);
               if (typeof tpcTickTimer.unref === 'function') tpcTickTimer.unref();
               console.log(pc.dim('  [topic-profile-pull] transfer carrier wired'));
             } catch (err) {
@@ -34168,9 +34620,9 @@ export async function startServer(options: StartOptions): Promise<void> {
                 logger: (m) => console.log(pc.dim(`  [working-set] ${m}`)),
               });
               // The slow tick: TTL sweep + live-source re-arm (§3.4). 10 min.
-              const wsSweepTimer = setInterval(() => {
+              const wsSweepTimer = setInterval(timedTick('server:wsSweepTimer', () => {
                 void workingSetPullCoordinator?.sweep().catch(() => {});
-              }, 600_000);
+              }), 600_000);
               if (typeof wsSweepTimer.unref === 'function') wsSweepTimer.unref();
               // ── Peer-visibility guard (§3.6, the rider) ──
               // Improper revocations surface on boot + a registry recheck each
@@ -34204,7 +34656,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 visibilityGuard.checkRevocations(meshIdMgr.loadRegistry());
               } catch { /* @silent-fallback-ok: a guard boot-check failure must never block server boot; the guard-tick recheck covers it (WORKING-SET-HANDOFF-SPEC §3.6) */
               }
-              const wsGuardTimer = setInterval(() => {
+              const wsGuardTimer = setInterval(timedTick('server:wsGuardTimer', () => {
                 try {
                   const reg = meshIdMgr.loadRegistry();
                   visibilityGuard.checkRevocations(reg);
@@ -34219,7 +34671,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                   void visibilityGuard.checkDisappearances(expected, online).catch(() => {});
                 } catch { /* @silent-fallback-ok: the guard is observability — a failed tick is skipped, never compounds (WORKING-SET-HANDOFF-SPEC §3.6) */
                 }
-              }, 300_000);
+              }), 300_000);
               if (typeof wsGuardTimer.unref === 'function') wsGuardTimer.unref();
               console.log(pc.dim('  [working-set] pull coordinator wired (trigger + reflex + drain + sweep + visibility guard)'));
               // ── Commitments-coherence receive side (P1.5a §3.2) ──
@@ -34303,9 +34755,9 @@ export async function startServer(options: StartOptions): Promise<void> {
                 };
                 _commitmentReFire = reFireForOwner;
                 // TTL sweep rides the working-set 10-min timer cadence.
-                const cmtSweepTimer = setInterval(() => {
+                const cmtSweepTimer = setInterval(timedTick('server:cmtSweepTimer', () => {
                   void pendingMutationLedger?.sweepExpired().catch(() => {});
-                }, 600_000);
+                }), 600_000);
                 if (typeof cmtSweepTimer.unref === 'function') cmtSweepTimer.unref();
                 console.log(pc.dim('  [commitments-sync] replica store wired (serve + receive + advert + owner-routed mutation)'));
               } catch (e) { /* @silent-fallback-ok: commitments-sync construction failure degrades to local-only commitments — never blocks boot (COMMITMENTS-COHERENCE-SPEC §4) */
@@ -34556,7 +35008,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           // Keep the continuous-absence clock running even between inbound messages: one
           // observation per distinct non-self owner per minute (registry read is local,
           // the journal is read only for an unregistered owner).
-          const unroutableObserveTimer = setInterval(() => {
+          const unroutableObserveTimer = setInterval(timedTick('server:unroutableObserveTimer', () => {
             try {
               const owners = new Set<string>();
               for (const r of ownReg.all()) {
@@ -34567,7 +35019,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               }
               for (const o of owners) assessUnroutable(o);
             } catch { /* @silent-fallback-ok — observation only; the next tick retries */ }
-          }, 60_000);
+          }), 60_000);
           unroutableObserveTimer.unref?.();
           _isOwnerUnroutable = (m) => {
             try { if (!coordinator.holdsLease()) return false; } catch { return false; /* @silent-fallback-ok — unreadable lease ⇒ not the claimer (fail closed) */ }
@@ -34953,7 +35405,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 // the engine for the /pool/queue route via module state.
                 _inboundQueueStop = (sk: string) => { stoppedTopics.add(sk); _inboundQueue?.onOperatorStop(sk); };
                 // Backstop tick (Eternal Sentinel — declared in QueueDrainLoop).
-                const tickHandle = setInterval(() => { void _inboundQueue?.tick(); }, qcfg.drainTickMs);
+                const tickHandle = setInterval(timedTick('server:tickHandle', () => { void _inboundQueue?.tick(); }), qcfg.drainTickMs);
                 tickHandle.unref?.();
                 console.log(pc.dim(`  [inbound-queue] engine live — tick every ${qcfg.drainTickMs}ms, tenure ${_inboundQueue.currentTenure()}`));
                 // WS1.1 capability truth is late-bound to `_inboundQueue`, but the
@@ -34988,15 +35440,15 @@ export async function startServer(options: StartOptions): Promise<void> {
                       const respawnCap = Math.min(qcfg.maxFailoverRespawns, iq.topK.length);
                       for (let i = 0; i < respawnCap; i++) {
                         const sk = iq.topK[i].sessionKey;
-                        setTimeout(() => {
+                        setTimeout(timedTick('server:survivorForceReplace', () => {
                           void _sessionRouter?.forceReplace({ sessionKey: sk, messageId: `survivor-replace:${episodeKey}:${sk}`, payload: '', senderEnvelope: null })
                             .catch(() => { /* re-place best-effort; lazy respawn-on-next-message is the fallback */ });
-                        }, 2000 * i).unref?.(); // staggered
+                        }), 2000 * i).unref?.(); // staggered
                       }
                     }
                   } catch { /* survivor check is best-effort observability+recovery */ }
                 };
-                const survivorTimer = setInterval(survivorCheck, 60_000);
+                const survivorTimer = setInterval(timedTick('server:survivorCheck', survivorCheck), 60_000);
                 survivorTimer.unref?.();
               }
             } else if (_sweptInboundStore) {
@@ -35192,7 +35644,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               catch (err) { console.warn(`  [app-pool] tick failed: ${err instanceof Error ? err.message : String(err)}`); }
             };
             appPoolTick();
-            const appPoolTimer = setInterval(appPoolTick, 5_000);
+            const appPoolTimer = setInterval(timedTick('server:appPoolTick', appPoolTick), 5_000);
             appPoolTimer.unref?.();
           };
           wireAppConversationsPool();
@@ -35523,9 +35975,9 @@ export async function startServer(options: StartOptions): Promise<void> {
               },
               log: (m) => console.log(pc.dim(`  [dup-reconciler] ${m}`)),
             });
-            const dupTimer = setInterval(() => {
+            const dupTimer = setInterval(timedTick('server:dupTimer', () => {
               void _duplicateReconciler?.tick();
-            }, dupCfgResolved.reconcilerTickMs);
+            }), dupCfgResolved.reconcilerTickMs);
             dupTimer.unref?.();
             console.log(
               pc.dim(
@@ -35560,6 +36012,19 @@ export async function startServer(options: StartOptions): Promise<void> {
           const _replicationEnabled = failureReplicationTransport.replicationEnabled;
           // Implicit feature activation pulls forensic chunks only. Existing
           // explicit replication keeps its full lifecycle/placement contract.
+          // Round 11: handover evidence for the description route exists only where trust records actually replicate
+          // (full replication, not failure-chunks-only); elsewhere the runtime keeps its handover timer (an unproven gap).
+          if (_replicationEnabled && journalSyncApplier && !failureReplicationTransport.failureOnly && !_prDescriptionHandover) {
+            const handover = new PrDescriptionHandover('trust-grant-record');
+            _prDescriptionHandover = handover;
+            const noteHolder = (): void => {
+              const self = coordinator?.identity?.machineId ?? _meshSelfId ?? cjOwnMachineId;
+              if (self) handover.noteLeaseHolder(leaseCoordinatorRef?.currentHolder() ?? null, self);
+            };
+            noteHolder();
+            const handoverWatch = setInterval(timedTick('server:handoverWatch', () => { try { noteHolder(); } catch { /* @silent-fallback-ok: a lease read fault is retried on the next 15 s tick; with no predecessor known the handover stays pending until a peer exchanges, and is raised past its bound */ } }), 15_000);
+            handoverWatch.unref?.();
+          }
           const _journalDeltaDeps =
             _replicationEnabled && journalSyncApplier
               ? {
@@ -35597,6 +36062,8 @@ export async function startServer(options: StartOptions): Promise<void> {
                   // Work Board §6: when an exchange with a peer completed and what it advertised.
                   onJournalExchange: (machineId: string, peerAdvert: Record<string, { incarnation: string; lastSeq: number }>) => {
                     _workBoardRuntime?.noteJournalExchange(machineId, peerAdvert, journalSyncApplier?.getAdvertState()[machineId] ?? {});
+                    // Round 11: the description route's handover evidence (the trust record kind).
+                    _prDescriptionHandover?.noteJournalExchange(machineId, peerAdvert, journalSyncApplier?.getAdvertState()[machineId] ?? {});
                   },
                 }
               : {};
@@ -35694,6 +36161,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 if (!res.ok || !res.result || typeof res.result !== 'object') return;
                 const page = res.result as import('../core/CommitmentsSync.js').CommitmentsSyncPage;
                 if (!page.incarnation) return; // 'disabled' answer shape
+                if (page.tiedGroupTooLarge) return; // refused without advancing; retried next pass
                 commitmentReplicaStore.applyPage(machineId, page);
                 if (page.incarnationChanged) {
                   inc = page.incarnation;
@@ -36064,7 +36532,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             // never crash the shared 30s presence tick.
             try { _missingLoginSession?.tick(); } catch { /* @silent-fallback-ok: fails toward silence */ }
           };
-          const peerPresenceTimer = setInterval(peerPresenceTick, 30_000);
+          const peerPresenceTimer = setInterval(timedTick('server:peerPresenceTick', peerPresenceTick), 30_000);
           if (typeof peerPresenceTimer.unref === 'function') peerPresenceTimer.unref();
 
           const { resolveSessionPoolStage: _resolveSessionPoolStage } = await import('../core/inboundQueueConfig.js');
@@ -36297,12 +36765,12 @@ export async function startServer(options: StartOptions): Promise<void> {
             };
             // §8/§10: with nothing held, a light check still lets re-posts and evidence flow once the holder answers.
             if (!hasUsableBotToken) {
-              const idleCheck = setInterval(() => {
+              const idleCheck = setInterval(timedTick('server:idleCheck', () => {
                 const pending = telegram.pendingHubReposts.size > 0 || (tokenlessOutbox?.pending().length ?? 0) > 0 || (heldDebtLedger?.peersOwed().length ?? 0) > 0;
                 const holder = coordinator.getSyncStatus().leaseHolder;
                 if (!pending || !holder || holder === meshSelfId) return;
                 void probeHolder(holder).then(r => { if (r.ok) { flushHeldOutcomes(); void telegram.repostPendingHubPosts(); } }).catch(() => undefined); // @silent-fallback-ok — an unreachable or failed step answers "unreachable"/"unknown", never success
-              }, 60_000);
+              }), 60_000);
               idleCheck.unref?.();
             }
             const forwardDeps = (runtime: import('../messaging/telegram-origin/TelegramOriginRuntime.js').TelegramOriginRuntime):
@@ -36620,6 +37088,9 @@ export async function startServer(options: StartOptions): Promise<void> {
     // stageWriteGuard token; any other write throws stage-write-not-permitted). Always
     // instantiated (cheap); inert until the pool activates past 'dark'.
     let sessionPoolE2EResultStore: import('../core/SessionPoolE2EResultStore.js').SessionPoolE2EResultStore | undefined;
+    // Its own async function so its branches stay out of the startup function's flow chain, which is at the
+    // compiler's limit (TS2563). Nothing here returns early and nothing it declares escapes.
+    await (async () => {
     try {
       const e2eMod = await import('../core/SessionPoolE2EResultStore.js');
       const stageMod = await import('../core/StageAdvancer.js');
@@ -36742,7 +37213,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           rolloutDriver,
         );
         if (promotionCfg.model === 'auto-climb') {
-          const promotionTimer = setInterval(() => {
+          const promotionTimer = setInterval(timedTick('server:promotionTimer', () => {
             try {
               pairGreenProducer?.tick();
               _sessionPoolPromotionActivation?.autoTick();
@@ -36752,7 +37223,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 err instanceof Error ? err.message : String(err),
               );
             }
-          }, promotionCfg.tickMs);
+          }), promotionCfg.tickMs);
           if (promotionTimer.unref) promotionTimer.unref();
         }
         console.log(pc.green(`  SessionPool promotion activation: ${promotionCfg.model} (ceiling ${promotionCfg.ceiling}; cadence ${promotionCfg.tickMs}ms)`));
@@ -36876,16 +37347,17 @@ export async function startServer(options: StartOptions): Promise<void> {
       // Cheap + inert while stage is 'dark' (reconcile() no-ops at the floor). The
       // failover runner's maybeTick() rides the SAME slow tick — it self-throttles
       // to its own (far slower) tickIntervalMs, so it is NOT a hot loop here.
-      const stageReconcileTimer = setInterval(() => {
+      const stageReconcileTimer = setInterval(timedTick('server:stageReconcileTimer', () => {
         try { stageAdvancer.reconcile(); } catch { /* @silent-fallback-ok — retried next tick */ }
         // Fire-and-forget: the driver owns the in-flight guard + cadence gate; a
         // heavy E2E subprocess must never block the timer. Fail toward silence.
         try { void _sessionPoolFailoverRunnerDriver?.maybeTick(); } catch { /* @silent-fallback-ok — retried next tick */ }
-      }, 60_000);
+      }), 60_000);
       if (stageReconcileTimer.unref) stageReconcileTimer.unref();
     } catch (err) {
       console.log(pc.dim(`  [session-pool] rollout gate not wired: ${err instanceof Error ? err.message : String(err)}`));
     }
+    })();
 
     // Topic Profile (§8/§5.3): the routes ctx object is shared BY REFERENCE
     // into AgentServer → routes, so the orchestrator + carrier (which late-bind
@@ -37587,9 +38059,9 @@ export async function startServer(options: StartOptions): Promise<void> {
           log: (line) => console.log(pc.dim(`  ${line}`)),
         });
         const outbox = _passkeyRevokeOutbox;
-        _passkeyOutboxTimer = setInterval(() => {
+        _passkeyOutboxTimer = setInterval(timedTick('server:_passkeyOutboxTimer', () => {
           void outbox.tick().catch((err) => console.warn(`[passkeys] revoke outbox tick failed: ${err instanceof Error ? err.message : String(err)}`));
-        }, 10 * 60_000);
+        }), 10 * 60_000);
         _passkeyOutboxTimer.unref?.();
       }
     } catch (err) {
@@ -37676,9 +38148,9 @@ export async function startServer(options: StartOptions): Promise<void> {
           log: (line) => console.log(pc.dim(`  ${line}`)),
         });
         const reader = _passkeyPoolReader;
-        _passkeyPoolTimer = setInterval(() => {
+        _passkeyPoolTimer = setInterval(timedTick('server:_passkeyPoolTimer', () => {
           void reader.tick().catch((err) => console.warn(`[passkeys] pool read tick failed: ${err instanceof Error ? err.message : String(err)}`));
-        }, 5 * 60_000);
+        }), 5 * 60_000);
         _passkeyPoolTimer.unref?.();
       }
     } catch (err) {
@@ -37695,11 +38167,11 @@ export async function startServer(options: StartOptions): Promise<void> {
     try {
       const pkCfg = (config as { passkeys?: { enabled?: boolean } }).passkeys;
       if (resolveDevAgentGate(pkCfg?.enabled, config)) {
-        _passkeyHealthTimer = setInterval(() => {
+        _passkeyHealthTimer = setInterval(timedTick('server:_passkeyHealthTimer', () => {
           // @silent-fallback-ok — a failed pass is LOGGED and the next tick retries; the on-demand route
           // (`POST /passkeys/health/digest/refresh`) surfaces the same error as a 500 to the operator.
           void server.runPasskeyHealthDigestTick().catch((err) => console.warn(`[passkeys] health digest tick failed: ${err instanceof Error ? err.message : String(err)}`));
-        }, 5 * 60_000);
+        }), 5 * 60_000);
         _passkeyHealthTimer.unref?.();
       }
     } catch (err) {
@@ -37952,8 +38424,19 @@ export async function startServer(options: StartOptions): Promise<void> {
     activeUsageLimitWatch()?.start();
     // ── Trust journey, stage 0 part B: the account path (docs/specs/trust-journey.md decision 5) ──
     // Always on: authority replication and proof checks are never behind a flag (spec 6a).
+    // Its own async function so its branches stay out of the startup function's flow chain, which is at the
+    // compiler's limit (TS2563). Nothing here returns early and nothing it declares escapes.
+    await (async () => {
     try {
       const { initializeTrustJourneyRuntime, journalSink } = await import('../core/trustJourney/TrustJourneyRuntime.js');
+      const { createGitHubTokenResolver } = await import('../core/githubRuntime.js');
+      const _tjGithubToken = createGitHubTokenResolver({ stateDir: config.stateDir });
+      let _tjDescriptionReadback: import('../core/trustJourney/prDescriptionReadback.js').PrDescriptionReadback | null = null;
+      // Hard floors and tunable defaults (pr-description-route.md): every default reads trustJourney.prDescription.tuning
+      // from the live config, and each override is logged with its value and source.
+      const { bindPrDescriptionTuning } = await import('../core/trustJourney/prDescriptionTuning.js');
+      bindPrDescriptionTuning(() => config as unknown as Record<string, unknown>, (event, detail) => console.log(`  [trust-journey] ${event} ${JSON.stringify(detail)}`));
+      const { buildViewTunnelUrl: _tjViewUrl } = await import('../server/viewTunnelUrl.js');
       const tjStore = await import('../core/trustJourney/TrustJourneyStore.js');
       const { slackOwnerUserId: tjSlackOwner } = await import('../server/mobileSlackRoutes.js');
       const tjSink = coherenceJournal && replicatedRecordEmitter && replicatedPeerStreamReader
@@ -37989,6 +38472,18 @@ export async function startServer(options: StartOptions): Promise<void> {
             },
           })
         : undefined;
+      // Round 10, ownership-gated side effects: a server message to a session (a re-invocation or a pushed result) goes only
+      // to a session running on this machine at delivery time, and only while this machine holds the lease.
+      // Round 11, independent review: a description re-invocation or pushed result names its caller by the server-issued
+      // session id captured at proposal (`sid:<id>`, prDescriptionCallerBinding), never by a caller-supplied name. This
+      // answers the tmux session to send to, only while this machine holds the lease and that exact id runs here; a
+      // plain name (an older record) or an id no longer running answers null, so nothing is delivered.
+      const _ownedBoundSession = (bound: string): string | null => {
+        try {
+          if (leaseCoordinatorRef && !leaseCoordinatorRef.holdsLease()) return null;
+          return resolveBoundCaller(bound, sessionManager.listRunningSessions().map((x) => ({ id: x.id, tmuxSession: x.tmuxSession })));
+        } catch { return null; } // @silent-fallback-ok: not delivered; the caller retries with backoff and then reaches the Chief
+      };
       const initializedTrust = await initializeTrustJourneyRuntime({
         outcomeSink: tjOutcomeSink,
         stateDir: config.stateDir,
@@ -38039,6 +38534,31 @@ export async function startServer(options: StartOptions): Promise<void> {
         },
         boardPolicyBound: (await import('../core/trustJourney/boundBoardPolicyPort.js')).createBoundPolicyPort(() => _workBoardRuntime?.svc ?? null),
         holdsLease: () => (leaseCoordinatorRef ? leaseCoordinatorRef.holdsLease() : true),
+        // The description route spec, section 3, F1: a description dispatch is fenced by the lease epoch (no coordinator: one machine, epoch 0).
+        leaseEpoch: () => (leaseCoordinatorRef ? leaseCoordinatorRef.currentEpoch() : 0),
+        // Round 11, independent review (HIGH): when this machine began holding `epoch`, from the lease coordinator. A
+        // renewal re-signs the same acquiredAt, so this is the acquisition time; a lease at another epoch or held by
+        // another machine gives null (the runtime then uses the time it first saw itself holding the epoch).
+        leaseHeldSinceMs: (epoch: number): number | null => {
+          const l = leaseCoordinatorRef?.currentLease();
+          const self = coordinator?.identity?.machineId ?? _meshSelfId ?? cjOwnMachineId;
+          if (!l || l.epoch !== epoch || !self || l.holder !== self) return null;
+          const ms = Date.parse(l.acquiredAt);
+          return Number.isFinite(ms) ? ms : null;
+        },
+        // Round 11: evidence that the previous holder's last trust-journal entry is applied here. Read lazily. Round 14:
+        // null only where no evidence source exists (trust records do not replicate): the runtime's timer fallback, an
+        // unproven gap (spec Residuals). With a source, no exchange yet is false: pending, raised past its bound. The lease holder is
+        // also noted by a 15-second watch where the evidence is created, so the predecessor is known before a takeover.
+        handoverCaughtUp: (sinceMs: number): boolean | null => {
+          const h = _prDescriptionHandover;
+          if (!h) return null;
+          const self = coordinator?.identity?.machineId ?? _meshSelfId ?? cjOwnMachineId;
+          if (self) h.noteLeaseHolder(leaseCoordinatorRef?.currentHolder() ?? null, self);
+          return h.caughtUp(sinceMs);
+        },
+        // Round 14: when the machines the handover waits on were last heard; past the bound a kept request is raised.
+        handoverLastHeardMs: (): number | null => _prDescriptionHandover?.lastHeardMs() ?? null,
         machineId: coordinator?.identity?.machineId ?? _meshSelfId ?? cjOwnMachineId ?? 'self', // SEC-162: the lease's own id first, so a settings card's machine binding never falls back to a shared placeholder when the mesh step failed
         legacyImport: await (async () => {
           const { configuredMcpServers, operationLogServices } = await import('../core/trustJourney/legacyImport.js');
@@ -38079,12 +38599,284 @@ export async function startServer(options: StartOptions): Promise<void> {
             log: (event, detail) => console.log(`  [trust-journey] ${event} ${JSON.stringify(detail)}`),
           });
         })(),
+        // Rounds 9 and 10: the re-invocation of the asking session for its approved kept or split edit (the approved body
+        // travels only in this message; no capability). Ownership-gated at delivery time: only to a session running on
+        // this machine right now, while this machine holds the lease; otherwise false (not delivered, retried, then Chief).
+        reinvoke: async (bound: string, text: string) => {
+          const session = _ownedBoundSession(bound);
+          if (!session) return false;
+          try {
+            const r = await messageRouter.send(
+              { agent: config.projectName, session: 'server', machine: _meshSelfId ?? 'self' },
+              { agent: config.projectName, session, machine: 'local' },
+              'request', 'high', 'Approved description edit: make it now', text,
+            );
+            return r.phase !== 'failed';
+          } catch { return false; } // @silent-fallback-ok: recorded not-delivered, retried with backoff, then raised to the Chief
+        },
         log: (event, detail) => console.log(`  [trust-journey] ${event} ${JSON.stringify(detail)}`),
+        // Description route: the description diff card reads the live pull request with the server's own GitHub credential.
+        githubToken: _tjGithubToken,
+        onDescriptionDispatch: () => { void _tjDescriptionReadback?.tick(); },
+        onDescriptionReadback: (record) => { void _tjDescriptionReadback?.notify(record.approvalId); },
+        // Section 3, full-diff card: the complete diff as a private view, linked from the card through the tunnel. Round 6:
+        // where no private viewer link is available, it is attached as a document through the existing documents surface
+        // (the agent's own POST /docs over loopback, bearer-authenticated). Neither: null, and readiness keeps the guard in
+        // observe mode (fullDiffSurface below).
+        publishFullDiff: async (title, markdown) => {
+          // A viewer whose new pages are replaced by documents would refuse create (§3.9b); use the documents path below then.
+          if (!viewer.newViewsAreRefused() && _tjViewUrl(tunnel, config.authToken, 'probe')) {
+            const view = viewer.create(title, markdown, undefined, { source: { type: 'pr-description-full-diff', id: title.slice(0, 80) } });
+            const url = _tjViewUrl(tunnel, config.authToken, view.id);
+            if (url) return { viewId: view.id, url };
+          }
+          const { isDocumentsEnabled } = await import('../documents/gate.js');
+          if (!isDocumentsEnabled(config)) return null;
+          try {
+            const r = await fetch(`http://127.0.0.1:${config.port}/docs`, {
+              method: 'POST', signal: AbortSignal.timeout(3_000),
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.authToken ?? ''}` },
+              body: JSON.stringify({ title, markdown }),
+            });
+            const body = await r.json().catch(() => null) as { id?: unknown; url?: unknown } | null;
+            return r.status === 201 && typeof body?.id === 'string' && typeof body.url === 'string' && /^https:\/\//.test(body.url) ? { viewId: `doc:${body.id}`, url: body.url } : null;
+          } catch { return null; } // @silent-fallback-ok: no document means the too-large answer, and readiness reports observe mode
+        },
       }, (tjr) => {
         if (telegram) telegram.onTrustAccountPathReceipt = (r) => tjr.ingest(r);
         if (slackAdapter) slackAdapter.onTrustAccountPathReceipt = (r) => tjr.ingest(r);
       });
       _trustJourneyRuntime = initializedTrust.runtime;
+      // The description route spec, sections 4 and 6: the server reads back every description edit that went through a card, and
+      // checks the route's readiness for the shell guard. Both act on the lease holder only.
+      {
+        const { PrDescriptionReadback } = await import('../core/trustJourney/prDescriptionReadback.js');
+        const { PrDescriptionReadiness, prDescriptionCanarySourceConfigured } = await import('../core/trustJourney/prDescriptionReadiness.js');
+        const { readRepository } = await import('../core/trustJourney/prDescriptionDiff.js');
+        const { PrDescriptionCanaryPull } = await import('../core/trustJourney/prDescriptionCanaryPull.js');
+        const { SecretStore: CanarySourceSecretStore } = await import('../core/SecretStore.js');
+        const { DegradationReporter } = await import('../monitoring/DegradationReporter.js');
+        const tjr = _trustJourneyRuntime;
+        const selfId = coordinator?.identity?.machineId ?? _meshSelfId ?? cjOwnMachineId ?? 'self';
+        let attentionMessage: { id: string; messageId: number } | null = null;
+        // Raised results and listed closures, kept on disk so a restart never repeats a Chief notice. Entries
+        // older than two days are dropped on write (a result is rebuilt only within 24 hours).
+        const noticeLedgerFile = path.join(config.stateDir, 'state', 'pr-description-readback-notices.json');
+        const noticeLedgerRead = (): Record<string, number> => {
+          try { const v = JSON.parse(fs.readFileSync(noticeLedgerFile, 'utf8')); return v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, number> : {}; }
+          catch { return {}; } // @silent-fallback-ok: a missing or unreadable ledger repeats at most one notice per result
+        };
+        const readback = new PrDescriptionReadback({
+          noticeLedger: {
+            has: (key) => key in noticeLedgerRead(),
+            add: (key) => {
+              const cutoff = Date.now() - 48 * 3_600_000;
+              const kept = Object.fromEntries(Object.entries(noticeLedgerRead()).filter(([, at]) => typeof at === 'number' && at >= cutoff));
+              kept[key] = Date.now();
+              try {
+                fs.mkdirSync(path.dirname(noticeLedgerFile), { recursive: true });
+                fs.writeFileSync(`${noticeLedgerFile}.tmp`, JSON.stringify(kept));
+                fs.renameSync(`${noticeLedgerFile}.tmp`, noticeLedgerFile);
+              } catch (err) { console.warn(`  [trust-journey] pr-description-readback-ledger-write-failed ${err instanceof Error ? err.message : String(err)}`); } // @silent-fallback-ok: an unwritten entry repeats at most one notice after a restart
+            },
+          },
+          store: tjr.store,
+          holdsLease: () => tjr.holdsLease(),
+          read: (repository, prNumber, deadlineMs) => tjr.readPullRequest(repository, prNumber, deadlineMs),
+          // Raised in the Chief of Staff conversation; later findings in the same hour edit that one message.
+          raiseAttention: async (item) => {
+            const topic = _cosTopicId();
+            if (!telegram || topic === null) throw new Error('no-chief-of-staff-conversation');
+            const text = `${item.title}\n\n${item.lines.map((l) => `• ${l}`).join('\n')}`;
+            if (attentionMessage?.id === item.id) {
+              const edited = await telegram.editTopicLinkMessage(attentionMessage.messageId, text);
+              if (edited !== 'missing') return;
+            }
+            const sent = await withNotificationEnvelope(stampNotification(), async () => telegram.sendToTopic(topic, text));
+            const messageId = (sent as { messageId?: unknown }).messageId;
+            if (typeof messageId === 'number') attentionMessage = { id: item.id, messageId };
+          },
+          // Decision 12: a closure capability is never posted as text in a topic, and nothing is sent to a session by name.
+          // The caller's capability was returned in the answer to its own request; the Chief's capability goes privately to
+          // the Chief of Staff conversation's own session (the Chief's private item).
+          deliverToChief: async (text) => {
+            const topic = _cosTopicId();
+            const chiefSession = topic === null ? null : telegram?.getSessionForTopic?.(topic) ?? null;
+            if (!chiefSession) return false;
+            const r = await messageRouter.send(
+              { agent: config.projectName, session: 'server', machine: selfId },
+              { agent: config.projectName, session: chiefSession, machine: 'local' },
+              'alert', 'high', 'Pull request description readback: closure capability', text,
+            );
+            return r.phase !== 'failed';
+          },
+          // A server-carried split proposes its next part when the previous part reads back as `match`.
+          onMatch: (approvalId) => tjr.onDescriptionMatch(approvalId),
+          // Round 6, No Manual Work: a request refused because this approval's baseline was held is proposed by the server.
+          onSettled: (approvalId) => tjr.onDescriptionSettled(approvalId),
+          // Round 7: every kept request drains on the readback's 30-second pass, settlement or not.
+          drainWaiting: () => tjr.drainWaiting(), claimantGone: (c) => tjr.claimantGone(c),
+          // Round 9: approved kept and split edits are made by re-invoking the asking session (reinvokeApproved).
+          reinvokeApproved: () => tjr.reinvokeApproved(),
+          // Round 10, No Manual Work: a recorded result is pushed to the calling session, ownership-gated like the
+          // re-invocation; the caller's capability still reads it on the results route.
+          deliverToCaller: async (bound, text) => {
+            const session = _ownedBoundSession(bound);
+            if (!session) return false;
+            try {
+              const r = await messageRouter.send(
+                { agent: config.projectName, session: 'server', machine: _meshSelfId ?? 'self' },
+                { agent: config.projectName, session, machine: 'local' },
+                'info', 'medium', 'Description edit readback result', text,
+              );
+              return r.phase !== 'failed';
+            } catch { return false; } // @silent-fallback-ok: the result stays listed for the caller's capability and reaches the Chief on schedule
+          },
+          log: (event, detail) => console.log(`  [trust-journey] ${event} ${JSON.stringify(detail)}`),
+        });
+        // Section 6, "How Echo reads the canary": a server that is not itself running the canary (Echo) pulls the test
+        // agent's latest canary result over loopback from trustJourney.prDescriptionCanarySource ({host: '127.0.0.1',
+        // port, tokenSecret, machineId?}: the NAME of a vault secret holding the test agent's bearer token, never the
+        // token). A machineId naming another machine is refused (decision 11). The test agent itself (canary switch on)
+        // reads its own journal.
+        const canaryRunsHere = () => ((config as { trustJourney?: { prDescriptionCanary?: { enabled?: unknown } } }).trustJourney?.prDescriptionCanary?.enabled === true);
+        const canaryPull = new PrDescriptionCanaryPull({
+          store: tjr.store,
+          source: () => (config as { trustJourney?: { prDescriptionCanarySource?: unknown } }).trustJourney?.prDescriptionCanarySource,
+          selfMachineId: () => selfId,
+          resolveSecret: (name) => {
+            const v = new CanarySourceSecretStore({ stateDir: config.stateDir, forceFileKey: config.secrets?.forceFileKey }).get(name);
+            return typeof v === 'string' && v ? v : null;
+          },
+          log: (event, detail) => console.log(`  [trust-journey] ${event} ${JSON.stringify(detail)}`),
+        });
+        const readiness = new PrDescriptionReadiness({
+          store: tjr.store,
+          // Round 10: the observe reasons only the live server knows are persisted in the agent config, so the shell guard
+          // keeps observing for that repository through a server outage. Atomic write (temp file + rename); the in-memory
+          // config is updated to match.
+          persistObserveReasons: (reasons) => {
+            const file = path.join(config.stateDir, 'config.json');
+            const cur = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown> : {};
+            const tj = (cur.trustJourney && typeof cur.trustJourney === 'object' ? cur.trustJourney : {}) as Record<string, unknown>;
+            const pd = (tj.prDescription && typeof tj.prDescription === 'object' ? tj.prDescription : {}) as Record<string, unknown>;
+            if (reasons) pd.observeReasons = reasons; else delete pd.observeReasons;
+            tj.prDescription = pd; cur.trustJourney = tj;
+            const tmp = `${file}.tmp-${process.pid}`;
+            fs.writeFileSync(tmp, JSON.stringify(cur, null, 2) + '\n');
+            fs.renameSync(tmp, file);
+            const live = config as unknown as { trustJourney?: { prDescription?: Record<string, unknown> } };
+            live.trustJourney = live.trustJourney ?? {};
+            live.trustJourney.prDescription = { ...(live.trustJourney.prDescription ?? {}), ...(reasons ? { observeReasons: reasons } : {}) };
+            if (!reasons) delete live.trustJourney.prDescription.observeReasons;
+          },
+          holdsLease: () => tjr.holdsLease(),
+          machineId: selfId,
+          currentHolder: () => (leaseCoordinatorRef ? (leaseCoordinatorRef.currentLease()?.holder ?? null) : selfId),
+          cardOn: () => (config as { trustJourney?: { prDescriptionCard?: unknown } }).trustJourney?.prDescriptionCard === true,
+          guardOn: () => (config as { github?: { prDescriptionGuard?: { enabled?: unknown } } }).github?.prDescriptionGuard?.enabled === true,
+          approvalPathAvailable: async () => (await tjr.service.approvalDelivery('owner')).state === 'accepted'
+            || !!tjr.store.acceptance('owner', 'telegram') || !!tjr.store.acceptance('owner', 'slack'),
+          protectedRepositories: () => {
+            const listed = (config as { github?: { prDescriptionGuard?: { repositories?: unknown } } }).github?.prDescriptionGuard?.repositories;
+            const extra = Array.isArray(listed) ? listed.filter((r): r is string => typeof r === 'string' && /^[^/\s]+\/[^/\s]+$/.test(r)) : [];
+            return [...new Set(['JKHeadley/instar', ...extra].map((r) => r.toLowerCase()))];
+          },
+          readRepository: (repository) => readRepository(repository, _tjGithubToken(), 10_000),
+          // Round 6/7: no server-credential push check. Readiness claims the route is reachable and the bytes landed (the canary), not who wrote them.
+          // Round 6: a full-diff surface exists when a private viewer link can be made or the documents surface is on;
+          // with neither, the guard is kept in observe mode for this installation.
+          fullDiffSurface: () => !!_tjViewUrl(tunnel, config.authToken, 'probe') || (config as { documents?: { enabled?: unknown } }).documents?.enabled === true,
+          canaryRecords: (repository) => (canaryRunsHere() ? tjr.store.canaryRecords(repository) : canaryPull.records(repository)),
+          canaryPull: async (repository) => (canaryRunsHere() ? { ok: true as const } : canaryPull.pullForReadiness(repository)),
+          // Round 8, Migration Parity: an upgraded installation with no canary source (and not itself the test agent) can
+          // never prove readiness, so the guard observes there instead of enforcing until the source is provisioned.
+          canaryConfigured: () => canaryRunsHere() || prDescriptionCanarySourceConfigured(config),
+          enforcementAfterReadiness: () => (config as { github?: { prDescriptionGuard?: { enforcement?: unknown } } }).github?.prDescriptionGuard?.enforcement === 'after-readiness',
+          stateDir: config.stateDir,
+          // A recoverable degradation: it rides the existing self-heal-before-notify path, with no separate notice.
+          degrade: (message) => {
+            if (message === null) { DegradationReporter.getInstance().resolveFeature('pr-description-readiness'); return; }
+            DegradationReporter.getInstance().report({
+              feature: 'pr-description-readiness',
+              primary: 'The shell guard refuses raw pull request description edits while the description card route is ready',
+              fallback: 'The shell guard keeps refusing raw description edits and names the lapse; they wait for the route',
+              reason: message,
+              impact: message,
+            });
+          },
+          log: (event, detail) => console.log(`  [trust-journey] ${event} ${JSON.stringify(detail)}`),
+        });
+        // F5: the end-to-end canary. Its routes refuse unless this server is a fixture test agent with the canary switch
+        // on, so it is inert on Echo and every live agent; it only ever reports the readiness degradation, never clears it.
+        const { PrDescriptionCanary, liveAgentNames } = await import('../core/trustJourney/prDescriptionCanary.js');
+        const { accountHomeDir } = await import('../core/ThrowawayAgentGuard.js');
+        const { parseCanaryTargets } = await import('../core/trustJourney/prDescriptionCanary.js');
+        const canaryCfg = () => ((config as { trustJourney?: { prDescriptionCanary?: { enabled?: unknown; targets?: unknown; repository?: unknown; prNumber?: unknown } } }).trustJourney?.prDescriptionCanary ?? {});
+        const canary = new PrDescriptionCanary({
+          store: tjr.store,
+          // Round 10, Refusal Stays a Refusal: a local trace line per refused canary call, on this machine only, bounded at
+          // 1 MB (past it, only the log line remains).
+          traceRefusal: (entry) => {
+            const file = path.join(config.stateDir, 'state', 'pr-description-canary-refusals.jsonl');
+            try { if (fs.existsSync(file) && fs.statSync(file).size > 1024 * 1024) { console.log(`  [trust-journey] pr-description-canary-refused ${JSON.stringify(entry)}`); return; } } catch { /* @silent-fallback-ok: appended below */ }
+            fs.appendFileSync(file, JSON.stringify(entry) + '\n');
+          },
+          holdsLease: () => tjr.holdsLease(),
+          canaryOn: () => canaryCfg().enabled === true,
+          cardOn: () => (config as { trustJourney?: { prDescriptionCard?: unknown } }).trustJourney?.prDescriptionCard === true,
+          // M: trustJourney.prDescriptionCanary.targets, a list of {repository, prNumber, maxRunsPerDay?, maxProbesPerDay?};
+          // the single {repository, prNumber} form is read as a one-entry list.
+          targets: () => {
+            const c = canaryCfg();
+            const list = parseCanaryTargets(c.targets);
+            return list.length ? list : parseCanaryTargets([{ repository: c.repository, prNumber: c.prNumber }]);
+          },
+          fixture: () => {
+            const accountHome = accountHomeDir();
+            const mm = (config as { multiMachine?: { enabled?: unknown; meshTransport?: { enabled?: unknown } } }).multiMachine;
+            return { projectName: config.projectName, home: process.env.HOME, accountHome, stateDir: config.stateDir, host: config.host,
+              multiMachineEnabled: mm?.enabled, meshTransportEnabled: mm?.meshTransport?.enabled, liveProjectNames: liveAgentNames(accountHome) };
+          },
+          readRepository: (repository) => readRepository(repository, _tjGithubToken(), 10_000),
+          // Round 6/7: no server-credential push check before the scripted approval. A run's match proves the route was reachable
+          // and the approved bytes landed; it does not prove which account wrote them.
+          // Round 7: the operator's reset of the canary write breaker, a time in config; nothing else resets it but a readback match.
+          writeBreakerResetAt: () => { const v = (canaryCfg() as { writeBreakerResetAt?: unknown }).writeBreakerResetAt; return typeof v === 'string' ? v : undefined; },
+          ingest: (r) => tjr.ingest(r),
+          readbackNextReadAt: (approvalId) => readback.nextReadAt(approvalId),
+          machineId: selfId,
+          degrade: (message) => {
+            DegradationReporter.getInstance().report({
+              feature: 'pr-description-readiness',
+              primary: 'The description route is proven end to end by the daily canary',
+              fallback: 'The repository is reported not ready until a canary run matches',
+              reason: message,
+              impact: message,
+            });
+          },
+          log: (event, detail) => console.log(`  [trust-journey] ${event} ${JSON.stringify(detail)}`),
+        });
+        tjr.prDescription.readback = readback;
+        tjr.prDescription.readiness = readiness;
+        tjr.prDescription.canary = canary;
+        _tjDescriptionReadback = readback;
+        const readbackTimer = setInterval(timedTick('server:readbackTimer', () => { void readback.tick().catch(() => {}); }), 30_000); // @silent-fallback-ok: a failed pass leaves the dispatch pending; the next pass retries it
+        readbackTimer.unref?.();
+        const readinessTimer = setInterval(timedTick('server:readinessTimer', () => { void readiness.tick().catch(() => {}); }), 15 * 60_000); // @silent-fallback-ok: a failed check keeps the last published state; the guard's 7-hour freshness bounds it
+        // K: every machine with a local canary source, holder or standby, pulls over its own loopback; the records replicate.
+        const { tuned: _tjTuned } = await import('../core/trustJourney/prDescriptionTuning.js');
+        const canaryPullTimer = setInterval(timedTick('server:canaryPullTimer', () => {
+          if (canaryRunsHere()) return;
+          const listed = (config as { github?: { prDescriptionGuard?: { repositories?: unknown; enabled?: unknown } } }).github?.prDescriptionGuard;
+          if (listed?.enabled !== true) return;
+          const extra = Array.isArray(listed.repositories) ? listed.repositories.filter((r): r is string => typeof r === 'string' && /^[^/\s]+\/[^/\s]+$/.test(r)) : [];
+          void canaryPull.pullAll([...new Set(['JKHeadley/instar', ...extra].map((r) => r.toLowerCase()))]).catch(() => {});
+        }), _tjTuned('canaryPullEveryMs')); // @silent-fallback-ok: a failed pull leaves readiness not ready with its reason; the next pass retries
+        canaryPullTimer.unref?.();
+        readinessTimer.unref?.();
+        setTimeout(timedTick('server:readinessTimer(first)', () => { void readiness.tick().catch(() => {}); }), 60_000).unref?.(); // @silent-fallback-ok: the 15-minute timer retries
+      }
       const { narrowed, legacy } = initializedTrust;
       console.log(pc.dim(`  [trust-journey] legacy import: ${legacy.imported} kind(s) recorded; hook fallback file ${legacy.fileWritten ? 'written' : `NOT written${legacy.skipped ? ` (${legacy.skipped})` : ''}`}`));
       console.log(pc.dim(`  [trust-journey] account path ready (${_trustJourneyRuntime.store.sinkDescription}); proof check at load restored ${narrowed.length} setting(s)`));
@@ -38094,6 +38886,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       console.warn(`  [trust-journey] account path unavailable: ${err instanceof Error ? err.message : String(err)}`);
       _trustJourneyRuntime = null;
     }
+    })();
 
     try {
       const { PinShareProvider, registryMembership, pinBudgetPoolWideReader } = await import('../core/PinShare.js');
@@ -38165,7 +38958,8 @@ export async function startServer(options: StartOptions): Promise<void> {
       s12bWiring: {
         port: config.port, authToken: config.authToken ?? '', projectName: config.projectName, selfMachineId: _meshSelfId ?? 'local',
         poolMachines: () => (_listPoolMachines?.() ?? []).map((m) => ({ machineId: m.machineId, lastKnownUrl: m.lastKnownUrl ?? null })),
-        peerUrls: () => (_resolvePeerUrls?.() ?? []).map((p) => ({ machineId: p.machineId, url: p.url })),
+        peerUrls: () => _resolvePeerUrls?.() ?? [],
+        peerUrlAllowlist: (config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist,
         chiefOfStaffConversation: () => { const t = _cosOwnerOnlyTopicId?.() ?? null; return t ? `telegram:${t}` : null; },
         operatorConversation: () => { const t = telegram?.getLifelineTopicId() ?? null; return t ? `telegram:${t}` : null; },
         localSessionForTopic: (t) => { const name = telegram?.getSessionForTopic(t) ?? null; return name && sessionManager.isSessionAlive(name) ? name : null; },
@@ -38195,7 +38989,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         purposeReview: { identity: () => coordinator.managers.identityManager, lease: () => leaseCoordinatorRef ?? null, signingKeyPem: () => localSigningKeyPem, sessionManager: sessionManager as never, isOwnerTelegramUser: (id) => id !== null && id === (_memoryTelegramOwner?.() ?? null), notify: (topicId, text) => { void sendAutomationReply('purpose-review', topicId, { text, metadata: { provenance: 'automation' } }, deterministicAutomationAuthor()).catch(() => undefined); /* @silent-fallback-ok: a feed notice that fails to post leaves the document itself in place */ } },
       },
     }));
-    const server = new AgentServer({ config, pinShare: _pinShare, standingPeerSend, projectMomentumUnion: _pm.union, projectMomentumWaitCheck: _pm.waitCheck, projectMomentumJudge: _pm.judge, projectMomentumChecks: _pm.checks, projectMomentumOwnerFix: _pm.ownerFix ?? undefined, projectMomentumS12bGateOpen: _pm.s12bGateOpen ?? undefined, projectMomentumApplyWake: _projectMomentumApplyWake, plannedRestartLeaseAdmission: plannedRestartAdmission, trustAccountPath: _trustJourneyRuntime ?? undefined, getConversationGraphDelegation, conversationGraphDelegationRemoteRuntime:conversationGraphRemoteDelegationRuntime, conversationGraphDelegationRuntime, conversationGraphReplicationRuntime: conversationGraphDefault?undefined:conversationGraphReplicationRuntime ?? undefined, conversationGraphDefault, reachablePeople: _reachablePeople ?? undefined, ecosystemLedger: _ecosystemLedger ?? undefined, recommendedServicesLedger: _recommendedServicesLedger ?? undefined, singleInstanceLock, agentIdentity: _agentIdentityDeps, terminateSessionAuthority: terminateWithAuthority, subscriptionEmailBinding: credentialLocationLedger, subscriptionEmailBarrier, subscriptionIdentityOracle, sessionManager, llmQueue: sharedLlmQueue, state, scheduler, telegram, telegramOrigin: telegramOriginBoot?.runtime, relationships, feedback, feedbackAnomalyDetector, dispatches, updateChecker, autoUpdater, autoDispatcher, quotaTracker, quotaManager, publisher, viewer, jobAnomalySendAutomationReply: sendAutomationReply, mobilePairingAutomationReply: (topicId: number, body: Record<string, unknown>, logicalSendId: string, opts: { headers: Record<string, string>; signal: AbortSignal }) => postOriginAutomationReply({ service: telegramOriginBoot?.runtime.service, port: config.port, authToken: config.authToken ?? '', producerId: 'mobile-pairing-outcome', topicId, body, author: deterministicAutomationAuthor(), logicalSendId, headers: opts.headers, signal: opts.signal }), tunnel, evolution, watchdog, topicMemory, triageNurse, projectMapper, cartographerRoots: cartographerRoots ?? undefined, coherenceGate: scopeVerifier, contextHierarchy, canonicalState, operationGate, sentinel, adaptiveTrust, memoryMonitor, orphanReaper, coherenceMonitor, commitmentTracker, subscriptionPool, accountFollowMePeerViews: async () => { const nickById = new Map((_listPoolMachines?.() ?? []).map((m) => [m.machineId, verifiedEntityName(m.machineId, m.nickname) ?? ''])); let peers = (_resolvePeerUrls?.() ?? []).map((p) => ({ machineId: p.machineId, nickname: nickById.get(p.machineId) ?? '', url: p.url })); if (peers.length === 0) { peers = (_listPoolMachines?.() ?? []).filter((m) => m.machineId !== _meshSelfId && !!m.lastKnownUrl).map((m) => ({ machineId: m.machineId, nickname: verifiedEntityName(m.machineId, m.nickname) ?? '', url: m.lastKnownUrl as string })); } if (peers.length === 0) return []; const { fetchPeerSubscriptionViews } = await import('../core/fetchPeerSubscriptionViews.js'); return fetchPeerSubscriptionViews({ peers: () => peers, fetchImpl: fetch as unknown as Parameters<typeof fetchPeerSubscriptionViews>[0]['fetchImpl'], authToken: config.authToken ?? '' }); }, quotaPoller, quotaAwareScheduler: _quotaAwareScheduler ?? undefined, proactiveSwapMonitor: _proactiveSwapMonitor ?? undefined, usageWallRescue: _usageWallRescue ?? undefined, internalCallLogin: _internalCallLoginRoutes, inUseAccountResolver, enrollmentWizard, accountFollowMeRevocation, credentialRepointing, semanticMemory, activitySentinel, rateLimitSentinel, releaseReadinessSentinel: releaseReadinessSentinel ?? undefined, greenPrAutoMerger: greenPrAutoMerger ?? undefined, localVerify: localVerifyService ?? undefined, lineSteward: _lineSteward?.routeDeps, localVerifyStatus: localVerifyStatus ?? undefined, localVerifyHelper: localVerifyHelperRuntime, guardLatchStore: guardLatchStore ?? undefined, agentStopSurfacer: agentStopSurfacer ?? undefined, messageRouter, summarySentinel, spawnManager, systemReviewer, capabilityMapper, selfKnowledgeTree, coverageAuditor, topicResumeMap: _topicResumeMap ?? undefined, topicProfile: _topicProfileCtx ?? undefined, sessionRefresh: _sessionRefresh ?? undefined, autonomyManager, trustElevationTracker, autonomousEvolution, coordinator: coordinator.enabled ? coordinator : undefined, meshBindActive: coordinator.managers.identityManager.hasIdentity() && config.multiMachine?.meshTransport?.enabled !== false, localSigningKeyPem, leaseTransport, peerEndpointRecorder, getSelfMeshEndpoints, onLeasePullRequest: () => leaseCoordinatorRef?.currentLease() ?? null, liveTailReceiver, handoffWireTransport, onHandoffBegin, onHandoffInitiate: handoffInitiate, handoffInProgress: handoffSentinelInProgress, messageLedger, currentInboundByTopic, replyMarkerTransport, onReplyMarker: messageLedger ? (marker: unknown) => { const m = marker as { dedupeKey: string; platform: string; replyIdempotencyKey: string; epoch: number; topic?: string | null }; messageLedger!.applyRemoteReplyMarker(m.dedupeKey, { platform: m.platform, replyIdempotencyKey: m.replyIdempotencyKey, epoch: m.epoch, topic: m.topic ?? null }); } : undefined, whatsapp: whatsappAdapter, slack: slackAdapter, imessage: imessageAdapter, conversationRegistry, conversationBindAuth, appConversations: _appConversationService ?? undefined, readMarkers: _readMarkerStore ?? undefined, conversationListPins: _listPinStore ?? undefined, conversationGraphSuggestionDecisions: _suggestionDecisions?.store ?? undefined, readMarkersHlcNowMs: replicatedHlcClock ? (() => replicatedHlcClock!.current().physical) : undefined, slackInboundDispatch: () => _slackInboundDispatch, conversationFollowThrough, whatsappBusinessBackend, messageBridge, hookEventReceiver, worktreeMonitor, subagentTracker, instructionsVerifier, handshakeManager: threadlineHandshake, threadlineRouter, conversationStore, threadLog, threadMessageRecorder, warrantsReplyGate, collaborationSurfacer, peerHomebaseRelay, threadResumeMap, topicLinkageHandler: topicLinkageHandler ?? undefined, threadlineRelayClient, pairingInvites: threadlinePairingInvites, getLastRelayEvent: threadlineGetLastRelayEvent, a2aRelayForward: _a2aRelayForwardCtx ?? undefined, threadlineReplyWaiters, threadlineMcpHttp, ownerApprovedActionStore, ownerApprovedActionPending, memoryPrivacy: _memoryPrivacyWired ?? undefined, listenerManager: listenerManager ?? undefined, a2aDeliveryTracker: a2aDeliveryTracker ?? undefined, requiredAck: _requiredAckService ?? undefined, relayVerdictCounters: threadlineRelayClient ? (() => ({ ...threadlineRelayClient!.relayVerdictCounters, expiredMismatchIgnored: a2aDeliveryTracker?.expiredMismatchIgnored ?? 0 })) : undefined, inboundIdLedger: _inboundIdLedger ?? undefined, inboundIdLedgerDaemonDeferred: () => _inboundIdLedgerDaemonDeferred, responseReviewGate, reviewCanaryBattery, messagingToneGate, outboundDedupGate, telemetryHeartbeat, pasteManager, featureRegistry, discoveryEvaluator, completionEvaluator, unifiedTrust, liveConfig, sharedStateLedger, ledgerSessionRegistry, worktreeManager, oidcEnrolledRepos: parallelDevConfig?.oidcEnrolledRepos, initiativeTracker, projectRoundRunner, projectDriftChecker, machineHeartbeat, machinePoolRegistry, ropeHealthMonitor, writeAdmission: writeAdmission ?? undefined, getInboundQueue: () => _inboundQueue, getMachineCoherence: () => _machineCoherenceSentinel, getSingleMachineFailoverGap: () => _singleMachineFailoverGap, getMissingLoginSession: () => _missingLoginSession, getSessionPoolFailoverRunner: () => _sessionPoolFailoverRunnerDriver?.status() ?? null, sessionPoolPromotionActivation: _sessionPoolPromotionActivation, meshRpcDispatcher, deliverA2aToMachine: _deliverA2aToMachine ?? undefined, workingSetPullCoordinator, workingSetArtifactManager, orchestratorPoller, commitmentReplicaStore, preferenceReplicaStore, replicatedRecordEmitter, replicatedStoreReconciler, conflictStore, rollbackUnmerge, droppedOriginRegistry, preferencesUnionReader, jevMemoryPicker, forwardCommitmentMutate, ordersBridge: _ordersBridge, sessionOwnershipRegistry, sendDrain: _sendDrain ?? undefined, isOwnerUnroutable: (m: string) => _isOwnerUnroutable?.(m) ?? false, claimTopicOwnershipOnSpawn: (topicId: number) => _claimOwnershipForAutonomousSpawn ? _claimOwnershipForAutonomousSpawn(topicId) : 'unwired', topicPinStore: _topicPinStore ?? undefined, topicPinSkewQuarantine: _topicPinSkewQuarantine ?? undefined, topicPinFoldView: _topicPinFoldView ?? undefined, ownershipReconciler: _ownershipReconciler ?? undefined, staleOwnerEngine: _staleOwnerEngine ?? undefined, duplicateReconciler: _duplicateReconciler ?? undefined, ownerDarkLadder: _ownerDarkLadder ?? undefined, spawnAdmission: _spawnAdmission ?? undefined, judgmentProvenance: _judgmentProvenance ?? undefined, leaseHandback: _leaseHandbackCtx ?? undefined, streamTicketStore: _streamTicketStore ?? undefined, poolStreamAllowRemoteInput: (config as { dashboard?: { poolStream?: { allowRemoteInput?: boolean } } }).dashboard?.poolStream?.allowRemoteInput ?? false, poolStreamConnector: _poolStreamConnector ?? undefined, secretSync: _secretSyncHandle ?? undefined, meshSelfId: _meshSelfId ?? undefined, resolveRouterUrl: _resolveRouterUrl ?? undefined, resolvePeerUrls: _resolvePeerUrls ?? undefined, meshSignedRead: _meshSignedRead ?? undefined, transcriptCopies: _transcriptCopies ?? undefined, transcriptCheckpointTick: _transcriptCheckpointTick ?? undefined, recordRopeResult: _recordRopeResult ?? undefined, guardRegistry, listPoolMachines: _listPoolMachines ?? undefined, deliverMandateToMachine: _deliverMandateToMachine ?? undefined, passkeyRevokeOutbox: _passkeyRevokeOutbox ? () => _passkeyRevokeOutbox! : undefined, passkeyPeerOnline: _passkeyPeerOnline, passkeyPoolReader: _passkeyPoolReader ? () => _passkeyPoolReader! : undefined, passkeyProofBrowser: async (profileDir: string) => { const { ChromeCdpReloginBrowser } = await import('../core/ChromeCdpReloginBrowser.js'); return new ChromeCdpReloginBrowser({ userDataDir: profileDir, passkeyMode: true, headless: true, launchTimeoutMs: 30_000, operationTimeoutMs: 20_000 }); }, poolLink: _poolLink ?? undefined, poolPollCache: _poolPollCache ?? undefined, sessionPoolE2EResultStore, proxyCoordinator, topicIntentStore, topicIntentArcCheck, usherSignalStore, intelligence: sharedIntelligence ?? undefined, telegramBridgeConfig, telegramBridge: telegramBridge ?? undefined, threadlineObservability, briefDeps, workingMemory, taskFlowRegistry, threadlineFlowBridge, sessionReaper, agentWorktreeReaper, diskSteward: _diskStewardRoutes, ownedRepos: _ownedRepoRoutes, ownerRecord: ownerRecordWiring.ownerRecordRouteDeps, workBoard: () => _workBoardRuntime, workBoardLate: _workBoardLate, externalHogSentinel, orphanedWorkSentinel, mcpProcessReaper, codexArmSessionSweeper, geminiLoopRunner, sleepController, agentActivityState, reapLog, resumeQueue, resumeDrainer, autonomousLivenessReconciler, chiefOfStaffLoop: _cosLoop ?? undefined, chiefOfStaffProtocol: _cosProtocol ?? undefined, projectAppsRuntime: () => _projectAppsRuntime, projectAppSandbox: () => _projectAppSandbox, projectAppCustom: () => _projectAppCustom, enforcedTerminationStatus: () => enforcedTerminationWatchdog?.guardStatus() ?? null, prHandLease: prHandLease ?? undefined, standDownRegistry: _standDownRegistry ?? undefined, standDownAudit: _standDownAudit ?? undefined, foldHolds: _foldHolds ?? undefined, contextBudgetSentinel: _contextBudgetSentinel ?? undefined, operatorStopRecorder: recordOperatorStop, sleepWakeDetector, unjustifiedStopGate, stopGateDb, stopNotifier, liveTestGate, liveTestGateMode, liveTestRunnerCtx, chunkBuilder: _chunkBuilder ?? undefined, h3Builder: _h3Builder ?? undefined, contextLayers: _contextLayers ?? undefined}); if (_pendingCompactionEvidence) featureEvidence.record('multiMachine.coherenceJournal.replication.compaction', _pendingCompactionEvidence);
+    const server = new AgentServer({ config, pinShare: _pinShare, standingPeerSend, projectMomentumUnion: _pm.union, projectMomentumWaitCheck: _pm.waitCheck, projectMomentumJudge: _pm.judge, projectMomentumChecks: _pm.checks, projectMomentumOwnerFix: _pm.ownerFix ?? undefined, projectMomentumS12bGateOpen: _pm.s12bGateOpen ?? undefined, projectMomentumApplyWake: _projectMomentumApplyWake, plannedRestartLeaseAdmission: plannedRestartAdmission, trustAccountPath: _trustJourneyRuntime ?? undefined, getConversationGraphDelegation, conversationGraphDelegationRemoteRuntime:conversationGraphRemoteDelegationRuntime, conversationGraphDelegationRuntime, conversationGraphReplicationRuntime: conversationGraphDefault?undefined:conversationGraphReplicationRuntime ?? undefined, conversationGraphDefault, reachablePeople: _reachablePeople ?? undefined, ecosystemLedger: _ecosystemLedger ?? undefined, recommendedServicesLedger: _recommendedServicesLedger ?? undefined, singleInstanceLock, agentIdentity: _agentIdentityDeps, terminateSessionAuthority: terminateWithAuthority, subscriptionEmailBinding: credentialLocationLedger, subscriptionEmailBarrier, subscriptionIdentityOracle, sessionManager, llmQueue: sharedLlmQueue, state, scheduler, telegram, telegramOrigin: telegramOriginBoot?.runtime, relationships, feedback, feedbackAnomalyDetector, dispatches, updateChecker, autoUpdater, autoDispatcher, quotaTracker, quotaManager, publisher, viewer, jobAnomalySendAutomationReply: sendAutomationReply, mobilePairingAutomationReply: (topicId: number, body: Record<string, unknown>, logicalSendId: string, opts: { headers: Record<string, string>; signal: AbortSignal }) => postOriginAutomationReply({ service: telegramOriginBoot?.runtime.service, port: config.port, authToken: config.authToken ?? '', producerId: 'mobile-pairing-outcome', topicId, body, author: deterministicAutomationAuthor(), logicalSendId, headers: opts.headers, signal: opts.signal }), tunnel, evolution, watchdog, topicMemory, triageNurse, projectMapper, cartographerRoots: cartographerRoots ?? undefined, coherenceGate: scopeVerifier, contextHierarchy, canonicalState, operationGate, sentinel, adaptiveTrust, memoryMonitor, orphanReaper, coherenceMonitor, commitmentTracker, subscriptionPool, accountFollowMePeerViews: async () => { const nickById = new Map((_listPoolMachines?.() ?? []).map((m) => [m.machineId, verifiedEntityName(m.machineId, m.nickname) ?? ''])); let peers = (_resolvePeerUrls?.() ?? []).map((p) => ({ machineId: p.machineId, nickname: nickById.get(p.machineId) ?? '', url: p.url })); if (peers.length === 0) { peers = (_listPoolMachines?.() ?? []).filter((m) => m.machineId !== _meshSelfId && !!m.lastKnownUrl).map((m) => ({ machineId: m.machineId, nickname: verifiedEntityName(m.machineId, m.nickname) ?? '', url: m.lastKnownUrl as string })); } if (peers.length === 0) return []; const { fetchPeerSubscriptionViews } = await import('../core/fetchPeerSubscriptionViews.js'); return fetchPeerSubscriptionViews({ peers: () => peers, fetchImpl: fetch as unknown as Parameters<typeof fetchPeerSubscriptionViews>[0]['fetchImpl'], authToken: config.authToken ?? '' }); }, quotaPoller, quotaAwareScheduler: _quotaAwareScheduler ?? undefined, proactiveSwapMonitor: _proactiveSwapMonitor ?? undefined, usageWallRescue: _usageWallRescue ?? undefined, internalCallLogin: _internalCallLoginRoutes, inUseAccountResolver, enrollmentWizard, accountFollowMeRevocation, credentialRepointing, semanticMemory, activitySentinel, rateLimitSentinel, releaseReadinessSentinel: releaseReadinessSentinel ?? undefined, greenPrAutoMerger: greenPrAutoMerger ?? undefined, localVerify: localVerifyService ?? undefined, lineSteward: _lineSteward?.routeDeps, localVerifyStatus: localVerifyStatus ?? undefined, localVerifyHelper: localVerifyHelperRuntime, guardLatchStore: guardLatchStore ?? undefined, agentStopSurfacer: agentStopSurfacer ?? undefined, messageRouter, summarySentinel, spawnManager, systemReviewer, capabilityMapper, selfKnowledgeTree, coverageAuditor, topicResumeMap: _topicResumeMap ?? undefined, topicProfile: _topicProfileCtx ?? undefined, sessionRefresh: _sessionRefresh ?? undefined, autonomyManager, trustElevationTracker, autonomousEvolution, coordinator: coordinator.enabled ? coordinator : undefined, meshBindActive: coordinator.managers.identityManager.hasIdentity() && config.multiMachine?.meshTransport?.enabled !== false, localSigningKeyPem, leaseTransport, peerEndpointRecorder, getSelfMeshEndpoints, onLeasePullRequest: () => leaseCoordinatorRef?.currentLease() ?? null, liveTailReceiver, handoffWireTransport, onHandoffBegin, onHandoffInitiate: handoffInitiate, handoffInProgress: handoffSentinelInProgress, messageLedger, currentInboundByTopic, replyMarkerTransport, onReplyMarker: messageLedger ? (marker: unknown) => { const m = marker as { dedupeKey: string; platform: string; replyIdempotencyKey: string; epoch: number; topic?: string | null }; messageLedger!.applyRemoteReplyMarker(m.dedupeKey, { platform: m.platform, replyIdempotencyKey: m.replyIdempotencyKey, epoch: m.epoch, topic: m.topic ?? null }); } : undefined, whatsapp: whatsappAdapter, slack: slackAdapter, imessage: imessageAdapter, conversationRegistry, conversationBindAuth, appConversations: _appConversationService ?? undefined, readMarkers: _readMarkerStore ?? undefined, conversationListPins: _listPinStore ?? undefined, conversationGraphSuggestionDecisions: _suggestionDecisions?.store ?? undefined, readMarkersHlcNowMs: replicatedHlcClock ? (() => replicatedHlcClock!.current().physical) : undefined, slackInboundDispatch: () => _slackInboundDispatch, conversationFollowThrough, whatsappBusinessBackend, messageBridge, hookEventReceiver, worktreeMonitor, subagentTracker, instructionsVerifier, handshakeManager: threadlineHandshake, threadlineRouter, conversationStore, threadLog, threadMessageRecorder, warrantsReplyGate, collaborationSurfacer, peerHomebaseRelay, threadResumeMap, topicLinkageHandler: topicLinkageHandler ?? undefined, threadlineRelayClient, pairingInvites: threadlinePairingInvites, getLastRelayEvent: threadlineGetLastRelayEvent, a2aRelayForward: _a2aRelayForwardCtx ?? undefined, threadlineReplyWaiters, threadlineMcpHttp, ownerApprovedActionStore, ownerApprovedActionPending, memoryPrivacy: _memoryPrivacyWired ?? undefined, listenerManager: listenerManager ?? undefined, a2aDeliveryTracker: a2aDeliveryTracker ?? undefined, requiredAck: _requiredAckService ?? undefined, relayVerdictCounters: threadlineRelayClient ? (() => ({ ...threadlineRelayClient!.relayVerdictCounters, expiredMismatchIgnored: a2aDeliveryTracker?.expiredMismatchIgnored ?? 0 })) : undefined, inboundIdLedger: _inboundIdLedger ?? undefined, inboundIdLedgerDaemonDeferred: () => _inboundIdLedgerDaemonDeferred, responseReviewGate, reviewCanaryBattery, messagingToneGate, outboundDedupGate, telemetryHeartbeat, pasteManager, featureRegistry, discoveryEvaluator, completionEvaluator, unifiedTrust, liveConfig, sharedStateLedger, ledgerSessionRegistry, worktreeManager, oidcEnrolledRepos: parallelDevConfig?.oidcEnrolledRepos, initiativeTracker, projectRoundRunner, projectDriftChecker, machineHeartbeat, machinePoolRegistry, ropeHealthMonitor, writeAdmission: writeAdmission ?? undefined, getInboundQueue: () => _inboundQueue, getMachineCoherence: () => _machineCoherenceSentinel, getSingleMachineFailoverGap: () => _singleMachineFailoverGap, getMissingLoginSession: () => _missingLoginSession, getSessionPoolFailoverRunner: () => _sessionPoolFailoverRunnerDriver?.status() ?? null, sessionPoolPromotionActivation: _sessionPoolPromotionActivation, meshRpcDispatcher, deliverA2aToMachine: _deliverA2aToMachine ?? undefined, workingSetPullCoordinator, workingSetArtifactManager, orchestratorPoller, commitmentReplicaStore, preferenceReplicaStore, replicatedRecordEmitter, replicatedStoreReconciler, conflictStore, rollbackUnmerge, droppedOriginRegistry, preferencesUnionReader, jevMemoryPicker, forwardCommitmentMutate, ordersBridge: _ordersBridge, sessionOwnershipRegistry, sendDrain: _sendDrain ?? undefined, isOwnerUnroutable: (m: string) => _isOwnerUnroutable?.(m) ?? false, claimTopicOwnershipOnSpawn: (topicId: number) => _claimOwnershipForAutonomousSpawn ? _claimOwnershipForAutonomousSpawn(topicId) : 'unwired', topicPinStore: _topicPinStore ?? undefined, topicPinSkewQuarantine: _topicPinSkewQuarantine ?? undefined, topicPinFoldView: _topicPinFoldView ?? undefined, ownershipReconciler: _ownershipReconciler ?? undefined, staleOwnerEngine: _staleOwnerEngine ?? undefined, duplicateReconciler: _duplicateReconciler ?? undefined, ownerDarkLadder: _ownerDarkLadder ?? undefined, spawnAdmission: _spawnAdmission ?? undefined, judgmentProvenance: _judgmentProvenance ?? undefined, leaseHandback: _leaseHandbackCtx ?? undefined, streamTicketStore: _streamTicketStore ?? undefined, poolStreamAllowRemoteInput: (config as { dashboard?: { poolStream?: { allowRemoteInput?: boolean } } }).dashboard?.poolStream?.allowRemoteInput ?? false, poolStreamConnector: _poolStreamConnector ?? undefined, secretSync: _secretSyncHandle ?? undefined, meshSelfId: _meshSelfId ?? undefined, resolveRouterUrl: _resolveRouterUrl ?? undefined, resolvePeerUrls: _resolvePeerUrls ?? undefined, meshSignedRead: _meshSignedRead ?? undefined, transcriptCopies: _transcriptCopies ?? undefined, transcriptCheckpointTick: _transcriptCheckpointTick ?? undefined, recordRopeResult: _recordRopeResult ?? undefined, guardRegistry, listPoolMachines: _listPoolMachines ?? undefined, deliverMandateToMachine: _deliverMandateToMachine ?? undefined, passkeyRevokeOutbox: _passkeyRevokeOutbox ? () => _passkeyRevokeOutbox! : undefined, passkeyPeerOnline: _passkeyPeerOnline, passkeyPoolReader: _passkeyPoolReader ? () => _passkeyPoolReader! : undefined, passkeyProofBrowser: async (profileDir: string) => { const { ChromeCdpReloginBrowser } = await import('../core/ChromeCdpReloginBrowser.js'); return new ChromeCdpReloginBrowser({ userDataDir: profileDir, passkeyMode: true, headless: true, launchTimeoutMs: 30_000, operationTimeoutMs: 20_000 }); }, poolLink: _poolLink ?? undefined, poolPollCache: _poolPollCache ?? undefined, sessionPoolE2EResultStore, proxyCoordinator, topicIntentStore, topicIntentArcCheck, usherSignalStore, intelligence: sharedIntelligence ?? undefined, telegramBridgeConfig, telegramBridge: telegramBridge ?? undefined, threadlineObservability, briefDeps, workingMemory, taskFlowRegistry, threadlineFlowBridge, sessionReaper, agentWorktreeReaper, diskSteward: _diskStewardRoutes, ownedRepos: _ownedRepoRoutes, ownerRecord: ownerRecordWiring.ownerRecordRouteDeps, workBoard: () => _workBoardRuntime, workBoardLate: _workBoardLate, externalHogSentinel, orphanedWorkSentinel, mcpProcessReaper, codexArmSessionSweeper, geminiLoopRunner, sleepController, agentActivityState, reapLog, resumeQueue, resumeDrainer, autonomousLivenessReconciler, getAutonomousLivenessReconciler: () => autonomousLivenessReconciler, chiefOfStaffLoop: _cosLoop ?? undefined, chiefOfStaffProtocol: _cosProtocol ?? undefined, projectAppsRuntime: () => _projectAppsRuntime, projectAppSandbox: () => _projectAppSandbox, projectAppCustom: () => _projectAppCustom, enforcedTerminationStatus: () => enforcedTerminationWatchdog?.guardStatus() ?? null, prHandLease: prHandLease ?? undefined, standDownRegistry: _standDownRegistry ?? undefined, standDownAudit: _standDownAudit ?? undefined, foldHolds: _foldHolds ?? undefined, contextBudgetSentinel: _contextBudgetSentinel ?? undefined, operatorStopRecorder: recordOperatorStop, stopAllRecorder: recordStopAll, sleepWakeDetector, unjustifiedStopGate, stopGateDb, stopNotifier, liveTestGate, liveTestGateMode, liveTestRunnerCtx, chunkBuilder: _chunkBuilder ?? undefined, h3Builder: _h3Builder ?? undefined, contextLayers: _contextLayers ?? undefined}); if (_pendingCompactionEvidence) featureEvidence.record('multiMachine.coherenceJournal.replication.compaction', _pendingCompactionEvidence);
 
     // ── Context budget Phase 2: the shadow fold runner (docs/specs/context-budget-layered-summaries.md §16 step 3) ──
     // Behind contextBudget.fold.shadow (dev-gated: live on a development agent, dark on the fleet),
@@ -38448,12 +39242,12 @@ export async function startServer(options: StartOptions): Promise<void> {
       },
     }) : null;
     if (identityAckPropagation) {
-      const identityAckTimer = setInterval(() => {
+      const identityAckTimer = setInterval(timedTick('server:identityAckTimer', () => {
         if (!identityMutationCoherenceAllowed) return;
         void identityAckPropagation.tick().catch((err) => {
           console.warn(`[identity-ack] scheduled propagation failed: ${err instanceof Error ? err.message : String(err)}`);
         });
-      }, 30_000);
+      }), 30_000);
       if (typeof identityAckTimer.unref === 'function') identityAckTimer.unref();
       if (identityMutationCoherenceAllowed) {
         void identityAckPropagation.tick().catch((err) => {
@@ -38533,12 +39327,12 @@ export async function startServer(options: StartOptions): Promise<void> {
         );
         await tickIdentityRootPropagation();
       };
-      const identityRootTimer = setInterval(() => {
+      const identityRootTimer = setInterval(timedTick('server:identityRootTimer', () => {
         if (!identityMutationCoherenceAllowed) return;
         void tickIdentityRootPropagation().catch((err) => {
           console.warn(`[identity-recovery-root] scheduled propagation failed: ${err instanceof Error ? err.message : String(err)}`);
         });
-      }, 30_000);
+      }), 30_000);
       if (typeof identityRootTimer.unref === 'function') identityRootTimer.unref();
       if (identityMutationCoherenceAllowed) {
         void reconcileIdentityRootPropagation().catch((err) => {
@@ -38831,11 +39625,11 @@ export async function startServer(options: StartOptions): Promise<void> {
       });
       guardRegistry.register('multiMachine.identityReannounce.identityDivergenceMonitor', () =>
         identityDivergenceMonitor.guardStatus(config.multiMachine?.identityReannounce?.dryRun !== false));
-      const identityDivergenceTimer = setInterval(() => {
+      const identityDivergenceTimer = setInterval(timedTick('server:identityDivergenceTimer', () => {
         void identityDivergenceMonitor.tick().catch((err) => {
           console.warn(`[identity-divergence] scheduled check failed: ${err instanceof Error ? err.message : String(err)}`);
         });
-      }, 120_000);
+      }), 120_000);
       if (typeof identityDivergenceTimer.unref === 'function') identityDivergenceTimer.unref();
       void identityDivergenceMonitor.tick().catch((err) => {
         console.warn(`[identity-divergence] boot check failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -38864,7 +39658,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       const ownId = cjOwnMachineId;
       const catchUp = (tries: number): void => {
         const outbox = _agentServerRef?.emailOutbox;
-        if (!outbox) { if (tries < 30) setTimeout(() => catchUp(tries + 1), 1000).unref?.(); return; }
+        if (!outbox) { if (tries < 30) setTimeout(timedTick('server:emailOutboxCatchUp', () => catchUp(tries + 1)), 1000).unref?.(); return; }
         try {
           const EMAIL_OUTBOX_STORE_KEY = 'emailOutbox';
           for (const rk of reader.listRecordKeys(EMAIL_OUTBOX_STORE_KEY)) {
@@ -39063,6 +39857,12 @@ export async function startServer(options: StartOptions): Promise<void> {
             },
             listTopicSessions: () => listConversationSessions(),
             readIdle: (sessionName) => {
+              // A Codex session has its own composer (CMT-3178): only an empty
+              // prompt showing the placeholder reads idle; a draft or a turn reads busy.
+              const running = sessionManager.listRunningSessions().find((x) => x.tmuxSession === sessionName);
+              if (running?.framework === CODEX_CLI_FRAMEWORK) {
+                return codexComposerIdleReading(sessionManager.captureCodexComposerFrame(sessionName));
+              }
               // FABLE three-valued idle read off the live pane (the §8 kill-time
               // re-confirm). null tail ⇒ unconfirmed; idle+empty-input ⇒
               // confirmed-idle; any other live content ⇒ busy (fail toward busy).
@@ -39327,9 +40127,9 @@ export async function startServer(options: StartOptions): Promise<void> {
         // §8(4): periodic tick — retries busy-aborted (deferred) respawns and
         // re-checks the §14 dry-run flip lever. Piggybacks no per-topic poller;
         // a single slow interval beside the reaper/watchdog cadence (~30s).
-        const tpOrchTickTimer = setInterval(() => {
+        const tpOrchTickTimer = setInterval(timedTick('server:tpOrchTickTimer', () => {
           try { _topicProfileOrchestrator?.tick(); } catch { /* @silent-fallback-ok: a tick fault is best-effort retry of deferred respawns — the next tick re-attempts; never throws from a timer (TOPIC-PROFILE-SPEC §8) */ }
-        }, 30_000);
+        }), 30_000);
         if (typeof tpOrchTickTimer.unref === 'function') tpOrchTickTimer.unref();
         console.log(pc.dim('  [topic-profile] §8 orchestrator wired'));
       } catch (err) {
@@ -39552,7 +40352,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         } finally { stuckRecoveryRunning = false; }
       };
       void runStuckRecovery(); // boot: re-run anything a prior crash left mid-turn
-      const stuckTimer = setInterval(() => { void runStuckRecovery(); }, Math.max(30_000, seamlessness.maxProcessingMs));
+      const stuckTimer = setInterval(timedTick('server:stuckTimer', () => { void runStuckRecovery(); }), Math.max(30_000, seamlessness.maxProcessingMs));
       if (stuckTimer.unref) stuckTimer.unref();
       console.log(pc.dim('  Stuck-message recovery active (no-loss half, spec §8 G3a)'));
     }
@@ -39594,10 +40394,10 @@ export async function startServer(options: StartOptions): Promise<void> {
         maxOpen: nsCfg?.maxOpen,
       });
       if (nsEnabled) {
-        const nsSweepTimer = setInterval(() => {
+        const nsSweepTimer = setInterval(timedTick('server:nsSweepTimer', () => {
           try { degradationReporter.sweepOpenDegradations(); }
           catch { /* @silent-fallback-ok: the never-silent sweep is best-effort level-triggered housekeeping; a single failed tick must not stall the timer (the next tick re-sweeps the same open map). */ }
-        }, 60_000);
+        }), 60_000);
         nsSweepTimer.unref?.();
       }
     }
@@ -39652,12 +40452,12 @@ export async function startServer(options: StartOptions): Promise<void> {
     // Periodic housekeeping — calls orphaned cleanup methods every 6 hours.
     // These methods exist on their respective classes but were never scheduled.
     const HOUSEKEEPING_INTERVAL_MS = 6 * 60 * 60 * 1000;
-    setInterval(() => {
+    setInterval(timedTick('server:housekeeping6h', () => {
       try { triageOrchestrator?.cleanup(); } catch { /* best-effort */ }
       try { sessionRecovery?.cleanup(); } catch { /* best-effort */ }
       try { messageStore?.cleanup(); } catch { /* best-effort */ }
       console.log('[Housekeeping] Periodic cleanup completed');
-    }, HOUSEKEEPING_INTERVAL_MS);
+    }), HOUSEKEEPING_INTERVAL_MS);
 
     // Start tunnel AFTER server is listening.
     //
@@ -39783,6 +40583,9 @@ export async function startServer(options: StartOptions): Promise<void> {
     // This is a non-negotiable requirement — the user must always be able to reach their agent remotely.
     // If autostart isn't installed, install it silently. If it uses the old /bin/bash entry point
     // (vulnerable to macOS TCC/FDA restrictions), regenerate it with the node + JS wrapper.
+    // Its own async function so its branches stay out of the startup function's flow chain, which is at the
+    // compiler's limit (TS2563). Nothing here returns early and nothing it declares escapes.
+    await (async () => {
     try {
       const hasTelegramConfigured = (config.messaging ?? []).some(
         (m) => m.type === 'telegram' && (m as { enabled?: boolean }).enabled !== false,
@@ -39863,6 +40666,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       // @silent-fallback-ok — auto-start non-critical
       console.error(`  Auto-start check failed: ${err instanceof Error ? err.message : err}`);
     }
+    })();
 
     // Upgrade guide delivery — silent approach.
     // The pending guide file is preserved at .instar/state/pending-upgrade-guide.md
@@ -39902,6 +40706,14 @@ export async function startServer(options: StartOptions): Promise<void> {
         process.exit(1);
       }
       _shuttingDown = true;
+      // No startup-death restart may fire during teardown.
+      try { _startupDeathRestart?.dispose(); } catch { /* @silent-fallback-ok — teardown continues */ }
+      // D3: mark the revival queue's late build closing first, so a step whose
+      // import settles during teardown starts nothing and registers nothing.
+      try { resumeQueueLateInit?.close(); } catch { /* @silent-fallback-ok — teardown continues */ }
+      // A planned stop must not count as a job failure: no new job starts, and a
+      // script run cut from here on is not added to the job's failure streak.
+      try { scheduler?.noteStopping(); } catch { /* @silent-fallback-ok: only the failure count is at stake */ }
       if (_rolloutReconcileTimer) { clearInterval(_rolloutReconcileTimer); _rolloutReconcileTimer = null; }
       const rolloutStop = featureRolloutReconciler.stop(); // marks stopped/aborts without awaiting before the deadline
       // planned-restart-keeps-lead §1 step 5 — the one synchronous action before anything else: stamp
@@ -39930,6 +40742,8 @@ export async function startServer(options: StartOptions): Promise<void> {
           process.exit(1);
         },
       });
+      shutdownStep = 'journal-meta'; // bounded close of the peer meta writes; never throws (JournalSyncApplier.closeForShutdown)
+      await journalSyncApplier?.closeForShutdown(3000);
       shutdownStep = 'feature-rollout';
       await rolloutStop;
       shutdownStep = 'telegram-origin';
@@ -40117,7 +40931,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     restartWatcher.on('restartDetected', shutdown);
     // The normal shutdown owner is installed before observations can launch Git.
     runRolloutReconcile();
-    _rolloutReconcileTimer = setInterval(runRolloutReconcile, 6 * 60 * 60 * 1000);
+    _rolloutReconcileTimer = setInterval(timedTick('server:runRolloutReconcile', runRolloutReconcile), 6 * 60 * 60 * 1000);
     _rolloutReconcileTimer.unref?.();
 
 
@@ -40127,7 +40941,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     // autostart (locked, idempotent), and exits through graceful shutdown. A
     // quarantined teardown is honoured by the NEXT start (startup decision
     // 'idle'), which is the single outcome handler.
-    const throwawayExpiryTimer = setInterval(() => {
+    const throwawayExpiryTimer = setInterval(timedTick('server:throwawayExpiryTimer', () => {
       try {
         const check = checkThrowawayExpiry(config.projectName, config.projectDir);
         if (!check.expired) return;
@@ -40141,7 +40955,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       } catch (err) {
         console.error(`[throwaway-expiry] check failed: ${err instanceof Error ? err.message : String(err)}`);
       }
-    }, 5 * 60 * 1000);
+    }), 5 * 60 * 1000);
     throwawayExpiryTimer.unref?.();
   } else {
     // Run in tmux background session
@@ -40289,13 +41103,20 @@ export async function restartServer(options: { dir?: string }): Promise<void> {
       const uid = process.getuid?.() ?? 501;
       console.log(`  Restarting via launchd (${label})...`);
 
+      const target = `gui/${uid}/${label}`;
+      const poll = { pollMs: 500, sleep: defaultSleep };
+
       // Bootout the service (stops process + unloads)
       try {
-        execFileSync('launchctl', ['bootout', `gui/${uid}/${label}`], { stdio: 'ignore' });
+        execFileSync('launchctl', ['bootout', target], { stdio: 'ignore' });
       } catch { /* @silent-fallback-ok — may not be loaded */ }
 
-      // Wait for process to die
-      await new Promise(r => setTimeout(r, 1000));
+      // Wait until the old job is really gone. A bootstrap while the old lifeline is
+      // still shutting down can leave the job loaded but never started (2026-12-11,
+      // Mini: down ~8 min after a restart that printed success).
+      if (!(await waitForBootoutComplete(defaultLaunchctl, target, { timeoutMs: 30_000, ...poll }))) {
+        console.log(pc.yellow(`  ${label} was still unloading after 30 s; continuing`));
+      }
 
       // The lifeline runs the server in its own tmux session, which outlives the
       // lifeline. Stop it too, or the new lifeline adopts the old server and this
@@ -40303,17 +41124,30 @@ export async function restartServer(options: { dir?: string }): Promise<void> {
       await stopServerSessionIfPresent(options);
 
       // Bootstrap it back (loads + starts)
+      let loaded = false;
       try {
         execFileSync('launchctl', ['bootstrap', `gui/${uid}`, plistPath], { stdio: 'pipe' });
-        console.log(pc.green(`  Server restarted via launchd (${label})`));
+        loaded = true;
       } catch (err) {
         // If bootstrap fails (already loaded), try kickstart
         try {
-          execFileSync('launchctl', ['kickstart', '-k', `gui/${uid}/${label}`], { stdio: 'pipe' });
-          console.log(pc.green(`  Server restarted via launchd kickstart (${label})`));
+          execFileSync('launchctl', ['kickstart', '-k', target], { stdio: 'pipe' });
+          loaded = true;
         } catch { /* @silent-fallback-ok — logs manual instructions below */
           console.log(pc.red(`  Failed to restart via launchd: ${err instanceof Error ? err.message : err}`));
-          console.log(pc.yellow(`  Try manually: launchctl bootout gui/${uid}/${label} && launchctl bootstrap gui/${uid} ${plistPath}`));
+          console.log(pc.yellow(`  Try manually: launchctl bootout ${target} && launchctl bootstrap gui/${uid} ${plistPath}`));
+          process.exitCode = 1;
+        }
+      }
+      if (loaded) {
+        // Loaded is not running: look before claiming success.
+        const started = await confirmLaunchdRunning(defaultLaunchctl, target, { timeoutMs: 15_000, ...poll });
+        if (started.running) {
+          console.log(pc.green(`  Server restarted via launchd (${label}, pid ${started.pid}${started.kicked ? ', started with a kickstart' : ''})`));
+        } else {
+          console.log(pc.red(`  ${label} is loaded but not running, even after a kickstart: the server did not start.`));
+          console.log(pc.yellow(`  Check: launchctl print ${target}`));
+          process.exitCode = 1;
         }
       }
       return;

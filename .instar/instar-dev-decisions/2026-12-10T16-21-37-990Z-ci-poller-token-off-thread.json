@@ -1,0 +1,65 @@
+{
+  "ts": "2026-12-10T16:21:37.990Z",
+  "slug": "ci-poller-token-off-thread",
+  "headCommit": "8976aa90c7ed76977ee7af6a6fbc415471d48913",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 116,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/monitoring/CiFailurePoller.ts"
+    ],
+    "addedLines": 110,
+    "deletedLines": 6
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Tier 1 under the one-review rule (Justin 2026-12-08, KISS). Ladder Compass car 7, rung 2 (Chief 60f50521): the CI failure poller blocked the Studio server 1.1-1.6 s per tick via the synchronous vault/keychain token read before its async gh call. Fix confined to CiFailurePoller.ts plus its unit test: token read in a bounded async child, token only over stdout. Non-author CONCUR recorded in the side-effects note.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-10T15-53-46-626Z-ci-poller-token-off-thread-571b06f9.json",
+      "hash": "63c8a4a8bb84b4374bd9f7339a0e33dba99d963d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/ci-poller-token-off-thread.md",
+      "hash": "293a87e528df231534090b098f818068be6ae2b9",
+      "stagedHash": "293a87e528df231534090b098f818068be6ae2b9"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 686
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/monitoring/CiFailurePoller.ts",
+        "added": 110,
+        "deleted": 6,
+        "baseBlob": "0cd3a17f815f44f9b233f8b5a20c76a1c579750f",
+        "stagedBlob": "a98a2f829111d46a3d99c58331b8de1e844e09c1"
+      }
+    ]
+  }
+}

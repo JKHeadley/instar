@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "feedback-execute-inbox-wait",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-12T11:06:34.000Z",
+  "artifactPath": "upgrades/side-effects/feedback-execute-inbox-wait.md",
+  "sideEffectsPath": "upgrades/side-effects/feedback-execute-inbox-wait.md",
+  "artifactSha256": "bfafec340235556f0616125bd661ee03899f54a6156e226755dcde2ab4561afe",
+  "coveredFiles": [
+    "tests/e2e/feedback-execute-lifecycle.test.ts",
+    "tests/helpers/feedbackConsumerPromotion.ts",
+    "upgrades/next/feedback-execute-inbox-wait.md",
+    "upgrades/side-effects/feedback-execute-inbox-wait.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test-only lost-pass car (Chief): feedback-execute lifecycle inbox wait. Reviewer Echo, non-author of helper h17's build.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "test-only change; no src file, timer, retry or action is added"
+  }
+}

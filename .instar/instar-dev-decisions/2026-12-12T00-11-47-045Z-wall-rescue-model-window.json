@@ -1,0 +1,90 @@
+{
+  "ts": "2026-12-12T00:11:47.045Z",
+  "slug": "wall-rescue-model-window",
+  "headCommit": "f1a451954ed08731010ce14d4b3779e6f00d7926",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 41,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/UsageWallRescue.ts"
+    ],
+    "addedLines": 33,
+    "deletedLines": 8
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Corrects the input to an existing bounded move (10-min per-session interval, 12 moves/hour cap); no new restart, retry, spawn or notify path."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Tier 1, rung 4 ladder car: on 11 Dec 2026 a long-running Fable session stopped at its Fable limit for about 18 minutes; the wall rescue saw it twice and refused both as source-not-walled because corroborate() counted only the 5-hour and weekly windows (weekly 82%, fable 100%); it was moved by hand and would otherwise have waited about 22 h. Change: corroborate and its reset helper count the measured Fable window only for a session whose model classifies as Fable; every other input gives the old answer, so a Sonnet or Opus session is never moved for a Fable wall. Adds a reason to move, never a reason to hold. Known gap kept as a follow-up: target selection still ignores the Fable window (bounded by the 10-min check interval and 12 moves/hour cap). Unit tests on both sides. Non-author CONCUR. Rebuilt on main f1a45195 with a real account name replaced by neutral wording and test ids. No credential.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-11T23-52-03-364Z-wall-rescue-model-window-02d404c9.json",
+      "hash": "4f76efcf152405598ef2fe919864e3d9dfe1d0fd",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/wall-rescue-model-window.md",
+      "hash": "5bc5355a91171f2a80d9308ad8c01d2befecc410",
+      "stagedHash": "5bc5355a91171f2a80d9308ad8c01d2befecc410"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 87
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 435
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 282
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 193
+      },
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 1012
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 138
+      },
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 109
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 923
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/UsageWallRescue.ts",
+        "added": 33,
+        "deleted": 8,
+        "baseBlob": "63e5f20ac47eb7b7afb85c157f43a3dc65544c61",
+        "stagedBlob": "4b64f854cda234745a6d1c47d39971c27b38abbc"
+      }
+    ]
+  }
+}

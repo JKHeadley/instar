@@ -1,0 +1,30 @@
+{
+  "version": 2,
+  "slug": "swap-route-force",
+  "sessionId": "53a46c00-0e90-438e-bb03-ae4a75145a3f",
+  "timestamp": "2026-12-12T10:24:59.263Z",
+  "artifactPath": "upgrades/side-effects/swap-route-force.md",
+  "artifactSha256": "d85ed3dbefaadd692bed53ab262be96a0b297dad5b5cfbd5606da4cb775b5a26",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/QuotaAwareScheduler.ts",
+    "src/core/SwapLedger.ts",
+    "src/server/routes.ts",
+    "tests/integration/subscription-pool-swap-target.test.ts",
+    "tests/unit/quota-swap-repair-force.test.ts",
+    "upgrades/next/swap-route-force.md",
+    "upgrades/side-effects/swap-route-force.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Route force for an operator swap to a named account; overrides the busy gate only, never the rate guard",
+  "sideEffectsPath": "upgrades/side-effects/swap-route-force.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "eli16Path": "upgrades/next/swap-route-force.md",
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "the swap route takes force once per operator call and passes it to one swap, no loop or retry"
+  }
+}

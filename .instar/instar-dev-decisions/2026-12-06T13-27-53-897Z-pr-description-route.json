@@ -1,0 +1,259 @@
+{
+  "ts": "2026-12-06T13:27:53.897Z",
+  "slug": "pr-description-route",
+  "headCommit": "0831cc66ed2cb3a41e69401dfcb2d4ff2ae30afb",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new route (router.<verb>() added",
+    "new capability: new exported class / subsystem added",
+    "new capability: new config key added"
+  ],
+  "belowFloor": false,
+  "files": 18,
+  "loc": 2495,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/init.ts",
+      "src/commands/server.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/prDescriptionGuard.ts",
+      "src/core/trustJourney/AccountPathService.ts",
+      "src/core/trustJourney/TrustJourneyRuntime.ts",
+      "src/core/trustJourney/TrustJourneyStore.ts",
+      "src/core/trustJourney/prDescriptionDiff.ts",
+      "src/core/trustJourney/prDescriptionReadback.ts",
+      "src/core/trustJourney/prDescriptionReadiness.ts",
+      "src/data/awareness/pr-description-route.md",
+      "src/data/feature-ladders.json",
+      "src/monitoring/DegradationReporter.ts",
+      "src/monitoring/guardManifest.ts",
+      "src/server/ownerNeedsSources.ts",
+      "src/server/routes.ts",
+      "src/templates/hooks/dangerous-command-guard.sh",
+      "src/testing/selfActionRegistry.ts"
+    ],
+    "addedLines": 2440,
+    "deletedLines": 55
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/self-action-convergence.test.ts",
+      "howCaught": "pr-description-readback: count-bounded, steady state 0 per dispatch once its record is written; brake is the durable dispatch time (a failed read at or past 30 min is final), one read per pass, retries capped at 6; measured 9 actions, 61 with a restart every pass. pr-description-readiness: eternal sentinel, one degradation report per 30 min while not ready, brake degradeReportDue against the persisted last report, settles when the guard switch goes off or the route is ready. pr-description-readiness-heartbeat: eternal sentinel, one record per 6 h, brake readinessRecordDue against the durable journal time, stops when the switch is off or the lease is lost."
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "New owner-approval card kind, a new route, a new shell guard and a trust-journal reader version raise (to 3, after #4224 took 2); all switched off; spec converged at the six-round cap; independent second-pass review concurred on v4, v5 and the v6 merge onto main.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-06T13-27-15-045Z-pr-description-route-08cb1377.json",
+      "hash": "3c985e3ba13fd3f9a082a5a4b9c678f69a636106",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/pr-description-route.md",
+      "hash": "7773dcf1e8f5b514e6e621d38390de0f52e249c9",
+      "stagedHash": "7773dcf1e8f5b514e6e621d38390de0f52e249c9"
+    },
+    "spec": {
+      "path": "docs/specs/pr-description-route.md",
+      "hash": "fdc56cc9620aa029d7e671c2a1984a4c61802054",
+      "stagedHash": "fdc56cc9620aa029d7e671c2a1984a4c61802054",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/pr-description-route-convergence.md",
+        "stagedHash": "a2af29987bf842d4db92e5ea6fbdec3a2cdc39ed"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 1126
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 846
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 774
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 853
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 697
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 1435
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 664
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 1857
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 631
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 458
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 87
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 2588
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/init.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "3179da04fcb1e9394009ef9c70a3d80ec60d694a",
+        "stagedBlob": "ae5c4952a0ab3d28da694f0979c27c4b022528e0"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 103,
+        "deleted": 0,
+        "baseBlob": "9bf6518f34e78f9012dd5d8e8d58b2b866ca4ee8",
+        "stagedBlob": "fad967b24100f37df278bfc0177d519caf1ac3a5"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "6a291f9ee42ff035812988a0268f9df52d79b3f5",
+        "stagedBlob": "c50eca3609b1a573a7e424ed4f4950510cc87a7e"
+      },
+      {
+        "path": "src/core/prDescriptionGuard.ts",
+        "added": 418,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "f71462512daadc8d96eb2f774056b6ba2dfc0a47"
+      },
+      {
+        "path": "src/core/trustJourney/AccountPathService.ts",
+        "added": 7,
+        "deleted": 1,
+        "baseBlob": "ed69f26826021276ab17d9dd7fd81a2afffa8d2b",
+        "stagedBlob": "6fdaf83cc4c5c8e2d6e9494a11050e9cf338e5e8"
+      },
+      {
+        "path": "src/core/trustJourney/TrustJourneyRuntime.ts",
+        "added": 227,
+        "deleted": 45,
+        "baseBlob": "7e737761118649789478135aba119c1da9eb8445",
+        "stagedBlob": "1bd1ea2d3ed22e02a981c93e2b118d59ecea55cf"
+      },
+      {
+        "path": "src/core/trustJourney/TrustJourneyStore.ts",
+        "added": 187,
+        "deleted": 5,
+        "baseBlob": "33e99c49f284095e4666b23b39ea7741249f7597",
+        "stagedBlob": "6a439815874855bf799f47f8217baf0c1f2a0608"
+      },
+      {
+        "path": "src/core/trustJourney/prDescriptionDiff.ts",
+        "added": 378,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "da65adef91b37ef4c84b453ef0223a13bdca9eaf"
+      },
+      {
+        "path": "src/core/trustJourney/prDescriptionReadback.ts",
+        "added": 346,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "7c7fb8bc2b1af4dd69459d651f4b8795ad7f9e79"
+      },
+      {
+        "path": "src/core/trustJourney/prDescriptionReadiness.ts",
+        "added": 154,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "29931e190829d81d166f0036754848bfdc45a34f"
+      },
+      {
+        "path": "src/data/awareness/pr-description-route.md",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "56ce022518e3f030cad36fc174c507a5ff79da5c"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "0cf683d7a0291c0cab27df97046b2a458e6010d3",
+        "stagedBlob": "47ac58cd3aa14f325cf4d601fb42ce10cdd5e406"
+      },
+      {
+        "path": "src/monitoring/DegradationReporter.ts",
+        "added": 17,
+        "deleted": 0,
+        "baseBlob": "68198f439ec4853387f163f0ebdd1d28c46b8614",
+        "stagedBlob": "88d7f429da05cf8b571d8e5699f5c0b5105350c3"
+      },
+      {
+        "path": "src/monitoring/guardManifest.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "472e01a53a648b83a8352bf2cd9b65472b918c23",
+        "stagedBlob": "6815609f8c91be5a245c641d6988ca1ca215a046"
+      },
+      {
+        "path": "src/server/ownerNeedsSources.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "5f6323a53f35eb1b7756f30c01e0a4fc6d3aa32b",
+        "stagedBlob": "1b7cc71d1e33542b8bf0385aca277ab99efc8f13"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 52,
+        "deleted": 2,
+        "baseBlob": "aeecab8ee412152fdfd2fef879072335c185bb6e",
+        "stagedBlob": "bcb296a17dfb997bda04be299afcb7b33644bd03"
+      },
+      {
+        "path": "src/templates/hooks/dangerous-command-guard.sh",
+        "added": 399,
+        "deleted": 0,
+        "baseBlob": "1c247871396db29036a8e623c63ba16fa304c9d7",
+        "stagedBlob": "b169b72e797f811f037d4284f5dd969697cb6c5a"
+      },
+      {
+        "path": "src/testing/selfActionRegistry.ts",
+        "added": 136,
+        "deleted": 0,
+        "baseBlob": "0db46c97bc31d3b530e6c70071e72488a95d6af5",
+        "stagedBlob": "c500752194a2139cccda882d76b9ca15135360e8"
+      }
+    ]
+  }
+}

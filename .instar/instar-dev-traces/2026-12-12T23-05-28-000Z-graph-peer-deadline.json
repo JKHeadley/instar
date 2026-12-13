@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "slug": "graph-peer-deadline",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-12T23:05:28.000Z",
+  "artifactPath": "upgrades/side-effects/graph-peer-deadline.md",
+  "sideEffectsPath": "upgrades/side-effects/graph-peer-deadline.md",
+  "artifactSha256": "25852ff2f6c3ea37fc8c434e0e2a680ab1a297eff29ae23a85b6ef24ed5565c9",
+  "coveredFiles": [
+    "src/server/ConversationGraphReplicationRuntime.ts",
+    "src/server/ConversationGraphDefault.ts",
+    "tests/helpers/conversation-graph-runtime.ts",
+    "tests/integration/graph-peer-replay-coalesce.test.ts",
+    "upgrades/next/graph-peer-deadline.md",
+    "upgrades/side-effects/graph-peer-deadline.md",
+    "tests/integration/passkey-cold-proof-fixture.test.ts",
+    "tests/integration/conversation-groups-phone.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Graph replication peer-call deadline becomes an option; production keeps 5 s, the shared test fixture uses 30 s.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "fixed-deadline-under-load",
+    "closure": "closed",
+    "reason": "every graph-fixture peer call takes the fixture deadline; tests of the production deadline pass it explicitly"
+  }
+}

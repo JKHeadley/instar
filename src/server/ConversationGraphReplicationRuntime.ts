@@ -1,3 +1,5 @@
+import { transportFailureClass } from '../core/transportFailureClass.js';
+import { fetchGraphInventoryStart, isGraphInventoryStart } from '../core/graphInventoryFetch.js';
 import {GraphSourceCapacityLedger,type GraphSourceCapacityPolicy} from '../core/GraphSourceCapacityLedger.js';
 import {isPeerUrlAllowedForCredentials} from './peerUrlGuard.js';
 import {assertGraphLocalPath,ensureGraphLocalDirectory} from '../core/GraphLocalFiles.js';
@@ -87,7 +89,12 @@ export interface ConversationGraphReplicationRuntimeOptions {
  droppedOrigins:DroppedOriginRegistry;conflictStore:ConflictStore;
  /** The operator's extra https host suffixes for credential-bearing peer calls (multiMachine.peerUrlAllowlist), read per call. */
  peerUrlAllowlist?():readonly string[]|undefined;
+ /** Per-address deadline for one peer call. Production leaves it unset (GRAPH_PEER_REQUEST_TIMEOUT_MS); a test fixture whose
+  * peers run in the same loaded process sets a longer one, so a busy machine does not read as an unavailable peer. */
+ peerRequestTimeoutMs?:number;
 }
+/** The per-address peer-call deadline in production. */
+export const GRAPH_PEER_REQUEST_TIMEOUT_MS=5000;
 function key(value:string):crypto.KeyObject{return value.includes('BEGIN PUBLIC KEY')?crypto.createPublicKey(value):crypto.createPublicKey({key:Buffer.from(value,'base64'),format:'der',type:'spki'});}
 function sameKey(a:string,b:string):boolean{try{return key(a).export({format:'der',type:'spki'}).equals(key(b).export({format:'der',type:'spki'}));}catch{/* @silent-fallback-ok: invalid public-key encoding is a failed identity equality predicate, never a replacement identity. */return false;}}
 
@@ -755,15 +762,24 @@ export class ConversationGraphReplicationRuntime {
   const value={v:1 as const,agentId:this.config.agentId,membershipHash:canonicalHash(this.config.membership),sender:this.machineId,target:machineId,
    action,requestId:crypto.randomBytes(16).toString('hex'),issuedAt:new Date().toISOString(),body:wireBody};
   const request={...value,signature:signGraphRecord(REQUEST_DOMAIN,value,this.signingKey)};const member=this.config.membership.members.find(row=>row.machineId===machineId)!;
-  for(const endpoint of endpoints){try{if(!isPeerUrlAllowedForCredentials({url:endpoint.url,kind:endpoint.kind},this.options.peerUrlAllowlist?.()).ok)continue;const url=new URL(endpoint.url);if(url.username||url.password||url.search||url.hash)continue;
-    const response=await fetch(new URL(PREFIX+'/replicate',url.origin),{method:'POST',headers:{Authorization:`Bearer ${this.config.peerBearerToken}`,'Content-Type':'application/json'},
-     body:canonicalJson(request),signal:AbortSignal.timeout(5000),redirect:'error'});if(!response.ok)continue;
+  let lastFailure:string|null=null;
+  const custody=action==='custody'?body as {method:string;path:string}:null;
+  const inventoryStart=!!custody&&isGraphInventoryStart(custody.method,custody.path);const send=inventoryStart?fetchGraphInventoryStart:fetch;
+  // An inventory start allocates a snapshot slot: once it has been sent to one endpoint, a drop or non-OK answer is final
+  // (the slot may already be taken). Endpoints skipped before sending do not count; other actions keep their failover.
+  let dispatched=false;
+  for(const endpoint of endpoints){if(inventoryStart&&dispatched)break;try{if(!isPeerUrlAllowedForCredentials({url:endpoint.url,kind:endpoint.kind},this.options.peerUrlAllowlist?.()).ok)continue;const url=new URL(endpoint.url);if(url.username||url.password||url.search||url.hash)continue;
+    dispatched=true;const response=await send(new URL(PREFIX+'/replicate',url.origin),{method:'POST',headers:{Authorization:`Bearer ${this.config.peerBearerToken}`,'Content-Type':'application/json'},
+     body:canonicalJson(request),signal:AbortSignal.timeout(this.options.peerRequestTimeoutMs??GRAPH_PEER_REQUEST_TIMEOUT_MS),redirect:'error'});if(!response.ok)continue;
     const reader=response.body?.getReader();if(!reader)continue;let total=0;const chunks:Uint8Array[]=[];for(;;){const next=await reader.read();if(next.done)break;total+=next.value.byteLength;if(total>MAX_BYTES){await reader.cancel();throw new Error('graph-peer-response-too-large');}chunks.push(next.value);}
     const result=JSON.parse(Buffer.concat(chunks).toString('utf8')) as PeerResponse;
     if(!exactFields(result,['v','agentId','sender','target','requestHash','body','signature'])||result.v!==1||result.agentId!==this.config.agentId||result.sender!==machineId||result.target!==this.machineId
       ||result.requestHash!==canonicalHash(request)||!verifyGraphRecord(RESPONSE_DOMAIN,unsigned(result),result.signature,member.signingPublicKey))throw new Error('graph-peer-response-invalid');return result.body;
-   }catch{/* @silent-fallback-ok: retry only installed-registry resolver candidates; no failed transport grants authority. */}}
-  throw new Error('graph-peer-unavailable');
+   }catch(error){/* @silent-fallback-ok: retry only installed-registry resolver candidates; no failed transport grants authority. */
+    // Keep a fixed label for the last thrown failure, so the error says timeout, reset, refusal or a bad answer (never the error's
+    // text). A peer that only answered non-OK, or no allowed endpoint, still gives the plain code.
+    lastFailure=error instanceof Error&&/^graph-[a-z-]+$/.test(error.message)?'invalid-response':transportFailureClass(error);}}
+  throw new Error(lastFailure?`graph-peer-unavailable-${lastFailure}`:'graph-peer-unavailable');
  }
  private async hydratePeerRecord(raw:unknown,sender:string):Promise<ConversationGraphReplicationRecord>{
   const record=raw as ConversationGraphReplicationRecord;const reference=record?.materialization as unknown;

@@ -73,8 +73,10 @@ export interface TriageCallResult {
  * stays valid so an authority the operator already approved keeps working until
  * they approve the replacement. The call is still pinned to the exact id in the
  * record (strictModelPin + the resolved-model check below).
+ * gpt-6.3-astra joined 2026-12-11 when the capable tier moved to it; the two
+ * older ids stay valid for the same reason.
  */
-export const TRIAGE_AUTHORITY_MODEL_FAMILIES: ReadonlySet<string> = new Set(['gpt-6.2-astra', 'gpt-6-astra']);
+export const TRIAGE_AUTHORITY_MODEL_FAMILIES: ReadonlySet<string> = new Set(['gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6-astra']);
 
 export class FeedbackTriageArbiter {
   constructor(private readonly intelligence: IntelligenceProvider) {}

@@ -115,6 +115,7 @@ import {
   parseCpuTime,
   type TestRunnerProgress,
 } from './testRunnerProgress.js';
+import { ACTIVE_TREE_MAX_MS, DescendantSpawnTracker, descendantPids } from './processTreeActivity.js';
 
 export const WATCHDOG_STUCK_JUDGE_PROMPT_ID = 'watchdog-stuck-judge-v1';
 
@@ -242,7 +243,7 @@ export interface InterventionEvent {
 
 export interface ProtectedWaitEvidence {
   protected: boolean;
-  reason?: 'safe-merge-wait' | 'github-run-watch' | 'bounded-wait-output' | 'test-runner' | 'test-runner-ancestor' | 'timed-sleep' | 'poll-loop-sleep';
+  reason?: 'safe-merge-wait' | 'github-run-watch' | 'bounded-wait-output' | 'test-runner' | 'test-runner-ancestor' | 'timed-sleep' | 'poll-loop-sleep' | 'declared-long-run';
   /**
    * True when the wall-clock floor had already expired and protection was held
    * open only because the subtree's CPU time was still advancing. Surfaced so
@@ -659,6 +660,35 @@ export function classifyProtectedWait(
   return { protected: false };
 }
 
+/** Upper bound on a command's own long-run declaration. Past it the normal rules apply. */
+export const MAX_DECLARED_LONG_RUN_MS = 6 * 60 * 60 * 1000;
+
+/**
+ * A process whose start is this close to its declaring parent's start is the command the
+ * declaration prefixes (`INSTAR_LONG_RUN=240 bash watch.sh`: the env prefix shows only in the
+ * parent shell's argv, never in `bash watch.sh`'s). Anything it starts later is judged normally.
+ */
+export const DECLARED_LONG_RUN_START_SLACK_MS = 5_000;
+
+/**
+ * A command may declare that it is meant to run long with the whitespace-delimited token
+ * `INSTAR_LONG_RUN=<minutes>` anywhere in its command line (typically an env-assignment prefix,
+ * which `ps` shows inside the argv of the shell that runs it, possibly after a quote). Returns the
+ * honoured bound in ms, min(declared, MAX_DECLARED_LONG_RUN_MS), or null when there is no valid
+ * positive-integer declaration.
+ */
+export function declaredLongRunMs(command: string): number | null {
+  const minutes = declaredLongRunMinutes(command);
+  return minutes === null ? null : Math.min(minutes * 60_000, MAX_DECLARED_LONG_RUN_MS);
+}
+
+/** The declared minutes before the cap, or null (see declaredLongRunMs). */
+function declaredLongRunMinutes(command: string): number | null {
+  const m = /(?:^|[\s'"])INSTAR_LONG_RUN=(\d+)(?=$|[\s'";&|)])/.exec(command);
+  const minutes = m ? Number(m[1]) : NaN;
+  return Number.isFinite(minutes) && minutes > 0 ? minutes : null;
+}
+
 /** Aggregated watchdog stats for telemetry */
 export interface WatchdogStats {
   interventionsTotal: number;
@@ -796,6 +826,8 @@ export class SessionWatchdog extends EventEmitter {
   private undecidedPids = new Set<number>();
   /** PID -> when a timed sleep was last seen below it (poll-loop evidence; pruned when the PID exits). */
   private timedSleepSeenAt = new Map<number, number>();
+  /** PID -> whether its INSTAR_LONG_RUN bound has been logged as passed (first sighting logs once; pruned when the PID exits). */
+  private declaredLongRunSeen = new Map<number, { passedLogged: boolean }>();
   /**
    * Git HTTPS helper PID -> when a pre-push hook was last seen beside it, and
    * that hook's CPU verdict. Recording only (GitTransportContext); pruned when
@@ -807,6 +839,10 @@ export class SessionWatchdog extends EventEmitter {
    * past its wall-clock floor, so an ordinary suite never touches it.
    */
   private readonly testRunnerProgress = new TestRunnerProgressTracker();
+  /** Activity evidence for the active-tree rule: its own CPU tracker, so test-runner progress samples stay as they were. */
+  private readonly treeCpu = new TestRunnerProgressTracker();
+  private readonly treeSpawns = new DescendantSpawnTracker();
+  private readonly activeTreeLogged = new Set<number>();
 
   /** Counter for LLM gate overrides (said "legitimate") — for telemetry */
   private llmGateOverrides = 0;
@@ -1034,8 +1070,12 @@ export class SessionWatchdog extends EventEmitter {
     const protectedSubtrees = new Set<number>();
     const pushWaits = this.activePushWaits(children);
     const observedAt = Date.now();
+    // Observed for every child on every poll, so the comparison is ready by the time a command crosses the threshold.
+    const treeActive = new Set<number>();
     for (const c of children) {
       if (hasTimedSleepDescendant(descendantCommands(children, c.pid))) this.timedSleepSeenAt.set(c.pid, observedAt);
+      const spawned = this.treeSpawns.observe(c.pid, descendantPids(children, c.pid), observedAt);
+      if (spawned || this.treeCpu.observe(c.pid, subtreeCpuMs(children, c.pid), observedAt) === 'progressed') treeActive.add(c.pid);
     }
     for (const c of children) {
       if (pushWaits.has(c.pid)) continue;
@@ -1069,6 +1109,10 @@ export class SessionWatchdog extends EventEmitter {
       if (this.isExcluded(c.command)) continue;
       if (this.temporaryExclusions.has(c.pid)) continue;
       if (this.undecidedPids.has(c.pid) && !this.hardCeilingExceeded(c.elapsedMs)) continue;
+      // A command that declared itself long-running (INSTAR_LONG_RUN=<minutes>, capped at 6 h) is
+      // skipped here like a sleeping poll loop: the search goes on, and its later children are judged.
+      // Logged once when first seen and once when its bound passes (inside the helper), not per poll.
+      if (this.withinDeclaredLongRun(tmuxSession, c, children)) continue;
       // Stdin consumers (tail, grep, sort...) get a much longer grace
       // period. They're typically part of a pipeline where the producer
       // is the real work, and the 3-minute default threshold is too
@@ -1095,6 +1139,17 @@ export class SessionWatchdog extends EventEmitter {
           seenAt !== undefined ? observedAt - seenAt : undefined);
         if (pollLoop.protected && pollLoop.reason === 'poll-loop-sleep') {
           console.log(`[Watchdog] "${tmuxSession}": protected wait (poll-loop-sleep) — refusing to interrupt`);
+          continue;
+        }
+        // A command whose process tree started a process or used CPU since the previous poll is working, not
+        // stuck: skipped before the judge and the hard ceiling, up to 6 h from its own start. Its children are
+        // still judged on their own, so a hung command below an active one is still found.
+        if (treeActive.has(c.pid) && c.elapsedMs <= ACTIVE_TREE_MAX_MS) {
+          if (!this.activeTreeLogged.has(c.pid)) {
+            if (this.activeTreeLogged.size > 500) this.activeTreeLogged.clear();
+            this.activeTreeLogged.add(c.pid);
+            console.log(`[Watchdog] "${tmuxSession}": pid ${c.pid} is still working (new process or CPU since the last poll) — not stuck`);
+          }
           continue;
         }
         stuckChild = c; break;
@@ -1224,6 +1279,9 @@ export class SessionWatchdog extends EventEmitter {
     }
     for (const pid of this.timedSleepSeenAt.keys()) {
       if (!this.isProcessAlive(pid)) this.timedSleepSeenAt.delete(pid);
+    }
+    for (const pid of this.declaredLongRunSeen.keys()) {
+      if (!this.isProcessAlive(pid)) this.declaredLongRunSeen.delete(pid);
     }
     for (const pid of this.transportHookSeen.keys()) {
       if (!this.isProcessAlive(pid)) this.transportHookSeen.delete(pid);
@@ -1813,6 +1871,44 @@ export class SessionWatchdog extends EventEmitter {
     const rows = await this.getChildProcesses(root);
     return rows.some(row => row.pid === target.pid && row.command === target.command)
       && this.activePushWaits(rows).has(target.pid);
+  }
+
+  /**
+   * True while `c` is inside its declared long-run bound. The declaration is read from `c`'s own
+   * argv, or from its parent's when `c` started with the parent (the command an env prefix applies
+   * to). Logs the first sighting and the passing of the bound once each per PID.
+   */
+  private withinDeclaredLongRun(tmuxSession: string, c: ChildProcessInfo, children: ChildProcessInfo[]): boolean {
+    let honouredMs = declaredLongRunMs(c.command);
+    let declaringCommand = c.command;
+    if (honouredMs === null) {
+      const parent = children.find((p) => p.pid === c.parentPid);
+      if (parent && Math.abs(parent.elapsedMs - c.elapsedMs) <= DECLARED_LONG_RUN_START_SLACK_MS) {
+        honouredMs = declaredLongRunMs(parent.command);
+        declaringCommand = parent.command;
+      }
+    }
+    if (honouredMs === null) return false;
+    let seen = this.declaredLongRunSeen.get(c.pid);
+    if (!seen) {
+      const declaredMin = declaredLongRunMinutes(declaringCommand) ?? 0;
+      const honouredMin = honouredMs / 60_000;
+      console.log(
+        `[Watchdog] "${tmuxSession}": pid ${c.pid} declared long-run ${declaredMin} min, ` +
+        `honoured ${honouredMin} min${declaredMin > honouredMin ? ' (capped)' : ''}`,
+      );
+      seen = { passedLogged: false };
+      this.declaredLongRunSeen.set(c.pid, seen);
+    }
+    if (c.elapsedMs <= honouredMs) return true;
+    if (!seen.passedLogged) {
+      console.log(
+        `[Watchdog] "${tmuxSession}": pid ${c.pid} passed its declared long-run bound ` +
+        `(${honouredMs / 60_000} min) — normal rules apply`,
+      );
+      seen.passedLogged = true;
+    }
+    return false;
   }
 
   private async getChildProcesses(pid: number): Promise<ChildProcessInfo[]> {

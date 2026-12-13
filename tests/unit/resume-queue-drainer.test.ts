@@ -563,8 +563,11 @@ describe('isAutoResumableEmergencyPauseReason — closed-world predicate (codex 
       ).toBe(true);
       expect(isAutoResumableEmergencyPauseReason(reason)).toBe(KNOWN[reason]);
     }
-    // Sanity: the scan actually found the two known resume-queue pause reasons.
-    expect(found.has('message-sentinel emergency stop')).toBe(true);
+    // Sanity: the scan actually found the deliberate stop-all pause. The
+    // emergency-stop literal is gone from src/ since reaper-open-work-revival
+    // D1.1 (a one-conversation stop never pauses the whole queue); its KNOWN
+    // entry stays because a PERSISTED legacy pause can still carry that reason.
+    expect(found.has('message-sentinel emergency stop')).toBe(false);
     expect(found.has('autonomous stop-all')).toBe(true);
   });
 });

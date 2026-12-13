@@ -1,0 +1,46 @@
+{
+  "version": 3,
+  "slug": "profile-mobile-confirmation",
+  "sessionId": "dc79f70f-7886-4ce6-8d09-4dd12deb97e1",
+  "timestamp": "2026-12-03T06:38:06.166Z",
+  "artifactPath": "upgrades/side-effects/profile-mobile-confirmation.md",
+  "artifactSha256": "0fd2cae076423146f12ddb78d92c334ebe7945d93dbf4ea4d3bec25ae20da851",
+  "specPath": "docs/specs/profile-mobile-confirmation.md",
+  "coveredFiles": [
+    "docs/specs/carriers/profile-mobile-confirmation.json",
+    "docs/specs/profile-mobile-confirmation.eli16.md",
+    "docs/specs/profile-mobile-confirmation.md",
+    "docs/specs/reports/profile-mobile-confirmation-convergence.md",
+    "src/commands/server.ts",
+    "src/config/ConfigDefaults.ts",
+    "src/core/ProfileProposalRequests.ts",
+    "src/core/handleProfileProposalReply.ts",
+    "src/core/topicProfileIngress.ts",
+    "src/core/types.ts",
+    "tests/e2e/owner-framework-confirm-lifecycle.test.ts",
+    "tests/e2e/topic-profile-lifecycle.test.ts",
+    "tests/integration/topic-profile-routes.test.ts",
+    "tests/unit/profile-proposal-requests.test.ts",
+    "tests/unit/topic-profile-server-wiring.test.ts",
+    "tests/unit/topicProfileMigrations.test.ts",
+    "upgrades/next/profile-mobile-confirmation.md",
+    "upgrades/side-effects/profile-mobile-confirmation.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "This changes the approval behavior for a conversation profile and therefore requires independent review and all three test tiers.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "370389ce13f1",
+      "verified": true
+    },
+    "convergence": {
+      "reportPath": "docs/specs/reports/profile-mobile-confirmation-convergence.md",
+      "iterations": 3,
+      "verified": true
+    }
+  }
+}

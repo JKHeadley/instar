@@ -27,9 +27,20 @@
  *   GET  /local-verify/peer-result  ?attemptId=  unknown | running | done + record
  *   POST /local-verify/peer-cancel  { attemptId }: tombstone it, cancel it if running
  *   POST /local-verify/queue/hold     { pr, by, reason, until?, blockMerge? }  hold a change out of the queue
- *   POST /local-verify/queue/release  { pr, by }                               end a hold
+ *   POST /local-verify/queue/release  { pr, by }                               end a hold (and remove the
+ *                                                                              [HOLD] marker that hold added)
  *   POST /local-verify/queue/front    { pr, by, reason }                       the next change to start
  *   POST /local-verify/queue/unfront  { pr, by }                               end a front mark
+ *   POST /local-verify/queue/cancel-run { pr, attemptRef, by, reason }         cancel one exact local PR run
+ *                               (owner only: the X-Instar-Operator-Session header; the Bearer
+ *                               token alone is refused. `attemptRef` is GET /local-verify's
+ *                               `inFlight.attemptRef`. Not re-run by itself; GitHub untouched.)
+ *   POST /local-verify/queue/rerun-failure { pr, headSha, failureRef, by, reason, readers: [two { name, verdict: 'unrelated', rationale }] }
+ *                               the ONE explicit full rerun of a recorded failure on that exact head
+ *                               (`failureRef` comes with the recorded answer of POST /local-verify).
+ *                               Spent durably per repo, PR and head; a capacity refusal spends nothing;
+ *                               a second red closes it for that head. Never automatic.
+ *                               (spec docs/specs/local-verify-recorded-failure-rerun.md)
  *                               (spec docs/specs/local-verify-queue-controls.md; 404 unless
  *                               `monitoring.localVerify.queueControls` is true; lease holder only)
  *   GET  /local-verify/status   the status reconcile loop: floor state (GitHub's real
@@ -46,6 +57,8 @@ import type { Router, Request, Response } from 'express';
 
 import type { LocalVerifyService, RequestResult } from './LocalVerifyService.js';
 import { OPERATOR_QUEUE_LIMITS, cleanLabel, cleanMergeHoldReason, parseUntil } from './operatorQueue.js';
+import { ATTEMPT_REF_RE } from './staleRunRetire.js';
+import { parseFailureRerunBody, statusForFailureRerunRefusal } from './recordedFailureRerun.js';
 import { parsePeerRunRequest } from './peer.js';
 import { parseDiagnosisPeerRequest } from './failedFileDiagnosisPeer.js';
 import { ATTEMPT_ID_RE } from './record.js';
@@ -78,9 +91,15 @@ export interface LocalVerifyRouteDeps {
   /**
    * The merge-side hold (the `[HOLD]` marker): the same function `POST /green-pr-automerge/hold`
    * calls. A queue hold with `blockMerge: true` applies it too. Absent ⇒ the answer says the
-   * merge-side hold is unavailable; the queue hold still applies.
+   * merge-side hold is unavailable; the queue hold still applies. `marker` is the exact title
+   * prefix it added (absent when the title was already held: then it added nothing).
    */
-  applyMergeHold?: (pr: number, reason: string) => Promise<{ ok: boolean; status?: number; detail?: string }>;
+  applyMergeHold?: (pr: number, reason: string) => Promise<{ ok: boolean; status?: number; detail?: string; marker?: string }>;
+  /**
+   * Remove exactly the marker a queue hold added (`POST /local-verify/queue/release`). A title
+   * that no longer starts with it is left alone. Absent ⇒ the answer says removal is unavailable.
+   */
+  removeMergeHold?: (pr: number, marker: string) => Promise<{ ok: boolean; result: 'removed' | 'absent' | 'failed' | 'unavailable'; detail?: string }>;
   /** docs/specs/local-verify-peer-drain.md: whether this machine's borrowed-helper role is running or holding a slice (absent ⇒ false). */
   helperBusy?: () => boolean;
 }
@@ -105,6 +124,14 @@ export function statusForResult(r: RequestResult): number {
     case 'overflow-full': return 429;
     case 'stopping':
     case 'peer-only': return 503;
+    case 'stack-invalid': return 400;
+    case 'stack-nested':
+    case 'stack-base-not-active':
+    case 'stack-base-moved':
+    case 'stack-dependent-active':
+    case 'stack-base-behind-main':
+    case 'stack-dependent-not-on-base': return 409;
+    case 'stack-state-unwritable': return 503;
     default: return 500;
   }
 }
@@ -116,6 +143,21 @@ export function parsePostBody(body: unknown): number | null {
   if (keys.length !== 1 || keys[0] !== 'pr') return null;
   const pr = (body as { pr: unknown }).pr;
   return typeof pr === 'number' && Number.isSafeInteger(pr) && pr > 0 ? pr : null;
+}
+
+/**
+ * Validate the POST body with the optional stacked start: exactly `{ pr }` or `{ pr, stackOnPr }`,
+ * both positive integers and different. One base only (a number, never a list). Exported for tests.
+ */
+export function parseVerifyRequestBody(body: unknown): { pr: number; stackOnPr?: number } | null {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
+  const b = body as Record<string, unknown>;
+  const keys = Object.keys(b);
+  if (keys.length === 1) { const pr = parsePostBody(body); return pr === null ? null : { pr }; }
+  if (keys.length !== 2 || !keys.includes('pr') || !keys.includes('stackOnPr')) return null;
+  const ok = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0;
+  if (!ok(b.pr) || !ok(b.stackOnPr) || b.pr === b.stackOnPr) return null;
+  return { pr: b.pr, stackOnPr: b.stackOnPr };
 }
 
 /** A parsed queue-control body, or the reason it was refused. Exported for tests. */
@@ -146,6 +188,37 @@ export function parseQueueControlBody(body: unknown, kind: 'hold' | 'release' | 
   if (until === null) return { ok: false, error: 'until must be a date (ISO 8601, or milliseconds) that a calendar can hold' };
   if (b.blockMerge !== undefined && typeof b.blockMerge !== 'boolean') return { ok: false, error: 'blockMerge must be true or false' };
   return { ok: true, pr, by, reason, ...(until !== undefined ? { until } : {}), ...(b.blockMerge === true ? { blockMerge: true } : {}) };
+}
+
+/** A parsed cancel-run body: `pr`, the non-secret `attemptRef`, `by` (an audit label) and a bounded `reason`. Exported for tests. */
+export function parseCancelRunBody(body: unknown): { ok: true; pr: number; attemptRef: string; by: string; reason: string } | { ok: false; error: string } {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return { ok: false, error: 'body must be a JSON object' };
+  const b = body as Record<string, unknown>;
+  const allowed = ['pr', 'attemptRef', 'by', 'reason'];
+  const extra = Object.keys(b).filter((k) => !allowed.includes(k));
+  if (extra.length > 0) return { ok: false, error: `unknown field: ${extra.slice(0, 3).join(', ')} (allowed: ${allowed.join(', ')})` };
+  const pr = b.pr;
+  if (typeof pr !== 'number' || !Number.isSafeInteger(pr) || pr <= 0) return { ok: false, error: 'pr must be a positive integer' };
+  if (typeof b.attemptRef !== 'string' || !ATTEMPT_REF_RE.test(b.attemptRef)) return { ok: false, error: 'attemptRef must be the 16-character attemptRef GET /local-verify shows for the run' };
+  const by = cleanLabel(b.by, OPERATOR_QUEUE_LIMITS.byChars);
+  if (!by) return { ok: false, error: `by is required (1 to ${OPERATOR_QUEUE_LIMITS.byChars} characters)` };
+  const reason = cleanLabel(b.reason, OPERATOR_QUEUE_LIMITS.reasonChars);
+  if (!reason) return { ok: false, error: `reason is required (1 to ${OPERATOR_QUEUE_LIMITS.reasonChars} characters)` };
+  return { ok: true, pr, attemptRef: b.attemptRef, by, reason };
+}
+
+/** HTTP status for a refused cancel-run. Exported for tests. */
+export function statusForCancelRunRefusal(code: string): number {
+  switch (code) {
+    case 'stale-attempt':
+    case 'main-check':
+    case 'remote-run':
+    case 'pinned-run':
+    case 'lease-lost': return 409;
+    case 'peer-only':
+    case 'stopping': return 503;
+    default: return 500;
+  }
 }
 
 /** HTTP status for a refused queue control. Exported for tests. */
@@ -207,12 +280,12 @@ export function registerLocalVerifyRoutes(router: Router, deps: LocalVerifyRoute
   router.post('/local-verify', async (req: Request, res: Response) => {
     const svc = gate(res);
     if (!svc) return;
-    const pr = parsePostBody(req.body);
-    if (pr === null) {
-      res.status(400).json({ error: 'body must be exactly {"pr": <positive integer>}' });
+    const body = parseVerifyRequestBody(req.body);
+    if (body === null) {
+      res.status(400).json({ error: 'body must be exactly {"pr": <positive integer>} or {"pr": <positive integer>, "stackOnPr": <a different positive integer>}' });
       return;
     }
-    const r = await svc.request(pr, { explicit: true });
+    const r = body.stackOnPr === undefined ? await svc.request(body.pr, { explicit: true }) : await svc.requestStacked(body.pr, body.stackOnPr);
     res.status(statusForResult(r)).json(r);
   });
 
@@ -220,7 +293,10 @@ export function registerLocalVerifyRoutes(router: Router, deps: LocalVerifyRoute
     const svc = gate(res);
     if (!svc) return;
     // borrowed: the borrowed-helper shadow (mode, helpers, last shadow summaries, learned lists); null when not wired.
-    res.json({ ...svc.snapshot(), diagnosis: svc.diagnosisSummary(), borrowed: svc.borrowedInfo() });
+    // stacked: the open stacked starts (`stackOnPr`) and the ordinary verifies still owed to dependents whose stack ended.
+    // stacked.stalePreview: the stale merge preview proof switch and its decisions (docs/specs/local-verify-stale-preview-proof.md).
+    res.json({ ...svc.snapshot(), diagnosis: svc.diagnosisSummary(), borrowed: svc.borrowedInfo(), failureReruns: svc.failureRerunsInfo(),
+      stacked: { open: svc.stackedInfo(), fallbackOwed: svc.stackedFallbacksOwed(), stalePreview: svc.stalePreviewInfo() } });
   });
 
   // ---- operator queue controls (spec local-verify-queue-controls.md) ----
@@ -250,12 +326,22 @@ export function registerLocalVerifyRoutes(router: Router, deps: LocalVerifyRoute
     // too. If GitHub refuses, the queue hold still applies and the answer says which of the two did.
     let mergeHold: 'not-requested' | 'applied' | 'failed' | 'unavailable' = 'not-requested';
     let mergeHoldDetail: string | undefined;
+    // The other machine already has this change reserved and is running it (PR #4514, 9 Dec 2026: a
+    // hold placed then cost that run). A hold that asks to block merging still blocks it, since the
+    // change must not merge; the answer says so, so the holder can decide whether that run is wanted.
+    const peerRunning = r.ok && r.running && r.where === 'peer';
+    let markerNotRecorded = false;
     if (body.blockMerge) {
       if (!deps.applyMergeHold) { mergeHold = 'unavailable'; mergeHoldDetail = 'the merge watcher is not configured on this machine'; }
       else {
         try {
           const m = await deps.applyMergeHold(body.pr, cleanMergeHoldReason(body.reason));
           mergeHold = m.ok ? 'applied' : 'failed';
+          // Remember exactly what was added, so the release removes that and nothing a person added.
+          // If it cannot be saved, the answer says so: the release will not remove this marker.
+          if (r.ok && typeof m.marker === 'string' && !svc.operatorNoteMergeMarker(body.pr, m.marker)) {
+            markerNotRecorded = true;
+          }
           if (!m.ok) mergeHoldDetail = typeof m.detail === 'string' ? m.detail.slice(0, 200) : 'the merge-side hold was refused';
         } catch (e) {
           mergeHold = 'failed';
@@ -263,7 +349,7 @@ export function registerLocalVerifyRoutes(router: Router, deps: LocalVerifyRoute
         }
       }
     }
-    const merge = { queueHold: r.ok, mergeHold, ...(mergeHoldDetail ? { mergeHoldDetail } : {}) };
+    const merge = { queueHold: r.ok, mergeHold, ...(mergeHoldDetail ? { mergeHoldDetail } : {}), ...(peerRunning ? { peerRunning: true, peerRunningNote: 'another machine is already running this change; its result will not merge while the hold stands' } : {}), ...(markerNotRecorded ? { markerRecorded: false, markerNote: 'the [HOLD] marker was set but could not be recorded, so a release will not remove it: remove it from the title by hand after the release' } : {}) };
     res.status(r.ok ? 200 : statusForQueueControlRefusal(r.code)).json({ ...r, ...merge });
   });
 
@@ -272,10 +358,27 @@ export function registerLocalVerifyRoutes(router: Router, deps: LocalVerifyRoute
     if (!svc) return;
     const body = parseQueueControlBody(req.body, 'release');
     if (!body.ok) { res.status(400).json({ error: body.error }); return; }
+    // Read before the release clears the hold record: the exact marker this hold added, if any.
+    const marker = svc.operatorMergeMarker(body.pr);
     const r = await svc.operatorRelease({ pr: body.pr, by: body.by });
     if (!r.ok) { res.status(statusForQueueControlRefusal(r.code)).json(r); return; }
-    // A release ends the queue hold only: a merge-side [HOLD] marker stays until it is removed on GitHub.
-    res.status(200).json({ ...r, mergeHold: 'not-removed', note: 'A merge-side [HOLD] marker, if one was set, is not removed by a release.' });
+    // The release removes exactly the [HOLD] marker this hold added; a marker a person set stays.
+    let mergeHold: 'none-added' | 'removed' | 'already-gone' | 'failed' | 'unavailable' = 'none-added';
+    let mergeHoldDetail: string | undefined;
+    if (marker) {
+      if (!deps.removeMergeHold) { mergeHold = 'unavailable'; mergeHoldDetail = 'the merge watcher is not configured on this machine'; }
+      else {
+        try {
+          const m = await deps.removeMergeHold(body.pr, marker);
+          mergeHold = m.result === 'removed' ? 'removed' : m.result === 'absent' ? 'already-gone' : m.result;
+          if (!m.ok) mergeHoldDetail = typeof m.detail === 'string' ? m.detail.slice(0, 200) : 'the marker could not be removed';
+        } catch (e) {
+          mergeHold = 'failed';
+          mergeHoldDetail = (e instanceof Error ? e.message : String(e)).slice(0, 200);
+        }
+      }
+    }
+    res.status(200).json({ ...r, mergeHold, ...(mergeHoldDetail ? { mergeHoldDetail } : {}) });
   });
 
   router.post('/local-verify/queue/front', async (req: Request, res: Response) => {
@@ -294,6 +397,31 @@ export function registerLocalVerifyRoutes(router: Router, deps: LocalVerifyRoute
     if (!body.ok) { res.status(400).json({ error: body.error }); return; }
     const r = svc.operatorUnfront({ pr: body.pr, by: body.by });
     res.status(r.ok ? 200 : statusForQueueControlRefusal(r.code)).json(r);
+  });
+
+  // The owner cancels one exact local PR run. Verified operator session first: `by` is a label only.
+  router.post('/local-verify/queue/cancel-run', (req: Request, res: Response) => {
+    if (!deps.verifyOperatorSession) { res.status(503).json({ error: 'operator-session-unavailable' }); return; }
+    const token = req.headers['x-instar-operator-session'];
+    let ok = false;
+    try { ok = typeof token === 'string' && deps.verifyOperatorSession(token); } catch { ok = false; } // @silent-fallback-ok — an unverifiable session is refused (401), never treated as the owner
+    if (!ok) { res.status(401).json({ error: 'operator-session-required' }); return; }
+    const svc = controlGate(res);
+    if (!svc) return;
+    const body = parseCancelRunBody(req.body);
+    if (!body.ok) { res.status(400).json({ error: body.error }); return; }
+    const r = svc.operatorCancelRun({ pr: body.pr, attemptRef: body.attemptRef, by: body.by, reason: body.reason });
+    res.status(r.ok ? 200 : statusForCancelRunRefusal(r.code)).json(r);
+  });
+
+  // One explicit full rerun of a recorded failure: the same queue-control authority as hold and front.
+  router.post('/local-verify/queue/rerun-failure', async (req: Request, res: Response) => {
+    const svc = controlGate(res);
+    if (!svc) return;
+    const body = parseFailureRerunBody(req.body);
+    if (!body.ok) { res.status(400).json({ error: body.error }); return; }
+    const r = await svc.operatorRerunRecordedFailure({ pr: body.pr, headSha: body.headSha, failureRef: body.failureRef, by: body.by, reason: body.reason, readers: body.readers });
+    res.status(r.ok ? (r.status === 'recorded' ? 200 : 202) : statusForFailureRerunRefusal(r.code)).json(r);
   });
 
   router.get('/local-verify/status', (_req: Request, res: Response) => {

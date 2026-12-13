@@ -36,6 +36,31 @@ export const BASELINE_PROCESS_PATTERNS: readonly RegExp[] = [
 ];
 
 /**
+ * Resident helpers a framework keeps beside its own process for the whole
+ * session. They are part of the runtime, not a command the agent ran.
+ *
+ * Codex starts `…/vendor/<arch>/bin/codex-code-mode-host --listen …` as a child
+ * of the Codex process and keeps it alive while the prompt sits empty, so a
+ * process probe that counts it reads every idle Codex conversation as working.
+ * The swap work gate did exactly that and answered session-busy at an empty
+ * prompt, so a Codex session could never be moved off a walled account.
+ *
+ * DELIBERATELY NOT in BASELINE_PROCESS_PATTERNS. That list also feeds the
+ * kill-side readers (the reap guard's active-process keep, the job wake
+ * reaper, the update gate, recovery's kill veto, the stop-at-boundary wait),
+ * and checkSessionWorkState itself also serves the session-pool rebalance, the
+ * conversation move gate and the inject gates. An idle Codex session was kept
+ * alive by some of those readers only because it always read busy; changing
+ * that for them is a separate decision with its own review. Only the swap
+ * work gate passes this list (SessionManager.checkSessionWorkState with
+ * `residentHelpersIdle: true`). Not an MCP stack root either: anything such a
+ * helper starts is still judged on its own command line.
+ */
+export const FRAMEWORK_RESIDENT_HELPER_PATTERNS: readonly RegExp[] = [
+  /\bcodex-code-mode-host\b/,
+];
+
+/**
  * The subset that are MCP stack ROOTS — everything descending from one of these
  * is part of the resident MCP stack (Chromium under playwright-mcp, a language
  * server under an MCP bridge, …). `caffeinate` is the one baseline entry that is

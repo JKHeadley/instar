@@ -55,11 +55,14 @@ export interface WorkProbeResult {
   subagents: SubagentSnapshot[] | null;
   /** The ledger reason for a busy verdict (null when idle). Priority: busy-turn > busy-subagents > busy-indeterminate. */
   reason: 'busy-turn' | 'busy-subagents' | 'busy-indeterminate' | null;
+  /** Idle only because the session's own background Bash tasks or monitors
+   *  were set aside at an idle prompt; the move ends them. */
+  ownBackgroundEnded?: boolean;
 }
 
 export interface SwapWorkGateDeps {
   /** SessionManager.checkSessionWorkState — the async tri-state probe (§4.1). */
-  checkSessionWorkState: (tmuxSession: string) => Promise<WorkLegState>;
+  checkSessionWorkState: (tmuxSession: string, report?: { ownBackgroundEnded?: boolean }) => Promise<WorkLegState>;
   /** The state session's claudeSessionId (null when missing — leg 'absent'). */
   getClaudeSessionId: (tmuxSession: string) => string | null;
   /** SubagentTracker.hasActiveSubagents (O(1), in-memory, cannot block). */
@@ -82,8 +85,9 @@ export class SwapWorkGate {
    * failure resolves to indeterminate (I7: uncertainty is busy). */
   async probe(tmuxSession: string): Promise<WorkProbeResult> {
     let turnLeg: WorkLegState;
+    const turnReport: { ownBackgroundEnded?: boolean } = {};
     try {
-      turnLeg = await this.deps.checkSessionWorkState(tmuxSession);
+      turnLeg = await this.deps.checkSessionWorkState(tmuxSession, turnReport);
     } catch {
       // @silent-fallback-ok: leg-probe failure resolves to indeterminate,
       // which the gate reads as BUSY (I7) — the safe direction (defer, never
@@ -144,6 +148,7 @@ export class SwapWorkGate {
       turnInFlight: turnBusy,
       subagents,
       reason,
+      ownBackgroundEnded: !busy && turnReport.ownBackgroundEnded === true,
     };
   }
 }

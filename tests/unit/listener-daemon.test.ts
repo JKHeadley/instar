@@ -9,6 +9,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { waitFor } from '../helpers/setup.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -35,7 +36,7 @@ describe('WakeSocketServer', () => {
     server.start();
 
     // Wait for socket creation
-    await new Promise(r => setTimeout(r, 100));
+    await waitFor(() => fs.existsSync(unixSocketPath(tmpDir, 'listener.sock')), 1000);
 
     const socketPath = unixSocketPath(tmpDir, 'listener.sock');
     expect(fs.existsSync(socketPath)).toBe(true);
@@ -47,7 +48,7 @@ describe('WakeSocketServer', () => {
     const { WakeSocketServer } = await import('../../src/threadline/WakeSocketServer.js');
     const server = new WakeSocketServer(tmpDir);
     server.start();
-    await new Promise(r => setTimeout(r, 100));
+    await waitFor(() => fs.existsSync(unixSocketPath(tmpDir, 'listener.sock')), 1000);
 
     const socketPath = unixSocketPath(tmpDir, 'listener.sock');
     let wakeReceived = false;
@@ -57,7 +58,7 @@ describe('WakeSocketServer', () => {
     const client = net.createConnection(socketPath);
     await new Promise(r => client.on('connect', r));
     client.write(Buffer.from([0x01]));
-    await new Promise(r => setTimeout(r, 100));
+    await waitFor(() => wakeReceived, 1000);
 
     expect(wakeReceived).toBe(true);
     expect(server.totalWakes).toBe(1);
@@ -70,7 +71,7 @@ describe('WakeSocketServer', () => {
     const { WakeSocketServer } = await import('../../src/threadline/WakeSocketServer.js');
     const server = new WakeSocketServer(tmpDir);
     server.start();
-    await new Promise(r => setTimeout(r, 100));
+    await waitFor(() => fs.existsSync(unixSocketPath(tmpDir, 'listener.sock')), 1000);
 
     const socketPath = unixSocketPath(tmpDir, 'listener.sock');
     let failoverReceived = false;
@@ -79,7 +80,7 @@ describe('WakeSocketServer', () => {
     const client = net.createConnection(socketPath);
     await new Promise(r => client.on('connect', r));
     client.write(Buffer.from([0x02]));
-    await new Promise(r => setTimeout(r, 100));
+    await waitFor(() => failoverReceived, 1000);
 
     expect(failoverReceived).toBe(true);
 
@@ -91,7 +92,7 @@ describe('WakeSocketServer', () => {
     const { WakeSocketServer } = await import('../../src/threadline/WakeSocketServer.js');
     const server = new WakeSocketServer(tmpDir);
     server.start();
-    await new Promise(r => setTimeout(r, 100));
+    await waitFor(() => fs.existsSync(unixSocketPath(tmpDir, 'listener.sock')), 1000);
 
     const socketPath = unixSocketPath(tmpDir, 'listener.sock');
     let wakeCount = 0;
@@ -99,13 +100,13 @@ describe('WakeSocketServer', () => {
 
     const client1 = net.createConnection(socketPath);
     const client2 = net.createConnection(socketPath);
-    await new Promise(r => setTimeout(r, 100));
+    await waitFor(() => server.isDaemonConnected, 1000);
 
     expect(server.isDaemonConnected).toBe(true);
 
     client1.write(Buffer.from([0x01]));
     client2.write(Buffer.from([0x01]));
-    await new Promise(r => setTimeout(r, 100));
+    await waitFor(() => wakeCount === 2, 1000);
 
     expect(wakeCount).toBe(2);
 
@@ -118,7 +119,7 @@ describe('WakeSocketServer', () => {
     const { WakeSocketServer } = await import('../../src/threadline/WakeSocketServer.js');
     const server = new WakeSocketServer(tmpDir);
     server.start();
-    await new Promise(r => setTimeout(r, 100));
+    await waitFor(() => fs.existsSync(unixSocketPath(tmpDir, 'listener.sock')), 1000);
 
     const socketPath = unixSocketPath(tmpDir, 'listener.sock');
     expect(fs.existsSync(socketPath)).toBe(true);

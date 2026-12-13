@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "slug": "profile-mobile-confirmation-release-note-copy",
+  "sessionId": "dc79f70f-7886-4ce6-8d09-4dd12deb97e1",
+  "timestamp": "2026-12-03T07:06:55.582Z",
+  "artifactPath": "upgrades/side-effects/profile-mobile-confirmation-release-note-copy.md",
+  "artifactSha256": "70e4ee2cf25180779950bd1f63fee4ccdb272b03836491c3876a6b9fba8ce481",
+  "coveredFiles": [
+    "upgrades/next/profile-mobile-confirmation.md",
+    "upgrades/side-effects/profile-mobile-confirmation-release-note-copy.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Documentation-only formatting correction in the release note; it changes no runtime behavior or interface.",
+  "eli16Path": "docs/specs/profile-mobile-confirmation.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/profile-mobile-confirmation-release-note-copy.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}

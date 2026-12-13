@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "slug": "log-ledger-route-stall",
+  "sessionId": "a0545cf2-4c64-4dfb-9c8e-7b0f295f6d7f",
+  "timestamp": "2026-12-09T23:02:43.000Z",
+  "artifactPath": "upgrades/side-effects/log-ledger-route-stall.md",
+  "artifactSha256": "656bfeb5d23bb6fbae5cda8c95c4d2b69698bb5df6da735f4ff2ae2d09169c77",
+  "coveredFiles": [
+    "docs/specs/log-ledger-route-stall.eli16.md",
+    "src/core/CoherenceJournalReader.ts",
+    "src/core/ParallelActivityIndex.ts",
+    "src/messaging/TelegramAdapter.ts",
+    "src/monitoring/ClaimObservation.ts",
+    "src/server/routes.ts",
+    "tests/unit/ClaimObservation-compactOnceADay.test.ts",
+    "tests/unit/CoherenceJournalReader-pageReuse.test.ts",
+    "tests/unit/TelegramAdapter-coldTopicRowCounts.test.ts",
+    "tests/unit/TelegramAdapter-topicScanPrefilter.test.ts",
+    "tests/unit/parallel-activity-index.test.ts",
+    "upgrades/next/log-ledger-route-stall.md",
+    "upgrades/side-effects/log-ledger-route-stall.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer Machine Stewardship CONCUR 570bb145",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

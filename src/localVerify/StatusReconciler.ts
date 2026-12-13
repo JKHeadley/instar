@@ -331,6 +331,26 @@ export class StatusReconciler {
   /** Whether posts are live (`monitoring.localVerify.postStatuses`); in dry-run GitHub never gets the status. */
   postingLive(): boolean { return this.cfg.postStatuses(); }
 
+  /** Why the configured local floor cannot vouch right now (the merge line's settings-held check), or null. */
+  localHoldReason(): string | null {
+    return this.localHold(this.cfg.localVerifyEnabled() && this.service !== null);
+  }
+
+  /**
+   * Wake a current-main green kept after a transient hand-off read failure: this head was just
+   * reconciled with GitHub's settings readable, no local-floor hold, and a success status (or,
+   * in dry-run, a success projection). `readsStartedAt` is when the evidence was read. Never throws.
+   */
+  private noteReconciledSuccess(head: string, readsStartedAt: number, enabled: boolean): void {
+    if (!this.service || typeof this.service.onStatusReconciled !== 'function' || !enabled
+      || !this.floorGate.settingsReadable() || this.localHold(enabled) !== null) return;
+    const ok = this.cfg.postStatuses() ? this.observed.get(head)?.state === 'success' : this.reproject(head).state === 'success';
+    if (!ok) return;
+    try { this.service.onStatusReconciled(head, readsStartedAt); } catch (e) { // @silent-fallback-ok: the wake is best-effort; the kept green expires visibly
+      this.seams.audit({ event: 'reconciled-wake-error', head, detail: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
   /**
    * Entering main-suspect / main-red: post `pending` on every success head the
    * repair rule no longer admits, without waiting for the loop.
@@ -390,6 +410,7 @@ export class StatusReconciler {
     if (this.seams.now() < this.nextPassAt) {
       return { at, outcome: 'backoff', heads: 0, submitted: 0, floorState: this.floorGate.state() };
     }
+    const readsStartedAt = this.seams.now();
     // The floor is read on every machine: a standby's safe-merge reads its own
     // /local-verify/status, which must report GitHub's real settings, not a default.
     await this.floorGate.refresh();
@@ -527,6 +548,7 @@ export class StatusReconciler {
     if (this.stuckSince.size === 0) this.raised.delete('local-verify:status-stuck');
     this.passFailures = 0;
     this.nextPassAt = 0;
+    for (const head of byHead.keys()) this.noteReconciledSuccess(head, readsStartedAt, enabled);
     return { at, outcome: 'ok', heads: byHead.size, submitted, floorState: this.floorGate.state() };
   }
 
@@ -575,10 +597,13 @@ export class StatusReconciler {
       this.raised.delete('local-verify:local-floor-held');
       return;
     }
-    this.seams.audit({ event: 'local-floor-held', reason: hold, from });
+    // A settings-unreadable hold names which GitHub read failed and why.
+    const why = hold === 'settings-unreadable' ? this.floorGate.readErrorSummary() : null;
+    this.seams.audit({ event: 'local-floor-held', reason: hold, from, ...(why ? { why } : {}) });
     this.raised.delete('local-verify:local-floor-held'); // a changed reason is a new episode
     this.raise('local-verify:local-floor-held', 'local-verify:local-floor-held', {
       reason: hold,
+      ...(why ? { why } : {}),
       note: 'configured floor is local: eligible heads project pending until the local verifier can vouch; the Actions mirror is never used for them',
     });
   }
@@ -735,7 +760,8 @@ export class StatusReconciler {
       this.seams.audit({ event: 'post-deferred-rate', head, state: d.state, trigger, perMinute: RECONCILER_LIMITS.postsPerMinute });
       return; // the next pass re-submits (the projection still differs)
     }
-    this.postTimes.push(this.seams.now());
+    const postStartedAt = this.seams.now();
+    this.postTimes.push(postStartedAt);
     const res = await this.seams.postStatus(head, d.state, d.description).catch((e) => ({ ok: false as const, status: null, detail: e instanceof Error ? e.message : String(e) }));
     this.seams.audit({
       event: 'status-posted', head, state: d.state, reason: d.reason, prs, trigger, ok: res.ok,
@@ -750,6 +776,7 @@ export class StatusReconciler {
       if (this.contexts.has(head)) this.observed.set(head, { state: d.state, by: 'self' });
       else this.droppedPending.delete(head);
       this.retries.delete(head);
+      if (d.state === 'success' && this.contexts.has(head)) this.noteReconciledSuccess(head, postStartedAt, this.cfg.localVerifyEnabled() && this.service !== null);
       return;
     }
     const r = this.retries.get(head) ?? { attempts: 0, nextAt: 0, lastError: '' };

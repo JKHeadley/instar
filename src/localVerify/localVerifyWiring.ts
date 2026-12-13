@@ -27,9 +27,12 @@ import { parsePeerBorrowedExtras, parsePeerMainRun, parsePeerProgress, type Peer
 import { computeVerifierVersion } from './verifierVersion.js';
 import type { RestartHold } from '../core/UpdateGate.js';
 import { buildDefaultServiceSeams, scrubbedEnv } from './serviceSeams.js';
+import { PlannedGapStore, messageStoreApprovalResolver, parsePlannedGapPolicy, type PlannedGapPolicy } from './PlannedGapStore.js';
+import { localVerifyMachineId } from './localVerifyMachineId.js';
 import { localVerifyTempRoot, realGit } from './orchestratorSeams.js';
 import { reapLeftovers, realReapDeps, type LeftoverPrefix, type ReapDeps, type ReapOptions } from './leftoverReaper.js';
 import { verifyPaths } from './orchestrator.js';
+import { computeIndependentMerge } from './stalePreviewProof.js';
 import { FloorGate } from './floorGate.js';
 import { StatusReconciler, type StatusReconcilerSeams } from './StatusReconciler.js';
 import { buildFloorGateGitHubSeams, buildGhRunner, buildReconcilerGitHubSeams, type GhRunner } from './reconcilerSeams.js';
@@ -65,6 +68,12 @@ export interface LocalVerifyConfigBlock {
   importRelatedRerun?: boolean;
   /** Retry only named assertions on this verifier. Absent means off. */
   namedFlakeRetry?: boolean;
+  /**
+   * Coordinator: a stacked pass whose GitHub merge preview is stale ONLY in its first parent may be
+   * promoted after an independent read-only merge on exact live main proves the tested tree
+   * (docs/specs/local-verify-stale-preview-proof.md). Absent, invalid or false = off. Read live.
+   */
+  stalePreviewProof?: boolean;
   /** Coordinator admission depth, read live. Accepts integers from 10 through 30. */
   queueCap?: number;
   /**
@@ -80,9 +89,11 @@ export interface LocalVerifyConfigBlock {
    * An entry may add `takesWorkWhenBusy: true`: that one machine is still offered pull requests
    * when it reads busy or has no fresh load reading. It may add `deadlineScale` ([1, 2]): pull-request
    * checks sent to it are held to that many times the stall limits; and `busyLoadPerCore` ([1, 8]):
-   * the per-core load counted as busy when it reports no processor-idle window (CMT-2085).
+   * the per-core load counted as busy when it reports no processor-idle window (CMT-2085). It may add
+   * `maxLoadPerCore` ((0, 1]): a new verify is offered to it only while its fresh per-core load is below
+   * that; no reading, or an invalid value, holds new offers to that one peer.
    */
-  peers?: Array<{ machineId: string; url: string; takesWorkWhenBusy?: true; deadlineScale?: number; busyLoadPerCore?: number }>;
+  peers?: Array<{ machineId: string; url: string; takesWorkWhenBusy?: true; deadlineScale?: number; busyLoadPerCore?: number; maxLoadPerCore?: number }>;
   /**
    * Operator controls on the queue: hold a change, and move a change to the front, without a
    * restart (default false; docs/specs/local-verify-queue-controls.md). Read live.
@@ -198,6 +209,12 @@ export interface LocalVerifyWiringOpts {
   /** This machine's memory state in plain words, or null (machine memory care). Absent ⇒ never held. */
   selfMemoryPressure?: () => string | null;
   /**
+   * The `monitoring.localVerify.plannedGaps` value (who may approve a planned gap), read live.
+   * Absent ⇒ the startup config's block. With no booking session set, no gap binds and admission
+   * is unchanged.
+   */
+  plannedGapsConfig?: () => unknown;
+  /**
    * The process table the backstop leftover sweep reads and signals. Absent ⇒ the real one,
    * except under a test runner (VITEST), where a built service must never signal the test
    * host's own processes unless the test passes deps explicitly. null ⇒ no sweep.
@@ -248,6 +265,12 @@ export function buildLocalVerifyService(opts: LocalVerifyWiringOpts): LocalVerif
     },
   });
   const reapDeps = opts.reapDeps !== undefined ? opts.reapDeps : (process.env.VITEST ? null : realReapDeps());
+  // Planned gaps: the dispatcher asks the same record the read route shows, read fresh at each decision.
+  const plannedGaps = new PlannedGapStore({
+    stateDir: opts.stateDir,
+    resolveApproval: messageStoreApprovalResolver(opts.stateDir),
+    policy: (): PlannedGapPolicy => parsePlannedGapPolicy(opts.plannedGapsConfig ? opts.plannedGapsConfig() : opts.config?.plannedGaps),
+  });
   const service = new LocalVerifyService(
     {
       repo: opts.repo,
@@ -289,7 +312,13 @@ export function buildLocalVerifyService(opts: LocalVerifyWiringOpts): LocalVerif
       selfMemoryPressure: () => opts.selfMemoryPressure?.() ?? null,
       ...(reapDeps ? { reapLeftovers: (prefixes: LeftoverPrefix[], o?: ReapOptions) => reapLeftovers(reapDeps, prefixes, o) } : {}),
       tempRoot: () => localVerifyTempRoot(),
+      plannedGapAdmission: (q) => plannedGaps.isAdmissionBlocked(q),
+      plannedGapSelfMachineId: () => localVerifyMachineId(opts.stateDir),
       isAncestor: (a, d) => isAncestorInBareClone(opts.agentHome, a, d),
+      // Stale merge preview proof (docs/specs/local-verify-stale-preview-proof.md): the isolated,
+      // read-only merge under this agent's verify root. Used only while the live switch is on.
+      independentMergeTree: (i) => computeIndependentMerge({ verifyRoot: verifyPaths(opts.agentHome, i.headSha).verifyRoot,
+        remoteUrl: `https://github.com/${opts.repo}.git`, mainSha: i.mainSha, headSha: i.headSha, ancestorSha: i.ancestorSha }),
       firstPartHistory: async (green, red) => {
         const p = verifyPaths(opts.agentHome, red);
         const result = await realGit(['log', '--reverse', '--format=%H%x09%s', `${green}..${red}`], {
@@ -309,8 +338,11 @@ export function buildLocalVerifyService(opts: LocalVerifyWiringOpts): LocalVerif
 
 /** The watcher surface the merge line drives (GreenPrAutoMerger.tick with a hand-off). */
 export interface MergeLineWatcher {
-  tick(opts: { handoff: { pr: number; head: string } }): Promise<{ acted: boolean; reason: string }>;
+  tick(opts: { handoff: { pr: number; head: string; expectedBaseSha?: string; proof?: 'current-base' | 'stacked' } }): Promise<{ acted: boolean; reason: string; detail?: string }>;
 }
+
+/** The hand-off outcome when the local floor was held only because GitHub's settings reads failed. */
+export const HANDOFF_SETTINGS_HELD = 'handoff-held:settings-unreadable';
 
 /** The status-loop surface the merge line reads before a hand-off. */
 export interface MergeLineStatusView {
@@ -320,6 +352,8 @@ export interface MergeLineStatusView {
   submit(headSha: string, trigger: string): Promise<void>;
   headState(headSha: string): string | null;
   postingLive(): boolean;
+  /** Why the configured local floor cannot vouch right now (`settings-unreadable`, …), or null. Absent ⇒ unknown. */
+  localHoldReason?(): string | null;
 }
 
 export interface MergeLineWiringOpts {
@@ -347,9 +381,29 @@ export function wireMergeLine(opts: MergeLineWiringOpts): { wired: boolean; reas
   const watcher = opts.watcher;
   // The switch is read by the service BEFORE a hold opens (so `mergeLine()` reports it and a
   // disabled line books no hold, counter or audit); the check here is the belt.
-  opts.service.setMergeHandoff(async (record) => {
+  opts.service.setMergeHandoff(async (record, context) => {
     if (!opts.enabled()) return { acted: false, reason: 'disabled' };
     const st = opts.status;
+    // Which proof the hand-off carries, named explicitly so the watcher labels its refusal right.
+    const proof: 'current-base' | 'stacked' | null = context.stackedTreeProof ? 'stacked' : context.expectedBaseSha ? 'current-base' : null;
+    // A current-main hold caused ONLY by unreadable GitHub settings is a transient read failure
+    // (kept for one retry); any other hold or status is a real policy answer. The hold reason is
+    // sampled before and after every asynchronous read (status pass, post, watcher), because the
+    // settings can recover while a read is awaited: a sample of `settings-unreadable` followed by
+    // a clear floor is still that transient failure. A last sample naming any OTHER hold (a policy
+    // hold), an unreadable reason, or a non-current-main proof is never treated as transient.
+    const holdSamples: Array<string | null> = [];
+    const sampleHold = (): void => {
+      if (proof !== 'current-base' || !st?.localHoldReason) return;
+      try { holdSamples.push(st.localHoldReason() ?? null); } catch { holdSamples.push('unknown'); } // @silent-fallback-ok: an unknown hold reason is not treated as transient
+    };
+    const settingsHeld = (): boolean => {
+      sampleHold();
+      if (holdSamples.length === 0) return false;
+      const last = holdSamples[holdSamples.length - 1];
+      return holdSamples.includes('settings-unreadable') && (last === 'settings-unreadable' || last === null);
+    };
+    sampleHold();
     if (st) {
       try {
         // A head the loop has not listed yet cannot be posted for: list first (the running pass, or one now), then post.
@@ -358,9 +412,20 @@ export function wireMergeLine(opts: MergeLineWiringOpts): { wired: boolean; reas
       } catch { /* @silent-fallback-ok: the read-back below decides; an unposted status means no hand-off, never a blind merge attempt */ }
       const state = st.headState(record.headSha);
       // Live posting: GitHub must hold `success` for the head, or the merge would be refused and burn a ladder attempt.
-      if (st.postingLive() && state !== 'success') return { acted: false, reason: `status-${state ?? 'absent'}` };
+      // Only a pending or absent status can be the settings hold; a posted failure or error is a real answer.
+      if (st.postingLive() && state !== 'success') {
+        const transient = (state === 'pending' || state === null) && settingsHeld();
+        return { acted: false, reason: transient ? HANDOFF_SETTINGS_HELD : `status-${state ?? 'absent'}` };
+      }
     }
-    return watcher.tick({ handoff: { pr: record.pr, head: record.headSha } });
+    sampleHold();
+    const r = await watcher.tick({ handoff: { pr: record.pr, head: record.headSha,
+      ...(context.stackedTreeProof ? { expectedBaseSha: context.stackedTreeProof.expectedBaseSha, proof: 'stacked' as const }
+        : context.expectedBaseSha ? { expectedBaseSha: context.expectedBaseSha, proof: 'current-base' as const } : {}) } });
+    // The watcher fell back to the actions floor (before or while awaiting its reads) because the settings were unreadable.
+    // Every other watcher answer (review, policy, absent PR, moved base) passes through unchanged.
+    if (!r.acted && r.reason === 'floor-actions' && settingsHeld()) return { ...r, reason: HANDOFF_SETTINGS_HELD };
+    return r;
   }, { enabled: opts.enabled });
   return { wired: true, reason: null };
 }
@@ -724,7 +789,7 @@ export function wireLocalVerifyPeers(
  */
 export function wireLocalVerifySwitches(
   svc: Pick<LocalVerifyService, 'setMainRedHoldEnabled' | 'setFailFastEnabled' | 'setLaneShards' | 'setPreflightMode' | 'setImportRelatedRerunEnabled' | 'setQueueControlsEnabled' | 'setPeerWorksThroughRestart'>
-    & Partial<Pick<LocalVerifyService, 'setLikelyFailingFirst' | 'setLikelyFailingFirstOff' | 'setNamedFlakeRetryEnabled' | 'setQueueCap' | 'setRuleTestsFirst'>>,
+    & Partial<Pick<LocalVerifyService, 'setLikelyFailingFirst' | 'setLikelyFailingFirstOff' | 'setNamedFlakeRetryEnabled' | 'setQueueCap' | 'setRuleTestsFirst' | 'setRoutineMainDispatch' | 'setStalePreviewProofEnabled'>>,
   liveConfig: { get<T>(key: string, fallback: T): T; set?(key: string, value: unknown): void },
 ): void {
   svc.setMainRedHoldEnabled(() => liveConfig.get<boolean>('monitoring.localVerify.mainRedHold', true) !== false);
@@ -737,7 +802,11 @@ export function wireLocalVerifySwitches(
   // Off unless set: an import-related failed file is refused its re-run, as before (docs/specs/local-verify-import-related-rerun.md).
   svc.setImportRelatedRerunEnabled(() => liveConfig.get<boolean>('monitoring.localVerify.importRelatedRerun', false) === true);
   svc.setQueueCap?.(() => liveConfig.get<unknown>('monitoring.localVerify.queueCap', undefined));
+  svc.setRoutineMainDispatch?.(() => liveConfig.get<unknown>('monitoring.localVerify.routineMainDispatch', null));
   svc.setNamedFlakeRetryEnabled?.(() => liveConfig.get<boolean>('monitoring.localVerify.namedFlakeRetry', false) === true);
+  // Off unless set to `true`: a stale merge preview is waited out and, at the tenth read, an ordinary verify is owed, as before
+  // (docs/specs/local-verify-stale-preview-proof.md). Read at each decision and again before promotion. No default is written.
+  svc.setStalePreviewProofEnabled?.(() => liveConfig.get<unknown>('monitoring.localVerify.stalePreviewProof', false) === true);
   // Off unless set: no hold or front route answers and stored choices are not applied (docs/specs/local-verify-queue-controls.md).
   svc.setQueueControlsEnabled(() => liveConfig.get<boolean>('monitoring.localVerify.queueControls', false) === true);
   // docs/specs/local-verify-peer-works-through-restart.md: absent or anything but `true` ⇒ off (today's behaviour). No default is written.

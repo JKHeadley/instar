@@ -1,0 +1,100 @@
+{
+  "ts": "2026-12-10T13:37:21.423Z",
+  "slug": "hook-token-refresh",
+  "headCommit": "916681753ecb2b1b31a792df6a994cabfd981fe6",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/core/hookTokenRefresh.ts matches token handling",
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 3,
+  "loc": 101,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/OrgPolicyGateHooks.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/hookTokenRefresh.ts"
+    ],
+    "addedLines": 80,
+    "deletedLines": 21
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Tier 1: one shared snippet (src/core/hookTokenRefresh.ts) written into the generated standdown-guard, response-review, attribution-gate, stop-gate-router and org-policy-gate hooks; on 401 or 403 'Invalid auth token' it reads the current token once via secret-get.mjs and asks again; if still refused the hook gets the same response as today and one line {at, hook, session, status} is recorded once per session and hook (Chief 264ef17d; named harm: checks silently skipped for a session with an out-of-date token). No let-through-to-block change. Token never written out: checked by reading the patch, by non-author review dc5578aa, and by the unit test that scans the record, stdout and stderr for every 8-character run of both test tokens. No route, config or message to a person; built-in hooks are rewritten on every update.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-10T13-25-08-516Z-hook-token-refresh-e8bbc6c9.json",
+      "hash": "77bb9ec787578a337a14b3ed68bd73137c0b5d86",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/hook-token-refresh.md",
+      "hash": "958a6e7431baa4ec41e20ce68699b6b56b729727",
+      "stagedHash": "958a6e7431baa4ec41e20ce68699b6b56b729727"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 174
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 51
+      },
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 297
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 136
+      },
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 110
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 635
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/OrgPolicyGateHooks.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "db81556baa5d2ff3edf5cd9a0cb697519e3f2db6",
+        "stagedBlob": "a3e85c9c4d5cdc31e501b01d6611ca6a91d1b4ca"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 20,
+        "deleted": 19,
+        "baseBlob": "b33776b0f8bfc471dfb6dc1525de0bf1e57fac57",
+        "stagedBlob": "5ada56d9eabe91eb8a7ec087a1e042052928ccfc"
+      },
+      {
+        "path": "src/core/hookTokenRefresh.ts",
+        "added": 56,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "9c1b3414cfd6e90aebf80646ee27b042b7c90c14"
+      }
+    ]
+  }
+}

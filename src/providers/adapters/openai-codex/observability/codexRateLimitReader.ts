@@ -91,6 +91,12 @@ export interface CodexUsageSnapshot {
    * authority to route, shed or swap on.
    */
   windowsUnavailable?: boolean;
+  /**
+   * CMT-3221: banked reset credits from the live read (`rateLimitResetCredits`): the count of
+   * available credits with a known expiry, and those expiries as ascending ISO strings. Absent
+   * when the reply carried no credit block or the credit read failed (rollout reads never set it).
+   */
+  resetCredits?: { available: number; expiresAt: string[] };
 }
 
 export interface ReadCodexUsageOptions {

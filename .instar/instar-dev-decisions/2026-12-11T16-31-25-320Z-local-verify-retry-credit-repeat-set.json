@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-11T16:31:25.320Z",
+  "slug": "local-verify-retry-credit-repeat-set",
+  "headCommit": "89f84bf40a4bd8954dd05434f80767806c3981d8",
+  "suggestedTier": 2,
+  "declaredTier": null,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 235,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts"
+    ],
+    "addedLines": 208,
+    "deletedLines": 27
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "missing",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-11T16-27-34-655Z-local-verify-retry-credit-repeat-set-8255426c.json",
+      "hash": "2237ad8d1b059803fba970383d448bda097e7c29",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/local-verify-retry-credit-repeat-set.md",
+      "hash": "4576cafe00fc9cfc409d8ebdf4dc8b9dc02a6e53",
+      "stagedHash": "4576cafe00fc9cfc409d8ebdf4dc8b9dc02a6e53"
+    },
+    "spec": {
+      "path": "docs/specs/local-verify-squash-main-credit.md",
+      "hash": "28857aec8ec15a8946025d8daa8cb344f1c71ada",
+      "stagedHash": "28857aec8ec15a8946025d8daa8cb344f1c71ada",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/local-verify-squash-main-credit-convergence.md",
+        "stagedHash": "976b5942f22c22de2bd8202391ad1dac7d372db3"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 428
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 520
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 331
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 390
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 217
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 1302
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 691
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 611
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 398
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 493
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 208,
+        "deleted": 27,
+        "baseBlob": "2efc0ff4ab6ec5b0a4692eddffffadc5117685e9",
+        "stagedBlob": "a7523e81c37ca78947af51612a03cb69cf5338a1"
+      }
+    ]
+  }
+}

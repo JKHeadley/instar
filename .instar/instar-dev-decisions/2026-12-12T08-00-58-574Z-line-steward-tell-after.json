@@ -1,0 +1,123 @@
+{
+  "ts": "2026-12-12T08:00:58.574Z",
+  "slug": "line-steward-tell-after",
+  "headCommit": "ed8f7809e56963189466d185e3482a38043b0218",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 80,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/machines-model.js",
+      "dashboard/console/machines.js",
+      "dashboard/console/needs-model.js",
+      "src/data/awareness/test-line-repair-acknowledge.md",
+      "src/localVerify/lineSteward/LineSteward.ts"
+    ],
+    "addedLines": 32,
+    "deletedLines": 48
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The Line Steward acknowledges its own flapping and lead-unstable trips (existing 24 h ack) so test-machine repairs continue at the unchanged retry spacing and the person is told after; permanent-failure unchanged; the dashboard drops the about-to-stop card; revert is one commit.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-12T07-41-19-873Z-line-steward-tell-after-86317776.json",
+      "hash": "35f766c099d13c6fa6aa9d42faca5ae6a5712e6c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/line-steward-tell-after.md",
+      "hash": "886588e427e82c634164cddf3d2c88722dcc25dd",
+      "stagedHash": "886588e427e82c634164cddf3d2c88722dcc25dd"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 51
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 739
+      },
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 189
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 116
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 222
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 67
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 709
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1207
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1595
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/machines-model.js",
+        "added": 18,
+        "deleted": 40,
+        "baseBlob": "e98835754876fc221fcab05f565b00833a9108a6",
+        "stagedBlob": "8818cc3d6400cb8cb06b84b12c3f9b8ef20c93d1"
+      },
+      {
+        "path": "dashboard/console/machines.js",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "17a97ca78b27f751700720478ad6348d7f865da9",
+        "stagedBlob": "5f5416aae135e07b7f44680a769de0e636ced5ed"
+      },
+      {
+        "path": "dashboard/console/needs-model.js",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "26072053681e7fba5d62cf0d9e0856bb9a3738f9",
+        "stagedBlob": "360e6892bff3f1c0207ddb74dae09217703eff13"
+      },
+      {
+        "path": "src/data/awareness/test-line-repair-acknowledge.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "67379abb41ceeaa99521c8b615bb9333d82c0117",
+        "stagedBlob": "ff8443dc3bddbbdcaa255c1aa4e1485d4a6f8ca5"
+      },
+      {
+        "path": "src/localVerify/lineSteward/LineSteward.ts",
+        "added": 9,
+        "deleted": 3,
+        "baseBlob": "d4263fb7b5a355a9ada8a65df2675143828f4740",
+        "stagedBlob": "2f6ced97a22c5acf6f5e2266fdf2a514debd60ba"
+      }
+    ]
+  }
+}

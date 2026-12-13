@@ -138,7 +138,7 @@ describe('honest delivery — production path is alive', () => {
     expect(tracker.get(body.messageId)).toMatchObject({ state: 'awaiting-ack', relayStatus: 'queued' });
 
     // Drive the relay's own expiry pass (its timer is 30 s) after the 200 ms TTL.
-    await new Promise((r) => setTimeout(r, 300));
+    await new Promise((r) => setTimeout(r, 300)); // fixed-wait-ok: let the offline message TTL expire before the manual expiry pass
     const q = (relay as unknown as { offlineQueue: { expireMessages(): unknown[]; expiryCallbacks: Array<(e: unknown[]) => void> } }).offlineQueue;
     const expired = q.expireMessages();
     expect(expired.length).toBeGreaterThan(0);
@@ -192,7 +192,7 @@ describe('honest delivery — production path is alive', () => {
     const onVerdict = (v: unknown) => seen.push(v);
     boot.relayClient!.on('relay-verdict', onVerdict);
     peer.sendAck('msg-forged', 'delivered');
-    await new Promise((r) => setTimeout(r, 300));
+    await new Promise((r) => setTimeout(r, 300)); // fixed-wait-ok: observe that a forged peer ack is never forwarded
     expect(seen.find((v) => (v as { messageId: string }).messageId === 'msg-forged')).toBeUndefined();
     boot.relayClient!.off('relay-verdict', onVerdict);
     peer.disconnect();

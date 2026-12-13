@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "precommit-repository-invariants",
+  "sessionId": "109ff6b2-130d-4965-a4fa-72fdb6d0e9ed",
+  "timestamp": "2026-12-10T20:18:29.173Z",
+  "artifactPath": "upgrades/side-effects/precommit-repository-invariants.md",
+  "artifactSha256": "3f6de40767066ad598d60323199bfcfcc50b26d28faa56ce1cc11aec93e14fb6",
+  "coveredFiles": [
+    ".husky/pre-commit",
+    "docs/specs/precommit-repository-invariants.eli16.md",
+    "upgrades/next/precommit-repository-invariants.md",
+    "upgrades/side-effects/precommit-repository-invariants.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One existing checker is added to the fail-fast pre-commit hook; this adds no new check logic or side effects.",
+  "eli16Path": "docs/specs/precommit-repository-invariants.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/precommit-repository-invariants.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

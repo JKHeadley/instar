@@ -291,7 +291,7 @@ export function projectAccountToMeta(account: {
   };
   if (typeof account.email === 'string' && account.email.length > 0) out.email = account.email;
   if (account.lastQuota && typeof account.lastQuota === 'object') {
-    // quota-pacing's local telemetry fields (step 1 and step 2) never cross machines: a peer's strict quota
+    // quota-pacing's local telemetry fields (step 1 and step 2) and CMT-3221's reset credits never cross machines: a peer's strict quota
     // validator rejects unknown keys, so the projection stays exactly what it was.
     const {
       measuredAtSynthesized: _synth,
@@ -299,6 +299,7 @@ export function projectAccountToMeta(account: {
       windowBasis: _basis,
       resetsAtBeforeRewrite: _before,
       windowsListed: _listed,
+      resetCredits: _credits,
       ...quota
     } = account.lastQuota as Record<string, unknown>;
     out.quota = quota;
@@ -314,6 +315,19 @@ interface AccountForProjection {
   framework: string;
   status: string;
   lastQuota?: unknown;
+}
+
+/**
+ * What "this account's row changed" is compared on: the projection without the quota reading's
+ * `measuredAt`, the one field that differs on every reading when nothing else does (re-emitting
+ * for it alone wrote about a row a minute into a store every peer keeps untrimmed). Reset times
+ * and percentages stay in: they are the information a peer reads.
+ */
+export function accountMetaChangeKey(account: AccountForProjection): string {
+  const meta = projectAccountToMeta(account);
+  if (!meta.quota) return JSON.stringify(meta);
+  const { measuredAt: _measuredAt, ...quota } = meta.quota as Record<string, unknown>;
+  return JSON.stringify({ ...meta, quota });
 }
 
 /** Build the full replicated envelope (projection + envelope fields) for an account-meta put. */

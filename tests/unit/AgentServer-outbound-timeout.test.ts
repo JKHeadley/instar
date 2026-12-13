@@ -61,6 +61,8 @@ describe('request-timeout override map (production wiring)', () => {
     // answer became a "Suppressed duplicate response send" (Echo Studio, 2026-11-21).
     expect(resolveRequestTimeout('/updates/apply', DEFAULT_MS, overrides)).toBe(UPDATE_APPLY_TIMEOUT_MS);
     expect(UPDATE_APPLY_TIMEOUT_MS).toBeGreaterThanOrEqual(10 * 60_000);
+    // The pool roll's install route awaits the same install (and, on the lead, a forwarded one).
+    expect(resolveRequestTimeout('/updates/apply-development', DEFAULT_MS, overrides)).toBe(UPDATE_APPLY_TIMEOUT_MS);
     // Sibling routes keep the default: the matcher is exact-or-child, never a bare prefix.
     expect(resolveRequestTimeout('/updates/auto', DEFAULT_MS, overrides)).toBe(DEFAULT_MS);
     expect(resolveRequestTimeout('/updates/rollback', DEFAULT_MS, overrides)).toBe(DEFAULT_MS);

@@ -167,6 +167,8 @@ const DEFAULT_GENERATED_PATTERNS = [
   // `git-sync-excluded` as its file-level arm.
   '.instar/state/attention-items.json',
   '.instar/state/evolution/',
+  '.instar/state/boot-session-census',
+  '.instar/state/boot-session-census/',
   // Context-aware outbound review (§D9.4b) — the review-canary-battery route's
   // write targets, classified MACHINE-LOCAL with an ephemeral-rebuildable
   // story: the per-machine topic-memory SQLite (canary fixtures transit its

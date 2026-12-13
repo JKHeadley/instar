@@ -1,0 +1,288 @@
+{
+  "ts": "2026-12-09T10:23:41.888Z",
+  "slug": "timed-sync",
+  "headCommit": "ae91dea7ddda8ccabf7b624a920a0b2ce40f2da3",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter",
+    "safety-invariant proximity: src/monitoring/TokenLedger.ts matches token handling"
+  ],
+  "belowFloor": false,
+  "files": 23,
+  "loc": 504,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/timed-sync-bench.mts",
+      "src/commands/server.ts",
+      "src/core/AgentRegistry.ts",
+      "src/core/CartographerTree.ts",
+      "src/core/CoherenceJournal.ts",
+      "src/core/EvolutionArchive.ts",
+      "src/core/FencedLease.ts",
+      "src/core/JournalSyncApplier.ts",
+      "src/core/LeaseCoordinator.ts",
+      "src/core/MachineHeartbeat.ts",
+      "src/core/StateManager.ts",
+      "src/core/StuckInputSentinel.ts",
+      "src/core/TopicResumeMap.ts",
+      "src/core/hostTestRunnerSemaphore.ts",
+      "src/data/awareness/sync-call-recorder.md",
+      "src/data/feature-ladders.json",
+      "src/messaging/MessageStore.ts",
+      "src/messaging/TelegramAdapter.ts",
+      "src/monitoring/CommitmentTracker.ts",
+      "src/monitoring/SyncCallRecorder.ts",
+      "src/monitoring/TokenLedger.ts",
+      "src/monitoring/neverSilent/NeverSilentWatcher.ts",
+      "src/monitoring/timedSync.ts"
+    ],
+    "addedLines": 400,
+    "deletedLines": 104
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Re-merge of #4188 onto main ae91dea7d for a group carrier (Chief ruling B). Same 18 timedSync sites and recorder as the reviewed PR; main's measureSyncFs kept with its API, fields and 250 ms threshold, routed through the PR's emit as the 'timed' kind. Harm pass: fresh non-author reviewer subagent, CONCUR-WITH-NITS, 2026-12-09 00:42 PT. Mini screen id: mtsync (Studio Turns). Re-screen after mtsync red: checkIo passed through in CoherenceJournal; recorder install moved back to first after loadConfig. Second re-screen: measureSyncFs moved into the timedSync leaf; its four callers import it there. Third re-screen: leaf measureSyncFs result typed back to T (tsc).",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T08-42-24-312Z-timed-sync-a2e6c50d.json",
+      "hash": "ba21507012c9eb621c75a5a89461ebca0ed8c472",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/timed-sync.md",
+      "hash": "5b5897fa9ac47ab11365869d99d99d9478463a84",
+      "stagedHash": "5b5897fa9ac47ab11365869d99d99d9478463a84"
+    },
+    "spec": {
+      "path": "docs/specs/timed-sync.md",
+      "hash": "00c475fbe28b5e039755f4d3d6585d09e18f9fc2",
+      "stagedHash": "00c475fbe28b5e039755f4d3d6585d09e18f9fc2",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/timed-sync-convergence.md",
+        "stagedHash": "018df5f7fa886026fc754facca73cf50d3ce7f7d"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 273
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 171
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 166
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 12
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 5
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 2641
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 457
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 91
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 166
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 36
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 15
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 925
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/timed-sync-bench.mts",
+        "added": 72,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "74f68aaba470bf0c3317d78ff28501bd614ac8dc"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 4,
+        "deleted": 4,
+        "baseBlob": "21d122ac4925ba3217d25fae86cccec2ebfa83c3",
+        "stagedBlob": "a120ef37769da15cbcba56ec7b3c2b8f476aef1a"
+      },
+      {
+        "path": "src/core/AgentRegistry.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "c282fa696fc6e6701d0e51a772dfb422c22c05e6",
+        "stagedBlob": "4221fd0ad24fd43161c3326bca9db8038cef916e"
+      },
+      {
+        "path": "src/core/CartographerTree.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "108aedeab214b42a60fba2bcd7eb8dac5161ac66",
+        "stagedBlob": "136d8f7e35ad937b6a00536514a79f1edcccfc4e"
+      },
+      {
+        "path": "src/core/CoherenceJournal.ts",
+        "added": 11,
+        "deleted": 0,
+        "baseBlob": "9824a76828fe967ce4490081945ff220a78d1963",
+        "stagedBlob": "a8bf69f30518a4de2434a3c2447b3986eabdfff8"
+      },
+      {
+        "path": "src/core/EvolutionArchive.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "2c8a1ccc993ad0d7317a0fdee7180992c3b477c3",
+        "stagedBlob": "df2e957b8799db122b7f31b046c4df46212ef53b"
+      },
+      {
+        "path": "src/core/FencedLease.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "34aac29ec0a95342c88cd305ca3884d75e0fe98d",
+        "stagedBlob": "72f13c3c50ba7345e6feda5da2f7957bd511a65c"
+      },
+      {
+        "path": "src/core/JournalSyncApplier.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "6298348102362129d9af6858108f1d73f3b7ba68",
+        "stagedBlob": "7304d2b3d61f876dff45f5e2d3c675359a974537"
+      },
+      {
+        "path": "src/core/LeaseCoordinator.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "58c64a7cf59993872237f6ca1021efc909c7b28b",
+        "stagedBlob": "010998abd4c8052fe5fb591cc244591bf3275864"
+      },
+      {
+        "path": "src/core/MachineHeartbeat.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "028c1decdff9911c309ecf433db0b85514f1c746",
+        "stagedBlob": "9dc024de536d50cc2dc8c7762ec33180789f817b"
+      },
+      {
+        "path": "src/core/StateManager.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "3f28eea475922cbd04e7007e765f64cfc1b25a0b",
+        "stagedBlob": "f02b2ce9afbf2a6012b1acfeed53d76e18463cf7"
+      },
+      {
+        "path": "src/core/StuckInputSentinel.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "5630e2b9fbfa4912ca93594b5fefc42a7360f49c",
+        "stagedBlob": "d17d1de736baf7b9c88430fa74607a35f94226e8"
+      },
+      {
+        "path": "src/core/TopicResumeMap.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "512d3b3975996183c6cdff7372fc28ecc7ae2512",
+        "stagedBlob": "86cf5e0a7bd2384a0bd44b0af4a9bbed86d7f53b"
+      },
+      {
+        "path": "src/core/hostTestRunnerSemaphore.ts",
+        "added": 10,
+        "deleted": 1,
+        "baseBlob": "fbb77cce4794a4124e5b88ff42d536f9ff3c1c04",
+        "stagedBlob": "0adfe23f6467c83593976a17d2bf371d28ad55ae"
+      },
+      {
+        "path": "src/data/awareness/sync-call-recorder.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "d8f550aa86a93b032c8ab0076737c67326677a6a",
+        "stagedBlob": "4c5257af5d6415822a301fe601f2b543842f4f49"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "360d7f2e3e551d38c75422db182d328e145a8fcb",
+        "stagedBlob": "d83ebda0aea9fc5c60bd23378c76a2e16db59a8f"
+      },
+      {
+        "path": "src/messaging/MessageStore.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "a84dfa67b89c1b5b379b482e2fca552b31510db5",
+        "stagedBlob": "3f653f102c69e648c29fb204d2db4b1fc4bffe79"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 13,
+        "deleted": 0,
+        "baseBlob": "7a268f78da91a6f5e373f8b92ab11fe3e76880f8",
+        "stagedBlob": "c86ad3a11c7aff35b32011207e5f4e0e47f74146"
+      },
+      {
+        "path": "src/monitoring/CommitmentTracker.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "508d7a72e85d6765e03e0bbbf0688e5486166bec",
+        "stagedBlob": "3cae33132ad997c41f5ea1963c5a842a5feea00d"
+      },
+      {
+        "path": "src/monitoring/SyncCallRecorder.ts",
+        "added": 158,
+        "deleted": 83,
+        "baseBlob": "c573f8b7c02ec1784b66f91c58efc91cf8ca9b34",
+        "stagedBlob": "fb5ddf5391cd8b650b3da3024be888338ec0dc0e"
+      },
+      {
+        "path": "src/monitoring/TokenLedger.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "a6b1282b6d22c1599e0aeec97739e888427a065c",
+        "stagedBlob": "851971f0d8a65331b2a8cc81710443474d4b6548"
+      },
+      {
+        "path": "src/monitoring/neverSilent/NeverSilentWatcher.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "7999c2ad57fddc602d3bd2e61135f280f97776e5",
+        "stagedBlob": "147b0e5e81c832cf25674571d624881a7e57f6c8"
+      },
+      {
+        "path": "src/monitoring/timedSync.ts",
+        "added": 81,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "a74e622d1c629fe53aad8f481512a3b052eecdee"
+      }
+    ]
+  }
+}

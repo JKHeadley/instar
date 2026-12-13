@@ -8,6 +8,25 @@ import path from 'node:path';
 import { setOriginStageDeadlineProcessDefaults, setOriginStoreRequestTimeoutProcessDefault } from '../src/messaging/telegram-origin/OriginStageDeadlines.js';
 import { setMacDesktopHelperBudgetScale } from '../src/core/MacDesktopHelperBudget.js';
 import { setPerItemRoutingClockForTests } from '../src/messaging/attentionRoutingMode.js';
+import { setCleanTmuxServerCheckForTests } from '../src/core/tmuxCleanServer.js';
+
+// CMT-169: SessionManager proves a persistent tmux server (exit-empty reads back `off`) before every
+// new-session and refuses the spawn otherwise. Test files fake child_process and answer '' to tmux
+// commands they do not model, and the check must never start or touch the developer's or the test
+// machine's real default tmux server, so it is lifted here for every config. The real check runs in
+// tests/unit/headless-prompt-off-argv.test.ts against a fake tmux binary, which also restores it
+// (setCleanTmuxServerCheckForTests(null)) to prove a spawn is refused before new-session.
+setCleanTmuxServerCheckForTests(() => {});
+
+// git 2.56 runs auto-maintenance DETACHED after a commit: a background child keeps working in
+// .git/objects (holding objects/maintenance.lock) after `git commit` returns. A test that copies or
+// deletes a fixture repo right after its commit then races that child. branch-manager failed its first
+// pass on a Studio main check on 12 Dec 2026 with ENOENT on .git/objects inside fs.cpSync, right after
+// its beforeAll commit. Run that maintenance in the foreground for every git a test starts, so the
+// commit returns only when the repo is quiet. This is git's own switch for exactly this; it passes
+// SafeGitExecutor's env sanitizer (which drops GIT_CONFIG*, so a config setting cannot be used), and
+// git reads it whenever no maintenance.autoDetach / gc.autoDetach config is set.
+process.env.GIT_TEST_MAINT_AUTO_DETACH ||= 'false';
 
 // The legacy per-item attention routing mode stops working on its removal date (2027-03-01,
 // src/messaging/attentionRoutingMode.ts). Six test files exercise that legacy path on purpose; the
@@ -119,6 +138,9 @@ const INSTAR_ENV_ALLOWLIST = new Set([
   // it got 16 skipped tests and a red suite (found 5 Dec 2026 replaying #4306 on the Mini).
   // It steers the test runner's fixture location only; product code never reads it.
   'INSTAR_TEST_EMBEDDING_CACHE',
+  // Opt-out for the outbound-fetch guard below, for a deliberate live test. It chooses
+  // which hosts a test may reach, never what the code under test does.
+  'INSTAR_TEST_ALLOW_NETWORK',
 ]);
 for (const key of Object.keys(process.env)) {
   if (key.startsWith('INSTAR_') && !INSTAR_ENV_ALLOWLIST.has(key)) {
@@ -186,6 +208,67 @@ afterAll(() => assertNoGraphVerdictMemoDivergence('after the last test of this f
       ? realListen2.call(this, '127.0.0.1', 0, 4, ...rest)
       : realListen2.call(this, address, port, addressType, ...rest);
   };
+}
+
+// Tests reach loopback only: a fetch to any other host fails at once.
+//
+// A test that forgets to stub fetch sends a real request from the machine running the
+// suite: feedback POSTs to example.com, Telegraph pages, Slack users.info. With a live
+// token in the environment that can be a real message to a real person, and without a
+// network it is a red test on a change that never touched the code (a slow DNS answer
+// outlasts the test timeout). Here any fetch to a host other than 127.0.0.0/8, ::1,
+// localhost or *.localhost rejects with a message naming the host, before anything is
+// sent. A test that stubs fetch (vi.spyOn, vi.stubGlobal, assigning globalThis.fetch)
+// replaces this wrapper and is unaffected; a stub that passes unknown URLs on to the
+// fetch it saved passes them here, so they are checked too. Only fetch is covered, not
+// node:http/https. A deliberate live test sets INSTAR_TEST_ALLOW_NETWORK=1 (read per
+// call, so a test may set it itself). Redirects are followed one hop at a time and each hop
+// is checked the same way. Guard: tests/unit/test-setup-network-guard.test.ts.
+{
+  const realFetch = globalThis.fetch;
+  // This machine's own interface addresses count too: a test server bound to the machine's LAN
+  // address (the conversation-graph peers in tests/helpers/conversation-graph-runtime.ts) never
+  // leaves the machine (2026-12-09: refusing them turned 175 integration tests red).
+  const ownAddresses = new Set(Object.values(os.networkInterfaces()).flat()
+    .flatMap((row) => (row ? [row.family === 'IPv6' ? `[${row.address}]` : row.address] : [])));
+  const isLoopbackHost = (host: string) =>
+    host === 'localhost' || host.endsWith('.localhost') || host === '[::1]' || /^127\.\d+\.\d+\.\d+$/.test(host)
+    || ownAddresses.has(host);
+  const refuse = (host: string) =>
+    new Error(`test tried to reach ${host}; stub fetch or use a loopback server (INSTAR_TEST_ALLOW_NETWORK=1 for a deliberate live test)`);
+  const hostOf = (url: string): string | null => {
+    // Only a network URL has a host to check: data:, blob: and file: never leave the machine
+    // (2026-12-09: refusing `fetch('data:,')` turned http1GlobalFetch.test.ts red).
+    try { const u = new URL(url); return u.protocol === 'http:' || u.protocol === 'https:' ? u.hostname : null; } catch { return null; } // not absolute: real fetch rejects it itself
+  };
+  // A loopback server can answer with a redirect to an outside host, and fetch follows redirects by
+  // itself. So unless the test chose its own redirect mode, redirects are followed here, one hop at a
+  // time, and every hop's host is checked before it is requested.
+  const MAX_HOPS = 20;
+  globalThis.fetch = async function loopbackOnlyFetch(input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) {
+    if (process.env.INSTAR_TEST_ALLOW_NETWORK === '1') return realFetch(input, init);
+    let url = input instanceof Request ? input.url : String(input);
+    const first = hostOf(url);
+    if (first !== null && !isLoopbackHost(first)) throw refuse(first);
+    const mode = init?.redirect ?? (input instanceof Request ? input.redirect : 'follow');
+    if (mode !== 'follow') return realFetch(input, init);
+    let res = await realFetch(input, { ...init, redirect: 'manual' });
+    let method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
+    let body = init?.body;
+    const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+    for (let hop = 0; hop < MAX_HOPS && res.status >= 300 && res.status < 400 && res.headers.get('location'); hop++) {
+      const next = new URL(res.headers.get('location')!, url).toString();
+      const host = hostOf(next);
+      if (host !== null && !isLoopbackHost(host)) throw refuse(host);
+      // As fetch does: 303, and 301/302 after a POST, continue as a GET without a body; and a
+      // redirect to another origin (another port included) drops the credentials.
+      if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === 'POST')) { method = 'GET'; body = undefined; }
+      if (new URL(next).origin !== new URL(url).origin) for (const h of ['authorization', 'cookie', 'proxy-authorization']) headers.delete(h);
+      url = next;
+      res = await realFetch(url, { ...init, method, body, headers, redirect: 'manual' });
+    }
+    return res;
+  } as typeof fetch;
 }
 
 // Force the Codex user-config home onto a per-process temp dir. Every test

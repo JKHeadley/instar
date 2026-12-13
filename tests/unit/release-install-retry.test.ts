@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import yaml from 'js-yaml';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { scaled } from '../helpers/loadScale.js';
 
 const workflow = yaml.load(readFileSync('.github/workflows/publish.yml', 'utf8')) as any;
 const steps = workflow.jobs.publish.steps;
@@ -18,10 +19,12 @@ function exercise(failures: number) {
     for (const name of ['npm', 'sleep']) chmodSync(join(dir, name), 0o755);
     const result = spawnSync('bash', ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', install.run], {
       env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, PROBE_DIR: dir, FAILURES: String(failures) },
-      encoding: 'utf8', timeout: 5000,
+      // Every sleep is stubbed, so a pass takes well under a second; the limit only stops a hang.
+      // A fixed 5 s killed the shell on loaded verifiers (status null, 28 Nov, three runs).
+      encoding: 'utf8', timeout: scaled(5_000),
     });
     const lines = (name: string) => { try { return readFileSync(join(dir, name), 'utf8').trim().split('\n'); } catch { return []; } };
-    return { status: result.status, calls: lines('calls'), waits: lines('waits'), output: result.stdout };
+    return { status: result.status, signal: result.signal, calls: lines('calls'), waits: lines('waits'), output: result.stdout };
   } finally { SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'release-install-retry test cleanup' }); }
 }
 
@@ -33,7 +36,7 @@ describe('release dependency install retry under GitHub Bash options', () => {
   });
   it.each([0, 1, 2])('succeeds after %i failed installs and stops immediately', (failures) => {
     const result = exercise(failures);
-    expect(result.status).toBe(0);
+    expect({ status: result.status, signal: result.signal }).toEqual({ status: 0, signal: null });
     expect(result.calls).toEqual(Array(failures + 1).fill('ci'));
     expect(result.waits).toEqual(['15', '30'].slice(0, failures));
   });

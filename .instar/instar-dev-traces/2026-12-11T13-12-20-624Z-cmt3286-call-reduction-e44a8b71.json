@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "cmt3286-call-reduction",
+  "sessionId": "72487c45-0c2f-41c7-b50e-d6a6c8b31ecd",
+  "timestamp": "2026-12-11T13:12:20.624Z",
+  "artifactPath": "upgrades/side-effects/cmt3286-call-reduction.md",
+  "artifactSha256": "4daef936f27b2caba32b1e70f1301bfe676d2367ca5e542084f71629090776af",
+  "coveredFiles": [
+    "docs/specs/cmt3286-call-reduction.eli16.md",
+    "src/monitoring/delivery-failure-sentinel.ts",
+    "src/server/routes.ts",
+    "src/server/stopGateShadowReplay.ts",
+    "tests/unit/delivery-sentinel-tone-review-once.test.ts",
+    "tests/unit/stop-gate-shadow-replay.test.ts",
+    "upgrades/next/cmt3286-call-reduction.md",
+    "upgrades/side-effects/cmt3286-call-reduction.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Reuses an identical shadow-mode stop verdict and skips one repeat local tone check on identical already-passed retries; enforce paths and the route gate unchanged; in-memory only; revert is one commit.",
+  "eli16Path": "docs/specs/cmt3286-call-reduction.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/cmt3286-call-reduction.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

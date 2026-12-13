@@ -35,6 +35,7 @@ import { MachineIdentityManager } from '../../src/core/MachineIdentity.js';
 import { MemoryPrivacy } from '../../src/users/MemoryPrivacy.js';
 import { commentKeysHashOf } from '../../src/documents/originCheck.js';
 import { markApproverForTest } from '../../src/server/mobileApprover.js';
+import { scaled } from '../helpers/loadScale.js';
 
 const HOST = 'echo-doclink-e2e.example.dev';
 const servers: AgentServer[] = [];
@@ -395,10 +396,12 @@ describe('a linked computer — privilege boundaries on a real server', () => {
     delete cfg.mobilePairing.browser;
     expect(await works(a.page)).toBe(true);
 
-    // Link expiry.
-    const b = await remoteComputer(1_500);
+    // Link expiry. The link must outlive link + first open, which under a loaded full run took
+    // longer than a fixed 1.5 s (2026-11-27): the window stretches with the load scale, and the
+    // wait runs to the expiry the server recorded rather than a fixed sleep.
+    const b = await remoteComputer(scaled(1_500));
     expect(await b.page.open(docId)).toBeTruthy();
-    await new Promise((r) => setTimeout(r, 1_700));
+    await new Promise((r) => setTimeout(r, Math.max(0, Date.parse(b.l.body.expiresAt) - Date.now()) + 200));
     expect(await b.page.open(docId)).toBeNull();
 
     // The linking phone revoked: every computer it linked is refused here.
@@ -420,9 +423,11 @@ describe('a linked computer — privilege boundaries on a real server', () => {
 
   it('the expiry sweep also runs when team phones are reconciled', async () => {
     const w = await world();
-    const c = await w.linkComputer(w.mia, 1_200);
+    // Same as the link-expiry case: a window that stretches with load, then wait to the recorded expiry.
+    const c = await w.linkComputer(w.mia, scaled(1_200));
+    expect(c.l.status, JSON.stringify(c.l.body)).toBe(201);
     expect(w.server.mobilePairing!.devices.get(c.id)!.status).toBe('active');
-    await new Promise((r) => setTimeout(r, 1_400));
+    await new Promise((r) => setTimeout(r, Math.max(0, Date.parse(c.l.body.expiresAt) - Date.now()) + 200));
     w.server.mobilePairing!.reconcileTeamPhones();
     expect(w.server.mobilePairing!.devices.get(c.id)!.status).toBe('revoked');
     expect(w.server.mobilePairing!.teamLog()!.state().browserLinks.get([...w.server.mobilePairing!.teamLog()!.state().browserLinks.keys()][0]!)!.unbound).toBe(true);

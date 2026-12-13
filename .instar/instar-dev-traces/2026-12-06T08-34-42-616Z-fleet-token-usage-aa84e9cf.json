@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "fleet-token-usage",
+  "sessionId": "bc34ee08-cdb3-4587-b52e-5c063f919c5c",
+  "timestamp": "2026-12-06T08:34:42.616Z",
+  "artifactPath": "upgrades/side-effects/fleet-token-usage.md",
+  "artifactSha256": "c5588b2038a15307439258ef3c2f90ba7a6113e32eb91c81713ef070106098b8",
+  "coveredFiles": [
+    "src/server/fleetUsageRoutes.ts",
+    "tests/e2e/unified-usage-ledger-alive.test.ts",
+    "tests/integration/fleet-usage-routes.test.ts",
+    "upgrades/next/fleet-token-usage.md",
+    "upgrades/side-effects/fleet-token-usage.eli16.md",
+    "upgrades/side-effects/fleet-token-usage.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Repair inside a default-off read-only view: one configuration-fault catch now files a single fixed-text internal degradation report; no authority, response or request-path change; a revert fully undoes it.",
+  "eli16Path": "upgrades/side-effects/fleet-token-usage.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/fleet-token-usage.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

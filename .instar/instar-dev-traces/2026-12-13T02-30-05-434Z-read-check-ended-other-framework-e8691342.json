@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "read-check-ended-other-framework",
+  "sessionId": "84da7f2f-8a29-4be5-ba1e-a671c679ac01",
+  "timestamp": "2026-12-13T02:30:05.434Z",
+  "artifactPath": "upgrades/side-effects/read-check-ended-other-framework.md",
+  "artifactSha256": "af1b2e8f8d2a774aa84b7335f140c374aa874cd95684d1d77fa1430b23dac419",
+  "coveredFiles": [
+    "src/messaging/recipientTranscriptRead.ts",
+    "tests/unit/delivered-means-read.test.ts",
+    "upgrades/next/read-check-ended-other-framework.md",
+    "upgrades/side-effects/read-check-ended-other-framework.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Read check answers cannot tell for an ended session of another framework (or, with its record pruned, the session now under that name), so a Codex restart stops bouncing messages it already read",
+  "sideEffectsPath": "upgrades/side-effects/read-check-ended-other-framework.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "eli16Path": "upgrades/next/read-check-ended-other-framework.md"
+}

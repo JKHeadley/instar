@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "slug": "handoff-read-retry",
+  "sessionId": "5681fa5d-d5cc-42d4-af29-53782cfb6330",
+  "timestamp": "2026-12-13T11:36:16.972Z",
+  "artifactPath": "upgrades/side-effects/handoff-read-retry.md",
+  "artifactSha256": "f6d5e4dbfa3801cb51e36f00e5fe5af13d10618f09c39a62aecc72b707289ba1",
+  "specPath": "docs/specs/local-verify-handoff-read-retry.md",
+  "coveredFiles": [
+    "docs/specs/local-verify-handoff-read-retry.eli16.md",
+    "docs/specs/local-verify-handoff-read-retry.md",
+    "src/data/awareness/local-verify-handoff-read-retry.md",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/StatusReconciler.ts",
+    "src/localVerify/handoffReadRetry.ts",
+    "src/localVerify/localVerifyWiring.ts",
+    "src/monitoring/GreenPrAutoMerger.ts",
+    "tests/e2e/local-verify-lifecycle.test.ts",
+    "tests/integration/local-verify-routes.test.ts",
+    "tests/unit/green-pr-current-base-handoff-reads.test.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "tests/unit/localVerify/StatusReconciler.test.ts",
+    "tests/unit/localVerify/handoffReadRetry.test.ts",
+    "tests/unit/localVerify/mergeLineWiring.test.ts",
+    "upgrades/next/handoff-read-retry.md",
+    "upgrades/side-effects/handoff-read-retry.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Merge-line behavior change: one bounded re-offer of a kept current-main green after a transient pre-attempt read failure, no longer deferred by a running verify; ownership loss during a main read requests nothing; every merge gate re-proven; nothing persisted.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "causalAutopsy": {
+    "origin": "latent",
+    "notes": "#4661 (12 Dec 2026): current-base hand-off reads were labeled stacked-base-unreadable and never retried; service-side unreadable main reads requested a new verification. r1 (13 Dec): the kept retry waited on any running verify (a main confirmation ran 00:13:50 to past 00:29:54 PT), and ownership loss during a main read was treated as a moved base."
+  },
+  "classClosure": {
+    "defectClass": "novel",
+    "closure": "n/a",
+    "reason": "one re-offer per PR/head, bounded store, lease-gated wake; ownership loss never repaired"
+  },
+  "sideEffectsPath": "upgrades/side-effects/handoff-read-retry.md"
+}

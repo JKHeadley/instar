@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "hook-token-refresh",
+  "sessionId": "53a46c00-0e90-438e-bb03-ae4a75145a3f",
+  "timestamp": "2026-12-10T13:25:08.516Z",
+  "artifactPath": "upgrades/side-effects/hook-token-refresh.md",
+  "artifactSha256": "8f11949d4e89aadd1683cec161885299de3e59de735b4505b2e7b15a0282d010",
+  "coveredFiles": [
+    "src/core/OrgPolicyGateHooks.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/hookTokenRefresh.ts",
+    "tests/unit/hook-token-refresh.test.ts",
+    "upgrades/next/hook-token-refresh.md",
+    "upgrades/side-effects/hook-token-refresh.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tier 1: one shared snippet (src/core/hookTokenRefresh.ts) written into the generated standdown-guard, response-review, attribution-gate, stop-gate-router and org-policy-gate hooks; on 401 or 403 'Invalid auth token' it reads the current token once via secret-get.mjs and asks again; if still refused the hook gets the same response as today and one line {at, hook, session, status} is recorded once per session and hook (Chief 264ef17d; named harm: checks silently skipped for a session with an out-of-date token). No let-through-to-block change. Token never written out: checked by reading the patch, by non-author review dc5578aa, and by the unit test that scans the record, stdout and stderr for every 8-character run of both test tokens. No route, config or message to a person; built-in hooks are rewritten on every update.",
+  "eli16Path": "upgrades/next/hook-token-refresh.md",
+  "sideEffectsPath": "upgrades/side-effects/hook-token-refresh.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

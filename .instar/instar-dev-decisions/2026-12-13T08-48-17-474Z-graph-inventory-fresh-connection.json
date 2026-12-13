@@ -1,0 +1,87 @@
+{
+  "ts": "2026-12-13T08:48:17.474Z",
+  "slug": "graph-inventory-fresh-connection",
+  "headCommit": "62c15b6d26cbaf447608a2f29082a45be0dfcdb5",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 45,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/GraphWitnessClient.ts",
+      "src/core/graphInventoryFetch.ts",
+      "src/server/ConversationGraphReplicationRuntime.ts"
+    ],
+    "addedLines": 40,
+    "deletedLines": 5
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "missing",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-13T08-47-22-637Z-graph-inventory-fresh-connection-1b7178e5.json",
+      "hash": "fbf18b6cf5fb7898f8a701eeca8d2fbce35d23d6",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/graph-inventory-fresh-connection.md",
+      "hash": "3fdaa17c3beb7847e272456aa93ecc61537527d8",
+      "stagedHash": "3fdaa17c3beb7847e272456aa93ecc61537527d8"
+    },
+    "spec": {
+      "path": "docs/specs/conversation-effort-hierarchy-v3.md",
+      "hash": "863257666d0eb0527827069fd0597b6e9bd8f8c2",
+      "stagedHash": "863257666d0eb0527827069fd0597b6e9bd8f8c2",
+      "staged": false,
+      "convergenceReport": null
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 75
+      }
+    },
+    "secondPassStatus": "not-required",
+    "perFileLines": [
+      {
+        "path": "src/core/GraphWitnessClient.ts",
+        "added": 10,
+        "deleted": 4,
+        "baseBlob": "de2e2f95936196716395cd561fa5c7b838cf3395",
+        "stagedBlob": "b0f6ee4f5c453cb4c66a863893cd7726dbcb27d7"
+      },
+      {
+        "path": "src/core/graphInventoryFetch.ts",
+        "added": 26,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "948a9f9050d5c83fc3cc2dc47443333a9ffa8899"
+      },
+      {
+        "path": "src/server/ConversationGraphReplicationRuntime.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "ebce76ac347749f8bcdbc5ec7d64d8438ff3e45a",
+        "stagedBlob": "6700babfb557c33c59fd7d5be2ff395dbd52bdae"
+      }
+    ]
+  }
+}

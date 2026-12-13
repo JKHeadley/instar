@@ -61,6 +61,7 @@ vi.mock('node:child_process', () => {
   return { execFile, execFileSync };
 });
 
+import { DegradationReporter } from '../../src/monitoring/DegradationReporter.js';
 import { SessionManager } from '../../src/core/SessionManager.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import type { Session, SessionManagerConfig } from '../../src/core/types.js';
@@ -236,6 +237,34 @@ describe('SessionManager.isSessionAliveAsync — tri-state (§A)', () => {
     return s;
   }
 
+  it('samples the live Codex rollout through the monitor and exposes the observed model', async () => {
+    const nativeId = '3077cdfe-e1a2-46f1-8e1a-a02060a7af82';
+    const codexHome = path.join(tmpDir, 'codex-home');
+    const partition = path.join(codexHome, 'sessions', '2026', '01', '01');
+    fs.mkdirSync(partition, { recursive: true });
+    fs.writeFileSync(path.join(partition, `rollout-2026-01-01T00-00-00-${nativeId}.jsonl`),
+      JSON.stringify({ type: 'turn_context', payload: { model: 'gpt-6-luna' } }) + '\n');
+    const row: Session = {
+      ...runningSession('codex', 'codex'),
+      framework: 'codex-cli', claudeSessionId: nativeId, model: 'gpt-6.2-sol',
+    };
+    state.saveSession(row);
+    opHandlers = {
+      'has-session': () => ({ ok: '' }),
+      'display-message': () => ({ ok: 'codex||codex||0' }),
+      'show-environment': args => ({ ok: args.at(-1) === 'CODEX_HOME' ? `CODEX_HOME=${codexHome}\n` : '' }),
+    };
+    const report = vi.spyOn(DegradationReporter.getInstance(), 'report').mockImplementation(() => {});
+    try {
+      await maintenanceTicks.get(manager)!();
+      expect(manager.getCodexRunningModel(row)).toBe('gpt-6-luna');
+      expect(state.getSession(row.id)?.model).toBe('gpt-6.2-sol');
+      expect(report).toHaveBeenCalledWith(expect.objectContaining({ feature: 'CodexRunningModel' }));
+    } finally {
+      report.mockRestore();
+    }
+  });
+
   it('monitorTick marks a session completed when isSessionAliveAsync returns false', async () => {
     runningSession('reap-me', 'reap-me');
     opHandlers = { 'has-session': () => ({ reject: absentErr() }) };
@@ -367,6 +396,43 @@ describe('monitorTick — a session that ended on its own leaves a reason and an
     expect(exited[0].reason).toBe('process-exited-during-startup');
     expect(exited[0].uptimeSeconds).toBeGreaterThanOrEqual(20);
     expect(exited[0].lastTail).toContain('Update now'); // the evidence the dead pane took with it
+  });
+
+  it('samples the startup tail inside the 15 s grace period, so a death at 15-20 s still carries evidence', async () => {
+    // Studio, 11 Dec 2026: a session died 20 s after starting and the record
+    // said "No startup tail sample was available" — the only sample was taken
+    // after the grace period, too late for this death.
+    const s = startupSession('swap-resume', 5_000); // inside the 15 s grace
+    const SCREEN = 'Resuming conversation…\n  Session ended: unexpected exit';
+    opHandlers = {
+      'has-session': () => ({ ok: '' }),
+      'display-message': () => ({ ok: 'claude||claude' }),
+      'capture-pane': () => ({ ok: SCREEN }),
+    };
+    const exited: Array<{ reason: string; lastTail?: string }> = [];
+    manager.on('sessionExited', (e) => exited.push(e));
+    await maintenanceTicks.get(manager)!();
+    // The grace period still guards liveness: nothing is judged yet.
+    expect(exited).toHaveLength(0);
+    expect(state.getSession('swap-resume')!.status).toBe('running');
+
+    // Next tick: past the grace, the pane is gone and its capture is empty.
+    state.saveSession({ ...s, startedAt: new Date(Date.now() - 20_000).toISOString() });
+    opHandlers = { 'has-session': () => ({ reject: absentErr() }), 'capture-pane': () => ({ ok: '' }) };
+    await maintenanceTicks.get(manager)!();
+    expect(exited).toHaveLength(1);
+    expect(exited[0].reason).toBe('process-exited-during-startup');
+    expect(exited[0].lastTail).toContain('unexpected exit');
+  });
+
+  it('inside the grace period a session whose pane is not visible yet is neither sampled nor judged dead', async () => {
+    startupSession('just-spawned', 3_000);
+    opHandlers = { 'has-session': () => ({ reject: absentErr() }), 'capture-pane': () => ({ ok: '' }) };
+    const exited: unknown[] = [];
+    manager.on('sessionExited', (e) => exited.push(e));
+    await maintenanceTicks.get(manager)!();
+    expect(exited).toHaveLength(0);
+    expect(state.getSession('just-spawned')!.status).toBe('running');
   });
 
   it("a vanish past the startup window is 'process-exited' (not during-startup), still emits, and carries no tail sample", async () => {

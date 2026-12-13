@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "lv-tmp-orphan-sweep",
+  "sessionId": "a0545cf2-4c64-4dfb-9c8e-7b0f295f6d7f",
+  "timestamp": "2026-12-11T03:38:00.000Z",
+  "artifactPath": "upgrades/side-effects/lv-tmp-orphan-sweep.md",
+  "artifactSha256": "ddbacb16223e555ec3d222be380f5305d7afde813a518bedf9f8d669bb5cd876",
+  "coveredFiles": [
+    "docs/specs/disk-steward.md",
+    "src/core/SafeGitExecutor.ts",
+    "src/localVerify/orchestrator.ts",
+    "src/localVerify/orchestratorSeams.ts",
+    "tests/unit/localVerify/orphanSweep.test.ts",
+    "tests/unit/localVerify/safeGitCarveOut.test.ts",
+    "upgrades/next/lv-tmp-orphan-sweep.md",
+    "upgrades/side-effects/lv-tmp-orphan-sweep.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer echo-disk-steward CONCUR ef0c3016-1be3-45b3-a1ec-44fd0c817e2e Refreshed on main 9422fb05 (restack tree 38a48772) with one comment line in the sweep outer catch for the silent-fallback ratchet; no code change. Disk Steward told.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

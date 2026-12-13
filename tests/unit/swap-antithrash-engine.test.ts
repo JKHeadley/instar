@@ -264,6 +264,18 @@ describe('SwapAntiThrashEngine (brake pipeline)', () => {
       now += 2_700_000;
       expect(intent(rebooted, accounts()).action).toBe('execute');
     });
+
+    it('a MANUAL ledger row (POST /subscription-pool/swap) is audit-only: hydration never starts dwell or a failure streak from it', () => {
+      const { ledger } = makeEngine();
+      ledger.append({ ts: new Date(now).toISOString(), kind: 'manual', decision: 'swapped', session: 'sess-1', from: 'a', to: 'hot', resultReason: 'swapped-and-resumed' });
+      ledger.append({ ts: new Date(now).toISOString(), kind: 'manual', decision: 'failed', session: 'sess-1', from: 'hot', to: 'cool', resultReason: 'refresh-failed' });
+      now += 60_000;
+      const { engine: rebooted } = makeEngine(); // hydrates the manual rows
+      expect(intent(rebooted, accounts()).action).toBe('execute');
+      // The same row as a reactive swap WOULD start dwell — the exclusion is what holds.
+      ledger.append({ ts: new Date(now).toISOString(), kind: 'reactive', decision: 'swapped', session: 'sess-1', from: 'a', to: 'hot' });
+      expect(intent(makeEngine().engine, accounts())).toEqual({ action: 'refuse', reason: 'dwell' });
+    });
   });
 
   // ── Brake (c): target-materially-better ──────────────────────────────────

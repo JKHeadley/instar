@@ -1,3 +1,4 @@
+import { waitFor } from '../helpers/setup.js';
 /**
  * Server-side tests for POST /sessions/restart-all.
  *
@@ -146,7 +147,8 @@ describe('POST /sessions/restart-all', () => {
     expect(r.status).toBe(202);
 
     // First fires at 500ms, second at 500+750ms. Wait past both.
-    await new Promise(resolve => setTimeout(resolve, 1500));
+    await waitFor(() => sessionRefresh.refreshSession.mock.calls.length === 2, 1500);
+    await new Promise((r) => setTimeout(r, 750)); // fixed-wait-ok: one more stagger step so a late extra refresh would be counted
     expect(sessionRefresh.refreshSession).toHaveBeenCalledTimes(2);
     expect(sessionRefresh.refreshSession).toHaveBeenCalledWith(
       expect.objectContaining({ sessionName: 'echo-topic-100', reason: 'config apply' }),
@@ -164,7 +166,7 @@ describe('POST /sessions/restart-all', () => {
     }));
     const r = await api({});
     expect(r.status).toBe(202);
-    await new Promise(resolve => setTimeout(resolve, 700));
+    await waitFor(() => sessionRefresh.refreshSession.mock.calls.length === 1, 1000);
     expect(sessionRefresh.refreshSession).toHaveBeenCalledWith(
       expect.objectContaining({ sessionName: 'echo-topic-100', reason: expect.stringMatching(/restart-all/) }),
     );

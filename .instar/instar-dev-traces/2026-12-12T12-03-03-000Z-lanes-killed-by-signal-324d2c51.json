@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "lanes-killed-by-signal",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-12T12:03:03.000Z",
+  "artifactPath": "upgrades/side-effects/lanes-killed-by-signal.md",
+  "artifactSha256": "e93d597149ff79dea2c8b8d3300dd094cb6dafbd82044b35a7b3093c16962ec2",
+  "coveredFiles": [
+    "src/localVerify/laneReport.ts",
+    "src/localVerify/orchestrator.ts",
+    "tests/unit/localVerify/laneReport.test.ts",
+    "tests/unit/localVerify/orchestrator.test.ts",
+    "upgrades/next/lanes-killed-by-signal.md",
+    "upgrades/side-effects/lanes-killed-by-signal.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Changes how the merge verifier records a run whose lanes a stop signal killed (error to re-run instead of red); verdict-relevant code on the merge authority path.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "a report of which lanes a signal killed; no timer, retry or self-triggered action"
+  },
+  "sideEffectsPath": "upgrades/side-effects/lanes-killed-by-signal.md"
+}

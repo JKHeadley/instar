@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "server-job-interactive",
+  "sessionId": "53a46c00-0e90-438e-bb03-ae4a75145a3f",
+  "timestamp": "2026-12-11T20:46:02.811Z",
+  "artifactPath": "upgrades/side-effects/server-job-interactive.md",
+  "artifactSha256": "67adeb56b6bb7bfe7df26abdf585d9733420e5bc3bfd9d8d879286e8e5dffe9f",
+  "coveredFiles": [
+    "src/commands/setup.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "tests/unit/launchd-process-type.test.ts",
+    "upgrades/next/server-job-interactive.md",
+    "upgrades/side-effects/server-job-interactive.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tier 1 (ladder rung 2, Chief 75009148): the Studio server stalled 8-34 s per request from 10:56 PT 11 Dec while a main verify ran as an Interactive launchd job; the agent job ai.instar.echo had no ProcessType. Harm check the Chief asked for: the 10 Nov measurement (launchdSpawn.ts) shows the 4 efficiency cores pinned while the 12 performance cores sat ~30% busy, a fixed loop 12.6 s vs 1.2 s; the server is one node process (~1 core), so the run keeps most of the performance cores and does not starve in turn. Template key plus an add-only, idempotent migration that never reloads launchd, mirroring migrateLaunchdProcessCeiling. Limits stated: takes effect at the next job load, and a shared tmux server takes the class of whichever job started it. Unit tests with HOME/homedir redirected and launchctl mocked. Non-author review CONCUR. No credential. (b2), held by the Chief, sized for the choice if (b1) plus a Studio reboot measures short: 1) the lifeline starts the agent server as its own ProcessType Interactive launchd job through localVerify/launchdSpawn.ts, the path #3066 built for verify runs, instead of inside the shared tmux; 2) it then fixes the class per agent at every server start, with no reboot and no dependence on which agent started tmux; 3) size: about a day with review, mostly src/lifeline/ServerSupervisor.ts (about 10 sites that find, stop, health-check and respawn the server through the <agent>-server tmux session); 4) the dashboard terminal stream of the server session needs a log-tail replacement; 5) risk: the restart path is the server's lifeline, so a defect there can leave an agent down with no supervisor restart, which is the costliest failure class; 6) risk: launchd job bootstrap and bootout under the supervisor races KeepAlive and the planned-restart marker; 7) risk: a launchd-started server loses the tmux pane that today captures its crash output (the 'Crash output from tmux' lines); 8) risk: the mesh, lease and duplicate-session checks that look for the <agent>-server session would need the new identity; 9) it needs its own throwaway-agent live test of restart, crash and update paths before any install; 10) recommend only if b1 plus one reboot still shows the lead starving behind its own run.",
+  "eli16Path": "upgrades/next/server-job-interactive.md",
+  "sideEffectsPath": "upgrades/side-effects/server-job-interactive.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Adds a launchd plist key and a one-shot, add-only, idempotent migration step. No restart, retry, spawn, notify or re-drive path is added, and launchd is never reloaded."
+  }
+}

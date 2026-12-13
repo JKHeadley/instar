@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "settling-skip-agent-sends",
+  "sessionId": "72487c45-0c2f-41c7-b50e-d6a6c8b31ecd",
+  "timestamp": "2026-12-11T09:22:20.482Z",
+  "artifactPath": "upgrades/side-effects/settling-skip-agent-sends.md",
+  "artifactSha256": "584ba4ebc2819734be04192ebdbd762099c288341e510b2b243a5f9961d2ca3c",
+  "coveredFiles": [
+    "docs/specs/settling-skip-agent-sends.eli16.md",
+    "src/templates/scripts/convergence-check.sh",
+    "tests/unit/convergence-check-settling-agent-sends.test.ts",
+    "upgrades/next/settling-skip-agent-sends.md",
+    "upgrades/side-effects/settling-skip-agent-sends.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Narrows one wording check in a shipped script to skip agent-session sends; person-facing paths unchanged, rewritten on every update, revert is one commit.",
+  "eli16Path": "docs/specs/settling-skip-agent-sends.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/settling-skip-agent-sends.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

@@ -430,9 +430,16 @@ export class MainHealth {
    * `age` (a green verify only): the age after this verify, as the service computed it. It is
    * written in the same watermark write as `lastGreenHead`, and it ends an unknown age.
    */
-  async onVerify(head: string, outcome: 'success' | 'failure' | 'error', detail?: Record<string, unknown>, age?: { oldestUnverifiedAt: number | null }): Promise<'rerun' | 'cleared' | 'none'> {
+  async onVerify(head: string, outcome: 'success' | 'failure' | 'error', detail?: Record<string, unknown>, age?: { oldestUnverifiedAt: number | null }, beforeCommit?: () => boolean): Promise<'rerun' | 'cleared' | 'none' | 'stale'> {
     if (outcome === 'error') return 'none'; // only `failure` counts as red
     if (outcome === 'success') {
+      const priorAge = { oldestUnverifiedAt: this.oldestUnverifiedAt, unknownSince: this.unknownSince, bootUnknownReason: this.bootUnknownReason };
+      const stale = (): 'stale' => {
+        this.oldestUnverifiedAt = priorAge.oldestUnverifiedAt;
+        this.unknownSince = priorAge.unknownSince;
+        this.bootUnknownReason = priorAge.bootUnknownReason;
+        return 'stale';
+      };
       let ageChanged = false;
       if (age) {
         const at = age.oldestUnverifiedAt !== null && Number.isFinite(age.oldestUnverifiedAt) ? age.oldestUnverifiedAt : null;
@@ -442,6 +449,7 @@ export class MainHealth {
         this.bootUnknownReason = null;
       }
       if (this.snap.state === 'healthy') {
+        if (beforeCommit && !beforeCommit()) return stale();
         this.set({ ...this.snap, lastGreenHead: head, reason: 'green' });
         return 'none';
       }
@@ -454,10 +462,14 @@ export class MainHealth {
       }
       if (!clears) {
         this.seams.audit({ event: 'main-health-green-not-descendant', redHead: red, head });
-        if (ageChanged) this.writeWatermark(); // the state is unchanged; the age still has to be recorded
+        if (ageChanged) {
+          if (beforeCommit && !beforeCommit()) return stale();
+          this.writeWatermark(); // the state is unchanged; the age still has to be recorded
+        }
         return 'none';
       }
       const wasRed = this.snap.state === 'main-red';
+      if (beforeCommit && !beforeCommit()) return stale();
       if (this.snap.state === 'main-suspect' && red) this.seams.audit({ event: 'main-flake', head: red });
       this.rerunSpentFor = null;
       this.raised.delete('local-verify:main-red');

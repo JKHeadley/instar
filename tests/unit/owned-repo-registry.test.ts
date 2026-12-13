@@ -31,7 +31,7 @@ function repo(dir: string, opts: { commitAt?: Date; file?: string } = {}) {
   return dir;
 }
 
-beforeEach(() => { userHome = fs.realpathSync(fs.mkdtempSync(path.join(os.homedir(), '.instar-test-owned-repos-'))); });
+beforeEach(() => { userHome = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'instar-test-owned-repos-'))); });
 afterEach(() => { SafeFsExecutor.safeRmSync(userHome, { recursive: true, force: true, operation: 'tests/unit/owned-repo-registry.test.ts' }); });
 
 /** A fixture shaped like Echo's home. */
@@ -65,7 +65,7 @@ function echoLikeHome() {
 function make(home: string, over: Partial<ConstructorParameters<typeof OwnedRepoRegistry>[0]> = {}) {
   const emitted: OwnedRepoReplica[] = [];
   const reg = new OwnedRepoRegistry({
-    machineId: 'm_studio', machineName: () => 'Mac Studio', agentHome: home, userHome,
+    machineId: 'm_studio', machineName: () => 'Mac Studio', agentHome: home, userHome, tempRoots: [],
     stateFile: path.join(home, '.instar', 'state', 'owned-repos', 'm_studio.json'),
     git: readGit, roots: () => [], declaredRoots: () => [], otherAgentHomes: () => [],
     emit: (r) => emitted.push(r), ...over,
@@ -147,10 +147,16 @@ describe('discovery on a fixture shaped like Echo\'s home', () => {
   });
 
   it('never discovers peer copies, the drill or temp', () => {
-    expect(isExcludedPath(path.join(userHome, '.instar', 'peer-copies', 'echo', 'm1', 'mirrors', 'x.git'), userHome)).toBe(true);
-    expect(isExcludedPath(path.join(userHome, '.instar', 'drill', 'x'), userHome)).toBe(true);
-    expect(isExcludedPath(os.tmpdir(), userHome)).toBe(true);
-    expect(isExcludedPath(path.join(userHome, 'Projects'), userHome)).toBe(false);
+    // A pure path check: a home shaped like a real one (outside temp), nothing is written there.
+    const realLikeHome = path.resolve('/Users/fixture-person');
+    expect(isExcludedPath(path.join(realLikeHome, '.instar', 'peer-copies', 'echo', 'm1', 'mirrors', 'x.git'), realLikeHome)).toBe(true);
+    expect(isExcludedPath(path.join(realLikeHome, '.instar', 'drill', 'x'), realLikeHome)).toBe(true);
+    expect(isExcludedPath(os.tmpdir(), realLikeHome)).toBe(true);
+    expect(isExcludedPath(path.join(realLikeHome, 'Projects'), realLikeHome)).toBe(false);
+    // The test seam drops only the temp roots: peer copies and the drill stay excluded.
+    expect(isExcludedPath(path.join(userHome, '.instar', 'peer-copies', 'x'), userHome, [])).toBe(true);
+    expect(isExcludedPath(path.join(userHome, '.instar', 'drill', 'x'), userHome, [])).toBe(true);
+    expect(isExcludedPath(path.join(userHome, 'Projects'), userHome, [])).toBe(false);
   });
 });
 

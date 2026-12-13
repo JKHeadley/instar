@@ -162,12 +162,18 @@ export class DepsCache implements DepsCachePort {
   private sizeScanRunning = false;
   private sizeGeneration = 0;
   private sizeMutations = 0;
+  private readonly ensured = new Map<string, { ok: true; dir: string; hash: string; gateKey: string }>();
 
   constructor(private readonly opts: DepsCacheOptions) {}
 
   private read(src: string, sha: string, file: string): string | null { return (this.opts.readAtCommit ?? defaultReadAtCommit)(src, sha, file); }
 
   async ensure(sourceRepoPath: string, baseSha: string): Promise<{ ok: true; dir: string; hash: string; gateKey: string } | { ok: false; reason: string }> {
+    // Manifests at a fixed commit never change. Without this, every attempt ran three synchronous
+    // `git show` reads (multi-MB lockfiles) on the server's main thread even when the cache was ready.
+    // The marker check sends an evicted or discarded cache back through the full path below.
+    const known = this.ensured.get(baseSha);
+    if (known && fs.existsSync(path.join(known.dir, '.ready'))) return known;
     const pnpmLock = this.read(sourceRepoPath, baseSha, 'pnpm-lock.yaml');
     const npmLock = this.read(sourceRepoPath, baseSha, 'package-lock.json');
     const pkg = this.read(sourceRepoPath, baseSha, 'package.json');
@@ -179,7 +185,8 @@ export class DepsCache implements DepsCachePort {
     // The base gate still reruns for each release: it is what catches a red main before an item pays for it.
     const gateKey = createHash('sha256').update(`${tool}\n${process.versions.modules}\n${pkg}\n${lock}`).digest('hex').slice(0, 20);
     const dir = path.join(this.opts.root, hash);
-    if (fs.existsSync(path.join(dir, '.ready'))) return { ok: true, dir, hash, gateKey };
+    const ready = { ok: true as const, dir, hash, gateKey };
+    if (fs.existsSync(path.join(dir, '.ready'))) { this.ensured.set(baseSha, ready); return ready; }
     this.invalidateSize();
     removeAttemptTree(dir, this.opts.trashRoot, 'feedback-execute discard partial deps cache');
     fs.mkdirSync(dir, { recursive: true, mode: 0o755 });
@@ -202,7 +209,8 @@ export class DepsCache implements DepsCachePort {
       await (this.opts.install ?? defaultInstall)(dir, tool);
       await this.buildNatives(dir, sourceRepoPath, baseSha);
       fs.writeFileSync(path.join(dir, '.ready'), JSON.stringify({ hash, tool, builtAt: new Date().toISOString(), nodeAbi: process.versions.modules }));
-      return { ok: true, dir, hash, gateKey };
+      this.ensured.set(baseSha, ready);
+      return ready;
     } catch (error) {
       try { removeAttemptTree(dir, this.opts.trashRoot, 'feedback-execute discard failed deps cache'); } catch { /* @silent-fallback-ok: the next ensure() discards a partial cache before rebuilding */ }
       return { ok: false, reason: `deps-install-failed: ${error instanceof Error ? error.message.slice(0, 400) : 'unknown'}` };

@@ -1,0 +1,65 @@
+{
+  "ts": "2026-12-12T22:17:36.150Z",
+  "slug": "merge-handoff-waiting-reason",
+  "headCommit": "5d0d5fc249584b088d232df0fe8e884ddc6c52e1",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 21,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/monitoring/GreenPrAutoMerger.ts"
+    ],
+    "addedLines": 16,
+    "deletedLines": 5
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The change reports an already enforced eligibility decision without changing merge or retry behavior.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-12T21-59-20-877Z-merge-handoff-waiting-reason-156e2888.json",
+      "hash": "e7d4c28f0d366919051f96f4f4f553ae4265efb1",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/merge-handoff-waiting-reason.md",
+      "hash": "62e6bed366e96c53b2b5c5a3b339cecd512dc699",
+      "stagedHash": "62e6bed366e96c53b2b5c5a3b339cecd512dc699"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 260
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/monitoring/GreenPrAutoMerger.ts",
+        "added": 16,
+        "deleted": 5,
+        "baseBlob": "242901377e85de137cf8cbd0a5916f8333ace76d",
+        "stagedBlob": "9105c2bc60ca7c1e7f71d78c36e8e65b4ad27a00"
+      }
+    ]
+  }
+}

@@ -1,0 +1,100 @@
+{
+  "ts": "2026-12-09T22:23:25.646Z",
+  "slug": "headless-prompt-off-argv",
+  "headCommit": "36c8937147281a9fefef0ea3eb5bc4437491a392",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 92,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/SessionManager.ts",
+      "src/core/frameworkSessionLaunch.ts"
+    ],
+    "addedLines": 90,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Delivers the existing headless job prompt on stdin instead of argv for Claude and Codex, and starts the tmux server from a clean argv when none runs. No state, config or interface change; emptying one map and removing four calls, or a revert, restores the old behaviour.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T22-22-24-682Z-headless-prompt-off-argv-2e3d922c.json",
+      "hash": "2199113ffaab43530ae089cbe870e3f4ab2b1639",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/headless-prompt-off-argv.md",
+      "hash": "47a471057bb8be88e8f428fc70e1476971514cb6",
+      "stagedHash": "47a471057bb8be88e8f428fc70e1476971514cb6"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 81
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 1635
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 448
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 30
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 18
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 2207
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 43
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 84
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 266
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 123
+      }
+    },
+    "secondPassStatus": "required-not-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 38,
+        "deleted": 1,
+        "baseBlob": "7d6310af5a422321201c383652493b6fdddb3297",
+        "stagedBlob": "1793eb8bf722e129de48da934d5d59ccaa25f544"
+      },
+      {
+        "path": "src/core/frameworkSessionLaunch.ts",
+        "added": 52,
+        "deleted": 1,
+        "baseBlob": "1677315b678319aefe41d661647ab1d4f9ee837c",
+        "stagedBlob": "14c46e0eb0932f3ad1af2bdd9b1095ce4a457808"
+      }
+    ]
+  }
+}

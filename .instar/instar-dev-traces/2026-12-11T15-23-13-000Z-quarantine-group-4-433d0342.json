@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "quarantine-group-4",
+  "sessionId": "a0545cf2-4c64-4dfb-9c8e-7b0f295f6d7f",
+  "timestamp": "2026-12-11T15:23:13.000Z",
+  "artifactPath": "upgrades/side-effects/quarantine-group-4.md",
+  "artifactSha256": "6d5e22a7977a9fae673a3b4b2b9878bdcde4b036a979b8b120a4289aece42bd6",
+  "coveredFiles": [
+    "src/monitoring/PresenceProxy.ts",
+    "tests/e2e/documents-link-boundaries.test.ts",
+    "tests/e2e/presence-proxy.test.ts",
+    "upgrades/next/quarantine-group-4.md",
+    "upgrades/side-effects/quarantine-group-4.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer echo-scaling-the-test-line CONCUR 7a8a7ee7-9c02-45f0-8c53-c27ad650944f",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

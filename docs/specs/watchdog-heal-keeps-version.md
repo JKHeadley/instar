@@ -8,6 +8,7 @@ approved-by: "echo (agent approval under Rule 82: no CODEOWNERS path), on the Ch
 approved-via: "Chief of Staff agent message f2801b62; SBU agent message ffb74b69 with param-console/r31b-console-draft/WATCHDOG-FENCE-PROOF.md"
 eli16-overview: watchdog-heal-keeps-version.eli16.md
 parent-principle: Structure beats Willpower
+related-work-review-sha256: 4f9286a0a3a02d2a3798bbdc1e1d0642de670b9b3580d0522bd4931c219aa5bb
 ---
 
 # A missing install is restored at its recorded version, never at whatever is newest
@@ -144,3 +145,118 @@ No caller writes `"latest"`, runs a bare `npm install`, or runs `npm install ins
 ## Side effects and rollback
 
 The side-effects artifact is `upgrades/side-effects/watchdog-heal-keeps-version.md`. To roll back, revert the commit. The helper file left behind is inert.
+
+## Related work
+
+```related-work-json
+{
+  "observedAt": "2026-12-09T05:20:09Z",
+  "paths": [
+    "src/templates/scripts/instar-watchdog.sh",
+    "src/commands/setup.ts",
+    "src/lifeline/ServerSupervisor.ts",
+    "src/templates/scripts/instar-shadow-restore.mjs"
+  ],
+  "keywords": [
+    "shadow install",
+    "self-heal",
+    "restore",
+    "recorded version",
+    "watchdog"
+  ],
+  "semanticScope": "Self-heal paths (fleet watchdog, boot wrapper, lifeline preflight) that reinstall a missing shadow install, and which version they install.",
+  "mergedLookbackHours": 5000,
+  "sources": {
+    "open-projects": {
+      "coverage": "checked",
+      "evidence": "GET /projects on the development agent (33 items) read 2026-12-09 05:20Z; projects whose purpose touches self-heal, machine recovery or install versions were considered.",
+      "locator": "evidence:get-projects-20261209",
+      "matchCount": 2,
+      "matches": [
+        {
+          "ref": "project:small-failures-big-delays",
+          "decision": "reuse",
+          "reason": "The owning project; the spec names CMT-3107 item 5 and CMT-3132 from its work."
+        },
+        {
+          "ref": "project:no-data-loss-on-machine-death",
+          "decision": "set-aside",
+          "reason": "Covers losing work when a machine dies; this spec only restores the install a machine already ran."
+        }
+      ]
+    },
+    "open-specs": {
+      "coverage": "checked",
+      "evidence": "git grep -l -i shadow-install on origin/main 9652a7e03a under docs/specs; read the lifeline and boot-wrapper matches.",
+      "locator": "repo:docs/specs",
+      "matchCount": 3,
+      "matches": [
+        {
+          "ref": "docs/specs/lifeline-shadow-install-self-heal.md",
+          "decision": "extend",
+          "reason": "The original self-heal of a missing shadow install (PR 245); this spec keeps its trigger and changes only which version the heal installs."
+        },
+        {
+          "ref": "docs/specs/GRACEFUL_UPDATES.md",
+          "decision": "set-aside",
+          "reason": "The update path that chooses versions; this spec leaves it unchanged and never chooses a version itself."
+        },
+        {
+          "ref": "docs/specs/boot-wrapper-plist-coherence.md",
+          "decision": "set-aside",
+          "reason": "Concerns how the boot wrapper is launched, not what it installs."
+        }
+      ]
+    },
+    "open-prs": {
+      "coverage": "partial",
+      "evidence": "gh pr list --state open --limit 50 with changed files, filtered for instar-watchdog, ServerSupervisor and shadow-restore paths; plus title searches for watchdog shadow install version and shadow-install restore.",
+      "limit": "Only the 50 most recent open pull requests were scanned by file; older open pull requests were checked by title search only.",
+      "locator": "https://github.com/JKHeadley/instar/pulls",
+      "matchCount": 2,
+      "matches": [
+        {
+          "ref": "PR 4416",
+          "decision": "set-aside",
+          "reason": "Touches ServerSupervisor for restart-request merging, not the shadow-install preflight."
+        },
+        {
+          "ref": "PR 1605",
+          "decision": "set-aside",
+          "reason": "better-sqlite3 self-heal under version-manager npm wrappers; a different heal with no version choice."
+        }
+      ]
+    },
+    "recently-merged-prs": {
+      "coverage": "checked",
+      "evidence": "gh pr list --state all title searches and git log origin/main for the spec and helper paths, read 2026-12-09 05:20Z.",
+      "locator": "https://github.com/JKHeadley/instar/pulls?q=is%3Amerged",
+      "matchCount": 3,
+      "matches": [
+        {
+          "ref": "PR 4428",
+          "decision": "reuse",
+          "reason": "Landed this spec and its helper (commit fd22ba178d)."
+        },
+        {
+          "ref": "PR 245",
+          "decision": "extend",
+          "reason": "Added the lifeline shadow-install self-heal and watchdog hardening this spec corrects."
+        },
+        {
+          "ref": "PR 4163",
+          "decision": "set-aside",
+          "reason": "Out-of-process time limit for update steps; the update path stays the only place versions are chosen."
+        }
+      ]
+    },
+    "project-registry": {
+      "coverage": "checked",
+      "evidence": "Same GET /projects read; no registered project other than the two above names the shadow install.",
+      "locator": "evidence:get-projects-20261209",
+      "matchCount": 0,
+      "matches": []
+    }
+  }
+}
+```

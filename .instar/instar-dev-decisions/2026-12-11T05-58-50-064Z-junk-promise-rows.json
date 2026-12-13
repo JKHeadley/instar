@@ -1,0 +1,131 @@
+{
+  "ts": "2026-12-11T05:58:50.064Z",
+  "slug": "junk-promise-rows",
+  "headCommit": "2f4c5575c433c4d3433e3e41f1e263799b6263c6",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 7,
+  "loc": 120,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/memory/MemoryExporter.ts",
+      "src/monitoring/CommitmentTracker.ts",
+      "src/orders/orderModel.ts",
+      "src/scaffold/templates.ts",
+      "src/scaffold/templates/jobs/instar/failure-callout-investigator.md",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 110,
+    "deletedLines": 10
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Four small generator corrections to promise and order bookkeeping; nothing is deleted, the Chief-of-Staff capture skip is inert while its setting stays unset, and revert is one commit.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-11T05-56-18-315Z-junk-promise-rows-3a988700.json",
+      "hash": "a3a59736deb76feeffd34e92e70b66f314dcc4f7",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/junk-promise-rows.md",
+      "hash": "4a5e7daacc5e0b9b97ad75a193e1b3f249f598ec",
+      "stagedHash": "4a5e7daacc5e0b9b97ad75a193e1b3f249f598ec"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 198
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 199
+      },
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 273
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 212
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 373
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 423
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1177
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "3373b1dc9aafd9498990a3640cf6e51cab1e027b",
+        "stagedBlob": "c73b6337c1221d338789b6f6a7cb9f339b6944f3"
+      },
+      {
+        "path": "src/memory/MemoryExporter.ts",
+        "added": 18,
+        "deleted": 1,
+        "baseBlob": "03ed4d6bada8acb246d293c55a970e3fdce79484",
+        "stagedBlob": "ffecbb52101fa3c8bb4c0726abed8fc71b76a1c5"
+      },
+      {
+        "path": "src/monitoring/CommitmentTracker.ts",
+        "added": 59,
+        "deleted": 6,
+        "baseBlob": "3cae33132ad997c41f5ea1963c5a842a5feea00d",
+        "stagedBlob": "34e69c716ae8978b630306742c5b2d6a3986e5ff"
+      },
+      {
+        "path": "src/orders/orderModel.ts",
+        "added": 14,
+        "deleted": 0,
+        "baseBlob": "4251e495d912ae5cfdd4b2106d587c19009fcf58",
+        "stagedBlob": "1e769bcdb07cb1d564b22e6dfafa42354dec0789"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "3334533abf3e2cabda6ff3a2d42cb075133ecc32",
+        "stagedBlob": "42eab6cbcbc36310063c687bd76bd7938e2741e0"
+      },
+      {
+        "path": "src/scaffold/templates/jobs/instar/failure-callout-investigator.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "55c9c110e87736b2cf2e2a9f30e36124bff9cf7b",
+        "stagedBlob": "d481bce4a540add2cdc400bdc272ab35e9f08d83"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 9,
+        "deleted": 2,
+        "baseBlob": "ae8de71e0bea0306cead4ffa6e61b9b58cf509b6",
+        "stagedBlob": "d3e20dba6bc266c5cc03a2fc0d82f412fe6e27ff"
+      }
+    ]
+  }
+}

@@ -105,6 +105,25 @@ describe('issues group profile defaults', () => {
     } finally { SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'echo-bugs-profile-default test cleanup' }); }
   });
 
+  it('a pinned gpt-6.3-astra default takes gpt-6.2-astra on a CLI below 0.177.1, gpt-6-astra below 0.166.0, and stays on a current CLI', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'issue-profile-'));
+    try {
+      const make = (name: string, supported: (binaryPath: string, model: string) => boolean) => new TopicProfileResolver({
+        store: new TopicProfileStore({ stateFilePath: path.join(dir, `profiles-${name}.json`) }),
+        defaultFramework: () => 'codex-cli', configTopicFrameworks: () => ({}), configProfileDefaults: () => ({}),
+        frameworkDefaultModels: () => ({ 'codex-cli': 'gpt-6.3-astra' }), tierEscalationConfig: () => undefined,
+        localModelBinding: () => null, frameworkBinaryPath: () => '/usr/bin/true', codexModelSupported: supported,
+      });
+      // A 0.172.0-like CLI: runs the shared-floor ids, refuses gpt-6.3-astra.
+      const mid = make('mid', (_b, model) => model !== 'gpt-6.3-astra').resolve(4242);
+      expect(mid.model).toBe('gpt-6.2-astra');
+      expect(mid.sources.model).toBe('older-codex-cli-fallback');
+      expect(mid.notices).toEqual([]);
+      expect(make('old', () => false).resolve(4242).model).toBe('gpt-6-astra');
+      expect(make('current', () => true).resolve(4242).model).toBe('gpt-6.3-astra');
+    } finally { SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'echo-bugs-profile-default test cleanup' }); }
+  });
+
   it('leaves a model with no older-CLI fallback alone even on an older CLI', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'issue-profile-'));
     try {

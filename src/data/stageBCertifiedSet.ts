@@ -56,6 +56,10 @@ export const STAGE_B_CERTIFIED_SET = {
       "reason": "Reached through team access on the mobile pairing service (team-roles-and-access step 2a). It is identity, phone or access-record code that runs only when a phone connects, not code the Stage-B canary exercises."
     },
     {
+      "file": "src/core/machineSignatureVerify.ts",
+      "reason": "The single machine-signature check, moved out of AppRecordSignatures and re-exported from it, so it is reached the same way: through team access on the mobile pairing service (team-roles-and-access step 2a). It imports only node:crypto and runs when a signed record is checked, not code the Stage-B canary exercises; certified by tests/unit/machine-signature-verify.test.ts."
+    },
+    {
       "file": "src/core/IdentityStore.ts",
       "reason": "Reached through team access on the mobile pairing service (team-roles-and-access step 2a). It is identity, phone or access-record code that runs only when a phone connects, not code the Stage-B canary exercises."
     },
@@ -566,10 +570,6 @@ export const STAGE_B_CERTIFIED_SET = {
     {
       "file": "src/core/upgradeAnnouncement.ts",
       "reason": "Existing outbound release announcement front-matter parser, reached through notification category promotion; does not admit or observe inbound Codex composer deliveries certified by Stage-B."
-    },
-    {
-      "file": "src/core/SigninProfileGuard.ts",
-      "reason": "Stateless Google browser-profile ownership validation and generated native hook text, reached through the shared MCP/registry dependency graph; it does not implement the certified Codex delivery observer, composer, ledger, or recovery protocol. Its browser capability boundary is verified by dedicated unit, HTTP, and installed-hook lifecycle tests."
     },
     {
       "file": "src/core/storageMachineName.ts",

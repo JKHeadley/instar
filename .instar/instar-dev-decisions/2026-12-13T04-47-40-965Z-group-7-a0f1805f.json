@@ -1,0 +1,159 @@
+{
+  "ts": "2026-12-13T04:47:40.965Z",
+  "slug": "group-7-a0f1805f",
+  "headCommit": "ae6eea100a3a31f74add359899792123d619376e",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added",
+    "new capability: new exported class / subsystem added",
+    "new capability: new config key added"
+  ],
+  "belowFloor": false,
+  "files": 11,
+  "loc": 570,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/BootSessionCensus.ts",
+      "src/core/FileClassifier.ts",
+      "src/core/GraphWitnessClient.ts",
+      "src/core/WriteDomainRegistry.ts",
+      "src/core/bootSessionCensusStartup.ts",
+      "src/core/transportFailureClass.ts",
+      "src/data/awareness/boot-session-census.md",
+      "src/server/ConversationGraphDefault.ts",
+      "src/server/ConversationGraphReplicationRuntime.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 561,
+    "deletedLines": 9
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "novel",
+    "closure": "n/a",
+    "reason": "a composition of reviewed members; no new loop or self-triggered action"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Combined Group 7 tree: three separately reviewed members re-parented onto the Groups 5 and 6s commit a0f1805f, each retaining its own records and reviews.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-13T04-19-59-000Z-group-7-a0f1805f-1c393256.json",
+      "hash": "bbd8435e01aa2c3c852fc177c03acc132cb19204",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-7-a0f1805f.md",
+      "hash": "813eba87ca882e790dadc39ec4dc4173d33da6d8",
+      "stagedHash": "813eba87ca882e790dadc39ec4dc4173d33da6d8"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 31
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 79
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 176
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 9,
+        "deleted": 0,
+        "baseBlob": "7c2bb1c08512592355653680c31d5060ed19f729",
+        "stagedBlob": "1c7638a1bc7df6b5d799546b48af818cd5935714"
+      },
+      {
+        "path": "src/core/BootSessionCensus.ts",
+        "added": 308,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "d7d0af432fec7500b0835a1ef3bffa0f16d028a2"
+      },
+      {
+        "path": "src/core/FileClassifier.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "54eab9d3d095fc805358d90d5c4501776932bf4e",
+        "stagedBlob": "b78acb07f3c70f8788d4ef569084888aa174b562"
+      },
+      {
+        "path": "src/core/GraphWitnessClient.ts",
+        "added": 13,
+        "deleted": 4,
+        "baseBlob": "764923cca67c6e3a4baa1aa8f2129852e66e53e9",
+        "stagedBlob": "de2e2f95936196716395cd561fa5c7b838cf3395"
+      },
+      {
+        "path": "src/core/WriteDomainRegistry.ts",
+        "added": 14,
+        "deleted": 0,
+        "baseBlob": "d0023344aa7719773ed087fef848146ebb6a7d5f",
+        "stagedBlob": "447831982972c7292ca685c1a9c59e8869471210"
+      },
+      {
+        "path": "src/core/bootSessionCensusStartup.ts",
+        "added": 128,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "337717cb4e4ac3a3a9878d4db8147150bced1ab5"
+      },
+      {
+        "path": "src/core/transportFailureClass.ts",
+        "added": 22,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "c621e677fa85c8cd85b3b524262388c97299ad78"
+      },
+      {
+        "path": "src/data/awareness/boot-session-census.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "d5be0418b251aa3d6bd587fecc1f5a0d5e8b6e1b"
+      },
+      {
+        "path": "src/server/ConversationGraphDefault.ts",
+        "added": 4,
+        "deleted": 3,
+        "baseBlob": "22886ade4ac29c3e0aaa30f0d40f3462a8d72264",
+        "stagedBlob": "1703f8bbf81015dd87b93e3223a57e13f318cb2d"
+      },
+      {
+        "path": "src/server/ConversationGraphReplicationRuntime.ts",
+        "added": 7,
+        "deleted": 2,
+        "baseBlob": "3d20bcda44a38cd8342b7987ff9c19ae61a211b2",
+        "stagedBlob": "ebce76ac347749f8bcdbc5ec7d64d8438ff3e45a"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 50,
+        "deleted": 0,
+        "baseBlob": "dd3827544188f3a810cab8a4f2e0016bdaed6d61",
+        "stagedBlob": "7bc0271703dea1e3cbe992920a74860cbb0e8250"
+      }
+    ]
+  }
+}

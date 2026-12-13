@@ -1,0 +1,69 @@
+{
+  "ts": "2026-12-13T10:05:55.075Z",
+  "slug": "graph-inventory-fresh-connection",
+  "headCommit": "6aa22dd09c5b7831bac705280bdfca41be964e76",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 9,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/server/ConversationGraphReplicationRuntime.ts"
+    ],
+    "addedLines": 6,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "this change removes a resend: an inventory start is sent to one address at most; no loop, retry or self-triggered action is added"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Graph inventory starts open a fresh connection and a registered peer is sent each start at most once; no spec of its own",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-13T10-04-16-000Z-graph-inventory-fresh-connection-r1.json",
+      "hash": "44ca7f3d1a7c9e825bd1ecf11d44f84a81f7233e",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/graph-inventory-fresh-connection.md",
+      "hash": "447ec04db265fd376be0a9c506d5fed5854c6971",
+      "stagedHash": "447ec04db265fd376be0a9c506d5fed5854c6971"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 110
+      }
+    },
+    "secondPassStatus": "not-required",
+    "perFileLines": [
+      {
+        "path": "src/server/ConversationGraphReplicationRuntime.ts",
+        "added": 6,
+        "deleted": 3,
+        "baseBlob": "6700babfb557c33c59fd7d5be2ff395dbd52bdae",
+        "stagedBlob": "e677450a3e2abe36b0d68630429e681871dfc651"
+      }
+    ]
+  }
+}

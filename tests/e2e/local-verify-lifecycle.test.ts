@@ -755,6 +755,51 @@ describe('local-verify lifecycle (production wiring)', () => {
     built.service!.shutdown();
   });
 
+  // current-base-read-retry (#4661, 12 Dec 2026): the production wake path for a green kept after a
+  // transient hand-off read failure — real service, real status loop, real merge line.
+  it('hand-off read retry: wired through the production builders, alive over HTTP, and the status loop names a settings hold to the merge line', async () => {
+    const { home, stateDir } = sourceCheckout();
+    const built = buildLocalVerifyService({
+      config: { enabled: true, operatorGhLogin: 'JKHeadley' }, expectedGhLogin: 'EchoOfDawn',
+      repo: 'JKHeadley/instar', repoPath: home, stateDir, agentHome: home, machineId: 'm_e2e', mainEntry: DIST_ENTRY,
+    });
+    await built.service!.boot();
+    const gh: GhRunner = async (args) => {
+      if (args.includes('POST')) return { ok: true, stdout: '{}' };
+      if (args[0] === 'pr') return { ok: true, stdout: '[]' };
+      if (args[0] === 'api' && args[1] === 'graphql') return { ok: true, stdout: JSON.stringify([{ data: { repository: { pullRequests: { nodes: [] } } } }]) };
+      return { ok: false, status: 502, stderr: 'HTTP 502' }; // every settings read fails: the local floor is held
+    };
+    const st = await buildStatusReconciler({
+      repo: 'JKHeadley/instar', repoPath: home, stateDir, machineId: 'm_e2e', expectedGhLogin: 'EchoOfDawn', operatorGhLogin: 'JKHeadley',
+      service: built.service, localVerifyEnabled: () => true, postStatuses: () => true, configFloor: () => 'local', watcherRepo: () => 'JKHeadley/instar',
+      lease: { holdsLease: () => true, leaseEpoch: () => 0, leaseHolder: () => 'm_e2e' },
+      gh, floorExports: (await loadSafeMergeFloor())!,
+    });
+    const reconciler = st.reconciler!;
+    // Wiring integrity: the wake and the hold reason are real delegates, not absent or no-ops.
+    expect(typeof built.service!.onStatusReconciled).toBe('function');
+    expect(typeof reconciler.localHoldReason).toBe('function');
+    expect((await reconciler.pass()).outcome).toBe('ok');
+    expect(reconciler.localHoldReason()).toBe('settings-unreadable');
+    // The merge line built on the real status loop reads that hold.
+    const ticks: unknown[] = [];
+    expect(wireMergeLine({ service: built.service!, watcher: { tick: async (o) => { ticks.push(o); return { acted: false, reason: 'floor-actions' }; } },
+      status: reconciler, enabled: () => true })).toEqual({ wired: true, reason: null });
+    const a = serve(ctx(stateDir, built.service, reconciler));
+    const r = await request(a).get('/local-verify');
+    expect(r.status).toBe(200);
+    expect(r.body.mergeLine).toMatchObject({ wired: true, hold: null, readRetries: [] });
+    // r1: endings are visible from the start, naming the watcher paging they depend on.
+    expect(r.body.mergeLine.readRetryEnded).toMatchObject({ counts: { expired: 0, evicted: 0, invalidated: 0, exhausted: 0 }, last: null,
+      leftFor: 'ordinary-watcher', dependsOn: 'complete-watcher-paging', budgetSpent: true });
+    // A wake with nothing kept is a no-op (nothing is handed off, nothing is verified).
+    built.service!.onStatusReconciled('a'.repeat(40), Date.now());
+    expect(ticks).toEqual([]);
+    expect(built.service!.snapshot().inFlight).toBeNull();
+    built.service!.shutdown();
+  });
+
   it('status loop needs a source checkout and a GitHub login, and uses the installed safe-merge; route 503 when absent', async () => {
     const { home, stateDir } = sourceCheckout();
     const base = {

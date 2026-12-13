@@ -53,7 +53,7 @@ export interface OwnerRecordPullReply {
   refused?: 'build-not-confirmed';
   /** Piece 3a §3: the replier runs the approver-in-record build, and how many of its active owner devices are
    *  neither kept approvers nor owner keys. A reply without it is an older build, which closes a claim. */
-  approver?: { v: 1; unvouched: number; migratedAt?: string | null; retired?: string[] };
+  approver?: { v: 1; unvouched: number; migratedAt?: string | null };
 }
 
 /** Piece 3a §3: what every other machine said when a first-approver claim was checked. */
@@ -87,9 +87,7 @@ export interface OwnerRecordSyncDeps {
   /** Degradation reports about the fence itself (feature label OwnerRecord.fence). */
   degradeFence?: (summary: string) => void;
   /** Piece 3a §3: this machine's unvouched owner devices, carried in every pull reply. */
-  approverFacts?: () => { unvouched: number; migratedAt?: string | null; retired?: string[] };
-  /** Piece 3a §6: approval keys another machine retired (the owner removed their device). */
-  onPeerRetired?: (hashes: string[]) => void;
+  approverFacts?: () => { unvouched: number; migratedAt?: string | null };
   /** Piece 3a §5 (mobile-approver-mark §3.6): the earliest approver migration any machine reports, and whether every machine has answered. */
   onPeerMigrations?: (earliest: string | null, allAnswered: boolean) => void;
 }
@@ -227,7 +225,7 @@ export class OwnerRecordSync {
     if (lane) {
       // The lane has its own queue, ahead of everything else, so junk from other peers can't crowd it out.
       this.counters.laneAdmitted++;
-      const revs = fresh.filter((e) => (e as OwnerRecordEntry)?.kind === 'revoke-key').slice(0, LANE_MAX_REVOCATIONS);
+      const revs = fresh.filter((e) => ['revoke-key', 'revoke-approver'].includes((e as OwnerRecordEntry)?.kind)).slice(0, LANE_MAX_REVOCATIONS);
       const rest = fresh.filter((e) => !revs.includes(e));
       this.laneQueue.push(...revs.map((entry) => ({ entry, from })));
       const queued = this.enqueue(rest);
@@ -246,9 +244,8 @@ export class OwnerRecordSync {
     return Math.min(entries.length, room);
   }
 
-  /** §3a's lane: an owner-key revocation whose signer and target are both keys valid now. Junk takes the normal
-   *  queue; a machine key can't use the lane, because at Basic nothing is urgent and after enrolment only
-   *  owner keys revoke. */
+  /** §3a's lane: an owner-key revocation with a valid owner signer. Approver tombstones also use it so a removed
+   *  presence key is disabled across machines before ordinary records can crowd it out. */
   private laneAdmits(entries: unknown[]): boolean {
     const st = this.d.store.state();
     if (!st) return false;
@@ -256,12 +253,14 @@ export class OwnerRecordSync {
     let checked = 0;
     for (const raw of entries) {
       const e = raw as OwnerRecordEntry;
-      if (e?.kind !== 'revoke-key') continue;
+      if (e?.kind !== 'revoke-key' && e?.kind !== 'revoke-approver') continue;
       if (++checked > LANE_MAX_REVOCATIONS) break;
       if (e.signer?.type !== 'owner-key') continue;
       const pub = valid.get(e.signer?.keyId);
-      const target = e.body?.keyId;
-      if (!pub || typeof target !== 'string' || !valid.has(target) || typeof e.sig !== 'string') continue;
+      const targetOk = e.kind === 'revoke-key'
+        ? typeof e.body?.keyId === 'string' && valid.has(e.body.keyId)
+        : typeof e.body?.presenceKeyHash === 'string' && /^[0-9a-f]{64}$/.test(e.body.presenceKeyHash);
+      if (!pub || !targetOk || typeof e.sig !== 'string') continue;
       try {
         if (crypto.verify(null, Buffer.from(ownerRecordSignedText(e)), pub, Buffer.from(e.sig, 'base64'))) return true;
       } catch { /* @silent-fallback-ok: an unparseable signature doesn't qualify for the lane; the entry still takes the normal queue */ }
@@ -358,7 +357,6 @@ export class OwnerRecordSync {
         info.replyBuild = reply.build ?? null;
         if (reply.approver && reply.approver.v === 1) {
           info.approverMigratedAt = typeof reply.approver.migratedAt === 'string' ? reply.approver.migratedAt : null;
-          if (Array.isArray(reply.approver.retired) && reply.approver.retired.length) { try { this.d.onPeerRetired?.(reply.approver.retired.slice(0, 500).filter((h): h is string => typeof h === 'string')); } catch { /* @silent-fallback-ok: merged on the next pull */ } }
         }
         Object.assign(info, { answered: true, hasRecord: reply.hasRecord, head: reply.head, status: reply.status, genesis: reply.genesis, everEnrolled: reply.everEnrolled, marker: reply.marker, ids: info.ids + reply.entries.length });
         if (reply.entries.length > 0 && this.peerMayGiveRecord(peer)) { this.queue.push(...reply.entries); await this.flush(true); }

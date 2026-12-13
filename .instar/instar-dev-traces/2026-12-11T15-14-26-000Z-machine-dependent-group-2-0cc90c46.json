@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "machine-dependent-group-2",
+  "sessionId": "a0545cf2-4c64-4dfb-9c8e-7b0f295f6d7f",
+  "timestamp": "2026-12-11T15:14:26.000Z",
+  "artifactPath": "upgrades/side-effects/machine-dependent-group-2.md",
+  "artifactSha256": "1a7412e183f66a135671c0ebbd61fb2bd105a55679a797287dd1eabdb783bcc0",
+  "coveredFiles": [
+    "tests/unit/RealAgentTrees.test.ts",
+    "upgrades/next/machine-dependent-group-2.md",
+    "upgrades/side-effects/machine-dependent-group-2.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer stewardship CONCUR 1201d34d-3c12-49d6-b72e-7f4751e2025d Refreshed 11 Dec 15:14Z on main da619465, records only: the patch is byte-identical to the screened, concurred tree db042c43 (empty patch diff), so stewardship CONCUR 1201d34d-3c12-49d6-b72e-7f4751e2025d carries under Chief ac7e7261.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

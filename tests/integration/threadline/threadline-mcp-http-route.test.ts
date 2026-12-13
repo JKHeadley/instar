@@ -220,7 +220,7 @@ describe('criterion 7 — fallback and recovery', () => {
     stall.on = true;
     const failed = await Promise.race([
       connectClient(h).then(() => 'connected', () => 'failed'),
-      new Promise((r) => setTimeout(() => r('timed-out'), 500)),
+      new Promise((r) => setTimeout(() => r('timed-out'), 500)), // fixed-wait-ok: deadline bounds a deliberately stalled MCP handshake
     ]);
     expect(failed).not.toBe('connected');
     stall.on = false;
@@ -277,7 +277,7 @@ describe('criterion 8 — bounds', () => {
     expect((r as { isError?: boolean }).isError).toBe(true);
     expect(textOf(r)).toContain('Outcome unknown');
     expect(textOf(r)).toContain('may already have been sent');
-    await new Promise((res) => setTimeout(res, 50));
+    await new Promise((res) => setTimeout(res, 50)); // fixed-wait-ok: observe that a disconnected caller does not release an in-flight send
     expect((h.svc.health().inFlight as { total: number }).total).toBe(1); // still running inside
     sends.calls[0].settle(sends.ok('late'));
     await waitFor(() => (h!.svc.health().inFlight as { total: number }).total === 0);
@@ -295,7 +295,7 @@ describe('criterion 8 — bounds', () => {
     await waitFor(() => sends.calls.length === 2);
     ac.abort();
     await req;
-    await new Promise((res) => setTimeout(res, 100));
+    await new Promise((res) => setTimeout(res, 100)); // fixed-wait-ok: observe that a disconnected caller does not release an in-flight send
     expect(h.svc.health().inFlight).toEqual({ total: 2, waits: 2 });
     sends.calls.find((c) => c.params.message === 'bye2')!.settle(sends.ok('x'));
     await waitFor(() => (h!.svc.health().inFlight as { total: number }).total === 1);

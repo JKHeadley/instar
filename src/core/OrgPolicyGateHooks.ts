@@ -1,3 +1,5 @@
+import { HOOK_TOKEN_REFRESH_JS } from './hookTokenRefresh.js';
+
 /**
  * The organization never rules check hook (docs/specs/org-never-actions.md §A–C), as file text for
  * migrateHooks. The wrapper costs a non-joined agent one file test; the script asks the server and
@@ -15,7 +17,7 @@ exec node "\${CLAUDE_PROJECT_DIR:-.}/.instar/hooks/instar/org-policy-gate.js"
 
   script(): string {
     return `#!/usr/bin/env node
-// Organization never rules check (instar spec org-never-actions). PreToolUse hook for Bash and MCP tools
+${HOOK_TOKEN_REFRESH_JS}// Organization never rules check (instar spec org-never-actions). PreToolUse hook for Bash and MCP tools
 // of an agent that joined an organization. Observe: a note, never "allow". Block: deny with the reason.
 const started = Date.now();
 const DEADLINE = started + 9000;
@@ -54,7 +56,7 @@ process.stdin.on('end', async () => {
   const timer = setTimeout(() => ctl.abort(), Math.max(0, DEADLINE - Date.now()));
   let r = null;
   try {
-    const res = await fetch('http://127.0.0.1:' + port + '/org/check-action', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + auth }, body, signal: ctl.signal });
+    const res = await instarFetch('org-policy-gate', auth, (t) => fetch('http://127.0.0.1:' + port + '/org/check-action', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + t }, body, signal: ctl.signal }));
     if (res.ok) r = await res.json();
   } catch { r = null; }
   clearTimeout(timer);

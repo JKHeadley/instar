@@ -1,0 +1,116 @@
+{
+  "ts": "2026-12-10T17:16:34.098Z",
+  "slug": "local-verify-file-timing-summary",
+  "headCommit": "2f50efd48b18873883e922d4e4d5b843ad27e10b",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 182,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/laneReport.ts",
+      "src/localVerify/orchestrator.ts",
+      "src/localVerify/runLoadSample.ts"
+    ],
+    "addedLines": 180,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Reversible diagnostics-only instrumentation; it does not change test selection, execution, worker counts, verdicts, or merge decisions.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-10T17-13-19-488Z-local-verify-file-timing-summary-b30ea8da.json",
+      "hash": "1150a86fedf274e36866943dbbca8ea7e680d644",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/local-verify-file-timing-summary.md",
+      "hash": "8ae14b616dfe106097209c4feda72316896ea85d",
+      "stagedHash": "8ae14b616dfe106097209c4feda72316896ea85d"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 71
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 566
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 219
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 102
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 97
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 677
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 548
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 330
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 171
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 37
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 35
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 554
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/laneReport.ts",
+        "added": 55,
+        "deleted": 0,
+        "baseBlob": "14895b482c82a0ac6c200a31692163f1156ebe74",
+        "stagedBlob": "a599dc82a6961ab6ff6833043e32fe1f97065c4e"
+      },
+      {
+        "path": "src/localVerify/orchestrator.ts",
+        "added": 22,
+        "deleted": 2,
+        "baseBlob": "79fc8635d6b9073b7993b76e5d1135265a0d7090",
+        "stagedBlob": "41c8572409c0a39d8be9cb05719747f486683ce9"
+      },
+      {
+        "path": "src/localVerify/runLoadSample.ts",
+        "added": 103,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "910263d5a7732b8cfb9465fc57bd3e46f9a441d4"
+      }
+    ]
+  }
+}

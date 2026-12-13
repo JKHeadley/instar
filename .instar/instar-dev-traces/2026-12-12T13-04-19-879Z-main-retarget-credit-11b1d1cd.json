@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "main-retarget-credit",
+  "sessionId": "ac6a93f3-b95d-4dee-977c-656d11b1d1cd",
+  "timestamp": "2026-12-12T13:04:19.879Z",
+  "artifactPath": "upgrades/side-effects/main-retarget-credit.md",
+  "artifactSha256": "76ed5f9556e754b2835d255297cfd6f3ab10843dfdc07174afd1836f8fca746c",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts",
+    "upgrades/next/main-retarget-credit.md",
+    "upgrades/side-effects/main-retarget-credit.md"
+  ],
+  "phase": "complete",
+  "secondPass": true,
+  "reviewerConcurred": true
+}

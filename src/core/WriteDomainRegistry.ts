@@ -365,6 +365,16 @@ export function buildWriteDomainRegistry(opts: { machineId: string | null }): Wr
   // bound-board-policy-approval: the server-built card asking the owner to start exactly the waiting agent cards is a
   // request in the same replicated TrustJourneyStore, so it is shared like /trust/requests.
   reg.add({ kind: 'route', method: 'POST', pathPrefix: '/trust/board-policy-bound', domain: 'cluster-shared' });
+  // Description route: closing a description readback result writes a closure record into the same replicated
+  // TrustJourneyStore on the lease holder (another machine forwards it there once), so it is shared too.
+  reg.add({ kind: 'route', method: 'POST', pathPrefix: '/github/pr-description/readback/', domain: 'cluster-shared' });
+  // The description route spec, section 6: a raw-edit report and a canary outcome are records in the same replicated TrustJourneyStore,
+  // written on the lease holder (a raw-edit report from another machine is forwarded there once), so they are shared.
+  reg.add({ kind: 'route', method: 'POST', pathPrefix: '/github/pr-description/raw-edit-record', domain: 'cluster-shared' });
+  reg.add({ kind: 'route', method: 'POST', pathPrefix: '/github/pr-description/canary/', domain: 'cluster-shared' });
+  // Section 3, a server-carried split: the parts and each part's card are records in the same replicated TrustJourneyStore,
+  // written only on the lease holder (a non-holder answers 409), so the split is shared too.
+  reg.add({ kind: 'route', method: 'POST', pathPrefix: '/github/pr-description/split', domain: 'cluster-shared' });
   // Approving from the Instar app (docs/specs/app-trust-approval.md): device acceptances, device approvals,
   // consumptions and outcomes are the same TrustJourneyStore records, decided only on the serving-lease holder.
   reg.add({ kind: 'route', method: 'POST', pathPrefix: '/mobile/trust/', domain: 'cluster-shared' });
@@ -1430,6 +1440,20 @@ export function buildWriteDomainRegistry(opts: { machineId: string | null }): Wr
       logical: 'ephemeral-rebuildable',
       onSharedGitSyncedPath: false,
       note: 'holders file is a machine-local OS rendezvous at ~/.instar/host-test-runner-holders.json (outside any git tree); prune reclaims only dead/expired rows (capacity bookkeeping, fully rebuildable); df-local gate + foreign-hostname-holder drop prevent cross-machine convergence even on a userspace-synced home',
+    },
+  });
+
+  // Restart census and review markers describe this machine's own boots.
+  reg.add({
+    kind: 'route',
+    method: 'POST',
+    pathPrefix: '/sessions/boot-census/reviewed',
+    domain: 'machine-local',
+    story: {
+      logical: 'git-sync-excluded',
+      onSharedGitSyncedPath: true,
+      fileLevel: 'git-sync-excluded',
+      note: 'The census and its reviewed marker belong to the machine where the OS boot occurred. FileClassifier excludes the census directory from Git sync.',
     },
   });
 

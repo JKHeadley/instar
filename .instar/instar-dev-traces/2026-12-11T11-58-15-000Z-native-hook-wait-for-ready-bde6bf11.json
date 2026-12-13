@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "native-hook-wait-for-ready",
+  "sessionId": "a0545cf2-4c64-4dfb-9c8e-7b0f295f6d7f",
+  "timestamp": "2026-12-11T11:58:15.000Z",
+  "artifactPath": "upgrades/side-effects/native-hook-wait-for-ready.md",
+  "artifactSha256": "b29412da1da51575f20f362efc59e3ef1b9fc026bc78c215cf7fca247229533b",
+  "coveredFiles": [
+    "tests/e2e/telegram-origin-native-hook.test.ts",
+    "upgrades/next/native-hook-wait-for-ready.md",
+    "upgrades/side-effects/native-hook-wait-for-ready.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer echo-machine-stewardship CONCUR af8533b9-1f47-4d0b-9905-c45d72b5e28e",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

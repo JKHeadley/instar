@@ -1,0 +1,153 @@
+{
+  "ts": "2026-12-12T08:23:45.356Z",
+  "slug": "stack-astra-runningmodel",
+  "headCommit": "137bae39b8e21316571226194731ffab10157b8e",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 14,
+  "loc": 377,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/model-registry-freshness.manifest.json",
+      "src/core/ModelTierEscalation.ts",
+      "src/core/SessionManager.ts",
+      "src/core/TopicProfileResolver.ts",
+      "src/core/codexCapabilities.ts",
+      "src/core/crossModelReviewer.ts",
+      "src/core/frameworkSessionLaunch.ts",
+      "src/data/awareness/codex-model-defaults.md",
+      "src/feedback-factory/execute/independentReview.ts",
+      "src/feedback-factory/triage/FeedbackTriageArbiter.ts",
+      "src/monitoring/CodexRunningModel.ts",
+      "src/providers/adapters/openai-codex/models.ts",
+      "src/server/AgentServer.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 339,
+    "deletedLines": 38
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Stack union trace: a041998e + the Astra car (codex-astra-63-frontier, three non-author reviews CONCUR, real-tool screen fail-first proven) + the rung-4 running-model car (codex-running-model-mismatch, non-author CONCUR 2026-12-11 22:44, then the run-618 screen fixes: framework literals replaced by CODEX_CLI_FRAMEWORK and the headless setting moved before -m). One PR, one combined Change class line. This trace only joins the two cars' coverage.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-12T07-30-27-455Z-stack-astra-runningmodel-53797c7f.json",
+      "hash": "f8346f4ac78d3ce736de3af4a391b63345124167",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": null,
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": null,
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/model-registry-freshness.manifest.json",
+        "added": 10,
+        "deleted": 2,
+        "baseBlob": "d19857d320fa2e43433c52fb4256e1209e39a90b",
+        "stagedBlob": "88aaaf9f76abca43fa17153e2b99e94d288cb2f0"
+      },
+      {
+        "path": "src/core/ModelTierEscalation.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "312c5db84a8b9897699b1097b57e3b6b07c35e88",
+        "stagedBlob": "cfcb93394a382d6802e6d97cb540298ef876319e"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 37,
+        "deleted": 5,
+        "baseBlob": "22e43ed85161533b163c9938e3ef7bebe833e17d",
+        "stagedBlob": "cdc9754b6fd0fed053a92431ae61059dfd690418"
+      },
+      {
+        "path": "src/core/TopicProfileResolver.ts",
+        "added": 22,
+        "deleted": 7,
+        "baseBlob": "f0fdec02367948bcd2df6e0740e7def959672b7c",
+        "stagedBlob": "99a0d57616cda39fb9773b7a5e51ac17b2244003"
+      },
+      {
+        "path": "src/core/codexCapabilities.ts",
+        "added": 74,
+        "deleted": 15,
+        "baseBlob": "d57ab7ebb31b262b2abe4d3a51267947c9612707",
+        "stagedBlob": "d55bd79d8011f86f4868672b3c0420b400fcc99d"
+      },
+      {
+        "path": "src/core/crossModelReviewer.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "91445a94bcc870337a5f49f318268d539897fc50",
+        "stagedBlob": "d8f8524f178bdda8f7a5ef91a06ed654acabd88d"
+      },
+      {
+        "path": "src/core/frameworkSessionLaunch.ts",
+        "added": 21,
+        "deleted": 2,
+        "baseBlob": "14c46e0eb0932f3ad1af2bdd9b1095ce4a457808",
+        "stagedBlob": "0d89f5b1fbd21fac0ee010570013d2b727209cab"
+      },
+      {
+        "path": "src/data/awareness/codex-model-defaults.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "2f074aad03829dd205382896b0349e2261dd9b1c",
+        "stagedBlob": "bcee3bed83c0a7faa7ff8184a32f364987119b04"
+      },
+      {
+        "path": "src/feedback-factory/execute/independentReview.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "aa8335c4aa70086a8b44000a8205c57f574d8fcd",
+        "stagedBlob": "ef8cf9d11aea3bbde6e273bd72d97f381a705062"
+      },
+      {
+        "path": "src/feedback-factory/triage/FeedbackTriageArbiter.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "bfd1267062bd8dbff19b1d56de4c24c1bf2aa581",
+        "stagedBlob": "9f2b97e9379998a96d3d25bcbb8f69736051382a"
+      },
+      {
+        "path": "src/monitoring/CodexRunningModel.ts",
+        "added": 127,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "746fc8144be8bc87c7916572df4685dcaea01fc6"
+      },
+      {
+        "path": "src/providers/adapters/openai-codex/models.ts",
+        "added": 11,
+        "deleted": 1,
+        "baseBlob": "09a4941baf00259c875cd24616fb0f8069f66302",
+        "stagedBlob": "358293fe182157e1f2d685fe7b6eb6e6033d856c"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 18,
+        "deleted": 0,
+        "baseBlob": "d958b1ede3720844c20af18504384ad6008811b7",
+        "stagedBlob": "10b45e7353c3ad359f9f414dfcfb64a4929b12d2"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "495504cc7590bcd37616f198dbc1e1590a69176c",
+        "stagedBlob": "84201087a4432338eaf50ced2321e1d9182ac67b"
+      }
+    ]
+  }
+}

@@ -49,7 +49,7 @@ describe('server-boot wiring: PeerPresencePuller (HTTP presence transport)', () 
     expect(tickIdx).toBeGreaterThan(0);
     const tickBlock = src.slice(tickIdx, tickIdx + 200);
     expect(tickBlock).toContain('reconcileIdentityActivation()');
-    const timerIdx = src.indexOf('const peerPresenceTimer = setInterval(peerPresenceTick');
+    const timerIdx = src.indexOf("const peerPresenceTimer = setInterval(timedTick('server:peerPresenceTick', peerPresenceTick)");
     expect(timerIdx).toBeGreaterThan(0);
     const block = src.slice(timerIdx, timerIdx + 200);
     expect(block).toContain('peerPresenceTimer.unref');

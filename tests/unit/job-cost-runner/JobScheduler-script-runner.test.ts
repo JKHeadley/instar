@@ -203,6 +203,22 @@ describe('script runner execution', () => {
     expect(sm._spawnCount).toBe(0);
   });
 
+  it('runs scripts on a fleet agent with no setting, and an explicit false still rolls back (F6)', async () => {
+    project = createTempProject();
+    addScriptJob(project.stateDir, 'probe', "console.log('JOB_RESULT ok done');");
+    const { s, sm, setCfg } = mkScheduler(project, {});
+    scheduler = s;
+    s.start();
+    await s.prepareSupervisionCensus('probe');
+    expect(s.scriptRunnersActiveFor('probe')).toBe(true);
+    expect(await s.triggerJob('probe', 'fleet')).toBe('triggered');
+    await waitFor(() => Boolean(lastRun(s, 'probe') && lastRun(s, 'probe').result !== 'pending'));
+    expect(lastRun(s, 'probe')).toMatchObject({ result: 'success', runner: 'script', tokens: 0 });
+    expect(sm._spawnCount).toBe(0);
+    setCfg({ jobs: { scriptRunners: { enabled: false } } });
+    expect(s.scriptRunnersActiveFor('probe')).toBe(false);
+  });
+
   it('does not open the supervision journal on a read-only standby', async () => {
     project = createTempProject();
     addScriptJob(project.stateDir, 'probe', "console.log('JOB_RESULT ok done');");
@@ -408,6 +424,42 @@ describe('trust at execution time', () => {
   });
 });
 
+describe('a server stop is not a job failure', () => {
+  // The script waits for go.txt, so it is certainly still running when the stop is noted.
+  const WAIT = "import fs from 'node:fs'; while (!fs.existsSync('go.txt')) await new Promise((r) => setTimeout(r, 20));\n";
+
+  it('a script that fails after the stop is left pending and does not raise consecutiveFailures', async () => {
+    project = createTempProject();
+    addScriptJob(project.stateDir, 'probe', `${WAIT}process.exit(1)\n`);
+    const { s } = mkScheduler(project);
+    scheduler = s;
+    project.state.saveJobState({ slug: 'probe', consecutiveFailures: 2, lastResult: 'failure', lastError: 'boom' });
+    s.start();
+    expect(await s.triggerJob('probe', 'test')).toBe('triggered');
+    s.noteStopping();
+    fs.writeFileSync(path.join(project.dir, 'go.txt'), 'x');
+    await waitFor(() => s.getActiveScriptRunIds().length === 0);
+    expect(project.state.getJobState('probe')).toMatchObject({ lastResult: 'pending', consecutiveFailures: 2 });
+    expect(lastRun(s, 'probe').result).toBe('pending');
+    expect((s as any).retryState.has('probe')).toBe(false);
+  });
+
+  it('a script that succeeds after the stop is still booked as success', async () => {
+    project = createTempProject();
+    addScriptJob(project.stateDir, 'probe', `${WAIT}console.log('JOB_RESULT ok done')\n`);
+    const { s } = mkScheduler(project);
+    scheduler = s;
+    project.state.saveJobState({ slug: 'probe', consecutiveFailures: 2, lastResult: 'failure', lastError: 'boom' });
+    s.start();
+    expect(await s.triggerJob('probe', 'test')).toBe('triggered');
+    s.noteStopping();
+    fs.writeFileSync(path.join(project.dir, 'go.txt'), 'x');
+    await waitFor(() => project!.state.getJobState('probe')?.lastResult === 'success');
+    expect(project.state.getJobState('probe')!.consecutiveFailures).toBe(0);
+    expect(lastRun(s, 'probe').result).toBe('success');
+  });
+});
+
 describe('overlap, cap, offset (F8)', () => {
   const SLOW = "await new Promise((r) => setTimeout(r, 800)); console.log('JOB_RESULT ok slow')\n";
 
@@ -549,24 +601,28 @@ describe('rollback projection (§8.4)', () => {
     expect(s.scriptRunnersActiveFor('health-check')).toBe(false);
   });
 
-  it('keeps health-check on its session on fleet agents (no development-agent flag)', async () => {
+  it('on fleet agents (no development-agent flag) the shipped exclusions keep health-check on its session (F6)', async () => {
     project = createTempProject();
     const { s, setCfg } = mkScheduler(project, {});
     scheduler = s;
     await s.prepareSupervisionCensus('health-check');
     expect(s.scriptRunnersActiveFor('health-check')).toBe(false);
+    // Runners are on for the fleet: an operator who stops excluding it gets the script.
     setCfg({ jobs: { scriptRunners: { disabledSlugs: [] } } });
     await s.prepareSupervisionCensus('health-check');
-    expect(s.scriptRunnersActiveFor('health-check')).toBe(false);
+    expect(s.scriptRunnersActiveFor('health-check')).toBe(true);
     setCfg({ developmentAgent: false, jobs: { scriptRunners: { disabledSlugs: [] } } });
     await s.prepareSupervisionCensus('health-check');
+    expect(s.scriptRunnersActiveFor('health-check')).toBe(true);
+    // The explicit switch is still the fleet-wide rollback.
+    setCfg({ developmentAgent: false, jobs: { scriptRunners: { enabled: false, disabledSlugs: [] } } });
     expect(s.scriptRunnersActiveFor('health-check')).toBe(false);
   });
 
   it.each([
     ['enabled:false', { developmentAgent: true, jobs: { scriptRunners: { enabled: false } } }],
     ['slug in disabledSlugs', { developmentAgent: true, jobs: { scriptRunners: { disabledSlugs: ['probe'] } } }],
-    ['dev gate off (fleet)', {}],
+    ['enabled:false on a fleet agent (no development-agent flag)', { jobs: { scriptRunners: { enabled: false } } }],
   ])('%s → body runs as an agentmd session with the template allowlist and expectedDurationMinutes', async (_label, cfg) => {
     project = createTempProject();
     addScriptJob(project.stateDir, 'probe', "import fs from 'node:fs'; fs.writeFileSync('ran.txt','x'); console.log('JOB_RESULT ok')\n");

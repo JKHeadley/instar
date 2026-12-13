@@ -169,7 +169,7 @@ while (!fs.existsSync(process.env.SANDBOX_HOME + '/GO')) await new Promise(r => 
 const d = JSON.parse(fs.readFileSync(ledger, 'utf8'));
 // Hold the stale read open long enough that every sibling has also read it,
 // regardless of host load. See the note above the writer for why.
-await new Promise(r => setTimeout(r, 400));
+await new Promise(r => setTimeout(r, 400)); // fixed-wait-ok: holds a stale read open to exercise the unlocked race control
 if (d.runs + d.reservations.length >= ${DAILY_MAX_RUNS}) { console.log('VERDICT=exhausted'); }
 else {
   d.reservations.push({ id: 'ctl' + process.pid });

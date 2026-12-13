@@ -12,7 +12,7 @@ describe('origin canary automatic scheduling against production controller class
     // Substitute only work at the worker boundary. The real start/run/perform
     // scheduler and two-attempt budget execute; this is not worker parity proof.
     const attempt = vi.spyOn(canary as any, 'attempt').mockImplementation(async () => {
-      await new Promise(resolve => setTimeout(resolve, 5_000)); return false;
+      await new Promise(resolve => setTimeout(resolve, 5_000)); return false; // fixed-wait-ok: simulates a slow worker attempt under the already advanced fake clock
     });
     try {
       canary.start(); canary.start();
@@ -32,7 +32,7 @@ describe('origin canary automatic scheduling against production controller class
   it('native cycle owns one slow adapter and measures recurrence from its completion', async () => {
     vi.useFakeTimers();
     const adapter = vi.fn(async () => {
-      await new Promise(resolve => setTimeout(resolve, 5_000));
+      await new Promise(resolve => setTimeout(resolve, 5_000)); // fixed-wait-ok: simulates a slow adapter under the already advanced fake clock
       return { state: 'failed' as const, cleanupVerified: true };
     });
     const lane = new OriginNativeCanaryLane(60_000, adapter);

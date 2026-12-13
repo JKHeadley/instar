@@ -46,6 +46,61 @@ export interface PeerTrustState {
   quarantine: Record<string, QuarantineEntry>;
   arbitration: ArbitrationMarker | null;
   durations: number[];
+  /**
+   * The newest equal-tree credit of a `main` head, kept so a compatible restart can re-prove it
+   * instead of running that head again. Absent until a clean credit is recorded; dropped with the
+   * rest of this state when the holding is broken. Never an authority by itself: see
+   * `LocalVerifyService.restoreCreditedMainAtStartup`.
+   */
+  mainCredit?: MainCreditReceipt | null;
+}
+
+/**
+ * What a credited `main` head was credited on. It stores no baseline time: after a restart the
+ * baseline is read again from the evidence itself (the full-evidence anchor for a signed import,
+ * the run's own finish time for a local run), so this record cannot make a baseline look newer.
+ */
+export interface MainCreditReceipt {
+  head: string;
+  tree: string;
+  pr: number;
+  prHead: string;
+  proofBaseSha: string;
+  evidenceSource: 'signed-import' | 'local-run';
+  /** The signed import's attempt id; null for a local run. */
+  attemptId: string | null;
+  creditedAt: string;
+  /** Credits used since the independent baseline, this head's included (0 when a local run set the baseline). */
+  credits: number;
+  machineId: string;
+  verifierVersion: string;
+  policyHash: string;
+  nodeVersion: string;
+  /** The full-evidence anchor a signed-import credit's baseline came from; null for a local run. */
+  anchor: { head: string; finishedAt: string } | null;
+}
+
+const RECEIPT_SHA_RE = /^[0-9a-f]{40}$/;
+
+/** Shape check only (pure). Every field is compared with live evidence by the caller. */
+export function validMainCreditReceipt(value: unknown, maxCredits: number): value is MainCreditReceipt {
+  if (!value || typeof value !== 'object') return false;
+  const r = value as Partial<MainCreditReceipt>;
+  const text = (x: unknown): x is string => typeof x === 'string' && x.length > 0;
+  const sha = (x: unknown): x is string => typeof x === 'string' && RECEIPT_SHA_RE.test(x);
+  if (!sha(r.head) || !sha(r.tree) || !sha(r.prHead) || !sha(r.proofBaseSha)) return false;
+  if (typeof r.pr !== 'number' || !Number.isSafeInteger(r.pr) || r.pr <= 0) return false;
+  if (!text(r.creditedAt) || !Number.isFinite(Date.parse(r.creditedAt))) return false;
+  if (!text(r.machineId) || !text(r.verifierVersion) || !text(r.policyHash) || !text(r.nodeVersion)) return false;
+  if (typeof r.credits !== 'number' || !Number.isSafeInteger(r.credits)) return false;
+  if (r.evidenceSource === 'local-run') {
+    // A local run of the exact tree is its own baseline: it uses no credit and needs no anchor.
+    return r.credits === 0 && r.attemptId === null && r.anchor === null;
+  }
+  if (r.evidenceSource !== 'signed-import') return false;
+  const a = r.anchor as { head?: unknown; finishedAt?: unknown } | null | undefined;
+  return r.credits >= 1 && r.credits <= maxCredits && text(r.attemptId)
+    && !!a && sha(a.head) && text(a.finishedAt) && Number.isFinite(Date.parse(a.finishedAt));
 }
 
 export function emptyPeerTrust(): PeerTrustState {

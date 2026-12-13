@@ -131,6 +131,50 @@ describe('CommitmentTracker', () => {
 
   // ── Time-promise detection and beacon auto-enable ────────
 
+  // ── CMT-2821: sessionEpoch stamped at creation ──
+  describe('record() stamps the creating session epoch (CMT-2821)', () => {
+    const base = { type: 'one-time-action' as const, userRequest: 'send the link', agentResponse: 'will send it' };
+
+    it('stamps the resolver epoch when the caller gave none', () => {
+      const seen: number[] = [];
+      const tracker = makeTracker(stateDir, { resolveSessionEpoch: (t) => { seen.push(t); return 'EPOCH-LIVE'; } });
+      const c = tracker.record({ ...base, topicId: 42 });
+      expect(c.sessionEpoch).toBe('EPOCH-LIVE');
+      expect(seen).toEqual([42]);
+    });
+
+    it('a caller-given epoch wins over the resolver', () => {
+      const tracker = makeTracker(stateDir, { resolveSessionEpoch: () => 'EPOCH-LIVE' });
+      const c = tracker.record({ ...base, topicId: 42, sessionEpoch: 'EPOCH-CALLER' });
+      expect(c.sessionEpoch).toBe('EPOCH-CALLER');
+    });
+
+    it('no topic → no stamp (there is no creating session to name)', () => {
+      const tracker = makeTracker(stateDir, { resolveSessionEpoch: () => 'EPOCH-LIVE' });
+      const c = tracker.record({ ...base });
+      expect(c.sessionEpoch).toBeUndefined();
+    });
+
+    it('resolver knows no session → no stamp', () => {
+      const tracker = makeTracker(stateDir, { resolveSessionEpoch: () => null });
+      const c = tracker.record({ ...base, topicId: 42 });
+      expect(c.sessionEpoch).toBeUndefined();
+    });
+
+    it('a throwing resolver never blocks recording the promise', () => {
+      const tracker = makeTracker(stateDir, { resolveSessionEpoch: () => { throw new Error('boom'); } });
+      const c = tracker.record({ ...base, topicId: 42 });
+      expect(c.id).toMatch(/^CMT-/);
+      expect(c.sessionEpoch).toBeUndefined();
+    });
+
+    it('no resolver configured → legacy behavior (no stamp)', () => {
+      const tracker = makeTracker(stateDir);
+      const c = tracker.record({ ...base, topicId: 42 });
+      expect(c.sessionEpoch).toBeUndefined();
+    });
+  });
+
   describe('detectTimePromise (static)', () => {
     it('detects "back in 20 minutes" and returns a bounded cadence', () => {
       const r = CommitmentTracker.detectTimePromise('Got it, back in 20 minutes with findings.');

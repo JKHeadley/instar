@@ -1,0 +1,99 @@
+{
+  "ts": "2026-12-11T13:16:50.022Z",
+  "slug": "cmt3286-per-login-breaker",
+  "headCommit": "1fd262a30ef6045e55a794063bd82f09bf63dbe0",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 138,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/CircuitBreakingIntelligenceProvider.ts",
+      "src/core/LlmCircuitBreaker.ts"
+    ],
+    "addedLines": 133,
+    "deletedLines": 5
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Keys the internal LLM circuit breaker per login with per-framework fallback; touches no config, account or session swap; in-memory only; revert is one commit.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-11T12-59-56-262Z-cmt3286-per-login-breaker-236d0ad1.json",
+      "hash": "7e71f8e8d3194ed3d0f44d647db541e0e208aa3f",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/cmt3286-per-login-breaker.md",
+      "hash": "aec928983592daff11e775536e9ecd79def7b049",
+      "stagedHash": "aec928983592daff11e775536e9ecd79def7b049"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 44
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 212
+      },
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 182
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 104
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 140
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 54
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1615
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 7,
+        "deleted": 4,
+        "baseBlob": "e9f4d7e93947a5d5da511423c939ce1484c92ac7",
+        "stagedBlob": "62bca989c2a6599c95ce7031656ee717b834f6a0"
+      },
+      {
+        "path": "src/core/CircuitBreakingIntelligenceProvider.ts",
+        "added": 67,
+        "deleted": 1,
+        "baseBlob": "107009a534ab38f18f5cdd4a1e3cd422b24e902e",
+        "stagedBlob": "972623ca13153b63cf2c017a91b68ef438b14dd0"
+      },
+      {
+        "path": "src/core/LlmCircuitBreaker.ts",
+        "added": 59,
+        "deleted": 0,
+        "baseBlob": "2e1a8679ad3ffc911d183151175c2bf04f50b12c",
+        "stagedBlob": "a0c8158e1f8eb099bd234d4b829ccb5b6a53c716"
+      }
+    ]
+  }
+}

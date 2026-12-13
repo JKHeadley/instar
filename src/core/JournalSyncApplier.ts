@@ -50,6 +50,7 @@
  */
 
 import crypto from 'node:crypto';
+import { timedSync } from '../monitoring/timedSync.js';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -202,6 +203,17 @@ export interface JournalSyncApplierConfig {
   logger?: (msg: string) => void;
   /** Optional fs seam for fault-injection tests. Defaults to node:fs. */
   fsImpl?: JournalFs;
+  /**
+   * Write the peer meta sidecar off the main thread (the server sets this). The replica is still
+   * appended and fdatasync'd synchronously first; only the small meta temp-write + rename becomes
+   * async, one write in flight per peer with the newest meta queued behind it, so the main thread
+   * never waits on a slow disk (4.5 s on 12 Dec 2026 during a main check). The in-memory meta
+   * cache stays the running source of truth; call `flushMeta()` before a planned exit.
+   * Absent/false ⇒ the synchronous write, unchanged.
+   */
+  asyncMetaWrite?: boolean;
+  /** Async write seam for `asyncMetaWrite` (tests). Defaults to fs.promises writeFile + rename. */
+  metaWriteAsync?: (tmpPath: string, data: string, finalPath: string) => Promise<void>;
   /** Per-entry size cap override. Default APPLIER_MAX_ENTRY_BYTES. */
   maxEntryBytes?: number;
   /**
@@ -287,6 +299,20 @@ export class JournalSyncApplier {
 
   /** In-memory meta cache per peer machine (keyed by RAW machineId). */
   private metaCache = new Map<string, PeerMeta>();
+  private readonly asyncMetaWrite: boolean;
+  private readonly metaWriteAsync: (tmpPath: string, data: string, finalPath: string) => Promise<void>;
+  /** Per peer: the meta write in flight, and the newest serialized meta waiting behind it. */
+  private metaWrites = new Map<string, { inFlight: Promise<void>; pending: string | null }>();
+  /** Peers whose newest async meta write failed (cleared by a later success). */
+  private metaWriteFailed = new Set<string>();
+  /** Set by closeMetaWrites(): from then on every meta write is synchronous again. */
+  private metaWritesClosed = false;
+  /** Peers whose new incarnation is not yet on disk: no replica row is appended until it is. */
+  private incarnationFencePending = new Set<string>();
+  /** Peers whose flip could not move every old replica aside yet: no row is appended until it has. */
+  private quarantinePending = new Set<string>();
+  /** `${peer}\0${kind}` replica files whose torn tail could not be cut: no row is appended to them. */
+  private tailUnsafe = new Set<string>();
 
   private degradation: ApplierDegradation = {
     applied: 0,
@@ -308,6 +334,11 @@ export class JournalSyncApplier {
     this.now = config.now ?? (() => new Date());
     this.logger = config.logger;
     this.io = config.fsImpl ?? realFs();
+    this.asyncMetaWrite = config.asyncMetaWrite === true;
+    this.metaWriteAsync = config.metaWriteAsync ?? (async (tmpPath, data, finalPath) => {
+      await fs.promises.writeFile(tmpPath, data, { mode: 0o644 });
+      await fs.promises.rename(tmpPath, finalPath);
+    });
     this.maxEntryBytes = config.maxEntryBytes ?? APPLIER_MAX_ENTRY_BYTES;
     this.replicatedRegistry = config.replicatedRegistry;
     this.replicatedCommitObserver = config.onReplicatedRecordsCommitted;
@@ -464,6 +495,17 @@ export class JournalSyncApplier {
     const kind = stream.kind;
     const incarnation = typeof stream.incarnation === 'string' ? stream.incarnation : '';
 
+    // An incarnation transition (first adoption or a flip) is written to disk synchronously BEFORE any
+    // replica row of the new incarnation, so the on-disk meta always names the incarnation of the rows
+    // in the replica file (the load-time reconcile relies on it). If an async meta write is still in
+    // flight for this peer, the stream waits for the next sync (nothing applied, the peer re-sends):
+    // a late rename of the older meta must never land after the transition.
+    const transition = !meta.incarnation || (incarnation !== '' && incarnation !== meta.incarnation);
+    if (transition && this.metaWrites.has(senderMachineId)) {
+      this.log(`fence-defer-${senderMachineId}`, `[journal-sync] incarnation change for ${senderMachineId} deferred until its meta write lands`);
+      return;
+    }
+
     // First batch ever for this peer: adopt its incarnation (no quarantine —
     // there is no old history to fence against).
     if (!meta.incarnation) {
@@ -475,8 +517,29 @@ export class JournalSyncApplier {
     if (incarnation && incarnation !== meta.incarnation) {
       this.handleIncarnationFlip(senderMachineId, meta, kind, incarnation, result);
     }
+    if (transition) this.incarnationFencePending.add(senderMachineId);
+    // Every old replica must be aside before the new incarnation is fenced or any row of it appended.
+    if (this.quarantinePending.has(senderMachineId)) {
+      let allAside = true;
+      for (const k of JOURNAL_KINDS) allAside = this.quarantineReplica(senderMachineId, k) && allAside;
+      if (!allAside) return;
+      this.quarantinePending.delete(senderMachineId);
+    }
+    if (this.incarnationFencePending.has(senderMachineId)) {
+      if (this.metaWrites.has(senderMachineId) || !this.writeMetaFence(senderMachineId, meta)) return;
+      this.incarnationFencePending.delete(senderMachineId);
+    }
 
     const ks = this.ensureKind(meta, kind);
+
+    // A torn replica tail that could not be cut at load is retried; until it is cut, nothing is appended.
+    const tailKey = `${senderMachineId}\0${kind}`;
+    if (this.tailUnsafe.has(tailKey)) {
+      const seq = this.lastDurableSeq(this.replicaFilePath(senderMachineId, kind));
+      if (seq === 'unsafe') return;
+      this.tailUnsafe.delete(tailKey);
+      if (seq !== null && seq > ks.lastHeldSeq) ks.lastHeldSeq = seq;
+    }
 
     // §3.4 rule 4 — TRUNCATION SIGNAL. If our next-needed seq fell below what
     // the peer still retains, record a gap sentinel + fast-forward + mark gapped.
@@ -748,9 +811,11 @@ export class JournalSyncApplier {
 
     // Quarantine every existing replica file for this peer (rename aside),
     // bounded at MAX_QUARANTINE_PER_STREAM per stream (oldest evicted).
+    let allAside = true;
     for (const k of JOURNAL_KINDS) {
-      this.quarantineReplica(senderMachineId, k);
+      allAside = this.quarantineReplica(senderMachineId, k) && allAside;
     }
+    if (!allAside) this.quarantinePending.add(senderMachineId);
     this.degradation.quarantines++;
     result.quarantined++;
 
@@ -802,20 +867,22 @@ export class JournalSyncApplier {
    * Rename a peer replica file aside as `<file>.quarantine.<stamp>`, keeping at
    * most MAX_QUARANTINE_PER_STREAM per stream (oldest evicted). Bounded disk.
    */
-  private quarantineReplica(senderMachineId: string, kind: JournalKind): void {
+  /** Move a replica aside; true when it is gone (moved, or there was none), false when the move failed. */
+  private quarantineReplica(senderMachineId: string, kind: JournalKind): boolean {
     const file = this.replicaFilePath(senderMachineId, kind);
-    if (!this.io.existsSync(file)) return;
+    if (!this.io.existsSync(file)) return true;
     const stamp = this.now().getTime();
     const safe = sanitizeMachineId(senderMachineId);
     const target = path.join(this.peersDirPath(), `${safe}.${kind}.quarantine.${stamp}.jsonl`);
     try {
       if (this.guardWrite) this.guardWrite(target);
       this.io.renameSync(file, target);
-    } catch (e) {
+    } catch (e) { /* @silent-fallback-ok: logged, and false keeps the peer in quarantinePending, so appends wait and the next apply retries */
       this.log('quarantine', `[journal-sync] quarantine rename failed for ${kind}: ${(e as Error)?.message}`);
-      return;
+      return false;
     }
     this.pruneQuarantine(senderMachineId, kind);
+    return true;
   }
 
   private pruneQuarantine(senderMachineId: string, kind: JournalKind): void {
@@ -986,13 +1053,21 @@ export class JournalSyncApplier {
     // Track the smallest seq we can still serve (for oldestRetainedSeq honesty).
     let minServableSeq = Number.POSITIVE_INFINITY;
 
+    // A stream is appended in seq order and files are walked newest first, so the first entry at
+    // or below `fromSeq` means everything older is already held by the peer: stop there. Without
+    // this every request read and parsed every file whole (about 10 MB plus archives, on the
+    // server's main thread) even for a peer three entries behind. That entry is still returned,
+    // so `minServableSeq` lands at or below `fromSeq` and no false hole is signalled. A `fromSeq`
+    // that has rotated out is never met, and the read is the full one it always was.
+    const heldByPeer = (e: JournalEntry): boolean => e.seq <= fromSeq;
     for (const f of files) {
-      const read = readTailTolerant(this.io, f, Number.MAX_SAFE_INTEGER, SERVE_READ_BYTE_CEILING);
+      const read = readTailTolerant(this.io, f, Number.MAX_SAFE_INTEGER, SERVE_READ_BYTE_CEILING, undefined, heldByPeer);
       for (const e of read.entries) {
         if (typeof e.seq !== 'number') continue;
         if (e.seq < minServableSeq) minServableSeq = e.seq;
         if (e.seq > fromSeq) collected.push(e);
       }
+      if (read.stopped) break;
     }
 
     // Ascending by seq (the apply side requires contiguous in-order).
@@ -1058,8 +1133,85 @@ export class JournalSyncApplier {
         // malformed meta → start clean (tolerant).
       }
     }
+    // The replica is durable before its meta is written, so after a crash or a lost meta write the
+    // on-disk meta can lag the replica. Raise each kind's lastHeldSeq to the last durable entry so a
+    // peer's re-send is a duplicate, never a second durable row. Only when the meta file named an
+    // incarnation: with no meta at all the replica's history cannot be tied to the peer's stream.
+    this.reconcileWithReplica(machineId, meta);
     this.metaCache.set(machineId, meta);
     return meta;
+  }
+
+  /**
+   * Cut any torn (unterminated) tail off each replica file, so a later append never joins a valid row
+   * onto it; then raise (never lower) each kind's lastHeldSeq to the seq of the last complete entry.
+   * The raise needs a meta that names an incarnation: a transition is on disk before any row of it.
+   */
+  private reconcileWithReplica(machineId: string, meta: PeerMeta): void {
+    for (const kind of JOURNAL_KINDS) {
+      const seq = this.lastDurableSeq(this.replicaFilePath(machineId, kind));
+      if (seq === 'unsafe') { this.tailUnsafe.add(`${machineId}\0${kind}`); continue; }
+      if (seq === null || !meta.incarnation) continue;
+      const ks = this.ensureKind(meta, kind);
+      if (seq > ks.lastHeldSeq) {
+        this.log(`reconcile-${machineId}-${kind}`, `[journal-sync] meta for ${machineId}.${kind} lagged its replica (${ks.lastHeldSeq} < ${seq}); raised to the durable replica`);
+        ks.lastHeldSeq = seq;
+      }
+    }
+  }
+
+  /**
+   * The seq of the last complete, parseable line of a replica file, reading only its tail (64 KiB,
+   * growing to at most 4 MiB). A torn (unterminated) tail is first cut back to the last newline: those
+   * bytes were never acknowledged (no fdatasync returned). null: absent, empty, or no parseable seq in
+   * a clean file. 'unsafe': a torn tail that could not be cut, or a file that could not be read; the
+   * caller appends nothing to it until a retry succeeds.
+   */
+  private lastDurableSeq(file: string): number | null | 'unsafe' {
+    const MAX = 4 * 1024 * 1024;
+    let fd: number | undefined;
+    try {
+      if (!this.io.existsSync(file)) return null;
+      const size = (this.io.statSync(file) as fs.Stats).size;
+      if (!size) return null;
+      fd = (this.io.openReadSync ?? this.io.openSync)(file, 'r') as number;
+      for (let chunk = 64 * 1024; ; chunk *= 4) {
+        const len = Math.min(chunk, size);
+        const buf = Buffer.alloc(len);
+        this.io.readSync(fd, buf, 0, len, size - len);
+        if (buf[len - 1] !== 0x0a) {
+          const nl = buf.lastIndexOf(0x0a);
+          if (nl < 0 && len < size) {
+            if (chunk >= MAX) return 'unsafe';
+            continue; // look further back for the last newline
+          }
+          const cut = nl < 0 ? 0 : size - len + nl + 1;
+          this.io.closeSync(fd);
+          fd = undefined;
+          if (this.guardWrite) this.guardWrite(file);
+          this.io.truncateSync(file, cut);
+          this.log(`torn-${file}`, `[journal-sync] cut a torn tail (${size - cut} bytes) off ${path.basename(file)}`);
+          return cut === 0 ? null : this.lastDurableSeq(file);
+        }
+        const lines = buf.toString('utf-8').split('\n');
+        // The first line of a partial read may be cut; only trust it when the read started at byte 0.
+        const from = len === size ? 0 : 1;
+        for (let i = lines.length - 1; i >= from; i--) {
+          const l = lines[i].trim();
+          if (!l) continue;
+          try {
+            const seq = (JSON.parse(l) as { seq?: unknown }).seq;
+            if (typeof seq === 'number' && Number.isInteger(seq)) return seq;
+          } catch { /* @silent-fallback-ok: an unparseable complete line is skipped; the previous one counts */ }
+        }
+        if (len === size || chunk >= MAX) return null;
+      }
+    } catch (e) { /* @silent-fallback-ok: an unreadable or uncut replica is fenced from appends ('unsafe'), never thrown */
+      this.log(`tail-${file}`, `[journal-sync] replica tail check failed for ${path.basename(file)}: ${(e as Error)?.message}`);
+      return 'unsafe';
+    } finally {
+      if (fd !== undefined) { try { this.io.closeSync(fd); } catch { /* @silent-fallback-ok: close of a read fd */ } }
+    }
   }
 
   private normalizeKinds(raw: unknown): Partial<Record<JournalKind, PeerKindState>> {
@@ -1085,7 +1237,114 @@ export class JournalSyncApplier {
     return out;
   }
 
+  /** Synchronous temp-then-rename meta write for an incarnation transition; true when it landed. */
+  private writeMetaFence(machineId: string, meta: PeerMeta): boolean {
+    return timedSync('JournalSyncApplier.writeMetaFence', () => {
+      const metaPath = this.metaPath(machineId);
+      try {
+        this.ensurePeersDir();
+        if (this.guardWrite) this.guardWrite(metaPath);
+        this.io.writeFileSync(metaPath + '.tmp', JSON.stringify(meta, null, 2), { mode: 0o644 });
+        this.io.renameSync(metaPath + '.tmp', metaPath);
+        return true;
+      } catch (e) { /* @silent-fallback-ok: no row is appended until the fence lands; the peer re-sends */
+        this.log('meta-fence', `[journal-sync] incarnation meta write failed for ${machineId}: ${(e as Error)?.message}`);
+        return false;
+      }
+    });
+  }
+
   private persistMeta(machineId: string, meta: PeerMeta): void {
+    // A transition not yet fenced (old replicas still to move aside, or the fence write itself) keeps the
+    // on-disk meta at the old incarnation: only writeMetaFence may publish the new one.
+    if (this.quarantinePending.has(machineId) || this.incarnationFencePending.has(machineId)) return;
+    // After closeMetaWrites() a peer with an async write still in flight queues behind it (never two
+    // writers on one .tmp path, newest still lands last); every other peer writes synchronously.
+    if (this.asyncMetaWrite && (!this.metaWritesClosed || this.metaWrites.has(machineId))) { this.persistMetaAsync(machineId, meta); return; }
+    timedSync('JournalSyncApplier.persistMeta', () => this.persistMetaUntimed(machineId, meta));
+  }
+
+  /**
+   * Off-main-thread meta write: same file, same temp-then-rename, same format. Started right
+   * after the durable replica append (no delay timer), so a crash loses at most the write in
+   * flight, as the synchronous write could. Writes for one peer never overlap: a newer meta
+   * waits behind the one in flight and only the newest waiting one is written next.
+   */
+  private persistMetaAsync(machineId: string, meta: PeerMeta): void {
+    const metaPath = this.metaPath(machineId);
+    try {
+      this.ensurePeersDir();
+      if (this.guardWrite) this.guardWrite(metaPath);
+    } catch (e) { /* @silent-fallback-ok: journal observability must never endanger the observed operation (COHERENCE-JOURNAL-SPEC §3.1) */
+      this.log('persist-meta', `[journal-sync] persistMeta failed for ${machineId}: ${(e as Error)?.message}`);
+      return;
+    }
+    const data = JSON.stringify(meta, null, 2);
+    const slot = this.metaWrites.get(machineId);
+    if (slot) { slot.pending = data; return; }
+    const run = async (first: string): Promise<void> => {
+      let next: string | null = first;
+      while (next !== null) {
+        const current: string = next;
+        const s = this.metaWrites.get(machineId);
+        if (s) s.pending = null;
+        try {
+          await this.metaWriteAsync(metaPath + '.tmp', current, metaPath);
+          this.metaWriteFailed.delete(machineId);
+        } catch (e) { /* @silent-fallback-ok: journal observability must never endanger the observed operation (COHERENCE-JOURNAL-SPEC §3.1) */
+          this.metaWriteFailed.add(machineId);
+          this.log('persist-meta', `[journal-sync] persistMeta failed for ${machineId}: ${(e as Error)?.message}`);
+        }
+        next = this.metaWrites.get(machineId)?.pending ?? null;
+      }
+      this.metaWrites.delete(machineId);
+    };
+    const entry = { inFlight: Promise.resolve(), pending: null as string | null };
+    this.metaWrites.set(machineId, entry);
+    entry.inFlight = run(data);
+  }
+
+  /**
+   * Wait (bounded) for every off-main-thread meta write to land. 'persisted': all landed;
+   * 'failed': a peer's newest write failed (its on-disk meta lags); 'timeout': the bound passed.
+   */
+  async flushMeta(timeoutMs = 3000): Promise<'persisted' | 'failed' | 'timeout'> {
+    const deadline = Date.now() + timeoutMs;
+    while (this.metaWrites.size > 0) {
+      const left = deadline - Date.now();
+      if (left <= 0) return 'timeout';
+      let timer: NodeJS.Timeout | undefined;
+      const bound = new Promise<'timeout'>((r) => { timer = setTimeout(() => r('timeout'), left); timer.unref?.(); });
+      const res = await Promise.race([Promise.all([...this.metaWrites.values()].map((w) => w.inFlight)), bound]);
+      if (timer) clearTimeout(timer);
+      if (res === 'timeout') return 'timeout';
+    }
+    return this.metaWriteFailed.size > 0 ? 'failed' : 'persisted';
+  }
+
+  /**
+   * For a planned stop: from now on every meta write is synchronous again (an apply that arrives
+   * during teardown writes its meta before it returns), then wait (bounded) for the async writes
+   * already in flight.
+   */
+  async closeMetaWrites(timeoutMs = 3000): Promise<'persisted' | 'failed' | 'timeout'> {
+    this.metaWritesClosed = true;
+    return this.flushMeta(timeoutMs);
+  }
+
+  /**
+   * The server's shutdown step (kept out of server.ts, whose main function is at the compiler's flow-analysis
+   * limit): close the meta writes within the bound and warn when they did not all land. Never throws; a lag
+   * left behind is healed at the next boot from the durable replica.
+   */
+  async closeForShutdown(timeoutMs = 3000): Promise<void> {
+    try {
+      const metaFlush = await this.closeMetaWrites(timeoutMs);
+      if (metaFlush !== 'persisted') console.warn(`[shutdown] journal peer meta not fully written (${metaFlush}); the next boot reconciles it from the replica`);
+    } catch { /* @silent-fallback-ok: teardown continues; the next boot reconciles the meta from the replica */ }
+  }
+
+  private persistMetaUntimed(machineId: string, meta: PeerMeta): void {
     this.ensurePeersDir();
     const metaPath = this.metaPath(machineId);
     const tmp = metaPath + '.tmp';

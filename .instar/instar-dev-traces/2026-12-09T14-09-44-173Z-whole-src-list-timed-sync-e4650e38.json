@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "whole-src-list-timed-sync",
+  "sessionId": "a0545cf2-4c64-4dfb-9c8e-7b0f295f6d7f",
+  "timestamp": "2026-12-09T14:09:44.173Z",
+  "artifactPath": "upgrades/side-effects/whole-src-list-timed-sync.md",
+  "artifactSha256": "e4650e38a7d64ad5a65b5bdda4c9c16285cee6e2033bed0765e71097890be209",
+  "coveredFiles": [
+    "tests/whole-src-scan-tests.json",
+    "upgrades/next/whole-src-list-timed-sync.md",
+    "upgrades/side-effects/whole-src-list-timed-sync.md",
+    "upgrades/whole-src-list-timed-sync.eli16.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test data only (one list entry). Screen Turns dbaafe94 GREEN 4 of 4; reviewer Increasing Throughput CONCUR da957499",
+  "eli16Path": "upgrades/whole-src-list-timed-sync.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/whole-src-list-timed-sync.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

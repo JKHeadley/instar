@@ -5,6 +5,7 @@ import express from 'express';
 import type {Server} from 'node:http';
 import {expect,vi} from 'vitest';
 import {setupGraphRuntimeFixture} from './conversation-graph-runtime.js';
+import {holdFixtureSocketsOpen,closeFixtureServer} from './fixtureSockets.js';
 import {reconcileUntil} from './reconcile-until.js';
 import {ConversationGraphDefault,GRAPH_OWNER_CONTROL_SECRET} from '../../src/server/ConversationGraphDefault.js';
 import {createConversationGraphDefaultSurface} from '../../src/server/ConversationGraphDefaultSurface.js';
@@ -35,10 +36,10 @@ export async function setupGraphDefaultNativePeers({track,genesisMembers}:{track
   manager=new ConversationGraphDefault({stateDir,agentId:'echo',instanceLock:prior.instanceLock,secrets:vault,genesisMembers,fleet:{...nativeOnly,journal}});managers.push(manager);defaults.push(manager);
   const app=express();app.use('/internal/conversation-graph-bootstrap',manager.admissionGuard(),express.json({limit:'256kb'}));app.use(manager.router);
   app.use('/internal/conversation-graph',(req,res,next)=>{const runtime=manager.runtime;if(!runtime)return void res.status(503).json({code:'graph-pending'});runtime.admissionGuard()(req,res,()=>express.json({limit:'4mb'})(req,res,()=>runtime.router(req,res,next)));});apps.push(app);
-  const server=app.listen(0,'0.0.0.0');servers.push(server);listeners.push(server);await new Promise<void>(resolve=>server.once('listening',resolve));origins.push(`http://${host}:${(server.address() as {port:number}).port}`);
+  const server=holdFixtureSocketsOpen(app.listen(0,'0.0.0.0'));servers.push(server);listeners.push(server);await new Promise<void>(resolve=>server.once('listening',resolve));origins.push(`http://${host}:${(server.address() as {port:number}).port}`);
  }
  for(let index=0;index<2;index++)for(let peer=0;peer<2;peer++)if(index!==peer){const registry=native.managers[index].loadRegistry(),id=native.managers[peer].loadIdentity().machineId;registry.machines[id].endpoints=[{kind:'lan',url:origins[peer]}];native.managers[index].saveRegistry(registry);}
- const cleanup=async()=>{for(const server of listeners){server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));}for(const manager of defaults)await manager.close();for(const journal of fixtureJournals)journal.close();};
+ const cleanup=async()=>{for(const server of listeners)await closeFixtureServer(server);for(const manager of defaults)await manager.close();for(const journal of fixtureJournals)journal.close();};
  return{native,secrets,defaults,origins,apps,listeners,fixtureJournals,cleanup};
 }
 

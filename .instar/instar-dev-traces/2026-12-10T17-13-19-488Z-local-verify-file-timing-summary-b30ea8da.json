@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "local-verify-file-timing-summary",
+  "sessionId": "fe333290-a31d-411a-ad40-ebfc450f858a",
+  "timestamp": "2026-12-10T17:13:19.488Z",
+  "artifactPath": "upgrades/side-effects/local-verify-file-timing-summary.md",
+  "artifactSha256": "b589624f56c78a55d913abf92d942d1c55d05f3b5291d9a25d0d8cf3399fdf83",
+  "coveredFiles": [
+    "src/localVerify/laneReport.ts",
+    "src/localVerify/orchestrator.ts",
+    "src/localVerify/runLoadSample.ts",
+    "tests/unit/localVerify/laneReport.test.ts",
+    "tests/unit/localVerify/runLoadSample.test.ts",
+    "upgrades/local-verify-file-timing-summary.eli16.md",
+    "upgrades/next/local-verify-file-timing-summary.md",
+    "upgrades/side-effects/local-verify-file-timing-summary.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Reversible diagnostics-only instrumentation; it does not change test selection, execution, worker counts, verdicts, or merge decisions.",
+  "eli16Path": "upgrades/local-verify-file-timing-summary.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/local-verify-file-timing-summary.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

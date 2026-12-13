@@ -265,6 +265,8 @@ describe('SessionManager behavioral tests', () => {
       ['claude-code', undefined, 'opus'],
       ['codex-cli', 'gpt-6-luna', 'gpt-6-luna'],
       ['codex-cli', 'balanced', 'gpt-6.2-sol'],
+      // capable is gpt-6.3-astra since 2026-12-11; the mocked CLI (0.169.0) is
+      // below its 0.177.1 floor, so the launch takes gpt-6.2-astra.
       ['codex-cli', 'capable', 'gpt-6.2-astra'],
     ] as const)('uses the saved default only for omitted models: %s / %s', async (framework, model, expected) => {
       config.frameworkDefaultModels = { 'codex-cli': 'gpt-6-astra', 'claude-code': 'opus' };
@@ -304,6 +306,7 @@ describe('SessionManager behavioral tests', () => {
         ['balanced', 'gpt-6-sol'],
         ['capable', 'gpt-6-astra'],
         ['gpt-6.2-astra', 'gpt-6-astra'],
+        ['gpt-6.3-astra', 'gpt-6-astra'],  // too old for both astra steps
         ['gpt-6.1-sol', 'gpt-6-sol'],
         ['gpt-6-luna', 'gpt-6-luna'],      // no fallback needed
       ] as const)('model %s launches as %s on CLI 0.165.0', async (model, expected) => {
@@ -314,6 +317,36 @@ describe('SessionManager behavioral tests', () => {
         await manager.spawnSession({ name: `old-cli-${model ?? 'unset'}`, prompt: 'Do work', framework: 'codex-cli', model });
         const argv = newSessionArgs();
         expect(argv.slice(argv.indexOf('-m'), argv.indexOf('-m') + 2)).toEqual(['-m', expected]);
+      });
+
+      it.each([
+        ['codex-cli 0.172.0', 'capable', 'gpt-6.2-astra'],
+        ['codex-cli 0.172.0', 'gpt-6.3-astra', 'gpt-6.2-astra'],
+        ['codex-cli 0.172.0', 'balanced', 'gpt-6.2-sol'],
+        ['codex-cli 0.177.1', 'capable', 'gpt-6.3-astra'],
+        ['codex-cli 0.177.3', 'gpt-6.3-astra', 'gpt-6.3-astra'],
+      ] as const)('on %s, model %s launches as %s (gpt-6.3-astra needs 0.177.1)', async (versionLine, model, expected) => {
+        mockCodexVersion = versionLine;
+        __resetCodexCapabilityCache();
+        config.frameworkDefaultModels = {};
+        vi.mocked(execFileSync).mockClear();
+        await manager.spawnSession({ name: `astra63-${model}`, prompt: 'Do work', framework: 'codex-cli', model });
+        const argv = newSessionArgs();
+        expect(argv.slice(argv.indexOf('-m'), argv.indexOf('-m') + 2)).toEqual(['-m', expected]);
+      });
+
+      it.each([
+        ['codex-cli 0.172.0', 'gpt-6.2-astra'],
+        ['codex-cli 0.177.3', 'gpt-6.3-astra'],
+      ] as const)('a configured gpt-6.3-astra default on %s launches as %s, never refused', async (versionLine, expected) => {
+        mockCodexVersion = versionLine;
+        __resetCodexCapabilityCache();
+        config.frameworkDefaultModels = { 'codex-cli': 'gpt-6.3-astra' };
+        vi.mocked(execFileSync).mockClear();
+        const session = await manager.spawnSession({ name: 'astra63-default', prompt: 'Do work', framework: 'codex-cli' });
+        const argv = newSessionArgs();
+        expect(argv.slice(argv.indexOf('-m'), argv.indexOf('-m') + 2)).toEqual(['-m', expected]);
+        expect(session.model).toBe(expected);
       });
 
       it('a local-provider launch is never given a cloud model id, even on an old CLI', async () => {

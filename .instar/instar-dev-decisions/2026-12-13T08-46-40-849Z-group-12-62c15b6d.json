@@ -1,0 +1,166 @@
+{
+  "ts": "2026-12-13T08:46:40.849Z",
+  "slug": "group-12-62c15b6d",
+  "headCommit": "62c15b6d26cbaf447608a2f29082a45be0dfcdb5",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": false,
+  "files": 12,
+  "loc": 302,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/locked-proof/create-proof-user.sh",
+      "scripts/locked-proof/remove-proof-user.sh",
+      "src/config/ConfigDefaults.ts",
+      "src/core/AppMediaStore.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/devGatedFeatures.ts",
+      "src/import/nativeCaptureSource.ts",
+      "src/monitoring/DiskSteward.ts",
+      "src/monitoring/SyncCallRecorder.ts",
+      "src/monitoring/diskSteward/freeSpace.ts",
+      "src/monitoring/diskSteward/wiring.ts",
+      "src/scheduler/JobScheduler.ts"
+    ],
+    "addedLines": 253,
+    "deletedLines": 49
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no member adds a self-triggered loop. Carried declarations: locked-proof-switch-fixture n/a (message text only); disk-steward-purgeable-aware-free n/a (read-only measurement probe, single-flight per volume, at most once per 10-minute window, 5 s timeout, never restarts, retries, notifies or kills). jobs-scriptrunners-fleet declared none; read here: it changes only which body an already-scheduled job runs (its shipped script instead of a model session) by flipping a default; the scheduler cadence, claims and locks are unchanged and it adds no restart, retry, respawn, notify or kill. nativeCaptureSource pipes a spawned child's output at spawn (no new spawn); SyncCallRecorder adds a read-only counter; the rest are tests."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Combined Group 12 tree: seven separately reviewed members on main 62c15b6d, each retaining its own records and reviews.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-13T08-44-29-000Z-group-12-62c15b6d-d6cd1ab3.json",
+      "hash": "277cefad704ea3476693f8d4f7163ba7d691f7b1",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-12-62c15b6d.md",
+      "hash": "c18ceeb763d93c26e995c57e1cd0a1a1f00cdb23",
+      "stagedHash": "c18ceeb763d93c26e995c57e1cd0a1a1f00cdb23"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 31
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 80
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 426
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/locked-proof/create-proof-user.sh",
+        "added": 28,
+        "deleted": 8,
+        "baseBlob": "c05c02c612ea804774478dd56219275f237ff5d2",
+        "stagedBlob": "93325dbdaa4f5e7aa5dd088beb1804b398e68e68"
+      },
+      {
+        "path": "scripts/locked-proof/remove-proof-user.sh",
+        "added": 55,
+        "deleted": 12,
+        "baseBlob": "8d80f7447ed81aa2f0678049538a1b4fade5b9da",
+        "stagedBlob": "8666e0bef18ec13d6af3d12c4b3cc6c651f8eedd"
+      },
+      {
+        "path": "src/config/ConfigDefaults.ts",
+        "added": 8,
+        "deleted": 6,
+        "baseBlob": "5d1ecab28e0cde6a128b3e6772f0a321f10a8406",
+        "stagedBlob": "9969f299d2a44fb42d789f311172493feefecf11"
+      },
+      {
+        "path": "src/core/AppMediaStore.ts",
+        "added": 6,
+        "deleted": 4,
+        "baseBlob": "edf1fa78b18d8fbe4b38aaa263e3b6e7e1b0bc27",
+        "stagedBlob": "92cf4f6be0a6eec5864593206e952901ea512cc7"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "9b2414319435fe99e5f941e783d63c0bb89f6e47",
+        "stagedBlob": "03989f3c2c5aefdf90e16a7c66d7dda9e4b35c39"
+      },
+      {
+        "path": "src/core/devGatedFeatures.ts",
+        "added": 0,
+        "deleted": 6,
+        "baseBlob": "cdd04d36d8f783ab9e28c8516bcd6eb7e9b51abb",
+        "stagedBlob": "ea509edf3cd5345fe92efded92e2cdb995eecd58"
+      },
+      {
+        "path": "src/import/nativeCaptureSource.ts",
+        "added": 10,
+        "deleted": 2,
+        "baseBlob": "ed7f9eb5bca3a4c005d89309d3f54d34ef585ce1",
+        "stagedBlob": "c5a76ebc86efd773a8ca41653474d276a98b47fd"
+      },
+      {
+        "path": "src/monitoring/DiskSteward.ts",
+        "added": 10,
+        "deleted": 1,
+        "baseBlob": "b659180b46fb3323205f424dfb6f9cb9b99526a6",
+        "stagedBlob": "1a2ce1eec7c1fe97145263b6b6f051bf8837f6ff"
+      },
+      {
+        "path": "src/monitoring/SyncCallRecorder.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "fb5ddf5391cd8b650b3da3024be888338ec0dc0e",
+        "stagedBlob": "1db2a09f6501babb07f43bb1f83cea64b78e7f9c"
+      },
+      {
+        "path": "src/monitoring/diskSteward/freeSpace.ts",
+        "added": 125,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "2c079c4d2d466b5883a38c82966c89ff0e520fbb"
+      },
+      {
+        "path": "src/monitoring/diskSteward/wiring.ts",
+        "added": 4,
+        "deleted": 4,
+        "baseBlob": "f36ae75976addf3a84721e68a080d394277f186c",
+        "stagedBlob": "8f7002c9d7c2db2654a6998a9ce5f4ea2df586e7"
+      },
+      {
+        "path": "src/scheduler/JobScheduler.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "df5f797043c2be104de03b4230b53fb278985e0a",
+        "stagedBlob": "864ad5ce70961fe00be67e0d4089aa2fb14b092e"
+      }
+    ]
+  }
+}

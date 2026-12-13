@@ -28,7 +28,11 @@ describe('peer deadline scale (CMT-2085 D1)', () => {
 
   it('scale 2 doubles lanes, build, npm ci, total and run bound; not fetch or git', () => {
     const l = scaledPeerLimits(2);
-    expect(l.deadlines.lanes).toEqual({ unit: 80 * MIN, integration: 90 * MIN, e2e: 120 * MIN });
+    expect(l.deadlines.lanes).toEqual({
+      unit: 2 * LOCAL_VERIFY_DEADLINES.lanes.unit,
+      integration: 2 * LOCAL_VERIFY_DEADLINES.lanes.integration,
+      e2e: 2 * LOCAL_VERIFY_DEADLINES.lanes.e2e,
+    });
     expect(l.deadlines.buildLintMs).toBe(30 * MIN);
     expect(l.deadlines.npmCiMs).toBe(20 * MIN);
     expect(l.deadlines.totalActiveMs).toBe(240 * MIN);

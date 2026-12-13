@@ -36,6 +36,15 @@ export interface MemoryExporterConfig {
   agentName?: string;
   /** Whether to include metadata footer (default: true) */
   includeFooter?: boolean;
+  /**
+   * Include entities written by the session activity digest (source
+   * `session:<id>`). Default false. Those are per-session status snapshots
+   * (queue positions, PR states) stored at a flat 0.7 confidence; with every
+   * entity tied, newest-first let one day's churn fill all 200 slots of the
+   * file every session loads. They stay in SemanticMemory and searchable;
+   * they just stop riding every session start.
+   */
+  includeSessionDigests?: boolean;
 }
 
 export interface ExportResult {
@@ -102,6 +111,7 @@ export class MemoryExporter {
   private readonly maxEntities: number;
   private readonly agentName: string;
   private readonly includeFooter: boolean;
+  private readonly includeSessionDigests: boolean;
 
   constructor(config: MemoryExporterConfig) {
     this.memory = config.semanticMemory;
@@ -109,6 +119,7 @@ export class MemoryExporter {
     this.maxEntities = config.maxEntities ?? 200;
     this.agentName = config.agentName ?? 'Agent';
     this.includeFooter = config.includeFooter ?? true;
+    this.includeSessionDigests = config.includeSessionDigests ?? false;
   }
 
   /**
@@ -123,6 +134,8 @@ export class MemoryExporter {
     const eligible = allData.entities.filter(e => {
       if (e.confidence < this.minConfidence) return false;
       if (e.expiresAt && new Date(e.expiresAt).getTime() < now) return false;
+      // Session-digest snapshots go stale within hours (see includeSessionDigests).
+      if (!this.includeSessionDigests && typeof e.source === 'string' && e.source.startsWith('session:')) return false;
       return true;
     });
 
@@ -163,7 +176,11 @@ export class MemoryExporter {
     // Guard: never overwrite an existing file with empty export.
     // If SemanticMemory has 0 entities (e.g. never populated, migration incomplete),
     // writing would destroy manually-curated MEMORY.md content.
-    if (result.entityCount === 0 && fs.existsSync(filePath)) {
+    // A store whose entities were all filtered out still rewrites a file this
+    // exporter generated, so stale snapshots cannot outlive the filter; a
+    // hand-curated file (no generated marker) is never overwritten.
+    if (result.entityCount === 0 && fs.existsSync(filePath)
+      && (result.excludedCount === 0 || !fs.readFileSync(filePath, 'utf-8').includes('Auto-generated from SemanticMemory'))) {
       const fileSizeBytes = fs.statSync(filePath).size;
       return { ...result, filePath, fileSizeBytes };
     }
