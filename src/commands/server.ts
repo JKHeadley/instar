@@ -28759,6 +28759,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             // Multi-machine peer-latch merge is a follow-up read surface.
             readPeerLatches: () => [],
             journal: coherenceJournal ? { emitGuardLatch: (d: Record<string, unknown>) => coherenceJournal!.emitGuardLatch(d as never) } : undefined,
+            get listAttention() { return telegram ?? undefined; },
             postAttentionAggregate: async (lines: string[]) => {
               if (!telegram) return;
               try {

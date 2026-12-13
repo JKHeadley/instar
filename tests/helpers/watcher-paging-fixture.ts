@@ -105,9 +105,14 @@ export function watcherPagingFixture(home: string, o: PagingFixtureOpts = {}) {
     if (args[0] === 'api' && String(args[1]).includes('/files')) return { code: 0, stdout: 'src/x.ts\n', stderr: '' };
     return { code: 0, stdout: '{}', stderr: '' };
   };
+  const alerts: { id: string; summary: string }[] = [], clears: string[] = [];
   const opts: GreenPrWiringOpts = { repoPath: home, safeMergePath: path.join(home, 'safe-merge.mjs'), stateDir, machineId: 'm_paging',
     repo: 'JKHeadley/instar', agentNamespace: 'echo', expectedGhLogin: PAGING_LOGIN, mergeTimeoutMs: 1_500_000,
     mergeKillGraceMs: 60_000, holdsLease: () => true, leaseEpoch: () => 1, postAttentionAggregate: async () => {},
+    listAttention: {
+      upsertAttentionItem: async (item) => { alerts.push(item); },
+      clearAttentionCondition: ({ id }) => { clears.push(id); },
+    },
     auditPath: path.join(home, 'logs/green-pr-automerge.jsonl'), ghExec, now: () => clock.t };
   const latches = buildGuardLatchStore(opts), deps = buildGreenPrDeps(opts, latches);
   deps.runner = { probeContract: async () => ({ ok: true, version: 2 }), reapOrphan: async () => ({ reaped: false }),
@@ -177,7 +182,7 @@ export function watcherPagingFixture(home: string, o: PagingFixtureOpts = {}) {
     catch { /* @silent-fallback-ok: no audit file yet means no lines */ return []; }
   };
   return {
-    watcher, app, deps, attempts, calls, verifyRequests, verifyResults, verifyService, verifyHook, auditLines, headOf,
+    alerts, clears, watcher, app, deps, attempts, calls, verifyRequests, verifyResults, verifyService, verifyHook, auditLines, headOf,
     listPages: () => listPages, directReads: () => directReads, clock,
     /** Copy of the per-seam read counts so far. */
     seamReads: (): VerifySeamReads => ({ ...seamReads }),

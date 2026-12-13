@@ -52,4 +52,13 @@ it('started watcher lists past the first 100 open PRs and merges the 155th once'
   expect(failed.body).toMatchObject({ acted: false, reason: 'list-failed' });
   expect(f.verifyRequests.length).toBe(before);
   expect(f.attempts.length).toBe(attempts);
+  // PR 155 already merged. The last malformed check belongs to PR 154.
+  expect(f.alerts).toEqual([expect.objectContaining({ summary: expect.stringContaining('#154') })]);
+  const beforeClear = f.clears.length;
+  await f.deps.refetchHandoffPr!(41);
+  expect(f.clears).toHaveLength(beforeClear);
+  f.clearFaults();
+  f.clock.t += 10 * 60_000;
+  expect((await request(f.app).post('/green-pr-automerge/tick')).status).toBe(200);
+  expect(f.clears.slice(beforeClear)).toEqual([f.alerts[0].id]);
 });

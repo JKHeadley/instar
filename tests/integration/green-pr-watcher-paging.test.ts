@@ -91,6 +91,7 @@ describe('green-pr watcher paging (integration)', () => {
     f.clock.t += VERIFY_HEAD_STABLE_MS;
     f.verify(41); f.verify(155); // eligible on pages 3 and 11; dozens of stable unrecorded heads on every page
     const pagesBefore = f.listPages(), callsBefore = f.calls.length;
+    const clearsBefore = f.clears.length;
     f.fault(page, kind);
     expect(await tick(f)).toMatchObject({ acted: false, reason: 'list-failed' });
     expect(f.attempts).toEqual([]);
@@ -101,9 +102,14 @@ describe('green-pr watcher paging (integration)', () => {
     expect(f.calls.slice(callsBefore).filter((a) => a[0] === 'pr' || String(a[1]).includes('/rules/'))).toEqual([]);
     expect(f.auditLines().filter((l) => l.event === 'tick-failed' && l.class === 'list')).toHaveLength(1);
     expect(f.deps.loadState().breaker).toMatchObject({ consecutiveTickFailures: 1, open: false });
+    expect(f.alerts).toHaveLength(1);
+    expect(f.alerts[0].summary).toContain(`page ${page}`);
+    if (kind === 'malformed-node') expect(f.alerts[0].summary).toContain('#155');
+    expect(f.clears).toHaveLength(clearsBefore);
     f.clearFaults();
     // The next whole list acts on the oldest eligible PR and makes the bounded verify requests.
     expect(await tick(f)).toMatchObject({ acted: true });
+    expect(f.clears.slice(clearsBefore)).toEqual([f.alerts[0].id]);
     expect(f.attempts.map((a) => a.pr)).toEqual([41]);
     expect(f.verifyRequests).toHaveLength(AUTO_VERIFY_REQUESTS_PER_PASS);
     expect(f.deps.loadState().breaker).toMatchObject({ consecutiveTickFailures: 0, open: false });
@@ -117,6 +123,7 @@ describe('green-pr watcher paging (integration)', () => {
     f.fault(PAGES, 'malformed-node');
     for (let i = 1; i <= 3; i++) {
       expect(await pass(f)).toMatchObject({ reason: 'list-failed' });
+      expect(f.alerts).toHaveLength(1);
       expect(f.deps.loadState().breaker.consecutiveTickFailures).toBe(i);
     }
     expect(f.deps.loadState().breaker.open).toBe(true);
