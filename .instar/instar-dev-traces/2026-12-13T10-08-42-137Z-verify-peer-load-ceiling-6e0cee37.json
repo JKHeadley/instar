@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "verify-peer-load-ceiling",
+  "sessionId": "aee46efe-1857-43c0-ad12-fe28313d16fc",
+  "timestamp": "2026-12-13T10:08:42.137Z",
+  "artifactPath": "upgrades/side-effects/verify-peer-load-ceiling.md",
+  "artifactSha256": "e22bc1408f7d2474db2ee5ccb1c7b36c45754ce5d23ac2093b657c01fb792965",
+  "coveredFiles": [
+    "docs/specs/verify-peer-load-ceiling.eli16.md",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/localVerifyWiring.ts",
+    "src/localVerify/peer.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts",
+    "upgrades/next/verify-peer-load-ceiling.md",
+    "upgrades/side-effects/verify-peer-load-ceiling.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Independent review of the local rebuild for screening. No deployment or merge.",
+  "secondPass": true,
+  "reviewerConcurred": true
+}
