@@ -1,0 +1,117 @@
+{
+  "ts": "2026-12-13T20:11:39.906Z",
+  "slug": "group-29-68234dd4",
+  "headCommit": "68234dd450305ff86b9afb806ab0782811161c9d",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 730,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/types.ts",
+      "src/data/awareness/landed-fix-records.md",
+      "src/monitoring/CiFailurePoller.ts",
+      "src/monitoring/FailureLedger.ts",
+      "src/monitoring/LandedFixRecorder.ts",
+      "src/server/AgentServer.ts"
+    ],
+    "addedLines": 724,
+    "deletedLines": 6
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "carried from both groups. Group 29, landed-fix-records: a bounded scan on the existing six-hour cadence, read-only git, writing failure-log records and closing only its own CI refusal records after a later pass; nothing it writes re-triggers it. Group 28, local-verify-failure-named-mask: a pure text transform in a diagnostic writer; it starts, retries or signals nothing."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Group 29 tree stacked on Group 28's head 68234dd4: one separately reviewed monitoring change; trace covers both groups' paths against main df5f97c4.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-13T20-10-30-000Z-group-29-68234dd4-ef92e7c4.json",
+      "hash": "1aaee98e8b7eb6dbc3e2a269d485aeda2f217d9e",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-29-68234dd4.md",
+      "hash": "0209df8ffec412bb6e16d90975c389024c1cc88b",
+      "stagedHash": "0209df8ffec412bb6e16d90975c389024c1cc88b"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 31
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 60
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 425
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/types.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "e5fed043379adc21687c566d73ab2ad448e74f31",
+        "stagedBlob": "c242e41f1f9b8ddc78168fda1cc68642edeb74d3"
+      },
+      {
+        "path": "src/data/awareness/landed-fix-records.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "6c62c96cab283288a290b2df6e0ded174b75539c"
+      },
+      {
+        "path": "src/monitoring/CiFailurePoller.ts",
+        "added": 194,
+        "deleted": 4,
+        "baseBlob": "a98a2f829111d46a3d99c58331b8de1e844e09c1",
+        "stagedBlob": "1c1357b5af90f2b362a61fc8063106a20d6efab5"
+      },
+      {
+        "path": "src/monitoring/FailureLedger.ts",
+        "added": 18,
+        "deleted": 2,
+        "baseBlob": "5ffbff31950472d597c48f54928c4c68ae4deac3",
+        "stagedBlob": "40b81bd60f639bfde45c26f011809629287ee1be"
+      },
+      {
+        "path": "src/monitoring/LandedFixRecorder.ts",
+        "added": 472,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "ebdf792f217b35f030ba00d9f9b3e8d5e72fdbae"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 30,
+        "deleted": 0,
+        "baseBlob": "b89ce783e7f1602cd493d78ef32ce183be5ec5fc",
+        "stagedBlob": "5fb0532b71401707cd63fa5db4e10929d094feaf"
+      }
+    ]
+  }
+}

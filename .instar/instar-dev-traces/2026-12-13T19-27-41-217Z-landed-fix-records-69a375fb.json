@@ -1,0 +1,30 @@
+{
+  "version": 2,
+  "slug": "landed-fix-records",
+  "sessionId": "1f5c67b9-9627-4871-bc37-9be7b786df0a",
+  "timestamp": "2026-12-13T19:27:41.217Z",
+  "artifactPath": "upgrades/side-effects/landed-fix-records.md",
+  "artifactSha256": "e41a6c76ad6470e9ef2691c8cb8dd20831173b217811da95dacf562dd0b18720",
+  "coveredFiles": [
+    "docs/specs/landed-fix-records.eli16.md",
+    "src/core/types.ts",
+    "src/data/awareness/landed-fix-records.md",
+    "src/monitoring/CiFailurePoller.ts",
+    "src/monitoring/FailureLedger.ts",
+    "src/monitoring/LandedFixRecorder.ts",
+    "src/server/AgentServer.ts",
+    "tests/integration/failure-learning-real-source-tree.test.ts",
+    "tests/unit/CiFailurePoller.test.ts",
+    "tests/unit/LandedFixRecorder.test.ts",
+    "tests/unit/failure-learning-sources-wiring.test.ts",
+    "upgrades/next/landed-fix-records.md",
+    "upgrades/side-effects/landed-fix-records.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Adds a read-only scan beside RevertDetector that opens one resolved failure-log record per landed fix from the fix's own shipped text, plus an additive dedupe-key option on the ledger's open(). The CI poller also resolves its own open record when a later run of the same check on the same pull request passed, never for a failure on main, through the ledger's versioned update. It blocks nothing, and one setting or one revert undoes it.",
+  "eli16Path": "docs/specs/landed-fix-records.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/landed-fix-records.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

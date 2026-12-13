@@ -188,6 +188,13 @@ export interface OpenFailureInput {
   provenance?: 'verified' | 'claimed' | 'unknown';
   attribution: AttributionMode;
   attributionConfidence?: number;
+  /**
+   * Caller-supplied dedupe key, used instead of the (source, causeCommitOid,
+   * category) key. For a source whose records have no cause commit (a landed
+   * fix is keyed on the FIX commit), where the derived key would fold every
+   * record into one `source:null:category` row. Absent = the derived key.
+   */
+  dedupeKey?: string;
 }
 
 export interface ListFilter {
@@ -401,7 +408,9 @@ export class FailureLedger {
   open(input: OpenFailureInput): FailureRecord | null {
     try {
       const category = input.category ?? 'unknown';
-      const dedupeKey = FailureLedger.dedupeKey(input.source, input.causeCommitOid, category);
+      const dedupeKey = (typeof input.dedupeKey === 'string' && input.dedupeKey.trim())
+        ? input.dedupeKey.trim().slice(0, 200)
+        : FailureLedger.dedupeKey(input.source, input.causeCommitOid, category);
       const now = new Date().toISOString();
       const detectedAt = input.detectedAt ?? now;
 
@@ -566,7 +575,7 @@ export class FailureLedger {
    */
   update(
     id: string,
-    patch: Partial<Pick<FailureRecord, 'status' | 'category' | 'fixCommitOid' | 'learningId' | 'attribution' | 'attributionConfidence' | 'provenance' | 'buildSkill' | 'initiativeId' | 'projectId' | 'specPath' | 'toolchainRef'>>,
+    patch: Partial<Pick<FailureRecord, 'status' | 'category' | 'fixCommitOid' | 'learningId' | 'attribution' | 'attributionConfidence' | 'provenance' | 'buildSkill' | 'initiativeId' | 'projectId' | 'specPath' | 'toolchainRef' | 'detail'>>,
     ifMatch: number,
   ): UpdateResult {
     try {
@@ -588,6 +597,13 @@ export class FailureLedger {
         if (!col) continue;
         cols.push(`${col} = @${k}`);
         params[k] = v ?? null;
+      }
+      // Both detail halves are written together, in the same versioned write
+      // as the rest of the patch (the CI poller's close note rides its status flip).
+      if (patch.detail && typeof patch.detail.redacted === 'string' && typeof patch.detail.full === 'string') {
+        cols.push('detail_redacted = @detailRedacted', 'detail_full = @detailFull');
+        params.detailRedacted = patch.detail.redacted;
+        params.detailFull = patch.detail.full;
       }
       if (cols.length === 0) return { ok: true, record: current };
       const now = new Date().toISOString();

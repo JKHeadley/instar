@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-29-68234dd4",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-13T20:10:30.000Z",
+  "artifactPath": "upgrades/side-effects/group-29-68234dd4.md",
+  "sideEffectsPath": "upgrades/side-effects/group-29-68234dd4.md",
+  "artifactSha256": "9ab0ba5019809748dd936de6097c58a810aeb6253a3d5967b2d3b887eef9961f",
+  "coveredFiles": [
+    "src/core/types.ts",
+    "src/data/awareness/landed-fix-records.md",
+    "src/data/awareness/local-verify-failure-diagnostics.md",
+    "src/localVerify/failureEvidence.ts",
+    "src/monitoring/CiFailurePoller.ts",
+    "src/monitoring/FailureLedger.ts",
+    "src/monitoring/LandedFixRecorder.ts",
+    "src/server/AgentServer.ts",
+    "tests/integration/failure-learning-real-source-tree.test.ts",
+    "tests/unit/CiFailurePoller.test.ts",
+    "tests/unit/LandedFixRecorder.test.ts",
+    "tests/unit/failure-learning-sources-wiring.test.ts",
+    "tests/unit/localVerify/failureEvidence.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Group 29 tree stacked on Group 28's head 68234dd4: one separately reviewed monitoring change; trace covers both groups' paths against main df5f97c4.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "carried from both groups. Group 29, landed-fix-records: a bounded scan on the existing six-hour cadence, read-only git, writing failure-log records and closing only its own CI refusal records after a later pass; nothing it writes re-triggers it. Group 28, local-verify-failure-named-mask: a pure text transform in a diagnostic writer; it starts, retries or signals nothing."
+  }
+}

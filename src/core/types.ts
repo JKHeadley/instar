@@ -8229,6 +8229,12 @@ export interface MonitoringConfig {
       ci?: boolean;
       /** Detect `Revert "…"` commits and close/open records (spec §3.2). Default false. */
       revert?: boolean;
+      /**
+       * Write one resolved record for every landed fix (a commit whose
+       * side-effects file or message carries `Change class: correction`).
+       * Default true wherever the failure ledger is on; false switches it off.
+       */
+      landedFix?: boolean;
       /** Edge-triggered regression event from InitiativeTracker (spec §3.3, slice 2). Default false. */
       regression?: boolean;
       /** Include rollout-backslide regressions, not just merge-unreachable (spec §3.3). Default false. */

@@ -20,6 +20,7 @@ import { describe, it, expect } from 'vitest';
 
 import { RevertDetector } from '../../src/monitoring/RevertDetector.js';
 import { FailureLedger } from '../../src/monitoring/FailureLedger.js';
+import { LandedFixRecorder, LANDED_FIX_FILED_BY } from '../../src/monitoring/LandedFixRecorder.js';
 
 const REPO_ROOT = path.resolve(__dirname, '../..');
 
@@ -79,5 +80,35 @@ describe('RevertDetector against the real instar source tree', () => {
     const out = await safeGitInvocation();
     expect(typeof out).toBe('string');
     expect(out.length).toBeGreaterThan(0);
+  });
+});
+
+describe('LandedFixRecorder against the real instar source tree', () => {
+  it('a full pass with the default SafeGitExecutor.read path is not refused by the source-tree guard', async () => {
+    // No `git` override: the same default path the server uses. On an agent
+    // whose project folder IS the instar checkout, a guard refusal here would
+    // make every pass a silent no-op (the 2026-05-29 RevertDetector incident).
+    const ledger = new FailureLedger({ dbPath: ':memory:', machineId: 'ti' });
+    const errors: unknown[] = [];
+    try {
+      const rec = new LandedFixRecorder({
+        ledger,
+        cwd: REPO_ROOT,
+        onError: (err) => errors.push(err),
+        scanWindow: 5,
+        maxRecordsPerTick: 3,
+      });
+      const written = await rec.tick();
+      expect(written).toBeGreaterThanOrEqual(0);
+      expect(errors.filter((e) => e instanceof Error && /SourceTreeGuardError|source tree|Refusing/i.test((e as Error).message))).toEqual([]);
+      // Whatever it wrote is its own kind of record and nothing else.
+      for (const r of ledger.list({})) {
+        expect(r.source).toBe('bugfix-commit');
+        expect(r.filedBy).toBe(LANDED_FIX_FILED_BY);
+        expect(r.status).toBe('resolved');
+      }
+    } finally {
+      ledger.close();
+    }
   });
 });
