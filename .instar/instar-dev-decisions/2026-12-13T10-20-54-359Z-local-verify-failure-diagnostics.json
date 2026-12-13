@@ -1,0 +1,85 @@
+{
+  "ts": "2026-12-13T10:20:54.359Z",
+  "slug": "local-verify-failure-diagnostics",
+  "headCommit": "eec014edfc5c3aa278ee089cc88c1512de8dc4f1",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 41,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/failureEvidence.ts"
+    ],
+    "addedLines": 34,
+    "deletedLines": 7
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Revision r3: key-marker state carried across the 32 KB window cut in maskedTail, so a private key block opened before the cut with no END in the window is masked; private failure file only, no verdict, route, config or migration.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-13T10-20-22-000Z-local-verify-failure-diagnostics-83a7a0b4.json",
+      "hash": "1aada964298d2332007eb0ab3fd8fa606ff5afdc",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/local-verify-failure-diagnostics.md",
+      "hash": "81a252f1991a4f26bab40f2b9402810f7b06b655",
+      "stagedHash": "81a252f1991a4f26bab40f2b9402810f7b06b655"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 126
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 720
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 146
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 67
+      },
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 594
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 92
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 89
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 28
+      }
+    },
+    "secondPassStatus": "not-required",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/failureEvidence.ts",
+        "added": 34,
+        "deleted": 7,
+        "baseBlob": "00286d3be4047a25d7c04af8c911f8fe017efd5a",
+        "stagedBlob": "3b31c317996742cdadcd187dbab135f6282cda34"
+      }
+    ]
+  }
+}

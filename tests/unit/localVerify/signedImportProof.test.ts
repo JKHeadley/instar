@@ -72,6 +72,15 @@ describe('qualifySignedImport', () => {
     expect(qualifySignedImport({ ...r, skipsAdded: true }, snap([p]), CTX)).toEqual({ qualifies: false, reason: 'binding-mismatch:recordDigest' });
   });
 
+  it('adding a coordinator observation time to a signed record breaks proof equality, so imports are never stamped', () => {
+    const r = record();
+    const p = proofFor(r);
+    expect(qualifySignedImport({ ...r }, snap([p]), CTX)).toEqual({ qualifies: true, proof: p });
+    const stamped = { ...r, firstObservedAt: Date.parse('2026-10-21T12:00:00.000Z') };
+    expect(recordDigest(stamped)).not.toBe(recordDigest(r));
+    expect(qualifySignedImport(stamped, snap([p]), CTX)).toEqual({ qualifies: false, reason: 'binding-mismatch:recordDigest' });
+  });
+
   it('a record whose attempt names another coordinator, or another repo, is not this coordinator\'s', () => {
     const r = record({ attempt: { id: ATT, coordinatorMachineId: 'm_studio', leaseEpoch: 7 } });
     expect(qualifySignedImport(r, snap([proofFor(record())]), CTX)).toEqual({ qualifies: false, reason: 'not-this-coordinator' });

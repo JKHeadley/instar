@@ -3176,6 +3176,18 @@ describe('coordinator — signed-import provenance', () => {
     expect(c.svc.retainedSignedImport(KEY2)?.verdict.qualifies).toBe(true);
   });
 
+  it('a signed import stays the exact signed record although the coordinator observed that head first', async () => {
+    const d = await dispatched();
+    const entry = (d.c.svc as unknown as { queue: Array<{ pr: number; firstObservedAt?: number }> }).queue.find(e => e.pr === 2);
+    expect(entry?.firstObservedAt).toEqual(expect.any(Number));
+    const signed = peerRecord(d.req);
+    d.c.peer.setResult(() => ({ state: 'done', record: signed }));
+    await d.c.svc.tick();
+    const rec = d.c.svc.getRecord(2, sha('c'), 'main')!;
+    expect(rec).not.toHaveProperty('firstObservedAt');
+    expect(d.c.svc.signedImportProvenance(rec).qualifies).toBe(true);
+  });
+
   it('the proof is already readable when record listeners run (before the merge handoff reads it)', async () => {
     const d = await dispatched();
     const seen: unknown[] = [];

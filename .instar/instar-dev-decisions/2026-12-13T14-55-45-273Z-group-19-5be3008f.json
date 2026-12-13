@@ -1,0 +1,149 @@
+{
+  "ts": "2026-12-13T14:55:45.273Z",
+  "slug": "group-19-5be3008f",
+  "headCommit": "5be3008ffd7c127d0fae407eb90505b91e1549ee",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": false,
+  "files": 10,
+  "loc": 345,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/data/awareness/local-verify-head-observation.md",
+      "src/data/state-coherence-registry.json",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/failureEvidence.ts",
+      "src/localVerify/firstHeadObservation.ts",
+      "src/localVerify/operatorQueue.ts",
+      "src/localVerify/orchestrator.ts",
+      "src/localVerify/record.ts",
+      "src/monitoring/GreenPrAutoMerger.ts"
+    ],
+    "addedLines": 286,
+    "deletedLines": 59
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "carried from the members: local-verify-failure-diagnostics only writes bounded local diagnostics and starts no process; local-verify-head-observation records an optional first-observed time that no run, hold or merge decision reads."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Combined Group 19 tree: two separately reviewed verifier members on main 5be3008f, each retaining its own records and reviews.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-13T14-41-18-000Z-group-19-5be3008f-8c145bf7.json",
+      "hash": "b8196daf105f25b127138f1702c254ef073c1ac6",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-19-5be3008f.md",
+      "hash": "ccbaec49ae65f0040fb75428fd8f4dc20d8f56a8",
+      "stagedHash": "ccbaec49ae65f0040fb75428fd8f4dc20d8f56a8"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 31
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 91
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 483
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "6c1843670d2e52359e1688932faf472862c359cc",
+        "stagedBlob": "23693faf78e1244a4efcf0f08edb28d00c47a061"
+      },
+      {
+        "path": "src/data/awareness/local-verify-head-observation.md",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "1438df61e1885d9c6b54bd9973f1190b3355e3d5"
+      },
+      {
+        "path": "src/data/state-coherence-registry.json",
+        "added": 18,
+        "deleted": 0,
+        "baseBlob": "08d33857c83d9b94057c8c42113a0a6bca4e341a",
+        "stagedBlob": "ef9b0654ecb1c1f2d96925a243401fc6e2aa60a0"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 67,
+        "deleted": 31,
+        "baseBlob": "f177316faf88a3905079cbdd69b170a13fd864dd",
+        "stagedBlob": "eb402933f3088be8bc8d8016377bf709419e6e22"
+      },
+      {
+        "path": "src/localVerify/failureEvidence.ts",
+        "added": 122,
+        "deleted": 18,
+        "baseBlob": "f2ab674535cceb54d6b9a25bd87ae5239b2a9159",
+        "stagedBlob": "3b31c317996742cdadcd187dbab135f6282cda34"
+      },
+      {
+        "path": "src/localVerify/firstHeadObservation.ts",
+        "added": 38,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "b12745ee137c06dc6b1f0ecc515f359c9a738033"
+      },
+      {
+        "path": "src/localVerify/operatorQueue.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "7cbaee72fbbabdaf375a93b7d0bcb4922666a01d",
+        "stagedBlob": "beadd3c6d22833e67ccc0196fafd58e0f43bee08"
+      },
+      {
+        "path": "src/localVerify/orchestrator.ts",
+        "added": 25,
+        "deleted": 10,
+        "baseBlob": "b9707db2965a9880b413dbc0cb695fd78031932f",
+        "stagedBlob": "442a67e175b83f055e6a0b334523ecd0a016f777"
+      },
+      {
+        "path": "src/localVerify/record.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "7e2a2ad7905a69f912f97db0771afb4e79a81ac2",
+        "stagedBlob": "2c3af9cdc443c37121d0e54510068d99b61f9dc3"
+      },
+      {
+        "path": "src/monitoring/GreenPrAutoMerger.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "e4f0e919ebeb72238c352ad3ffe1e09a739670f8",
+        "stagedBlob": "02a640c5a869538aed705fa1609b502894c7e394"
+      }
+    ]
+  }
+}

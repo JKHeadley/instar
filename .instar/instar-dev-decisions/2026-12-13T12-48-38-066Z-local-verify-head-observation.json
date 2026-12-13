@@ -1,0 +1,96 @@
+{
+  "ts": "2026-12-13T12:48:38.066Z",
+  "slug": "local-verify-head-observation",
+  "headCommit": "db5cbc81de3407dc03e2179289b871a6443bf089",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 4,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts"
+    ],
+    "addedLines": 2,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Revision r4 routes the two coordinator re-reads #4665 added (the stale-preview re-offer check and the stacked proof's dependent re-read) through readCoordinatorPr so a moved head is observed at that read; catches, refusals, comparisons, scheduling, verifier policy and merge eligibility unchanged; two stale-preview tests added; r3 rebase and vi.waitFor fix kept.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-13T12-47-57-000Z-local-verify-head-observation-r4.json",
+      "hash": "c3155f565ffbdece7a1add2260350b9000354f34",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/local-verify-head-observation.md",
+      "hash": "e542475845b6ac748d9d542230b61a878aceb6e9",
+      "stagedHash": "e542475845b6ac748d9d542230b61a878aceb6e9"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 230
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 76
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 138
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 77
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 106
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 223
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 154
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 216
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 146
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 207
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 707
+      }
+    },
+    "secondPassStatus": "unknown",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "cbd6bea2a487c1b1c8f7cb4bd69924b75f6ee063",
+        "stagedBlob": "d5bf82b91cef39cc967400042449102826b52496"
+      }
+    ]
+  }
+}

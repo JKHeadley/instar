@@ -1239,6 +1239,73 @@ describe('runVerify — retention of failed worktrees', () => {
     });
   });
 
+  // #3739 rebuild: an npm ci, build/lint or non-unit lane failure used to keep only "exit 1" or the
+  // command name; its output tail now lands in the private failure artifact beside the kept run.
+  const failureArtifact = (f: ReturnType<typeof fake>) => JSON.parse(f.files.get(path.join(P.runDir, '.local-verify-failures.json'))!);
+  it('keeps the npm ci output tail when the install fails', async () => {
+    const f = fake({ npmCiStatus: 1 });
+    const exec = f.seams.exec;
+    f.seams.exec = async (command, args, opts) => {
+      const result = await exec(command, args, opts);
+      return command === 'npm' && opts.cwd === P.runDir ? { ...result, stderr: 'npm ERR! code ERESOLVE' } : result;
+    };
+    const r = await runVerify(input(), f.seams);
+    expect(r.kind === 'record' && r.record).toMatchObject({ outcome: 'error', errorStep: 'npm-ci' });
+    expect(failureArtifact(f).processFailures).toEqual([
+      expect.objectContaining({ step: 'npm-ci', status: 1, stderr: 'npm ERR! code ERESOLVE' }),
+    ]);
+  });
+  it('keeps the lint output tail when a lint command fails', async () => {
+    const f = fake({ lintStatus: 1 });
+    const exec = f.seams.exec;
+    f.seams.exec = async (command, args, opts) => {
+      const result = await exec(command, args, opts);
+      return result.status === 1 && command === 'sh' ? { ...result, stdout: 'src/a.ts:1 lint error' } : result;
+    };
+    await runVerify(input(), f.seams);
+    expect(failureArtifact(f).processFailures).toEqual([
+      expect.objectContaining({ step: expect.stringMatching(/^lint:/), status: 1, stdout: 'src/a.ts:1 lint error' }),
+    ]);
+  });
+  it('masks a credential in failed lint output before it is kept (#3739 revision)', async () => {
+    const synthetic = 'gh' + 'p_' + 'R'.repeat(36); // a synthetic value in a token shape, never a real key
+    const f = fake({ lintStatus: 1 });
+    const exec = f.seams.exec;
+    f.seams.exec = async (command, args, opts) => {
+      const result = await exec(command, args, opts);
+      return result.status === 1 && command === 'sh' ? { ...result, stdout: `lint: fetch failed for ${synthetic}\n`, stderr: `token=${'S'.repeat(24)}\n` } : result;
+    };
+    const r = await runVerify(input(), f.seams);
+    expect(r.kind === 'record' && r.reasons[0]).toMatch(/^lint-failed:tsc --noEmit/);
+    const text = f.files.get(path.join(P.runDir, '.local-verify-failures.json'))!;
+    expect(text).not.toContain(synthetic);
+    expect(text).not.toContain('S'.repeat(8));
+    expect(JSON.parse(text).processFailures).toEqual([
+      expect.objectContaining({ step: expect.stringMatching(/^lint:/), stdout: expect.stringContaining('[REDACTED:github-token]') }),
+    ]);
+  });
+  it('keeps a non-unit lane exit with no failed file, and not a lane whose failure a test names', async () => {
+    const f = fake({ laneStatuses: { integration: ['passed', 'failed'] },
+      rerun: { 'tests/integration/b.test.ts': ['failed', 'failed'] } });
+    const exec = f.seams.exec;
+    f.seams.exec = async (command, args, opts) => {
+      const result = await exec(command, args, opts);
+      return isE2e(args) ? { ...result, status: 1, stderr: 'e2e worker crashed at startup' } : result;
+    };
+    const r = await runVerify(input(), f.seams);
+    expect(r.kind === 'record' && r.record.outcome).toBe('failure');
+    const steps = (failureArtifact(f).processFailures as Array<{ step: string; stderr: string }>);
+    expect(steps.some((x) => x.step.startsWith('e2e') && x.stderr === 'e2e worker crashed at startup')).toBe(true);
+    expect(steps.some((x) => x.step.startsWith('integration'))).toBe(false);
+  });
+
+  it('keeps an isolation re-run that hit its deadline with no report', async () => {
+    const f = fake({ laneStatuses: { integration: ['passed', 'failed'] }, rerun: { 'tests/integration/b.test.ts': 'deadline' } });
+    await runVerify(input(), f.seams);
+    expect(failureArtifact(f).processFailures).toContainEqual(
+      expect.objectContaining({ step: expect.stringMatching(/-rerun-/), status: null, signal: 'SIGTERM' }));
+  });
+
   it('keeps the failed verdict and the kept run when copying raw reports fails', async () => {
     const f = fake({ laneStatuses: { unit: ['failed'] } });
     const write = f.seams.fs.writeFile;

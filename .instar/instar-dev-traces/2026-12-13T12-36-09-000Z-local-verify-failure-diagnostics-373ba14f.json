@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "local-verify-failure-diagnostics",
+  "sessionId": "373ba14f-649e-438d-9efb-b5b8b025c54d",
+  "timestamp": "2026-12-13T12:36:09.000Z",
+  "artifactPath": "upgrades/side-effects/local-verify-failure-diagnostics.md",
+  "artifactSha256": "64589b6d234c7b9eb7f3a1ec533a0865f7b409961fd0c0f4dbaf01fc2d089ac5",
+  "coveredFiles": [
+    "tests/unit/localVerify/failureEvidence.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Revision r4: test fixture only. The tail-cut fixture ends the synthetic key with a space so the mask leaves a clean suffix and the tail is cut; a companion test keeps the uninterrupted input as one marker with no cut. No production, route, config or migration change.",
+  "eli16Path": "docs/specs/local-verify-failure-diagnostics.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/local-verify-failure-diagnostics.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The capture only writes bounded local diagnostics. It starts no process."
+  }
+}

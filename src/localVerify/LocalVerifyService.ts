@@ -53,6 +53,7 @@ import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import { exitSeenPath, MERGE_HANDOFF_RESTART_HOLD_MS, mergeHoldPath, peerEntryHoldBound, peerHoldPath, plannedRestartBypassesHolds, readPlannedRestartVerifyState, VERIFY_RESTART_HOLD_MS } from '../core/PlannedRestartVerifyGuard.js';
 import { carrierScale, isValidDeadlineScale, PEER_IMPORT_GRACE_MS, peerAttemptHoldUntil, sameEffectiveLimits, scaledPeerLimits } from './peerDeadlineScale.js';
 import { LANES } from './inventory.js';
+import { FirstHeadObservations } from './firstHeadObservation.js';
 import { executionKey, recordKey, validateRecord, isValidPr, isValidSha, MAIN_VERIFY_PR, type FlakyRetry, type LocalVerifyRecord } from './record.js';
 import { PreflightReplayStore, replayKey, type PreflightReplay } from './preflightReplay.js';
 import { FailedFileDiagnosisCoordinator } from './FailedFileDiagnosisCoordinator.js';
@@ -529,6 +530,8 @@ export interface QueueEntry {
   ruleTestsBypassRetry?: true;
   /** First time this (pr, head) was queued; capacity waits never reset it. */
   firstQueuedAt: number;
+  /** First coordinator observation of this exact PR head on GitHub (Unix milliseconds). */
+  firstObservedAt?: number;
   /** When the PR was first refused for a full queue before this entry was admitted (fb-7fde7f49-8ee). Absent = never refused. */
   firstRefusedAt?: number;
   attempts: number;
@@ -1156,6 +1159,8 @@ export interface PersistedQueueEntry {
   baseSha: string;
   baseRefName: string;
   firstQueuedAt: number;
+  /** First coordinator observation of this exact PR head on GitHub (Unix milliseconds). */
+  firstObservedAt?: number;
   /** When the PR was first refused for a full queue before admission (fb-7fde7f49-8ee). */
   firstRefusedAt?: number;
   attempts: number;
@@ -1561,6 +1566,7 @@ export class LocalVerifyService {
   private suitePriorityClaimed = false;
   /** PRs refused for a full queue, oldest first refusal first (fb-7fde7f49-8ee). Lease holder only. */
   private readonly waiting: WaitingList;
+  private readonly headObservations: FirstHeadObservations;
   // ---- operator queue controls (spec local-verify-queue-controls.md) ----
   /** `monitoring.localVerify.queueControls`, read live at each decision. Absent ⇒ off. */
   private queueControlsEnabled: (() => boolean) | null = null;
@@ -1579,6 +1585,7 @@ export class LocalVerifyService {
   constructor(cfg: LocalVerifyServiceConfig, seams: LocalVerifyServiceSeams) {
     this.cfg = cfg;
     this.seams = seams;
+    this.headObservations = new FirstHeadObservations(path.join(this.lvStateDir, 'head-observations', encodeURIComponent(cfg.repo)), e => this.audit(e));
     this.now = seams.now ?? (() => Date.now());
     this.policyHash = cfg.policyHash ?? computePolicyHash();
     try { this.preflightReplays = new PreflightReplayStore(path.join(cfg.stateDir, 'state')); }
@@ -1642,7 +1649,7 @@ export class LocalVerifyService {
       now: this.now, mode, holdsLease: () => this.leaseState().holds,
       leaseEpoch: () => this.leaseState().epoch,
       peers: () => this.peersSetting?.() ?? [], fullVerifyWaiting: () => this.isDiagnosisCapacityBusy(),
-      prView: (pr) => this.seams.prView(pr), baseHead: (ref) => this.seams.baseHead?.(ref) ?? Promise.resolve(null),
+      prView: (pr) => this.readCoordinatorPr(pr), baseHead: (ref) => this.seams.baseHead?.(ref) ?? Promise.resolve(null),
       isPrOpen: (pr) => this.seams.isPrOpen(pr), client, audit: (event) => this.audit(event),
     });
   }
@@ -2170,7 +2177,7 @@ export class LocalVerifyService {
         continue;
       }
       const open = await this.seams.isPrOpen(e.pr).catch(() => null);
-      const view = open === false ? null : await this.seams.prView(e.pr).catch(() => null);
+      const view = open === false ? null : await this.readCoordinatorPr(e.pr).catch(() => null);
       const recorded = this.getRecord(e.pr, e.headSha, e.baseRefName);
       const why = open === false ? 'closed'
         : view && (view.headRefOid !== e.headSha || view.baseRefName !== e.baseRefName) ? 'head-or-base-moved'
@@ -2197,7 +2204,7 @@ export class LocalVerifyService {
         // service resolved, and the pre-start refresh below re-reads today's head before any run.
         // A reserved entry keeps the base it was dispatched with (the marker's snapshot decides import).
         baseSha: e.baseSha,
-        baseRefName: e.baseRefName, firstQueuedAt: e.firstQueuedAt, attempts: e.attempts,
+        baseRefName: e.baseRefName, firstQueuedAt: e.firstQueuedAt, firstObservedAt: e.firstObservedAt, attempts: e.attempts,
         errorRetries: e.errorRetries, starvedRaised: e.starvedRaised,
         ...(e.firstRefusedAt !== undefined ? { firstRefusedAt: e.firstRefusedAt } : {}),
         // An unreadable view keeps the saved label level (never more than the throughput level).
@@ -2236,7 +2243,7 @@ export class LocalVerifyService {
           // Stacked: never an ordinary error record for the dependent at the base head; the
           // stack ends and the dependent gets an ordinary verify (after the boot, see reconcile).
           if (entry.stack) this.stackNonGreen(entry, 'restart-retries-exhausted');
-          else this.complete(this.syntheticError(entry, 'server-restarted'), 'run');
+          else this.complete(this.syntheticError(entry, 'server-restarted'), 'run', null, undefined, undefined, entry.firstObservedAt);
           this.audit({ event: 'queue-restore-stopped', pr: e.pr, headSha: e.headSha, reason: 'server-restarted' });
           continue;
         }
@@ -2466,7 +2473,7 @@ export class LocalVerifyService {
     for (const pr of prs) {
       if (!current()) return;
       const [view, open] = await Promise.all([
-        this.seams.prView(pr).catch(() => null),
+        this.readCoordinatorPr(pr).catch(() => null),
         this.seams.isPrOpen(pr).catch(() => null),
       ]);
       if (!current()) return;
@@ -3478,7 +3485,7 @@ export class LocalVerifyService {
     }
     for (const marker of store.list()) {
       if (marker.policyHash !== this.policyHash) { store.cancel(marker.key); continue; }
-      const [view, open] = await Promise.all([this.seams.prView(marker.pr).catch(() => null), this.seams.isPrOpen(marker.pr).catch(() => null)]);
+      const [view, open] = await Promise.all([this.readCoordinatorPr(marker.pr).catch(() => null), this.seams.isPrOpen(marker.pr).catch(() => null)]);
       if (open === false || view && (view.headRefOid !== marker.headSha || view.baseRefName !== marker.baseRefName)) {
         store.cancel(marker.key);
         continue;
@@ -3506,11 +3513,27 @@ export class LocalVerifyService {
       if (store.get(key)) continue;
       const latest = this.index.get(recordKey(red.repo, red.pr, red.headSha, red.baseRefName));
       if (latest && latest.preflight?.reason !== 'preflight-red') continue;
-      const [view, open] = await Promise.all([this.seams.prView(red.pr).catch(() => null), this.seams.isPrOpen(red.pr).catch(() => null)]);
+      const [view, open] = await Promise.all([this.readCoordinatorPr(red.pr).catch(() => null), this.seams.isPrOpen(red.pr).catch(() => null)]);
       if (open !== true || !view || view.headRefOid !== red.headSha || view.baseRefName !== red.baseRefName) continue;
       store.ensureRed(red, this.now());
       this.audit({ event: 'preflight-replay-repaired-from-red', pr: red.pr, headSha: red.headSha });
     }
+  }
+
+  /**
+   * Accepted only from the in-process GitHub reader, before it filters or requests admission.
+   * Every coordinator read of a PR goes through readCoordinatorPr (or records here, as request() does), so a
+   * conflict sweep, stacked admission, pin check or stack proof that sees a head first is its first sighting.
+   * Excluded: peer-only reads (the peer run check and the failed-file diagnosis peer), which observe for no coordinator.
+   */
+  observeGithubHead(pr: number, head: string): number | undefined {
+    return this.headObservations.observe(pr, head, this.now());
+  }
+
+  private async readCoordinatorPr(pr: number): Promise<PrView | null> {
+    const view = await this.seams.prView(pr);
+    if (view) this.observeGithubHead(pr, view.headRefOid);
+    return view;
   }
 
   // ---- the POST path ----
@@ -3551,6 +3574,7 @@ export class LocalVerifyService {
     if ((!explicit || opts.waitingRetry) && !this.lineHealthy()) return { ok: false, code: 'main-unhealthy' };
     const view = await this.seams.prView(pr).catch(() => null);
     if (!view) return { ok: false, code: 'pr-unreadable' };
+    const firstObservedAt = this.observeGithubHead(pr, view.headRefOid);
     // A merged or closed PR has nothing to verify (an unknown answer queues it: the pre-start check asks again).
     const open = await this.seams.isPrOpen(pr).catch(() => null);
     if (open === false) {
@@ -3730,7 +3754,7 @@ export class LocalVerifyService {
     // Execution dedupe: identical merge inputs already verified under this policy.
     const exec = this.execIndex.get(executionKey(headSha, baseSha));
     if (exec && exec.preflight?.reason !== 'preflight-red' && !(opts.force && exec.outcome === 'failure') && !(opts.failureRerun && exec.outcome !== 'success') && !(existing && existing.outcome === 'failure' && exec === existing)) {
-      const derived = this.complete({ ...exec, pr, baseRefName }, 'derived');
+      const derived = this.complete({ ...exec, pr, baseRefName }, 'derived', null, undefined, undefined, firstObservedAt);
       if (derived) return this.recordedAnswer(pr, derived);
     }
 
@@ -3801,6 +3825,7 @@ export class LocalVerifyService {
     const carriedPausedMs = keptPlace ? keptPlace.pausedMs : opts.carry?.pausedMs;
     const entry: QueueEntry = {
       id: crypto.randomBytes(6).toString('hex'), pr, headSha, baseSha, baseRefName,
+      firstObservedAt,
       ...(!explicit ? { preflightRediscoverable: true } : {}),
       firstQueuedAt: keptPlace?.firstQueuedAt ?? this.now(), attempts: 0, errorRetries: 0,
       starvedRaised: keptPlace?.starvedRaised ?? false, priority: requestedPriority, baseResolvedAt: this.now(),
@@ -3825,7 +3850,7 @@ export class LocalVerifyService {
       this.operator.persist();
       this.audit({ event: `${operatorAdmit}-admitted-over-cap`, pr, headSha, used: this.operatorOverflowUsed(), max: OPERATOR_QUEUE_LIMITS.overflow });
     }
-    this.audit({ event: 'queued', pr, headSha, baseSha, explicit, ...(keptPlace ? { keptPlace: true, firstQueuedAt: entry.firstQueuedAt } : {}),
+    this.audit({ event: 'queued', pr, headSha, baseSha, explicit, firstObservedAt, ...(keptPlace ? { keptPlace: true, firstQueuedAt: entry.firstQueuedAt } : {}),
       ...(firstRefusedAt !== undefined ? { firstRefusedAt, refusedWaitMs: entry.firstQueuedAt - firstRefusedAt } : {}) });
     const position = this.queue.indexOf(entry);
     this.pump();
@@ -6147,7 +6172,7 @@ export class LocalVerifyService {
       if (this.stopped || !this.leaseState().holds) return;
       const marker = completed[(start + n) % completed.length];
       const [view, open] = await Promise.all([
-        this.seams.prView(marker.pr).catch(() => null),
+        this.readCoordinatorPr(marker.pr).catch(() => null),
         this.seams.isPrOpen(marker.pr).catch(() => null),
       ]);
       if (open === false || view && (view.headRefOid !== marker.headSha || view.baseRefName !== marker.baseRefName)) {
@@ -6447,7 +6472,7 @@ export class LocalVerifyService {
       const same = (e: QueueEntry) => e.pr === marker.pr && e.headSha === marker.headSha && e.baseRefName === marker.baseRefName;
       if (this.queue.some(same) || this.inFlight && same(this.inFlight.entry)) continue;
       if (this.now() < marker.nextAdmissionAt) { this.wakeReplayAt(marker.nextAdmissionAt); continue; }
-      const [view, open] = await Promise.all([this.seams.prView(marker.pr).catch(() => null), this.seams.isPrOpen(marker.pr).catch(() => null)]);
+      const [view, open] = await Promise.all([this.readCoordinatorPr(marker.pr).catch(() => null), this.seams.isPrOpen(marker.pr).catch(() => null)]);
       if (open === false || view && (view.headRefOid !== marker.headSha || view.baseRefName !== marker.baseRefName)) {
         store.cancel(marker.key);
         this.audit({ event: 'preflight-replay-cancelled', pr: marker.pr, reason: open === false ? 'closed' : 'head-or-target-moved' });
@@ -7049,7 +7074,7 @@ export class LocalVerifyService {
       if (exec && exec.outcome === 'success' && !entry.stack) {
         this.queue.splice(this.queue.indexOf(entry), 1);
         this.audit({ event: 'derived-at-start', pr: entry.pr, headSha: entry.headSha, baseSha: entry.baseSha });
-        this.complete({ ...exec, pr: entry.pr, baseRefName: entry.baseRefName }, 'derived');
+        this.complete({ ...exec, pr: entry.pr, baseRefName: entry.baseRefName }, 'derived', null, undefined, undefined, entry.firstObservedAt);
       }
     }
     this.pump();
@@ -7261,7 +7286,7 @@ export class LocalVerifyService {
         ]);
         const sp = await this.proveStalePreview(remembered.stack, freshBase, mainInfo, prospective, merged, 'reoffer');
         if (sp.kind === 'proven') {
-          const live = await this.seams.prView(record.pr).catch(() => null); // @silent-fallback-ok: an unreadable head gives no proof (strict).
+          const live = await this.readCoordinatorPr(record.pr).catch(() => null); // @silent-fallback-ok: an unreadable head gives no proof (strict).
           if (live && live.headRefOid === record.headSha && live.baseRefName === 'main') stale = sp.evidence;
         }
       }
@@ -7350,7 +7375,7 @@ export class LocalVerifyService {
     if (prior) {
       // The same pair again: answer the one open stack, never a second entry or run. The live
       // dependent head first: a head pushed since has no stacked run and is never answered as covered.
-      const live = await this.seams.prView(pr).catch(() => null); // @silent-fallback-ok: an unreadable dependent is refused on the next line.
+      const live = await this.readCoordinatorPr(pr).catch(() => null); // @silent-fallback-ok: an unreadable dependent is refused on the next line.
       if (!live || !isValidSha(live.headRefOid)) return { ok: false, code: 'pr-unreadable' };
       const key = `${prior.pr}:${prior.headSha}`;
       // Re-read after the await: a stack that ended meanwhile is no longer answered (admission below decides).
@@ -7386,8 +7411,8 @@ export class LocalVerifyService {
     };
     if (!activeBase()) return refuse('stack-base-not-active', 'base-not-active');
     const [baseView, depView, depOpen] = await Promise.all([
-      this.seams.prView(basePr).catch(() => null), // @silent-fallback-ok: an unreadable base refuses the stack.
-      this.seams.prView(pr).catch(() => null), // @silent-fallback-ok: an unreadable dependent refuses the stack.
+      this.readCoordinatorPr(basePr).catch(() => null), // @silent-fallback-ok: an unreadable base refuses the stack.
+      this.readCoordinatorPr(pr).catch(() => null), // @silent-fallback-ok: an unreadable dependent refuses the stack.
       this.seams.isPrOpen(pr).catch(() => null), // @silent-fallback-ok: unknown is re-asked at start.
     ]);
     if (!baseView || !depView) return { ok: false, code: 'pr-unreadable' };
@@ -7435,6 +7460,8 @@ export class LocalVerifyService {
     }
     const entry: QueueEntry = {
       id: crypto.randomBytes(6).toString('hex'), pr, headSha, baseSha: base.headSha, baseRefName: 'main',
+      // The dependent head's first coordinator sighting (the read above recorded it; this is the cached answer).
+      firstObservedAt: this.observeGithubHead(pr, headSha),
       firstQueuedAt: this.now(), attempts: 0, errorRetries: 0, starvedRaised: false, priority: prPriority(depView),
       // 0: the pins and live main are re-read at the actual start (checkStackPinsAtStart).
       baseResolvedAt: 0, files: viewFiles(depView), text: prMatchText(depView.title, depView.body),
@@ -7461,8 +7488,8 @@ export class LocalVerifyService {
     const st = entry.stack!;
     const [main, baseView, depView, depOpen] = await Promise.all([
       this.seams.baseHead ? this.seams.baseHead('main').catch(() => null) : Promise.resolve(null), // @silent-fallback-ok: unreadable main unstacks below.
-      this.seams.prView(st.basePr).catch(() => null), // @silent-fallback-ok: an unreadable base unstacks below.
-      this.seams.prView(entry.pr).catch(() => null), // @silent-fallback-ok: an unreadable dependent unstacks below.
+      this.readCoordinatorPr(st.basePr).catch(() => null), // @silent-fallback-ok: an unreadable base unstacks below.
+      this.readCoordinatorPr(entry.pr).catch(() => null), // @silent-fallback-ok: an unreadable dependent unstacks below.
       this.seams.isPrOpen(entry.pr).catch(() => null), // @silent-fallback-ok: unknown keeps the entry; the pins decide.
     ]);
     if (this.stopped || !entry.stack || !this.queue.includes(entry) || entry.remote) return;
@@ -7924,8 +7951,8 @@ export class LocalVerifyService {
       return { kind: 'fail', reason: evidenceWhy };
     }
     const [depView, baseView, baseOpen] = await Promise.all([
-      this.seams.prView(intent.pr).catch(() => null), // @silent-fallback-ok: an unreadable dependent fails the proof.
-      this.seams.prView(intent.basePr).catch(() => null), // @silent-fallback-ok: an unreadable base fails the proof.
+      this.readCoordinatorPr(intent.pr).catch(() => null), // @silent-fallback-ok: an unreadable dependent fails the proof.
+      this.readCoordinatorPr(intent.basePr).catch(() => null), // @silent-fallback-ok: an unreadable base fails the proof.
       this.seams.isPrOpen(intent.basePr).catch(() => null), // @silent-fallback-ok: an unknown base state fails the proof.
     ]);
     if (!depView || depView.headRefOid !== intent.headSha || depView.baseRefName !== 'main') return { kind: 'fail', reason: 'dependent-head-moved-or-unreadable' };
@@ -7998,7 +8025,7 @@ export class LocalVerifyService {
     }
     if (stale) {
       // The dependent's live head after the calculation: a push during it ends the stack.
-      const live = await this.seams.prView(intent.pr).catch(() => null); // @silent-fallback-ok: an unreadable dependent fails the proof.
+      const live = await this.readCoordinatorPr(intent.pr).catch(() => null); // @silent-fallback-ok: an unreadable dependent fails the proof.
       if (!live || live.headRefOid !== intent.headSha || live.baseRefName !== 'main') return { kind: 'fail', reason: 'dependent-head-moved-or-unreadable' };
     }
     const stable = await this.seams.baseHead!('main').catch(() => null); // @silent-fallback-ok: a failed stability read fails the proof.
@@ -8439,7 +8466,7 @@ export class LocalVerifyService {
       }
       const failed = this.syntheticError(entry, 'spawn');
       if (input.firstPartEvidence) failed.firstPart = input.firstPartEvidence;
-      this.complete(failed, 'run');
+      this.complete(failed, 'run', null, undefined, undefined, entry.firstObservedAt);
       this.noteFirstPart({ runInput: input, token }, { kind: 'record', record: failed });
       this.audit({ event: 'spawn-failed', pr: entry.pr, detail: e instanceof Error ? e.message : String(e) });
       if (!entry.preflightReplay) this.handleErrorRetry(entry);
@@ -8827,7 +8854,7 @@ export class LocalVerifyService {
       this.audit({ event: 'run-error', pr: f.entry.pr, step, exit, detail: result && 'detail' in result ? result.detail : undefined });
       const synthetic = this.syntheticError(f.entry, step);
       if (f.runInput?.firstPartEvidence) synthetic.firstPart = f.runInput.firstPartEvidence;
-      this.complete(synthetic, 'run');
+      this.complete(synthetic, 'run', null, undefined, undefined, f.entry.firstObservedAt);
       this.noteFirstPart(f, { kind: 'record', record: synthetic });
       if (!f.entry.preflightReplay) this.handleErrorRetry(f.entry);
     } else if (result.kind === 'requeue') {
@@ -8842,7 +8869,7 @@ export class LocalVerifyService {
       this.retry(f.entry);
     } else {
       for (const o of result.overlaps) this.audit({ event: 'overlap', where: `before-${o.beforeLane}`, holders: o.holders });
-      const rec = this.complete(result.record, 'run', f.borrowedHelper ?? null);
+      const rec = this.complete(result.record, 'run', f.borrowedHelper ?? null, undefined, undefined, f.entry.firstObservedAt);
       if (rec) borrowedOutcome = { outcome: rec.outcome, recorded: true };
       if (rec && (rec.outcome !== 'success' || rec.flakyRetried)) {
         // Why it went red (or what was flaky), bounded: reasons, each failed file's first error, the flaky re-runs.
@@ -9124,7 +9151,7 @@ export class LocalVerifyService {
     if (record.outcome === 'success' && this.preflightReplays) {
       const work = (async () => {
         for (const marker of this.preflightReplays!.list().filter((r) => r.state === 'blocked')) {
-          const [view, open] = await Promise.all([this.seams.prView(marker.pr).catch(() => null), this.seams.isPrOpen(marker.pr).catch(() => null)]);
+          const [view, open] = await Promise.all([this.readCoordinatorPr(marker.pr).catch(() => null), this.seams.isPrOpen(marker.pr).catch(() => null)]);
           if (open === false || view && (view.headRefOid !== marker.headSha || view.baseRefName !== marker.baseRefName)) {
             this.preflightReplays!.cancel(marker.key);
             continue;
@@ -9509,7 +9536,15 @@ export class LocalVerifyService {
    */
   private complete(record: LocalVerifyRecord, source: 'run' | 'derived' | 'peer', startHelper: string | null = null,
     signedImport?: { res: Extract<PeerResult, { state: 'done' }>; m: RemoteMarker },
-    stackedPromotion?: { hold: { pr: number; headSha: string; since: number }; candidate: StackedMergeCandidate }): LocalVerifyRecord | null {
+    stackedPromotion?: { hold: { pr: number; headSha: string; since: number }; candidate: StackedMergeCandidate },
+    firstObservedAt?: number | null): LocalVerifyRecord | null {
+    // A run or derived result carries only the coordinator's own first sighting of this PR and SHA (never a
+    // copied PR's, never one later than the verdict). A signed peer import stays the exact signed record, and a
+    // stacked promotion publishes the exact provisional object the proof checked: neither is stamped here.
+    if (!signedImport && !stackedPromotion) {
+      const observed = typeof firstObservedAt === 'number' && firstObservedAt <= Date.parse(record.finishedAt) ? firstObservedAt : undefined;
+      if (observed !== undefined || record.firstObservedAt !== undefined) record = { ...record, firstObservedAt: observed };
+    }
     const asSigned = record;
     const v = validateRecord(record);
     if (!v.ok || record.repo !== this.cfg.repo) {
@@ -9592,7 +9627,7 @@ export class LocalVerifyService {
         const e = this.queue[i];
         if (!e.remote && !e.stack && e.headSha === record.headSha && e.baseSha === record.baseSha && !(e.pr === record.pr && e.baseRefName === record.baseRefName)) {
           this.queue.splice(i, 1);
-          this.complete({ ...record, pr: e.pr, baseRefName: e.baseRefName }, 'derived');
+          this.complete({ ...record, pr: e.pr, baseRefName: e.baseRefName }, 'derived', null, undefined, undefined, e.firstObservedAt);
         }
       }
       this.persistQueue();
@@ -9684,7 +9719,7 @@ export class LocalVerifyService {
   private savedEntryOf(e: QueueEntry): SavedQueueEntry {
     // A held stacked entry loses its stack (the next tick ends it): it returns ordinary, on the pinned main, re-read before start.
     return {
-      headSha: e.headSha, baseSha: e.stack ? e.stack.observedMainSha : e.baseSha, baseRefName: e.baseRefName, firstQueuedAt: e.firstQueuedAt,
+      headSha: e.headSha, baseSha: e.stack ? e.stack.observedMainSha : e.baseSha, baseRefName: e.baseRefName, firstQueuedAt: e.firstQueuedAt, firstObservedAt: e.firstObservedAt,
       attempts: e.attempts, errorRetries: e.errorRetries, starvedRaised: e.starvedRaised,
       ...(e.firstRefusedAt !== undefined ? { firstRefusedAt: e.firstRefusedAt } : {}),
       ...(e.pausedMs ? { pausedMs: e.pausedMs } : {}),
@@ -9704,7 +9739,7 @@ export class LocalVerifyService {
     const pausedMs = (s.pausedMs ?? 0) + Math.max(0, heldMs);
     return {
       id: crypto.randomBytes(6).toString('hex'), pr, headSha: s.headSha, baseSha: s.baseSha, baseRefName: s.baseRefName,
-      firstQueuedAt: s.firstQueuedAt, attempts: s.attempts, errorRetries: s.errorRetries, starvedRaised: s.starvedRaised,
+      firstQueuedAt: s.firstQueuedAt, firstObservedAt: s.firstObservedAt, attempts: s.attempts, errorRetries: s.errorRetries, starvedRaised: s.starvedRaised,
       priority: s.priority === QUEUE_PRIORITY.mergeThroughput ? QUEUE_PRIORITY.mergeThroughput : QUEUE_PRIORITY.ordinary,
       // In memory only on a live entry: the next request for the change re-reads its files and text.
       files: null, text: '',
@@ -9802,7 +9837,7 @@ export class LocalVerifyService {
     const order = this.operator.frontOrder(pr);
     if (order === 0) return;
     const work: Promise<void> = (async () => {
-      const view = await this.seams.prView(pr).catch(() => null);
+      const view = await this.readCoordinatorPr(pr).catch(() => null);
       const current = view ? { headSha: view.headRefOid, baseRefName: view.baseRefName } : (this.operatorSeen.get(pr) ?? null);
       if (current && (current.headSha !== record.headSha || current.baseRefName !== record.baseRefName)) return;
       // An error that is being re-run has given no result yet.
@@ -10430,7 +10465,7 @@ export class LocalVerifyService {
       const out: PersistedQueueEntry[] = entries.map((e) => ({
         ...(e.kind === 'main' ? { kind: 'main' as const } : {}),
         pr: e.pr, headSha: e.headSha, baseSha: e.baseSha, baseRefName: e.baseRefName,
-        firstQueuedAt: e.firstQueuedAt, attempts: e.attempts, errorRetries: e.errorRetries, starvedRaised: e.starvedRaised,
+        firstQueuedAt: e.firstQueuedAt, firstObservedAt: e.firstObservedAt, attempts: e.attempts, errorRetries: e.errorRetries, starvedRaised: e.starvedRaised,
         ...(e.firstRefusedAt !== undefined ? { firstRefusedAt: e.firstRefusedAt } : {}),
         ...(e.pausedMs ? { pausedMs: e.pausedMs } : {}),
         ...(e.baseResolvedAt ? { baseResolvedAt: e.baseResolvedAt } : {}),
@@ -10490,6 +10525,7 @@ export class LocalVerifyService {
           : x.kind === undefined && x.baseRefName === 'main' && isQueueStack(x.stack, x.headSha, x.baseSha, x.pr));
     }).map((x) => ({
       ...x, starvedRaised: x.starvedRaised === true,
+      firstObservedAt: Number.isSafeInteger(x.firstObservedAt) && x.firstObservedAt! > 0 ? x.firstObservedAt : undefined,
       firstRefusedAt: Number.isFinite(x.firstRefusedAt) && (x.firstRefusedAt as number) > 0 ? x.firstRefusedAt : undefined,
       pausedMs: Number.isFinite(x.pausedMs) && (x.pausedMs as number) > 0 ? x.pausedMs : undefined,
       baseResolvedAt: Number.isFinite(x.baseResolvedAt) && (x.baseResolvedAt as number) > 0 ? x.baseResolvedAt : undefined,

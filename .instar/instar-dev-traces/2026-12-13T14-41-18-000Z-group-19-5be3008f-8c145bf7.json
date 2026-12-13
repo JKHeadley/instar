@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "slug": "group-19-5be3008f",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-13T14:41:18.000Z",
+  "artifactPath": "upgrades/side-effects/group-19-5be3008f.md",
+  "sideEffectsPath": "upgrades/side-effects/group-19-5be3008f.md",
+  "artifactSha256": "4fd88b88cb5f97333ca40b316f467ead503e1263945410eb50009bbfbc745c1f",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/data/awareness/local-verify-head-observation.md",
+    "src/data/state-coherence-registry.json",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/failureEvidence.ts",
+    "src/localVerify/firstHeadObservation.ts",
+    "src/localVerify/operatorQueue.ts",
+    "src/localVerify/orchestrator.ts",
+    "src/localVerify/record.ts",
+    "src/monitoring/GreenPrAutoMerger.ts",
+    "tests/e2e/local-verify-lifecycle.test.ts",
+    "tests/integration/local-verify-routes.test.ts",
+    "tests/unit/green-pr-local-floor.test.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "tests/unit/localVerify/failureEvidence.test.ts",
+    "tests/unit/localVerify/firstHeadObservation.test.ts",
+    "tests/unit/localVerify/orchestrator.test.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts",
+    "tests/unit/localVerify/signedImportProof.test.ts",
+    "tests/unit/localVerify/stalePreviewStacked.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Combined Group 19 tree: two separately reviewed verifier members on main 5be3008f, each retaining its own records and reviews.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "carried from the members: local-verify-failure-diagnostics only writes bounded local diagnostics and starts no process; local-verify-head-observation records an optional first-observed time that no run, hold or merge decision reads."
+  }
+}
