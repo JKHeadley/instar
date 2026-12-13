@@ -1,0 +1,30 @@
+{
+  "version": 2,
+  "slug": "group-3-8d575ee4",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-13T00:38:56.000Z",
+  "artifactPath": "upgrades/side-effects/group-3-8d575ee4.md",
+  "sideEffectsPath": "upgrades/side-effects/group-3-8d575ee4.md",
+  "artifactSha256": "566922508545a9bd04a3925423e2d13dc6342bd3d42d6dbc44d1f8d952b855c4",
+  "coveredFiles": [
+    "src/core/ChromeCdpReloginBrowser.ts",
+    "src/localVerify/policy.ts",
+    "src/monitoring/GreenPrAutoMerger.ts",
+    "src/server/ConversationGraphDefault.ts",
+    "tests/integration/passkey-browser-fixture.test.ts",
+    "tests/unit/conversation-graph-default-report-throttle.test.ts",
+    "tests/unit/green-pr-local-floor.test.ts",
+    "tests/unit/localVerify/firstPartFlow.test.ts",
+    "tests/unit/localVerify/orchestrator.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Combined Group 3 tree: five independent reviewed corrections, each retaining its own member record and review; no member touches another member file.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "novel",
+    "closure": "n/a",
+    "reason": "a composition of reviewed members; no new loop or self-triggered action"
+  }
+}

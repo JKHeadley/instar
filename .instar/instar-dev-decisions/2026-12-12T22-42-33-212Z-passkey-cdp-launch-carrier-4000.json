@@ -1,0 +1,72 @@
+{
+  "ts": "2026-12-12T22:42:33.212Z",
+  "slug": "passkey-cdp-launch-carrier-4000",
+  "headCommit": "5d0d5fc249584b088d232df0fe8e884ddc6c52e1",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 12,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/ChromeCdpReloginBrowser.ts"
+    ],
+    "addedLines": 9,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "not-applicable",
+    "reason": "a timeout value for one call"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Carrier of #4000: one CDP call's timeout uses the launch budget, plus a test warm-up; no authority change.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-12T22-38-55-000Z-passkey-cdp-launch-carrier-4000.json",
+      "hash": "a9523629acacff35b4f07e99047772ef34f76cee",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/passkey-cdp-launch-carrier-4000.md",
+      "hash": "a012172b725c9bea8539f776c88ec96711bbecf5",
+      "stagedHash": "a012172b725c9bea8539f776c88ec96711bbecf5"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 26
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 814
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/ChromeCdpReloginBrowser.ts",
+        "added": 9,
+        "deleted": 3,
+        "baseBlob": "9676b4a6664dd31d7e23c630c4b5b1644e0d1c1d",
+        "stagedBlob": "063e2c37e24257debf8486605398adceeb6853e2"
+      }
+    ]
+  }
+}
