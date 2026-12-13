@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-11-62c15b6d",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-13T07:32:31.000Z",
+  "artifactPath": "upgrades/side-effects/group-11-62c15b6d.md",
+  "sideEffectsPath": "upgrades/side-effects/group-11-62c15b6d.md",
+  "artifactSha256": "18a20ede4583801a7690ee5cbd38131bb7b3302b22d9b6fe0f4351f2578456f0",
+  "coveredFiles": [
+    "src/import/nativeCaptureSource.ts",
+    "src/monitoring/SyncCallRecorder.ts",
+    "tests/e2e/conversation-graph-replication-lifecycle.test.ts",
+    "tests/integration/conversation-graph-source-recovery.test.ts",
+    "tests/integration/graph-native-source-upload.test.ts",
+    "tests/integration/graph-witness-membership.test.ts",
+    "tests/integration/graph-witness-source-recovery.test.ts",
+    "tests/integration/principal-coherence-signal.test.ts",
+    "tests/integration/timed-sync-log.test.ts",
+    "tests/unit/conversation-graph-replication-security-review.test.ts",
+    "tests/unit/native-capture-source-early-exit.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Combined Group 11 tree: four separately reviewed members on main 62c15b6d, each retaining its own records and reviews.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "novel",
+    "closure": "n/a",
+    "reason": "a composition of reviewed members; no new loop or self-triggered action"
+  }
+}

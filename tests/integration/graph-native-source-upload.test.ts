@@ -13,12 +13,13 @@ import {createGraphNativeSourceUpload} from '../../src/core/GraphNativeSourceUpl
 import {rewrapGraphBundle} from '../../src/core/GraphWitnessCrypto.js';
 import {canonicalHash,canonicalJson,signGraphRecord,witnessActionPayload,GRAPH_SIGNATURE_DOMAINS as D} from '../../src/core/GraphWitnessTypes.js';
 import {replicationFixture} from '../unit/conversation-graph-replication.fixtures.js';
+import {closeFixtureServer,holdFixtureSocketsOpen} from '../helpers/fixtureSockets.js';
 const cleanup:Array<()=>Promise<void>>=[];afterEach(async()=>{for(const close of cleanup.splice(0).reverse())await close();});
 it('recovers an original source through real bounded HTTP chunks when signed closed tails exceed 3 MiB',async()=>{
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'native-source-upload-'));cleanup.push(async()=>SafeFsExecutor.safeRmSync(dir,{recursive:true,force:true,operation:'native-source-upload-test:cleanup'}));
  const f=replicationFixture(),source=await ConversationGraphReplication.open(f.options(path.join(dir,'source'))),record=f.record('large-native-source');const accepted=await source.appendLocal(record);
  const production=createGraphWitnessServer({databasePath:path.join(dir,'witness.sqlite'),witnessId:f.membership.witnessId,failureDomain:f.membership.failureDomain,signingPrivateKey:f.witness.privateKey,enrollments:{echo:{ownerPublicKey:f.owner.publicKey.export({format:'pem',type:'spki'}).toString(),bearerToken:'native-source-http-token'}},installedFailureDomains:['installed'],now:()=>Date.parse('2026-11-05T08:07:00Z')});const service=production.service;service.registerMembership(f.membership);cleanup.push(async()=>service.close());
- const server=production.app.listen(0,'127.0.0.1');await new Promise<void>(resolve=>server.once('listening',resolve));cleanup.push(()=>new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve())));
+ const server=holdFixtureSocketsOpen(production.app.listen(0,'127.0.0.1'));await new Promise<void>(resolve=>server.once('listening',resolve));cleanup.push(()=>closeFixtureServer(server));
  const address=server.address();if(!address||typeof address==='string')throw new Error('missing address');const client=new GraphWitnessClient({baseUrl:`http://127.0.0.1:${address.port}`,agentId:'echo',witnessId:f.membership.witnessId,witnessPublicKey:f.witness.publicKey.export({format:'pem',type:'spki'}).toString(),expectedFailureDomain:f.membership.failureDomain,bearerToken:'native-source-http-token',ownerPublicKey:f.owner.publicKey.export({format:'pem',type:'spki'}).toString(),allowLoopbackHttpForTests:true});
  const current=f.actuation('sleeper',2),entries=graphNativeTailEntries([record]);
  // Opaque tail entries model other frozen intents. This test proves transport

@@ -1,0 +1,83 @@
+{
+  "ts": "2026-12-13T07:34:20.777Z",
+  "slug": "group-11-62c15b6d",
+  "headCommit": "62c15b6d26cbaf447608a2f29082a45be0dfcdb5",
+  "suggestedTier": 1,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 17,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/import/nativeCaptureSource.ts",
+      "src/monitoring/SyncCallRecorder.ts"
+    ],
+    "addedLines": 13,
+    "deletedLines": 4
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "novel",
+    "closure": "n/a",
+    "reason": "a composition of reviewed members; no new loop or self-triggered action"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Combined Group 11 tree: four separately reviewed members on main 62c15b6d, each retaining its own records and reviews.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-13T07-32-31-000Z-group-11-62c15b6d-7cde367b.json",
+      "hash": "ca5af1df0e5a0a2b675a5a2e792b6b9c64979d7e",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-11-62c15b6d.md",
+      "hash": "6d392840f431d4d7d71a1cd47702b4c793d76e93",
+      "stagedHash": "6d392840f431d4d7d71a1cd47702b4c793d76e93"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 31
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 80
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 119
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/import/nativeCaptureSource.ts",
+        "added": 10,
+        "deleted": 2,
+        "baseBlob": "ed7f9eb5bca3a4c005d89309d3f54d34ef585ce1",
+        "stagedBlob": "c5a76ebc86efd773a8ca41653474d276a98b47fd"
+      },
+      {
+        "path": "src/monitoring/SyncCallRecorder.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "fb5ddf5391cd8b650b3da3024be888338ec0dc0e",
+        "stagedBlob": "1db2a09f6501babb07f43bb1f83cea64b78e7f9c"
+      }
+    ]
+  }
+}

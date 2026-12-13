@@ -20,13 +20,14 @@ import { ConversationGraphReplication, CONVERSATION_GRAPH_JOURNAL_KIND, register
   type ConversationGraphReplicationRecord } from '../../src/core/ConversationGraphReplication.js';
 import { canonicalHash } from '../../src/core/GraphWitnessTypes.js';
 import { replicationFixture } from '../unit/conversation-graph-replication.fixtures.js';
+import { closeFixtureServer, holdFixtureSocketsOpen } from '../helpers/fixtureSockets.js';
 
 const directories: string[] = []; const journals: CoherenceJournal[] = [];
 let service: GraphWitnessService | null = null; let server: Server | null = null;
 async function temp() { const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'graph-lifecycle-')); directories.push(dir); return dir; }
 afterEach(async () => {
   journals.splice(0).forEach((j) => j.close());
-  if (server) { const s = server; server = null; await new Promise<void>((resolve) => s.close(() => resolve())); }
+  if (server) { const s = server; server = null; await closeFixtureServer(s); }
   service?.close(); service = null;
   for (const dir of directories.splice(0)) SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'graph-replication-test:teardown' });
 });
@@ -39,7 +40,7 @@ describe('Conversations replication protocol lifecycle', () => {
       enrollments: { echo: { ownerPublicKey: f.owner.publicKey.export({ type: 'spki', format: 'pem' }).toString(), bearerToken: 'test-only-agent-transport-key' } },
       installedFailureDomains: ['writer-domain', 'sleeper-domain'], now: () => Date.parse('2026-11-05T08:06:00Z') });
     const app = express(); app.use(express.json({ limit: '3mb' })); app.use(createGraphWitnessRoutes(service));
-    server = await new Promise<Server>((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+    server = await new Promise<Server>((resolve) => { const s = holdFixtureSocketsOpen(app.listen(0, '127.0.0.1', () => resolve(s))); });
     const address = server.address(); if (!address || typeof address === 'string') throw new Error('missing-listen-address');
     const witness = new GraphWitnessClient({ baseUrl: `http://127.0.0.1:${address.port}`, agentId: 'echo',
       ownerPublicKey:f.owner.publicKey.export({type:'spki',format:'pem'}).toString(), witnessId: 'independent-witness', witnessPublicKey: f.witness.publicKey.export({ type: 'spki', format: 'pem' }).toString(),
@@ -79,7 +80,7 @@ describe('Conversations replication protocol lifecycle', () => {
     expect(writer.mayAcknowledgeNewWrite('graph-event:event-one')).toBe(true);
     journal.close(); journals.splice(journals.indexOf(journal), 1);
     SafeFsExecutor.safeRmSync(writerDir, { recursive: true, force: true, operation: 'graph-replication-test:simulate-writer-loss' });
-    await new Promise<void>((resolve) => server!.close(() => resolve())); server = null;
+    await closeFixtureServer(server!); server = null;
     service.close(); service = null;
     const survivor = await ConversationGraphReplication.open(f.options(path.join(peerDir, 'source'), 'sleeper'));
     expect(survivor.status('graph-event:event-one').state).toBe('committed');

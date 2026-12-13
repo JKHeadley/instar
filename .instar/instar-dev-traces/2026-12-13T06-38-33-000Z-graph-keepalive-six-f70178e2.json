@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "graph-keepalive-six",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-13T06:38:33.000Z",
+  "artifactPath": "upgrades/side-effects/graph-keepalive-six.md",
+  "sideEffectsPath": "upgrades/side-effects/graph-keepalive-six.md",
+  "artifactSha256": "a22296308dd4e7a4ca85ce864c6932395f291a105c3083bee72843a245b2e77b",
+  "coveredFiles": [
+    "tests/e2e/conversation-graph-replication-lifecycle.test.ts",
+    "tests/integration/conversation-graph-source-recovery.test.ts",
+    "tests/integration/graph-native-source-upload.test.ts",
+    "tests/integration/graph-witness-membership.test.ts",
+    "tests/integration/graph-witness-source-recovery.test.ts",
+    "tests/unit/conversation-graph-replication-security-review.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tests only: six graph test files take the landed fixture socket helper; no production code.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "recurring",
+    "closure": "class-fix",
+    "reason": "applies the class fix from graph-fixture-keepalive to the remaining test files the exposure read ranked high"
+  }
+}

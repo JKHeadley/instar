@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { Readable } from 'node:stream';
+import { PassThrough, Readable } from 'node:stream';
 
 export const captureIdPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 
@@ -61,6 +61,14 @@ export class NativeCaptureSource {
     const child = spawn('/usr/bin/python3',['-I','-S','-c',readCapture,id,String(size)],{
       stdio:['ignore','pipe','ignore',this.fd],env:{PATH:'/usr/bin:/bin'},signal,
     });
+    // Consume stdout from the spawn on. The generator below starts only when the caller first pulls; if the
+    // reader exits before that, Node's exit-time flushStdio resumes an untouched stdout and drops its bytes,
+    // so a whole capture read back as empty (12 Dec 2026 main check: "The downloaded archive is empty").
+    const out = child.stdout!.pipe(new PassThrough());
+    // A listener from creation, so an error before the first pull is stored on the stream (and rethrown by the
+    // iterator below) instead of being emitted with no listener, which would end the whole process.
+    out.on('error', () => {});
+    child.stdout!.once('error', error => out.destroy(error)); // pipe() does not forward errors; keep the old throw, never a hang
     const closed = new Promise<{ ok: boolean; code: number | null; signal: string | null; spawnError: string | null }>(resolve => {
       child.once('error',error => resolve({ ok: false, code: null, signal: null, spawnError: (error as NodeJS.ErrnoException).code ?? 'error' }));
       child.once('close',(code, signal) => resolve({ ok: code === 0, code, signal, spawnError: null }));
@@ -68,7 +76,7 @@ export class NativeCaptureSource {
     return Readable.from((async function* () {
       let bytes = 0;
       try {
-        for await (const chunk of child.stdout!) { bytes += (chunk as Buffer).length; yield chunk; }
+        for await (const chunk of out) { bytes += (chunk as Buffer).length; yield chunk; }
         const end = await closed;
         // A read that ends short is otherwise seen only as "archive is empty" or a size mismatch, with the
         // reader's exit lost (12 Dec 2026 main check: native-capture-receiver failed its first pass with
