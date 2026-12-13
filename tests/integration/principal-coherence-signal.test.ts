@@ -93,8 +93,19 @@ async function waitForAudit(dir: string, min: number): Promise<any[]> {
 
 describe('Principal-Coherence Signal — observe-only recording path (integration)', () => {
   let built: Built | null = null;
-  afterEach(() => {
-    if (built) { SafeFsExecutor.safeRmSync(built.dir, { recursive: true, force: true, operation: 'pc-int' }); built = null; }
+  afterEach(async () => {
+    if (!built) return;
+    const b = built;
+    built = null;
+    // Stop what the test built before removing its folder: timers and stores the
+    // AgentServer constructor started can otherwise write into .instar/state
+    // after the removal has listed it (ENOTEMPTY). stop() resolves at once with
+    // no HTTP listener, as here (getApp() only).
+    // The observe append exposes no promise; it runs synchronously after its one
+    // await, and every test that expects a write already waited for its count
+    // (waitForAudit), so nothing of it is still in flight here.
+    await b.server.stop();
+    SafeFsExecutor.safeRmSync(b.dir, { recursive: true, force: true, operation: 'pc-int' });
   });
 
   it('logs a finding when an outbound message credits an OUTSIDER in an authority role (flag on, operator bound)', async () => {

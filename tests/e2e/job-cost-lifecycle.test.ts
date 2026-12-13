@@ -133,9 +133,15 @@ describe('job-cost production lifecycle', () => {
       expect(await scriptScheduler.triggerJob('script-job-supervisor', 'fleet-e2e')).toBe('skipped');
       expect(sessions._spawnCount).toBe(0);
       expect(scriptScheduler.getRunHistory().query({ slug: 'script-job-supervisor', limit: 1 }).runs).toEqual([]);
-      // Fleet (no development-agent flag): health-check keeps its session even with nothing excluded.
-      scriptScheduler.setConfigReader(() => ({ jobs: { scriptRunners: { disabledSlugs: [] } } }));
+      // Fleet (no development-agent flag, F6): script runners are on by default. The shipped
+      // first-wave exclusions keep health-check on its session; llm-decision-grading runs as a script.
+      scriptScheduler.setConfigReader(() => ({}));
       await scriptScheduler.prepareSupervisionCensus('health-check');
+      expect(scriptScheduler.scriptRunnersActiveFor('health-check')).toBe(false);
+      expect(scriptScheduler.scriptRunnersActiveFor('llm-decision-grading')).toBe(true);
+      // The fleet rollback switch still turns every runner off.
+      scriptScheduler.setConfigReader(() => ({ jobs: { scriptRunners: { enabled: false, disabledSlugs: [] } } }));
+      expect(scriptScheduler.scriptRunnersActiveFor('llm-decision-grading')).toBe(false);
       expect(scriptScheduler.scriptRunnersActiveFor('health-check')).toBe(false);
       scriptScheduler.setConfigReader(() => ({ developmentAgent: true, jobs: { scriptRunners: { enabled: true, disabledSlugs: [] } } }));
       await scriptScheduler.prepareSupervisionCensus('correction-class-review-backstop');

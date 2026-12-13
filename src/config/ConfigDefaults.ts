@@ -2401,14 +2401,16 @@ const SHARED_DEFAULTS: Record<string, unknown> = {
     },
   },
   // Job cost reduction (docs/specs/job-cost-reduction.md §8 item 2). All read
-  // LIVE. `jobs.scriptRunners.enabled` is DELIBERATELY OMITTED: it rides the
-  // development-agent gate (script runners live on dev agents; on the fleet
-  // every converted job runs its body as a session exactly as today — F6).
-  // `jobs.scriptTriage.jev.enabled` is likewise OMITTED (dev-gated Jev egress,
-  // F12). applyDefaults is add-missing per key, so an operator's value is never
-  // overwritten and a later default change reaches agents that never set it.
+  // LIVE. `jobs.scriptRunners.enabled` is ON for every agent (F6, fleet rung of
+  // the jobs.scriptRunners ladder, CMT-3489): which jobs actually run as scripts
+  // is still decided by `disabledSlugs` below and the code-owned audit gates in
+  // JobCostAuditReadiness.ts. `jobs.scriptTriage.jev.enabled` stays OMITTED
+  // (dev-gated Jev egress, F12). applyDefaults is add-missing per key, so an
+  // operator's value is never overwritten and a later default change reaches
+  // agents that never set it.
   jobs: {
     scriptRunners: {
+      enabled: true,
       // §11 first wave: only deterministic llm-decision-grading runs as a
       // script initially. Correction-class backfill can invoke an LLM. The
       // supervisor is installed but code-gated inactive until its model call
