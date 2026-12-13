@@ -114,6 +114,10 @@ const STATIC_SCAN_DIRS = ['src', 'tests', 'scripts'];
 const STATIC_SOURCE = /\.(?:ts|tsx|mts|cts|js|mjs|cjs)$/;
 const STATIC_IMPORT = /(?:^|[;\n}])\s*(?:import|export)\s+(?!type[\s{])(?:[^'";]*?\sfrom\s*)?['"](\.{1,2}\/[^'"\n]+)['"]|\bimport\(\s*['"](\.{1,2}\/[^'"\n]+)['"]\s*\)/g;
 
+// vi.mock / vi.doMock / vi.importActual / vi.importMock with a relative path: Vitest's module graph
+// records these as dependencies of the test, so the candidate collection below follows them too.
+const STATIC_MOCK_IMPORT = /\bvi\.(?:mock|doMock|importActual|importMock)\(\s*['"](\.{1,2}\/[^'"\n]+)['"]/g;
+
 // Comments hold example imports (and commented-out code); drop them before matching.
 // `://` is kept so URLs inside strings are not cut. A glob string such as 'src/*.ts'
 // or a '//' inside a string can make this drop real code too; that only REMOVES
@@ -162,7 +166,9 @@ export function estimateRelatedTestFiles(changedFiles, opts = {}) {
   const stopAbove = opts.stopAbove ?? Infinity;
   const read = opts.readFile ?? ((rel) => fs.readFileSync(path.join(root, rel), 'utf-8'));
   const files = opts.files ?? listStaticSources(root);
-  const known = new Set(files);
+  // Collect mode (candidate listing) also resolves imports of the changed files themselves,
+  // so a changed JSON or other non-source file still reaches its importers.
+  const known = new Set(opts.collect ? [...files, ...changedFiles] : files);
   const importers = new Map();
   for (const file of files) {
     let text;
@@ -177,22 +183,53 @@ export function estimateRelatedTestFiles(changedFiles, opts = {}) {
       if (!importers.has(target)) importers.set(target, new Set());
       importers.get(target).add(file);
     }
+    if (opts.collect) {
+      STATIC_MOCK_IMPORT.lastIndex = 0;
+      while ((m = STATIC_MOCK_IMPORT.exec(text))) {
+        const target = resolveStaticImport(file, m[1], known);
+        if (!target || target === file) continue;
+        if (!importers.has(target)) importers.set(target, new Set());
+        importers.get(target).add(file);
+      }
+    }
   }
   const seen = new Set(changedFiles);
   const queue = [...changedFiles];
   let testFiles = 0;
+  const reached = [];
   while (queue.length > 0) {
     const next = queue.shift();
     if (SMOKE_TEST.test(next)) {
       testFiles += 1;
+      if (opts.collect) reached.push(next);
       if (testFiles > stopAbove) return { testFiles, stoppedEarly: true };
     }
     for (const importer of importers.get(next) ?? []) {
       if (!seen.has(importer)) { seen.add(importer); queue.push(importer); }
     }
   }
-  return { testFiles, stoppedEarly: false };
+  return opts.collect ? { testFiles, stoppedEarly: false, files: reached, ...(opts.reachedAll ? { reachedAll: [...seen] } : {}) } : { testFiles, stoppedEarly: false };
 }
+
+/**
+ * Candidate test files for the related listing: every smoke-pattern test the static scan reaches
+ * from ANY changed file (no types-only pruning, plus vi.mock edges and changed non-source files).
+ * The hook hands these to `vitest list --changed` as file filters, so Vitest walks the import
+ * graphs of these candidates instead of the whole suite; the selection is still Vitest's own
+ * answer within the candidate set. An empty array means the scan found nothing or cannot vouch
+ * for its candidates (a source outside src/tests/scripts, or a setup file reached), and the caller
+ * falls back to the whole-suite listing.
+ */
+export function relatedCandidateTests(changedFiles, opts = {}) {
+  // A changed source outside the scanned dirs (packages/ reached through a resolve alias, console/, ...)
+  // has edges this scan cannot see: list the whole suite.
+  if (changedFiles.some(f => STATIC_SOURCE.test(f) && !STATIC_SCAN_DIRS.some(d => f.startsWith(`${d}/`)))) return [];
+  const walked = estimateRelatedTestFiles(changedFiles, { ...opts, collect: true, stopAbove: Infinity, reachedAll: true });
+  // A setup file is a dependency of every test: reaching one means the whole suite is related.
+  if ((walked.reachedAll ?? []).some(f => SETUP_INPUT.test(f))) return [];
+  return walked.files ?? [];
+}
+const SETUP_INPUT = /^tests\/(?:setup\/|vitest-setup\.ts$)/;
 
 export function evaluateStaticBreadth(estimatedTestFiles, limits = DEFAULT_SMOKE_LIMITS, margin = STATIC_BREADTH_MARGIN) {
   const threshold = limits.maxTestFiles * margin;

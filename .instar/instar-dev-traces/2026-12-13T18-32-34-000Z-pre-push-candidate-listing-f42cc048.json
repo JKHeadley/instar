@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "slug": "pre-push-candidate-listing",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-13T18:32:34.000Z",
+  "artifactPath": "upgrades/side-effects/pre-push-candidate-listing.md",
+  "sideEffectsPath": "upgrades/side-effects/pre-push-candidate-listing.md",
+  "artifactSha256": "200c1ebf1f111839cd899b08c9aa6f503712d092494647cb9b0765a2cf9d0af9",
+  "coveredFiles": [
+    "scripts/lib/pre-push-scope.mjs",
+    "scripts/pre-push-smoke.mjs",
+    "tests/unit/scripts/pre-push-scope.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Push-gate script change: the related-mode listing is limited to the static scan's candidate tests, with whole-suite fallbacks; same selected paths on five pushed heads.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "the hook runs once per push as before and starts no new action; it narrows the files one Vitest listing reads."
+  }
+}

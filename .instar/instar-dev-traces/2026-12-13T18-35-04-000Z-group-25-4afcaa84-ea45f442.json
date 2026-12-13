@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "slug": "group-25-4afcaa84",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-13T18:35:04.000Z",
+  "artifactPath": "upgrades/side-effects/group-25-4afcaa84.md",
+  "sideEffectsPath": "upgrades/side-effects/group-25-4afcaa84.md",
+  "artifactSha256": "c4dd156d6cbfa0bdb3650185cedd389e949d449d4fde1e2a34bcde4f39dbd297",
+  "coveredFiles": [
+    "scripts/lib/pre-push-scope.mjs",
+    "scripts/pre-push-smoke.mjs",
+    "tests/unit/scripts/pre-push-scope.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Group 25 tree: one separately reviewed push-gate change on 4afcaa84, retaining its own record and review.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "carried from the member pre-push-candidate-listing: the hook runs once per push and starts no new action; it narrows the files one Vitest listing reads."
+  }
+}
