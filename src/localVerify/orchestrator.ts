@@ -30,7 +30,7 @@ export interface UnitProcessTranscript {
   stderr: UnitProcessOutput;
 }
 import { computeInventory, isInventoried, LANES, type LaneName } from './inventory.js';
-import { readProgress, readTaskUpdateTimeouts, readUnhandledErrors } from './unhandledErrorsReporter.js';
+import { FILE_CAUSES_SUFFIX, readFileCauses, readProgress, readTaskUpdateTimeouts, readUnhandledErrors } from './unhandledErrorsReporter.js';
 import { clearNamedFlakeFailures, namedFlakeRetryPassed, namedFlakeRetryPattern, namedFlakeRetrySelection } from './namedFlakeRetry.js';
 
 /** A progress snapshot larger than this is ignored (it is at most ~10 short paths). */
@@ -1057,8 +1057,10 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
         const text = seams.fs.readFile(reportPath);
         if (text != null) {
           const wantDigest = wantFileCounts || flow !== null;
+          // What the reporter saw for a red file the JSON leaves silent (message text only).
+          const fileCauses = reporter ? readFileCauses(seams.fs.readFile(`${errorsPath}${FILE_CAUSES_SUFFIX}`), p.runDir) : null;
           try { report = parseVitestJson(text, p.runDir, {
-            outcomeDigest: wantDigest, namedRetry: !!input.namedFlakeRetry,
+            outcomeDigest: wantDigest, namedRetry: !!input.namedFlakeRetry, ...(fileCauses ? { fileCauses } : {}),
             checkCompletion: taskUpdateTimeouts !== null || key === 'unit-task-update-retry' || (lane.name === 'unit' && procs > 1),
           }); } catch { report = null; }
           if (report && wantDigest) {

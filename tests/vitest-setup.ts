@@ -18,6 +18,16 @@ import { setCleanTmuxServerCheckForTests } from '../src/core/tmuxCleanServer.js'
 // (setCleanTmuxServerCheckForTests(null)) to prove a spawn is refused before new-session.
 setCleanTmuxServerCheckForTests(() => {});
 
+// git 2.56 runs auto-maintenance DETACHED after a commit: a background child keeps working in
+// .git/objects (holding objects/maintenance.lock) after `git commit` returns. A test that copies or
+// deletes a fixture repo right after its commit then races that child. branch-manager failed its first
+// pass on a Studio main check on 12 Dec 2026 with ENOENT on .git/objects inside fs.cpSync, right after
+// its beforeAll commit. Run that maintenance in the foreground for every git a test starts, so the
+// commit returns only when the repo is quiet. This is git's own switch for exactly this; it passes
+// SafeGitExecutor's env sanitizer (which drops GIT_CONFIG*, so a config setting cannot be used), and
+// git reads it whenever no maintenance.autoDetach / gc.autoDetach config is set.
+process.env.GIT_TEST_MAINT_AUTO_DETACH ||= 'false';
+
 // The legacy per-item attention routing mode stops working on its removal date (2027-03-01,
 // src/messaging/attentionRoutingMode.ts). Six test files exercise that legacy path on purpose; the
 // resolver's clock is pinned to a day well before the date so they do not turn red on a calendar

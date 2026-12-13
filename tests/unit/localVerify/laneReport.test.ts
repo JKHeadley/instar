@@ -69,6 +69,27 @@ describe('parseVitestJson', () => {
     const r = parseVitestJson(report([file('tests/unit/a.test.ts', [], 'failed')]), ROOT);
     expect(r.files.get('tests/unit/a.test.ts')!.message).toBe('file-level failure (status failed, no message from the reporter): no test results');
   });
+  it('a silent red file names the cause the lane reporter saw (2026-12-12 rows 7/8: cause unknown)', () => {
+    const causes = new Map([['tests/e2e/job-launch-lifecycle.test.ts', 'hook or suite error in "lifecycle": Error: server did not stop']]);
+    const r = parseVitestJson(report([file('tests/e2e/job-launch-lifecycle.test.ts', ['passed', 'passed'], 'failed')]), ROOT, { fileCauses: { causes, complete: true } });
+    expect(r.files.get('tests/e2e/job-launch-lifecycle.test.ts')!.message).toBe(
+      'file-level failure (status failed, no message from the reporter): 2 passed; cause: hook or suite error in "lifecycle": Error: server did not stop');
+  });
+  it('a silent red file the lane reporter named no cause for says which signals were checked', () => {
+    const r = parseVitestJson(report([file('tests/unit/a.test.ts', ['passed'], 'failed')]), ROOT, { fileCauses: { causes: new Map([['tests/unit/other.test.ts', 'x']]), complete: true } });
+    expect(r.files.get('tests/unit/a.test.ts')!.message).toBe(
+      'file-level failure (status failed, no message from the reporter): 1 passed; lane reporter checked suite/hook errors and unhandled errors for this file: none found');
+  });
+  it('a silent red file missing from an INCOMPLETE cause list is unknown: the message is unchanged, never "none found"', () => {
+    const r = parseVitestJson(report([file('tests/unit/a.test.ts', ['passed'], 'failed')]), ROOT, { fileCauses: { causes: new Map([['tests/unit/other.test.ts', 'x']]), complete: false } });
+    expect(r.files.get('tests/unit/a.test.ts')!.message).toBe('file-level failure (status failed, no message from the reporter): 1 passed');
+  });
+  it('a lane-reporter cause never changes a passing file, a named failure or the reporter message', () => {
+    const causes = new Map([['tests/unit/a.test.ts', 'hook or suite error in "s": Error: x']]);
+    expect(parseVitestJson(report([file('tests/unit/a.test.ts', ['passed'], 'passed')]), ROOT, { fileCauses: { causes, complete: true } }).files.get('tests/unit/a.test.ts')!.message).toBe('');
+    expect(parseVitestJson(report([file('tests/unit/a.test.ts', ['failed'])]), ROOT, { fileCauses: { causes, complete: true } }).files.get('tests/unit/a.test.ts')!.message).toBe('t0: boom');
+    expect(parseVitestJson(report([file('tests/unit/a.test.ts', ['passed'], 'failed', 'beforeAll hook timed out')]), ROOT, { fileCauses: { causes, complete: true } }).files.get('tests/unit/a.test.ts')!.message).toBe('beforeAll hook timed out');
+  });
   it("the reporter's own file message beats the fallback", () => {
     const r = parseVitestJson(report([file('tests/unit/a.test.ts', ['passed'], 'failed', 'beforeAll hook timed out')]), ROOT);
     expect(r.files.get('tests/unit/a.test.ts')!.message).toBe('beforeAll hook timed out');

@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "slug": "failure-cause-lines",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-13T04:50:39.000Z",
+  "artifactPath": "upgrades/side-effects/failure-cause-lines.md",
+  "sideEffectsPath": "upgrades/side-effects/failure-cause-lines.md",
+  "artifactSha256": "bb8654d188c1d2ff0626fad67bbb9c595eb4b763733cb906deeeead80632a5f6",
+  "coveredFiles": [
+    "src/localVerify/laneReport.ts",
+    "src/localVerify/orchestrator.ts",
+    "src/localVerify/unhandledErrorsReporter.ts",
+    "tests/e2e/phase4-multi-machine-coordination.test.ts",
+    "tests/unit/branch-manager.test.ts",
+    "tests/unit/localVerify/laneReport.test.ts",
+    "tests/unit/localVerify/unhandledErrorsReporter-progress.test.ts",
+    "tests/unit/native-capture-receiver.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Diagnostic-only: a bounded forensic field in an existing reporter file, one optional message suffix, and three test failure messages; no verdict reads them.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "novel",
+    "closure": "n/a",
+    "reason": "diagnostic one-shot writes; no loop, no self-triggered action"
+  }
+}

@@ -1,0 +1,107 @@
+{
+  "ts": "2026-12-13T04:54:13.708Z",
+  "slug": "group-8-257aa558",
+  "headCommit": "257aa558928dedfef92ac9f8e035a420dc647a41",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 191,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/import/nativeCaptureSource.ts",
+      "src/localVerify/laneReport.ts",
+      "src/localVerify/orchestrator.ts",
+      "src/localVerify/unhandledErrorsReporter.ts"
+    ],
+    "addedLines": 169,
+    "deletedLines": 22
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "novel",
+    "closure": "n/a",
+    "reason": "a composition of reviewed members; no new loop or self-triggered action"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Combined Group 8 tree: six separately reviewed members stacked on the Group 7 commit 257aa558, each retaining its own records and reviews.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-13T04-50-39-000Z-group-8-257aa558-0cc511c4.json",
+      "hash": "149216f9480d0496ad1fe04ecbdaf8186af8ce51",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-8-257aa558.md",
+      "hash": "8a0da9e54db68a0f029415fddcb97c99a366ee79",
+      "stagedHash": "8a0da9e54db68a0f029415fddcb97c99a366ee79"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 31
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 79
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 96
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 10,
+        "deleted": 10,
+        "baseBlob": "1c7638a1bc7df6b5d799546b48af818cd5935714",
+        "stagedBlob": "7cda936b8ca805a8adeb1a96ccace27668e4e23a"
+      },
+      {
+        "path": "src/import/nativeCaptureSource.ts",
+        "added": 15,
+        "deleted": 5,
+        "baseBlob": "1fe8894de4da74de5d571736e8ae77cfd2332fb2",
+        "stagedBlob": "ed7f9eb5bca3a4c005d89309d3f54d34ef585ce1"
+      },
+      {
+        "path": "src/localVerify/laneReport.ts",
+        "added": 17,
+        "deleted": 4,
+        "baseBlob": "d5e9dd40cca53a78b094936a72ef2e922f7a7282",
+        "stagedBlob": "e675749899b1457063557ac4eb3b1263578f2bbf"
+      },
+      {
+        "path": "src/localVerify/orchestrator.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "9deddeed995407216358fd02797db210c0ede74f",
+        "stagedBlob": "b9707db2965a9880b413dbc0cb695fd78031932f"
+      },
+      {
+        "path": "src/localVerify/unhandledErrorsReporter.ts",
+        "added": 123,
+        "deleted": 1,
+        "baseBlob": "db6130a9a23bdb2f745a4d07ddd401b8cdafa383",
+        "stagedBlob": "65338d444e28f8aa6ca11b7bdc458b38dfec6e73"
+      }
+    ]
+  }
+}

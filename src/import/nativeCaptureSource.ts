@@ -61,14 +61,24 @@ export class NativeCaptureSource {
     const child = spawn('/usr/bin/python3',['-I','-S','-c',readCapture,id,String(size)],{
       stdio:['ignore','pipe','ignore',this.fd],env:{PATH:'/usr/bin:/bin'},signal,
     });
-    const closed = new Promise<boolean>(resolve => {
-      child.once('error',() => resolve(false));
-      child.once('close',code => resolve(code === 0));
+    const closed = new Promise<{ ok: boolean; code: number | null; signal: string | null; spawnError: string | null }>(resolve => {
+      child.once('error',error => resolve({ ok: false, code: null, signal: null, spawnError: (error as NodeJS.ErrnoException).code ?? 'error' }));
+      child.once('close',(code, signal) => resolve({ ok: code === 0, code, signal, spawnError: null }));
     });
     return Readable.from((async function* () {
+      let bytes = 0;
       try {
-        for await (const chunk of child.stdout!) yield chunk;
-        if (!await closed) throw new Error('capture-file-unavailable');
+        for await (const chunk of child.stdout!) { bytes += (chunk as Buffer).length; yield chunk; }
+        const end = await closed;
+        // A read that ends short is otherwise seen only as "archive is empty" or a size mismatch, with the
+        // reader's exit lost (12 Dec 2026 main check: native-capture-receiver failed its first pass with
+        // "The downloaded archive is empty" and nothing said why). Name it: exit code, signal and byte
+        // counts only, never the capture id or any file content. Diagnostic only: the same error is thrown.
+        if (!end.ok || bytes !== size) {
+          console.warn(`[native-capture] read ended short: exit=${end.code ?? 'none'} signal=${end.signal ?? 'none'}`
+            + ` spawnError=${end.spawnError ?? 'none'} bytes=${bytes} expected=${size}`);
+        }
+        if (!end.ok) throw new Error('capture-file-unavailable');
       } finally { if (child.exitCode === null && child.signalCode === null) child.kill(); }
     })());
   }
