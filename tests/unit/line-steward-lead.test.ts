@@ -424,6 +424,28 @@ describe('LineSteward lead half', () => {
     expect(s.view().skew.open.m_peer.failures).toBe(2);
   });
 
+  it('a permanent failure stops at once even inside an ack: the row and machine acks are cleared, so the peer sees not-acked', async () => {
+    const s = build();
+    peerStatus.m_peer = status({ verifier: PEER_SKEW, verifierVersion: PEER_SKEW.verifierVersion });
+    await s.tick();
+    expect(s.ack('m_peer', 'line-steward-auto')).toMatchObject({ ok: true });
+    expect(s.view().skew.open.m_peer.ack?.by).toBe('line-steward-auto');
+    const row = s.view().skew.open.m_peer;
+    const failed = (seq: number, rung: string) => {
+      const body: Record<string, unknown> = { episodeId: row.episodeId, seq, kind: 'outcome', outcome: 'failed', reason: 'validate-candidate-failed', at: new Date(nowMs).toISOString(), targetVersion: '1.3.2133', rung };
+      const canon: Record<string, unknown> = {}; for (const k of Object.keys(body).sort()) canon[k] = body[k];
+      return { ...body, sig: peerKeys.signer.sign(`${SKEW_ATTEMPT_SIG_DOMAIN}\n${JSON.stringify(canon)}`) };
+    };
+    for (let seq = 1; seq <= 3; seq++) expect(s.recordAttempt('m_peer', failed(seq, '4h'), 200)).toMatchObject({ ok: true, budget: { acked: true } });
+    expect(s.recordAttempt('m_peer', failed(4, 'daily'), 200)).toMatchObject({ ok: true, budget: { breaker: 'permanent-failure', acked: false } });
+    expect(s.view().skew.open.m_peer.breaker).toBe('permanent-failure');
+    expect(s.view().skew.open.m_peer.ack).toBeUndefined();
+    expect(s.view().episodes.machines.m_peer.ack).toBeUndefined();
+    // A fresh acknowledgement after the stop still restarts repair (it clears the breaker).
+    expect(s.ack('m_peer', 'person')).toMatchObject({ ok: true });
+    expect(s.view().skew.open.m_peer.breaker).toBeUndefined();
+  });
+
   it('a skew row survives the peer being unreachable (the repair\'s own restart) and a lead whose components are not ready; it closes only on a live match', async () => {
     let leadComponents: VerifierComponents | null = LEAD;
     const s = build({ selfComponents: () => leadComponents });

@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "permanent-failure-clears-ack",
+  "sessionId": "1f5c67b9-9627-4871-bc37-9be7b786df0a",
+  "timestamp": "2026-12-13T18:36:29.792Z",
+  "artifactPath": "upgrades/side-effects/permanent-failure-clears-ack.md",
+  "artifactSha256": "a5b4b84d20d87a6e85b3722ade289ce1c60d7e1bf547d88dc83e96a873a1b2dc",
+  "coveredFiles": [
+    "docs/specs/permanent-failure-clears-ack.eli16.md",
+    "src/localVerify/lineSteward/lineState.ts",
+    "tests/unit/line-steward-lead.test.ts",
+    "upgrades/next/permanent-failure-clears-ack.md",
+    "upgrades/side-effects/permanent-failure-clears-ack.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Setting the permanent-failure breaker also clears any ack in force on the row and the machine, so the stop holds at once and the stopped card shows; a fresh ack still restarts repair; one revert.",
+  "eli16Path": "docs/specs/permanent-failure-clears-ack.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/permanent-failure-clears-ack.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

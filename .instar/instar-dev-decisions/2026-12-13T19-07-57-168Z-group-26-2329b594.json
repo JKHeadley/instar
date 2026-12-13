@@ -1,0 +1,71 @@
+{
+  "ts": "2026-12-13T19:07:57.168Z",
+  "slug": "group-26-2329b594",
+  "headCommit": "2329b594c5cbb85aa0713fd0df69174cdaad34ae",
+  "suggestedTier": 1,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 7,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/lineSteward/lineState.ts"
+    ],
+    "addedLines": 7,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Group 26 tree: one separately reviewed Line Steward breaker-store change on 2329b594, retaining its own record and review.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-13T19-06-40-073Z-group-26-2329b594-726ba651.json",
+      "hash": "a9a19085dd3e7cc16edb19b7c8e3c2558825fc7e",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-26-2329b594.md",
+      "hash": "abd4258c5a69e5859f789b805b1cca2aaffd9804",
+      "stagedHash": "abd4258c5a69e5859f789b805b1cca2aaffd9804"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 30
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 18
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 569
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/lineSteward/lineState.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "edc3a739cce2778d03658a06f50d303043af3a45",
+        "stagedBlob": "2ecda6ce8015f09acd158cad03439d5cbd9ba2c0"
+      }
+    ]
+  }
+}

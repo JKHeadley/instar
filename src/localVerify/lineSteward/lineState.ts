@@ -303,6 +303,13 @@ export class LineStateStore {
     const row = this.openSkew(machineId);
     if (!row) return;
     if (breaker === undefined) delete row.breaker; else row.breaker = breaker;
+    // A permanent failure stops at once: an earlier ack (a person's, or the steward's own tell-after ack) must not
+    // let the peer try again, nor hide the stopped card. Only a fresh acknowledgement restarts it.
+    if (breaker === 'permanent-failure') {
+      if (row.ack) delete row.ack;
+      const m = this.loadEpisodes().machines[machineId];
+      if (m?.ack) { delete m.ack; this.episodesDirty = true; }
+    }
     this.skewDirty = true;
   }
 

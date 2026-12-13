@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "group-26-2329b594",
+  "sessionId": "1f5c67b9-9627-4871-bc37-9be7b786df0a",
+  "timestamp": "2026-12-13T19:06:40.073Z",
+  "artifactPath": "upgrades/side-effects/group-26-2329b594.md",
+  "artifactSha256": "b01071f68fc265ead3dcaff62fd60c6bc3ecc158a90cf66920a0007209c6e1a8",
+  "specPath": null,
+  "coveredFiles": [
+    "src/localVerify/lineSteward/lineState.ts",
+    "tests/unit/line-steward-lead.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Group 26 tree: one separately reviewed Line Steward breaker-store change on 2329b594, retaining its own record and review.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
