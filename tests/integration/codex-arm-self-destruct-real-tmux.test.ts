@@ -37,6 +37,10 @@ d('codex-arm self-destruct — real tmux reproduction (parent dies, session stil
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'arm-real-'));
     socket = unixSocketPath(dir, 'tmux.sock'); // tmux -S has the same 104-byte socket limit
     ensureUnixSocketDir(socket);
+    // One session that lives for the whole file: a test that kills its last session makes this private server exit,
+    // and the next test's new-session then meets a server that is shutting down ("server exited unexpectedly",
+    // Studio main 12 Dec 2026). afterAll's kill-server removes it.
+    tmux(['new-session', '-d', '-s', 'arm-test-keepalive', '-c', dir]);
   });
   afterAll(() => {
     try { tmux(['kill-server']); } catch { /* already gone */ }

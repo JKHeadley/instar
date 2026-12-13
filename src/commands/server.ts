@@ -229,6 +229,7 @@ import { IntegrationGate } from '../scheduler/IntegrationGate.js';
 import { AgentServer } from '../server/AgentServer.js';
 import { BootHealthBeacon } from '../server/BootHealthBeacon.js';
 import { resolveBootClaimSafety, resolvePlannedRestartLeaseContinuity, UNSIGNED_WINDOW_CEILING_MS } from '../core/BootClaimHold.js';
+import { captureBootSessionCensusAtStartup, armBootSessionCensusNotice } from '../core/bootSessionCensusStartup.js';
 import { instarMachineMarker } from '../core/HttpLeaseTransport.js';
 import { TelegramAdapter, TOPIC_STYLE, selectTopicEmoji } from '../messaging/TelegramAdapter.js';
 import { getTelegramInboundDir, writePrivateInboundFile, ensurePrivateDir } from '../messaging/shared/telegramInboundFiles.js';
@@ -14786,11 +14787,19 @@ export async function startServer(options: StartOptions): Promise<void> {
       });
     });
 
+    // Boot session census (restart-lock-continuity A): taken BEFORE the purge below
+    // rewrites dead sessions' records; wiring lives in bootSessionCensusStartup.ts.
+    await captureBootSessionCensusAtStartup({ stateDir: config.stateDir, projectName: config.projectName, listSessions: () => state.listSessions() });
+
     // Fast startup purge — remove session records for dead tmux sessions BEFORE
     // monitoring starts. Prevents the death spiral where stale sessions overwhelm
     // the health endpoint (synchronous tmux has-session calls) and cause the
     // lifeline to restart the server in a tight loop.
     await sessionManager.purgeDeadSessions();
+
+    // Boot census notice (A.5): armed AFTER the purge; fires once per boot 15 min on.
+    // The tracker is read lazily (declared later in this function) when the timer fires.
+    armBootSessionCensusNotice({ config, getObjects: () => ({ state, sessionManager, commitmentTracker, ownMachineId: _meshSelfId ?? undefined }) });
 
     // ── A2A inbound message-id ledger (docs/specs/a2a-inbound-id-ledger.md) ──
     // Opened HERE, at the inbound-queue sweep's boot site and BEFORE

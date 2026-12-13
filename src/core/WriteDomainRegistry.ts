@@ -1443,6 +1443,20 @@ export function buildWriteDomainRegistry(opts: { machineId: string | null }): Wr
     },
   });
 
+  // Restart census and review markers describe this machine's own boots.
+  reg.add({
+    kind: 'route',
+    method: 'POST',
+    pathPrefix: '/sessions/boot-census/reviewed',
+    domain: 'machine-local',
+    story: {
+      logical: 'git-sync-excluded',
+      onSharedGitSyncedPath: true,
+      fileLevel: 'git-sync-excluded',
+      note: 'The census and its reviewed marker belong to the machine where the OS boot occurred. FileClassifier excludes the census directory from Git sync.',
+    },
+  });
+
   // ── Retained Claude executable prune (CMT-798) ──
   // <agent>/.instar/state/claude-bin/<version>/claude is a per-machine copy of
   // THIS machine's installed Claude Code (its version, its architecture);

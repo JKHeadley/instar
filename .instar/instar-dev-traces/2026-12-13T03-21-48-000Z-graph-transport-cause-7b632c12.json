@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "slug": "graph-transport-cause",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-13T03:21:48.000Z",
+  "artifactPath": "upgrades/side-effects/graph-transport-cause.md",
+  "sideEffectsPath": "upgrades/side-effects/graph-transport-cause.md",
+  "artifactSha256": "ad71a2fe705097a73bd89be6a865c5e83205b94181e88f8be32fcd74350178c4",
+  "coveredFiles": [
+    "src/core/GraphWitnessClient.ts",
+    "src/core/transportFailureClass.ts",
+    "src/server/ConversationGraphDefault.ts",
+    "src/server/ConversationGraphReplicationRuntime.ts",
+    "tests/unit/conversation-graph-default-report-throttle.test.ts",
+    "tests/unit/transportFailureClass.test.ts",
+    "upgrades/next/graph-transport-cause.md",
+    "upgrades/side-effects/graph-transport-cause.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Diagnostic-only: two error messages gain a fixed cause label; same failures at the same points.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "novel",
+    "closure": "n/a",
+    "reason": "a one-shot diagnostic change to two error messages; no loop, no self-triggered action"
+  }
+}
