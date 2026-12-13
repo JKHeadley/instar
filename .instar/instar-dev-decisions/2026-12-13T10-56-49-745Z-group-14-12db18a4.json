@@ -1,0 +1,99 @@
+{
+  "ts": "2026-12-13T10:56:49.745Z",
+  "slug": "group-14-12db18a4",
+  "headCommit": "12db18a480e33269e2a476e417d23bdac8945948",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 216,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/operatorQueue.ts",
+      "src/localVerify/serviceSeams.ts",
+      "src/localVerify/waitingList.ts"
+    ],
+    "addedLines": 159,
+    "deletedLines": 57
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "reason": "carried from local-verify-durable-waiters' own trace: the retry batch is bounded by the sweep size, interval, queue cap, line health and exact revision, and reuses ordinary admission; normal-cli-boot-offline-npm and planned-act-await-debt are tests only."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Combined Group 14 tree: three separately reviewed and separately screened members on main 12db18a4 (Group 13 landed), each retaining its own records and reviews.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-13T10-55-47-000Z-group-14-12db18a4-0fd5a9ae.json",
+      "hash": "0c2c125707a8de17a34d51017ba7ff839f06c81d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-14-12db18a4.md",
+      "hash": "ff69f49a5403ace9b7e15aa4fa6165cee841f962",
+      "stagedHash": "ff69f49a5403ace9b7e15aa4fa6165cee841f962"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 31
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 108
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 572
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 76,
+        "deleted": 18,
+        "baseBlob": "25a01c999fa6dc499d25f9f388c0f969f6dda460",
+        "stagedBlob": "5cecab9e51b5a069e82056f46edd0dcb038574a5"
+      },
+      {
+        "path": "src/localVerify/operatorQueue.ts",
+        "added": 8,
+        "deleted": 1,
+        "baseBlob": "9b47f76b4e5b6b299a0aac79d8d2eda22f14f66f",
+        "stagedBlob": "7cbaee72fbbabdaf375a93b7d0bcb4922666a01d"
+      },
+      {
+        "path": "src/localVerify/serviceSeams.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "f9281d9d85280bb6b6ec0c8ae58c9e8266f49da7",
+        "stagedBlob": "1d19fab75fc94d1c257c633fe8ddbe8a54b1db7e"
+      },
+      {
+        "path": "src/localVerify/waitingList.ts",
+        "added": 74,
+        "deleted": 37,
+        "baseBlob": "990b56eff7d03fb8892201c6b733c7bd8f458b2e",
+        "stagedBlob": "e185706da68ca2e43f5a19f64e69bff4303cb35d"
+      }
+    ]
+  }
+}

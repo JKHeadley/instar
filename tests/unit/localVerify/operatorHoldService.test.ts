@@ -7,10 +7,11 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { QUEUE_PRIORITY, effectivePriority } from '../../../src/localVerify/LocalVerifyService.js';
 import { LOCAL_VERIFY_LIMITS } from '../../../src/localVerify/policy.js';
 import { OPERATOR_QUEUE_LIMITS } from '../../../src/localVerify/operatorQueue.js';
+import type { WaitingList } from '../../../src/localVerify/waitingList.js';
 import { recordRestartRequest } from '../../../src/core/restartRequestAttribution.js';
 import { HOUR, MIN, T0, cleanupHarnessDirs, fillQueue, harness, headOf, sha, view } from '../../helpers/operatorQueueHarness.js';
 
@@ -745,5 +746,143 @@ describe('the boot row: why a restart happened', () => {
     await d.svc.boot();
     expect(d.auditsOf('boot').at(-1)).toEqual(expect.objectContaining({ reason: 'unknown' }));
     expect(d.auditsOf('boot').at(-1)).not.toHaveProperty('plannedRestart');
+  });
+});
+
+/** The service's waiting list, to make it full (no room) or its writes fail for a while. */
+const waitingOf = (h: ReturnType<typeof harness>) => (h.svc as unknown as { waiting: WaitingList }).waiting;
+/** Stop the list from recording anything: `full` = no room, `write` = every write fails. */
+const blockWaiting = (h: ReturnType<typeof harness>, how: 'full' | 'write') =>
+  how === 'full' ? vi.spyOn(waitingOf(h), 'hasRoom').mockReturnValue(false) : vi.spyOn(waitingOf(h), 'persist').mockReturnValue(false);
+const ticks = async (h: ReturnType<typeof harness>, n: number) => { for (let i = 0; i < n; i++) { h.advance(MIN); await h.svc.tick(); } };
+const ready = (pr: number, over: Parameters<typeof view>[1] = {}) => view(pr, { isDraft: false, ...over });
+
+describe('the waiting list keeps every saved demand until it is placed (#3937 review)', () => {
+  /** PR 12 queued then held, the queue filled by 1..10, then the controls switched off: PR 12 goes to the waiting list. */
+  async function heldEntryOnWaitingList() {
+    const h = harness({ prs: [...range(1, 10), 12] });
+    h.views[12] = ready(12);
+    h.setHolders([9001]);
+    await h.svc.request(12);
+    await hold(h, 12);
+    await fillQueue(h, 1);
+    h.setControls(false);
+    await h.svc.tick();
+    return h;
+  }
+
+  it('switch off into a full queue: a saved entry keeps its head and base on the waiting list, across a restart, and is placed when a place frees', async () => {
+    const h = await heldEntryOnWaitingList();
+    expect(h.queued()).not.toContain(12);
+    expect(h.waitingFile().waiters).toEqual([expect.objectContaining({ pr: 12, head: { headSha: headOf(12), baseRefName: 'main' }, explicit: true })]);
+    expect(h.auditsOf('operator-readmitted-switch-off')).toEqual([expect.objectContaining({ pr: 12, placed: 'waiting-list' })]);
+    // Restart: the revision is read back from disk.
+    const b = harness({ stateDir: h.stateDir, prs: [...range(1, 10), 12], controls: false });
+    b.views[12] = ready(12);
+    b.setHolders([9001]);
+    await b.svc.boot();
+    expect(b.svc.snapshot().waiting).toEqual([expect.objectContaining({ pr: 12, head: { headSha: headOf(12), baseRefName: 'main' } })]);
+    // A place frees: the unchanged head is offered again and admitted at the head it was saved with.
+    await go(b);
+    b.setHolders([9001]);
+    await b.finishAs(0, 'success');
+    b.advance(10 * MIN);
+    await b.svc.tick();
+    expect(b.svc.snapshot().queue.some((e) => e.pr === 12 && e.headSha === headOf(12))).toBe(true);
+    expect(b.svc.snapshot().waiting.some((w) => w.pr === 12)).toBe(false);
+  });
+
+  it('switch off into a full queue, then a push: the moved head does not inherit the saved place', async () => {
+    const h = await heldEntryOnWaitingList();
+    h.views[12] = ready(12, { headRefOid: sha('9') });
+    await go(h);
+    h.setHolders([9001]);
+    await h.finishAs(0, 'success');
+    h.advance(10 * MIN);
+    await h.svc.tick();
+    expect(h.svc.snapshot().queue.some((e) => e.pr === 12)).toBe(false);
+    expect(h.svc.snapshot().waiting.some((w) => w.pr === 12)).toBe(false);
+    expect(h.auditsOf('waiter-removed')).toContainEqual(expect.objectContaining({ pr: 12, reason: 'revision-changed' }));
+  });
+
+  it.each(['full', 'write'] as const)('a release that finds the waiting list unable to record it (%s) stays pending through every tick, never abandoned; after a restart it is placed', async (how) => {
+    const prs = range(1, 17);
+    const h = harness({ prs });
+    await fillQueue(h, 1);
+    for (const pr of range(1, 6)) await hold(h, pr);
+    for (const pr of range(11, 16)) expect((await h.svc.request(pr)).ok).toBe(true);
+    for (const pr of range(1, 5)) expect(await release(h, pr)).toMatchObject({ placed: 'queue', overCap: true });
+    const spy = blockWaiting(h, how);
+    expect(await release(h, 6)).toEqual({ ok: true, pr: 6, released: false, placed: 'pending', detail: 'waiting-list-full' });
+    await ticks(h, OPERATOR_QUEUE_LIMITS.pendingRetries + 3);
+    spy.mockRestore();
+    expect(h.auditsOf('operator-release-abandoned')).toEqual([]);
+    const rec = h.operatorFile().records.find((r) => r.pr === 6)!;
+    expect(rec.hold).toMatchObject({ releasing: expect.any(Object), entry: { headSha: headOf(6) } });
+    expect(rec.hold!.releasing).not.toHaveProperty('tries');
+    const b = harness({ stateDir: h.stateDir, prs });
+    b.setHolders([9001]);
+    await b.svc.boot();
+    expect(b.auditsOf('operator-release-placed')).toContainEqual(expect.objectContaining({ pr: 6, placed: 'waiting-list' }));
+    expect(b.svc.snapshot().waiting[0]).toMatchObject({ pr: 6, head: { headSha: headOf(6), baseRefName: 'main' } });
+    expect(b.operatorFile().records.some((r) => r.pr === 6)).toBe(false);
+  });
+
+  it.each(['full', 'write'] as const)('switch off: a wanted-only hold refused for a full queue and not recorded (%s) keeps its wanted mark, across a restart, until recorded', async (how) => {
+    const prs = [...range(1, 10), 20];
+    const h = harness({ prs });
+    h.views[20] = ready(20);
+    h.setHolders([9001]);
+    await hold(h, 20);
+    expect(await h.svc.request(20, { explicit: true })).toEqual({ ok: false, code: 'held' });
+    await fillQueue(h, 1);
+    h.setControls(false);
+    const spy = blockWaiting(h, how);
+    await ticks(h, OPERATOR_QUEUE_LIMITS.pendingRetries + 3);
+    spy.mockRestore();
+    expect(h.auditsOf('operator-readmitted-switch-off')).toEqual([]);
+    expect(h.operatorFile().records.find((r) => r.pr === 20)?.hold).toMatchObject({ wanted: 'explicit' });
+    // Restart: the list can record again, so the demand is recorded and only then cleared.
+    const b = harness({ stateDir: h.stateDir, prs, controls: false });
+    b.views[20] = ready(20);
+    b.setHolders([9001]);
+    await b.svc.boot();
+    await b.svc.tick();
+    expect(b.waitingFile().waiters.map((w) => w.pr)).toEqual([20]);
+    expect(b.auditsOf('operator-readmitted-switch-off')).toEqual([expect.objectContaining({ pr: 20, placed: 'queue-full' })]);
+    expect(b.operatorFile().records.find((r) => r.pr === 20)?.hold).not.toHaveProperty('wanted');
+    // A place frees: it is placed.
+    await go(b);
+    b.setHolders([9001]);
+    await b.finishAs(0, 'success');
+    b.advance(10 * MIN);
+    await b.svc.tick();
+    expect(b.svc.snapshot().queue.some((e) => e.pr === 20 && e.headSha === headOf(20))).toBe(true);
+  });
+
+  it.each(['full', 'write'] as const)('switch off: a front still admitting, refused for a full queue and not recorded (%s), stays admitting across a restart until recorded', async (how) => {
+    const prs = [...range(1, 10), 21];
+    const h = harness({ prs, controls: false });
+    await fillQueue(h, 1);
+    fs.writeFileSync(h.operatorPath, JSON.stringify({
+      v: 1, savedAt: T0, nextOrder: 2, overCap: [],
+      records: [{ pr: 21, front: { by: BY, reason: 'promised', at: T0, order: 1, admitting: true } }],
+    }));
+    const b = harness({ stateDir: h.stateDir, prs, controls: false });
+    b.views[21] = ready(21);
+    b.setHolders([9001]);
+    await b.svc.boot();
+    const spy = blockWaiting(b, how);
+    await ticks(b, OPERATOR_QUEUE_LIMITS.pendingRetries + 3);
+    spy.mockRestore();
+    expect(b.operatorFile().records[0].front).toMatchObject({ admitting: true });
+    expect(b.operatorFile().records[0].front).not.toHaveProperty('tries');
+    const c = harness({ stateDir: h.stateDir, prs, controls: false });
+    c.views[21] = ready(21);
+    c.setHolders([9001]);
+    await c.svc.boot();
+    await c.svc.tick();
+    expect(c.waitingFile().waiters.map((w) => w.pr)).toEqual([21]);
+    expect(c.operatorFile().records[0].front).not.toHaveProperty('admitting');
   });
 });

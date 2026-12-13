@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "normal-cli-boot-offline-npm",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-13T08:27:13.000Z",
+  "artifactPath": "upgrades/side-effects/normal-cli-boot-offline-npm.md",
+  "sideEffectsPath": "upgrades/side-effects/normal-cli-boot-offline-npm.md",
+  "artifactSha256": "bbdcddabf8b490fa95b3a7eac030b386deef88d20a64d459e43e97f2f6d6ac97",
+  "coveredFiles": [
+    "tests/e2e/conversation-graph-normal-cli-owned-boot.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "A narrow correction with a named, proven cause from a Studio main check; one non-author read.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "novel",
+    "closure": "n/a",
+    "reason": "a named race fixed at its source, with a regression test"
+  }
+}
