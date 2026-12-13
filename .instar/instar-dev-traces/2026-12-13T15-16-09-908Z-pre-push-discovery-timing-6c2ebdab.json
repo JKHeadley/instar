@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "pre-push-discovery-timing",
+  "sessionId": "aee46efe-1857-43c0-ad12-fe28313d16fc",
+  "timestamp": "2026-12-13T15:16:09.908Z",
+  "artifactPath": "upgrades/side-effects/pre-push-discovery-timing.md",
+  "artifactSha256": "92adadeeaafe9f9e91d63aea84c2287bd16d790c62075f12daa1e12e712ce168",
+  "coveredFiles": [
+    "docs/specs/pre-push-discovery-timing.eli16.md",
+    "scripts/lib/pre-push-scope.mjs",
+    "scripts/pre-push-smoke.mjs",
+    "tests/unit/scripts/pre-push-discovery-timing.test.ts",
+    "upgrades/next/pre-push-discovery-timing.md",
+    "upgrades/side-effects/pre-push-discovery-timing.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Independent review of the local rebuild for screening. No deployment or merge.",
+  "secondPass": true,
+  "reviewerConcurred": true
+}

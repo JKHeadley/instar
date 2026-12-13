@@ -94,12 +94,28 @@ describe.skipIf(!CLAUDE)(`fold-call isolation gate against the installed claude 
   const bodies: string[] = [];
   let baseUrl = '';
 
-  function run(args: string[], home: string, cwd: string, env: Record<string, string> = {}): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  /**
+   * Inputs whose check reads only their own marker file, never the shared capture server's
+   * counters or bodies. For these, today's launch (the POSITIVE control) may end as soon as the
+   * marker exists: the CLI otherwise retries the refused capture call with backoff until the 30 s
+   * timeout, which proves nothing more. env and claudeMd are judged from the capture server, where a
+   * request still in transit from a stopped launch could be counted in the next launch, so they
+   * always run their full window. No locked-down launch is ever stopped early.
+   */
+  const MARKER_ONLY_INPUTS: ReadonlySet<HomeSettingsInput> = new Set<HomeSettingsInput>(['hooks', 'apiKeyHelper', 'plugins']);
+
+  function run(args: string[], home: string, cwd: string, env: Record<string, string> = {}, marker?: string): Promise<{ code: number | null; stdout: string; stderr: string }> {
     return new Promise((resolve) => {
+      let poll: ReturnType<typeof setInterval> | null = null;
       const child = execFile(CLAUDE!, args, {
         cwd, timeout: 30_000, maxBuffer: 4 * 1024 * 1024,
         env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: fakeHome, CLAUDE_CONFIG_DIR: home, TERM: 'dumb', NO_COLOR: '1', ...env },
-      }, (err, stdout, stderr) => resolve({ code: err ? ((err as NodeJS.ErrnoException & { code?: number | string }).code as number | null) ?? 1 : 0, stdout: String(stdout), stderr: String(stderr) }));
+      }, (err, stdout, stderr) => {
+        // Resolves after the process has exited, so a stopped launch is gone before the next starts.
+        if (poll) clearInterval(poll);
+        resolve({ code: err ? ((err as NodeJS.ErrnoException & { code?: number | string }).code as number | null) ?? 1 : 0, stdout: String(stdout), stderr: String(stderr) });
+      });
+      if (marker) poll = setInterval(() => { if (fs.existsSync(marker)) { clearInterval(poll!); poll = null; child.kill('SIGTERM'); } }, 50);
       child.stdin?.end('Reply with exactly: OK');
     });
   }
@@ -130,7 +146,7 @@ describe.skipIf(!CLAUDE)(`fold-call isolation gate against the installed claude 
   const captureEnv = () => ({ ANTHROPIC_BASE_URL: baseUrl, ANTHROPIC_API_KEY: 'placeholder-not-a-key' });
 
   /** A throwaway home carrying exactly one input, plus a way to read whether it fired. */
-  function homeWith(input: HomeSettingsInput): { home: string; env: Record<string, string>; fired: () => boolean; reset: () => void } {
+  function homeWith(input: HomeSettingsInput): { home: string; env: Record<string, string>; marker?: string; fired: () => boolean; reset: () => void } {
     const home = fs.mkdtempSync(path.join(root, `${input}-`));
     const marker = path.join(home, 'fired');
     let settings: Record<string, unknown> = {};
@@ -173,6 +189,7 @@ describe.skipIf(!CLAUDE)(`fold-call isolation gate against the installed claude 
     };
     return {
       home, env, fired,
+      ...(MARKER_ONLY_INPUTS.has(input) ? { marker } : {}),
       reset: () => { start = { hits: serverHits, bodies: bodies.length }; SafeFsExecutor.safeRmSync(marker, { force: true, operation: 'tests/integration/foldCallIsolationGateHarness.ts:reset-marker' }); },
     };
   }
@@ -183,7 +200,8 @@ describe.skipIf(!CLAUDE)(`fold-call isolation gate against the installed claude 
       expect(UNPROVEN_HOME_INPUTS.has(input), `${input} has a positive control and must not be listed in UNPROVEN_HOME_INPUTS`).toBe(false);
       const h = homeWith(input);
       h.reset();
-      await run(todaysArgs(), h.home, path.join(root, 'cwd'), h.env);
+      // The positive control may end once its marker exists (marker-only inputs, see run); the locked-down launch below never does.
+      await run(todaysArgs(), h.home, path.join(root, 'cwd'), h.env, h.marker);
       // No positive control, no proof: the test fails rather than claim isolation it did not measure.
       expect(h.fired(), `positive control: ${input} in a home must take effect under --setting-sources user, or this gate cannot prove isolation`).toBe(true);
 

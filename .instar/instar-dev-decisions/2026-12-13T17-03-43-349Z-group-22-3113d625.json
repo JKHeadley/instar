@@ -1,0 +1,83 @@
+{
+  "ts": "2026-12-13T17:03:43.349Z",
+  "slug": "group-22-3113d625",
+  "headCommit": "3113d6259546ee64797d44df323e31b2c83af767",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 60,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/lib/pre-push-scope.mjs",
+      "scripts/pre-push-smoke.mjs"
+    ],
+    "addedLines": 57,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "carried from the members: fold-call-positive-early-stop, test harness only, no self-triggered action; pre-push-discovery-timing, discovery emits one local timing line per invocation and triggers no retry or additional test run."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Combined Group 22 tree: two separately reviewed members on main 3113d625, each retaining its own records and reviews.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-13T17-02-40-000Z-group-22-3113d625-b313f1f8.json",
+      "hash": "a50ed6d18af5c6be0484a42c76f51cafd120b6c2",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-22-3113d625.md",
+      "hash": "181695415f04cfd3669d7385bb23ca62924bf42e",
+      "stagedHash": "181695415f04cfd3669d7385bb23ca62924bf42e"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 31
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 58
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 395
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/lib/pre-push-scope.mjs",
+        "added": 36,
+        "deleted": 0,
+        "baseBlob": "c4011442ef3238a7d654c301e2ab2d21dbccacce",
+        "stagedBlob": "68d8f6d10165000e140f30464ecfcc7928a14177"
+      },
+      {
+        "path": "scripts/pre-push-smoke.mjs",
+        "added": 21,
+        "deleted": 3,
+        "baseBlob": "f37b7d0bdff1e2f27329758eb24608d396a3ff71",
+        "stagedBlob": "2a1aaad9070c5112642df5e9ea15acad09dfd78e"
+      }
+    ]
+  }
+}

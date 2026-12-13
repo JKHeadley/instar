@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "fold-call-positive-early-stop",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-13T15:56:43.000Z",
+  "artifactPath": "upgrades/side-effects/fold-call-positive-early-stop.md",
+  "sideEffectsPath": "upgrades/side-effects/fold-call-positive-early-stop.md",
+  "artifactSha256": "85edc074b15c3e7fb91b575fb8f4406ed3efcf76c0e357e4bd8e49174cc6ca8e",
+  "coveredFiles": [
+    "tests/integration/foldCallIsolationGateHarness.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test harness only, no shipped source changes: marker-only positive controls end their CLI launch once the marker exists; negatives and capture-server inputs unchanged.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "test harness only; no src change and no self-triggered action"
+  }
+}

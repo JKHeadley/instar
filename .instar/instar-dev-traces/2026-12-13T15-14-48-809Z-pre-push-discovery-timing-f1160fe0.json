@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "pre-push-discovery-timing",
+  "sessionId": "e8a4eb9e-517c-4f84-bc86-5246be2b1f4f",
+  "timestamp": "2026-12-13T15:14:48.809Z",
+  "artifactPath": "upgrades/side-effects/pre-push-discovery-timing.md",
+  "artifactSha256": "92adadeeaafe9f9e91d63aea84c2287bd16d790c62075f12daa1e12e712ce168",
+  "coveredFiles": [
+    "docs/specs/pre-push-discovery-timing.eli16.md",
+    "scripts/lib/pre-push-scope.mjs",
+    "scripts/pre-push-smoke.mjs",
+    "tests/unit/scripts/pre-push-discovery-timing.test.ts",
+    "upgrades/next/pre-push-discovery-timing.md",
+    "upgrades/side-effects/pre-push-discovery-timing.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Measurement only: one added stdout line in the local pre-push smoke hook; no selection, cap, exit code or gate decision changes. Rebuild of #3957 measurement part for screening; no deployment or merge.",
+  "eli16Path": "docs/specs/pre-push-discovery-timing.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/pre-push-discovery-timing.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}
