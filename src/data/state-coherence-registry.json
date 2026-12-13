@@ -1218,6 +1218,42 @@
       }
     },
     {
+      "category": "audit-signin-profile-automation",
+      "description": "Sign-in profile guard record: one line per automated launch of a registered browser profile (time, tool, profile id, owner kind, origins, a 16-hex digest of the command, the decision). Never the command text, account identities or credentials.",
+      "scope": "machine-local",
+      "freshness": "n/a",
+      "conflictShape": "append-only",
+      "transport": "none",
+      "paths": [
+        "logs/signin-profile-automation.jsonl"
+      ],
+      "grandfathered": false,
+      "retention": {
+        "class": "A",
+        "access": "streamed",
+        "maxBytes": 8388608,
+        "keepSegments": 4
+      }
+    },
+    {
+      "category": "audit-hook-errors",
+      "description": "Hook error log: a hook that could not write its own record appends the failure here (hook name, kind, error message, the record it meant to write) so the failure is loud without blocking the tool call. No credentials.",
+      "scope": "machine-local",
+      "freshness": "n/a",
+      "conflictShape": "append-only",
+      "transport": "none",
+      "paths": [
+        "logs/hook-errors.jsonl"
+      ],
+      "grandfathered": false,
+      "retention": {
+        "class": "A",
+        "access": "streamed",
+        "maxBytes": 8388608,
+        "keepSegments": 4
+      }
+    },
+    {
       "category": "audit-autonomous-throughput-floor",
       "description": "Pull-only autonomous throughput observation audit stream. Append-only per-machine; records measurement and breaker outcomes but carries no actuation authority.",
       "scope": "machine-local",

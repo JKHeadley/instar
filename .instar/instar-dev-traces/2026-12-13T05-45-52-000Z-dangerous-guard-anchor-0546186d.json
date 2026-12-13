@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "dangerous-guard-anchor",
+  "sessionId": "84da7f2f-8a29-4be5-ba1e-a671c679ac01",
+  "timestamp": "2026-12-13T05:45:52.000Z",
+  "artifactPath": "upgrades/side-effects/dangerous-guard-anchor.md",
+  "artifactSha256": "f0e76f3a1c2e7e41ef0d111ae7d3771bec34bc5121382a042d4c8c249658313a",
+  "coveredFiles": [
+    "src/commands/init.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/dangerousCommandAnchor.ts",
+    "src/templates/hooks/dangerous-command-guard.sh",
+    "tests/e2e/sql-command-context-update-lifecycle.test.ts",
+    "tests/unit/dangerous-command-guard-anchor.test.ts",
+    "upgrades/next/dangerous-guard-anchor.md",
+    "upgrades/side-effects/dangerous-guard-anchor.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Dangerous-command guard checks that a pattern sits where the shell runs it and logs every refusal; re-pinned onto current main unchanged",
+  "sideEffectsPath": "upgrades/side-effects/dangerous-guard-anchor.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "eli16Path": "upgrades/next/dangerous-guard-anchor.md"
+}

@@ -1,4 +1,3 @@
-import { isSigninProfile } from './SigninProfileGuard.js';
 /**
  * Dynamic MCP config — the pure core of the on-demand MCP-server lifecycle.
  *
@@ -46,9 +45,9 @@ export function readManagedTelegramUserDataDirs(projectDir: string): string[] {
   return registry.profiles.flatMap(value => {
     if (!value || typeof value !== 'object') throw new Error('managed-telegram-registry-unreadable');
     const profile = value as { executionOwner?: unknown; userDataDir?: unknown; windowsUserDataDir?: string; accounts?: Array<{ service: string }> };
-    if (isSigninProfile(profile)) return profile.userDataDir === null
-      ? [DEFAULT_SIGNIN_PROFILE]
-      : [profile.userDataDir, profile.windowsUserDataDir].filter((dir): dir is string => typeof dir === 'string');
+    // Sign-in profiles are no longer protected here: the agent has full access on its own machines and
+    // accounts unless an action costs money (owner decision, 11 Dec 2026). Only the server-owned
+    // Telegram submission profile stays private to its broker.
     if (profile.executionOwner !== 'telegram-origin-broker') return [];
     if (typeof profile.userDataDir !== 'string' || !path.isAbsolute(profile.userDataDir)) throw new Error('managed-telegram-registry-unreadable');
     return [profile.userDataDir];

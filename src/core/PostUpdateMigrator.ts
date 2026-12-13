@@ -1,9 +1,11 @@
 import { isActionableApproval } from './trustJourney/approvalPresentation.js';
+import { addAgentSpeedDeadlines } from '../scaffold/agentSpeedDeadlines.js';
 import { installedSafeMergePath } from './installedSafeMerge.js';
 import { EXACT_READ_TOOL_NAMES } from '../data/effect-kinds.js';
 import { PR_DESCRIPTION_GUARD } from './prDescriptionGuard.js';
 import { migratePrDescriptionGuardEnforcement } from './trustJourney/prDescriptionReadiness.js';
 import { SQL_COMMAND_CONTEXT_CHECK } from './sqlCommandContext.js';
+import { DANGEROUS_COMMAND_ANCHOR_CHECK } from './dangerousCommandAnchor.js';
 import { ANTIGRAVITY_CLI_FRAMEWORK, type AntigravityCliFramework } from './frameworkFacts.js';
 // Governed by (docs/STANDARDS-REGISTRY.md cites this file as enforcement of):
 //   *Avoid TCC-Protected Directories — No Agent State Under ~/Documents on macOS*
@@ -3458,6 +3460,7 @@ export class PostUpdateMigrator {
     this.migrateClaudeMd(result);
     this.migrateSafetyContext(result);
     this.migrateAgentMdReportDelivery(result);
+    this.migrateFrameworkShadowDeadlines(result);
     this.migrateFrameworkShadowCapabilities(result);
     // Runs after the shadow mirror and after migrateClaudeMd's
     // autoResumeStalePause / autoHealStaleHostLock sniff steps (both above).
@@ -10691,6 +10694,13 @@ setTimeout(() => process.exit(0), 2000);
     let content = migrateConversationSearchGuidance(heldFeatureNotes.text);
     let patched = content !== heldFeatureNotes.text;
     if (patched) result.upgraded.push('CLAUDE.md: replaced legacy memory search pointers with conversation search');
+    // Keep the legacy file as a prefix if appending would leave the heading inside a fence.
+    const withDeadlines = addAgentSpeedDeadlines(content, { appendOnly: true });
+    if (withDeadlines !== content) {
+      content = withDeadlines;
+      patched = true;
+      result.upgraded.push('CLAUDE.md: added Agent-speed deadlines guidance');
+    }
     // Gravity well "Someone Else's Work" (topic 10000002523): a deferral dressed
     // as a scope fact. Inserted after the "Ask Permission" trap when that
     // paragraph is present, else appended to the end of the file.
@@ -18276,6 +18286,23 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
     return { content, patched };
   }
 
+  private migrateFrameworkShadowDeadlines(result: MigrationResult): void {
+    for (const name of ['AGENTS.md', 'GEMINI.md']) {
+      const file = path.join(this.config.projectDir, name);
+      if (!fs.existsSync(file)) continue;
+      try {
+        const current = fs.readFileSync(file, 'utf-8');
+        const next = addAgentSpeedDeadlines(current);
+        if (next !== current) {
+          fs.writeFileSync(file, next);
+          result.upgraded.push(`${name}: added Agent-speed deadlines guidance`);
+        }
+      } catch (err) {
+        result.errors.push(`${name} deadline guidance: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+  }
+
   /**
    * Mirror capability-instruction sections from the freshly-patched CLAUDE.md
    * into any non-Claude framework shadows (AGENTS.md, GEMINI.md) that exist
@@ -22782,6 +22809,7 @@ if [ -f "$INSTAR_DIR/config.json" ]; then
   SAFETY_LEVEL=$(python3 -c "import json; print(json.load(open('$INSTAR_DIR/config.json')).get('safety', {}).get('level', 1))" 2>/dev/null || echo "1")
 fi
 
+${DANGEROUS_COMMAND_ANCHOR_CHECK}
 # ALWAYS blocked (catastrophic, irreversible). The database-schema destruction rules match the
 # setup template (src/templates/hooks/dangerous-command-guard.sh); a parity test keeps them in step.
 # -e: a pattern that starts with "-" is a pattern, not a grep option.
@@ -22789,6 +22817,10 @@ fi
 # updated agents have long run without them and routine sqlite maintenance would start blocking (SEC-043).
 for pattern in "rm -rf /" "rm -rf ~" "> /dev/sda" "mkfs\\." "dd if=" ":(){:|:&};:" "--accept-data-loss" "prisma migrate reset" "instar[^ ]* nuke" "cli.js nuke"; do
   if echo "$INPUT" | grep -qi -e "$pattern"; then
+    # Only inside text that is data (a message, a heredoc body, a search): not a command.
+    guard_anchor_verdict "$pattern" >/dev/null 2>&1
+    if [ "$?" -eq 0 ]; then continue; fi
+    guard_log_refusal "$pattern"
     echo "BLOCKED: Catastrophic command detected: $pattern" >&2
     echo "This command is always refused. There is no approval for it, and no one is asked to run it. Stop and say plainly what you were trying to do." >&2
     exit 2
@@ -22800,6 +22832,7 @@ done
 # (argv-token incident, 2026-11-17). Read the secret inside the command instead; the shell expands it
 # and it never reaches the command line. Always blocked, regardless of safety level.
 if echo "$INPUT" | grep -qE -e '(gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60,}|sk-ant-[A-Za-z0-9_-]{20,}|xox[abprs]-[0-9A-Za-z-]{20,}|[0-9]{8,10}:AA[A-Za-z0-9_-]{33})'; then
+  guard_log_refusal "literal-credential"
   echo 'BLOCKED: this command carries a literal credential (a token, an API key or a bot token).' >&2
   echo 'A command line is visible to every process on this machine while it runs. Read the secret inside the command instead, for example GH_TOKEN="$(gh auth token)" or "$(node .instar/scripts/secret-get.mjs NAME)". To write a file that holds a fixture, use the Write tool.' >&2
   exit 2
@@ -22853,10 +22886,14 @@ fi
 # Risky commands — behavior depends on safety level
 for pattern in "rm -rf \\." "git push --force" "git push -f" "git reset --hard" "git clean -fd" "git +([^|;&]* +)?reset +([^|;&]* +)?--hard" "git +([^|;&]* +)?clean +([^|;&]* +)?(-[a-zA-Z]*f|--force)" "git +([^|;&]* +)?push +([^|;&]* +)?(--force|-f)([^a-zA-Z0-9-]|$)" "prisma db push" "prisma migrate deploy"; do
   if echo "$INPUT" | grep -qiE -e "$pattern"; then
+    # Only inside text that is data (a message, a heredoc body, a search): not a command.
+    guard_anchor_verdict "$pattern" >/dev/null 2>&1
+    if [ "$?" -eq 0 ]; then continue; fi
     if [ "$FORCE_WITH_LEASE_OWN_BRANCH" -eq 1 ] && echo "$pattern" | grep -qiE 'git push (--force|-f)'; then
       continue
     fi
     if [ "$SAFETY_LEVEL" -eq 1 ]; then
+      guard_log_refusal "$pattern"
       echo "BLOCKED: Potentially destructive command detected: $pattern" >&2
       echo "No reply lifts this block: a yes from the user will not let this command run." >&2
       echo "Do not reach the same effect another way (a different command, a script or file, splitting it up, changing the safety level, or editing this guard). Use only a route that destroys nothing; if there is none, stop and tell the user plainly what is blocked and why — never ask them to run it themselves." >&2
@@ -22891,6 +22928,7 @@ for sql_spec in \\
     fi
     if [ "\$SQL_LITERAL_DATA" = "1" ]; then continue; fi
     if [ "\$SAFETY_LEVEL" -eq 1 ]; then
+      guard_log_refusal "\$pattern"
       echo "BLOCKED: Potentially destructive command detected: \$pattern" >&2
       echo "No reply lifts this block: a yes from the user will not let this command run." >&2
       echo "Do not reach the same effect another way (a different command, a script or file, splitting it up, changing the safety level, or editing this guard). Use only a route that destroys nothing; if there is none, stop and tell the user plainly what is blocked and why — never ask them to run it themselves." >&2

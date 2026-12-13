@@ -149,7 +149,9 @@ export function checkAlignmentMapCounts(mapText, registryText) {
     let partial = 0;
     for (let i = purposeHead + 2; i < lines.length && lines[i].startsWith('|'); i++) {
       const status = lines[i].split('|').map((c) => c.trim())[2];
-      if (status === '2.0-only') only += 1;
+      // A row cut short (fewer than three cells) is reported, not left to throw on the next line.
+      if (status === undefined) problems.push(`purpose-rule table line ${i + 1} has no Status cell`);
+      else if (status === '2.0-only') only += 1;
       else if (status.startsWith('partial')) partial += 1;
     }
     if (Number(purpose[1]) !== only) problems.push(`Map result says ${purpose[1]} purpose rules 2.0-only; the purpose-rule table has ${only} rows with Status 2.0-only`);

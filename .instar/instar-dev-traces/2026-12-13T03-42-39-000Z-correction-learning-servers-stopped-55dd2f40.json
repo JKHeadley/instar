@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "correction-learning-servers-stopped",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-13T03:42:39.000Z",
+  "artifactPath": "upgrades/side-effects/correction-learning-servers-stopped.md",
+  "sideEffectsPath": "upgrades/side-effects/correction-learning-servers-stopped.md",
+  "artifactSha256": "e08ed340d5e68ac1368c9d76359618e17e9bfb310b49dcfa0653add1b44f3ccf",
+  "coveredFiles": [
+    "tests/e2e/correction-learning-lifecycle.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test-only: the correction-learning e2e file stops its five AgentServers before removing their folders.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "novel",
+    "closure": "n/a",
+    "reason": "test teardown order; no loop or self-triggered action"
+  }
+}

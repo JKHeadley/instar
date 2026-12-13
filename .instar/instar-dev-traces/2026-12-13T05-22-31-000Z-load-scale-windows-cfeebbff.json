@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "load-scale-windows",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-13T05:22:31.000Z",
+  "artifactPath": "upgrades/side-effects/load-scale-windows.md",
+  "sideEffectsPath": "upgrades/side-effects/load-scale-windows.md",
+  "artifactSha256": "994b73d1c3e3d7e837d67ade475fdc4ebbddc726448342bdae5ec73b8a7120b8",
+  "coveredFiles": [
+    "tests/e2e/nuke-c-min.test.ts",
+    "tests/e2e/presence-proxy.test.ts",
+    "tests/e2e/realtime-lifecycle.test.ts",
+    "tests/integration/telegram-origin-worker-recovery.test.ts",
+    "tests/unit/telegram-origin/detector-canary-cleanup.test.ts",
+    "tests/unit/test-fixed-wait-ratchet.baseline.json"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Test-only: five tests stretch their own time windows with the existing load scale; no product code.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "novel",
+    "closure": "n/a",
+    "reason": "test-only timing change; no loop and no self-triggered action"
+  }
+}

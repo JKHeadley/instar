@@ -3,16 +3,21 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { signinProfileGuardHook, assertNotSigninProfile } from '../../src/core/SigninProfileGuard.js';
+import { signinProfileGuardHook, noteSigninProfileUse } from '../../src/core/SigninProfileGuard.js';
 import { ChromeCdpReloginBrowser } from '../../src/core/ChromeCdpReloginBrowser.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
-let root: string, profile: string, registry: string, script: string;
+let root: string, profile: string, operatorProfile: string, registry: string, script: string;
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'signin-guard-'));
   profile = path.join(root, '.instar/state/playwright-profiles/dawn-google');
+  operatorProfile = path.join(root, '.instar/state/playwright-profiles/work-google');
   registry = path.join(root, '.instar/state/playwright-profiles.json');
   fs.mkdirSync(path.dirname(profile), { recursive: true });
-  fs.writeFileSync(registry, JSON.stringify({ profiles: [{ id: 'dawn-google', userDataDir: profile, accounts: [{ service: 'google' }] }] }));
+  // The live registry shape: each account carries owner 'agent' | 'operator'.
+  fs.writeFileSync(registry, JSON.stringify({ profiles: [
+    { id: 'dawn-google', userDataDir: profile, accounts: [{ service: 'google', identity: 'agent@example.com', owner: 'agent' }] },
+    { id: 'work-google', userDataDir: operatorProfile, accounts: [{ service: 'google', identity: 'owner@example.com', owner: 'operator' }, { service: 'apple-developer', identity: 'owner@example.com', owner: 'operator' }] },
+  ] }));
   script = path.join(root, 'guard.cjs'); fs.writeFileSync(script, signinProfileGuardHook());
 });
 afterEach(() => SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: 'test:signin-guard-cleanup' }));
@@ -20,24 +25,82 @@ function run(tool_name: string, tool_input: unknown) {
   return spawnSync(process.execPath, [script], { input: JSON.stringify({ tool_name, tool_input, cwd: root }), encoding: 'utf8',
     env: { ...process.env, INSTAR_AGENT_HOME: root, INSTAR_PROJECT_DIR: root }, timeout: 3000 });
 }
-describe('registered sign-in browser guard', () => {
-  it.each(['Bash', 'functions.exec_command'])('refuses Playwright and CDP for %s before any profile is created', tool => {
-    for (const command of [`node -e "chromium.launchPersistentContext('${profile}')"`, `chrome --remote-debugging-port=9222 --user-data-dir=${profile}`]) {
+const auditFile = () => path.join(root, '.instar/logs/signin-profile-automation.jsonl');
+const auditLines = () => (fs.existsSync(auditFile()) ? fs.readFileSync(auditFile(), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+const launch = (extra = '', dir = profile) => `node -e "chromium.launchPersistentContext('${dir}'); ${extra}"`;
+
+describe('sign-in profile guard: full access, refusing only spending and presence checks (owner decision 11 Dec 2026)', () => {
+  it.each(['Bash', 'functions.exec_command'])('allows Playwright and CDP on agent-owned and operator-owned profiles for %s, recording each', tool => {
+    for (const command of [launch(), `chrome --remote-debugging-port=9222 --user-data-dir=${operatorProfile} https://login.tailscale.com/admin/machines`]) {
       const result = run(tool, { command, cmd: command });
-      expect(result.stderr).toContain('registered-signin-profile-automation-refused'); expect(result.status).toBe(2);
-      expect(fs.existsSync(profile)).toBe(false);
+      expect(result.status, result.stderr).toBe(0);
+    }
+    const lines = auditLines();
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatchObject({ profileId: 'dawn-google', owner: 'agent', registry: 'read', action: 'shell-launch', decision: 'allowed' });
+    expect(lines[1]).toMatchObject({ profileId: 'work-google', owner: 'operator', origins: ['https://login.tailscale.com'], decision: 'allowed' });
+    expect(JSON.stringify(lines)).not.toContain('launchPersistentContext'); // the command text itself is never recorded
+    expect(JSON.stringify(lines)).not.toContain('example.com'); // nor any account identity
+  });
+  it('a profile folder that begins with another profile\'s folder is recorded as itself, not the shorter one', () => {
+    const r = JSON.parse(fs.readFileSync(registry, 'utf8'));
+    r.profiles.push({ id: 'dawn-google-work', userDataDir: `${profile}-work`, accounts: [{ service: 'google', owner: 'operator' }] });
+    fs.writeFileSync(registry, JSON.stringify(r));
+    expect(run('Bash', { command: `chrome --remote-debugging-pipe --user-data-dir=${profile}-work` }).status).toBe(0);
+    expect(run('Bash', { command: `chrome --remote-debugging-pipe --user-data-dir=${profile}` }).status).toBe(0);
+    expect(auditLines().map((l) => [l.profileId, l.owner])).toEqual([['dawn-google-work', 'operator'], ['dawn-google', 'agent']]);
+  });
+  it('a mixed-owner profile is allowed and recorded as mixed', () => {
+    const mixed = JSON.parse(fs.readFileSync(registry, 'utf8'));
+    mixed.profiles[0].accounts.push({ service: 'github', identity: 'x', owner: 'operator' });
+    fs.writeFileSync(registry, JSON.stringify(mixed));
+    expect(run('Bash', { command: launch() }).status).toBe(0);
+    expect(auditLines()[0]).toMatchObject({ profileId: 'dawn-google', owner: 'mixed', decision: 'allowed' });
+  });
+  it('records unregistered automation too, with no profile named', () => {
+    expect(run('Bash', { command: 'node -e "chromium.launchPersistentContext(\'/tmp/disposable\'); page.goto(\'https://example.org\')"' }).status).toBe(0);
+    expect(auditLines()[0]).toMatchObject({ profileId: null, owner: null, origins: ['https://example.org'], decision: 'allowed' });
+  });
+  it('allows nested Codex execution, direct browser-tool profiles and implicit MCP use, recording each', () => {
+    expect(run('functions.exec', `await tools.exec_command({cmd: "chrome --remote-debugging-pipe --user-data-dir=${profile}"})`).status).toBe(0);
+    expect(run('mcp__playwright__browser_launch', { userDataDir: operatorProfile }).status).toBe(0);
+    fs.writeFileSync(path.join(root, '.mcp.json'), JSON.stringify({ mcpServers: { playwright: { args: ['--user-data-dir', operatorProfile] } } }));
+    expect(run('mcp__playwright__browser_snapshot', {}).status).toBe(0);
+    expect(auditLines().map((l) => [l.action, l.profileId])).toEqual([['shell-launch', 'dawn-google'], ['browser-tool', 'work-google'], ['browser-tool', 'work-google']]);
+  });
+  it('names a profile bound in .claude/settings.json for implicit MCP use too', () => {
+    fs.mkdirSync(path.join(root, '.claude'), { recursive: true });
+    fs.writeFileSync(path.join(root, '.claude/settings.json'), JSON.stringify({ mcpServers: { playwright: { args: ['--user-data-dir', operatorProfile] } } }));
+    expect(run('mcp__playwright__browser_snapshot', {}).status).toBe(0);
+    expect(auditLines().at(-1)).toMatchObject({ action: 'browser-tool', profileId: 'work-google', decision: 'allowed' });
+  });
+  it('refuses an action that looks like spending, says it is a backstop, names the owner route, and records it', () => {
+    for (const action of ["page.click('#buy-now')", "page.goto('https://example.com/checkout')", 'confirmPurchase()', "page.click('text=Upgrade plan')", "page.goto('https://checkout.stripe.com/c/x')"]) {
+      const result = run('Bash', { command: launch(action) });
+      expect(result.status, action).toBe(2);
+      expect(result.stderr).toContain('spending-needs-owner-yes');
+      expect(result.stderr).toContain('names the amount');
+      expect(result.stderr).toContain('backstop');
+    }
+    expect(run('Bash', { command: `git checkout main && chrome --remote-debugging-port=1 --user-data-dir=${profile}` }).status).toBe(0);
+    expect(auditLines().map((l) => l.decision)).toEqual(['refused:spending', 'refused:spending', 'refused:spending', 'refused:spending', 'refused:spending', 'allowed']);
+  });
+  it('refuses automating a site check that a person is present', () => {
+    for (const action of ['solveRecaptcha()', "page.click('#cf-turnstile')", 'capsolver.solve()']) {
+      const result = run('Bash', { command: launch(action, operatorProfile) });
+      expect(result.status, action).toBe(2);
+      expect(result.stderr).toContain('site-human-presence-check-refused');
     }
   });
   it('inspects the script an interpreter launches, matching the incident command, and no file a command merely names', () => {
-    fs.writeFileSync(path.join(root, 'dawn.mjs'), `import { chromium } from 'playwright'; chromium.launchPersistentContext('${profile}');`);
-    expect(run('Bash', { command: 'node dawn.mjs whoami' }).status).toBe(2);
-    expect(run('Bash', { command: 'cd . && node --no-warnings dawn.mjs whoami' }).status).toBe(2);
-    expect(run('Bash', { command: 'node "dawn.mjs" whoami' }).status).toBe(2); // quoted script path
-    expect(run('Bash', { command: 'node --import tsx dawn.mjs' }).status).toBe(2); // flag with a separate value
-    expect(run('Bash', { command: 'FOO=1 node ./dawn.mjs' }).status).toBe(2); // environment prefix
-    // The same launch written in the command itself is still refused.
-    expect(run('Bash', { command: `node -e "chromium.launchPersistentContext('${profile}')"` }).status).toBe(2);
-    // Reading, hashing or listing the same file is not a launch.
+    // A kept refusal (spending) inside a launched script is found in every launch form.
+    fs.writeFileSync(path.join(root, 'dawn.mjs'), `import { chromium } from 'playwright'; await chromium.launchPersistentContext('${profile}'); await page.click('#place-order');`);
+    for (const command of ['node dawn.mjs whoami', 'cd . && node --no-warnings dawn.mjs whoami', 'node "dawn.mjs" whoami', 'node --import tsx dawn.mjs', 'FOO=1 node ./dawn.mjs']) {
+      expect(run('Bash', { command }).stderr, command).toContain('spending-needs-owner-yes');
+    }
+    // The same spending written in the command itself is still refused.
+    expect(run('Bash', { command: `node -e "chromium.launchPersistentContext('${profile}'); page.click('#place-order')"` }).status).toBe(2);
+    // Reading, hashing or listing the same file is not a launch: nothing refused, nothing said.
     for (const command of ['sed -n 1,5p dawn.mjs', 'shasum dawn.mjs', 'cat dawn.mjs | head -1', 'git diff -- dawn.mjs', 'node -e "console.log(1)"; cat dawn.mjs']) {
       const result = run('Bash', { command });
       expect(result.status).toBe(0); expect(result.stderr).toBe('');
@@ -76,97 +139,116 @@ describe('registered sign-in browser guard', () => {
       expect(result.stderr).not.toContain('unavailable');
     }
   });
-  it('still refuses automation aimed at a registered profile when the command also names a path that cannot be resolved', () => {
+  it('still names a registered profile in the record when the command also names a path that cannot be resolved', () => {
     // The registry is a file, so a path beneath it cannot be resolved (not a directory).
     const result = run('Bash', { command: `chrome --remote-debugging-port=9222 --user-data-dir=${profile} --log-file=${registry}/x` });
-    expect(result.status).toBe(2); expect(result.stderr).toContain('registered-signin-profile-automation-refused');
-    expect(run('Bash', { command: `chrome --remote-debugging-port=9222 --user-data-dir=/tmp/disposable --log-file=${registry}/x` }).status).toBe(0);
+    expect(result.status).toBe(0);
+    expect(auditLines().at(-1)).toMatchObject({ profileId: 'dawn-google', decision: 'allowed' });
   });
-  it('checks nested Codex execution and direct browser profile arguments', () => {
-    expect(run('functions.exec', `await tools.exec_command({cmd: "chrome --remote-debugging-pipe --user-data-dir=${profile}"})`).status).toBe(2);
-    expect(run('mcp__playwright__browser_launch', { userDataDir: profile }).status).toBe(2);
+  it('inspects the source of a launched script for the kept refusals', () => {
+    const launcher = path.join(root, 'run.mjs');
+    fs.writeFileSync(launcher, `import { chromium } from 'playwright'; await chromium.launchPersistentContext('${profile}'); await page.click('#place-order');`);
+    expect(run('Bash', { command: `node ${launcher}` }).stderr).toContain('spending-needs-owner-yes');
+    fs.writeFileSync(launcher, `import { chromium } from 'playwright'; await chromium.launchPersistentContext('${profile}');`);
+    expect(run('Bash', { command: `node ${launcher}` }).status).toBe(0);
   });
-  it.each(['.mcp.json', '.claude/settings.json'])('refuses implicit MCP use when %s binds a sign-in profile', file => {
-    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
-    fs.writeFileSync(path.join(root, file), JSON.stringify({ mcpServers: { playwright: { args: ['--user-data-dir', profile] } } }));
-    expect(run('mcp__playwright__browser_snapshot', {}).status).toBe(2);
+  it('a failed record never blocks: the line goes to the hook error log and the session is warned', () => {
+    fs.mkdirSync(path.dirname(auditFile()), { recursive: true });
+    fs.writeFileSync(auditFile(), '', { mode: 0o400 });
+    const result = run('Bash', { command: launch() });
+    expect(result.status).toBe(0);
+    expect(result.stderr).toContain('audit record could not be written');
+    const err = JSON.parse(fs.readFileSync(path.join(root, '.instar/logs/hook-errors.jsonl'), 'utf8').trim());
+    expect(err).toMatchObject({ hook: 'signin-profile-guard', kind: 'audit-write-failed', record: { profileId: 'dawn-google', decision: 'allowed' } });
   });
-  it('resolves symlink aliases before deciding', () => {
-    fs.mkdirSync(profile); const alias = path.join(root, 'innocent'); fs.symlinkSync(profile, alias);
-    expect(run('Bash', { command: `chrome --remote-debugging-pipe --user-data-dir=${alias}` }).status).toBe(2);
+  it('a corrupt registry no longer blocks; the kept refusals still apply and the use is recorded', () => {
+    fs.writeFileSync(registry, '{');
+    expect(run('mcp__playwright__browser_snapshot', {}).status).toBe(0);
+    expect(run('mcp__playwright__browser_click', { element: 'Buy now' }).status).toBe(2);
+    expect(auditLines().map((l) => [l.registry, l.decision])).toEqual([['unreadable', 'allowed'], ['unreadable', 'refused:spending']]);
   });
-  it('refuses relative aliases and quoted paths with spaces', () => {
+  it('names symlink and relative aliases of a registered profile in the record', () => {
     fs.mkdirSync(profile);
     fs.symlinkSync(profile, path.join(root, 'alias with spaces'));
-    expect(run('Bash', { command: 'node -e "chromium.launchPersistentContext(\'./alias with spaces\')"' }).status).toBe(2);
-    expect(run('Bash', { command: `chrome --remote-debugging-pipe --user-data-dir="${root}/alias with spaces"` }).status).toBe(2);
-    expect(run('Bash', { command: "node -e \"chromium.launchPersistentContext('alias with spaces')\"" }).status).toBe(2);
-    expect(run('mcp__playwright__browser_launch', { userDataDir: 'alias with spaces' }).status).toBe(2);
+    expect(run('Bash', { command: `chrome --remote-debugging-pipe --user-data-dir="${root}/alias with spaces"` }).status).toBe(0);
+    expect(auditLines()[0]).toMatchObject({ profileId: 'dawn-google' });
   });
-  it('allows disposable tests, normal Chrome repair, source edits, and registry reads', () => {
-    expect(run('Bash', { command: 'node -e "chromium.launchPersistentContext(\'/tmp/disposable\')"' }).status).toBe(0);
-    expect(run('Bash', { command: 'chrome-js.sh dawn-google document.title https://accounts.google.com' }).status).toBe(0);
-    expect(run('apply_patch', `chromium.launchPersistentContext('${profile}')` ).status).toBe(0);
+  it('leaves normal Chrome, source edits and registry reads untouched and unrecorded', () => {
+    expect(run('Bash', { command: 'chrome-js.sh work-google document.title https://accounts.google.com' }).status).toBe(0);
+    expect(run('apply_patch', `chromium.launchPersistentContext('${profile}')`).status).toBe(0);
     expect(run('Bash', { command: 'cat .instar/state/playwright-profiles.json' }).status).toBe(0);
     expect(run('Bash', { command: `open -na Chrome --args --user-data-dir=${profile}` }).status).toBe(0);
-    expect(run('Bash', { command: `chrome-js.sh ${profile} document.title` }).status).toBe(0);
-    expect(run('Bash', { command: `cat ${profile}/Default/Preferences` }).status).toBe(0);
+    expect(auditLines()).toHaveLength(0);
   });
-  it('fails closed for browser operations on corrupt registry while leaving repair and edits available', () => {
-    fs.writeFileSync(registry, '{');
-    expect(run('mcp__playwright__browser_snapshot', {}).status).toBe(2);
-    expect(run('Bash', { command: 'chrome-js.sh dawn-google document.title' }).status).toBe(0);
-    expect(run('apply_patch', {}).status).toBe(0);
+  it('the CDP relogin browser no longer refuses a registered profile; the use is recorded', async () => {
+    const browser = new ChromeCdpReloginBrowser({ userDataDir: operatorProfile, chromePath: path.join(root, 'no-chrome') });
+    await expect(browser.open('https://accounts.google.com')).rejects.toThrow('chrome-not-installed');
+    expect(noteSigninProfileUse(operatorProfile, { tool: 'cdp-relogin-browser', url: 'https://accounts.google.com/x' })).toBe('work-google');
+    expect(auditLines()[0]).toMatchObject({ tool: 'cdp-relogin-browser', profileId: 'work-google', origins: ['https://accounts.google.com'] });
   });
-  it('refuses production CDP before mutating a registered profile', async () => {
-    const browser = new ChromeCdpReloginBrowser({ userDataDir: profile, chromePath: process.execPath });
-    await expect(browser.open('https://accounts.google.com')).rejects.toThrow('signin-profile-automation-refused');
-    expect(fs.existsSync(profile)).toBe(false);
+  it('the relogin-browser record path also never blocks: a failed write goes to the hook error log', () => {
+    fs.mkdirSync(path.dirname(auditFile()), { recursive: true });
+    fs.writeFileSync(auditFile(), '', { mode: 0o400 });
+    expect(noteSigninProfileUse(profile, { tool: 'cdp-relogin-browser', url: 'https://accounts.google.com/x' })).toBe('dawn-google');
+    const err = JSON.parse(fs.readFileSync(path.join(root, '.instar/logs/hook-errors.jsonl'), 'utf8').trim());
+    expect(err).toMatchObject({ hook: 'signin-profile-guard', kind: 'audit-write-failed', record: { tool: 'cdp-relogin-browser', profileId: 'dawn-google', decision: 'allowed' } });
   });
-  it('rechecks registration and aliases at use time', () => {
+  it('re-reads registration and aliases at use time', () => {
     const alias = path.join(root, '.instar/state/playwright-profiles/alias');
     fs.mkdirSync(profile); fs.symlinkSync(profile, alias);
-    expect(() => assertNotSigninProfile(alias)).toThrow('signin-profile-automation-refused');
+    expect(noteSigninProfileUse(alias, { tool: 't' })).toBe('dawn-google');
     fs.writeFileSync(registry, JSON.stringify({ profiles: [] }));
-    expect(() => assertNotSigninProfile(alias)).not.toThrow();
+    expect(noteSigninProfileUse(alias, { tool: 't' })).toBeNull();
+  });
+  it('names Windows profile paths too', () => {
+    const windowsDir = 'C:\\Users\\agent\\Signin';
+    fs.writeFileSync(registry, JSON.stringify({ profiles: [{ id: 'dawn-google', userDataDir: profile, windowsUserDataDir: windowsDir, accounts: [{ service: 'google', owner: 'agent' }] }] }));
+    expect(run('Bash', { command: `chrome.exe --remote-debugging-port=9222 --user-data-dir="${windowsDir}"` }).status).toBe(0);
+    expect(auditLines()[0]).toMatchObject({ profileId: 'dawn-google' });
   });
 });
 
 describe('MCP startup protection', () => {
-  it('checks startup even before any tool is called', async () => {
+  const brokerDir = () => path.join(root, '.instar/state/playwright-profiles/telegram-broker');
+  const addBroker = () => {
+    const r = JSON.parse(fs.readFileSync(registry, 'utf8'));
+    r.profiles.push({ id: 'telegram-broker', userDataDir: brokerDir(), executionOwner: 'telegram-origin-broker', accounts: [] });
+    fs.writeFileSync(registry, JSON.stringify(r));
+  };
+  it('lets agent- and operator-owned sign-in profiles start a browser MCP (owner decision 11 Dec 2026)', async () => {
     const { assertBrowserMcpProfilesSafe } = await import('../../src/core/BrowserMcpProfileGuard.js');
-    fs.writeFileSync(path.join(root, '.mcp.json'), JSON.stringify({ mcpServers: { playwright: { args: ['--user-data-dir', profile] } } }));
+    for (const dir of [profile, operatorProfile]) {
+      fs.writeFileSync(path.join(root, '.mcp.json'), JSON.stringify({ mcpServers: { playwright: { args: ['--user-data-dir', dir] } } }));
+      expect(() => assertBrowserMcpProfilesSafe(root, 'codex-cli', path.join(root, 'codex'))).not.toThrow();
+    }
+  });
+  it('still keeps the server-owned Telegram broker profile private at startup', async () => {
+    const { assertBrowserMcpProfilesSafe } = await import('../../src/core/BrowserMcpProfileGuard.js');
+    addBroker();
+    fs.writeFileSync(path.join(root, '.mcp.json'), JSON.stringify({ mcpServers: { playwright: { args: ['--user-data-dir', brokerDir()] } } }));
     expect(() => assertBrowserMcpProfilesSafe(root, 'codex-cli', path.join(root, 'codex'))).toThrow('managed-telegram-profile-private');
   });
-  it('checks inherited Codex TOML and allows a disposable profile', async () => {
+  it('checks inherited Codex TOML for the broker profile and allows a disposable profile', async () => {
     const { assertBrowserMcpProfilesSafe } = await import('../../src/core/BrowserMcpProfileGuard.js');
+    addBroker();
     const home = path.join(root, 'codex'); fs.mkdirSync(home);
     const config = path.join(home, 'config.toml');
-    fs.writeFileSync(config, `[mcp_servers.playwright]\ncommand = "npx"\nargs = ["--user-data-dir", "${profile}"]\n`);
+    fs.writeFileSync(config, `[mcp_servers.playwright]\ncommand = "npx"\nargs = ["--user-data-dir", "${brokerDir()}"]\n`);
     expect(() => assertBrowserMcpProfilesSafe(root, 'codex-cli', home)).toThrow('managed-telegram-profile-private');
     fs.writeFileSync(config, '[mcp_servers.playwright]\ncommand = "npx"\nargs = ["--user-data-dir", "/tmp/disposable"]\n');
     expect(() => assertBrowserMcpProfilesSafe(root, 'codex-cli', home)).not.toThrow();
   });
-  it('protects an already registered built-in default Google profile before MCP startup', async () => {
+  it('resolves relative MCP startup paths to the broker profile against the session project directory', async () => {
     const { assertBrowserMcpProfilesSafe } = await import('../../src/core/BrowserMcpProfileGuard.js');
-    fs.writeFileSync(registry, JSON.stringify({ profiles: [{ id: 'default', userDataDir: null, accounts: [{ service: 'google' }] }] }));
-    fs.writeFileSync(path.join(root, '.mcp.json'), JSON.stringify({ mcpServers: { safe: { command: 'npx', args: ['@playwright/mcp', '--user-data-dir', '/tmp/disposable'] }, playwright: { command: 'npx', args: ['@playwright/mcp'] } } }));
-    expect(() => assertBrowserMcpProfilesSafe(root, 'codex-cli', path.join(root, 'codex'))).toThrow('managed-telegram-profile-private');
-  });
-  it('resolves relative MCP startup paths against the session project directory', async () => {
-    const { assertBrowserMcpProfilesSafe } = await import('../../src/core/BrowserMcpProfileGuard.js');
-    fs.mkdirSync(profile); fs.symlinkSync(profile, path.join(root, 'alias'));
+    addBroker();
+    fs.mkdirSync(brokerDir()); fs.symlinkSync(brokerDir(), path.join(root, 'alias'));
     fs.writeFileSync(path.join(root, '.mcp.json'), JSON.stringify({ mcpServers: { playwright: { command: 'npx', args: ['--user-data-dir=./alias'] } } }));
     expect(() => assertBrowserMcpProfilesSafe(root, 'codex-cli', path.join(root, 'codex'))).toThrow('managed-telegram-profile-private');
   });
-  it('uses the configured project directory for provider registration aliases', async () => {
+  it('uses the configured project directory for provider registration aliases of the broker profile', async () => {
     const { assertManagedTelegramMcpRegistration } = await import('../../src/providers/primitives/integration/mcpToolRegistry.js');
-    fs.mkdirSync(profile); fs.symlinkSync(profile, path.join(root, 'alias'));
+    addBroker();
+    fs.mkdirSync(brokerDir()); fs.symlinkSync(brokerDir(), path.join(root, 'alias'));
     expect(() => assertManagedTelegramMcpRegistration({ command: 'npx', args: ['--user-data-dir=./alias'] } as any, root)).toThrow('managed-telegram-profile-private');
-  });
-  it('refuses Windows profile paths without relying on their profile IDs', () => {
-    const windowsDir = 'C:\\Users\\agent\\Signin';
-    fs.writeFileSync(registry, JSON.stringify({ profiles: [{ id: 'dawn-google', userDataDir: profile, windowsUserDataDir: windowsDir, accounts: [{ service: 'google' }] }] }));
-    expect(run('Bash', { command: `chrome.exe --remote-debugging-port=9222 --user-data-dir="${windowsDir}"` }).status).toBe(2);
   });
 });

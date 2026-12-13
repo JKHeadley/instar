@@ -30,6 +30,14 @@ import type { FileAvoidanceRequest, FileAvoidanceResponse } from '../../src/core
 import { ConflictNegotiator } from '../../src/core/ConflictNegotiator.js';
 import type { NegotiationProposal, NegotiationResponse } from '../../src/core/ConflictNegotiator.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { currentTestTimeoutMs, testLoadScale } from '../helpers/loadScale.js';
+
+/** The load-scale factor for this file's stretched windows: capped at 5, and also bounded by the running
+ *  config's own per-test limit, so the stretched lease and wait (about 500 ms x factor) uses at most 60% of it
+ *  and never outlives the test. Under the push config's 10 s limit this falls back toward 1x (the old
+ *  windows); under the full run's 120 s limit it keeps the full stretch. Never below 1x. */
+const WINDOW_FACTOR = Math.max(1, Math.min(testLoadScale(), 5, (0.6 * (currentTestTimeoutMs() ?? 120_000)) / 500));
+const windowScaled = (ms: number): number => Math.round(ms * WINDOW_FACTOR);
 
 // -- Helpers ----------------------------------------------------------------
 
@@ -424,14 +432,16 @@ describe('Scenario 3: Leadership Lifecycle', () => {
       bus: busA,
       machineId: 'machine-a',
       stateDir: tempDir,
-      leaseTtlMs: 200, // Very short lease for test
+      // Short lease, stretched by the load scale so a loaded machine cannot
+      // expire it before the not-yet-expired checks below run.
+      leaseTtlMs: windowScaled(200),
     });
 
     coordB = new CoordinationProtocol({
       bus: busB,
       machineId: 'machine-b',
       stateDir: tempDir,
-      leaseTtlMs: 200,
+      leaseTtlMs: windowScaled(200),
     });
 
     // Machine A claims leadership
@@ -444,7 +454,7 @@ describe('Scenario 3: Leadership Lifecycle', () => {
     expect(coordB.claimLeadership()).toBeNull();
 
     // Wait for lease to expire
-    await new Promise((resolve) => setTimeout(resolve, 300)); // fixed-wait-ok: allows the leadership lease to expire
+    await new Promise((resolve) => setTimeout(resolve, windowScaled(300))); // fixed-wait-ok: allows the leadership lease (windowScaled(200)) to expire; scaled together so the wait stays 1.5x the TTL
 
     // Now the lease should be expired
     expect(coordA.isLeaseExpired()).toBe(true);

@@ -23180,10 +23180,10 @@ export async function startServer(options: StartOptions): Promise<void> {
     }
 
     // Rung 6 part B: a delivered message counts as read once its id is in the
-    // recipient session's own transcript. Claude Code sessions only for now; any
-    // other framework, or no transcript, answers "cannot tell" (null), which keeps
-    // today's behaviour.
-    const { transcriptHolds, findLiveClaudeTranscript, recipientReadVerdict } = await import('../messaging/recipientTranscriptRead.js');
+    // recipient session's own transcript (a Claude Code transcript or a Codex
+    // rollout); any other framework, or no transcript, answers "cannot tell" (null),
+    // which keeps today's behaviour.
+    const { transcriptHolds, findSessionTranscript, recipientReadVerdict } = await import('../messaging/recipientTranscriptRead.js');
     const { getLastDeliveredAt: lastDeliveredAt } = await import('../messaging/types.js');
     const readByRecipient = (envelope: import('../messaging/types.js').MessageEnvelope): boolean | null => {
       const pin = envelope.delivery.resolvedSessionId;
@@ -23195,7 +23195,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         // A pinned session that ended or was replaced: its own record, for its transcript.
         pinnedRecord: () => (pin ? state.getSession(pin) : null),
         transcriptRead: (s) => {
-          const file = findLiveClaudeTranscript(s.claudeSessionId, s.cwd ?? config.projectDir);
+          const file = findSessionTranscript(s, config.projectDir);
           return file ? transcriptHolds(file, envelope.message.id, since) : null;
         },
       });

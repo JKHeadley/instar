@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "signin-profile-full-access",
+  "sessionId": "84da7f2f-8a29-4be5-ba1e-a671c679ac01",
+  "timestamp": "2026-12-13T03:56:36.227Z",
+  "artifactPath": "upgrades/side-effects/signin-profile-full-access.md",
+  "artifactSha256": "5374b038fede1dba13b3d801aee52e334bde7ed3b336bce660790c5d1056fb11",
+  "coveredFiles": [
+    "src/core/ChromeCdpReloginBrowser.ts",
+    "src/core/SigninProfileGuard.ts",
+    "src/core/dynamicMcpConfig.ts",
+    "src/data/stageBCertifiedSet.ts",
+    "src/data/state-coherence-registry.json",
+    "tests/e2e/signin-profile-guard-lifecycle.test.ts",
+    "tests/unit/signin-profile-guard.test.ts",
+    "upgrades/next/signin-profile-full-access.md",
+    "upgrades/side-effects/signin-profile-full-access.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Sign-in profile guard allows and records automation of the agents own registered profiles and keeps the spending and presence refusals; re-pinned onto main keeping main fail-open",
+  "sideEffectsPath": "upgrades/side-effects/signin-profile-full-access.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "eli16Path": "upgrades/next/signin-profile-full-access.md"
+}

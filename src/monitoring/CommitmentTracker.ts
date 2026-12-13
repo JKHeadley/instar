@@ -207,7 +207,7 @@ export interface Commitment {
   /** Stamped by every promise-review decision, including "keep". */
   lastReviewedAt?: string;
   reviewCount?: number;
-  /** Set ONLY when the promise review closed this row (the reopen route's precondition). */
+  /** Set ONLY when the promise review closed this row (its caps count these; any close can be reopened). */
   closedBy?: 'promise-review';
   /** The review run that last touched this row. */
   reviewRunId?: string;
@@ -216,6 +216,8 @@ export interface Commitment {
   reopenedAt?: string;
   reopenReason?: string;
   reopenCount?: number;
+  /** Each closure a reopen undid, newest last (capped at 20), so a reopen never loses who closed it, when and why. */
+  priorClosures?: Array<{ status: 'delivered' | 'withdrawn'; resolvedAt?: string; resolution?: string; closedBy?: 'promise-review'; reopenedAt: string; reopenReason: string }>;
   /** A sentinel capture whose request + promise text matched this open row in the same topic within 24 h (a signal for the review, never a merge). */
   duplicateCandidateOf?: string;
   /** True when the promise review wrote `supersededBy` (reopen then clears it). */
@@ -1516,34 +1518,56 @@ export class CommitmentTracker extends EventEmitter {
   }
 
   /**
-   * Undo a closure the promise review made (§2.4). Only `closedBy:
-   * 'promise-review'` rows inside the window; anything else is not this route's
-   * decision to undo.
+   * Undo a closure made in error (§2.4): one the promise review made, or a
+   * deliver or withdraw by a session. Inside the window only. The closure
+   * being undone is kept in `priorClosures`, so the row keeps its history and
+   * the correction is on record. A row a card superseded stays closed: the card
+   * owns that work.
    */
   reopenFromReview(id: string, reason: string, windowDays: number, now = new Date()):
     | { ok: true; commitment: Commitment }
-    | { ok: false; error: 'not-found' | 'not-review-closed' | 'reopen-window-passed' | 'reopen-unsupported-minted-topic' } {
+    | { ok: false; error: 'not-found' | 'not-closed' | 'reopen-superseded' | 'reopen-behavioral-withdrawn' | 'reopen-window-passed' | 'reopen-unsupported-minted-topic' } {
     const existing = this.store.commitments.find(c => c.id === id);
     if (!existing) return { ok: false, error: 'not-found' };
     // A minted (negative) conversation id's binding was released on close;
     // re-acquiring it is the binder's job, not this route's. Refuse honestly.
     if (typeof existing.topicId === 'number' && existing.topicId < 0) return { ok: false, error: 'reopen-unsupported-minted-topic' };
-    if (existing.closedBy !== 'promise-review' || !['delivered', 'withdrawn'].includes(existing.status)) {
-      return { ok: false, error: 'not-review-closed' };
+    if (existing.status !== 'delivered' && existing.status !== 'withdrawn') {
+      return { ok: false, error: 'not-closed' };
+    }
+    // A card superseded it: the graveyard reconciler would re-close it, and the card owns the work.
+    if (existing.supersededBy && !existing.reviewSetSupersededBy) {
+      return { ok: false, error: 'reopen-superseded' };
+    }
+    // A withdrawn behavioral rule would go back into every session's injected rules. The row
+    // does not record whether the operator or a session withdrew it, and no proof an agent cannot
+    // produce reaches this route, so only the review's own withdraw is undone here. A rule the
+    // operator wants back is recorded fresh from their own words.
+    if (existing.type === 'behavioral' && existing.status === 'withdrawn' && existing.closedBy !== 'promise-review') {
+      return { ok: false, error: 'reopen-behavioral-withdrawn' };
     }
     const resolvedMs = Date.parse(existing.resolvedAt ?? '');
     if (!Number.isFinite(resolvedMs) || now.getTime() - resolvedMs > windowDays * 86_400_000) {
       return { ok: false, error: 'reopen-window-passed' };
     }
     const at = now.toISOString();
+    const why = String(reason).trim().slice(0, 500);
     const updated = this.mutateSync(id, c => ({
       ...c,
+      priorClosures: [...(c.priorClosures ?? []), {
+        status: c.status as 'delivered' | 'withdrawn',
+        ...(c.resolvedAt ? { resolvedAt: c.resolvedAt } : {}),
+        ...(c.resolution ? { resolution: c.resolution } : {}),
+        ...(c.closedBy ? { closedBy: c.closedBy } : {}),
+        reopenedAt: at,
+        reopenReason: why,
+      }].slice(-20),
       status: 'pending' as CommitmentStatus,
       resolvedAt: undefined,
       resolution: undefined,
       closedBy: undefined,
       reopenedAt: at,
-      reopenReason: String(reason).trim().slice(0, 500),
+      reopenReason: why,
       reopenCount: (c.reopenCount ?? 0) + 1,
       lastReviewedAt: at,
       // The review wrote supersededBy; left in place the graveyard reconciler

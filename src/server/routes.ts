@@ -42880,8 +42880,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }
   });
 
-  // Undo a closure the review made. Own rows only (a replica's closure is its
-  // owner's to undo); the dashboard offers it only on own rows.
+  // Undo a closure made in error (by the review or by a session's deliver or
+  // withdraw), keeping it in priorClosures. Own rows only (a replica's closure
+  // is its owner's to undo); the dashboard offers it only on own rows.
   router.post('/commitments/:id/reopen', (req, res) => {
     const review = getPromiseReview();
     if (!review) { res.status(404).json({ error: 'CommitmentTracker not configured' }); return; }
@@ -42891,10 +42892,21 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }
     const out = review.reopen(req.params.id, req.body?.reason);
     if (!out.ok) {
-      res.status(out.error === 'not-found' ? 404 : out.error === 'reason-required' ? 400 : 409).json({ error: out.error });
+      res.status(out.error === 'not-found' ? 404 : out.error === 'reason-required' ? 400 : 409).json({
+        error: out.error,
+        ...(out.error === 'reopen-behavioral-withdrawn' ? { detail: 'A withdrawn rule is not reopened here: the record does not show whether the operator or a session withdrew it. If the person wants the rule back, record it as a new commitment from their own message.' } : {}),
+      });
       return;
     }
-    res.json({ reopened: true, id: out.commitment.id, commitment: out.commitment });
+    // A reopen keeps the old times; one already past makes the row overdue at once (and the
+    // person can be told it is late again). Name them so the caller re-dates in the same step.
+    const nowMs = Date.now();
+    const deadlinePassed = (['nextUpdateDueAt', 'softDeadlineAt', 'hardDeadlineAt'] as const)
+      .filter((k) => { const t = Date.parse(String(out.commitment[k] ?? '')); return Number.isFinite(t) && t <= nowMs; });
+    res.json({
+      reopened: true, id: out.commitment.id, commitment: out.commitment,
+      ...(deadlinePassed.length ? { deadlinePassed, redate: `PATCH /commitments/${out.commitment.id} with new ${deadlinePassed.join(', ')} now` } : {}),
+    });
   });
 
   /**

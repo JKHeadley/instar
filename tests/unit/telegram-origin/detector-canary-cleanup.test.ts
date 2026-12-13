@@ -7,6 +7,14 @@ import { Worker } from 'node:worker_threads';
 import { OriginDetectorCanary } from '../../../src/messaging/telegram-origin/OriginDetectorCanary.js';
 import { DegradationReporter } from '../../../src/monitoring/DegradationReporter.js';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
+import { currentTestTimeoutMs, testLoadScale } from '../../helpers/loadScale.js';
+
+/** The load-scale factor for this file's stretched windows: capped at 5, and also bounded by the running
+ *  config's own per-test limit, so the stretched cleanup deadline plus parent stall (about 2500 ms x factor) uses at most 60% of it
+ *  and never outlives the test. Under the push config's 10 s limit this falls back toward 1x (the old
+ *  windows); under the full run's 120 s limit it keeps the full stretch. Never below 1x. */
+const WINDOW_FACTOR = Math.max(1, Math.min(testLoadScale(), 5, (0.6 * (currentTestTimeoutMs() ?? 120_000)) / 2500));
+const windowScaled = (ms: number): number => Math.round(ms * WINDOW_FACTOR);
 
 const checks = ['encrypted-config-read', 'exact-hub-permission', 'opt-out-observed', 'hub-rebind-refused', 'credential-rotation-refused', 'malformed-source-refused'];
 let report: ReturnType<typeof vi.spyOn>;
@@ -118,12 +126,13 @@ it('accepts cleanup completed before its deadline when parent receipt is event-l
   const canary = await fixture(provenCleanupWorker(50),
   // The worker finishes ~50 ms in; the deadline leaves it ~950 ms of room. With a 100 ms deadline the
   // worker's own timer plus rm overran it on a busy machine (two verify runs, 2026-11-17) and the
-  // cleanup was honestly late, which is not what this case tests.
-  { cleanupTimeoutMs: 1000 });
+  // cleanup was honestly late, which is not what this case tests. The deadline and the parent stall
+  // below stretch together with the load scale, so the stall still outlasts the deadline.
+  { cleanupTimeoutMs: windowScaled(1000) });
   const run = canary.run();
   await vi.waitFor(() => expect(canary.getHealth().reason).toBe('canary-cleanup-running'), { interval: 1 });
   // Stall the parent past the deadline, so the receipt is late while the completion was on time.
-  const stalledUntil = performance.now() + 1200;
+  const stalledUntil = performance.now() + windowScaled(1200);
   while (performance.now() < stalledUntil) { /* Deliberately stall only the parent thread. */ }
   await run;
   expect(canary.getHealth().state, described(canary)).toBe('pass');
