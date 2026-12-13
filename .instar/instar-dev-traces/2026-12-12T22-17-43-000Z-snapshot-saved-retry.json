@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "snapshot-saved-retry",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-12T22:17:43.000Z",
+  "artifactPath": "upgrades/side-effects/snapshot-saved-retry.md",
+  "sideEffectsPath": "upgrades/side-effects/snapshot-saved-retry.md",
+  "artifactSha256": "995299c93f38767b7cc02facdccb20c5162d09b67bbee2da54c077635941e61c",
+  "coveredFiles": [
+    "src/localVerify/unhandledErrorsReporter.ts",
+    "tests/unit/localVerify/orchestrator.test.ts",
+    "upgrades/next/snapshot-saved-retry.md",
+    "upgrades/side-effects/snapshot-saved-retry.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Local Verify: the existing one-time unit retry also accepts the snapshotSaved worker RPC timeout.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "closed",
+    "reason": "at most one retry per verify inside the original unit deadline (unchanged)"
+  }
+}

@@ -1,0 +1,65 @@
+{
+  "ts": "2026-12-12T21:44:40.850Z",
+  "slug": "merge-handoff-main-unhealthy",
+  "headCommit": "64e41955d09e94ac814f1b189b03354e59c69460",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 37,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts"
+    ],
+    "addedLines": 28,
+    "deletedLines": 9
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The change classifies an existing merge refusal and keeps the same verification fallback.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-12T20-46-34-821Z-merge-handoff-main-unhealthy-cc127659.json",
+      "hash": "6522fac5a367a70ad9b358ec54c6bbeb76b87cca",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/merge-handoff-main-unhealthy.md",
+      "hash": "3feb3f1d2bd4b521e501a72631015bbb73a6de9d",
+      "stagedHash": "3feb3f1d2bd4b521e501a72631015bbb73a6de9d"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 380
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 28,
+        "deleted": 9,
+        "baseBlob": "80beb315770066e551da2698d65545075ed0952c",
+        "stagedBlob": "21a274dba29b31a72954e3ab3b74b38b3753cb17"
+      }
+    ]
+  }
+}
