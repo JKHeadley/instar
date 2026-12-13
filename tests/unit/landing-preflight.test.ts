@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { SafeGitExecutor } from '../../src/core/SafeGitExecutor.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { runChecks, report, judgeGitleaks, closestTraceFirst, mergeableRow, floorReadAnotherHome } from '../../scripts/landing-preflight.mjs';
 
@@ -188,6 +189,58 @@ describe('started from the command line', () => {
       const r = run(link);
       expect(r.status).toBe(2);
       expect(r.stderr).toContain('usage:');
+    } finally {
+      SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'landing-preflight.test.ts:cleanup' });
+    }
+  });
+});
+
+describe('squash audit credit before booking', () => {
+  it('compares tree objects, including changes below docs/audits, without changing the exit code', async () => {
+    const { squashAuditRow, checkSquashAudit } = await import('../../scripts/landing-preflight.mjs');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'landing-audit-'));
+    const env = { ...process.env };
+    for (const key of Object.keys(env)) if (key.startsWith('GIT_')) delete env[key];
+    const git = (...args: string[]) => SafeGitExecutor.run(args, {
+      cwd: dir, env, operation: 'landing-preflight.test.ts:audit-fixture',
+    }).trim();
+    const write = (file: string) => {
+      fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+      fs.writeFileSync(path.join(dir, file), file);
+      git('add', '--', file);
+      return git('write-tree');
+    };
+    try {
+      git('init', '-q');
+      const inputs = [
+        'docs/audits/one.md', 'docs/STANDARDS-REGISTRY.md', 'scripts/write-audit-convergence.mjs',
+        'scripts/audit-secret-patterns.mjs', 'scripts/standards-registry-article-core.mjs',
+        'tests/unit/audit-convergence-reports.test.ts',
+      ];
+      const incomplete = write(inputs[0]);
+      const base = inputs.slice(1).map(write).at(-1)!;
+      const unrelated = write('docs/audits-other/one.md');
+      const changed = write('docs/audits/nested/two.md');
+      const compare = (tree: string) => squashAuditRow(base, tree, dir);
+      expect(compare(unrelated).status).toBe('OK');
+      const warning = compare(changed);
+      expect(warning.status).toBe('WARNING');
+      expect(warning.detail).toContain('docs/audits');
+      expect(print([{ id: 'squash-audit', ...warning }]).code).toBe(0);
+      const trial = { status: 0, stdout: changed + '\n' };
+      const ctx = { headLocal: true, head: HEAD, trialBase: base, trial };
+      expect(checkSquashAudit({ ...ctx, mode: 'branch' }, dir)).toEqual(warning);
+      expect(checkSquashAudit({ ...ctx, mode: 'pr', view: { baseRefOid: base } }, dir)).toEqual(warning);
+      expect(checkSquashAudit({ ...ctx, mode: 'pr', view: {} }, dir).detail).toMatch(/could not/i);
+      expect(checkSquashAudit({ ...ctx, trial: { status: 1 } }, dir).status).toBe('NOT APPLICABLE');
+      git('add', '--chmod=+x', '--', inputs[2]);
+      expect(compare(git('write-tree')).detail).toContain(inputs[2]);
+      for (const tree of [incomplete, 'f'.repeat(40), null]) {
+        const unknown = squashAuditRow(base, tree, dir);
+        expect(unknown.status).toBe('WARNING');
+        expect(unknown.detail).toMatch(/could not/i);
+        expect(print([{ id: 'squash-audit', ...unknown }]).code).toBe(0);
+      }
     } finally {
       SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'landing-preflight.test.ts:cleanup' });
     }

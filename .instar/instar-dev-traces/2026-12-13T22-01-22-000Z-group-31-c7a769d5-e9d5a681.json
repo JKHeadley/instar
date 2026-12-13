@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-31-c7a769d5",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-13T22:01:22.000Z",
+  "artifactPath": "upgrades/side-effects/group-31-c7a769d5.md",
+  "sideEffectsPath": "upgrades/side-effects/group-31-c7a769d5.md",
+  "artifactSha256": "b7d7fd5e86b6f85e68a5683c64df46ad3697b41aadc873a9566694855e5058bc",
+  "coveredFiles": [
+    "scripts/landing-preflight.mjs",
+    "scripts/local-verify-floor.d.mts",
+    "scripts/local-verify-floor.mjs",
+    "src/commands/server.ts",
+    "src/localVerify/reconcilerSeams.ts",
+    "src/localVerify/serviceSeams.ts",
+    "tests/e2e/job-launch-lifecycle.test.ts",
+    "tests/e2e/local-verify-lifecycle.test.ts",
+    "tests/helpers/stopAndRemove.ts",
+    "tests/integration/foldCallIsolationGateHarness.ts",
+    "tests/integration/local-verify-routes.test.ts",
+    "tests/unit/a2a-peer-dark.test.ts",
+    "tests/unit/landing-preflight.test.ts",
+    "tests/unit/localVerify/failureEvidence.test.ts",
+    "tests/unit/localVerify/reconcilerSeams-listOpenPrs.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Group 31 tree: six separately reviewed changes on c7a769d5 (two verify-tooling scripts, one server condition, three test-only), each retaining its own record and review.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "carried from all six members: rung 3 warns only, rung 6 refuses an unprovable page read, item 8 removes raises, three are tests; nothing starts, retries without bound or triggers itself."
+  }
+}

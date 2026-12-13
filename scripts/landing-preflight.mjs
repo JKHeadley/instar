@@ -46,7 +46,7 @@ import {
   evaluateLocalPredicate, resolveFloorSelection, resolveAgentHome, fetchProtectionContexts,
   extractRulesetReviewPolicy, codeOwnerReviewPending, reviewUrlFor,
 } from './safe-merge.mjs';
-import { reviewPrecheckPasses, parseCodeowners, codeOwnedFiles, codeOwnerApprovedAtHead } from './local-verify-floor.mjs';
+import { SQUASH_AUDIT_INPUTS, reviewPrecheckPasses, parseCodeowners, codeOwnedFiles, codeOwnerApprovedAtHead } from './local-verify-floor.mjs';
 import { pairingRefusal, touchesBook, checkPr, readPr } from './check-constitution-pairing.mjs';
 import { changeClassRefusal, makeClient } from './lib/change-class-github.mjs';
 import { parseDeclaration, registryMarkerPresent } from './lib/change-class.mjs';
@@ -178,7 +178,7 @@ function gather(args) {
   };
   if (ctx.mode === 'pr') {
     attempt('the PR', () => {
-      ctx.view = ghJson(['pr', 'view', ctx.pr, '--repo', ctx.repo, '--json', 'state,mergedAt,mergeable,headRefOid,headRefName,baseRefName,reviewDecision,isDraft,author,isCrossRepository,title,body']);
+      ctx.view = ghJson(['pr', 'view', ctx.pr, '--repo', ctx.repo, '--json', 'state,mergedAt,mergeable,headRefOid,headRefName,baseRefName,baseRefOid,reviewDecision,isDraft,author,isCrossRepository,title,body']);
       ctx.head = ctx.view.headRefOid;
       ctx.title = ctx.view.title ?? '';
       ctx.body = ctx.view.body ?? '';
@@ -243,12 +243,54 @@ export function mergeableRow({ mergeable = null, mergeTree = null, base = 'the b
 function checkMergeable(ctx) {
   const mergeable = ctx.mode === 'pr' ? (need(ctx.view, 'the PR').mergeable ?? null) : null;
   const base = ctx.baseRev ?? `origin/${MERGE_BASE}`;
-  // GitHub's answer is used when it gave one; the trial merge is for --branch mode and for "UNKNOWN".
   const decided = mergeable === 'CONFLICTING' || mergeable === 'MERGEABLE';
-  const mergeTree = !decided && ctx.head && ctx.headLocal && ctx.mergeBase
-    ? spawnSync('git', ['merge-tree', '--write-tree', '--name-only', base, ctx.head], { encoding: 'utf-8', maxBuffer: GH_MAX_BUFFER_BYTES, timeout: CALL_TIMEOUT_MS })
-    : null;
-  return mergeableRow({ mergeable, mergeTree, base });
+  if (!decided && ctx.head && ctx.headLocal && ctx.mergeBase) {
+    // Pin the local revision so the advisory compares the very tree used for the trial.
+    const rev = git(['rev-parse', '--verify', '--end-of-options', `${base}^{commit}`]);
+    ctx.trialBase = rev.ok ? rev.out.trim() : null;
+    ctx.trial = trialMerge(ctx.trialBase ?? base, ctx.head);
+  }
+  return mergeableRow({ mergeable, mergeTree: ctx.trial, base });
+}
+
+function trialMerge(base, head, cwd) {
+  return spawnSync('git', ['merge-tree', '--write-tree', '--name-only', base, head], {
+    cwd, encoding: 'utf-8', maxBuffer: GH_MAX_BUFFER_BYTES, timeout: CALL_TIMEOUT_MS,
+  });
+}
+
+const auditUnknown = () => warn('Could not compare all squash audit inputs locally. Allow time for a full main check.');
+
+// Compare mode and object identity, including the whole audits subtree. A PR file list
+// can omit a rename source or include a change already present on the current base.
+export function squashAuditRow(base, tree, cwd) {
+  const read = (rev) => {
+    if (!/^[0-9a-f]{40}$/.test(rev)) return null;
+    const r = spawnSync('git', ['ls-tree', '--full-tree', '-z', rev, '--', ...SQUASH_AUDIT_INPUTS],
+      { cwd, encoding: 'utf-8', timeout: CALL_TIMEOUT_MS });
+    if (r.error || r.status !== 0) return null;
+    const entries = new Map(r.stdout.split('\0').filter(Boolean).map((line) => {
+      const [object, name] = line.split('\t');
+      return [name, object];
+    }));
+    return SQUASH_AUDIT_INPUTS.every((name) => entries.get(name)) ? entries : null;
+  };
+  const before = read(base);
+  const after = read(tree);
+  if (!before || !after) return auditUnknown();
+  const changed = SQUASH_AUDIT_INPUTS.filter((name) => before.get(name) !== after.get(name));
+  return changed.length
+    ? warn(`This squash changes ${changed.join(', ')}. It cannot reuse the PR result for main. Group audit changes near a scheduled main check.`)
+    : ok('The squash audit inputs match. Other checks still determine whether main can reuse this result.');
+}
+
+export function checkSquashAudit(ctx, cwd) {
+  if (ctx.view?.mergeable === 'CONFLICTING' || ctx.trial?.status === 1) return na('Resolve the merge conflict first.');
+  const base = ctx.mode === 'pr' ? ctx.view?.baseRefOid : ctx.trialBase;
+  if (!ctx.headLocal || !/^[0-9a-f]{40}$/.test(base) || !/^[0-9a-f]{40}$/.test(ctx.head)) return auditUnknown();
+  const trial = ctx.trialBase === base ? ctx.trial : trialMerge(base, ctx.head, cwd);
+  if (trial?.error || trial?.status !== 0) return auditUnknown();
+  return squashAuditRow(base, trial.stdout.split('\n')[0], cwd);
 }
 
 /** safe-merge main(): already-merged, closed, refused:draft. */
@@ -684,6 +726,7 @@ async function main() {
   // The floor before the rest: it reads the record the later checks use.
   const rows = await runChecks([
     ['mergeable', () => checkMergeable(ctx)],
+    ['squash-audit', () => checkSquashAudit(ctx)],
     ['floor-and-main', () => checkFloor(ctx)],
     ['pr-state', () => checkPrState(ctx)],
     ['base-branch', () => checkBase(ctx)],

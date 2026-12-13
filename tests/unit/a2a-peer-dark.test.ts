@@ -362,7 +362,7 @@ interface Harness {
   set: { relay: A2ARelayState; awake: boolean; pool: A2APoolPeerRow[]; selfCheck: 'ok' | 'split' | 'unknown'; now: number };
 }
 
-function harness(opts: { dryRun?: boolean; cooldownMs?: number; legacy?: boolean; perPeer?: Record<string, { queuedDarkAfterMs: number }> } = {}): Harness {
+function harness(opts: { dryRun?: boolean; cooldownMs?: number; legacy?: boolean; perPeer?: Record<string, { queuedDarkAfterMs: number }>; noOperatorItems?: boolean } = {}): Harness {
   const set = { relay: 'connected' as A2ARelayState, awake: true, pool: [] as A2APoolPeerRow[], selfCheck: 'ok' as const, now: NOW };
   const h: Harness = {
     sentinel: undefined as unknown as A2ARedeliverySentinel,
@@ -373,7 +373,9 @@ function harness(opts: { dryRun?: boolean; cooldownMs?: number; legacy?: boolean
   h.sentinel = new A2ARedeliverySentinel({
     tracker,
     agentId: 'echo',
-    raiseAttention: (item) => {
+    // `noOperatorItems` mirrors the server wiring with the notice LIVE: no
+    // raise is wired, so no attention item can reach the operator.
+    raiseAttention: opts.noOperatorItems ? undefined : (item) => {
       h.raised.push(item);
       if (item.id) h.items.set(item.id, { status: 'OPEN', updatedAt: iso(set.now), createdAt: h.items.get(item.id)?.createdAt ?? iso(set.now) });
     },
@@ -438,6 +440,19 @@ describe('A2ARedeliverySentinel — §3 reworked dark path', () => {
     // A second tick while the item is open raises nothing more.
     await h.sentinel.tick();
     expect(h.raised).toHaveLength(1);
+  });
+
+  it('live with no raise wired (the server wiring): a dark peer gets an audit row and no operator item', async () => {
+    const h = harness({ noOperatorItems: true });
+    queued(tracker, 'a', NOW - 3 * H);
+    const r = await h.sentinel.tick();
+    expect(r.darkRaised).toEqual([PEER]);
+    expect(h.raised).toHaveLength(0);
+    expect(h.audit.find((x) => x.kind === 'raised')).toMatchObject({ peerFp: PEER, queuedCount: 1, dryRun: false });
+    // A second tick raises nothing more (the episode is held in-process).
+    await h.sentinel.tick();
+    expect(h.raised).toHaveLength(0);
+    expect(h.audit.filter((x) => x.kind === 'raised')).toHaveLength(1);
   });
 
   it('dry-run: logs a would-raise row to the audit and raises nothing', async () => {

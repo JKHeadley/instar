@@ -752,7 +752,7 @@ describe('local-verify lifecycle (production wiring)', () => {
     const gh: GhRunner = async (args) => {
       if (args.includes('POST')) { posted.push(args); return { ok: true, stdout: '{}' }; }
       if (args[0] === 'pr') return { ok: true, stdout: '[]' };
-      if (args[0] === 'api' && args[1] === 'graphql') return { ok: true, stdout: JSON.stringify([{ data: { repository: { pullRequests: { nodes: [] } } } }]) };
+      if (args[0] === 'api' && args[1] === 'graphql') return { ok: true, stdout: JSON.stringify([{ data: { repository: { pullRequests: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] } } } }]) };
       // The main head read fails here on purpose: a readable head would start a REAL verify child.
       return { ok: false, status: 404, stderr: 'HTTP 404' }; // settings unreadable ⇒ check treated as required, floor actions
     };
@@ -785,7 +785,7 @@ describe('local-verify lifecycle (production wiring)', () => {
     const gh: GhRunner = async (args) => {
       if (args.includes('POST')) return { ok: true, stdout: '{}' };
       if (args[0] === 'pr') return { ok: true, stdout: '[]' };
-      if (args[0] === 'api' && args[1] === 'graphql') return { ok: true, stdout: JSON.stringify([{ data: { repository: { pullRequests: { nodes: [] } } } }]) };
+      if (args[0] === 'api' && args[1] === 'graphql') return { ok: true, stdout: JSON.stringify([{ data: { repository: { pullRequests: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] } } } }]) };
       return { ok: false, status: 502, stderr: 'HTTP 502' }; // every settings read fails: the local floor is held
     };
     const st = await buildStatusReconciler({

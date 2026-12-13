@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "fold-gate-locked-launch-own-prompt",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-13T20:22:42.000Z",
+  "artifactPath": "upgrades/side-effects/fold-gate-locked-launch-own-prompt.md",
+  "sideEffectsPath": "upgrades/side-effects/fold-gate-locked-launch-own-prompt.md",
+  "artifactSha256": "0857715e6e3383645e54d59e8f9323af9719fdf92c2485bc87a58ce238930bdc",
+  "coveredFiles": [
+    "tests/integration/foldCallIsolationGateHarness.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test only: one shared gate harness gains a per-launch request assertion; no shipped file changes.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "test only; no src change and no self-triggered action; no launch is stopped earlier or later."
+  }
+}

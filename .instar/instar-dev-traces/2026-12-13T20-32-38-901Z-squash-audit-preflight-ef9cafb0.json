@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "squash-audit-preflight",
+  "sessionId": "5681fa5d-d5cc-42d4-af29-53782cfb6330",
+  "timestamp": "2026-12-13T20:32:38.901Z",
+  "artifactPath": "upgrades/side-effects/squash-audit-preflight.md",
+  "artifactSha256": "973c8b63f914933fbe5c6c67210a8617670b49f5f848efb0e2c71a86afef870e",
+  "coveredFiles": [
+    "scripts/landing-preflight.mjs",
+    "scripts/local-verify-floor.d.mts",
+    "scripts/local-verify-floor.mjs",
+    "src/localVerify/serviceSeams.ts",
+    "tests/unit/landing-preflight.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "An advisory reads the existing six inputs once per invocation. It triggers no work and changes no merge or credit decision.",
+  "eli16Path": "docs/specs/squash-audit-preflight.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/squash-audit-preflight.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "An advisory reads the existing six inputs once per invocation. It triggers no work and changes no merge or credit decision."
+  },
+  "causalAutopsy": {
+    "origin": "latent",
+    "notes": "The landing report omitted a condition already enforced at credit time. The audit change in #4674 required a main run."
+  }
+}

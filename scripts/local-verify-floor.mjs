@@ -12,6 +12,16 @@
  * never `local` (any other value is ignored).
  */
 
+// Inputs to the unit audit ratchet that may read different Git context in PR and main runs.
+export const SQUASH_AUDIT_INPUTS = Object.freeze([
+  'docs/audits',
+  'docs/STANDARDS-REGISTRY.md',
+  'scripts/write-audit-convergence.mjs',
+  'scripts/audit-secret-patterns.mjs',
+  'scripts/standards-registry-article-core.mjs',
+  'tests/unit/audit-convergence-reports.test.ts',
+]);
+
 export const MERGE_FLOOR_MODES = Object.freeze(['actions', 'local']);
 
 /**

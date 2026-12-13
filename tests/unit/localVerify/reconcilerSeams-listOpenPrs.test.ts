@@ -19,7 +19,10 @@ const node = (n: number, extra: Record<string, unknown> = {}) => ({
   ] } } } }] },
   ...extra,
 });
-const page = (nodes: unknown[]) => ({ data: { repository: { pullRequests: { pageInfo: { hasNextPage: false, endCursor: null }, nodes } } } });
+const page = (nodes: unknown[], pageInfo: unknown = { hasNextPage: false, endCursor: null }) =>
+  ({ data: { repository: { pullRequests: { pageInfo, nodes } } } });
+/** A page `gh --paginate` followed to the next one: hasNextPage true with that page's cursor. */
+const more = (nodes: unknown[], endCursor: string) => page(nodes, { hasNextPage: true, endCursor });
 
 function fakeGh(stdout: string | null): { gh: GhRunner; calls: string[][] } {
   const calls: string[][] = [];
@@ -51,7 +54,7 @@ describe('reconciler listOpenPrs (paged GraphQL)', () => {
   });
 
   it('joins every page into one list with the same shape gh pr list gave', async () => {
-    const { gh } = fakeGh(JSON.stringify([page([node(30), node(29)]), page([node(28)])]));
+    const { gh } = fakeGh(JSON.stringify([more([node(30), node(29)], 'c1'), page([node(28)])]));
     const prs = await buildReconcilerGitHubSeams('o/r', gh).listOpenPrs();
     expect(prs?.map((p) => p.number)).toEqual([30, 29, 28]);
     expect(prs?.[0]).toEqual({
@@ -86,14 +89,80 @@ describe('reconciler listOpenPrs (paged GraphQL)', () => {
       null, // HTTP 502
       'not json',
       '[]', // no pages at all
-      JSON.stringify([page([node(1)]), { errors: [{ message: 'timeout' }] }]),
-      JSON.stringify([page([node(1)]), { data: { repository: null } }]),
+      JSON.stringify([more([node(1)], 'c1'), { errors: [{ message: 'timeout' }] }]),
+      JSON.stringify([more([node(1)], 'c1'), { data: { repository: null } }]),
       JSON.stringify([page([node(1), { number: 'x' }])]),
     ];
     for (const c of cases) {
       const { gh } = fakeGh(c);
       expect(await buildReconcilerGitHubSeams('o/r', gh).listOpenPrs(), String(c)).toBeNull();
     }
+  });
+
+  // reconciler-page-sequence (13 Dec 2026): the outer connection's pageInfo is the only proof the
+  // page sequence is whole. Without these checks a sequence gh cut short (or a page with no
+  // pageInfo, which gh does not follow) returned the first pages as if they were every open PR.
+  it('is a failed read when the outer pageInfo is missing or malformed', async () => {
+    const bad: unknown[] = [
+      undefined, // no pageInfo at all
+      null,
+      {}, // no hasNextPage
+      { hasNextPage: 'false', endCursor: null }, // not a boolean
+      { hasNextPage: null, endCursor: null },
+      { hasNextPage: 0, endCursor: null },
+    ];
+    for (const pi of bad) {
+      const p = page([node(1)]);
+      if (pi === undefined) delete (p.data.repository.pullRequests as { pageInfo?: unknown }).pageInfo;
+      else (p.data.repository.pullRequests as { pageInfo?: unknown }).pageInfo = pi;
+      const { gh } = fakeGh(JSON.stringify([p]));
+      expect(await buildReconcilerGitHubSeams('o/r', gh).listOpenPrs(), JSON.stringify(pi)).toBeNull();
+    }
+  });
+
+  it('is a failed read when the sequence is cut short (the last page says more follow)', async () => {
+    for (const seq of [
+      [more([node(3)], 'c1')],
+      [more([node(3)], 'c1'), more([node(2)], 'c2')],
+    ]) {
+      const { gh } = fakeGh(JSON.stringify(seq));
+      expect(await buildReconcilerGitHubSeams('o/r', gh).listOpenPrs()).toBeNull();
+    }
+  });
+
+  it('is a failed read when a page follows a terminal page', async () => {
+    for (const seq of [
+      [page([node(3)]), page([node(2)])],
+      [more([node(3)], 'c1'), page([node(2)]), page([node(1)])],
+      [page([]), page([])],
+    ]) {
+      const { gh } = fakeGh(JSON.stringify(seq));
+      expect(await buildReconcilerGitHubSeams('o/r', gh).listOpenPrs()).toBeNull();
+    }
+  });
+
+  it('is a failed read when a continuing page has no usable cursor', async () => {
+    for (const cursor of [null, undefined, '', 7, {}]) {
+      const first = page([node(3)], { hasNextPage: true, endCursor: cursor });
+      const { gh } = fakeGh(JSON.stringify([first, page([node(2)])]));
+      expect(await buildReconcilerGitHubSeams('o/r', gh).listOpenPrs(), String(cursor)).toBeNull();
+    }
+  });
+
+  it('is a failed read when a cursor repeats (the same page served again)', async () => {
+    const { gh } = fakeGh(JSON.stringify([more([node(3)], 'c1'), more([node(2)], 'c1'), page([node(1)])]));
+    expect(await buildReconcilerGitHubSeams('o/r', gh).listOpenPrs()).toBeNull();
+  });
+
+  it('reads a whole multi-page sequence in order', async () => {
+    const { gh } = fakeGh(JSON.stringify([more([node(5), node(4)], 'c1'), more([node(3)], 'c2'), page([node(2), node(1)], { hasNextPage: false, endCursor: 'c3' })]));
+    const prs = await buildReconcilerGitHubSeams('o/r', gh).listOpenPrs();
+    expect(prs?.map((p) => p.number)).toEqual([5, 4, 3, 2, 1]);
+  });
+
+  it('a single page that is not an array (no --slurp wrapper) still reads when complete', async () => {
+    const { gh } = fakeGh(JSON.stringify(page([node(1)])));
+    expect((await buildReconcilerGitHubSeams('o/r', gh).listOpenPrs())?.map((p) => p.number)).toEqual([1]);
   });
 
   it('an empty repo is an empty list, not a failure', async () => {

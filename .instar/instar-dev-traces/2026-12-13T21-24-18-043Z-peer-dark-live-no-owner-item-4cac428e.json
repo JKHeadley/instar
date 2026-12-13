@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "peer-dark-live-no-owner-item",
+  "sessionId": "1f5c67b9-9627-4871-bc37-9be7b786df0a",
+  "timestamp": "2026-12-13T21:24:18.043Z",
+  "artifactPath": "upgrades/side-effects/peer-dark-live-no-owner-item.md",
+  "artifactSha256": "6707cdf4b37a7c7f3e88cc4a8cd411199d231847f1bb38b952cc2a088c3532b8",
+  "coveredFiles": [
+    "docs/specs/peer-dark-live-no-owner-item.eli16.md",
+    "src/commands/server.ts",
+    "tests/unit/a2a-peer-dark.test.ts",
+    "upgrades/next/peer-dark-live-no-owner-item.md",
+    "upgrades/side-effects/peer-dark-live-no-owner-item.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One wiring condition stops a live peer-dark watcher from raising owner Attention items; audit rows and the sender's queued sentence stay; dry-run unchanged; one revert or dry-run restores it.",
+  "eli16Path": "docs/specs/peer-dark-live-no-owner-item.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/peer-dark-live-no-owner-item.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
