@@ -214,8 +214,12 @@ describe('portable import admission', () => {
         if (++writes === 2) throw new Error('journal-failure');
         originalWrite(jobs);
       });
+      // A failed restore is reported by console.warn; put it in the assertion, so a failure names its cause (M5, 5 and 13 Dec 2026).
+      const warn = vi.spyOn(console, 'warn');
       expect(() => sync.approveImport(sourceId, 'data-scout', next.root)).toThrow('journal-failure');
-      expect(fs.readFileSync(destinationFile)).toEqual(firstBytes);
+      const warned = warn.mock.calls.map(call => call.map(String).join(' ')).join(' | ');
+      warn.mockRestore();
+      expect(fs.readFileSync(destinationFile), `restore failed; warnings: ${warned || '(none)'}`).toEqual(firstBytes);
       fail.mockRestore();
       sync.approveImport(sourceId, 'data-scout', next.root);
       expect(fs.readFileSync(destinationFile)).toEqual(nextBytes);

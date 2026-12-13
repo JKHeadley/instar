@@ -15,6 +15,13 @@
 # Installed by instar during setup. Runs as a Claude Code PreToolUse hook on Bash.
 
 INPUT="$1"
+# The hook event arrives on stdin for every caller. Read it once: it carries
+# transcript_path, which the URL provenance check uses to credit a link that
+# appeared in this session's tool output.
+HOOK_EVENT=""
+if [ ! -t 0 ]; then
+  HOOK_EVENT="$(cat 2>/dev/null)"
+fi
 
 # Detect messaging commands (telegram-reply, email sends, API message posts, etc.)
 if echo "$INPUT" | grep -qE "(telegram-reply|send-email|send-message|POST.*/telegram/reply|POST.*/message|/reply)"; then
@@ -37,7 +44,13 @@ if echo "$INPUT" | grep -qE "(telegram-reply|send-email|send-message|POST.*/tele
     # Pipe the full tool input through the convergence check.
     # The check looks for common agent failure modes (capability claims,
     # sycophancy, settling, experiential fabrication, commitment overreach).
-    CHECK_RESULT=$(echo "$INPUT" | bash "$SCRIPTS_DIR/convergence-check.sh" 2>&1)
+    TRANSCRIPT_PATH="$(printf '%s' "$HOOK_EVENT" | python3 -c "import sys,json
+try:
+    d=json.load(sys.stdin)
+    print((d.get('transcript_path') or '') if isinstance(d, dict) else '')
+except Exception:
+    print('')" 2>/dev/null)"
+    CHECK_RESULT=$(echo "$INPUT" | CONVERGENCE_TRANSCRIPT_PATH="$TRANSCRIPT_PATH" bash "$SCRIPTS_DIR/convergence-check.sh" 2>&1)
     CHECK_EXIT=$?
 
     if [ "$CHECK_EXIT" -ne "0" ]; then

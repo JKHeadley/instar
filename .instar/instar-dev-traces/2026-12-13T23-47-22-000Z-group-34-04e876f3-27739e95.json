@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "group-34-04e876f3",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-13T23:47:22.000Z",
+  "artifactPath": "upgrades/side-effects/group-34-04e876f3.md",
+  "sideEffectsPath": "upgrades/side-effects/group-34-04e876f3.md",
+  "artifactSha256": "7af4a966ecb09a6f121887567a5c7c4a7ebe1c581dda0255aa5589d2c96b5ccc",
+  "coveredFiles": [
+    "src/core/JobPortableSync.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/templates/hooks/grounding-before-messaging.sh",
+    "src/templates/scripts/convergence-check.sh",
+    "tests/unit/convergence-check-url-tool-output-credit.test.ts",
+    "tests/unit/job-portable-bundle.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Group 34 tree: two separately reviewed changes on 04e876f3 (URL provenance tool-output credit; portable rollback failure visible), each retaining its own record and review.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "carried from the members: neither starts, retries or repeats anything."
+  }
+}

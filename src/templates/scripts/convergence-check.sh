@@ -99,6 +99,7 @@ PY
   fi
 
   UNFAMILIAR_URLS=""
+  URL_CANDIDATES=""
   while IFS= read -r url; do
     [ -z "$url" ] && continue
     URL_HOST=$(python3 - "$url" <<'PY' 2>/dev/null
@@ -150,9 +151,101 @@ PY
     # it reads can carry links from anyone, and a request made on their say-so from
     # this machine (redirects, DNS names that point at private or metadata
     # addresses) is a way into the local network. An unknown host is only reported,
-    # and the sender proves the link from tool output in this session.
-    UNFAMILIAR_URLS="$UNFAMILIAR_URLS  $url\n"
+    # unless the link is proven from tool output in this session (below).
+    URL_CANDIDATES="$URL_CANDIDATES$url
+"
   done <<< "$URLS_IN_MSG"
+
+  # Credit a link that appeared in this session's TOOL OUTPUT, which is the test this
+  # check states. The grounding hook passes Claude Code's transcript path in
+  # CONVERGENCE_TRANSCRIPT_PATH. Only tool results count: never the agent's own text,
+  # never a helper agent's or another session's report (those are model-written), and
+  # never an earlier URL_PROVENANCE refusal (it quotes the link back). The match is the
+  # whole link, so a shorter link that is only the start of a longer one in tool output
+  # is not credited. No transcript, or one that cannot be read: nothing is credited, and
+  # the check behaves as before. Reads at most the last 64 MB of the transcript.
+  if [ -n "$URL_CANDIDATES" ]; then
+    if [ -n "${CONVERGENCE_TRANSCRIPT_PATH:-}" ] && [ -f "$CONVERGENCE_TRANSCRIPT_PATH" ]; then
+      CREDITED=$(printf '%s' "$URL_CANDIDATES" | python3 -c '
+import json, os, re, sys
+URL = re.compile(r"https?://[^\s)\"\x27>]+")
+# Only a trailing full stop, comma or backtick is treated as sentence or Markdown
+# punctuation, on BOTH sides: a link is tried as written and without those. Any
+# other ending (for example "!") is kept on both sides, so a link never credits a
+# different link that differs only by it.
+TRAIL = ".,`"
+MAX = 64 * 1024 * 1024
+MODEL_WRITTEN = {"Agent", "Task", "SendMessage"}
+cands = [l for l in sys.stdin.read().split("\n") if l]
+seen = set()
+eligible = set()
+path = sys.argv[1]
+size = os.path.getsize(path)
+with open(path, "rb") as f:
+    if size > MAX:
+        f.seek(size - MAX)
+        f.readline()
+    for raw in f:
+        if b"tool_" not in raw:
+            continue
+        try:
+            d = json.loads(raw)
+        except ValueError:
+            continue
+        content = (d.get("message") or {}).get("content") if isinstance(d, dict) else None
+        if not isinstance(content, list):
+            continue
+        for item in content:
+            if not isinstance(item, dict):
+                continue
+            kind = item.get("type")
+            if kind == "tool_use":
+                # Only a result whose own tool call is in the window, with a real id
+                # and a named tool that is not a model-written report, can credit a link.
+                tid, name = item.get("id"), item.get("name")
+                if isinstance(tid, str) and tid and isinstance(name, str) and name and name not in MODEL_WRITTEN:
+                    eligible.add(tid)
+                continue
+            if kind != "tool_result":
+                continue
+            rid = item.get("tool_use_id")
+            if not isinstance(rid, str) or not rid or rid not in eligible:
+                continue
+            if item.get("is_error") is True:
+                continue
+            c = item.get("content")
+            if isinstance(c, str):
+                texts = [c]
+            elif isinstance(c, list):
+                texts = [x.get("text", "") for x in c if isinstance(x, dict) and x.get("type") == "text"]
+            else:
+                continue
+            texts = [t for t in texts if isinstance(t, str)]
+            # A result that carries a refusal anywhere quotes links back: none of it counts.
+            if any("URL_PROVENANCE" in t for t in texts):
+                continue
+            for t in texts:
+                for u in URL.findall(t):
+                    seen.add(u)
+                    seen.add(u.rstrip(TRAIL))
+for u in cands:
+    if u in seen or u.rstrip(TRAIL) in seen:
+        continue
+    print(u)
+# Printed only when the whole scan finished; any read or processing failure
+# raises before this line, and the caller then reports every candidate.
+print("__CREDIT_DONE__")
+' "$CONVERGENCE_TRANSCRIPT_PATH" 2>/dev/null) || true
+      # Fail closed: replace the list only when the credit pass ran to its end.
+      if [ "$(printf '%s\n' "$CREDITED" | tail -n 1)" = "__CREDIT_DONE__" ]; then
+        URL_CANDIDATES=$(printf '%s\n' "$CREDITED" | sed '$d')
+      fi
+    fi
+    while IFS= read -r url; do
+      [ -z "$url" ] && continue
+      UNFAMILIAR_URLS="$UNFAMILIAR_URLS  $url\n"
+    done <<< "$URL_CANDIDATES"
+  fi
 
   if [ -n "$UNFAMILIAR_URLS" ]; then
     ISSUES+=("URL_PROVENANCE: Your message contains URLs with unfamiliar domains:\n${UNFAMILIAR_URLS}Use a link only from known provenance on a supported host (it appeared in actual tool output in THIS session); otherwise omit the unrecognized link. A common confabulation pattern is constructing plausible-looking domains from project names (e.g., 'deepsignal.xyz' from project 'deep-signal'). If you did not get this URL from a tool, do NOT include it.")

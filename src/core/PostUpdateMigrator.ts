@@ -23692,8 +23692,15 @@ fi
 # exec_command tool; accept either).
 
 INPUT="$1"
+# The hook event arrives on stdin for every caller. Read it once: Codex carries the
+# command there, and both carry transcript_path, which the URL provenance check uses
+# to credit a link that appeared in this session's tool output.
+HOOK_EVENT=""
+if [ ! -t 0 ]; then
+  HOOK_EVENT="$(cat 2>/dev/null)"
+fi
 if [ -z "$INPUT" ]; then
-  INPUT="$(cat 2>/dev/null | python3 -c "import sys,json
+  INPUT="$(printf '%s' "$HOOK_EVENT" | python3 -c "import sys,json
 try:
     d=json.load(sys.stdin); ti=d.get('tool_input',{}) or {}
     print(ti.get('command') or ti.get('cmd') or '')
@@ -23723,7 +23730,13 @@ if echo "$INPUT" | grep -qE "(telegram-reply|send-email|send-message|POST.*/tele
     # The check looks for common agent failure modes (capability claims,
     # sycophancy, settling, experiential fabrication, commitment overreach,
     # URL provenance).
-    CHECK_RESULT=$(echo "$INPUT" | bash "$SCRIPTS_DIR/convergence-check.sh" 2>&1)
+    TRANSCRIPT_PATH="$(printf '%s' "$HOOK_EVENT" | python3 -c "import sys,json
+try:
+    d=json.load(sys.stdin)
+    print((d.get('transcript_path') or '') if isinstance(d, dict) else '')
+except Exception:
+    print('')" 2>/dev/null)"
+    CHECK_RESULT=$(echo "$INPUT" | CONVERGENCE_TRANSCRIPT_PATH="$TRANSCRIPT_PATH" bash "$SCRIPTS_DIR/convergence-check.sh" 2>&1)
     CHECK_EXIT=$?
 
     if [ "$CHECK_EXIT" -ne "0" ]; then
