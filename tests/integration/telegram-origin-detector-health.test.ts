@@ -4,20 +4,24 @@ import request from 'supertest';
 import { writeFile } from 'node:fs/promises';
 import { mountTelegramOriginRoutes } from '../../src/server/telegramOriginRoutes.js';
 import { detectorFixture, detectorWorkers } from '../helpers/originDetectorBoot.js';
+import { scaled } from '../helpers/loadScale.js';
 let workers: Awaited<ReturnType<typeof detectorWorkers>>;
+const STARTUP_MS = scaled(2_000);
 beforeAll(async () => { workers = await detectorWorkers(); });
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); }, 30_000);
 it('serves real fresh detector health through the operator HTTP boundary without leaking config or creating origin rows', async () => {
   const fixture = await detectorFixture(workers); cleanup.push(fixture.cleanup);
-  const boot = await fixture.boot(); cleanup.push(boot.close);
+  // The canary's production 60 s startup floor is not what this test proves; use the test-only startup wait,
+  // as the e2e detector canary test does, so the first canary runs a few seconds after boot (2 s times the load scale).
+  const boot = await fixture.boot({ canaryStartupDelayMs: STARTUP_MS }); cleanup.push(boot.close);
   const originsBefore = (await boot.runtime.store.listOrigins()).records;
   const app = express(); app.use(express.json());
   mountTelegramOriginRoutes(app, { runtime: () => boot.runtime, verifyOperator: proof => proof === 'operator-proof' });
   expect((await request(app).get('/telegram/origins/status')).status).toBe(403);
   const get = () => request(app).get('/telegram/origins/status').set('X-Instar-Operator-Session', 'operator-proof');
   expect((await get()).body.detectorHealth.canaries.ownedContracts.state).toBe('pending');
-  // Startup 60s + two attempts of 6s checks and 30s cleanup. Leave room for
+  // Startup STARTUP_MS + two attempts of 6s checks and 30s cleanup. Leave room for
   // worker scheduling under the full integration suite, while still requiring
   // the real detector to report pass before accepting its HTTP response.
   await vi.waitFor(async () => expect((await get()).body.detectorHealth).toMatchObject({

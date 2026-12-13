@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "slug": "pre-push-direct-tests",
+  "sessionId": "aee46efe-1857-43c0-ad12-fe28313d16fc",
+  "timestamp": "2026-12-13T17:30:18.675Z",
+  "artifactPath": "upgrades/side-effects/pre-push-direct-tests.md",
+  "artifactSha256": "65ce5460c92cb413f9a0474903633feee6c929090cd276e9398e9b014a1b7f9f",
+  "coveredFiles": [
+    "docs/specs/pre-push-direct-tests.eli16.md",
+    "tests/unit/scripts/pre-push-direct.test.ts",
+    "upgrades/next/pre-push-direct-tests.md",
+    "upgrades/side-effects/pre-push-direct-tests.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Independent review of the local rebuild for screening. No deployment or merge.",
+  "secondPass": true,
+  "reviewerConcurred": true
+}

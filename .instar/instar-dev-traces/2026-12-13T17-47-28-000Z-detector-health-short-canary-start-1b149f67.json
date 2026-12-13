@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "detector-health-short-canary-start",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-13T17:47:28.000Z",
+  "artifactPath": "upgrades/side-effects/detector-health-short-canary-start.md",
+  "sideEffectsPath": "upgrades/side-effects/detector-health-short-canary-start.md",
+  "artifactSha256": "bc0d9539c9e66a64e60c43eef92821591c96b3c5e2eed032ee507d8acc1ba8a5",
+  "coveredFiles": [
+    "tests/integration/telegram-origin-detector-health.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test only, no shipped source changes: the integration test uses the existing test-only canary startup wait (2 s times the load scale); every assertion unchanged.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "test only; no src change and no self-triggered action"
+  }
+}

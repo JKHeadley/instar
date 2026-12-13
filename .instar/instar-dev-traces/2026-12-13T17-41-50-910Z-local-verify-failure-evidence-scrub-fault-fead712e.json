@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "slug": "local-verify-failure-evidence-scrub-fault",
+  "sessionId": "aee46efe-1857-43c0-ad12-fe28313d16fc",
+  "timestamp": "2026-12-13T17:41:50.910Z",
+  "artifactPath": "upgrades/side-effects/local-verify-failure-evidence-scrub-fault.md",
+  "artifactSha256": "f97d8d4168e668863579655e30585e8b2f43754c9591720f260bb8189b9ba5b4",
+  "coveredFiles": [
+    "docs/specs/local-verify-failure-evidence-scrub-fault.eli16.md",
+    "tests/unit/localVerify/failureEvidence-scrub-fault.test.ts",
+    "upgrades/next/local-verify-failure-evidence-scrub-fault.md",
+    "upgrades/side-effects/local-verify-failure-evidence-scrub-fault.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Independent review of the local rebuild for screening. No deployment or merge.",
+  "secondPass": true,
+  "reviewerConcurred": true
+}
