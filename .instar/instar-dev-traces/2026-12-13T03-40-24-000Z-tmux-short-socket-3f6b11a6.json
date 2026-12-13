@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "tmux-short-socket",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-13T03:40:24.000Z",
+  "artifactPath": "upgrades/side-effects/tmux-short-socket.md",
+  "sideEffectsPath": "upgrades/side-effects/tmux-short-socket.md",
+  "artifactSha256": "cbd7bb5902debb844514cd56f9c8a9f2907caa86c095d47261b3ea5c71e11a64",
+  "coveredFiles": [
+    "tests/helpers/shortTmuxSocket.ts",
+    "tests/integration/conversation-graph-delegation-lazy.test.ts",
+    "tests/integration/conversation-graph-delegation-remote-runtime.test.ts",
+    "tests/integration/conversation-graph-delegation-runtime.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Test-only: three tests pass an explicit short tmux socket path inside the runner tmux folder instead of a socket name.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "novel",
+    "closure": "n/a",
+    "reason": "test-only socket path change; no loop and no self-triggered action"
+  }
+}

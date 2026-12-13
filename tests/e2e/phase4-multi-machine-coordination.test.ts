@@ -348,8 +348,16 @@ describe('two-machine job coordination (4A + 4C)', () => {
     relayMessages(machineB.bus, machineA.bus);
 
     // A tries health-check — should be skipped (B claimed it)
+    // 2026-12-12 main check: this once returned 'triggered' (inferred: a cron tick gave A its own
+    // claim first). The claims each machine held just before A's trigger confirm or refute that.
+    const claimsBefore = JSON.stringify({
+      at: new Date().toISOString(),
+      A: machineA.claimManager.getAllClaims().map(c => ({ job: c.jobSlug, by: c.machineId, at: c.claimedAt, done: c.completed })),
+      B: machineB.claimManager.getAllClaims().map(c => ({ job: c.jobSlug, by: c.machineId, at: c.claimedAt, done: c.completed })),
+      aSpawns: vi.mocked(machineA.sessionManager!.spawnSession).mock.calls.length,
+    });
     const resultA = await machineA.scheduler!.triggerJob('health-check', 'manual');
-    expect(resultA).toBe('skipped');
+    expect(resultA, `claims just before A's trigger: ${claimsBefore}`).toBe('skipped');
   });
 
   it('bidirectional claim relay preserves job isolation', async () => {

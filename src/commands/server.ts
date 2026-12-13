@@ -13421,8 +13421,8 @@ export async function startServer(options: StartOptions): Promise<void> {
     // not in ConfigDefaults so the later fleet flip of the shipped default
     // takes effect. Classified in DARK_GATE_EXCLUSIONS (cost-bearing).
     const rqCfg = config.monitoring?.resumeQueue ?? {};
-    let resumeQueue: import('../monitoring/ResumeQueue.js').ResumeQueue | null = null;
-    let resumeDrainer: import('../monitoring/ResumeQueueDrainer.js').ResumeQueueDrainer | null = null;
+    let resumeQueue = null as import('../monitoring/ResumeQueue.js').ResumeQueue | null;
+    let resumeDrainer = null as import('../monitoring/ResumeQueueDrainer.js').ResumeQueueDrainer | null;
     // Constructed later in boot than the resume queue. These late-bound refs let
     // the queue's callbacks recover an unbound warm Threadline worker without
     // weakening boot ordering or inventing a second recovery loop.
@@ -13442,9 +13442,9 @@ export async function startServer(options: StartOptions): Promise<void> {
     // mesh block once the lease, ownership, journal and identity seams exist; null until then and
     // whenever the dev-gated flag resolves off. The other run producers read it through
     // `_cosStandDownFor` (an open CoS intent, or a CoS-started run whose operator lease expired).
-    let _cosProtocol: import('../core/ChiefOfStaffActionProtocol.js').ChiefOfStaffActionProtocol | null = null;
+    let _cosProtocol = null as import('../core/ChiefOfStaffActionProtocol.js').ChiefOfStaffActionProtocol | null;
     let _cosRunRecordRead: ((topicId: number) => { cosNoRespawn?: boolean } | null) | null = null;
-    let _cosLoop: import('../core/ChiefOfStaffLoop.js').ChiefOfStaffLoop | null = null;
+    let _cosLoop = null as import('../core/ChiefOfStaffLoop.js').ChiefOfStaffLoop | null;
     /** The Chief of Staff's own conversation (Telegram topic id) — set by PR 4's ensureChiefOfStaffTopic via the system-topic state key; null until then. */
     const _cosTopicId = (): number | null => {
       try { const v = (state as unknown as { get<T>(k: string): T | null }).get<number | string>('chief-of-staff-topic'); const n = Number(v); return Number.isSafeInteger(n) && n > 1 ? n : null; } catch { /* @silent-fallback-ok: no state ⇒ no CoS topic yet ⇒ nothing to renew against or send to */ return null; }
@@ -13462,14 +13462,14 @@ export async function startServer(options: StartOptions): Promise<void> {
         return null;
       } catch { /* @silent-fallback-ok: a throwing Chief of Staff read makes the producer STAND DOWN (the safe side), never act */ return 'cos-dep-threw'; }
     };
-    let autonomousLivenessReconciler:
+    let autonomousLivenessReconciler = null as
       | import('../monitoring/AutonomousLivenessReconciler.js').AutonomousLivenessReconciler
-      | null = null;
+      | null;
     let autonomousThroughputFloor: import('../monitoring/AutonomousThroughputFloor.js').AutonomousThroughputFloor | null = null;
     let enforcedTerminationWatchdog:
       | import('../monitoring/EnforcedTerminationWatchdog.js').EnforcedTerminationWatchdog
       | null = null;
-    let prHandLease: import('../core/PrHandLease.js').PrHandLease | null = null;
+    let prHandLease = null as import('../core/PrHandLease.js').PrHandLease | null;
     // GAP-B Part A surface (spec: autonomous-registration-guarantee.md) — the
     // aggregated-attention chokepoint reference, hoisted to the handler's scope.
     // Assigned inside the `if (rqCfg.enabled)` block (where raiseResumeAggregated
@@ -19696,7 +19696,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     });
     // Assisted subscription re-login — explicit opt-in, dry-run/observe by default.
     // Constructed from the existing authority owners; no credential/token is copied.
-    let subscriptionReloginRuntime: import('../core/SubscriptionReloginRuntime.js').SubscriptionReloginRuntime | null = null;
+    let subscriptionReloginRuntime = null as import('../core/SubscriptionReloginRuntime.js').SubscriptionReloginRuntime | null;
     const reloginCfg = config.subscriptionPool?.assistedRelogin;
     // Its own async function so its branches stay out of the startup function's flow chain, which is at the
     // compiler's limit (TS2563). Nothing here returns early and nothing it declares escapes.
@@ -21856,7 +21856,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     // trustworthy-machine-load B1: the load sampler + the event-loop-lag reader are
     // declared here (before the wake handler and the pool registry) so neither
     // closure can hit a temporal-dead-zone read during startup.
-    let _machineLoadSampler: import('../core/machineLoadReport.js').MachineLoadSampler | null = null;
+    let _machineLoadSampler = null as import('../core/machineLoadReport.js').MachineLoadSampler | null;
     let _workAdmission: import('../core/workAdmission.js').WorkAdmission | null = null;
     let _eventLoopLagReader: (() => number | null) | null = null;
     let wakeTunnelRecoveryInFlight = false;
@@ -30177,7 +30177,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     // can boot-warm its ownership index from it + register the interface-level
     // onCommit hook. Stays null on pool-dark installs (the index warms empty;
     // scoped domains collapse to the legacy lease boolean anyway).
-    let _writeAdmissionOwnershipStore: import('../core/SessionOwnershipRegistry.js').SessionOwnershipStore | null = null;
+    let _writeAdmissionOwnershipStore = null as import('../core/SessionOwnershipRegistry.js').SessionOwnershipStore | null;
 
     // ── Judgment-provenance log (llm-decision-quality-meter §5.7/FD9) ──
     // Constructed UNCONDITIONALLY — the decision-quality settlement seam needs

@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "git-maint-foreground",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-13T03:40:24.000Z",
+  "artifactPath": "upgrades/side-effects/git-maint-foreground.md",
+  "sideEffectsPath": "upgrades/side-effects/git-maint-foreground.md",
+  "artifactSha256": "815f84f60b91135cc2fdfcc953859d2a1e47ce902b2aef7d9d97efa169222a47",
+  "coveredFiles": [
+    "tests/vitest-setup.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Test-only: the vitest setup runs git auto-maintenance in the foreground for test git children.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "novel",
+    "closure": "n/a",
+    "reason": "test setup environment switch; no loop and no self-triggered action"
+  }
+}

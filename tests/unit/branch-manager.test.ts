@@ -68,7 +68,20 @@ describe('BranchManager', () => {
 
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'branch-mgr-'));
-    fs.cpSync(fixtureDir, tmpDir, { recursive: true });
+    try {
+      fs.cpSync(fixtureDir, tmpDir, { recursive: true });
+    } catch (error) {
+      // 2026-12-12 main check: ENOENT on the fixture's .git/objects mid-copy, passed alone, cause
+      // unknown. Say what was missing at that moment, so the next one names its cause.
+      const e = error as NodeJS.ErrnoException;
+      const where = (p: string | undefined) => !p ? 'unknown path'
+        : p.startsWith(fixtureDir) ? `fixture/${path.relative(fixtureDir, p)}`
+        : p.startsWith(tmpDir) ? `copy/${path.relative(tmpDir, p)}` : 'outside both dirs';
+      const has = (p: string) => fs.existsSync(p) ? 'present' : 'MISSING';
+      let objects = 'unreadable';
+      try { objects = `${fs.readdirSync(path.join(fixtureDir, '.git', 'objects')).length} entries`; } catch { /* reported as unreadable */ }
+      throw new Error(`fixture copy failed: ${e.code ?? e.name} on ${where(e.path)} (${e.syscall ?? 'copy'}); now: fixture dir ${has(fixtureDir)}, fixture .git ${has(path.join(fixtureDir, '.git'))}, fixture .git/objects ${has(path.join(fixtureDir, '.git', 'objects'))} (${objects}), failing path ${e.path ? has(e.path) : 'n/a'}, copy dir ${has(tmpDir)}`, { cause: error });
+    }
     stateDir = path.join(tmpDir, '.instar');
   });
 

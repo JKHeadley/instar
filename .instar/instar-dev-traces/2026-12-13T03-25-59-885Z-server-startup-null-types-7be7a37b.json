@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "server-startup-null-types",
+  "sessionId": "e49be15e-6557-4e18-938d-f89fc03a40af",
+  "timestamp": "2026-12-13T03:25:59.885Z",
+  "artifactPath": "upgrades/side-effects/server-startup-null-types.md",
+  "artifactSha256": "a6f5d837ab537cfb2db7bc6623a8cdddc188152241ee361d7cdd392a25ae03b3",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "upgrades/eli16/server-startup-null-types.md",
+    "upgrades/next/server-startup-null-types.md",
+    "upgrades/side-effects/server-startup-null-types.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Type-only edit of nine declarations in one file; the emitted JavaScript is byte-identical to main, so no behaviour, route, config or state change.",
+  "eli16Path": "upgrades/eli16/server-startup-null-types.md",
+  "sideEffectsPath": "upgrades/side-effects/server-startup-null-types.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "graph-fixture-keepalive",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-13T03:16:48.000Z",
+  "artifactPath": "upgrades/side-effects/graph-fixture-keepalive.md",
+  "sideEffectsPath": "upgrades/side-effects/graph-fixture-keepalive.md",
+  "artifactSha256": "9f0f6a3256b10591e7c6fc7a9c6172885c2959d114818c314eda988c142e66bc",
+  "coveredFiles": [
+    "tests/helpers/fixtureSockets.ts",
+    "tests/helpers/conversation-graph-runtime.ts",
+    "tests/helpers/graph-default-planned-transition.ts",
+    "tests/unit/fixture-sockets.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Test-only: graph fixture servers hold pooled keep-alive sockets open (120 s) so a loaded test process does not write onto a socket the server idle timer is closing.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "novel",
+    "closure": "n/a",
+    "reason": "one diagnostic log line on a failure path; no loop, no self-triggered action"
+  }
+}

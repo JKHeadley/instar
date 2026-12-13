@@ -219,8 +219,13 @@ function relativize(name: string, rootDir: string): string {
  * The message for a file that failed with no failed test and no reporter message: the file's
  * status and how its tests ended, e.g. `file-level failure (status failed, no message from the
  * reporter): 3 passed, 4 skipped`. Every part comes from the report; nothing is guessed.
+ *
+ * `cause` is what the lane's own reporter (unhandledErrorsReporter `fileCauses`) saw for this file,
+ * which the JSON report leaves out (a hook failing inside a describe, an unhandled error raised
+ * while the file ran): a string names it, `null` says the reporter ran and named none, and
+ * `undefined` (its output unknown) keeps the message exactly as it was before this existed.
  */
-export function fileLevelFallbackMessage(status: unknown, assertionResults: readonly unknown[]): string {
+export function fileLevelFallbackMessage(status: unknown, assertionResults: readonly unknown[], cause?: string | null): string {
   const counts = new Map<string, number>();
   for (const a of assertionResults) {
     const s = a && typeof a === 'object' ? (a as { status?: unknown }).status : undefined;
@@ -229,7 +234,11 @@ export function fileLevelFallbackMessage(status: unknown, assertionResults: read
   }
   const tests = counts.size === 0 ? 'no test results' : [...counts].map(([s, n]) => `${n} ${s}`).join(', ');
   const st = typeof status === 'string' && status ? status.slice(0, 40) : 'missing';
-  return `file-level failure (status ${st}, no message from the reporter): ${tests}`;
+  const base = `file-level failure (status ${st}, no message from the reporter): ${tests}`;
+  if (cause === undefined) return base;
+  return cause === null
+    ? `${base}; lane reporter checked suite/hook errors and unhandled errors for this file: none found`
+    : `${base}; cause: ${cause}`;
 }
 
 /**
@@ -248,10 +257,14 @@ export function fileLevelFallbackMessage(status: unknown, assertionResults: read
  * two entries for one path in a report count as one file. `opts.solo` (a report of one file run
  * alone) adds the passed names. No count changes.
  *
+ * `opts.fileCauses` (root-relative path → cause, from the lane reporter) completes the message of
+ * a red file that has no failed test and no reporter message; see `fileLevelFallbackMessage`. A file
+ * missing from an incomplete list is unknown (message unchanged), not 'none found'.
+ *
  * `opts.outcomeDigest` adds each file's `outcomeDigest` (borrowed helpers). Without it the output
  * is exactly what it was before the option existed: no field is added, renamed or reordered.
  */
-export function parseVitestJson(text: string, rootDir: string, opts: { solo?: boolean; outcomeDigest?: boolean; namedRetry?: boolean; checkCompletion?: boolean } = {}): ParsedLaneReport {
+export function parseVitestJson(text: string, rootDir: string, opts: { solo?: boolean; outcomeDigest?: boolean; namedRetry?: boolean; checkCompletion?: boolean; fileCauses?: { causes: ReadonlyMap<string, string>; complete: boolean } } = {}): ParsedLaneReport {
   let doc: unknown;
   try {
     doc = JSON.parse(text);
@@ -329,7 +342,7 @@ export function parseVitestJson(text: string, rootDir: string, opts: { solo?: bo
     // kept record said nothing, with the raw report already gone.
     // Kept aside and applied after every entry for this path is read, so a later entry's real
     // message (the same file can appear more than once) always wins over it.
-    if (r.status !== 'passed' && assertionFailures === 0) n.fallback ??= fileLevelFallbackMessage(r.status, r.assertionResults);
+    if (r.status !== 'passed' && assertionFailures === 0) n.fallback ??= fileLevelFallbackMessage(r.status, r.assertionResults, opts.fileCauses ? (opts.fileCauses.causes.get(path) ?? (opts.fileCauses.complete ? null : undefined)) : undefined);
     if (typeof r.startTime === 'number' && typeof r.endTime === 'number' && r.endTime >= r.startTime) {
       c.ms = (c.ms ?? 0) + Math.round(r.endTime - r.startTime);
     }
