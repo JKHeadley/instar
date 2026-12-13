@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "slug": "graph-inventory-fresh-connection",
+  "sessionId": "179d4ef9-186e-4dc1-9a02-25e4b8fe29e7",
+  "timestamp": "2026-12-13T10:04:16.000Z",
+  "artifactPath": "upgrades/side-effects/graph-inventory-fresh-connection.md",
+  "artifactSha256": "a9af003f5494303696ba511f5323aecb385d86586d7fff2b2873fd8ca26ba30f",
+  "coveredFiles": [
+    "src/core/GraphWitnessClient.ts",
+    "src/core/graphInventoryFetch.ts",
+    "src/server/ConversationGraphReplicationRuntime.ts",
+    "tests/integration/graph-inventory-start-once.test.ts",
+    "tests/integration/graph-inventory-transport.test.ts",
+    "upgrades/next/graph-inventory-fresh-connection.md",
+    "upgrades/side-effects/graph-inventory-fresh-connection.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Graph inventory starts open a fresh connection and a registered peer is sent each start at most once; no spec of its own",
+  "sideEffectsPath": "upgrades/side-effects/graph-inventory-fresh-connection.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null,
+  "eli16Path": "upgrades/next/graph-inventory-fresh-connection.md",
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "this change removes a resend: an inventory start is sent to one address at most; no loop, retry or self-triggered action is added"
+  }
+}

@@ -1,0 +1,108 @@
+{
+  "ts": "2026-12-13T08:37:01.048Z",
+  "slug": "verify-peer-load-ceiling",
+  "headCommit": "62c15b6d26cbaf447608a2f29082a45be0dfcdb5",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 67,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/localVerifyWiring.ts",
+      "src/localVerify/peer.ts"
+    ],
+    "addedLines": 65,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "An opt-in per-peer narrowing check at offer time; preserves resource, lease, opt-in and result custody.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-13T08-36-07-882Z-verify-peer-load-ceiling-rebuild4028.json",
+      "hash": "60dc27107e015a3d594e7f78fef6a618ab62b674",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/verify-peer-load-ceiling.md",
+      "hash": "39d72e4dbf90457842756324e66b005054d0decd",
+      "stagedHash": "39d72e4dbf90457842756324e66b005054d0decd"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 554
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 249
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 203
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 233
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 78
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 371
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 174
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 88
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 93
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 684
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 49,
+        "deleted": 0,
+        "baseBlob": "25a01c999fa6dc499d25f9f388c0f969f6dda460",
+        "stagedBlob": "08dbc0434eedb761c2b176efea3fa1a5335696be"
+      },
+      {
+        "path": "src/localVerify/localVerifyWiring.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "083617801989de83e07c9178c078f2b8706d91ad",
+        "stagedBlob": "dada16d226469606a78c53268812e77a95008278"
+      },
+      {
+        "path": "src/localVerify/peer.ts",
+        "added": 12,
+        "deleted": 0,
+        "baseBlob": "074843b12b33426e931bc455cb088a15709001b5",
+        "stagedBlob": "046d673a74fe37e43c65a93318c9785570a79dc9"
+      }
+    ]
+  }
+}

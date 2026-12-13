@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "telegram-signed-history-boundary",
+  "sessionId": "4c3dc861-d02e-4f54-b4a1-4952225ee3cd",
+  "timestamp": "2026-12-13T10:01:20.000Z",
+  "artifactPath": "upgrades/side-effects/telegram-signed-history-boundary.md",
+  "artifactSha256": "adeb3f64018060eed4258cc96c0c59abf3fb85b8b9479c0c348676774799a41d",
+  "coveredFiles": [
+    "docs/specs/telegram-signed-history-boundary.eli16.md",
+    "src/core/AppConversationStore.ts",
+    "src/server/mobileConversationRoutes.ts",
+    "src/server/routes.ts",
+    "tests/integration/mobile-native-conversations-gaps.test.ts",
+    "upgrades/next/telegram-signed-history-boundary.md",
+    "upgrades/side-effects/telegram-signed-history-boundary.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Row-selection correction on signed older Telegram history pages: an exclusive time bound on the App-store read and the pool cutoff on recovered rows, after existing authorization. No new authority, state or transport. Rebuild of PR #3936 on main 62c15b6d26; records revision r1.",
+  "eli16Path": "docs/specs/telegram-signed-history-boundary.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/telegram-signed-history-boundary.md",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "secondPassRecord": "Project Momentum, independent review of 4996a8e2. The code and tests match 818a6de1. See the second-pass review in the side-effects record."
+}

@@ -331,6 +331,12 @@ export interface PeerTarget {
   busyLoadPerCore?: number;
   /** Fields of this entry that were present but out of range and so ignored (for the configuration audit). */
   ignoredFields?: Array<'deadlineScale' | 'busyLoadPerCore'>;
+  /**
+   * Optional strict offer ceiling on this peer's fresh per-core load, in (0, 1]: a new verify is offered
+   * only when the reading is below it. `null` means the setting is present but invalid, which holds new
+   * offers to this peer (never silently ignored, unlike the fields above). Absent = no ceiling.
+   */
+  maxLoadPerCore?: number | null;
 }
 
 /** The coordinator's narrow HTTP seam to its peers (Bearer auth lives in the implementation). */
@@ -605,6 +611,11 @@ export function noteSuccess(h: PeerHealth): void {
   h.openUntil = null;
 }
 
+/** A peer's `maxLoadPerCore`: a finite number in (0, 1], else null (present but invalid: holds offers). */
+function validMaxLoadPerCore(v: unknown): number | null {
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= 1 ? v : null;
+}
+
 /** Validate a configured peer list (at most PEER_LIMITS.maxPeers; http(s) URLs; distinct ids). */
 export function parsePeers(v: unknown, selfMachineId: string): PeerTarget[] {
   if (!Array.isArray(v)) return [];
@@ -628,6 +639,7 @@ export function parsePeers(v: unknown, selfMachineId: string): PeerTarget[] {
       ...(ignored.length > 0 ? { ignoredFields: ignored } : {}),
       // Exactly `true` only: a string, a number or a typo never opts a machine in.
       ...((p as { takesWorkWhenBusy?: unknown }).takesWorkWhenBusy === true ? { takesWorkWhenBusy: true as const } : {}),
+      ...('maxLoadPerCore' in p ? { maxLoadPerCore: validMaxLoadPerCore((p as { maxLoadPerCore?: unknown }).maxLoadPerCore) } : {}),
     });
     if (out.length >= PEER_LIMITS.maxPeers) break;
   }

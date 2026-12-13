@@ -4073,6 +4073,51 @@ export class LocalVerifyService {
     this.audit({ event: 'peer-fit-decision', machineId, decision, reason: fit.reason, ...fitReading(fit) });
   }
 
+  /**
+   * Per-peer offer ceiling (`maxLoadPerCore`, docs/specs/verify-peer-load-ceiling.eli16.md): checked only at the
+   * moment a NEW offer is reserved, so a run the peer already accepted still delivers its result. Strict: a fresh
+   * per-core reading at or above the ceiling holds the offer, and so does no reading or an invalid setting. It only
+   * narrows: eligibility, the busy opt-in and every other check stay with the fit re-check above it.
+   */
+  private meetsPeerLoadCeiling(peer: PeerTarget): boolean {
+    const ceiling = peer.maxLoadPerCore;
+    if (ceiling === undefined) return true;
+    if (ceiling === null) { this.auditPeerCeilingSkip(peer, 'ceiling-invalid', null); return false; }
+    let score: number | null = null;
+    try {
+      const reading = this.peerFitFn?.(peer.machineId, peer)?.score;
+      if (typeof reading === 'number' && Number.isFinite(reading) && reading >= 0) score = reading;
+    } catch { // @silent-fallback-ok: fail closed on purpose; an unreadable load holds new offers to this one peer, audited as load-unreadable (no raw error text)
+      this.auditPeerCeilingSkip(peer, 'load-unreadable', null);
+      return false;
+    }
+    if (score === null) { this.auditPeerCeilingSkip(peer, 'load-unknown', null); return false; }
+    if (score >= ceiling) { this.auditPeerCeilingSkip(peer, 'over-ceiling', score); return false; }
+    return true;
+  }
+
+  /** One `peer-skipped-ceiling` row per (peer, reason) per PEER_SKIP_AUDIT_MS; an invalid setting also reaches the degradation reporter once. */
+  private auditPeerCeilingSkip(peer: PeerTarget, reason: string, score: number | null): void {
+    const key = `ceiling:${peer.machineId}:${reason}`;
+    const last = this.peerSkipAudited.get(key);
+    const now = this.now();
+    if (last !== undefined && now - last < PEER_SKIP_AUDIT_MS) return;
+    this.peerSkipAudited.set(key, now);
+    this.audit({ event: 'peer-skipped-ceiling', machineId: peer.machineId, reason, score, ceiling: peer.maxLoadPerCore ?? null });
+    if (reason !== 'ceiling-invalid' || last !== undefined) return;
+    try {
+      this.seams.onDegradation?.({
+        feature: 'local-verify-peer-load-ceiling',
+        primary: 'configured peer load ceiling',
+        fallback: 'hold new offers to the peer',
+        reason: `Invalid maxLoadPerCore for ${peer.machineId}`,
+        impact: 'Set maxLoadPerCore to a number above zero and at most one, or remove the optional setting.',
+      });
+    } catch (error) {
+      this.audit({ event: 'peer-ceiling-degradation-report-failed', machineId: peer.machineId, detail: String(error) });
+    }
+  }
+
   private smallPeerPolicy(machineId: string): SmallPeerTrialPolicy | null {
     let p: SmallPeerTrialPolicy | null;
     try { p = parseSmallPeerTrialPolicy(this.smallPeerTrialSetting?.()); }
@@ -5215,6 +5260,10 @@ export class LocalVerifyService {
         }
         if (trial && (JSON.stringify(this.smallPeerPolicy(peer.machineId)) !== JSON.stringify(trial)
           || !this.peerFitFn?.(peer.machineId, peer).smallPeerHeadroom || entry.kind === 'main')) continue;
+        // Per-peer load ceiling, read from live configuration at the moment of reserving (new offers only;
+        // an accepted run's result still imports). A peer that left the configuration is not offered either.
+        const currentPeer = this.configuredPeers().find((target) => target.machineId === peer.machineId && target.url === peer.url);
+        if (!currentPeer || !this.meetsPeerLoadCeiling(currentPeer)) continue;
         // Planned gaps, again at the moment of reserving (the gap may have begun during the awaits above).
         if (this.plannedGapHolds(entry, peer.machineId)) continue;
         // The head is fixed here, before the snapshot: a reserved entry is never retargeted.
