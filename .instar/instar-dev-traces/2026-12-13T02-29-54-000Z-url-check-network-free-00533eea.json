@@ -1,0 +1,25 @@
+{
+  "phase": "complete",
+  "slug": "url-check-network-free",
+  "tier": 1,
+  "tierReasoning": "One template block removed (stricter only); URL_PROVENANCE advice no longer tells the sender to confirm a link with curl, same wording in the template and the inline fallback in PostUpdateMigrator.ts; one unit test file rewritten; release fragment swapped. No new surface, no config, no route; existing always-overwrite migration carries it.",
+  "coveredFiles": [
+    "src/templates/scripts/convergence-check.sh",
+    "src/core/PostUpdateMigrator.ts",
+    "tests/unit/convergence-check-url-resolves.test.ts",
+    "upgrades/next/url-check-network-free.md",
+    "upgrades/next/url-check-honours-resolve.md",
+    "upgrades/side-effects/url-check-network-free.md"
+  ],
+  "artifactPath": "upgrades/side-effects/url-check-network-free.md",
+  "sideEffectsPath": "upgrades/side-effects/url-check-network-free.md",
+  "artifactSha256": "588f9aa9fa153d3f9765720116670b5342549a0d47bc5bb5a467390e42e61eeb",
+  "causalAutopsy": {
+    "origin": "prior-pr",
+    "relatedPrs": [
+      4631
+    ],
+    "notes": "The fetch added to the link check let message text cause requests from the agent machine."
+  },
+  "createdAt": "2026-12-13T02:20:02Z"
+}

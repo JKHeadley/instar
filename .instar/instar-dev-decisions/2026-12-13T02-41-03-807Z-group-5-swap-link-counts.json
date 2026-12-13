@@ -1,0 +1,126 @@
+{
+  "ts": "2026-12-13T02:41:03.807Z",
+  "slug": "group-5-swap-link-counts",
+  "headCommit": "60f99126d086e62563478e967bb404c70d5c9775",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": false,
+  "files": 7,
+  "loc": 262,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/lint-alignment-map-counts.mjs",
+      "src/commands/server.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/SessionManager.ts",
+      "src/core/SessionRefresh.ts",
+      "src/core/SwapWorkGate.ts",
+      "src/templates/scripts/convergence-check.sh"
+    ],
+    "addedLines": 233,
+    "deletedLines": 29
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "novel",
+    "closure": "n/a",
+    "reason": "a composition of reviewed members; no new loop or self-triggered action"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Combined Group 5 tree: four file-disjoint reviewed members (swap gate, network-free link check, two alignment-map count checks), each retaining its own records and reviews.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-13T02-38-33-000Z-group-5-swap-link-counts.json",
+      "hash": "2994db5472627309d61329be41f81e71287a2865",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-5-swap-link-counts.md",
+      "hash": "0a957e850a5075428861dcbc258784510e263de9",
+      "stagedHash": "0a957e850a5075428861dcbc258784510e263de9"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 31
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 79
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 171
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/lint-alignment-map-counts.mjs",
+        "added": 180,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "1843f304b7fabf6cbb6c5a7d5563f42efcc32b88"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "bf2c411bcfff841f325b134f3ee4a14d91080f7c",
+        "stagedBlob": "7c2bb1c08512592355653680c31d5060ed19f729"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "389e96f843350fe539f0a42c668e72e28ae535d9",
+        "stagedBlob": "d983c24660051bfffc7d74d1649fd3489acc7f62"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 25,
+        "deleted": 2,
+        "baseBlob": "cdc9754b6fd0fed053a92431ae61059dfd690418",
+        "stagedBlob": "728ca1edb5852858c84147edecb44dbd8f7420f2"
+      },
+      {
+        "path": "src/core/SessionRefresh.ts",
+        "added": 13,
+        "deleted": 3,
+        "baseBlob": "0192b1b1cd27cfd1e4a6bcac5620ccdefc3f4539",
+        "stagedBlob": "b7d9eddb429bb3c1d1712da0338e27d78455cba3"
+      },
+      {
+        "path": "src/core/SwapWorkGate.ts",
+        "added": 7,
+        "deleted": 2,
+        "baseBlob": "b3f1ab02e5f88776b3cc1bc8993818c034054d4a",
+        "stagedBlob": "5bdff5d22b1ffd433917e7efd7c68ee7919c4d93"
+      },
+      {
+        "path": "src/templates/scripts/convergence-check.sh",
+        "added": 6,
+        "deleted": 20,
+        "baseBlob": "3c9b5f125393b2bde618340d666661d6bf6fde93",
+        "stagedBlob": "d5dd899ba804b8b45e670f32ce01db542a122ea6"
+      }
+    ]
+  }
+}

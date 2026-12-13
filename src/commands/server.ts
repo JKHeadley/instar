@@ -26448,7 +26448,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         // Only the swap gate counts a framework's resident helper as idle: an
         // idle Codex session otherwise always read busy and could never move
         // off a walled account. The kill-side readers keep the shared list.
-        checkSessionWorkState: (tmux) => sessionManager.checkSessionWorkState(tmux, { residentHelpersIdle: true }),
+        checkSessionWorkState: (tmux, report) => sessionManager.checkSessionWorkState(tmux, { residentHelpersIdle: true, ownBackgroundIdle: true, report }),
         getClaudeSessionId: (tmux) =>
           state.listSessions({ status: 'running' }).find((s) => s.tmuxSession === tmux)?.claudeSessionId ?? null,
         hasActiveSubagents: (id) => subagentTracker.hasActiveSubagents(id),

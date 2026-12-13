@@ -312,6 +312,11 @@ export interface RefreshOptions {
   force?: boolean;
 }
 
+/** Told to a session moved while its own background Bash tasks or monitors
+ *  ran at an idle prompt: the move ended them, and nothing else says so. */
+export const OWN_BACKGROUND_ENDED_NOTE =
+  'This session was moved to another account. Background Bash tasks and monitors it had running were ended by the move: re-arm your monitors and re-run any background command you were waiting on.';
+
 const DEFAULT_MAX_PER_WINDOW = 5;
 const DEFAULT_WINDOW_MS = 10 * 60 * 1000;
 
@@ -680,6 +685,11 @@ export class SessionRefresh {
       // and starve the eventual legitimate swap. ──
       const gate = await this.consultWorkGate(opts, stateSession, topicId);
       if (gate.refusal) return gate.refusal;
+      if (gate.respawnNote) {
+        followUpWithMitigations = [followUpWithMitigations, gate.respawnNote]
+          .filter((s): s is string => !!s && s.length > 0)
+          .join('\n\n');
+      }
       if (gate.mitigationBlock !== undefined) {
         proceededOverBusy = true;
         if (gate.mitigationBlock.length > 0) {
@@ -1026,7 +1036,7 @@ export class SessionRefresh {
     opts: RefreshOptions,
     stateSession: { subscriptionAccountId?: string },
     topicId: number | null,
-  ): Promise<{ refusal?: RefreshResult & { ok: false }; mitigationBlock?: string }> {
+  ): Promise<{ refusal?: RefreshResult & { ok: false }; mitigationBlock?: string; respawnNote?: string }> {
     const ctx = this.deps.workGateCtx;
     if (!ctx) return {};
     let knobs: { enabled: boolean; dryRun: boolean; reactiveGraceMs: number; recheckMs: number };
@@ -1060,7 +1070,7 @@ export class SessionRefresh {
         reason: 'busy-indeterminate',
       };
     }
-    if (!probe.busy) return {};
+    if (!probe.busy) return probe.ownBackgroundEnded ? { respawnNote: OWN_BACKGROUND_ENDED_NOTE } : {};
     const busyReason = probe.reason ?? 'busy-indeterminate';
 
     if (knobs.dryRun) {
@@ -1128,7 +1138,7 @@ export class SessionRefresh {
         try {
           const p = await ctx.probe(opts.sessionName);
           probe = p;
-          if (!p.busy) return {}; // work landed — a clean swap, no mitigations
+          if (!p.busy) return p.ownBackgroundEnded ? { respawnNote: OWN_BACKGROUND_ENDED_NOTE } : {}; // work landed — a clean swap, no mitigations
         } catch {
           /* stays busy-for-grace (I7) — the deadline still bounds the wait */
         }

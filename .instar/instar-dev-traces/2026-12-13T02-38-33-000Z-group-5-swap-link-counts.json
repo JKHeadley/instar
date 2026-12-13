@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-5-swap-link-counts",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-13T02:38:33.000Z",
+  "artifactPath": "upgrades/side-effects/group-5-swap-link-counts.md",
+  "sideEffectsPath": "upgrades/side-effects/group-5-swap-link-counts.md",
+  "artifactSha256": "9a40af0053fce8d048349180465c8cd79e1672254cb9289df6b22041641ad9dc",
+  "coveredFiles": [
+    "package.json",
+    "scripts/lint-alignment-map-counts.mjs",
+    "src/commands/server.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/SessionManager.ts",
+    "src/core/SessionRefresh.ts",
+    "src/core/SwapWorkGate.ts",
+    "src/templates/scripts/convergence-check.sh",
+    "tests/unit/convergence-check-url-resolves.test.ts",
+    "tests/unit/lint-alignment-map-counts.test.ts",
+    "tests/unit/lint-chain-completeness.test.ts",
+    "tests/unit/mcp-children-are-baseline.test.ts",
+    "tests/unit/session-refresh-work-gate.test.ts",
+    "tests/unit/swap-work-gate.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Combined Group 5 tree: four file-disjoint reviewed members (swap gate, network-free link check, two alignment-map count checks), each retaining its own records and reviews.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "novel",
+    "closure": "n/a",
+    "reason": "a composition of reviewed members; no new loop or self-triggered action"
+  }
+}

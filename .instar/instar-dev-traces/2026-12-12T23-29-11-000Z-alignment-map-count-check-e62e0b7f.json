@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "alignment-map-count-check",
+  "sessionId": "4dc59c53-b882-4c8d-97e7-d81526c2e82f",
+  "timestamp": "2026-12-12T23:29:11.000Z",
+  "artifactPath": "upgrades/side-effects/alignment-map-count-check.md",
+  "artifactSha256": "e62e0b7f874190f25016604e27724e369a4f0f75c98faead081ced1fd94babd1",
+  "sideEffectsPath": "upgrades/side-effects/alignment-map-count-check.md",
+  "eli16Path": "upgrades/eli16/alignment-map-count-check.md",
+  "coveredFiles": [
+    "package.json",
+    "scripts/lint-alignment-map-counts.mjs",
+    "tests/unit/lint-alignment-map-counts.test.ts",
+    "tests/unit/lint-chain-completeness.test.ts",
+    "upgrades/eli16/alignment-map-count-check.md",
+    "upgrades/side-effects/alignment-map-count-check.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A docs check, its unit test and one lint-chain entry; no agent behaviour changes. Asked for by the Chief of Staff after the alignment map's hand-kept summary was found drifted. One independent reader read the script and the test, ran the script on the real files and reproduced seven test cases; its five fixes are applied. The two wiring lines were added by the author after that read. The author ran no test suite; the pre-commit screen is the first suite run.",
+  "secondPass": true,
+  "reviewerConcurred": true
+}
