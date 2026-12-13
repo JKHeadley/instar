@@ -264,6 +264,15 @@ function parseClauseArbitrationDetailed(raw: string, sourceClauses: string[]): C
       const id = clause.clauseId;
       if (!Number.isInteger(id) || (id as number) < 0 || (id as number) >= sourceClauses.length || seen.has(id as number)) return { failure: 'bad-clause-id' };
       if (!LABELS.has(clause.label as ClaimClauseLabel)) return { failure: 'bad-label' };
+      // A 'neither' clause grants no authority: its kind, scope and corroboration are never read for routing,
+      // and an omitted clause already becomes exactly neither/other/none/false (below). So a malformed value
+      // there is normalised to that same default instead of voiding the whole turn's arbitration. Every other
+      // label stays strict.
+      if (clause.label === 'neither') {
+        if (!KINDS.has(clause.actionKind as EvidenceActionKind)) clause.actionKind = 'other';
+        if (!SCOPES.has(clause.completionScope as ArbitratedClaimClause['completionScope'])) clause.completionScope = 'none';
+        if (typeof clause.corroborated !== 'boolean') clause.corroborated = false;
+      }
       if (!KINDS.has(clause.actionKind as EvidenceActionKind)) return { failure: 'bad-action-kind' };
       if (!SCOPES.has(clause.completionScope as ArbitratedClaimClause['completionScope'])) return { failure: 'bad-completion-scope' };
       if (typeof clause.corroborated !== 'boolean') return { failure: 'bad-corroborated' };

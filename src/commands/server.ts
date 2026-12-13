@@ -21287,6 +21287,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               rung2MinIntervalMs: escRawCfg.rung2MinIntervalMs as number | undefined,
               rung2DigestWindowMs: escRawCfg.rung2DigestWindowMs as number | undefined,
               revalidationTtlMs: escRawCfg.revalidationTtlMs as number | undefined,
+              maxRevivesPerDay: escRawCfg.maxRevivesPerDay as number | undefined,
             } : undefined,
             // I1/I2/I14 — revive a fresh GATED session bound to the topic. The
             // injected CONTINUATION carries the §3.0 conservative status-first

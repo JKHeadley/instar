@@ -16,6 +16,13 @@
  *  - global per-tick budget exhausted → Rung 2, not Rung 1 (I9).
  *  - quiet hours suppress escalation messaging (I7).
  *  - Rung-2 wording is conditional on the real recoverability state (golden).
+ *  - Session epoch: a promise adopts the live session's epoch (first sight or
+ *    rotation) and is never escalated while a live session holds the topic;
+ *    a promise never seen live is never escalated; revives are capped per day
+ *    across all promises, durably.
+ *
+ * The harness session is DEAD by default (bound name, not alive), so an
+ * OLD-EPOCH promise is a dead-session promise.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
@@ -178,6 +185,7 @@ describe('PromiseBeacon escalation ladder', () => {
 
   it('escalation OFF → legacy immediate transitionViolated(session-lost) preserved', async () => {
     const h = makeHarness(dir, undefined); // no escalation config
+    h.setAlive(() => true); // legacy compares against a LIVE session's epoch
     h.beacon.start();
     const c = newCommitment(h.tracker);
     await h.beacon.fire(c.id);
@@ -249,6 +257,7 @@ describe('PromiseBeacon escalation ladder', () => {
     // Advance past the settle window; a live session with a NEW epoch exists.
     h.nowRef.ms += 31_000;
     h.setSession(() => 'sess-new');
+    h.setAlive(() => true);
     h.setEpoch(() => 'NEW-EPOCH'); // differs from OLD-EPOCH stamp
 
     await h.beacon.fire(c.id);
@@ -339,6 +348,50 @@ describe('PromiseBeacon escalation ladder', () => {
     await h.beacon.fire(c.id);
     expect(h.beacon.escalationMetrics().doubleSpawnCount).toBe(0);
     h.beacon.stop();
+  });
+
+  it('a promise never seen with a live session is never escalated', async () => {
+    const h = makeHarness(dir, ESC_LIVE); // session dead
+    h.beacon.start();
+    const c = newCommitment(h.tracker, { sessionEpoch: undefined });
+    await h.beacon.fire(c.id);
+
+    expect(h.tracker.get(c.id)!.sessionEpoch).toBeUndefined();
+    expect(h.reviveCalls).toBe(0);
+    expect(h.tracker.get(c.id)!.status).toBe('pending');
+    h.beacon.stop();
+  });
+
+  it('daily revive cap holds further revives across promises and across a restart', async () => {
+    const esc: EscalationConfig = { enabled: true, dryRun: false, maxRevivesPerDay: 1,
+      maxConcurrentEscalations: 5, maxEscalationSpawnsPerTick: 5 };
+    const h = makeHarness(dir, esc);
+    h.beacon.start();
+    const a = newCommitment(h.tracker);
+    const b = newCommitment(h.tracker);
+    await h.beacon.fire(a.id);
+    await h.beacon.fire(b.id);
+
+    expect(h.reviveCalls).toBe(1);
+    expect(h.audits.some(x => x.decision === 'daily-cap-hold')).toBe(true);
+    expect(h.tracker.get(b.id)!.escalationAttempts ?? 0).toBe(0); // held, not spent
+    // Held by the cap, the person still gets the honest Rung 2 status, never silence.
+    expect(h.sent.length).toBe(1);
+    expect(h.tracker.get(b.id)!.currentRung).toBe('2');
+    expect(h.audits.some(x => x.decision === 'rung2-sent')).toBe(true);
+    h.beacon.stop();
+
+    // A restarted beacon on the same state dir still holds (durable log).
+    const h2 = makeHarness(dir, esc);
+    h2.beacon.start();
+    await h2.beacon.fire(b.id);
+    expect(h2.reviveCalls).toBe(0);
+
+    // 24h later the slot frees.
+    h2.nowRef.ms += 86_400_001;
+    await h2.beacon.fire(b.id);
+    expect(h2.reviveCalls).toBe(1);
+    h2.beacon.stop();
   });
 
   it('golden: Rung-2 wording matches the real recoverability state and never lies', async () => {

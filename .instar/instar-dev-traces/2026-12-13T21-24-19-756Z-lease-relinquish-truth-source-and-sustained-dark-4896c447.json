@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "slug": "lease-relinquish-truth-source-and-sustained-dark",
+  "sessionId": "1f5c67b9-9627-4871-bc37-9be7b786df0a",
+  "timestamp": "2026-12-13T21:24:19.756Z",
+  "artifactPath": "upgrades/side-effects/lease-relinquish-truth-source-and-sustained-dark.md",
+  "artifactSha256": "fe2abbe7445f1a4bd1776d7340586ef22115777f3c21d26f58ea8da0e711fbfb",
+  "coveredFiles": [
+    "docs/specs/lease-relinquish-truth-source-and-sustained-dark.eli16.md",
+    "src/core/MultiMachineCoordinator.ts",
+    "src/monitoring/SpeakerElection.ts",
+    "tests/unit/MultiMachineCoordinator-zombieRelinquishTruthSource.test.ts",
+    "tests/unit/SpeakerElection.test.ts",
+    "upgrades/next/lease-relinquish-truth-source-and-sustained-dark.md",
+    "upgrades/side-effects/lease-relinquish-truth-source-and-sustained-dark.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A missing poll record now skips the zombie-relinquish check instead of counting as wedged, and under enforce a speaker owner must stay dark for three checks (a live reading, even during a dwell hold, resets) before another machine speaks; one revert.",
+  "eli16Path": "docs/specs/lease-relinquish-truth-source-and-sustained-dark.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/lease-relinquish-truth-source-and-sustained-dark.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

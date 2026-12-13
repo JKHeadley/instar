@@ -18,7 +18,9 @@ const DISCOVERY = /^PRE_PUSH_SMOKE_DISCOVERY mode=(\S+) outcome=(\S+) elapsed_ms
 
 // Synthetic npx. Behaviour comes from FIXTURE_* variables:
 //   list --filesOnly  -> FIXTURE_RELATED (comma-separated paths relative to cwd)
-//   list              -> FIXTURE_CASES cases for every absolute .test.ts argument
+//   list              -> FIXTURE_CASES cases for every absolute .test.ts argument;
+//                        FIXTURE_CASE_LIST=malformed writes broken JSON and =missing writes
+//                        no report, both with exit 0 (the files-only listing is unaffected)
 //   run with a report -> marks FIXTURE_FAILED files failed (FIXTURE_REPORT=none writes
 //                        no report), exits FIXTURE_FIRST_EXIT
 //   run, no report    -> the focused retry; exits FIXTURE_RETRY_EXIT
@@ -35,6 +37,11 @@ if (args[1] === 'list') {
   if (args.includes('--filesOnly')) {
     entries = csv('FIXTURE_RELATED').map(f => ({ file: path.resolve(f) }));
   } else {
+    if (process.env.FIXTURE_CASE_LIST === 'missing') process.exit(0);
+    if (process.env.FIXTURE_CASE_LIST === 'malformed') {
+      fs.writeFileSync(listOut.slice('--json='.length), '[{"file":');
+      process.exit(0);
+    }
     const cases = Number(process.env.FIXTURE_CASES || '1');
     entries = args.filter(a => path.isAbsolute(a) && a.endsWith('.test.ts'))
       .flatMap(file => Array.from({ length: cases }, (_, i) => ({ file, name: 'case ' + i })));
@@ -89,18 +96,28 @@ function present(...files: string[]) {
   }
 }
 
+/** Writes a source or test file with the given content (relative imports for the static scan). */
+function source(file: string, content: string) {
+  fs.mkdirSync(path.dirname(path.join(cwd, file)), { recursive: true });
+  fs.writeFileSync(path.join(cwd, file), content);
+}
+
 const abs = (file: string) => path.join(cwd, file);
+
+// FIXTURE_* from the outer environment never reach the runner: only the values a case passes.
+const inheritedEnv = () => Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('FIXTURE_')));
 
 function smoke(env: Record<string, string> = {}) {
   const result = spawnSync(process.execPath, [path.resolve('scripts/pre-push-smoke.mjs')], {
     cwd, encoding: 'utf8', timeout: 20_000,
-    env: { ...process.env, PATH: root + path.delimiter + process.env.PATH, FIXTURE_CALLS: calls, ...env },
+    env: { ...inheritedEnv(), PATH: root + path.delimiter + process.env.PATH, FIXTURE_CALLS: calls, ...env },
   });
   const invocations = fs.existsSync(calls)
     ? fs.readFileSync(calls, 'utf8').trim().split('\n').map(line => JSON.parse(line) as string[])
     : [];
   const discovery = DISCOVERY.exec(result.stdout)?.slice(1) ?? null;
-  return { ...result, invocations, discovery };
+  const discoveryLines = result.stdout.split('\n').filter(line => line.startsWith('PRE_PUSH_SMOKE_DISCOVERY '));
+  return { ...result, invocations, discovery, discoveryLines };
 }
 
 /** The argv with the per-run temp report path replaced by a stable marker. */
@@ -212,5 +229,74 @@ describe('failed-file retry (today: once, on the failed subset, judged by exit s
     expect(result.stdout).not.toContain('Attempt 1 failed');
     expect(result.invocations).toHaveLength(2);
     expect(result.invocations.map(args => args[1])).toEqual(['list', 'run']);
+  });
+});
+
+describe('related selection with the import-scan candidates', () => {
+  const FILES_ONLY = ['vitest', 'list', '--filesOnly', '--config', 'vitest.push.config.ts', '--changed', MERGE_BASE];
+
+  it('passes only the test reached through a .js import of a .ts source, then lists and runs exactly that file', () => {
+    const reached = 'tests/unit/core/widget.test.ts';
+    const unrelated = 'tests/unit/core/other.test.ts';
+    source('src/core/widget.ts', 'export function widget() { return 1; }\n');
+    // Transitive: the test imports the barrel, which imports the changed source by its .js name.
+    source('src/core/barrel.ts', "export { widget } from './widget.js';\n");
+    source('src/core/other.ts', 'export const other = 2;\n');
+    source(reached, "import { widget } from '../../../src/core/barrel.js';\nwidget();\n");
+    source(unrelated, "import { other } from '../../../src/core/other.js';\nvoid other;\n");
+    changed(['src/core/widget.ts']);
+    const result = smoke({ FIXTURE_RELATED: reached, FIXTURE_CASES: '2' });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain('Local smoke: related listing over 1 candidate test files from the import scan.');
+    expect(result.invocations.map(shape)).toEqual([
+      [...FILES_ONLY, abs(reached), '--json=<report>'],
+      [...LIST, abs(reached), '--json=<report>'],
+      [...RUN, abs(reached), ...REPORTERS],
+    ]);
+    expect(result.invocations.flat()).not.toContain(abs(unrelated));
+    expect(result.discovery).toEqual(['related', 'selected', '1', '1', '2']);
+  });
+
+  it('a reached setup file forces the whole-suite listing despite a reachable candidate, then runs exactly the listed selection', () => {
+    const candidate = 'tests/unit/core/shared.test.ts';
+    const listedA = 'tests/unit/core/shared.test.ts';
+    const listedB = 'tests/unit/core/elsewhere.test.ts';
+    source('src/core/shared.ts', 'export const shared = 1;\n');
+    source(candidate, "import { shared } from '../../../src/core/shared.js';\nvoid shared;\n");
+    source('tests/setup/env.ts', "import { shared } from '../../src/core/shared.js';\nvoid shared;\n");
+    source(listedB, '\n');
+    changed(['src/core/shared.ts']);
+    const result = smoke({ FIXTURE_RELATED: `${listedA},${listedB}` });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain('Local smoke: related listing over the whole suite (the import scan found no candidate).');
+    expect(result.invocations.map(shape)).toEqual([
+      [...FILES_ONLY, '--json=<report>'],
+      [...LIST, abs(listedA), abs(listedB), '--json=<report>'],
+      [...RUN, abs(listedA), abs(listedB), ...REPORTERS],
+    ]);
+    expect(result.discovery).toEqual(['related', 'selected', '1', '2', '2']);
+  });
+
+  it.each([
+    ['malformed', /^pre-push smoke: could not determine the affected test set from Vitest JSON \(Vitest list JSON is malformed: [^\n]+\) — refusing a reassuring local pass\.$/m],
+    ['missing', /^pre-push smoke: could not determine the affected test set from Vitest JSON \(ENOENT: no such file or directory, open '[^'\n]+vitest-list\.json'\) — refusing a reassuring local pass\.$/m],
+  ])('a %s second listing with exit 0 fails discovery with status 1, runs no test and reports one failure', (mode, warning) => {
+    const reached = 'tests/unit/core/widget.test.ts';
+    source('src/core/widget.ts', 'export function widget() { return 1; }\n');
+    source(reached, "import { widget } from '../../../src/core/widget.js';\nwidget();\n");
+    changed(['src/core/widget.ts']);
+    const result = smoke({ FIXTURE_RELATED: reached, FIXTURE_CASE_LIST: mode });
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(warning);
+    expect(result.invocations.map(shape)).toEqual([
+      [...FILES_ONLY, abs(reached), '--json=<report>'],
+      [...LIST, abs(reached), '--json=<report>'],
+    ]);
+    expect(result.invocations.some(args => args[1] === 'run')).toBe(false);
+    expect(result.discoveryLines).toHaveLength(1);
+    expect(result.discovery).toEqual(['related', 'discovery-failed', '1', '1', 'unavailable']);
   });
 });

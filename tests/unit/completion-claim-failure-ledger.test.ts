@@ -41,12 +41,12 @@ describe('ClaimClauseArbiter failure attribution', () => {
     ['{"legacy":{"clauses":[{},{}]}}', 'invalid-output', 'parse:too-many-clauses'],
     ['{"legacy":{"clauses":[7]}}', 'invalid-output', 'parse:clause-not-object'],
     ['{"legacy":{"clauses":[{"clauseId":0,"label":"maybe","actionKind":"other","completionScope":"none","corroborated":false}]}}', 'invalid-output', 'parse:bad-label'],
-    ['{"legacy":{"clauses":[{"clauseId":0,"label":"neither","actionKind":"other","completionScope":"later","corroborated":false}]}}', 'invalid-output', 'parse:bad-completion-scope'],
-    ['{"legacy":{"clauses":[{"clauseId":0,"label":"neither","actionKind":"other","completionScope":"none","corroborated":"no"}]}}', 'invalid-output', 'parse:bad-corroborated'],
+    ['{"legacy":{"clauses":[{"clauseId":0,"label":"completed-or-in-progress-assertion","actionKind":"other","completionScope":"later","corroborated":false}]}}', 'invalid-output', 'parse:bad-completion-scope'],
+    ['{"legacy":{"clauses":[{"clauseId":0,"label":"completed-or-in-progress-assertion","actionKind":"other","completionScope":"none","corroborated":"no"}]}}', 'invalid-output', 'parse:bad-corroborated'],
     ['{"legacy":{"clauses":"x"}}', 'invalid-output', 'parse:clauses-not-array'],
     ['{"legacy":{"clauses":[{"clauseId":0,"text":"echo","label":"neither","actionKind":"other","completionScope":"none","corroborated":false}]}}', 'invalid-output', 'parse:unexpected-clause-key'],
     ['{"legacy":{"clauses":[{"clauseId":9,"label":"neither","actionKind":"other","completionScope":"none","corroborated":false}]}}', 'invalid-output', 'parse:bad-clause-id'],
-    ['{"legacy":{"clauses":[{"clauseId":0,"label":"neither","actionKind":"none","completionScope":"none","corroborated":false}]}}', 'invalid-output', 'parse:bad-action-kind'],
+    ['{"legacy":{"clauses":[{"clauseId":0,"label":"completed-or-in-progress-assertion","actionKind":"none","completionScope":"none","corroborated":false}]}}', 'invalid-output', 'parse:bad-action-kind'],
   ])('names the branch for %s', async (reply, reason, branch) => {
     expect(await failureOf(reply)).toEqual({ reason, branch, model: 'gpt-6-luna', framework: 'codex-cli' });
   });
@@ -55,6 +55,10 @@ describe('ClaimClauseArbiter failure attribution', () => {
     expect(await failureOf(new LlmQueueAdmissionError('lane-reserve', 'x'))).toMatchObject({ reason: 'lane-reserve', branch: 'admission' });
     expect(await failureOf(new Error('zebra-private-target timed out'))).toMatchObject({ reason: 'provider-error', branch: 'provider' });
     expect(await failureOf(OK)).toBeUndefined();
+    // A 'neither' clause's malformed detail is normalised to the omitted-clause default, not a failure.
+    for (const bad of ['"actionKind":"none","completionScope":"none","corroborated":false', '"actionKind":"other","completionScope":"later","corroborated":false', '"actionKind":"other","completionScope":"none","corroborated":"no"']) {
+      expect(await failureOf(`{"legacy":{"clauses":[{"clauseId":0,"label":"neither",${bad}}]}}`)).toBeUndefined();
+    }
   });
 });
 

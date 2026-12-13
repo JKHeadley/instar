@@ -69,6 +69,7 @@ describe('PromiseBeacon user output authority', () => {
     currentMachineId?: string;
     getSessionForTopic?: (topicId: number) => string | null;
     getSessionEpoch?: (sessionName: string) => string | null;
+    isSessionAlive?: (sessionName: string) => boolean;
     escalation?: EscalationConfig;
     requestRevive?: () => Promise<ReviveResult>;
   }): PromiseBeacon {
@@ -79,7 +80,7 @@ describe('PromiseBeacon user output authority', () => {
       proxyCoordinator: new ProxyCoordinator(),
       captureSessionOutput: () => 'new terminal output',
       getSessionForTopic: opts.getSessionForTopic ?? (() => 'sess-1'),
-      isSessionAlive: () => true,
+      isSessionAlive: opts.isSessionAlive ?? (() => true),
       getSessionEpoch: opts.getSessionEpoch,
       sendMessage: async (_topicId, text) => { opts.sent.push(text); },
       raiseAttention: (_id, detail) => { opts.attention.push(detail); },
@@ -273,6 +274,7 @@ describe('PromiseBeacon user output authority', () => {
       quietHours: { start: '22:00', end: '08:00' },
       maxDailyLlmSpendCents: 0,
       getSessionEpoch: () => 'NEW-EPOCH',
+      isSessionAlive: () => false,
       escalation: { enabled: true, dryRun: false },
       requestRevive: async () => {
         reviveCalls += 1;

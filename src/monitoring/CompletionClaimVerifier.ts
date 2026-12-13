@@ -51,10 +51,11 @@ export interface CompletionClaimVerifierOptions {
   recordReplayInput?: boolean;
   generalObservation?: boolean;
   /**
-   * CMT-2205: while the check blocks nothing (dryRun), admit only this share of
-   * turns (0..1, deterministic by message hash). Unadmitted turns have no effect
-   * in observe-only mode. Ignored once dryRun is off: every turn is then admitted.
-   * Default 1 (every turn).
+   * CMT-2205: while the check blocks nothing (isObserveOnly: dryRun on, OR the
+   * failure gate not yet met), admit only this share of turns (0..1,
+   * deterministic by message hash). Unadmitted turns have no effect in
+   * observe-only mode, so paying for them is waste. Every turn is admitted only
+   * once the check can act. Default 1 (every turn).
    */
   generalObservationSampleRate?: number;
   recorder?: ClaimObservationRecorder;
@@ -158,11 +159,14 @@ export class CompletionClaimVerifier {
    * CMT-2205: true when this turn is in the observe-only general-observation
    * sample. Deterministic by message hash, so a repeated message gets the same
    * answer and a replay can reproduce the sample. Always true when the check can
-   * act (dryRun off), when general observation is off, or at rate >= 1.
+   * act (dryRun off AND failure gate met), when general observation is off, or
+   * at rate >= 1. Lifting dryRun alone keeps the sample: until the gate is met
+   * the check still blocks nothing, and full admission would only multiply model
+   * calls. Failure rates are ratios, so the gate reads the same on a sample.
    */
   inObserveOnlySample(message: string): boolean {
     const rate = this.opts.generalObservationSampleRate;
-    if (!this.opts.dryRun || !this.opts.generalObservation || rate === undefined || !(rate < 1)) return true;
+    if (!this.isObserveOnly() || !this.opts.generalObservation || rate === undefined || !(rate < 1)) return true;
     if (!(rate > 0)) return false;
     return generalSampleBucket(message) < rate;
   }

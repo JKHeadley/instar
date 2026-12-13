@@ -175,6 +175,7 @@ function livenessPool(machines: string[], opts: {
   onlinePool?: string[];        // the ONLINE set (default = all machines)
   leaseHolder?: string | null;
   enforce?: boolean;            // ownerLivenessEnforce (default false = observe-only)
+  now?: () => number;
 }) {
   const observations: Array<{ topicId: number; owner: string; self: string; rule: 1 | 2 }> = [];
   const online = opts.onlinePool ?? machines;
@@ -188,8 +189,19 @@ function livenessPool(machines: string[], opts: {
     dwellMs: 60_000,
     ownerLivenessEnforce: () => opts.enforce ?? false,
     onOwnerLivenessObservation: (o) => observations.push({ topicId: o.topicId, owner: o.owner, self: o.self, rule: o.rule }),
+    now: opts.now,
   } satisfies SpeakerElectionDeps));
   return { elections, observations };
+}
+
+/** Run `checks` election rounds 61 s apart (past the 60 s dwell hold); returns the last round's verdicts. */
+function rounds(elections: SpeakerElection[], clock: { t: number }, checks: number, stamped?: string) {
+  let last = elections.map(e => e.decide(7, stamped));
+  for (let i = 1; i < checks; i++) {
+    clock.t += 61_000;
+    last = elections.map(e => e.decide(7, stamped));
+  }
+  return last;
 }
 
 describe('SpeakerElection — owner-liveness (dark owner must not silently hold the voice)', () => {
@@ -205,11 +217,73 @@ describe('SpeakerElection — owner-liveness (dark owner must not silently hold 
     expect(observations.every(o => o.owner === 'm_dark' && o.rule === 1)).toBe(true);
   });
 
-  it('ENFORCE: a DARK placement owner falls through → exactly one online machine speaks (both invariant halves)', () => {
-    const { elections } = livenessPool(['m_a', 'm_b'], { owner: 'm_dark', onlinePool: ['m_a', 'm_b'], leaseHolder: null, enforce: true });
-    const verdicts = elections.map(e => e.decide(7));
+  it('ENFORCE: a SUSTAINED-dark placement owner falls through → exactly one online machine speaks (both invariant halves)', () => {
+    const clock = { t: 1_000_000 };
+    const { elections } = livenessPool(['m_a', 'm_b'], { owner: 'm_dark', onlinePool: ['m_a', 'm_b'], leaseHolder: null, enforce: true, now: () => clock.t });
+    const verdicts = rounds(elections, clock, 3);
     expect(verdicts.filter(v => v.speak).length).toBe(1); // ≥1 and ≤1
   });
+
+  it('ENFORCE (ACT-1196): one or two dark checks hold the voice with the owner; a live check resets the streak', () => {
+    const clock = { t: 1_000_000 };
+    let online = ['m_a', 'm_b'];
+    const elections = ['m_a', 'm_b'].map((self) => new SpeakerElection({
+      enabled: () => true,
+      currentMachineId: self,
+      poolMachineIds: () => online,
+      resolveTopicOwner: () => 'm_o',
+      leaseHolderId: () => null,
+      leaseStable: () => true,
+      dwellMs: 60_000,
+      ownerLivenessEnforce: () => true,
+      now: () => clock.t,
+    } satisfies SpeakerElectionDeps));
+    // Two dark checks: nobody but the owner may speak (no double reply on a transient miss).
+    expect(rounds(elections, clock, 2).filter(v => v.speak).length).toBe(0);
+    // The owner reappears: back to owner-other on both, and the streak resets.
+    online = ['m_a', 'm_b', 'm_o'];
+    clock.t += 61_000;
+    expect(elections.map(e => e.decide(7)).every(v => v.reason === 'owner-other')).toBe(true);
+    // Dark again: two more checks still hold (the count restarted).
+    online = ['m_a', 'm_b'];
+    clock.t += 61_000;
+    expect(rounds(elections, clock, 2).filter(v => v.speak).length).toBe(0);
+    // Third consecutive dark check: falls through, exactly one speaks.
+    clock.t += 61_000;
+    expect(elections.map(e => e.decide(7)).filter(v => v.speak).length).toBe(1);
+  });
+
+  for (const mode of ['placement', 'stamp'] as const) {
+    it(`ENFORCE (${mode}): a live reading during a dwell hold still resets the dark streak (no second speaker after it)`, () => {
+      // Machine Stewardship's timeline: dwell 60 s; m_a sees the owner m_o dark at 0 s and 61 s,
+      // live at 90 s (inside the hold of the 61 s verdict), then dark once at 122 s. That single
+      // dark check after a live reading must not count as the third miss.
+      const clock = { t: 1_000_000 };
+      let online = ['m_a', 'm_b'];
+      const a = new SpeakerElection({
+        enabled: () => true,
+        currentMachineId: 'm_a',
+        poolMachineIds: () => online,
+        resolveTopicOwner: () => (mode === 'placement' ? 'm_o' : null),
+        leaseHolderId: () => 'm_a',
+        leaseStable: () => true,
+        dwellMs: 60_000,
+        ownerLivenessEnforce: () => true,
+        now: () => clock.t,
+      } satisfies SpeakerElectionDeps);
+      const stamped = mode === 'stamp' ? 'm_o' : undefined;
+      const t0 = clock.t;
+      expect(a.decide(7, stamped).speak).toBe(false);
+      clock.t = t0 + 61_000;
+      expect(a.decide(7, stamped).speak).toBe(false);
+      online = ['m_a', 'm_b', 'm_o'];
+      clock.t = t0 + 90_000;
+      expect(a.decide(7, stamped).reason).toBe('dwell-hold');
+      online = ['m_a', 'm_b'];
+      clock.t = t0 + 122_000;
+      expect(a.decide(7, stamped).speak).toBe(false);
+    });
+  }
 
   it('F2: owner === self is NEVER dropped even if self is momentarily absent from its own pool view', () => {
     // self m_a is the owner but NOT in its own online snapshot [m_b, m_c] (≥2 so the
@@ -220,9 +294,10 @@ describe('SpeakerElection — owner-liveness (dark owner must not silently hold 
     expect(aVerdict.reason).toBe('owner-self');
   });
 
-  it('ENFORCE: a DARK stamp owner (rule 2) falls through → exactly one speaks', () => {
-    const { elections } = livenessPool(['m_a', 'm_b'], { owner: null, stamp: 'm_dark', onlinePool: ['m_a', 'm_b'], leaseHolder: null, enforce: true });
-    const verdicts = elections.map(e => e.decide(7, 'm_dark'));
+  it('ENFORCE: a SUSTAINED-dark stamp owner (rule 2) falls through → exactly one speaks', () => {
+    const clock = { t: 1_000_000 };
+    const { elections } = livenessPool(['m_a', 'm_b'], { owner: null, stamp: 'm_dark', onlinePool: ['m_a', 'm_b'], leaseHolder: null, enforce: true, now: () => clock.t });
+    const verdicts = rounds(elections, clock, 3, 'm_dark');
     expect(verdicts.filter(v => v.speak).length).toBe(1);
   });
 
