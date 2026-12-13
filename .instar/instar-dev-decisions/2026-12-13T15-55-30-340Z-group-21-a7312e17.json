@@ -1,0 +1,109 @@
+{
+  "ts": "2026-12-13T15:55:30.340Z",
+  "slug": "group-21-a7312e17",
+  "headCommit": "a7312e173d071e2cbffe57f30339399653f559b0",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 167,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/data/awareness/watcher-list-alert.md",
+      "src/monitoring/GreenPrAutoMerger.ts",
+      "src/monitoring/greenPrAutomergeWiring.ts",
+      "src/monitoring/greenPrOpenPrList.ts"
+    ],
+    "addedLines": 149,
+    "deletedLines": 18
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "carried from both groups. Parent Group 20, secret-get-private-delivery: the caller explicitly selects a consumer and the skill step replaces fixed sentences once; no automatic repetition. This group: watcher-list-alert, one observation of a scheduled pass updates one existing hub condition and never schedules another pass, verification or merge; green-pr-hold-failure-detail returns fixed labels and introduces no retries."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Combined Group 21 tree stacked on Group 20's unlanded head a7312e17 (stacking trial): two separately reviewed members, each retaining its own records and reviews; the trace covers both groups' paths against main 33eff130.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-13T15-48-13-000Z-group-21-a7312e17-8fb80ed7.json",
+      "hash": "697146309d5e969608ea9befad933c3476ac0076",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-21-a7312e17.md",
+      "hash": "5f492ab26c61f77eb21383d99bd5cd3d75eda550",
+      "stagedHash": "5f492ab26c61f77eb21383d99bd5cd3d75eda550"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 31
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 112
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 523
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "23693faf78e1244a4efcf0f08edb28d00c47a061",
+        "stagedBlob": "14780cc91f137f315bc8c2dc204effa4f5a12247"
+      },
+      {
+        "path": "src/data/awareness/watcher-list-alert.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "9b810f118807760648d453819f2b4d4b79c03acc"
+      },
+      {
+        "path": "src/monitoring/GreenPrAutoMerger.ts",
+        "added": 19,
+        "deleted": 4,
+        "baseBlob": "02a640c5a869538aed705fa1609b502894c7e394",
+        "stagedBlob": "f01df0ecef57defd29aac9f6e07ebe9ac496857e"
+      },
+      {
+        "path": "src/monitoring/greenPrAutomergeWiring.ts",
+        "added": 99,
+        "deleted": 9,
+        "baseBlob": "c5537c3042cc59ca7e5d4f07fdceb74411458c38",
+        "stagedBlob": "dd61d0084088a7121a4ae3e85b4b5c36c61ef8d7"
+      },
+      {
+        "path": "src/monitoring/greenPrOpenPrList.ts",
+        "added": 26,
+        "deleted": 5,
+        "baseBlob": "8063e81ede595fe523953c628798c86f12ef877e",
+        "stagedBlob": "ad4605d4ceaecd403d2e5c77c11474c280638167"
+      }
+    ]
+  }
+}

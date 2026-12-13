@@ -41,7 +41,8 @@ import { DegradationReporter } from './DegradationReporter.js';
 import { GuardLatchStore, type GuardLatchEntry } from './GuardLatchStore.js';
 import type { AgentStopFacts } from './agentStopRelease.js';
 import { DefaultMergeRunner } from './MergeRunner.js';
-import { listOpenPrRowsPaged, readHandoffPrRow } from './greenPrOpenPrList.js';
+import type { AttentionObservation } from '../messaging/TelegramAdapter.js';
+import { OpenPrListError, listOpenPrRowsPaged, readHandoffPrRow } from './greenPrOpenPrList.js';
 import {
   type GreenPrAutoMergerDeps,
   type GreenPrState,
@@ -224,7 +225,11 @@ export interface GreenPrWiringOpts {
   readPeerLatches?: () => GuardLatchEntry[];
   /** Replication writer (optional). */
   journal?: { emitGuardLatch: (d: Record<string, unknown>) => void };
-  /** Attention sink — raise/refresh the ONE aggregated item. */
+  /** Dedicated hub condition for incomplete discovery. */
+  listAttention?: {
+    upsertAttentionItem(item: AttentionObservation): Promise<unknown>;
+    clearAttentionCondition(match: { id: string }, resolution: string, options: { reconcile: true }): unknown;
+  };
   postAttentionAggregate: (lines: string[]) => Promise<void>;
   auditPath: string;
   now?: () => number;
@@ -349,6 +354,41 @@ export function buildGreenPrDeps(opts: GreenPrWiringOpts, latches: GuardLatchSto
     } catch { /* @silent-fallback-ok: green-pr-automerge fail-safe — skip/refuse, never over-merge; safe-merge is the act-time authority */ /* audit failure is non-fatal */ }
   };
 
+  // The adapter admits the row synchronously, before awaiting delivery. Keep one
+  // condition per repository. Reconcile on the first complete read after a restart.
+  const id = `green-pr-automerge:list:${opts.repo}`;
+  let lastListing: { key: string | null } | undefined;
+  function observeListing(failure: { error: unknown } | null): void {
+    const error = failure?.error;
+    const where = error instanceof OpenPrListError
+      ? ` on page ${error.page}${error.pr ? ` at pull request #${error.pr}` : ''}` : '';
+    const problem = error instanceof OpenPrListError ? error.problem : 'incomplete listing';
+    const key = failure ? problem + where : null;
+    if (key === lastListing?.key) return;
+    const observation = { key };
+    const missed = () => {
+      if (lastListing === observation) lastListing = undefined;
+      audit({ kind: 'green-pr-automerge', event: 'list-alert-failed', operation: failure ? 'open' : 'clear' });
+    };
+    try {
+      const hub = opts.listAttention;
+      if (!hub) {
+        if (failure) missed();
+        return;
+      }
+      lastListing = observation;
+      if (!failure) {
+        hub.clearAttentionCondition({ id }, 'The merge watcher read the entire pull request list again.', { reconcile: true });
+        return;
+      }
+      void hub.upsertAttentionItem({
+        id, conditionKey: id, category: 'degradation', priority: 'HIGH', sourceContext: 'green-pr-automerge',
+        title: 'The merge watcher could not read the full pull request list',
+        summary: `The listing for ${opts.repo} failed${where} (${problem}). The watcher skipped automatic selection for this pass. Check the listing error in the watcher log.`,
+      }).catch(missed);
+    } catch { missed(); }
+  }
+
   const statePath = path.join(opts.stateDir, 'state', 'green-pr-automerge.json');
   const loadState = (): GreenPrState => {
     try {
@@ -383,10 +423,17 @@ export function buildGreenPrDeps(opts: GreenPrWiringOpts, latches: GuardLatchSto
       // already-armed PR for free. A failed page throws and feeds the tick-failed breaker.
       // Every page is read (no first-100 cutoff); the `list-read` line records each complete
       // listing's cost so a growing open-PR count is visible before it nears the page cap.
-      const rows = await listOpenPrRowsPaged(exec, opts.repo, (s) => audit({
-        kind: 'green-pr-automerge', event: 'list-read', pages: s.pages, prs: s.prsSeen, authored: s.authored, duplicates: s.duplicates,
-      }));
-      return rows.map(mapPr);
+      try {
+        const rows = await listOpenPrRowsPaged(exec, opts.repo, (s) => audit({
+          kind: 'green-pr-automerge', event: 'list-read', pages: s.pages, prs: s.prsSeen, authored: s.authored, duplicates: s.duplicates,
+        }));
+        const mapped = rows.map(mapPr);
+        observeListing(null);
+        return mapped;
+      } catch (error) {
+        observeListing({ error });
+        throw error;
+      }
     },
     refetchHandoffPr: async (pr) => {
       const row = await readHandoffPrRow(exec, opts.repo, pr);
@@ -540,9 +587,9 @@ export function buildGreenPrDeps(opts: GreenPrWiringOpts, latches: GuardLatchSto
     applyHoldMarker: async (pr: number, reason: string) => {
       // Read the current title, prefix [HOLD: …] (idempotent if already held).
       const view = await exec(['pr', 'view', String(pr), '--repo', opts.repo, '--json', 'title']);
-      if (view.code !== 0) return false;
+      if (view.code !== 0) return holdMarkerFailure('read-title', view);
       let title = '';
-      try { title = String(JSON.parse(view.stdout).title ?? ''); } catch { /* @silent-fallback-ok: green-pr-automerge fail-safe — skip/refuse, never over-merge; safe-merge is the act-time authority */ return false; }
+      try { title = String(JSON.parse(view.stdout).title ?? ''); } catch { /* @silent-fallback-ok: green-pr-automerge fail-safe — skip/refuse, never over-merge; safe-merge is the act-time authority */ return { applied: false as const, step: 'parse-title' as const, detail: `unreadable gh output (${view.stdout.length} bytes)` }; }
       if (title.trim().toLowerCase().startsWith('[hold')) return true; // already held: this call added nothing
       const safeReason = reason.replace(/[\]\n\r]/g, ' ').slice(0, 80);
       const marker = `[HOLD: ${safeReason || 'held'}] `;
@@ -553,7 +600,7 @@ export function buildGreenPrDeps(opts: GreenPrWiringOpts, latches: GuardLatchSto
       // update needs only the repo scope. `-f` sends the title as a literal string.
       const edit = await exec(['api', '-X', 'PATCH', `repos/${opts.repo}/pulls/${pr}`, '-f', `title=${newTitle}`]);
       // The exact prefix this call added, so the hold that added it can remove exactly that.
-      return edit.code === 0 ? marker : false;
+      return edit.code === 0 ? marker : holdMarkerFailure('edit-title', edit);
     },
     removeHoldMarker: async (pr: number, marker: string) => {
       // Remove exactly the prefix a hold added; a title that no longer starts with it (a person
@@ -575,6 +622,49 @@ export function buildGreenPrDeps(opts: GreenPrWiringOpts, latches: GuardLatchSto
     saveState,
     now,
   };
+}
+
+/**
+ * gh's error for a failed hold step, safe to return to the caller. No text from gh's output is ever
+ * returned: the detail is written here, from the exit code, a recognized HTTP status number and a
+ * fixed GraphQL category. gh's output is only read to pick among those labels. Independent reviews
+ * of #4405 (7 Dec 2026) showed that filtering gh's text never fully converges, so none is kept.
+ */
+export function sanitizeGhFailure(r: { stdout?: string; stderr?: string; code: number }): string {
+  const raw = (r.stderr && r.stderr.trim()) ? r.stderr : (r.stdout ?? '');
+  if (!raw.trim()) return `exit ${r.code}, no output`;
+  for (const line of raw.split(/\r?\n/)) {
+    const http = /^\s*HTTP ([1-5]\d\d): /.exec(line) ?? /^\s*gh: .* \(HTTP ([1-5]\d\d)\)\s*$/.exec(line);
+    if (http) {
+      const code = Number(http[1]);
+      const label = HTTP_LABELS[code] ?? (code >= 500 ? 'GitHub server error' : undefined);
+      return `exit ${r.code}: HTTP ${code}${label ? ` (${label})` : ''}`;
+    }
+    if (/^\s*GraphQL: /.test(line)) {
+      const cat = GRAPHQL_CATEGORIES.find(([re]) => re.test(line));
+      return `exit ${r.code}: GraphQL error (${cat ? cat[1] : 'other'})`;
+    }
+  }
+  return `exit ${r.code} (gh output not shown)`;
+}
+
+/** Locally written labels for the HTTP statuses gh reports on a pull-request edit. */
+const HTTP_LABELS: Record<number, string> = {
+  400: 'bad request', 401: 'bad credentials', 403: 'forbidden', 404: 'not found',
+  409: 'conflict', 410: 'gone', 422: 'validation failed', 429: 'rate limited',
+};
+
+/** Locally written categories for GraphQL errors, chosen by a fixed phrase in gh's message. */
+const GRAPHQL_CATEGORIES: Array<[RegExp, string]> = [
+  [/not mergeable/i, 'not mergeable'],
+  [/could not resolve/i, 'not found'],
+  [/resource not accessible|must have .*permission|not authorized/i, 'not permitted'],
+  [/rate limit/i, 'rate limited'],
+  [/was submitted too quickly|abuse/i, 'secondary rate limit'],
+];
+
+function holdMarkerFailure(step: 'read-title' | 'edit-title', r: { stdout?: string; stderr?: string; code: number }) {
+  return { applied: false as const, step, detail: sanitizeGhFailure(r) };
 }
 
 /**

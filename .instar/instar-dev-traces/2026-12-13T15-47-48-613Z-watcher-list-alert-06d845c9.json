@@ -1,0 +1,41 @@
+{
+  "version": 3,
+  "slug": "watcher-list-alert",
+  "sessionId": "5681fa5d-d5cc-42d4-af29-53782cfb6330",
+  "timestamp": "2026-12-13T15:47:48.613Z",
+  "artifactPath": "upgrades/side-effects/watcher-list-alert.md",
+  "artifactSha256": "8dac50452a2a5f5cc1ad451a0f470ee3d014dd7ee019783c66780522b542d873",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/data/awareness/watcher-list-alert.md",
+    "src/monitoring/greenPrAutomergeWiring.ts",
+    "src/monitoring/greenPrOpenPrList.ts",
+    "tests/e2e/green-pr-watcher-paging-alive.test.ts",
+    "tests/helpers/watcher-paging-fixture.ts",
+    "tests/integration/green-pr-watcher-paging.test.ts",
+    "tests/unit/green-pr-automerge-wiring.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A bounded notification on the existing discovery path. No change to merge eligibility, authority, scheduling, configuration or storage format.",
+  "eli16Path": "docs/specs/watcher-list-alert.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/watcher-list-alert.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "build",
+      "version": null,
+      "verified": false
+    }
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One observation of a scheduled pass updates one existing hub condition. It never schedules another pass, verification or merge."
+  },
+  "causalAutopsy": {
+    "origin": "latent",
+    "notes": "#4665 rejects the entire listing on one malformed check. The early return after tick-failed bypassed aggregate notification, leaving the first lost pass only in the local log."
+  }
+}

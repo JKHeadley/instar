@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "green-pr-hold-failure-detail",
+  "sessionId": "aee46efe-1857-43c0-ad12-fe28313d16fc",
+  "timestamp": "2026-12-13T13:02:03.119Z",
+  "artifactPath": "upgrades/side-effects/green-pr-hold-failure-detail.md",
+  "artifactSha256": "32676c175e167bf7d193a1917f5f16b9a1b251af7ba51a980591d72aab1f39cc",
+  "coveredFiles": [
+    "src/monitoring/GreenPrAutoMerger.ts",
+    "src/monitoring/greenPrAutomergeWiring.ts",
+    "tests/unit/green-pr-automerge-wiring.test.ts",
+    "tests/unit/green-pr-automerger.test.ts",
+    "upgrades/next/green-pr-hold-failure-detail.md",
+    "upgrades/side-effects/green-pr-hold-failure-detail.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Independent review of the local rebuild for screening. No deployment or merge.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Failure reporting returns fixed labels and introduces no retries."
+  }
+}

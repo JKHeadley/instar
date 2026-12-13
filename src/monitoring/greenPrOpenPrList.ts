@@ -29,6 +29,14 @@ export const OPEN_PR_LIST_PAGE_SIZE = 15;
  */
 export const OPEN_PR_LIST_MAX_PAGES = 40;
 
+type ListProblem = 'GitHub request failed' | 'incomplete pull request details' | 'conflicting copies of a pull request' | 'inconsistent or unreadable page';
+/** Only the coordinates and fixed classification are safe for the hub. The message can contain gh stderr. */
+export class OpenPrListError extends Error {
+  constructor(message: string, readonly page: number, readonly problem: ListProblem, readonly pr?: number) {
+    super(message);
+  }
+}
+
 /** What one complete listing read: kept for the audit line, so a listing's cost is visible. */
 export interface OpenPrListStats {
   /** GraphQL pages read (one `gh api graphql` call each). */
@@ -257,11 +265,21 @@ export async function listOpenPrRowsPaged(
   let duplicates = 0;
   let cursor: string | null = null;
   for (let page = 1; page <= OPEN_PR_LIST_MAX_PAGES; page++) {
-    const fail = (why: string): Error => new Error(`gh pr list failed: page ${page}: ${why}`);
+    const fail = (why: string, problem: ListProblem = 'inconsistent or unreadable page', pr?: number) =>
+      new OpenPrListError(`gh pr list failed: page ${page}: ${why}`, page, problem, pr);
     const args = ['api', 'graphql', '-F', `owner=${owner}`, '-F', `name=${name}`, '-f', `query=${OPEN_PR_LIST_QUERY}`];
     if (cursor) args.push('-F', `endCursor=${cursor}`);
-    const r = await exec(args);
-    if (r.code !== 0) throw fail(String(r.stderr).slice(0, 200));
+    let r: GhExecResult;
+    try { r = await exec(args); }
+    catch (error) {
+      // Keep a diagnostic category without copying an arbitrary exception into the alert or log.
+      const text = error instanceof Error ? error.message : '';
+      const code = isObj(error) ? error.code : undefined;
+      const cause = typeof code === 'string' && /^(ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNRESET|ECONNREFUSED|ENOENT|EACCES)$/.test(code)
+        ? code : /timed? ?out/i.test(text) ? 'timeout' : /authenti|unauthorized/i.test(text) ? 'authentication' : 'unknown cause';
+      throw fail(`GitHub request failed (${cause})`, 'GitHub request failed');
+    }
+    if (r.code !== 0) throw fail(String(r.stderr).slice(0, 200), 'GitHub request failed');
     let parsed: GqlOpenPrListPage;
     try { parsed = JSON.parse(r.stdout) as GqlOpenPrListPage; }
     catch { throw fail('unparseable output'); }
@@ -276,7 +294,10 @@ export async function listOpenPrRowsPaged(
     if (conn.nodes.length > OPEN_PR_LIST_PAGE_SIZE) throw fail(`more than ${OPEN_PR_LIST_PAGE_SIZE} PRs on one page`);
     for (const n of conn.nodes) {
       const problem = openPrNodeProblem(n);
-      if (problem) throw fail(`unreadable PR node${isObj(n) && Number.isSafeInteger(n.number) ? ` #${n.number}` : ''} (${problem})`);
+      if (problem) {
+        const pr = isObj(n) && typeof n.number === 'number' && Number.isSafeInteger(n.number) && n.number > 0 ? n.number : undefined;
+        throw fail(`unreadable PR node${pr ? ` #${pr}` : ''} (${problem})`, 'incomplete pull request details', pr);
+      }
       const node = n as GqlOpenPrListNode;
       // Every eligibility input (author, hold labels, draft, cross-repo, title, refs, review,
       // mergeability, auto-merge, checks) is compared: a PR repeated across a page boundary
@@ -285,7 +306,7 @@ export async function listOpenPrRowsPaged(
       const identity = JSON.stringify([node.author?.__typename ?? null, row]);
       const prior = seen.get(node.number);
       if (prior !== undefined) {
-        if (prior !== identity) throw fail(`PR #${node.number} listed twice with different contents`);
+        if (prior !== identity) throw fail(`PR #${node.number} listed twice with different contents`, 'conflicting copies of a pull request', node.number);
         duplicates++;
         continue;
       }
