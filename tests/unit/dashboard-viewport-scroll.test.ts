@@ -19,6 +19,11 @@ import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { useBrowserLane } from '../setup/browserLane.js';
+
+// Launches a real Chromium through Playwright when one is installed: one real browser per
+// machine at a time (tests/setup/browserLane.ts).
+useBrowserLane();
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DASHBOARD_HTML = path.resolve(__dirname, '..', '..', 'dashboard', 'index.html');

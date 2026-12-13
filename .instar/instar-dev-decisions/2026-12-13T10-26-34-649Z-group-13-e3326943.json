@@ -1,0 +1,99 @@
+{
+  "ts": "2026-12-13T10:26:34.649Z",
+  "slug": "group-13-e3326943",
+  "headCommit": "e8d37c29abbc82987107d6f2849c5966f4c7d847",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 128,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/safe-merge.mjs",
+      "src/core/hostTestRunnerSemaphore.ts",
+      "src/localVerify/orchestratorSeams.ts",
+      "src/localVerify/serviceSeams.ts"
+    ],
+    "addedLines": 115,
+    "deletedLines": 13
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "reason": "carried from the members' own traces: safe-merge-protect-stacked-prs (guard: retargeting processes the initial dependent list once, each update is confirmed, and a final guard checks the parent before merging); verify-semaphore-capacity-read (n/a: only a diagnostic read changes); recovery-fixture-setup and browser-lane-teardown are tests only."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Combined Group 13 tree: four separately reviewed members on #4662's head e3326943, each retaining its own records and reviews.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-13T10-08-30-000Z-group-13-e3326943-ce9e2e37.json",
+      "hash": "44d95dc1dd98b8bc964421d6bc61d9bb2016ab88",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-13-e3326943.md",
+      "hash": "125b84a1e12d60358e00de6d7c16d31dfc48724c",
+      "stagedHash": "125b84a1e12d60358e00de6d7c16d31dfc48724c"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 31
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 80
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 507
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/safe-merge.mjs",
+        "added": 102,
+        "deleted": 6,
+        "baseBlob": "9bfb53b6fcf91e2d0a7774196e8fd1fecfab42ba",
+        "stagedBlob": "0f16e714606136f7665eb79111d8c42a4fd92f57"
+      },
+      {
+        "path": "src/core/hostTestRunnerSemaphore.ts",
+        "added": 10,
+        "deleted": 4,
+        "baseBlob": "0adfe23f6467c83593976a17d2bf371d28ad55ae",
+        "stagedBlob": "4f528389e7fcbee7b32318a1f429374b4206c510"
+      },
+      {
+        "path": "src/localVerify/orchestratorSeams.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "5569c94cb00637ed6852387de40888b58046e12d",
+        "stagedBlob": "518924594f47d59203625930eb0017c3a9dbc04d"
+      },
+      {
+        "path": "src/localVerify/serviceSeams.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "d45e1ffc84783d01107c7133775d7768942d2d61",
+        "stagedBlob": "f9281d9d85280bb6b6ec0c8ae58c9e8266f49da7"
+      }
+    ]
+  }
+}

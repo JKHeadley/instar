@@ -224,8 +224,8 @@ export function stackedMainHealthRefusal(health) {
   return health?.state === 'healthy' ? null : 'refused:main-red';
 }
 
-/** Reads PR and live main first, then health last, and merges only if all remain valid. */
-export async function runStackedMergeWithGuard({ readCurrentPr, readLiveMain, readMainHealth, expectedBaseSha, pinnedHead, merge }) {
+/** Reads PR and live main first, then health last; a non-null reason refuses. */
+async function stackedGuardCheck({ readCurrentPr, readLiveMain, readMainHealth, expectedBaseSha, pinnedHead }) {
   let current;
   let actualMainSha;
   try {
@@ -241,7 +241,28 @@ export async function runStackedMergeWithGuard({ readCurrentPr, readLiveMain, re
   catch { /* @silent-fallback-ok: unreadable final main health refuses the merge */ health = null; }
   const healthReason = stackedMainHealthRefusal(health);
   if (healthReason) return { reason: 'main-red', current, actualMainSha, health };
-  return { reason: null, current, actualMainSha, health, mergeResult: await merge() };
+  return { reason: null, current, actualMainSha, health };
+}
+
+/**
+ * Merges only if the stacked proof holds. With `prepare` (dependent writes), the
+ * proof is checked before any write and again, fresh, immediately before merge;
+ * a throwing `prepare` refuses with reason 'stack-protection'.
+ */
+export async function runStackedMergeWithGuard({ readCurrentPr, readLiveMain, readMainHealth, expectedBaseSha, pinnedHead, merge, prepare }) {
+  const reads = { readCurrentPr, readLiveMain, readMainHealth, expectedBaseSha, pinnedHead };
+  let prepared;
+  if (prepare) {
+    const eligible = await stackedGuardCheck(reads);
+    if (eligible.reason) return eligible;
+    try { prepared = await prepare(); }
+    catch (error) { /* @silent-fallback-ok: an unconfirmed dependent move refuses the merge */
+      return { reason: 'stack-protection', detail: String(error?.message ?? error).slice(0, 300), current: eligible.current, actualMainSha: eligible.actualMainSha };
+    }
+  }
+  const fresh = await stackedGuardCheck(reads);
+  if (fresh.reason) return { ...fresh, prepared };
+  return { ...fresh, prepared, mergeResult: await merge(prepared) };
 }
 
 export class UsageError extends Error {}
@@ -1213,6 +1234,61 @@ function fetchReviews(repo, pr) {
   return (Array.isArray(pages) ? pages : [pages]).flat().map(r => ({ login: String(r?.user?.login ?? ''), state: String(r?.state ?? ''), commitId: String(r?.commit_id ?? ''), submittedAt: r?.submitted_at }));
 }
 
+/** Retarget open dependents before branch cleanup can delete their base. */
+export function stackedBranchProtection({ repo, pr, pinnedHead, api = ghJson }) {
+  const parent = api(['api', `repos/${repo}/pulls/${pr}`]);
+  const head = parent?.head;
+  if (parent?.state !== 'open' || parent.draft === true || head?.sha !== pinnedHead || !head?.ref
+      || !head.repo?.full_name || parent.base?.ref !== 'main'
+      || parent.base.repo?.full_name?.toLowerCase() !== repo.toLowerCase()) {
+    throw new Error('parent head, base or draft state changed before checking dependent pull requests');
+  }
+  const headRepo = head.repo.full_name;
+  const list = () => {
+    const pages = api(['api',
+      `repos/${headRepo}/pulls?state=open&base=${encodeURIComponent(head.ref)}&per_page=100`,
+      '--paginate', '--slurp',
+    ]);
+    if (!Array.isArray(pages) || pages.length === 0 || pages.some((page) => !Array.isArray(page))) {
+      throw new Error('unreadable dependent pull request list');
+    }
+    const dependents = pages.flat();
+    if (dependents.some((child) => !Number.isSafeInteger(child?.number) || child.number < 1
+      || child.state !== 'open' || child.base?.ref !== head.ref || typeof child.head?.sha !== 'string')) {
+      throw new Error('invalid dependent pull request list');
+    }
+    return dependents;
+  };
+  const dependents = list();
+  if (dependents.length === 0) return [];
+  if (headRepo.toLowerCase() !== repo.toLowerCase()) {
+    throw new Error('dependent pull requests in a fork cannot be retargeted across repositories');
+  }
+  const moved = [];
+  for (const child of dependents) {
+    const target = `repos/${repo}/pulls/${child.number}`;
+    const current = api(['api', target]);
+    if (current?.state !== 'open' || current.base?.ref !== head.ref || current.head?.sha !== child.head.sha) {
+      throw new Error(`dependent PR #${child.number} changed while preparing to retarget it`);
+    }
+    const updated = api(['api', '--method', 'PATCH', target, '-f', 'base=main']);
+    if (updated?.state !== 'open' || updated.base?.ref !== 'main'
+        || updated.head?.sha !== child.head.sha || updated.draft !== current.draft) {
+      throw new Error(`could not confirm base change for PR #${child.number}`);
+    }
+    moved.push(child.number);
+    try {
+      api(['api', '--method', 'POST', `repos/${repo}/issues/${child.number}/comments`, '-f',
+        `body=Safe merge changed this pull request's base to main before merging parent #${pr}, so it stays open if the parent branch is deleted. The head and draft status stayed the same.`]);
+    } catch {
+      // GitHub already recorded the confirmed base change on the child's timeline.
+      console.warn(`safe-merge: retargeted PR #${child.number}, but could not confirm its explanatory comment.`);
+    }
+  }
+  if (list().length > 0) throw new Error('open pull requests still depend on the parent branch');
+  return moved;
+}
+
 /** The head-pinned merge plus the independent confirmation (B10). Always exits. */
 async function mergeAndConfirm({ repo, pr, view, args, pinnedHead, admin }) {
   console.log(`safe-merge: merging PR #${pr} (${args.method}${admin ? ' --admin' : ''}, head ${pinnedHead.slice(0, 12)})...`);
@@ -1236,7 +1312,23 @@ async function mergeAndConfirm({ repo, pr, view, args, pinnedHead, admin }) {
   // fix-classification §6: the decision record is the merge commit's last trailer block.
   if (args.changeClassBody) mergeArgs.push('--body', args.changeClassBody);
   if (admin) mergeArgs.push('--admin');
-  if (args.deleteBranch) mergeArgs.push('--delete-branch');
+  // Retarget open dependents to main before branch cleanup can delete their base
+  // (a deleted base closes the child PR). Runs after the refusing reads above;
+  // on the stacked path, only after the stacked proof holds, and re-checked after.
+  const protect = () => {
+    const moved = stackedBranchProtection({ repo, pr, pinnedHead });
+    if (moved.length) console.log(`safe-merge: retargeted ${moved.length} dependent PR(s) to main.`);
+    return moved;
+  };
+  const refuseStackProtection = (detail) => {
+    result({ result: 'refused:stack-protection', pr: Number(pr), detail: String(detail).slice(0, 300) });
+    console.error('safe-merge: REFUSING — could not confirm that dependent pull requests moved off the parent branch.');
+    process.exit(2);
+  };
+  const runMerge = (moved) => {
+    const finalArgs = args.deleteBranch && moved.length === 0 ? [...mergeArgs, '--delete-branch'] : mergeArgs;
+    return spawnSync('gh', finalArgs, { encoding: 'utf-8', maxBuffer: GH_MAX_BUFFER_BYTES });
+  };
   // GitHub has no atomic expected-base pin. The landed-tree comparison remains
   // authoritative for a main movement inside the remaining network window.
   let m;
@@ -1250,8 +1342,10 @@ async function mergeAndConfirm({ repo, pr, view, args, pinnedHead, admin }) {
         return typeof mainRef?.object?.sha === 'string' && /^[0-9a-f]{40}$/i.test(mainRef.object.sha) ? mainRef.object.sha : null;
       },
       readMainHealth: () => args.stackedMainHealthRead?.(),
-      merge: () => spawnSync('gh', mergeArgs, { encoding: 'utf-8', maxBuffer: GH_MAX_BUFFER_BYTES }),
+      prepare: protect,
+      merge: runMerge,
     });
+    if (guarded.reason === 'stack-protection') refuseStackProtection(guarded.detail);
     if (guarded.reason) {
       const mainRed = guarded.reason === 'main-red';
       const resultName = mainRed ? 'refused:main-red' : guarded.reason === 'stacked-base-unreadable' ? 'refused:stacked-base-unreadable' : 'refused:stacked-base-moved';
@@ -1266,7 +1360,9 @@ async function mergeAndConfirm({ repo, pr, view, args, pinnedHead, admin }) {
     }
     m = guarded.mergeResult;
   } else {
-    m = spawnSync('gh', mergeArgs, { encoding: 'utf-8', maxBuffer: GH_MAX_BUFFER_BYTES });
+    let moved;
+    try { moved = protect(); } catch (error) { refuseStackProtection(error?.message ?? error); }
+    m = runMerge(moved);
   }
   process.stdout.write(m.stdout ?? '');
   process.stderr.write(m.stderr ?? '');

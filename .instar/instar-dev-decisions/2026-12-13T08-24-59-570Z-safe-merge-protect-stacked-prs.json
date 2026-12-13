@@ -1,0 +1,61 @@
+{
+  "ts": "2026-12-13T08:24:59.570Z",
+  "slug": "safe-merge-protect-stacked-prs",
+  "headCommit": "62c15b6d26cbaf447608a2f29082a45be0dfcdb5",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 68,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/safe-merge.mjs"
+    ],
+    "addedLines": 67,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Narrow branch lifecycle protection before the existing head-pinned merge; rebuild of PR #3924 on main 62c15b6d.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-13T08-24-02-979Z-safe-merge-protect-stacked-prs-rebuild.json",
+      "hash": "69a71a936acabb28d9a28354ff3706bb13fe346e",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/safe-merge-protect-stacked-prs.md",
+      "hash": "dff15b883d35679a4638e7746d825d835b377d8d",
+      "stagedHash": "dff15b883d35679a4638e7746d825d835b377d8d"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing"
+    },
+    "secondPassStatus": "not-required",
+    "perFileLines": [
+      {
+        "path": "scripts/safe-merge.mjs",
+        "added": 67,
+        "deleted": 1,
+        "baseBlob": "9bfb53b6fcf91e2d0a7774196e8fd1fecfab42ba",
+        "stagedBlob": "accee861bc0e5fef2144dc0e0898e249e37f15a3"
+      }
+    ]
+  }
+}

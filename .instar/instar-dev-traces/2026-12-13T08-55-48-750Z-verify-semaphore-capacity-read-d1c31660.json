@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "verify-semaphore-capacity-read",
+  "sessionId": "aee46efe-1857-43c0-ad12-fe28313d16fc",
+  "timestamp": "2026-12-13T08:55:48.750Z",
+  "artifactPath": "upgrades/side-effects/verify-semaphore-capacity-read.md",
+  "artifactSha256": "05bcbce19ce224dc2e9d2d711b1e74a8c81c9b2d230a6f4d51d50ae97244df26",
+  "coveredFiles": [
+    "docs/specs/verify-semaphore-capacity-read.eli16.md",
+    "src/core/hostTestRunnerSemaphore.ts",
+    "src/localVerify/orchestratorSeams.ts",
+    "src/localVerify/serviceSeams.ts",
+    "tests/unit/host-test-runner-semaphore.test.ts",
+    "upgrades/next/verify-semaphore-capacity-read.md",
+    "upgrades/side-effects/verify-semaphore-capacity-read.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Independent review of the local rebuild for screening. No deployment or merge.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Only the diagnostic read changes. No new scheduling action is introduced."
+  }
+}

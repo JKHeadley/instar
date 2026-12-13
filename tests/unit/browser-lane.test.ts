@@ -8,7 +8,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
-import { acquireBrowserLane, browserLaneLockPath } from '../setup/browserLane.js';
+import { EventEmitter } from 'node:events';
+import { fileURLToPath } from 'node:url';
+import { acquireBrowserLane, browserLaneLockPath, holdUntilTeardown } from '../setup/browserLane.js';
 
 const OP = 'tests/unit/browser-lane.test.ts';
 const OTHER_PID = '999999';
@@ -92,5 +94,67 @@ describe('browser lane', () => {
     } finally {
       if (before === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = before;
     }
+  });
+});
+
+describe('browser lane: held through teardown, never released on a signal (Momentum review of #4408)', () => {
+  const fakeProc = () => new EventEmitter() as unknown as Pick<NodeJS.Process, 'once' | 'removeListener'> & EventEmitter;
+
+  it('an intercepted SIGINT leaves the lane held until teardown, which releases it once', async () => {
+    const p = lockPath();
+    const proc = fakeProc();
+    let released = 0;
+    const release = await acquireBrowserLane({ lockPath: p });
+    const teardown = holdUntilTeardown(() => { released++; release(); }, proc);
+    proc.on('SIGINT', () => undefined); // a runner that catches the signal to cancel
+    proc.emit('SIGINT');
+    expect(fs.existsSync(p)).toBe(true);
+    expect(released).toBe(0);
+    teardown();
+    expect(fs.existsSync(p)).toBe(false);
+    teardown();
+    proc.emit('exit');
+    expect(released).toBe(1);
+    expect(proc.listenerCount('exit')).toBe(0);
+  });
+
+  it('a process that exits before teardown gives the lane back once', async () => {
+    const p = lockPath();
+    const proc = fakeProc();
+    let released = 0;
+    const release = await acquireBrowserLane({ lockPath: p });
+    const teardown = holdUntilTeardown(() => { released++; release(); }, proc);
+    proc.emit('exit');
+    expect(fs.existsSync(p)).toBe(false);
+    teardown();
+    expect(released).toBe(1);
+  });
+});
+
+describe('ratchet: every test file that starts a real Chrome joins the browser lane', () => {
+  // A file starts a real browser when it asks for the real Chrome binary, or launches
+  // Chromium through Playwright. Fake launchers (chromePath: '/bin/true') do not count.
+  const REAL_BROWSER = /resolveChromeExecutable\(|chromium\.launch\(/;
+  function testFiles(dir: string, out: string[] = []): string[] {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (e.name === 'node_modules' || e.name === 'fixtures') continue;
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) testFiles(full, out);
+      else if (/\.test\.[cm]?ts$/.test(e.name)) out.push(full);
+    }
+    return out;
+  }
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+  const browserFiles = testFiles(path.join(root, 'tests'))
+    .map((f) => path.relative(root, f).split(path.sep).join('/'))
+    .filter((f) => f !== 'tests/unit/browser-lane.test.ts' && REAL_BROWSER.test(fs.readFileSync(path.join(root, f), 'utf8')));
+
+  it('finds the real-browser files (guards against a scan that finds nothing)', () => {
+    expect(browserFiles.length).toBeGreaterThanOrEqual(8);
+  });
+
+  it.each(browserFiles)('%s calls useBrowserLane()', (f) => {
+    const src = fs.readFileSync(path.join(root, f), 'utf8');
+    expect(src, `${f} starts a real Chrome: add useBrowserLane() at its top level (tests/setup/browserLane.ts)`).toContain('useBrowserLane()');
   });
 });
