@@ -1187,6 +1187,61 @@ describe('runVerify — retention of failed worktrees', () => {
     } finally { spy.mockRestore(); }
   });
 
+  // #3739 inventory item 9: the capture fault log itself may throw. Both diagnostic paths must keep the
+  // run's own failed outcome and reason; a working logger still records the event once per fault.
+  const CAPTURE_FAULT = 'synthetic capture fault';
+  const LOG_FAULT = 'synthetic logger fault';
+  const captureFaultCases: Array<{ path: 'capture' | 'captureProcessExit'; opts: FakeOpts }> = [
+    { path: 'capture', opts: { laneStatuses: { unit: ['failed'] } } },
+    { path: 'captureProcessExit', opts: { npmCiStatus: 1 } },
+  ];
+  for (const c of captureFaultCases) {
+    it(`keeps the failed outcome and reason when ${c.path} throws, with the logger working or throwing`, async () => {
+      const baselineRun = fake(c.opts);
+      const baseline = await runVerify(input(), baselineRun.seams);
+      expect(baseline.kind).toBe('record');
+      if (baseline.kind !== 'record') return;
+      expect(['failure', 'error']).toContain(baseline.record.outcome);
+      for (const loggerThrows of [false, true]) {
+        const faulty = vi.spyOn(FailureEvidence.prototype, c.path).mockImplementation(() => { throw new Error(CAPTURE_FAULT); });
+        const other = vi.spyOn(FailureEvidence.prototype, c.path === 'capture' ? 'captureProcessExit' : 'capture');
+        try {
+          const f = fake(c.opts);
+          let logThrows = 0;
+          if (loggerThrows) {
+            const log = f.seams.log;
+            f.seams.log = (e) => {
+              if (e.event === 'failure-evidence-capture-failed') { logThrows++; throw new Error(LOG_FAULT); }
+              log(e);
+            };
+          }
+          const r = await runVerify(input(), f.seams);
+          expect(faulty).toHaveBeenCalled();
+          if (c.path === 'captureProcessExit') {
+            expect(faulty.mock.calls[0][0]).toMatchObject({ step: 'npm-ci', status: 1 });
+            expect(other).not.toHaveBeenCalled();
+          }
+          expect(r.kind).toBe('record');
+          if (r.kind !== 'record') return;
+          expect(r.record.outcome).toBe(baseline.record.outcome);
+          expect(r.record.errorStep).toBe(baseline.record.errorStep);
+          expect(r.reasons).toEqual(baseline.reasons);
+          const events = f.logs.filter((l) => l.event === 'failure-evidence-capture-failed');
+          if (loggerThrows) {
+            expect(logThrows).toBe(faulty.mock.calls.length);
+            expect(events).toEqual([]);
+          } else {
+            expect(events).toHaveLength(faulty.mock.calls.length);
+            for (const e of events) expect(e).toEqual({ event: 'failure-evidence-capture-failed' });
+          }
+          const logText = JSON.stringify(f.logs);
+          expect(logText).not.toContain(CAPTURE_FAULT);
+          expect(logText).not.toContain(LOG_FAULT);
+        } finally { faulty.mockRestore(); other.mockRestore(); }
+      }
+    });
+  }
+
   it('keeps assertion details after temporary lane reports are removed', async () => {
     const f = fake({ laneStatuses: { integration: ['failed'] }, rerun: { 'tests/integration/b.test.ts': ['failed'] } });
     const write = f.seams.fs.writeFile;

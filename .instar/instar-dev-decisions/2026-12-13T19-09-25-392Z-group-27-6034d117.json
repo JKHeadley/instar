@@ -1,0 +1,75 @@
+{
+  "ts": "2026-12-13T19:09:25.392Z",
+  "slug": "group-27-6034d117",
+  "headCommit": "6034d11759f6da6ab5ff722180d7714cd213f0ed",
+  "suggestedTier": 1,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 8,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/orchestrator.ts"
+    ],
+    "addedLines": 6,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "carried from both groups. Group 27, local-verify-capture-log-fault: recording the diagnostic event starts no action and cannot retry the run; it only guards a diagnostic logger that throws. Group 26, permanent-failure-clears-ack: clearing an acknowledgement on a permanent repair failure starts no action; a fresh acknowledgement still restarts repair."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Group 27 tree stacked on Group 26's head 6034d117: one separately reviewed verifier change; trace covers both groups' paths against main 2329b594.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-13T19-08-25-000Z-group-27-6034d117-e0a303a0.json",
+      "hash": "dc69bc6cf3d215e2b8527329a8549e76a75f3bae",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-27-6034d117.md",
+      "hash": "cbdcd2e32f0f86c7e158062bae62eb607f2d134e",
+      "stagedHash": "cbdcd2e32f0f86c7e158062bae62eb607f2d134e"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 31
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 60
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 287
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/orchestrator.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "442a67e175b83f055e6a0b334523ecd0a016f777",
+        "stagedBlob": "5ab1f74b307b9f4e2d500e91d6024b4727dac987"
+      }
+    ]
+  }
+}
