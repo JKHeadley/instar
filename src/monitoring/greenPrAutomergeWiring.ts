@@ -119,9 +119,13 @@ export const AGENT_STOP_PR_JSON_FIELDS: readonly string[] = [
   'number', 'body', 'state', 'mergedAt', 'baseRefName', 'mergeCommit',
 ];
 
-/** The `listOpenPrs` projection: the keys of every row the paged listing (greenPrOpenPrList) returns. */
+/**
+ * The `listOpenPrs` projection: the keys of every row the paged listing (greenPrOpenPrList) returns,
+ * in order. `baseRefOid` follows `baseRefName`: the paged listing refuses a node without a base
+ * commit, so every listed row carries it (ghRowFromGraphqlPr omits it only for a partial node).
+ */
 export const LIST_PR_JSON_FIELDS: readonly string[] = [
-  'number', 'title', 'labels', 'isDraft', 'headRefName', 'headRefOid', 'baseRefName', 'mergeable',
+  'number', 'title', 'labels', 'isDraft', 'headRefName', 'headRefOid', 'baseRefName', 'baseRefOid', 'mergeable',
   'statusCheckRollup', 'autoMergeRequest', 'reviewDecision', 'createdAt',
   // merge-line-author-eligibility: ownership by author on a same-repo head.
   'author', 'isCrossRepository',
@@ -377,7 +381,11 @@ export function buildGreenPrDeps(opts: GreenPrWiringOpts, latches: GuardLatchSto
       // checks got HTTP 502 from GitHub once enough PRs were open. Rows keep the `gh pr list`
       // shape (LIST_PR_JSON_FIELDS), including autoMergeRequest so gather() still skips an
       // already-armed PR for free. A failed page throws and feeds the tick-failed breaker.
-      const rows = await listOpenPrRowsPaged(exec, opts.repo);
+      // Every page is read (no first-100 cutoff); the `list-read` line records each complete
+      // listing's cost so a growing open-PR count is visible before it nears the page cap.
+      const rows = await listOpenPrRowsPaged(exec, opts.repo, (s) => audit({
+        kind: 'green-pr-automerge', event: 'list-read', pages: s.pages, prs: s.prsSeen, authored: s.authored, duplicates: s.duplicates,
+      }));
       return rows.map(mapPr);
     },
     refetchHandoffPr: async (pr) => {

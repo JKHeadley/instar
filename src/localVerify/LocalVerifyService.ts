@@ -71,6 +71,7 @@ import { decideMainRedHold, holdReasonText, mainFailureFromRunDetail, prMatchTex
 import type { RestartHold } from '../core/UpdateGate.js';
 import { MAX_LANE_SHARDS, MAX_UNIT_PARTS, MAX_UNIT_WORKERS, PROGRESS_MAX_BYTES, verifyPaths, type FailureDetail, type FlakyOnMainFile, type FlakyOnMainTest, type IsolationInput, type IsolationRefusals, type VerifyRunInput, type VerifyRunResult, type RunDegradation } from './orchestrator.js';
 import { PREFLIGHT_LIMITS } from './preflight.js';
+import { STALE_PREVIEW_LIMITS, decideIndependentMerge, decideStalePreview, type IndependentMergeResult, type PreviewView, type StalePreviewStack } from './stalePreviewProof.js';
 import { RULE_TESTS_LIMITS } from './ruleTestsFirst.js';
 import { readProgress } from './unhandledErrorsReporter.js';
 import { DURATIONS_MAX_BYTES } from './shardPlan.js';
@@ -447,6 +448,12 @@ export interface LocalVerifyServiceSeams {
   /** A `main` head's subject and parents (release collapse); null when unreadable (verify as usual). */
   commitInfo?(sha: string): Promise<CommitInfo | null>;
   mergedPr?(pr: number, sha: string, headSha: string): Promise<boolean>;
+  /**
+   * The independent, read-only prospective merge of exact `mainSha` (first) and `headSha`
+   * (second) in an isolated scratch repository (stalePreviewProof.computeIndependentMerge).
+   * Absent ⇒ a stale preview is never proved (the ordinary bounded wait applies).
+   */
+  independentMergeTree?(input: { mainSha: string; headSha: string; ancestorSha: string }): Promise<IndependentMergeResult>;
   squashLanding?(sha: string): Promise<{ pr: number; headSha: string } | null>;
   squashAuditInputsUnchanged?(baseSha: string, landedSha: string): Promise<boolean>;
   readMainForDispatch?(): Promise<string | null>;
@@ -635,7 +642,30 @@ interface StackedMergeCandidate {
   generation: number;
   leaseEpoch: number | null;
   leaseHolder: string | null;
+  /** Present only when GitHub's preview was stale and the independent merge proved the tree (stalePreviewProof.ts). */
+  stalePreview?: StalePreviewEvidence;
 }
+
+/**
+ * The evidence behind ONE stale-preview decision: what GitHub showed (stale) and what the
+ * independent calculation found (fresh), kept apart so the old preview is never described as current.
+ */
+interface StalePreviewEvidence {
+  basePr: number;
+  baseHeadSha: string;
+  observedMainSha: string;
+  baseVerifiedTree: string;
+  stale: { previewCommitSha: string; previewFirstParent: string; previewTree: string; prBaseRefOid: string };
+  fresh: { liveMain: string; mainParents: string[]; mainTree: string; computedTree: string; mergeBase: string; gitMs: number; usedAlternates: boolean };
+  path: 'stack' | 'reoffer';
+  provenAt: string;
+}
+
+type StalePreviewOutcome =
+  | { kind: 'not-applicable' }
+  | { kind: 'proven'; evidence: StalePreviewEvidence }
+  | { kind: 'unavailable'; reason: string }
+  | { kind: 'differs'; reason: string };
 
 /**
  * Stacked start (POST /local-verify `stackOnPr`): a dependent PR verified while its ONE base PR
@@ -701,6 +731,8 @@ interface StackProvisional {
   proving: boolean;
   /** In memory only. */
   lastPending?: string;
+  /** In memory only: why the last stale preview could not be proved (the tenth-read fallback names it). */
+  lastStaleRefusal?: string;
 }
 
 type StackProof =
@@ -1450,6 +1482,13 @@ export class LocalVerifyService {
   private queueCapSetting: (() => unknown) | null = null;
   private warnedInvalidQueueCap = false;
   private namedFlakeRetryEnabled: (() => boolean) | null = null;
+  /** `monitoring.localVerify.stalePreviewProof`, read live at every decision and again before promotion. Absent ⇒ off. */
+  private stalePreviewProofEnabled: (() => boolean) | null = null;
+  /** Stale-preview decisions that proved a stacked green, kept for a later re-offer of that exact head (memory only; a restart stays strict). */
+  private stalePreviewProofs = new Map<string, { stack: StalePreviewStack; expectedBaseSha: string }>();
+  /** Counters for GET /local-verify `stacked.stalePreview` (memory only; the audit log is the durable measure). */
+  private stalePreviewStats = { proven: 0, unavailable: 0, differs: 0, refused: 0, fallbacksAfterStale: 0,
+    reasons: {} as Record<string, number>, last: null as null | { at: string; pr: number; headSha: string; outcome: string; reason: string | null } };
   private runLogsSweptAt = 0;
   /** `monitoring.localVerify.likelyFailingFirst`, read live at the start of each verify this machine runs. Absent ⇒ off. */
   private likelyFailingFirstSetting: (() => unknown) | null = null;
@@ -1706,6 +1745,82 @@ export class LocalVerifyService {
   }
 
   setNamedFlakeRetryEnabled(fn: () => boolean): void { this.namedFlakeRetryEnabled = fn; }
+
+  /** `monitoring.localVerify.stalePreviewProof` (docs/specs/local-verify-stale-preview-proof.md): on only by a real `true`. */
+  setStalePreviewProofEnabled(fn: (() => boolean) | null): void { this.stalePreviewProofEnabled = fn; }
+
+  private stalePreviewOn(): boolean {
+    try { return this.stalePreviewProofEnabled?.() === true; } catch { return false; } // @silent-fallback-ok: an unreadable switch reads as off (the strict wait)
+  }
+
+  /** GET /local-verify `stacked.stalePreview`: the switch and what the exception decided since this process started. */
+  stalePreviewInfo(): { enabled: boolean; proven: number; unavailable: number; differs: number; refused: number; fallbacksAfterStale: number;
+    reasons: Record<string, number>; last: { at: string; pr: number; headSha: string; outcome: string; reason: string | null } | null } {
+    const s = this.stalePreviewStats;
+    return { enabled: this.stalePreviewOn(), proven: s.proven, unavailable: s.unavailable, differs: s.differs, refused: s.refused,
+      fallbacksAfterStale: s.fallbacksAfterStale, reasons: { ...s.reasons }, last: s.last ? { ...s.last } : null };
+  }
+
+  private noteStalePreview(pr: number, headSha: string, outcome: 'proven' | 'unavailable' | 'differs' | 'refused', reason: string | null): void {
+    const s = this.stalePreviewStats;
+    s[outcome]++;
+    if (reason) s.reasons[reason] = (s.reasons[reason] ?? 0) + 1;
+    s.last = { at: new Date(this.now()).toISOString(), pr, headSha, outcome, reason };
+  }
+
+  /**
+   * One stale-preview decision (docs/specs/local-verify-stale-preview-proof.md). Shared by the
+   * stacked proof and a later re-offer of the same promoted head; both pass the SAME stack
+   * evidence. Only the preview's first parent may be stale; everything else is exact, and the
+   * independent merge must equal both the tested tree and the preview tree.
+   */
+  private async proveStalePreview(stack: StalePreviewStack, liveMain: string, mainInfo: CommitInfo | null, p: PreviewView | null,
+    baseMergedAtMain: boolean, via: 'stack' | 'reoffer'): Promise<StalePreviewOutcome> {
+    const d = decideStalePreview({ enabled: this.stalePreviewOn(), stack, liveMain, preview: p, mainInfo, baseMergedAtMain });
+    if (d.kind === 'not-applicable') return { kind: 'not-applicable' };
+    const base = { pr: stack.pr, headSha: stack.headSha, basePr: stack.basePr, baseHeadSha: stack.baseHeadSha, via,
+      observedMainSha: stack.observedMainSha, liveMain, previewFirstParent: p?.parents[0] ?? null, prBaseRefOid: p?.baseSha ?? null,
+      previewCommitSha: p?.commitSha ?? null, previewTree: p?.tree ?? null, testedTree: stack.testedTree,
+      mainParents: mainInfo?.parents ?? null, mainTree: mainInfo?.tree ?? null };
+    if (d.kind === 'refused') {
+      this.noteStalePreview(stack.pr, stack.headSha, 'refused', d.reason);
+      this.audit({ event: 'stacked-start-stale-preview-refused', ...base, reason: d.reason });
+      return { kind: 'unavailable', reason: d.reason };
+    }
+    if (!this.seams.independentMergeTree) {
+      this.noteStalePreview(stack.pr, stack.headSha, 'unavailable', 'git-seam-missing');
+      this.audit({ event: 'stacked-start-stale-preview-refused', ...base, reason: 'git-seam-missing' });
+      return { kind: 'unavailable', reason: 'git-seam-missing' };
+    }
+    const r: IndependentMergeResult = await this.seams.independentMergeTree({ mainSha: liveMain, headSha: stack.headSha, ancestorSha: stack.baseHeadSha })
+      .catch((e): IndependentMergeResult => ({ ok: false, reason: 'merge-failed', detail: String(e).slice(0, 160), ms: 0 })); // @silent-fallback-ok: a thrown calculation gives no proof (the bounded wait continues)
+    const v = decideIndependentMerge(r, { liveMainParents: mainInfo!.parents, testedTree: stack.testedTree, previewTree: p!.tree });
+    const fresh = r.ok ? { computedTree: r.tree, mergeBase: r.mergeBase, gitMainParents: r.mainParents, childHasBaseHead: r.childHasBaseHead, usedAlternates: r.usedAlternates }
+      : { gitRefusal: r.reason, gitDetail: r.detail ?? null };
+    if (v.kind !== 'proven') {
+      this.noteStalePreview(stack.pr, stack.headSha, v.kind, v.reason);
+      this.audit({ event: v.kind === 'differs' ? 'stacked-start-stale-preview-differs' : 'stacked-start-stale-preview-refused', ...base, ...fresh, gitMs: r.ms, reason: v.reason });
+      return v;
+    }
+    const okr = r as Extract<IndependentMergeResult, { ok: true }>;
+    const evidence: StalePreviewEvidence = {
+      basePr: stack.basePr, baseHeadSha: stack.baseHeadSha, observedMainSha: stack.observedMainSha, baseVerifiedTree: stack.baseVerifiedTree,
+      stale: { previewCommitSha: p!.commitSha, previewFirstParent: p!.parents[0], previewTree: p!.tree, prBaseRefOid: p!.baseSha },
+      fresh: { liveMain, mainParents: [...mainInfo!.parents], mainTree: mainInfo!.tree!, computedTree: okr.tree, mergeBase: okr.mergeBase, gitMs: okr.ms, usedAlternates: okr.usedAlternates },
+      path: via, provenAt: new Date(this.now()).toISOString(),
+    };
+    this.noteStalePreview(stack.pr, stack.headSha, 'proven', null);
+    this.audit({ event: 'stacked-start-stale-preview-checked', ...base, ...fresh, gitMs: okr.ms });
+    return { kind: 'proven', evidence };
+  }
+
+  private rememberStalePreviewProof(key: string, stack: StalePreviewStack, expectedBaseSha: string): void {
+    this.stalePreviewProofs.delete(key);
+    this.stalePreviewProofs.set(key, { stack, expectedBaseSha });
+    while (this.stalePreviewProofs.size > STALE_PREVIEW_LIMITS.maxRememberedProofs) {
+      this.stalePreviewProofs.delete(this.stalePreviewProofs.keys().next().value as string);
+    }
+  }
 
   private namedFlakeRetryInput(): VerifyRunInput['namedFlakeRetry'] {
     try {
@@ -6942,7 +7057,7 @@ export class LocalVerifyService {
           this.audit({ event: 'merge-handoff-stacked-tree-accepted', pr: record.pr, headSha: record.headSha,
             testedBaseSha: candidate.recordBaseSha, currentBaseSha: candidate.expectedBaseSha,
             testedTree: candidate.testedTree, prospectiveTree: candidate.testedTree,
-            potentialMergeCommitSha: candidate.potentialMergeCommitSha });
+            potentialMergeCommitSha: candidate.potentialMergeCommitSha, ...(candidate.stalePreview ? { stalePreview: candidate.stalePreview } : {}) });
           this.startMergeHandoff(record, candidate, currentMainHead, hold);
         } else {
           this.audit({ event: 'merge-handoff-main-base-accepted', pr: record.pr, headSha: record.headSha,
@@ -7004,6 +7119,10 @@ export class LocalVerifyService {
       || record.borrowed || !isValidSha(record.baseSha) || !isValidSha(record.headSha) || !isValidSha(record.mergeTree)
       || record.verifierVersion !== this.cfg.verifierVersion || record.policyHash !== this.policyHash
       || record.nodeVersion !== this.cfg.nodeVersion || !hasCompleteGreenGatingLanes(record)) return null;
+    // A stale preview is accepted here ONLY for the exact head an earlier stacked proof promoted on
+    // a stale preview, re-proved from the same stack evidence (memory only: after a restart, strict).
+    const remembered = this.stalePreviewProofs.get(`${record.pr}:${record.headSha}`) ?? null;
+    let staleTried = false;
     for (let attempt = 0; attempt < 3; attempt++) {
       const lease = this.leaseState();
       if (this.stopped || this.mergeHold !== hold || !this.health.isHealthy() || this.health.snapshot().redHead !== null || !lease.holds) return null;
@@ -7011,7 +7130,22 @@ export class LocalVerifyService {
       if (!freshBase || !isValidSha(freshBase)) return null;
       const stacked = freshBase !== record.baseSha;
       const prospective = stacked ? await this.seams.prospectiveMergeTree?.(record.pr).catch(() => null) ?? null : null; // @silent-fallback-ok: missing prospective-tree evidence refuses the shortcut and falls back to full verification.
-      const exactProspective = freshBase === record.baseSha || (prospective?.state === 'OPEN' && prospective.baseRefName === 'main'
+      let stale: StalePreviewEvidence | null = null;
+      if (stacked && !staleTried && remembered && prospective && prospective.parents[0] !== freshBase
+        && remembered.stack.baseHeadSha === record.baseSha && remembered.stack.testedTree === record.mergeTree
+        && this.seams.commitInfo && this.seams.mergedPr) {
+        staleTried = true;
+        const [mainInfo, merged] = await Promise.all([
+          this.seams.commitInfo(freshBase).catch(() => null), // @silent-fallback-ok: an unreadable main gives no stale-preview proof (strict).
+          this.seams.mergedPr(remembered.stack.basePr, freshBase, remembered.stack.baseHeadSha).catch(() => false), // @silent-fallback-ok: an unconfirmed landing gives no stale-preview proof (strict).
+        ]);
+        const sp = await this.proveStalePreview(remembered.stack, freshBase, mainInfo, prospective, merged, 'reoffer');
+        if (sp.kind === 'proven') {
+          const live = await this.seams.prView(record.pr).catch(() => null); // @silent-fallback-ok: an unreadable head gives no proof (strict).
+          if (live && live.headRefOid === record.headSha && live.baseRefName === 'main') stale = sp.evidence;
+        }
+      }
+      const exactProspective = freshBase === record.baseSha || stale !== null || (prospective?.state === 'OPEN' && prospective.baseRefName === 'main'
         && prospective.baseSha === freshBase && prospective.headSha === record.headSha
         && prospective.mergeable === 'MERGEABLE' && prospective.parents.length === 2
         && prospective.parents[0] === freshBase && prospective.parents[1] === record.headSha
@@ -7045,14 +7179,16 @@ export class LocalVerifyService {
       const stableBase = await this.seams.baseHead('main').catch(() => null); // @silent-fallback-ok: a failed stability read declines proof and requests a fresh full verification.
       const afterLease = this.leaseState();
       if (stableBase !== freshBase || this.mergeHold !== hold || !this.health.isHealthy() || this.health.snapshot().redHead !== null
-        || !afterLease.holds || afterLease.epoch !== lease.epoch || afterLease.holder !== lease.holder) {
+        || !afterLease.holds || afterLease.epoch !== lease.epoch || afterLease.holder !== lease.holder
+        || (stale !== null && !this.stalePreviewOn())) {
         if (attempt < 2) await new Promise<void>((resolve) => setTimeout(resolve, 250));
         continue;
       }
       return { pr: record.pr, headSha: record.headSha, recordBaseSha: record.baseSha,
         testedTree: record.mergeTree, testedBaseTree, expectedBaseSha: freshBase,
         ...(expectedBaseTree ? { expectedBaseTree } : {}), potentialMergeCommitSha: prospective?.commitSha ?? '',
-        preparedAt: this.now(), generation: this.mainCreditGeneration, leaseEpoch: lease.epoch, leaseHolder: lease.holder };
+        preparedAt: this.now(), generation: this.mainCreditGeneration, leaseEpoch: lease.epoch, leaseHolder: lease.holder,
+        ...(stale ? { stalePreview: stale } : {}) };
     }
     return null;
   }
@@ -7608,7 +7744,13 @@ export class LocalVerifyService {
     }
     this.audit({ event: 'stacked-start-proven', pr: intent.pr, headSha: intent.headSha, basePr: intent.basePr,
       baseHeadSha: intent.baseHeadSha, testedBaseSha: prov.record.baseSha, currentMainSha: candidate.expectedBaseSha,
-      mainTree: candidate.expectedBaseTree, testedTree: candidate.testedTree, potentialMergeCommitSha: candidate.potentialMergeCommitSha });
+      mainTree: candidate.expectedBaseTree, testedTree: candidate.testedTree, potentialMergeCommitSha: candidate.potentialMergeCommitSha,
+      ...(candidate.stalePreview ? { stalePreview: candidate.stalePreview, provisionalAgeMs: this.now() - prov.at, pendingReads: prov.prospectivePending } : {}) });
+    if (candidate.stalePreview) {
+      const sp = candidate.stalePreview;
+      this.rememberStalePreviewProof(key, { pr: intent.pr, headSha: intent.headSha, testedTree: candidate.testedTree, basePr: sp.basePr,
+        baseHeadSha: sp.baseHeadSha, observedMainSha: sp.observedMainSha, baseVerifiedTree: sp.baseVerifiedTree }, candidate.expectedBaseSha);
+    }
     // Only now does the record reach complete(): the journal, the index, the execution cache,
     // onRecord and the merge line. The exact provisional object (for a peer, the signed one) goes in.
     const rec = this.complete(prov.record, prov.source, null, prov.signedImport, { hold: hold!, candidate });
@@ -7707,14 +7849,37 @@ export class LocalVerifyService {
     const computed = !!p && p.state === 'OPEN' && p.baseRefName === 'main' && p.headSha === intent.headSha
       && p.mergeable === 'MERGEABLE' && p.parents.length === 2 && p.parents[0] === main && p.parents[1] === intent.headSha;
     if (p && !computed && p.parents[0] !== main) this.audit({ event: 'stacked-start-preview-stale', pr: intent.pr, previewFirstParent: p.parents[0] ?? null, prBaseRefOid: p.baseSha, liveMain: main });
-    if (!computed) {
+    // One read of the bounded wait (STACKED_START_LIMITS.prospectivePendingMax): the tenth falls back to an ordinary verify.
+    const pendingRead = (): StackProof => {
       prov.prospectivePending++;
-      return prov.prospectivePending < STACKED_START_LIMITS.prospectivePendingMax
-        ? { kind: 'pending', reason: 'prospective-merge-not-ready' } : { kind: 'fail', reason: 'prospective-merge-unavailable' };
+      if (prov.prospectivePending < STACKED_START_LIMITS.prospectivePendingMax) return { kind: 'pending', reason: 'prospective-merge-not-ready' };
+      if (prov.lastStaleRefusal) {
+        this.stalePreviewStats.fallbacksAfterStale++;
+        this.audit({ event: 'stacked-start-stale-preview-fallback', pr: intent.pr, headSha: intent.headSha, basePr: intent.basePr,
+          lastRefusal: prov.lastStaleRefusal, reads: prov.prospectivePending, provisionalAgeMs: this.now() - prov.at, liveMain: main });
+      }
+      return { kind: 'fail', reason: 'prospective-merge-unavailable' };
+    };
+    // The narrow exception (docs/specs/local-verify-stale-preview-proof.md): a preview whose ONLY
+    // defect is its first parent, proved by an independent merge on exact live main. Off unless set.
+    let stale: StalePreviewEvidence | null = null;
+    const stack: StalePreviewStack = { pr: intent.pr, headSha: intent.headSha, testedTree: rec.mergeTree, basePr: intent.basePr,
+      baseHeadSha: intent.baseHeadSha, observedMainSha: intent.observedMainSha, baseVerifiedTree: baseRecord.mergeTree };
+    if (!computed && p && p.parents[0] !== main) {
+      const sp = await this.proveStalePreview(stack, main, mainInfo, p, true, 'stack');
+      if (sp.kind === 'proven') { stale = sp.evidence; prov.lastStaleRefusal = undefined; }
+      else if (sp.kind === 'differs') return { kind: 'fail', reason: sp.reason === 'independent-merge-conflict' ? 'prospective-merge-conflict' : 'prospective-tree-differs' };
+      else if (sp.kind === 'unavailable') prov.lastStaleRefusal = sp.reason;
     }
+    if (!computed && !stale) return pendingRead();
     if (p!.tree !== rec.mergeTree) {
       this.audit({ event: 'stacked-start-prospective-tree-differs', pr: intent.pr, testedTree: rec.mergeTree, prospectiveTree: p!.tree, potentialMergeCommitSha: p!.commitSha });
       return { kind: 'fail', reason: 'prospective-tree-differs' };
+    }
+    if (stale) {
+      // The dependent's live head after the calculation: a push during it ends the stack.
+      const live = await this.seams.prView(intent.pr).catch(() => null); // @silent-fallback-ok: an unreadable dependent fails the proof.
+      if (!live || live.headRefOid !== intent.headSha || live.baseRefName !== 'main') return { kind: 'fail', reason: 'dependent-head-moved-or-unreadable' };
     }
     const stable = await this.seams.baseHead!('main').catch(() => null); // @silent-fallback-ok: a failed stability read fails the proof.
     const after = this.leaseState();
@@ -7723,10 +7888,17 @@ export class LocalVerifyService {
     // The signed peer evidence once more, under the hold, right before promotion (a key revoked meanwhile counts).
     const evidenceWhy = this.stackSignedEvidenceProblem(intent, prov);
     if (evidenceWhy) return { kind: 'fail', reason: evidenceWhy };
+    if (stale && !this.stalePreviewOn()) {
+      // Switched off during the calculation: no promotion on this evidence (the bounded wait continues).
+      this.audit({ event: 'stacked-start-stale-preview-refused', pr: intent.pr, headSha: intent.headSha, basePr: intent.basePr, reason: 'disabled-during-proof', liveMain: main });
+      this.noteStalePreview(intent.pr, intent.headSha, 'refused', 'disabled-during-proof');
+      prov.lastStaleRefusal = 'disabled-during-proof';
+      return pendingRead();
+    }
     return { kind: 'ok', candidate: { pr: intent.pr, headSha: intent.headSha, recordBaseSha: rec.baseSha,
       testedTree: rec.mergeTree, testedBaseTree: '', expectedBaseSha: main, expectedBaseTree: mainInfo.tree,
       potentialMergeCommitSha: p!.commitSha, preparedAt: this.now(), generation: this.mainCreditGeneration,
-      leaseEpoch: lease.epoch, leaseHolder: lease.holder } };
+      leaseEpoch: lease.epoch, leaseHolder: lease.holder, ...(stale ? { stalePreview: stale } : {}) } };
   }
 
   /** The proven dependent goes to the watcher under the hold its proof took, with the stacked-tree proof. */
@@ -7740,7 +7912,8 @@ export class LocalVerifyService {
     this.audit({ event: 'merge-handoff-stacked-tree-accepted', pr: record.pr, headSha: record.headSha,
       testedBaseSha: p.candidate.recordBaseSha, currentBaseSha: p.candidate.expectedBaseSha,
       testedTree: p.candidate.testedTree, prospectiveTree: p.candidate.testedTree,
-      potentialMergeCommitSha: p.candidate.potentialMergeCommitSha, stackedStart: true });
+      potentialMergeCommitSha: p.candidate.potentialMergeCommitSha, stackedStart: true,
+      ...(p.candidate.stalePreview ? { stalePreview: p.candidate.stalePreview } : {}) });
     this.startMergeHandoff(record, p.candidate, this.mainObs.head, p.hold);
   }
 
