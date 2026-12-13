@@ -6524,6 +6524,28 @@ describe('stacked start service', () => {
       expect(s.svc.getRecord(dependent, dependentHead, 'main')?.baseSha).toBe(landedMain);
     });
 
+  it('keeps the dependent head first sighting from stacked admission through the saved queue, the fallback verify and its record', async () => {
+    const { s, evidence, finishBase, finishDependent, closeBase } = await pair();
+    const service = s.svc as unknown as { inFlight: { entry: QueueEntry } | null };
+    const first = service.inFlight?.entry.firstObservedAt;
+    expect(first).toEqual(expect.any(Number));
+    expect(s.svc.observeGithubHead(dependent, dependentHead)).toBe(first);
+    const saved = (JSON.parse(fs.readFileSync(s.svc.queuePath, 'utf8')).entries as Array<{ pr: number; firstObservedAt?: number }>).find(e => e.pr === dependent);
+    expect(saved).toMatchObject({ pr: dependent, headSha: dependentHead, firstObservedAt: first });
+    s.advance(60_000);
+    finishBase();
+    await finishDependent();
+    closeBase();
+    evidence.merged = false;
+    await s.svc.tick();
+    await s.flush();
+    expect(s.spawned[1]?.intentAtSpawn).toMatchObject({ pr: dependent, headSha: dependentHead, baseSha: landedMain });
+    // The fallback finishes on the advanced clock, after the first sighting, so complete() keeps the time.
+    const finishedAt = new Date(s.now()).toISOString();
+    await s.finish(1, ok(record({ pr: dependent, headSha: dependentHead, baseSha: landedMain, lanes, finishedAt })));
+    expect(s.svc.getRecord(dependent, dependentHead, 'main')).toMatchObject({ baseSha: landedMain, finishedAt, firstObservedAt: first });
+  });
+
   it('restarts after provisional completion without replaying the green to any reader, then re-proves it without a run', async () => {
     const { s, finishBase, finishDependent } = await pair();
     finishBase();
@@ -7015,5 +7037,79 @@ describe('a credited main head across restarts (2026-12-11: #4585 credited at 11
       (probe.svc as unknown as { invalidateMainBaselineForRepeatRetry(): void }).invalidateMainBaselineForRepeatRetry();
     } finally { probe.svc.shutdown(); }
     expect(JSON.parse(fs.readFileSync(trustFile(stateDir), 'utf8')).mainCredit).toBeUndefined();
+  });
+});
+
+describe('first observed GitHub head', () => {
+  it('a head first read by the merge-conflict sweep keeps that time when ordinary admission reads it later', async () => {
+    const s = setup({ views: { 99: view({ baseRefOid: sha('c'), mergeable: 'CONFLICTING' }) } });
+    (s.svc as unknown as { waiting: { refused(pr: number): unknown } }).waiting.refused(99);
+    const sweptAt = s.now();
+    s.svc.noteMainHead(sha('c'), false);
+    await s.svc.settle();
+    // The waiting-list conflict check runs apart from pendingMainWork (so it never blocks dispatch):
+    // settle() can return while its PR read is still in flight. Wait for the exact signal before the
+    // fake clock moves and the view changes, so the sweep's read is the first sighting.
+    await vi.waitFor(() => expect(s.signals.some((x) => x.key === `local-verify:merge-conflict:99:${sha('a').slice(0, 12)}`)).toBe(true));
+    s.advance(60_000);
+    s.views[99] = view({ baseRefOid: sha('c'), mergeable: 'MERGEABLE' });
+    s.setHolders([999]);
+    await s.svc.request(99, { explicit: true });
+    expect(s.svc.snapshot().queue.find((e) => e.pr === 99)?.firstObservedAt).toBe(sweptAt);
+    s.svc.shutdown();
+  });
+
+  it('survives restart, a newer head and later return to the original SHA', async () => {
+    const s = setup({ views: { 1: view(), 2: view() } });
+    const first = s.svc.observeGithubHead(1, sha('a'));
+    expect(first).toBe(Date.parse('2026-10-21T12:00:00Z'));
+    s.advance(10_000);
+    const replacement = s.svc.observeGithubHead(1, sha('c'));
+    expect(replacement).toBe(first! + 10_000);
+    const secondPr = s.svc.observeGithubHead(2, sha('a'));
+    expect(secondPr).toBe(replacement);
+    const next = setup({ stateDir: s.stateDir, views: { 1: view(), 2: view() } });
+    next.advance(20_000);
+    next.setHolders([999]);
+    await next.svc.request(1);
+    expect(next.svc.snapshot().queue[0].firstObservedAt).toBe(first);
+    next.views[1] = view({ headRefOid: sha('c') });
+    await next.svc.request(1);
+    expect(next.svc.snapshot().queue[0]).toMatchObject({ headSha: sha('c'), firstObservedAt: replacement });
+    expect(JSON.parse(fs.readFileSync(next.svc.queuePath, 'utf8')).entries[0].firstObservedAt).toBe(replacement);
+    next.views[1] = view();
+    await next.svc.request(1);
+    expect(next.svc.snapshot().queue[0].firstObservedAt).toBe(first);
+  });
+
+  it('keeps each PR’s own observation for shared execution and omits an impossible interval', async () => {
+    const s = setup({ views: { 1: view(), 2: view(), 3: view() } });
+    const first = s.svc.observeGithubHead(1, sha('a'))!;
+    await s.svc.request(1);
+    s.advance(10);
+    await s.svc.request(2);
+    const finishedAt = new Date(first + 20).toISOString();
+    await s.finish(0, ok(record({ finishedAt })));
+    expect(s.svc.getRecord(1, sha('a'), 'main')?.firstObservedAt).toBe(first);
+    expect(s.svc.getRecord(2, sha('a'), 'main')?.firstObservedAt).toBe(first + 10);
+    s.advance(30);
+    await s.svc.request(3);
+    expect(s.svc.getRecord(3, sha('a'), 'main')?.firstObservedAt).toBeUndefined();
+  });
+
+  it('admits a head whose observation storage is unreadable, audits the failure and leaves the time unknown', async () => {
+    const s = setup({ views: { 1: view() } });
+    const dir = path.join(s.stateDir, 'state', 'local-verify', 'head-observations', encodeURIComponent(REPO));
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, '1.json'), '{not json');
+    s.setHolders([999]);
+    expect((await s.svc.request(1)).ok).toBe(true);
+    const queued = s.svc.snapshot().queue.find((e) => e.pr === 1);
+    expect(queued).toMatchObject({ pr: 1, headSha: sha('a') });
+    expect(queued?.firstObservedAt).toBeUndefined();
+    const rows = fs.readFileSync(s.svc.auditPath, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+    expect(rows).toContainEqual(expect.objectContaining({ event: 'head-observation-unavailable', pr: 1, headSha: sha('a') }));
+    expect(fs.readFileSync(path.join(dir, '1.json'), 'utf8')).toBe('{not json');
+    s.svc.shutdown();
   });
 });

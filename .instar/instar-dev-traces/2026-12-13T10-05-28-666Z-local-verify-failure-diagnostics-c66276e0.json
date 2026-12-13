@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "local-verify-failure-diagnostics",
+  "sessionId": "4add5bac-fe87-4ee1-83a7-b70145a09a20",
+  "timestamp": "2026-12-13T10:05:28.666Z",
+  "artifactPath": "upgrades/side-effects/local-verify-failure-diagnostics.md",
+  "artifactSha256": "64589b6d234c7b9eb7f3a1ec533a0865f7b409961fd0c0f4dbaf01fc2d089ac5",
+  "coveredFiles": [
+    "src/localVerify/failureEvidence.ts",
+    "src/localVerify/orchestrator.ts",
+    "tests/unit/localVerify/failureEvidence.test.ts",
+    "tests/unit/localVerify/orchestrator.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Revision r1: credential masking and named-failure-first ordering inside the local verifier's private failure file and a masked build/lint failure label; no verdict, route, config or migration.",
+  "eli16Path": "docs/specs/local-verify-failure-diagnostics.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/local-verify-failure-diagnostics.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The capture only writes bounded local diagnostics. It starts no process."
+  }
+}

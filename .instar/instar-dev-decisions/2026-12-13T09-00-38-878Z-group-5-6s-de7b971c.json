@@ -1,0 +1,75 @@
+{
+  "ts": "2026-12-13T09:00:38.878Z",
+  "slug": "group-5-6s-de7b971c",
+  "headCommit": "c80cd007cbd7ca4194975de2865673c90c372314",
+  "suggestedTier": 1,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 30,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts"
+    ],
+    "addedLines": 19,
+    "deletedLines": 11
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "novel",
+    "closure": "n/a",
+    "reason": "a composition of reviewed members; no new loop or self-triggered action"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Combined Groups 5 and 6s: eight separately reviewed members on main de7b971c (a pure re-parent of the tested #4656 tree plus four small fixes), each retaining its own records and reviews.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-13T04-10-40-000Z-group-5-6s-de7b971c-40f37262.json",
+      "hash": "b345beb5e0e0700f9da75e6a099268cf7237a071",
+      "staged": false
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-5-6s-de7b971c.md",
+      "hash": "7de21da49a9d6cd722178625a781b1111feb5761",
+      "stagedHash": "7de21da49a9d6cd722178625a781b1111feb5761"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 31
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 79
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 182
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 19,
+        "deleted": 11,
+        "baseBlob": "40dadc969b305a6a0ec983f016a6a290187d58ca",
+        "stagedBlob": "50c7bdbbae5c9d33a173d0c41d8abbc0b23e8e45"
+      }
+    ]
+  }
+}

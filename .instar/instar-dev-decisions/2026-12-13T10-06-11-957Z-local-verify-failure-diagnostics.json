@@ -1,0 +1,93 @@
+{
+  "ts": "2026-12-13T10:06:11.957Z",
+  "slug": "local-verify-failure-diagnostics",
+  "headCommit": "c87523e4ea89f0cbe42ee97ed0df326fb4f63433",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 87,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/failureEvidence.ts",
+      "src/localVerify/orchestrator.ts"
+    ],
+    "addedLines": 66,
+    "deletedLines": 21
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Revision r1: credential masking and named-failure-first ordering inside the local verifier's private failure file and a masked build/lint failure label; no verdict, route, config or migration.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-13T10-05-28-666Z-local-verify-failure-diagnostics-c66276e0.json",
+      "hash": "23c855fe006f169e295f707d796f0a55530e5e98",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/local-verify-failure-diagnostics.md",
+      "hash": "4e93d4788249ecc8f7c591d513e0d6a7c6282b2d",
+      "stagedHash": "4e93d4788249ecc8f7c591d513e0d6a7c6282b2d"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 126
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 502
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 146
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 67
+      },
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 594
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 92
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 89
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 28
+      }
+    },
+    "secondPassStatus": "not-required",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/failureEvidence.ts",
+        "added": 61,
+        "deleted": 18,
+        "baseBlob": "3b1bf60b6ef9b645565933cc945b2caf7df2eda5",
+        "stagedBlob": "8c716881a25914da9ed931601a20bba0ffaed935"
+      },
+      {
+        "path": "src/localVerify/orchestrator.ts",
+        "added": 5,
+        "deleted": 3,
+        "baseBlob": "6bcdf3404f06d498d0a1cda675c321331dfbffd1",
+        "stagedBlob": "442a67e175b83f055e6a0b334523ecd0a016f777"
+      }
+    ]
+  }
+}

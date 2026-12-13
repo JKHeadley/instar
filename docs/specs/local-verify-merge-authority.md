@@ -317,3 +317,19 @@ At ~45 minutes per verify on one slot: about 7 PR merges a day plus at most one 
 ## Acceptance
 
 With GitHub Actions entirely unavailable, an approved eligible PR merges within (measured `test:all` + install/build + queue wait + up to two watcher ticks) of its last push; a missing, failed, wrong-head, retargeted or harness-changing verification cannot authorise a merge, and a forged status cannot authorise one through the lease holder's safe-merge or watcher, and one live attempt after enablement confirms GitHub refuses a direct `gh pr merge` on a PR whose status is `pending`; an `EchoOfDawn` merge succeeds with every Actions context absent (after Decision 19's two edits); the measured end-to-end verify time and the serial integration lane time on the Studio are recorded in this section before the floor is enabled.
+
+## Measuring how long a published revision waits for a verdict
+
+The coordinator records the first time its GitHub watcher or verification service reads a pull request number and exact head SHA. The admission event, durable queue entry and completed verification record carry that time as `firstObservedAt`, in Unix milliseconds. Subtract it from the verdict's `finishedAt` to measure time spent waiting and verifying after discovery. GitHub may already have hosted the revision before the poll. Report the measurement as first GitHub observation to verdict, with its polling limitation.
+
+Observations belong to a repository, pull request and revision. Retries, fenced capacity, branch retargeting, changes to the base, partial listing pages and a restart keep the same observation. A successor head gets its own time. A result derived from another PR uses the receiving revision's observation when that precedes the result. Main-branch work and historical records without an observed time stay outside this measurement. Observations are local to the coordinator that recorded them. A missing observation cannot affect verification or merge eligibility.
+
+### Which reads count, and what stays outside the measurement
+
+Every coordinator read of a pull request records the head it sees: ordinary admission, queue restore, the merge-conflict sweep, stacked admission, the stacked start's pin check and the stacked proof (including its re-read of the dependent after the stale-preview calculation), the stale-preview re-offer check, the replay and diagnosis loops, and the operator front. A revision first seen by the conflict sweep or by a stacked request keeps that earlier time when ordinary admission later reads the same head. A stacked queue entry carries its dependent head's time in the durable queue across a restart, and the ordinary verify that a failed stack falls back to reads the same stored time.
+
+Excluded on purpose:
+- Reads a peer makes for its own run check, and the failed-file diagnosis peer: a peer observes for no coordinator.
+- A signed peer import: the journal line must be the exact signed record, so no time is added to it.
+- A stacked promotion: it publishes the exact provisional record the proof checked, so no time is added to it.
+- Main-branch verifies and historical records without a time.

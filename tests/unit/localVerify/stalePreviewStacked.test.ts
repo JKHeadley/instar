@@ -152,9 +152,27 @@ function setup(opts: { stateDir?: string; enabled?: boolean } = {}) {
   };
   const tickStacked = () => (svc as unknown as { tickStacked(): Promise<void> }).tickStacked();
   return { svc, stateDir, world, spawned, records, handoffs, journal, audit, finish, flush, tickStacked, independentMergeTree, seams,
-    advance: (ms: number) => { t += ms; } };
+    advance: (ms: number) => { t += ms; }, now: () => t };
 }
 type S = ReturnType<typeof setup>;
+
+/**
+ * The first coordinator read of a moved dependent head: records the clock at that read, which is the
+ * time the reader passes to observeGithubHead. Each test advances the clock afterwards, so a later
+ * observation that wrongly replaced the first would show a different time.
+ */
+function watchFirstRead(s: S, pr: number, head: string): () => number | null {
+  const read = s.seams.prView;
+  let at: number | null = null;
+  s.seams.prView = async (n) => {
+    const v = await read(n);
+    if (n === pr && v?.headRefOid === head && at === null) at = s.now();
+    return v;
+  };
+  return () => at;
+}
+const observationFile = (s: S, pr: number) => JSON.parse(fs.readFileSync(
+  path.join(s.stateDir, 'state', 'local-verify', 'head-observations', encodeURIComponent(REPO), `${pr}.json`), 'utf-8')) as Record<string, number>;
 
 const internals = (s: S) => s.svc as unknown as {
   stackProvisional: Map<string, { record: LocalVerifyRecord; prospectivePending: number }>;
@@ -346,6 +364,27 @@ describe('stale preview proof: every mutable pin is read again after the calcula
     } finally { s.svc.shutdown(); }
   });
 
+  it('a dependent head first seen by the stack proof\'s re-read is observed there, still fails the proof and keeps that time at a later observation', async () => {
+    const s = setup();
+    try {
+      await toProvisional(s);
+      land(s);
+      const MOVED = sha('6');
+      const firstRead = watchFirstRead(s, 2, MOVED);
+      s.world.duringIndependent = () => { s.world.views[2] = view({ headRefOid: MOVED }); };
+      await s.tickStacked();
+      await waitFor(() => s.spawned.length === 3, 2000, 5);
+      expect(events(s, 'stacked-start-fallback').some((l) => l.reason === 'dependent-head-moved-or-unreadable')).toBe(true);
+      expect(depRecords(s)).toHaveLength(0);
+      const readAt = firstRead();
+      expect(readAt).not.toBeNull();
+      expect(observationFile(s, 2)[MOVED]).toBe(readAt);
+      // A later observation of the same head (request() records through the same call) keeps the first time.
+      s.advance(60_000);
+      expect(s.svc.observeGithubHead(2, MOVED)).toBe(readAt);
+    } finally { s.svc.shutdown(); }
+  });
+
   it('main health turned red during the calculation: no promotion', async () => {
     const s = setup();
     try {
@@ -456,6 +495,32 @@ describe('stale preview proof: restart and re-offer', () => {
       expect(restarted.independentMergeTree).not.toHaveBeenCalled();
       internals(restarted).mergeHold = null;
     } finally { s.svc.shutdown(); restarted?.svc.shutdown(); }
+  });
+
+  it('a moved head first seen by the stale-preview re-offer read is observed there, gives no proof and keeps that time at a later observation', async () => {
+    const s = setup();
+    try {
+      await toProvisional(s);
+      land(s);
+      await s.tickStacked();
+      await waitFor(() => depHandoffs(s).length === 1, 2000, 5);
+      const rec = s.svc.getRecord(2, DEP_HEAD, 'main')!;
+      await waitFor(() => internals(s).mergeHold === null, 2000, 5);
+      const MOVED = sha('7');
+      // The push lands during the calculation, after the preview was read with the tested head.
+      s.world.duringIndependent = () => { s.world.views[2] = view({ headRefOid: MOVED }); };
+      const firstRead = watchFirstRead(s, 2, MOVED);
+      const hold = { pr: 2, headSha: DEP_HEAD, since: 0 };
+      internals(s).mergeHold = hold;
+      expect(await internals(s).prepareStackedMergeCandidate(rec, hold)).toBeNull();
+      internals(s).mergeHold = null;
+      expect(s.independentMergeTree).toHaveBeenCalledTimes(2);
+      const readAt = firstRead();
+      expect(readAt).not.toBeNull();
+      expect(observationFile(s, 2)[MOVED]).toBe(readAt);
+      s.advance(60_000);
+      expect(s.svc.observeGithubHead(2, MOVED)).toBe(readAt);
+    } finally { s.svc.shutdown(); }
   });
 
   it('an ordinary (never stacked) stale-base record is never given the exception', async () => {

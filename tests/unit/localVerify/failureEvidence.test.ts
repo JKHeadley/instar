@@ -7,7 +7,7 @@ import { realSeams, readRegularBounded } from '../../../src/localVerify/orchestr
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { describe, it, expect } from 'vitest';
-import { FailureEvidence, FAILURE_EVIDENCE_BYTES, keepRawReports, RAW_REPORTS_DIR, RAW_REPORT_MAX_BYTES, RAW_REPORTS_TOTAL_BYTES } from '../../../src/localVerify/failureEvidence.js';
+import { FailureEvidence, FAILURE_EVIDENCE_BYTES, keepRawReports, KEY_BLOCK_MASK, MASK_WINDOW, maskKeyBlocks, maskedLabel, maskedTail, PROCESS_TAIL_CHARS, RAW_REPORTS_DIR, RAW_REPORT_MAX_BYTES, RAW_REPORTS_TOTAL_BYTES } from '../../../src/localVerify/failureEvidence.js';
 import { parseVitestJson } from '../../../src/localVerify/laneReport.js';
 
 function report(message: string, collection = false) {
@@ -75,20 +75,50 @@ describe('bounded failed verification evidence', () => {
     expect(result.failures.length).toBeGreaterThan(0);
   });
 
-  it('keeps a unit exit even when named failures have filled the artifact', () => {
+  it('a process exit never pushes out named failures that filled the budget first', () => {
     const evidence = new FailureEvidence();
     for (let i = 0; i < 100; i++) evidence.capture('e2e', report('x'.repeat(1000)));
-    const initialCount = JSON.parse(evidence.serialize()).failures.length;
-    evidence.captureUnitExit({ step: 'unit', status: null, signal: 'SIGKILL', stdout: '', stderr: 'x'.repeat(3000) + 'worker stopped' }, null);
+    const before = JSON.parse(evidence.serialize()).failures;
+    evidence.captureProcessExit({ step: 'unit', status: null, signal: 'SIGKILL', stdout: '', stderr: 'x'.repeat(3000) + 'worker stopped' }, null);
     const text = evidence.serialize();
     expect(Buffer.byteLength(text)).toBeLessThanOrEqual(FAILURE_EVIDENCE_BYTES);
-    expect(JSON.parse(text).failures.length).toBeLessThan(initialCount);
-    expect(JSON.parse(text)).toMatchObject({
-      truncated: true,
-      processFailures: [{ step: 'unit', status: null, signal: 'SIGKILL', stderr: expect.stringMatching(/worker stopped$/) }],
-    });
+    const result = JSON.parse(text);
+    expect(result.failures).toEqual(before);
+    expect(result.truncated).toBe(true);
+    expect(result.processFailures).toBeUndefined();
   });
 
+  it('named failures push out process output that arrived first, and stay ahead of it', () => {
+    const evidence = new FailureEvidence();
+    for (let i = 0; i < 40; i++) {
+      evidence.captureProcessExit({ step: `npm-ci-${i}`, status: 1, signal: null, stdout: 'o'.repeat(PROCESS_TAIL_CHARS), stderr: 'e'.repeat(PROCESS_TAIL_CHARS) });
+    }
+    expect(JSON.parse(evidence.serialize()).processFailures.length).toBeGreaterThan(0);
+    for (let i = 0; i < 100; i++) evidence.capture('e2e', report('x'.repeat(1000)));
+    const text = evidence.serialize();
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(FAILURE_EVIDENCE_BYTES);
+    const result = JSON.parse(text);
+    expect(result.truncated).toBe(true);
+    // As many named failures as a budget holding only named failures would keep.
+    const alone = new FailureEvidence();
+    for (let i = 0; i < 100; i++) alone.capture('e2e', report('x'.repeat(1000)));
+    expect(result.failures).toHaveLength(JSON.parse(alone.serialize()).failures.length);
+    expect(text.indexOf('"failures"')).toBeLessThan(text.indexOf('"processFailures"') === -1 ? Infinity : text.indexOf('"processFailures"'));
+  });
+
+  it('a full budget of process exits stays under the byte limit and keeps every named failure already held', () => {
+    const evidence = new FailureEvidence();
+    evidence.capture('unit', report('AssertionError: expected 1 to be 2'));
+    for (let i = 0; i < 200; i++) {
+      evidence.captureProcessExit({ step: `lane-${i}`, status: 1, signal: null, stdout: '🚀'.repeat(PROCESS_TAIL_CHARS), stderr: 'e'.repeat(PROCESS_TAIL_CHARS) });
+    }
+    const text = evidence.serialize();
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(FAILURE_EVIDENCE_BYTES);
+    const result = JSON.parse(text);
+    expect(result.truncated).toBe(true);
+    expect(result.failures).toEqual([expect.objectContaining({ message: 'AssertionError: expected 1 to be 2' })]);
+    expect(result.processFailures.length).toBeGreaterThan(0);
+  });
   it('does not retain successful test output', () => {
     const evidence = new FailureEvidence();
     evidence.capture('unit', parseVitestJson(JSON.stringify({ testResults: [{
@@ -96,6 +126,152 @@ describe('bounded failed verification evidence', () => {
       assertionResults: [{ status: 'passed', fullName: 'passes' }],
     }] }), '/run'));
     expect(JSON.parse(evidence.serialize()).failures).toEqual([]);
+  });
+});
+
+// Synthetic values in the shapes the shared scrubber knows, built at run time: never real keys.
+const SYNTH_ANTHROPIC = ['sk', 'ant', 'api03'].join('-') + '-' + 'Q'.repeat(40);
+const SYNTH_GITHUB = 'gh' + 'p_' + 'R'.repeat(36);
+const SYNTH_LABELED = 'password=' + 'S'.repeat(24);
+// Synthetic key markers, built at runtime; the bodies are filler letters, never a real key.
+const BEGIN = '-----BEGIN ' + 'RSA PRIVATE KEY-----';
+const END = '-----END ' + 'RSA PRIVATE KEY-----';
+const leaks = (text: string): boolean => text.includes('sk-ant') || text.includes('Q'.repeat(8)) || text.includes('R'.repeat(8)) || text.includes('S'.repeat(8));
+
+describe('process evidence never keeps a credential (#3739 revision)', () => {
+  it('masks the step label, both output tails and the unhandled-error messages', () => {
+    const evidence = new FailureEvidence();
+    evidence.captureProcessExit({
+      step: `build:curl -H "Authorization: x" https://u:${'P'.repeat(12)}@example.invalid ${SYNTH_GITHUB}`,
+      status: 1, signal: null,
+      stdout: `npm ERR! auth ${SYNTH_ANTHROPIC}\n`, stderr: `lint: ${SYNTH_LABELED}\n`,
+    }, JSON.stringify({ v: 1, unhandledErrors: 1, messages: [`Error: rejected ${SYNTH_GITHUB}`] }));
+    const text = evidence.serialize();
+    expect(leaks(text)).toBe(false);
+    expect(text).not.toContain('P'.repeat(12));
+    const [entry] = JSON.parse(text).processFailures;
+    expect(entry.stdout).toContain('[REDACTED:anthropic-key]');
+    expect(entry.stderr).toContain('[REDACTED:labeled-secret]');
+    expect(entry.step).toContain('[REDACTED:github-token]');
+    expect(entry.unhandled.messages[0]).toContain('[REDACTED:github-token]');
+  });
+
+  it('masks before cutting a label, so a cut never keeps the start of a key', () => {
+    const label = maskedLabel('x'.repeat(70) + ' ' + SYNTH_ANTHROPIC, 80);
+    expect(label.length).toBeLessThanOrEqual(80);
+    expect(label).not.toContain('sk-ant');
+  });
+
+  it('masks before cutting a tail, so a key straddling the tail cut leaves no part behind', () => {
+    // A space ends the key, so the suffix is not part of it; the suffix is PROCESS_TAIL_CHARS - 10 long.
+    const suffix = ' ' + 'z'.repeat(PROCESS_TAIL_CHARS - 11);
+    expect(suffix).toHaveLength(PROCESS_TAIL_CHARS - 10);
+    const output = SYNTH_ANTHROPIC + suffix;
+    // Cut without masking, the tail would keep the last ten key characters.
+    expect(output.slice(-PROCESS_TAIL_CHARS)).toBe(SYNTH_ANTHROPIC.slice(-10) + suffix);
+    const kept = maskedTail(output);
+    expect(kept.cut).toBe(true);
+    expect(kept.text).toHaveLength(PROCESS_TAIL_CHARS);
+    expect(kept.text).toBe('[REDACTED:anthropic-key]'.slice(-10) + suffix);
+    expect(leaks(kept.text)).toBe(false);
+  });
+
+  it('masks a key that runs straight into key characters as one marker, with no tail cut', () => {
+    // The shared pattern takes the z characters as part of the key, so the whole input is one marker.
+    const kept = maskedTail(SYNTH_ANTHROPIC + 'z'.repeat(PROCESS_TAIL_CHARS - 10));
+    expect(kept.cut).toBe(false);
+    expect(kept.text).toBe('[REDACTED:anthropic-key]');
+    expect(leaks(kept.text)).toBe(false);
+  });
+
+  it('drops the partial first line of a cut window, where the end of a key would be', () => {
+    const last = `last line ${SYNTH_GITHUB}\n`;
+    const filler = 'b\n'.repeat(Math.floor((MASK_WINDOW - 20 - 'tail\n'.length - last.length) / 2));
+    const output = 'a'.repeat(100) + SYNTH_ANTHROPIC + 'tail\n' + filler + last;
+    // The window's first character falls inside the key, so a plain cut would keep its end.
+    const windowStart = output.length - MASK_WINDOW;
+    expect(windowStart).toBeGreaterThan(100);
+    expect(windowStart).toBeLessThan(100 + SYNTH_ANTHROPIC.length);
+    const kept = maskedTail(output, MASK_WINDOW);
+    expect(kept.cut).toBe(true);
+    expect(leaks(kept.text)).toBe(false);
+    expect(kept.text).toContain('[REDACTED:github-token]');
+  });
+
+  it('keeps nothing of one unbroken line longer than the window', () => {
+    const kept = maskedTail('x'.repeat(10) + SYNTH_ANTHROPIC + 'Q'.repeat(MASK_WINDOW));
+    expect(kept.cut).toBe(true);
+    expect(leaks(kept.text)).toBe(false);
+  });
+
+  it('masks a private key block whose start was cut off by the window', () => {
+    const body = 'M'.repeat(64) + '\n';
+    const output = '-----BEGIN ' + 'PRIVATE KEY-----\n' + body.repeat(Math.ceil(MASK_WINDOW / body.length)) + '-----END ' + 'PRIVATE KEY-----\nafter\n';
+    const kept = maskedTail(output, MASK_WINDOW);
+    expect(kept.text).not.toContain('M'.repeat(16));
+    expect(kept.text).toContain('after');
+  });
+
+  it('masks a key block whose output stopped before the end line, in a short tail and a label', () => {
+    const output = 'before\n' + BEGIN + '\n' + 'K'.repeat(64) + '\n' + 'K'.repeat(20);
+    const kept = maskedTail(output);
+    expect(kept.text).toBe('before\n' + KEY_BLOCK_MASK);
+    expect(kept.text).not.toContain('K'.repeat(8));
+    expect(maskedLabel('step ' + BEGIN + ' ' + 'K'.repeat(40), 80)).not.toContain('K'.repeat(8));
+  });
+
+  it('masks a short tail that holds only the end of a key, with no start line', () => {
+    const kept = maskedTail('K'.repeat(64) + '\n' + 'K'.repeat(30) + '\n' + END + '\nexit 1\n');
+    expect(kept.text).toBe(KEY_BLOCK_MASK + '\nexit 1\n');
+    expect(maskedLabel('K'.repeat(40) + END + ' done', 80)).toBe(KEY_BLOCK_MASK + ' done');
+  });
+
+  it('masks a complete block whose body is longer than the shared pattern allows, inside the window', () => {
+    const body = ('K'.repeat(64) + '\n').repeat(200);
+    expect(body.length).toBeGreaterThan(8192);
+    const kept = maskedTail('start\n' + BEGIN + '\n' + body + END + '\nafter\n', MASK_WINDOW);
+    expect(kept.text).toBe('start\n' + KEY_BLOCK_MASK + '\nafter\n');
+  });
+
+  it('masks every block when there are several, complete and not', () => {
+    const block = BEGIN + '\n' + 'K'.repeat(64) + '\n' + END;
+    const text = 'K'.repeat(20) + END + ' a ' + block + ' b ' + block + ' c ' + BEGIN + 'K'.repeat(20);
+    expect(maskKeyBlocks(text)).toBe(`${KEY_BLOCK_MASK} a ${KEY_BLOCK_MASK} b ${KEY_BLOCK_MASK} c ${KEY_BLOCK_MASK}`);
+    expect(maskedTail(text).text).not.toContain('K'.repeat(8));
+  });
+
+  it('masks a block opened before the window cut whose end never came (combined case, r3)', () => {
+    const body = ('K'.repeat(64) + '\n').repeat(600);
+    expect(body.length).toBeGreaterThan(MASK_WINDOW);
+    const kept = maskedTail('before\n' + BEGIN + '\n' + body + 'K'.repeat(20));
+    expect(kept.cut).toBe(true);
+    expect(kept.text).toBe(KEY_BLOCK_MASK);
+    expect(kept.text).not.toContain('K'.repeat(8));
+  });
+
+  it('masks up to the end line when a block opened before the cut closes inside the window, and keeps the clean suffix', () => {
+    const body = ('K'.repeat(64) + '\n').repeat(600);
+    const kept = maskedTail('before\n' + BEGIN + '\n' + body + END + '\nexit 1\n');
+    expect(kept).toEqual({ text: KEY_BLOCK_MASK + '\nexit 1\n', cut: true });
+  });
+
+  it('does not mask a clean window after a block that closed before the cut', () => {
+    const block = BEGIN + '\n' + 'K'.repeat(64) + '\n' + END + '\n';
+    const clean = ('line ok\n').repeat(5000);
+    expect(clean.length).toBeGreaterThan(MASK_WINDOW);
+    const kept = maskedTail(block + clean);
+    expect(kept.cut).toBe(true);
+    expect(kept.text).toBe(clean.slice(-PROCESS_TAIL_CHARS));
+  });
+
+  it('leaves text without key markers unchanged', () => {
+    const clean = 'FAIL tests/unit/x.test.ts > keeps order\nAssertionError: expected 2 to be 3\n';
+    expect(maskKeyBlocks(clean)).toBe(clean);
+    expect(maskedTail(clean)).toEqual({ text: clean, cut: false });
+  });
+
+  it('keeps short clean output unchanged and uncut', () => {
+    expect(maskedTail('npm ERR! code ERESOLVE')).toEqual({ text: 'npm ERR! code ERESOLVE', cut: false });
   });
 });
 

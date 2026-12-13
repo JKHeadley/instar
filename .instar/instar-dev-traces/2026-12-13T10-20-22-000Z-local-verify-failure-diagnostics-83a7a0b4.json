@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "slug": "local-verify-failure-diagnostics",
+  "sessionId": "83a7a0b4-cf27-4037-aafc-173ba9367996",
+  "timestamp": "2026-12-13T10:20:22.000Z",
+  "artifactPath": "upgrades/side-effects/local-verify-failure-diagnostics.md",
+  "artifactSha256": "64589b6d234c7b9eb7f3a1ec533a0865f7b409961fd0c0f4dbaf01fc2d089ac5",
+  "coveredFiles": [
+    "src/localVerify/failureEvidence.ts",
+    "tests/unit/localVerify/failureEvidence.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Revision r3: key-marker state carried across the 32 KB window cut in maskedTail, so a private key block opened before the cut with no END in the window is masked; private failure file only, no verdict, route, config or migration.",
+  "eli16Path": "docs/specs/local-verify-failure-diagnostics.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/local-verify-failure-diagnostics.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The capture only writes bounded local diagnostics. It starts no process."
+  }
+}

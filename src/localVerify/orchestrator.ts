@@ -18,7 +18,7 @@
 
 import crypto from 'node:crypto';
 import path from 'node:path';
-import { FailureEvidence, FAILURE_EVIDENCE_FILE, keepRawReports } from './failureEvidence.js';
+import { FailureEvidence, FAILURE_EVIDENCE_FILE, keepRawReports, maskedLabel } from './failureEvidence.js';
 import type { UnitProcessOutput } from './unitProcessOutput.js';
 import { createRunLoadSampler, NO_HOST_SAMPLE, type HostNowSample } from './runLoadSample.js';
 
@@ -518,6 +518,11 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
     try { failureEvidence.capture(lane, report); }
     catch { seams.log({ event: 'failure-evidence-capture-failed' }); }
   };
+  /** Diagnostic only: a capture fault is logged and never changes the verdict. */
+  const captureProcessExit = (step: string, r: { status: number | null; signal?: string | null; stdout: string; stderr: string }, reporterJson: string | null = null) => {
+    try { failureEvidence.captureProcessExit({ step, status: r.status, signal: r.signal ?? null, stdout: r.stdout, stderr: r.stderr }, reporterJson); }
+    catch { seams.log({ event: 'failure-evidence-capture-failed' }); }
+  };
   const detail: ObservationDetail = { incomplete: true, completedLanes: [], firstPartFiles: {}, failures: [], failuresTotal: 0 };
   let evidenceIncomplete = false;
   const collectEvidence = (collect: () => void) => {
@@ -696,7 +701,10 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
     // script print "HUSKY=0 skip install" on stdout, which breaks every test that
     // parses `npm pack --json` (found on the first full real runs).
     const ci = await exec('npm', ['ci', '--no-audit', '--no-fund'], 'npm-ci', budget(d.npmCiMs), { ...runEnv, HUSKY: '0' });
-    if (ci.status !== 0) throw new RunError('npm-ci', `exit ${ci.status ?? ci.signal}`);
+    if (ci.status !== 0) {
+      captureProcessExit('npm-ci', ci);
+      throw new RunError('npm-ci', `exit ${ci.status ?? ci.signal}`);
+    }
     installed = true;
 
     // ── 3. Build, then the lint command list, then the lanes ──
@@ -716,7 +724,12 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
     for (const [phase, list] of [['build', splitScript(scripts.build)], ['lint', splitScript(scripts.lint)]] as const) {
       for (const cmd of list) {
         const r = await exec('sh', ['-c', cmd], 'build-lint', shared());
-        if (r.status !== 0) throw new RunFailure(`${phase}-failed:${cmd.slice(0, 80)}`);
+        if (r.status !== 0) {
+          // The command is masked before it is cut, so neither the evidence nor the failure reason keeps part of a key.
+          const label = maskedLabel(cmd, 80);
+          captureProcessExit(`${phase}:${label}`, r);
+          throw new RunFailure(`${phase}-failed:${label}`);
+        }
       }
     }
 
@@ -1080,12 +1093,9 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
             own: changedForIsolation?.has(file) ?? false, result: 'failed',
           });
         });
-        if (lane.name === 'unit' && (r.status !== 0 || r.signal) &&
-            ![...(report?.files.values() ?? [])].some(counts => counts.failed > 0)) {
-          if (r.unitOutput) unitTranscripts.push({ step: key, status: r.status, signal: r.signal, ...r.unitOutput });
-          try {
-            failureEvidence.captureUnitExit({ step: key, status: r.status, signal: r.signal, stdout: r.stdout, stderr: r.stderr }, errors);
-          } catch { seams.log({ event: 'failure-evidence-capture-failed' }); }
+        if ((r.status !== 0 || r.signal) && ![...(report?.files.values() ?? [])].some(counts => counts.failed > 0)) {
+          if (lane.name === 'unit' && r.unitOutput) unitTranscripts.push({ step: key, status: r.status, signal: r.signal, ...r.unitOutput });
+          captureProcessExit(key, r, errors);
         }
         return { report, status: r.status, signal: r.signal, unhandled, aborted: false, ...(taskUpdateTimeouts === null ? {} : { taskUpdateTimeouts }) };
       };
@@ -1779,7 +1789,12 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
         if (text != null) { try { again = parseVitestJson(text, p.runDir, { solo: true, namedRetry: !!selectedNames }); } catch { again = null; } }
         if (again) captureFailures(lane, again);
         const c = again?.files.get(file);
-        const rerunUnhandled = r.deadlineKilled ? null : readUnhandledErrors(seams.fs.readFile(errs), !!selectedNames);
+        const rerunErrors = r.deadlineKilled ? null : seams.fs.readFile(errs);
+        const rerunUnhandled = r.deadlineKilled ? null : readUnhandledErrors(rerunErrors, !!selectedNames);
+        // A re-run that exited badly with no failing test to explain it keeps its output tail.
+        if ((r.status !== 0 || r.signal || r.deadlineKilled) && ![...(again?.files.values() ?? [])].some(counts => counts.failed > 0)) {
+          captureProcessExit(`${namePrefix}-rerun-${k}-${n}`, r, rerunErrors);
+        }
         // The pass rule every solo run has always had: nothing failed, something passed, exit 0, no unhandled error.
         const ranClean = !!c && c.failed === 0 && c.passed > 0 && r.status === 0 && rerunUnhandled === 0;
         // By name: which of the lane-failed tests this run reported `passed`. A three-pass run needs all of them.
