@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "local-verify-failure-named-mask",
+  "sessionId": "aee46efe-1857-43c0-ad12-fe28313d16fc",
+  "timestamp": "2026-12-13T19:26:44.708Z",
+  "artifactPath": "upgrades/side-effects/local-verify-failure-named-mask.md",
+  "artifactSha256": "e89e6cdc6907c37a3be5770983463e835b543d0eccf7815449b030c05e7e9071",
+  "coveredFiles": [
+    "docs/specs/local-verify-failure-named-mask.eli16.md",
+    "src/data/awareness/local-verify-failure-diagnostics.md",
+    "src/localVerify/failureEvidence.ts",
+    "tests/unit/localVerify/failureEvidence.test.ts",
+    "upgrades/next/local-verify-failure-named-mask.md",
+    "upgrades/side-effects/local-verify-failure-named-mask.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Independent review of the local rebuild for screening. No deployment or merge.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Summary formatting only changes the text stored in an existing report. It cannot schedule work or retry a run."
+  }
+}

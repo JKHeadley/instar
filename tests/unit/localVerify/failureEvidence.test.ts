@@ -6,8 +6,9 @@ import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 import { realSeams, readRegularBounded } from '../../../src/localVerify/orchestratorSeams.js';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { describe, it, expect } from 'vitest';
-import { FailureEvidence, FAILURE_EVIDENCE_BYTES, keepRawReports, KEY_BLOCK_MASK, MASK_WINDOW, maskKeyBlocks, maskedLabel, maskedTail, PROCESS_TAIL_CHARS, RAW_REPORTS_DIR, RAW_REPORT_MAX_BYTES, RAW_REPORTS_TOTAL_BYTES } from '../../../src/localVerify/failureEvidence.js';
+import { describe, it, expect, vi } from 'vitest';
+import { DURABLE_SECRET_PATTERNS } from '../../../src/core/durableSecretScrub.js';
+import { FailureEvidence, FAILURE_EVIDENCE_BYTES, FALLBACK_CAUSE_WITHHELD, FALLBACK_WITHHELD, keepRawReports, KEY_BLOCK_MASK, MASK_WINDOW, maskKeyBlocks, maskedFailureText, TAIL_WITHHELD, maskedLabel, maskedTail, PROCESS_TAIL_CHARS, RAW_REPORTS_DIR, RAW_REPORT_MAX_BYTES, RAW_REPORTS_TOTAL_BYTES } from '../../../src/localVerify/failureEvidence.js';
 import { parseVitestJson } from '../../../src/localVerify/laneReport.js';
 
 function report(message: string, collection = false) {
@@ -427,5 +428,276 @@ describe('bounded regular-file reader (real filesystem)', () => {
       expect(digest(saved)).toBe(digest(raw));
       expect(out).toMatchObject({ kept: 1, bytes: 3, skipped: [] });
     } finally { cleanup(dir); }
+  });
+});
+
+describe('named failure text in the private summary is masked (#3739 inventory item 1)', () => {
+  // All data is synthetic: filler letters behind assembled prefixes, never a real credential.
+  const FULL_CHARS = 8000; // IMPORT_RELATED_RERUN.failureFullChars, the parser's bound on an assertion message.
+  const fileReport = (file: { status?: string; message?: string; assertions?: Array<{ title?: string; fullName: string; status?: string; msg: string }> }) =>
+    parseVitestJson(JSON.stringify({ testResults: [{
+      name: '/run/tests/unit/named.test.ts', status: file.status ?? 'failed', message: file.message ?? '',
+      assertionResults: (file.assertions ?? []).map(a => ({ status: a.status ?? 'failed', title: a.title ?? a.fullName, fullName: a.fullName, failureMessages: [a.msg] })),
+    }] }), '/run');
+  const captured = (parsed: ReturnType<typeof fileReport>) => {
+    const evidence = new FailureEvidence();
+    evidence.capture('unit', parsed);
+    const text = evidence.serialize();
+    return { text, result: JSON.parse(text) };
+  };
+
+  it('masks credentials in a named assertion message and a test name', () => {
+    const { text, result } = captured(fileReport({ assertions: [{ fullName: `sends ${SYNTH_GITHUB}`, msg: `AssertionError: got ${SYNTH_ANTHROPIC}\nexpected ${SYNTH_LABELED}` }] }));
+    expect(leaks(text)).toBe(false);
+    expect(result.failures[0].test).toBe('sends [REDACTED:github-token]');
+    expect(result.failures[0].message).toContain('[REDACTED:anthropic-key]');
+    expect(result.failures[0].message).toContain('[REDACTED:labeled-secret]');
+    expect(result.failures[0].file).toBe('tests/unit/named.test.ts');
+  });
+
+  it('masks a suite (file-level) message with no named failure', () => {
+    const { text, result } = captured(fileReport({ message: `Error: hook failed with ${SYNTH_ANTHROPIC}` }));
+    expect(leaks(text)).toBe(false);
+    expect(result.failures).toEqual([{ lane: 'unit', file: 'tests/unit/named.test.ts', message: 'Error: hook failed with [REDACTED:anthropic-key]' }]);
+  });
+
+  it('mixed file-level failure: masks the named entry and the counts.message built from the first title and message', () => {
+    const parsed = fileReport({ message: 'Error: afterAll hook failed', assertions: [{ title: `first ${SYNTH_GITHUB}`, fullName: 'suite first', msg: `boom ${SYNTH_ANTHROPIC}` }] });
+    // counts.message is the first failing title and message, not the suite text.
+    const counts = parsed.files.get('tests/unit/named.test.ts')!;
+    expect(counts.fileLevelFailure).toBe(true);
+    expect(counts.message).toBe(`first ${SYNTH_GITHUB}: boom ${SYNTH_ANTHROPIC}`);
+    const { text, result } = captured(parsed);
+    expect(leaks(text)).toBe(false);
+    expect(result.failures).toHaveLength(2);
+    expect(result.failures[0]).toMatchObject({ test: 'suite first', message: 'boom [REDACTED:anthropic-key]' });
+    expect(result.failures[1]).toEqual({ lane: 'unit', file: 'tests/unit/named.test.ts', message: 'first [REDACTED:github-token]: boom [REDACTED:anthropic-key]' });
+  });
+
+  it('mixed file-level failure at exactly the 400-character head bound drops the value that may be cut', () => {
+    // title + ': ' + message is cut by the parser at FAILURE_MESSAGE_MAX (400) with no marker; the key starts before 400.
+    const title = 't'.repeat(10);
+    const msg = 'm'.repeat(400 - 10 - 2 - 12) + ' ' + SYNTH_ANTHROPIC.slice(0, 11) + SYNTH_ANTHROPIC.slice(11);
+    const parsed = fileReport({ message: 'Error: suite', assertions: [{ title, fullName: 'named', msg }] });
+    const head = parsed.files.get('tests/unit/named.test.ts')!.message!;
+    expect(head).toHaveLength(400);
+    expect(head.endsWith('sk-ant-api0')).toBe(true); // cut mid-value: too short for the pattern
+    const { text, result } = captured(parsed);
+    expect(text).not.toContain('sk-ant');
+    expect(result.failures[1].message).toBe(`${title}: ${'m'.repeat(400 - 24)} [cut at the parser bound: the last partial value is left out]`);
+  });
+
+  it('a suite message just under the head bound is whole and only masked', () => {
+    const message = 'Error: ' + 'w'.repeat(399 - 7);
+    expect(message).toHaveLength(399);
+    const { result } = captured(fileReport({ message }));
+    expect(result.failures[0].message).toBe(message);
+  });
+
+  it('a multi-line suite message at the bound drops only its last partial line', () => {
+    const message = 'Error: hook failed\n' + 'x'.repeat(200) + '\n' + 'password=' + 'S'.repeat(400);
+    const { text, result } = captured(fileReport({ message }));
+    expect(leaks(text)).toBe(false);
+    expect(result.failures[0].message).toBe('Error: hook failed\n' + 'x'.repeat(200) + ' [cut at the parser bound: the last partial value is left out]');
+  });
+
+  it('an assertion tail cut by the parser is withheld whole, and the parser kept fewer than 8000 characters', () => {
+    // The parser keeps the END of a long message behind its leading disclosure; the first kept line
+    // starts inside a key whose prefix was cut away, so no pattern could recognize it.
+    const keyBody = 'Q'.repeat(40);
+    const tailLines = 'line ok\n'.repeat(100) + 'final line\n';
+    const msg = 'Error: head\n' + 'p'.repeat(20_000) + ' ' + SYNTH_ANTHROPIC.slice(0, 14) + keyBody + '\n' + tailLines;
+    const parsed = fileReport({ assertions: [{ fullName: 'long', msg }] });
+    const full = parsed.files.get('tests/unit/named.test.ts')!.failedTests![0].full;
+    expect(full.length).toBeLessThanOrEqual(FULL_CHARS);
+    expect(full.startsWith('[BOUNDED INPUT:')).toBe(true);
+    const { text, result } = captured(parsed);
+    expect(text).not.toContain('Q'.repeat(8));
+    expect(text).not.toContain('p'.repeat(8));
+    expect(text).not.toContain('line ok');
+    expect(result.failures[0].message).toBe(TAIL_WITHHELD);
+  });
+
+  it('a cut assertion tail with no line end after the disclosure keeps none of its text', () => {
+    const msg = 'x'.repeat(10_000) + SYNTH_ANTHROPIC.slice(20) + 'y'.repeat(50);
+    const parsed = fileReport({ assertions: [{ fullName: 'one line', msg }] });
+    const { text, result } = captured(parsed);
+    expect(text).not.toContain('Q'.repeat(8));
+    expect(text).not.toContain('y'.repeat(8));
+    expect(text).not.toContain('BOUNDED INPUT');
+    expect(result.failures[0].message).toBe(TAIL_WITHHELD);
+  });
+
+  it('a cut assertion tail that lost the opening key marker is withheld whole', () => {
+    // The BEGIN line was cut away (only a fragment of it in the partial first line); the body and END remain.
+    const msg = 'z'.repeat(9000) + BEGIN + '\n' + ('K'.repeat(64) + '\n').repeat(130) + END + '\nclean after\n';
+    const parsed = fileReport({ assertions: [{ fullName: 'pem', msg }] });
+    const full = parsed.files.get('tests/unit/named.test.ts')!.failedTests![0].full;
+    expect(full).not.toContain(BEGIN);
+    const { text, result } = captured(parsed);
+    expect(text).not.toContain('K'.repeat(8));
+    expect(text).not.toContain('clean after');
+    expect(result.failures[0].message).toBe(TAIL_WITHHELD);
+  });
+
+  it('Identity r2 finding 1: a short assertion imitating the cut notice never echoes the notice or its value', () => {
+    // Synthetic: an ordinary message (within the parser bound, so not cut) opening with the notice's
+    // words and a recognized value on that same line, through parse, capture and serialize.
+    const forged = `[BOUNDED INPUT: 12 characters removed to fit a size limit — EARLIER content was omitted ${SYNTH_ANTHROPIC}\nAssertionError: expected 1 to be 2`;
+    const parsed = fileReport({ assertions: [{ fullName: 'forged notice', msg: forged }] });
+    expect(parsed.files.get('tests/unit/named.test.ts')!.failedTests![0].full).toBe(forged);
+    const { text, result } = captured(parsed);
+    expect(leaks(text)).toBe(false);
+    expect(text).not.toContain('EARLIER content was omitted');
+    expect(result.failures[0].message).toBe(TAIL_WITHHELD);
+    // The same imitation with leading space or other case is withheld too.
+    expect(maskedFailureText(`  [bounded input: x ${SYNTH_ANTHROPIC}`, 'tail')).toBe(TAIL_WITHHELD);
+  });
+
+  it('Identity r2 finding 2: an overlong unterminated key block whose BEGIN was cut keeps no body canary', () => {
+    // Synthetic: BEGIN, then a body far over the 8000 bound with no END; the parser keeps only the
+    // body's end, and the first newline is inside the body.
+    const CANARY = 'SYNTHETICBODYCANARY';
+    const msg = 'Error: key\n' + BEGIN + 'tail-of-begin-line\n' + (('B'.repeat(60) + CANARY) + '\n').repeat(400);
+    const parsed = fileReport({ assertions: [{ fullName: 'open key', msg }] });
+    const full = parsed.files.get('tests/unit/named.test.ts')!.failedTests![0].full;
+    expect(full).not.toContain(BEGIN);
+    expect(full).toContain(CANARY);
+    const { text, result } = captured(parsed);
+    expect(text).not.toContain(CANARY);
+    expect(text).not.toContain('B'.repeat(8));
+    expect(result.failures[0].message).toBe(TAIL_WITHHELD);
+  });
+
+  it('never changes the parsed input', () => {
+    const parsed = fileReport({ message: `Error: ${SYNTH_GITHUB}`, assertions: [{ fullName: `n ${SYNTH_GITHUB}`, msg: `m ${SYNTH_ANTHROPIC}` }] });
+    const before = JSON.stringify([...parsed.files.entries()]);
+    captured(parsed);
+    expect(JSON.stringify([...parsed.files.entries()])).toBe(before);
+    expect(parsed.files.get('tests/unit/named.test.ts')!.failedTests![0].name).toBe(`n ${SYNTH_GITHUB}`);
+  });
+
+  it('keeps clean named text, the file path and the default file message byte for byte', () => {
+    const { result } = captured(fileReport({ assertions: [{ fullName: 'clean name', msg: 'AssertionError: expected 1 to be 2\n    at frame (a.ts:1:1)' }] }));
+    expect(result.failures).toEqual([{ lane: 'unit', file: 'tests/unit/named.test.ts', test: 'clean name', message: 'AssertionError: expected 1 to be 2\n    at frame (a.ts:1:1)' }]);
+    expect(maskedFailureText('', 'head')).toBe('');
+  });
+
+  it('masked named entries stay ahead of process output and inside the byte cap', () => {
+    const evidence = new FailureEvidence();
+    evidence.captureProcessExit({ step: 'npm ci', status: 1, signal: null, stdout: 'o'.repeat(PROCESS_TAIL_CHARS), stderr: 'e'.repeat(PROCESS_TAIL_CHARS) });
+    for (let i = 0; i < 40; i++) evidence.capture('unit', fileReport({ assertions: [{ fullName: `case ${i}`, msg: `${SYNTH_ANTHROPIC} ` + '🚀'.repeat(3000) }] }));
+    const text = evidence.serialize();
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(FAILURE_EVIDENCE_BYTES);
+    expect(leaks(text)).toBe(false);
+    const result = JSON.parse(text);
+    expect(result.truncated).toBe(true);
+    expect(result.failures.length).toBeGreaterThan(0);
+    expect(result.processFailures).toBeUndefined();
+  });
+
+  it('fails closed: a fault in the masking path withholds the named text', () => {
+    const SENTINEL = 'SYNTHETIC-NAMED-FAULT-SENTINEL-9P';
+    const regex = DURABLE_SECRET_PATTERNS[0].regex;
+    const prototypeExec = RegExp.prototype.exec;
+    const spy = vi.spyOn(regex, 'exec').mockImplementation(function (this: RegExp, input: string) {
+      if (typeof input === 'string' && input.includes(SENTINEL)) throw new Error('synthetic fault');
+      return prototypeExec.call(this, input);
+    });
+    let text: string;
+    try {
+      text = captured(fileReport({ message: `Error: ${SENTINEL} suite`, assertions: [{ fullName: `name ${SENTINEL}`, msg: `msg ${SENTINEL}` }] })).text;
+    } finally {
+      spy.mockRestore();
+      if (Object.prototype.hasOwnProperty.call(regex, 'exec')) delete (regex as unknown as { exec?: unknown }).exec;
+    }
+    expect(text).not.toContain(SENTINEL);
+    expect(text).not.toContain('synthetic fault');
+    const result = JSON.parse(text);
+    expect(result.failures).toHaveLength(2);
+    for (const f of result.failures) expect(f.message).toMatch(/^\[REDACTED:scrub-error\]/);
+    expect(result.failures[0].test).toMatch(/^\[REDACTED:scrub-error\]/);
+  });
+
+  // A red file with no failed test and no message gets the parser's fallback text; its status words
+  // are cut at 40 characters and a lane reporter cause at 240 (with an ellipsis) before the 400 head bound.
+  const fallbackReport = (status: string, cause?: string | null, assertions: Array<{ status: string }> = []) =>
+    parseVitestJson(JSON.stringify({ testResults: [{
+      name: '/run/tests/unit/named.test.ts', status, message: '',
+      assertionResults: assertions.map((a, i) => ({ status: a.status, title: `t${i}`, fullName: `t${i}`, failureMessages: [] })),
+    }] }), '/run', cause === undefined ? {} : { fileCauses: { causes: new Map(cause === null ? [] : [['tests/unit/named.test.ts', cause]]), complete: true } });
+  const HEAD_MARK = ' [cut at the parser bound: the last partial value is left out]';
+  const reporterBound = (s: string) => s.length > 240 ? `${s.slice(0, 239)}…` : s; // unhandledErrorsReporter CAUSE_CHARS
+
+  it('Identity r2 finding 3: a reporter cause cut at 240 with an ellipsis is withheld, not echoed', () => {
+    const cause = reporterBound('hook or suite error in "suite": Error: ' + 'c'.repeat(240 - 39 - 12) + ' ' + SYNTH_ANTHROPIC);
+    expect(cause.endsWith('…')).toBe(true);
+    expect(cause).toContain('sk-ant');
+    const parsed = fallbackReport('failed', cause, [{ status: 'skipped' }]);
+    const head = parsed.files.get('tests/unit/named.test.ts')!.message!;
+    expect(head.length).toBeLessThan(400);
+    expect(head).toContain('sk-ant');
+    const { text, result } = captured(parsed);
+    expect(text).not.toContain('sk-ant');
+    expect(text).not.toContain('c'.repeat(8));
+    expect(result.failures[0].message).toBe('file-level failure (status failed, no message from the reporter): 1 skipped' + FALLBACK_CAUSE_WITHHELD);
+  });
+
+  it('Identity r2 finding 3: a file status cut at 40 is withheld behind the fixed reason', () => {
+    const parsed = fallbackReport(SYNTH_ANTHROPIC);
+    const head = parsed.files.get('tests/unit/named.test.ts')!.message!;
+    expect(head).toContain(SYNTH_ANTHROPIC.slice(0, 40));
+    expect(head.length).toBeLessThan(400);
+    const { text, result } = captured(parsed);
+    expect(text).not.toContain('sk-ant');
+    expect(result.failures[0].message).toBe(FALLBACK_WITHHELD);
+  });
+
+  it('Identity r2 finding 3: an unknown assertion status word in the fallback is withheld behind the fixed reason', () => {
+    // A non-failing status the parser counts is cut at 40 too; only the fixed status vocabulary is kept.
+    expect(maskedFailureText(`file-level failure (status failed, no message from the reporter): 2 ${'q'.repeat(40)}`, 'head')).toBe(FALLBACK_WITHHELD);
+    expect(maskedFailureText('file-level failure (status failed, no message from the reporter): 2 passed, 1 Skipped', 'head')).toBe(FALLBACK_WITHHELD);
+  });
+
+  it('a suite message imitating the fallback opening is rebuilt from fixed words only', () => {
+    const parsed = fileReport({ message: `file-level failure (status failed, no message from the reporter): 1 passed; cause: ${SYNTH_ANTHROPIC}` });
+    const { text, result } = captured(parsed);
+    expect(leaks(text)).toBe(false);
+    expect(result.failures[0].message).toBe('file-level failure (status failed, no message from the reporter): 1 passed' + FALLBACK_CAUSE_WITHHELD);
+    expect(maskedFailureText(`file-level failure (status ${SYNTH_GITHUB}`, 'head')).toBe(FALLBACK_WITHHELD);
+  });
+
+  it('clean fallback controls are kept byte for byte', () => {
+    const plain = captured(fallbackReport('failed', undefined, [{ status: 'passed' }, { status: 'passed' }, { status: 'skipped' }])).result;
+    expect(plain.failures[0].message).toBe('file-level failure (status failed, no message from the reporter): 2 passed, 1 skipped');
+    const none = captured(fallbackReport('failed', null)).result;
+    expect(none.failures[0].message).toBe('file-level failure (status failed, no message from the reporter): no test results; lane reporter checked suite/hook errors and unhandled errors for this file: none found');
+  });
+
+  it('a fallback capture never changes the parsed input', () => {
+    const parsed = fallbackReport(SYNTH_ANTHROPIC, reporterBound('x'.repeat(300) + SYNTH_GITHUB));
+    const before = JSON.stringify([...parsed.files.entries()]);
+    captured(parsed);
+    expect(JSON.stringify([...parsed.files.entries()])).toBe(before);
+  });
+
+  it('a one-line suite message cut at exactly 400 drops the partial value at its end', () => {
+    const message = 'Error: ' + 'a'.repeat(380) + ' ' + SYNTH_ANTHROPIC;
+    const parsed = fileReport({ message });
+    const head = parsed.files.get('tests/unit/named.test.ts')!.message!;
+    expect(head).toHaveLength(400);
+    expect(head.endsWith(SYNTH_ANTHROPIC.slice(0, 12))).toBe(true);
+    const { text, result } = captured(parsed);
+    expect(text).not.toContain('sk-ant');
+    expect(result.failures[0].message).toBe('Error: ' + 'a'.repeat(380) + ' [cut at the parser bound: the last partial value is left out]');
+  });
+
+  it('a suite message cut at 400 inside an unterminated key block masks the rest of the block', () => {
+    const message = 'Error: key\n' + BEGIN + '\n' + ('K'.repeat(60) + '\n').repeat(10);
+    const parsed = fileReport({ message });
+    expect(parsed.files.get('tests/unit/named.test.ts')!.message!).toHaveLength(400);
+    const { text, result } = captured(parsed);
+    expect(text).not.toContain('K'.repeat(8));
+    expect(result.failures[0].message).toBe('Error: key\n' + KEY_BLOCK_MASK + HEAD_MARK);
   });
 });

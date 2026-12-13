@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "group-28-df5f97c4",
+  "sessionId": "aee46efe-1857-43c0-ad12-fe28313d16fc",
+  "timestamp": "2026-12-13T20:08:28.003Z",
+  "artifactPath": "upgrades/side-effects/group-28-df5f97c4.md",
+  "artifactSha256": "6f751400230912893fc5d031105a8c0b656d9240891da7bc756109fb7fe69bdc",
+  "coveredFiles": [
+    "src/data/awareness/local-verify-failure-diagnostics.md",
+    "src/localVerify/failureEvidence.ts",
+    "tests/unit/localVerify/failureEvidence.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "One reviewed verifier correction with matching unit tests and awareness guidance.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The summary formatter only changes stored diagnostic text. It cannot schedule another verification, trigger a repair or change the result."
+  }
+}

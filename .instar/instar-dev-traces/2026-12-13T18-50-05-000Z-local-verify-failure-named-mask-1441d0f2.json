@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "slug": "local-verify-failure-named-mask",
+  "sessionId": "1441d0f2-acc4-43ff-a0fa-c009233fcb64",
+  "timestamp": "2026-12-13T18:50:05.000Z",
+  "artifactPath": "upgrades/side-effects/local-verify-failure-named-mask.md",
+  "artifactSha256": "ae9f2970d50c56e7b5576a32920ba318ef065153d47454087dcb5e58f9ea243b",
+  "coveredFiles": [
+    "docs/specs/local-verify-failure-named-mask.eli16.md",
+    "src/data/awareness/local-verify-failure-diagnostics.md",
+    "src/localVerify/failureEvidence.ts",
+    "tests/unit/localVerify/failureEvidence.test.ts",
+    "upgrades/next/local-verify-failure-named-mask.md",
+    "upgrades/side-effects/local-verify-failure-named-mask.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "#3739 inventory item 1: masks named failure text in the private local verify failure summary with the existing scrubber, inside one diagnostic writer that never decides a verdict. No parsing, matching, verdict, route, config, policy or migration change. Independent review and Mini screens follow.",
+  "eli16Path": "docs/specs/local-verify-failure-named-mask.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/local-verify-failure-named-mask.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "A pure text transform in a diagnostic writer; it starts, retries or signals nothing."
+  }
+}
