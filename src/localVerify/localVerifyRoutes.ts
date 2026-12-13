@@ -31,6 +31,10 @@
  *                                                                              [HOLD] marker that hold added)
  *   POST /local-verify/queue/front    { pr, by, reason }                       the next change to start
  *   POST /local-verify/queue/unfront  { pr, by }                               end a front mark
+ *   POST /local-verify/queue/cancel-run { pr, attemptRef, by, reason }         cancel one exact local PR run
+ *                               (owner only: the X-Instar-Operator-Session header; the Bearer
+ *                               token alone is refused. `attemptRef` is GET /local-verify's
+ *                               `inFlight.attemptRef`. Not re-run by itself; GitHub untouched.)
  *                               (spec docs/specs/local-verify-queue-controls.md; 404 unless
  *                               `monitoring.localVerify.queueControls` is true; lease holder only)
  *   GET  /local-verify/status   the status reconcile loop: floor state (GitHub's real
@@ -47,6 +51,7 @@ import type { Router, Request, Response } from 'express';
 
 import type { LocalVerifyService, RequestResult } from './LocalVerifyService.js';
 import { OPERATOR_QUEUE_LIMITS, cleanLabel, cleanMergeHoldReason, parseUntil } from './operatorQueue.js';
+import { ATTEMPT_REF_RE } from './staleRunRetire.js';
 import { parsePeerRunRequest } from './peer.js';
 import { parseDiagnosisPeerRequest } from './failedFileDiagnosisPeer.js';
 import { ATTEMPT_ID_RE } from './record.js';
@@ -176,6 +181,37 @@ export function parseQueueControlBody(body: unknown, kind: 'hold' | 'release' | 
   if (until === null) return { ok: false, error: 'until must be a date (ISO 8601, or milliseconds) that a calendar can hold' };
   if (b.blockMerge !== undefined && typeof b.blockMerge !== 'boolean') return { ok: false, error: 'blockMerge must be true or false' };
   return { ok: true, pr, by, reason, ...(until !== undefined ? { until } : {}), ...(b.blockMerge === true ? { blockMerge: true } : {}) };
+}
+
+/** A parsed cancel-run body: `pr`, the non-secret `attemptRef`, `by` (an audit label) and a bounded `reason`. Exported for tests. */
+export function parseCancelRunBody(body: unknown): { ok: true; pr: number; attemptRef: string; by: string; reason: string } | { ok: false; error: string } {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return { ok: false, error: 'body must be a JSON object' };
+  const b = body as Record<string, unknown>;
+  const allowed = ['pr', 'attemptRef', 'by', 'reason'];
+  const extra = Object.keys(b).filter((k) => !allowed.includes(k));
+  if (extra.length > 0) return { ok: false, error: `unknown field: ${extra.slice(0, 3).join(', ')} (allowed: ${allowed.join(', ')})` };
+  const pr = b.pr;
+  if (typeof pr !== 'number' || !Number.isSafeInteger(pr) || pr <= 0) return { ok: false, error: 'pr must be a positive integer' };
+  if (typeof b.attemptRef !== 'string' || !ATTEMPT_REF_RE.test(b.attemptRef)) return { ok: false, error: 'attemptRef must be the 16-character attemptRef GET /local-verify shows for the run' };
+  const by = cleanLabel(b.by, OPERATOR_QUEUE_LIMITS.byChars);
+  if (!by) return { ok: false, error: `by is required (1 to ${OPERATOR_QUEUE_LIMITS.byChars} characters)` };
+  const reason = cleanLabel(b.reason, OPERATOR_QUEUE_LIMITS.reasonChars);
+  if (!reason) return { ok: false, error: `reason is required (1 to ${OPERATOR_QUEUE_LIMITS.reasonChars} characters)` };
+  return { ok: true, pr, attemptRef: b.attemptRef, by, reason };
+}
+
+/** HTTP status for a refused cancel-run. Exported for tests. */
+export function statusForCancelRunRefusal(code: string): number {
+  switch (code) {
+    case 'stale-attempt':
+    case 'main-check':
+    case 'remote-run':
+    case 'pinned-run':
+    case 'lease-lost': return 409;
+    case 'peer-only':
+    case 'stopping': return 503;
+    default: return 500;
+  }
 }
 
 /** HTTP status for a refused queue control. Exported for tests. */
@@ -353,6 +389,21 @@ export function registerLocalVerifyRoutes(router: Router, deps: LocalVerifyRoute
     if (!body.ok) { res.status(400).json({ error: body.error }); return; }
     const r = svc.operatorUnfront({ pr: body.pr, by: body.by });
     res.status(r.ok ? 200 : statusForQueueControlRefusal(r.code)).json(r);
+  });
+
+  // The owner cancels one exact local PR run. Verified operator session first: `by` is a label only.
+  router.post('/local-verify/queue/cancel-run', (req: Request, res: Response) => {
+    if (!deps.verifyOperatorSession) { res.status(503).json({ error: 'operator-session-unavailable' }); return; }
+    const token = req.headers['x-instar-operator-session'];
+    let ok = false;
+    try { ok = typeof token === 'string' && deps.verifyOperatorSession(token); } catch { ok = false; } // @silent-fallback-ok — an unverifiable session is refused (401), never treated as the owner
+    if (!ok) { res.status(401).json({ error: 'operator-session-required' }); return; }
+    const svc = controlGate(res);
+    if (!svc) return;
+    const body = parseCancelRunBody(req.body);
+    if (!body.ok) { res.status(400).json({ error: body.error }); return; }
+    const r = svc.operatorCancelRun({ pr: body.pr, attemptRef: body.attemptRef, by: body.by, reason: body.reason });
+    res.status(r.ok ? 200 : statusForCancelRunRefusal(r.code)).json(r);
   });
 
   router.get('/local-verify/status', (_req: Request, res: Response) => {

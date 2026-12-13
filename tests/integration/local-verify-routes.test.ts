@@ -248,7 +248,7 @@ describe('local-verify routes (integration)', () => {
     expect(q.status).toBe(202);
     expect(q.body).toMatchObject({ ok: true, status: 'queued' });
     expect(s.children).toHaveLength(1);
-    expect((await request(a).get('/local-verify')).body.inFlight).toEqual({ pr: 7, headSha: sha('a') });
+    expect((await request(a).get('/local-verify')).body.inFlight).toEqual({ pr: 7, headSha: sha('a'), attemptRef: expect.stringMatching(/^[0-9a-f]{16}$/) });
 
     const query = `/local-verify/record?pr=7&head=${sha('a')}&base=main`;
     expect((await request(a).get(query)).status).toBe(404);
@@ -327,7 +327,7 @@ describe('local-verify routes (integration)', () => {
     await new Promise((r) => setImmediate(r));
     const after = (await request(a).get('/local-verify')).body;
     expect(after.mergeLine).toMatchObject({ hold: null, handoffs: 1, merged: 1, lastOutcome: 'merged' });
-    expect(after.inFlight).toEqual({ pr: 8, headSha: sha('c') });
+    expect(after.inFlight).toEqual({ pr: 8, headSha: sha('c'), attemptRef: expect.stringMatching(/^[0-9a-f]{16}$/) });
     expect(s.children).toHaveLength(2);
   });
 
@@ -352,7 +352,7 @@ describe('local-verify routes (integration)', () => {
     await s2.svc.settle();
     await s2.svc.tick();
     const after = (await request(a2).get('/local-verify')).body;
-    expect(after.inFlight).toEqual({ pr: 7, headSha: sha('a') });
+    expect(after.inFlight).toEqual({ pr: 7, headSha: sha('a'), attemptRef: expect.stringMatching(/^[0-9a-f]{16}$/) });
     expect(after.queue.map((e: { pr: number; kind?: string }) => e.kind ?? e.pr)).toEqual(['main', 8]);
   });
 

@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "passkey-cdp-launch-carrier-4000",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-12T22:38:55.000Z",
+  "artifactPath": "upgrades/side-effects/passkey-cdp-launch-carrier-4000.md",
+  "sideEffectsPath": "upgrades/side-effects/passkey-cdp-launch-carrier-4000.md",
+  "artifactSha256": "34c0a8697ab482c4616e2452abcf029bba49831163c1a8332ad19c05127eea19",
+  "coveredFiles": [
+    "src/core/ChromeCdpReloginBrowser.ts",
+    "tests/integration/passkey-browser-fixture.test.ts",
+    "upgrades/eli16/passkey-fixture-cold-chrome-launch.md",
+    "upgrades/next/passkey-fixture-cold-chrome-launch.md",
+    "upgrades/side-effects/passkey-fixture-cold-chrome-launch.md",
+    "upgrades/side-effects/passkey-cdp-launch-carrier-4000.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Carrier of #4000: one CDP call's timeout uses the launch budget, plus a test warm-up; no authority change.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "not-applicable",
+    "reason": "a timeout value for one call"
+  }
+}

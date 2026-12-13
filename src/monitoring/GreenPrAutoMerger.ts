@@ -832,7 +832,7 @@ export class GreenPrAutoMerger extends EventEmitter {
     }
 
     // Build the candidate set (cheap fields) + the Layer-2 snapshot.
-    const { eligible, snapshotEntries } = await this.gather(candidates, state, floor);
+    const { eligible, snapshotEntries, handoffWait } = await this.gather(candidates, state, floor, opts.handoff?.pr);
     // A direct target is not a discovery snapshot: its absent neighbors were not
     // re-read, so it cannot clear their ownership/red alerts or refresh list state.
     let namespaceMismatch = false;
@@ -877,7 +877,7 @@ export class GreenPrAutoMerger extends EventEmitter {
         const row = candidates.find((p) => p.number === h.pr);
         const why = !row ? 'not-listed'
           : row.headRefOid !== h.head ? 'head-moved'
-            : (classifyCandidate(row, this.cfg.agentNamespace, { floor, hasRecord: this.recordFor(row), expectedGhLogin: this.cfg.expectedGhLogin }).skip ?? 'waiting');
+            : handoffWait ?? 'waiting';
         this.deps.audit({ kind: 'green-pr-automerge', event: 'handoff-not-eligible', pr: h.pr, head: h.head, reason: why });
         this.deps.saveState(state);
         return { acted: false, reason: `handoff-not-eligible:${why}` };
@@ -939,10 +939,12 @@ export class GreenPrAutoMerger extends EventEmitter {
 
   // ---- candidate gathering -----------------------------------------------
 
-  private async gather(prs: PrSummary[], state: GreenPrState, floor: 'local' | 'actions' = 'actions'): Promise<{ eligible: PrSummary[]; snapshotEntries: GreenPrSnapshotEntry[] }> {
+  private async gather(prs: PrSummary[], state: GreenPrState, floor: 'local' | 'actions' = 'actions', handoffPr?: number):
+    Promise<{ eligible: PrSummary[]; snapshotEntries: GreenPrSnapshotEntry[]; handoffWait?: string }> {
     const eligible: PrSummary[] = [];
     const snapshotEntries: GreenPrSnapshotEntry[] = [];
     const nowMs = this.deps.now();
+    let handoffWait: string | undefined;
 
     for (const pr of prs) {
       // Skip an already-armed PR (mergerunner-auto-arm-handoff Blocker 2 — re-arm
@@ -954,6 +956,7 @@ export class GreenPrAutoMerger extends EventEmitter {
       const localArmed = state.episodes[pr.number]?.armedAt != null;
       const githubArmed = pr.autoMergeArmed === true;
       if (localArmed || githubArmed) {
+        if (pr.number === handoffPr) handoffWait = 'already-armed';
         this.deps.audit({ kind: 'green-pr-automerge', event: 'skipped:already-armed', pr: pr.number, source: localArmed ? 'local-episode' : 'github' });
         snapshotEntries.push({ pr: pr.number, headRefName: pr.headRefName, headRefOid: pr.headRefOid, kind: 'mergeable' });
         continue;
@@ -969,6 +972,7 @@ export class GreenPrAutoMerger extends EventEmitter {
       if (deb.mem) state.holdMemory[pr.number] = deb.mem; else delete state.holdMemory[pr.number];
 
       if (!verdict.eligible) {
+        if (pr.number === handoffPr) handoffWait = verdict.skip;
         if (verdict.skip === 'held' && deb.transition === 'released') {
           this.deps.audit({ kind: 'green-pr-automerge', event: 'hold-released', pr: pr.number });
         }
@@ -989,11 +993,15 @@ export class GreenPrAutoMerger extends EventEmitter {
         continue;
       }
       // verdict.eligible but the hold debounce may still hold it back this tick.
-      if (heldNow || !deb.resumeEligible) continue;
+      if (heldNow || !deb.resumeEligible) {
+        if (pr.number === handoffPr) handoffWait = heldNow ? 'held' : 'hold-release-debounce';
+        continue;
+      }
       // This head was refused for want of an independent review: nothing changes until a
       // new head (the committed trace) arrives, so do not spawn safe-merge again for it.
       const prior = state.episodes[pr.number];
       if (prior?.lastOutcome === NEEDS_INDEPENDENT_REVIEW && prior.headRefOid === pr.headRefOid) {
+        if (pr.number === handoffPr) handoffWait = 'needs-independent-review';
         snapshotEntries.push({ pr: pr.number, headRefName: pr.headRefName, headRefOid: pr.headRefOid, kind: 'mergeable' });
         continue;
       }
@@ -1010,10 +1018,12 @@ export class GreenPrAutoMerger extends EventEmitter {
         co = { touches: false, files: [], unverifiable: true };
       }
       if (co.unverifiable) {
+        if (pr.number === handoffPr) handoffWait = 'code-owners-unverifiable';
         this.deps.audit({ kind: 'green-pr-automerge', event: 'waiting', class: 'code-owners-unverifiable', pr: pr.number });
         continue;
       }
       if (co.touches && pr.reviewDecision !== 'APPROVED' && co.ownerApproved !== true) {
+        if (pr.number === handoffPr) handoffWait = 'code-owner-review';
         // Waits for the code owner's review on GitHub (GitHub enforces it; this only avoids a refused merge).
         snapshotEntries.push({ pr: pr.number, headRefName: pr.headRefName, headRefOid: pr.headRefOid, kind: 'code-owner-review', title: String(pr.title ?? '').slice(0, 256), ownerFiles: co.files.slice(0, 50) });
         this.deps.audit({ kind: 'green-pr-automerge', event: 'waiting', class: 'code-owner-review', pr: pr.number, files: co.files.slice(0, 10) });
@@ -1034,6 +1044,7 @@ export class GreenPrAutoMerger extends EventEmitter {
           rv = { ok: false, unverifiable: true, problem: 'review-read-failed' };
         }
         if (!rv.ok) {
+          if (pr.number === handoffPr) handoffWait = 'needs-independent-review';
           this.deps.audit({ kind: 'green-pr-automerge', event: 'waiting', class: 'needs-independent-review', pr: pr.number, head: pr.headRefOid, problem: rv.problem ?? null });
           continue;
         }
@@ -1041,7 +1052,7 @@ export class GreenPrAutoMerger extends EventEmitter {
       eligible.push(pr);
       snapshotEntries.push({ pr: pr.number, headRefName: pr.headRefName, headRefOid: pr.headRefOid, kind: 'mergeable' });
     }
-    return { eligible, snapshotEntries };
+    return { eligible, snapshotEntries, handoffWait };
   }
 
   /**

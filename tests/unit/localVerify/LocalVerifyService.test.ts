@@ -4572,7 +4572,7 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
     expect(s.spawned).toHaveLength(2);
     expect(inputOf(s, 1)).toMatchObject({ pr: 2, headSha: sha('f'), baseSha: sha('e') });
     expect(s.svc.snapshot().queue).toHaveLength(0);
-    expect(s.svc.snapshot().inFlight).toEqual({ pr: 2, headSha: sha('f') });
+    expect(s.svc.snapshot().inFlight).toEqual({ pr: 2, headSha: sha('f'), attemptRef: expect.stringMatching(/^[0-9a-f]{16}$/) });
   });
 
   it('the live switch: off ⇒ no hold, no counter, no watcher call, and mergeLine says so; on again ⇒ hands off', async () => {
@@ -4677,7 +4677,7 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
     expect(s.spawned).toHaveLength(2);
     expect(inputOf(s, 1)).toMatchObject({ pr: 2, baseSha: sha('e') });
     expect(auditLines(s).some((l) => l.event === 'base-refreshed' && l.pr === 2 && l.newBase === sha('e'))).toBe(true);
-    expect(s.svc.snapshot().inFlight).toEqual({ pr: 2, headSha: sha('c') });
+    expect(s.svc.snapshot().inFlight).toEqual({ pr: 2, headSha: sha('c'), attemptRef: expect.stringMatching(/^[0-9a-f]{16}$/) });
   });
 
   it('the reconcile loop seeing a new main head makes the next PR start re-read its base; a failed read starts on the last known base (audited)', async () => {

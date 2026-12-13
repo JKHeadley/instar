@@ -79,6 +79,7 @@ import { SIGNED_IMPORT_PROOF_COMPACT_AT_BYTES, SignedImportProofStore, buildSign
 import { holdingDecision, matchingLocalMainReceipt, keptHolding, noteDuration, refreshAgeMs, noteLocallyVerified, olderClock, peerMainRoutingAllowed, peersGreenOn, readPeerTrust, rememberPeerGreen, resetHoldingState, validMainCreditReceipt, writePeerTrust, type MainCreditReceipt, type PeerTrustState } from './peerTrust.js';
 import type { MachineKeyLookup, MachineSignature, MachineSigner } from '../core/AppRecordSignatures.js';
 import type { MainRunEnd, MainRunObserver, MainRunStart } from './mainRunObserver.js';
+import { attemptRef, ATTEMPT_REF_RE, retireExclusion, treeVerdict } from './staleRunRetire.js';
 import type { BorrowedHttpAnswer, BorrowedRunSeam } from './mainRunObserver.js';
 import {
   PEER_LIMITS, cleanMarkerExtras, importRefusal, judgePeerAttempt, laneOfKey, markerCurrent, markerEpochDecision, noteFailure, noteSuccess, parsePeerMainRun, parsePeers, peerHealthy,
@@ -949,6 +950,10 @@ export type OperatorFrontResult =
   | { ok: true; pr: number; status: 'fronted' | 'admitted' | 'running' | 'held' | 'recorded'; order?: number; overCap?: true; /** Its place among the fronted changes: 1 = the next change to start. */ rank?: number; where?: 'here' | 'peer' }
   | { ok: false; code: OperatorRefusal | RequestRefusal | 'front-limit'; fronted?: Array<{ pr: number; reason: string; by: string; at: string | null }> };
 
+export type OperatorCancelRunResult =
+  | { ok: true; pr: number; headSha: string; attemptRef: string; cancelled: true }
+  | { ok: false; code: 'peer-only' | 'stopping' | 'lease-lost' | 'stale-attempt' | 'main-check' | 'remote-run' | 'pinned-run' };
+
 export type OperatorUnfrontResult =
   | { ok: true; pr: number; unfronted: true }
   | { ok: false; code: OperatorRefusal | 'not-fronted' };
@@ -985,6 +990,12 @@ interface InFlight {
   runInput?: VerifyRunInput;
   /** The borrowed helper named when this run started (a setting switched off mid-run cannot lose its record). */
   borrowedHelper?: string | null;
+  /**
+   * Set when protected main moved under this PR run (base tree differs): the entry that takes
+   * its place. Persisted with the queue BEFORE the child is signalled, and queued only once this
+   * child's exit is handled, so the old and new run never overlap.
+   */
+  replacement?: QueueEntry;
 }
 
 /** Peer side: what this machine knows about the attempts coordinators handed it. */
@@ -1815,7 +1826,7 @@ export class LocalVerifyService {
     } catch { return null; }
   }
 
-  snapshot(): { queue: Array<QueueEntry & { held?: { reason: 'main-red'; why: 'no-overlap' | 'files-unknown' } }>; inFlight: { pr: number; headSha: string; kind?: 'main' } | null; blocked: boolean; verifierHold: { since: string; detail: string; where: VerifierHold['where'] } | null; records: number; flakyFiles: Record<string, { count: number; lastSeen: string; lane: string }>; mergeLine: ReturnType<LocalVerifyService['mergeLine']>; mainRedHold: ReturnType<LocalVerifyService['mainRedHold']>; peers: ReturnType<LocalVerifyService['peersInfo']>; waiting: Array<Waiter & { live: boolean }>; operator?: OperatorQueueView; preflight: { mode: 'off' | 'observe' | 'enforce'; replayStoreReady: boolean; replays: Array<{ pr: number; headSha: string; baseRefName: string; state: PreflightReplay['state']; admissionAttempts: number; executionAttempts: number; blockedReason?: string }> }; likelyFailingFirst: ReturnType<LocalVerifyService['likelyFailingFirstStatus']> } {
+  snapshot(): { queue: Array<QueueEntry & { held?: { reason: 'main-red'; why: 'no-overlap' | 'files-unknown' } }>; inFlight: { pr: number; headSha: string; kind?: 'main'; attemptRef: string; cancelling?: true; replacementQueued?: true } | null; blocked: boolean; verifierHold: { since: string; detail: string; where: VerifierHold['where'] } | null; records: number; flakyFiles: Record<string, { count: number; lastSeen: string; lane: string }>; mergeLine: ReturnType<LocalVerifyService['mergeLine']>; mainRedHold: ReturnType<LocalVerifyService['mainRedHold']>; peers: ReturnType<LocalVerifyService['peersInfo']>; waiting: Array<Waiter & { live: boolean }>; operator?: OperatorQueueView; preflight: { mode: 'off' | 'observe' | 'enforce'; replayStoreReady: boolean; replays: Array<{ pr: number; headSha: string; baseRefName: string; state: PreflightReplay['state']; admissionAttempts: number; executionAttempts: number; blockedReason?: string }> }; likelyFailingFirst: ReturnType<LocalVerifyService['likelyFailingFirstStatus']> } {
     const h = this.verifierHold;
     const hold = this.holdDecision();
     const heldWhy = new Map<number, 'no-overlap' | 'files-unknown'>(hold.active ? hold.heldPrs.map((x) => [x.pr, x.reason] as const) : []);
@@ -1831,7 +1842,8 @@ export class LocalVerifyService {
           state: r.state, admissionAttempts: r.admissionAttempts, executionAttempts: r.executionAttempts,
           ...(r.blockedReason ? { blockedReason: r.blockedReason } : {}) })) ?? [] },
       inFlight: this.inFlight
-        ? { pr: this.inFlight.entry.pr, headSha: this.inFlight.entry.headSha, ...(this.inFlight.entry.kind ? { kind: this.inFlight.entry.kind } : {}) }
+        ? { pr: this.inFlight.entry.pr, headSha: this.inFlight.entry.headSha, ...(this.inFlight.entry.kind ? { kind: this.inFlight.entry.kind } : {}),
+          attemptRef: attemptRef(this.inFlight.token), ...(this.inFlight.cancelled ? { cancelling: true as const } : {}), ...(this.inFlight.replacement ? { replacementQueued: true as const } : {}) }
         : null,
       blocked: this.blockedBy !== null,
       verifierHold: h ? { since: new Date(h.since).toISOString(), detail: h.detail, where: h.where } : null,
@@ -2137,6 +2149,7 @@ export class LocalVerifyService {
     // A head different from the last one observed: queued PR entries resolved before now re-read their base at start.
     const headChanged = o.head !== sha;
     if (o.head !== null && headChanged) this.mainMovedAt = now;
+    if (headChanged) this.considerStaleRetire(sha);
     if (headChanged) {
       this.mergeConflictCheckHead = sha;
       const work = this.recheckMergeConflicts(sha);
@@ -3447,7 +3460,19 @@ export class LocalVerifyService {
     let keptPlace: { index: number; firstQueuedAt: number; pausedMs?: number; starvedRaised: boolean; resumeFirst?: true; firstRefusedAt?: number } | null = null;
     // A moved head (or retarget) cancels the in-flight run for the old one.
     const f = this.inFlight;
-    if (f && f.entry.pr === pr) {
+    if (f && f.entry.pr === pr && f.cancelled && f.replacement) {
+      const r = f.replacement;
+      // A run retired because main moved: its replacement is waiting for the old child to exit.
+      if (r.headSha === headSha && r.baseRefName === baseRefName) {
+        if (!explicit) r.preflightRediscoverable = true;
+        return { ok: true, status: 'already-queued', position: 0, ...this.holdFor(pr) };
+      }
+      // A newer head (or retarget) wins: it takes the replacement's place, and the replacement goes.
+      delete f.replacement;
+      keptPlace = { index: 0, firstQueuedAt: r.firstQueuedAt, pausedMs: r.pausedMs, starvedRaised: r.starvedRaised, resumeFirst: r.resumeFirst, firstRefusedAt: r.firstRefusedAt };
+      this.audit({ event: 'stale-base-replacement-superseded', pr, headSha: r.headSha, newHeadSha: headSha });
+      this.persistQueue();
+    } else if (f && f.entry.pr === pr) {
       if (f.entry.headSha !== headSha || f.entry.baseRefName !== baseRefName) {
         this.cancelInFlight('head-moved');
         keptPlace = { index: 0, firstQueuedAt: f.entry.firstQueuedAt, pausedMs: f.entry.pausedMs, starvedRaised: f.entry.starvedRaised, resumeFirst: f.entry.resumeFirst, firstRefusedAt: f.entry.firstRefusedAt };
@@ -8020,6 +8045,118 @@ export class LocalVerifyService {
     if (removed > 0) this.audit({ event: 'run-logs-swept', removed, keepDays: IMPORT_RELATED_RERUN.runLogKeepMs / (24 * 60 * 60_000) });
   }
 
+  // ---- a PR run whose base moved, and the operator's cancel (docs/specs/local-verify-stale-run-retire.md) ----
+
+  /** (attempt token, main head) pairs being checked, so a repeated observation never starts a second check. */
+  private staleRetireChecks = new Set<string>();
+
+  /**
+   * Protected main moved while a local PR run is going. The run is retired only when its tested
+   * base TREE differs from the new main's tree: the same rule the merge hand-off applies, which
+   * would refuse its green anyway. Equal or unreadable trees keep it running. Every async read is
+   * followed by a check of the exact run, live main and the continuous lease.
+   */
+  private considerStaleRetire(newMain: string): void {
+    const f = this.inFlight;
+    if (!f || f.cancelled || f.settled || f.replacement || this.stopped || this.cfg.peerOnly || !this.seams.commitInfo) return;
+    if (retireExclusion(f.entry, { trial: !!f.trialHandle, newMain }) !== null) return;
+    const lease = this.leaseState();
+    if (!lease.holds) return;
+    const key = `${f.token}:${newMain}`;
+    if (this.staleRetireChecks.has(key)) return;
+    this.staleRetireChecks.add(key);
+    const testedBase = f.entry.baseSha;
+    const ref = attemptRef(f.token);
+    const still = (): boolean => {
+      const live = this.leaseState();
+      return this.inFlight === f && !f.cancelled && !f.settled && !f.replacement && !this.stopped
+        && this.mainObs.head === newMain && f.entry.baseSha === testedBase
+        && live.holds && live.epoch === lease.epoch && live.holder === lease.holder;
+    };
+    const keep = (reason: string, extra: Record<string, unknown> = {}) =>
+      this.audit({ event: 'stale-base-kept', pr: f.entry.pr, headSha: f.entry.headSha, testedBaseSha: testedBase, mainSha: newMain, attemptRef: ref, reason, ...extra });
+    const commitInfo = this.seams.commitInfo.bind(this.seams);
+    const work = Promise.all([
+      commitInfo(testedBase).catch(() => null), // @silent-fallback-ok: an unreadable tree keeps the run (audited below)
+      commitInfo(newMain).catch(() => null), // @silent-fallback-ok: an unreadable tree keeps the run (audited below)
+    ]).then(([tested, main]) => {
+      if (!still()) return; // a newer observation, the run's own exit, a cancel or a lease change decides instead
+      const verdict = treeVerdict(tested?.tree, main?.tree);
+      if (verdict !== 'differs') { keep(verdict === 'equal' ? 'base-tree-equal' : 'base-tree-unreadable'); return; }
+      if (this.operatorHeld(f.entry.pr)) { keep('operator-held'); return; }
+      // A result already on disk is a finished run: the merge hand-off's own base check decides it.
+      if (this.readResult(f.resultPath)) { keep('result-on-disk'); return; }
+      this.retireStaleRun(f, newMain, { testedBaseTree: tested!.tree!, mainTree: main!.tree! });
+    }).catch((e) => {
+      this.audit({ event: 'stale-base-check-error', pr: f.entry.pr, attemptRef: ref, detail: String(e).slice(0, 160) });
+    }).finally(() => { this.staleRetireChecks.delete(key); });
+    this.pendingMainWork.push(work);
+    void work.finally(() => { const i = this.pendingMainWork.indexOf(work); if (i >= 0) this.pendingMainWork.splice(i, 1); });
+  }
+
+  /**
+   * Persist one replacement entry, then signal the exact old child. The replacement keeps the
+   * entry's age, priority, interruptions and backoff; its start is not counted as an attempt
+   * (a moved main is not a failure) and its base is re-read by the normal pre-start refresh.
+   * It is queued only when the old child's exit is handled (placeReplacement).
+   */
+  private retireStaleRun(f: InFlight, newMain: string, trees: { testedBaseTree: string; mainTree: string }): void {
+    const e = f.entry;
+    const replacement: QueueEntry = { ...e, id: crypto.randomBytes(6).toString('hex'), baseSha: newMain, baseResolvedAt: 0, attempts: Math.max(0, e.attempts - 1) };
+    f.replacement = replacement;
+    if (!this.persistQueue()) {
+      // Without a durable replacement a crash would lose the PR's place: keep the run instead.
+      delete f.replacement;
+      this.persistQueue();
+      this.audit({ event: 'stale-base-kept', pr: e.pr, headSha: e.headSha, testedBaseSha: e.baseSha, mainSha: newMain, attemptRef: attemptRef(f.token), reason: 'replacement-unpersisted' });
+      return;
+    }
+    this.audit({ event: 'stale-base-retired', pr: e.pr, headSha: e.headSha, testedBaseSha: e.baseSha, mainSha: newMain, attemptRef: attemptRef(f.token), ...trees });
+    this.cancelInFlight('main-moved');
+  }
+
+  /** The retired run's child has exited: its replacement takes the queue place (unless a newer head already did). */
+  private placeReplacement(f: InFlight): void {
+    const r = f.replacement;
+    delete f.replacement;
+    if (!r) return;
+    if (this.queue.some((q) => q.pr === r.pr && q.kind !== 'main')) {
+      this.audit({ event: 'stale-base-replacement-dropped', pr: r.pr, headSha: r.headSha, reason: 'already-queued' });
+      this.persistQueue();
+      return;
+    }
+    this.queue.unshift(r);
+    this.audit({ event: 'stale-base-replacement-queued', pr: r.pr, headSha: r.headSha, firstQueuedAt: r.firstQueuedAt });
+    this.sweepOperatorHeld(); // a hold placed meanwhile wins: the entry goes to held, not to a run
+    this.persistQueue();
+  }
+
+  /**
+   * The operator cancels one exact local PR run (POST /local-verify/queue/cancel-run). The route
+   * has already verified the owner's console session; `by` is only the audit label. The run is
+   * named by its non-secret `attemptRef`, so a stale page never cancels a newer attempt. It is not
+   * run again by itself: the change stays eligible for an explicit request. GitHub state is untouched.
+   */
+  operatorCancelRun(req: { pr: number; attemptRef: string; by: string; reason: string }): OperatorCancelRunResult {
+    if (this.cfg.peerOnly) return { ok: false, code: 'peer-only' };
+    if (this.stopped) return { ok: false, code: 'stopping' };
+    if (!this.leaseState().holds) return { ok: false, code: 'lease-lost' };
+    if (!ATTEMPT_REF_RE.test(req.attemptRef)) return { ok: false, code: 'stale-attempt' };
+    const f = this.inFlight;
+    const exact = !!f && !f.cancelled && !f.settled && attemptRef(f.token) === req.attemptRef;
+    if (!exact || !f) {
+      return { ok: false, code: this.queue.some((e) => e.pr === req.pr && e.remote) ? 'remote-run' : 'stale-attempt' };
+    }
+    if (f.entry.kind === 'main') return { ok: false, code: 'main-check' };
+    if (f.entry.peerAttempt) return { ok: false, code: 'remote-run' };
+    if (f.entry.pr !== req.pr) return { ok: false, code: 'stale-attempt' };
+    if (f.entry.stack || f.entry.preflightReplay || f.trialHandle) return { ok: false, code: 'pinned-run' };
+    this.audit({ event: 'operator-cancel', actor: 'owner', by: req.by, pr: f.entry.pr, headSha: f.entry.headSha, attemptRef: req.attemptRef, reason: req.reason });
+    this.cancelInFlight('operator-cancel');
+    this.persistQueue();
+    return { ok: true, pr: f.entry.pr, headSha: f.entry.headSha, attemptRef: req.attemptRef, cancelled: true };
+  }
+
   private cancelInFlight(reason: string, opts: { armKillTimer?: boolean } = {}): void {
     const f = this.inFlight;
     if (!f || f.cancelled) return;
@@ -8101,6 +8238,7 @@ export class LocalVerifyService {
     }
     if (f.cancelled) {
       this.audit({ event: 'cancelled', pr: f.entry.pr, headSha: f.entry.headSha, exit });
+      if (f.replacement) this.placeReplacement(f);
       if (f.entry.kind === 'main' && !f.entry.peerAttempt && !this.cfg.peerOnly) this.persistEqualTreeRetryHistory(true, f.token);
     } else if (isVerifierMismatch(result)) {
       // The run child found the installed verifier differs from this server's (an update landed
@@ -9710,7 +9848,10 @@ export class LocalVerifyService {
     try {
       const entries: QueueEntry[] = [];
       const f = this.inFlight;
-      if (f && !f.cancelled && f.entry.kind !== 'main' && !f.entry.peerAttempt) entries.push(f.entry);
+      if (f && !f.cancelled && !f.replacement && f.entry.kind !== 'main' && !f.entry.peerAttempt) entries.push(f.entry);
+      // A run retired because main moved: its replacement holds the run's place (unmarked, so a
+      // crash before the old child is reaped restores one entry, not an interruption).
+      if (f && f.replacement) entries.push(f.replacement);
       // A `main` entry is saved only while a peer holds it: the reservation must outlive a restart.
       for (const e of this.queue) if ((e.kind !== 'main' || e.remote) && !e.peerAttempt && !entries.includes(e)) entries.push(e);
       const out: PersistedQueueEntry[] = entries.map((e) => ({
