@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "slug": "verify-peer-load-ceiling",
+  "sessionId": "rebuild-pr-4028-20261213",
+  "timestamp": "2026-12-13T08:36:07.882Z",
+  "artifactPath": "upgrades/side-effects/verify-peer-load-ceiling.md",
+  "artifactSha256": "59692e3e481e32d70a60310cf5cd331e6249639de8ccca7a41c207de03ea6444",
+  "coveredFiles": [
+    "docs/specs/verify-peer-load-ceiling.eli16.md",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/peer.ts",
+    "src/localVerify/localVerifyWiring.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts",
+    "upgrades/next/verify-peer-load-ceiling.md",
+    "upgrades/side-effects/verify-peer-load-ceiling.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "An opt-in per-peer narrowing check at offer time; preserves resource, lease, opt-in and result custody.",
+  "eli16Path": "docs/specs/verify-peer-load-ceiling.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/verify-peer-load-ceiling.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "slug": "verify-peer-load-ceiling",
+  "sessionId": "rebuild-pr-4028-r1-20261213",
+  "timestamp": "2026-12-13T09:02:36.000Z",
+  "artifactPath": "upgrades/side-effects/verify-peer-load-ceiling.md",
+  "artifactSha256": "59692e3e481e32d70a60310cf5cd331e6249639de8ccca7a41c207de03ea6444",
+  "coveredFiles": [
+    "docs/specs/verify-peer-load-ceiling.eli16.md",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/peer.ts",
+    "src/localVerify/localVerifyWiring.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts",
+    "upgrades/next/verify-peer-load-ceiling.md",
+    "upgrades/side-effects/verify-peer-load-ceiling.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Revision r1 per Momentum review: parsePeers test split to one input per call (peer cap 3 unchanged), a live ceiling change during reservation case, and complete Change class and side-effects lines. No production code change since the concurred head.",
+  "eli16Path": "docs/specs/verify-peer-load-ceiling.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/verify-peer-load-ceiling.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

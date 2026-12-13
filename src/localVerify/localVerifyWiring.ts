@@ -89,9 +89,11 @@ export interface LocalVerifyConfigBlock {
    * An entry may add `takesWorkWhenBusy: true`: that one machine is still offered pull requests
    * when it reads busy or has no fresh load reading. It may add `deadlineScale` ([1, 2]): pull-request
    * checks sent to it are held to that many times the stall limits; and `busyLoadPerCore` ([1, 8]):
-   * the per-core load counted as busy when it reports no processor-idle window (CMT-2085).
+   * the per-core load counted as busy when it reports no processor-idle window (CMT-2085). It may add
+   * `maxLoadPerCore` ((0, 1]): a new verify is offered to it only while its fresh per-core load is below
+   * that; no reading, or an invalid value, holds new offers to that one peer.
    */
-  peers?: Array<{ machineId: string; url: string; takesWorkWhenBusy?: true; deadlineScale?: number; busyLoadPerCore?: number }>;
+  peers?: Array<{ machineId: string; url: string; takesWorkWhenBusy?: true; deadlineScale?: number; busyLoadPerCore?: number; maxLoadPerCore?: number }>;
   /**
    * Operator controls on the queue: hold a change, and move a change to the front, without a
    * restart (default false; docs/specs/local-verify-queue-controls.md). Read live.

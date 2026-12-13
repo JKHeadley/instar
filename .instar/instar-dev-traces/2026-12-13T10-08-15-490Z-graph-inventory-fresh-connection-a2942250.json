@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "graph-inventory-fresh-connection",
+  "sessionId": "aee46efe-1857-43c0-ad12-fe28313d16fc",
+  "timestamp": "2026-12-13T10:08:15.490Z",
+  "artifactPath": "upgrades/side-effects/graph-inventory-fresh-connection.md",
+  "artifactSha256": "a9af003f5494303696ba511f5323aecb385d86586d7fff2b2873fd8ca26ba30f",
+  "coveredFiles": [
+    "src/core/GraphWitnessClient.ts",
+    "src/core/graphInventoryFetch.ts",
+    "src/server/ConversationGraphReplicationRuntime.ts",
+    "tests/integration/graph-inventory-start-once.test.ts",
+    "tests/integration/graph-inventory-transport.test.ts",
+    "upgrades/next/graph-inventory-fresh-connection.md",
+    "upgrades/side-effects/graph-inventory-fresh-connection.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Independent review of the local rebuild for screening. No deployment or merge.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "A new connection replaces the existing transport for one request. No automatic replay is added."
+  }
+}

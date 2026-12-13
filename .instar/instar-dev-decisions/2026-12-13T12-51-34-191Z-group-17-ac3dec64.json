@@ -1,0 +1,256 @@
+{
+  "ts": "2026-12-13T12:51:34.191Z",
+  "slug": "group-17-ac3dec64",
+  "headCommit": "ac3dec6403c864cad303efc0c18656f8848d1841",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/templates/scripts/secret-get.mjs matches SecretDrop / never-on-disk invariant",
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new config key added"
+  ],
+  "belowFloor": false,
+  "files": 23,
+  "loc": 381,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/blocking-decision-surfaces-baseline.json",
+      "scripts/drills/local-route-trust-drill.mjs",
+      "scripts/gemini-payg-live-test.mjs",
+      "scripts/locked-proof/driver.mjs",
+      "scripts/locked-proof/stage-proof-agents.sh",
+      "scripts/safe-merge.mjs",
+      "src/commands/init.ts",
+      "src/core/AppConversationStore.ts",
+      "src/core/BootSelfKnowledge.ts",
+      "src/core/GraphWitnessClient.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/graphInventoryFetch.ts",
+      "src/data/builtinSkillContent.ts",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/localVerifyWiring.ts",
+      "src/localVerify/peer.ts",
+      "src/scaffold/templates.ts",
+      "src/server/ConversationGraphReplicationRuntime.ts",
+      "src/server/mobileConversationRoutes.ts",
+      "src/server/routes.ts",
+      "src/templates/hooks/dangerous-command-guard.sh",
+      "src/templates/scripts/load-assess.sh",
+      "src/templates/scripts/secret-get.mjs"
+    ],
+    "addedLines": 282,
+    "deletedLines": 99
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "carried from the members: secret-get-private-delivery, the caller selects the consumer and the skill step runs once; telegram-signed-history-boundary is a read path with no action; graph-inventory-fresh-connection removes a resend (one address at most); verify-peer-load-ceiling is off when absent and only restricts new offers."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Combined Group 17 tree: four separately reviewed members on main ac3dec64 (Group 16 landed as #4666), each retaining its own records and reviews.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-13T12-50-15-000Z-group-17-ac3dec64-711bbe13.json",
+      "hash": "c8f648d55780932e3b1146e51a4fb7ea78f2a4c2",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-17-ac3dec64.md",
+      "hash": "401c34d9314884486106c5a04a9f65b51a8a24fb",
+      "stagedHash": "401c34d9314884486106c5a04a9f65b51a8a24fb"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 31
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 91
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 401
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/blocking-decision-surfaces-baseline.json",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "7544fe3bf7a8737a2daeba95354208890a29b6b0",
+        "stagedBlob": "a55a216e3d8bc21d88f6453ae3f46f4ae8eb4019"
+      },
+      {
+        "path": "scripts/drills/local-route-trust-drill.mjs",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "d3ba25b7b6cc5696dfd111d9505d973914227bd0",
+        "stagedBlob": "c2f49de2b57a1fed1a9b6e743ac7cdd6b724c56d"
+      },
+      {
+        "path": "scripts/gemini-payg-live-test.mjs",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "5ca0a6b36641810147ecba406a15e1c047530490",
+        "stagedBlob": "a1c9aefb08ea820c051ca4f47630f4810a1655ba"
+      },
+      {
+        "path": "scripts/locked-proof/driver.mjs",
+        "added": 4,
+        "deleted": 3,
+        "baseBlob": "b2d2ba9d70b292fbc096bd88d5d8cb4e02a0b1db",
+        "stagedBlob": "b7a7166e5f869ba33f5dfc655cdb8082682c4ebd"
+      },
+      {
+        "path": "scripts/locked-proof/stage-proof-agents.sh",
+        "added": 7,
+        "deleted": 1,
+        "baseBlob": "e9209e9299be5add89d1f1699a970558a4ec30c6",
+        "stagedBlob": "cc4ac9558fcd6a5a9112c050fdd4126e218f2404"
+      },
+      {
+        "path": "scripts/safe-merge.mjs",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "0f16e714606136f7665eb79111d8c42a4fd92f57",
+        "stagedBlob": "4a0e1239ef95d3c5efb1ac315c460453f9358873"
+      },
+      {
+        "path": "src/commands/init.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "35176e395e20381be85dc02ec1fee9ffc44bd673",
+        "stagedBlob": "c52be66210d13eba142309ef661e33349bc132c2"
+      },
+      {
+        "path": "src/core/AppConversationStore.ts",
+        "added": 7,
+        "deleted": 3,
+        "baseBlob": "68927d4af8915300b37121d5214749a93fd5fd79",
+        "stagedBlob": "3d97b0c097b81bc04c06cab15cfb7317ec8a84cf"
+      },
+      {
+        "path": "src/core/BootSelfKnowledge.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "6730772e046d160aa1014ee2792c11c69bc34ee8",
+        "stagedBlob": "bdd32ecd348b41abf3dbfab37f0ed365fb3cd154"
+      },
+      {
+        "path": "src/core/GraphWitnessClient.ts",
+        "added": 10,
+        "deleted": 4,
+        "baseBlob": "de2e2f95936196716395cd561fa5c7b838cf3395",
+        "stagedBlob": "b0f6ee4f5c453cb4c66a863893cd7726dbcb27d7"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 45,
+        "deleted": 4,
+        "baseBlob": "03989f3c2c5aefdf90e16a7c66d7dda9e4b35c39",
+        "stagedBlob": "21853817c40c07828b3e14528997627507c749f2"
+      },
+      {
+        "path": "src/core/graphInventoryFetch.ts",
+        "added": 26,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "948a9f9050d5c83fc3cc2dc47443333a9ffa8899"
+      },
+      {
+        "path": "src/data/builtinSkillContent.ts",
+        "added": 27,
+        "deleted": 3,
+        "baseBlob": "98e629f1777a1c6cb6292e939574ae5b8ffc5a5a",
+        "stagedBlob": "d5b1f6313c2a9759ff955f122b19cbf5dbe808fb"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 49,
+        "deleted": 0,
+        "baseBlob": "586c1ed3ad15b4bc4df1258ddda908e896132dc9",
+        "stagedBlob": "f177316faf88a3905079cbdd69b170a13fd864dd"
+      },
+      {
+        "path": "src/localVerify/localVerifyWiring.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "2f1a2617414717038dc1784aef067887f512d135",
+        "stagedBlob": "fad8b66cef2ab12bd65a1cafabb521940ad6a34b"
+      },
+      {
+        "path": "src/localVerify/peer.ts",
+        "added": 12,
+        "deleted": 0,
+        "baseBlob": "074843b12b33426e931bc455cb088a15709001b5",
+        "stagedBlob": "046d673a74fe37e43c65a93318c9785570a79dc9"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "d244c4f60423d8d10557237331d38835813bbc52",
+        "stagedBlob": "b6436520390583a0b8a0e6b79461c861fbfc4ed2"
+      },
+      {
+        "path": "src/server/ConversationGraphReplicationRuntime.ts",
+        "added": 8,
+        "deleted": 2,
+        "baseBlob": "ebce76ac347749f8bcdbc5ec7d64d8438ff3e45a",
+        "stagedBlob": "e677450a3e2abe36b0d68630429e681871dfc651"
+      },
+      {
+        "path": "src/server/mobileConversationRoutes.ts",
+        "added": 9,
+        "deleted": 1,
+        "baseBlob": "92283c2d2956b64328854956f8f1cbdfe028fc44",
+        "stagedBlob": "1d99057b886d2286d67e53fdb8ae81b56b2dddb1"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 5,
+        "deleted": 5,
+        "baseBlob": "80affb691dd6d3e23f93fda0616bb7321818638b",
+        "stagedBlob": "801dfccf3feb9fcb4a71ead1277784cc0cb1a3b9"
+      },
+      {
+        "path": "src/templates/hooks/dangerous-command-guard.sh",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "4b52bf7c62495b0319d98a232d6007d36bebecac",
+        "stagedBlob": "76681aced0962d9b9bca228cfd653dfd7eb2f0e8"
+      },
+      {
+        "path": "src/templates/scripts/load-assess.sh",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "ac35382684c2e6c59c95a9001feb5d2765dfd516",
+        "stagedBlob": "398d385990f80af2ee47723e5f60fc4075f35457"
+      },
+      {
+        "path": "src/templates/scripts/secret-get.mjs",
+        "added": 51,
+        "deleted": 53,
+        "baseBlob": "86529215a7724a353ea4d11d7bb959bfdf432b91",
+        "stagedBlob": "bbbb6b81566e305fd3510a3240fa0e184adb5d07"
+      }
+    ]
+  }
+}

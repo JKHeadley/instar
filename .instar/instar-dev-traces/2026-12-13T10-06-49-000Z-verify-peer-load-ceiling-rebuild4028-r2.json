@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "slug": "verify-peer-load-ceiling",
+  "sessionId": "rebuild-pr-4028-r2-20261213",
+  "timestamp": "2026-12-13T10:06:49.000Z",
+  "artifactPath": "upgrades/side-effects/verify-peer-load-ceiling.md",
+  "artifactSha256": "59692e3e481e32d70a60310cf5cd331e6249639de8ccca7a41c207de03ea6444",
+  "coveredFiles": [
+    "docs/specs/verify-peer-load-ceiling.eli16.md",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/peer.ts",
+    "src/localVerify/localVerifyWiring.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts",
+    "upgrades/next/verify-peer-load-ceiling.md",
+    "upgrades/side-effects/verify-peer-load-ceiling.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Revision r2 per Momentum's release-gate hold: one-sentence Change class line (no semicolon), the load-unreadable catch annotated as an intentional fail-closed fallback with no raw error text in the audit row, a throwing-reader test (every reading, and only at the ceiling check), and the record, fragment and ELI16 now state that any peer whose entry is removed or whose address changes during reservation is not offered that run. The second pass recorded here is the earlier concurrence on the code; review of these revised files is left to Momentum (review-4028-r1 hold item 3).",
+  "eli16Path": "docs/specs/verify-peer-load-ceiling.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/verify-peer-load-ceiling.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

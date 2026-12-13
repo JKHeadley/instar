@@ -257,13 +257,40 @@ describe('peer breaker and peer list', () => {
       { machineId: 'p3', url: 'http://p3:1' },
     ]);
   });
+  // One input per call: parsePeers stops at PEER_LIMITS.maxPeers (3), so a longer list would never reach the later entries.
+  it.each([
+    { label: 'valid', value: 0.85, want: 0.85 },
+    { label: 'upper boundary', value: 1, want: 1 },
+    { label: 'just above zero', value: 0.001, want: 0.001 },
+    { label: 'zero (lower boundary, excluded)', value: 0, want: null },
+    { label: 'above one', value: 1.5, want: null },
+    { label: 'negative', value: -0.2, want: null },
+    { label: 'numeric string', value: '0.85', want: null },
+    { label: 'NaN', value: Number.NaN, want: null },
+    { label: 'Infinity', value: Number.POSITIVE_INFINITY, want: null },
+    { label: 'null', value: null, want: null },
+  ])('parsePeers maxLoadPerCore: $label', ({ value, want }) => {
+    const peers = parsePeers([{ machineId: 'p1', url: 'http://p1:1', maxLoadPerCore: value }], 'self');
+    expect(peers).toHaveLength(1);
+    expect(peers[0].maxLoadPerCore).toBe(want);
+  });
+  it('parsePeers leaves maxLoadPerCore out when absent, and carries each value in a batch within the peer cap', () => {
+    expect(parsePeers([{ machineId: 'p1', url: 'http://p1:1' }], 'self')).toEqual([{ machineId: 'p1', url: 'http://p1:1' }]);
+    const batch = parsePeers([
+      { machineId: 'p1', url: 'http://p1:1', maxLoadPerCore: 0.85 },
+      { machineId: 'p2', url: 'http://p2:1' },
+      { machineId: 'p3', url: 'http://p3:1', maxLoadPerCore: 0 },
+    ], 'self');
+    expect(batch).toHaveLength(PEER_LIMITS.maxPeers);
+    expect(batch.map((p) => ('maxLoadPerCore' in p ? p.maxLoadPerCore : 'absent'))).toEqual([0.85, 'absent', null]);
+  });
 });
 
 // ── service harness ────────────────────────────────────────────────────
 
 interface Spawned { pid: number; args: string[]; resultPath: string; inputPath: string; resolve: (x: { status: number | null; signal: string | null }) => void }
 
-function harness(opts: { peerOnly?: boolean; machineId?: string; stateDir?: string; views?: Record<number, PrView>; spawnThrows?: boolean; watermark?: Record<string, unknown> } = {}) {
+function harness(opts: { peerOnly?: boolean; machineId?: string; stateDir?: string; views?: Record<number, PrView>; spawnThrows?: boolean; watermark?: Record<string, unknown>; onDegradation?: LocalVerifyServiceSeams['onDegradation'] } = {}) {
   const stateDir = opts.stateDir ?? fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lvpeer-')));
   if (!opts.stateDir) {
     dirs.push(stateDir);
@@ -298,6 +325,7 @@ function harness(opts: { peerOnly?: boolean; machineId?: string; stateDir?: stri
     killGroup: (pgid, signal) => { killed.push({ pgid, signal }); },
     readProcessArgs: async () => null,
     foreignSuiteHolders: () => foreignHolders,
+    ...(opts.onDegradation ? { onDegradation: opts.onDegradation } : {}),
     setSuitePriority: (active) => { priorities.push(active); },
     signal: (key) => { signals.push(key); },
     now: () => t,
@@ -1611,6 +1639,155 @@ describe('code review round 2 fixes', () => {
 });
 
 // ── resource-aware placement §4: peers respect size and load ───────────
+
+// ── per-peer offer ceiling (maxLoadPerCore; PR #4028 rebuilt on CMT-2085 D2b) ──
+
+describe('coordinator — per-peer load ceiling at offer time', () => {
+  type Fit = { eligible: boolean; reason: string; score: number | null };
+  // `flipTo`: the configured ceiling changes to this value right after the first fit reading of mini
+  // (the dispatch ordering), i.e. while the offer is being reserved.
+  function ceilingPeers(peerFit: (id: string) => Fit, ceiling: unknown, opts: { optIn?: true; onDegradation?: LocalVerifyServiceSeams['onDegradation']; flipTo?: unknown } = {}) {
+    const h = harness({ onDegradation: opts.onDegradation });
+    let current = ceiling;
+    let flipped = false;
+    const fit = (id: string): Fit => {
+      const reading = peerFit(id);
+      if (id === 'mini' && 'flipTo' in opts && !flipped) { flipped = true; current = opts.flipTo; }
+      return reading;
+    };
+    const peer = fakePeer();
+    const sentTo: string[] = [];
+    const client: PeerClient = { ...peer.client, run: async (p, req) => { sentTo.push(p.machineId); return peer.client.run(p, req); } };
+    h.svc.setPeerWiring({
+      peers: () => [
+        { machineId: 'mini', url: 'http://mini:4042', maxLoadPerCore: current, ...(opts.optIn ? { takesWorkWhenBusy: true as const } : {}) },
+        { machineId: 'm5pro', url: 'http://m5pro:4042' },
+      ],
+      client,
+      lease: { holdsLease: () => true, leaseEpoch: () => 7, holderMachineId: () => 'coord' },
+      peerFit: fit,
+      keyLookupFactory: pinnedPeerKeys,
+    });
+    return { ...h, sentTo, flipped: () => flipped };
+  }
+  const ceilingSkips = (c: { stateDir: string }) => fs.readFileSync(path.join(c.stateDir, 'logs', 'local-verify.jsonl'), 'utf-8')
+    .trim().split('\n').map((line) => JSON.parse(line)).filter((event) => event.event === 'peer-skipped-ceiling');
+
+  // The other peer reads busy, so a held mini means nothing is sent: the ceiling alone decides.
+  it.each([
+    { score: 0.834, ceiling: 0.85, sent: ['mini'] },
+    { score: 0.85, ceiling: 0.85, sent: [] },
+    { score: 0.9, ceiling: 0.85, sent: [] },
+    { score: null, ceiling: 0.85, sent: [] },
+    { score: 0.1, ceiling: '0.85', sent: [] },
+  ])('holds or offers by the strict ceiling (score $score, ceiling $ceiling)', async ({ score, ceiling, sent }) => {
+    const c = ceilingPeers((id) => (id === 'mini' ? { eligible: true, reason: 'fits', score } : { eligible: false, reason: 'machine-busy', score: null }), ceiling);
+    c.setForeignHolders([9001]);
+    await c.svc.request(1);
+    await c.runTimers();
+    expect(c.sentTo).toEqual(sent);
+  });
+
+  it('a peer held by its ceiling leaves the work to another peer, which has no ceiling', async () => {
+    const c = ceilingPeers((id) => ({ eligible: true, reason: 'fits', score: id === 'mini' ? 0.85 : 0.95 }), 0.85);
+    c.setForeignHolders([9001]);
+    await c.svc.request(1);
+    await c.runTimers();
+    expect(c.sentTo).toEqual(['m5pro']);
+  });
+
+  it.each([
+    { score: 0.85, ceiling: 0.85, reason: 'over-ceiling' },
+    { score: 0.1, ceiling: '0.85', reason: 'ceiling-invalid' },
+    { score: null, ceiling: 0.85, reason: 'load-unknown' },
+  ])('audits $reason once inside the peer skip window; only an invalid value raises a degradation', async ({ score, ceiling, reason }) => {
+    const onDegradation = vi.fn();
+    const c = ceilingPeers((id) => (id === 'mini' ? { eligible: true, reason: 'fits', score } : { eligible: false, reason: 'machine-busy', score: null }), ceiling, { onDegradation });
+    c.setForeignHolders([9001]);
+    await c.svc.request(1);
+    await c.runTimers();
+    await c.svc.request(2);
+    await c.runTimers();
+    expect(c.sentTo).toEqual([]);
+    expect(ceilingSkips(c)).toEqual([expect.objectContaining({
+      machineId: 'mini', reason,
+      score: reason === 'over-ceiling' ? score : null,
+      ceiling: typeof ceiling === 'number' ? ceiling : null,
+    })]);
+    if (reason === 'ceiling-invalid') {
+      expect(onDegradation).toHaveBeenCalledTimes(1);
+      expect(onDegradation).toHaveBeenCalledWith(expect.objectContaining({ feature: 'local-verify-peer-load-ceiling', reason: 'Invalid maxLoadPerCore for mini' }));
+    } else {
+      expect(onDegradation).not.toHaveBeenCalled();
+    }
+  });
+
+  // A throwing reader: fitPeers and the D2b re-check keep the peer (their own unreadable fallbacks), so the
+  // throw reaches the ceiling check, which fails closed: held, one load-unreadable row, no raw error text.
+  it.each([
+    { label: 'every reading throws', throwFrom: 1 },
+    { label: 'only the ceiling reading throws', throwFrom: 3 },
+  ])('holds the offer and audits load-unreadable once when the load reading throws ($label)', async ({ throwFrom }) => {
+    const onDegradation = vi.fn();
+    let miniReads = 0;
+    const c = ceilingPeers((id): Fit => {
+      if (id !== 'mini') return { eligible: false, reason: 'machine-busy', score: null };
+      miniReads++;
+      if (miniReads >= throwFrom) throw new Error('secret-ish reader failure /private/path');
+      return { eligible: true, reason: 'fits', score: 0.1 };
+    }, 0.85, { onDegradation });
+    c.setForeignHolders([9001]);
+    await c.svc.request(1);
+    await c.runTimers();
+    await c.svc.request(2);
+    await c.runTimers();
+    expect(miniReads).toBeGreaterThanOrEqual(3);
+    expect(c.sentTo).toEqual([]);
+    const skips = ceilingSkips(c);
+    expect(skips).toEqual([expect.objectContaining({ machineId: 'mini', reason: 'load-unreadable', score: null, ceiling: 0.85 })]);
+    expect(skips[0]).not.toHaveProperty('detail');
+    expect(JSON.stringify(skips)).not.toContain('reader failure');
+    expect(onDegradation).not.toHaveBeenCalled();
+  });
+
+  it('only narrows: a busy opted-in peer below its ceiling is still offered work, and above it is held', async () => {
+    const busy = (s: number) => (id: string): Fit => (id === 'mini' ? { eligible: false, reason: 'machine-busy', score: s } : { eligible: false, reason: 'machine-busy', score: null });
+    const below = ceilingPeers(busy(0.5), 0.85, { optIn: true });
+    below.setForeignHolders([9001]);
+    await below.svc.request(1);
+    await below.runTimers();
+    expect(below.sentTo).toEqual(['mini']);
+    const above = ceilingPeers(busy(0.9), 0.85, { optIn: true });
+    above.setForeignHolders([9001]);
+    await above.svc.request(1);
+    await above.runTimers();
+    expect(above.sentTo).toEqual([]);
+    expect(ceilingSkips(above)).toEqual([expect.objectContaining({ machineId: 'mini', reason: 'over-ceiling', score: 0.9, ceiling: 0.85 })]);
+  });
+
+  it.each([
+    { from: 0.85, to: 0.4, sent: [] as string[], audited: [{ reason: 'over-ceiling', score: 0.5, ceiling: 0.4 }] },
+    { from: 0.4, to: 0.85, sent: ['mini'], audited: [] },
+    { from: 0.85, to: 'bad', sent: [] as string[], audited: [{ reason: 'ceiling-invalid', score: null, ceiling: null }] },
+  ])('reads the ceiling live while reserving: $from changed to $to', async ({ from, to, sent, audited }) => {
+    const c = ceilingPeers((id) => (id === 'mini' ? { eligible: true, reason: 'fits', score: 0.5 } : { eligible: false, reason: 'machine-busy', score: null }), from, { flipTo: to });
+    c.setForeignHolders([9001]);
+    await c.svc.request(1);
+    await c.runTimers();
+    expect(c.flipped()).toBe(true);
+    expect(c.sentTo).toEqual(sent);
+    expect(ceilingSkips(c)).toEqual(audited.map((a) => expect.objectContaining({ machineId: 'mini', ...a })));
+  });
+
+  it('an ineligible peer without the opt-in stays held by the fit check, not reported as a ceiling hold', async () => {
+    const c = ceilingPeers((id) => (id === 'mini' ? { eligible: false, reason: 'machine-too-small', score: 0.1 } : { eligible: false, reason: 'machine-busy', score: null }), 0.85);
+    c.setForeignHolders([9001]);
+    await c.svc.request(1);
+    await c.runTimers();
+    expect(c.sentTo).toEqual([]);
+    expect(ceilingSkips(c)).toEqual([]);
+  });
+});
 
 describe('coordinator — peer fit (resource-aware placement)', () => {
   function twoPeers(peerFit?: (id: string) => { eligible: boolean; reason: string; score: number | null; reading?: { cpuIdlePctWindow: number | null; loadPerCore: number | null; chargePts: number; loadThreshold: number; verdict?: string; signals?: string[] } }, optIn: { mini?: true; m5pro?: true } = {}) {
