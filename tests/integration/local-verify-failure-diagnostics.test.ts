@@ -69,6 +69,27 @@ describe('verification failure diagnostics — real filesystem and owned child o
     expect(allLogs).not.toContain('OwnedUnhandledError');
   });
 
+  it('keeps a missing reporter count unknown when the e2e process exits after its file passed', async () => {
+    const fixture = verificationDiagnosticsFixture(home(), 'crash-without-reporter');
+    const result = await fixture.run();
+    expect(result.kind === 'record' && result.record.outcome).toBe('failure');
+    const { runDir, reportsDir } = fixture.paths;
+    const evidence = readEvidence(runDir);
+    expect(evidence.failures).toEqual([]);
+    const crash = evidence.processFailures?.find(entry => entry.step === 'e2e');
+    expect(crash).toMatchObject({ status: 1, stderr: expect.stringContaining(NATIVE_STDERR) });
+    expect(crash).not.toHaveProperty('unhandled');
+
+    // The summary omits zero counts too. Only a real raw reporter file establishes a zero.
+    expect(JSON.parse(rawReport(runDir, 'e2e.json')).testResults).toEqual([
+      expect.objectContaining({ status: 'passed' }),
+    ]);
+    expect(fs.existsSync(path.join(runDir, RAW_REPORTS_DIR, 'e2e.errors.json'))).toBe(false);
+    expect(JSON.parse(rawReport(runDir, 'unit.errors.json'))).toMatchObject({ v: 1, unhandledErrors: 0, messages: [] });
+    expect(fs.existsSync(reportsDir)).toBe(false);
+    expect(JSON.stringify(fixture.logs)).not.toContain('NativeFixtureError');
+  });
+
   it('successful verification keeps no diagnostic capsule, raw report copy or temporary report tree', async () => {
     const fixture = verificationDiagnosticsFixture(home(), 'pass');
     const result = await fixture.run();

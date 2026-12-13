@@ -2240,9 +2240,22 @@ autostartCmd
 // runs the full migration flow. Subcommands perform targeted migrations.
 const migrateCmd = program
   .command('migrate')
-  .description('Run post-update knowledge migration')
+  .description('Post-update migration: plain form defers to the next server start; --now runs it here')
   .option('-d, --dir <path>', 'Project directory')
-  .action(async (opts: { dir?: string }) => {
+  .option('--now', 'Run the full post-update migration in this process instead of deferring it')
+  .action(async (opts: { dir?: string; now?: boolean }) => {
+    // CMT-3964: the plain updater forms are answered by the tiny dist/cli.js entry
+    // (src/cliEntry.ts) before this file loads. This branch covers the full CLI run directly:
+    // without --now it reports the same deferral and writes nothing. After an update, the
+    // installed version's server start runs the migration (keyed on
+    // state/last-migrated-version.json). On an unchanged version, --now runs it here.
+    // See src/commands/postUpdateMigrateCommand.ts.
+    if (!opts.now) {
+      const { deferredMigrateOutput } = await import('./commands/postUpdateMigrateCommand.js');
+      process.stdout.write(JSON.stringify(deferredMigrateOutput()) + '\n');
+      process.exitCode = 0;
+      return;
+    }
     try {
       const { loadConfig } = await import('./core/Config.js');
       const { PostUpdateMigrator } = await import('./core/PostUpdateMigrator.js');

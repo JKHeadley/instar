@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "cmt-3964-migrate-defers",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-13T19:30:23.932Z",
+  "artifactPath": "upgrades/side-effects/cmt-3964-migrate-defers.md",
+  "artifactSha256": "ab5b107f0c3971bbf3efcc3c21f80350ad070d12dafe1aa89d0764c768490aad",
+  "coveredFiles": [
+    "docs/eli16/cmt-3964-migrate-defers.eli16.md",
+    "package.json",
+    "scripts/install-cli-entry.mjs",
+    "src/cli.ts",
+    "src/cliEntry.ts",
+    "src/commands/postUpdateMigrateCommand.ts",
+    "src/commands/slack-cli.ts",
+    "tests/e2e/migrate-defers-child-process.test.ts",
+    "tests/unit/postUpdateMigrateCommand.test.ts",
+    "upgrades/side-effects/cmt-3964-migrate-defers.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Small update-path correction: the plain post-update migrate is answered by a tiny import-free entry and defers to the existing startup migration; non-author CONCUR from Identity on the exact diff.",
+  "eli16Path": "docs/eli16/cmt-3964-migrate-defers.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/cmt-3964-migrate-defers.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

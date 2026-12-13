@@ -1,0 +1,158 @@
+{
+  "ts": "2026-12-13T21:49:10.496Z",
+  "slug": "group-30-505b7dae",
+  "headCommit": "505b7dae71150240f127b1ee9c66ea7a9167b9bb",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "migration / fleet-rollout surface: src/commands/postUpdateMigrateCommand.ts touches migrate*() migration family",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": false,
+  "files": 11,
+  "loc": 887,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/install-cli-entry.mjs",
+      "src/cli.ts",
+      "src/cliEntry.ts",
+      "src/commands/postUpdateMigrateCommand.ts",
+      "src/commands/slack-cli.ts",
+      "src/core/types.ts",
+      "src/data/awareness/landed-fix-records.md",
+      "src/monitoring/CiFailurePoller.ts",
+      "src/monitoring/FailureLedger.ts",
+      "src/monitoring/LandedFixRecorder.ts",
+      "src/server/AgentServer.ts"
+    ],
+    "addedLines": 877,
+    "deletedLines": 10
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "carried from all four members: car N scans read-only git on the six-hour revert-detector cadence and writes only failure-log records, closing only its own CI refusal records; nothing it writes triggers it again; the two test members start nothing; CMT-3964 starts no action, the plain updater migrate form does one write and returns, and the full migration still runs at server start as before."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Group 30 tree: four separately reviewed changes on 505b7dae (car N monitoring, two test-only, one CLI entry and build step), each retaining its own record and review.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-13T21-25-43-000Z-group-30-505b7dae-b855e66d.json",
+      "hash": "ca30f51d4a166ef09bac690d01b4c607e41f3b93",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-30-505b7dae.md",
+      "hash": "6fa57336d5b2ba9e908228bd80a277144e589b71",
+      "stagedHash": "6fa57336d5b2ba9e908228bd80a277144e589b71"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 128
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 72
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 606
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/install-cli-entry.mjs",
+        "added": 41,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "33745b563e9d43ac8f3798d3542814ff6639947c"
+      },
+      {
+        "path": "src/cli.ts",
+        "added": 16,
+        "deleted": 3,
+        "baseBlob": "4deb60b2a9b3638ef61d6e0ee37786a449c1c88f",
+        "stagedBlob": "43a64ccbaa7b646772847c7f9591721b5eca967a"
+      },
+      {
+        "path": "src/cliEntry.ts",
+        "added": 17,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "e17f99b4eef32af1ab98595d700f11849ca9a7d9"
+      },
+      {
+        "path": "src/commands/postUpdateMigrateCommand.ts",
+        "added": 78,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "17b663d4c7f5186b544b0b084d2ca9ff57cbef49"
+      },
+      {
+        "path": "src/commands/slack-cli.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "cedf5510e79d43e9987ea7fb77a8c4dd44ba4d8b",
+        "stagedBlob": "c3092369fb3066b2ebd98ede8248940c9a2d8de8"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "e5fed043379adc21687c566d73ab2ad448e74f31",
+        "stagedBlob": "c242e41f1f9b8ddc78168fda1cc68642edeb74d3"
+      },
+      {
+        "path": "src/data/awareness/landed-fix-records.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "6c62c96cab283288a290b2df6e0ded174b75539c"
+      },
+      {
+        "path": "src/monitoring/CiFailurePoller.ts",
+        "added": 194,
+        "deleted": 4,
+        "baseBlob": "a98a2f829111d46a3d99c58331b8de1e844e09c1",
+        "stagedBlob": "1c1357b5af90f2b362a61fc8063106a20d6efab5"
+      },
+      {
+        "path": "src/monitoring/FailureLedger.ts",
+        "added": 18,
+        "deleted": 2,
+        "baseBlob": "5ffbff31950472d597c48f54928c4c68ae4deac3",
+        "stagedBlob": "40b81bd60f639bfde45c26f011809629287ee1be"
+      },
+      {
+        "path": "src/monitoring/LandedFixRecorder.ts",
+        "added": 472,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "ebdf792f217b35f030ba00d9f9b3e8d5e72fdbae"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 30,
+        "deleted": 0,
+        "baseBlob": "b89ce783e7f1602cd493d78ef32ce183be5ec5fc",
+        "stagedBlob": "5fb0532b71401707cd63fa5db4e10929d094feaf"
+      }
+    ]
+  }
+}

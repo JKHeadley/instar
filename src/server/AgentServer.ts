@@ -208,6 +208,7 @@ import { FailureLedger } from '../monitoring/FailureLedger.js';
 import { FailureAttributionEngine } from '../monitoring/FailureAttributionEngine.js';
 import { CiFailurePoller } from '../monitoring/CiFailurePoller.js';
 import { RevertDetector } from '../monitoring/RevertDetector.js';
+import { LandedFixRecorder } from '../monitoring/LandedFixRecorder.js';
 import { CorrectionLedger } from '../monitoring/CorrectionLedger.js';
 import { ClassReviewStore } from '../monitoring/ClassReviewStore.js';
 import { CorrectionClassReview } from '../monitoring/CorrectionClassReview.js';
@@ -1269,6 +1270,7 @@ export class AgentServer {
   private failureAttributionEngine: FailureAttributionEngine | null = null;
   private ciFailurePoller: CiFailurePoller | null = null;
   private revertDetector: RevertDetector | null = null;
+  private landedFixRecorder: LandedFixRecorder | null = null;
   private correctionLedger: CorrectionLedger | null = null;
   private classReviewStore: ClassReviewStore | null = null;
   private correctionClassReview: CorrectionClassReview | null = null;
@@ -5826,6 +5828,17 @@ export class AgentServer {
           });
         }
 
+        // Ingestion source: a record for every landed fix. On wherever the
+        // failure ledger is on (sources.landedFix: false switches it off):
+        // read-only git, opens resolved records only, started post-listen,
+        // stopped on shutdown.
+        if (sources?.landedFix !== false && this.failureLedger && projectDir) {
+          this.landedFixRecorder = new LandedFixRecorder({
+            ledger: this.failureLedger,
+            cwd: projectDir,
+          });
+        }
+
         // Sources whose CONFIG FLAGS exist but whose IMPLEMENTATIONS have not
         // shipped yet are silent no-ops — turning them on creates a false sense
         // of coverage. Surface that boundary loudly at boot so the operator
@@ -5850,6 +5863,7 @@ export class AgentServer {
       this.failureAttributionEngine = null;
       this.ciFailurePoller = null;
       this.revertDetector = null;
+      this.landedFixRecorder = null;
     }
 
     // Shared correction ledger: serious-failure forensics are default-on;
@@ -10963,6 +10977,14 @@ export class AgentServer {
             console.warn('[instar] revert-detector start failed:', err);
           }
         }
+        // Ingestion source: a record for every landed fix.
+        if (this.landedFixRecorder) {
+          try {
+            this.landedFixRecorder.start();
+          } catch (err) {
+            console.warn('[instar] landed-fix-recorder start failed:', err);
+          }
+        }
 
         resolve();
       });
@@ -11435,6 +11457,14 @@ export class AgentServer {
         // best-effort
       }
       this.revertDetector = null;
+    }
+    // Stop the landed-fix recorder.
+    if (this.landedFixRecorder) {
+      try {
+        this.landedFixRecorder.stop();
+      } catch { // @silent-fallback-ok: best-effort stop at shutdown; the timer is unref'd and the process is exiting
+      }
+      this.landedFixRecorder = null;
     }
     if (this.usageLedgerTimer) { clearInterval(this.usageLedgerTimer); this.usageLedgerTimer = null; }
     try { this.identityCheckLog?.flushAll(); } catch { /* @silent-fallback-ok: at worst the last 15 minutes of confirmations read as unconfirmed */ }

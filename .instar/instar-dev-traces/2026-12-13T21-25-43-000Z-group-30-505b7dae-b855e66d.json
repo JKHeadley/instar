@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "slug": "group-30-505b7dae",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-13T21:25:43.000Z",
+  "artifactPath": "upgrades/side-effects/group-30-505b7dae.md",
+  "sideEffectsPath": "upgrades/side-effects/group-30-505b7dae.md",
+  "artifactSha256": "237fbd3957fa2934aa9d42014039d330684e3e111aeea673985a00cbe2f0677e",
+  "coveredFiles": [
+    "package.json",
+    "scripts/install-cli-entry.mjs",
+    "src/cli.ts",
+    "src/cliEntry.ts",
+    "src/commands/postUpdateMigrateCommand.ts",
+    "src/commands/slack-cli.ts",
+    "src/core/types.ts",
+    "src/data/awareness/landed-fix-records.md",
+    "src/monitoring/CiFailurePoller.ts",
+    "src/monitoring/FailureLedger.ts",
+    "src/monitoring/LandedFixRecorder.ts",
+    "src/server/AgentServer.ts",
+    "tests/e2e/migrate-defers-child-process.test.ts",
+    "tests/helpers/verificationDiagnosticsFixture.ts",
+    "tests/integration/failure-learning-real-source-tree.test.ts",
+    "tests/integration/local-verify-failure-diagnostics.test.ts",
+    "tests/unit/CiFailurePoller.test.ts",
+    "tests/unit/LandedFixRecorder.test.ts",
+    "tests/unit/failure-learning-sources-wiring.test.ts",
+    "tests/unit/localVerify/orchestrator.test.ts",
+    "tests/unit/postUpdateMigrateCommand.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Group 30 tree: four separately reviewed changes on 505b7dae (car N monitoring, two test-only, one CLI entry and build step), each retaining its own record and review.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "carried from all four members: car N scans read-only git on the six-hour revert-detector cadence and writes only failure-log records, closing only its own CI refusal records; nothing it writes triggers it again; the two test members start nothing; CMT-3964 starts no action, the plain updater migrate form does one write and returns, and the full migration still runs at server start as before."
+  }
+}
