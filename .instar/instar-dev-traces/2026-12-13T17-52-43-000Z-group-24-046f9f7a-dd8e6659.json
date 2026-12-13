@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "group-24-046f9f7a",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-13T17:52:43.000Z",
+  "artifactPath": "upgrades/side-effects/group-24-046f9f7a.md",
+  "sideEffectsPath": "upgrades/side-effects/group-24-046f9f7a.md",
+  "artifactSha256": "ce1de3d1818e7e0bb3136fff76065f6080791f47c535f4bd29e700a79110bedd",
+  "coveredFiles": [
+    "docs/audits/unlanded-work-census-2026-12-13.md",
+    "tests/integration/telegram-origin-detector-health.test.ts",
+    "tests/unit/localVerify/failureEvidence-scrub-fault.test.ts",
+    "tests/unit/scripts/pre-push-direct.test.ts",
+    "tests/unit/telegram-origin/adapter-authored-format.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Combined Group 24 tree: five separately reviewed members on 046f9f7a, each retaining its own records and reviews.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "carried from the members: adapter-format-recovery-pass-retry, test only, a bounded retry inside one test; detector-health-short-canary-start, test only, a shorter test-only start wait; pre-push-direct-tests, test only, synthetic commands in a temp fixture; local-verify-failure-evidence-scrub-fault, a unit test in memory with a spy restored in finally; the unlanded-work census is documentation only. No member adds a self-triggered action."
+  }
+}

@@ -32,7 +32,13 @@ describe('direct adapter authored representation', () => {
     const waitMs = Math.max(0, nextAt! - Date.now() + 10);
     expect(waitMs).toBeLessThanOrEqual(31_000);
     if (waitMs) await delay(waitMs);
-    expect(await h.runtime.recoverHeld()).toMatchObject({ recovered: 1 });
+    // One recovery pass may skip the held reply without touching it (processed 0): a reservation refused while
+    // the store's write lock is busy, or a pass already running, leaves the reply for the next pass, exactly as in
+    // production. Repeat only that skip, polling for about 10 s; a pass that processed the reply and failed to
+    // send still fails below, and the assertions still require exactly one network send.
+    let pass = await h.runtime.recoverHeld();
+    for (const until = Date.now() + 10_000; pass.processed === 0 && pass.recovered === 0 && Date.now() < until; pass = await h.runtime.recoverHeld()) await delay(100);
+    expect(pass).toMatchObject({ recovered: 1 });
     expect(h.network).toHaveBeenCalledOnce();
     const wire = JSON.parse(h.network.mock.calls[0][1].body as string);
     expect(wire.parse_mode).toBe('HTML');

@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "adapter-format-recovery-pass-retry",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-13T16:22:29.000Z",
+  "artifactPath": "upgrades/side-effects/adapter-format-recovery-pass-retry.md",
+  "sideEffectsPath": "upgrades/side-effects/adapter-format-recovery-pass-retry.md",
+  "artifactSha256": "b1b06f59ae8a642f23efce7da039898776300e0aeb5922bf50d451d56cf6e947",
+  "coveredFiles": [
+    "tests/unit/telegram-origin/adapter-authored-format.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test only, no shipped source changes: the recovery pass is repeated, polling about 10 s, only while a pass skipped the held reply untouched; exactly-once and format assertions unchanged.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "test only; the bounded retry runs inside one test and adds no self-triggered action"
+  }
+}
