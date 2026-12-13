@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "retry-file-evidence",
+  "sessionId": "fafe34f4-3694-4933-bc3d-285bcba4ff61",
+  "timestamp": "2026-12-08T23:25:11.965Z",
+  "artifactPath": "upgrades/side-effects/retry-file-evidence.md",
+  "artifactSha256": "491cfaa4680276403813c4cb8d32e23e2b976e41b4f949b3e84ed585e40138aa",
+  "specPath": "docs/specs/local-verify-import-related-rerun.md",
+  "coveredFiles": [
+    "docs/specs/local-verify-import-related-rerun.eli16.md",
+    "docs/specs/local-verify-import-related-rerun.md",
+    "src/localVerify/laneReport.ts",
+    "src/localVerify/orchestrator.ts",
+    "src/localVerify/peer.ts",
+    "tests/unit/localVerify/orchestrator.test.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts",
+    "upgrades/next/retry-file-evidence.md",
+    "upgrades/side-effects/retry-file-evidence.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Widens the evidence the Local Verify import-related re-run accepts to file-level main evidence (Chief ruling fb699b1b); three by-name solo passes stay required; deterministic, no new authority, rollback by a live switch.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

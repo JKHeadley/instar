@@ -39,3 +39,5 @@ Everything ships in one small change: the switch, the warnings, the owed record,
 Nothing new: the Chief of Staff already ruled yes on 4 December at 20:50, based on the owner's own messages. This overview records what that yes covers.
 
 **A repair after review (5 December).** A reviewer found one hole: when a commit had no trace at all, warn mode let it through without checking its specs for promises of "later work" that nobody is tracking. That check is supposed to keep refusing even in warn mode. It now reads every spec in the commit in that case, so an untracked promise is still refused.
+
+**A change on 8 December.** That untracked-promise check now warns instead of refusing, in every mode. On 8 December it cost a commit a whole extra round over one phrase, and it protects against none of the five real harms the owner named that day. Real promises are recorded as dated commitments, so the warning is enough.

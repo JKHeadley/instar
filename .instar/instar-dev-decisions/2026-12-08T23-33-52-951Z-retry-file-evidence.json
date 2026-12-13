@@ -1,0 +1,114 @@
+{
+  "ts": "2026-12-08T23:33:52.951Z",
+  "slug": "retry-file-evidence",
+  "headCommit": "fd22ba178da66bf7316694a4b6a077cac7a65337",
+  "suggestedTier": 1,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 28,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/laneReport.ts",
+      "src/localVerify/orchestrator.ts",
+      "src/localVerify/peer.ts"
+    ],
+    "addedLines": 18,
+    "deletedLines": 10
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Widens the evidence the Local Verify import-related re-run accepts to file-level main evidence (Chief ruling fb699b1b); three by-name solo passes stay required; deterministic, no new authority, rollback by a live switch.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-08T23-25-11-965Z-retry-file-evidence-5e4ca2ac.json",
+      "hash": "980173442aa7fa5762af21667877ec570e04d3e3",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/retry-file-evidence.md",
+      "hash": "4b4002c1d651ade3a37c0b8c5f286d15c8bc2433",
+      "stagedHash": "4b4002c1d651ade3a37c0b8c5f286d15c8bc2433"
+    },
+    "spec": {
+      "path": "docs/specs/local-verify-import-related-rerun.md",
+      "hash": "98f0d45a34128b01a519b3e3ed585d68bfe78c9f",
+      "stagedHash": "98f0d45a34128b01a519b3e3ed585d68bfe78c9f",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/local-verify-import-related-rerun-convergence.md",
+        "stagedHash": "85a2c4403d5ad324783c3ef6ec1d5ec1567e58da"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 117
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 623
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 153
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 111
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 38
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 543
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 56
+      },
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 148
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 274
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/laneReport.ts",
+        "added": 13,
+        "deleted": 6,
+        "baseBlob": "14895b482c82a0ac6c200a31692163f1156ebe74",
+        "stagedBlob": "952391a1186b509df1c7e3f53a496abeb2200c6d"
+      },
+      {
+        "path": "src/localVerify/orchestrator.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "a098c153b173a75a5eeefa516139ca97e9d65744",
+        "stagedBlob": "84dd497ed0bfafacb55f505c08b9eefa40edc619"
+      },
+      {
+        "path": "src/localVerify/peer.ts",
+        "added": 4,
+        "deleted": 3,
+        "baseBlob": "939fe18e31c782c4e34c8e584012b66642edf36c",
+        "stagedBlob": "8756cbcff416f7b12a3acf2272aaf3126cca3f2d"
+      }
+    ]
+  }
+}

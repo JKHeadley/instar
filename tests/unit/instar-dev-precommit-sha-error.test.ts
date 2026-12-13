@@ -205,13 +205,13 @@ describe('instar-dev pre-commit — artifact sha-mismatch error message', () => 
     execFileSync('git', ['add', 'docs/specs/later-work.md'], { cwd: sandbox });
   }
 
-  it('paperwork warn mode still refuses an untracked later-work marker in a staged spec when the trace is missing', async () => {
+  it('paperwork warn mode warns about an untracked later-work marker in a staged spec when the trace is missing', async () => {
     const home = tmpHome();
     stageSrcWithoutTrace();
     stageSpecText('The retry handling is deferred to a later change.');
     const result = await runHook(paperworkEnv(home, 'warn'), sandbox);
     const out = result.stderr + result.stdout;
-    expect(result.status).not.toBe(0);
+    expect(result.status).toBe(0);
     expect(out).toContain('Spec docs/specs/later-work.md contains 1 orphan deferral mention(s)');
   });
 

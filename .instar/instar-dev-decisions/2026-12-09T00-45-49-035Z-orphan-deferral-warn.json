@@ -1,0 +1,100 @@
+{
+  "ts": "2026-12-09T00:45:49.035Z",
+  "slug": "orphan-deferral-warn",
+  "headCommit": "fd22ba178da66bf7316694a4b6a077cac7a65337",
+  "suggestedTier": 1,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 38,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/instar-dev-precommit.js",
+      "skills/instar-dev/SKILL.md"
+    ],
+    "addedLines": 11,
+    "deletedLines": 27
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Commit-hook step 7.5 refusal becomes a warning (Chief b743adc4, WARN ff68d4e6 over a reviewer objection); detector, tracked-marker rule and override unchanged; local hook only; revert is one commit.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T00-41-27-078Z-orphan-deferral-warn-3c8a644b.json",
+      "hash": "876c18920849a76c1803117c0572a7c8613a8331",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/orphan-deferral-warn.md",
+      "hash": "8b8eb9063d54532214e500b30315636919d3144e",
+      "stagedHash": "8b8eb9063d54532214e500b30315636919d3144e"
+    },
+    "spec": {
+      "path": "docs/specs/paperwork-warn-switch.md",
+      "hash": "766912aedba4a7719bc0d3f78ec7f4454bd4aa7b",
+      "stagedHash": "766912aedba4a7719bc0d3f78ec7f4454bd4aa7b",
+      "staged": true,
+      "convergenceReport": null
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 45
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 307
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 64
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 90
+      },
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 114
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 52
+      },
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 51
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 702
+      }
+    },
+    "secondPassStatus": "required-not-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/instar-dev-precommit.js",
+        "added": 10,
+        "deleted": 26,
+        "baseBlob": "60d6772711df71f3e7e7e14bf1f756e382955ff7",
+        "stagedBlob": "8c2a75a56a8d8b8d869f1812db25f29a394e2f66"
+      },
+      {
+        "path": "skills/instar-dev/SKILL.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "51618aa8a9d876f785db23c2e64b8a37ebe9b607",
+        "stagedBlob": "544572da3682f70d9706a066e78a2bf3380bb7ea"
+      }
+    ]
+  }
+}

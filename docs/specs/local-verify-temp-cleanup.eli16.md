@@ -1,0 +1,9 @@
+# Making temporary-folder cleanup visible
+
+Local Verify creates private temporary folders for each run and each test lane. After the tests finish, it tries to remove those folders. If removal fails today, the verifier ignores the error. The test result can still be correct, but the leftover folder is invisible in the run log, so nobody knows why disk use is growing or which folder needs attention.
+
+This small repair keeps the current behavior of the test result. A cleanup problem will not turn a passing or failing test run into a different verdict. Instead, Local Verify writes one log entry for each folder it could not remove. The entry names the path and the error so the existing cleanup tools and the disk steward can identify the leftover. The change does not broaden which paths may be deleted, add a background deletion process, or change failed-run evidence retention. A test will force temporary-folder removal to fail and check both that the successful verdict stays successful and that the failure is logged.
+
+The cleanup folders are private to one verifier run. They are created beneath the machine's temporary directory and are removed through the existing SafeFs-backed seam. The new log entry is machine-local, like the verifier run log. It contains a temporary path and an error message, not test output or credentials. If removal succeeds, there is no new log entry. If removal fails, the folder remains for the existing bounded cleanup process to handle later; this change makes that situation visible instead of claiming cleanup succeeded.
+
+This is a correction to cleanup reporting, not a new cleanup authority. A folder that cannot be removed remains for a later, explicitly bounded cleanup action; this change does not delete it by a second path. Rollback is a one-file code revert. There is no persistent schema or user-facing screen change.
