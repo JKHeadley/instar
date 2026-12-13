@@ -336,8 +336,11 @@ export function buildLocalVerifyService(opts: LocalVerifyWiringOpts): LocalVerif
 
 /** The watcher surface the merge line drives (GreenPrAutoMerger.tick with a hand-off). */
 export interface MergeLineWatcher {
-  tick(opts: { handoff: { pr: number; head: string; expectedBaseSha?: string } }): Promise<{ acted: boolean; reason: string; detail?: string }>;
+  tick(opts: { handoff: { pr: number; head: string; expectedBaseSha?: string; proof?: 'current-base' | 'stacked' } }): Promise<{ acted: boolean; reason: string; detail?: string }>;
 }
+
+/** The hand-off outcome when the local floor was held only because GitHub's settings reads failed. */
+export const HANDOFF_SETTINGS_HELD = 'handoff-held:settings-unreadable';
 
 /** The status-loop surface the merge line reads before a hand-off. */
 export interface MergeLineStatusView {
@@ -347,6 +350,8 @@ export interface MergeLineStatusView {
   submit(headSha: string, trigger: string): Promise<void>;
   headState(headSha: string): string | null;
   postingLive(): boolean;
+  /** Why the configured local floor cannot vouch right now (`settings-unreadable`, …), or null. Absent ⇒ unknown. */
+  localHoldReason?(): string | null;
 }
 
 export interface MergeLineWiringOpts {
@@ -377,6 +382,26 @@ export function wireMergeLine(opts: MergeLineWiringOpts): { wired: boolean; reas
   opts.service.setMergeHandoff(async (record, context) => {
     if (!opts.enabled()) return { acted: false, reason: 'disabled' };
     const st = opts.status;
+    // Which proof the hand-off carries, named explicitly so the watcher labels its refusal right.
+    const proof: 'current-base' | 'stacked' | null = context.stackedTreeProof ? 'stacked' : context.expectedBaseSha ? 'current-base' : null;
+    // A current-main hold caused ONLY by unreadable GitHub settings is a transient read failure
+    // (kept for one retry); any other hold or status is a real policy answer. The hold reason is
+    // sampled before and after every asynchronous read (status pass, post, watcher), because the
+    // settings can recover while a read is awaited: a sample of `settings-unreadable` followed by
+    // a clear floor is still that transient failure. A last sample naming any OTHER hold (a policy
+    // hold), an unreadable reason, or a non-current-main proof is never treated as transient.
+    const holdSamples: Array<string | null> = [];
+    const sampleHold = (): void => {
+      if (proof !== 'current-base' || !st?.localHoldReason) return;
+      try { holdSamples.push(st.localHoldReason() ?? null); } catch { holdSamples.push('unknown'); } // @silent-fallback-ok: an unknown hold reason is not treated as transient
+    };
+    const settingsHeld = (): boolean => {
+      sampleHold();
+      if (holdSamples.length === 0) return false;
+      const last = holdSamples[holdSamples.length - 1];
+      return holdSamples.includes('settings-unreadable') && (last === 'settings-unreadable' || last === null);
+    };
+    sampleHold();
     if (st) {
       try {
         // A head the loop has not listed yet cannot be posted for: list first (the running pass, or one now), then post.
@@ -385,11 +410,20 @@ export function wireMergeLine(opts: MergeLineWiringOpts): { wired: boolean; reas
       } catch { /* @silent-fallback-ok: the read-back below decides; an unposted status means no hand-off, never a blind merge attempt */ }
       const state = st.headState(record.headSha);
       // Live posting: GitHub must hold `success` for the head, or the merge would be refused and burn a ladder attempt.
-      if (st.postingLive() && state !== 'success') return { acted: false, reason: `status-${state ?? 'absent'}` };
+      // Only a pending or absent status can be the settings hold; a posted failure or error is a real answer.
+      if (st.postingLive() && state !== 'success') {
+        const transient = (state === 'pending' || state === null) && settingsHeld();
+        return { acted: false, reason: transient ? HANDOFF_SETTINGS_HELD : `status-${state ?? 'absent'}` };
+      }
     }
-    return watcher.tick({ handoff: { pr: record.pr, head: record.headSha,
-      ...(context.stackedTreeProof ? { expectedBaseSha: context.stackedTreeProof.expectedBaseSha }
-        : context.expectedBaseSha ? { expectedBaseSha: context.expectedBaseSha } : {}) } });
+    sampleHold();
+    const r = await watcher.tick({ handoff: { pr: record.pr, head: record.headSha,
+      ...(context.stackedTreeProof ? { expectedBaseSha: context.stackedTreeProof.expectedBaseSha, proof: 'stacked' as const }
+        : context.expectedBaseSha ? { expectedBaseSha: context.expectedBaseSha, proof: 'current-base' as const } : {}) } });
+    // The watcher fell back to the actions floor (before or while awaiting its reads) because the settings were unreadable.
+    // Every other watcher answer (review, policy, absent PR, moved base) passes through unchanged.
+    if (!r.acted && r.reason === 'floor-actions' && settingsHeld()) return { ...r, reason: HANDOFF_SETTINGS_HELD };
+    return r;
   }, { enabled: opts.enabled });
   return { wired: true, reason: null };
 }

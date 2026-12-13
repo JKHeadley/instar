@@ -154,6 +154,29 @@ export interface LocalVerifyHook {
   postStatuses?(): boolean;
 }
 
+/**
+ * An exact merge hand-off target. `proof` names the base proof the caller carries
+ * (`current-base`: the record was verified on live main; `stacked`: a stacked-tree proof),
+ * so a failed read is labeled for the proof actually held. Absent ⇒ stacked labels (legacy).
+ */
+export interface HandoffTarget { pr: number; head: string; expectedBaseSha?: string; proof?: 'current-base' | 'stacked' }
+
+/**
+ * Pure: why a current-main hand-off is refused after its exact reads, or null. A thrown PR
+ * read never reaches here (`handoff-read-failed`). `null` target = GitHub answered the PR is
+ * absent or not an eligible open PR to main (verified, not transient). A row for another PR or
+ * without a valid head is malformed (transient). An unreadable main is not a moved main.
+ */
+export function currentBaseHandoffRefusal(target: PrSummary | null, pr: number, expectedBaseSha: string,
+  actualMainSha: string | null | undefined): string | null {
+  if (!target) return 'current-base-pr-absent';
+  if (target.number !== pr || typeof target.headRefOid !== 'string' || !/^[0-9a-f]{40}$/i.test(target.headRefOid)) return 'current-base-pr-unreadable';
+  if (target.baseRefName !== 'main') return 'current-base-pr-not-main';
+  if (!actualMainSha || !/^[0-9a-f]{40}$/i.test(actualMainSha)) return 'current-base-main-unreadable';
+  if (actualMainSha !== expectedBaseSha) return 'current-base-moved';
+  return null;
+}
+
 /** The arguments a merge attempt is launched with. */
 export interface MergeAttempt {
   pr: number;
@@ -772,7 +795,7 @@ export class GreenPrAutoMerger extends EventEmitter {
    * busy-skip breaker and requests no verifies. It retries only an unknown
    * mergeability read for the same head before candidate evaluation.
    */
-  async tick(opts: { manual?: boolean; handoff?: { pr: number; head: string; expectedBaseSha?: string } } = {}): Promise<{ acted: boolean; reason: string; detail?: string }> {
+  async tick(opts: { manual?: boolean; handoff?: HandoffTarget } = {}): Promise<{ acted: boolean; reason: string; detail?: string }> {
     const discovery: { candidates?: PrSummary[]; leaseCurrent?: () => boolean } = {};
     const result = await this.runTick(opts, (candidates, leaseCurrent) => {
       discovery.candidates = candidates;
@@ -785,7 +808,7 @@ export class GreenPrAutoMerger extends EventEmitter {
   }
 
   private async runTick(
-    opts: { manual?: boolean; handoff?: { pr: number; head: string; expectedBaseSha?: string } },
+    opts: { manual?: boolean; handoff?: HandoffTarget },
     onDiscovery: (candidates: PrSummary[], leaseCurrent: () => boolean) => void,
   ): Promise<{ acted: boolean; reason: string; detail?: string }> {
     this.tickCount += 1;
@@ -892,6 +915,7 @@ export class GreenPrAutoMerger extends EventEmitter {
     try {
       if (opts.handoff && this.deps.refetchHandoffPr) {
         const { pr, head, expectedBaseSha } = opts.handoff;
+        const currentBase = !!expectedBaseSha && opts.handoff.proof === 'current-base';
         if (!leaseCurrent()) return { acted: false, reason: 'not-lease-holder' };
         let target = await this.deps.refetchHandoffPr(pr);
         for (const backoffMs of [250, 750]) {
@@ -901,8 +925,29 @@ export class GreenPrAutoMerger extends EventEmitter {
           target = await this.deps.refetchHandoffPr(pr);
         }
         if (!leaseCurrent()) return { acted: false, reason: 'not-lease-holder' };
-        const actualMainSha = expectedBaseSha ? await this.deps.readMainHead?.() : undefined;
-        if (expectedBaseSha && (!target || target.baseRefName !== 'main' || !actualMainSha || actualMainSha !== expectedBaseSha)) {
+        let actualMainSha: string | null | undefined;
+        if (currentBase) {
+          // A current-main proof names each failed read on its own (never "stacked"), and a
+          // thrown main read is an unreadable main, not a failed PR read.
+          try { actualMainSha = (await this.deps.readMainHead?.()) ?? null; } catch { actualMainSha = null; } // @silent-fallback-ok: an unreadable live main refuses this hand-off as current-base-main-unreadable
+          if (!leaseCurrent()) return { acted: false, reason: 'not-lease-holder' };
+          const refusal = currentBaseHandoffRefusal(target, pr, expectedBaseSha!, actualMainSha);
+          if (refusal) {
+            this.deps.audit({ kind: 'green-pr-automerge', event: 'current-base-handoff-refused', pr, reason: refusal,
+              expectedBaseSha, actualMainSha, prBaseRefOid: target?.baseRefOid ?? null });
+            this.deps.saveState(state);
+            return { acted: false, reason: refusal };
+          }
+          // The floor can change while the reads are awaited (a settings read failed meanwhile).
+          if (this.currentFloor() !== 'local') {
+            this.deps.audit({ kind: 'green-pr-automerge', event: 'handoff-skipped', pr, reason: 'floor-actions', during: 'handoff-read' });
+            this.deps.saveState(state);
+            return { acted: false, reason: 'floor-actions' };
+          }
+        } else if (expectedBaseSha) {
+          actualMainSha = await this.deps.readMainHead?.();
+        }
+        if (expectedBaseSha && !currentBase && (!target || target.baseRefName !== 'main' || !actualMainSha || actualMainSha !== expectedBaseSha)) {
           const reason = target && actualMainSha ? 'stacked-base-moved' : 'stacked-base-unreadable';
           this.deps.audit({ kind: 'green-pr-automerge', event: 'stacked-handoff-refused', pr, reason,
             expectedBaseSha, actualMainSha: actualMainSha ?? null, prBaseRefOid: target?.baseRefOid ?? null });
@@ -985,7 +1030,7 @@ export class GreenPrAutoMerger extends EventEmitter {
       this.deps.audit({ kind: 'green-pr-automerge', event: 'handoff', pr: target.number, head: target.headRefOid });
       let r: ActResult = { acted: false, outcome: null };
       try {
-        r = await this.act(target, state, floor, h.expectedBaseSha);
+        r = await this.act(target, state, floor, h.expectedBaseSha, h.proof);
         this.deps.saveState(state);
       } finally {
         r.settle?.(); // only an attempt THIS call spawned has a settle: released after the save
@@ -1280,7 +1325,8 @@ export class GreenPrAutoMerger extends EventEmitter {
    * One merge attempt for `target`. `acted` = a real, intended terminal action (merged or
    * armed), `outcome` = the classified result or the skip reason (the hand-off's answer).
    */
-  private async act(target: PrSummary, state: GreenPrState, floor: 'local' | 'actions' = 'actions', expectedBaseSha?: string): Promise<ActResult> {
+  private async act(target: PrSummary, state: GreenPrState, floor: 'local' | 'actions' = 'actions', expectedBaseSha?: string,
+    proof?: HandoffTarget['proof']): Promise<ActResult> {
     const skip = (outcome: string): ActResult => ({ acted: false, outcome });
     // fix-classification §2: a rate limit is the account's, so no PR is attempted until the reset.
     if (state.rateLimitedUntil && this.deps.now() < state.rateLimitedUntil) return skip('deferred:rate-limited');
@@ -1316,7 +1362,16 @@ export class GreenPrAutoMerger extends EventEmitter {
     }
 
     // Re-fetch hold/state immediately before acting (R3 residual window bound).
-    const live = await this.deps.refetchPr(target.number);
+    let live: Awaited<ReturnType<GreenPrAutoMergerDeps['refetchPr']>>;
+    try {
+      live = await this.deps.refetchPr(target.number);
+    } catch (e) {
+      // A current-main hand-off names a thrown pre-attempt PR read as the transient read failure it is.
+      if (proof !== 'current-base') throw e;
+      this.deps.audit({ kind: 'green-pr-automerge', event: 'current-base-handoff-refused', pr: target.number, reason: 'handoff-read-failed', stage: 'pre-act',
+        detail: String((e as Error)?.message).slice(0, 200) });
+      return skip('handoff-read-failed');
+    }
     if (!live) { this.deps.audit({ kind: 'green-pr-automerge', event: 'skipped:vanished', pr: target.number }); return skip('skipped:vanished'); }
     if (live.state !== 'OPEN') { const o = live.state === 'MERGED' ? 'merged-by-other' : 'closed-by-other'; this.recordOutcome(state, target, o); return skip(o); }
     if (live.isDraft || holdReasonOf({ isDraft: live.isDraft, title: live.title, labels: live.labels })) {
@@ -1345,6 +1400,14 @@ export class GreenPrAutoMerger extends EventEmitter {
       try { actualMainSha = await this.deps.readMainHead?.() ?? null; } catch { /* @silent-fallback-ok: unreadable live main refuses a proof-bearing handoff */ }
       const baseMatches = live.baseRefName === 'main' && actualMainSha === expectedBaseSha;
       const mainHealthy = this.localVerify?.mainHealth() === 'healthy';
+      if (proof === 'current-base' && !baseMatches) {
+        // Still before any merge attempt: an unreadable main stays distinct from a moved one.
+        const reason = live.baseRefName !== 'main' ? 'current-base-pr-not-main'
+          : actualMainSha === null || !/^[0-9a-f]{40}$/i.test(actualMainSha) ? 'current-base-main-unreadable' : 'current-base-moved';
+        this.deps.audit({ kind: 'green-pr-automerge', event: 'current-base-handoff-refused', pr: target.number,
+          reason, expectedBaseSha, actualMainSha, prBaseRefOid: live.baseRefOid ?? null, stage: 'pre-act' });
+        return skip(reason);
+      }
       if (!baseMatches || !mainHealthy) {
         this.deps.audit({ kind: 'green-pr-automerge', event: 'stacked-handoff-refused', pr: target.number,
           reason: !baseMatches ? 'stacked-base-moved' : 'main-not-healthy', expectedBaseSha, actualMainSha, prBaseRefOid: live.baseRefOid ?? null });

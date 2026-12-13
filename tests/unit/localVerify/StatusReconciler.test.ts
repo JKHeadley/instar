@@ -748,3 +748,69 @@ describe('StatusReconciler — a settings-unreadable hold names the failed read 
     expect(held).not.toHaveProperty('why');
   });
 });
+
+// current-base-read-retry (#4661, 12 Dec 2026): the production wake for a green kept after a
+// transient hand-off read failure. Only a successful reconciliation with readable settings, no
+// local-floor hold and a success status wakes it, with the time its reads began.
+describe('StatusReconciler — wakes a kept hand-off retry only on a successful reconciliation', () => {
+  const withWake = (s: ReturnType<typeof setup>) => {
+    const wakes: Array<{ head: string; at: number }> = [];
+    (s.rec as unknown as { service: Record<string, unknown> }).service.onStatusReconciled = (head: string, at: number) => { wakes.push({ head, at }); };
+    return wakes;
+  };
+
+  it('a pass that reads success with readable settings wakes the head, stamped with when its reads began', async () => {
+    const s = setup();
+    const wakes = withWake(s);
+    s.st.prs = [pr({ rollup: [lvStatus('SUCCESS')] })];
+    const started = s.st.t;
+    await s.rec.pass(); await s.rec.drain();
+    expect(wakes).toEqual([{ head: sha('a'), at: started }]);
+    expect(s.rec.localHoldReason()).toBeNull();
+  });
+
+  it('unreadable settings (a held local floor) wake nothing, and name the hold for the merge line', async () => {
+    const s = setup();
+    const wakes = withWake(s);
+    s.st.bypass = null; // the ruleset-bypass read failed
+    s.st.prs = [pr({ rollup: [lvStatus('SUCCESS')] })];
+    await s.rec.pass(); await s.rec.drain();
+    expect(wakes).toEqual([]);
+    expect(s.rec.localHoldReason()).toBe('settings-unreadable');
+    // Settings recover: the next pass wakes it.
+    s.st.bypass = 'never';
+    s.st.t += 82_000;
+    await s.rec.pass(); await s.rec.drain();
+    expect(wakes.map((w) => w.head)).toContain(sha('a'));
+  });
+
+  it('a success this server just posted wakes the head (no wait for the next pass)', async () => {
+    const s = setup();
+    const wakes = withWake(s);
+    s.st.prs = [pr({ rollup: [lvStatus('PENDING')] })];
+    await s.rec.pass(); await s.rec.drain();
+    expect(s.posts.map((p) => p.state)).toEqual(['success']);
+    expect(wakes.length).toBeGreaterThanOrEqual(1);
+    expect(new Set(wakes.map((w) => w.head))).toEqual(new Set([sha('a')]));
+  });
+
+  it('a pending status, a standby, or a disabled verifier wake nothing', async () => {
+    const red = setup();
+    const redWakes = withWake(red);
+    red.st.records = new Map([[`7:${sha('a')}`, record({ outcome: 'failure' })]]);
+    red.st.prs = [pr({ rollup: [lvStatus('FAILURE')] })];
+    await red.rec.pass(); await red.rec.drain();
+    expect(redWakes).toEqual([]);
+    const standby = setup();
+    const standbyWakes = withWake(standby);
+    standby.st.holds = false;
+    standby.st.prs = [pr({ rollup: [lvStatus('SUCCESS')] })];
+    await standby.rec.pass(); await standby.rec.drain();
+    expect(standbyWakes).toEqual([]);
+    const off = setup({ enabled: false });
+    const offWakes = withWake(off);
+    off.st.prs = [pr({ rollup: [lvStatus('SUCCESS')] })];
+    await off.rec.pass(); await off.rec.drain();
+    expect(offWakes).toEqual([]);
+  });
+});

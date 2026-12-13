@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { wireMergeLine, type MergeLineStatusView, type MergeLineWatcher } from '../../../src/localVerify/localVerifyWiring.js';
+import { HANDOFF_SETTINGS_HELD, wireMergeLine, type MergeLineStatusView, type MergeLineWatcher } from '../../../src/localVerify/localVerifyWiring.js';
 import type { LocalVerifyService, MergeHandoff } from '../../../src/localVerify/LocalVerifyService.js';
 import type { LocalVerifyRecord } from '../../../src/localVerify/record.js';
 
@@ -26,7 +26,7 @@ function fakeService(): { service: LocalVerifyService; handoff: () => MergeHando
 }
 
 function watcher() {
-  const calls: Array<{ pr: number; head: string; expectedBaseSha?: string }> = [];
+  const calls: Array<{ pr: number; head: string; expectedBaseSha?: string; proof?: 'current-base' | 'stacked' }> = [];
   const w: MergeLineWatcher = { tick: async ({ handoff }) => { calls.push(handoff); return { acted: true, reason: 'merged' }; } };
   return { w, calls };
 }
@@ -119,6 +119,117 @@ describe('wireMergeLine', () => {
     const expectedBaseSha = sha('c');
     await f.handoff()!(rec(), { baseIsCurrentMain: true, currentMainHead: expectedBaseSha,
       stackedTreeProof: { expectedBaseSha, testedBaseSha: sha('b'), testedTree: sha('d'), prospectiveTree: sha('d'), potentialMergeCommitSha: sha('e') } });
-    expect(w.calls).toEqual([{ pr: 7, head: sha('a'), expectedBaseSha }]);
+    expect(w.calls).toEqual([{ pr: 7, head: sha('a'), expectedBaseSha, proof: 'stacked' }]);
+  });
+
+  // current-base-read-retry (#4661, 12 Dec 2026): the proof kind is named explicitly, and a hold
+  // caused only by unreadable GitHub settings is a transient read failure, never a policy answer.
+  it('names a current-main proof as current-base for the watcher', async () => {
+    const f = fakeService();
+    const w = watcher();
+    wireMergeLine({ service: f.service, watcher: w.w, status: null, enabled: () => true });
+    await f.handoff()!(rec(), { baseIsCurrentMain: true, currentMainHead: sha('b'), expectedBaseSha: sha('b') });
+    expect(w.calls).toEqual([{ pr: 7, head: sha('a'), expectedBaseSha: sha('b'), proof: 'current-base' }]);
+  });
+
+  it('a pending status held only by unreadable settings is handoff-held:settings-unreadable on a current-main proof; any other hold stays status-pending', async () => {
+    for (const [hold, ctx, expected] of [
+      ['settings-unreadable', { expectedBaseSha: sha('b') }, HANDOFF_SETTINGS_HELD],
+      ['awaiting-edit-a', { expectedBaseSha: sha('b') }, 'status-pending'],
+      ['settings-unreadable', {}, 'status-pending'],
+      [null, { expectedBaseSha: sha('b') }, 'status-pending'],
+    ] as const) {
+      const f = fakeService();
+      const w = watcher();
+      const s = status({ state: 'pending' });
+      s.st.localHoldReason = () => hold;
+      wireMergeLine({ service: f.service, watcher: w.w, status: s.st, enabled: () => true });
+      expect(await f.handoff()!(rec(), { baseIsCurrentMain: true, currentMainHead: sha('b'), ...ctx })).toEqual({ acted: false, reason: expected });
+      expect(w.calls).toHaveLength(0);
+    }
+  });
+
+  it('the watcher falling back to the actions floor is settings-held only while the settings are unreadable', async () => {
+    for (const [hold, expected] of [['settings-unreadable', HANDOFF_SETTINGS_HELD], ['verifier-disabled', 'floor-actions']] as const) {
+      const f = fakeService();
+      const s = status();
+      s.st.localHoldReason = () => hold;
+      const w: MergeLineWatcher = { tick: async () => ({ acted: false, reason: 'floor-actions' }) };
+      wireMergeLine({ service: f.service, watcher: w, status: s.st, enabled: () => true });
+      expect(await f.handoff()!(rec(), { baseIsCurrentMain: true, currentMainHead: sha('b'), expectedBaseSha: sha('b') })).toEqual({ acted: false, reason: expected });
+    }
+  });
+
+  it('an unreadable hold reason is never treated as transient', async () => {
+    const f = fakeService();
+    const s = status({ state: 'pending' });
+    s.st.localHoldReason = () => { throw new Error('boom'); };
+    wireMergeLine({ service: f.service, watcher: watcher().w, status: s.st, enabled: () => true });
+    expect(await f.handoff()!(rec(), { baseIsCurrentMain: true, currentMainHead: sha('b'), expectedBaseSha: sha('b') })).toEqual({ acted: false, reason: 'status-pending' });
+  });
+  // r1 (Chief f86afa3e): the settings hold is sampled before and after every asynchronous read,
+  // because GitHub's settings can recover while the status pass, the post or the watcher is awaited.
+  describe('settings hold sampled around the asynchronous reads (r1)', () => {
+    const cur = { baseIsCurrentMain: true, currentMainHead: sha('b'), expectedBaseSha: sha('b') } as const;
+    const sequence = (reasons: Array<string | null>) => { let i = 0; return () => reasons[Math.min(i++, reasons.length - 1)]; };
+
+    it('settings recover while the status post is awaited: still the transient settings hold (kept for the retry)', async () => {
+      const f = fakeService();
+      const w = watcher();
+      const s = status({ state: 'pending' });
+      let recovered = false;
+      s.st.localHoldReason = () => (recovered ? null : 'settings-unreadable');
+      const submit = s.st.submit;
+      s.st.submit = async (h, t) => { await submit(h, t); recovered = true; };
+      wireMergeLine({ service: f.service, watcher: w.w, status: s.st, enabled: () => true });
+      expect(await f.handoff()!(rec(), cur)).toEqual({ acted: false, reason: HANDOFF_SETTINGS_HELD });
+      expect(w.calls).toHaveLength(0);
+    });
+
+    it('settings recover while the watcher is awaited: floor-actions is still the transient settings hold', async () => {
+      const f = fakeService();
+      const s = status();
+      let recovered = false;
+      s.st.localHoldReason = () => (recovered ? null : 'settings-unreadable');
+      const w: MergeLineWatcher = { tick: async () => { recovered = true; return { acted: false, reason: 'floor-actions' }; } };
+      wireMergeLine({ service: f.service, watcher: w, status: s.st, enabled: () => true });
+      expect(await f.handoff()!(rec(), cur)).toEqual({ acted: false, reason: HANDOFF_SETTINGS_HELD });
+    });
+
+    it('a policy hold after the await is permanent, even if the settings were unreadable before', async () => {
+      const f = fakeService();
+      const s = status({ state: 'pending' });
+      s.st.localHoldReason = sequence(['settings-unreadable', 'awaiting-edit-a']);
+      wireMergeLine({ service: f.service, watcher: watcher().w, status: s.st, enabled: () => true });
+      expect(await f.handoff()!(rec(), cur)).toEqual({ acted: false, reason: 'status-pending' });
+    });
+
+    it('a posted failure is a real answer while the settings are unreadable', async () => {
+      const f = fakeService();
+      const s = status({ state: 'failure' });
+      s.st.localHoldReason = () => 'settings-unreadable';
+      wireMergeLine({ service: f.service, watcher: watcher().w, status: s.st, enabled: () => true });
+      expect(await f.handoff()!(rec(), cur)).toEqual({ acted: false, reason: 'status-failure' });
+    });
+
+    it('review and policy refusals from the watcher pass through unchanged while the settings are unreadable', async () => {
+      for (const reason of ['refused:code-owner-review', 'handoff-not-eligible:held', 'current-base-pr-absent']) {
+        const f = fakeService();
+        const s = status();
+        s.st.localHoldReason = () => 'settings-unreadable';
+        const w: MergeLineWatcher = { tick: async () => ({ acted: false, reason }) };
+        wireMergeLine({ service: f.service, watcher: w, status: s.st, enabled: () => true });
+        expect(await f.handoff()!(rec(), cur)).toEqual({ acted: false, reason });
+      }
+    });
+
+    it('settings that were never unreadable leave floor-actions as it is (no bypass of the floor)', async () => {
+      const f = fakeService();
+      const s = status();
+      s.st.localHoldReason = sequence([null, 'verifier-disabled']);
+      const w: MergeLineWatcher = { tick: async () => ({ acted: false, reason: 'floor-actions' }) };
+      wireMergeLine({ service: f.service, watcher: w, status: s.st, enabled: () => true });
+      expect(await f.handoff()!(rec(), cur)).toEqual({ acted: false, reason: 'floor-actions' });
+    });
   });
 });

@@ -4258,6 +4258,8 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
     failProspectiveRead?: boolean;
     moveBaseAfterProspectiveRead?: boolean;
     handoff?: (rec: LocalVerifyRecord, ctx: unknown) => Promise<MergeHandoffResult>;
+    /** Wait for these exact audit events instead of the shared hand-off/decline terminal list. */
+    awaitEvents?: string[];
   } = {}) {
     const testedBase = sha('b');
     const currentBase = sha('e');
@@ -4321,7 +4323,16 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
     if (over.staleCacheAgeMs) s.advance(over.staleCacheAgeMs);
     await s.finish(0, ok(greenHandoffRecord({ pr: 1, headSha: sourceHead, baseSha: testedBase, mergeTree: testedMergeTree })));
     await s.svc.settle();
-    await flushMergeProof(s);
+    if (over.awaitEvents) {
+      const logPath = path.join(s.stateDir, 'logs', 'local-verify.jsonl');
+      await vi.waitFor(() => {
+        expect(fs.existsSync(logPath)).toBe(true);
+        for (const event of over.awaitEvents!) expect(auditLines(s)).toContainEqual(expect.objectContaining({ event }));
+      });
+      await s.flush();
+    } else {
+      await flushMergeProof(s);
+    }
     return { ...s, captured, testedBase, currentBase, sourceHead, baseTree, testedMergeTree, setRemoteBase: (base: string | null) => { remoteBase = base; } };
   }
 
@@ -4447,12 +4458,10 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
   });
 
   it.each([
-    { name: 'remote base read fails', options: { remoteAfterRead: null }, expectsFreshRun: true },
     { name: 'the PR head has moved', options: { viewHeadAfterRun: sha('c') }, expectsFreshRun: true },
     { name: 'the PR base does not match the fresh remote base', options: { viewBaseAfterRun: sha('c') }, expectsFreshRun: true },
     { name: 'the first PR is red and its tested base never landed', options: { remoteAfterRead: sha('7'), viewBaseAfterRun: sha('7'), currentTree: sha('c'), prospectiveTree: sha('c') }, expectsFreshRun: true },
     { name: 'the prospective tree cannot be read', options: { failProspectiveRead: true }, expectsFreshRun: true },
-    { name: 'the merge hold opens during tree proof', options: { holdOpensDuringProof: true }, expectsFreshRun: true },
     { name: 'main turns red during tree proof', options: { mainTurnsRedDuringProof: true }, expectsFreshRun: false },
     { name: 'an open merge hold exists', options: { openHoldBeforeHandoff: true }, expectsFreshRun: true },
   ])('does not stack when $name', async ({ options, expectsFreshRun }) => {
@@ -4464,6 +4473,65 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
       if (expectsFreshRun) {
         expect(s.spawned.length + s.svc.snapshot().queue.length).toBeGreaterThanOrEqual(2);
       }
+    } finally { s.svc.shutdown(); }
+  });
+
+  // A replacement hold (PR 99) that opens during prospective proof means this hand-off lost
+  // ownership (r3, screen 908): it reports hold-lost with action none and leaves PR 99's hold,
+  // with its exact head, in place. No hand-off, retry, stale repair, new run or queue entry.
+  const expectReplacementHoldSurvives = (s: Awaited<ReturnType<typeof stackedCandidate>>) => {
+    const lines = auditLines(s);
+    expect(lines.filter((l) => l.event === 'merge-handoff-ownership-lost'))
+      .toEqual([expect.objectContaining({ pr: 1, headSha: s.sourceHead, recordedBase: s.testedBase, why: 'hold-lost', action: 'none' })]);
+    expect(s.svc.mergeLine().hold).toMatchObject({ pr: 99, headSha: sha('f') });
+    expect(s.captured).toHaveLength(0);
+    for (const no of ['merge-handoff', 'merge-handoff-retry-scheduled', 'merge-handoff-stale-base',
+      'merge-handoff-stale-base-reverify', 'merge-handoff-stacked-tree-declined']) {
+      expect(lines.filter((l) => l.event === no)).toEqual([]);
+    }
+    expect(s.spawned).toHaveLength(1);
+    expect(s.svc.snapshot().queue).toHaveLength(0);
+  };
+
+  it('reports ownership loss and takes no action when a replacement merge hold opens during tree proof', async () => {
+    const s = await stackedCandidate({ holdOpensDuringProof: true, awaitEvents: ['merge-handoff-ownership-lost'] });
+    try {
+      expectReplacementHoldSurvives(s);
+    } finally { s.svc.shutdown(); }
+  });
+
+  // An unreadable authoritative main is NOT a proven stale base (r2, screen 908): the first read
+  // fails, so the green is kept for one read retry; nothing is handed off, repaired or re-run.
+  it('keeps the green for one read retry when the first authoritative main read fails, then recovers once', async () => {
+    const s = await stackedCandidate({ remoteAfterRead: null,
+      awaitEvents: ['merge-handoff-main-base-unreadable', 'merge-handoff-retry-scheduled'] });
+    try {
+      const lines = auditLines(s);
+      expect(lines.filter((l) => l.event === 'merge-handoff-main-base-unreadable'))
+        .toEqual([expect.objectContaining({ pr: 1, headSha: s.sourceHead, recordedBase: s.testedBase, stage: 'first-read' })]);
+      expect(lines.filter((l) => l.event === 'merge-handoff-retry-scheduled'))
+        .toEqual([expect.objectContaining({ pr: 1, reason: 'current-base-main-unreadable', waitFor: 'status-reconciled', maxAttempts: 1 })]);
+      expect(s.captured).toHaveLength(0);
+      for (const no of ['merge-handoff', 'merge-handoff-stale-base', 'merge-handoff-stale-base-reverify', 'merge-handoff-stacked-tree-declined', 'merge-handoff-ownership-lost']) {
+        expect(lines.filter((l) => l.event === no)).toEqual([]);
+      }
+      expect(s.spawned).toHaveLength(1);
+      expect(s.svc.snapshot().queue).toHaveLength(0);
+      expect(s.svc.mergeLine().hold).toBeNull();
+      // Real reconciliation of the head (reads began after the failure) re-offers it exactly once.
+      s.advance(1_000);
+      s.svc.onStatusReconciled(s.sourceHead, s.now());
+      await vi.waitFor(() => expect(s.captured).toHaveLength(1));
+      await vi.waitFor(() => expect(auditLines(s)).toContainEqual(expect.objectContaining({ event: 'merge-handoff-result', pr: 1 })));
+      expect(auditLines(s).filter((l) => l.event === 'merge-handoff-retry-ready'))
+        .toEqual([expect.objectContaining({ pr: 1, reason: 'current-base-main-unreadable', trigger: 'status-reconciled' })]);
+      s.advance(1_000);
+      s.svc.onStatusReconciled(s.sourceHead, s.now());
+      await s.flush();
+      expect(s.captured).toHaveLength(1);
+      expect(s.spawned).toHaveLength(1);
+      expect(s.svc.snapshot().queue).toHaveLength(0);
+      expect(auditLines(s).filter((l) => l.event === 'merge-handoff-stale-base-reverify')).toEqual([]);
     } finally { s.svc.shutdown(); }
   });
 
@@ -4500,11 +4568,9 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
   });
 
   it('rechecks an open hold after reading the prospective tree and before invoking the merge watcher', async () => {
-    const s = await stackedCandidate({ holdOpensDuringProof: true });
+    const s = await stackedCandidate({ holdOpensDuringProof: true, awaitEvents: ['merge-handoff-ownership-lost'] });
     try {
-      expect(s.captured).toHaveLength(0);
-      expect(auditLines(s).some((line) => line.event === 'merge-handoff-stacked-tree-declined'
-        || line.event === 'merge-handoff-stale-base' || line.event === 'merge-handoff-skipped')).toBe(true);
+      expectReplacementHoldSurvives(s);
     } finally { s.svc.shutdown(); }
   });
 

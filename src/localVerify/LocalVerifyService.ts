@@ -100,6 +100,7 @@ import { MainRedNotice, type LineNotice } from './mainRedNotice.js';
 import { FirstPartGroups } from './firstPartTrial.js';
 import { FirstPartReport, observation, redMainEpisode, type FirstPartEvidence, type ObservationDetail } from './firstPartReport.js';
 import { PLANNED_GAP_DEFERRED_EVENT, type AdmissionDecision, type AdmissionQuery } from './PlannedGapStore.js';
+import { HandoffReadRetryStore, LEFT_FOR_WATCHER, isRetryableHandoffReadFailure, type PendingHandoffReadRetry } from './handoffReadRetry.js';
 
 /** A verify peer's fit for a full verify (resource-aware placement §4). */
 export interface PeerFit {
@@ -1401,6 +1402,16 @@ export class LocalVerifyService {
   private readonly transientHandoffRetried = new Set<string>();
   private readonly transientHandoffReady = new Set<string>();
   private readonly strandedStatusKeys = new Set<string>();
+  /**
+   * Current-main greens whose hand-off failed on a read before any merge attempt, waiting for
+   * the next successful status reconciliation of their head (handoffReadRetry.ts). They share
+   * `transientHandoffRetried`: one extra attempt per PR/head across every transient cause.
+   */
+  private readonly handoffReadRetry = new HandoffReadRetryStore<LocalVerifyRecord>({
+    now: () => this.now(),
+    setTimer: (f, ms) => { if (this.seams.setTimer) this.seams.setTimer(f, ms); else setTimeout(f, ms).unref?.(); },
+    audit: (e) => this.audit(e),
+  });
   /** A PR entry re-reading its base head right before it starts (pump starts nothing meanwhile). */
   private starting: QueueEntry | null = null;
   private mainMovedAt: number | null = null;
@@ -1930,13 +1941,20 @@ export class LocalVerifyService {
   }
 
   /** The merge line's state: wired or not, the live switch, the open hold, and the hand-off counters (`merged` counts acted hand-offs). */
-  mergeLine(): { wired: boolean; enabled: boolean; hold: { pr: number; headSha: string; since: string } | null; handoffs: number; merged: number; lastOutcome: string | null; lastPr: number | null } {
+  mergeLine(): { wired: boolean; enabled: boolean; hold: { pr: number; headSha: string; since: string } | null; handoffs: number; merged: number; lastOutcome: string | null; lastPr: number | null;
+    readRetries: ReturnType<HandoffReadRetryStore<LocalVerifyRecord>['list']>;
+    readRetryEnded: ReturnType<HandoffReadRetryStore<LocalVerifyRecord>['ended']> } {
     const h = this.mergeHold;
     return {
       wired: this.mergeHandoff !== null,
       enabled: this.mergeHandoff !== null && this.mergeLineOn(),
       hold: h ? { pr: h.pr, headSha: h.headSha, since: new Date(h.since).toISOString() } : null,
       ...this.mergeLineStats,
+      // Greens kept for one retry after a transient read failure, with why and until when.
+      readRetries: this.handoffReadRetry.list(),
+      // How kept greens ended without a retry (expired, evicted, invalidated, exhausted): each one is
+      // left to the ordinary watcher, which can only see it once watcher paging is complete.
+      readRetryEnded: this.handoffReadRetry.ended(),
     };
   }
 
@@ -7011,6 +7029,7 @@ export class LocalVerifyService {
     }
     if (needsMainBaseProof) {
       const key = `${record.pr}:${record.headSha}`;
+      this.handoffReadRetry.supersedePr(record.pr, 'fresh-offer');
       const existing = this.stackedCandidatesByLandingKey.get(key);
       if (!requireCurrentBase && existing && this.now() - existing.preparedAt < MERGE_LINE.handoffMaxMs) {
         this.startMergeHandoff(record, existing, currentMainHead);
@@ -7022,6 +7041,10 @@ export class LocalVerifyService {
       const leaseAtHandoff = this.leaseState();
       this.writeMergeHold('handoff');
       void this.prepareMainBaseHandoff(record, hold, requireCurrentBase).then((prepared) => {
+        // Ownership is sampled here, after preparation's final await and before acting on its
+        // answer: a lost hold, lease (holder or epoch) or service wins over every main answer.
+        const lostNow = this.handoffOwnershipLost(hold, leaseAtHandoff.epoch, leaseAtHandoff.holder);
+        if (lostNow && !(prepared && 'ownershipLost' in prepared)) prepared = { ownershipLost: lostNow };
         if (prepared && 'unhealthyMain' in prepared && this.mergeHold === hold) {
           this.mergeHold = null;
           this.clearMergeHold();
@@ -7039,7 +7062,28 @@ export class LocalVerifyService {
           this.pump();
           return;
         }
-        if (!prepared || 'unhealthyMain' in prepared || this.mergeHold !== hold) {
+        if (prepared && 'unreadableMain' in prepared && this.mergeHold === hold) {
+          // A failed live-main read proves nothing about the base: release the hold and keep
+          // the green for one retry instead of requesting a new verification.
+          this.mergeHold = null;
+          this.clearMergeHold();
+          this.audit({ event: 'merge-handoff-main-base-unreadable', pr: record.pr, headSha: record.headSha,
+            recordedBase: record.baseSha, stage: prepared.unreadableMain });
+          this.armHandoffReadRetry(record, record.baseSha, 'current-base-main-unreadable', requireCurrentBase || prepared.unreadableMain === 'stability-read', hold.since);
+          this.pump();
+          return;
+        }
+        if (prepared && 'ownershipLost' in prepared) {
+          // The hold, the lease or the service went away while main was read. Nothing about main is
+          // proven: no fresh verification, no read retry, and only this hand-off's own hold is released
+          // (another owner's hold is never cleared). The ordinary watcher still sees the green.
+          if (this.mergeHold === hold) { this.mergeHold = null; this.clearMergeHold(); }
+          this.audit({ event: 'merge-handoff-ownership-lost', pr: record.pr, headSha: record.headSha,
+            recordedBase: record.baseSha, why: prepared.ownershipLost, action: 'none' });
+          this.pump();
+          return;
+        }
+        if (!prepared || 'unhealthyMain' in prepared || 'unreadableMain' in prepared || this.mergeHold !== hold) {
           if (this.mergeHold === hold) { this.mergeHold = null; this.clearMergeHold(); }
           this.audit({ event: 'merge-handoff-stale-base', pr: record.pr, headSha: record.headSha,
             recordedBase: record.baseSha, currentMainHead, action: 'fresh-verify-requested',
@@ -7066,9 +7110,11 @@ export class LocalVerifyService {
         }
       }).catch((error) => {
         // @silent-fallback-ok: proof-read errors release the hold and queue a fresh full verification.
+        const lostOnError = this.handoffOwnershipLost(hold, leaseAtHandoff.epoch, leaseAtHandoff.holder);
         if (this.mergeHold === hold) { this.mergeHold = null; this.clearMergeHold(); }
         this.audit({ event: 'merge-handoff-stacked-tree-declined', pr: record.pr, headSha: record.headSha,
-          reason: 'proof-read-error', detail: String(error).slice(0, 160) });
+          reason: 'proof-read-error', detail: String(error).slice(0, 160), ...(lostOnError ? { ownershipLost: lostOnError } : {}) });
+        if (lostOnError) { this.pump(); return; } // a stale owner never requests a repair
         this.requestFreshStaleBase(record, currentMainHead);
         this.pump();
       });
@@ -7084,27 +7130,52 @@ export class LocalVerifyService {
     this.startMergeHandoff(record, null, currentMainHead, hold);
   }
 
+  /**
+   * Whether this hand-off still owns the merge line: the service is running, `hold` is still the
+   * current merge hold, and the lease is held by the same holder at the same epoch it was proven
+   * under. Callers sample it after their final await, immediately before acting.
+   */
+  private handoffOwnershipLost(hold: { pr: number; headSha: string; since: number },
+    epoch: number | null, holder: string | null): 'stopping' | 'hold-lost' | 'lease-lost' | null {
+    if (this.stopped) return 'stopping';
+    if (this.mergeHold !== hold) return 'hold-lost';
+    const live = this.leaseState();
+    return !live.holds || live.epoch !== epoch || live.holder !== holder ? 'lease-lost' : null;
+  }
+
   private async prepareMainBaseHandoff(record: LocalVerifyRecord, hold: { pr: number; headSha: string; since: number },
     requireCurrentBase: boolean): Promise<
     { currentBaseProof: CurrentMainBaseProof } | { stackedCandidate: StackedMergeCandidate }
-    | { unhealthyMain: MainHealthSnapshot['state'] } | null> {
+    | { unhealthyMain: MainHealthSnapshot['state'] } | { unreadableMain: 'first-read' | 'stability-read' }
+    | { ownershipLost: 'stopping' | 'hold-lost' | 'lease-lost' } | null> {
     if (!this.seams.baseHead || record.baseRefName !== 'main' || record.outcome !== 'success'
       || record.pr < 1 || !isValidSha(record.baseSha) || !isValidSha(record.headSha)) return null;
     const lease = this.leaseState();
-    if (this.stopped || this.mergeHold !== hold || !lease.holds) return null;
+    // Ownership lost (stop, hold, lease) proves nothing about main: never a stale-base repair.
+    const lost = (): { ownershipLost: 'stopping' | 'hold-lost' | 'lease-lost' } | null => {
+      const why = this.handoffOwnershipLost(hold, lease.epoch, lease.holder);
+      return why ? { ownershipLost: why } : null;
+    };
+    const lostAtStart = lost();
+    if (lostAtStart) return lostAtStart;
     const healthBefore = this.health.snapshot();
     const wasUnhealthy = healthBefore.state !== 'healthy' || healthBefore.redHead !== null;
-    const freshBase = await this.seams.baseHead('main').catch(() => null); // @silent-fallback-ok: an unreadable authoritative base refuses hand-off and requests a full verification.
-    if (!freshBase || !isValidSha(freshBase)) return null;
+    const freshBase = await this.seams.baseHead('main').catch(() => null); // @silent-fallback-ok: an unreadable authoritative base refuses this hand-off and keeps the green for one read retry.
+    // Sampled after the read, before any answer: lost ownership wins over an unreadable,
+    // unchanged or moved first read (a stale owner never asks for a repair).
+    const lostAfterFirst = lost();
+    if (lostAfterFirst) return lostAfterFirst;
+    if (!freshBase || !isValidSha(freshBase)) return { unreadableMain: 'first-read' };
     if (freshBase !== record.baseSha) {
       if (wasUnhealthy || requireCurrentBase) return null;
       const stackedCandidate = await this.prepareStackedMergeCandidate(record, hold);
-      return stackedCandidate ? { stackedCandidate } : null;
+      return lost() ?? (stackedCandidate ? { stackedCandidate } : null);
     }
-    const stableBase = await this.seams.baseHead('main').catch(() => null); // @silent-fallback-ok: a failed second read cannot establish a stable current-base proof.
-    const afterLease = this.leaseState();
-    if (stableBase !== freshBase || this.mergeHold !== hold || this.stopped || !afterLease.holds
-      || afterLease.epoch !== lease.epoch || afterLease.holder !== lease.holder) return null;
+    const stableBase = await this.seams.baseHead('main').catch(() => null); // @silent-fallback-ok: a failed second read cannot establish a stable current-base proof; it is kept for one read retry.
+    const lostAfter = lost();
+    if (lostAfter) return lostAfter;
+    if (stableBase === null || !isValidSha(stableBase)) return { unreadableMain: 'stability-read' };
+    if (stableBase !== freshBase) return null; // a proven moved main: the stale-base repair
     const healthAfter = this.health.snapshot();
     if (wasUnhealthy || healthAfter.state !== 'healthy' || healthAfter.redHead !== null) {
       return { unhealthyMain: wasUnhealthy ? healthBefore.state : healthAfter.state };
@@ -7992,7 +8063,7 @@ export class LocalVerifyService {
         }
       }
       if (!acted && currentBaseProof && outcome !== 'timeout'
-        && (outcome === 'refused:main-base-moved' || outcome === 'refused:main-base-unreadable')) {
+        && (outcome === 'refused:main-base-moved' || outcome === 'current-base-moved')) {
         this.audit({ event: 'merge-handoff-current-base-declined', pr: record.pr, headSha: record.headSha,
           reason: outcome, expectedBaseSha: currentBaseProof.expectedBaseSha });
         this.requestFreshStaleBase(record, this.mainObs.head);
@@ -8032,6 +8103,11 @@ export class LocalVerifyService {
         this.strandedGreens.delete(record.pr);
         if (this.strandedStatusKeys.delete(`${record.pr}:${record.headSha}`)) this.writeStrandedKeys();
         this.transientHandoffReady.delete(`${record.pr}:${record.headSha}`);
+        // A current-main hand-off that failed on a read before any merge attempt keeps its
+        // green for one retry on the next successful status reconciliation (never a new verify).
+        if (!acted && currentBaseProof && isRetryableHandoffReadFailure(outcome)) {
+          this.armHandoffReadRetry(record, currentBaseProof.expectedBaseSha, outcome, true, hold.since);
+        }
       }
       this.reofferStranded();
       this.pump();
@@ -8041,22 +8117,35 @@ export class LocalVerifyService {
     Promise.resolve()
       .then(async () => {
         if (stackedCandidate) {
-          const live = this.leaseState();
-          const fresh = await this.seams.baseHead?.('main').catch(() => null) ?? null;
+          const fresh = await this.seams.baseHead?.('main').catch(() => null) ?? null; // @silent-fallback-ok: an unreadable main refuses the stacked shortcut (stacked policy below)
+          // Ownership is sampled after the read, immediately before acting: a stale owner neither
+          // merges nor asks for the stacked repair (stacked-ownership-lost).
+          if (this.handoffOwnershipLost(hold, stackedCandidate.leaseEpoch, stackedCandidate.leaseHolder)) {
+            return { acted: false, reason: 'stacked-ownership-lost' };
+          }
           const valid = this.stackedCandidatesByLandingKey.get(`${record.pr}:${record.headSha}`) === stackedCandidate
             && stackedCandidate.generation === this.mainCreditGeneration
-            && live.holds && live.epoch === stackedCandidate.leaseEpoch && live.holder === stackedCandidate.leaseHolder
             && this.health.isHealthy() && this.health.snapshot().redHead === null
             && fresh === stackedCandidate.expectedBaseSha;
           if (!valid) return { acted: false, reason: 'refused:stacked-base-moved' };
         }
         if (currentBaseProof) {
-          const live = this.leaseState();
-          const fresh = await this.seams.baseHead?.('main').catch(() => null) ?? null;
-          const valid = currentBaseProof.generation === this.mainCreditGeneration && live.holds
-            && live.epoch === currentBaseProof.leaseEpoch && live.holder === currentBaseProof.leaseHolder
-            && this.health.isHealthy() && this.health.snapshot().redHead === null && fresh === currentBaseProof.expectedBaseSha;
-          if (!valid) return { acted: false, reason: 'refused:main-base-moved' };
+          const fresh = await this.seams.baseHead?.('main').catch(() => null) ?? null; // @silent-fallback-ok: an unreadable main refuses this attempt and is kept for one read retry below
+          // Ownership is sampled after the read, immediately before acting (stop, hold, lease holder
+          // or epoch): nothing about main is proven, so neither a fresh verification nor a read
+          // retry follows, and lost ownership wins over an unreadable, unchanged or moved main.
+          if (this.handoffOwnershipLost(hold, currentBaseProof.leaseEpoch, currentBaseProof.leaseHolder)) {
+            return { acted: false, reason: 'current-base-ownership-lost' };
+          }
+          const pinsHold = currentBaseProof.generation === this.mainCreditGeneration
+            && this.health.isHealthy() && this.health.snapshot().redHead === null;
+          // An unreadable main is not a moved main: it never asks for a new verification.
+          if (fresh === null || !isValidSha(fresh)) return { acted: false, reason: 'current-base-main-unreadable' };
+          // Only a proven changed main asks for a fresh verification (the stale-base repair).
+          if (fresh !== currentBaseProof.expectedBaseSha) return { acted: false, reason: 'refused:main-base-moved' };
+          // Same main, but its health or credit generation changed since the proof: not a moved base.
+          // Kept for the one budgeted retry, which waits for a healthy main and proves everything again.
+          if (!pinsHold) return { acted: false, reason: 'current-base-pins-changed' };
         }
         return fn(record, { baseIsCurrentMain, currentMainHead: stackedCandidate?.expectedBaseSha ?? currentBaseProof?.expectedBaseSha ?? currentMainHead,
           ...(currentBaseProof ? { expectedBaseSha: currentBaseProof.expectedBaseSha } : {}),
@@ -8091,6 +8180,84 @@ export class LocalVerifyService {
       this.offerMerge(record, true);
       return;
     }
+  }
+
+  /**
+   * Keep a current-main green whose hand-off failed on a read before any merge attempt, for ONE
+   * retry woken by the next successful status reconciliation of its head. The per-head transient
+   * budget is shared with the CI-context retry: a head that already used it is not kept (the
+   * ordinary watcher can still find it). Never requests a new verification.
+   */
+  private armHandoffReadRetry(record: LocalVerifyRecord, expectedBaseSha: string, reason: string,
+    requireCurrentBase: boolean, handoffStartedAt: number): void {
+    const key = `${record.pr}:${record.headSha}`;
+    if (this.transientHandoffRetried.has(key)) {
+      this.handoffReadRetry.noteExhausted(record.pr, record.headSha, reason);
+      this.audit({ event: 'merge-handoff-retry-exhausted', pr: record.pr, headSha: record.headSha, reason, attempts: 1, ...LEFT_FOR_WATCHER });
+      return;
+    }
+    const lease = this.leaseState();
+    if (this.stopped || this.cfg.peerOnly || !lease.holds) {
+      this.audit({ event: 'merge-handoff-read-retry-not-armed', pr: record.pr, headSha: record.headSha, reason,
+        why: this.stopped ? 'stopping' : this.cfg.peerOnly ? 'peer-only' : 'lease-not-held' });
+      return;
+    }
+    // Arming spends the budget now: an entry that later expires, is evicted or is invalidated has
+    // still used it, so nothing ever turns an ended entry into a second, unbudgeted attempt.
+    this.transientHandoffRetried.add(key);
+    const p = this.handoffReadRetry.arm({ key, pr: record.pr, headSha: record.headSha, record, reason, expectedBaseSha,
+      requireCurrentBase, handoffStartedAt, leaseEpoch: lease.epoch ?? null, leaseHolder: lease.holder ?? null });
+    this.audit({ event: 'merge-handoff-retry-scheduled', pr: record.pr, headSha: record.headSha, reason, maxAttempts: 1,
+      waitFor: 'status-reconciled', expectedBaseSha, expiresAt: new Date(p.expiresAt).toISOString(), budgetSpent: true,
+      sinceHandoffMs: p.armedAt - handoffStartedAt });
+  }
+
+  /**
+   * The status loop finished a successful reconciliation of `headSha` with GitHub's settings
+   * readable, no local-floor hold, and a success status for the head. `passStartedAt` is when
+   * that pass's reads began: only a green kept before then is woken (a pass that read before
+   * the failure proves nothing). Level-triggered: every such pass wakes it, so a recovery that
+   * raced the failure waits one pass at most. No-op when nothing is kept.
+   */
+  onStatusReconciled(headSha: string, passStartedAt: number): void {
+    if (this.handoffReadRetry.size === 0) return;
+    for (const p of this.handoffReadRetry.due(headSha, passStartedAt)) this.fireHandoffReadRetry(p);
+  }
+
+  private fireHandoffReadRetry(p: PendingHandoffReadRetry<LocalVerifyRecord>): void {
+    const record = p.record;
+    const lease = this.leaseState();
+    // Invalidated: the kept green can no longer be the one this machine hands off.
+    const invalid = this.stopped ? 'stopping'
+      : !lease.holds || (lease.epoch ?? null) !== p.leaseEpoch || (lease.holder ?? null) !== p.leaseHolder ? 'lease-changed'
+        : this.getRecord(record.pr, record.headSha, record.baseRefName) !== record
+          || [...this.index.values()].some((r) => r.pr === record.pr && r !== record && Date.parse(r.finishedAt) > Date.parse(record.finishedAt)) ? 'superseded'
+          : record.verifierVersion !== this.cfg.verifierVersion || record.policyHash !== this.policyHash ? 'record-no-longer-valid'
+            : null;
+    if (invalid) { this.handoffReadRetry.invalidate(p, invalid); return; }
+    // Deferred: a normal gate is closed right now; the next successful pass wakes it again.
+    const defer = this.restoring ? 'restoring'
+      : !this.mergeHandoff || !this.mergeLineOn() ? 'merge-line-off'
+        : this.mergeHold ? 'hold-active'
+          : this.blockedBy || this.verifierHold ? 'queue-held'
+            : !this.health.isHealthy() || this.health.snapshot().redHead !== null ? 'main-not-healthy'
+              : this.operatorHeld(record.pr) ? 'operator-held'
+                : null;
+    // A verify running, starting or being dispatched is NOT a reason to wait: the ordinary hand-off
+    // (offerMerge on complete()) runs beside a running check too, and the merge hold it opens is what
+    // keeps the next start behind the merge. The running check is never cancelled or delayed by this.
+    if (defer) {
+      if (p.lastDeferReason !== defer) {
+        p.lastDeferReason = defer;
+        this.audit({ event: 'merge-handoff-read-retry-deferred', pr: record.pr, headSha: record.headSha, reason: p.reason, why: defer });
+      }
+      return;
+    }
+    if (!this.handoffReadRetry.take(p)) return; // another wake already took it
+    const now = this.now();
+    this.audit({ event: 'merge-handoff-retry-ready', pr: record.pr, headSha: record.headSha, reason: p.reason,
+      trigger: 'status-reconciled', waitedMs: now - p.armedAt, sinceHandoffMs: now - p.handoffStartedAt });
+    this.offerMerge(record, p.requireCurrentBase);
   }
 
   /** Re-offer the next stranded green (one hold at a time), only while main is healthy and it is still its PR's latest record. */

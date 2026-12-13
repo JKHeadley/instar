@@ -1,0 +1,117 @@
+{
+  "ts": "2026-12-13T12:01:25.609Z",
+  "slug": "group-16-099d82ea",
+  "headCommit": "099d82eac48d1938626e3975a9ea1b29d6d825e4",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 548,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/awareness/local-verify-handoff-read-retry.md",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/StatusReconciler.ts",
+      "src/localVerify/handoffReadRetry.ts",
+      "src/localVerify/localVerifyWiring.ts",
+      "src/monitoring/GreenPrAutoMerger.ts"
+    ],
+    "addedLines": 513,
+    "deletedLines": 35
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "carried from the member record: handoff-read-retry adds a bounded self-action, one re-offer per PR/head across causes, at most 16 waiting, each at most 10 minutes, triggered only by a lease-gated status pass."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Combined Group 16 tree: one separately reviewed member on main 099d82ea (Group 15 landed as #4665), retaining its own records and reviews.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-13T11-55-06-000Z-group-16-099d82ea-d1c9db2c.json",
+      "hash": "18492b024ea5c981a9c6c0f18d0dc56099e702c6",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-16-099d82ea.md",
+      "hash": "0f704b69f51414c22c78dceaf121b2331c4e523c",
+      "stagedHash": "0f704b69f51414c22c78dceaf121b2331c4e523c"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 30
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 68
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 610
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/awareness/local-verify-handoff-read-retry.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "7239306133444b166a7f64db72524d77699f1444"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 189,
+        "deleted": 22,
+        "baseBlob": "58b5e28be98c1374b981898ef42ed0842024bd93",
+        "stagedBlob": "586c1ed3ad15b4bc4df1258ddda908e896132dc9"
+      },
+      {
+        "path": "src/localVerify/StatusReconciler.ts",
+        "added": 25,
+        "deleted": 1,
+        "baseBlob": "f7fd4c61ba1dae5b0296f73c73fcebac7b89a078",
+        "stagedBlob": "add9869d51e9a8b4b1aa0c4a4b8b325ed5a16ac3"
+      },
+      {
+        "path": "src/localVerify/handoffReadRetry.ts",
+        "added": 186,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "b72165ae8abdc70e5f95743e260470a3586eec33"
+      },
+      {
+        "path": "src/localVerify/localVerifyWiring.ts",
+        "added": 39,
+        "deleted": 5,
+        "baseBlob": "cf884d416c765eefd64bea2c8895902ffda6c12f",
+        "stagedBlob": "2f1a2617414717038dc1784aef067887f512d135"
+      },
+      {
+        "path": "src/monitoring/GreenPrAutoMerger.ts",
+        "added": 70,
+        "deleted": 7,
+        "baseBlob": "d3776c3602347359ae9dfdaa50dfe7ff3ba1a71c",
+        "stagedBlob": "e4f0e919ebeb72238c352ad3ffe1e09a739670f8"
+      }
+    ]
+  }
+}

@@ -1,0 +1,186 @@
+/**
+ * One bounded retry for a current-main merge hand-off that failed on a READ before any
+ * merge attempt (current-base-read-retry, 13 Dec 2026).
+ *
+ * On 12 Dec #4661 was verified green on current main, the hand-off's live main read failed
+ * while GitHub's settings reads were failing too, and the watcher answered
+ * `stacked-base-unreadable` with nothing attempted. The green then waited for an ordinary
+ * watcher pass that could not see it. Settings recovered 82 seconds later.
+ *
+ * This store keeps such a green, releases nothing itself (the hand-off hold is already
+ * released by its owner), and is woken by the NEXT successful status reconciliation of that
+ * head (readable settings, no local-floor hold, success status). It is level-triggered: every
+ * successful pass whose reads started after the failure wakes it, so a recovery that races the
+ * failure only waits for the next pass, never forever. Concurrent wakes coalesce (the entry is
+ * removed before the re-offer). Memory and lifetime are bounded; expiry, eviction and
+ * invalidation are audited. In memory only: a restart drops every entry.
+ *
+ * Budget: ARMING spends the per-head transient budget (the service marks the head before it
+ * arms). An entry that later expires, is evicted or is invalidated has still spent it: no path
+ * routes an ended entry to a second, unbudgeted attempt. After the retry ends without a merge
+ * the green is "left for the watcher": the ordinary watcher pass is the only remaining path, and
+ * it can only find the green once its discovery pages through every open PR (complete watcher
+ * paging, a separate change). Every ending is counted on the read surface (`ended`) and audited
+ * with `budgetSpent: true` and `dependsOn: 'complete-watcher-paging'`.
+ *
+ * The store decides nothing about merging. The re-offer goes back through the service's
+ * normal hand-off (fresh current-base proof) and the watcher's every gate.
+ */
+
+export const HANDOFF_READ_RETRY = Object.freeze({
+  /** At most this many greens wait at once; the oldest is evicted (audited) beyond it. */
+  maxPending: 16,
+  /** A waiting green expires after the watcher's ordinary interval (10 minutes). */
+  lifetimeMs: 10 * 60_000,
+});
+
+/**
+ * Hand-off outcomes that are a transient READ failure before any merge attempt, on a
+ * current-main proof. Each is retried at most once (the per-head transient budget):
+ * - `handoff-read-failed`: the exact PR read threw or answered malformed JSON.
+ * - `current-base-pr-unreadable`: the PR read answered a malformed row.
+ * - `current-base-main-unreadable`: the live main read failed (watcher or service).
+ * - `handoff-held:settings-unreadable`: the local floor was held only because GitHub's
+ *   settings reads failed.
+ * - `current-base-pins-changed`: the pre-hand-off recheck read the SAME main, but main health
+ *   or the credit generation changed since the proof (not a moved base; the retry waits for a
+ *   healthy main and proves everything again).
+ * Ownership loss (`current-base-ownership-lost`: stop, hold or lease lost while main was read)
+ * is neither retried nor repaired: nothing about main was proven, and the hold may be another's.
+ * A verified absent or ineligible PR, a moved base, a policy hold, an ambiguous or
+ * post-spawn result and every refusal are NOT in this set.
+ */
+export const RETRYABLE_HANDOFF_READ_REASONS: ReadonlySet<string> = new Set([
+  'handoff-read-failed',
+  'current-base-pr-unreadable',
+  'current-base-main-unreadable',
+  'handoff-held:settings-unreadable',
+  'current-base-pins-changed',
+]);
+
+export function isRetryableHandoffReadFailure(outcome: string): boolean {
+  return RETRYABLE_HANDOFF_READ_REASONS.has(outcome);
+}
+
+export interface PendingHandoffReadRetry<R> {
+  key: string;
+  pr: number;
+  headSha: string;
+  record: R;
+  /** The failed read that armed it. */
+  reason: string;
+  /** The live main the green was proven on (the record's base). */
+  expectedBaseSha: string;
+  /** Whether the re-offer must prove current main (true once a current-base proof existed). */
+  requireCurrentBase: boolean;
+  /** When the hand-off that failed started (its hold), for the recovery-to-handoff timing. */
+  handoffStartedAt: number;
+  armedAt: number;
+  expiresAt: number;
+  leaseEpoch: number | null;
+  leaseHolder: string | null;
+  /** The last reason a wake deferred it (one audit per reason, not one per pass). */
+  lastDeferReason: string | null;
+}
+
+/** How a kept green ended without its retry being taken (the read surface's counters). */
+export type HandoffReadRetryEnding = 'expired' | 'evicted' | 'invalidated' | 'exhausted';
+
+/** Every ending leaves the green to the ordinary watcher, which needs complete paging to see it. */
+export const LEFT_FOR_WATCHER = Object.freeze({ outcome: 'left-for-watcher', dependsOn: 'complete-watcher-paging', budgetSpent: true });
+
+export interface HandoffReadRetrySeams {
+  now(): number;
+  setTimer(fn: () => void, ms: number): void;
+  audit(event: Record<string, unknown>): void;
+}
+
+export class HandoffReadRetryStore<R> {
+  private readonly pending = new Map<string, PendingHandoffReadRetry<R>>();
+  private readonly endedCounts: Record<HandoffReadRetryEnding, number> = { expired: 0, evicted: 0, invalidated: 0, exhausted: 0 };
+  private lastEnded: { pr: number; headSha: string; ending: HandoffReadRetryEnding; why: string; at: number } | null = null;
+
+  constructor(private readonly seams: HandoffReadRetrySeams) {}
+
+  get size(): number { return this.pending.size; }
+
+  /** Keep a green for one retry. Replaces an entry for the same key; evicts the oldest beyond the bound. */
+  arm(entry: Omit<PendingHandoffReadRetry<R>, 'armedAt' | 'expiresAt' | 'lastDeferReason'>): PendingHandoffReadRetry<R> {
+    const armedAt = this.seams.now();
+    const p: PendingHandoffReadRetry<R> = { ...entry, armedAt, expiresAt: armedAt + HANDOFF_READ_RETRY.lifetimeMs, lastDeferReason: null };
+    this.pending.delete(p.key);
+    this.pending.set(p.key, p);
+    while (this.pending.size > HANDOFF_READ_RETRY.maxPending) {
+      const oldest = this.pending.values().next().value as PendingHandoffReadRetry<R>;
+      this.drop(oldest, 'evicted', 'merge-handoff-read-retry-evicted', 'capacity');
+    }
+    this.seams.setTimer(() => {
+      if (this.pending.get(p.key) !== p) return;
+      this.drop(p, 'expired', 'merge-handoff-read-retry-expired', 'lifetime');
+    }, HANDOFF_READ_RETRY.lifetimeMs);
+    return p;
+  }
+
+  /** The entries a successful reconciliation of `headSha` may wake: armed no later than the pass's reads began. */
+  due(headSha: string, passStartedAt: number): PendingHandoffReadRetry<R>[] {
+    const now = this.seams.now();
+    const out: PendingHandoffReadRetry<R>[] = [];
+    for (const p of [...this.pending.values()]) {
+      if (now >= p.expiresAt) { this.drop(p, 'expired', 'merge-handoff-read-retry-expired', 'lifetime'); continue; }
+      if (p.headSha === headSha && p.armedAt <= passStartedAt) out.push(p);
+    }
+    return out;
+  }
+
+  /** Remove before a re-offer (coalesces concurrent wakes): true only for the caller that took it. */
+  take(p: PendingHandoffReadRetry<R>): boolean {
+    if (this.pending.get(p.key) !== p) return false;
+    this.pending.delete(p.key);
+    return true;
+  }
+
+  /** End an entry with an audited reason (invalidated, superseded, ...). */
+  invalidate(p: PendingHandoffReadRetry<R>, why: string): void {
+    if (this.pending.get(p.key) !== p) return;
+    this.drop(p, 'invalidated', 'merge-handoff-read-retry-invalidated', why);
+  }
+
+  /** End every entry for a PR (a newer record or a fresh offer supersedes it). */
+  supersedePr(pr: number, why: string): void {
+    for (const p of [...this.pending.values()]) if (p.pr === pr) this.drop(p, 'invalidated', 'merge-handoff-read-retry-invalidated', why);
+  }
+
+  /**
+   * Count a head whose budget was already spent when a retryable failure came (the service audits
+   * `merge-handoff-retry-exhausted`). Nothing is kept: the green is left for the watcher.
+   */
+  noteExhausted(pr: number, headSha: string, why: string): void {
+    this.endedCounts.exhausted++;
+    this.lastEnded = { pr, headSha, ending: 'exhausted', why, at: this.seams.now() };
+  }
+
+  /** How kept greens ended without a retry (since start), and the latest one, for GET /local-verify. */
+  ended(): { counts: Record<HandoffReadRetryEnding, number>; last: { pr: number; headSha: string; ending: HandoffReadRetryEnding; why: string; at: string } | null;
+    leftFor: 'ordinary-watcher'; dependsOn: 'complete-watcher-paging'; budgetSpent: true } {
+    const l = this.lastEnded;
+    return { counts: { ...this.endedCounts }, last: l ? { ...l, at: new Date(l.at).toISOString() } : null,
+      leftFor: 'ordinary-watcher', dependsOn: 'complete-watcher-paging', budgetSpent: true };
+  }
+
+  /** The read surface (GET /local-verify mergeLine.readRetries). */
+  list(): Array<{ pr: number; headSha: string; reason: string; armedAt: string; expiresAt: string; waitingFor: string; lastDeferReason: string | null }> {
+    return [...this.pending.values()].map((p) => ({
+      pr: p.pr, headSha: p.headSha, reason: p.reason,
+      armedAt: new Date(p.armedAt).toISOString(), expiresAt: new Date(p.expiresAt).toISOString(),
+      waitingFor: 'status-reconciled', lastDeferReason: p.lastDeferReason,
+    }));
+  }
+
+  private drop(p: PendingHandoffReadRetry<R>, ending: HandoffReadRetryEnding, event: string, why: string): void {
+    this.pending.delete(p.key);
+    this.endedCounts[ending]++;
+    this.lastEnded = { pr: p.pr, headSha: p.headSha, ending, why, at: this.seams.now() };
+    // The budget stays spent: an ended entry is never routed to a second attempt.
+    this.seams.audit({ event, pr: p.pr, headSha: p.headSha, reason: p.reason, why, waitedMs: this.seams.now() - p.armedAt, ...LEFT_FOR_WATCHER });
+  }
+}
