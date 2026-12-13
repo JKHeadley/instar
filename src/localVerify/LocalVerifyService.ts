@@ -80,6 +80,7 @@ import { holdingDecision, matchingLocalMainReceipt, keptHolding, noteDuration, r
 import type { MachineKeyLookup, MachineSignature, MachineSigner } from '../core/AppRecordSignatures.js';
 import type { MainRunEnd, MainRunObserver, MainRunStart } from './mainRunObserver.js';
 import { attemptRef, ATTEMPT_REF_RE, retireExclusion, treeVerdict } from './staleRunRetire.js';
+import { FailureRerunStore, failureRefOf, type FailureRerunRecord, type FailureRerunRefusal, type FailureRerunRequest } from './recordedFailureRerun.js';
 import type { BorrowedHttpAnswer, BorrowedRunSeam } from './mainRunObserver.js';
 import {
   PEER_LIMITS, cleanMarkerExtras, importRefusal, judgePeerAttempt, laneOfKey, markerCurrent, markerEpochDecision, noteFailure, noteSuccess, parsePeerMainRun, parsePeers, peerHealthy,
@@ -922,7 +923,8 @@ export interface MainRedHoldInfo {
 
 export type RequestResult =
   | { ok: true; status: 'queued' | 'already-queued' | 'in-flight'; position?: number; hold?: MainRedHoldInfo; /** Admitted over the cap by an operator front or release. */ operatorOverCap?: true }
-  | { ok: true; status: 'recorded'; record: LocalVerifyRecord }
+  /** A recorded failure also carries its `failureRef` and whether its one explicit rerun is spent (docs/specs/local-verify-recorded-failure-rerun.md). */
+  | { ok: true; status: 'recorded'; record: LocalVerifyRecord; failureRef?: string; failureRerun?: 'not-spent' | 'spent' }
   /** Stacked start: a green for this exact head is held provisionally until its base PR's merge is proven. */
   | { ok: true; status: 'stacked-pending' }
   /** `held`: the operator holds this change (queue controls). `overflow-full`: an operator admission found the queue and its overflow full. */
@@ -931,7 +933,9 @@ export type RequestResult =
      * the dependent is already queued or running as an ordinary verify; the base head does not contain live main. */
     | 'stack-invalid' | 'stack-nested' | 'stack-base-not-active' | 'stack-base-moved' | 'stack-state-unwritable' | 'stack-dependent-active' | 'stack-base-behind-main'
     /** The dependent head does not contain the base head, so its stacked run could never be credited. */
-    | 'stack-dependent-not-on-base' };
+    | 'stack-dependent-not-on-base'
+    /** Recorded-failure rerun only (never on an ordinary request): see FailureRerunRefusal. */
+    | 'head-moved' | 'failure-not-current' | 'rerun-spent' | 'state-unwritable' | 'lease-lost' };
 
 // ---- operator queue controls (spec local-verify-queue-controls.md) ----
 
@@ -949,6 +953,13 @@ export type OperatorReleaseResult =
 export type OperatorFrontResult =
   | { ok: true; pr: number; status: 'fronted' | 'admitted' | 'running' | 'held' | 'recorded'; order?: number; overCap?: true; /** Its place among the fronted changes: 1 = the next change to start. */ rank?: number; where?: 'here' | 'peer' }
   | { ok: false; code: OperatorRefusal | RequestRefusal | 'front-limit'; fronted?: Array<{ pr: number; reason: string; by: string; at: string | null }> };
+
+/** POST /local-verify/queue/rerun-failure (docs/specs/local-verify-recorded-failure-rerun.md). */
+export type FailureRerunResult =
+  | { ok: true; status: 'admitted' | 'already-admitted'; pr: number; headSha: string; failureRef: string; position?: number; admission: FailureRerunRecord }
+  /** Identical merge inputs were already verified green: that record answers, and nothing is spent. */
+  | { ok: true; status: 'recorded'; pr: number; headSha: string; record: LocalVerifyRecord }
+  | { ok: false; code: FailureRerunRefusal | 'already-running'; admission?: FailureRerunRecord };
 
 export type OperatorCancelRunResult =
   | { ok: true; pr: number; headSha: string; attemptRef: string; cancelled: true }
@@ -1292,6 +1303,8 @@ export class LocalVerifyService {
   private readonly execIndex = new Map<string, LocalVerifyRecord>();
   /** Bases a failed (pr, head, baseRef) record was already re-run against. */
   private readonly failureReruns = new Map<string, Set<string>>();
+  /** The one explicit same-head rerun of a recorded failure, spent durably per (repo, pr, head). */
+  private readonly failureRerunStore: FailureRerunStore;
   private idleWaiters: Array<() => void> = [];
   private readonly health: MainHealth;
   /** Main-head debounce state. */
@@ -1538,6 +1551,7 @@ export class LocalVerifyService {
     this.firstPartGroups = new FirstPartGroups(path.join(this.lvStateDir, 'first-part-groups.json'), this.now, (e) => this.audit(e), () => (seams.random ? seams.random() : Math.random()));
     this.firstPartReport = new FirstPartReport(this.cfg.stateDir, this.now, (e) => this.audit(e));
     this.operator = new OperatorQueueStore(path.join(this.lvStateDir, 'operator-queue.json'), this.now, (e) => this.audit(e));
+    this.failureRerunStore = new FailureRerunStore(this.lvStateDir, this.now);
   }
 
   async wireFailedFileDiagnosis(modeSetting: () => unknown, client: DiagnosisPeerClient): Promise<void> {
@@ -3219,7 +3233,10 @@ export class LocalVerifyService {
     keep.sort((a, b) => (a.writtenAt < b.writtenAt ? -1 : a.writtenAt > b.writtenAt ? 1 : 0));
     // A pending replay's red proof must survive journal compaction even when a later
     // infrastructure-error record superseded it in the latest-value index.
-    const essential = [...replayReds.values()];
+    // A recorded failure whose one rerun was spent keeps its line: the rerun is linked to it.
+    const rerunRefs = this.failureRerunStore.failureRefs();
+    const rerunFailures = rerunRefs.size === 0 ? [] : lines.filter((l) => l.record.outcome === 'failure' && l.record.kind !== 'main' && rerunRefs.has(failureRefOf(l.record)));
+    const essential = [...new Set([...replayReds.values(), ...rerunFailures])];
     const ordinary = keep.filter((l) => !essential.includes(l));
     const ordinaryRoom = Math.max(0, LOCAL_VERIFY_LIMITS.journalCap - essential.length);
     const capped = [...(ordinaryRoom > 0 ? ordinary.slice(-ordinaryRoom) : []), ...essential]
@@ -3372,6 +3389,11 @@ export class LocalVerifyService {
     operator?: 'front' | 'release';
     /** Queue controls: what a released change carries back (its first refusal, and the time it was held). */
     carry?: { firstRefusedAt?: number; pausedMs?: number };
+    /**
+     * The one explicit rerun of a recorded failure (operatorRerunRecordedFailure only). Checked after
+     * every asynchronous read: the head, the exact failure, the lease and the durable spend.
+     */
+    failureRerun?: { headSha: string; failureRef: string; lease: { epoch: number | null; holder: string | null }; spend: (failure: LocalVerifyRecord) => FailureRerunRecord | null };
   } = {}): Promise<RequestResult> {
     const explicit = opts.explicit ?? true;
     if (!isValidPr(pr)) return { ok: false, code: 'invalid-pr' };
@@ -3425,6 +3447,9 @@ export class LocalVerifyService {
     const headSha = view.headRefOid;
     const baseSha = currentBase;
     const baseRefName = view.baseRefName;
+    // A recorded-failure rerun names its head: a new head goes through ordinary admission (and this
+    // check comes before anything below could cancel or replace a run for the old head).
+    if (opts.failureRerun && headSha !== opts.failureRerun.headSha) return { ok: false, code: 'head-moved' };
     // Stacked start: a provisional green for this exact head is not reused and not re-run;
     // it is promoted by proof or falls back to an ordinary verify on its own.
     if (this.stackProvisional.has(`${pr}:${headSha}`)) return { ok: true, status: 'stacked-pending' };
@@ -3511,8 +3536,24 @@ export class LocalVerifyService {
     const existing = this.index.get(key);
     // The new base a failure re-run spends; marked only once the entry is admitted (fb-7fde7f49-8ee:
     // a capacity refusal — full queue or an older waiter's place — must not spend the PR's one re-run).
-    let spendRerun: (() => void) | null = null;
-    if (existing) {
+    let spendRerun: (() => boolean) | null = null;
+    if (opts.failureRerun) {
+      // Everything here is synchronous up to the admission below, so these checks hold when it spends.
+      const fr = opts.failureRerun;
+      const lease = this.leaseState();
+      if (!lease.holds || lease.epoch !== fr.lease.epoch || lease.holder !== fr.lease.holder) return { ok: false, code: 'lease-lost' };
+      if (!existing || existing.outcome !== 'failure' || failureRefOf(existing) !== fr.failureRef) return { ok: false, code: 'failure-not-current' };
+      const prior = this.failureRerunStore.get(this.cfg.repo, pr, headSha);
+      if (prior && prior.result) return { ok: false, code: 'rerun-spent' };
+      if (prior) {
+        // Spent, never run: the server stopped between the spend and the queue write. The same spend is placed again.
+        this.audit({ event: 'recorded-failure-rerun-resumed', pr, headSha, failureRef: fr.failureRef });
+        spendRerun = () => true;
+      } else {
+        const failure = existing;
+        spendRerun = () => fr.spend(failure) !== null;
+      }
+    } else if (existing) {
       if (existing.outcome === 'success') {
         // The mark is read after the asynchronous PR/base lookup: an intervening unfront
         // withdraws the request, and a front placed during a hold survives until release.
@@ -3523,7 +3564,7 @@ export class LocalVerifyService {
         const tried = this.failureReruns.get(key) ?? new Set<string>();
         const newBase = existing.baseSha !== baseSha && !tried.has(baseSha);
         if (!opts.force && (!explicit || !newBase)) return this.recordedAnswer(pr, existing);
-        spendRerun = () => { tried.add(baseSha); this.failureReruns.set(key, tried); };
+        spendRerun = () => { tried.add(baseSha); this.failureReruns.set(key, tried); return true; };
       } else if (!explicit) {
         return this.recordedAnswer(pr, existing);
       }
@@ -3531,7 +3572,7 @@ export class LocalVerifyService {
 
     // Execution dedupe: identical merge inputs already verified under this policy.
     const exec = this.execIndex.get(executionKey(headSha, baseSha));
-    if (exec && exec.preflight?.reason !== 'preflight-red' && !(opts.force && exec.outcome === 'failure') && !(existing && existing.outcome === 'failure' && exec === existing)) {
+    if (exec && exec.preflight?.reason !== 'preflight-red' && !(opts.force && exec.outcome === 'failure') && !(opts.failureRerun && exec.outcome !== 'success') && !(existing && existing.outcome === 'failure' && exec === existing)) {
       const derived = this.complete({ ...exec, pr, baseRefName }, 'derived');
       if (derived) return this.recordedAnswer(pr, derived);
     }
@@ -3591,7 +3632,11 @@ export class LocalVerifyService {
         return { ok: false, code: 'queue-full' };
       }
     }
-    spendRerun?.();
+    // The durable spend comes before the entry exists; an unwritable spend admits nothing.
+    if (spendRerun && !spendRerun()) {
+      this.audit({ event: 'recorded-failure-rerun-unwritable', pr, headSha });
+      return { ok: false, code: 'state-unwritable' };
+    }
     // Admitted: a waiter leaves the list and carries its first refusal onto the entry (a kept place carries its own).
     const waited = this.waiting.get(pr);
     const firstRefusedAt = keptPlace ? keptPlace.firstRefusedAt : (waited?.firstRefusedAt ?? opts.carry?.firstRefusedAt);
@@ -3639,6 +3684,12 @@ export class LocalVerifyService {
   /** A `recorded` answer: the PR has nothing left to queue for this head, so it leaves the waiting list. */
   private recordedAnswer(pr: number, record: LocalVerifyRecord): RequestResult {
     this.waiting.remove(pr, 'recorded');
+    // A recorded failure is answered, never re-run by itself; its reference lets the admission
+    // session ask for the one explicit rerun (POST /local-verify/queue/rerun-failure).
+    if (record.outcome === 'failure' && record.kind !== 'main') {
+      const spent = this.failureRerunStore.get(record.repo, record.pr, record.headSha);
+      return { ok: true, status: 'recorded', record, failureRef: failureRefOf(record), failureRerun: spent ? 'spent' : 'not-spent' };
+    }
     return { ok: true, status: 'recorded', record };
   }
 
@@ -8132,6 +8183,80 @@ export class LocalVerifyService {
   }
 
   /**
+   * One explicit full rerun of a recorded failure (POST /local-verify/queue/rerun-failure; spec
+   * docs/specs/local-verify-recorded-failure-rerun.md). The admission session asks, naming the exact
+   * head and failure and the two readers who judged it unrelated; the route's existing queue-control
+   * authority authorizes it, and `by` and the readers are audit evidence, not proof of identity.
+   * One spend per (repo, pr, head), durable before the entry exists. Never automatic.
+   */
+  async operatorRerunRecordedFailure(req: FailureRerunRequest): Promise<FailureRerunResult> {
+    if (!this.queueControlsOn()) return { ok: false, code: 'disabled' };
+    if (this.cfg.peerOnly) return { ok: false, code: 'peer-only' };
+    if (this.stopped) return { ok: false, code: 'stopping' };
+    const lease = this.leaseState();
+    if (!lease.holds) return { ok: false, code: 'lease-lost' };
+    const live = (): boolean => (this.inFlight !== null && !this.inFlight.cancelled && this.inFlight.entry.pr === req.pr && this.inFlight.entry.headSha === req.headSha)
+      || (this.inFlight?.replacement?.pr === req.pr && this.inFlight.replacement.headSha === req.headSha)
+      || this.queue.some((e) => e.pr === req.pr && e.headSha === req.headSha && e.kind !== 'main');
+    const prior = this.failureRerunStore.get(this.cfg.repo, req.pr, req.headSha);
+    if (prior) {
+      // A repeat: the admission it already has, or spent. A spend that never reached the queue is placed again below.
+      if (prior.result || prior.failureRef !== req.failureRef) return { ok: false, code: 'rerun-spent', admission: prior };
+      if (live()) return { ok: true, status: 'already-admitted', pr: req.pr, headSha: req.headSha, failureRef: prior.failureRef, admission: prior };
+    }
+    let spent: FailureRerunRecord | null = null;
+    const r = await this.request(req.pr, {
+      explicit: true,
+      failureRerun: {
+        headSha: req.headSha, failureRef: req.failureRef, lease: { epoch: lease.epoch, holder: lease.holder },
+        spend: (failure) => {
+          const rec: FailureRerunRecord = {
+            repo: this.cfg.repo, pr: req.pr, headSha: req.headSha, baseRefName: failure.baseRefName, failureRef: req.failureRef,
+            failure: { baseSha: failure.baseSha, startedAt: failure.startedAt, finishedAt: failure.finishedAt, ...(failure.failedFiles ? { failedFiles: failure.failedFiles.slice(0, 20) } : {}) },
+            by: req.by, reason: req.reason, readers: req.readers.map((x) => ({ ...x })),
+            admittedAt: new Date(this.now()).toISOString(), counts: 'first-pass-rerun',
+          };
+          spent = this.failureRerunStore.spend(rec) ? rec : null;
+          return spent;
+        },
+      },
+    });
+    const admission = this.failureRerunStore.get(this.cfg.repo, req.pr, req.headSha);
+    if (!r.ok) {
+      const code = r.code as FailureRerunRefusal;
+      if (code === 'state-unwritable' && this.failureRerunStore.unreadable) this.audit({ event: 'recorded-failure-rerun-store-unreadable', pr: req.pr, path: path.basename(this.failureRerunStore.path) });
+      return { ok: false, code, ...(admission ? { admission } : {}) };
+    }
+    if (r.status === 'recorded') return { ok: true, status: 'recorded', pr: req.pr, headSha: req.headSha, record: r.record };
+    if (r.status === 'queued' && admission) {
+      if (spent) {
+        this.audit({ event: 'recorded-failure-rerun-admitted', actor: 'admission-session', by: req.by, pr: req.pr, headSha: req.headSha,
+          failureRef: req.failureRef, reason: req.reason, readers: req.readers, counts: 'first-pass-rerun', position: r.position ?? null });
+      }
+      return { ok: true, status: spent ? 'admitted' : 'already-admitted', pr: req.pr, headSha: req.headSha, failureRef: admission.failureRef, ...(r.position !== undefined ? { position: r.position } : {}), admission };
+    }
+    // Queued or running already: its own admission when this head spent one, otherwise an ordinary run for this head.
+    if (admission && !admission.result) return { ok: true, status: 'already-admitted', pr: req.pr, headSha: req.headSha, failureRef: admission.failureRef, admission };
+    return { ok: false, code: 'already-running' };
+  }
+
+  /** The rerun's result, linked to the failure it answers. Counted as a first-pass rerun, never a first-pass green. */
+  private settleFailureRerun(record: LocalVerifyRecord, source: string): void {
+    const a = this.failureRerunStore.get(record.repo, record.pr, record.headSha);
+    if (!a || a.result || a.baseRefName !== record.baseRefName) return;
+    if (failureRefOf(record) === a.failureRef) return; // the original failure itself (a replayed line), not the rerun
+    const done = this.failureRerunStore.settle(record.repo, record.pr, record.headSha, { outcome: record.outcome, baseSha: record.baseSha, finishedAt: record.finishedAt, source });
+    if (!done) return;
+    this.audit({ event: 'recorded-failure-rerun-result', pr: record.pr, headSha: record.headSha, failureRef: a.failureRef, outcome: record.outcome,
+      source, baseSha: record.baseSha, counts: 'first-pass-rerun', firstPassGreen: false, routeClosed: true });
+  }
+
+  /** The spent reruns for GET /local-verify (newest first, at most 20). */
+  failureRerunsInfo(): FailureRerunRecord[] {
+    return this.failureRerunStore.list().sort((a, b) => (a.admittedAt < b.admittedAt ? 1 : -1)).slice(0, 20);
+  }
+
+  /**
    * The operator cancels one exact local PR run (POST /local-verify/queue/cancel-run). The route
    * has already verified the owner's console session; `by` is only the audit label. The run is
    * named by its non-secret `attemptRef`, so a stale page never cancels a newer attempt. It is not
@@ -8987,6 +9112,7 @@ export class LocalVerifyService {
     fs.appendFileSync(this.journalPath, JSON.stringify(line) + '\n'); /* state-registry: local-verify-journal */
     const key = recordKey(record.repo, record.pr, record.headSha, record.baseRefName);
     this.index.set(key, record);
+    if (record.kind !== 'main') this.settleFailureRerun(record, source);
     // Stacked start: a base's green is retained on its open stacks NOW, before the merge offer below
     // can land it (a merged base leaves the index at the next rebuild).
     if (this.stackIntents.size > 0) this.retainStackBaseGreen(record);

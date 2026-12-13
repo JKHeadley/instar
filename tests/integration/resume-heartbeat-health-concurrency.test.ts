@@ -24,6 +24,7 @@ import { AgentServer } from '../../src/server/AgentServer.js';
 import type { InstarConfig } from '../../src/core/types.js';
 import { TopicResumeMap } from '../../src/core/TopicResumeMap.js';
 import { runResumeHeartbeatTick } from '../../src/core/ResumeHeartbeat.js';
+import { waitDeadlineMs } from '../helpers/loadScale.js';
 import {
   resetRolloutLookupState,
   rolloutLookupStats,
@@ -87,11 +88,15 @@ describe('resume heartbeat vs /health (integration)', () => {
     return performance.now() - t0;
   }
 
+  // The full-scan assertions need each lookup to finish; on a loaded machine
+  // the 400 ms production probe deadline cut the scan at 20 of 25. Lengthen
+  // only the probe; the unchanged 2 s pass deadline still bounds every tick.
   function tick(topicSessions: Array<[number, string]>): Promise<void> {
     return runResumeHeartbeatTick({
       topicResumeMap: resumeMap,
       listRunningSessions: () => sessions.listRunningSessions(),
       telegramTopicSessions: () => topicSessions,
+      probeDeadlineMs: waitDeadlineMs(400),
     });
   }
 

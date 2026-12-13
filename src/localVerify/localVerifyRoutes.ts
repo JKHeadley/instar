@@ -35,6 +35,12 @@
  *                               (owner only: the X-Instar-Operator-Session header; the Bearer
  *                               token alone is refused. `attemptRef` is GET /local-verify's
  *                               `inFlight.attemptRef`. Not re-run by itself; GitHub untouched.)
+ *   POST /local-verify/queue/rerun-failure { pr, headSha, failureRef, by, reason, readers: [two { name, verdict: 'unrelated', rationale }] }
+ *                               the ONE explicit full rerun of a recorded failure on that exact head
+ *                               (`failureRef` comes with the recorded answer of POST /local-verify).
+ *                               Spent durably per repo, PR and head; a capacity refusal spends nothing;
+ *                               a second red closes it for that head. Never automatic.
+ *                               (spec docs/specs/local-verify-recorded-failure-rerun.md)
  *                               (spec docs/specs/local-verify-queue-controls.md; 404 unless
  *                               `monitoring.localVerify.queueControls` is true; lease holder only)
  *   GET  /local-verify/status   the status reconcile loop: floor state (GitHub's real
@@ -52,6 +58,7 @@ import type { Router, Request, Response } from 'express';
 import type { LocalVerifyService, RequestResult } from './LocalVerifyService.js';
 import { OPERATOR_QUEUE_LIMITS, cleanLabel, cleanMergeHoldReason, parseUntil } from './operatorQueue.js';
 import { ATTEMPT_REF_RE } from './staleRunRetire.js';
+import { parseFailureRerunBody, statusForFailureRerunRefusal } from './recordedFailureRerun.js';
 import { parsePeerRunRequest } from './peer.js';
 import { parseDiagnosisPeerRequest } from './failedFileDiagnosisPeer.js';
 import { ATTEMPT_ID_RE } from './record.js';
@@ -287,7 +294,7 @@ export function registerLocalVerifyRoutes(router: Router, deps: LocalVerifyRoute
     if (!svc) return;
     // borrowed: the borrowed-helper shadow (mode, helpers, last shadow summaries, learned lists); null when not wired.
     // stacked: the open stacked starts (`stackOnPr`) and the ordinary verifies still owed to dependents whose stack ended.
-    res.json({ ...svc.snapshot(), diagnosis: svc.diagnosisSummary(), borrowed: svc.borrowedInfo(),
+    res.json({ ...svc.snapshot(), diagnosis: svc.diagnosisSummary(), borrowed: svc.borrowedInfo(), failureReruns: svc.failureRerunsInfo(),
       stacked: { open: svc.stackedInfo(), fallbackOwed: svc.stackedFallbacksOwed() } });
   });
 
@@ -404,6 +411,16 @@ export function registerLocalVerifyRoutes(router: Router, deps: LocalVerifyRoute
     if (!body.ok) { res.status(400).json({ error: body.error }); return; }
     const r = svc.operatorCancelRun({ pr: body.pr, attemptRef: body.attemptRef, by: body.by, reason: body.reason });
     res.status(r.ok ? 200 : statusForCancelRunRefusal(r.code)).json(r);
+  });
+
+  // One explicit full rerun of a recorded failure: the same queue-control authority as hold and front.
+  router.post('/local-verify/queue/rerun-failure', async (req: Request, res: Response) => {
+    const svc = controlGate(res);
+    if (!svc) return;
+    const body = parseFailureRerunBody(req.body);
+    if (!body.ok) { res.status(400).json({ error: body.error }); return; }
+    const r = await svc.operatorRerunRecordedFailure({ pr: body.pr, headSha: body.headSha, failureRef: body.failureRef, by: body.by, reason: body.reason, readers: body.readers });
+    res.status(r.ok ? (r.status === 'recorded' ? 200 : 202) : statusForFailureRerunRefusal(r.code)).json(r);
   });
 
   router.get('/local-verify/status', (_req: Request, res: Response) => {

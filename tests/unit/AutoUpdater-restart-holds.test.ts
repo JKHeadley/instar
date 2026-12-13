@@ -329,6 +329,44 @@ describe('AutoUpdater restart holds', () => {
     u.stop();
   });
 
+  it('overlapping calls: the one that loses to the same-version cooldown leaves the winner\'s fence in place', async () => {
+    // Row 16 race (12 Dec): the 1 s 'restart hold ended' retry passed the gate and
+    // recorded the version; the explicit call then hit the same-version cooldown and
+    // cleared the shared fence, so a new verify run started while the restart was pending.
+    const u = updater(() => []);
+    const internal = u as unknown as { lastRestartRequestedVersion: string | null };
+    const winner = gated(u);
+    await vi.waitFor(() => expect(internal.lastRestartRequestedVersion).toBe('0.9.9'));
+    await gated(u); // loses: same-version cooldown
+    expect(log.mock.calls.some((c) => String(c[0]).includes('Restart cooldown'))).toBe(true);
+    expect(u.getStatus().updateActivationPendingSince).toBeTypeOf('string');
+    await winner;
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(fs.existsSync(restartFile())).toBe(true);
+    expect(u.getStatus().updateActivationPendingSince).toBeTypeOf('string');
+    u.stop();
+  });
+
+  it('the fence is never kept forever: an owner\'s own deferral releases it, and a requested restart keeps it only 30 minutes', async () => {
+    let holds: RestartHold[] = [{ name: 'local-verify:pr-7', until: Date.now() + 60_000, reason: 'verify running' }];
+    const u = updater(() => holds);
+    await gated(u); // owner, deferred by a hold: releases its own fence
+    expect(u.getStatus().updateActivationPendingSince).toBeNull();
+
+    holds = [];
+    await gated(u); // owner, restart requested: fence kept for the restart
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(fs.existsSync(restartFile())).toBe(true);
+    expect(u.getStatus().updateActivationPendingSince).toBeTypeOf('string');
+
+    // The restart never came. Past the 30-minute window a later early return releases it.
+    holds = [{ name: 'local-verify:pr-8', until: Date.now() + 60 * 60_000, reason: 'verify running' }];
+    await vi.advanceTimersByTimeAsync(30 * 60_000 + 1_000);
+    await gated(u);
+    expect(u.getStatus().updateActivationPendingSince).toBeNull();
+    u.stop();
+  });
+
   it('with the real invite engine: held while an invite waits, released after it is declined', async () => {
     const kpA = generateIdentityKeyPair();
     const kpB = generateIdentityKeyPair();

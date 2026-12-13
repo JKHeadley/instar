@@ -23148,7 +23148,7 @@ fi
       '  done <<< "$URLS_IN_MSG"',
       '',
       '  if [ -n "$UNFAMILIAR_URLS" ]; then',
-      '    ISSUES+=("URL_PROVENANCE: Your message contains URLs with unfamiliar domains:\\n${UNFAMILIAR_URLS}Before including a URL, verify it appeared in actual tool output in THIS session OR confirm it resolves with curl. A common confabulation: constructing domains from project names (e.g., \'deepsignal.xyz\' from project \'deep-signal\').")',
+      '    ISSUES+=("URL_PROVENANCE: Your message contains URLs with unfamiliar domains:\\n${UNFAMILIAR_URLS}Use a link only from known provenance on a supported host (it appeared in actual tool output in THIS session); otherwise omit the unrecognized link. A common confabulation: constructing domains from project names (e.g., \'deepsignal.xyz\' from project \'deep-signal\').")',
       '    ISSUE_COUNT=$((ISSUE_COUNT + 1))',
       '  fi',
       'fi',

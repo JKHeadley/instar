@@ -47,6 +47,35 @@ function makeGate(over: {
   return { gate: new SwapWorkGate(deps), deps, nowMs };
 }
 
+describe('SwapWorkGate.probe — own background tasks set aside at an idle prompt', () => {
+  const gateWithReport = (turn: WorkLegState, active: boolean) => new SwapWorkGate({
+    checkSessionWorkState: async (_t, report) => {
+      if (report) report.ownBackgroundEnded = true;
+      return turn;
+    },
+    getClaudeSessionId: () => 'claude-sess-1',
+    hasActiveSubagents: () => active,
+    getActiveSubagents: () => [],
+  });
+
+  it('carries ownBackgroundEnded when the session is idle', async () => {
+    const p = await gateWithReport('idle', false).probe('sess');
+    expect(p.busy).toBe(false);
+    expect(p.ownBackgroundEnded).toBe(true);
+  });
+
+  it('never carries it on a busy verdict (live subagents keep the session busy)', async () => {
+    const p = await gateWithReport('idle', true).probe('sess');
+    expect(p.busy).toBe(true);
+    expect(p.ownBackgroundEnded).toBe(false);
+  });
+
+  it('is false when the probe sets nothing', async () => {
+    const { gate } = makeGate({ turn: 'idle', active: false });
+    expect((await gate.probe('sess')).ownBackgroundEnded).toBe(false);
+  });
+});
+
 describe('SwapWorkGate.probe — the I7 busy matrix', () => {
   it('releases (NOT busy) only when every leg affirmatively reports idle', async () => {
     const { gate } = makeGate({ turn: 'idle', active: false });

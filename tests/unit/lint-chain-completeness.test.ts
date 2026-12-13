@@ -84,6 +84,9 @@ const REQUIRED_LINTS = [
   // Justin, 2026-08-13: references run from both ends — the code names the standard back.
   'lint-standard-code-backreference.mjs',
   'lint-registry-tree-parentage.mjs',
+  // Recounts the alignment map's hand-kept summary figures from its table and the registry
+  // (they had drifted on 2026-12-12: three where the table held four).
+  'lint-alignment-map-counts.mjs',
   'lint-single-governing-obligation.mjs',
   'lint-cas-emit-placement.js',
   'lint-dev-agent-dark-gate.js',

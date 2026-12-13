@@ -16,7 +16,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { SessionRefresh, type SwapContinuityGateContext } from '../../src/core/SessionRefresh.js';
+import { OWN_BACKGROUND_ENDED_NOTE, SessionRefresh, type SwapContinuityGateContext } from '../../src/core/SessionRefresh.js';
 import type { WorkProbeResult } from '../../src/core/SwapWorkGate.js';
 import type { SessionManager } from '../../src/core/SessionManager.js';
 import type { StateManager } from '../../src/core/StateManager.js';
@@ -174,6 +174,39 @@ describe('SessionRefresh work gate (§4.2)', () => {
       const r = await refresh.refreshSession({ sessionName: 'echo-build' });
       expect(r.ok).toBe(true);
       expect(respawner).toHaveBeenCalledOnce();
+    });
+  });
+
+  describe('idle only because own background tasks were set aside', () => {
+    const bgIdle = (): WorkProbeResult => ({ ...idleProbe(), ownBackgroundEnded: true });
+
+    it('the move proceeds and the restarted session is told its background tasks ended', async () => {
+      const { refresh, respawner, killSession, recordProceeded } = makeHarness({ probes: [bgIdle()] });
+      const r = await refresh.refreshSession({ sessionName: 'echo-build', followUpPrompt: 'continue' });
+      expect(r.ok).toBe(true);
+      if (r.ok) expect(r.proceededOverBusy).toBeFalsy();
+      expect(killSession).toHaveBeenCalled();
+      const prompt = (respawner.mock.calls[0] as unknown[])[2] as string;
+      expect(prompt).toBe(`continue\n\n${OWN_BACKGROUND_ENDED_NOTE}`);
+      expect(recordProceeded).not.toHaveBeenCalled();
+    });
+
+    it('with no follow-up prompt the note is the whole prompt', async () => {
+      const { refresh, respawner } = makeHarness({ probes: [bgIdle()] });
+      await refresh.refreshSession({ sessionName: 'echo-build' });
+      expect((respawner.mock.calls[0] as unknown[])[2]).toBe(OWN_BACKGROUND_ENDED_NOTE);
+    });
+
+    it('a plain idle probe adds nothing', async () => {
+      const { refresh, respawner } = makeHarness({ probes: [idleProbe()] });
+      await refresh.refreshSession({ sessionName: 'echo-build', followUpPrompt: 'continue' });
+      expect((respawner.mock.calls[0] as unknown[])[2]).toBe('continue');
+    });
+
+    it('reactive grace that ends on such a probe also carries the note', async () => {
+      const { refresh, respawner } = makeHarness({ probes: [busyProbe(), bgIdle()] });
+      await refresh.refreshSession({ sessionName: 'echo-build', followUpPrompt: 'resume', callerClass: 'reactive-swap' });
+      expect((respawner.mock.calls[0] as unknown[])[2]).toBe(`resume\n\n${OWN_BACKGROUND_ENDED_NOTE}`);
     });
   });
 

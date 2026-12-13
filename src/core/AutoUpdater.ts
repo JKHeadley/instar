@@ -42,6 +42,8 @@ import { effectiveAutoApply } from './effectiveAutoApply.js';
 export { effectiveAutoApply };
 
 const DEFAULT_RESTART_RETRY_MS = 5 * 60_000;
+/** How long a requested restart may keep the activation fence against an overlapping call's early return; matches the same-version restart cooldown. */
+const RESTART_REQUEST_FENCE_MS = 30 * 60_000;
 /** Retry delay once the local-verify hold that deferred a restart has ended. */
 const RESTART_HOLD_ENDED_RETRY_MS = 1_000;
 
@@ -219,6 +221,8 @@ export class AutoUpdater {
   // process on restart; a successful install must never open a verify-start gap
   // while its restart is requested or waiting for a hold.
   private updateActivationPendingSince: string | null = null;
+  /** Until when a requested restart keeps the activation fence (0 = none in flight). */
+  private restartRequestInFlightUntil = 0;
 
   // Loop prevention — track version mismatch notifications to avoid spam
   private notifiedVersionMismatch: string | null = null;
@@ -1019,6 +1023,19 @@ export class AutoUpdater {
    * If sessions are active, defers and retries on a timer.
    * After max deferral, restarts regardless with warnings.
    */
+  /**
+   * Release the short activation fence on an early return, unless a restart
+   * request is in flight or committed. Two gatedRestart calls can overlap
+   * (the 1 s 'restart hold ended' retry and an explicit call); the one that
+   * lost must not clear the fence the winner relies on, or a new verify run
+   * starts while the restart is pending. Bounded: past the same 30-minute
+   * window as the same-version cooldown, any early return releases it again.
+   */
+  private releaseActivationFence(): void {
+    if (Date.now() < this.restartRequestInFlightUntil) return;
+    this.updateActivationPendingSince = null;
+  }
+
   private async gatedRestart(newVersion: string, bypassWindow = false, bypassHolds = false, stewardRestart = false): Promise<void> {
     // Fence new verifier starts while this attempt decides whether to restart.
     // A durable deferral releases this short fence; its own pause rule then
@@ -1039,7 +1056,7 @@ export class AutoUpdater {
           `[AutoUpdater] Restart cooldown: already requested restart for v${newVersion} ` +
           `${Math.round(elapsed / 60_000)}m ago (cooldown: 30m). Skipping.`
         );
-        this.updateActivationPendingSince = null;
+        this.releaseActivationFence();
         return;
       }
     }
@@ -1060,7 +1077,7 @@ export class AutoUpdater {
       });
       if (decision.kind === 'batch') {
         await this.handleDampenerBatch(newVersion, decision.eligibleAt);
-        this.updateActivationPendingSince = null;
+        this.releaseActivationFence();
         return;
       }
       console.log(`[AutoUpdater] Cascade dampener: ${decision.reason}`);
@@ -1104,7 +1121,7 @@ export class AutoUpdater {
           nextRetryAt: new Date(Date.now() + retryMs).toISOString(),
         });
         this.scheduleDeferredRestartRetry(newVersion, retryMs, 'restart hold re-check');
-        this.updateActivationPendingSince = null;
+        this.releaseActivationFence();
         return;
       }
     }
@@ -1141,7 +1158,7 @@ export class AutoUpdater {
 
         // Schedule a retry at the window start
         this.scheduleDeferredRestartRetry(newVersion, waitMs, 'restart window reached');
-        this.updateActivationPendingSince = null;
+        this.releaseActivationFence();
         return;
       }
       // Idle (no active sessions) — the window has nothing to protect; fall
@@ -1153,10 +1170,11 @@ export class AutoUpdater {
     if (!this.sessionManager) {
       console.log(`[AutoUpdater] Silent restart — no session manager wired (updating to v${newVersion})`);
       this.lastRestartRequestedAt = new Date().toISOString();
+      this.restartRequestInFlightUntil = Date.now() + RESTART_REQUEST_FENCE_MS;
       this.lastRestartRequestedVersion = newVersion;
       this.saveState();
       await new Promise(r => setTimeout(r, 2000));
-      if (!(await this.commitRestart(newVersion, bypassHolds))) this.updateActivationPendingSince = null;
+      if (!(await this.commitRestart(newVersion, bypassHolds))) { this.restartRequestInFlightUntil = 0; this.updateActivationPendingSince = null; }
       return;
     }
 
@@ -1259,12 +1277,13 @@ export class AutoUpdater {
       // the notification loop repeats on next restart. This was the root cause
       // of the v0.12.10 notification spam bug.
       this.lastRestartRequestedAt = new Date().toISOString();
+      this.restartRequestInFlightUntil = Date.now() + RESTART_REQUEST_FENCE_MS;
       this.lastRestartRequestedVersion = newVersion;
       this.clearRestartDeferral();
       this.saveState();
 
       await new Promise(r => setTimeout(r, 2000));
-      if (!(await this.commitRestart(newVersion, bypassHolds))) this.updateActivationPendingSince = null;
+      if (!(await this.commitRestart(newVersion, bypassHolds))) { this.restartRequestInFlightUntil = 0; this.updateActivationPendingSince = null; }
       return;
     }
 
@@ -1296,11 +1315,11 @@ export class AutoUpdater {
       result.retryInMs ?? DEFAULT_RESTART_RETRY_MS,
       'session deferral elapsed',
     );
-    this.updateActivationPendingSince = null;
+    this.releaseActivationFence();
     } catch (err) {
       // Gate dependencies can throw before a restart request exists. The durable
       // deferral, if any, remains responsible for pausing peer admission.
-      this.updateActivationPendingSince = null;
+      this.releaseActivationFence();
       throw err;
     }
   }
