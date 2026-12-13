@@ -87,7 +87,7 @@ interface GqlOpenPrNode {
   commits?: { nodes?: Array<{ commit?: { statusCheckRollup?: { contexts?: { pageInfo?: { hasNextPage?: boolean }; nodes?: GhRollupEntry[] } | null } | null } } | null> };
 }
 interface GqlOpenPrsPage {
-  data?: { repository?: { pullRequests?: { nodes?: Array<GqlOpenPrNode | null> } | null } | null };
+  data?: { repository?: { pullRequests?: { pageInfo?: { hasNextPage?: unknown; endCursor?: unknown } | null; nodes?: Array<GqlOpenPrNode | null> } | null } | null };
   errors?: unknown[];
 }
 
@@ -107,11 +107,26 @@ export function buildReconcilerGitHubSeams(repo: string, gh: GhRunner): Pick<Sta
       const ps = pages<GqlOpenPrsPage>(r.stdout);
       if (!ps || ps.length === 0) return null;
       const out: OpenPr[] = [];
-      for (const p of ps) {
+      const seenCursors = new Set<string>();
+      for (let i = 0; i < ps.length; i++) {
+        const p = ps[i];
         // A page with GraphQL errors or no connection is a failed read, never a short list.
         if (p?.errors?.length) return null;
         const conn = p?.data?.repository?.pullRequests;
         if (!conn || !Array.isArray(conn.nodes)) return null;
+        // The outer pageInfo is the only proof the sequence is whole: every page but the last must
+        // say more follow and carry a new cursor, and the last must say none do. Anything else (no
+        // pageInfo, a cut-short run, a page after the end, a repeated cursor) is a failed read,
+        // never the first pages passed off as every open PR (reconciler-page-sequence, 13 Dec 2026).
+        const hasNext = conn.pageInfo?.hasNextPage;
+        if (typeof hasNext !== 'boolean') return null;
+        const last = i === ps.length - 1;
+        if (hasNext === last) return null;
+        if (hasNext) {
+          const cursor = conn.pageInfo?.endCursor;
+          if (typeof cursor !== 'string' || cursor === '' || seenCursors.has(cursor)) return null;
+          seenCursors.add(cursor);
+        }
         for (const n of conn.nodes) {
           if (!n || typeof n.number !== 'number') return null;
           const ctx = n.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts ?? null;

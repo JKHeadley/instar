@@ -1,0 +1,115 @@
+{
+  "ts": "2026-12-13T22:21:02.417Z",
+  "slug": "group-31-c7a769d5",
+  "headCommit": "98e4d134d4cb03be6f4e32e5cec3067f9c3ce012",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 102,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/landing-preflight.mjs",
+      "scripts/local-verify-floor.d.mts",
+      "scripts/local-verify-floor.mjs",
+      "src/commands/server.ts",
+      "src/localVerify/reconcilerSeams.ts",
+      "src/localVerify/serviceSeams.ts"
+    ],
+    "addedLines": 82,
+    "deletedLines": 20
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "carried from all six members: rung 3 warns only, rung 6 refuses an unprovable page read, item 8 removes raises, three are tests; nothing starts, retries without bound or triggers itself."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Group 31 tree: six separately reviewed changes on c7a769d5 (two verify-tooling scripts, one server condition, three test-only), each retaining its own record and review.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-13T22-01-22-000Z-group-31-c7a769d5-e9d5a681.json",
+      "hash": "a10134eb56b919a2ebdcf9e2f38cc97d75f170bb",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-31-c7a769d5.md",
+      "hash": "89b57e84de6eaebbd801059faf5c3491abb4f037",
+      "stagedHash": "89b57e84de6eaebbd801059faf5c3491abb4f037"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 31
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 63
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 489
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/landing-preflight.mjs",
+        "added": 50,
+        "deleted": 7,
+        "baseBlob": "817984ed773a2d4862cc396ccff9d999a473a569",
+        "stagedBlob": "c7366126d4a9445f1e9e3b42178465924cc10bc4"
+      },
+      {
+        "path": "scripts/local-verify-floor.d.mts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "9a17c323dd967cdb6d36de2509f8f97144522ffb",
+        "stagedBlob": "31a342a53b94828a988450795da29fadfeeb5c54"
+      },
+      {
+        "path": "scripts/local-verify-floor.mjs",
+        "added": 10,
+        "deleted": 0,
+        "baseBlob": "b73f9fdf749098ec0b76f55e5163ab70d825387f",
+        "stagedBlob": "b792ee3cb68d3a439f16456c11847b8516021906"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "14780cc91f137f315bc8c2dc204effa4f5a12247",
+        "stagedBlob": "d16bf27c451e64c4b5f0eaae501469cfe48ae34f"
+      },
+      {
+        "path": "src/localVerify/reconcilerSeams.ts",
+        "added": 17,
+        "deleted": 2,
+        "baseBlob": "a5c7489831dec303c8480a5665c75ace08120a4e",
+        "stagedBlob": "ef753a6221bafe1a4b6b27e9a4fafff412d35366"
+      },
+      {
+        "path": "src/localVerify/serviceSeams.ts",
+        "added": 1,
+        "deleted": 10,
+        "baseBlob": "1d19fab75fc94d1c257c633fe8ddbe8a54b1db7e",
+        "stagedBlob": "58ad0a4e69fa15e0ea60afb65e3795e63dbacdb9"
+      }
+    ]
+  }
+}

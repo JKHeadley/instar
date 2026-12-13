@@ -1,3 +1,4 @@
+export const SQUASH_AUDIT_INPUTS: readonly string[];
 export type MergeFloor = 'actions' | 'local';
 export const MERGE_FLOOR_MODES: readonly MergeFloor[];
 export interface EligibilityView { author?: { login?: string | null } | null; isCrossRepository?: boolean | null }

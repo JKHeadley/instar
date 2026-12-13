@@ -5,6 +5,7 @@
  * (its own process group) and unref'd.
  */
 
+import { SQUASH_AUDIT_INPUTS } from '../../scripts/local-verify-floor.mjs';
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -31,16 +32,6 @@ export function scrubbedEnv(env: NodeJS.ProcessEnv = process.env): Record<string
 
 /** A full page means the list may be cut short, so it is not used as a complete list. */
 const OPEN_PR_LIST_LIMIT = 1000;
-
-// Inputs to the unit audit ratchet that may read different Git context in PR and main runs.
-const SQUASH_AUDIT_INPUTS = [
-  'docs/audits',
-  'docs/STANDARDS-REGISTRY.md',
-  'scripts/write-audit-convergence.mjs',
-  'scripts/audit-secret-patterns.mjs',
-  'scripts/standards-registry-article-core.mjs',
-  'tests/unit/audit-convergence-reports.test.ts',
-] as const;
 
 export interface DefaultServiceSeamOpts {
   repo: string;

@@ -25761,7 +25761,9 @@ export async function startServer(options: StartOptions): Promise<void> {
                   sendAuto: (fp, text, threadId) => threadlineRelayClient!.sendAuto(fp, text, threadId),
                 })
               : undefined,
-            raiseAttention: telegram
+            // Peer-dark LIVE: no owner item (a queued peer is not an owner ask); the sender's
+            // "still queued" sentence and the audit row stay. Dry-run keeps the legacy item.
+            raiseAttention: (telegram && !(peerDarkCfg.enabled && !peerDarkCfg.dryRun))
               ? async (item) => {
                   // Legacy per-message escalation keeps its stamped id; the §3
                   // items carry a deterministic id and REOPEN on a later episode.

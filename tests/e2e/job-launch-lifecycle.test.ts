@@ -43,8 +43,8 @@ import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { detectTmuxPath } from '../../src/core/Config.js';
 import { MachineIdentityManager } from '../../src/core/MachineIdentity.js';
-import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { routeEngineClisToFixtures, type FixtureEngineClis } from '../helpers/fixtureEngineClis.js';
+import { removeTempTree, stopChildAndWait } from '../helpers/stopAndRemove.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const CLI = path.join(ROOT, 'dist', 'cli.js');
@@ -196,16 +196,14 @@ sleep 120
   }, 90_000);
 
   afterAll(async () => {
-    if (child && child.exitCode === null) {
-      child.kill('SIGTERM');
-      for (let i = 0; i < 60 && child.exitCode === null; i++) await pause(100);
-      if (child.exitCode === null) child.kill('SIGKILL');
-    }
+    // Wait for the server to really exit (SIGKILL included) before removing what it wrote into.
+    await stopChildAndWait(child);
     // By socket, so it can never reach the machine's own tmux server.
     if (clis) { try { execFileSync(tmuxPath!, ['-S', clis.tmuxSocket, 'kill-server'], { env: childEnv, stdio: 'ignore', timeout: 10_000 }); } catch { /* no tmux server */ } }
-    if (clis) SafeFsExecutor.safeRmSync(clis.tmuxDir, { recursive: true, force: true, operation: 'tests/e2e/job-launch-lifecycle.test.ts:cleanup-tmux' });
-    if (temporary) SafeFsExecutor.safeRmSync(temporary, { recursive: true, force: true, operation: 'tests/e2e/job-launch-lifecycle.test.ts:cleanup' });
-  }, 30_000);
+    // A late writer can still add an entry for a moment (ENOTEMPTY on the Studio, 6 and 13 Dec 2026): retry, then warn, never fail the file.
+    if (clis) await removeTempTree(clis.tmuxDir, 'tests/e2e/job-launch-lifecycle.test.ts:cleanup-tmux', 5_000);
+    if (temporary) await removeTempTree(temporary, 'tests/e2e/job-launch-lifecycle.test.ts:cleanup');
+  }, 45_000);
 
   it('Phase 1: the history route is alive (200, not 503)', async () => {
     expect((await api(`/jobs/${SLUG}/history`)).status).toBe(200);

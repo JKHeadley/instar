@@ -303,6 +303,39 @@ describe('raw lane reports kept beside a red run (Studio main 1680e43f, 2026-12-
     if (opts.noReader) delete (fsm as { readRegularBounded?: unknown }).readRegularBounded;
     return fsm;
   }
+  // The summary records positive counts only. The separate raw file is the only proof of zero.
+  it.each([
+    { label: 'missing', raw: null, readable: true, positive: false },
+    { label: 'no bounded reader', raw: '{"v":1,"unhandledErrors":0}', readable: false, positive: false },
+    { label: 'malformed JSON', raw: '{"unhandledErrors":2', readable: true, positive: false },
+    { label: 'unsupported version', raw: '{"v":2,"unhandledErrors":1}', readable: true, positive: false },
+    { label: 'invalid count', raw: '{"v":1,"unhandledErrors":1.5}', readable: true, positive: false },
+    { label: 'confirmed zero', raw: '{"v":1,"unhandledErrors":0,"messages":[]}', readable: true, positive: false },
+    { label: 'positive count', raw: '{"v":1,"unhandledErrors":2,"messages":["worker stopped"]}', readable: true, positive: true },
+  ])('keeps process evidence without inventing a reporter count: $label', async ({ raw, readable, positive }) => {
+    const source = '/r/unit.errors.json';
+    const fsm = memFs(raw === null ? {} : { [source]: raw }, { noReader: !readable });
+    const evidence = new FailureEvidence();
+    const exit = { step: 'unit', status: 1, signal: null, stdout: '', stderr: 'fixture stopped' };
+    evidence.captureProcessExit(exit, readable ? raw : null);
+    const { processFailures } = JSON.parse(evidence.serialize());
+    expect(processFailures).toEqual([positive
+      ? { ...exit, unhandled: { count: 2, messages: ['worker stopped'] } }
+      : exit]);
+
+    const copy = await keepRawReports(fsm, '/run', [source]);
+    const destination = path.join(copy.dir, 'unit.errors.json');
+    if (raw === null || !readable) {
+      expect(copy.kept).toBe(0);
+      expect(copy.skipped).toEqual(readable ? [] : ['unit.errors.json: no bounded reader']);
+      expect(fsm.store.has(destination)).toBe(false);
+    } else {
+      expect(copy.kept).toBe(1);
+      expect(copy.skipped).toEqual([]);
+      expect(fsm.store.get(destination)).toBe(raw);
+    }
+  });
+
   it('copies the reports that exist, private and write-once, and skips absent ones', async () => {
     const fsm = memFs({ '/r/e2e.json': '{"testResults":[]}', '/r/e2e.errors.json': '[]' });
     const out = await keepRawReports(fsm, '/run', ['/r/e2e.json', '/r/e2e.errors.json', '/r/unit.json', '/r/e2e.json']);

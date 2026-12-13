@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "local-verify-reporter-input-tests",
+  "sessionId": "aee46efe-1857-43c0-ad12-fe28313d16fc",
+  "timestamp": "2026-12-13T20:24:12.785Z",
+  "artifactPath": "upgrades/side-effects/local-verify-reporter-input-tests.md",
+  "artifactSha256": "edc19f802615ddb538c6fd1364801ce9e17fcd31a648f9413478ab8d3a016877",
+  "coveredFiles": [
+    "tests/unit/localVerify/failureEvidence.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Reversible regression tests on an existing interface, reviewed by One Decision Card.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Only in-memory examples are exercised. They cannot start work or request retries."
+  }
+}

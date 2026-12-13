@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "e2e-server-teardown-waits-and-retries",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-13T20:58:39.000Z",
+  "artifactPath": "upgrades/side-effects/e2e-server-teardown-waits-and-retries.md",
+  "sideEffectsPath": "upgrades/side-effects/e2e-server-teardown-waits-and-retries.md",
+  "artifactSha256": "16c04794f338702a33a013f220adeb82f390d991d456c0a71fe326bec8790e90",
+  "coveredFiles": [
+    "tests/e2e/job-launch-lifecycle.test.ts",
+    "tests/helpers/stopAndRemove.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test only: one e2e teardown waits for its server and retries its temp folder removal through a new test helper; no shipped file changes.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "test only; no src change; the teardown retry is bounded (10 s) and ends in a warning."
+  }
+}

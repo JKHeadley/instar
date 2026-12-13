@@ -1,0 +1,30 @@
+{
+  "version": 2,
+  "slug": "reconciler-page-sequence",
+  "sessionId": "5681fa5d-d5cc-42d4-af29-53782cfb6330",
+  "timestamp": "2026-12-13T20:32:43.635Z",
+  "artifactPath": "upgrades/side-effects/reconciler-page-sequence.md",
+  "artifactSha256": "9037f3fc6541d7d5b293d8a9dabbbdcd5894cfb2256cc24056eaccb3947a28f2",
+  "coveredFiles": [
+    "src/localVerify/reconcilerSeams.ts",
+    "tests/e2e/local-verify-lifecycle.test.ts",
+    "tests/integration/local-verify-routes.test.ts",
+    "tests/unit/localVerify/reconcilerSeams-listOpenPrs.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One existing read rejects inconsistent pagination through the existing failed-read path. No new retries, scheduling, authority or storage.",
+  "eli16Path": "docs/specs/reconciler-page-sequence.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/reconciler-page-sequence.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One existing read rejects inconsistent pagination through the existing failed-read path. No new retries, scheduling, authority or storage."
+  },
+  "causalAutopsy": {
+    "origin": "latent",
+    "notes": "The reader relied on the command exit code and ignored continuation metadata returned in successful responses."
+  }
+}

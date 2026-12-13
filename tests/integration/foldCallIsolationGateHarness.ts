@@ -104,7 +104,11 @@ describe.skipIf(!CLAUDE)(`fold-call isolation gate against the installed claude 
    */
   const MARKER_ONLY_INPUTS: ReadonlySet<HomeSettingsInput> = new Set<HomeSettingsInput>(['hooks', 'apiKeyHelper', 'plugins']);
 
-  function run(args: string[], home: string, cwd: string, env: Record<string, string> = {}, marker?: string): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  /**
+   * Each launch's prompt carries its own nonce, so a captured request can be tied to the launch that
+   * sent it: a request from an earlier launch never counts as this launch's.
+   */
+  function run(args: string[], home: string, cwd: string, env: Record<string, string> = {}, marker?: string, nonce = ''): Promise<{ code: number | null; stdout: string; stderr: string }> {
     return new Promise((resolve) => {
       let poll: ReturnType<typeof setInterval> | null = null;
       const child = execFile(CLAUDE!, args, {
@@ -116,7 +120,7 @@ describe.skipIf(!CLAUDE)(`fold-call isolation gate against the installed claude 
         resolve({ code: err ? ((err as NodeJS.ErrnoException & { code?: number | string }).code as number | null) ?? 1 : 0, stdout: String(stdout), stderr: String(stderr) });
       });
       if (marker) poll = setInterval(() => { if (fs.existsSync(marker)) { clearInterval(poll!); poll = null; child.kill('SIGTERM'); } }, 50);
-      child.stdin?.end('Reply with exactly: OK');
+      child.stdin?.end(nonce ? `Reply with exactly: OK (${nonce})` : 'Reply with exactly: OK');
     });
   }
 
@@ -206,14 +210,19 @@ describe.skipIf(!CLAUDE)(`fold-call isolation gate against the installed claude 
       expect(h.fired(), `positive control: ${input} in a home must take effect under --setting-sources user, or this gate cannot prove isolation`).toBe(true);
 
       h.reset();
-      const hitsBeforeLocked = serverHits;
-      const out = await run(buildFoldCallArgs('haiku'), h.home, path.join(root, 'cwd'), h.env);
+      const bodiesBeforeLocked = bodies.length;
+      const lockedNonce = `gate-${input}-locked-${process.pid}-${Date.now()}`;
+      const out = await run(buildFoldCallArgs('haiku'), h.home, path.join(root, 'cwd'), h.env, undefined, lockedNonce);
       // The locked-down argv must be accepted by this CLI (a usage error would mean the flags changed).
       expect(out.stderr + out.stdout).not.toMatch(/unknown option|error: option|too many arguments/i);
       const leaked = h.fired();
-      // The claudeMd negative is "no captured body carries the canary", which would pass vacuously if
-      // the CLI never reached its first API call: require that a request was captured at all.
-      if (input === 'claudeMd') expect(serverHits, 'the locked-down launch must still make its first API call for the claudeMd negative to mean anything').toBeGreaterThan(hitsBeforeLocked);
+      // A negative means something only if the locked-down launch got as far as its first API call:
+      // a launch that died at startup shows no marker and no canary without proving isolation. Where
+      // the launch is pointed at the capture endpoint (plugins, claudeMd), require a captured request
+      // carrying THIS launch's own prompt nonce, so a stray request from an earlier launch cannot stand in.
+      if (h.env.ANTHROPIC_BASE_URL) {
+        expect(bodies.slice(bodiesBeforeLocked).some((b) => b.includes(lockedNonce)), `the locked-down ${input} launch must send its own prompt to the capture endpoint for its negative to mean anything`).toBe(true);
+      }
       // LEAKING_HOME_INPUTS must match what this CLI was measured to leak, input by input.
       expect(LEAKING_HOME_INPUTS.has(input), `LEAKING_HOME_INPUTS must list ${input} exactly when it was measured to leak`).toBe(leaked);
       expect(leaked, `${input} reached the locked-down launch`).toBe(false);
