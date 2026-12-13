@@ -32,6 +32,7 @@ import { localVerifyMachineId } from './localVerifyMachineId.js';
 import { localVerifyTempRoot, realGit } from './orchestratorSeams.js';
 import { reapLeftovers, realReapDeps, type LeftoverPrefix, type ReapDeps, type ReapOptions } from './leftoverReaper.js';
 import { verifyPaths } from './orchestrator.js';
+import { computeIndependentMerge } from './stalePreviewProof.js';
 import { FloorGate } from './floorGate.js';
 import { StatusReconciler, type StatusReconcilerSeams } from './StatusReconciler.js';
 import { buildFloorGateGitHubSeams, buildGhRunner, buildReconcilerGitHubSeams, type GhRunner } from './reconcilerSeams.js';
@@ -67,6 +68,12 @@ export interface LocalVerifyConfigBlock {
   importRelatedRerun?: boolean;
   /** Retry only named assertions on this verifier. Absent means off. */
   namedFlakeRetry?: boolean;
+  /**
+   * Coordinator: a stacked pass whose GitHub merge preview is stale ONLY in its first parent may be
+   * promoted after an independent read-only merge on exact live main proves the tested tree
+   * (docs/specs/local-verify-stale-preview-proof.md). Absent, invalid or false = off. Read live.
+   */
+  stalePreviewProof?: boolean;
   /** Coordinator admission depth, read live. Accepts integers from 10 through 30. */
   queueCap?: number;
   /**
@@ -306,6 +313,10 @@ export function buildLocalVerifyService(opts: LocalVerifyWiringOpts): LocalVerif
       plannedGapAdmission: (q) => plannedGaps.isAdmissionBlocked(q),
       plannedGapSelfMachineId: () => localVerifyMachineId(opts.stateDir),
       isAncestor: (a, d) => isAncestorInBareClone(opts.agentHome, a, d),
+      // Stale merge preview proof (docs/specs/local-verify-stale-preview-proof.md): the isolated,
+      // read-only merge under this agent's verify root. Used only while the live switch is on.
+      independentMergeTree: (i) => computeIndependentMerge({ verifyRoot: verifyPaths(opts.agentHome, i.headSha).verifyRoot,
+        remoteUrl: `https://github.com/${opts.repo}.git`, mainSha: i.mainSha, headSha: i.headSha, ancestorSha: i.ancestorSha }),
       firstPartHistory: async (green, red) => {
         const p = verifyPaths(opts.agentHome, red);
         const result = await realGit(['log', '--reverse', '--format=%H%x09%s', `${green}..${red}`], {
@@ -742,7 +753,7 @@ export function wireLocalVerifyPeers(
  */
 export function wireLocalVerifySwitches(
   svc: Pick<LocalVerifyService, 'setMainRedHoldEnabled' | 'setFailFastEnabled' | 'setLaneShards' | 'setPreflightMode' | 'setImportRelatedRerunEnabled' | 'setQueueControlsEnabled' | 'setPeerWorksThroughRestart'>
-    & Partial<Pick<LocalVerifyService, 'setLikelyFailingFirst' | 'setLikelyFailingFirstOff' | 'setNamedFlakeRetryEnabled' | 'setQueueCap' | 'setRuleTestsFirst' | 'setRoutineMainDispatch'>>,
+    & Partial<Pick<LocalVerifyService, 'setLikelyFailingFirst' | 'setLikelyFailingFirstOff' | 'setNamedFlakeRetryEnabled' | 'setQueueCap' | 'setRuleTestsFirst' | 'setRoutineMainDispatch' | 'setStalePreviewProofEnabled'>>,
   liveConfig: { get<T>(key: string, fallback: T): T; set?(key: string, value: unknown): void },
 ): void {
   svc.setMainRedHoldEnabled(() => liveConfig.get<boolean>('monitoring.localVerify.mainRedHold', true) !== false);
@@ -757,6 +768,9 @@ export function wireLocalVerifySwitches(
   svc.setQueueCap?.(() => liveConfig.get<unknown>('monitoring.localVerify.queueCap', undefined));
   svc.setRoutineMainDispatch?.(() => liveConfig.get<unknown>('monitoring.localVerify.routineMainDispatch', null));
   svc.setNamedFlakeRetryEnabled?.(() => liveConfig.get<boolean>('monitoring.localVerify.namedFlakeRetry', false) === true);
+  // Off unless set to `true`: a stale merge preview is waited out and, at the tenth read, an ordinary verify is owed, as before
+  // (docs/specs/local-verify-stale-preview-proof.md). Read at each decision and again before promotion. No default is written.
+  svc.setStalePreviewProofEnabled?.(() => liveConfig.get<unknown>('monitoring.localVerify.stalePreviewProof', false) === true);
   // Off unless set: no hold or front route answers and stored choices are not applied (docs/specs/local-verify-queue-controls.md).
   svc.setQueueControlsEnabled(() => liveConfig.get<boolean>('monitoring.localVerify.queueControls', false) === true);
   // docs/specs/local-verify-peer-works-through-restart.md: absent or anything but `true` ⇒ off (today's behaviour). No default is written.

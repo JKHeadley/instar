@@ -21,10 +21,25 @@ export type GhExecFn = (args: string[]) => Promise<GhExecResult>;
  * page: 0.7 to 6.1 s a page against GitHub's ~10 s budget, so 15 leaves room for a loaded GitHub.
  */
 export const OPEN_PR_LIST_PAGE_SIZE = 15;
-/** Hard stop on pages read in one listing (600 open PRs). Past it the read fails; it is never cut short silently. */
+/**
+ * Hard stop on pages read in one listing (600 open PRs on main). Past it the read fails; it is
+ * never cut short silently. There is no row limit: the old `--limit 100` stopped discovery at the
+ * 100th authored PR, so on 2026-12-13 (Pacific) #4661 (155th of 155) was never seen while #3922 was the
+ * 100th. Every page is now read, and the page cap is the only bound.
+ */
 export const OPEN_PR_LIST_MAX_PAGES = 40;
-/** At most this many authored PRs, oldest first: the `--limit 100` the single call carried. */
-export const OPEN_PR_LIST_LIMIT = 100;
+
+/** What one complete listing read: kept for the audit line, so a listing's cost is visible. */
+export interface OpenPrListStats {
+  /** GraphQL pages read (one `gh api graphql` call each). */
+  pages: number;
+  /** Distinct open PRs on main across all pages, any author. */
+  prsSeen: number;
+  /** Of those, the authenticated account's (the rows returned). */
+  authored: number;
+  /** Nodes repeated across a page boundary with the same identity, dropped. */
+  duplicates: number;
+}
 
 const OPEN_PR_NODE_FIELDS = `
         number title isDraft headRefName headRefOid baseRefName baseRefOid mergeable reviewDecision createdAt isCrossRepository
@@ -124,44 +139,176 @@ export function ghRowFromGraphqlPr(n: GqlOpenPrListNode): Record<string, unknown
   };
 }
 
+const isStr = (v: unknown): v is string => typeof v === 'string';
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+
 /**
- * The authenticated account's open PRs on main, oldest first, at most OPEN_PR_LIST_LIMIT.
- * Throws on any failed or unreadable page: a partial list is never returned as the whole list
- * (the caller's tick-failed breaker and its fail-toward-not-merging depend on that).
+ * Why one listed PR node is not the complete projection the query asked for, or null when it is.
+ * Checked BEFORE any default, author filter or dedupe, so a missing field never quietly becomes
+ * "no labels", "not a draft" or "someone else's PR". Follows GitHub's GraphQL nullability:
+ * fields GitHub declares non-null must be present and typed; `author` (null for a deleted
+ * account), `reviewDecision`, `autoMergeRequest` and a commit's `statusCheckRollup` may be
+ * null, but the key itself must be present (a missing key is a broken response, not a null).
+ * `labels` is nullable in the schema but is the hold input: a null connection cannot prove a
+ * PR is not held, so it is refused.
  */
-export async function listOpenPrRowsPaged(exec: GhExecFn, repo: string): Promise<Array<Record<string, unknown>>> {
+export function openPrNodeProblem(n: unknown): string | null {
+  if (!isObj(n)) return 'not an object';
+  if (!Number.isSafeInteger(n.number) || (n.number as number) < 1) return 'number';
+  for (const k of ['title', 'headRefName', 'headRefOid', 'baseRefName', 'baseRefOid', 'mergeable', 'createdAt'] as const) {
+    if (!isStr(n[k])) return k;
+  }
+  for (const k of ['headRefName', 'headRefOid', 'baseRefName', 'baseRefOid', 'mergeable'] as const) {
+    if (!(n[k] as string)) return k;
+  }
+  if (!Number.isFinite(Date.parse(n.createdAt as string))) return 'createdAt';
+  if (typeof n.isDraft !== 'boolean') return 'isDraft';
+  if (typeof n.isCrossRepository !== 'boolean') return 'isCrossRepository';
+  if (!('reviewDecision' in n) || (n.reviewDecision !== null && !isStr(n.reviewDecision))) return 'reviewDecision';
+  if (!('author' in n)) return 'author';
+  if (n.author !== null && (!isObj(n.author) || !isStr(n.author.login) || !n.author.login || !isStr(n.author.__typename))) return 'author';
+  if (!('autoMergeRequest' in n) || (n.autoMergeRequest !== null && !isObj(n.autoMergeRequest))) return 'autoMergeRequest';
+  const labels = n.labels;
+  if (!isObj(labels) || !Array.isArray(labels.nodes) || labels.nodes.some((l) => !isObj(l) || !isStr(l.name))) return 'labels';
+  const commits = n.commits;
+  if (!isObj(commits) || !Array.isArray(commits.nodes)) return 'commits';
+  for (const c of commits.nodes) {
+    if (!isObj(c) || !isObj(c.commit) || !('statusCheckRollup' in c.commit)) return 'commits';
+    const rollup = c.commit.statusCheckRollup;
+    if (rollup === null) continue;
+    if (!isObj(rollup) || !isObj(rollup.contexts) || !Array.isArray(rollup.contexts.nodes)) return 'statusCheckRollup';
+    for (const ctx of rollup.contexts.nodes) {
+      const problem = checkContextProblem(ctx);
+      if (problem) return `check context (${problem})`;
+    }
+  }
+  return null;
+}
+
+/** GitHub's StatusState enum (a commit status). */
+const STATUS_STATES = new Set(['ERROR', 'EXPECTED', 'FAILURE', 'PENDING', 'SUCCESS']);
+/** GitHub's CheckStatusState enum (a check run's progress). */
+const CHECK_STATUSES = new Set(['COMPLETED', 'IN_PROGRESS', 'PENDING', 'QUEUED', 'REQUESTED', 'WAITING']);
+/** GitHub's CheckConclusionState enum (a finished check run's result). */
+const CHECK_CONCLUSIONS = new Set(['ACTION_REQUIRED', 'CANCELLED', 'FAILURE', 'NEUTRAL', 'SKIPPED', 'STALE', 'STARTUP_FAILURE', 'SUCCESS', 'TIMED_OUT']);
+const isTime = (v: unknown): boolean => isStr(v) && Number.isFinite(Date.parse(v));
+const nullableTime = (o: Record<string, unknown>, k: string): boolean => k in o && (o[k] === null || isTime(o[k]));
+
+/**
+ * Why one check-rollup entry is not a complete StatusContext or CheckRun, or null when it is.
+ * Checked on every page BEFORE normalization (ghRowFromGraphqlPr turns a missing conclusion into
+ * '' and a missing workflow into ''), so malformed data can never read as a finished, passing
+ * Actions check. Nullability follows GitHub's schema: a StatusContext's context, state and
+ * createdAt are non-null; a CheckRun's name and status are non-null, its conclusion is null
+ * or a known value (null is legitimate while it has not COMPLETED; a COMPLETED run needs one), its startedAt
+ * and completedAt may be null, its checkSuite is non-null, and the suite's workflowRun may be
+ * null (a check not made by Actions). Each nullable key must still be present.
+ */
+export function checkContextProblem(c: unknown): string | null {
+  if (!isObj(c)) return 'null or not an object';
+  if (c.__typename === 'StatusContext') {
+    if (!isStr(c.context) || !c.context) return 'StatusContext.context';
+    if (!isStr(c.state) || !STATUS_STATES.has(c.state)) return 'StatusContext.state';
+    if (!isTime(c.createdAt)) return 'StatusContext.createdAt';
+    return null;
+  }
+  if (c.__typename === 'CheckRun') {
+    if (!isStr(c.name) || !c.name) return 'CheckRun.name';
+    if (!isStr(c.status) || !CHECK_STATUSES.has(c.status)) return 'CheckRun.status';
+    if (!('conclusion' in c)) return 'CheckRun.conclusion';
+    if (c.conclusion !== null && (!isStr(c.conclusion) || !CHECK_CONCLUSIONS.has(c.conclusion))) return 'CheckRun.conclusion';
+    if (c.status === 'COMPLETED' && c.conclusion === null) return 'CheckRun.conclusion (completed without one)';
+    if (!nullableTime(c, 'startedAt')) return 'CheckRun.startedAt';
+    if (!nullableTime(c, 'completedAt')) return 'CheckRun.completedAt';
+    if (!isObj(c.checkSuite) || !('workflowRun' in c.checkSuite)) return 'CheckRun.checkSuite';
+    const run = c.checkSuite.workflowRun;
+    if (run !== null) {
+      if (!isObj(run) || !isObj(run.workflow) || !isStr(run.workflow.name)) return 'CheckRun.workflowRun';
+    }
+    return null;
+  }
+  return 'unknown check type';
+}
+
+/**
+ * The authenticated account's open PRs on main, oldest first, every page read.
+ * Throws on any failed or unreadable page: a partial list is never returned as the whole list
+ * (the caller's tick-failed breaker and its fail-toward-not-merging depend on that). Beyond
+ * per-page reading it also refuses a listing it cannot prove complete and consistent: the
+ * viewer changing between pages, a page larger than asked for, a page that claims a next page
+ * but holds no PRs, a cursor already followed (no progress), any PR node missing a field the
+ * query asked for (openPrNodeProblem, checked on every node before filtering), or one PR number
+ * listed twice with any eligibility input different. A PR repeated identically across a page
+ * boundary is kept once. Any refusal throws before a row is returned: nothing acts on part of
+ * a listing.
+ */
+export async function listOpenPrRowsPaged(
+  exec: GhExecFn,
+  repo: string,
+  onComplete?: (stats: OpenPrListStats) => void,
+): Promise<Array<Record<string, unknown>>> {
   const [owner, name] = String(repo).split('/');
   if (!owner || !name) throw new Error('gh pr list failed: repo is not owner/name');
   const rows: Array<Record<string, unknown>> = [];
+  /** PR number -> the full row (and author type) of its first listing. */
+  const seen = new Map<number, string>();
+  const followed = new Set<string>();
+  let viewer: string | null = null;
+  let duplicates = 0;
   let cursor: string | null = null;
   for (let page = 1; page <= OPEN_PR_LIST_MAX_PAGES; page++) {
+    const fail = (why: string): Error => new Error(`gh pr list failed: page ${page}: ${why}`);
     const args = ['api', 'graphql', '-F', `owner=${owner}`, '-F', `name=${name}`, '-f', `query=${OPEN_PR_LIST_QUERY}`];
     if (cursor) args.push('-F', `endCursor=${cursor}`);
     const r = await exec(args);
-    if (r.code !== 0) throw new Error(`gh pr list failed: page ${page}: ${String(r.stderr).slice(0, 200)}`);
+    if (r.code !== 0) throw fail(String(r.stderr).slice(0, 200));
     let parsed: GqlOpenPrListPage;
     try { parsed = JSON.parse(r.stdout) as GqlOpenPrListPage; }
-    catch { throw new Error(`gh pr list failed: page ${page}: unparseable output`); }
-    const viewer = parsed?.data?.viewer?.login;
+    catch { throw fail('unparseable output'); }
+    const pageViewer = parsed?.data?.viewer?.login;
     const conn = parsed?.data?.repository?.pullRequests;
-    if (parsed?.errors?.length || typeof viewer !== 'string' || !viewer || !conn || !Array.isArray(conn.nodes)) {
-      throw new Error(`gh pr list failed: page ${page}: unreadable GraphQL page`);
+    if (parsed?.errors?.length || typeof pageViewer !== 'string' || !pageViewer || !conn || !Array.isArray(conn.nodes)
+      || typeof conn.pageInfo?.hasNextPage !== 'boolean') {
+      throw fail('unreadable GraphQL page');
     }
+    if (viewer === null) viewer = pageViewer;
+    else if (pageViewer !== viewer) throw fail('the signed-in account changed between pages');
+    if (conn.nodes.length > OPEN_PR_LIST_PAGE_SIZE) throw fail(`more than ${OPEN_PR_LIST_PAGE_SIZE} PRs on one page`);
     for (const n of conn.nodes) {
-      if (!n || typeof n.number !== 'number') throw new Error(`gh pr list failed: page ${page}: unreadable PR node`);
-      // `--author @me`: ownership is by author, as before.
-      if (n.author?.login !== viewer) continue;
-      rows.push(ghRowFromGraphqlPr(n));
-      if (rows.length >= OPEN_PR_LIST_LIMIT) return rows;
+      const problem = openPrNodeProblem(n);
+      if (problem) throw fail(`unreadable PR node${isObj(n) && Number.isSafeInteger(n.number) ? ` #${n.number}` : ''} (${problem})`);
+      const node = n as GqlOpenPrListNode;
+      // Every eligibility input (author, hold labels, draft, cross-repo, title, refs, review,
+      // mergeability, auto-merge, checks) is compared: a PR repeated across a page boundary
+      // must be the same row both times, or the listing is not one consistent read.
+      const row = ghRowFromGraphqlPr(node);
+      const identity = JSON.stringify([node.author?.__typename ?? null, row]);
+      const prior = seen.get(node.number);
+      if (prior !== undefined) {
+        if (prior !== identity) throw fail(`PR #${node.number} listed twice with different contents`);
+        duplicates++;
+        continue;
+      }
+      seen.set(node.number, identity);
+      // `--author @me`: ownership is by author, as before. A null author (a deleted account) is
+      // a real answer and is never the viewer.
+      if (node.author?.login !== viewer) continue;
+      rows.push(row);
     }
-    if (conn.pageInfo?.hasNextPage !== true) return rows;
+    if (conn.pageInfo.hasNextPage !== true) {
+      try { onComplete?.({ pages: page, prsSeen: seen.size, authored: rows.length, duplicates }); }
+      catch { /* @silent-fallback-ok: the stats line is observability only; the complete list is still returned */ }
+      return rows;
+    }
     const next = conn.pageInfo.endCursor;
-    if (typeof next !== 'string' || !next) throw new Error(`gh pr list failed: page ${page}: next page has no cursor`);
+    if (typeof next !== 'string' || !next) throw fail('next page has no cursor');
+    if (conn.nodes.length === 0) throw fail('an empty page claims a next page');
+    if (next === cursor || followed.has(next)) throw fail('the next-page cursor repeats one already followed');
+    followed.add(next);
     cursor = next;
   }
   throw new Error(`gh pr list failed: more than ${OPEN_PR_LIST_MAX_PAGES} pages of open PRs`);
 }
-
 
 /** Same authenticated-author scope as discovery, with current open/main state proven directly. */
 export async function readHandoffPrRow(exec: GhExecFn, repo: string, pr: number): Promise<Record<string, unknown> | null> {

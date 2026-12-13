@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "slug": "group-15-ddee151e",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-13T11:26:20.000Z",
+  "artifactPath": "upgrades/side-effects/group-15-ddee151e.md",
+  "sideEffectsPath": "upgrades/side-effects/group-15-ddee151e.md",
+  "artifactSha256": "0d2151ca121834e5610d562ce0726542ed1b967367a3f475ea56a4cb2f0af260",
+  "coveredFiles": [
+    "src/data/awareness/local-verify-stale-preview-proof.md",
+    "src/data/awareness/merge-watcher-reads-every-page.md",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/localVerifyRoutes.ts",
+    "src/localVerify/localVerifyWiring.ts",
+    "src/localVerify/stalePreviewProof.ts",
+    "src/monitoring/GreenPrAutoMerger.ts",
+    "src/monitoring/greenPrAutomergeWiring.ts",
+    "src/monitoring/greenPrOpenPrList.ts",
+    "tests/e2e/green-pr-watcher-paging-alive.test.ts",
+    "tests/e2e/local-verify-stale-preview-lifecycle.test.ts",
+    "tests/e2e/merge-line-author-eligibility-lifecycle.test.ts",
+    "tests/helpers/stalePreviewGitFixture.ts",
+    "tests/helpers/watcher-paging-fixture.ts",
+    "tests/integration/green-pr-watcher-paging.test.ts",
+    "tests/integration/local-verify-stale-preview-route.test.ts",
+    "tests/unit/green-pr-automerge-wiring.test.ts",
+    "tests/unit/green-pr-local-floor.test.ts",
+    "tests/unit/green-pr-open-pr-list.test.ts",
+    "tests/unit/localVerify/stalePreviewProof.test.ts",
+    "tests/unit/localVerify/stalePreviewStacked.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Combined Group 15 tree: two separately reviewed members on main ddee151e (Group 14 landed as #4664), each retaining its own records and reviews.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "carried from the members' records: local-verify-stale-preview-proof is an opt-in live setting with no default written and adds no automatic action; watcher-paging-all-pages adds no action (discovery reaches more PRs, still one action per pass through the same gates, automatic verify requests bounded to 3 a pass)."
+  }
+}

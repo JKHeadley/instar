@@ -1,0 +1,4 @@
+---
+title: Merge watcher reads every open pull request
+---
+The merge watcher lists every open pull request on main, page by page, with no first-100 cutoff; a listing that fails, has a malformed pull request or check, or does not fit together across pages acts on nothing that tick. Automatic verify requests are capped at 3 a pass, taken from a finite cycle of the heads ready when it began (newly ready heads join the next cycle; a `verify-requests-bounded` line, with `cycleRemaining` and `nextCycle`, when the cap applies); explicit verify requests and exact handoffs are not capped. Each complete listing writes one `list-read` line (pages, prs, authored, duplicates) to `logs/green-pr-automerge.jsonl`; a failed one shows as `tick-failed` with the page and reason. Status: `curl -H "Authorization: Bearer $AUTH" http://localhost:{{port}}/green-pr-automerge`.

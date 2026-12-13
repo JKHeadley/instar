@@ -41,9 +41,95 @@ import {
 import type { GuardLatchStore } from './GuardLatchStore.js';
 import { mergeDefaults } from '../core/mergeDefaults.js';
 import { selectMergeFloor, reviewPrecheckPasses, reviewRequired, type RulesetReviewPolicy } from '../../scripts/local-verify-floor.mjs';
+import { OPEN_PR_LIST_MAX_PAGES, OPEN_PR_LIST_PAGE_SIZE } from './greenPrOpenPrList.js';
 
 /** A namespace candidate's head must be unchanged this long before a verify is requested (§2). */
 export const VERIFY_HEAD_STABLE_MS = 5 * 60_000;
+/**
+ * Automatic verify requests made in one pass, at most. Before its own dedupe and queue check,
+ * each ordinary request costs Local Verify three GitHub reads (LocalVerifyService.request:
+ * `gh pr view` for the PR, `gh pr view` for its state, then the base branch head through
+ * `gh api repos/.../branches/main`), so an unbounded pass cost three reads for every stable
+ * ready head without a record, even with the queue full (2026-12-13: 55 extra heads meant
+ * 165 reads a pass). Discovery and merge selection are not bounded by this: only the requests.
+ */
+export const AUTO_VERIFY_REQUESTS_PER_PASS = 3;
+/**
+ * Most heads one verify-request cycle holds: the listing's own page cap (40 pages of 15), so a
+ * complete listing always fits in one cycle and nothing is cut. Stored state never exceeds it.
+ */
+export const VERIFY_CYCLE_MAX = OPEN_PR_LIST_PAGE_SIZE * OPEN_PR_LIST_MAX_PAGES;
+
+/** One stored cycle slot: a PR and the head that was stable and ready when the cycle began. */
+export interface VerifyCycleSlot { pr: number; head: string }
+
+/**
+ * The stored cycle, or an empty one: anything malformed (including the r1 cursor's state, or a
+ * hand-edited file) starts a fresh cycle instead of throwing. Duplicates are dropped and the
+ * result never exceeds VERIFY_CYCLE_MAX.
+ */
+export function parseVerifyCycle(raw: unknown): VerifyCycleSlot[] {
+  if (!Array.isArray(raw)) return [];
+  const out: VerifyCycleSlot[] = [];
+  const seen = new Set<number>();
+  for (const e of raw) {
+    if (out.length >= VERIFY_CYCLE_MAX) break;
+    if (!e || typeof e !== 'object') continue;
+    const { pr, head } = e as { pr?: unknown; head?: unknown };
+    if (typeof pr !== 'number' || !Number.isSafeInteger(pr) || pr < 1 || typeof head !== 'string' || !head || seen.has(pr)) continue;
+    seen.add(pr);
+    out.push({ pr, head });
+  }
+  return out;
+}
+
+/**
+ * Which stable ready heads get this pass's automatic verify requests (at most
+ * AUTO_VERIFY_REQUESTS_PER_PASS), from a finite cycle rather than a moving cursor.
+ *
+ * - A cycle is a snapshot of the ready heads, in readiness order, taken when the previous cycle
+ *   is used up (mid-pass too, so the budget is not wasted). Heads that become ready during a
+ *   cycle, wherever they sort, wait for the next snapshot: later arrivals can never keep an
+ *   earlier head from its turn, and every cycle ends.
+ * - Each slot is consumed once, before its request, whatever the answer.
+ * - `ready` is this pass's freshly computed eligibility: a slot whose PR is no longer ready, or
+ *   whose head moved, is skipped and dropped without spending the budget (the new head joins
+ *   the next cycle once it is stable again).
+ * - A head is never requested twice in one pass: when a new cycle starts mid-pass, heads served
+ *   earlier in the same pass go to its end, and the pass stops on reaching one.
+ * - At most one new cycle starts a pass, and its size is capped at VERIFY_CYCLE_MAX.
+ *
+ * So a head that is ready and stays ready is requested within the rest of the current cycle
+ * plus its place in the next one: at most ceil(C1 / 3) + ceil(C2 / 3) passes for cycle sizes
+ * C1, C2 (each at most VERIFY_CYCLE_MAX), however the other heads churn.
+ */
+export function nextVerifySlots<T extends { number: number; headRefOid: string }>(
+  ready: readonly T[],
+  stored: unknown,
+): { picks: T[]; cycle: VerifyCycleSlot[]; startedCycle: boolean } {
+  const byPr = new Map(ready.map((p) => [p.number, p] as const));
+  let cycle = parseVerifyCycle(stored);
+  const picks: T[] = [];
+  const served = new Set<number>();
+  let startedCycle = false;
+  while (picks.length < AUTO_VERIFY_REQUESTS_PER_PASS) {
+    if (cycle.length === 0) {
+      if (startedCycle) break;
+      startedCycle = true;
+      const order = [...ready.filter((p) => !served.has(p.number)), ...ready.filter((p) => served.has(p.number))];
+      cycle = order.slice(0, VERIFY_CYCLE_MAX).map((p) => ({ pr: p.number, head: p.headRefOid }));
+      continue;
+    }
+    const slot = cycle[0];
+    const pr = byPr.get(slot.pr);
+    if (!pr || pr.headRefOid !== slot.head) { cycle.shift(); continue; }
+    if (served.has(pr.number)) break;
+    cycle.shift();
+    served.add(pr.number);
+    picks.push(pr);
+  }
+  return { picks, cycle, startedCycle };
+}
 
 /** The one attention line while an unresolved merge-attempt orphan blocks new merges. */
 export const ORPHAN_UNRESOLVED_LINE = 'Auto-merge is paused: an earlier merge attempt\'s process is still running and I could not confirm it is mine, so I will not start another or kill it. It resumes by itself once that process exits.';
@@ -327,6 +413,15 @@ export interface GreenPrState {
   headSeen?: Record<number, { head: string; firstSeenAt: number }>;
   /** When each PR's review precheck started passing (cleared when it stops). */
   reviewReadySince?: Record<number, number>;
+  /**
+   * The automatic verify-request cycle still to serve: a finite snapshot of the stable ready
+   * (PR, head) slots, in readiness order, taken when the previous cycle ran out. Each pass
+   * consumes up to AUTO_VERIFY_REQUESTS_PER_PASS slots, whatever the request answers; heads that
+   * become ready meanwhile join the next snapshot. At most VERIFY_CYCLE_MAX entries.
+   */
+  verifyCycle?: Array<{ pr: number; head: string }>;
+  /** Legacy (watcher paging r1, never shipped): a moving cursor. Read as "no cycle" and dropped. */
+  verifyRotation?: unknown;
 }
 
 export interface GreenPrAutoMergerConfig {
@@ -1110,7 +1205,8 @@ export class GreenPrAutoMerger extends EventEmitter {
   /**
    * Request a verify for each namespace candidate (not held, not draft,
    * mergeable) with no record for its current (pr, head, base) whose head has
-   * been unchanged for VERIFY_HEAD_STABLE_MS — oldest-ready first. None while
+   * been unchanged for VERIFY_HEAD_STABLE_MS — oldest-ready first, at most
+   * AUTO_VERIFY_REQUESTS_PER_PASS a pass from a finite cycle (nextVerifySlots). None while
    * `main` is not healthy (an unreadable health is not healthy). The service
    * dedupes and caps the queue.
    */
@@ -1155,13 +1251,28 @@ export class GreenPrAutoMerger extends EventEmitter {
       .filter((pr) => !this.recordFor(pr))
       .filter((pr) => nowMs - next[pr.number].firstSeenAt >= VERIFY_HEAD_STABLE_MS)
       .sort((a, b) => (readyAt(a) - readyAt(b)) || (a.number - b.number));
-    for (const pr of ready) {
+    const { picks, cycle, startedCycle } = nextVerifySlots(ready, state.verifyCycle);
+    // Every chosen slot is consumed before its request: a refusal, a queue-full answer or a
+    // throw never puts it back, so the cycle always ends after at most ceil(size / budget) passes.
+    state.verifyCycle = cycle;
+    delete state.verifyRotation;
+    for (const pr of picks) {
       try {
         const r = await lv.requestVerify(pr.number);
         this.deps.audit({ kind: 'green-pr-automerge', event: 'verify-requested', pr: pr.number, head: pr.headRefOid, result: summarize(r) });
-      } catch (e) { /* @silent-fallback-ok: local-verify fail-safe — a failed request is retried next tick */
+      } catch (e) { /* @silent-fallback-ok: local-verify fail-safe — a failed request is retried next cycle */
         this.deps.audit({ kind: 'green-pr-automerge', event: 'verify-request-failed', pr: pr.number, detail: String((e as Error)?.message).slice(0, 200) });
       }
+    }
+    if (ready.length > picks.length) {
+      // Ready heads not requested this pass: still in this cycle, or deferred to the next one.
+      const inCycle = new Set(cycle.map((c) => c.pr));
+      const picked = new Set(picks.map((p) => p.number));
+      this.deps.audit({
+        kind: 'green-pr-automerge', event: 'verify-requests-bounded', ready: ready.length, requested: picks.length,
+        cycleRemaining: cycle.length, nextCycle: ready.filter((p) => !inCycle.has(p.number) && !picked.has(p.number)).length,
+        cycleStarted: startedCycle, budget: AUTO_VERIFY_REQUESTS_PER_PASS,
+      });
     }
   }
 

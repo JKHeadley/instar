@@ -294,8 +294,9 @@ export function registerLocalVerifyRoutes(router: Router, deps: LocalVerifyRoute
     if (!svc) return;
     // borrowed: the borrowed-helper shadow (mode, helpers, last shadow summaries, learned lists); null when not wired.
     // stacked: the open stacked starts (`stackOnPr`) and the ordinary verifies still owed to dependents whose stack ended.
+    // stacked.stalePreview: the stale merge preview proof switch and its decisions (docs/specs/local-verify-stale-preview-proof.md).
     res.json({ ...svc.snapshot(), diagnosis: svc.diagnosisSummary(), borrowed: svc.borrowedInfo(), failureReruns: svc.failureRerunsInfo(),
-      stacked: { open: svc.stackedInfo(), fallbackOwed: svc.stackedFallbacksOwed() } });
+      stacked: { open: svc.stackedInfo(), fallbackOwed: svc.stackedFallbacksOwed(), stalePreview: svc.stalePreviewInfo() } });
   });
 
   // ---- operator queue controls (spec local-verify-queue-controls.md) ----

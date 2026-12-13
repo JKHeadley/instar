@@ -23,11 +23,11 @@ const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'merge-line-author-eligibility-lifecycle.test.ts' }); });
 
 // One PR as a node of the paged GraphQL listing the production wiring reads.
-const green = [{ __typename: 'CheckRun', name: 'unit', status: 'COMPLETED', conclusion: 'SUCCESS', completedAt: '2026-10-25T00:00:00Z',
+const green = [{ __typename: 'CheckRun', name: 'unit', status: 'COMPLETED', conclusion: 'SUCCESS', startedAt: '2026-10-24T23:50:00Z', completedAt: '2026-10-25T00:00:00Z',
   checkSuite: { workflowRun: { workflow: { name: 'ci' } } } }];
 const row = (number: number, headRefName: string, login: string, isCrossRepository: boolean) => ({
   number, title: `chore: ${number}`, labels: { nodes: [] }, isDraft: false, headRefName, headRefOid: `sha${number}`,
-  baseRefName: 'main', mergeable: 'MERGEABLE', autoMergeRequest: null,
+  baseRefName: 'main', baseRefOid: 'b'.repeat(40), mergeable: 'MERGEABLE', autoMergeRequest: null,
   commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { nodes: green } } } }] },
   reviewDecision: null, createdAt: '2026-10-25T00:00:00Z', author: { __typename: 'User', login }, isCrossRepository,
 });
