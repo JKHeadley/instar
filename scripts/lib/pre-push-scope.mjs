@@ -422,3 +422,39 @@ export function failedTestFilesFromVitestJson(jsonText, opts = {}) {
 
   return [...files].sort();
 }
+
+/**
+ * One diagnostic line for test discovery: mode, outcome, elapsed milliseconds
+ * (monotonic clock) and counts. Reports at most once; later calls are ignored.
+ * Counts that are not known print as "unavailable", never as zero. The line
+ * carries no file names, raw errors, environment values or command text, and
+ * nothing is persisted. It is read by people only; no decision consumes it.
+ */
+export const DISCOVERY_OUTCOMES = Object.freeze(['no-changes', 'broad-skip', 'zero-tests', 'discovery-failed', 'selected']);
+const DISCOVERY_MODES = new Set(['undetermined', 'direct', 'related']);
+
+function discoveryCount(value) {
+  return Number.isInteger(value) && value >= 0 ? String(value) : 'unavailable';
+}
+
+export function createDiscoveryReporter({ now = () => performance.now(), log = line => console.log(line) } = {}) {
+  const started = now();
+  let mode = 'undetermined';
+  let reported = false;
+  return {
+    setMode(next) {
+      if (DISCOVERY_MODES.has(next)) mode = next;
+    },
+    get reported() {
+      return reported;
+    },
+    report(outcome, { changed, files, cases } = {}) {
+      if (reported) return false;
+      reported = true;
+      const elapsedMs = Math.max(0, Math.round(now() - started));
+      const safeOutcome = DISCOVERY_OUTCOMES.includes(outcome) ? outcome : 'discovery-failed';
+      log(`PRE_PUSH_SMOKE_DISCOVERY mode=${mode} outcome=${safeOutcome} elapsed_ms=${elapsedMs} changed=${discoveryCount(changed)} files=${discoveryCount(files)} cases=${discoveryCount(cases)}`);
+      return true;
+    },
+  };
+}

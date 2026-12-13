@@ -8,6 +8,7 @@ import {
   changedFilesSince,
   classifySmokeInputs,
   classifyVitestListRun,
+  createDiscoveryReporter,
   evaluateAffectedSmokeSelection,
   evaluateSmokeBreadth,
   decideStaticSkip,
@@ -19,6 +20,9 @@ import {
   summarizeVitestListJson,
   withoutGitEnv,
 } from './lib/pre-push-scope.mjs';
+
+// Discovery timing starts here and stops at the selection outcome, before any test runs.
+const discovery = createDiscoveryReporter();
 
 // Every caller of run() starts Vitest, so this is the one place the hook's GIT_*
 // variables are dropped before any test can run git with them.
@@ -85,21 +89,24 @@ function listSmokeTests(selection, { filesOnly = false } = {}) {
 }
 
 /** Shared handling of a listing run that did not produce a usable selection. */
-function exitOnUnusableListing(listed) {
+function exitOnUnusableListing(listed, counts = {}) {
   const list = listed.result;
   const listDisposition = classifyVitestListRun(list);
   if (listDisposition.action === 'verify-indeterminate') {
+    discovery.report('discovery-failed', counts);
     process.stdout.write(list.stdout ?? '');
     process.stderr.write(list.stderr ?? '');
     printIndeterminateFailure(listDisposition.reason);
     process.exit(1);
   }
   if (listDisposition.action === 'fail') {
+    discovery.report('discovery-failed', counts);
     process.stdout.write(list.stdout ?? '');
     process.stderr.write(list.stderr ?? '');
     process.exit(listDisposition.exitCode);
   }
   if (listed.selectionError || !listed.selected) {
+    discovery.report('discovery-failed', counts);
     process.stdout.write(list.stdout ?? '');
     process.stderr.write(list.stderr ?? '');
     console.error(
@@ -155,6 +162,7 @@ let changed = [];
 try {
   changed = changedFilesSince(base.ref);
 } catch (err) {
+  discovery.report('discovery-failed');
   console.warn(`pre-push smoke: could not compute changed files from ${base.ref} (${err instanceof Error ? err.message : err}) — local verification required.`);
   process.exit(1);
 }
@@ -162,12 +170,14 @@ try {
 console.log(`🧪 Running smoke tier against ${base.ref} (${base.reason}); changed files: ${changed.length}.`);
 
 if (changed.length === 0) {
+  discovery.report('no-changes', { changed: 0, files: 0, cases: 0 });
   console.log('✅ No changed files relative to smoke base; skipping local smoke.');
   process.exit(0);
 }
 
 let breadth = evaluateSmokeBreadth({ changedFileCount: changed.length, testFileCount: 0, testCaseCount: 0 }, limits);
 if (breadth.skip) {
+  discovery.report('broad-skip', { changed: changed.length });
   printSkip(breadth.reason);
   process.exit(0);
 }
@@ -175,6 +185,7 @@ if (breadth.skip) {
 const { directTests, deferredE2e, sharedInput, hasSourceChange } = classifySmokeInputs(changed);
 let files;
 const direct = Boolean(sharedInput) || !hasSourceChange;
+discovery.setMode(direct ? 'direct' : 'related');
 if (direct) {
   if (sharedInput) console.log(`Local smoke: shared input ${sharedInput}; related coverage deferred to CI.`);
   if (deferredE2e.length > 0) console.log(`Local smoke: ${deferredE2e.length} directly changed E2E files deferred to the CI E2E job.`);
@@ -186,30 +197,34 @@ if (direct) {
   const staticBreadth = decideStaticSkip(changed, limits);
   if (staticBreadth.error) console.warn(`pre-push smoke: static import scan failed (${staticBreadth.error}); using the exact listing.`);
   if (staticBreadth.skip) {
+    discovery.report('broad-skip', { changed: changed.length });
     printSkip(staticBreadth.reason);
     process.exit(0);
   }
   // Related discovery transforms imports. Do it once and reuse the file list.
   const filenames = listSmokeTests(['--changed', smokeListBase(base.ref)], { filesOnly: true });
-  exitOnUnusableListing(filenames);
+  exitOnUnusableListing(filenames, { changed: changed.length });
   files = filenames.selected.files;
 }
 
 breadth = evaluateSmokeBreadth({ changedFileCount: changed.length, testFileCount: files.length, testCaseCount: 0 }, limits);
 if (breadth.skip) {
+  discovery.report('broad-skip', { changed: changed.length, files: files.length });
   printSkip(breadth.reason);
   process.exit(0);
 }
 if (files.length === 0) {
+  discovery.report('zero-tests', { changed: changed.length, files: 0, cases: 0 });
   console.log('Local smoke: zero test files selected. CI supplies full coverage.');
   process.exit(0);
 }
 
 // Collect and run the exact bounded file selection without another related scan.
 const listed = listSmokeTests(files);
-exitOnUnusableListing(listed);
+exitOnUnusableListing(listed, { changed: changed.length, files: files.length });
 
 const selected = listed.selected;
+const discoveryCounts = { changed: changed.length, files: selected.testFileCount, cases: selected.testCaseCount };
 console.log(`🧪 Local smoke ${direct ? 'direct' : 'related'} selection: ${selected.testFileCount} test files / ${selected.testCaseCount} test cases.`);
 
 const selection = evaluateAffectedSmokeSelection(
@@ -217,13 +232,16 @@ const selection = evaluateAffectedSmokeSelection(
   limits,
 );
 if (selection.action === 'skip') {
+  discovery.report('broad-skip', discoveryCounts);
   printSkip(selection.reason);
   process.exit(0);
 }
 
 if (selection.action === 'no-tests') {
+  discovery.report('zero-tests', discoveryCounts);
   console.log(direct ? 'Local smoke: zero test cases selected from directly changed files under the push config.' : 'Local smoke: zero test cases selected from the related file list.');
   process.exit(0);
 }
 
+discovery.report('selected', discoveryCounts);
 process.exit(runAffectedSmoke(files));

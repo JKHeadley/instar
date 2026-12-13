@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "group-22-3113d625",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-13T17:02:40.000Z",
+  "artifactPath": "upgrades/side-effects/group-22-3113d625.md",
+  "sideEffectsPath": "upgrades/side-effects/group-22-3113d625.md",
+  "artifactSha256": "fd1f99180b7c7f33c5832497d8c8a37363ca492a53765e76932b9d9aea9a71ea",
+  "coveredFiles": [
+    "scripts/lib/pre-push-scope.mjs",
+    "scripts/pre-push-smoke.mjs",
+    "tests/integration/foldCallIsolationGateHarness.ts",
+    "tests/unit/scripts/pre-push-discovery-timing.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Combined Group 22 tree: two separately reviewed members on main 3113d625, each retaining its own records and reviews.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "carried from the members: fold-call-positive-early-stop, test harness only, no self-triggered action; pre-push-discovery-timing, discovery emits one local timing line per invocation and triggers no retry or additional test run."
+  }
+}
