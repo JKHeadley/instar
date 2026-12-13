@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "handoff-read-retry",
+  "sessionId": "fable-20261212-handoff-read-retry",
+  "timestamp": "2026-12-13T08:52:35.000Z",
+  "artifactPath": "upgrades/side-effects/handoff-read-retry.md",
+  "sideEffectsPath": "upgrades/side-effects/handoff-read-retry.md",
+  "artifactSha256": "e9d31566285d2d9ba1fd1836ed9f7db4dd4743fc074ecd4b6ab4dc3ce552a0b4",
+  "coveredFiles": [
+    "src/data/awareness/local-verify-handoff-read-retry.md",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/StatusReconciler.ts",
+    "src/localVerify/handoffReadRetry.ts",
+    "src/localVerify/localVerifyWiring.ts",
+    "src/monitoring/GreenPrAutoMerger.ts",
+    "tests/e2e/local-verify-lifecycle.test.ts",
+    "tests/integration/local-verify-routes.test.ts",
+    "tests/unit/green-pr-current-base-handoff-reads.test.ts",
+    "tests/unit/localVerify/StatusReconciler.test.ts",
+    "tests/unit/localVerify/handoffReadRetry.test.ts",
+    "tests/unit/localVerify/mergeLineWiring.test.ts",
+    "upgrades/next/handoff-read-retry.md",
+    "upgrades/side-effects/handoff-read-retry.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Merge-line behavior change: one bounded, coalesced re-offer of a kept current-main green after a transient pre-attempt read failure, woken by a successful status reconciliation; every merge gate re-proven; nothing persisted.",
+  "secondPass": "pending",
+  "reviewerConcurred": false,
+  "causalAutopsy": { "origin": "latent", "notes": "#4661 (12 Dec 2026): current-base hand-off reads were labeled stacked-base-unreadable and never retried; service-side unreadable main reads requested a new verification." },
+  "classClosure": {
+    "defectClass": "novel",
+    "closure": "n/a",
+    "reason": "one re-offer per PR/head, bounded store, lease-gated wake"
+  }
+}
