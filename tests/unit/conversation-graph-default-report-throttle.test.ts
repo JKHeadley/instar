@@ -52,7 +52,8 @@ describe('boot restore failure code', () => {
 describe('boot restore code list', () => {
   it('holds exactly the fixed codes the module throws', () => {
     const source = fs.readFileSync('src/server/ConversationGraphDefault.ts', 'utf8');
-    const thrown = new Set([...source.matchAll(/new Error\('(graph-[a-z-]+)'\)/g)].map((m) => m[1]));
+    // A code thrown with options (new Error('graph-x', { cause })) still counts.
+    const thrown = new Set([...source.matchAll(/new Error\('(graph-[a-z-]+)'[,)]/g)].map((m) => m[1]));
     expect([...GRAPH_DEFAULT_ERROR_CODES].sort()).toEqual([...thrown].sort());
   });
 });

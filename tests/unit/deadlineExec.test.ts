@@ -23,6 +23,8 @@ afterAll(() => {
 });
 
 function alive(pid: number): boolean {
+  // kill(0, 0) signals our own process group and always succeeds: a pid of 0 (an empty pid file) is not a process.
+  if (!Number.isInteger(pid) || pid <= 0) throw new Error(`not a process id: ${pid}`);
   try { process.kill(pid, 0); return true; } catch { return false; }
 }
 
@@ -84,10 +86,13 @@ describe.skipIf(isWin)('runWithDeadline', () => {
 
   it('stops the whole process group, not just the command it started', async () => {
     const pidFile = path.join(root, 'grandchild.pid');
-    const err = await runWithDeadline('/bin/sh', ['-c', `sleep 60 & echo $! > "${pidFile}"; wait`], { timeoutMs: 800, graceMs: 300, label: 'group step' })
+    // The limit must leave the shell time to write the grandchild's pid: at 800 ms a loaded machine likely cut the shell
+    // between the redirect and the echo (Studio main 12 Dec 2026, inferred), leaving an empty pid file that read as pid 0.
+    const err = await runWithDeadline('/bin/sh', ['-c', `sleep 60 & echo $! > "${pidFile}"; wait`], { timeoutMs: 3000, graceMs: 300, label: 'group step' })
       .then(() => null, (e) => e as DeadlineExecError);
     expect(err?.code).toBe('ETIMEDOUT');
     const grandchild = readPid(pidFile);
+    expect(grandchild, 'the shell wrote the grandchild pid before the limit').toBeGreaterThan(0);
     // waitFor returns as soon as the grandchild is gone; the cap only bounds a real failure. The kill is done by a
     // separate watchdog process, which took longer than 4 s on the loaded Studio main check of 12 Dec 2026.
     expect(await waitFor(() => !alive(grandchild), 20_000), 'grandchild must be dead').toBe(true);

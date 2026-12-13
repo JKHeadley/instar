@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "retry-test-races",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-13T03:14:47.000Z",
+  "artifactPath": "upgrades/side-effects/retry-test-races.md",
+  "sideEffectsPath": "upgrades/side-effects/retry-test-races.md",
+  "artifactSha256": "a91c8e5ca24d9301233e7944efbefdb0a5db3693f0e1e9f0e17ce2531c189ad5",
+  "coveredFiles": [
+    "tests/unit/deadlineExec.test.ts",
+    "tests/integration/codex-arm-self-destruct-real-tmux.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Test-only: an empty pid no longer reads as a live process, the group test leaves the shell time to write its pid, and the tmux file keeps one session so its private server never exits between tests.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "novel",
+    "closure": "n/a",
+    "reason": "one diagnostic log line on a failure path; no loop, no self-triggered action"
+  }
+}

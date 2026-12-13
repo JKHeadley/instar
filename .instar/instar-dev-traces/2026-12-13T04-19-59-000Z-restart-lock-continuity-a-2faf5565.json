@@ -1,0 +1,46 @@
+{
+  "version": 3,
+  "slug": "restart-lock-continuity-a",
+  "sessionId": "fefaee4b-473a-47ee-9aa7-bd0cb96944b6",
+  "timestamp": "2026-12-13T04:19:59.000Z",
+  "artifactPath": "upgrades/side-effects/restart-lock-continuity-a.md",
+  "artifactSha256": "33bfe40253a81c1823902cbfdc72901f67cc293e14c42b79e63648880f4db848",
+  "specPath": "docs/specs/restart-lock-continuity.md",
+  "coveredFiles": [
+    "docs/specs/carriers/restart-lock-continuity.json",
+    "docs/specs/reports/restart-lock-continuity-convergence.md",
+    "docs/specs/restart-lock-continuity.eli16.md",
+    "docs/specs/restart-lock-continuity.md",
+    "src/commands/server.ts",
+    "src/core/BootSessionCensus.ts",
+    "src/core/FileClassifier.ts",
+    "src/core/WriteDomainRegistry.ts",
+    "src/core/bootSessionCensusStartup.ts",
+    "src/data/awareness/boot-session-census.md",
+    "src/server/routes.ts",
+    "tests/e2e/boot-census-wiring.test.ts",
+    "tests/integration/boot-census-routes.test.ts",
+    "tests/unit/boot-session-census-startup.test.ts",
+    "tests/unit/boot-session-census.test.ts",
+    "tests/unit/file-classifier.test.ts",
+    "upgrades/next/restart-lock-continuity-a.md",
+    "upgrades/side-effects/restart-lock-continuity-a.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Session lifecycle reporting with isolated startup helpers and a persisted notice marker",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "370389ce13f1",
+      "verified": true
+    },
+    "convergence": {
+      "reportPath": "docs/specs/reports/restart-lock-continuity-convergence.md",
+      "iterations": 6,
+      "verified": true
+    }
+  }
+}

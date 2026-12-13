@@ -1,3 +1,4 @@
+import { transportFailureClass } from '../core/transportFailureClass.js';
 import {GraphSourceCapacityLedger,type GraphSourceCapacityPolicy} from '../core/GraphSourceCapacityLedger.js';
 import {isPeerUrlAllowedForCredentials} from './peerUrlGuard.js';
 import {assertGraphLocalPath,ensureGraphLocalDirectory} from '../core/GraphLocalFiles.js';
@@ -760,6 +761,7 @@ export class ConversationGraphReplicationRuntime {
   const value={v:1 as const,agentId:this.config.agentId,membershipHash:canonicalHash(this.config.membership),sender:this.machineId,target:machineId,
    action,requestId:crypto.randomBytes(16).toString('hex'),issuedAt:new Date().toISOString(),body:wireBody};
   const request={...value,signature:signGraphRecord(REQUEST_DOMAIN,value,this.signingKey)};const member=this.config.membership.members.find(row=>row.machineId===machineId)!;
+  let lastFailure:string|null=null;
   for(const endpoint of endpoints){try{if(!isPeerUrlAllowedForCredentials({url:endpoint.url,kind:endpoint.kind},this.options.peerUrlAllowlist?.()).ok)continue;const url=new URL(endpoint.url);if(url.username||url.password||url.search||url.hash)continue;
     const response=await fetch(new URL(PREFIX+'/replicate',url.origin),{method:'POST',headers:{Authorization:`Bearer ${this.config.peerBearerToken}`,'Content-Type':'application/json'},
      body:canonicalJson(request),signal:AbortSignal.timeout(this.options.peerRequestTimeoutMs??GRAPH_PEER_REQUEST_TIMEOUT_MS),redirect:'error'});if(!response.ok)continue;
@@ -767,8 +769,11 @@ export class ConversationGraphReplicationRuntime {
     const result=JSON.parse(Buffer.concat(chunks).toString('utf8')) as PeerResponse;
     if(!exactFields(result,['v','agentId','sender','target','requestHash','body','signature'])||result.v!==1||result.agentId!==this.config.agentId||result.sender!==machineId||result.target!==this.machineId
       ||result.requestHash!==canonicalHash(request)||!verifyGraphRecord(RESPONSE_DOMAIN,unsigned(result),result.signature,member.signingPublicKey))throw new Error('graph-peer-response-invalid');return result.body;
-   }catch{/* @silent-fallback-ok: retry only installed-registry resolver candidates; no failed transport grants authority. */}}
-  throw new Error('graph-peer-unavailable');
+   }catch(error){/* @silent-fallback-ok: retry only installed-registry resolver candidates; no failed transport grants authority. */
+    // Keep a fixed label for the last thrown failure, so the error says timeout, reset, refusal or a bad answer (never the error's
+    // text). A peer that only answered non-OK, or no allowed endpoint, still gives the plain code.
+    lastFailure=error instanceof Error&&/^graph-[a-z-]+$/.test(error.message)?'invalid-response':transportFailureClass(error);}}
+  throw new Error(lastFailure?`graph-peer-unavailable-${lastFailure}`:'graph-peer-unavailable');
  }
  private async hydratePeerRecord(raw:unknown,sender:string):Promise<ConversationGraphReplicationRecord>{
   const record=raw as ConversationGraphReplicationRecord;const reference=record?.materialization as unknown;

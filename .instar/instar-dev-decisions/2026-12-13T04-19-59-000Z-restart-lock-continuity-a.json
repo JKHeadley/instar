@@ -1,0 +1,36 @@
+{
+  "ts": "2026-12-13T04:19:59.000Z",
+  "slug": "restart-lock-continuity-a",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": false,
+  "files": 12,
+  "loc": 946,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/BootSessionCensus.ts",
+      "src/core/FileClassifier.ts",
+      "src/core/WriteDomainRegistry.ts",
+      "src/core/bootSessionCensusStartup.ts",
+      "src/data/awareness/boot-session-census.md",
+      "src/server/routes.ts",
+      "tests/e2e/boot-census-wiring.test.ts",
+      "tests/integration/boot-census-routes.test.ts",
+      "tests/unit/boot-session-census-startup.test.ts",
+      "tests/unit/boot-session-census.test.ts",
+      "tests/unit/file-classifier.test.ts"
+    ],
+    "addedLines": 946,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass"
+}
