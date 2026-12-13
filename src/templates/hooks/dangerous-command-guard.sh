@@ -19,6 +19,55 @@
 # Installed by instar during setup. Runs as a Claude Code PreToolUse hook on Bash.
 
 INPUT="$1"
+if [ -z "$INPUT" ]; then
+  # Fail closed (gap-fix 2026-12-07): an event that cannot be read is refused. A named shell tool's tool_input must be an
+  # object holding command or cmd as text. An event naming no tool may carry no tool_input or no command (nothing to check),
+  # but a tool_input or command of the wrong type is refused. Other tools' events have no command to check.
+  DCG_EVENT="$(cat)"
+  INPUT="$(printf '%s' "$DCG_EVENT" | python3 -c "import sys,json
+try:
+    d=json.load(sys.stdin)
+except Exception:
+    sys.exit(3)
+if not isinstance(d,dict): sys.exit(3)
+name=d.get('tool_name')
+shell=name is not None and str(name).lower() in ('bash','exec_command','shell','local_shell','run_shell_command')
+strict=shell or name is None
+if 'tool_input' not in d: sys.exit(3 if shell else 0)
+ti=d['tool_input']
+if not isinstance(ti,dict): sys.exit(3 if strict else 0)
+vals=[ti[k] for k in ('command','cmd') if k in ti]
+if any(not isinstance(v,str) for v in vals): sys.exit(3 if strict else 0)
+if len(set(vals))>1: sys.exit(3)
+if not vals and shell: sys.exit(3)
+if vals: sys.stdout.write(vals[0])
+sys.exit(0)" 2>/dev/null)"
+  IN_RC=$?
+  if [ "$IN_RC" -ne 0 ] && [ "$IN_RC" -ne 3 ]; then
+    # python3 is missing or broken (127, or 9009 for the Windows store alias): read the event with node, which instar needs.
+    INPUT="$(printf '%s' "$DCG_EVENT" | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{let d;try{d=JSON.parse(s)}catch(e){process.exit(3)}
+const isObj=v=>v!==null&&typeof v==="object"&&!Array.isArray(v);
+if(!isObj(d))process.exit(3);
+const n=d.tool_name;const shell=n!==undefined&&n!==null&&["bash","exec_command","shell","local_shell","run_shell_command"].includes(String(n).toLowerCase());const strict=shell||n===undefined||n===null;
+if(!("tool_input" in d))process.exit(shell?3:0);
+const ti=d.tool_input;if(!isObj(ti))process.exit(strict?3:0);
+const vals=["command","cmd"].filter(k=>k in ti).map(k=>ti[k]);
+if(vals.some(v=>typeof v!=="string"))process.exit(strict?3:0);
+if(new Set(vals).size>1)process.exit(3);
+if(!vals.length&&shell)process.exit(3);
+if(vals.length)process.stdout.write(vals[0])})' 2>/dev/null)"
+    IN_RC=$?
+  fi
+  if [ "$IN_RC" -ne 0 ]; then
+    if [ "$IN_RC" -eq 3 ]; then
+      echo "BLOCKED: the guard could not read this command (the hook input was missing or malformed), so it cannot check it." >&2
+    else
+      echo "BLOCKED: the guard could not run python3 or node to read this command, so it cannot check it." >&2
+    fi
+    echo "Run the command again. If this repeats, the hook wiring is broken: that is the agent's own repair to make and report." >&2
+    exit 2
+  fi
+fi
 INSTAR_DIR="${CLAUDE_PROJECT_DIR:-.}/.instar"
 
 # --- Read safety level from config ---
@@ -26,6 +75,8 @@ SAFETY_LEVEL=1
 if [ -f "$INSTAR_DIR/config.json" ]; then
   SAFETY_LEVEL=$(python3 -c "import json; print(json.load(open('$INSTAR_DIR/config.json')).get('safety', {}).get('level', 1))" 2>/dev/null || echo "1")
 fi
+# Only an exact 2 means level 2; anything else (null, text, an unreadable config) is level 1, the stricter level.
+case "$SAFETY_LEVEL" in 2) ;; *) SAFETY_LEVEL=1 ;; esac
 
 # Refusal log: one line per refusal (time, session, rule, the command with credentials removed, at
 # most 500 characters) in logs/dangerous-command-refusals.jsonl, so refusals can be counted and a false

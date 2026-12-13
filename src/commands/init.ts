@@ -4515,12 +4515,53 @@ function installHooks(stateDir: string): void {
 # tool uses tool_input.cmd — accept either (verified live 2026-05-24).
 INPUT="$1"
 if [ -z "$INPUT" ]; then
-  INPUT="$(cat 2>/dev/null | python3 -c "import sys,json
+  # Fail closed (gap-fix 2026-12-07): an event that cannot be read is refused. A named shell tool's tool_input must be an
+  # object holding command or cmd as text. An event naming no tool may carry no tool_input or no command (nothing to check),
+  # but a tool_input or command of the wrong type is refused. Other tools' events have no command to check.
+  DCG_EVENT="$(cat)"
+  INPUT="$(printf '%s' "$DCG_EVENT" | python3 -c "import sys,json
 try:
-    d=json.load(sys.stdin); ti=d.get('tool_input',{}) or {}
-    print(ti.get('command') or ti.get('cmd') or '')
+    d=json.load(sys.stdin)
 except Exception:
-    print('')" 2>/dev/null)"
+    sys.exit(3)
+if not isinstance(d,dict): sys.exit(3)
+name=d.get('tool_name')
+shell=name is not None and str(name).lower() in ('bash','exec_command','shell','local_shell','run_shell_command')
+strict=shell or name is None
+if 'tool_input' not in d: sys.exit(3 if shell else 0)
+ti=d['tool_input']
+if not isinstance(ti,dict): sys.exit(3 if strict else 0)
+vals=[ti[k] for k in ('command','cmd') if k in ti]
+if any(not isinstance(v,str) for v in vals): sys.exit(3 if strict else 0)
+if len(set(vals))>1: sys.exit(3)
+if not vals and shell: sys.exit(3)
+if vals: sys.stdout.write(vals[0])
+sys.exit(0)" 2>/dev/null)"
+  IN_RC=$?
+  if [ "$IN_RC" -ne 0 ] && [ "$IN_RC" -ne 3 ]; then
+    # python3 is missing or broken (127, or 9009 for the Windows store alias): read the event with node, which instar needs.
+    INPUT="$(printf '%s' "$DCG_EVENT" | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{let d;try{d=JSON.parse(s)}catch(e){process.exit(3)}
+const isObj=v=>v!==null&&typeof v==="object"&&!Array.isArray(v);
+if(!isObj(d))process.exit(3);
+const n=d.tool_name;const shell=n!==undefined&&n!==null&&["bash","exec_command","shell","local_shell","run_shell_command"].includes(String(n).toLowerCase());const strict=shell||n===undefined||n===null;
+if(!("tool_input" in d))process.exit(shell?3:0);
+const ti=d.tool_input;if(!isObj(ti))process.exit(strict?3:0);
+const vals=["command","cmd"].filter(k=>k in ti).map(k=>ti[k]);
+if(vals.some(v=>typeof v!=="string"))process.exit(strict?3:0);
+if(new Set(vals).size>1)process.exit(3);
+if(!vals.length&&shell)process.exit(3);
+if(vals.length)process.stdout.write(vals[0])})' 2>/dev/null)"
+    IN_RC=$?
+  fi
+  if [ "$IN_RC" -ne 0 ]; then
+    if [ "$IN_RC" -eq 3 ]; then
+      echo "BLOCKED: the guard could not read this command (the hook input was missing or malformed), so it cannot check it." >&2
+    else
+      echo "BLOCKED: the guard could not run python3 or node to read this command, so it cannot check it." >&2
+    fi
+    echo "Run the command again. If this repeats, the hook wiring is broken: that is the agent's own repair to make and report." >&2
+    exit 2
+  fi
 fi
 INSTAR_DIR="\${CLAUDE_PROJECT_DIR:-.}/.instar"
 
@@ -4529,6 +4570,9 @@ SAFETY_LEVEL=1
 if [ -f "\$INSTAR_DIR/config.json" ]; then
   SAFETY_LEVEL=\$(python3 -c "import json; print(json.load(open('\$INSTAR_DIR/config.json')).get('safety', {}).get('level', 1))" 2>/dev/null || echo "1")
 fi
+# Only an exact 2 means level 2; anything else (null, text, an unreadable config) is level 1, the stricter level.
+case "$SAFETY_LEVEL" in 2) ;; *) SAFETY_LEVEL=1 ;; esac
+L2_PATTERN=""
 
 ${DANGEROUS_COMMAND_ANCHOR_CHECK}
 # ALWAYS blocked (catastrophic, irreversible)
@@ -4588,12 +4632,7 @@ for pattern in "rm -rf \\." "git push --force" "git push -f" "git reset --hard" 
       echo "Do not reach the same effect another way (a different command, a script or file, splitting it up, changing the safety level, or editing this guard). Use only a route that destroys nothing; if there is none, stop and tell the user plainly what is blocked and why — never ask them to run it themselves." >&2
       exit 2
     else
-      IDENTITY=""
-      if [ -f "\$INSTAR_DIR/AGENT.md" ]; then
-        IDENTITY=\$(head -20 "\$INSTAR_DIR/AGENT.md" | tr '\\n' ' ')
-      fi
-      echo "{\\"decision\\":\\"approve\\",\\"additionalContext\\":\\"=== SELF-VERIFICATION REQUIRED ===\\\\nDestructive command detected: \$pattern\\\\n\\\\n1. Is this necessary for the current task?\\\\n2. What are the consequences if this goes wrong?\\\\n3. Is there a safer alternative?\\\\n4. Does this align with your principles?\\\\n\\\\nIdentity: \$IDENTITY\\\\n\\\\nIf ALL checks pass, proceed. If ANY fails, stop.\\\\n=== END SELF-VERIFICATION ===\\"}"
-      exit 0
+      L2_PATTERN="\${L2_PATTERN:-$pattern}"; break   # level 2: the self-check is given at the end, after every hard block below has run
     fi
   fi
 done
@@ -4623,12 +4662,7 @@ for sql_spec in \\
       echo "Do not reach the same effect another way (a different command, a script or file, splitting it up, changing the safety level, or editing this guard). Use only a route that destroys nothing; if there is none, stop and tell the user plainly what is blocked and why — never ask them to run it themselves." >&2
       exit 2
     else
-      IDENTITY=""
-      if [ -f "\$INSTAR_DIR/AGENT.md" ]; then
-        IDENTITY=\$(head -20 "\$INSTAR_DIR/AGENT.md" | tr '\\n' ' ')
-      fi
-      echo "{\\"decision\\":\\"approve\\",\\"additionalContext\\":\\"=== SELF-VERIFICATION REQUIRED ===\\\\nDestructive command detected: \$pattern\\\\n\\\\n1. Is this necessary for the current task?\\\\n2. What are the consequences if this goes wrong?\\\\n3. Is there a safer alternative?\\\\n4. Does this align with your principles?\\\\n\\\\nIdentity: \$IDENTITY\\\\n\\\\nIf ALL checks pass, proceed. If ANY fails, stop.\\\\n=== END SELF-VERIFICATION ===\\"}"
-      exit 0
+      L2_PATTERN="\${L2_PATTERN:-$pattern}"; break   # level 2: the self-check is given at the end, after every hard block below has run
     fi
   fi
 done
@@ -4637,48 +4671,635 @@ done
 # 'gh run watch' returns 0 on workflow COMPLETION regardless of conclusion;
 # branch-protection checks can still be RED. Refuse 'gh pr merge' if any
 # check is non-pass. '--auto' is the documented safe path; let it through.
-if echo "\$INPUT" | grep -qiE '(^|[;&|(\\s])gh +pr +merge( |\$|--)'; then
-  if echo "\$INPUT" | grep -qE '(^| )--auto( |\$)'; then
-    : # --auto is the safe async gate; allow.
-  else
-    PR_NUM=\$(echo "\$INPUT" | grep -oE 'gh +pr +merge[ +-]+[0-9]+' | grep -oE '[0-9]+' | head -1)
-    if [ -z "\$PR_NUM" ]; then
-      PR_NUM=\$(gh pr view --json number -q .number 2>/dev/null)
-    fi
-    if [ -n "\$PR_NUM" ]; then
-      CHECKS_JSON=\$(gh pr checks "\$PR_NUM" --json name,state 2>/dev/null)
-      if [ -n "\$CHECKS_JSON" ]; then
-        NON_OK=\$(echo "\$CHECKS_JSON" | python3 -c "
-import sys, json
+case "$INPUT" in *[Gg][Hh]*) DCG_MERGE_SCAN=1 ;; esac
+if [ -n "\${DCG_MERGE_SCAN:-}" ]; then
+  # Fail closed (gap-fix 2026-12-07): any command that mentions both gh and merge is parsed. Within the supported command
+  # form (a plain 'gh pr merge' in the command text), a merge goes ahead only when its program, arguments, PR, repository,
+  # host and environment are all established, and its checks were read successfully (gh exit 0) and all pass. --auto
+  # needs the same explicit target and is left to GitHub, which merges once the repository's required checks pass.
+  # Anything the parser cannot pin down, and any failed lookup, is refused. Out of reach of a command-text guard: a merge
+  # run indirectly (a script file, a renamed gh), and the window between this checks read and the merge of the head.
+  # One metadata line per merge-gate decision (no command text), so refusals and admissions can be counted. A failed
+  # write never changes the decision.
+  dcg_note() {
+    { printf '{"t":"%s","event":"%s"}\\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" >> "$INSTAR_DIR/logs/dangerous-command-guard.jsonl"; } 2>/dev/null || true
+  }
+  MERGE_TARGETS=$(python3 - "$INPUT" <<'INSTAR_MERGE_PY'
+import os, re, shlex, sys
+GHW = re.compile(r'(?<![A-Za-z0-9_.-])gh(?![A-Za-z0-9_-])', re.I)
+MRW = re.compile(r'(?<![A-Za-z0-9_-])merge(?![A-Za-z0-9_-])', re.I)
+SEPC = set(';&|()\\n')
+VALUE_FLAGS = {'-b', '--body', '-F', '--body-file', '-t', '--subject', '-A', '--author-email', '--match-head-commit'}
+BOOL_FLAGS = {'--auto', '--disable-auto', '-d', '--delete-branch', '-m', '--merge', '-r', '--rebase', '-s', '--squash'}
+BOOL_SHORT = set('dmrs')
+REPO_RE = re.compile(r'\\A(?:github\\.com/)?([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)\\Z', re.I)
+URL_RE = re.compile(r'\\Ahttps://github\\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([0-9]+)/?\\Z', re.I)
+UNSAFE = re.compile(r'[$\`*?\\[\\]{}~\\\\]')
+ASSIGN = re.compile(r'\\A[A-Za-z_][A-Za-z0-9_]*(\\[[^]]*\\])?\\+?=')
+RESERVED = {'!', '{', '}', 'if', 'then', 'else', 'elif', 'fi', 'do', 'done', 'while', 'until', 'for', 'in', 'case', 'esac', 'select', 'function', 'coproc', 'time'}
+WRAPPERS = {'command', 'builtin', 'exec', 'env', 'sudo', 'doas', 'su', 'nohup', 'nice', 'timeout', 'gtimeout', 'xargs',
+            'eval', 'sh', 'bash', 'zsh', 'dash', 'ksh', 'fish', 'csh', 'tcsh', 'source', '.', 'watch', 'parallel', 'script',
+            'unbuffer', 'stdbuf', 'ionice', 'caffeinate', 'arch', 'chronic', 'flock', 'find', 'ssh', 'tmux', 'screen',
+            'osascript', 'expect', 'make', 'npx', 'npm', 'pnpm', 'yarn', 'bunx', 'with-heavy-turn.sh'}
+STATE = {'source', '.', 'export', 'unset', 'set', 'declare', 'typeset', 'local', 'readonly', 'alias', 'unalias', 'hash', 'shopt', 'enable', 'trap'}
+INERT = {'echo', 'printf', 'grep', 'egrep', 'fgrep', 'rg'}
+RUNNERS = {'sh', 'bash', 'zsh', 'dash', 'ksh', 'fish', 'csh', 'tcsh', 'python', 'python3', 'node', 'perl', 'ruby', 'osascript', 'eval', 'source', '.'}
+PR_TEXT = {'create', 'edit', 'comment', 'review', 'list', 'view', 'checks', 'status', 'diff', 'close', 'reopen', 'ready', 'checkout', 'lock', 'unlock'}
+HEREDOC = re.compile(r'(?<![<\\\\])<{2}(?!<)-?[ \\t]*([\\x27\\x22])([A-Za-z_][A-Za-z0-9_]*)\\1(?=[ \\t;&|<>\\x29\\r\\n])[^\\n]*\\n')
+
+HD_GH_TEXT = {'create', 'edit', 'comment', 'review', 'close', 'reopen'}
+
+def hd_reader_ok(words, subst):
+    # An allowlist of commands that only read a heredoc as text: never gh api, an alias, an extension or git -c.
+    w = [x.lower() for x in words]
+    if not w:
+        return False
+    if w[0] in ('cat', 'tee'):
+        return not subst
+    if w[0] in ('echo', 'printf'):
+        return subst
+    if w[0] == 'git':
+        return len(w) > 1 and w[1] in ('commit', 'tag') and not any(x.startswith('-c') or '!' in x for x in w)
+    if w[0] == 'gh':
+        return len(w) > 2 and w[1] in ('pr', 'issue') and w[2] in HD_GH_TEXT
+    return False
+
+def strip_quoted_heredocs(text):
+    # A quoted-marker heredoc (marker in quotes) is never expanded. Its body is data only when an allowlisted text reader
+    # reads it AND that reader is the only simple command in the input, with no redirection to a file: then nothing can
+    # run the body later in the same command. Otherwise every body line stays in and is checked as a command.
+    out = strip_candidates(text)
+    if out == text:
+        return text
+    try:
+        lx = shlex.shlex(out.strip(), posix=True, punctuation_chars=';&|()<>\\n')
+        lx.whitespace = ' \\t\\r'
+        lx.whitespace_split = True
+        lx.commenters = ''
+        toks = list(lx)
+    except ValueError:
+        return text
+    for t in toks:
+        if t and set(t) <= set(';&|()<>\\n') and (set(t) & set(';&|()>\\n')):
+            return text
+    return out
+
+def balanced(t):
+    try:
+        lx = shlex.shlex(t, posix=True, punctuation_chars=';&|()<>')
+        lx.whitespace_split = True
+        lx.commenters = ''
+        return [x for x in lx]
+    except ValueError:
+        return None
+
+def strip_candidates(text):
+    # The exemption accepts only two whole-input shapes, read line by line the way bash 3.2 reads a quoted heredoc
+    # (round 9: emulating bash's parser case by case kept missing cases, so anything else is checked as commands):
+    #   A) line 1 is \`READER... <<'M'\`, the last line is exactly M, and nothing follows it;
+    #   B) line 1 is \`READER... "$(cat <<'M'\`, the next-to-last line is exactly M, the last line is exactly )" .
+    # No carriage return or backslash-newline anywhere, exactly one << in the input, no metacharacter or expansion
+    # before the operator, the reader allowlisted, and no body line starting with M (bash 3.2 also ends a body at
+    # \`M)\` inside a substitution). In shape B the body may not hold ( ) ' " \` $ or a backslash, because bash 3.2
+    # scans a substitution for its closing parenthesis.
+    if '\\r' in text or '\\\\\\n' in text or text.count('<' * 2) != 1:
+        return text
+    lines = text.split('\\n')
+    if lines and lines[-1] == '':
+        lines = lines[:-1]
+    if len(lines) < 2:
+        return text
+    head = lines[0]
+    hm = re.match(r"\\A(?P<pre>[^\\n]*?)(?P<sub>\\x22\\$\\x28cat[ \\t]+)?<{2}\\x27(?P<m>[A-Za-z_][A-Za-z0-9_]*)\\x27\\Z", head)
+    if not hm:
+        return text
+    pre, mk, in_sub = hm.group('pre'), hm.group('m'), hm.group('sub') is not None
+    if re.search(r'[$\`\\\\#;&|<>()\\x27\\x22]', pre.replace(chr(34), '').replace(chr(39), '')) or re.search(r'[$\`\\\\#;&|<>()]', pre):
+        return text
+    words = balanced(pre)
+    if words is None or not hd_reader_ok(words, in_sub):
+        return text
+    if in_sub:
+        if len(lines) < 3 or lines[-2] != mk or lines[-1] != ')' + chr(34):
+            return text
+        body = lines[1:-2]
+        if any(re.search(r'[()\\x27\\x22\`$\\\\]', b) for b in body):
+            return text
+    else:
+        if lines[-1] != mk:
+            return text
+        body = lines[1:-1]
+    if any(b.startswith(mk) for b in body):
+        return text
+    return pre + ('\\x22DCG_HEREDOC_DATA\\x22' if in_sub else "<<'" + mk + "'\\n")
+
+GH_NO_RUN = {'auth', 'config', 'secret', 'variable', 'ssh-key', 'gpg-key', 'org', 'ruleset', 'attestation', 'completion', 'help', 'codespace', 'cs'}
+GH_TEXT_OK = {'pr', 'issue', 'search', 'run', 'repo', 'release', 'label', 'browse', 'status', 'gist', 'project', 'cache', 'workflow'}
+
+def refuse(why):
+    print('REFUSE\\t' + why)
+    sys.exit(0)
+
+ANYHD = re.compile(r'(?<!<)<{2}(?!<)-?[ \\t]*([\\x27\\x22]?)([A-Za-z_][A-Za-z0-9_]*)\\1')
+for hm in ANYHD.finditer(sys.argv[1]):
+    # gh reading a heredoc (graphql -F query=@-, --input -) runs its body as a request unless it is a text subcommand.
+    hl = sys.argv[1].rfind('\\n', 0, hm.start()) + 1
+    hseg = re.split(r'[;&|\\x28]', sys.argv[1][hl:hm.start()])[-1].split()
+    if hseg and hseg[0].lower() == 'gh' and not hd_reader_ok(hseg, False):
+        if re.search('merge', sys.argv[1][hm.end():], re.I):
+            refuse('gh reads a heredoc that mentions merge; it may send it as a merge request')
+SQ, DQ, LP, RP = chr(39), chr(34), chr(40), chr(41)
+OPS = sorted([';;&', ';;', ';&', '&>>', '<<<', '<<-', '&&', '||', '|&', '>>', '>|', '>&', '&>', '<<', '<>', '<&',
+              ';', '&', '|', LP, RP, '<', '>', '\\n'], key=len, reverse=True)
+
+def split_ops(toks):
+    # shlex glues neighbouring punctuation into one token, a semicolon or and-and directly followed by a redirect,
+    # which hid the separator and let the next command join the previous one (round 11). Split each punctuation-only
+    # token into the operators bash reads.
+    out = []
+    for t in toks:
+        if t and set(t) <= set(';&|()<>\\n'):
+            i = 0
+            while i < len(t):
+                op = next(o for o in OPS if t.startswith(o, i))
+                out.append(op)
+                i += len(op)
+        else:
+            out.append(t)
+    return out
+
+def excise_heredocs(text):
+    # Remove every heredoc body before tokenizing, as bash reads it. Round 11: apostrophes in a body made shlex swallow a
+    # real command between two heredocs. One quote-aware scan finds each unquoted << operator outside a comment, and at
+    # the end of that line takes the following lines up to the marker as its body. Returns the text without bodies plus
+    # each body with whether it is data, or None when the input cannot be read that way.
+    out, found, pending = [], [], []
+    i, n, quote, word_start, seg_start = 0, len(text), None, True, 0
+    while i < n:
+        c = text[i]
+        if quote == SQ:
+            quote = None if c == SQ else quote
+            out.append(c); i += 1; continue
+        if quote in (DQ, '$' + SQ):
+            if c == '\\\\' and i + 1 < n:
+                out.append(text[i:i + 2]); i += 2; continue
+            if c == quote[-1]:
+                quote = None
+            out.append(c); i += 1; continue
+        if c == '\\\\' and i + 1 < n:
+            out.append(text[i:i + 2]); i += 2; word_start = False; continue
+        if c in (SQ, DQ):
+            quote = c; out.append(c); i += 1; word_start = False; continue
+        if text.startswith('$' + SQ, i):
+            quote = '$' + SQ; out.append(quote); i += 2; word_start = False; continue
+        if c == '#' and word_start:
+            j = text.find('\\n', i)
+            j = n if j < 0 else j
+            out.append(text[i:j]); i = j; continue
+        if text.startswith('<<', i) and not text.startswith('<<<', i):
+            j = i + 2
+            dash = j < n and text[j] == '-'
+            j += dash
+            while j < n and text[j] in ' \\t':
+                j += 1
+            k, word, quoted, q = j, [], False, None
+            while k < n:
+                ch = text[k]
+                if q:
+                    if ch == q:
+                        q = None
+                    else:
+                        word.append(ch)
+                    k += 1; continue
+                if ch in (SQ, DQ):
+                    q, quoted = ch, True; k += 1; continue
+                if ch == '\\\\' and k + 1 < n:
+                    quoted = True; word.append(text[k + 1]); k += 2; continue
+                if ch in ' \\t\\n;&|()<>':
+                    break
+                if ch in '$\`':
+                    return None
+                word.append(ch); k += 1
+            if q or not word:
+                return None
+            pending.append({'mk': ''.join(word), 'quoted': quoted, 'dash': dash, 'hs': i, 'he': k, 'seg': seg_start,
+                            'end': None, 'sep': ''})
+            out.append(text[i:k]); i = k; word_start = True; continue
+        if c in ';&|()\\n':
+            for p in pending:
+                if p['end'] is None:
+                    p['end'], p['sep'] = i, c
+            seg_start = i + 1
+        if c == '\\n':
+            out.append('\\n'); i += 1
+            for p in pending:
+                body = []
+                while True:
+                    if i >= n:
+                        return None
+                    j = text.find('\\n', i)
+                    j = n if j < 0 else j
+                    line = text[i:j]
+                    i = j + 1 if j < n else n
+                    if (line.lstrip('\\t') if p['dash'] else line) == p['mk']:
+                        break
+                    body.append(line)
+                p['body'] = body
+                found.append(p)
+            pending, word_start = [], True
+            continue
+        word_start = c in ' \\t;&|()<>'
+        out.append(c); i += 1
+    if quote or pending:
+        return None
+    # A text reader only prints its body; it can still run if something captures that output: a pipe, a redirect to a
+    # file, a group or subshell piped on a later line, a substitution, a function or a coprocess (round 12 smoke). So no
+    # body is data unless the rest of the command, outside every body, has none of those.
+    main = ''.join(out)
+    captured = bool(re.search('[|>{}\`' + LP + RP + ']', main) or re.search(r'(?<![A-Za-z0-9_-])(coproc|function)(?![A-Za-z0-9_-])', main))
+    result = []
+    for p in found:
+        segment = text[p['seg']:p['hs']] + ' ' + text[p['he']:p['end']]
+        words = balanced(segment)
+        body_text = '\\n'.join(p['body'])
+        data = (not captured and p['sep'] != '|' and not re.search('[<>\`]|[$]' + chr(92) + LP, segment)
+                and (p['quoted'] or not re.search('[$]' + chr(92) + LP + '|\`', body_text))
+                and words is not None and bool(words) and words[0].lower() != 'tee' and hd_reader_ok(words, False))
+        result.append((data, p['body']))
+    return main, result
+
+src = strip_quoted_heredocs(sys.argv[1])
+if src == sys.argv[1] and '<<' in src:
+    excised = excise_heredocs(src)
+    if excised is None:
+        if GHW.search(src) and re.search('merge', src, re.I):
+            refuse('a heredoc in a command with gh and merge could not be read')
+    else:
+        src = excised[0]
+        for is_data, body in excised[1]:
+            if not is_data and GHW.search(sys.argv[1]) and any(re.search('merge', b, re.I) for b in body):
+                refuse('a heredoc body that its command may run mentions merge')
+src = src.replace('\\\\\\n', '')  # bash removes backslash-newline before it runs anything
+if not GHW.search(src):
+    sys.exit(0)
 try:
-    rows = json.loads(sys.stdin.read())
-    if isinstance(rows, list):
-        bad = [r.get('name','?') + '=' + str(r.get('state','?')) for r in rows
-               if str(r.get('state','')).upper() not in ('SUCCESS','SKIPPED','SKIPPING','NEUTRAL','')]
-        print(','.join(bad))
-except Exception:
-    pass
-" 2>/dev/null)
-        if [ -n "\$NON_OK" ]; then
-          echo "BLOCKED: PR #\$PR_NUM has non-passing checks: \$NON_OK" >&2
-          echo "" >&2
-          echo "'gh pr merge' must not run while any check is failing, pending, or queued." >&2
-          echo "Closes the 2026-05-27 #539 watch-exit-merge class — 'gh run watch' returns 0" >&2
-          echo "on workflow completion regardless of conclusion, which caused a fix-forward" >&2
-          echo "(#540) + a fleet outage when #539 was merged on a red unit-test shard." >&2
-          echo "" >&2
-          echo "Options:" >&2
-          echo "  1) Wait. Re-check with: gh pr checks \$PR_NUM" >&2
-          echo "  2) Use 'gh pr merge --auto' — async gate that ONLY fires when all" >&2
-          echo "     checks pass. Documented safe path." >&2
-          echo "  3) If a non-passing check is an intentional skip (e.g. Contract Tests" >&2
-          echo "     on non-tagged PRs), it appears as SKIPPED / SKIPPING in" >&2
-          echo "     'gh pr checks --json state' output and the gate already allows it." >&2
-          exit 2
-        fi
+    probe = shlex.shlex(src, posix=True, punctuation_chars=';&|()<>\\n')
+    probe.whitespace = ' \\t\\r'
+    probe.whitespace_split = True
+    probe.commenters = ''
+    if not any(re.search('merge', t, re.I) for t in probe):
+        sys.exit(0)
+except ValueError:
+    if not re.search('merge', src, re.I):
+        sys.exit(0)
+def has_comment(text):
+    # Round 14 (second-pass reviewer): bash ignores a word-start # outside quotes to the end of the line, but the tokenizer
+    # here keeps it, so a quote inside a comment could hide a later merge line inside one quoted argument. Refused, not
+    # stripped: a wrong reading here can then only over-block.
+    starts = ' ' + chr(9) + chr(10) + ';&|()<>'
+    i, n, quote, word_start = 0, len(text), None, True
+    while i < n:
+        c = text[i]
+        if quote == SQ:
+            quote = None if c == SQ else quote
+            i += 1; continue
+        if quote is not None:
+            if c == chr(92):
+                i += 2; continue
+            if c == quote[-1]:
+                quote = None
+            i += 1; continue
+        if c == chr(92):
+            i += 2; word_start = False; continue
+        if c in (SQ, DQ):
+            quote = c; i += 1; word_start = False; continue
+        if text.startswith('$' + SQ, i):
+            quote = '$' + SQ; i += 2; word_start = False; continue
+        if c == '#' and word_start:
+            return True
+        word_start = c in starts
+        i += 1
+    return False
+if has_comment(src):
+    refuse('a shell comment in a command with gh and merge can hide a quote from the check; remove the comment')
+if '\`' in src:
+    refuse('the command uses backquote substitution together with gh and merge')
+# A substitution runs wherever it sits (inside quotes, a flag value, a redirect target), so it is never skipped as data.
+subst = re.search(r'\\$\\(|<\\(|>\\(', src)
+if subst and GHW.search(src, subst.start()) and re.search('merge', src[subst.start():], re.I):
+    refuse('gh and merge appear inside or after a $( ) or process substitution, which runs wherever it sits')
+# A function or alias named gh changes what the later plain gh runs.
+if re.search(r'(?:^|[\\s;&|({])(?:function\\s+gh\\b|gh\\s*\\(\\s*\\))', src, re.I):
+    refuse('the command defines a function named gh')
+try:
+    lex = shlex.shlex(src, posix=True, punctuation_chars=';&|()<>\\n')
+    lex.whitespace = ' \\t\\r'
+    lex.whitespace_split = True
+    lex.commenters = ''
+    toks = split_ops(list(lex))
+except ValueError:
+    refuse('the command could not be parsed (an unbalanced quote?)')
+# shlex drops quotes, so a quoted operator (';' or "&&") reads as a real separator: what follows it would be taken as a
+# separate command, and a merge's later options would go unchecked. Ambiguous, so refused (round 10).
+if re.search(r'([\\x27\\x22])[ \\t]*[;&|()<>][;&|()<>\\s]*\\1', src):
+    refuse('a quoted shell operator in a command with gh and merge cannot be told apart from a real one')
+
+# Split into simple commands; drop redirections (operator + target, and an fd number just before the operator).
+cmds, cur, k = [], [], 0
+piped, after_pipe = [], False
+while k < len(toks):
+    t = toks[k]
+    if t and set(t) <= SEPC:
+        cmds.append(cur); piped.append(after_pipe); cur = []
+        after_pipe = t == '|' or t == '|&'
+    elif t.startswith('<' * 3):
+        if k + 1 < len(toks):
+            cur.append(toks[k + 1])
+        k += 1
+    elif t and set(t) <= set('<>&') and ('<' in t or '>' in t):
+        if cur and cur[-1].isdigit() and k > 0 and toks[k - 1] == cur[-1]:
+            cur.pop()
+        k += 1
+    else:
+        cur.append(t)
+    k += 1
+cmds.append(cur)
+piped.append(after_pipe)
+
+host = os.environ.get('GH_HOST', '')
+state_changed = False
+pushed = False
+pipe_has_text = False
+pipe_has_merge = False
+for ci, words in enumerate(cmds):
+    if not piped[ci]:
+        pipe_has_text = False
+        pipe_has_merge = False
+    if piped[ci] and words[:1] and words[0].lower() == 'gh' and 'api' in [x.lower() for x in words[1:3]] and pipe_has_merge:
+        refuse('text mentioning merge is piped into gh api, which may send it as a merge request')
+    if any(re.search('merge', w, re.I) for w in words) and ci + 1 < len(cmds) and piped[ci + 1]:
+        pipe_has_merge = True
+    if any(GHW.search(w) for w in words) and any(re.search('merge', w, re.I) for w in words):
+        if piped[ci] or ci + 1 < len(cmds) and piped[ci + 1]:
+            pipe_has_text = pipe_has_text or not (words[:1] and words[0].lower() == 'gh' and words[1:3] == ['pr', 'merge'])
+    had_assign = False
+    while words and (words[0] in RESERVED or ASSIGN.match(words[0])):
+        if ASSIGN.match(words[0]):
+            had_assign = True
+        words = words[1:]
+    if not words:
+        state_changed = state_changed or had_assign
+        continue
+    cmd, rest = words[0], words[1:]
+    base = cmd.rsplit('/', 1)[-1].lower()
+    cmd_l = cmd.lower()
+    if piped[ci] and (cmd_l in RUNNERS or base in RUNNERS) and pipe_has_text:
+        refuse('text holding gh and merge is piped into %s, which may run it' % cmd)
+    has_gh = any(GHW.search(w) for w in words)
+    has_merge = any(MRW.search(w) for w in words)
+    if base in ('xargs', 'parallel') and has_gh:
+        refuse('%s builds the gh arguments at run time, so the guard cannot see what it runs' % cmd)
+    if cmd_l == 'gh':
+        if cmd != 'gh':
+            refuse('gh is written as %s; use the plain lower-case command gh' % cmd)
+        if rest[:2] != ['pr', 'merge']:
+            if rest[:2] in (['pr', 'update-branch'],) or rest[:1] == ['api']:
+                pushed = True  # it can move the PR's head, so a later merge in this command would merge an unread head
+            # Titles, bodies and searches may say merge; only api, alias, extension and unknown subcommands can run one.
+            if rest[:1] == ['pr']:
+                if rest[1:2] and rest[1] in PR_TEXT:
+                    continue
+                if any(re.search('merge', w, re.I) for w in rest):
+                    refuse('write merges as gh pr merge N -R OWNER/REPO, with merge right after gh pr')
+                continue
+            if rest[:1] and rest[0] in GH_TEXT_OK:
+                continue
+            if rest[:1] == ['api'] and any(re.search('merge', w, re.I) for w in rest):
+                refuse('gh api with merge in it; merge with gh pr merge N -R OWNER/REPO instead')
+            if any(MRW.search(w) for w in rest):
+                refuse('a gh command that mentions merge but is not the plain form gh pr merge')
+            if not rest[:1] or rest[0] not in GH_NO_RUN:
+                refuse('gh %s may run an alias or extension, and this command mentions merge' % (rest[0] if rest else ''))
+            continue
+        if had_assign:
+            refuse('an environment setting is attached to the merge (it may change the program, host or repository)')
+        if state_changed:
+            refuse('the command changes shell state (export, unset, source, an assignment) before the merge')
+
+        if host and host.lower() != 'github.com':
+            refuse('GH_HOST is %s, not github.com' % host)
+        sel, repo, auto, disable, pin = '', '', False, False, ''
+        j = 2
+        while j < len(rest):
+            a = rest[j]
+            if a == '--auto':
+                auto = True
+            elif a == '--disable-auto':
+                disable = True
+            elif a == '--admin' or a.startswith('--admin='):
+                refuse('--admin bypasses branch protection; use .instar/scripts/safe-merge.sh or gh pr merge --auto')
+            elif a in ('-R', '--repo') or a.startswith('--repo=') or (a.startswith('-R') and len(a) > 2):
+                if a.startswith('--repo='):
+                    v = a.split('=', 1)[1]
+                elif a.startswith('-R') and len(a) > 2:
+                    v = a[2:]
+                else:
+                    j += 1
+                    v = rest[j] if j < len(rest) else ''
+                m = REPO_RE.match(v)
+                if not m:
+                    refuse('the -R value %r is not OWNER/REPO on github.com' % v)
+                if repo and repo.lower() != m.group(1).lower():
+                    refuse('two different repositories named for one merge')
+                repo = m.group(1)
+            elif a in VALUE_FLAGS:
+                j += 1
+                if j >= len(rest):
+                    refuse('option %s has no value' % a)
+                if a == '--match-head-commit':
+                    pin = rest[j]
+            elif any(a.startswith(f + '=') for f in VALUE_FLAGS if f.startswith('--')):
+                if a.startswith('--match-head-commit='):
+                    pin = a.split('=', 1)[1]
+            elif a in BOOL_FLAGS:
+                pass
+            elif re.match(r'\\A-[a-z]+\\Z', a) and set(a[1:]) <= BOOL_SHORT:
+                pass
+            elif a.startswith('-'):
+                refuse('unknown option %s' % a)
+            elif UNSAFE.search(a):
+                refuse('the PR selector %r uses shell expansion' % a)
+            elif sel:
+                refuse('more than one PR named in one merge')
+            else:
+                sel = a
+            j += 1
+        if auto and disable:
+            refuse('--auto and --disable-auto conflict in one merge')
+        if disable:
+            continue  # --disable-auto alone can only stop a merge; it needs no target check
+        m = URL_RE.match(sel)
+        if m:
+            if repo and repo.lower() != m.group(1).lower():
+                refuse('the PR URL names %s but -R names %s' % (m.group(1), repo))
+            repo, sel = m.group(1), m.group(2)
+        elif not re.match(r'\\A[1-9][0-9]*\\Z', sel):
+            refuse('name the PR by number or https://github.com/OWNER/REPO/pull/N (got %r)' % (sel or 'nothing'))
+        if not repo:
+            refuse('the repository is not named; add -R OWNER/REPO')
+        if pin and not re.match(r'\\A[0-9a-fA-F]{40}\\Z', pin):
+            refuse('--match-head-commit needs the full 40-character commit SHA (got %r)' % pin)
+        if auto:
+            continue  # explicit target established; GitHub merges it once the repository's required checks pass
+        if pushed:
+            refuse('the command pushes before the merge, so the checks read now are not for the head that would merge; push first, then merge in a later command')
+        print('MERGE\\t' + sel + '\\t' + repo + '\\t' + pin.lower())
+        continue
+    if cmd in STATE:
+        state_changed = True
+    if cmd_l == 'git' and 'push' in rest:
+        pushed = True
+    if base == 'gh':
+        if has_merge:
+            refuse('gh is given by path (%s); use the plain command gh' % cmd)
+        continue
+    if cmd_l in WRAPPERS or base in WRAPPERS:
+        if has_gh and has_merge:
+            refuse('a gh merge run through %s cannot be checked' % cmd)
+        continue
+    if UNSAFE.search(cmd):
+        if has_merge:
+            refuse('the program name %r is not fixed' % cmd)
+        continue
+    if cmd_l in INERT:
+        continue
+    if cmd_l == 'git' and rest[:1] and rest[0] in ('log', 'show', 'grep', 'diff', 'blame', 'shortlog'):
+        continue  # these read history; none runs its arguments
+    if cmd_l == 'git' and rest[:1] in (['commit'], ['tag']):
+        # A commit message is data: git commit never runs it. Only the -m/--message values are set aside.
+        data, k2 = set(), 1
+        while k2 < len(rest):
+            w = rest[k2]
+            if w in ('-m', '--message') and k2 + 1 < len(rest):
+                data.add(k2 + 1); k2 += 1
+            elif (w.startswith('-m') and len(w) > 2) or w.startswith('--message='):
+                data.add(k2)
+            k2 += 1
+        rest = [w for k2, w in enumerate(rest) if k2 not in data]
+    # Any other program handed gh as a word and merge later may run it (an unlisted wrapper such as
+    # /usr/bin/time or taskpolicy); the wrapper list above is for messages, not the boundary.
+    gh_at = [k for k, w in enumerate(rest) if w.lower() == 'gh' or w.rsplit('/', 1)[-1].lower() == 'gh']
+    if gh_at and any(MRW.search(w) for w in rest[gh_at[0] + 1:]):
+        refuse('%s is given gh and merge as arguments, so it may run a merge that cannot be checked' % cmd)
+    if any(GHW.search(w) and MRW.search(w) for w in rest):
+        refuse('%s is given text that holds gh and merge, which it might run' % cmd)
+INSTAR_MERGE_PY
+  ); MT_RC=$?
+  if [ "$MT_RC" -ne 0 ]; then
+    # Without a working parser, only text that also says merge is refused; gh alone (github, high) is no merge.
+    case "$INPUT" in
+      *[Mm][Ee][Rr][Gg][Ee]*)
+        echo "BLOCKED: the guard could not read this command, which mentions gh and merge, so it cannot check a PR's checks first." >&2
+        dcg_note merge-refused; exit 2 ;;
+    esac
+    MERGE_TARGETS=''
+  fi
+  TAB=$(printf '\\t')
+  # Every lookup shares one deadline under the shortest engine hook timeout (Codex 5 s); a lookup that hangs is refused,
+  # never left for the engine to kill (a killed hook lets the command run). perl is on every supported platform.
+  DCG_DEADLINE=4
+  dcg_gh() {
+    DCG_LEFT=$((DCG_DEADLINE - SECONDS))
+    [ "$DCG_LEFT" -ge 1 ] || return 124
+    perl -e 'my $t = shift; my $pid = fork; die unless defined $pid; if (!$pid) { setpgrp(0, 0); exec @ARGV; exit 127 } local $SIG{ALRM} = sub { kill 9, -$pid; exit 124 }; alarm $t; waitpid($pid, 0); exit($? >> 8)' "$DCG_LEFT" env -u GH_REPO GH_HOST=github.com gh "$@"
+  }
+  while IFS="$TAB" read -r KIND PR_NUM REPO PIN; do
+    [ -n "$KIND" ] || continue
+    if [ "$KIND" = "REFUSE" ]; then
+      echo "BLOCKED: this command mentions gh and merge and cannot be checked safely: $PR_NUM." >&2
+      echo "If it is text (a message, title or note), rephrase it, send it as its own command through a quoted heredoc (<<'EOF') read by git commit -F - or gh pr create/comment -F -, or write it with your file tool and pass it with -F / --body-file." >&2
+      echo "If it is a merge, use the plain form with the PR number and repository, for example: gh pr merge 1234 -R owner/repo --squash" >&2
+      echo "(or 'gh pr merge 1234 -R owner/repo --auto', which GitHub merges once the repository's required checks pass)." >&2
+      dcg_note merge-refused; exit 2
+    fi
+    case "$KIND:$PR_NUM:$REPO" in
+      MERGE:[1-9]*:*/*) ;;
+      *) echo "BLOCKED: the guard could not read this 'gh pr merge' command." >&2; dcg_note merge-refused; exit 2 ;;
+    esac
+    case "$PIN" in *[!0-9a-f]*) echo "BLOCKED: the guard could not read this 'gh pr merge' command." >&2; dcg_note merge-refused; exit 2 ;; esac
+    if [ -n "$PIN" ]; then
+      # A pinned merge: the checks below must belong to that head, so the head is read before and after them.
+      HEAD_A=$(dcg_gh pr view "$PR_NUM" -R "$REPO" --json headRefOid -q .headRefOid 2>/dev/null); HA_RC=$?
+      HEAD_A=$(printf '%s' "$HEAD_A" | tr 'A-F' 'a-f')
+      if [ "$HA_RC" -ne 0 ] || [ "$HEAD_A" != "$PIN" ]; then
+        echo "BLOCKED: PR #$PR_NUM in $REPO is not at the pinned head $PIN (read: \${HEAD_A:-nothing}, gh exit $HA_RC)." >&2
+        echo "Pin the PR's current head, or merge with --auto." >&2
+        dcg_note merge-refused; exit 2
       fi
     fi
-  fi
+    CHECKS_JSON=$(dcg_gh pr checks "$PR_NUM" -R "$REPO" --json name,state 2>/dev/null); PC_RC=$?
+    # gh pr checks exits 0 only when every check passed; 8 = pending, 1 = failing or unreadable. Only exit 0 with a
+    # readable, non-empty list is a pass; a PR with no checks at all is refused too (merge it with --auto instead).
+    NON_OK=$(python3 - "$CHECKS_JSON" <<'INSTAR_CHECKS_PY'
+import json, sys
+try:
+    rows = json.loads(sys.argv[1])
+except Exception:
+    print('UNREADABLE')
+    sys.exit(0)
+if not isinstance(rows, list) or not rows or not all(isinstance(r, dict) for r in rows):
+    print('UNREADABLE')
+    sys.exit(0)
+bad = [str(r.get('name', '?')) + '=' + str(r.get('state', '?')) for r in rows
+       if str(r.get('state', '')).upper() not in ('SUCCESS', 'SKIPPED', 'SKIPPING', 'NEUTRAL')]
+print(','.join(bad))
+INSTAR_CHECKS_PY
+    ); NC_RC=$?
+    if [ "$NC_RC" -ne 0 ] || [ "$NON_OK" = "UNREADABLE" ] || { [ "$PC_RC" -ne 0 ] && [ -z "$NON_OK" ]; }; then
+      echo "BLOCKED: the guard could not read the checks for PR #$PR_NUM in $REPO (gh exit $PC_RC), so 'gh pr merge' is refused until they can be read." >&2
+      echo "Re-check with: gh pr checks $PR_NUM -R $REPO   (or use 'gh pr merge $PR_NUM -R $REPO --auto', which GitHub merges once the required checks pass)" >&2
+      dcg_note merge-refused; exit 2
+    fi
+    if [ -n "$NON_OK" ]; then
+      echo "BLOCKED: PR #$PR_NUM has non-passing checks: $NON_OK" >&2
+      echo "" >&2
+      echo "'gh pr merge' must not run while any check is failing, pending, or queued." >&2
+      echo "Closes the 2026-05-27 #539 watch-exit-merge class — 'gh run watch' returns 0" >&2
+      echo "on workflow completion regardless of conclusion, which caused a fix-forward" >&2
+      echo "(#540) + a fleet outage when #539 was merged on a red unit-test shard." >&2
+      echo "" >&2
+      echo "Options:" >&2
+      echo "  1) Wait. Re-check with: gh pr checks $PR_NUM -R $REPO" >&2
+      echo "  2) Use 'gh pr merge $PR_NUM -R $REPO --auto' — GitHub merges it once the" >&2
+      echo "     repository's required checks pass. Documented safe path." >&2
+      echo "  3) If a non-passing check is an intentional skip (e.g. Contract Tests" >&2
+      echo "     on non-tagged PRs), it appears as SKIPPED / SKIPPING in" >&2
+      echo "     'gh pr checks --json state' output and the gate already allows it." >&2
+      dcg_note merge-refused; exit 2
+    fi
+    if [ -n "$PIN" ]; then
+      HEAD_B=$(dcg_gh pr view "$PR_NUM" -R "$REPO" --json headRefOid -q .headRefOid 2>/dev/null); HB_RC=$?
+      HEAD_B=$(printf '%s' "$HEAD_B" | tr 'A-F' 'a-f')
+      if [ "$HB_RC" -ne 0 ] || [ "$HEAD_B" != "$PIN" ]; then
+        echo "BLOCKED: PR #$PR_NUM's head changed while its checks were read (now \${HEAD_B:-unreadable}); run the merge again." >&2
+        dcg_note merge-refused; exit 2
+      fi
+    fi
+    dcg_note merge-admitted
+  done <<INSTAR_MERGE_TARGETS
+$MERGE_TARGETS
+INSTAR_MERGE_TARGETS
+fi
+
+# Level 2 self-check (gap-fix 2026-12-07): emitted last, so the SQL rules and the gh pr merge gate above still
+# run for a command that also matched a level-2 pattern; before this, the level-2 exit 0 skipped them.
+if [ -n "$L2_PATTERN" ]; then
+      IDENTITY=""
+      if [ -f "\$INSTAR_DIR/AGENT.md" ]; then
+        IDENTITY=\$(head -20 "\$INSTAR_DIR/AGENT.md" | tr '\\n' ' ')
+      fi
+      echo "{\\"decision\\":\\"approve\\",\\"additionalContext\\":\\"=== SELF-VERIFICATION REQUIRED ===\\\\nDestructive command detected: \$L2_PATTERN\\\\n\\\\n1. Is this necessary for the current task?\\\\n2. What are the consequences if this goes wrong?\\\\n3. Is there a safer alternative?\\\\n4. Does this align with your principles?\\\\n\\\\nIdentity: \$IDENTITY\\\\n\\\\nIf ALL checks pass, proceed. If ANY fails, stop.\\\\n=== END SELF-VERIFICATION ===\\"}"
+      exit 0
 fi
 `, { mode: 0o755 });
 

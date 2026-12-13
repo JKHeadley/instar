@@ -1,0 +1,401 @@
+// safe-git-allow: test file — fs.rmSync is per-test tmpdir cleanup only.
+/**
+ * Fail-closed behaviour of the built-in dangerous-command-guard.sh (gap-fix 2026-12-07, Bash 3.2 sweep).
+ *
+ * The guard used to let a command through when it could not check it:
+ *   1. unreadable hook input (a stdin JSON parse failure, or no input at all) became an empty command → exit 0;
+ *   2. a safety level that is not an integer (null → "None", "2a") errored in `[ -eq ]` into the level-2 approve branch;
+ *   3. the level-2 `exit 0` ran before the SQL rules and the gh pr merge gate, skipping them;
+ *   4. the gh pr merge gate allowed the merge when `gh pr checks` failed or printed something unreadable, missed a PR
+ *      number placed after flags, let an `--auto` anywhere in the command exempt every merge, and never fired for a
+ *      merge after `;` / `&&` (its `[\s]` bracket is not whitespace in a macOS ERE).
+ * Each case is run against every shipped copy: the migrator copy (installed on update), the init copy (new agents) and,
+ * where the behaviour exists there, the setup template.
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { spawnSync } from 'node:child_process';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
+import { SQL_COMMAND_CONTEXT_CHECK } from '../../src/core/sqlCommandContext.js';
+import { DANGEROUS_COMMAND_ANCHOR_CHECK } from '../../src/core/dangerousCommandAnchor.js';
+import { PR_DESCRIPTION_GUARD } from '../../src/core/prDescriptionGuard.js';
+
+const REPO_ROOT = path.resolve(__dirname, '../..');
+const BASH = fs.existsSync('/bin/bash') ? '/bin/bash' : 'bash';
+
+function renderMigratorGuard(): string {
+  const m = new PostUpdateMigrator({
+    stateDir: '/tmp/no-state',
+    projectDir: '/tmp/no-proj',
+    port: 4042,
+    sessions: { claudePath: 'claude' },
+  } as never);
+  return (m as unknown as { getDangerousCommandGuard(): string }).getDangerousCommandGuard();
+}
+
+function renderInitGuard(): string {
+  const src = fs.readFileSync(path.join(REPO_ROOT, 'src/commands/init.ts'), 'utf-8');
+  const open = src.indexOf("'dangerous-command-guard.sh'");
+  const start = src.indexOf('`#!/bin/bash', open);
+  const end = src.indexOf('`, { mode: 0o755 });', start);
+  // eslint-disable-next-line no-new-func
+  // The init template interpolates every guard constant init.ts imports; pass the real ones.
+  return new Function('SQL_COMMAND_CONTEXT_CHECK', 'DANGEROUS_COMMAND_ANCHOR_CHECK', 'PR_DESCRIPTION_GUARD', 'return ' + src.slice(start, end + 1))(
+    SQL_COMMAND_CONTEXT_CHECK, DANGEROUS_COMMAND_ANCHOR_CHECK, PR_DESCRIPTION_GUARD,
+  ) as string;
+}
+
+// The current folder: the installed copies' anchor check allows a scratch subfolder delete, never this.
+const RF = 'rm -r' + 'f .';
+const RH = 'git reset --ha' + 'rd';
+const GREEN = '[{"name":"unit","state":"SUCCESS"},{"name":"e2e","state":"SKIPPED"}]';
+const RED = '[{"name":"unit","state":"FAILURE"}]';
+
+let tmp: string;
+const guards: Record<string, string> = {};
+
+beforeAll(() => {
+  tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-dcg-fail-closed-'));
+  const write = (name: string, body: string) => {
+    const p = path.join(tmp, `${name}.sh`);
+    fs.writeFileSync(p, body, { mode: 0o755 });
+    guards[name] = p;
+  };
+  write('migrator', renderMigratorGuard());
+  write('init', renderInitGuard());
+  write('template', fs.readFileSync(path.join(REPO_ROOT, 'src/templates/hooks/dangerous-command-guard.sh'), 'utf-8'));
+  const bin = path.join(tmp, 'bin');
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, 'gh'), [
+    '#!/bin/bash',
+    '[ -n "$GH_LOG" ] && echo "GH_HOST=${GH_HOST-unset} GH_REPO=${GH_REPO-unset} $*" >> "$GH_LOG"',
+    '[ -n "$GH_SLEEP" ] && sleep "$GH_SLEEP"',
+    'case "$1 $2" in',
+    '  "pr checks") printf \'%s\' "$GH_CHECKS"; exit ${GH_CHECKS_RC:-0} ;;',
+    '  "pr view") printf \'%s\' "$GH_HEAD"; exit ${GH_VIEW_RC:-0} ;;',
+    'esac',
+    'exit 0',
+    '',
+  ].join('\n'), { mode: 0o755 });
+});
+
+afterAll(() => { fs.rmSync(tmp, { recursive: true, force: true }); });
+
+function guardEnv(proj: string, extra?: Record<string, string>) {
+  const env: Record<string, string | undefined> = { ...process.env, CLAUDE_PROJECT_DIR: proj, PATH: `${path.join(tmp, 'bin')}:${process.env.PATH}` };
+  delete env.GH_HOST;
+  delete env.GH_REPO;
+  return { ...env, ...(extra ?? {}) };
+}
+
+function run(guard: string, opts: { arg?: string; stdin?: string; level?: unknown; env?: Record<string, string> } = {}) {
+  const proj = fs.mkdtempSync(path.join(tmp, 'proj-'));
+  fs.mkdirSync(path.join(proj, '.instar'));
+  if (opts.level !== undefined) {
+    fs.writeFileSync(path.join(proj, '.instar', 'config.json'), JSON.stringify({ safety: { level: opts.level } }));
+  }
+  const r = spawnSync(BASH, [guards[guard], opts.arg ?? ''], {
+    cwd: proj,
+    input: opts.stdin ?? '',
+    encoding: 'utf-8',
+    env: guardEnv(proj, opts.env),
+  });
+  return { rc: r.status, out: `${r.stdout}${r.stderr}` };
+}
+
+const ALL = ['migrator', 'init', 'template'] as const;
+const INLINE = ['migrator', 'init'] as const;
+
+describe.each(ALL)('dangerous-command-guard (%s copy): unreadable input is refused', (g) => {
+  it('stdin that is not JSON → blocked with a reason', () => {
+    const r = run(g, { stdin: 'not json' });
+    expect(r.rc).toBe(2);
+    expect(r.out).toContain('could not read this command');
+  });
+  it('no argument and no stdin → blocked', () => {
+    expect(run(g, { stdin: '' }).rc).toBe(2);
+  });
+  it('a command that is not text → blocked', () => {
+    expect(run(g, { stdin: JSON.stringify({ tool_input: { command: [RF] } }) }).rc).toBe(2);
+  });
+  it('a readable stdin command is checked (destructive → blocked, harmless → allowed)', () => {
+    expect(run(g, { stdin: JSON.stringify({ tool_input: { command: RF } }) }).rc).toBe(2);
+    expect(run(g, { stdin: JSON.stringify({ tool_input: { command: 'ls' } }) }).rc).toBe(0);
+    expect(run(g, { stdin: JSON.stringify({ tool_input: { cmd: 'ls' } }) }).rc).toBe(0);
+  });
+  it('a readable event with no tool input has nothing to check → allowed', () => {
+    expect(run(g, { stdin: JSON.stringify({ hook_event_name: 'PreToolUse' }) }).rc).toBe(0);
+    expect(run(g, { stdin: JSON.stringify({ tool_input: { description: 'x' } }) }).rc).toBe(0);
+    // the same events from a named shell tool are refused: a shell call must carry a readable command
+    expect(run(g, { stdin: JSON.stringify({ tool_name: 'Bash', hook_event_name: 'PreToolUse' }) }).rc).toBe(2);
+    expect(run(g, { stdin: JSON.stringify({ tool_name: 'Bash', tool_input: { description: 'x' } }) }).rc).toBe(2);
+  });
+  it('malformed envelopes are blocked: a non-object event, a null tool_input, a null command, command and cmd that differ', () => {
+    expect(run(g, { stdin: '[1,2]' }).rc).toBe(2);
+    expect(run(g, { stdin: JSON.stringify({ tool_input: null }) }).rc).toBe(2);
+    expect(run(g, { stdin: JSON.stringify({ tool_input: { command: null } }) }).rc).toBe(2);
+    expect(run(g, { stdin: JSON.stringify({ tool_input: { command: 'ls', cmd: RF } }) }).rc).toBe(2);
+    expect(run(g, { stdin: JSON.stringify({ tool_input: { command: 'ls', cmd: 'ls' } }) }).rc).toBe(0);
+  });
+  it('a shell tool event with no command is blocked; other tools\' events of any shape have nothing to check', () => {
+    expect(run(g, { stdin: JSON.stringify({ tool_name: 'Bash', tool_input: {} }) }).rc).toBe(2);
+    expect(run(g, { stdin: JSON.stringify({ tool_name: 'Bash' }) }).rc).toBe(2);
+    // Pi (#4309) names its shell tool in lower case
+    expect(run(g, { stdin: JSON.stringify({ tool_name: 'bash', tool_input: {} }) }).rc).toBe(2);
+    expect(run(g, { stdin: JSON.stringify({ tool_name: 'bash', tool_input: { command: 'ls' } }) }).rc).toBe(0);
+    expect(run(g, { stdin: JSON.stringify({ tool_name: 'exec_command', tool_input: { cmd: 7 } }) }).rc).toBe(2);
+    expect(run(g, { stdin: JSON.stringify({ tool_name: 'exec', tool_input: 'await tools.exec_command({})' }) }).rc).toBe(0);
+    expect(run(g, { stdin: JSON.stringify({ tool_name: 'mcp__x__y', tool_input: null }) }).rc).toBe(0);
+    expect(run(g, { stdin: JSON.stringify({ tool_name: 'Read', tool_input: { file_path: '/x' } }) }).rc).toBe(0);
+  });
+  it('without a working python3 the event is read with node, still failing closed', () => {
+    const nopy = fs.mkdtempSync(path.join(tmp, 'nopy-'));
+    fs.writeFileSync(path.join(nopy, 'python3'), '#!/bin/sh\nexit 127\n', { mode: 0o755 });
+    const env = { PATH: `${nopy}:${path.join(tmp, 'bin')}:${process.env.PATH}` };
+    expect(run(g, { stdin: JSON.stringify({ tool_name: 'Bash', tool_input: { command: RF } }), env }).rc).toBe(2);
+    expect(run(g, { stdin: JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'ls' } }), env }).rc).toBe(0);
+    expect(run(g, { stdin: 'not json', env }).rc).toBe(2);
+    expect(run(g, { stdin: JSON.stringify({ tool_name: 'Bash', tool_input: {} }), env }).rc).toBe(2);
+    expect(run(g, { stdin: JSON.stringify({ tool_name: 'bash', tool_input: {} }), env }).rc).toBe(2);
+    // without python3 the merge parser cannot run: gh text without merge passes, gh with merge is refused
+    expect(run(g, { stdin: JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'git clone https://github.com/o/r' } }), env }).rc).toBe(0);
+    if (g !== 'template') {
+      // the merge gate exists only in the two installed copies
+      expect(run(g, { stdin: JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'gh pr merge 5 -R o/r' } }), env }).rc).toBe(2);
+    }
+  });
+  it('end to end through the installed hook command line (TOOL_INPUT unset, event on stdin)', () => {
+    const proj = fs.mkdtempSync(path.join(tmp, 'e2e-'));
+    fs.mkdirSync(path.join(proj, '.instar', 'hooks', 'instar'), { recursive: true });
+    fs.copyFileSync(guards[g], path.join(proj, '.instar', 'hooks', 'instar', 'dangerous-command-guard.sh'));
+    // The exact command the shipped settings run (src/core/instarSettingsHooks.ts).
+    const hookCmd = 'bash "${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/dangerous-command-guard.sh" "$TOOL_INPUT"';
+    const env = { ...process.env, CLAUDE_PROJECT_DIR: proj } as Record<string, string | undefined>;
+    delete env.TOOL_INPUT;
+    const sh = (input: string) => spawnSync('/bin/sh', ['-c', hookCmd], { cwd: proj, input, encoding: 'utf-8', env }).status;
+    expect(sh(JSON.stringify({ tool_input: { command: RF } }))).toBe(2);
+    expect(sh('not json')).toBe(2);
+    expect(sh(JSON.stringify({ tool_input: { command: 'ls' } }))).toBe(0);
+  });
+});
+
+describe.each(ALL)('dangerous-command-guard (%s copy): only an exact level 2 relaxes', (g) => {
+  for (const level of [null, '2a', 'two', 2.5, true]) {
+    it(`safety.level ${JSON.stringify(level)} → treated as level 1 (blocked)`, () => {
+      expect(run(g, { arg: RH, level }).rc).toBe(2);
+    });
+  }
+  it('safety.level 2 → self-verification prompt, not a block', () => {
+    const r = run(g, { arg: RH, level: 2 });
+    expect(r.rc).toBe(0);
+    expect(r.out).toContain('"decision"');
+  });
+});
+
+describe.each(INLINE)('dangerous-command-guard (%s copy): level 2 no longer skips later checks', (g) => {
+  it('a level-2 pattern chained with a red gh pr merge is still refused by the merge gate', () => {
+    const r = run(g, { arg: `${RH} && gh pr merge 12 -R o/r --squash`, level: 2, env: { GH_CHECKS: RED } });
+    expect(r.rc).toBe(2);
+    expect(r.out).toContain('non-passing checks');
+  });
+  it('a level-2 pattern chained with a green merge gets the self-check prompt', () => {
+    const r = run(g, { arg: `${RH} && gh pr merge 12 -R o/r --squash`, level: 2, env: { GH_CHECKS: GREEN } });
+    expect(r.rc).toBe(0);
+    expect(r.out).toContain('"decision"');
+  });
+});
+
+describe.each(INLINE)('dangerous-command-guard (%s copy): gh pr merge gate fails closed', (g) => {
+  const R1 = { GH_CHECKS_RC: '1' };
+  const G = { GH_CHECKS: GREEN };
+  const cases: Array<[string, string, Record<string, string>, number]> = [
+    // allowed
+    ['green, -R', 'gh pr merge 12 -R o/r --squash', G, 0],
+    ['green, PR URL', 'gh pr merge https://github.com/o/r/pull/12 -s', G, 0],
+    ['green, -R github.com/OWNER/REPO', 'gh pr merge 12 --repo github.com/o/r -d', G, 0],
+    ['green after cd, with 2>&1', 'cd x && gh pr merge 12 -R o/r --squash 2>&1', G, 0],
+    ['--auto with an explicit target (checks left to GitHub)', 'gh pr merge 12 -R o/r --auto --squash', { GH_CHECKS: RED }, 0],
+    ['--auto with a URL target', 'gh pr merge https://github.com/o/r/pull/12 --auto', { GH_CHECKS: RED }, 0],
+    ['--disable-auto needs no target', 'gh pr merge 12 --disable-auto', { GH_CHECKS: RED }, 0],
+    ['--auto and --disable-auto together conflict', 'gh pr merge 12 -R o/r --auto --disable-auto', G, 2],
+    ['--disable-auto and --auto together, no target', 'gh pr merge 12 --disable-auto --auto', G, 2],
+    ['merge words inside echo', "echo 'gh pr merge 12'", { GH_CHECKS: RED }, 0],
+    ['git merge beside gh pr view', 'git merge main && gh pr view 12 --json mergeable', { GH_CHECKS: RED }, 0],
+    ['hook GH_HOST=github.com', 'gh pr merge 12 -R o/r', { ...G, GH_HOST: 'github.com' }, 0],
+    // checks
+    ['red checks', 'gh pr merge 12 -R o/r', { GH_CHECKS: RED, ...R1 }, 2],
+    ['checks lookup fails with no output', 'gh pr merge 12 -R o/r', { GH_CHECKS: '', ...R1 }, 2],
+    ['checks lookup fails WITH green output', 'gh pr merge 12 -R o/r', { ...G, ...R1 }, 2],
+    ['checks output not JSON', 'gh pr merge 12 -R o/r', { GH_CHECKS: 'oops' }, 2],
+    ['a check with an empty state', 'gh pr merge 12 -R o/r', { GH_CHECKS: '[{"name":"x","state":""}]' }, 2],
+    ['a PR with no checks at all (use --auto)', 'gh pr merge 12 -R o/r', { GH_CHECKS: '[]' }, 2],
+    ['--auto only in another command', 'echo --auto; gh pr merge 12 -R o/r', { GH_CHECKS: RED, ...R1 }, 2],
+    ['a red merge second in a chain', 'gh pr merge 12 -R o/r --auto && gh pr merge 13 -R o/r', { GH_CHECKS: RED, ...R1 }, 2],
+    // repository and selector
+    ['no repository named', 'gh pr merge 12 --squash', G, 2],
+    ['--auto without a repository', 'gh pr merge 12 --auto --squash', G, 2],
+    ['--auto without a PR (current branch)', 'gh pr merge -R o/r --auto', G, 2],
+    ['--auto with a branch name', 'gh pr merge my-branch -R o/r --auto', G, 2],
+    ['current branch (no selector)', 'gh pr merge -R o/r --squash', G, 2],
+    ['a branch-name selector', 'gh pr merge my-branch -R o/r', G, 2],
+    ['PR URL repository differs from -R', 'gh pr merge https://github.com/o/r/pull/12 -R x/y', G, 2],
+    ['two different -R values', 'gh pr merge 12 -R o/r --repo x/y', G, 2],
+    ['-R on another host', 'gh pr merge 12 -R ghe.example.com/o/r', G, 2],
+    ['a PR URL on another host', 'gh pr merge https://ghe.example.com/o/r/pull/12', G, 2],
+    ['two PR selectors', 'gh pr merge 12 13 -R o/r', G, 2],
+    ['a selector with shell expansion', 'gh pr merge $PR -R o/r', G, 2],
+    ['a number in --subject is not the PR', 'gh pr merge --subject 99 -R o/r', G, 2],
+    // options
+    ['--admin on green checks', 'gh pr merge 12 -R o/r --admin', G, 2],
+    ['--admin with --auto on green checks', 'gh pr merge 12 -R o/r --auto --admin', G, 2],
+    ['--admin=value', 'gh pr merge 12 -R o/r --admin=true', G, 2],
+    ['a push, then --auto (no checks read now)', 'git push -u origin HEAD && gh pr merge 12 -R o/r --auto', { GH_CHECKS: RED }, 0],
+    ['an unknown option', 'gh pr merge 12 -R o/r --weird', G, 2],
+    ['a value option without its value', 'gh pr merge 12 -R o/r --subject', G, 2],
+    // environment and host
+    ['an assignment on the merge', 'GH_HOST=x gh pr merge 12 -R o/r', G, 2],
+    ['a PATH assignment on the merge', 'PATH=/tmp/x gh pr merge 12 -R o/r', G, 2],
+    ['export earlier in the command', 'export GH_TOKEN=x; gh pr merge 12 -R o/r', G, 2],
+    ['an assignment-only statement earlier', 'GH_HOST=x; gh pr merge 12 -R o/r', G, 2],
+    ['hook GH_HOST names another host', 'gh pr merge 12 -R o/r', { ...G, GH_HOST: 'ghe.example.com' }, 2],
+    // program identity and wrappers
+    ['gh by absolute path', '/opt/homebrew/bin/gh pr merge 12 -R o/r', G, 2],
+    ['a variable as the program', '$GH pr merge 12 -R o/r', G, 2],
+    ['the command wrapper', 'command gh pr merge 12 -R o/r', { GH_CHECKS: RED }, 2],
+    ['the env wrapper', 'env gh pr merge 12 -R o/r', { GH_CHECKS: RED }, 2],
+    ['xargs', 'echo 12 | xargs gh pr merge -R o/r', { GH_CHECKS: RED }, 2],
+    ['bash -c', "bash -c 'gh pr merge 12 -R o/r'", { GH_CHECKS: RED }, 2],
+    ['eval', "eval 'gh pr merge 12'", { GH_CHECKS: RED }, 2],
+    ['python -c', `python3 -c "import os; os.system('gh pr merge 12')"`, { GH_CHECKS: RED }, 2],
+    ['backquotes', 'x=`gh pr merge 12 -R o/r`', G, 2],
+    ['an unlisted wrapper by path (/usr/bin/time)', '/usr/bin/time gh pr merge 12 -R o/r', { GH_CHECKS: RED }, 2],
+    ['an unlisted wrapper (taskpolicy)', 'taskpolicy -b gh pr merge 12 -R o/r', { GH_CHECKS: RED }, 2],
+    ['an unlisted wrapper with gh by path', 'chrt /opt/homebrew/bin/gh pr merge 12', { GH_CHECKS: RED }, 2],
+    ['gh and merge as plain arguments to another program', 'ls gh merge', G, 2],
+    ['the time keyword before a green merge', 'time gh pr merge 12 -R o/r', G, 0],
+    ['capital GH, which runs gh on a case-insensitive disk', 'GH pr merge 99 -R o/r', G, 2],
+    ['a merge inside a quoted $( ) given to echo', 'echo "$(gh pr merge 99 -R o/r)"', G, 2],
+    ['a merge inside a body value $( )', 'gh pr merge 12 -R o/r -b "$(gh pr merge 99 -R o/r)"', G, 2],
+    ['a gh function redefinition', 'gh() { command gh "$1" "$2" 99; }; gh pr merge 12 -R o/r', G, 2],
+    ['a graphql mergePullRequest', "gh api graphql -f query='mutation{mergePullRequest(input:{pullRequestId:1}){clientMutationId}}'", G, 2],
+    ['a git commit message that mentions gh pr merge', 'git commit -m "docs: gh pr merge needs -R"', { GH_CHECKS: RED }, 0],
+    ['a commit message, then a red merge', 'git commit -m "gh pr merge" && gh pr merge 12 -R o/r', { GH_CHECKS: RED, ...R1 }, 2],
+    ['a pinned head that matches, green', 'gh pr merge 12 -R o/r --match-head-commit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', { ...G, GH_HEAD: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' }, 0],
+    ['a pinned head that differs, green', 'gh pr merge 12 -R o/r --match-head-commit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', { ...G, GH_HEAD: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' }, 2],
+    ['a pinned head that cannot be read', 'gh pr merge 12 -R o/r --match-head-commit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', { ...G, GH_HEAD: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', GH_VIEW_RC: '1' }, 2],
+    ['a pin that is not a full SHA', 'gh pr merge 12 -R o/r --match-head-commit abc123', G, 2],
+    ['a PR title that says merge gate', 'gh pr create --title "fix(guard): merge gate fails closed" --body x', { GH_CHECKS: RED }, 0],
+    ['a PR comment that says ready to merge', 'gh pr comment 12 --body "ready to merge"', { GH_CHECKS: RED }, 0],
+    ['a PR body heredoc inside $( ) that says merge', "gh pr create --title t --body \"$(cat <<'EOF'\nSafe to merge.\nEOF\n)\"", { GH_CHECKS: RED }, 0],
+    ['source before a green merge', 'source ./x.sh; gh pr merge 12 -R o/r', G, 2],
+    ['a push before a green merge', 'git push origin HEAD && gh pr merge 12 -R o/r', G, 2],
+    ['a flag before merge (gh pr -R o/r merge)', 'gh pr -R o/r merge 5 --admin', { GH_CHECKS: RED }, 2],
+    ['a flag with = before merge', 'gh pr --repo=o/r merge 5', { GH_CHECKS: RED }, 2],
+    ['a backslash-newline inside the merge', 'gh pr \\\nmerge 5 -R o/r', { GH_CHECKS: RED }, 2],
+    ['a here-string into bash', "bash <<< 'gh pr merge 5 -R o/r'", { GH_CHECKS: RED }, 2],
+    ['echo piped into sh', "echo 'gh pr merge 5 -R o/r' | sh", { GH_CHECKS: RED }, 2],
+    ['a split-quoted merge word', "gh pr mer''ge 5 -R o/r", { GH_CHECKS: RED }, 2],
+    ['update-branch before a green merge', 'gh pr update-branch 5 -R o/r && gh pr merge 5 -R o/r', G, 2],
+    ['a commit heredoc message that mentions gh pr merge', "git commit -m \"$(cat <<'EOF'\ndocs: gh pr merge needs -R\nEOF\n)\"", { GH_CHECKS: RED }, 0],
+    ['git commit -F - with a quoted heredoc', "git commit -F - <<'EOF'\ngh pr merge 12 is documented\nEOF", { GH_CHECKS: RED }, 0],
+    ['a quoted heredoc into bash is still checked', "bash <<'EOF'\ngh pr merge 5 -R o/r\nEOF", { GH_CHECKS: RED }, 2],
+    ['git log --grep for gh pr merge', "git log --grep='gh pr merge'", { GH_CHECKS: RED }, 0],
+    ['a plain multi-line green merge', 'gh pr merge 12 \\\n  -R o/r --squash', G, 0],
+    ['a quoted cat heredoc piped into sh', "cat <<'X' | sh\ngh pr merge 5 -R o/r\nX", { GH_CHECKS: RED }, 2],
+    ['eval of a cat heredoc substitution', "eval \"$(cat <<'X'\ngh pr merge 5 -R o/r\nX\n)\"", { GH_CHECKS: RED }, 2],
+    ['bash -c of a cat heredoc substitution', "bash -c \"$(cat <<'X'\ngh pr merge 5 -R o/r\nX\n)\"", { GH_CHECKS: RED }, 2],
+    ['subshell cat heredoc piped into sh', '( cat <<\'X\'\ngh pr merge 5 -R o/r\nX\n) | sh', { GH_CHECKS: RED }, 2],
+    ['echo of a cat heredoc piped into sh', 'echo "$(cat <<\'X\'\ngh pr merge 5 -R o/r\nX\n)" | sh', { GH_CHECKS: RED }, 2],
+    ['gh api graphql reading a heredoc', 'gh api graphql -F query=@- <<\'EOF\'\nmutation { mergePullRequest(input: {pullRequestId: "x"}) { clientMutationId } }\nEOF', { GH_CHECKS: RED }, 2],
+    ['gh api graphql with a cat heredoc value', 'gh api graphql -f query="$(cat <<\'X\'\nmutation { mergePullRequest(input: {pullRequestId: "x"}) { clientMutationId } }\nX\n)"', { GH_CHECKS: RED }, 2],
+    ['git alias reading a heredoc', 'git -c alias.r=\'!sh\' r <<\'X\'\ngh pr merge 5 -R o/r\nX', { GH_CHECKS: RED }, 2],
+    ['text with merge piped into gh api', 'printf %s mergePullRequest | gh api graphql -F query=@-', { GH_CHECKS: RED }, 2],
+    ['a heredoc written to a file, then run', "cat > m.sh <<'X'\ngh pr merge 5 -R o/r\nX\nchmod +x m.sh; ./m.sh", { GH_CHECKS: RED }, 2],
+    ['a pipe on the heredoc line inside an echo substitution', "echo \"$(cat <<'X' | sh\ngh pr merge 5 -R o/r\nX\n)\"", { GH_CHECKS: RED }, 2],
+    ['xargs building gh arguments from a file', "cat > a <<'X'\npr merge 5 -R o/r\nX\nxargs -a a gh", { GH_CHECKS: RED }, 2],
+    ['a gh alias imported from a file, then run', "cat > al.yml <<'X'\nm: pr merge 5 -R o/r\nX\ngh alias import al.yml; gh m", { GH_CHECKS: RED }, 2],
+    ['a PR body naming node and a table', "gh pr create -R o/r --title t -F - <<'EOF'\nFixes the node test; | col | after merge run gh pr merge 5 later.\nEOF", { GH_CHECKS: RED }, 0],
+    ['here-string with a quoted word', 'cat <<<\'X\'\ngh pr merge 5 -R o/r\nX', { GH_CHECKS: RED }, 2],
+    ['heredoc operator inside a comment', 'cat # <<\'X\'\ngh pr merge 5 -R o/r\nX', { GH_CHECKS: RED }, 2],
+    ['heredoc operator inside quotes', 'cat "<<\'X\'"\ngh pr merge 5 -R o/r\nX', { GH_CHECKS: RED }, 2],
+    ['escaped heredoc operator', 'cat \\<<\'X\'\ngh pr merge 5 -R o/r\nX', { GH_CHECKS: RED }, 2],
+    ['heredoc marker with text after the quote', 'cat <<\'X\'Y\nXY\ngh pr merge 5 -R o/r\nX', { GH_CHECKS: RED }, 2],
+    ['heredoc marker with a second quoted part', 'cat <<\'X\'"Y"\nXY\ngh pr merge 5 -R o/r\nX', { GH_CHECKS: RED }, 2],
+    ['an unquoted heredoc earlier on the same line', 'cat <<A <<\'X\'\n$(gh pr merge 5 -R o/r)\nA\nX', { GH_CHECKS: RED }, 2],
+    ['a quote opened on an earlier line', 'cat "\ncat <<\'X\'\n"; gh pr merge 5 -R o/r; : "\nX\n"', { GH_CHECKS: RED }, 2],
+    ['a quote opened after the heredoc marker', 'cat <<\'X\' "\n"; gh pr merge 5 -R o/r; : "\nX\nzz"', { GH_CHECKS: RED }, 2],
+    ['a single quote opened after the marker, git commit reader', 'git commit -F - <<\'X\' \'\n\'; gh pr merge 5 -R o/r; : \'\nX\nzz\'', { GH_CHECKS: RED }, 2],
+    ['a carriage return after the marker', 'cat <<\'X\'\r\nbody\nX\r\ngh pr merge 5 -R o/r\nX', { GH_CHECKS: RED }, 2],
+    ['a backslash-newline joining a shell before the heredoc', 'bash -s \\\ncat <<\'X\'\ngh pr merge 5 -R o/r\nX', { GH_CHECKS: RED }, 2],
+    ['a marker followed by ) inside a substitution', 'echo "$(cat <<\'X\'\nbody\nX)"\ngh pr merge 5 -R o/r\nX\n)"', { GH_CHECKS: RED }, 2],
+    ['a quoted ; after a complete merge hides --admin', 'gh pr merge 5 -R o/r --squash \';\' --admin', G, 2],
+    ['a quoted && after a complete merge hides --admin', 'gh pr merge 5 -R o/r --squash "&&" --admin', G, 2],
+    ['the gh api merge endpoint', 'gh api -X PUT repos/o/r/pulls/12/merge', G, 2],
+    ['a merge inside a function body', 'f() { gh pr merge 12; }; f', { GH_CHECKS: RED, ...R1 }, 2],
+    ['a merge on a heredoc line', 'bash <<EOF\ngh pr merge 12\nEOF', { GH_CHECKS: RED, ...R1 }, 2],
+    ['a red merge after a newline', 'ls\ngh pr merge 12 -R o/r', { GH_CHECKS: RED, ...R1 }, 2],
+    ['an unbalanced quote', 'gh pr merge 12 -R o/r --subject "x', G, 2],
+    // Round 11: heredoc bodies are cut out before tokenizing, as bash reads them; glued punctuation is split.
+    ['apostrophes in two unquoted comment bodies around an admin merge', "gh pr comment 5 -R o/r -F - <<EOF\nDon't merge yet.\nEOF\ngh pr merge 5 -R o/r --squash --admin\ngh pr comment 5 -R o/r -F - <<EOF\nIt's in.\nEOF", G, 2],
+    ['apostrophes in two quoted comment bodies around a red merge', "gh pr comment 5 -R o/r -F - <<'EOF'\nDon't worry.\nEOF\ngh pr merge 5 -R o/r --squash\ngh pr comment 5 -R o/r -F - <<'EOF'\nThat's merged.\nEOF", { GH_CHECKS: RED }, 2],
+    ['a redirect right after a newline before a merge', 'gh pr view 5 -R o/r\n>/tmp/m.log gh pr merge 5 -R o/r --admin', G, 2],
+    ['a redirect right after ; before a merge', 'echo go;>/dev/null gh pr merge 5 -R o/r --squash', { GH_CHECKS: RED }, 2],
+    ['a redirect right after && before a merge', 'gh pr checks 5 -R o/r&&>/dev/null gh pr merge 5 -R o/r --squash', { GH_CHECKS: RED }, 2],
+    ['a heredoc written by tee, then run', "tee run.sh <<'EOF'\ngh pr merge 5 -R o/r\nEOF\nbash run.sh", { GH_CHECKS: RED }, 2],
+    ['an unquoted body with a substitution', 'cat <<EOF\n$(gh pr merge 5 -R o/r)\nEOF', { GH_CHECKS: RED }, 2],
+    ['a <<- body with tab-indented marker, then an admin merge', "gh pr comment 5 -F - <<-EOF\n\tDon't merge.\n\tEOF\ngh pr merge 5 -R o/r --admin", G, 2],
+    ['two heredocs on one line, then an admin merge', "gh pr comment 5 -F - <<A; gh pr comment 6 -F - <<B\nit's A\nA\nit's B\nB\ngh pr merge 5 -R o/r --admin", G, 2],
+    ['an unterminated heredoc with a merge', 'gh pr comment 5 -F - <<EOF\ngh pr merge 5 -R o/r --admin', G, 2],
+    ['a merge after the heredoc operator on its own line', "gh pr comment 5 -F - <<'EOF'; gh pr merge 5 -R o/r --admin\nhi\nEOF", G, 2],
+    ['a heredoc operator in an ANSI-C quote', "echo $'<<EOF'\ngh pr merge 5 -R o/r --admin\nEOF", G, 2],
+    ['an unquoted comment body with an apostrophe saying merge', "gh pr comment 5 -R o/r -F - <<EOF\nDon't merge yet.\nEOF", { GH_CHECKS: RED }, 0],
+    ['two quoted comment bodies with apostrophes', "gh pr comment 5 -R o/r -F - <<'EOF'\nDon't merge yet.\nEOF\ngh pr comment 6 -R o/r -F - <<'EOF'\nIt's fine.\nEOF", { GH_CHECKS: RED }, 0],
+    ['a commit body naming gh pr merge with an apostrophe', "git commit -F - <<'EOF'\nWhy gh pr merge can't run here\nEOF", { GH_CHECKS: RED }, 0],
+    ['a quoted commit message followed by a red merge (paired: the body is data, the merge is checked)', "git commit -F - <<'EOF'\nDon't merge yet\nEOF\ngh pr merge 5 -R o/r --squash", { GH_CHECKS: RED }, 2],
+    ['a quoted commit message followed by a green merge (paired)', "git commit -F - <<'EOF'\nDon't merge yet\nEOF\ngh pr merge 5 -R o/r --squash", G, 0],
+    ['a heredoc captured by a substitution, then evaluated', "x=$(cat <<'X'\ngh pr merge 5 -R o/r --admin\nX\n); eval \"$x\"", G, 2],
+    ['a heredoc inside a group piped into sh', "{ cat <<'X'\ngh pr merge 5 -R o/r --admin\nX\n} | sh", G, 2],
+    ['a heredoc inside a function piped into sh', "f() { cat <<'X'\ngh pr merge 5 -R o/r --admin\nX\n}; f | sh", G, 2],
+    ['a heredoc written through an exec redirect, then run', "exec 3>r.sh; cat <<'X' >&3\ngh pr merge 5 -R o/r --admin\nX\nsh r.sh", G, 2],
+    ['a heredoc inside an if block piped into sh', "if true; then cat <<'X'\ngh pr merge 5 -R o/r --admin\nX\nfi | sh", G, 2],
+    ['a heredoc captured by backquotes, then evaluated', "x=`cat <<'X'\ngh pr merge 5 -R o/r --admin\nX\n`; eval \"$x\"", G, 2],
+    ['a quoted comment body saying merge, then a plain view', "gh pr comment 5 -R o/r -F - <<'EOF'\nDon't merge yet.\nEOF\ngh pr view 5 -R o/r", { GH_CHECKS: RED }, 0],
+    ['a merge line inside a comment body ended only by an exact marker', 'gh pr comment 5 -F - <<EOF\nEOFX\ngh pr merge 5 -R o/r --admin\nEOF', G, 0],
+    // Round 14 (second-pass reviewer): bash ignores a word-start # comment, the tokenizer did not, so a quote in a comment
+    // hid the next line's merge inside one argument to an inert program. A shell comment in a gh+merge command is refused.
+    ['a single quote in a comment hiding an admin merge on the next line', "echo hi #'\ngh pr merge 5 -R o/r --admin\n#'", G, 2],
+    ['a double quote in a comment hiding a red merge on the next line', 'echo x #"\ngh pr merge 5 -R o/r --squash\n#"', { GH_CHECKS: RED }, 2],
+    ['a trailing comment on a green merge', 'gh pr merge 5 -R o/r --squash # ship it', G, 2],
+    ['a # inside a quoted subject is not a comment', 'gh pr merge 5 -R o/r --squash --subject "fix #12"', G, 0],
+    ['${#x} is not a comment', 'echo "${#x}" gh merge', G, 0],
+    ['a # line inside a quoted comment body is data', "gh pr comment 5 -R o/r -F - <<'EOF'\n# don't merge yet\nEOF", { GH_CHECKS: RED }, 0],
+  ];
+  for (const [name, cmd, env, want] of cases) {
+    it(`${name} → ${want === 0 ? 'allowed' : 'refused'}`, () => {
+      expect(run(g, { arg: cmd, env }).rc).toBe(want);
+    });
+  }
+  it('a checks lookup that hangs is refused within the 5-second engine limit', () => {
+    const t0 = Date.now();
+    expect(run(g, { arg: 'gh pr merge 12 -R o/r', env: { ...G, GH_SLEEP: '8' } }).rc).toBe(2);
+    expect(Date.now() - t0).toBeLessThan(5000);
+  });
+  it('each merge-gate decision leaves one metadata line, without the command text', () => {
+    const home = fs.mkdtempSync(path.join(tmp, 'logged-'));
+    fs.mkdirSync(path.join(home, '.instar', 'logs'), { recursive: true });
+    expect(run(g, { arg: 'gh pr merge 12 -R o/r', env: { GH_CHECKS: RED, GH_CHECKS_RC: '1', CLAUDE_PROJECT_DIR: home } }).rc).toBe(2);
+    expect(run(g, { arg: 'gh pr merge 13 -R o/r', env: { GH_CHECKS: GREEN, CLAUDE_PROJECT_DIR: home } }).rc).toBe(0);
+    const rows = fs.readFileSync(path.join(home, '.instar', 'logs', 'dangerous-command-guard.jsonl'), 'utf-8').trim().split('\n').map((l) => JSON.parse(l));
+    expect(rows.map((r) => r.event)).toEqual(['merge-refused', 'merge-admitted']);
+    expect(JSON.stringify(rows)).not.toContain('o/r');
+  });
+  it('the checks lookup is pinned to github.com and the named repository, with GH_REPO dropped', () => {
+    const log = path.join(tmp, `ghlog-${g}`);
+    fs.writeFileSync(log, '');
+    expect(run(g, { arg: 'gh pr merge 12 -R o/r', env: { GH_CHECKS: GREEN, GH_REPO: 'x/y', GH_LOG: log } }).rc).toBe(0);
+    expect(fs.readFileSync(log, 'utf-8')).toContain('GH_HOST=github.com GH_REPO=unset pr checks 12 -R o/r');
+  });
+});
