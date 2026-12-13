@@ -932,11 +932,17 @@ export class MultiMachineCoordinator extends EventEmitter {
    *    distinct per-coordinator id) so the boot-epoch fence matches; `performance.now()`
    *    is the shared same-process clock domain for the freshness subtraction.
    *  - poll signals ← lifeline-poll-active.json (ts-fresh = attempted; +pollingActive
-   *    = succeeded). These are liveness approximations; richer per-signal monotonic
-   *    stamps + the lastFetched>lastServed `pending` counters + positive-peer
-   *    global-outage evidence are enforce-ENABLE refinements (consulted only at
-   *    dryRun:false). With them unwired: pending defaults false (idle→pollSucceeded
-   *    path) and globalOutage defaults false (the local-failure-SAFE direction).
+   *    = the poll loop is on). The lifeline rewrites this every 15s from its own
+   *    reconcile loop, so it stays fresh through a Telegram-wide outage (the loop
+   *    keeps retrying with polling=true). That is what keeps an outage from making
+   *    every holder relinquish in turn, so `peerConfirmsGlobalOutage: false` is
+   *    correct for these signals. Do NOT swap in a poll-SUCCESS watermark (e.g.
+   *    telegram-poll-owner.json heartbeatTs) without first adding real peer
+   *    evidence of a global outage: the success signal goes stale in an outage and
+   *    the lease would churn machine to machine.
+   *  - pending: the lifeline serves each fetched update inline before it advances
+   *    its offset, so fetched-but-unserved cannot persist across ticks; false is
+   *    the right value, not a placeholder.
    */
   async evaluateZombieRelinquish(
     nowMonoMs: number,
@@ -949,6 +955,14 @@ export class MultiMachineCoordinator extends EventEmitter {
     if (!this.leaseCoordinator.holdsLease()) {
       this._g1RelinquishStreak = 0; // only a holder can be a zombie
       return { skipped: 'not-holder' };
+    }
+    // No poll truth to judge by: the lifeline only writes lifeline-poll-active.json
+    // while pollFollowsLease is on (and never on an agent without a Telegram
+    // lifeline). Judging an absent file as "wedged" would make every holder in
+    // turn give the lease up, so the lease churns and nobody serves. Skip instead.
+    if (!this.pollFollowsLeaseEnabled() || readPollActive(this.config.stateDir) === null) {
+      this._g1RelinquishStreak = 0;
+      return { skipped: 'no-poll-truth-source' };
     }
     if (this._g1Evaluating) return { skipped: 'already-evaluating' };
     this._g1Evaluating = true;
@@ -964,7 +978,7 @@ export class MultiMachineCoordinator extends EventEmitter {
       const pollFresh = !!pa && pidAlive(pa.pid) && (Date.now() - pa.ts) < threshold;
       const pollAttemptedFresh = pollFresh;
       const pollSucceededFresh = pollFresh && pa!.pollingActive === true;
-      const pending = false; // refinement: lastFetched>lastServed counters not yet plumbed
+      const pending = false; // fetch and serve are one inline loop in the lifeline (see above)
       // Debounce the relevant-stale signal (Adv-F8 — an evaluator-resume blip alone never trips).
       const relevantStale = pending ? !serveProgressedFresh : !pollSucceededFresh;
       if (relevantStale) this._g1RelinquishStreak += 1; else this._g1RelinquishStreak = 0;
@@ -977,7 +991,7 @@ export class MultiMachineCoordinator extends EventEmitter {
         pollSucceededFresh,
         serveProgressedFresh,
         staleConfirmed,
-        peerConfirmsGlobalOutage: false, // refinement → local-failure-safe direction
+        peerConfirmsGlobalOutage: false, // attempt-based signals stay fresh in an outage (see above)
       });
       sharedG1ZombieRelinquishLedger.record(decision, nowIso);
       const zombieEvidenceContext = {
@@ -1019,12 +1033,19 @@ export class MultiMachineCoordinator extends EventEmitter {
    * relinquish + self-exclude). DARK + dryRun-first: with the gate off it is a
    * strict no-op; in dryRun it records "would claim" and touches NOTHING.
    *
-   * NOTE (enforce-ENABLE prerequisite): the `localPollSucceededFresh` port here is
-   * a liveness approximation (lifeline pid alive + a fresh poll-active record). The
-   * true `pollSucceededMonoMs`/serve-progress watermark (spec §3.1 round-3) is a
-   * separate lifeline-side plumbing increment required BEFORE flipping dryRun:false
-   * on the fleet — but it is consulted ONLY when dryRun:false, so the dark soak
-   * never depends on it.
+   * Why the poll signals here are ATTEMPT-based, on purpose (do not "upgrade" them
+   * to poll-success): each machine's `pollingActive` is its lifeline's poll-loop
+   * flag, rewritten every 15s. A lifeline that is alive but stalled inside
+   * getUpdates still reports true, so it counts as a poller and the verdict is
+   * never `silence`; one whose loop is blocked goes stale and reads as unknown,
+   * which fails closed (`indeterminate`). A success-based signal would read that
+   * stalled lifeline as "not polling", elect a second poller, and two pollers lose
+   * or double-answer the owner's messages. For the same reason a Telegram-wide
+   * outage leaves the holder reporting true (verdict `ok`), so the
+   * `globalOutageEvidence` branch is not reachable from an outage and `false` is
+   * correct. `localPollSucceededFresh` is checked on the CLAIMANT, which is not
+   * polling yet, so it can only ask "is my lifeline alive and reporting" — a
+   * success watermark would always be stale there and block every claim.
    */
   async evaluateNobodyPolling(
     capacities: Array<{ machineId: string; online?: boolean; pollingActive?: boolean }>,
@@ -1051,9 +1072,8 @@ export class MultiMachineCoordinator extends EventEmitter {
       // is NOT tied to pollingActive); the post-CAS self-reverify checks real poll
       // freshness before serving.
       machines: capacities.map((c) => ({ machineId: c.machineId, fit: !!c.online })),
-      // Peer-evidence-of-global-outage plumbing is an enforce-ENABLE prerequisite;
-      // until then a confirmed silence proceeds to elect (the local-failure-safe
-      // direction — G2 picks a server rather than HOLD on unproven global blindness).
+      // Not reachable from a Telegram outage with attempt-based signals (the holder
+      // keeps reporting pollingActive:true), so false is correct — see above.
       globalOutageEvidence: false,
     });
     sharedG2NobodyPollingLedger.recordClaim(decision, nowIso);

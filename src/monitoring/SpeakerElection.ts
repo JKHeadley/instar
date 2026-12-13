@@ -53,14 +53,21 @@ export interface SpeakerElectionDeps {
    * Owner-liveness ENFORCE flag (speaker-election-owner-liveness Layer 1/2).
    * Absent/false = OBSERVE-ONLY (default): a DARK placement/stamp owner still
    * wins (today's verdict), the would-fall-through is only recorded via
-   * onOwnerLivenessObservation. True = ENFORCE: a dark owner falls THROUGH to
-   * rules 3+4 (deferred behind a soak + sustained-dark condition — ACT-1196).
+   * onOwnerLivenessObservation. True = ENFORCE: a SUSTAINED-dark owner
+   * (see sustainedDarkChecks) falls THROUGH to rules 3+4.
    */
   ownerLivenessEnforce?: () => boolean;
   /** Records a dark-owner observation (observe-only measurement surface). */
   onOwnerLivenessObservation?: (obs: {
     topicId: number; owner: string; self: string; rule: 1 | 2; onlinePool: string[];
   }) => void;
+  /**
+   * Sustained-dark bar (ACT-1196): under ENFORCE a dark owner loses the voice
+   * only after this many consecutive dark checks spanning at least the dwell
+   * window. One local pool miss never hands the voice over, so two machines do
+   * not both answer a person. Default 3.
+   */
+  sustainedDarkChecks?: number;
   now?: () => number;
 }
 
@@ -85,6 +92,7 @@ export interface SpeakerVerdict {
 }
 
 const DEFAULT_DWELL_MS = 60_000;
+const DEFAULT_SUSTAINED_DARK_CHECKS = 3;
 
 interface DwellEntry {
   verdict: SpeakerVerdict;
@@ -97,6 +105,8 @@ export class SpeakerElection {
   private readonly held = new Map<number, DwellEntry>();
   /** Per-topic first-seen instability timestamps (defer bounding). */
   private readonly unstableSince = new Map<number, number>();
+  /** Per topic+owner consecutive dark checks (sustained-dark, ACT-1196). */
+  private readonly darkStreak = new Map<string, { first: number; misses: number }>();
 
   constructor(deps: SpeakerElectionDeps) {
     this.deps = deps;
@@ -133,13 +143,37 @@ export class SpeakerElection {
     // chosen by election (not legacy/no-op shapes, which never reach here).
     const heldEntry = this.held.get(topicId);
     if (heldEntry && now - heldEntry.at < dwellMs) {
+      // The held verdict stands, but a live reading taken now still resets the
+      // dark streak of any owner it shows live. Otherwise a live check during a
+      // hold is lost, and later dark checks count on as if it never happened.
+      for (const key of this.darkStreak.keys()) {
+        const sep = key.indexOf('|');
+        if (key.slice(0, sep) !== String(topicId)) continue;
+        const owner = key.slice(sep + 1);
+        if (owner === self || pool.includes(owner)) this.darkStreak.delete(key);
+      }
       return { ...heldEntry.verdict, reason: 'dwell-hold' };
     }
 
     // Owner-liveness guard (speaker-election-owner-liveness). Self is ALWAYS
     // authoritative about its own liveness (F2: never dropped even if self's own
     // row is momentarily stale in the local pool view).
-    const ownerLive = (owner: string): boolean => owner === self || pool.includes(owner);
+    const ownerLive = (owner: string): boolean => {
+      const live = owner === self || pool.includes(owner);
+      if (live) this.darkStreak.delete(`${topicId}|${owner}`);
+      return live;
+    };
+    // ENFORCE falls through only for a SUSTAINED-dark owner: N consecutive dark
+    // checks spanning the dwell window. A live check above resets the streak.
+    const fallThrough = (owner: string): boolean => {
+      const key = `${topicId}|${owner}`;
+      const s = this.darkStreak.get(key) ?? { first: now, misses: 0 };
+      s.misses += 1;
+      if (this.darkStreak.size > 512 && !this.darkStreak.has(key)) this.darkStreak.clear(); // bounded; a reset only delays a fall-through
+      this.darkStreak.set(key, s);
+      if (!(this.deps.ownerLivenessEnforce?.() ?? false)) return false;
+      return s.misses >= (this.deps.sustainedDarkChecks ?? DEFAULT_SUSTAINED_DARK_CHECKS) && now - s.first >= dwellMs;
+    };
 
     // 1) Live placement owner wins — UNLESS it is dark (and enforcing).
     const liveOwner = this.deps.resolveTopicOwner(topicId);
@@ -149,9 +183,10 @@ export class SpeakerElection {
         this.deps.onOwnerLivenessObservation?.({ topicId, owner: liveOwner, self, rule: 1, onlinePool: pool });
         // The elected speaker is offline, so this turn may go unanswered unless enforce falls through.
         featureEvidence.recordAtMostEvery('multiMachine.seamlessness.ws3OneVoice', `dark-owner|${topicId}|${liveOwner}`, 60 * 60_000, { kind: 'error', reason: 'placement owner is offline: nobody may answer this turn', context: { topicId, owner: liveOwner, rule: 1, enforce: this.deps.ownerLivenessEnforce?.() ?? false, onlinePool: pool.length } });
-        // ENFORCE → fall THROUGH to rules 3+4 (do not return). OBSERVE (default)
-        // → verdict UNCHANGED (dark owner still wins), only measured.
-        if (!(this.deps.ownerLivenessEnforce?.() ?? false)) {
+        // ENFORCE + sustained dark → fall THROUGH to rules 3+4 (do not return).
+        // OBSERVE (default) or not yet sustained → verdict UNCHANGED (dark owner
+        // still wins), only measured.
+        if (!fallThrough(liveOwner)) {
           this.unstableSince.delete(topicId);
           return this.hold(topicId, now, { speak: false, defer: false, reason: 'owner-other' });
         }
@@ -168,7 +203,7 @@ export class SpeakerElection {
       if (!ownerLive(stampedOwner)) {
         this.deps.onOwnerLivenessObservation?.({ topicId, owner: stampedOwner, self, rule: 2, onlinePool: pool });
         featureEvidence.recordAtMostEvery('multiMachine.seamlessness.ws3OneVoice', `dark-owner|${topicId}|${stampedOwner}`, 60 * 60_000, { kind: 'error', reason: 'stamped owner is offline: nobody may answer this turn', context: { topicId, owner: stampedOwner, rule: 2, enforce: this.deps.ownerLivenessEnforce?.() ?? false, onlinePool: pool.length } });
-        if (!(this.deps.ownerLivenessEnforce?.() ?? false)) {
+        if (!fallThrough(stampedOwner)) {
           this.unstableSince.delete(topicId);
           return this.hold(topicId, now, { speak: false, defer: false, reason: 'owner-stamp-other' });
         }

@@ -1,0 +1,30 @@
+{
+  "version": 2,
+  "slug": "promise-revive-cap-dead-session-and-claim-sampling",
+  "sessionId": "1f5c67b9-9627-4871-bc37-9be7b786df0a",
+  "timestamp": "2026-12-13T21:24:20.750Z",
+  "artifactPath": "upgrades/side-effects/promise-revive-cap-dead-session-and-claim-sampling.md",
+  "artifactSha256": "c24a19c6e8674ffb975d930cb7ce50f372a578f38003b130c8d0a456d9deda8b",
+  "coveredFiles": [
+    "docs/specs/promise-revive-cap-dead-session-and-claim-sampling.eli16.md",
+    "src/commands/server.ts",
+    "src/core/devGatedFeatures.ts",
+    "src/core/types.ts",
+    "src/monitoring/CompletionClaimVerifier.ts",
+    "src/monitoring/PromiseBeacon.ts",
+    "tests/e2e/promise-escalation-lifecycle.test.ts",
+    "tests/integration/PromiseBeacon-lifecycle.test.ts",
+    "tests/unit/PromiseBeacon-escalation.test.ts",
+    "tests/unit/completion-claim-sampling.test.ts",
+    "tests/unit/promise-beacon-user-output-off.test.ts",
+    "upgrades/next/promise-revive-cap-dead-session-and-claim-sampling.md",
+    "upgrades/side-effects/promise-revive-cap-dead-session-and-claim-sampling.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Promise escalation (dry-run by default) counts a dead bound session as gone and caps real revives at six a day, a held revive still sends the Rung 2 status; claim sampling holds until the check can act; one revert.",
+  "eli16Path": "docs/specs/promise-revive-cap-dead-session-and-claim-sampling.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/promise-revive-cap-dead-session-and-claim-sampling.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

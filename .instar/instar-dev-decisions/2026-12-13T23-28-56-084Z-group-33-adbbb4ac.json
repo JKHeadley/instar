@@ -1,0 +1,121 @@
+{
+  "ts": "2026-12-13T23:28:56.084Z",
+  "slug": "group-33-adbbb4ac",
+  "headCommit": "8f03ec70d90724e2bd881a33dbfd682ade4b1a1c",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 8,
+  "loc": 190,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/MultiMachineCoordinator.ts",
+      "src/core/devGatedFeatures.ts",
+      "src/core/types.ts",
+      "src/monitoring/ClaimClauseArbiter.ts",
+      "src/monitoring/CompletionClaimVerifier.ts",
+      "src/monitoring/PromiseBeacon.ts",
+      "src/monitoring/SpeakerElection.ts"
+    ],
+    "addedLines": 148,
+    "deletedLines": 42
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Group carrier: four already-reviewed members landed together (claim arbiter normalise, lease truth source and sustained-dark speaker, promise revive cap and claim sampling, pre-push import-scan tests); each keeps its own record and rollback; one revert backs out the group.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-13T23-01-10-933Z-group-33-adbbb4ac-993ed717.json",
+      "hash": "20d61560e611b03e3d7e7e557a4871cb012196ae",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-33-adbbb4ac.md",
+      "hash": "66d901daff4a686e7c891465cb337581fc4b1984",
+      "stagedHash": "66d901daff4a686e7c891465cb337581fc4b1984"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 571
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "d16bf27c451e64c4b5f0eaae501469cfe48ae34f",
+        "stagedBlob": "5244186a9e27c25715be38a1de8d63c734b9195e"
+      },
+      {
+        "path": "src/core/MultiMachineCoordinator.ts",
+        "added": 36,
+        "deleted": 16,
+        "baseBlob": "f4628887fe405f50acd63424859350e4b00cfc6a",
+        "stagedBlob": "a823a9fe5a5a129c63a2deaea62593bbc7c8e2d9"
+      },
+      {
+        "path": "src/core/devGatedFeatures.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "ea509edf3cd5345fe92efded92e2cdb995eecd58",
+        "stagedBlob": "63c687a4fc631c4b56118ea8bbc8e660192db722"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "c242e41f1f9b8ddc78168fda1cc68642edeb74d3",
+        "stagedBlob": "2079f3c740f88047617df6e816d67e09ecd7e33b"
+      },
+      {
+        "path": "src/monitoring/ClaimClauseArbiter.ts",
+        "added": 9,
+        "deleted": 0,
+        "baseBlob": "32f15ff4159552a4714a6af1784b55a1ef02939c",
+        "stagedBlob": "a708dba382dd2ef0fba0a83149c89f24d88c6f51"
+      },
+      {
+        "path": "src/monitoring/CompletionClaimVerifier.ts",
+        "added": 10,
+        "deleted": 6,
+        "baseBlob": "15dc7fea9876e802870f0cdafb547b021359a8f6",
+        "stagedBlob": "8c246da0019d4b4aeb73acf5972d9563b191dba2"
+      },
+      {
+        "path": "src/monitoring/PromiseBeacon.ts",
+        "added": 48,
+        "deleted": 11,
+        "baseBlob": "05606f6d38254e28e5f142bc311c958447332247",
+        "stagedBlob": "e6a530486624b340a520deb2f48c132a7525ccd0"
+      },
+      {
+        "path": "src/monitoring/SpeakerElection.ts",
+        "added": 42,
+        "deleted": 7,
+        "baseBlob": "0752d9c7e140b4e5e20f6ad9d5d432df463086f1",
+        "stagedBlob": "23548a91e9d54386ce1a24ba7489073ff6389550"
+      }
+    ]
+  }
+}

@@ -61,7 +61,7 @@ describe('Promise-Beacon Escalation lifecycle (e2e)', () => {
       userOutputEnabled: opts.userOutputEnabled ?? true,
       stateDir, commitmentTracker: tracker, llmQueue: new LlmQueue({ maxDailyCents: 100 }),
       proxyCoordinator: new ProxyCoordinator(),
-      captureSessionOutput: () => 'x', getSessionForTopic: () => 'dead-sess', isSessionAlive: () => true,
+      captureSessionOutput: () => 'x', getSessionForTopic: () => 'dead-sess', isSessionAlive: () => false,
       getSessionEpoch: () => 'NEW-EPOCH', sendMessage: async (topicId, text) => { sent.push({ topicId, text }); },
       now: () => FIXED_NOW, quietHours: opts.quietHours ?? NEVER_QUIET, escalation: esc,
       maxDailyLlmSpendCents: opts.maxDailyLlmSpendCents,

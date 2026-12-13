@@ -171,6 +171,19 @@ describe('ClaimClauseArbiter', () => {
     expect(parseClauseArbitration(JSON.stringify({ clauses: [{ ...clause, hostile: true }] }), ['one'])).toBeNull();
   });
 
+  it('normalises malformed fields on a neither clause to the omitted-clause default, and stays strict for every other label', () => {
+    const neither = { clauseId: 0, label: 'neither', completionScope: 'none' };
+    for (const bad of [{ actionKind: 'none', corroborated: null }, { actionKind: null, corroborated: 'false' }, { completionScope: 'n/a', actionKind: 'other', corroborated: false }]) {
+      expect(parseClauseArbitration(JSON.stringify({ clauses: [{ ...neither, ...bad }] }), ['one'])).toEqual([
+        { clauseId: 0, text: 'one', label: 'neither', actionKind: 'other', completionScope: 'none', corroborated: false, rationale: '' },
+      ]);
+    }
+    const asserted = { clauseId: 0, label: 'completed-or-in-progress-assertion', actionKind: 'deployed', completionScope: 'this-turn', corroborated: false };
+    expect(parseClauseArbitration(JSON.stringify({ clauses: [{ ...asserted, actionKind: 'none' }] }), ['one'])).toBeNull();
+    expect(parseClauseArbitration(JSON.stringify({ clauses: [{ ...asserted, corroborated: 'true' }] }), ['one'])).toBeNull();
+    expect(parseClauseArbitration(JSON.stringify({ clauses: [{ ...asserted, label: 'future-commitment', corroborated: null }] }), ['one'])).toBeNull();
+  });
+
   it('preserves the existing classifier exactly while disabled/dry and suppresses only live authoritative completion', () => {
     for (const message of ["I'll deploy Y", "I'm deploying it now", 'Pushing it now']) {
       const legacy = classifyActionClaim(message);

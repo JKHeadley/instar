@@ -57,9 +57,19 @@ describe('completion-claim general-observation sampling (CMT-2205)', () => {
     });
   });
 
-  it('lifting dry run turns sampling off, even while the failure gate still keeps the check observe-only', () => {
+  it('lifting dry run keeps sampling while the failure gate still keeps the check observe-only', () => {
     withVerifier({ dryRun: false, rate: 0.25 }, (v) => {
       expect(v.isObserveOnly()).toBe(true); // a fresh failure ledger has not graduated
+
+      const results = enqueueAll(v, messages);
+      expect(results.filter((r) => r.accepted).length).toBe(101); // same sample as dry run
+      expect(v.stats().unsampledTurns).toBe(400 - 101);
+    });
+  });
+
+  it('once the check can act (dry run off and failure gate met), every turn is admitted', () => {
+    withVerifier({ dryRun: false, rate: 0.25 }, (v) => {
+      vi.spyOn(v, 'isObserveOnly').mockReturnValue(false);
 
       expect(enqueueAll(v, messages.slice(0, 100)).every((r) => r.accepted)).toBe(true);
       expect(v.stats().unsampledTurns).toBe(0);

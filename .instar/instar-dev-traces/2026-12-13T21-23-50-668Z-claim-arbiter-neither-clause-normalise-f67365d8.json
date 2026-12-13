@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "claim-arbiter-neither-clause-normalise",
+  "sessionId": "1f5c67b9-9627-4871-bc37-9be7b786df0a",
+  "timestamp": "2026-12-13T21:23:50.668Z",
+  "artifactPath": "upgrades/side-effects/claim-arbiter-neither-clause-normalise.md",
+  "artifactSha256": "39620d13e4dc2e2ebd6772db565b098fe2d48071b5377610c5c49d26dc3f39ff",
+  "coveredFiles": [
+    "docs/specs/claim-arbiter-neither-clause-normalise.eli16.md",
+    "src/monitoring/ClaimClauseArbiter.ts",
+    "tests/unit/completion-claim-failure-ledger.test.ts",
+    "tests/unit/turn-evidence-completion-verifier.test.ts",
+    "upgrades/next/claim-arbiter-neither-clause-normalise.md",
+    "upgrades/side-effects/claim-arbiter-neither-clause-normalise.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A parser in an observe-only checker gives a neither clause's unused fields the omitted-clause default instead of voiding the turn; strict for every other label; one revert.",
+  "eli16Path": "docs/specs/claim-arbiter-neither-clause-normalise.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/claim-arbiter-neither-clause-normalise.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

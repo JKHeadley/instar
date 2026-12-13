@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "slug": "pre-push-import-scan-tests",
+  "sessionId": "59b4f1d9-ac3d-4a18-bf14-f2255901a5a3",
+  "timestamp": "2026-12-13T20:39:31.000Z",
+  "artifactPath": "upgrades/side-effects/pre-push-import-scan-tests.md",
+  "artifactSha256": "7e7d94ba9cf67ed93618156716cd728340d6136bf565ed9a868389a675e3f4d1",
+  "coveredFiles": [
+    "docs/specs/pre-push-import-scan-tests.eli16.md",
+    "tests/unit/scripts/pre-push-direct.test.ts",
+    "upgrades/next/pre-push-import-scan-tests.md",
+    "upgrades/side-effects/pre-push-import-scan-tests.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tests and records only; independent non-author read concurred (a9264829). Staged for the Mini commit lane; no deployment or merge.",
+  "secondPass": true,
+  "reviewerConcurred": true
+}

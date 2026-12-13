@@ -16,9 +16,10 @@
  *    .instar/state/promise-beacon/ (gitignored).
  *  - Snapshot-hash gate: unchanged tmux output emits a templated line
  *    without calling the LLM (≈70% of heartbeats on a quiet session).
- *  - Session-epoch check: if the Claude Code session UUID at declaration
- *    no longer matches the live session, transition to `violated` with
- *    reason `session-lost`.
+ *  - Session-epoch check: if the Claude Code session UUID stamped at
+ *    declaration no longer matches the topic's live session (a bound but dead
+ *    session counts as none), the promise is escalated when escalation is on
+ *    (revive, capped per day) or transitions to `violated` / `session-lost`.
  *  - Quiet hours + daily spend cap suppress opted-in human output; internal
  *    output-disabled follow-through remains owner-gated and cadence-bounded.
  *  - Shares the LlmQueue and ProxyCoordinator with PresenceProxy so the
@@ -256,9 +257,8 @@ export interface PromiseBeaconConfig {
   // ── Escalation (PROMISE-BEACON-ESCALATION-SPEC §3–§5) ──────────────────────
   /**
    * When set, a commitment whose owning session has died is ESCALATED (revive →
-   * honest status → loud give-up) instead of being silently terminalized to
-   * `violated: session-lost`. When absent/disabled, the legacy immediate
-   * `transitionViolated(c, 'session-lost')` behavior is preserved exactly.
+   * honest status → loud give-up). When absent/disabled, the legacy immediate
+   * `transitionViolated(c, 'session-lost')` on an epoch mismatch is kept.
    */
   escalation?: EscalationConfig;
   /**
@@ -311,6 +311,8 @@ export interface EscalationConfig {
   rung2MinIntervalMs?: number;          // §5 default 1_800_000 (per-commitment floor)
   rung2DigestWindowMs?: number;         // §5 default 600_000 (per-topic coalesce, I12)
   revalidationTtlMs?: number;           // §5 default 1_800_000
+  /** Real revive spawns allowed across ALL promises in any rolling 24h; durable across restarts. Default 6. */
+  maxRevivesPerDay?: number;
 }
 
 /**
@@ -612,6 +614,7 @@ export class PromiseBeacon extends EventEmitter {
       rung2MinIntervalMs: e.rung2MinIntervalMs ?? 1_800_000,
       rung2DigestWindowMs: e.rung2DigestWindowMs ?? 600_000,
       revalidationTtlMs: e.revalidationTtlMs ?? 1_800_000,
+      maxRevivesPerDay: e.maxRevivesPerDay ?? 6,
     } : null;
   }
 
@@ -816,9 +819,11 @@ export class PromiseBeacon extends EventEmitter {
     }
 
     // ── Session-epoch check / escalation ──
+    // A bound-but-dead session has no live epoch: only a live session counts.
     const sessionName = this.config.getSessionForTopic(c.topicId);
-    const liveEpoch = (sessionName && this.config.getSessionEpoch)
-      ? this.config.getSessionEpoch(sessionName)
+    const sessionAlive = !!(sessionName && this.config.isSessionAlive(sessionName));
+    const liveEpoch = (sessionAlive && this.config.getSessionEpoch)
+      ? this.config.getSessionEpoch(sessionName!)
       : null;
 
     if (this.esc?.enabled) {
@@ -832,10 +837,11 @@ export class PromiseBeacon extends EventEmitter {
         }
         // 'confirmed' → epoch re-stamped, fall through to a normal heartbeat below.
       } else {
-        // (b) Detect session-loss: re-epoched, OR fully gone after having had one.
+        // (b) Detect session-loss: re-epoched, OR gone after having had one. A
+        // session still bound to the topic but dead counts as gone.
         const hadEpoch = !!c.sessionEpoch;
         const reEpoched = !!(liveEpoch && c.sessionEpoch && c.sessionEpoch !== liveEpoch);
-        const fullyGone = hadEpoch && !sessionName;
+        const fullyGone = hadEpoch && !sessionAlive;
         if (reEpoched || fullyGone) {
           await this.escalate(c);
           // CMT-2821: escalate()'s hold and spawn paths leave re-arming to the
@@ -1239,6 +1245,23 @@ export class PromiseBeacon extends EventEmitter {
     return Math.max(min, Math.pow(2, Math.max(0, attempt - 1)) * min);
   }
 
+  /** Durable rolling-24h revive log: caps spawns across restarts. */
+  private revivesPath(): string { return path.join(this.stateDir, 'escalation-revives.json'); }
+
+  /** Revive timestamps in the last 24h. Unreadable log → treated as full (fail closed). */
+  private recentRevives(): number[] {
+    const cutoff = this.now() - 86_400_000;
+    let raw: string;
+    try { raw = fs.readFileSync(this.revivesPath(), 'utf8'); } catch { /* @silent-fallback-ok — no log yet = no revives yet */ return []; }
+    try {
+      const arr: unknown = JSON.parse(raw);
+      if (!Array.isArray(arr)) throw new Error('not an array');
+      return arr.filter((t): t is number => typeof t === 'number' && t > cutoff);
+    } catch { /* @silent-fallback-ok — fails CLOSED: a corrupt log holds revives, never allows more */
+      return new Array(this.esc!.maxRevivesPerDay).fill(this.now());
+    }
+  }
+
   /** Reset the per-tick spawn budget when a new ~tick window opens (I9). */
   private rollEscTick(): void {
     const now = this.now();
@@ -1253,7 +1276,7 @@ export class PromiseBeacon extends EventEmitter {
     // A dry run or a hold repeats this decision on every beacon check, so one row per commitment and decision an hour.
     featureEvidence.recordAtMostEvery('monitoring.promiseBeacon.escalation', `${c.id}|${decision}`, 3_600_000, {
       kind: ['double-spawn-detected', 'revive-failed', 'rung2-send-failed'].includes(decision) ? 'error'
-        : ['backoff-hold', 'not-owner', 'rung2-floor-hold', 'rung2-quiet-hours'].includes(decision) ? 'held' : 'fired',
+        : ['backoff-hold', 'not-owner', 'rung2-floor-hold', 'rung2-quiet-hours', 'daily-cap-hold'].includes(decision) ? 'held' : 'fired',
       reason: decision,
       context: {
         commitmentId: c.id,
@@ -1309,6 +1332,17 @@ export class PromiseBeacon extends EventEmitter {
       return;
     }
 
+    // Daily revive cap across all promises: a mass reap must not become a
+    // burst of revived sessions each writing into a conversation.
+    const recent = this.recentRevives();
+    if (recent.length >= esc.maxRevivesPerDay) {
+      // Same as the global budget: no revive, but the person still gets the
+      // honest Rung 2 status (with its own floors and quiet hours), never silence.
+      this.auditEsc(c, 'daily-cap-hold');
+      await this.rung2(c, 'quota-limited');
+      return;
+    }
+
     // Dry-run: log the intended Rung-1 spawn; take no real action.
     if (esc.dryRun) {
       this.auditEsc(c, 'would-revive', { rung: 1 });
@@ -1320,6 +1354,9 @@ export class PromiseBeacon extends EventEmitter {
       await this.rung2(c, 'owner-gone');
       return;
     }
+
+    // Count the revive before anything else: a failed write throws here and nothing spawns.
+    fs.writeFileSync(this.revivesPath(), JSON.stringify([...recent, this.now()]));
 
     // Rung 1 commit: increment BEFORE the spawn (I1), set in-flight + idempotency
     // key + revivalMode, all via one CAS mutate (server-written-only, I11).

@@ -100,7 +100,7 @@ describe('PromiseBeacon lifecycle', () => {
       captureSessionOutput: () => 'tmux output\nrunning',
       getSessionForTopic: () => 'dead-session',
       getSessionEpoch: () => 'NEW-EPOCH',
-      isSessionAlive: () => true,
+      isSessionAlive: () => false,
       sendMessage: async (_t, text) => { sent.push(text); },
       raiseAttention: (_id, detail) => { attention.push(detail); },
       currentMachineId: 'machine-owner',
