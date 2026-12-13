@@ -41,6 +41,9 @@ export interface ResumeHeartbeatDeps {
     saveChannelResume: (channelId: string, uuid: string, sessionName: string) => void;
     channelToSyntheticId: (channelId: string) => number;
   };
+  /** Per-lookup deadline. Production omits it (400 ms); a test on a loaded
+   *  machine may lengthen it. The 2 s pass deadline still bounds every pass. */
+  probeDeadlineMs?: number;
 }
 
 /** Build the heartbeat input: every topic-linked session with its id + framework. */
@@ -93,6 +96,7 @@ const states = new WeakMap<ResumeHeartbeatDeps['topicResumeMap'], HeartbeatState
 function boundedProbe(
   state: HeartbeatState, resumeMap: ResumeHeartbeatDeps['topicResumeMap'],
   uuid: string, framework: string | undefined, passSignal: AbortSignal,
+  probeDeadlineMs: number = PROBE_DEADLINE_MS,
 ): Promise<boolean> {
   const key = `${framework ?? ''}\0${uuid}`;
   if (passSignal.aborted || state.outstanding.has(key) || state.outstanding.size >= MAX_OUTSTANDING_PROBES) {
@@ -110,7 +114,7 @@ function boundedProbe(
   // Cancel the timer when the lookup returns early. Abort the search on a timeout
   // so it does not submit more native calls once the outstanding call releases.
   const timer = new AbortController();
-  const limit = sleep(PROBE_DEADLINE_MS, false, { signal: AbortSignal.any([passSignal, timer.signal]) })
+  const limit = sleep(probeDeadlineMs, false, { signal: AbortSignal.any([passSignal, timer.signal]) })
     .then(() => { deadline.abort(); return false; }, () => false);
   return Promise.race([result, limit]).finally(() => timer.abort());
 }
@@ -141,7 +145,7 @@ export async function runResumeHeartbeatTick(deps: ResumeHeartbeatDeps): Promise
       const key = `${framework ?? ''}\0${uuid}`;
       let check = checks.get(key);
       if (!check) {
-        check = boundedProbe(active, deps.topicResumeMap, uuid, framework, signal);
+        check = boundedProbe(active, deps.topicResumeMap, uuid, framework, signal, deps.probeDeadlineMs);
         checks.set(key, check);
       }
       return check;

@@ -155,6 +155,34 @@ describe('delivered means read (rung 6 part B)', () => {
     expect(deadLetters).toEqual([{ id: env.message.id, reason: 'resolved-session-ended' }]);
     expect(typed).toBe(0);
   });
+
+  it('neither resends nor bounces a message whose ended session cannot tell (another framework)', async () => {
+    // A Codex recipient restarted: the read check cannot tell, as while it ran.
+    const gone = new DeliveryRetryManager(store, new MessageDelivery(new MessageFormatter(), {
+      getForegroundProcess: () => 'bash', isSessionAlive: () => true, hasActiveHumanInput: () => false,
+      sendKeys: () => { typed++; return true; }, getOutputLineCount: () => 100,
+    }), {
+      agentName: 'test-agent',
+      onDeadLetter: (e, reason) => deadLetters.push({ id: e.message.id, reason }),
+      // The real verdict: the session it was typed into ended and ran Codex.
+      readByRecipient: () => recipientReadVerdict({
+        name: 'target-session', pin: 'old-id', running: [],
+        pinnedRecord: () => ({ id: 'old-id', tmuxSession: 'target-session', framework: 'codex-cli', claudeSessionId: crypto.randomUUID() }),
+        transcriptRead: () => false,
+      }),
+      isPinnedSessionLive: () => false,
+    });
+    const env = delivered(); env.delivery.resolvedSession = 'target-session'; env.delivery.resolvedSessionId = 'old-id';
+    await store.save(env);
+    await gone.tick();
+    await gone.tick();
+    gone.stop();
+    const after = (await store.get(env.message.id))!.delivery;
+    expect(after.phase).toBe('delivered');
+    expect(after.transitions.some((t) => t.reason === UNREAD_RESEND_REASON)).toBe(false);
+    expect(deadLetters).toEqual([]);
+    expect(typed).toBe(0);
+  });
 });
 
 describe('recipientReadVerdict', () => {
@@ -183,6 +211,27 @@ describe('recipientReadVerdict', () => {
   it('answers not read when the pinned session ended and its record is missing or unreadable', () => {
     expect(ask({})).toBe(false);
     expect(ask({ pinnedRecord: () => { throw new Error('bad key'); } })).toBe(false);
+  });
+
+  it('cannot tell when the pinned session that ended ran another framework, as while it ran', () => {
+    const codexEnded: ReadCheckSession = { id: 'p1', tmuxSession: 'target', framework: 'codex-cli', claudeSessionId: crypto.randomUUID() };
+    let asked = false;
+    expect(ask({ running: [claude('p2')], pinnedRecord: () => codexEnded, transcriptRead: () => { asked = true; return false; } })).toBeNull();
+    expect(ask({ pinnedRecord: () => codexEnded })).toBeNull();
+    expect(asked).toBe(false);
+  });
+
+  it('cannot tell when the ended record was pruned and the session now under that name runs another framework', () => {
+    const codexNow: ReadCheckSession = { id: 'p2', tmuxSession: 'target', framework: 'codex-cli', claudeSessionId: crypto.randomUUID() };
+    expect(ask({ running: [codexNow] })).toBeNull();
+    expect(ask({ running: [codexNow], pinnedRecord: () => { throw new Error('bad key'); } })).toBeNull();
+    // A pruned record with a Claude session now under that name still answers not read.
+    expect(ask({ running: [claude('p2')] })).toBe(false);
+  });
+
+  it('still answers not read for an ended Claude session whose transcript lacks the message or cannot be read', () => {
+    expect(ask({ pinnedRecord: () => claude('p1'), transcriptRead: () => false })).toBe(false);
+    expect(ask({ pinnedRecord: () => claude('p1'), transcriptRead: () => null })).toBe(false);
   });
 
   it('cannot tell with no pin and no running session (unchanged)', () => {

@@ -115,7 +115,8 @@ export interface ReadCheckSession {
  *   (Claude Code sessions only; any other framework cannot tell).
  * - It was typed into a pinned session that has since ended or been replaced
  *   (a restart or an account move gives a new session id): the ended session's
- *   own transcript can still show it was read. Otherwise it was not read, so the
+ *   own transcript can still show it was read. An ended session of another
+ *   framework cannot tell, as while it ran. Otherwise it was not read, so the
  *   retry path fails it as "session ended" and the sender is told. Before this,
  *   such a message stayed "delivered" with nobody told.
  * - No pin and no running session: cannot tell (unchanged).
@@ -134,6 +135,14 @@ export function recipientReadVerdict(opts: {
   if (!opts.pin) return null;
   let ended: ReadCheckSession | null = null;
   try { ended = opts.pinnedRecord(); } catch { /* @silent-fallback-ok: an unreadable record means the old transcript cannot vouch */ }
+  // An ended session of another framework could not vouch while it ran either
+  // (cannot tell above), so its end says nothing new: still cannot tell. Answering
+  // "not read" here bounced every message a Codex session had long since answered
+  // the moment it restarted (31 and 76 false notices on 12 Dec). Ended records are
+  // pruned (an hour for a killed one), so with the record gone the session now
+  // running under the same name stands in for its framework.
+  const otherFramework = (s: ReadCheckSession | null | undefined) => !!s && (s.framework ?? CLAUDE_CODE_FRAMEWORK) !== CLAUDE_CODE_FRAMEWORK;
+  if (otherFramework(ended ?? opts.running.find((x) => x.tmuxSession === opts.name))) return null;
   if (ended && isClaude(ended) && opts.transcriptRead(ended) === true) return true;
   return false;
 }

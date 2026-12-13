@@ -255,10 +255,80 @@ describe("Codex's resident code-mode host: idle for the swap work gate only", ()
     });
   });
 
+  describe('checkSessionWorkState: Claude background tasks at an idle prompt (ownBackgroundIdle)', () => {
+    // A Claude session at its prompt that left a background Bash task and a
+    // monitor running. Claude runs foreground AND background Bash the same way
+    // (a snapshot tool shell), so only the footer tells them apart: a
+    // foreground call always shows the working footer.
+    const IDLE_FOOTER = '> \n  done 12:22 PM · 1 monitor still running · 2 background tasks\n';
+    const WORKING_FOOTER = '✻ Running… (12s · esc to interrupt)\n';
+    const BG_SHELL = "85710 83924 /bin/zsh -c source /Users/justin/.claude-followme-sagemind-justin/shell-snapshots/snapshot-zsh-1792700000000-abc123.sh 2>/dev/null || true && eval 'while true; do sleep 20; done'";
+    const BG_SLEEP = '85711 85710 sleep 20';
+    const STRAY = '85720 83924 python3 -m http.server 8080';
+    const fakeManager = (psText: string, pane: string | null) => ({
+      tmuxExecCoalesced: async (op: string) =>
+        op === 'list-panes'
+          ? { state: 'success' as const, stdout: '83924\n' }
+          : pane === null ? { state: 'error' as const, stdout: '' } : { state: 'success' as const, stdout: pane },
+      getPsSnapshotShared: async () => psText,
+      computeHasActiveProcesses: (SessionManager.prototype as unknown as {
+        computeHasActiveProcesses: (...a: unknown[]) => boolean;
+      }).computeHasActiveProcesses,
+    });
+    type Opts = { residentHelpersIdle?: boolean; ownBackgroundIdle?: boolean; report?: { ownBackgroundEnded?: boolean } };
+    const check = (self: unknown, opts?: Opts) =>
+      (SessionManager.prototype.checkSessionWorkState as (
+        this: unknown, t: string, o?: Opts,
+      ) => Promise<string>).call(self, 'claude-idle-session', opts);
+    const SWAP: Opts = { residentHelpersIdle: true, ownBackgroundIdle: true };
+    const tree = (...rows: string[]) => ps(CLAUDE, THREADLINE, ...rows);
+
+    it('with the swap flags, an idle prompt with a background shell and its child reads idle', async () => {
+      expect(await check(fakeManager(tree(BG_SHELL, BG_SLEEP), IDLE_FOOTER), SWAP)).toBe('idle');
+    });
+
+    it('reports when setting the background shells aside is what made it idle', async () => {
+      const report: { ownBackgroundEnded?: boolean } = {};
+      expect(await check(fakeManager(tree(BG_SHELL, BG_SLEEP), IDLE_FOOTER), { ...SWAP, report })).toBe('idle');
+      expect(report.ownBackgroundEnded).toBe(true);
+      const none: { ownBackgroundEnded?: boolean } = {};
+      expect(await check(fakeManager(tree(), IDLE_FOOTER), { ...SWAP, report: none })).toBe('idle');
+      expect(none.ownBackgroundEnded).toBeUndefined();
+    });
+
+    it('without ownBackgroundIdle (every other caller) the same session still reads working', async () => {
+      expect(await check(fakeManager(tree(BG_SHELL, BG_SLEEP), IDLE_FOOTER), { residentHelpersIdle: true })).toBe('working');
+      expect(await check(fakeManager(tree(BG_SHELL, BG_SLEEP), IDLE_FOOTER))).toBe('working');
+    });
+
+    it('a working footer reads working whatever the children', async () => {
+      expect(await check(fakeManager(tree(BG_SHELL, BG_SLEEP), WORKING_FOOTER), SWAP)).toBe('working');
+    });
+
+    it('an unreadable footer exempts nothing: the background shell still reads working', async () => {
+      expect(await check(fakeManager(tree(BG_SHELL, BG_SLEEP), null), SWAP)).toBe('working');
+    });
+
+    it('a child that is not a Claude tool shell still reads working at an idle prompt', async () => {
+      expect(await check(fakeManager(tree(BG_SHELL, BG_SLEEP, STRAY), IDLE_FOOTER), SWAP)).toBe('working');
+    });
+
+    it('a Codex tool shell is not exempted', async () => {
+      const codexPane = '›\n\n  gpt-5.6-sol · 100% context left\n';
+      const self = {
+        ...fakeManager(ps(CODEX, CODEX_THREADLINE, CODEX_MODE_HOST, CODEX_SHELL_GREP), codexPane),
+        tmuxExecCoalesced: async (op: string) =>
+          op === 'list-panes' ? { state: 'success' as const, stdout: '70298\n' } : { state: 'success' as const, stdout: codexPane },
+      };
+      expect(await check(self, SWAP)).toBe('working');
+    });
+  });
+
   it('server.ts: only the swap work gate passes residentHelpersIdle', () => {
     const src = fs.readFileSync(path.join(__dirname, '../../src/commands/server.ts'), 'utf-8');
-    expect(src).toContain('checkSessionWorkState: (tmux) => sessionManager.checkSessionWorkState(tmux, { residentHelpersIdle: true }),');
+    expect(src).toContain('checkSessionWorkState: (tmux, report) => sessionManager.checkSessionWorkState(tmux, { residentHelpersIdle: true, ownBackgroundIdle: true, report }),');
     expect(src.split('residentHelpersIdle').length - 1).toBe(1);
+    expect(src.split('ownBackgroundIdle').length - 1).toBe(1);
     const swapGateAt = src.indexOf('_swapWorkGate = new SwapWorkGate({');
     const flagAt = src.indexOf('residentHelpersIdle');
     expect(swapGateAt).toBeGreaterThan(-1);

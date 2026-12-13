@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "swap-gate-claude-background-idle",
+  "sessionId": "53a46c00-0e90-438e-bb03-ae4a75145a3f",
+  "timestamp": "2026-12-13T01:37:25.636Z",
+  "artifactPath": "upgrades/side-effects/swap-gate-claude-background-idle.md",
+  "artifactSha256": "a133807cffdd0ac5c9e7d70419c32653c78c644e21fbde9d092de3c1b5d47ff5",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/SessionManager.ts",
+    "src/core/SessionRefresh.ts",
+    "src/core/SwapWorkGate.ts",
+    "tests/unit/mcp-children-are-baseline.test.ts",
+    "tests/unit/session-refresh-work-gate.test.ts",
+    "tests/unit/swap-work-gate.test.ts",
+    "upgrades/next/swap-gate-claude-background-idle.md",
+    "upgrades/side-effects/swap-gate-claude-background-idle.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Swap gate reads a Claude session idle at its prompt while its own background Bash tasks and monitors run, and tells the restarted session they ended",
+  "sideEffectsPath": "upgrades/side-effects/swap-gate-claude-background-idle.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "eli16Path": "upgrades/next/swap-gate-claude-background-idle.md"
+}

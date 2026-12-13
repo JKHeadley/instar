@@ -1,11 +1,13 @@
 /**
- * URL_PROVENANCE honours its own advice: a link that actually opens is not a
- * confabulated domain (11 Dec 2026: the ladder progress page on a github.io host
- * answered 200 and was refused three times, because the check was a fixed host list
- * and nothing tested "confirm it resolves").
+ * URL_PROVENANCE never touches the network. The text it reads can carry links from
+ * anyone, so the check must not open, resolve or fetch an unproven link from this
+ * machine: a request made on a link's say-so can reach private or metadata addresses
+ * through redirects or DNS names. An unknown host is only reported (unchanged
+ * advisory semantics); listed and own-tunnel hosts pass as before.
  *
- * Runs the REAL shipped template with a fake `curl` first on PATH, so no test reaches
- * the network. VITEST is removed from the child's environment so the probe runs.
+ * Runs the REAL shipped template with VITEST removed (so no test-runner skip can hide
+ * a call) and logging stubs for every common network client first on PATH. Every
+ * assertion that a stub was never called is the network-free guarantee.
  */
 
 import { describe, it, expect, afterEach } from 'vitest';
@@ -18,23 +20,30 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPT = path.resolve(__dirname, '../../src/templates/scripts/convergence-check.sh');
+const NET_CLIENTS = ['curl', 'wget', 'nc', 'ncat', 'dig', 'nslookup', 'host', 'http', 'fetch'];
 const dirs: string[] = [];
 
-/** A temp dir holding a fake curl that prints `code` and logs each call. */
-function fakeCurl(code: string): { bin: string; log: string } {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-url-probe-'));
+/** A temp dir of stub network clients that answer "200" and log every call. */
+function stubClients(): { bin: string; log: string } {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-url-net-'));
   dirs.push(dir);
   const log = path.join(dir, 'calls.log');
   const bin = path.join(dir, 'bin');
   fs.mkdirSync(bin);
-  fs.writeFileSync(path.join(bin, 'curl'), `#!/bin/bash\necho "$@" >> "${log}"\nprintf '%s' '${code}'\n`, { mode: 0o755 });
+  for (const name of NET_CLIENTS) {
+    fs.writeFileSync(path.join(bin, name), `#!/bin/bash\necho "${name} $*" >> "${log}"\nprintf '200'\n`, { mode: 0o755 });
+  }
   return { bin, log };
 }
 
-function run(message: string, curl: { bin: string }, extra: Record<string, string> = {}): string {
+function run(message: string, stubs: { bin: string }, opts: { tunnelHost?: string; env?: Record<string, string> } = {}): string {
   const project = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-url-project-'));
   dirs.push(project);
-  const env: NodeJS.ProcessEnv = { ...process.env, CLAUDE_PROJECT_DIR: project, PATH: `${curl.bin}:${process.env.PATH}`, ...extra };
+  if (opts.tunnelHost) {
+    fs.mkdirSync(path.join(project, '.instar'));
+    fs.writeFileSync(path.join(project, '.instar', 'config.json'), JSON.stringify({ tunnel: { hostname: opts.tunnelHost } }));
+  }
+  const env: NodeJS.ProcessEnv = { ...process.env, CLAUDE_PROJECT_DIR: project, PATH: `${stubs.bin}:${process.env.PATH}`, ...(opts.env ?? {}) };
   delete env.VITEST;
   try {
     return execFileSync('bash', [SCRIPT], { input: message, env, encoding: 'utf-8' });
@@ -51,46 +60,88 @@ afterEach(() => {
   for (const d of dirs.splice(0)) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'convergence-check-url-resolves.test:cleanup' });
 });
 
-describe('convergence-check URL_PROVENANCE honours "confirm it resolves"', () => {
-  const PAGE = 'The progress page is https://someone.github.io/ladder/ for review.';
-
-  it('a link that answers 200 passes', () => {
-    const c = fakeCurl('200');
-    expect(run(PAGE, c)).not.toContain('URL_PROVENANCE');
-    expect(calls(c.log)).toHaveLength(1);
+describe('convergence-check URL_PROVENANCE is network-free', () => {
+  it('an unproven public link is reported and no network client is invoked', () => {
+    const s = stubClients();
+    expect(run('The progress page is https://someone.github.io/ladder/ for review.', s)).toContain('URL_PROVENANCE');
+    expect(calls(s.log)).toEqual([]);
   });
 
-  it('a redirect (3xx) passes', () => {
-    expect(run(PAGE, fakeCurl('301'))).not.toContain('URL_PROVENANCE');
+  it('a made-up domain is still reported, with no network call', () => {
+    const s = stubClients();
+    expect(run('See https://deepsignal.xyz/report', s)).toContain('URL_PROVENANCE');
+    expect(calls(s.log)).toEqual([]);
   });
 
-  it('a link that does not resolve (000) or answers 404 is still refused', () => {
-    expect(run('See https://deepsignal.xyz/report', fakeCurl('000'))).toContain('URL_PROVENANCE');
-    expect(run(PAGE, fakeCurl('404'))).toContain('URL_PROVENANCE');
-  });
-
-  it('never probes an IP literal or a private-network name', () => {
-    const c = fakeCurl('200');
-    const out = run('Try http://192.168.1.10/admin and http://printer.local/ and http://box.internal/x and http://0x7f000001/', c);
+  it('names that could point inside the network are never contacted', () => {
+    const s = stubClients();
+    const out = run(
+      'Try http://192.168.1.10/admin http://printer.local/ http://box.internal/x http://0x7f000001/ http://metadata.example.test/latest/ https://rebind.example.org/',
+      s,
+    );
     expect(out).toContain('URL_PROVENANCE');
-    expect(calls(c.log)).toEqual([]);
+    expect(calls(s.log)).toEqual([]);
   });
 
-  it('probes at most three links per message', () => {
-    const c = fakeCurl('404');
-    run('a https://a1.example.org/ b https://a2.example.org/ c https://a3.example.org/ d https://a4.example.org/', c);
-    expect(calls(c.log)).toHaveLength(3);
+  it('many unknown links in one message invoke no network client', () => {
+    const s = stubClients();
+    run('a https://a1.example.org/ b https://a2.example.org/ c https://a3.example.org/ d https://a4.example.org/', s);
+    expect(calls(s.log)).toEqual([]);
   });
 
-  it('INSTAR_URL_PROBE=0 turns the probe off', () => {
-    const c = fakeCurl('200');
-    expect(run(PAGE, c, { INSTAR_URL_PROBE: '0' })).toContain('URL_PROVENANCE');
-    expect(calls(c.log)).toEqual([]);
+  it('the old INSTAR_URL_PROBE=1 switch cannot turn a request back on', () => {
+    const s = stubClients();
+    expect(run('See https://someone.github.io/ladder/', s, { env: { INSTAR_URL_PROBE: '1' } })).toContain('URL_PROVENANCE');
+    expect(calls(s.log)).toEqual([]);
   });
 
-  it('allow-listed hosts are never probed', () => {
-    const c = fakeCurl('200');
-    run('PR at https://github.com/JKHeadley/instar/pull/1', c);
-    expect(calls(c.log)).toEqual([]);
+  it('allow-listed hosts still pass, with no network call', () => {
+    const s = stubClients();
+    expect(run('PR at https://github.com/JKHeadley/instar/pull/1', s)).not.toContain('URL_PROVENANCE');
+    expect(calls(s.log)).toEqual([]);
+  });
+
+  it("the agent's own tunnel host and its sibling nodes still pass, with no network call", () => {
+    const s = stubClients();
+    const out = run('View https://echo.dawn-tunnel.dev/view/abc and https://echo-mini.dawn-tunnel.dev/view/def', s, { tunnelHost: 'echo.dawn-tunnel.dev' });
+    expect(out).not.toContain('URL_PROVENANCE');
+    expect(calls(s.log)).toEqual([]);
+  });
+
+  it('the shipped template contains no network client invocation in the URL check', () => {
+    const src = fs.readFileSync(SCRIPT, 'utf-8');
+    const start = src.indexOf('# 6. URL PROVENANCE');
+    const end = src.indexOf('# 6b. CLAUDE-ARTIFACT LINK');
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const code = src.slice(start, end).split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
+    for (const name of ['curl', 'wget', 'nc', 'dig', 'nslookup', 'urlopen', 'socket', 'getaddrinfo', 'gethostbyname']) {
+      expect(code).not.toMatch(new RegExp(`(^|[^A-Za-z_.-])${name}([^A-Za-z_-]|$)`));
+    }
+  });
+
+  // The notice must not tell the sender to make the request the check refuses to make:
+  // the gate never inspects such a proof, so the retry would still be refused, and the
+  // advice recreates the outbound request by hand. It points to provenance or omission.
+  const NETWORK_ADVICE = /\b(curl|wget|fetch|resolves?|ping|open the (link|url)|visit)\b/i;
+
+  it('the notice gives no network instruction and points to provenance or omission', () => {
+    const s = stubClients();
+    const out = run('See https://deepsignal.xyz/report', s);
+    const notice = out.slice(out.indexOf('URL_PROVENANCE')).split('\n  - ')[0];
+    expect(notice).toContain('URL_PROVENANCE');
+    expect(notice).toContain('known provenance on a supported host');
+    expect(notice).toContain('omit the unrecognized link');
+    expect(notice).not.toMatch(NETWORK_ADVICE);
+    expect(calls(s.log)).toEqual([]);
+  });
+
+  it('the inline fallback notice (PostUpdateMigrator) carries the same no-network wording', () => {
+    const src = fs.readFileSync(path.resolve(__dirname, '../../src/core/PostUpdateMigrator.ts'), 'utf-8');
+    const line = src.split('\n').find((l) => l.includes('URL_PROVENANCE: Your message contains URLs'));
+    expect(line).toBeDefined();
+    expect(line).toContain('known provenance on a supported host');
+    expect(line).toContain('omit the unrecognized link');
+    expect(line).not.toMatch(NETWORK_ADVICE);
   });
 });

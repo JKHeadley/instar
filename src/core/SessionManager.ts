@@ -7706,7 +7706,13 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * work gate passes FRAMEWORK_RESIDENT_HELPER_PATTERNS; every other caller
    * passes nothing, so the kill-side readers keep the shared list unchanged.
    */
-  private computeHasActiveProcesses(panePid: string, psOutput: string, extraBaseline: readonly RegExp[] = []): boolean {
+  private computeHasActiveProcesses(
+    panePid: string,
+    psOutput: string,
+    extraBaseline: readonly RegExp[] = [],
+    /** A process matching one of these is skipped WITH everything it started. */
+    idleSubtrees: readonly RegExp[] = [],
+  ): boolean {
     // Build a map of PID → { ppid, command }
     const processes = new Map<string, { ppid: string; command: string }>();
     for (const line of psOutput.split('\n').slice(1)) { // skip header
@@ -7723,6 +7729,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       const parentPid = queue.shift()!;
       for (const [pid, info] of processes) {
         if (info.ppid === parentPid && pid !== panePid) {
+          if (idleSubtrees.some(pattern => pattern.test(info.command))) continue;
           descendants.push({ pid, command: info.command });
           queue.push(pid);
         }
@@ -8164,6 +8171,14 @@ rm()  { "${shimRunner}" rm  "$@"; }
        *  Only the swap work gate sets it; see FRAMEWORK_RESIDENT_HELPER_PATTERNS
        *  for why the other readers of this probe do not. */
       residentHelpersIdle?: boolean;
+      /** With Claude's footer affirmatively idle, count Claude's own tool
+       *  shells (background Bash tasks, monitors) and what they started as
+       *  idle. Only the swap work gate sets it; see CLAUDE_TOOL_SHELL_PATTERN. */
+      ownBackgroundIdle?: boolean;
+      /** Out-param: set true when ownBackgroundIdle turned a working read into
+       *  idle, so the caller can tell the restarted session its background
+       *  tasks and monitors ended. */
+      report?: { ownBackgroundEnded?: boolean };
     },
   ): Promise<'working' | 'idle' | 'indeterminate'> {
     // Footer leg (the extended-think discriminator: a long think shows the
@@ -8210,7 +8225,15 @@ rm()  { "${shimRunner}" rm  "$@"; }
       } else {
         const ps = await this.getPsSnapshotShared();
         const extraBaseline = opts?.residentHelpersIdle ? FRAMEWORK_RESIDENT_HELPER_PATTERNS : [];
-        proc = ps === null ? 'indeterminate' : this.computeHasActiveProcesses(panePid, ps, extraBaseline) ? 'working' : 'idle';
+        // A foreground Bash call always shows the working footer, so with the
+        // footer read as idle a live Claude tool shell is a background task or
+        // a monitor the session left running at its prompt, not a turn.
+        const idleSubtrees = opts?.ownBackgroundIdle && footer === 'idle' ? [CLAUDE_TOOL_SHELL_PATTERN] : [];
+        proc = ps === null ? 'indeterminate' : this.computeHasActiveProcesses(panePid, ps, extraBaseline, idleSubtrees) ? 'working' : 'idle';
+        if (proc === 'idle' && ps !== null && idleSubtrees.length > 0 && opts?.report
+          && this.computeHasActiveProcesses(panePid, ps, extraBaseline)) {
+          opts.report.ownBackgroundEnded = true;
+        }
       }
     }
     if (proc === 'working') return 'working';
