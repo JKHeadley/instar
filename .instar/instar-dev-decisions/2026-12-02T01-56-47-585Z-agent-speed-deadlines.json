@@ -1,0 +1,105 @@
+{
+  "ts": "2026-12-02T01:56:47.585Z",
+  "slug": "agent-speed-deadlines",
+  "headCommit": "ce90e96a0325e27b0d10a23a8b788c5a5af01177",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 79,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/IdentityRenderer.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/scaffold/agentSpeedDeadlines.ts",
+      "src/scaffold/claudeMdLayout.ts",
+      "src/scaffold/templates.ts"
+    ],
+    "addedLines": 78,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Fleet instruction updates run through PostUpdateMigrator, which raises the risk floor. The projected change is a shared read-only instruction with no new authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-02T01-53-34-285Z-agent-speed-deadlines-faecaec8.json",
+      "hash": "83a50bd8eed0cb5c9004f34adbf08d3a0952d450",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/agent-speed-deadlines.md",
+      "hash": "b01239c8fe277138b644b4d1251c579173be141a",
+      "stagedHash": "b01239c8fe277138b644b4d1251c579173be141a"
+    },
+    "spec": {
+      "path": "docs/specs/agent-speed-deadlines.md",
+      "hash": "d06907b97acbb7b8f8242ac216196b1e4d8f469c",
+      "stagedHash": "d06907b97acbb7b8f8242ac216196b1e4d8f469c",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/agent-speed-deadlines-convergence.md",
+        "stagedHash": "ea37ebfcc97eca5f914ca1a9a20bf782f6f7b217"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing"
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/IdentityRenderer.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "bdc27145624c10256e338308dd5135502c50e431",
+        "stagedBlob": "c495a3dbdb68f69f8002e0468e44d08f38dfdeec"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 25,
+        "deleted": 0,
+        "baseBlob": "ab98323e981b01d22305be04b18d2f622bf783c8",
+        "stagedBlob": "8810ae9edb012c673417476cf7edbc3a1cf77dc5"
+      },
+      {
+        "path": "src/scaffold/agentSpeedDeadlines.ts",
+        "added": 46,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "d073ac2106321ab89c9a5af302c860f82c05c3f7"
+      },
+      {
+        "path": "src/scaffold/claudeMdLayout.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "df6d241f870c671216b9b0b85d9d9fee6b0975b9",
+        "stagedBlob": "c121942eea12b1a7c9c1c475f9f960f816f0b3c2"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "ac8af5ee38b9fedc94d3b0fba011580d1a6c9bee",
+        "stagedBlob": "60cfcc7cafe519bf16f2ea2d021cd80b720364ff"
+      }
+    ]
+  }
+}

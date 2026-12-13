@@ -56,6 +56,7 @@ export const CLAUDE_MD_CORE_BUDGET_CHARS = 84_000;
  * this list grows every session's context — the budget test guards it.
  */
 export const CLAUDE_MD_CORE_HEADINGS: readonly string[] = [
+  'Agent-speed deadlines',
   'Who I Am',
   'Identity Files',
   'Operator handoff',

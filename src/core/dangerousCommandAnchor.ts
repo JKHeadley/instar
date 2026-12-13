@@ -1,0 +1,540 @@
+/**
+ * Shared by the three writers of the dangerous-command guard (the setup template, init and the
+ * always-overwrite migrator). The guard's patterns used to match anywhere in the command text, so
+ * a delete of a scratch folder, a raw read, or a commit message that only quoted a pattern was
+ * refused. This check reads the command the way a shell would and says whether a pattern sits
+ * where a command would really run it. Anything it cannot read keeps the refusal.
+ *
+ * The text holds no backtick and no dollar-brace pair, so it can sit in a template literal.
+ */
+export const DANGEROUS_COMMAND_ANCHOR_CHECK = String.raw`# Refusal log: one line per refusal (time, session, rule, the command with credentials removed, at
+# most 500 characters) in logs/dangerous-command-refusals.jsonl, so refusals can be counted and a false
+# match checked afterwards. Recording only: it runs in a subshell, ignores every failure, and never
+# changes the decision.
+# The command reaches both Python steps on stdin from the printf builtin, never as an argument, so
+# no process listing shows it (or a refused credential in it) before redaction.
+IFS= read -r -d '' GUARD_LOG_PY <<'INSTAR_GUARD_LOG_PY' || true
+import json, os, re, stat, sys, time
+raw = sys.stdin.read()
+rule, base = sys.argv[1], sys.argv[2]
+try:
+    command = raw
+    try:
+        event = json.loads(raw)
+        if isinstance(event, dict):
+            inner = event.get('tool_input', event)
+            if isinstance(inner, dict) and isinstance(inner.get('command'), str):
+                command = inner['command']
+    except Exception:
+        pass
+    command = re.sub(r'(gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60,}|sk-ant-[A-Za-z0-9_-]{20,}|xox[abprs]-[0-9A-Za-z-]{20,}|[0-9]{8,10}:AA[A-Za-z0-9_-]{33})', '[REDACTED]', command)
+    command = re.sub(r'://[^/\s:@]+:[^@\s]+@', '://[REDACTED]@', command)
+    command = re.sub(r'(sk-proj-|sk_live_|sk_test_|AKIA|AIza|eyJ)[A-Za-z0-9_.-]{8,}', r'\1[REDACTED]', command)
+    command = re.sub(r'-----BEGIN [^-]+-----.*?(-----END [^-]+-----|$)', '[REDACTED PEM]', command, flags=re.S)
+    command = re.sub(r'(?i)((?:token|secret|password|passwd|pass|pwd|api[_-]?key|apikey|auth|key|credential|cookie)[A-Za-z_]*["' + chr(39) + r']?\s*[=:]\s*["' + chr(39) + r']?|(?:--(?:password|token|secret|api-key|auth)|-p|-u)[ =]|authorization:\s*(?:basic|bearer)\s+|bearer\s+)("[^"]*"|' + chr(39) + r'[^' + chr(39) + r']*' + chr(39) + r'|\S+)', lambda m: m.group(1) + '[REDACTED]', command)
+    row = {'at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'session': os.environ.get('INSTAR_SESSION_NAME', ''),
+           'rule': rule, 'command': command[:500]}
+    folder = os.path.join(base, 'logs')
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    target = os.path.join(folder, 'dangerous-command-refusals.jsonl')
+    # No symlink is followed; the open never waits (O_NONBLOCK: a FIFO with no reader fails at once
+    # instead of hanging the refusal); only a regular file is written; an existing file made with a
+    # wider mode is narrowed to owner-only before anything is appended.
+    fd = os.open(target, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NONBLOCK | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode) or info.st_size > 5 * 1024 * 1024:
+        os.close(fd)
+        sys.exit(0)   # not a plain file, or capped at 5 MB: refusals past the cap are not recorded
+    if stat.S_IMODE(info.st_mode) != 0o600:
+        os.fchmod(fd, 0o600)
+    with os.fdopen(fd, 'a') as out:
+        out.write(json.dumps(row) + '\n')
+except BaseException:
+    pass
+INSTAR_GUARD_LOG_PY
+
+guard_log_refusal() {
+  ( printf '%s' "$INPUT" | python3 -c "$GUARD_LOG_PY" "$1" "$INSTAR_DIR" ) >/dev/null 2>&1 || true
+}
+
+# Anchor check: a pattern counts only where a command would really run it. Text inside a commit
+# message, a heredoc body, an echo or printf string, a search pattern or a request body is data.
+# Exit 0 = the pattern is only in data. Exit 3 = a real command, or a shape that cannot be read
+# (the matched rule is printed). Any other exit = no verdict. Callers keep the refusal on anything
+# but 0, so a broken classifier never lets a command through.
+IFS= read -r -d '' GUARD_ANCHOR_PY <<'INSTAR_GUARD_ANCHOR_PY' || true
+import json, os, posixpath, re, sys
+
+UNKNOWN = chr(0)
+TICK = chr(96)
+BACK = chr(92)
+ROOT_RULE = 'rm -rf /'
+HOME_RULE = 'rm -rf ~'
+HERE_RULE = 'rm -rf ' + BACK + '.'
+DD_RULE = 'dd if='
+DEVICE_RULE = '> /dev/sda'
+MKFS_RULE = 'mkfs' + BACK + '.'
+BOMB_RULE = ':(){:|:&};:'
+RM_RULES = {ROOT_RULE: 'root', HOME_RULE: 'home', HERE_RULE: 'here'}
+
+# Programs that run what they read on standard input as shell text.
+SHELL_SINKS = {'sh', 'bash', 'zsh', 'dash', 'ksh', 'fish', 'csh', 'tcsh', 'ssh', 'sudo', 'su', 'doas',
+               'xargs', 'parallel', 'env', 'nohup', 'exec', 'command', 'time', 'docker', 'podman',
+               'kubectl', 'nice', 'timeout', 'gtimeout', 'at', 'batch', 'crontab', 'source', 'eval',
+               'tmux', 'screen', 'script', 'watch'}
+# Programs that run what they read in another language: their input keeps the old plain match.
+OTHER_SINKS = {'perl', 'ruby', 'node', 'deno', 'bun', 'php', 'osascript', 'awk', 'make'}
+LEADERS = {'if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{'}
+SEARCHERS = {'grep', 'egrep', 'fgrep', 'rg', 'ag', 'ack'}
+MESSAGE_SUBS = {'commit', 'tag', 'merge', 'stash', 'notes'}
+NAME = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
+
+STATE = {'bomb': False}
+LEGACY = []   # text that keeps the old match anywhere in it
+SOURCES = []  # the command texts read, for the dd redirect check
+LIVE = []     # word lists of commands that really run
+REDIRS = []   # redirect targets
+
+def base(word):
+    return word.rsplit('/', 1)[-1]
+
+def named(name):
+    if name == 'HOME': return '~'
+    if name == 'PWD': return '.'
+    return UNKNOWN
+
+def scan(s, depth, groups, start=0, closer=False):
+    # Splits shell text into simple commands. Raises on any shape it does not know.
+    # With closer set it reads a substitution body and returns the index of its closing parenthesis.
+    if depth > 8 or len(s) > 262144: raise ValueError('too deep or too long')
+    cmds = []
+    cur = {'w': [], 'r': [], 'd': [], 'p': 0}
+    pipe = 0
+    word = None
+    quoted = False
+    redir = None
+    pending = []
+    bare = []
+    opens = 0
+    closed = False
+    i = start
+    n = len(s)
+
+    def flush_word():
+        nonlocal word, quoted, redir
+        if word is None: return
+        text = ''.join(word)
+        word = None
+        if redir == '<<' or redir == '<<-': pending.append((cur, text, quoted, redir == '<<-'))
+        elif redir == '<<<': cur['d'].append((text, True))
+        elif redir is not None: cur['r'].append(text)
+        else: cur['w'].append(text)
+        redir = None
+        quoted = False
+
+    def flush_cmd(piped):
+        nonlocal cur, pipe
+        flush_word()
+        if redir is not None: raise ValueError('redirect without a target')
+        if cur['w'] or cur['r'] or cur['d']: cmds.append(cur)
+        if not piped: pipe += 1
+        cur = {'w': [], 'r': [], 'd': [], 'p': pipe}
+
+    def expand(i):
+        if s[i] == TICK:
+            j = i + 1
+            while j < n and s[j] != TICK: j += 2 if s[j] == BACK else 1
+            if j >= n: raise ValueError('open substitution')
+            scan(s[i + 1:j], depth + 1, groups)
+            word.append(UNKNOWN)
+            return j + 1
+        nxt = s[i + 1:i + 2]
+        if nxt == '(':
+            j = scan(s, depth + 1, groups, i + 2, True)
+            word.append(UNKNOWN)
+            return j + 1
+        if nxt == '{':
+            j = s.find('}', i + 2)
+            if j < 0: raise ValueError('open brace')
+            inner = s[i + 2:j]
+            if '$' in inner or TICK in inner: raise ValueError('nested expansion')
+            word.append(named(inner))
+            return j + 1
+        m = NAME.match(s, i + 1)
+        if m:
+            word.append(named(m.group(0)))
+            return m.end()
+        if nxt and (nxt.isdigit() or nxt in '?$!#@*-'):
+            word.append(UNKNOWN)
+            return i + 2
+        word.append('$')
+        return i + 1
+
+    while i < n:
+        c = s[i]
+        if c == BACK:
+            if s[i + 1:i + 2] == '\n':
+                i += 2
+                continue
+            if word is None: word = []
+            quoted = True
+            word.append(s[i + 1:i + 2])
+            i += 2
+            continue
+        if c == "'" or (c == '$' and s[i + 1:i + 2] == "'"):
+            ansi = c == '$'
+            j = i + 2 if ansi else i + 1
+            begin = j
+            while j < n and s[j] != "'": j += 2 if (ansi and s[j] == BACK) else 1
+            if j >= n: raise ValueError('open quote')
+            if word is None: word = []
+            quoted = True
+            word.append(s[begin:j])
+            i = j + 1
+            continue
+        if c == '"':
+            if word is None: word = []
+            quoted = True
+            i += 1
+            while True:
+                if i >= n: raise ValueError('open quote')
+                c = s[i]
+                if c == '"':
+                    i += 1
+                    break
+                if c == BACK and i + 1 < n:
+                    if s[i + 1] in ('$', '"', BACK, TICK): word.append(s[i + 1])
+                    elif s[i + 1] != '\n': word.append(c + s[i + 1])
+                    i += 2
+                    continue
+                if c == '$' or c == TICK:
+                    i = expand(i)
+                    continue
+                word.append(c)
+                i += 1
+            continue
+        if c == '$' or c == TICK:
+            if word is None: word = []
+            i = expand(i)
+            continue
+        if c == '#' and word is None:
+            j = s.find('\n', i)
+            i = n if j < 0 else j
+            continue
+        if c in ' \t\r':
+            flush_word()
+            i += 1
+            continue
+        if c == '\n':
+            flush_word()
+            j = i + 1
+            for owner, marker, literal, strip in pending:
+                lines = []
+                while True:
+                    if j > n: raise ValueError('heredoc without an end')
+                    k = s.find('\n', j)
+                    line = s[j:] if k < 0 else s[j:k]
+                    j = n + 1 if k < 0 else k + 1
+                    probe = line.lstrip('\t') if strip else line
+                    if probe.rstrip('\r') == marker: break
+                    lines.append(line)
+                owner['d'].append(('\n'.join(lines), literal))
+            pending = []
+            flush_cmd(False)
+            i = min(j, n)
+            continue
+        if c == ';':
+            bare.append(c)
+            flush_cmd(False)
+            i += 1
+            continue
+        if c == '&':
+            if s[i + 1:i + 2] == '>':
+                flush_word()
+                if redir is not None: raise ValueError('double redirect')
+                redir = '>'
+                i += 3 if s[i + 2:i + 3] == '>' else 2
+                continue
+            bare.append(c)
+            flush_cmd(False)
+            i += 2 if s[i + 1:i + 2] == '&' else 1
+            continue
+        if c == '|':
+            bare.append(c)
+            if s[i + 1:i + 2] == '|':
+                flush_cmd(False)
+                i += 2
+            else:
+                flush_cmd(True)
+                i += 2 if s[i + 1:i + 2] == '&' else 1
+            continue
+        if c == '(':
+            bare.append(c)
+            flush_cmd(False)
+            opens += 1
+            i += 1
+            continue
+        if c == ')':
+            if closer and opens == 0:
+                closed = True
+                break
+            bare.append(c)
+            flush_cmd(False)
+            opens = max(0, opens - 1)
+            i += 1
+            continue
+        if c == '<' or c == '>':
+            if s[i + 1:i + 2] == '(':
+                j = scan(s, depth + 1, groups, i + 2, True)
+                if word is None: word = []
+                word.append(UNKNOWN)
+                i = j + 1
+                continue
+            if word is not None and not quoted and ''.join(word).isdigit(): word = None
+            flush_word()
+            if redir is not None: raise ValueError('double redirect')
+            if s[i:i + 3] == '<<<':
+                redir = '<<<'
+                i += 3
+            elif s[i:i + 3] == '<<-':
+                redir = '<<-'
+                i += 3
+            elif s[i:i + 2] == '<<':
+                redir = '<<'
+                i += 2
+            else:
+                redir = c
+                i += 1
+                if s[i:i + 1] in ('>', '|', '&'): i += 1
+            continue
+        if word is None: word = []
+        word.append(c)
+        bare.append(c)
+        i += 1
+
+    if closer and not closed: raise ValueError('open substitution')
+    flush_word()
+    if pending: raise ValueError('heredoc without a body')
+    flush_cmd(False)
+    if BOMB_RULE in ''.join(bare): STATE['bomb'] = True
+    groups.append(cmds)
+    return i
+
+def sink_of(cmds, k):
+    # What reads this command's text further down its pipeline: 'shell', 'other' or None.
+    kind = None
+    for cmd in cmds[k:]:
+        if cmd['p'] != cmds[k]['p']: break
+        for word in cmd['w']:
+            name = base(word).lower()
+            if name in OTHER_SINKS or re.match(r'python[0-9.]*$', name): return 'other'
+            if name in SHELL_SINKS: kind = 'shell'
+    return kind
+
+def live_words(cmd):
+    # Returns (words that run, words an echo or printf only prints).
+    words = cmd['w']
+    lead = 0
+    while lead < len(words) and (words[lead] in LEADERS or re.match(r'[A-Za-z_][A-Za-z0-9_]*=', words[lead])): lead += 1
+    if lead >= len(words): return words, []
+    name = base(words[lead]).lower()
+    rest = words[lead + 1:]
+    if name == 'echo' or name == 'printf': return words[:lead], rest
+    if name in SEARCHERS:
+        if any(a.startswith('--pre') or a.startswith('--hostname-bin') for a in rest): return words, []
+        return words[:lead], []
+    flags = None
+    if name == 'git':
+        sub = None
+        i = 0
+        while i < len(rest):
+            a = rest[i]
+            if a in ('-C', '-c', '--git-dir', '--work-tree', '--namespace'):
+                i += 2
+                continue
+            if a.startswith('-'):
+                i += 1
+                continue
+            sub = a
+            break
+        if sub == 'grep': return words[:lead], []
+        if sub in MESSAGE_SUBS: flags = ('-m', '--message', '-F', '--file')
+    elif name == 'gh':
+        flags = ('--body', '-b', '--title', '-t', '--notes', '--subject')
+    elif name == 'curl':
+        flags = ('-d', '--data', '--data-raw', '--data-binary', '--data-urlencode', '--data-ascii', '--json')
+    if flags is None: return words, []
+    kept = words[:lead + 1]
+    skip = False
+    for a in rest:
+        if skip:
+            skip = False
+            continue
+        if a in flags or (name == 'git' and re.match(r'-[A-Za-z]*m$', a)):
+            skip = True
+            continue
+        if any(a.startswith(f + '=') for f in flags if f.startswith('--')): continue
+        if any(len(f) == 2 and len(a) > 2 and a.startswith(f) for f in flags): continue
+        kept.append(a)
+    return kept, []
+
+def collect(source, depth):
+    groups = []
+    try:
+        scan(source, depth, groups)
+    except (ValueError, IndexError, RecursionError):
+        LEGACY.append(source)
+        return
+    for cmds in groups:
+        for k, cmd in enumerate(cmds):
+            sink = sink_of(cmds, k)
+            REDIRS.extend(cmd['r'])
+            for text, literal in cmd['d']:
+                if sink == 'other' or (not literal and ('$(' in text or TICK in text)): LEGACY.append(text)
+                elif sink == 'shell': collect(text, depth + 1)
+            words, spoken = live_words(cmd)
+            if spoken and sink == 'shell': collect(' '.join(spoken), depth + 1)
+            elif spoken and sink == 'other': LEGACY.append(' '.join(spoken))
+            if words:
+                LIVE.append(words)
+                for word in words:
+                    if re.search(r'[ \t\n;|&]', word): collect(word, depth + 1)
+
+def target_kind(target):
+    # A target that opens with an unknown value says nothing about where it points. Elsewhere an
+    # unknown value is read twice: as empty (it may be unset, so "/$X" is the root) and as one
+    # ordinary folder name (so "/tmp/$X" is a folder under /tmp).
+    if not target or target.startswith(UNKNOWN): return None
+    return place(target.replace(UNKNOWN, ''), False) or place(target.replace(UNKNOWN, 'x'), True)
+
+def place(t, wide):
+    # 'root' = the root (wide: or a top-level folder of it), 'home' = the home folder,
+    # 'here' = the current folder, its parent or its .git. None = a path under one of them.
+    home = os.environ.get('HOME', '').rstrip('/')
+    if home and (t == home or t.startswith(home + '/')): t = '~' + t[len(home):]
+    parts = [p for p in t.split('/') if p]
+    if t.startswith('~'):
+        # Any other tilde form (a named user's home, tilde-plus, tilde-minus) may be a home or the
+        # current folder: keep refusing.
+        if parts[0] != '~': return 'home'
+        parts = parts[1:]
+    # A last part made only of glob characters and braces (*, .*, **, {*,.*}, [!.]*) covers the
+    # whole folder above it.
+    while parts and re.match(r'^[*?.{},!\[\]]+$', parts[-1]) and parts[-1] != '..': parts.pop()
+    if t.startswith('~'):
+        return 'home' if posixpath.normpath('/' + '/'.join(parts)) == '/' else None
+    if t.startswith('/'):
+        path = posixpath.normpath('/' + '/'.join(parts))
+        if path == '/' or (wide and path.count('/') == 1): return 'root'
+        # Whole volumes and whole homes: an external drive, another account's home, the macOS data volume.
+        if re.match(r'^/(?:Volumes|Users|home|mnt|media)/[^/]+$', path) or path == '/System/Volumes/Data': return 'root'
+        return None
+    if not parts: return 'here'
+    path = posixpath.normpath('/'.join(parts))
+    if path in ('.', '.git', '.instar', '.claude') or all(p == '..' for p in path.split('/')): return 'here'
+    return None
+
+def rm_hits(words, kind):
+    for i, word in enumerate(words):
+        if base(word).lower() != 'rm': continue
+        recursive = False
+        options = True
+        targets = []
+        for a in words[i + 1:]:
+            if options and a == '--': options = False
+            elif options and a.startswith('--'): recursive = recursive or a == '--recursive'
+            elif options and a.startswith('-') and len(a) > 1: recursive = recursive or 'r' in a.lower()
+            else: targets.append(a)
+        if recursive and any(target_kind(t) == kind for t in targets): return True
+    return False
+
+def dd_hits(words):
+    for i, word in enumerate(words):
+        if base(word).lower() != 'dd': continue
+        for a in words[i + 1:]:
+            if not a.lower().startswith('of='): continue
+            value = a[3:]
+            if value.startswith(UNKNOWN): return True
+            value = re.sub(r'^/+', '/', value)
+            if value.startswith('/dev/') and not re.match(r'/dev/(null|zero|stdout|stderr|tty|u?random|fd/[0-9]+)$', value): return True
+    return False
+
+# Hand-off gate (when unsure, keep refusing): a command that hands text to something that runs
+# it (a shell or interpreter word, eval, source, alias, ssh, sudo, xargs, tee, or a variable in
+# command position) also keeps the old plain match on its whole text, on top of the checks above.
+# So a pipe into a shell, a group or substitution handed to one, a command kept in a variable or
+# alias, and readers missing from the lists are never looser than the old guard.
+CMD_POS = r'(?:^|[\n;&|({]|' + re.escape(TICK) + r'|\$\(|\b(?:then|do|else|elif|exec|command|sudo|doas|env|nohup|time|nice|timeout|xargs|watch)\s)\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*'
+RUNNERS = (r'(?:"?\$\{?[A-Za-z_]|(?:[^\s;&|()]*/)?(?:sh|bash|zsh|dash|ksh|fish|csh|tcsh|eval|source|exec|ssh|sudo|su|doas|'
+           r'xargs|parallel|alias|pwsh|powershell|cmd|wsl|tsx|ts-node|npx|bunx|pnpm|node|python[0-9.]*|perl|ruby|php|lua|'
+           r'expect|osascript|deno|bun|awk|tee|env|nohup|watch|tmux|screen|script|docker|podman|kubectl|at|batch|crontab|make)(?=$|[\s;&|)])|\.\s)')
+HANDOFF = re.compile(CMD_POS + RUNNERS, re.M)
+ODD = re.compile(r'\$\{[^}]*[' + chr(39) + chr(34) + BACK + BACK + r']|' + re.escape(BACK + TICK) + r'|--pager|--open-files-in-pager|core\.pager|(?:^|\s)-O\S')
+
+def hands_off(text):
+    return bool(HANDOFF.search(text) or ODD.search(text))
+
+DEV_WRITE = re.compile(r'(?:>|\btee\s+(?:-\S+\s+)*)\s*/+dev/(?!(?:null|zero|stdout|stderr|tty|u?random|fd/[0-9]+)\b)')
+
+def is_real(rule):
+    plain = re.compile(re.escape(rule) if rule == BOMB_RULE else rule, re.I)
+    if any(plain.search(text) for text in LEGACY): return True
+    if rule == BOMB_RULE: return STATE['bomb']
+    if rule == DEVICE_RULE: return any(t.startswith('/dev/sda') for t in REDIRS)
+    if rule in RM_RULES: return any(rm_hits(words, RM_RULES[rule]) for words in LIVE)
+    if rule == DD_RULE: return any(dd_hits(words) for words in LIVE) or any(any(base(w).lower() == 'dd' for w in words) for words in LIVE) and any(DEV_WRITE.search(t) for t in SOURCES)
+    if rule == MKFS_RULE: return any(base(w).lower().startswith('mkfs.') for words in LIVE for w in words)
+    return any(plain.search(' '.join(words)) for words in LIVE)
+
+try:
+    source = sys.stdin.read()
+    rules = sys.argv[1:]
+    sources = [source]
+    readable = True
+    try:
+        payload = json.loads(source)
+        if isinstance(payload, dict):
+            tool = payload.get('tool_input')
+            found = []
+            for box in (payload, tool if isinstance(tool, dict) else {}):
+                for field in ('command', 'cmd'):
+                    value = box.get(field)
+                    if value is None or value == '': continue
+                    if isinstance(value, str): found.append(value)
+                    else: readable = False
+            if tool is not None and not isinstance(tool, dict): readable = False
+            # No command field, or one that is not text: keep the old match on the whole input.
+            if not found: readable = False
+            sources = found if readable else [source]
+    except (ValueError, TypeError):
+        pass
+    SOURCES.extend(sources)
+    for text in sources:
+        if readable: collect(text, 0)
+        if not readable or hands_off(text): LEGACY.append(text)
+    for rule in rules:
+        if is_real(rule):
+            print(rule)
+            sys.exit(3)
+    sys.exit(0)
+except SystemExit:
+    raise
+except BaseException:
+    sys.exit(4)
+INSTAR_GUARD_ANCHOR_PY
+
+guard_anchor_verdict() {
+  printf '%s' "$INPUT" | python3 -c "$GUARD_ANCHOR_PY" "$@"
+}
+
+# The root, home and raw-device rules in every spelling: split or reordered flags, quoted targets.
+if printf '%s' "$INPUT" | grep -qiE '(rm|dd)([^A-Za-z0-9_]|$)'; then
+  GUARD_ANCHOR_HIT=$(guard_anchor_verdict "rm -rf /" "rm -rf ~" "dd if=")
+  if [ "$?" -eq 3 ]; then
+    guard_log_refusal "$GUARD_ANCHOR_HIT"
+    echo "BLOCKED: Catastrophic command detected: $GUARD_ANCHOR_HIT" >&2
+    echo "This command is always refused. There is no approval for it, and no one is asked to run it. Stop and say plainly what you were trying to do." >&2
+    exit 2
+  fi
+fi
+`;

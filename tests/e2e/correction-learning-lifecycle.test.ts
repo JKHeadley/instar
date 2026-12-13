@@ -78,7 +78,9 @@ describe('Correction & Preference Learning Sentinel E2E lifecycle', () => {
       onServer = new AgentServer({ config: mk(onDir, true), sessionManager: createMockSessionManager() as any, state: new StateManager(path.join(onDir, '.instar')) });
       offServer = new AgentServer({ config: mk(offDir, false), sessionManager: createMockSessionManager() as any, state: new StateManager(path.join(offDir, '.instar')) });
     });
-    afterAll(() => {
+    afterAll(async () => {
+      await onServer.stop();
+      await offServer.stop();
       SafeFsExecutor.safeRmSync(onDir, { recursive: true, force: true, operation: 'corr-e2e:p1-on' });
       SafeFsExecutor.safeRmSync(offDir, { recursive: true, force: true, operation: 'corr-e2e:p1-off' });
     });
@@ -124,7 +126,8 @@ describe('Correction & Preference Learning Sentinel E2E lifecycle', () => {
       } as InstarConfig;
       server = new AgentServer({ config, sessionManager: createMockSessionManager() as any, state: new StateManager(path.join(dir, '.instar')) });
     });
-    afterAll(() => {
+    afterAll(async () => {
+      await server.stop();
       SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'corr-e2e:p2' });
     });
 
@@ -168,7 +171,8 @@ describe('Correction & Preference Learning Sentinel E2E lifecycle', () => {
       } as InstarConfig;
       server = new AgentServer({ config, sessionManager: createMockSessionManager() as any, state: new StateManager(path.join(dir, '.instar')) });
     });
-    afterAll(() => {
+    afterAll(async () => {
+      await server.stop();
       SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'corr-e2e:p3' });
     });
 
@@ -207,7 +211,8 @@ describe('Correction & Preference Learning Sentinel E2E lifecycle', () => {
       } as InstarConfig;
       server = new AgentServer({ config, sessionManager: createMockSessionManager() as any, state: new StateManager(path.join(dir, '.instar')) });
     });
-    afterAll(() => {
+    afterAll(async () => {
+      await server.stop();
       SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'corr-e2e:p4' });
     });
 

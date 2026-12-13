@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "read-check-codex-rollout",
+  "sessionId": "84da7f2f-8a29-4be5-ba1e-a671c679ac01",
+  "timestamp": "2026-12-13T03:46:37.605Z",
+  "artifactPath": "upgrades/side-effects/read-check-codex-rollout.md",
+  "artifactSha256": "47bf0dfe35c7ab0d14e616f02a8bb5c00377cf3b0a30ceda451bf2a90ddc8586",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/messaging/recipientTranscriptRead.ts",
+    "tests/unit/delivered-means-read.test.ts",
+    "upgrades/next/read-check-codex-rollout.md",
+    "upgrades/side-effects/read-check-codex-rollout.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Read check finds a Codex session rollout in the per-account Codex homes and reads the message id there; a running Codex session counts only a positive read",
+  "sideEffectsPath": "upgrades/side-effects/read-check-codex-rollout.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "eli16Path": "upgrades/next/read-check-codex-rollout.md"
+}

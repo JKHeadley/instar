@@ -1,0 +1,222 @@
+{
+  "ts": "2026-12-13T06:13:59.973Z",
+  "slug": "group-9-83804f3b",
+  "headCommit": "82943301122866b6a3083fcfc9fbfd556317a6b1",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": false,
+  "files": 19,
+  "loc": 1542,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/lint-alignment-map-counts.mjs",
+      "src/commands/init.ts",
+      "src/commands/server.ts",
+      "src/core/ChromeCdpReloginBrowser.ts",
+      "src/core/IdentityRenderer.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/SigninProfileGuard.ts",
+      "src/core/dangerousCommandAnchor.ts",
+      "src/core/dynamicMcpConfig.ts",
+      "src/data/awareness/commitment-reopen-own-close.md",
+      "src/data/stageBCertifiedSet.ts",
+      "src/data/state-coherence-registry.json",
+      "src/messaging/recipientTranscriptRead.ts",
+      "src/monitoring/CommitmentTracker.ts",
+      "src/scaffold/agentSpeedDeadlines.ts",
+      "src/scaffold/claudeMdLayout.ts",
+      "src/scaffold/templates.ts",
+      "src/server/routes.ts",
+      "src/templates/hooks/dangerous-command-guard.sh"
+    ],
+    "addedLines": 1461,
+    "deletedLines": 81
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "novel",
+    "closure": "n/a",
+    "reason": "a composition of reviewed members; no new loop or self-triggered action"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Combined Group 9 tree: eight separately reviewed members on the Group 8 commit 83804f3b, each retaining its own records and reviews.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-13T05-46-59-000Z-group-9-83804f3b-5beeadde.json",
+      "hash": "b0d19febaf4fd636d957ba9565257b5f32b516f7",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-9-83804f3b.md",
+      "hash": "8511d7a058bf9105f071a4d961735e679a3f6900",
+      "stagedHash": "8511d7a058bf9105f071a4d961735e679a3f6900"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 31
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 130
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 196
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/lint-alignment-map-counts.mjs",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "1843f304b7fabf6cbb6c5a7d5563f42efcc32b88",
+        "stagedBlob": "3241590f3bdb1c81d812ecf733371a65bb6d3559"
+      },
+      {
+        "path": "src/commands/init.ts",
+        "added": 12,
+        "deleted": 0,
+        "baseBlob": "3ec6f0bcbc0b9cca3d7f9428b85c6d85ace1983f",
+        "stagedBlob": "35176e395e20381be85dc02ec1fee9ffc44bd673"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 5,
+        "deleted": 5,
+        "baseBlob": "7cda936b8ca805a8adeb1a96ccace27668e4e23a",
+        "stagedBlob": "6c1843670d2e52359e1688932faf472862c359cc"
+      },
+      {
+        "path": "src/core/ChromeCdpReloginBrowser.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "063e2c37e24257debf8486605398adceeb6853e2",
+        "stagedBlob": "b6aabbc1cb701c2ce7895644c0eebd05c4474fd5"
+      },
+      {
+        "path": "src/core/IdentityRenderer.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "f6a12a0d16ebb686a2d0516a65df7449bca3af84",
+        "stagedBlob": "705941099ada1a3a6187cc0d3360f87a5f945547"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 38,
+        "deleted": 0,
+        "baseBlob": "d983c24660051bfffc7d74d1649fd3489acc7f62",
+        "stagedBlob": "9b2414319435fe99e5f941e783d63c0bb89f6e47"
+      },
+      {
+        "path": "src/core/SigninProfileGuard.ts",
+        "added": 93,
+        "deleted": 38,
+        "baseBlob": "bf02d3f18369b5b3f6188c9e78e0795d539ba92b",
+        "stagedBlob": "4d39f9aa055a55bad9cc0fa36f02f04f0b972be2"
+      },
+      {
+        "path": "src/core/dangerousCommandAnchor.ts",
+        "added": 540,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "23a415e3acf758dd286a2da4e39954fad2638274"
+      },
+      {
+        "path": "src/core/dynamicMcpConfig.ts",
+        "added": 3,
+        "deleted": 4,
+        "baseBlob": "f8cc1243579d0ea239390cf297f45724d2990fec",
+        "stagedBlob": "7fd8b031c1b51eb15749e209d6a62228b85adebd"
+      },
+      {
+        "path": "src/data/awareness/commitment-reopen-own-close.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "f9dc44a814464a9a58c80941cb1bf159e41b8814"
+      },
+      {
+        "path": "src/data/stageBCertifiedSet.ts",
+        "added": 0,
+        "deleted": 4,
+        "baseBlob": "7e13ad25604ab03f8718b0aae8804dc890d8d2a8",
+        "stagedBlob": "83d360dd1544782e9517a5c7895a4314721bf2e4"
+      },
+      {
+        "path": "src/data/state-coherence-registry.json",
+        "added": 36,
+        "deleted": 0,
+        "baseBlob": "2496bff07210dfb834c8443a52af46fed6381845",
+        "stagedBlob": "08d33857c83d9b94057c8c42113a0a6bca4e341a"
+      },
+      {
+        "path": "src/messaging/recipientTranscriptRead.ts",
+        "added": 82,
+        "deleted": 14,
+        "baseBlob": "522dd411c911d2d23b857e7ea469184dda227dca",
+        "stagedBlob": "a099b7688c3eb9140e5486012df0f2830752c1a3"
+      },
+      {
+        "path": "src/monitoring/CommitmentTracker.ts",
+        "added": 32,
+        "deleted": 8,
+        "baseBlob": "9588a3448a4b44e3457b5c6a8a16103b23a5df11",
+        "stagedBlob": "6579dfd8109f0c7dee9546cc2e889b6d884baf68"
+      },
+      {
+        "path": "src/scaffold/agentSpeedDeadlines.ts",
+        "added": 46,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "1e62a36b11d6d15702bb05c40a12c0c2d6390c46"
+      },
+      {
+        "path": "src/scaffold/claudeMdLayout.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "b89ba96ecc619e38c111855bf2170cf7b3df39b4",
+        "stagedBlob": "6c95c45984144f2ed302593ebe21d7e3cdec8085"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "616392af5857fc49a79e72bef31989ce655a2a57",
+        "stagedBlob": "d244c4f60423d8d10557237331d38835813bbc52"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 16,
+        "deleted": 4,
+        "baseBlob": "7bc0271703dea1e3cbe992920a74860cbb0e8250",
+        "stagedBlob": "80affb691dd6d3e23f93fda0616bb7321818638b"
+      },
+      {
+        "path": "src/templates/hooks/dangerous-command-guard.sh",
+        "added": 542,
+        "deleted": 0,
+        "baseBlob": "dadd61938029f1afd81492220be8ff7d8c9ae744",
+        "stagedBlob": "4b52bf7c62495b0319d98a232d6007d36bebecac"
+      }
+    ]
+  }
+}

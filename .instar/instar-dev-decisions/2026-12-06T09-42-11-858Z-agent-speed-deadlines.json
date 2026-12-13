@@ -1,0 +1,85 @@
+{
+  "ts": "2026-12-06T09:42:11.858Z",
+  "slug": "agent-speed-deadlines",
+  "headCommit": "dbf202147a27bbf91dcf0e092a7ac1410a5b7964",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 13,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/PostUpdateMigrator.ts",
+      "src/scaffold/agentSpeedDeadlines.ts"
+    ],
+    "addedLines": 7,
+    "deletedLines": 6
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "missing",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-06T09-38-30-242Z-agent-speed-deadlines-65726da4.json",
+      "hash": "b1c9d529d4bd7bfd081ecc67fbff5ab5eafaf3ae",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/agent-speed-deadlines.md",
+      "hash": "4d0fa51fbb7211f891a5ee00b6aec35654845df8",
+      "stagedHash": "4d0fa51fbb7211f891a5ee00b6aec35654845df8"
+    },
+    "spec": {
+      "path": "docs/specs/agent-speed-deadlines.md",
+      "hash": "4242e65f73560dffd1f6ca18ec8c31c69da09b35",
+      "stagedHash": "4242e65f73560dffd1f6ca18ec8c31c69da09b35",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/agent-speed-deadlines-convergence.md",
+        "stagedHash": "ea37ebfcc97eca5f914ca1a9a20bf782f6f7b217"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 500
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "d5cb60f9b71272e2e27c99b79c94598a30dbba6b",
+        "stagedBlob": "112cc7508fdef618a62f103a79aa524f4944486a"
+      },
+      {
+        "path": "src/scaffold/agentSpeedDeadlines.ts",
+        "added": 5,
+        "deleted": 5,
+        "baseBlob": "d073ac2106321ab89c9a5af302c860f82c05c3f7",
+        "stagedBlob": "1e62a36b11d6d15702bb05c40a12c0c2d6390c46"
+      }
+    ]
+  }
+}

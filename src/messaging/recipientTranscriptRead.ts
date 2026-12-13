@@ -17,7 +17,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { resolveFrameworkTranscriptPath } from '../core/FrameworkSessionStore.js';
-import { CLAUDE_CODE_FRAMEWORK } from '../core/frameworkFacts.js';
+import { CLAUDE_CODE_FRAMEWORK, CODEX_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
 
 const CHUNK_BYTES = 1024 * 1024;
 /** Past this much tail without reaching the delivery time, the answer is unknown. */
@@ -99,26 +99,86 @@ export function findLiveClaudeTranscript(sessionId: string, projectDir: string, 
   return best;
 }
 
+const pad2 = (n: number) => String(n).padStart(2, '0');
+
+/**
+ * The live copy of a Codex session's rollout. Instar runs Codex under per-account
+ * homes (`~/.codex-<name>`) as well as `~/.codex`, and files them under the LOCAL
+ * start day, so only the start day and the days either side are listed in each
+ * home (a sessions tree holds thousands of files; it is never walked). A session
+ * moved between accounts can leave a stale copy behind, so the most recently
+ * written match wins. null when the id is malformed, the start time is unknown,
+ * or no copy is found.
+ */
+export function findLiveCodexRollout(threadId: string, startedAt: string | undefined, homeDir: string = os.homedir()): string | null {
+  if (!UUID_RE.test(threadId)) return null;
+  const startMs = startedAt ? Date.parse(startedAt) : NaN;
+  if (!Number.isFinite(startMs)) return null;
+  const homes = [path.join(homeDir, '.codex')];
+  try {
+    for (const ent of fs.readdirSync(homeDir, { withFileTypes: true })) {
+      if (ent.isDirectory() && /^\.codex-[A-Za-z0-9._-]+$/.test(ent.name)) homes.push(path.join(homeDir, ent.name));
+    }
+  } catch { /* @silent-fallback-ok: an unreadable home leaves the default candidate */ }
+  const days = [-1, 0, 1].map((k) => {
+    const d = new Date(startMs + k * 86_400_000);
+    return path.join(String(d.getFullYear()), pad2(d.getMonth() + 1), pad2(d.getDate()));
+  });
+  const suffix = `-${threadId}.jsonl`;
+  let best: string | null = null;
+  let bestMs = -Infinity;
+  for (const home of homes) {
+    for (const day of days) {
+      const dir = path.join(home, 'sessions', day);
+      let names: string[] = [];
+      try { names = fs.readdirSync(dir); } catch { continue; /* @silent-fallback-ok: absent day folder */ }
+      for (const f of names) {
+        if (!f.startsWith('rollout-') || !f.endsWith(suffix)) continue;
+        try {
+          const st = fs.statSync(path.join(dir, f));
+          if (st.isFile() && st.mtimeMs > bestMs) { best = path.join(dir, f); bestMs = st.mtimeMs; }
+        } catch { /* @silent-fallback-ok: vanished between list and stat */ }
+      }
+    }
+  }
+  return best;
+}
+
 /** The few fields of a session record the read check uses. */
 export interface ReadCheckSession {
   id: string;
   tmuxSession: string;
   framework?: string;
+  /** The Claude Code session id, or for Codex the Codex thread id. */
   claudeSessionId?: string;
   cwd?: string;
+  /** ISO start time; picks the Codex rollout's day folder. */
+  startedAt?: string;
+}
+
+/** The transcript file the read check reads for a session: Codex rollout or Claude transcript. */
+export function findSessionTranscript(
+  s: ReadCheckSession & { claudeSessionId: string },
+  projectDir: string,
+  homeDir: string = os.homedir(),
+): string | null {
+  return s.framework === CODEX_CLI_FRAMEWORK
+    ? findLiveCodexRollout(s.claudeSessionId, s.startedAt, homeDir)
+    : findLiveClaudeTranscript(s.claudeSessionId, s.cwd ?? projectDir, homeDir);
 }
 
 /**
  * Was a delivered message read? `true` read, `false` not read, `null` cannot tell.
  *
  * - The session it was typed into is still running: its transcript answers
- *   (Claude Code sessions only; any other framework cannot tell).
+ *   (Claude Code transcripts and Codex rollouts; any other framework cannot tell).
  * - It was typed into a pinned session that has since ended or been replaced
  *   (a restart or an account move gives a new session id): the ended session's
- *   own transcript can still show it was read. An ended session of another
- *   framework cannot tell, as while it ran. Otherwise it was not read, so the
- *   retry path fails it as "session ended" and the sender is told. Before this,
- *   such a message stayed "delivered" with nobody told.
+ *   own transcript can still show it was read. An ended Codex session answers
+ *   from its rollout exactly as a running one does (not found = cannot tell);
+ *   an ended session of any other framework cannot tell, as while it ran.
+ *   An ended Claude session whose transcript does not show it was not read, so
+ *   the retry path fails it as "session ended" and the sender is told.
  * - No pin and no running session: cannot tell (unchanged).
  */
 export function recipientReadVerdict(opts: {
@@ -128,21 +188,29 @@ export function recipientReadVerdict(opts: {
   pinnedRecord: () => ReadCheckSession | null;
   transcriptRead: (s: ReadCheckSession & { claudeSessionId: string }) => boolean | null;
 }): boolean | null {
-  const isClaude = (s: ReadCheckSession): s is ReadCheckSession & { claudeSessionId: string } =>
-    (s.framework ?? CLAUDE_CODE_FRAMEWORK) === CLAUDE_CODE_FRAMEWORK && !!s.claudeSessionId;
+  const fw = (s: ReadCheckSession) => s.framework ?? CLAUDE_CODE_FRAMEWORK;
+  const readable = (s: ReadCheckSession): s is ReadCheckSession & { claudeSessionId: string } =>
+    (fw(s) === CLAUDE_CODE_FRAMEWORK || fw(s) === CODEX_CLI_FRAMEWORK) && !!s.claudeSessionId;
   const live = opts.running.find((x) => x.tmuxSession === opts.name && (!opts.pin || x.id === opts.pin));
-  if (live) return isClaude(live) ? opts.transcriptRead(live) : null;
+  if (live) {
+    if (!readable(live)) return null;
+    const seen = opts.transcriptRead(live);
+    // A running Codex session queues input typed during a turn and writes it to the
+    // rollout only when the turn ends, so its absence mid-turn proves nothing: only
+    // a positive read counts until the session has ended.
+    return fw(live) === CODEX_CLI_FRAMEWORK && seen === false ? null : seen;
+  }
   if (!opts.pin) return null;
   let ended: ReadCheckSession | null = null;
   try { ended = opts.pinnedRecord(); } catch { /* @silent-fallback-ok: an unreadable record means the old transcript cannot vouch */ }
-  // An ended session of another framework could not vouch while it ran either
-  // (cannot tell above), so its end says nothing new: still cannot tell. Answering
+  // A non-Claude session's end says nothing new: a Codex one answers from its own
+  // rollout (unknown stays unknown), any other framework cannot tell. Answering
   // "not read" here bounced every message a Codex session had long since answered
   // the moment it restarted (31 and 76 false notices on 12 Dec). Ended records are
   // pruned (an hour for a killed one), so with the record gone the session now
   // running under the same name stands in for its framework.
-  const otherFramework = (s: ReadCheckSession | null | undefined) => !!s && (s.framework ?? CLAUDE_CODE_FRAMEWORK) !== CLAUDE_CODE_FRAMEWORK;
-  if (otherFramework(ended ?? opts.running.find((x) => x.tmuxSession === opts.name))) return null;
-  if (ended && isClaude(ended) && opts.transcriptRead(ended) === true) return true;
+  const standIn = ended ?? opts.running.find((x) => x.tmuxSession === opts.name);
+  if (standIn && fw(standIn) !== CLAUDE_CODE_FRAMEWORK) return ended && readable(ended) ? opts.transcriptRead(ended) : null;
+  if (ended && readable(ended) && opts.transcriptRead(ended) === true) return true;
   return false;
 }

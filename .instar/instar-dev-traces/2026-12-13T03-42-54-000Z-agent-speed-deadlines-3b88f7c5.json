@@ -1,0 +1,41 @@
+{
+  "version": 3,
+  "slug": "agent-speed-deadlines",
+  "sessionId": "a82103c8-48d6-4bbc-99f0-12470dad25a6",
+  "timestamp": "2026-12-13T03:42:54.000Z",
+  "artifactPath": "upgrades/side-effects/agent-speed-deadlines.md",
+  "artifactSha256": "3b88f7c5e8007af53ca9a231ab794311f51800b7bb290e26f6d3223faa53237a",
+  "specPath": "docs/specs/agent-speed-deadlines.md",
+  "coveredFiles": [
+    "docs/specs/agent-speed-deadlines.eli16.md",
+    "docs/specs/agent-speed-deadlines.md",
+    "docs/specs/reports/agent-speed-deadlines-convergence.md",
+    "src/core/IdentityRenderer.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/scaffold/agentSpeedDeadlines.ts",
+    "src/scaffold/claudeMdLayout.ts",
+    "src/scaffold/templates.ts",
+    "tests/e2e/claude-md-reference-layout-init-lifecycle.test.ts",
+    "tests/integration/claude-md-reference-layout-migration.test.ts",
+    "tests/unit/agent-speed-deadlines.test.ts",
+    "upgrades/next/agent-speed-deadlines.md",
+    "upgrades/side-effects/agent-speed-deadlines.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Touches the update migrator and the always-loaded instruction core, so the full requirement set applies. This commit moves an already reviewed change onto a newer main and keeps both imports at the one conflict. Moved a second time, onto de7b971c, with no conflict and an identical patch; a non-author session read the rebased source and concurred.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "370389ce13f1",
+      "verified": true
+    },
+    "convergence": {
+      "reportPath": "docs/specs/reports/agent-speed-deadlines-convergence.md",
+      "iterations": 3,
+      "verified": true
+    }
+  }
+}

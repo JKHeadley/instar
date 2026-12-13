@@ -120,6 +120,12 @@ describe('lint-alignment-map-counts', () => {
     ]);
   });
 
+  it('reports a purpose-rule row with no Status cell instead of throwing', () => {
+    const r = checkAlignmentMapCounts(map(good).replace('| purpose 3 | 2.0-only | — |', '| purpose 3'), registry(4, 1));
+    expect(r.problems[0]).toMatch(/^purpose-rule table line \d+ has no Status cell$/);
+    expect(r.problems.slice(1)).toEqual(['Map result says 2 purpose rules 2.0-only; the purpose-rule table has 1 rows with Status 2.0-only']);
+  });
+
   it('reports a missing purpose-rule table instead of passing', () => {
     const r = checkAlignmentMapCounts(map(good).replace('| Purpose rule | Status | Note |', '| Purpose | Status | Note |'), registry(4, 1));
     expect(r.missing).toEqual(['the purpose-rule table header (| Purpose rule | Status | Note |)']);

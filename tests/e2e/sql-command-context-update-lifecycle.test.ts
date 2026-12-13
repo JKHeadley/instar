@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { SQL_COMMAND_CONTEXT_CHECK } from '../../src/core/sqlCommandContext.js';
+import { DANGEROUS_COMMAND_ANCHOR_CHECK } from '../../src/core/dangerousCommandAnchor.js';
 
 it('the production hook repair replaces a stale installed guard and remains idempotent', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sql-context-update-'));
@@ -35,6 +36,13 @@ it('the production hook repair replaces a stale installed guard and remains idem
     const run = (command: string) => spawnSync('bash', [guard, command], { cwd: dir, encoding: 'utf8', timeout: 10_000, env: { ...process.env, CLAUDE_PROJECT_DIR: dir } });
     expect(run(`rg '${sql}' src`).status).toBe(0);
     expect(run(`sqlite3 fixture.db '${sql}'`).status).toBe(2);
+    // The update also carries the anchor check: a scratch folder under the root passes, the root does not.
+    expect(installed).toContain(DANGEROUS_COMMAND_ANCHOR_CHECK);
+    const remove = ['rm', '-rf'].join(' ');
+    expect(run(`${remove} /tmp/guard-update-scratch`).status).toBe(0);
+    expect(run(`git commit -m "note on ${remove} /"`).status).toBe(0);
+    expect(run(`${remove} /`).status).toBe(2);
+    expect(run('rm -r -f /').status).toBe(2);
     const second = migrator.repairCompactionRecoveryHooks();
     expect(second.errors.filter((e) => e.includes('dangerous-command'))).toEqual([]);
     expect(fs.readFileSync(guard, 'utf8')).toBe(installed);

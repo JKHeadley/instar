@@ -444,9 +444,8 @@ describe('reopen', () => {
     expect(t.get(a.id)!.closedBy).toBeUndefined();
     expect(auditLines().at(-1)).toMatchObject({ action: 'reopen', outcome: 'applied' });
 
-    const b = mk();
-    t.deliver(b.id);
-    expect(review.reopen(b.id, 'not the review')).toEqual({ ok: false, error: 'not-review-closed' });
+    const p = mk({ agentResponse: 'still open' });
+    expect(review.reopen(p.id, 'nothing to undo')).toEqual({ ok: false, error: 'not-closed' });
 
     const c = mk({ priority: 'low', agentResponse: 'c' });
     await review.apply('r2', [{ id: c.id, action: 'archive', kind: 'obsolete', reason: 'window program ended' }]);
@@ -473,12 +472,61 @@ describe('reopen', () => {
     expect(out.results.map((r) => r.outcome)).toEqual(['would-apply', 'capped']);
   });
 
-  it('a later close by someone else clears closedBy, so reopen cannot undo their decision', async () => {
+  it('reopens a deliver or withdraw closed in error, keeping the closure it undid', async () => {
+    const b = mk({ agentResponse: 'closed by a session' });
+    t.deliver(b.id, undefined, 'shipped in the morning batch');
+    const out = review.reopen(b.id, 'closed the wrong row');
+    expect(out.ok).toBe(true);
+    const row = t.get(b.id)!;
+    expect(row).toMatchObject({ status: 'pending', reopenReason: 'closed the wrong row', reopenCount: 1 });
+    expect(row.resolvedAt).toBeUndefined();
+    expect(row.priorClosures).toHaveLength(1);
+    expect(row.priorClosures![0]).toMatchObject({ status: 'delivered', resolution: 'shipped in the morning batch', reopenReason: 'closed the wrong row' });
+    expect(row.priorClosures![0].resolvedAt).toBeTruthy();
+    expect(auditLines().at(-1)).toMatchObject({ action: 'reopen', outcome: 'applied', statusBefore: 'delivered', statusAfter: 'pending' });
+
+    const w = mk({ agentResponse: 'withdrawn by a session' });
+    t.withdraw(w.id, 'untraceable');
+    expect(review.reopen(w.id, 'it was traceable after all').ok).toBe(true);
+    expect(t.get(w.id)!.priorClosures![0]).toMatchObject({ status: 'withdrawn', resolution: 'untraceable' });
+  });
+
+  it('a later close by someone else is reopened as that close, and both closures stay on record', async () => {
     const a = mk({ priority: 'normal' });
     const later = mk({ priority: 'normal' });
     t.deliver(later.id);
     await review.apply('r1', [{ id: a.id, action: 'deliver', evidence: 'covered by later row', evidenceRef: { kind: 'commitment', ref: later.id } }]);
-    t.withdraw(a.id, 'operator dropped it');
-    expect(review.reopen(a.id, 'try again please')).toEqual({ ok: false, error: 'not-review-closed' });
+    expect(review.reopen(a.id, 'the later row did not cover it').ok).toBe(true);
+    t.withdraw(a.id, 'dropped it');
+    expect(review.reopen(a.id, 'still wanted').ok).toBe(true);
+    const row = t.get(a.id)!;
+    expect(row.reopenCount).toBe(2);
+    expect(row.priorClosures!.map((c) => [c.status, c.closedBy ?? null])).toEqual([['delivered', 'promise-review'], ['withdrawn', null]]);
+  });
+
+  it('a withdrawn behavioral rule is not reopened when a session or the operator withdrew it', () => {
+    const r = mk({ type: 'behavioral', behavioralRule: 'Reply in English.', agentResponse: 'rule row' });
+    t.withdraw(r.id, 'dropped');
+    expect(review.reopen(r.id, 'want the rule back')).toEqual({ ok: false, error: 'reopen-behavioral-withdrawn' });
+    expect(t.get(r.id)!.status).toBe('withdrawn');
+    expect(t.get(r.id)!.priorClosures).toBeUndefined();
+    expect(auditLines().at(-1)).toMatchObject({ action: 'reopen', outcome: 'refused', refusal: 'reopen-behavioral-withdrawn' });
+  });
+
+  it('a delivered behavioral row and a review-withdrawn one stay reopenable', async () => {
+    const d = mk({ type: 'behavioral', behavioralRule: 'Lead with the outcome.', agentResponse: 'delivered rule' });
+    t.deliver(d.id);
+    expect(review.reopen(d.id, 'not actually in place').ok).toBe(true);
+    const keep = mk({ type: 'behavioral', behavioralRule: 'Plain words, always.', agentResponse: 'kept rule' });
+    const w = mk({ type: 'behavioral', behavioralRule: 'Plain words.', agentResponse: 'review rule', priority: 'low' });
+    await review.apply('rb', [{ id: w.id, action: 'archive', kind: 'duplicate', duplicateOf: keep.id, reason: 'same rule recorded twice' }]);
+    expect(t.get(w.id)!.status).toBe('withdrawn');
+    expect(review.reopen(w.id, 'the review closed it in error').ok).toBe(true);
+  });
+
+  it('refuses a row a card superseded (the card owns the work)', async () => {
+    const a = mk({ priority: 'normal', agentResponse: 'superseded row' });
+    await t.mutate(a.id, (x) => ({ ...x, status: 'withdrawn', resolvedAt: new Date().toISOString(), resolution: 'superseded-by-card-1', supersededBy: 'card-1' }));
+    expect(review.reopen(a.id, 'want it back')).toEqual({ ok: false, error: 'reopen-superseded' });
   });
 });
