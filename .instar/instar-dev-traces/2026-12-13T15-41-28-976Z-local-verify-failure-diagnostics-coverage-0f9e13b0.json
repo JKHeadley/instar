@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "local-verify-failure-diagnostics-coverage",
+  "sessionId": "aee46efe-1857-43c0-ad12-fe28313d16fc",
+  "timestamp": "2026-12-13T15:41:28.976Z",
+  "artifactPath": "upgrades/side-effects/local-verify-failure-diagnostics-coverage.md",
+  "artifactSha256": "1ac9683ebe0143c8f861ae1c25950a856cbceb98b4df2c22575fee827dbfb45d",
+  "coveredFiles": [
+    "docs/specs/local-verify-failure-diagnostics-coverage.eli16.md",
+    "src/data/awareness/local-verify-failure-diagnostics.md",
+    "tests/e2e/local-verify-failure-diagnostics-alive.test.ts",
+    "tests/helpers/verificationDiagnosticsFixture.ts",
+    "tests/integration/local-verify-failure-diagnostics.test.ts",
+    "upgrades/next/local-verify-failure-diagnostics-coverage.md",
+    "upgrades/side-effects/local-verify-failure-diagnostics-coverage.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Independent review of the local rebuild for screening. No deployment or merge.",
+  "secondPass": true,
+  "reviewerConcurred": true
+}

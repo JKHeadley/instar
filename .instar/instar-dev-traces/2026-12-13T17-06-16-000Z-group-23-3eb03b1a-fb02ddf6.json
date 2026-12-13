@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "group-23-3eb03b1a",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-13T17:06:16.000Z",
+  "artifactPath": "upgrades/side-effects/group-23-3eb03b1a.md",
+  "sideEffectsPath": "upgrades/side-effects/group-23-3eb03b1a.md",
+  "artifactSha256": "6b0a5f7be41d578e6fe9fc910c8a9f356ba45001f4978d1698bc9ea19e79da70",
+  "coveredFiles": [
+    "docs/audits/local-ci-test-parity-2026-12-13.md",
+    "scripts/lib/pre-push-scope.mjs",
+    "scripts/pre-push-smoke.mjs",
+    "src/data/awareness/local-verify-failure-diagnostics.md",
+    "tests/e2e/local-verify-failure-diagnostics-alive.test.ts",
+    "tests/helpers/verificationDiagnosticsFixture.ts",
+    "tests/integration/foldCallIsolationGateHarness.ts",
+    "tests/integration/local-verify-failure-diagnostics.test.ts",
+    "tests/integration/slack-permission-pipeline.test.ts",
+    "tests/unit/scripts/pre-push-discovery-timing.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Combined Group 23 tree: three separately reviewed members stacked on Group 22's unlanded head 3eb03b1a (stacking trial), each retaining its own records and reviews.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "carried from both groups. Parent Group 22: fold-call-positive-early-stop, test harness only, no self-triggered action; pre-push-discovery-timing, discovery emits one local timing line per invocation and triggers no retry or additional test run. This group: slack-pipeline-local-api-edge, test only, no self-triggered action; local-ci-test-parity audit (docs/audits, read by tests), documentation only, no self-triggered action; local-verify-failure-diagnostics-coverage, tests and instruction text only, its fixture starts only its own one-shot node children in a temporary folder."
+  }
+}
