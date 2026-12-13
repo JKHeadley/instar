@@ -1,0 +1,184 @@
+{
+  "ts": "2026-12-13T15:38:28.070Z",
+  "slug": "group-20-33eff130",
+  "headCommit": "33eff130652d4844f29de22c0acb6914fa9dca24",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/templates/scripts/secret-get.mjs matches SecretDrop / never-on-disk invariant",
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new config key added"
+  ],
+  "belowFloor": false,
+  "files": 14,
+  "loc": 245,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/blocking-decision-surfaces-baseline.json",
+      "scripts/drills/local-route-trust-drill.mjs",
+      "scripts/gemini-payg-live-test.mjs",
+      "scripts/locked-proof/driver.mjs",
+      "scripts/locked-proof/stage-proof-agents.sh",
+      "scripts/safe-merge.mjs",
+      "src/commands/init.ts",
+      "src/core/BootSelfKnowledge.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/data/builtinSkillContent.ts",
+      "src/scaffold/templates.ts",
+      "src/templates/hooks/dangerous-command-guard.sh",
+      "src/templates/scripts/load-assess.sh",
+      "src/templates/scripts/secret-get.mjs"
+    ],
+    "addedLines": 161,
+    "deletedLines": 84
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "carried from the member record: secret-get-private-delivery, the caller explicitly selects a consumer and the skill step replaces fixed sentences once; no automatic repetition."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Group 20 tree: one separately reviewed member on main 33eff130, retaining its own records and reviews.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-13T15-29-14-000Z-group-20-33eff130-45ad6d1c.json",
+      "hash": "8730dd260a7a2d0604c09cb7cc0195232c5d14c1",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-20-33eff130.md",
+      "hash": "65dd9a38d47d18e8f8495076e770a8f462cb50ab",
+      "stagedHash": "65dd9a38d47d18e8f8495076e770a8f462cb50ab"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 30
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 68
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 179
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/blocking-decision-surfaces-baseline.json",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "7544fe3bf7a8737a2daeba95354208890a29b6b0",
+        "stagedBlob": "a55a216e3d8bc21d88f6453ae3f46f4ae8eb4019"
+      },
+      {
+        "path": "scripts/drills/local-route-trust-drill.mjs",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "d3ba25b7b6cc5696dfd111d9505d973914227bd0",
+        "stagedBlob": "c2f49de2b57a1fed1a9b6e743ac7cdd6b724c56d"
+      },
+      {
+        "path": "scripts/gemini-payg-live-test.mjs",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "5ca0a6b36641810147ecba406a15e1c047530490",
+        "stagedBlob": "a1c9aefb08ea820c051ca4f47630f4810a1655ba"
+      },
+      {
+        "path": "scripts/locked-proof/driver.mjs",
+        "added": 4,
+        "deleted": 3,
+        "baseBlob": "b2d2ba9d70b292fbc096bd88d5d8cb4e02a0b1db",
+        "stagedBlob": "b7a7166e5f869ba33f5dfc655cdb8082682c4ebd"
+      },
+      {
+        "path": "scripts/locked-proof/stage-proof-agents.sh",
+        "added": 7,
+        "deleted": 1,
+        "baseBlob": "e9209e9299be5add89d1f1699a970558a4ec30c6",
+        "stagedBlob": "cc4ac9558fcd6a5a9112c050fdd4126e218f2404"
+      },
+      {
+        "path": "scripts/safe-merge.mjs",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "0f16e714606136f7665eb79111d8c42a4fd92f57",
+        "stagedBlob": "4a0e1239ef95d3c5efb1ac315c460453f9358873"
+      },
+      {
+        "path": "src/commands/init.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "35176e395e20381be85dc02ec1fee9ffc44bd673",
+        "stagedBlob": "c52be66210d13eba142309ef661e33349bc132c2"
+      },
+      {
+        "path": "src/core/BootSelfKnowledge.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "6730772e046d160aa1014ee2792c11c69bc34ee8",
+        "stagedBlob": "bdd32ecd348b41abf3dbfab37f0ed365fb3cd154"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 54,
+        "deleted": 6,
+        "baseBlob": "03989f3c2c5aefdf90e16a7c66d7dda9e4b35c39",
+        "stagedBlob": "1a6bf57162a8978851967d7e1487a13a39e97f4c"
+      },
+      {
+        "path": "src/data/builtinSkillContent.ts",
+        "added": 27,
+        "deleted": 3,
+        "baseBlob": "98e629f1777a1c6cb6292e939574ae5b8ffc5a5a",
+        "stagedBlob": "d5b1f6313c2a9759ff955f122b19cbf5dbe808fb"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "d244c4f60423d8d10557237331d38835813bbc52",
+        "stagedBlob": "b6436520390583a0b8a0e6b79461c861fbfc4ed2"
+      },
+      {
+        "path": "src/templates/hooks/dangerous-command-guard.sh",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "4b52bf7c62495b0319d98a232d6007d36bebecac",
+        "stagedBlob": "76681aced0962d9b9bca228cfd653dfd7eb2f0e8"
+      },
+      {
+        "path": "src/templates/scripts/load-assess.sh",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "ac35382684c2e6c59c95a9001feb5d2765dfd516",
+        "stagedBlob": "398d385990f80af2ee47723e5f60fc4075f35457"
+      },
+      {
+        "path": "src/templates/scripts/secret-get.mjs",
+        "added": 51,
+        "deleted": 53,
+        "baseBlob": "86529215a7724a353ea4d11d7bb959bfdf432b91",
+        "stagedBlob": "bbbb6b81566e305fd3510a3240fa0e184adb5d07"
+      }
+    ]
+  }
+}

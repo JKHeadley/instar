@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "slug": "group-20-33eff130",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-13T15:29:14.000Z",
+  "artifactPath": "upgrades/side-effects/group-20-33eff130.md",
+  "sideEffectsPath": "upgrades/side-effects/group-20-33eff130.md",
+  "artifactSha256": "48ef3b8381d6da489bf9786cfddd5e0664d35de6d7b49b5a1bc450542efb22c6",
+  "coveredFiles": [
+    "scripts/blocking-decision-surfaces-baseline.json",
+    "scripts/drills/local-route-trust-drill.mjs",
+    "scripts/gemini-payg-live-test.mjs",
+    "scripts/locked-proof/driver.mjs",
+    "scripts/locked-proof/stage-proof-agents.sh",
+    "scripts/safe-merge.mjs",
+    "src/commands/init.ts",
+    "src/core/BootSelfKnowledge.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/data/builtinSkillContent.ts",
+    "src/scaffold/templates.ts",
+    "src/templates/hooks/dangerous-command-guard.sh",
+    "src/templates/scripts/load-assess.sh",
+    "src/templates/scripts/secret-get.mjs",
+    "tests/unit/PostUpdateMigrator-bootSelfKnowledge.test.ts",
+    "tests/unit/PostUpdateMigrator-normalChromeBrowser.test.ts",
+    "tests/unit/PostUpdateMigrator-secretDropHardenedRetrieve.test.ts",
+    "tests/unit/boot-self-knowledge.test.ts",
+    "tests/unit/secret-get-legacy-passkey-read-log.test.ts",
+    "tests/unit/secret-get-plain-config-fallback.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Group 20 tree: one separately reviewed member on main 33eff130, retaining its own records and reviews.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "carried from the member record: secret-get-private-delivery, the caller explicitly selects a consumer and the skill step replaces fixed sentences once; no automatic repetition."
+  }
+}

@@ -201,6 +201,88 @@ describe('PostUpdateMigrator — CLAUDE.md Secret Drop rewrite', () => {
     expect(result.upgraded.some(u => u.includes('--run atomic use-and-consume'))).toBe(false);
   });
 
+  // Group 17 regression (#3899 r2): the --run presence check used to match
+  // `--run -- ` anywhere in the document, so the vault helper's own --run
+  // guidance (Session Boot Self-Knowledge, the vault lookup upgrade) silently
+  // suppressed the Secret Drop atomic use-and-consume bullet. The check is now
+  // scoped to the Secret Drop helper. Fixtures hold placeholder names only.
+  const vaultRunGuidance = '- **The rule**: a secret named in your boot block is ALREADY in your vault — retrieve it with `node .instar/scripts/secret-get.mjs <name> --run -- <command>` (for example `... github_token --run -- gh auth login --with-token` — NEVER echo the value into chat/transcripts) instead of asking the user to re-send it.';
+  const atomicBullet = "- **Atomic use-and-consume (PREFERRED when the value feeds one command)**: `node .instar/scripts/secret-drop-retrieve.mjs TOKEN field --run -- <cmd...>` — pipes the value to `<cmd>`'s stdin and consumes the submission ONLY if `<cmd>` exits 0, so a failed handoff never destroys the secret. Do NOT fire a standalone `--consume` after a step that has not verified success.";
+  const withVaultRunGuidance = [
+    '# CLAUDE.md — test',
+    '',
+    '**Session Boot Self-Knowledge** — vault names in your boot block.',
+    vaultRunGuidance,
+    '',
+    '**Secret Drop** — secure secret intake.',
+    '- **Retrieve the secret (HARDENED — required)**: `node .instar/scripts/secret-drop-retrieve.mjs TOKEN field-name`',
+    '- **NEVER use `curl /secrets/retrieve` directly** — leaks the value. The hardened script exists specifically to close that leak class (origin: 2026-05-20 incident).',
+    '- List pending: ...',
+    '',
+  ].join('\n');
+
+  it('unrelated --run guidance (secret-get) does not suppress the Secret Drop --run bullet', () => {
+    fs.writeFileSync(claudeMdPath, withVaultRunGuidance);
+
+    const result = runMigrateClaudeMd(createMigrator(projectDir));
+    expect(result.errors).toEqual([]);
+
+    const after = fs.readFileSync(claudeMdPath, 'utf-8');
+    expect(after.split('Atomic use-and-consume').length - 1).toBe(1);
+    expect(after).toContain('secret-drop-retrieve.mjs TOKEN field --run -- <cmd...>');
+    expect(after.indexOf('Atomic use-and-consume')).toBeGreaterThan(after.indexOf('2026-05-20 incident'));
+    expect(after.indexOf('Atomic use-and-consume')).toBeLessThan(after.indexOf('List pending'));
+    // The vault guidance is left as it was.
+    expect(after).toContain('secret-get.mjs <name> --run -- <command>');
+    expect(result.upgraded.some(u => u.includes('--run atomic use-and-consume'))).toBe(true);
+  });
+
+  it('existing atomic guidance is left alone (no second bullet beside vault --run guidance)', () => {
+    const existing = withVaultRunGuidance.replace('- List pending: ...', atomicBullet + '\n- List pending: ...');
+    fs.writeFileSync(claudeMdPath, existing);
+
+    const result = runMigrateClaudeMd(createMigrator(projectDir));
+    expect(result.errors).toEqual([]);
+
+    const after = fs.readFileSync(claudeMdPath, 'utf-8');
+    expect(after.split('Atomic use-and-consume').length - 1).toBe(1);
+    expect(after).toContain(atomicBullet);
+    expect(result.upgraded.some(u => u.includes('--run atomic use-and-consume'))).toBe(false);
+  });
+
+  it('a second migration with vault --run guidance present adds no duplicate bullet', () => {
+    fs.writeFileSync(claudeMdPath, withVaultRunGuidance);
+    runMigrateClaudeMd(createMigrator(projectDir));
+    const first = fs.readFileSync(claudeMdPath, 'utf-8');
+    const result = runMigrateClaudeMd(createMigrator(projectDir));
+    const second = fs.readFileSync(claudeMdPath, 'utf-8');
+
+    expect(second.split('Atomic use-and-consume').length - 1).toBe(1);
+    expect(second).toBe(first);
+    expect(result.upgraded.some(u => u.includes('--run atomic use-and-consume'))).toBe(false);
+  });
+
+  it('a stale copy with the old boot guidance gets both the vault upgrade and the Secret Drop bullet, once', () => {
+    const staleBoot = withVaultRunGuidance.replace(
+      vaultRunGuidance,
+      '- **The rule**: a secret named in your boot block is ALREADY in your vault — retrieve it with `node .instar/scripts/secret-get.mjs <name>` (pipe stdout straight into the consuming command, e.g. `... github_token | gh auth login --with-token` — NEVER echo the value into chat/transcripts) instead of asking the user to re-send it.',
+    );
+    fs.writeFileSync(claudeMdPath, staleBoot);
+
+    const result = runMigrateClaudeMd(createMigrator(projectDir));
+    expect(result.errors).toEqual([]);
+
+    const after = fs.readFileSync(claudeMdPath, 'utf-8');
+    expect(after).toContain('secret-get.mjs <name> --run -- <command>');
+    expect(after).not.toContain('github_token | gh auth login');
+    expect(after.split('Atomic use-and-consume').length - 1).toBe(1);
+    expect(result.upgraded.some(u => u.includes('use explicit vault delivery'))).toBe(true);
+    expect(result.upgraded.some(u => u.includes('--run atomic use-and-consume'))).toBe(true);
+
+    runMigrateClaudeMd(createMigrator(projectDir));
+    expect(fs.readFileSync(claudeMdPath, 'utf-8')).toBe(after);
+  });
+
   it('ADDS the full Secret Drop section when a stale CLAUDE.md lacks it entirely', () => {
     // codey's exact situation: CLAUDE.md predates the Secret Drop template
     // section, so it has Private Viewing + Tunnel but no Secret Drop at all.
