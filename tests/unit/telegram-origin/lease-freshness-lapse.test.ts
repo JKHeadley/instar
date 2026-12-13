@@ -103,16 +103,50 @@ describe('a send refused at the boundary for the lease', () => {
     await expect(unmeasured.send()).rejects.toMatchObject({ reason: 'lease-not-held-at-send' });
     expect(warn.mock.calls.map(call => String(call[0])).find(line => line.includes('lease-not-held-at-send: held'))).toContain('lease verdict unknown, renewal gap unknown');
   });
-  it('keeps credential-capacity-unavailable for every other cause', async () => {
+  it('keeps credential-capacity-unavailable for every other cause; a cause that clears within seconds is retried on the 2 s step', async () => {
     const h = await harness();
-    vi.spyOn(h.runtime.service.options.capacity!, 'reserveExplained').mockResolvedValue({ grant: null, refusal: { cause: 'rate-window-full', leaseFreshness: null } });
-    await expect(h.send()).rejects.toMatchObject({ reason: 'credential-capacity-unavailable' });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const reserve = vi.spyOn(h.runtime.service.options.capacity!, 'reserveExplained').mockResolvedValue({ grant: null, refusal: { cause: 'rate-window-full', leaseFreshness: null } });
+    const sendEnded = await h.send().then(() => 0, () => Date.now());
+    expect(sendEnded).toBeGreaterThan(0);
+    const id = await h.operationId();
     expect(h.held).toHaveBeenCalledOnce();
-    expect(h.held).toHaveBeenCalledWith(expect.objectContaining({
-      operationId: await h.operationId(), reason: 'credential-capacity-unavailable', topicId: '42',
-    }));
-    expect(h.runtime.leaseRetryState()).toBeNull();
+    expect(h.held).toHaveBeenCalledWith(expect.objectContaining({ operationId: id, reason: 'credential-capacity-unavailable', topicId: '42' }));
+    // 2026-12-12: such holds waited the 30 s rung plus a sentinel pass (40-60 s) for a cause that clears in about a second.
+    const row = (await h.runtime.store.getOperation(id))!;
+    expect(row.attempts.at(-1)!.nextAttemptAt! - sendEnded).toBeLessThanOrEqual(2_500);
+    expect(h.runtime.leaseRetryState()).toEqual({ step: 0 });
+    const line = warn.mock.calls.map(call => String(call[0])).find(l => l.includes('credential-capacity-unavailable (rate-window-full): held'));
+    expect(line).toContain(`held ${id} at the network boundary`);
+    expect(line).toContain('retried in about 2 s');
+    expect(line).not.toContain(h.token.split(':')[1]);
+    expect(line).not.toContain('-100123');
     expect(h.onSessionDeliveryHeld).toHaveBeenCalledOnce(); // today's live notice path, unchanged for the other causes
+    // The armed short retry, not a sentinel pass, sends the reply once the window has room again.
+    reserve.mockRestore();
+    await vi.waitFor(() => expect(h.network).toHaveBeenCalledOnce(), { timeout: 10_000, interval: 100 });
+    await vi.waitFor(() => expect(h.delivered).toHaveBeenCalledWith(expect.objectContaining({ operationId: id })), { timeout: 5_000, interval: 100 });
+    expect(h.network).toHaveBeenCalledOnce();
+  }, 30_000);
+  it('a capacity cause that does not clear on its own keeps the 30 s step, and is named in the log', async () => {
+    const h = await harness();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    vi.spyOn(h.runtime.service.options.capacity!, 'reserveExplained').mockResolvedValue({ grant: null, refusal: { cause: 'account-unknown', leaseFreshness: null } });
+    const sendStarted = Date.now();
+    await expect(h.send()).rejects.toMatchObject({ reason: 'credential-capacity-unavailable' });
+    const id = await h.operationId();
+    const row = (await h.runtime.store.getOperation(id))!;
+    expect(row.attempts.at(-1)!.nextAttemptAt! - sendStarted).toBeGreaterThanOrEqual(29_000);
+    expect(h.runtime.leaseRetryState()).toBeNull();
+    expect(warn.mock.calls.map(call => String(call[0])).find(l => l.includes('(account-unknown): held'))).toContain('retried in about 30 s');
+  });
+  it('an authority that cannot explain is logged as unexplained and keeps the 30 s step', async () => {
+    const h = await harness();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    vi.spyOn(h.runtime.service.options.capacity!, 'reserveExplained').mockResolvedValue({ grant: null, refusal: null as never });
+    await expect(h.send()).rejects.toMatchObject({ reason: 'credential-capacity-unavailable' });
+    expect(h.runtime.leaseRetryState()).toBeNull();
+    expect(warn.mock.calls.map(call => String(call[0])).find(l => l.includes('credential-capacity-unavailable (unexplained): held'))).toContain('retried in about 30 s');
   });
   it('is skipped by the recovery pass while the lease is away, then sent once when it returns, with the count closed', async () => {
     const h = await harness({ schedule: [60_000, 60_000, 60_000, 60_000] }); // the timer stays out of this test

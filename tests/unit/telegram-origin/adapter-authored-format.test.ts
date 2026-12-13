@@ -20,7 +20,7 @@ describe('direct adapter authored representation', () => {
     h.runtime.options.onRecoveredMessage = entry => adapter.logRecoveredOriginMessage(entry);
     const text = 'The *read* action needs **approval**. Keep `<b>literal</b>`.';
     const capacity = vi.spyOn(h.runtime.service.options.capacity!, 'reserveExplained')
-      .mockResolvedValue({ grant: null, refusal: { cause: 'rate-window-full', leaseFreshness: null } });
+      .mockResolvedValue({ grant: null, refusal: { cause: 'account-unknown', leaseFreshness: null } });
     const send = () => adapter.sendToTopic(42, text);
     await expect(mode === 'scoped-automation' ? h.runtime.service.runAsAutomation('telegram-server', send) : send())
       .rejects.toMatchObject({ reason: 'credential-capacity-unavailable' });
