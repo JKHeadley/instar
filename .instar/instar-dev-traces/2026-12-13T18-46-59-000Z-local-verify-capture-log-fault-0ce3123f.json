@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "local-verify-capture-log-fault",
+  "sessionId": "0ce3123f-99cf-46d3-a2b3-096e597d93c6",
+  "timestamp": "2026-12-13T18:46:59.000Z",
+  "artifactPath": "upgrades/side-effects/local-verify-capture-log-fault.md",
+  "artifactSha256": "f9dfb5f9b2f96084f09cf00aafb147e54c1013f5341944ea3859a8f3fbccd695",
+  "coveredFiles": [
+    "docs/specs/local-verify-capture-log-fault.eli16.md",
+    "src/localVerify/orchestrator.ts",
+    "tests/unit/localVerify/orchestrator.test.ts",
+    "upgrades/next/local-verify-capture-log-fault.md",
+    "upgrades/side-effects/local-verify-capture-log-fault.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "#3739 inventory item 9: a try/catch around one diagnostic log call in the two landed failure-evidence capture catches, plus two unit tests. No decision, retry, cleanup, policy, route, config, logger or migration change; a revert fully undoes it.",
+  "eli16Path": "docs/specs/local-verify-capture-log-fault.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/local-verify-capture-log-fault.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The change only absorbs a throw from one diagnostic log call; it starts, retries and writes nothing new."
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "local-verify-capture-log-fault",
+  "sessionId": "aee46efe-1857-43c0-ad12-fe28313d16fc",
+  "timestamp": "2026-12-13T18:50:28.990Z",
+  "artifactPath": "upgrades/side-effects/local-verify-capture-log-fault.md",
+  "artifactSha256": "f9dfb5f9b2f96084f09cf00aafb147e54c1013f5341944ea3859a8f3fbccd695",
+  "coveredFiles": [
+    "docs/specs/local-verify-capture-log-fault.eli16.md",
+    "src/localVerify/orchestrator.ts",
+    "tests/unit/localVerify/orchestrator.test.ts",
+    "upgrades/next/local-verify-capture-log-fault.md",
+    "upgrades/side-effects/local-verify-capture-log-fault.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Independent review of the local rebuild for screening. No deployment or merge.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Recording the diagnostic event starts no action and cannot retry the run. The change only guards a diagnostic logger that throws."
+  }
+}

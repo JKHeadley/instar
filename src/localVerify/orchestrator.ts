@@ -514,14 +514,18 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
   const observedFailures = new Map<string, FileFailure>();
   const failureEvidence = new FailureEvidence();
   const unitTranscripts: UnitProcessTranscript[] = [];
+  /** Diagnostic only: a logger that throws while recording a capture fault cannot replace the run's own verdict. */
+  const logCaptureFault = () => {
+    try { seams.log({ event: 'failure-evidence-capture-failed' }); } catch { /* The verdict is kept; this diagnostic is lost. */ }
+  };
   const captureFailures = (lane: LaneName, report: ParsedLaneReport) => {
     try { failureEvidence.capture(lane, report); }
-    catch { seams.log({ event: 'failure-evidence-capture-failed' }); }
+    catch { logCaptureFault(); }
   };
   /** Diagnostic only: a capture fault is logged and never changes the verdict. */
   const captureProcessExit = (step: string, r: { status: number | null; signal?: string | null; stdout: string; stderr: string }, reporterJson: string | null = null) => {
     try { failureEvidence.captureProcessExit({ step, status: r.status, signal: r.signal ?? null, stdout: r.stdout, stderr: r.stderr }, reporterJson); }
-    catch { seams.log({ event: 'failure-evidence-capture-failed' }); }
+    catch { logCaptureFault(); }
   };
   const detail: ObservationDetail = { incomplete: true, completedLanes: [], firstPartFiles: {}, failures: [], failuresTotal: 0 };
   let evidenceIncomplete = false;

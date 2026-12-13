@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "group-27-6034d117",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-13T19:08:25.000Z",
+  "artifactPath": "upgrades/side-effects/group-27-6034d117.md",
+  "sideEffectsPath": "upgrades/side-effects/group-27-6034d117.md",
+  "artifactSha256": "ba3a115de25e7217d79eca171c7f73d54e1e30949f6f521de7c45d95075003b8",
+  "coveredFiles": [
+    "src/localVerify/lineSteward/lineState.ts",
+    "src/localVerify/orchestrator.ts",
+    "tests/unit/line-steward-lead.test.ts",
+    "tests/unit/localVerify/orchestrator.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Group 27 tree stacked on Group 26's head 6034d117: one separately reviewed verifier change; trace covers both groups' paths against main 2329b594.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "carried from both groups. Group 27, local-verify-capture-log-fault: recording the diagnostic event starts no action and cannot retry the run; it only guards a diagnostic logger that throws. Group 26, permanent-failure-clears-ack: clearing an acknowledgement on a permanent repair failure starts no action; a fresh acknowledgement still restarts repair."
+  }
+}
