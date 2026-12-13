@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "graph-framing-error-split",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-12T22:55:36.000Z",
+  "artifactPath": "upgrades/side-effects/graph-framing-error-split.md",
+  "sideEffectsPath": "upgrades/side-effects/graph-framing-error-split.md",
+  "artifactSha256": "98b9b477d47f819dbc627027dd94d07242297cf68ee639972c19e506834cef95",
+  "coveredFiles": [
+    "src/server/ConversationGraphDefault.ts",
+    "tests/unit/conversation-graph-default-report-throttle.test.ts",
+    "upgrades/next/graph-framing-error-split.md",
+    "upgrades/side-effects/graph-framing-error-split.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "One lumped throw split into three fixed-code throws at the same point; no behavior change.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "novel",
+    "closure": "n/a",
+    "reason": "a one-shot diagnostic change: one throw becomes three fixed-code throws at the same point; no loop, no self-triggered action"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "alignment-map-rows-101-111",
+  "sessionId": "4dc59c53-b882-4c8d-97e7-d81526c2e82f",
+  "timestamp": "2026-12-12T23:09:36.000Z",
+  "artifactPath": "upgrades/side-effects/alignment-map-rows-101-111.md",
+  "artifactSha256": "860650b04e1918a8fde496591f8e1d33395f732ba4d15808e198ac15471d990b",
+  "sideEffectsPath": "upgrades/side-effects/alignment-map-rows-101-111.md",
+  "eli16Path": "upgrades/eli16/alignment-map-rows-101-111.md",
+  "coveredFiles": [
+    "docs/constitution-alignment-map.md",
+    "upgrades/eli16/alignment-map-rows-101-111.md",
+    "upgrades/side-effects/alignment-map-rows-101-111.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One working document only; no behaviour changes. Adds the eleven alignment-map rows the registry's articles lacked, corrects four summary lines to what the registry and the map hold on main, and removes three private conversation numbers. One independent reader checked the whole map and every count against the sources and concurred with no fix required; the author then added one clause naming row 108 in a summary sentence and assembled the commit.",
+  "secondPass": true,
+  "reviewerConcurred": true
+}

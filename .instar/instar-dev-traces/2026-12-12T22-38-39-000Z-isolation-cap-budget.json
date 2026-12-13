@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "isolation-cap-budget",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-12T22:38:39.000Z",
+  "artifactPath": "upgrades/side-effects/isolation-cap-budget.md",
+  "sideEffectsPath": "upgrades/side-effects/isolation-cap-budget.md",
+  "artifactSha256": "03011650cfde1bf06d8a28143699e80be28329d5a746760c88adebf972b23a5e",
+  "coveredFiles": [
+    "src/localVerify/policy.ts",
+    "tests/unit/localVerify/firstPartFlow.test.ts",
+    "tests/unit/localVerify/orchestrator.test.ts",
+    "upgrades/next/isolation-cap-budget.md",
+    "upgrades/side-effects/isolation-cap-budget.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Local Verify per-lane isolation retry cap raised to the whole-verify budget; retries stay bounded by that budget.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "closed",
+    "reason": "retries stay bounded by isolationRerunBudget (6 per verify)"
+  }
+}

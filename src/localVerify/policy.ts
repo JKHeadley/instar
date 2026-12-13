@@ -55,8 +55,12 @@ export const LOCAL_VERIFY_LIMITS = Object.freeze({
    * `isolationRerunImportRelatedPasses` times for an import-related file whose failed tests
    * `main` has shown flaky (spec local-verify-import-related-rerun.md). More than N failed
    * files is a real break (no re-run). The cap across a whole verify is `isolationRerunBudget`.
+   * N equals that budget (was 3): one shared cause, such as a loaded machine, hits several files
+   * at once, and a cap of 3 refused exactly that case (Studio main a53ed93f, 12 Dec 2026: five
+   * integration files, none re-run; Chief 12:02). A real break still fails, because a file clears
+   * only by passing alone, and the whole-verify budget still bounds the cost.
    */
-  isolationRerunMaxFiles: 3,
+  isolationRerunMaxFiles: 6,
   /**
    * The alone re-run budget shared by every lane of one verify. It counts FILES: a named retry
    * of one file costs 1 however many of its tests failed. Was 3, shared with the per-lane cap

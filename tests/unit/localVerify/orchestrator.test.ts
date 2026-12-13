@@ -1486,9 +1486,9 @@ describe('runVerify — isolation re-run of failed files (evidence-per-run known
     expect(r.failures).toEqual([expect.objectContaining({ file: 'tests/unit/x.test.ts', message: expect.stringContaining('boom'), rerunMessage: expect.stringContaining('boom again') })]);
     expect(r.record.flakyRetried?.map((x) => x.file)).toEqual(['tests/unit/y.test.ts']);
   });
-  it('four failed files: a real break, no re-run', async () => {
-    const four = Object.fromEntries(['p', 'q', 'r', 's'].map((n) => [`tests/unit/${n}.test.ts`, ['failed']]));
-    const f = fake({ laneFiles: { unit: { 'tests/unit/a.test.ts': ['passed'], ...four } } });
+  it('more failed files than the per-lane cap: a real break, no re-run', async () => {
+    const over = Object.fromEntries(Array.from({ length: LOCAL_VERIFY_LIMITS.isolationRerunMaxFiles + 1 }, (_, k) => [`tests/unit/f${k}.test.ts`, ['failed']]));
+    const f = fake({ laneFiles: { unit: { 'tests/unit/a.test.ts': ['passed'], ...over } } });
     const r = await runVerify(input(), f.seams);
     expect(r.kind === 'record' && r.record.outcome).toBe('failure');
     if (r.kind === 'record') expect(r.record.failedFiles).toBeUndefined();

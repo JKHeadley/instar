@@ -1,0 +1,75 @@
+{
+  "ts": "2026-12-12T22:58:55.045Z",
+  "slug": "isolation-cap-budget",
+  "headCommit": "5d0d5fc249584b088d232df0fe8e884ddc6c52e1",
+  "suggestedTier": 1,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 6,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/policy.ts"
+    ],
+    "addedLines": 5,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "closed",
+    "reason": "retries stay bounded by isolationRerunBudget (6 per verify)"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Local Verify per-lane isolation retry cap raised to the whole-verify budget; retries stay bounded by that budget.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-12T22-38-39-000Z-isolation-cap-budget.json",
+      "hash": "030ba50907f8b89c31a0214da04e432c66581ce2",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/isolation-cap-budget.md",
+      "hash": "0d4319e59ca704b64ef923a56be5f09c1cb0017a",
+      "stagedHash": "0d4319e59ca704b64ef923a56be5f09c1cb0017a"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 48
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 45
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 687
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/policy.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "c9ab614fde97d06dad8193d4384e526afb37e92b",
+        "stagedBlob": "7a624bae75d3255b0c58f6ff5b7f7374de49125c"
+      }
+    ]
+  }
+}

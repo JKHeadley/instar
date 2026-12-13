@@ -759,12 +759,12 @@ describe('merge line hand-off (CMT-980): tick({ handoff })', () => {
     expect(stored.episodes[100]).toMatchObject({ lastOutcome: 'refused:needs-independent-review' }); // and survived the waiter's save
   }, 8000);
 
-  it('a refused merge answers its outcome and the hand-off does not retry', async () => {
+  it.each(['refused:approval-required', 'refused:constitution-counterpart'] as const)('returns %s without retrying', async (outcome) => {
     const h = harness(two());
-    h.deps.runner.run = async (a) => { h.runCalls.push(a); return { outcome: 'refused:approval-required', confirmedMerged: false }; };
+    h.deps.runner.run = async (a) => { h.runCalls.push(a); return { outcome, confirmedMerged: false }; };
     const w = new GreenPrAutoMerger(h.deps, cfg);
     w.attachLocalVerify(hook({ records: both }).lv);
-    expect(await w.tick({ handoff: { pr: 100, head: 'sha100' } })).toEqual({ acted: false, reason: 'refused:approval-required' });
+    expect(await w.tick({ handoff: { pr: 100, head: 'sha100' } })).toEqual({ acted: false, reason: outcome });
     expect(h.runCalls).toHaveLength(1);
   });
 
@@ -773,7 +773,7 @@ describe('merge line hand-off (CMT-980): tick({ handoff })', () => {
     h.deps.codeOwnedPaths = async (p) => (p.number === 100 ? { touches: true, files: ['docs/STANDARDS-REGISTRY.md'], unverifiable: false } : { touches: false, files: [], unverifiable: false });
     const w = new GreenPrAutoMerger(h.deps, cfg);
     w.attachLocalVerify(hook({ records: both }).lv);
-    expect(await w.tick({ handoff: { pr: 100, head: 'sha100' } })).toEqual({ acted: false, reason: 'handoff-not-eligible:waiting' });
+    expect(await w.tick({ handoff: { pr: 100, head: 'sha100' } })).toEqual({ acted: false, reason: 'handoff-not-eligible:code-owner-review' });
     expect(h.runCalls).toHaveLength(0);
     expect(h.audits.some((a) => a.event === 'waiting' && a.class === 'code-owner-review' && a.pr === 100)).toBe(true);
   });
