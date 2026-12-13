@@ -351,7 +351,7 @@ export async function addSlack(): Promise<void> {
     const relayProblems = [...relay.errors, ...relay.degraded];
     if (relayProblems.length > 0) {
       console.log(pc.yellow(`  The Slack reply script could not be installed: ${relayProblems.join('; ')}`));
-      console.log(pc.yellow('  The agent will not answer in Slack until it is. Run instar migrate to retry.'));
+      console.log(pc.yellow('  The agent will not answer in Slack until it is. Run instar migrate --now to retry.'));
     }
 
     console.log();

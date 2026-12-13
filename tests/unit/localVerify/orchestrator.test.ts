@@ -49,10 +49,10 @@ const PKG = JSON.stringify({
 });
 const UNIT_SRC = `import { it } from 'vitest'; it('a', () => {});`;
 
-function vitestReport(rel: string, statuses: string[], msg = 'boom'): string {
+function vitestReport(rel: string, statuses: readonly string[], msg = 'boom'): string {
   return vitestReportMany({ [rel]: statuses }, msg);
 }
-function vitestReportMany(byFile: Record<string, string[]>, msg = 'boom'): string {
+function vitestReportMany(byFile: Record<string, readonly string[]>, msg = 'boom'): string {
   return JSON.stringify({
     testResults: Object.entries(byFile).map(([rel, statuses]) => ({
       name: path.join(P.runDir, rel), status: statuses.includes('failed') ? 'failed' : 'passed', message: '',
@@ -94,7 +94,7 @@ interface FakeOpts {
   /** fix-classification §4: answer the switched-off evaluation (head = run worktree, main = main's tree); 'throw' evaluates with a failing exit. */
   universe?: { head: string[] | 'fail'; main: string[] | 'fail' };
   lintStatus?: number;
-  laneStatuses?: Partial<Record<'unit' | 'integration' | 'e2e', string[]>>;
+  laneStatuses?: Partial<Record<'unit' | 'integration' | 'e2e', readonly string[]>>;
   porcelain?: string;
   diff?: string;
   /** rev:path → text; a missing key makes `show` fail. */
@@ -1172,6 +1172,7 @@ describe('runVerify — e2e shards', () => {
     f.seams.holdSuiteSlot = async () => 'busy';
     const r = await runVerify(input(), f.seams);
     expect(r).toMatchObject({ kind: 'requeue', reason: 'foreign-suite-at-start' });
+    if (r.kind !== 'requeue') throw new Error(`expected a requeue, got ${r.kind}`);
     expect(r.overlaps).toHaveLength(1);
   });
 });
@@ -1428,7 +1429,7 @@ describe('runVerify — task-update RPC timeout in the complete unit lane', () =
     initialStatuses?: string[]; initialFile?: string; incompleteSummary?: boolean;
     retryStatuses?: string[]; omitRetryErrors?: boolean; unitParts?: number;
   } = {}) => {
-    const unitFiles = options.unitParts ? { 'tests/unit/a.test.ts': ['passed'], 'tests/unit/z.test.ts': ['passed'] } : null;
+    const unitFiles: Record<string, string[]> | null = options.unitParts ? { 'tests/unit/a.test.ts': ['passed'], 'tests/unit/z.test.ts': ['passed'] } : null;
     const f = fake(unitFiles ? { laneFiles: { unit: unitFiles } } : {});
     const exec = f.seams.exec;
     f.seams.exec = async (command, args, env) => {

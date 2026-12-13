@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "orchestrator-test-types",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-13T20:16:42.000Z",
+  "artifactPath": "upgrades/side-effects/orchestrator-test-types.md",
+  "sideEffectsPath": "upgrades/side-effects/orchestrator-test-types.md",
+  "artifactSha256": "a6e0f4ed2e93074fe1cf886315c18d5abb442c759dd8555755b290c073e73424",
+  "coveredFiles": [
+    "tests/unit/localVerify/orchestrator.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test only: three type corrections in one test file; no assertion and no shipped file changes.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "test types only; no src change and no self-triggered action."
+  }
+}

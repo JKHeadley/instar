@@ -11,6 +11,7 @@
  *            writes an unhandled-error count of 1 and exits 1 with native stderr.
  * - 'crash': every file passes, but the e2e process exits 1 with native stderr and an
  *            unhandled-error count of 1 (a worker that died after its file passed).
+ * - 'crash-without-reporter': the same e2e exit, with no error report for the failed process.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -24,7 +25,7 @@ const COMMIT = 'd'.repeat(40);
 const TESTS = ['tests/unit/a.test.ts', 'tests/integration/b.test.ts', 'tests/e2e/c.test.ts'];
 const PKG = JSON.stringify({ name: 'owned-verifier-fixture', scripts: {}, devDependencies: { vitest: '^2.1.9' } });
 
-export type DiagnosticsMode = 'pass' | 'suite' | 'crash';
+export type DiagnosticsMode = 'pass' | 'suite' | 'crash' | 'crash-without-reporter';
 /** Native child output that must survive into the private evidence and never reach logs or routes. */
 export const NATIVE_STDERR = 'NativeFixtureError: detailed failure survived child exit';
 export const SUITE_MESSAGE = 'HookInitializationError: owned native fixture stalled';
@@ -39,14 +40,15 @@ export function verificationDiagnosticsFixture(home: string, mode: DiagnosticsMo
   fs.writeFileSync(script, `import fs from 'node:fs';
 const [output, lane, name, mode, empty] = process.argv.slice(2);
 const suite = mode === 'suite' && lane === 'unit' && empty !== 'yes';
-const crash = mode === 'crash' && lane === 'e2e' && empty !== 'yes';
+const crash = (mode === 'crash' || mode === 'crash-without-reporter') && lane === 'e2e' && empty !== 'yes';
 const testResults = empty === 'yes' ? [] : [{ name, status: suite ? 'failed' : 'passed',
   message: suite ? ${JSON.stringify(SUITE_MESSAGE)} : '',
   failureMessage: suite ? ${JSON.stringify(SUITE_MESSAGE)} : undefined,
   assertionResults: suite ? [] : [{ status: 'passed', fullName: 'owned case', title: 'owned case', ancestorTitles: [] }] }];
 fs.writeFileSync(output, JSON.stringify({ testResults }));
 const bad = suite || crash;
-if (process.env.LOCAL_VERIFY_UNHANDLED_ERRORS_FILE) fs.writeFileSync(process.env.LOCAL_VERIFY_UNHANDLED_ERRORS_FILE,
+const omitReporter = crash && mode === 'crash-without-reporter';
+if (!omitReporter && process.env.LOCAL_VERIFY_UNHANDLED_ERRORS_FILE) fs.writeFileSync(process.env.LOCAL_VERIFY_UNHANDLED_ERRORS_FILE,
   JSON.stringify({ v: 1, unhandledErrors: bad ? 1 : 0, messages: bad ? [${JSON.stringify(UNHANDLED_MESSAGE)}] : [] }));
 if (bad) { console.error(${JSON.stringify(NATIVE_STDERR)}); process.exitCode = 1; }
 `);

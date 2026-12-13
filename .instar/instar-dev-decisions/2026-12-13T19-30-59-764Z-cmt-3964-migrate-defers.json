@@ -1,0 +1,122 @@
+{
+  "ts": "2026-12-13T19:30:59.764Z",
+  "slug": "cmt-3964-migrate-defers",
+  "headCommit": "2329b594c5cbb85aa0713fd0df69174cdaad34ae",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "migration / fleet-rollout surface: src/commands/postUpdateMigrateCommand.ts touches migrate*() migration family"
+  ],
+  "belowFloor": true,
+  "files": 5,
+  "loc": 157,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/install-cli-entry.mjs",
+      "src/cli.ts",
+      "src/cliEntry.ts",
+      "src/commands/postUpdateMigrateCommand.ts",
+      "src/commands/slack-cli.ts"
+    ],
+    "addedLines": 153,
+    "deletedLines": 4
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Small update-path correction: the plain post-update migrate is answered by a tiny import-free entry and defers to the existing startup migration; non-author CONCUR from Identity on the exact diff.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-13T19-30-23-932Z-cmt-3964-migrate-defers-27376445.json",
+      "hash": "644999a0b304d4fadee9e5fb5a5cd65c5b417d37",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/cmt-3964-migrate-defers.md",
+      "hash": "1e3cda05b0e82b5e20c993e70ecb4c53892bac26",
+      "stagedHash": "1e3cda05b0e82b5e20c993e70ecb4c53892bac26"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 303
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 461
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 169
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 110
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 37
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 482
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 173
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 28
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 109
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/install-cli-entry.mjs",
+        "added": 41,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "33745b563e9d43ac8f3798d3542814ff6639947c"
+      },
+      {
+        "path": "src/cli.ts",
+        "added": 16,
+        "deleted": 3,
+        "baseBlob": "4deb60b2a9b3638ef61d6e0ee37786a449c1c88f",
+        "stagedBlob": "43a64ccbaa7b646772847c7f9591721b5eca967a"
+      },
+      {
+        "path": "src/cliEntry.ts",
+        "added": 17,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "e17f99b4eef32af1ab98595d700f11849ca9a7d9"
+      },
+      {
+        "path": "src/commands/postUpdateMigrateCommand.ts",
+        "added": 78,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "17b663d4c7f5186b544b0b084d2ca9ff57cbef49"
+      },
+      {
+        "path": "src/commands/slack-cli.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "cedf5510e79d43e9987ea7fb77a8c4dd44ba4d8b",
+        "stagedBlob": "c3092369fb3066b2ebd98ede8248940c9a2d8de8"
+      }
+    ]
+  }
+}

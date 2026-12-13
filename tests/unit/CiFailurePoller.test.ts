@@ -11,7 +11,7 @@ import path from 'node:path';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { FailureLedger } from '../../src/monitoring/FailureLedger.js';
 import {
-  CiFailurePoller, ciCategoryFromName, currentFailures, scrubSecrets, resolveGitHubTokenOffThread,
+  CiFailurePoller, ciCategoryFromName, currentFailures, parseCiRecord, scrubSecrets, resolveGitHubTokenOffThread,
 } from '../../src/monitoring/CiFailurePoller.js';
 
 function ghJson(runs: unknown[]): () => string {
@@ -360,5 +360,300 @@ describe('resolveGitHubTokenOffThread (default async token reader)', () => {
     await expect(resolveGitHubTokenOffThread('/agent/state', failing)).resolves.toBeNull();
     const empty = ((_f: string, _a: string[], _o: never, cb: (err: Error | null, out: string, errOut: string) => void) => cb(null, '  ', '')) as never;
     await expect(resolveGitHubTokenOffThread('/agent/state', empty)).resolves.toBeNull();
+  });
+});
+
+describe('CiFailurePoller self-closing refusals (a later pass of the same check on the same PR)', () => {
+  let ledger: FailureLedger;
+  beforeEach(() => { ledger = new FailureLedger({ dbPath: ':memory:', machineId: 'tb' }); });
+  afterEach(() => ledger.close());
+
+  const SHA_A = 'a'.repeat(40); // the refused commit
+  const SHA_B = 'b'.repeat(40); // a later commit
+
+  function run(over: Record<string, unknown>) {
+    return { name: 'Unit Tests', headBranch: 'feat/x', event: 'pull_request', createdAt: '2026-01-01T00:00:00Z', ...over };
+  }
+
+  /**
+   * A gh fake that answers by argument shape: the tick's window list, a
+   * branch-scoped list, and the "pull requests for a commit" read.
+   */
+  function fakeGh(state: {
+    window: unknown[];
+    branch?: Record<string, unknown[]>;
+    pulls?: Record<string, unknown[]>;
+  }) {
+    const calls: string[][] = [];
+    const runGh = (args: string[]): string => {
+      calls.push(args);
+      if (args[0] === 'api') {
+        const sha = args[1].split('/commits/')[1].split('/')[0];
+        return JSON.stringify(state.pulls?.[sha] ?? []);
+      }
+      const b = args.indexOf('--branch');
+      if (b >= 0) return JSON.stringify(state.branch?.[args[b + 1]] ?? []);
+      return JSON.stringify(state.window);
+    };
+    return { calls, runGh, state };
+  }
+
+  function poller(gh: { runGh: (args: string[]) => string }, over: Record<string, unknown> = {}) {
+    return new CiFailurePoller({
+      ledger,
+      resolveByMergeCommit: () => undefined,
+      resolveRepo: () => 'JKHeadley/instar',
+      runGh: gh.runGh,
+      onError: () => {},
+      ...over,
+    });
+  }
+
+  const ciRecords = () => ledger.list({ source: 'ci' });
+
+  it('reads the check, run id, branch, commit and event back out of a record', async () => {
+    const gh = fakeGh({ window: [run({ headSha: SHA_A, conclusion: 'failure', databaseId: 10 })] });
+    expect(await poller(gh).tick()).toBe(1);
+    expect(parseCiRecord(ciRecords()[0])).toEqual({
+      check: 'Unit Tests', runId: 10, branch: 'feat/x', sha: SHA_A, event: 'pull_request',
+    });
+    // A record with no branch (the '?' placeholder) is not readable and is never closed.
+    expect(parseCiRecord({ detail: { redacted: 'Unit Tests: failure', full: `run 1 on ? (${SHA_A}) — failure` }, causeCommitOid: SHA_A })).toBeNull();
+  });
+
+  it('refusal then a pass on the same PR closes the record with the note', async () => {
+    const gh = fakeGh({
+      window: [run({ headSha: SHA_A, conclusion: 'failure', databaseId: 10 })],
+      pulls: { [SHA_A]: [{ number: 7, merge_commit_sha: 'f'.repeat(40) }], [SHA_B]: [{ number: 7, merge_commit_sha: 'f'.repeat(40) }] },
+    });
+    const p = poller(gh);
+    expect(await p.tick()).toBe(1);
+    expect(p.lastClosed).toBe(0); // a record is never judged in the tick that opened it
+    gh.state.window = [run({ headSha: SHA_B, conclusion: 'success', databaseId: 11, createdAt: '2026-01-01T01:00:00Z' })];
+    expect(await p.tick()).toBe(0);
+    expect(p.lastClosed).toBe(1);
+    const rec = ciRecords()[0];
+    expect(rec.status).toBe('resolved');
+    expect(rec.detail.redacted).toBe('Unit Tests: failure; passed on a later run bbbbbbb');
+    expect(rec.detail.full).toContain('passed on a later run bbbbbbb');
+    // Idempotent: nothing left open, so a further tick spends no extra gh call.
+    const before = gh.calls.length;
+    await p.tick();
+    expect(gh.calls.length).toBe(before + 1);
+    expect(ciRecords()[0].version).toBe(rec.version);
+  });
+
+  it('finds a pass that has left the window with one branch-scoped read', async () => {
+    const gh = fakeGh({
+      window: [run({ headSha: SHA_A, conclusion: 'failure', databaseId: 10 })],
+      branch: { 'feat/x': [run({ headSha: SHA_B, conclusion: 'success', databaseId: 11 })] },
+      pulls: { [SHA_A]: [{ number: 7 }], [SHA_B]: [{ number: 7 }] },
+    });
+    const p = poller(gh);
+    await p.tick();
+    gh.state.window = [];
+    await p.tick();
+    expect(ciRecords()[0].status).toBe('resolved');
+    expect(gh.calls.some((a) => a.includes('--branch') && a[a.indexOf('--branch') + 1] === 'feat/x')).toBe(true);
+  });
+
+  it('a re-run of the same commit that passes closes it (one PR read)', async () => {
+    const gh = fakeGh({
+      window: [run({ headSha: SHA_A, conclusion: 'failure', databaseId: 10 })],
+      pulls: { [SHA_A]: [{ number: 7 }] },
+    });
+    const p = poller(gh);
+    await p.tick();
+    gh.state.window = [run({ headSha: SHA_A, conclusion: 'success', databaseId: 12, createdAt: '2026-01-01T02:00:00Z' })];
+    await p.tick();
+    expect(ciRecords()[0].status).toBe('resolved');
+    expect(gh.calls.filter((a) => a[0] === 'api')).toHaveLength(1);
+  });
+
+  it('refusal then another refusal stays open', async () => {
+    const gh = fakeGh({
+      window: [run({ headSha: SHA_A, conclusion: 'failure', databaseId: 10 })],
+      branch: { 'feat/x': [run({ headSha: SHA_B, conclusion: 'failure', databaseId: 11 })] },
+      pulls: { [SHA_A]: [{ number: 7 }], [SHA_B]: [{ number: 7 }] },
+    });
+    const p = poller(gh);
+    await p.tick();
+    gh.state.window = [run({ headSha: SHA_B, conclusion: 'failure', databaseId: 11, createdAt: '2026-01-01T01:00:00Z' })];
+    await p.tick();
+    expect(p.lastClosed).toBe(0);
+    expect(ledger.get(ciRecords().find((r) => r.causeCommitOid === SHA_A)!.id)!.status).toBe('open');
+  });
+
+  it('an EARLIER pass of the same check does not close it', async () => {
+    const earlier = run({ headSha: SHA_B, conclusion: 'success', databaseId: 9 });
+    const gh = fakeGh({
+      window: [run({ headSha: SHA_A, conclusion: 'failure', databaseId: 10, createdAt: '2026-01-01T01:00:00Z' })],
+      branch: { 'feat/x': [earlier] },
+      pulls: { [SHA_A]: [{ number: 7 }], [SHA_B]: [{ number: 7 }] },
+    });
+    const p = poller(gh);
+    await p.tick();
+    gh.state.window = [earlier];
+    await p.tick();
+    expect(ciRecords()[0].status).toBe('open');
+  });
+
+  it('a pass on a DIFFERENT pull request (same branch name, another fork) does not close it', async () => {
+    const gh = fakeGh({
+      window: [run({ headSha: SHA_A, conclusion: 'failure', databaseId: 10 })],
+      pulls: { [SHA_A]: [{ number: 7 }], [SHA_B]: [{ number: 8 }] },
+    });
+    const p = poller(gh);
+    await p.tick();
+    gh.state.window = [run({ headSha: SHA_B, conclusion: 'success', databaseId: 11 })];
+    await p.tick();
+    expect(ciRecords()[0].status).toBe('open');
+  });
+
+  it('a pass of a DIFFERENT check on the same PR does not close it', async () => {
+    const gh = fakeGh({
+      window: [run({ headSha: SHA_A, conclusion: 'failure', databaseId: 10 })],
+      pulls: { [SHA_A]: [{ number: 7 }], [SHA_B]: [{ number: 7 }] },
+    });
+    const p = poller(gh);
+    await p.tick();
+    const other = run({ name: 'Build', headSha: SHA_B, conclusion: 'success', databaseId: 11 });
+    gh.state.window = [other];
+    gh.state.branch = { 'feat/x': [other] };
+    await p.tick();
+    expect(ciRecords()[0].status).toBe('open');
+    expect(gh.calls.filter((a) => a[0] === 'api')).toHaveLength(0); // no pass → no PR read
+  });
+
+  it('a push failure on main never closes, and costs no extra gh call', async () => {
+    const gh = fakeGh({
+      window: [run({ headSha: SHA_A, conclusion: 'failure', databaseId: 10, headBranch: 'main', event: 'push' })],
+      pulls: { [SHA_A]: [{ number: 7 }], [SHA_B]: [{ number: 7 }] },
+    });
+    const p = poller(gh);
+    await p.tick();
+    gh.state.window = [
+      run({ headSha: SHA_B, conclusion: 'success', databaseId: 11, headBranch: 'main', event: 'push' }),
+      run({ headSha: SHA_B, conclusion: 'success', databaseId: 12, headBranch: 'main' }),
+    ];
+    await p.tick();
+    expect(ciRecords()[0].status).toBe('open');
+    expect(gh.calls).toHaveLength(2); // only the two window lists
+  });
+
+  it('a record filed from a push run on a work branch never closes', async () => {
+    const gh = fakeGh({
+      window: [run({ headSha: SHA_A, conclusion: 'failure', databaseId: 10, event: 'push' })],
+      pulls: { [SHA_A]: [{ number: 7 }], [SHA_B]: [{ number: 7 }] },
+    });
+    const p = poller(gh);
+    await p.tick();
+    gh.state.window = [run({ headSha: SHA_B, conclusion: 'success', databaseId: 11 })];
+    await p.tick();
+    expect(ciRecords()[0].status).toBe('open');
+  });
+
+  it('an older record with no event whose commit is a merge commit on main never closes', async () => {
+    // Written the way records were before the event was kept.
+    const rec = ledger.open({
+      source: 'ci', severity: 'medium', category: 'test-failure', summary: 'CI Unit Tests failure',
+      detail: { redacted: 'Unit Tests: failure', full: `run 10 on feat/x (${SHA_A}) — failure` },
+      causeCommitOid: SHA_A, filedBy: 'source:ci', attribution: 'inferred',
+    })!;
+    const gh = fakeGh({
+      window: [run({ headSha: SHA_B, conclusion: 'success', databaseId: 11 })],
+      pulls: { [SHA_A]: [{ number: 7, merge_commit_sha: SHA_A }], [SHA_B]: [{ number: 7, merge_commit_sha: SHA_A }] },
+    });
+    const p = poller(gh);
+    await p.tick();
+    expect(ledger.get(rec.id)!.status).toBe('open');
+    // The same older record on a real PR commit does close: the intended correction.
+    gh.state.pulls = { [SHA_A]: [{ number: 7, merge_commit_sha: 'f'.repeat(40) }], [SHA_B]: [{ number: 7 }] };
+    await p.tick();
+    expect(ledger.get(rec.id)!.status).toBe('resolved');
+  });
+
+  it('a stale ifMatch loses cleanly and the retry closes the record', async () => {
+    const gh = fakeGh({
+      window: [run({ headSha: SHA_A, conclusion: 'failure', databaseId: 10 })],
+      pulls: { [SHA_A]: [{ number: 7 }], [SHA_B]: [{ number: 7 }] },
+    });
+    const p = poller(gh);
+    await p.tick();
+    const id = ciRecords()[0].id;
+    const realUpdate = ledger.update.bind(ledger);
+    let updates = 0;
+    const results: boolean[] = [];
+    ledger.update = ((rid: string, patch: never, ifMatch: number) => {
+      updates += 1;
+      // Before the poller's first write, another writer moves the version on.
+      if (updates === 1) expect(realUpdate(rid, { provenance: 'claimed' }, ifMatch).ok).toBe(true);
+      const res = realUpdate(rid, patch, ifMatch);
+      results.push(res.ok);
+      return res;
+    }) as typeof ledger.update;
+    gh.state.window = [run({ headSha: SHA_B, conclusion: 'success', databaseId: 11 })];
+    await p.tick();
+    expect(results).toEqual([false, true]); // the stale write lost; the re-read write won
+    const rec = ledger.get(id)!;
+    expect(rec.status).toBe('resolved');
+    expect(rec.provenance).toBe('claimed'); // the other writer's change survived
+  });
+
+  it('a write that keeps losing stops at the bound and leaves the record open', async () => {
+    const gh = fakeGh({
+      window: [run({ headSha: SHA_A, conclusion: 'failure', databaseId: 10 })],
+      pulls: { [SHA_A]: [{ number: 7 }], [SHA_B]: [{ number: 7 }] },
+    });
+    const p = poller(gh);
+    await p.tick();
+    const id = ciRecords()[0].id;
+    let updates = 0;
+    ledger.update = (() => { updates += 1; return { ok: false as const, conflict: true as const }; }) as typeof ledger.update;
+    gh.state.window = [run({ headSha: SHA_B, conclusion: 'success', databaseId: 11 })];
+    await expect(p.tick()).resolves.toBe(0);
+    expect(updates).toBe(3);
+    expect(p.lastClosed).toBe(0);
+    expect(ledger.get(id)!.status).toBe('open');
+  });
+
+  it('the gh-call budget bounds a tick and the next tick carries on where it stopped', async () => {
+    const shas = ['1', '2', '3'].map((d) => d.repeat(40));
+    const window = shas.map((s, i) => run({ headSha: s, conclusion: 'failure', databaseId: 10 + i, headBranch: `feat/${i}`, createdAt: `2026-01-01T00:0${i}:00Z` }));
+    const branch: Record<string, unknown[]> = {};
+    const pulls: Record<string, unknown[]> = { [SHA_B]: [] };
+    shas.forEach((s, i) => {
+      branch[`feat/${i}`] = [run({ headSha: s, conclusion: 'success', databaseId: 20 + i, headBranch: `feat/${i}` })];
+      pulls[s] = [{ number: 100 + i }];
+    });
+    const gh = fakeGh({ window, branch, pulls });
+    const p = poller(gh, { maxCloseLookupsPerTick: 2 }); // one record costs two calls
+    expect(await p.tick()).toBe(3);
+    gh.state.window = [];
+    for (let i = 0; i < 3; i++) {
+      const before = gh.calls.length;
+      await p.tick();
+      expect(gh.calls.length - before).toBeLessThanOrEqual(3); // the window list + the budget
+    }
+    expect(ciRecords().every((r) => r.status === 'resolved')).toBe(true);
+  });
+
+  it('a failed PR read leaves the record open and does not stop filing', async () => {
+    const gh = fakeGh({ window: [run({ headSha: SHA_A, conclusion: 'failure', databaseId: 10 })] });
+    const errors: unknown[] = [];
+    const p = poller({
+      runGh: (args: string[]) => {
+        if (args[0] === 'api') throw new Error('gh exited 1');
+        return gh.runGh(args);
+      },
+    }, { onError: (e: unknown) => errors.push(e) });
+    await p.tick();
+    gh.state.window = [
+      run({ headSha: SHA_B, conclusion: 'success', databaseId: 11 }),
+      run({ headSha: 'c'.repeat(40), conclusion: 'failure', databaseId: 12, headBranch: 'feat/y', name: 'Build' }),
+    ];
+    expect(await p.tick()).toBe(1); // the new failure is still filed
+    expect(errors).toHaveLength(1);
+    expect(ledger.list({ source: 'ci', status: 'open' })).toHaveLength(2);
   });
 });

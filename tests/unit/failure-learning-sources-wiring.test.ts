@@ -112,6 +112,40 @@ describe('Failure-Learning sources: constructed iff flag set', () => {
   });
 });
 
+describe('Failure-Learning landed-fix recorder: on with the ledger, off by its switch', () => {
+  it('failure learning on, switch absent → LandedFixRecorder constructed with start() and stop()', () => {
+    const srv = makeServer(baseConfig({ ci: false, revert: false, regression: false, degradation: [] }));
+    const rec = getPrivate<{ start: unknown; stop: unknown; tick: unknown } | null>(srv, 'landedFixRecorder');
+    expect(rec, 'LandedFixRecorder should be constructed wherever the failure ledger is on').not.toBeNull();
+    expect(typeof rec?.start).toBe('function');
+    expect(typeof rec?.stop).toBe('function');
+    expect(typeof rec?.tick).toBe('function');
+  });
+
+  it('the constructed recorder holds the real ledger, not a stand-in', () => {
+    const srv = makeServer(baseConfig({ ci: false, revert: false, regression: false, degradation: [] }));
+    const rec = getPrivate<Record<string, unknown> | null>(srv, 'landedFixRecorder');
+    const ledger = getPrivate<unknown>(srv, 'failureLedger');
+    expect(ledger).not.toBeNull();
+    expect(rec?.ledger).toBe(ledger);
+    expect(rec?.cwd).toBe(projectDir);
+  });
+
+  it('sources.landedFix: false → not constructed, ledger still on', () => {
+    const srv = makeServer(baseConfig({ ci: false, revert: false, regression: false, degradation: [], landedFix: false }));
+    expect(getPrivate<unknown>(srv, 'landedFixRecorder')).toBeNull();
+    expect(getPrivate<unknown>(srv, 'failureLedger')).not.toBeNull();
+  });
+
+  it('failureLearning.enabled: false → not constructed', () => {
+    const cfg = baseConfig({ ci: false, revert: false, regression: false, degradation: [], landedFix: true });
+    cfg.monitoring.failureLearning.enabled = false;
+    const srv = makeServer(cfg);
+    expect(getPrivate<unknown>(srv, 'failureLedger')).toBeNull();
+    expect(getPrivate<unknown>(srv, 'landedFixRecorder')).toBeNull();
+  });
+});
+
 describe('Unimplemented sources: loud warning, not silent no-op', () => {
   it('regression: true triggers a console.warn naming the gap', () => {
     const warns: string[] = [];
