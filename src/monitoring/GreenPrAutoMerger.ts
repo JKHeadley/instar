@@ -134,6 +134,13 @@ export function nextVerifySlots<T extends { number: number; headRefOid: string }
 /** The one attention line while an unresolved merge-attempt orphan blocks new merges. */
 export const ORPHAN_UNRESOLVED_LINE = 'Auto-merge is paused: an earlier merge attempt\'s process is still running and I could not confirm it is mine, so I will not start another or kill it. It resumes by itself once that process exits.';
 
+/** Why a hold marker did not land: the gh step that failed, its exit code and a locally written status label (never gh output). */
+export interface HoldMarkerFailure {
+  applied: false;
+  step: 'read-title' | 'parse-title' | 'edit-title';
+  detail: string;
+}
+
 /**
  * The local-verify view the watcher reads (local-verify-merge-authority §2/§3),
  * late-bound because the service is built after the watcher. Every read that
@@ -344,9 +351,10 @@ export interface GreenPrAutoMergerDeps {
    * Apply a `[HOLD: …]` title prefix to a PR via gh (the conversational-hold
    * assist, R3). Returns whether it landed; the caller validated namespace + open.
    * A string is the exact prefix this call added; `true` means the title was already held
-   * (nothing added).
+   * (nothing added). A failure is `false`, or a HoldMarkerFailure naming the step, the exit code
+   * and a locally written status label.
    */
-  applyHoldMarker(pr: number, reason: string): Promise<boolean | string>;
+  applyHoldMarker(pr: number, reason: string): Promise<boolean | string | HoldMarkerFailure>;
   /**
    * Remove exactly `marker` (a prefix `applyHoldMarker` returned) from the front of a PR's
    * title. `absent`: the title no longer starts with it, so nothing is changed. Optional:
@@ -740,7 +748,13 @@ export class GreenPrAutoMerger extends EventEmitter {
     if (!elig.ok) return { ok: false, status: elig.status ?? 404, detail: elig.detail ?? 'PR not eligible for hold', pr };
     try {
       const applied = await this.deps.applyHoldMarker(pr, reason);
-      if (!applied) return { ok: false, status: 502, detail: 'gh failed to apply the hold marker', pr };
+      const failure = typeof applied === 'object' ? applied : null;
+      if (!applied || failure) {
+        // Fail closed as before, but say why: a bare "gh failed" hid the cause of every Studio
+        // failure on 7 Dec 2026 (#3956 reproduced it). A failure object is truthy, so it is checked by type.
+        const why = failure ? ` (${failure.step}: ${failure.detail})` : '';
+        return { ok: false, status: 502, detail: `gh failed to apply the hold marker${why}`, pr };
+      }
       // The prefix this call added (absent when the title was already held), for a caller that must remove exactly it later.
       const added = typeof applied === 'string' ? { marker: applied } : {};
       this.deps.audit({ kind: 'green-pr-automerge', event: 'hold-applied', pr });
@@ -767,7 +781,8 @@ export class GreenPrAutoMerger extends EventEmitter {
       }
       return { ok: true, pr, ...added };
     } catch (e) { /* @silent-fallback-ok: green-pr-automerge fail-safe — skip/refuse, never over-merge; safe-merge is the act-time authority */
-      return { ok: false, status: 502, detail: String((e as Error)?.message).slice(0, 200), pr };
+      // A fixed label: an exception message can carry gh's raw output (#4405 carrier review).
+      return { ok: false, status: 502, detail: 'unexpected error while applying the hold', pr };
     }
   }
 

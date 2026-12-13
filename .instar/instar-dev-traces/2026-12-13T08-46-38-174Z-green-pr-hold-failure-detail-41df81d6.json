@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "slug": "green-pr-hold-failure-detail",
+  "sessionId": "a60d6c6e-e12a-4b35-941d-01755cf6b363",
+  "timestamp": "2026-12-13T08:46:38.174Z",
+  "artifactPath": "upgrades/side-effects/green-pr-hold-failure-detail.md",
+  "artifactSha256": "32676c175e167bf7d193a1917f5f16b9a1b251af7ba51a980591d72aab1f39cc",
+  "coveredFiles": [
+    "src/monitoring/GreenPrAutoMerger.ts",
+    "src/monitoring/greenPrAutomergeWiring.ts",
+    "tests/unit/green-pr-automerge-wiring.test.ts",
+    "tests/unit/green-pr-automerger.test.ts",
+    "upgrades/next/green-pr-hold-failure-detail.md",
+    "upgrades/side-effects/green-pr-hold-failure-detail.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Narrows what a fail-closed refusal reports: the detail now carries only locally written labels and never gh output or exception text. The hold decision and its 502 refusal are unchanged, and a marker string stays success on current main.",
+  "eli16Path": "upgrades/next/green-pr-hold-failure-detail.md",
+  "sideEffectsPath": "upgrades/side-effects/green-pr-hold-failure-detail.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Failure reporting returns fixed labels and introduces no retries."
+  }
+}

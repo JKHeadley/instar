@@ -1,0 +1,88 @@
+{
+  "ts": "2026-12-13T08:47:51.394Z",
+  "slug": "green-pr-hold-failure-detail",
+  "headCommit": "62c15b6d26cbaf447608a2f29082a45be0dfcdb5",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 72,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/monitoring/GreenPrAutoMerger.ts",
+      "src/monitoring/greenPrAutomergeWiring.ts"
+    ],
+    "addedLines": 65,
+    "deletedLines": 7
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Narrows what a fail-closed refusal reports: the detail now carries only locally written labels and never gh output or exception text. The hold decision and its 502 refusal are unchanged, and a marker string stays success on current main.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-13T08-46-38-174Z-green-pr-hold-failure-detail-41df81d6.json",
+      "hash": "3a1c30320e2d8053d91c56f7c8e0819659676481",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/green-pr-hold-failure-detail.md",
+      "hash": "d25295d76f903971ca1edf55fbe686d3c278d3e6",
+      "stagedHash": "d25295d76f903971ca1edf55fbe686d3c278d3e6"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 5
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 202
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 106
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 20
+      },
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 391
+      },
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 902
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/monitoring/GreenPrAutoMerger.ts",
+        "added": 19,
+        "deleted": 4,
+        "baseBlob": "9105c2bc60ca7c1e7f71d78c36e8e65b4ad27a00",
+        "stagedBlob": "b8bdeac3feb452998a56e360a34f141fb6194628"
+      },
+      {
+        "path": "src/monitoring/greenPrAutomergeWiring.ts",
+        "added": 46,
+        "deleted": 3,
+        "baseBlob": "f4ea4f8bff4ba4951c6800b12e12410ba86493c5",
+        "stagedBlob": "7d4185a1d69b7563bc496fc9788e273125939a53"
+      }
+    ]
+  }
+}

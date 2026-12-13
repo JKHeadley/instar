@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "group-21-355586dd",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-13T16:12:49.000Z",
+  "artifactPath": "upgrades/side-effects/group-21-355586dd.md",
+  "sideEffectsPath": "upgrades/side-effects/group-21-355586dd.md",
+  "artifactSha256": "40c22d5a2158ae54bf4e15ef09c7d445ce6881fe463d6d310618a8b27924dc87",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/data/awareness/watcher-list-alert.md",
+    "src/monitoring/GreenPrAutoMerger.ts",
+    "src/monitoring/greenPrAutomergeWiring.ts",
+    "src/monitoring/greenPrOpenPrList.ts",
+    "tests/e2e/green-pr-watcher-paging-alive.test.ts",
+    "tests/helpers/watcher-paging-fixture.ts",
+    "tests/integration/green-pr-watcher-paging.test.ts",
+    "tests/unit/green-pr-automerge-wiring.test.ts",
+    "tests/unit/green-pr-automerger.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Combined Group 21 tree: two separately reviewed members on main 355586dd, each retaining its own records and reviews.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "carried from the members: watcher-list-alert, one observation of a scheduled pass updates one existing hub condition and never schedules another pass, verification or merge; green-pr-hold-failure-detail returns fixed labels and introduces no retries."
+  }
+}
