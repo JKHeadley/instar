@@ -1,0 +1,171 @@
+{
+  "ts": "2026-12-14T04:39:18.498Z",
+  "slug": "group-41b-2d69c5b7",
+  "headCommit": "7f8719d7574b53360ccac9f7b711710e13d7b51d",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 13,
+  "loc": 232,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/awareness/line-steward.md",
+      "src/data/awareness/messages-reach-renamed-sessions.md",
+      "src/data/awareness/orders-come-back.md",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/lineSteward/LineSteward.ts",
+      "src/localVerify/lineSteward/lineState.ts",
+      "src/localVerify/lineSteward/wiring.ts",
+      "src/messaging/MessageFormatter.ts",
+      "src/messaging/MessageRouter.ts",
+      "src/messaging/sessionAddressResolver.ts",
+      "src/messaging/types.ts",
+      "src/server/orderCaptureSpeech.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 209,
+    "deletedLines": 23
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "carried from the member records."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Group 41b tree: five separately reviewed changes on 2d69c5b7, each retaining its own record and review.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-14T04-24-33-000Z-group-41b-2d69c5b7-58b13e0a.json",
+      "hash": "b9cbc8f6679e9301ada3b0bf65e2dd7a09f483ec",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-41b-2d69c5b7.md",
+      "hash": "fc8fa753fd7b0115c551d2949955d9c5a6491895",
+      "stagedHash": "fc8fa753fd7b0115c551d2949955d9c5a6491895"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 22
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 50
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 665
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/awareness/line-steward.md",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "e51487139f0df5b69b0ebcb5a55eb0a155c07659",
+        "stagedBlob": "f6c2b2a8d1eae3f600470e271e01f524a3681026"
+      },
+      {
+        "path": "src/data/awareness/messages-reach-renamed-sessions.md",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "d6bb515332186d088b4787da2ea7ec97b892af30",
+        "stagedBlob": "15e642bf407728a2c3241d66f442b4f35efe7acb"
+      },
+      {
+        "path": "src/data/awareness/orders-come-back.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "73ce46d6a73996d036e64a7975dbd031fbf93d8b",
+        "stagedBlob": "3e0ca9bdcbb52706899262e4d0f48f6c99fcb87f"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 47,
+        "deleted": 3,
+        "baseBlob": "c33ec2fe8d84a9824c65ba1613f04c194cd1857e",
+        "stagedBlob": "e6675b1125955fe0a302faa4eea1c49aafec60b4"
+      },
+      {
+        "path": "src/localVerify/lineSteward/LineSteward.ts",
+        "added": 24,
+        "deleted": 3,
+        "baseBlob": "2f6ced97a22c5acf6f5e2266fdf2a514debd60ba",
+        "stagedBlob": "7e113887b44df261749d882385d53b34bf56b9c1"
+      },
+      {
+        "path": "src/localVerify/lineSteward/lineState.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "2ecda6ce8015f09acd158cad03439d5cbd9ba2c0",
+        "stagedBlob": "1290b9d5e10c97b547dd7c0f242fbf08e1b5715f"
+      },
+      {
+        "path": "src/localVerify/lineSteward/wiring.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "14a14fe0ba4a7b986ab0bb5fb758d13d642d9f40",
+        "stagedBlob": "a5ac9c9f665fb263495c1f9b9a6e4a3aa38046c6"
+      },
+      {
+        "path": "src/messaging/MessageFormatter.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "4e2a3ab30688ea6170d0eea6e257f0ca029f27d0",
+        "stagedBlob": "ad7fa5f69533e2e93911ea7a44ae1b304e42927b"
+      },
+      {
+        "path": "src/messaging/MessageRouter.ts",
+        "added": 35,
+        "deleted": 7,
+        "baseBlob": "c405f605bb95e7c02111d639fecbc619297567c6",
+        "stagedBlob": "8a2cb00bed8c946a1c50e537ede44e110a0c4f0f"
+      },
+      {
+        "path": "src/messaging/sessionAddressResolver.ts",
+        "added": 23,
+        "deleted": 1,
+        "baseBlob": "e5dcdea4f4dc4eb507d92b66a068979863d8b815",
+        "stagedBlob": "8fd7a9f1fd45c3422d099608676caf50d70d92f1"
+      },
+      {
+        "path": "src/messaging/types.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "cb384885205bc8b5db7c6cb794da1d910a929a02",
+        "stagedBlob": "1597362322b1091b87d1e3af054f0506ad11b3c5"
+      },
+      {
+        "path": "src/server/orderCaptureSpeech.ts",
+        "added": 41,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "f8b813869a12cca870237661c508fa0cdba5b536"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 22,
+        "deleted": 5,
+        "baseBlob": "6a178a09aa0305bdd60cacaff018cdf1e265453b",
+        "stagedBlob": "51aedc09a804c0a42023824133f94d2186aef67e"
+      }
+    ]
+  }
+}

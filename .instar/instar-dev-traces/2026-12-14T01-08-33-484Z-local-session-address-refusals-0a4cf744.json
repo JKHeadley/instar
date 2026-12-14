@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "local-session-address-refusals",
+  "sessionId": "57e5615a-e622-4f71-b1f9-dbfbd077ec7c",
+  "timestamp": "2026-12-14T01:08:33.484Z",
+  "artifactPath": "upgrades/side-effects/local-session-address-refusals.md",
+  "artifactSha256": "43879fae913d8f2149ac21a7a0a9e5721c0c9c0b2926250b0729ce4641639989",
+  "specPath": "docs/specs/messages-reach-renamed-sessions.md",
+  "coveredFiles": [
+    "src/data/awareness/messages-reach-renamed-sessions.md",
+    "src/messaging/MessageRouter.ts",
+    "src/messaging/sessionAddressResolver.ts",
+    "src/messaging/types.ts",
+    "tests/e2e/messages-send-cross-machine-alive.test.ts",
+    "tests/integration/messages-reach-renamed-sessions-routes.test.ts",
+    "tests/unit/messages-reach-renamed-sessions.test.ts",
+    "tests/unit/sessionAddressResolver.test.ts",
+    "upgrades/next/local-session-address-refusals.md",
+    "upgrades/side-effects/local-session-address-refusals.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "This correction changes the local send response for a terminal address failure without expanding routing authority or changing persistence.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

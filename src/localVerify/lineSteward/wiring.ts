@@ -153,6 +153,11 @@ export function buildLineSteward(o: LineStewardWiringOpts): LineStewardRuntime {
     const t = setTimeout(() => ac.abort(), timeoutMs);
     try {
       const r = await fetchImpl(url, { ...init, signal: ac.signal, headers: { ...(init.headers ?? {}), Authorization: `Bearer ${o.authToken}`, 'X-Instar-AgentId': o.agentId, 'Content-Type': 'application/json' } });
+      // A status refusal is complete at the headers, even if its body never arrives.
+      if (url.endsWith('/local-verify/peer-status') && (r.status === 401 || r.status === 403)) {
+        void r.body?.cancel().catch(() => undefined); // @silent-fallback-ok: disposal cannot change the received status
+        return { status: r.status, body: null };
+      }
       const text = await r.text();
       let body: unknown = null;
       try { body = text ? JSON.parse(text) : null; } catch { body = null; } // @silent-fallback-ok — an unparseable body reads as no answer

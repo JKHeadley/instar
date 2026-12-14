@@ -1371,6 +1371,81 @@ describe('protected main equal-tree verification credit', () => {
       } finally { next.svc.shutdown(); }
     });
 
+    // ── 2026-12-13 (ledger B16): a refused restore names the check that failed (recording only) ──
+    const restartRefusal = async (opts: { advanceMs: number; verifierVersion?: string }) => {
+      const { s } = await lateParent();
+      s.svc.shutdown();
+      const next = setup({ stateDir: s.stateDir, ...(opts.verifierVersion ? { verifierVersion: opts.verifierVersion } : {}) });
+      next.svc.setPeerWiring({ lease: { holdsLease: () => true, leaseEpoch: () => 8, holderMachineId: () => 'm1' } });
+      wireLanding(next.svc);
+      next.setDiskVersion(opts.verifierVersion ?? '1.0.0');
+      next.advance(opts.advanceMs);
+      try {
+        await next.svc.boot();
+        await next.svc.settle();
+        const rows = fs.readFileSync(next.svc.auditPath, 'utf8').split('\n').filter(Boolean)
+          .map((line) => JSON.parse(line) as Record<string, unknown>);
+        const all = rows.slice(rows.map((r) => r.event).lastIndexOf('boot'));
+        return {
+          refused: all.filter((r) => r.event === 'equal-tree-retry-history-restore-refused'),
+          restored: all.some((r) => r.event === 'equal-tree-retry-history-restored'),
+          known: (next.svc as unknown as { equalTreeRetryHistoryKnown: boolean }).equalTreeRetryHistoryKnown,
+        };
+      } finally { next.svc.shutdown(); }
+    };
+
+    it('a restart past the 2.5 h receipt cap names receipt-age, with the age, and keeps the old reason', async () => {
+      const r = await restartRefusal({ advanceMs: 3 * 60 * 60_000 });
+      expect(r.restored).toBe(false);
+      expect(r.known).toBe(false);
+      expect(r.refused.length).toBeGreaterThan(0);
+      for (const row of r.refused) {
+        expect(row).toMatchObject({ reason: 'receipt-or-identity-mismatch', failed: 'receipt-age' });
+        expect(row.receiptAgeMs).toBeGreaterThanOrEqual(2.5 * 60 * 60_000);
+      }
+    });
+
+    it('a restart on a new verifier version names receipt-verifier-version', async () => {
+      const r = await restartRefusal({ advanceMs: 5 * 60_000, verifierVersion: '2.0.0' });
+      expect(r.restored).toBe(false);
+      expect(r.refused.length).toBeGreaterThan(0);
+      for (const row of r.refused) expect(row).toMatchObject({ reason: 'receipt-or-identity-mismatch', failed: 'receipt-verifier-version' });
+    });
+
+    it('names the cause from the clock reading that decided: a receipt inside the cap at decision time is never named receipt-age later', async () => {
+      const { s } = await lateParent();
+      s.svc.shutdown();
+      // A later mismatch: the saved history's anchor no longer matches the trust anchor.
+      const historyPath = lvFile(s.stateDir, 'flaky-history.json');
+      const history = JSON.parse(fs.readFileSync(historyPath, 'utf8'));
+      history.equalTreeRetryHistory.anchor.finishedAt = '2026-10-21T11:49:00.000Z';
+      fs.writeFileSync(historyPath, JSON.stringify(history));
+      const next = setup({ stateDir: s.stateDir });
+      next.svc.setPeerWiring({ lease: { holdsLease: () => true, leaseEpoch: () => 8, holderMachineId: () => 'm1' } });
+      wireLanding(next.svc);
+      next.setDiskVersion('1.0.0');
+      try {
+        await next.svc.boot();
+        const internals = next.svc as unknown as { now: () => number; restoreEqualTreeRetryHistory(): boolean };
+        // The decision reads the clock 1 ms inside the 2.5 h cap; any later read would be past it.
+        const atDecision = Date.parse(parentFinishedAt) + 2.5 * 60 * 60_000 - 1;
+        let reads = 0;
+        internals.now = () => (reads++ === 0 ? atDecision : atDecision + 10_000);
+        expect(internals.restoreEqualTreeRetryHistory()).toBe(false);
+        const refused = fs.readFileSync(next.svc.auditPath, 'utf8').split('\n').filter(Boolean)
+          .map((line) => JSON.parse(line) as Record<string, unknown>)
+          .filter((r) => r.event === 'equal-tree-retry-history-restore-refused');
+        expect(refused[refused.length - 1]).toMatchObject({ reason: 'receipt-or-identity-mismatch', failed: 'history-anchor-differs' });
+        expect(refused[refused.length - 1]).not.toHaveProperty('receiptAgeMs');
+      } finally { next.svc.shutdown(); }
+    });
+
+    it('a restart inside the cap on the same version still restores (no refusal line)', async () => {
+      const r = await restartRefusal({ advanceMs: 5 * 60_000 });
+      expect(r.restored).toBe(true);
+      expect(r.refused).toEqual([]);
+    });
+
     it('a valid receipt with an outstanding retry-history marker is refused at restart: one full check, no restored credit', async () => {
       const { s } = await lateParent();
       s.svc.shutdown();

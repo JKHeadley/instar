@@ -125,7 +125,7 @@ describe('messages-reach-renamed-sessions PR-A', () => {
     });
     const res = await r.send({ agent: 'echo', session: 's', machine: 'm1' }, { agent: 'echo', session: 'echo-nobody', machine: 'local' }, 'info', 'low', 'S', 'B');
     expect(res).toMatchObject({
-      phase: 'failed',
+      phase: 'failed', delivered: false,
       failureReason: 'no-session-holds-this-role',
       notice: expect.stringContaining('set to.machine to the destination machine ID'),
     });

@@ -88,6 +88,11 @@ export function parseFetchedPeerStatus(http: number, body: unknown): FetchedPeer
   };
 }
 
+// Only display complete, known verifier fingerprints. Recheck on rendering persisted episodes.
+function isVerifierFingerprint(value: unknown): value is string {
+  return typeof value === 'string' && /^vh[23]:[0-9a-f]{32}$/.test(value);
+}
+
 /** Classify one machine from what the lead can see. Pure; exported for tests. */
 export function classifyMachine(input: {
   fetched: FetchedPeerStatus | null;
@@ -101,8 +106,11 @@ export function classifyMachine(input: {
   const reasons: LineReasonDetail[] = [];
   let causes: SkewCause[] = [];
   const f = input.fetched;
-  // `unreachable` is a TRANSPORT verdict: no answer, a non-200, or the Local Verify breaker open with no
-  // fresh answer this tick. A fresh 200 from a fenced peer is `peer-disabled`, never `unreachable`.
+  // A refusal supplies an HTTP status but no trusted evidence about the peer's state.
+  if (input.fresh !== false && (f?.http === 401 || f?.http === 403)) {
+    reasons.push({ code: 'auth-refused', httpStatus: f.http });
+    return { inLine: false, reasons, causes, observed: false };
+  }
   if (!f || f.http !== 200 || (input.breakerOpen && input.fresh === false)) {
     reasons.push({ code: 'unreachable' });
     return { inLine: false, reasons, causes, observed: false };
@@ -127,7 +135,10 @@ export function classifyMachine(input: {
       else if (causes.length > 0) causes = []; // a difference the admission test ignores (Node under an equal hash cannot happen; defensive)
     } else if (f.verifierVersion !== null && f.policyHash !== null && (f.verifierVersion !== input.lead.verifierVersion || f.policyHash !== input.lead.policyHash)) {
       causes = ['components-unavailable'];
-      reasons.push({ code: 'skew:components-unavailable' });
+      const lead = input.lead.verifierVersion, peer = f.verifierVersion;
+      const reason: LineReasonDetail = { code: 'skew:components-unavailable' };
+      if (lead !== peer && isVerifierFingerprint(lead) && isVerifierFingerprint(peer)) reason.verifierBuilds = { lead, peer };
+      reasons.push(reason);
     }
   }
   if (input.verifierHold) reasons.push({ code: 'verifier-hold' });
@@ -138,6 +149,14 @@ export interface AlarmMessage { subject: string; body: string; kind: 'out-of-lin
 
 /** Render reason codes with peer labels quoted beside them, never inside them. */
 export function renderReason(r: LineReasonDetail): string {
+  if (r.code === 'auth-refused') {
+    return r.httpStatus === 401 || r.httpStatus === 403
+      ? `the peer refused the status request (HTTP ${r.httpStatus})` : 'the peer refused the status request';
+  }
+  const builds = r.verifierBuilds;
+  if (r.code === 'skew:components-unavailable' && builds && isVerifierFingerprint(builds.lead) && isVerifierFingerprint(builds.peer) && builds.lead !== builds.peer) {
+    return `peer verifier build differs (lead ${builds.lead}, peer ${builds.peer}). Component details are unavailable.`;
+  }
   const labels = r.labels && r.labels.length ? ` (peer-reported: ${r.labels.map((l) => `"${l}"`).join(', ')})` : '';
   if (r.code.startsWith('memory:')) return `out for memory (pressure ${r.code.slice('memory:'.length)})${labels}`;
   if (r.code.startsWith('skew:')) return `version or verifier skew: ${r.code.slice('skew:'.length).split('+').join(', ')}${labels}`;
@@ -425,6 +444,8 @@ export class LineSteward {
   }
 
   private whatIsBeingDone(machineId: string, reasons: LineReasonDetail[]): string {
+    if (reasons.some((r) => r.code === 'auth-refused')) return 'waiting for the peer to accept the status request';
+    if (reasons.some((r) => r.code === 'skew:components-unavailable')) return 'waiting for the peer to report comparable verifier details';
     const row = this.store.openSkew(machineId);
     if (row) {
       if (row.breaker) return `repairs stopped (${row.breaker}) until acknowledged`;

@@ -65,6 +65,8 @@ export type ResolveResult =
        * now. A known role may come back; an unknown name never will.
        */
       known?: boolean;
+      /** Local sender guidance only. These names never authorize delivery. */
+      suggestions?: string[];
       /** `role-respawned-after-message`: when the holder that was too new started (ISO). */
       holderStartedAt?: string;
       expectedSessionId?: string;
@@ -167,7 +169,27 @@ export function resolveSessionTarget(target: string, ctx: ResolverContext): Reso
 
   if (isJob) return { kind: 'none', reason: 'job-run-ended' };
   // Known when any record (any status) carries this name or a prefix-equivalent of it.
-  return { kind: 'none', reason: 'no-session-holds-this-role', known: !!newest || claimantRecords.length > 0 };
+  const known = !!newest || claimantRecords.length > 0;
+  const suggestions = known ? [] : shortAddressSuggestions(target, ctx.prefix, running.filter(fresh));
+  return { kind: 'none', reason: 'no-session-holds-this-role', known,
+    ...(suggestions.length ? { suggestions } : {}) };
+}
+
+/** Match whole role components, never arbitrary substrings. Do not route by this list. */
+function shortAddressSuggestions(target: string, prefix: string, running: ResolverSession[]): string[] {
+  const lead = prefix + '-';
+  const role = (name: string) => {
+    const normalized = normalizeTmuxName(name, prefix);
+    return normalized.startsWith(lead) ? normalized.slice(lead.length) : normalized;
+  };
+  const short = role(target);
+  if (!/^[A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)*$/.test(short) || short === prefix) return [];
+  const names = new Set<string>();
+  for (const s of running) {
+    if (s.jobSlug || !/^[A-Za-z0-9_-]{1,128}$/.test(s.tmuxSession)) continue;
+    if (('-' + role(s.tmuxSession) + '-').includes('-' + short + '-')) names.add(s.tmuxSession);
+  }
+  return [...names].sort().slice(0, 5);
 }
 
 /**

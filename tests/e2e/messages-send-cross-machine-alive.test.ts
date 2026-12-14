@@ -23,6 +23,7 @@ import { StateManager } from '../../src/core/StateManager.js';
 import { MessageStore } from '../../src/messaging/MessageStore.js';
 import { MessageFormatter } from '../../src/messaging/MessageFormatter.js';
 import { MessageDelivery } from '../../src/messaging/MessageDelivery.js';
+import { resolveSessionTarget } from '../../src/messaging/sessionAddressResolver.js';
 import { MessageRouter } from '../../src/messaging/MessageRouter.js';
 import { createMockSessionManager } from '../helpers/setup.js';
 import { boundAgentServerBase } from '../helpers/boundAgentServerBase.js';
@@ -82,6 +83,7 @@ describe('E2E: cross-machine /messages/send is alive', () => {
   let storeA: MessageStore;
   let storeB: MessageStore;
   let baseA = '';
+  const injectedA: string[] = [];
   const injectedB: string[] = [];
 
   async function boot(env: ReturnType<typeof machineEnv>, coord: MultiMachineCoordinator, injected: string[]) {
@@ -100,6 +102,10 @@ describe('E2E: cross-machine /messages/send is alive', () => {
       localMachine: coord.identity!.machineId,
       serverUrl: 'http://localhost:0',
       isOwnSession: (s: string) => s === 'echo-topic-1',
+      resolveSession: (target, asOf) => resolveSessionTarget(target, {
+        sessions: [{ name: 'topic-1', tmuxSession: 'echo-topic-1', id: 'live', status: 'running', startedAt: new Date(0).toISOString() }],
+        prefix: 'echo', sessionNameForTopic: () => null, isStandingDown: () => false, asOf,
+      }),
       // §D.3 as server.ts wires it: the relay queue's addresses for a peer, read at call time.
       peerAddresses: (id: string) => { const u = coord.managers.identityManager.getMachineUrl(id); return u ? [u] : []; },
     }, {
@@ -137,7 +143,7 @@ describe('E2E: cross-machine /messages/send is alive', () => {
 
     ({ server: serverB, store: storeB } = await boot(envB, coordB, injectedB));
     envA.mgr.updateMachineUrl(envB.machineId, boundAgentServerBase(serverB));
-    ({ server: serverA, store: storeA } = await boot(envA, coordA, []));
+    ({ server: serverA, store: storeA } = await boot(envA, coordA, injectedA));
     baseA = boundAgentServerBase(serverA);
   }, 30_000);
 
@@ -151,14 +157,27 @@ describe('E2E: cross-machine /messages/send is alive', () => {
     for (const e of [envA, envB]) SafeFsExecutor.safeRmSync(e.stateDir, { recursive: true, force: true, operation: 'tests/e2e/messages-send-cross-machine-alive.test.ts' });
   }, 15_000);
 
-  const send = (to: string) =>
+  const send = (to: string, session = 'echo-topic-1') =>
     fetch(`${baseA}/messages/send`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${envA.config.authToken}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ from: { agent: 'echo', session: 'echo-a', machine: envA.machineId }, to: { agent: 'echo', session: 'echo-topic-1', machine: to }, type: 'info', priority: 'medium', subject: 's', body: 'b' }),
+      body: JSON.stringify({ from: { agent: 'echo', session: 'echo-a', machine: envA.machineId }, to: { agent: 'echo', session, machine: to }, type: 'info', priority: 'medium', subject: 's', body: 'b' }),
     });
 
   const until = async (f: () => Promise<boolean>) => { for (let i = 0; i < 300; i++) { if (await f()) return; await new Promise((r) => setTimeout(r, 10)); } };
+
+  it('a short local address returns a refusal, then an explicit full address delivers once', async () => {
+    const short = await send('local', 'topic');
+    const body = await short.json() as Record<string, unknown>;
+    expect(short.status).toBe(502);
+    expect(body).toMatchObject({ phase: 'failed', delivered: false, notice: expect.stringContaining('echo-topic-1') });
+    expect((await storeA.get(String(body.messageId)))?.delivery.phase).toBe('failed');
+    expect(injectedA).toEqual([]);
+    const exact = await send('local');
+    expect(exact.status).toBe(201);
+    expect(await exact.json()).toMatchObject({ phase: 'delivered' });
+    expect(injectedA).toEqual(['echo-topic-1']);
+  });
 
   it('a send to a paired peer lands on that peer (201; relaying, then received — not queued as unreachable)', async () => {
     const res = await send(envB.machineId);

@@ -51,10 +51,10 @@ afterEach(() => {
   for (const d of dirs.splice(0)) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/e2e/line-steward-lifecycle.test.ts' });
 });
 
-interface Instance { machineId: string; stateDir: string; live: LiveConfig; runtime: LineStewardRuntime; url: string; sent: Array<{ session: string; subject: string; body: string }>; identity: import('../../src/core/MachineIdentity.js').MachineIdentity; setPeers: (l: Array<{ machineId: string; url: string }>) => void }
+interface Instance { machineId: string; stateDir: string; live: LiveConfig; runtime: LineStewardRuntime; url: string; sent: Array<{ session: string; subject: string; body: string }>; identity: import('../../src/core/types.js').MachineIdentity; setPeers: (l: Array<{ machineId: string; url: string }>) => void }
 
 /** The machine id is the real identity's (generated); `label` only names the temp dir. */
-async function instance(o: { label: string; lead: () => { holder: string; epoch: number }; now: () => number; runningVersion?: string; capacityOf?: (id: string) => import('../../src/core/types.js').MachineCapacity | null; memoryOf?: (id: string) => string | null; knownPeers?: Array<import('../../src/core/MachineIdentity.js').MachineIdentity>;
+async function instance(o: { label: string; lead: () => { holder: string; epoch: number }; now: () => number; runningVersion?: string; capacityOf?: (id: string) => import('../../src/core/types.js').MachineCapacity | null; memoryOf?: (id: string) => string | null; knownPeers?: Array<import('../../src/core/types.js').MachineIdentity>;
   /** Reuse an earlier instance's home (the "same machine after a restart" shape); the identity is read back, not regenerated. */
   home?: string;
   /** The verifier files this machine runs (a modified copy makes a real fingerprint skew). */
@@ -73,7 +73,7 @@ async function instance(o: { label: string; lead: () => { holder: string; epoch:
   // and the other machine's identity registered as a paired peer so its signatures verify here.
   const ids = new MachineIdentityManager(stateDir);
   const identity = o.home ? ids.loadIdentity() : await ids.generateIdentity({ name: o.label });
-  for (const known of o.knownPeers ?? []) new IdentityStore({ stateDir }).apply({ identity: known, scope: 'remote', actor: 'test-pair', path: 'pair' });
+  for (const known of o.knownPeers ?? []) new IdentityStore({ stateDir }).apply({ identity: known, scope: 'remote', actor: 'pairing-trust', path: 'pair' });
   const machineId = identity.machineId;
   const sent: Instance['sent'] = [];
   const peersRef: { list: Array<{ machineId: string; url: string }> } = { list: [] };
@@ -129,6 +129,43 @@ async function instance(o: { label: string; lead: () => { holder: string; epoch:
 }
 
 describe('Line Steward lifecycle (two instances over real HTTP)', () => {
+  it('reports a live refusal and a legacy verifier mismatch in the first scheduled alarm', async () => {
+    let nowMs = Date.parse('2026-11-29T05:00:00Z');
+    const lease = { holder: '', epoch: 11 };
+    const lead = await instance({ label: 'lead-status', lead: () => lease, now: () => nowMs });
+    lease.holder = lead.machineId;
+    const own = lead.runtime.steward.selfExtension().verifier!;
+    const other = 'vh3:' + (own.verifierVersion.endsWith('0') ? '1' : '0').repeat(32);
+    const peer = http.createServer((_req, res) => {
+      res.setHeader('Connection', 'close');
+      res.writeHead(401).end('private-denial');
+    });
+    const legacy = http.createServer((_req, res) => {
+      res.setHeader('Connection', 'close');
+      res.end(JSON.stringify({ enabled: true, verifierVersion: other, policyHash: own.policyHash }));
+    });
+    servers.push(peer, legacy);
+    const listen = async (server: http.Server) => {
+      await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+      return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    };
+    lead.setPeers([{ machineId: 'm_denied', url: await listen(peer) }, { machineId: 'm_old', url: await listen(legacy) }]);
+    await lead.runtime.steward.tick();
+    expect(lead.sent).toHaveLength(0);
+    nowMs += 31 * 60_000;
+    await lead.runtime.steward.tick();
+    expect(lead.sent).toHaveLength(1);
+    const body = lead.sent[0].body;
+    expect(body).toContain('HTTP 401');
+    expect(body).not.toContain('private-denial');
+    expect(body).not.toContain('unreachable');
+    expect(body).toContain(own.verifierVersion);
+    expect(body).toContain(other);
+    nowMs += 60_000;
+    await lead.runtime.steward.tick();
+    expect(lead.sent).toHaveLength(1);
+  });
+
   it('lead sees the peer in line, out of line behind a fence (label quoted), unknown behind a bare config bit, alarmed once after 30 minutes, and back in line after a lift', async () => {
     let nowMs = Date.parse('2026-11-29T05:00:00Z');
     const now = () => nowMs;
@@ -136,7 +173,7 @@ describe('Line Steward lifecycle (two instances over real HTTP)', () => {
     let leadBlockRef: () => import('../../src/localVerify/lineSteward/verifierAdvert.js').VerifierAdvertBlock | null = () => null;
     const peer = await instance({ label: 'peer', lead: () => leadRef, now, capacityOf: (id) => (id === leadRef.holder ? ({ coherenceAdvert: { verifier: leadBlockRef() ?? undefined } } as unknown as import('../../src/core/types.js').MachineCapacity) : null) });
     const lead = await instance({ label: 'lead', lead: () => leadRef, now, knownPeers: [peer.identity] });
-    new IdentityStore({ stateDir: peer.stateDir }).apply({ identity: lead.identity, scope: 'remote', actor: 'test-pair', path: 'pair' });
+    new IdentityStore({ stateDir: peer.stateDir }).apply({ identity: lead.identity, scope: 'remote', actor: 'pairing-trust', path: 'pair' });
     leadRef.holder = lead.machineId;
     leadBlockRef = () => lead.runtime.advertBlock(1);
     lead.setPeers([{ machineId: peer.machineId, url: peer.url }]);
@@ -263,7 +300,7 @@ describe('Line Steward lifecycle (two instances over real HTTP)', () => {
     const skewed = { ...pristine, instarVersion: '1.3.2133', verifierVersion: 'vh3:' + '9'.repeat(32), verifierManifestHash: '8'.repeat(64) };
     (peer.runtime.steward as unknown as { d: { selfComponents: () => unknown } }).d.selfComponents = () => skewed;
     (peer.runtime.peer as unknown as { d: { selfComponents: () => unknown } }).d.selfComponents = () => skewed;
-    new IdentityStore({ stateDir: peer.stateDir }).apply({ identity: lead.identity, scope: 'remote', actor: 'test-pair', path: 'pair' });
+    new IdentityStore({ stateDir: peer.stateDir }).apply({ identity: lead.identity, scope: 'remote', actor: 'pairing-trust', path: 'pair' });
     leadRef.holder = lead.machineId;
     let beat = 0;
     leadBlockRef = () => lead.runtime.advertBlock(++beat);
