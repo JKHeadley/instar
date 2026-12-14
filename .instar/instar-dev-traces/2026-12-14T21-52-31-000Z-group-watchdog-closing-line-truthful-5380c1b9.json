@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "group-watchdog-closing-line-truthful",
+  "sessionId": "7a4d8ecb-d222-4638-87a6-a24ea896db53",
+  "timestamp": "2026-12-14T21:52:31.000Z",
+  "artifactPath": "upgrades/side-effects/group-watchdog-closing-line-truthful.md",
+  "sideEffectsPath": "upgrades/side-effects/group-watchdog-closing-line-truthful.md",
+  "artifactSha256": "c7bba0c455704e57b1257b8e8849c98a95b96c6f7e8ff87ec6e93f8de4385acd",
+  "coveredFiles": [
+    "scripts/blocking-decision-surfaces-baseline.json",
+    "src/templates/scripts/instar-watchdog.sh",
+    "tests/unit/always-available-guards.test.ts",
+    "tests/unit/watchdog-closing-line.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "One reviewed change to one template script with its new test and one adjusted order check, retaining its own record and review.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop or retry: each reload is attempted once as before, then one launchctl list of that job, only after a successful bootstrap, decides whether it counts; a failed or timed-out list counts as not reloaded. A refused stale restart keeps its signal for a later eligible check until it expires, as the existing expiry rule already bounds."
+  }
+}

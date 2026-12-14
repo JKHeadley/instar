@@ -1,0 +1,83 @@
+{
+  "ts": "2026-12-14T22:04:07.143Z",
+  "slug": "group-watchdog-closing-line-truthful",
+  "headCommit": "edb4e3efbc381e8c64df0c6c351d5d8feafd8207",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 82,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/blocking-decision-surfaces-baseline.json",
+      "src/templates/scripts/instar-watchdog.sh"
+    ],
+    "addedLines": 62,
+    "deletedLines": 20
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop or retry: each reload is attempted once as before, then one launchctl list of that job, only after a successful bootstrap, decides whether it counts; a failed or timed-out list counts as not reloaded. A refused stale restart keeps its signal for a later eligible check until it expires, as the existing expiry rule already bounds."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One reviewed change to one template script with its new test and one adjusted order check, retaining its own record and review.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-14T21-52-31-000Z-group-watchdog-closing-line-truthful-5380c1b9.json",
+      "hash": "2db1a7eec3292e28a645b9a9a63b68dc20066f39",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-watchdog-closing-line-truthful.md",
+      "hash": "327f785a1c6a86893c6186589cb25bea06f9fa82",
+      "stagedHash": "327f785a1c6a86893c6186589cb25bea06f9fa82"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 105
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 148
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 254
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/blocking-decision-surfaces-baseline.json",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "e4b4319b4493b5d49d24787a854da3e6df72e6c6",
+        "stagedBlob": "bc1e1192c032170d898bf1821f6c42509350f2c1"
+      },
+      {
+        "path": "src/templates/scripts/instar-watchdog.sh",
+        "added": 60,
+        "deleted": 18,
+        "baseBlob": "7a4beebc32b465950c341830e2745757670f3f8b",
+        "stagedBlob": "6d2a20dba1a78462283feefba2de0aa2c407acb9"
+      }
+    ]
+  }
+}
