@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "cmt-3964-deferral-wording",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-13T23:35:28.851Z",
+  "artifactPath": "upgrades/side-effects/cmt-3964-deferral-wording.md",
+  "artifactSha256": "37e6a46df0e550206ccdfbec6d53087ab1dc7cfec7069ca481506a0e86d733ff",
+  "coveredFiles": [
+    "src/commands/postUpdateMigrateCommand.ts",
+    "src/core/UpgradeGuideProcessor.ts",
+    "tests/unit/postUpdateMigrateCommand.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Wording of one notice string and one code comment; no behaviour, state or authority change.",
+  "eli16Path": "docs/eli16/cmt-3964-deferral-wording.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/cmt-3964-deferral-wording.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

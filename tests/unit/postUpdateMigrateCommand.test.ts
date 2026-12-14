@@ -52,9 +52,14 @@ describe('plain updater migrate deferral (CMT-3964)', () => {
     expect(JSON.stringify(out).length).toBeLessThan(1024);
   });
 
-  it('tells a same-version caller to use --now with the same --dir', () => {
-    expect(MIGRATE_DEFERRED_MESSAGE).toContain('instar migrate --now --dir <same dir>');
-    expect(MIGRATE_DEFERRED_MESSAGE).toContain('if the version did not change');
+  it('tells a same-version agent to use --now with the same --dir, marked as for agents', () => {
+    expect(MIGRATE_DEFERRED_MESSAGE).toContain('(For agents: if the version did not change, run `instar migrate --now --dir <same dir>`.)');
+  });
+
+  it('opens with when setup runs, with no command in the operator sentences', () => {
+    const operatorSentence = MIGRATE_DEFERRED_MESSAGE.split('(For agents:')[0];
+    expect(operatorSentence).toContain('Setup will run when the new version starts.');
+    expect(operatorSentence).not.toMatch(/instar|--now|migrate/);
   });
 
   it('writes exactly one JSON line and sets exit code 0 for a plain form, without exiting', () => {

@@ -183,6 +183,14 @@ describe('BurnThrottleRunbook — decision logic', () => {
     expect(sentMessages[0].text).toMatch(/slowed/i);
   });
 
+  it('with no Telegram sender (burnDetection.notify:false) the throttle still installs', () => {
+    const quiet = new BurnThrottleRunbook({ gate, config: {}, now: () => now });
+    const out = quiet.handle(makeBurnEvent({ attributionKey: 'InputDetector::quiet', trigger: 'absolute-share' }));
+    expect(out.kind).toBe('throttle-installed');
+    expect(gate.shouldFire('InputDetector::quiet')).toBe(false);
+    expect(sentMessages).toHaveLength(0);
+  });
+
   // One Decision Card D-027: the notice offered "reply STOP to release it
   // sooner". Nothing releases a throttle early, and a bare STOP is caught by
   // MessageSentinel as an emergency stop, so the offer is gone. The automatic

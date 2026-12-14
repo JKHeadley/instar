@@ -1,12 +1,14 @@
 /**
- * Periodic Goal Re-Alignment — Phase 1 ("see it").
+ * Periodic Goal Re-Alignment.
  *
- * This module deliberately stops at observation:
  *   verified operator intake -> checkpointed extraction -> append-only priority
- *   events -> materialized digest -> dry-run alignment verdict log.
+ *   events -> materialized digest -> alignment verdict log.
  *
- * There is no injection, attention, planner annotation, or state-file mutation
- * seam in this module. Later phases must add those explicitly.
+ * Live (dryRun false), a drifting/diverged verdict is handed to `deliver`,
+ * which the server wires to a note into the run's OWN session. It never
+ * messages a person, raises Attention, or mutates planner/state files. The
+ * content-addressed review cache means an unchanged verdict is never
+ * re-delivered, so a topic gets at most one note per cadence.
  */
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -207,7 +209,7 @@ export interface AlignmentVerdictRecord {
   reviewInputHash: string;
   promptId: string;
   model: string;
-  disposition: 'dry-run';
+  disposition: 'dry-run' | 'live';
 }
 
 export interface SourceCoverage {
@@ -1046,14 +1048,17 @@ export type AlignmentTickResult =
       outcome: 'reviewed';
       verdict: AlignmentVerdictRecord['verdict'];
       confidence: number;
-      dryRun: true;
+      dryRun: boolean;
       record: AlignmentVerdictRecord;
     };
 
 export interface AlignmentReviewerOptions {
   stateDir: string;
   ledger: PriorityLedger;
-  dryRun: true;
+  dryRun: boolean;
+  /** Live only: deliver a drifting/diverged verdict into the run's own session.
+   *  Returns true when the note was handed to the session. */
+  deliver?: (record: AlignmentVerdictRecord, unaddressedPriorities: string[]) => boolean;
   review: (prompt: string) => Promise<string>;
   promptId: string;
   model: string;
@@ -1287,7 +1292,7 @@ export class AlignmentReviewer {
       reviewInputHash: input.reviewInputHash,
       promptId: clampText(this.options.promptId, 80),
       model: clampText(this.options.model, 120),
-      disposition: 'dry-run',
+      disposition: this.options.dryRun ? 'dry-run' : 'live',
     };
     fs.mkdirSync(path.dirname(this.logPath), { recursive: true, mode: 0o700 });
     const rotated = maybeRotateJsonlSegment(this.logPath, {
@@ -1301,12 +1306,22 @@ export class AlignmentReviewer {
     try { fs.chmodSync(this.logPath, 0o600); } catch { /* @silent-fallback-ok: best-effort permission hardening */ }
     this.options.ledger.recordVerdict(record);
     this.options.ledger.recordReviewCounter(input.run.topicId, 'reviewed');
-    // Phase 1 invariant: there is intentionally no injection dependency or call.
+    if (!this.options.dryRun && this.options.deliver
+      && (record.verdict === 'drifting' || record.verdict === 'diverged')) {
+      const unaddressed = input.digest.priorities
+        .filter((priority) => record.unaddressedPriorityIds.includes(priority.priorityId))
+        .map((priority) => priority.normalizedPriority);
+      try {
+        if (this.options.deliver(record, unaddressed)) {
+          this.options.ledger.recordReviewCounter(input.run.topicId, 'injected');
+        }
+      } catch { /* @silent-fallback-ok: the verdict is already logged; a failed note only leaves injected uncounted */ }
+    }
     return {
       outcome: 'reviewed',
       verdict: record.verdict,
       confidence: record.confidence,
-      dryRun: true,
+      dryRun: this.options.dryRun,
       record,
     };
   }

@@ -7296,7 +7296,8 @@ export interface MonitoringConfig {
    */
   goalRealignment?: {
     enabled?: boolean;
-    /** Must remain true in Phase 1; false is ignored by the runtime. */
+    /** Default true. False: a drifting/diverged verdict is injected as a note into
+     *  the run's own session (never to a person), at most once per changed verdict. */
     dryRun?: boolean;
     /** Eligibility wake-up, not an unconditional LLM call. Default 60. */
     cadenceMinutes?: number;
@@ -7582,6 +7583,8 @@ export interface MonitoringConfig {
      * 24h spend … Projected 0 tokens" re-alarm.
      */
     absoluteShareActivityFloorTokens?: number;
+    /** false = detect and slow the culprit, but send no Telegram alert (default: true). */
+    notify?: boolean;
     /** Telegram topic the runbook posts burn alerts to (default: 8615). */
     alertTopicId?: number;
     /** Auto-install a bounded throttle when a KNOWN component is flagged (default: true). */

@@ -30,10 +30,15 @@
  * THIS FILE MUST STAY FREE OF IMPORTS: it is loaded before anything else in the package.
  */
 
-/** The warning an updater shows. It names the route for a same-version caller. */
+/**
+ * The line an updater shows under its migration warnings. It stays in `errors` on purpose: the
+ * old 1.3.2215 updater shows only `upgraded` and `errors`, so this is the one place its operator
+ * sees the deferral (Identity 4099e81f). The operator sentences say when setup runs without promising
+ * it succeeded (Identity ae708fad); the command is marked as for agents (Chief bf87a92f).
+ */
 export const MIGRATE_DEFERRED_MESSAGE =
-  'post-update migration deferred: after an update, the installed version runs it at its next server start; ' +
-  'if the version did not change, run `instar migrate --now --dir <same dir>` to run it now';
+  "Setup will run when the new version starts. After an update, you don't need to do anything. " +
+  '(For agents: if the version did not change, run `instar migrate --now --dir <same dir>`.)';
 
 export interface DeferredMigrateOutput {
   upgraded: string[];

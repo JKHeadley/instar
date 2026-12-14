@@ -1,0 +1,141 @@
+{
+  "ts": "2026-12-14T01:00:54.169Z",
+  "slug": "group-37-fb961602",
+  "headCommit": "0132ab83f145374d465954b82bf66bd687c42a99",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "migration / fleet-rollout surface: src/commands/postUpdateMigrateCommand.ts touches migrate*() migration family"
+  ],
+  "belowFloor": false,
+  "files": 9,
+  "loc": 163,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/postUpdateMigrateCommand.ts",
+      "src/commands/server.ts",
+      "src/core/UpgradeGuideProcessor.ts",
+      "src/core/types.ts",
+      "src/monitoring/DegradationReporter.ts",
+      "src/monitoring/GeminiCapacityEscalationMonitor.ts",
+      "src/monitoring/GoalRealignment.ts",
+      "src/monitoring/goalRealignmentDeliver.ts",
+      "src/server/AgentServer.ts"
+    ],
+    "addedLines": 125,
+    "deletedLines": 38
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "carried from the member records."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Group 37 tree: two separately reviewed changes on fb961602, each retaining its own record and review.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-14T00-41-00-000Z-group-37-fb961602-39531c6a.json",
+      "hash": "1154b9de807f81c42bf103811206b92ca5f1c930",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-37-fb961602.md",
+      "hash": "3e3f49f16fb6024b958cb0820e3975e31d3207fb",
+      "stagedHash": "3e3f49f16fb6024b958cb0820e3975e31d3207fb"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 22
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 50
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 372
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/postUpdateMigrateCommand.ts",
+        "added": 8,
+        "deleted": 3,
+        "baseBlob": "17b663d4c7f5186b544b0b084d2ca9ff57cbef49",
+        "stagedBlob": "16aea12f15fdacfefca4d223df1f955eef0f75e6"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 14,
+        "deleted": 10,
+        "baseBlob": "5244186a9e27c25715be38a1de8d63c734b9195e",
+        "stagedBlob": "6d096d46875a239ddc5d96461ca0e6d3a782d6bf"
+      },
+      {
+        "path": "src/core/UpgradeGuideProcessor.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "bb66d6a33778e95926eb317006e5b6c3946fee97",
+        "stagedBlob": "fd0b850f4af2343635787c32acfe54111abf4ea3"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "2079f3c740f88047617df6e816d67e09ecd7e33b",
+        "stagedBlob": "a8822993c63717e6556520045a53a817d8d4490e"
+      },
+      {
+        "path": "src/monitoring/DegradationReporter.ts",
+        "added": 27,
+        "deleted": 1,
+        "baseBlob": "1533202feef3f1f20355c5868666bb860e55ec28",
+        "stagedBlob": "0fb5dade13db30afd1f8fb13f7ef1c32a6b30a79"
+      },
+      {
+        "path": "src/monitoring/GeminiCapacityEscalationMonitor.ts",
+        "added": 7,
+        "deleted": 2,
+        "baseBlob": "5f29a424c111c818f2d4f03d278ba8e1c05dd84f",
+        "stagedBlob": "953d041a04bf99e411fd88b5742d04b2bafd3a0b"
+      },
+      {
+        "path": "src/monitoring/GoalRealignment.ts",
+        "added": 26,
+        "deleted": 11,
+        "baseBlob": "9bbdd5211bda19e9354b5a0266ad0aa8aa9a91a7",
+        "stagedBlob": "5241465358475942d8e07c1ce0993371aa5d7b3c"
+      },
+      {
+        "path": "src/monitoring/goalRealignmentDeliver.ts",
+        "added": 31,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "7d1edb500d09a39fbd0fff8ab30e51df728aba14"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 5,
+        "deleted": 8,
+        "baseBlob": "5fb0532b71401707cd63fa5db4e10929d094feaf",
+        "stagedBlob": "c0ec10fb43c8b8151ca6d3bd2032f70edcbe2588"
+      }
+    ]
+  }
+}
