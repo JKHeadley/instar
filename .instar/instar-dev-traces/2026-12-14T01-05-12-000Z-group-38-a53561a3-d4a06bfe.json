@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "slug": "group-38-a53561a3",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-14T01:05:12.000Z",
+  "artifactPath": "upgrades/side-effects/group-38-a53561a3.md",
+  "sideEffectsPath": "upgrades/side-effects/group-38-a53561a3.md",
+  "artifactSha256": "296bea7dd8f9cf938fb401cfddc1b4ba442261410df1282468b24ca81a56800d",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/commands/signedPlacementBootWiring.ts",
+    "src/config/ConfigDefaults.ts",
+    "src/core/MeshRpc.ts",
+    "src/core/agentSessionPlacement.ts",
+    "src/core/devGatedFeatures.ts",
+    "src/core/heavyWorkPlacement.ts",
+    "src/core/meshVerbFenceClass.ts",
+    "src/core/signedHelperPlacement.ts",
+    "src/core/types.ts",
+    "src/data/awareness/local-verify-named-flake-retry.md",
+    "src/data/awareness/signed-helper-placement.md",
+    "src/data/feature-ladders.json",
+    "src/localVerify/verifierVersion.ts",
+    "src/server/routes.ts",
+    "tests/e2e/signed-helper-placement-alive.test.ts",
+    "tests/integration/signed-helper-placement-mesh.test.ts",
+    "tests/unit/identity-piece2d-fence-lease-routing.test.ts",
+    "tests/unit/lint-dev-agent-dark-gate.test.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "tests/unit/signed-helper-placement.test.ts",
+    "tests/unit/signed-placement-boot-wiring.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Group 38 tree: three separately reviewed changes on a53561a3, each retaining its own record and review.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "carried from the member records."
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "awareness-quarantined-flake-rerun",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-14T00:07:41.000Z",
+  "artifactPath": "upgrades/side-effects/awareness-quarantined-flake-rerun.md",
+  "sideEffectsPath": "upgrades/side-effects/awareness-quarantined-flake-rerun.md",
+  "artifactSha256": "064d5eaa9655bbcdb0e0ed4f8943ad713b17868ab319cf62703a1a6dbc88890e",
+  "coveredFiles": [
+    "src/data/awareness/local-verify-named-flake-retry.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One sentence of one awareness note corrected to match the verifier; no code changes.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "text only."
+  }
+}

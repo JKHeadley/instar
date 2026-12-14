@@ -1264,6 +1264,22 @@ const SHARED_DEFAULTS: Record<string, unknown> = {
   // Track H). This is the migration-parity path: every existing agent gets the dark
   // defaults on update. The `stage` field is StageAdvancer-write-only at runtime.
   multiMachine: {
+    // signed-helper-placement: two switches, sending and receiving, both off for everyone
+    // (development agents included) until a pool's operator turns them on. A receiver also
+    // lists the verified origins and work weights it accepts; empty lists accept nothing.
+    // Both are classified in DARK_GATE_EXCLUSIONS; agentSessions stays dev-gated.
+    placement: {
+      signedPlacement: {
+        send: {
+          enabled: false,
+        },
+        receive: {
+          enabled: false,
+          allowedOrigins: [],
+          allowedWorkWeights: [],
+        },
+      },
+    },
     // Shared init + PostUpdateMigrator defaults: setup is visible, host grants
     // stay inert until an owner enrolls this machine through the phone control.
     // enabled is omitted: the observer is live on dev agents, fleet-dark.

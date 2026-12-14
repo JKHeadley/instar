@@ -1154,6 +1154,18 @@ export const DARK_GATE_EXCLUSIONS: DarkGateExclusion[] = [
     category: 'destructive',
     reason: 'kills idle sessions; off+dry-run for everyone',
   },
+  // ── action-bearing — one pool machine starting sessions on another; dark for EVERYONE
+  //    until a pool's operator turns it on (docs/specs/signed-helper-placement.md). ──
+  {
+    configPath: 'multiMachine.placement.signedPlacement.send.enabled',
+    category: 'action-bearing',
+    reason: 'lets this machine send helper sessions to another machine of the pool over the signed mesh, with no local API token; turned on per pool only after the fixture review, one booked isolated placement and the owner approval (docs/specs/signed-helper-placement.md)',
+  },
+  {
+    configPath: 'multiMachine.placement.signedPlacement.receive.enabled',
+    category: 'action-bearing',
+    reason: 'lets this machine start helper sessions that another machine of the pool asked for over the signed mesh, only from the origins and work weights it lists; turned on per pool only after the fixture review, one booked isolated placement and the owner approval (docs/specs/signed-helper-placement.md)',
+  },
   // ── action-bearing — real-money authority; dark for EVERYONE until an explicit
   //    operator enable (routing-control-room-spend-alerts FD-16: Increments B and D
   //    are the documented action-bearing exclusion cases). Even when enabled, every

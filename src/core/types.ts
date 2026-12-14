@@ -2691,6 +2691,9 @@ export interface MachineCapacity {
     teamLogComputerRows?: boolean;
     /** member-browser-any-computer §3.6: this machine's own document address (its named tunnel origin), display only. */
     documentsOrigin?: string | null;
+    /** signed-helper-placement: this machine accepts a `helper-placement` mesh command right now (handler
+     *  wired AND its switch on). Selects transport only; the receiver still decides admission. Absent = cannot. */
+    signedHelperPlacement?: boolean;
     /** This machine can durably RECEIVE forwarded inbound messages (the
      *  'deliverMessage' receiver handler + live durable queue). */
     ws11DeliverReceive?: boolean;
