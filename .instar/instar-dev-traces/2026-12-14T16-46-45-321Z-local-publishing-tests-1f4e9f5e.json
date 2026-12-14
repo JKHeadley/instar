@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "local-publishing-tests",
+  "sessionId": "8ecbe181-3f5d-4b9d-9c48-022fab94b09e",
+  "timestamp": "2026-12-14T16:46:45.321Z",
+  "artifactPath": "upgrades/side-effects/local-publishing-tests.md",
+  "artifactSha256": "d221565e7c4b3634fb6c7fc8afbdc4db05088f50eecd9bdc0c5420ef8b3fabc2",
+  "coveredFiles": [
+    "tests/e2e/telegraph-publish.test.ts",
+    "tests/e2e/tunnel-private-view.test.ts",
+    "tests/helpers/localPublishing.ts",
+    "tests/live/publishes-public-pages-and-opens-tunnel.config.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two test transports use local fixtures. No production logic changes.",
+  "eli16Path": "docs/specs/local-publishing-tests.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/local-publishing-tests.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new retries. Only a deliberate live suite exercises bounded network retries."
+  }
+}

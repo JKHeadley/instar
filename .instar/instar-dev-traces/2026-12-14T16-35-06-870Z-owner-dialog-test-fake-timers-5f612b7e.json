@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "owner-dialog-test-fake-timers",
+  "sessionId": "ebd2fce6-ea71-4c2f-b465-9730ccc91d4f",
+  "timestamp": "2026-12-14T16:35:06.870Z",
+  "artifactPath": "upgrades/side-effects/owner-dialog-test-fake-timers.md",
+  "artifactSha256": "eba78bf034c7ae0442567a4e8ccb2247bfa14890799a4674f90930038a9dac6c",
+  "coveredFiles": [
+    "docs/specs/owner-dialog-test-fake-timers.eli16.md",
+    "tests/unit/session-manager-account-owner-dialog.test.ts",
+    "upgrades/side-effects/owner-dialog-test-fake-timers.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test-only: one unit file moves its account-owner dialog answers onto a fake clock advanced by a fixed bound; assertions unchanged; no product file",
+  "eli16Path": "docs/specs/owner-dialog-test-fake-timers.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/owner-dialog-test-fake-timers.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

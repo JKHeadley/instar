@@ -1,17 +1,8 @@
-/**
- * E2E test — Tunnel + Private Viewer flow.
- *
- * Starts a real quick tunnel, creates a private view via the HTTP server,
- * and verifies the content is accessible through the tunnel URL.
- *
- * This test starts a REAL Cloudflare quick tunnel and makes external HTTP
- * requests through it. It requires internet access and may take 10-30 seconds
- * to establish the tunnel connection.
- *
- * Skip with: SKIP_E2E=1 npx vitest run --config vitest.e2e.config.ts
- */
-
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+// A local provider routes the signed URL back to this test's own server.
+// Only the explicitly selected live suite opens a public tunnel.
+import { randomUUID } from 'node:crypto';
+import { livePublishing, localTunnel } from '../helpers/localPublishing.js';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -24,10 +15,12 @@ import type { InstarConfig } from '../../src/core/types.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { boundAgentServerBase } from '../helpers/boundAgentServerBase.js';
 
+const auth = randomUUID();
 const SKIP = process.env.SKIP_E2E === '1';
 
 /** Retry fetch with exponential backoff for DNS propagation */
 async function fetchWithRetry(url: string, init?: RequestInit, maxRetries = 8): Promise<Response> {
+  if (!livePublishing) return fetch(url, init);
   for (let i = 0; i < maxRetries; i++) {
     try {
       return await fetch(url, init);
@@ -46,8 +39,7 @@ describe('Tunnel + Private Viewer E2E', () => {
   let viewer: PrivateViewer;
   let tunnel: TunnelManager;
   let server: AgentServer;
-  let app: ReturnType<AgentServer['getApp']>;
-  let tunnelUrl: string;
+  const fixture = livePublishing ? null : localTunnel();
 
   beforeAll(async () => {
     if (SKIP) return;
@@ -64,7 +56,13 @@ describe('Tunnel + Private Viewer E2E', () => {
       port: 0,
       stateDir,
     };
-    tunnel = new TunnelManager(tunnelConfig);
+    if (fixture) vi.stubGlobal('fetch', fixture.fetch);
+    else vi.stubEnv('INSTAR_TEST_ALLOW_NETWORK', '1');
+    tunnel = new TunnelManager(tunnelConfig, fixture ? {
+      providers: [fixture.provider],
+      fetch: fixture.fetch,
+      reachabilityRetryDelaysMs: [],
+    } : undefined);
 
     const mockSM = createMockSessionManager();
 
@@ -90,7 +88,7 @@ describe('Tunnel + Private Viewer E2E', () => {
       users: [],
       messaging: [],
       monitoring: { quotaTracking: false, memoryMonitoring: false, healthCheckIntervalMs: 30000 },
-      authToken: 'e2e-test-token',
+      authToken: auth,
     };
 
     server = new AgentServer({
@@ -112,27 +110,9 @@ describe('Tunnel + Private Viewer E2E', () => {
     // provider.start(), overriding the constructor-time placeholder.
     tunnelConfig.port = Number(new URL(boundAgentServerBase(server)).port);
 
-    // Start the tunnel (this connects to Cloudflare — may take 10-30s)
-    try {
-      tunnelUrl = await tunnel.start();
-      console.log(`[E2E] Tunnel connected: ${tunnelUrl}`);
-
-      // Wait for the 'connected' event which indicates the tunnel is fully ready
-      await new Promise<void>((resolve) => {
-        if (tunnel.state.connectionId) {
-          resolve();
-          return;
-        }
-        const timeout = setTimeout(() => resolve(), 10_000);
-        tunnel.once('connected', () => {
-          clearTimeout(timeout);
-          console.log(`[E2E] Tunnel fully connected`);
-          resolve();
-        });
-      });
-    } catch (err) {
-      console.warn(`[E2E] Tunnel failed to connect: ${err}. Skipping tunnel tests.`);
-    }
+    // start resolves only after the manager's own /health request succeeds.
+    await tunnel.start();
+    expect(tunnel.isRunning).toBe(true);
   }, 60_000); // 60s timeout for tunnel connection
 
   afterAll(async () => {
@@ -145,13 +125,16 @@ describe('Tunnel + Private Viewer E2E', () => {
       await server.stop();
     } catch { /* ignore */ }
 
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
     SafeFsExecutor.safeRmSync(stateDir, { recursive: true, force: true, operation: 'tests/e2e/tunnel-private-view.test.ts:144' });
+    fixture?.verify();
   }, 15_000);
 
   it.skipIf(SKIP)('creates a private view via API', async () => {
-    const res = await request(app ?? server.getApp())
+    const res = await request(server.getApp())
       .post('/view')
-      .set('Authorization', 'Bearer e2e-test-token')
+      .set('Authorization', 'Bearer ' + auth)
       .send({
         title: 'E2E Private Report',
         markdown: '# Private Report\n\nThis content is **private** and only accessible via auth.',
@@ -171,13 +154,13 @@ describe('Tunnel + Private Viewer E2E', () => {
   it.skipIf(SKIP)('serves rendered HTML locally', async () => {
     const createRes = await request(server.getApp())
       .post('/view')
-      .set('Authorization', 'Bearer e2e-test-token')
+      .set('Authorization', 'Bearer ' + auth)
       .send({ title: 'Local HTML Test', markdown: '# Hello\n\n**World**.' })
       .expect(201);
 
     const htmlRes = await request(server.getApp())
       .get(`/view/${createRes.body.id}`)
-      .set('Authorization', 'Bearer e2e-test-token')
+      .set('Authorization', 'Bearer ' + auth)
       .expect(200);
 
     expect(htmlRes.headers['content-type']).toContain('text/html');
@@ -190,7 +173,7 @@ describe('Tunnel + Private Viewer E2E', () => {
   it.skipIf(SKIP)('tunnel status reports correctly', async () => {
     const res = await request(server.getApp())
       .get('/tunnel')
-      .set('Authorization', 'Bearer e2e-test-token')
+      .set('Authorization', 'Bearer ' + auth)
       .expect(200);
 
     expect(res.body.enabled).toBe(true);
@@ -203,33 +186,21 @@ describe('Tunnel + Private Viewer E2E', () => {
   });
 
   it.skipIf(SKIP)('view is accessible through tunnel URL', async () => {
-    if (!tunnel.isRunning) return;
+    expect(tunnel.isRunning).toBe(true);
 
     // Create a view
     const createRes = await request(server.getApp())
       .post('/view')
-      .set('Authorization', 'Bearer e2e-test-token')
+      .set('Authorization', 'Bearer ' + auth)
       .send({ title: 'Tunnel Access Test', markdown: '# Tunnel Test\n\nAccessible from anywhere.' })
       .expect(201);
 
     const viewTunnelUrl = createRes.body.tunnelUrl;
     expect(viewTunnelUrl).toBeTruthy();
 
-    // Wait for DNS propagation with retries (quick tunnel DNS can take time)
-    let tunnelRes: Response;
-    try {
-      tunnelRes = await fetchWithRetry(viewTunnelUrl, {
-        headers: { 'Authorization': 'Bearer e2e-test-token' },
-      }, 3);
-    } catch (err) {
-      console.log(`[E2E] Tunnel remote access failed (DNS/network issue, not a code bug): ${(err as Error).message}`);
-      return; // Skip gracefully — tunnel URL works, DNS just hasn't propagated
-    }
-
-    if (!tunnelRes.ok) {
-      console.log(`[E2E] Tunnel returned ${tunnelRes.status} — network/DNS issue, skipping`);
-      return;
-    }
+    // The link is signed. No server credential needs to leave the fixture.
+    const tunnelRes = await fetchWithRetry(viewTunnelUrl, { redirect: 'error' }, 3);
+    expect(tunnelRes.ok).toBe(true);
     const html = await tunnelRes.text();
     expect(html).toContain('<!DOCTYPE html>');
     expect(html).toContain('Tunnel Test');
@@ -237,45 +208,21 @@ describe('Tunnel + Private Viewer E2E', () => {
   }, 45_000);
 
   it.skipIf(SKIP)('tunnel health check works remotely', async () => {
-    if (!tunnel.isRunning) return;
+    expect(tunnel.isRunning).toBe(true);
 
     const healthUrl = tunnel.getExternalUrl('/health');
     expect(healthUrl).toBeTruthy();
 
-    let res: Response;
-    try {
-      res = await fetchWithRetry(healthUrl!, undefined, 3);
-    } catch (err) {
-      console.log(`[E2E] Tunnel health check failed (DNS/network issue, not a code bug): ${(err as Error).message}`);
-      return; // Skip gracefully
-    }
-
-    if (!res.ok) {
-      console.log(`[E2E] Tunnel health returned ${res.status} — network/DNS issue, skipping`);
-      return;
-    }
-
-    // Cloudflare quick-tunnels occasionally return 200 with an empty body
-    // mid-route-handoff. Tolerate that the same way we tolerate other transient
-    // network conditions above, instead of crashing on `res.json()`.
-    const text = await res.text();
-    if (!text.trim()) {
-      console.log('[E2E] Tunnel health returned empty body — transient network condition, skipping');
-      return;
-    }
-    let body: { status?: string };
-    try { body = JSON.parse(text); }
-    catch {
-      console.log(`[E2E] Tunnel health returned non-JSON body (${text.slice(0, 60)}…) — skipping`);
-      return;
-    }
+    const res = await fetchWithRetry(healthUrl!, { redirect: 'error' }, 3);
+    expect(res.ok).toBe(true);
+    const body = await res.json() as { status?: string };
     expect(body.status).toBe('ok');
   }, 45_000);
 
   it.skipIf(SKIP)('capabilities includes tunnel and viewer info', async () => {
     const res = await request(server.getApp())
       .get('/capabilities')
-      .set('Authorization', 'Bearer e2e-test-token')
+      .set('Authorization', 'Bearer ' + auth)
       .expect(200);
 
     expect(res.body.privateViewer).toBeDefined();
@@ -296,7 +243,7 @@ describe('Tunnel + Private Viewer E2E', () => {
     // Create
     const createRes = await request(a)
       .post('/view')
-      .set('Authorization', 'Bearer e2e-test-token')
+      .set('Authorization', 'Bearer ' + auth)
       .send({ title: 'Lifecycle', markdown: '# v1' })
       .expect(201);
 
@@ -305,7 +252,7 @@ describe('Tunnel + Private Viewer E2E', () => {
     // Read
     const readRes = await request(a)
       .get(`/view/${viewId}`)
-      .set('Authorization', 'Bearer e2e-test-token')
+      .set('Authorization', 'Bearer ' + auth)
       .expect(200);
 
     expect(readRes.text).toContain('Lifecycle');
@@ -313,7 +260,7 @@ describe('Tunnel + Private Viewer E2E', () => {
     // Update
     const updateRes = await request(a)
       .put(`/view/${viewId}`)
-      .set('Authorization', 'Bearer e2e-test-token')
+      .set('Authorization', 'Bearer ' + auth)
       .send({ title: 'Lifecycle v2', markdown: '# v2' })
       .expect(200);
 
@@ -322,7 +269,7 @@ describe('Tunnel + Private Viewer E2E', () => {
     // Verify update
     const readRes2 = await request(a)
       .get(`/view/${viewId}`)
-      .set('Authorization', 'Bearer e2e-test-token')
+      .set('Authorization', 'Bearer ' + auth)
       .expect(200);
 
     expect(readRes2.text).toContain('Lifecycle v2');
@@ -330,13 +277,13 @@ describe('Tunnel + Private Viewer E2E', () => {
     // Delete
     await request(a)
       .delete(`/view/${viewId}`)
-      .set('Authorization', 'Bearer e2e-test-token')
+      .set('Authorization', 'Bearer ' + auth)
       .expect(200);
 
     // Verify deleted
     await request(a)
       .get(`/view/${viewId}`)
-      .set('Authorization', 'Bearer e2e-test-token')
+      .set('Authorization', 'Bearer ' + auth)
       .expect(404);
   });
 });

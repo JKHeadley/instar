@@ -96,7 +96,18 @@ describe('SessionManager — account-owner dialog wiring', () => {
         : pane.phase === 'confirm' ? confirmPane(pane.confirmFocused) : READY;
       return true;
     });
+    // After the manager is built, so only the answer's own timers are faked.
+    vi.useFakeTimers();
   });
+
+  // The answer's 200 ms re-reads run on a fake clock (Chief, 14 Dec 2026: these cases used to wait
+  // about 20 s in real time). Each answer gets one fixed advance, far above its own bounded polling
+  // (at most 14 s of 200 ms re-reads); no run-all-timers, so nothing here can loop without end.
+  const answer = async (state: { attempted: boolean; attempts?: number; login?: string | null }): Promise<void> => {
+    const done = (manager as unknown as Internals).answerAccountOwnerDialogIfShown('s', state);
+    await vi.advanceTimersByTimeAsync(60_000);
+    await done;
+  };
 
   afterEach(() => {
     vi.useRealTimers();
@@ -125,12 +136,12 @@ describe('SessionManager — account-owner dialog wiring', () => {
 
   it('selects Copy, then Continue, by their words and confirms once; a second pass sends nothing', async () => {
     const state = { attempted: false };
-    await (manager as unknown as Internals).answerAccountOwnerDialogIfShown('s', state);
+    await answer(state);
     expect(keys).toEqual(['Down', 'Down', 'Enter', 'Up', 'Enter']);
     expect(state.attempted).toBe(true);
     pane.phase = 'owner'; pane.focused = 0;
     pane.text = ownerPane(ROWS, 0); // even if it came back, no second answer in this wait
-    await (manager as unknown as Internals).answerAccountOwnerDialogIfShown('s', state);
+    await answer(state);
     expect(keys).toEqual(['Down', 'Down', 'Enter', 'Up', 'Enter']);
   });
 
@@ -139,7 +150,7 @@ describe('SessionManager — account-owner dialog wiring', () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     pane.rows = ['Exit Claude Code', 'Change login', 'Copy conversation here'];
     pane.text = ownerPane(pane.rows, 0);
-    await (manager as unknown as Internals).answerAccountOwnerDialogIfShown('s', { attempted: false });
+    await answer({ attempted: false });
     expect(keys).toEqual([]);
     expect(report).toHaveBeenCalledWith(expect.objectContaining({ feature: 'SessionManager.accountOwnerDialog' }));
     expect(errors.mock.calls.some(c => String(c[0]).includes('ACCOUNT-OWNER DIALOG NOT ANSWERED'))).toBe(true);
@@ -156,13 +167,13 @@ describe('SessionManager — account-owner dialog wiring', () => {
       return realSend(s, key);
     });
     const state: { attempted: boolean; attempts?: number } = { attempted: false };
-    await (manager as unknown as Internals).answerAccountOwnerDialogIfShown('s', state);
+    await answer(state);
     expect(keys).toEqual(['Down']);
     expect(state.attempted).toBe(false);
     expect(report).not.toHaveBeenCalled();
     expect(warns.mock.calls.some(c => String(c[0]).includes('attempt 1 of 3'))).toBe(true);
     frozen = false;
-    await (manager as unknown as Internals).answerAccountOwnerDialogIfShown('s', state);
+    await answer(state);
     expect(keys).toEqual(['Down', 'Down', 'Down', 'Enter', 'Up', 'Enter']);
     expect(state.attempted).toBe(true);
     expect(pane.phase).toBe('ready');
@@ -174,7 +185,7 @@ describe('SessionManager — account-owner dialog wiring', () => {
     const report = vi.spyOn(DegradationReporter.getInstance(), 'report').mockImplementation(() => {});
     vi.spyOn(manager, 'sendKey').mockImplementation((_s: string, key: string) => { keys.push(key); return true; }); // focus never moves
     const state: { attempted: boolean; attempts?: number } = { attempted: false };
-    for (let i = 0; i < 4; i++) await (manager as unknown as Internals).answerAccountOwnerDialogIfShown('s', state);
+    for (let i = 0; i < 4; i++) await answer(state);
     expect(keys).toEqual(['Down', 'Down', 'Down']);
     expect(keys).not.toContain('Enter');
     expect(report).toHaveBeenCalledTimes(1);
@@ -191,7 +202,7 @@ describe('SessionManager — account-owner dialog wiring', () => {
     pane.focused = 2; pane.text = ownerPane(ROWS, 2); // Copy already focused
     vi.spyOn(manager, 'sendKey').mockImplementation((_s: string, key: string) => { keys.push(key); return true; }); // Enter not taken
     const state: { attempted: boolean; attempts?: number; login?: string | null } = { attempted: false };
-    for (let i = 0; i < 3; i++) await (manager as unknown as Internals).answerAccountOwnerDialogIfShown('s', state);
+    for (let i = 0; i < 3; i++) await answer(state);
     expect(keys).toEqual(['Enter']);
     expect(report).toHaveBeenCalledTimes(1);
     expect(errors.mock.calls.some(c => String(c[0]).includes('not retried'))).toBe(true);
@@ -204,10 +215,10 @@ describe('SessionManager — account-owner dialog wiring', () => {
     const stuck = confirmPane(-1); // no row ever focused
     vi.spyOn(manager, 'captureOutput').mockImplementation(() => (pane.phase === 'confirm' ? stuck : pane.text));
     const state: { attempted: boolean; attempts?: number; login?: string | null } = { attempted: false };
-    await (manager as unknown as Internals).answerAccountOwnerDialogIfShown('s', state);
+    await answer(state);
     expect(state.attempted).toBe(true);
     expect(report).toHaveBeenCalledTimes(1);
-    await (manager as unknown as Internals).answerAccountOwnerDialogIfShown('s', state);
+    await answer(state);
     expect(keys.filter(k => k === 'Enter')).toHaveLength(1);
   }, 20_000);
 
@@ -217,11 +228,11 @@ describe('SessionManager — account-owner dialog wiring', () => {
     vi.spyOn(DegradationReporter.getInstance(), 'report').mockImplementation(() => {});
     vi.spyOn(manager, 'sendKey').mockImplementation((_s: string, key: string) => { keys.push(key); return true; }); // focus never moves
     const state: { attempted: boolean; attempts?: number; login?: string | null } = { attempted: false };
-    await (manager as unknown as Internals).answerAccountOwnerDialogIfShown('s', state);
+    await answer(state);
     expect(keys).toEqual(['Down']);
     expect(state.login).toBe('user@example.com');
     pane.text = pane.text.split('user@example.com').join('other@example.com');
-    await (manager as unknown as Internals).answerAccountOwnerDialogIfShown('s', state);
+    await answer(state);
     expect(keys).toEqual(['Down']);
     expect(state.attempted).toBe(true);
   }, 20_000);
@@ -236,11 +247,11 @@ describe('SessionManager — account-owner dialog wiring', () => {
     const torn = ['  This session belongs to another account', '', '  Enter to confirm · Esc to exit'].join('\n');
     vi.spyOn(manager, 'captureOutput').mockImplementation(() => (calls++ === 0 ? torn : pane.text));
     const state: { attempted: boolean; attempts?: number; login?: string | null } = { attempted: false };
-    await (manager as unknown as Internals).answerAccountOwnerDialogIfShown('s', state);
+    await answer(state);
     expect(keys).toEqual(['Down']);
     expect(state.login).toBe('user@example.com');
     pane.text = pane.text.split('user@example.com').join('other@example.com');
-    await (manager as unknown as Internals).answerAccountOwnerDialogIfShown('s', state);
+    await answer(state);
     expect(keys).toEqual(['Down']);
   }, 20_000);
 
@@ -251,7 +262,7 @@ describe('SessionManager — account-owner dialog wiring', () => {
     pane.focused = 2; pane.text = ownerPane(ROWS, 2); // Copy already focused
     vi.spyOn(manager, 'sendKey').mockImplementation((_s: string, key: string) => { keys.push(key); return key !== 'Enter'; });
     const state: { attempted: boolean; attempts?: number; login?: string | null } = { attempted: false };
-    for (let i = 0; i < 3; i++) await (manager as unknown as Internals).answerAccountOwnerDialogIfShown('s', state);
+    for (let i = 0; i < 3; i++) await answer(state);
     expect(keys).toEqual(['Enter']);
     expect(state.attempted).toBe(true);
     expect(report).toHaveBeenCalledTimes(1);
@@ -272,7 +283,7 @@ describe('SessionManager — account-owner dialog wiring', () => {
       pane.focused = 2; pane.text = ownerPane(ROWS, 2); // Copy already focused
       vi.spyOn(manager, 'captureOutput').mockImplementation(() => (pane.phase === 'confirm' ? change(pane.text) : pane.text));
       const state: { attempted: boolean; attempts?: number; login?: string | null } = { attempted: false };
-      for (let i = 0; i < 3; i++) await (manager as unknown as Internals).answerAccountOwnerDialogIfShown('s', state);
+      for (let i = 0; i < 3; i++) await answer(state);
       expect(keys).toEqual(['Enter']);
       expect(state.attempted).toBe(true);
       expect(report).toHaveBeenCalledTimes(1);
@@ -296,7 +307,7 @@ describe('SessionManager — account-owner dialog wiring', () => {
       return key === 'Enter' && enters === 2 ? false : ok;
     });
     const state: { attempted: boolean; attempts?: number; login?: string | null } = { attempted: false };
-    for (let i = 0; i < 3; i++) await (manager as unknown as Internals).answerAccountOwnerDialogIfShown('s', state);
+    for (let i = 0; i < 3; i++) await answer(state);
     expect(keys.filter(k => k === 'Enter')).toHaveLength(2);
     expect(state.attempted).toBe(true);
     expect(report).toHaveBeenCalledTimes(1);
@@ -310,8 +321,8 @@ describe('SessionManager — account-owner dialog wiring', () => {
     pane.rows = ['Exit Claude Code', 'Change login', 'Copy conversation here'];
     pane.text = ownerPane(pane.rows, 0);
     const state: { attempted: boolean; attempts?: number } = { attempted: false };
-    await (manager as unknown as Internals).answerAccountOwnerDialogIfShown('s', state);
-    await (manager as unknown as Internals).answerAccountOwnerDialogIfShown('s', state);
+    await answer(state);
+    await answer(state);
     expect(keys).toEqual([]);
     expect(report).toHaveBeenCalledTimes(1);
   });
@@ -323,7 +334,7 @@ describe('SessionManager — account-owner dialog wiring', () => {
       '   Yes, I trust this folder',
       ' Enter to confirm · Esc to cancel',
     ].join('\n');
-    await (manager as unknown as Internals).answerAccountOwnerDialogIfShown('s', { attempted: false });
+    await answer({ attempted: false });
     expect(keys).toEqual([]);
   });
 
