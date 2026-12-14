@@ -271,6 +271,8 @@ export interface FlakyRetry {
   soloSeconds?: number[];
   /** Clearance: one entry per cleared test, in `failedTests` order. */
   evidence?: FlakyEvidence[];
+  /** Clearance on the reviewed flaky list (tests/flaky-list.json at the trusted main commit): the entries used. */
+  flakyList?: Array<{ test: string; owner: string; added: string; expires: string }>;
 }
 
 /** The record-side bounds of the name fields (mirrors policy.ts IMPORT_RELATED_RERUN; record.ts imports no policy). */

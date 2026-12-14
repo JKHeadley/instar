@@ -1,0 +1,4 @@
+{
+  "$comment": "Reviewed flaky tests (src/localVerify/flakyList.ts). Local Verify reads this file only at the trusted main commit, so a pull request cannot add or renew its own entry. Each entry: file, test (full name), line (first error line), owner, added, expires (at most 14 days after added), subjects (source files the test exercises; a change to any of them gets no rescue). Add or renew an entry in its own change with one non-author review. Hook failures are never listed.",
+  "entries": []
+}

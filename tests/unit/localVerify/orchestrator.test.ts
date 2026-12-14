@@ -1786,6 +1786,89 @@ describe('runVerify — a failed file that imports a changed file, on named main
     expect(r.flakyTestLines).toBeUndefined(); // a PR run hands no lines to the service
   });
 
+  describe('the reviewed flaky list (tests/flaky-list.json, read at the trusted main commit)', () => {
+    const STACK_MAIN = 'd'.repeat(40);
+    const entry = (over: Record<string, unknown> = {}) => ({
+      file: X, test: 's flaky', line: 'AssertionError: lane boom', owner: 'Small Failures',
+      added: '2023-11-10T00:00:00.000Z', expires: '2023-11-20T00:00:00.000Z', subjects: ['src/core/subject.ts'], ...over,
+    });
+    // The fake clock starts at 1_700_000_000_000 (2023-11-14T22:13Z).
+    const doc = (...entries: Array<Record<string, unknown>>) => JSON.stringify({ entries });
+    const withList = (at: string, text: string, over: FakeOpts = {}): FakeOpts => related({
+      shows: { [`${HEAD}:package.json`]: PKG, [`${HEAD}:tests/unit/a.test.ts`]: UNIT_SRC, [`${MB}:tests/unit/a.test.ts`]: UNIT_SRC, [`${at}:tests/flaky-list.json`]: text },
+      ...over,
+    });
+    const noMain = iso(true, []);
+
+    it('no main evidence, a matching entry on main: three passes clear the lane, and the record names the entry', async () => {
+      const f = fake(withList(BASE, doc(entry())));
+      const r = rec(await runVerify(input({ isolation: noMain }), f.seams));
+      expect(r.record.outcome).toBe('success');
+      expect(vitestCalls(f)).toHaveLength(LANE_PROCS + 3);
+      const e = r.record.flakyRetried![0];
+      expect(e).toMatchObject({ file: X, importRelated: true, soloPasses: 3, evidence: [{ test: 's flaky', mainAt: '2023-11-10T00:00:00.000Z', mainRunLog: 'flaky-list' }] });
+      expect(e.flakyList).toEqual([{ test: 's flaky', owner: 'Small Failures', added: '2023-11-10T00:00:00.000Z', expires: '2023-11-20T00:00:00.000Z' }]);
+    });
+
+    it('the list is read from the base commit only: an entry only in the PR head gives no rescue', async () => {
+      const f = fake(withList(HEAD, doc(entry())));
+      const r = rec(await runVerify(input({ isolation: noMain }), f.seams));
+      expect(r.record.outcome).toBe('failure');
+      expect(vitestCalls(f)).toHaveLength(LANE_PROCS);
+      expect(f.gitCalls.filter((c) => c.args[0] === 'show' && String(c.args[1]).endsWith(':tests/flaky-list.json')).map((c) => c.args[1])).toEqual([`${BASE}:tests/flaky-list.json`]);
+    });
+
+    it('a stacked run reads the pinned main, so a lower car that adds an entry gives the upper one no rescue', async () => {
+      const f = fake(withList(BASE, doc(entry())));
+      const r = rec(await runVerify(input({ isolation: noMain, stackReviewBaseSha: STACK_MAIN }), f.seams));
+      expect(r.record.outcome).toBe('failure');
+      expect(f.gitCalls.some((c) => c.args[0] === 'show' && c.args[1] === `${STACK_MAIN}:tests/flaky-list.json`)).toBe(true);
+      expect(f.logs.some((l) => l.event === 'flaky-list-unread')).toBe(true);
+    });
+
+    it('a base that is not main reads no list', async () => {
+      const f = fake(withList(BASE, doc(entry())));
+      const r = rec(await runVerify(input({ isolation: noMain, baseRefName: 'feature' }), f.seams));
+      expect(r.record.outcome).toBe('failure');
+      expect(f.gitCalls.some((c) => c.args[0] === 'show' && String(c.args[1]).endsWith(':tests/flaky-list.json'))).toBe(false);
+    });
+
+    it.each([
+      ['the change edits a subject file', withList(BASE, doc(entry()), { diff: 'M\tsrc/core/thing.ts\nM\tsrc/core/subject.ts\n' }), 'subjectEdited'],
+      ['the first error line differs', withList(BASE, doc(entry({ line: 'TypeError: something else' }))), 'lineDiffers'],
+    ])('refused when %s', async (_n, opts, reason) => {
+      const f = fake(opts);
+      const r = rec(await runVerify(input({ isolation: noMain }), f.seams));
+      expect(r.record.outcome).toBe('failure');
+      expect(vitestCalls(f)).toHaveLength(LANE_PROCS);
+      expect(f.logs).toContainEqual({ event: 'flaky-list-refused', file: X, reason, test: 's flaky' });
+    });
+
+    it('an expired entry or a malformed list rescues nothing', async () => {
+      for (const text of [doc(entry({ added: '2023-11-01T00:00:00.000Z', expires: '2023-11-10T00:00:00.000Z' })), '{"entries": 3}']) {
+        const f = fake(withList(BASE, text));
+        const r = rec(await runVerify(input({ isolation: noMain }), f.seams));
+        expect(r.record.outcome).toBe('failure');
+        expect(vitestCalls(f)).toHaveLength(LANE_PROCS);
+      }
+    });
+
+    it('a list-eligible file that gets no attempt is counted as flaky-rescue-not-attempted', async () => {
+      const f = fake(withList(BASE, doc(entry()), { unhandled: { unit: 1 } }));
+      const r = rec(await runVerify(input({ isolation: noMain }), f.seams));
+      expect(r.record.outcome).toBe('failure');
+      expect(r.flakyRescueNotAttempted).toEqual({ count: 1, files: [{ file: X, reason: 'unhandled-errors' }] });
+      expect(f.logs).toContainEqual({ event: 'flaky-rescue-not-attempted', lane: 'unit', file: X, reason: 'unhandled-errors' });
+    });
+
+    it('a solo pass whose test inventory differs from the lane run does not count (main evidence too)', async () => {
+      const f = fake(related({ rerunNamed: { [X]: [[...SOLO_OK, { name: 's new', status: 'passed' }]] } }));
+      const r = rec(await runVerify(input({ isolation: iso(true) }), f.seams));
+      expect(r.record.outcome).toBe('failure');
+      expect(f.logs).toContainEqual(expect.objectContaining({ event: 'isolation-rerun', file: X, outcome: 'inventory-changed', run: 1 }));
+    });
+  });
+
   describe('no import edge to the change (runtimeImportGraph.ts)', () => {
     /** x.test.ts imports only a test helper; the PR changed src/core/thing.ts. */
     const unlinked = (over: FakeOpts = {}): FakeOpts => related({ imports: { [X]: ['tests/helpers/h.ts'] }, ...over });
