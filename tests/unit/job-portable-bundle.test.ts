@@ -24,14 +24,26 @@ const HELPER_TIMEOUT_MS = 60_000;
 // ETIMEDOUT at once, as a real timeout would, and the product turns that into its usual refusal.
 // On a real timeout spawnSync kills the child and waits for it to exit, so the case ends shortly
 // after the deadline, inside its own timeout, which sits just above it.
+// Each helper call's duration inside that case is also recorded, and the case's wall time and
+// per-call times go in its assertion messages and are printed, so a red names whether one call
+// stalled or many were slow (the three M5 losses of 5 Dec and 13 Dec 13:22 and 19:55 left no such
+// record). A launch cap bounds the call count: a launch past FULL_SIZE_MAX_LAUNCHES is refused, so
+// a product change that adds calls without bound fails here by name, not as a slow run (about 18
+// launches by a read of the code on 13 Dec 2026).
 let caseDeadline = 0;
 const FULL_SIZE_CASE_BUDGET_MS = 300_000;
+let launchLog: number[] | null = null;
+const FULL_SIZE_MAX_LAUNCHES = 32;
 vi.mock('node:child_process', async importOriginal => {
   const actual = await importOriginal<typeof import('node:child_process')>();
   const spawnSync = ((command: string, args?: readonly string[], options?: { timeout?: number }) => {
     const isPortableHelper = command === 'python3' && Array.isArray(args)
       && typeof args[0] === 'string' && args[0].endsWith('job-portable-fs.py');
     let timeout = HELPER_TIMEOUT_MS;
+    if (isPortableHelper && launchLog && launchLog.length >= FULL_SIZE_MAX_LAUNCHES) {
+      const error = Object.assign(new Error(`helper launch ${launchLog.length + 1} over the case's cap of ${FULL_SIZE_MAX_LAUNCHES}`), { code: 'ELAUNCHCAP' });
+      return { pid: 0, output: [], stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), status: null, signal: null, error };
+    }
     if (isPortableHelper && caseDeadline > 0) {
       const left = Math.floor(caseDeadline - performance.now());
       if (left <= 0) {
@@ -40,8 +52,11 @@ vi.mock('node:child_process', async importOriginal => {
       }
       timeout = left;
     }
-    return (actual.spawnSync as (...a: unknown[]) => unknown)(command, args,
+    const started = performance.now();
+    const result = (actual.spawnSync as (...a: unknown[]) => unknown)(command, args,
       isPortableHelper && options?.timeout ? { ...options, timeout } : options);
+    if (isPortableHelper && launchLog) launchLog.push(Math.round(performance.now() - started));
+    return result;
   }) as typeof actual.spawnSync;
   return { ...actual, spawnSync, default: { ...actual, spawnSync } };
 });
@@ -183,7 +198,11 @@ describe('portable import admission', () => {
     expect(fs.existsSync(path.join(destination, 'projects', 'data-scout', 'input.txt'))).toBe(true);
   });
   it('updates a full-size owned file and restores it if journal commit fails', async () => {
-    caseDeadline = performance.now() + FULL_SIZE_CASE_BUDGET_MS;
+    const caseStarted = performance.now();
+    caseDeadline = caseStarted + FULL_SIZE_CASE_BUDGET_MS;
+    const launches: number[] = [];
+    launchLog = launches;
+    const timing = () => `case ${Math.round(performance.now() - caseStarted)} ms; ${launches.length} helper launches (ms): ${launches.join(', ') || 'none'}`;
     try {
       const source = fixture();
       const destination = fs.mkdtempSync(path.join(os.tmpdir(), 'portable-destination-'));
@@ -216,14 +235,20 @@ describe('portable import admission', () => {
       });
       // A failed restore is reported by console.warn; put it in the assertion, so a failure names its cause (M5, 5 and 13 Dec 2026).
       const warn = vi.spyOn(console, 'warn');
-      expect(() => sync.approveImport(sourceId, 'data-scout', next.root)).toThrow('journal-failure');
+      let thrown: unknown = null;
+      try { sync.approveImport(sourceId, 'data-scout', next.root); } catch (error) { thrown = error; }
+      expect(String((thrown as Error | null)?.message ?? '(no error)'), timing()).toContain('journal-failure');
       const warned = warn.mock.calls.map(call => call.map(String).join(' ')).join(' | ');
       warn.mockRestore();
-      expect(fs.readFileSync(destinationFile), `restore failed; warnings: ${warned || '(none)'}`).toEqual(firstBytes);
+      expect(fs.readFileSync(destinationFile), `restore failed; warnings: ${warned || '(none)'}; ${timing()}`).toEqual(firstBytes);
       fail.mockRestore();
       sync.approveImport(sourceId, 'data-scout', next.root);
-      expect(fs.readFileSync(destinationFile)).toEqual(nextBytes);
-    } finally { caseDeadline = 0; }
+      expect(fs.readFileSync(destinationFile), timing()).toEqual(nextBytes);
+    } finally {
+      caseDeadline = 0;
+      launchLog = null;
+      console.info(`[job-portable-bundle] full-size case: ${timing()}`);
+    }
   }, FULL_SIZE_CASE_BUDGET_MS + 30_000);
   it('withholds an imported manifest when its journal says apply was interrupted', async () => {
     const source = fixture();

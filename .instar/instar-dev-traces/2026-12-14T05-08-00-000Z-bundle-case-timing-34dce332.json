@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "bundle-case-timing",
+  "sessionId": "dd1afeba-922e-4484-8edf-076e11759639",
+  "timestamp": "2026-12-14T05:08:00.000Z",
+  "artifactPath": "upgrades/side-effects/bundle-case-timing.md",
+  "artifactSha256": "34dce332bdfe316e6eac3e887308766c657a62586632bd4670aa67f6f7d83d2d",
+  "coveredFiles": [
+    "tests/unit/job-portable-bundle.test.ts",
+    "upgrades/eli16/bundle-case-timing.md",
+    "upgrades/next/bundle-case-timing.md",
+    "upgrades/side-effects/bundle-case-timing.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test file only: per-call timing and a launch cap in one case; both time limits unchanged; a revert undoes it completely.",
+  "eli16Path": "upgrades/eli16/bundle-case-timing.md",
+  "sideEffectsPath": "upgrades/side-effects/bundle-case-timing.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

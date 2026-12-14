@@ -1,0 +1,107 @@
+{
+  "ts": "2026-12-14T06:20:24.729Z",
+  "slug": "group-43-397b1beb",
+  "headCommit": "abe566f1e13fa54d35a92c9a36761aa157269de6",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 148,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/AutoUpdater.ts",
+      "src/monitoring/DiskStewardPoster.ts",
+      "src/monitoring/diskSteward/pruneCategories.ts",
+      "src/monitoring/diskSteward/pruneUpdateLeftovers.ts",
+      "src/monitoring/diskStewardMain.ts"
+    ],
+    "addedLines": 143,
+    "deletedLines": 5
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "carried from the member records."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Group 43 tree: two separately reviewed changes on 397b1beb, each retaining its own record and review.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-14T06-18-33-000Z-group-43-397b1beb-8cdd1c86.json",
+      "hash": "ed80981b6a71acd92bb5592140595e2485a7cb57",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-43-397b1beb.md",
+      "hash": "3a2866cf1395789a7efaa69afece20b6601a3d53",
+      "stagedHash": "3a2866cf1395789a7efaa69afece20b6601a3d53"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 22
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 50
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1275
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/AutoUpdater.ts",
+        "added": 43,
+        "deleted": 0,
+        "baseBlob": "2a130b4c833cfa1e9ab5ded701acb9de8fcf037f",
+        "stagedBlob": "451e54b299da6497e2f97bdefdf376f5c4d900bb"
+      },
+      {
+        "path": "src/monitoring/DiskStewardPoster.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "05bad068c262b96aca72a5b19540c3080137ab0c",
+        "stagedBlob": "503a03d6cc87657b3d4c65c92fc3d08f283c5390"
+      },
+      {
+        "path": "src/monitoring/diskSteward/pruneCategories.ts",
+        "added": 5,
+        "deleted": 4,
+        "baseBlob": "1bdfdbea69b6842666604568dcc192286f10580d",
+        "stagedBlob": "171e4e88aa9aef5c0c8c5a3bba7dd072428cc4ee"
+      },
+      {
+        "path": "src/monitoring/diskSteward/pruneUpdateLeftovers.ts",
+        "added": 87,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "86d76571c7e4eaf84401e3e24e10ad946d25f66f"
+      },
+      {
+        "path": "src/monitoring/diskStewardMain.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "8ac532da96bf9c664ad65b5b072a0af871d5473d",
+        "stagedBlob": "155f9f8b5acbbcfb414874d2566e5f21bd481c88"
+      }
+    ]
+  }
+}

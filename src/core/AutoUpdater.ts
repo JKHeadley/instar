@@ -130,6 +130,8 @@ export interface AutoUpdaterStatus {
   pendingUpdate: string | null;
   /** Last error if any */
   lastError: string | null;
+  /** Failed installs in a row; the third raises one attention item (#4163 part B). */
+  consecutiveFailedApplies: number;
   /** ISO timestamp: coalescing timer expires at this time (null = not coalescing) */
   coalescingUntil: string | null;
   /** ISO timestamp: when the pending update was first detected */
@@ -184,6 +186,8 @@ export class AutoUpdater {
   private lastApply: string | null = null;
   private lastAppliedVersion: string | null = null;
   private lastError: string | null = null;
+  /** Failed installs in a row (#4163 part B); a success resets it. Persisted. */
+  private consecutiveFailedApplies = 0;
   /** The custody hold already announced to the user (its refusal message); one message per hold, not per cycle. */
   private announcedCustodyHold: string | null = null;
   /**
@@ -409,6 +413,7 @@ export class AutoUpdater {
       config: { ...this.config },
       pendingUpdate: this.pendingUpdate,
       lastError: this.lastError,
+      consecutiveFailedApplies: this.consecutiveFailedApplies,
       coalescingUntil: this.coalescingUntil,
       pendingUpdateDetectedAt: this.pendingUpdateDetectedAt,
       deferralReason: gateStatus.deferralReason,
@@ -848,6 +853,7 @@ export class AutoUpdater {
       if (!result.success) {
         this.updateActivationPendingSince = null;
         this.lastError = result.message;
+        this.noteApplyFailure(targetVersion);
         this.saveState();
         console.error(`[AutoUpdater] Update failed: ${result.message}`);
         await this.notify(
@@ -859,6 +865,7 @@ export class AutoUpdater {
       }
 
       // Update succeeded
+      this.consecutiveFailedApplies = 0;
       this.lastApply = new Date().toISOString();
       // CRITICAL: Use targetVersion for the loop breaker, not result.newVersion.
       // applyUpdate() may return newVersion=previousVersion when npm install -g
@@ -909,6 +916,7 @@ export class AutoUpdater {
       // A failed install or a rejected restart decision cannot keep peers paused.
       this.updateActivationPendingSince = null;
       this.lastError = err instanceof Error ? err.message : String(err);
+      this.noteApplyFailure(null);
       this.saveState();
       console.error(`[AutoUpdater] Apply error: ${this.lastError}`);
     }
@@ -993,10 +1001,12 @@ export class AutoUpdater {
         this.isApplying = false;
         this.updateActivationPendingSince = null;
         this.lastError = result.message;
+        if (result.refused !== 'custody') this.noteApplyFailure(version);
         this.saveState();
         // A custody hold is deliberate, not a failed install: callers must not charge it as one.
         return { ok: false, reason: result.refused === 'custody' ? 'custody-hold' : 'install-failed', detail: result.message, previousVersion: result.previousVersion };
       }
+      this.consecutiveFailedApplies = 0;
       this.lastApply = new Date().toISOString();
       this.lastAppliedVersion = version;
       this.pendingUpdate = null;
@@ -1013,6 +1023,7 @@ export class AutoUpdater {
       this.isApplying = false;
       this.updateActivationPendingSince = null;
       this.lastError = err instanceof Error ? err.message : String(err);
+      this.noteApplyFailure(version);
       this.saveState();
       return { ok: false, reason: 'install-failed', detail: this.lastError };
     }
@@ -1678,6 +1689,36 @@ export class AutoUpdater {
   }
 
   /**
+   * Count a failed install (#4163 part B). Each failure alone only goes to the Updates topic;
+   * the third in a row also raises one attention item, so a machine that keeps failing to
+   * update is seen instead of retrying quietly. One item per run of failures: the id carries
+   * the count at which it was raised, and a success resets the count.
+   */
+  private noteApplyFailure(version: string | null): void {
+    this.consecutiveFailedApplies += 1;
+    if (this.consecutiveFailedApplies !== AutoUpdater.REPEATED_FAILURE_ALERT_AT) return;
+    const tg = this.telegram;
+    if (!tg) return;
+    const target = version ? `v${version}` : 'the new version';
+    void tg.createAttentionItem({
+      id: `auto-updater-repeated-apply-failure-${(this.lastApply ?? 'never').replace(/[^0-9A-Za-z]/g, '')}`,
+      title: 'Updates keep failing on this machine',
+      summary: `The last ${AutoUpdater.REPEATED_FAILURE_ALERT_AT} update attempts failed. This machine is still running its current version, so nothing is broken, but it is not getting updates.`,
+      // Raw installer output never goes in front of the operator (like every other update notice);
+      // the technical reason stays in lastError, the update status and the log.
+      description: `Trying to update to ${target}. The technical reason is in this machine's update status and log.`,
+      category: 'monitoring',
+      priority: 'HIGH',
+      sourceContext: 'auto-updater',
+    }).catch((err: unknown) => {
+      // @silent-fallback-ok — the count and lastError are persisted and logged; only the alert is lost
+      console.error(`[AutoUpdater] Could not raise the repeated-failure alert: ${err instanceof Error ? err.message : String(err)}`);
+    });
+  }
+
+  static readonly REPEATED_FAILURE_ALERT_AT = 3;
+
+  /**
    * Get the topic ID for update notifications.
    *
    * Update announcements are routed exclusively to the dedicated Agent Updates
@@ -1700,6 +1741,7 @@ export class AutoUpdater {
         this.lastApply = data.lastApply ?? null;
         this.lastAppliedVersion = data.lastAppliedVersion ?? null;
         this.lastError = data.lastError ?? null;
+        this.consecutiveFailedApplies = Number.isSafeInteger(data.consecutiveFailedApplies) && data.consecutiveFailedApplies > 0 ? data.consecutiveFailedApplies : 0;
         this.pendingUpdate = data.pendingUpdate ?? null;
         this.pendingUpdateDetectedAt = data.pendingUpdateDetectedAt ?? null;
         // Restore dedup state — these MUST survive restarts to prevent notification loops.
@@ -1731,6 +1773,7 @@ export class AutoUpdater {
       lastApply: this.lastApply,
       lastAppliedVersion: this.lastAppliedVersion,
       lastError: this.lastError,
+      consecutiveFailedApplies: this.consecutiveFailedApplies,
       pendingUpdate: this.pendingUpdate,
       pendingUpdateDetectedAt: this.pendingUpdateDetectedAt,
       coalescingUntil: this.coalescingUntil,
