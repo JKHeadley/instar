@@ -110,7 +110,10 @@ describe('the fleet watchdog script', () => {
 
   it('the skip comes before anything that reloads a job', () => {
     expect(block).toContain('aa_record=');
-    expect(script.indexOf('aa_record=')).toBeLessThan(script.indexOf('launchctl bootstrap', script.indexOf('for plist in')));
+    // Every reload in the loop goes through reload_agent, which runs launchctl bootstrap or load.
+    const firstReload = script.indexOf('reload_agent "$plist"', script.indexOf('for plist in'));
+    expect(firstReload).toBeGreaterThan(0);
+    expect(script.indexOf('aa_record=')).toBeLessThan(firstReload);
   });
 
   const run = (d: string) => {

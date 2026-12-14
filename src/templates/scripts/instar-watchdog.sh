@@ -522,6 +522,21 @@ probe_server_identity() {
   return 0
 }
 
+# Reload an agent's launchd job. Returns 0 only when bootstrap succeeded (it refuses a job
+# that is still registered) and launchd then lists the job: registration, not health.
+# The legacy "launchctl load" still runs as the fallback it always was, but it never counts:
+# load and unload exit 0 even when they do nothing (launchctl(1): zero except on improper
+# usage), and no launchctl read can tell a fresh load from an old job that never stopped, so
+# callers keep the failure, the fail count and any restart signal; the next cycle checks again.
+reload_agent() {
+  if launchctl bootstrap "gui/$(id -u)" "$1" 2>/dev/null; then
+    launchctl list "$(basename "$1" .plist)" >/dev/null 2>&1
+    return
+  fi
+  launchctl load "$1" 2>/dev/null || true
+  return 1
+}
+
 # Run the heal + escalate pipeline for a BIND-FAIL detection. Reuses the
 # same machinery as crash-loop detection so we have ONE escalation path.
 #
@@ -554,9 +569,13 @@ handle_bind_fail() {
       if ! recovery_stop_rule "$project_dir" "$label" "$plist"; then return 0; fi
       record_recovery_rule_stop "$project_dir" "$label"
       sleep 1
-      launchctl bootstrap "gui/$(id -u)" "$plist" 2>/dev/null || launchctl load "$plist" 2>/dev/null || true
-      reset_fail_counter "$label"
-      log "RELOADED: $label (after bind-fail self-heal)"
+      if reload_agent "$plist"; then
+        reset_fail_counter "$label"
+        BIND_RELOADED=true
+        log "RELOADED: $label (after bind-fail self-heal)"
+      else
+        log "RELOAD-FAILED: $label — launchd did not confirm the reload after bind-fail self-heal"
+      fi
     else
       log "DRY-RUN: Would reload $label after bind-fail self-heal"
     fi
@@ -630,11 +649,16 @@ check_stale_lifeline_signal() {
       if ! recovery_stop_rule "$project_dir" "$label" "$plist"; then return 0; fi
       record_recovery_rule_stop "$project_dir" "$label"
         sleep 1
-        launchctl bootstrap "gui/$(id -u)" "$plist" 2>/dev/null || launchctl load "$plist" 2>/dev/null || true
-        # Delete the signal so the next cycle (and the respawned lifeline)
-        # doesn't re-fire on it.
-        rm -f "$signal_file" 2>/dev/null || true
-        log "RELOADED: $label (forced via stale lifeline-restart signal)"
+        if reload_agent "$plist"; then
+          # Delete the signal so the next cycle (and the respawned lifeline)
+          # doesn't re-fire on it.
+          rm -f "$signal_file" 2>/dev/null || true
+          STALE_RELOADED=true
+          log "RELOADED: $label (forced via stale lifeline-restart signal)"
+        else
+          # Keep the signal: the next cycle tries again.
+          log "RELOAD-FAILED: $label — launchd did not confirm the forced restart (stale lifeline-restart signal)"
+        fi
         return 0
       else
         log "DRY-RUN: Would force-restart $label (stale lifeline-restart signal)"
@@ -742,6 +766,9 @@ recovery_stop_rule() {
 
 recovered=0
 checked=0
+# An agent found failing counts here until a reload that launchd accepted in this run moves
+# it to recovered, so the closing line never says "all healthy" about a run that left agents failing.
+failing=0
 for plist in "$LAUNCH_AGENTS_DIR"/ai.instar.*.plist; do
   recovery_end_rule
   [ -f "$plist" ] || continue
@@ -795,8 +822,9 @@ for plist in "$LAUNCH_AGENTS_DIR"/ai.instar.*.plist; do
       # is the third channel (alongside the in-process tick reader and the
       # ServerSupervisor) — runs in a separate launchd job so it can break
       # a wedged event loop the others can't.
+      STALE_RELOADED=false
       if check_stale_lifeline_signal "$project_dir" "$label" "$plist"; then
-        recovered=$((recovered + 1))
+        if $STALE_RELOADED; then recovered=$((recovered + 1)); else failing=$((failing + 1)); fi
         continue
       fi
 
@@ -812,10 +840,13 @@ for plist in "$LAUNCH_AGENTS_DIR"/ai.instar.*.plist; do
         reset_fail_counter "$label"
         $VERBOSE && log "OK: $label (PID $pid)"
       else
+        BIND_RELOADED=false
         handle_bind_fail "$label" "$project_dir" "$plist" "$probe_out"
+        if $BIND_RELOADED; then recovered=$((recovered + 1)); else failing=$((failing + 1)); fi
       fi
     elif [ -n "$exit_status" ] && [ "$exit_status" != "0" ]; then
       log "CRASH-LOOP: $label (exit $exit_status, no PID)"
+      failing=$((failing + 1))
 
       if should_attempt_heal "$label"; then
         project_dir=$(get_project_dir "$plist")
@@ -828,10 +859,13 @@ for plist in "$LAUNCH_AGENTS_DIR"/ai.instar.*.plist; do
       if ! recovery_stop_rule "$project_dir" "$label" "$plist"; then continue; fi
       record_recovery_rule_stop "$project_dir" "$label"
             sleep 1
-            launchctl bootstrap "gui/$(id -u)" "$plist" 2>/dev/null || launchctl load "$plist" 2>/dev/null || true
-            recovered=$((recovered + 1))
-            reset_fail_counter "$label"
-            log "RELOADED: $label (after self-heal)"
+            if reload_agent "$plist"; then
+              recovered=$((recovered + 1)); failing=$((failing - 1))
+              reset_fail_counter "$label"
+              log "RELOADED: $label (after self-heal)"
+            else
+              log "RELOAD-FAILED: $label — launchd did not confirm the reload after self-heal"
+            fi
           else
             log "DRY-RUN: Would reload $label after self-heal"
           fi
@@ -858,18 +892,26 @@ for plist in "$LAUNCH_AGENTS_DIR"/ai.instar.*.plist; do
       if [ -n "$project_dir" ] && ! $RECOVERY_RULE_GUARDED; then
         try_self_heal "$project_dir" "$label" || true
       fi
-      launchctl bootstrap "gui/$(id -u)" "$plist" 2>/dev/null || launchctl load "$plist" 2>/dev/null || true
-      recovered=$((recovered + 1))
-      log "RELOADED: $label"
+      if reload_agent "$plist"; then
+        recovered=$((recovered + 1))
+        log "RELOADED: $label"
+      else
+        failing=$((failing + 1))
+        log "RELOAD-FAILED: $label — launchd did not confirm the reload"
+      fi
     else
+      # Nothing was reloaded, so the agent is still not loaded: unresolved, not healthy.
+      failing=$((failing + 1))
       log "DRY-RUN: Would reload $label"
     fi
   fi
 done
 recovery_end_rule
 
-if [ "$recovered" -gt 0 ]; then
-  log "Watchdog complete: $checked checked, $recovered recovered"
+if [ "$failing" -gt 0 ]; then
+  log "Watchdog complete: $checked checked, $recovered reloaded, $failing still failing"
+elif [ "$recovered" -gt 0 ]; then
+  log "Watchdog complete: $checked checked, $recovered reloaded"
 else
   # Always, so a quiet healthy run is visible in the log (a silent log read as a dead watchdog).
   log "Watchdog complete: $checked checked, all healthy"
