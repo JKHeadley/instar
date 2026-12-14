@@ -85,10 +85,13 @@ describe('ConfigDefaults', () => {
         expect(sr.dryRun).toBe(true);
         expect(sr.normalTierReaps).toBe(false);
         expect(sr.protectOpenCommitments).toBe(true);
+        // The closeout liveness gate only withholds kills, so it is on for everyone.
+        expect(sr.closeoutLivenessGate).toBe(true);
       }
       // Migration parity: existing agents receive the (off) block on update.
       const mig = getMigrationDefaults('managed-project');
       expect((mig.monitoring as any).sessionReaper?.enabled).toBe(false);
+      expect((mig.monitoring as any).sessionReaper?.closeoutLivenessGate).toBe(true);
     });
 
     it('migrates the sessionReaper block into a config that lacks it (existence-checked)', () => {

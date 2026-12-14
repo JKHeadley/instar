@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "reaper-orphan-ppid-and-closeout-gate-default",
+  "sessionId": "1f5c67b9-9627-4871-bc37-9be7b786df0a",
+  "timestamp": "2026-12-13T22:51:01.530Z",
+  "artifactPath": "upgrades/side-effects/reaper-orphan-ppid-and-closeout-gate-default.md",
+  "artifactSha256": "26e526e7ab7e5a4067658359aedc1eeef9b0315417b505dea6fafaccd1fd3293",
+  "coveredFiles": [
+    "docs/specs/reaper-orphan-ppid-and-closeout-gate-default.eli16.md",
+    "src/config/ConfigDefaults.ts",
+    "src/core/devGatedFeatures.ts",
+    "src/monitoring/McpProcessReaper.ts",
+    "tests/unit/ConfigDefaults.test.ts",
+    "tests/unit/lint-dev-agent-dark-gate.test.ts",
+    "tests/unit/mcp-process-reaper.test.ts",
+    "upgrades/next/reaper-orphan-ppid-and-closeout-gate-default.md",
+    "upgrades/side-effects/reaper-orphan-ppid-and-closeout-gate-default.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two kill paths narrow: the MCP reaper keeps a non-tmux tool process whose parent is alive, and the closeout liveness gate (withhold-only) is on by default; nothing new is killed; one revert or one config value restores each.",
+  "eli16Path": "docs/specs/reaper-orphan-ppid-and-closeout-gate-default.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/reaper-orphan-ppid-and-closeout-gate-default.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-14T00:29:13.446Z",
+  "slug": "group-36-d913f72d",
+  "headCommit": "60deea500aa86266a79017eccc15a6b0815234be",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/monitoring/McpProcessReaper.ts matches session reaper"
+  ],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 23,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/config/ConfigDefaults.ts",
+      "src/core/SubscriptionLoginLedger.ts",
+      "src/core/devGatedFeatures.ts",
+      "src/monitoring/McpProcessReaper.ts"
+    ],
+    "addedLines": 14,
+    "deletedLines": 9
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "carried from the member records."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Group 36 tree: two separately reviewed changes on d913f72d, each retaining its own record and review.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-14T00-18-27-000Z-group-36-d913f72d-4fd6f0da.json",
+      "hash": "ce449e32dfc30b3f469374f91c9d906e2963e429",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-36-d913f72d.md",
+      "hash": "02b9c50cff49a0da08d746e0e0ff2f80d45c81d7",
+      "stagedHash": "02b9c50cff49a0da08d746e0e0ff2f80d45c81d7"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 22
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 50
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 294
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/config/ConfigDefaults.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "9969f299d2a44fb42d789f311172493feefecf11",
+        "stagedBlob": "421e08255c042b3c0e6fd76abc0f4efc8492d862"
+      },
+      {
+        "path": "src/core/SubscriptionLoginLedger.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "a0cbcc1b17539b022a15eb39de7ac82c8c25471b",
+        "stagedBlob": "13b367ca1ef507b9403e15aa12c8d845d318409d"
+      },
+      {
+        "path": "src/core/devGatedFeatures.ts",
+        "added": 0,
+        "deleted": 6,
+        "baseBlob": "63c687a4fc631c4b56118ea8bbc8e660192db722",
+        "stagedBlob": "0b26d8f4c57e2d4921d65bfe65fc45f7eda24c4f"
+      },
+      {
+        "path": "src/monitoring/McpProcessReaper.ts",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "a3497c1e84b2f7654a6a422ca749812cf08a8e67",
+        "stagedBlob": "d9966af2b40d59cd83dab2d5e87bebd15b72ae8f"
+      }
+    ]
+  }
+}

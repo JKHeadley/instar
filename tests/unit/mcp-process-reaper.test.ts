@@ -103,15 +103,21 @@ describe('classifyMcpProcess (both sides of every boundary)', () => {
     expect(e.verdict).toBe('keep');
     expect(e.reason).toBe('stale-instar-too-young');
   });
-  it('REAPS a fully orphaned proc (no owning session) when old', () => {
-    const e = classifyMcpProcess(proc({ elapsedMs: OLD }), null, live, instar, MIN);
+  it('REAPS a fully orphaned proc (no owning session, re-parented to PID 1) when old', () => {
+    const e = classifyMcpProcess(proc({ ppid: 1, elapsedMs: OLD }), null, live, instar, MIN);
     expect(e.verdict).toBe('reap-eligible');
     expect(e.reason).toBe('orphaned-no-session');
   });
   it('KEEPS an orphaned proc that is too young', () => {
-    const e = classifyMcpProcess(proc({ elapsedMs: YOUNG }), null, live, instar, MIN);
+    const e = classifyMcpProcess(proc({ ppid: 1, elapsedMs: YOUNG }), null, live, instar, MIN);
     expect(e.verdict).toBe('keep');
     expect(e.reason).toBe('orphan-too-young');
+  });
+  it('KEEPS an old proc with no tmux ancestor whose parent is still alive (session outside tmux)', () => {
+    // e.g. a Claude Code session started from the desktop app or a plain terminal
+    const e = classifyMcpProcess(proc({ ppid: 5000, elapsedMs: OLD }), null, live, instar, MIN);
+    expect(e.verdict).toBe('keep');
+    expect(e.reason).toBe('no-tmux-live-parent');
   });
 });
 

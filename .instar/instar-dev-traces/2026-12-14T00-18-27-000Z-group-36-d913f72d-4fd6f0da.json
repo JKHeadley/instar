@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "slug": "group-36-d913f72d",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-14T00:18:27.000Z",
+  "artifactPath": "upgrades/side-effects/group-36-d913f72d.md",
+  "sideEffectsPath": "upgrades/side-effects/group-36-d913f72d.md",
+  "artifactSha256": "70189ae9d035aae57c8701336d514cc5bc7a43f6fafde94323969459ddc158c8",
+  "coveredFiles": [
+    "src/config/ConfigDefaults.ts",
+    "src/core/SubscriptionLoginLedger.ts",
+    "src/core/devGatedFeatures.ts",
+    "src/monitoring/McpProcessReaper.ts",
+    "tests/unit/ConfigDefaults.test.ts",
+    "tests/unit/lint-dev-agent-dark-gate.test.ts",
+    "tests/unit/mcp-process-reaper.test.ts",
+    "tests/unit/subscription-login-ledger.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Group 36 tree: two separately reviewed changes on d913f72d, each retaining its own record and review.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "carried from the member records."
+  }
+}

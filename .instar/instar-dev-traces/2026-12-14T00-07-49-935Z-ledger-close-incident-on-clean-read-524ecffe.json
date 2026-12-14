@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "ledger-close-incident-on-clean-read",
+  "sessionId": "ebd2fce6-ea71-4c2f-b465-9730ccc91d4f",
+  "timestamp": "2026-12-14T00:07:49.935Z",
+  "artifactPath": "upgrades/side-effects/ledger-close-incident-on-clean-read.md",
+  "artifactSha256": "40242827e7c4ac47214a51853c7ccdb543282e7d39e711e2d154d0b4b88fe33e",
+  "coveredFiles": [
+    "docs/specs/ledger-close-incident-on-clean-read.eli16.md",
+    "src/core/SubscriptionLoginLedger.ts",
+    "tests/unit/subscription-login-ledger.test.ts",
+    "upgrades/next/ledger-close-incident-on-clean-read.md",
+    "upgrades/side-effects/ledger-close-incident-on-clean-read.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One condition widened in the login ledger so a clean read closes an open incident; bookkeeping only, a revert fully undoes it.",
+  "eli16Path": "docs/specs/ledger-close-incident-on-clean-read.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/ledger-close-incident-on-clean-read.md",
+  "secondPass": "true",
+  "reviewerConcurred": false
+}

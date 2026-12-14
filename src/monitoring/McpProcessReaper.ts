@@ -160,8 +160,11 @@ export function classifyMcpProcess(
     return reap(`stale-instar-session:${owningSession}`);
   }
 
-  // No tmux ancestor — the owning session is dead and this proc re-parented.
-  // This is the dominant leak shape. Reapable only when old.
+  // No tmux ancestor. Only a proc re-parented to PID 1 (its parent is gone) is an
+  // orphan. A live non-tmux parent (a Claude session started from the desktop
+  // app or a plain terminal) still owns it — killing that would cut the tool out
+  // from under a working session.
+  if (proc.ppid !== 1) return keep('no-tmux-live-parent');
   if (proc.elapsedMs < minAgeMs) return keep('orphan-too-young');
   return reap('orphaned-no-session');
 }
