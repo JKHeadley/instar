@@ -107,6 +107,8 @@ export const GH_PR_JSON_FIELDS: readonly string[] = [
   'reviewDecision', 'reviewRequests', 'reviews', 'state', 'statusCheckRollup', 'title', 'updatedAt', 'url',
 ];
 
+/** gh's exact answer for a pull request number that does not exist; nothing looser counts as absent. */
+export const GH_PR_NOT_FOUND = /^GraphQL: Could not resolve to a PullRequest with the number of \d+\./m;
 /** The `refetchPr` projection (act-time pre-arm gate + armed-episode reconciliation read). */
 export const REFETCH_PR_JSON_FIELDS: readonly string[] = [
   'title', 'labels', 'isDraft', 'headRefOid', 'baseRefOid', 'baseRefName', 'state', 'mergeCommit', 'autoMergeRequest',
@@ -524,7 +526,12 @@ export function buildGreenPrDeps(opts: GreenPrWiringOpts, latches: GuardLatchSto
         // An unknown-field exit is OUR drift, not a vanished PR — say so loudly
         // (once per field) before failing toward not-merging.
         reportUnknownGhJsonField(r.stderr, 'refetchPr', opts.logger, opts.reportDegradation);
-        return null;
+        // Only GitHub's own not-found answer means the PR is gone (null → skipped:vanished, never retried).
+        // Any other failed exit (network, rate limit, auth, our own field drift) is a failed READ: it throws,
+        // so a current-main hand-off names it handoff-read-failed and retries it instead of dropping a green
+        // change (B38: #4602 on 11 Dec 2026 was skipped as vanished while it existed).
+        if (GH_PR_NOT_FOUND.test(String(r.stderr ?? ''))) return null;
+        throw new Error(`refetchPr: gh pr view failed: ${sanitizeGhFailure(r)}`);
       }
       try {
         const j = JSON.parse(r.stdout);
@@ -543,7 +550,10 @@ export function buildGreenPrDeps(opts: GreenPrWiringOpts, latches: GuardLatchSto
           mergeCommitOid: mergeOid != null ? String(mergeOid) : null,
           autoMergeRequest: amr,
         };
-      } catch { /* @silent-fallback-ok: green-pr-automerge fail-safe — skip/refuse, never over-merge; safe-merge is the act-time authority */ return null; }
+      } catch (error) {
+        // Unparseable output is a failed read, not an absent PR (see the exit check above).
+        throw new Error(`refetchPr: unparseable gh pr view output: ${String((error as Error)?.message).slice(0, 200)}`);
+      }
     },
     disarmArmedEpisodes: async (pr: number) => {
       // gh pr merge <pr> --disable-auto. Confirmed-disabled ⇔ the command

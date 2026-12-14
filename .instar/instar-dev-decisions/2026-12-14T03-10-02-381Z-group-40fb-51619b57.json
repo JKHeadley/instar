@@ -1,0 +1,83 @@
+{
+  "ts": "2026-12-14T03:10:02.381Z",
+  "slug": "group-40fb-51619b57",
+  "headCommit": "7602e3f395d2809cc17644d2541e46ddc2959f2f",
+  "suggestedTier": 1,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 23,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/monitoring/GreenPrAutoMerger.ts",
+      "src/monitoring/greenPrAutomergeWiring.ts"
+    ],
+    "addedLines": 17,
+    "deletedLines": 6
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "carried from the member records."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Group 40 fallback tree: B38 alone on 51619b57, keeping its own record and review.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-14T02-56-30-000Z-group-40fb-51619b57-96245b3d.json",
+      "hash": "59c854003b031b2ad92ddbd3c54a8974d8e4c1f1",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-40fb-51619b57.md",
+      "hash": "60ecb1064084c3e6d979bef74de96370253d03e5",
+      "stagedHash": "60ecb1064084c3e6d979bef74de96370253d03e5"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 22
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 49
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 990
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/monitoring/GreenPrAutoMerger.ts",
+        "added": 5,
+        "deleted": 4,
+        "baseBlob": "f01df0ecef57defd29aac9f6e07ebe9ac496857e",
+        "stagedBlob": "6deec3933d4500578d155c9982119f84435b991b"
+      },
+      {
+        "path": "src/monitoring/greenPrAutomergeWiring.ts",
+        "added": 12,
+        "deleted": 2,
+        "baseBlob": "dd61d0084088a7121a4ae3e85b4b5c36c61ef8d7",
+        "stagedBlob": "0a8129e214b0e35e51b23b644c8c704c59731980"
+      }
+    ]
+  }
+}

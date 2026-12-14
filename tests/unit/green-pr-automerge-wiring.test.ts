@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 import { artifactSha256 } from '../../scripts/lib/instar-dev-trace.mjs';
-import { buildGreenPrDeps, buildGuardLatchStore, isAnalyzableGreenPrRepo, sanitizeGhFailure, stripHoldMarker, resolveGreenPrAgentNamespace, resolveGreenPrPaths, GH_PR_JSON_FIELDS, LIST_PR_JSON_FIELDS, REFETCH_PR_JSON_FIELDS, reportUnknownGhJsonField, type GreenPrWiringOpts } from '../../src/monitoring/greenPrAutomergeWiring.js';
+import { buildGreenPrDeps, buildGuardLatchStore, isAnalyzableGreenPrRepo, sanitizeGhFailure, stripHoldMarker, resolveGreenPrAgentNamespace, resolveGreenPrPaths, GH_PR_JSON_FIELDS, LIST_PR_JSON_FIELDS, REFETCH_PR_JSON_FIELDS, GH_PR_NOT_FOUND, reportUnknownGhJsonField, type GreenPrWiringOpts } from '../../src/monitoring/greenPrAutomergeWiring.js';
 import { ghRowFromGraphqlPr, openPrNodeProblem, type GqlOpenPrListNode } from '../../src/monitoring/greenPrOpenPrList.js';
 import { installedSafeMergePath } from '../../src/core/installedSafeMerge.js';
 import { DefaultMergeRunner } from '../../src/monitoring/MergeRunner.js';
@@ -437,27 +437,27 @@ describe('gh --json projections are pinned to fields gh actually supports (2026-
     expect(openPrNodeProblem(fullNode(1, { baseRefOid: null }))).toBe('baseRefOid');
   });
 
-  it('an "Unknown JSON field" exit is a LOUD degradation naming the field (once per field), and still fails toward null', async () => {
+  it('an "Unknown JSON field" exit is a LOUD degradation naming the field (once per field), and is a failed read, not a vanished PR', async () => {
     const stderr = 'Unknown JSON field: "mergeCommitOid"\nAvailable fields:\n  additions\n';
     const { ghExec } = fakeGh({ 'pr view': { stdout: '', stderr, code: 1 } });
     const logged: string[] = [];
     const reported: Array<{ feature: string; reason: string }> = [];
     const opts = baseOpts({ ghExec, logger: (m) => logged.push(m), reportDegradation: (e) => reported.push({ feature: e.feature, reason: e.reason }) });
     const deps = buildGreenPrDeps(opts, buildGuardLatchStore(opts));
-    expect(await deps.refetchPr(2334)).toBeNull(); // fail-safe direction kept: never merge on a bad read
+    await expect(deps.refetchPr(2334)).rejects.toThrow('gh pr view failed'); // never merged, and retried rather than dropped
     expect(logged).toHaveLength(1);
     expect(logged[0]).toContain('"mergeCommitOid"');
     expect(logged[0]).toContain('refetchPr');
     expect(reported).toHaveLength(1);
     expect(reported[0].feature).toBe('GreenPrAutoMerger.refetchPr.unknownJsonField');
     expect(reported[0].reason).toContain('"mergeCommitOid"');
-    // Same field again → the read still fails closed, but the report is not repeated.
-    expect(await deps.refetchPr(2335)).toBeNull();
+    // Same field again → the read still fails, but the report is not repeated.
+    await expect(deps.refetchPr(2335)).rejects.toThrow('gh pr view failed');
     expect(logged).toHaveLength(1);
     expect(reported).toHaveLength(1);
   });
 
-  it('a non-zero exit WITHOUT an unknown-field message (a vanished PR, auth failure) reports nothing', async () => {
+  it('a non-zero exit WITHOUT an unknown-field message (a vanished PR) reports nothing', async () => {
     const { ghExec } = fakeGh({ 'pr view': { stdout: '', stderr: 'GraphQL: Could not resolve to a PullRequest with the number of 99.', code: 1 } });
     const reported: unknown[] = [];
     const opts = baseOpts({ ghExec, reportDegradation: (e) => reported.push(e) });
@@ -688,5 +688,30 @@ describe('first refused watcher listing', () => {
     reply.code = 0;
     await expect(deps.listOpenPrs()).resolves.toEqual([]);
     expect(fs.readFileSync(opts.auditPath, 'utf8').match(/list-alert-failed/g)).toHaveLength(3);
+  });
+
+  // B38: an empty read was audited skipped:vanished for a PR that existed (#4602, 11 Dec 2026). Only gh's exact
+  // not-found text is absence; every other failure throws, so a current-main hand-off retries it.
+  it.each([
+    ['a rate limit', 'GraphQL: API rate limit exceeded for user ID 1.'],
+    ['an auth failure with a 404', 'HTTP 404: Not Found (https://api.github.com/graphql)'],
+    ['a network failure', 'error connecting to api.github.com'],
+    ['a not-found text that is not the whole answer', 'warning: Could not resolve to a PullRequest with the number of 7.'],
+    ['an empty stderr', ''],
+  ])('a failed exit from %s is a failed read, never a vanished PR', async (_name, stderr) => {
+    const { ghExec } = fakeGh({ 'pr view': { stdout: '', stderr, code: 1 } });
+    const deps = buildGreenPrDeps(baseOpts({ ghExec }), buildGuardLatchStore(baseOpts({ ghExec })));
+    await expect(deps.refetchPr(7)).rejects.toThrow('gh pr view failed');
+  });
+
+  it('unparseable gh output is a failed read, never a vanished PR', async () => {
+    const { ghExec } = fakeGh({ 'pr view': { stdout: 'not json' } });
+    const deps = buildGreenPrDeps(baseOpts({ ghExec }), buildGuardLatchStore(baseOpts({ ghExec })));
+    await expect(deps.refetchPr(7)).rejects.toThrow('unparseable');
+  });
+
+  it('the not-found pattern matches gh\'s live answer exactly', () => {
+    expect(GH_PR_NOT_FOUND.test('GraphQL: Could not resolve to a PullRequest with the number of 99999999. (repository.pullRequest)')).toBe(true);
+    expect(GH_PR_NOT_FOUND.test('GraphQL: API rate limit exceeded')).toBe(false);
   });
 });
