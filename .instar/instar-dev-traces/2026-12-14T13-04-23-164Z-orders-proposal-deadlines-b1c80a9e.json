@@ -1,0 +1,41 @@
+{
+  "version": 3,
+  "slug": "orders-proposal-deadlines",
+  "sessionId": "e4112cf0-8606-46fc-8e7e-e980e520881d",
+  "timestamp": "2026-12-14T13:04:23.164Z",
+  "artifactPath": "upgrades/side-effects/orders-proposal-deadlines.md",
+  "artifactSha256": "54b8fe43ba56bb127b15e29d860ec922bfd188629a6e0dbcfeee0b0054ffbe21",
+  "specPath": "docs/specs/orders-come-back.md",
+  "coveredFiles": [
+    "docs/specs/orders-come-back.md",
+    "src/core/CommitmentsSync.ts",
+    "src/monitoring/lateNoticeCore.ts",
+    "src/orders/orderModel.ts",
+    "src/server/mobileOpsRoutes.ts",
+    "src/server/routes.ts",
+    "tests/e2e/orders-come-back-alive.test.ts",
+    "tests/integration/orders-routes.test.ts",
+    "tests/unit/CommitmentsSync.test.ts",
+    "tests/unit/late-notice-core.test.ts",
+    "upgrades/next/orders-proposal-deadlines.md",
+    "upgrades/side-effects/orders-proposal-deadlines.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "The fix changes how deadline notices and replicated Orders are interpreted across machines under the approved Orders design.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "convergence": {
+      "reportPath": "docs/specs/reports/orders-come-back-convergence.md",
+      "iterations": 6,
+      "verified": true
+    }
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "A projection of the existing order history runs once per list read or scheduled deadline check. It starts no retry, job or notification loop.",
+    "component": "Orders"
+  }
+}

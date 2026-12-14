@@ -64,7 +64,7 @@ import { BASELINE_PROCESS_PATTERNS, CLAUDE_TOOL_SHELL_PATTERN, FRAMEWORK_RESIDEN
 import { chunkLiteralForTmux, buildLiteralSendArgs } from './tmuxLiteralSend.js';
 import { classifyTmuxFailure, describeTmuxFailure, formatExitValues, safeErrorDetail } from './safeErrorDetail.js';
 import { isReadyPromptTail, classifyPaneReadiness, type PaneReadiness } from './claudeReadinessProbe.js';
-import { answerAccountOwnerDialog, paneShowsAccountOwnerDialog } from './accountOwnerDialog.js';
+import { answerAccountOwnerDialog, paneShowsAccountOwnerDialog, MAX_OWNER_DIALOG_ATTEMPTS } from './accountOwnerDialog.js';
 import { RerouteRefusedError } from './rerouteRefusedError.js';
 import { SessionCapacityRefusedError } from './sessionCapacityRefusedError.js';
 export { RerouteRefusedError } from './rerouteRefusedError.js';
@@ -13433,35 +13433,62 @@ rm()  { "${shimRunner}" rm  "$@"; }
    *
    * The only answer is "Copy to <login> and continue", then "Continue" on the "Copy this
    * session to <login>?" confirmation it opens; each row is chosen by its words and verified
-   * by re-capture before Enter (accountOwnerDialog.ts). One attempt per readiness wait: an
-   * unrecognised dialog or an unverified focus sends no Enter, is reported loudly, and the
-   * pane is left alone (it then reads as a menu, so nothing is typed into it). Transcripts
-   * and their session-owner records are never touched.
+   * by re-capture before Enter (accountOwnerDialog.ts). An unrecognised dialog is answered
+   * once: it sends no key, is reported loudly, and the pane is left alone (it then reads as a
+   * menu, so nothing is typed into it). An answer that ends unverified BEFORE any Enter is
+   * looked at again on the next readiness polls, up to MAX_OWNER_DIALOG_ATTEMPTS answers per
+   * wait, each bound to the login first read (13 Dec 2026: one failed read ended the answer, and
+   * the swap had to restore the old account). Once Enter has been pressed on Copy, a failure is
+   * never retried (a lingering first dialog could take a second Enter): it is reported once,
+   * naming the step. Transcripts and their session-owner records are never touched.
    */
-  private async answerAccountOwnerDialogIfShown(tmuxSession: string, state: { attempted: boolean }): Promise<void> {
+  private async answerAccountOwnerDialogIfShown(tmuxSession: string, state: { attempted: boolean; attempts?: number; login?: string | null }): Promise<void> {
     if (state.attempted) return;
     const pane = this.captureOutput(tmuxSession, 20);
     if (!paneShowsAccountOwnerDialog(pane)) return;
     // Never press keys into a pane mid-submit (CMT-2537); the next readiness poll retries.
     if (this.injectionSequencer().isBusy(tmuxSession)) return;
-    state.attempted = true;
+    state.attempts = (state.attempts ?? 0) + 1;
+    const attempt = state.attempts;
     console.log(`[SessionManager] Account-owner dialog in "${tmuxSession}" (resumed under another login) — selecting "Copy to … and continue"`);
     const outcome = await answerAccountOwnerDialog({
       capture: () => this.captureOutput(tmuxSession, 20),
       sendKey: (key) => this.sendKey(tmuxSession, key),
       sleep: (ms) => new Promise(r => setTimeout(r, ms)),
+      expectedLogin: state.login ?? null,
     });
+    // Bind the login the answer acted on, before any key it sent, and keep it: a retry must find the
+    // same login or send nothing. Never bound from a frame that did not parse (that would store null
+    // and let a later retry act on another login; Identity bad8d525).
+    if ((outcome.kind === 'unverified' || outcome.kind === 'confirmed') && state.login == null) state.login = outcome.login;
     if (outcome.kind === 'confirmed') {
+      state.attempted = true;
       console.log(`[SessionManager] Account-owner dialog in "${tmuxSession}": Copy and Continue confirmed (${outcome.moves} + ${outcome.confirmMoves} move(s)); waiting for the prompt`);
       return;
     }
-    if (outcome.kind === 'not-shown') return;
-    const why = outcome.reason;
-    console.error(`[SessionManager] ACCOUNT-OWNER DIALOG NOT ANSWERED in "${tmuxSession}" (${outcome.kind}): ${why}. No Enter was sent; the session is left at the dialog and no message will be typed into it.`);
+    if (outcome.kind === 'not-shown') { state.attempts = attempt - 1; return; }
+    const enters = outcome.kind === 'unverified' ? outcome.entersAttempted : 0;
+    if (outcome.kind === 'unverified' && enters === 0 && attempt < MAX_OWNER_DIALOG_ATTEMPTS) {
+      console.warn(`[SessionManager] Account-owner dialog in "${tmuxSession}" not answered on attempt ${attempt} of ${MAX_OWNER_DIALOG_ATTEMPTS} (${outcome.reason}); no Enter was sent; looking again on the next readiness check`);
+      return;
+    }
+    state.attempted = true;
+    // Report attempts, never delivery: an Enter sendKey reported as failed may still have arrived.
+    const entersSaid = enters === 2
+      ? 'Enter was attempted twice, once on the Copy row and once on Continue'
+      : enters === 1 ? 'Enter was attempted once, on the Copy row' : 'No Enter was sent';
+    const why = outcome.kind === 'unverified'
+      ? (enters > 0
+        ? `${outcome.reason} (attempt ${attempt}; not retried)`
+        : `${outcome.reason} (after ${attempt} attempts)`)
+      : outcome.reason;
+    console.error(`[SessionManager] ACCOUNT-OWNER DIALOG NOT ANSWERED in "${tmuxSession}" (${outcome.kind}): ${why}. ${entersSaid}${enters > 0 ? '; no further key is sent' : ''}; the session is left at the dialog and no message will be typed into it.`);
     DegradationReporter.getInstance().report({
       feature: 'SessionManager.accountOwnerDialog',
       primary: 'Continue a resumed conversation under the current login by choosing "Copy to <login> and continue"',
-      fallback: `Session "${tmuxSession}" left at the account-owner dialog; no Enter sent`,
+      fallback: enters === 0
+        ? `Session "${tmuxSession}" left at the account-owner dialog; no Enter sent`
+        : `Session "${tmuxSession}" left at the account-owner dialog after ${enters === 2 ? 'Enter attempts on the Copy row and on Continue' : 'one Enter attempt on the Copy row'} (delivery not confirmed); no further key sent`,
       reason: `${outcome.kind}: ${why}${outcome.kind === 'unrecognised' && outcome.rows.length ? ` (rows: ${outcome.rows.map(r => r.replace(/\S+@\S+/g, '<login>')).join(' | ')})` : ''}`,
       impact: 'The resumed conversation does not start; its first message is not typed into the dialog (a menu) and is handled by the not-ready path. A Claude Code update may have changed the dialog wording.',
     });

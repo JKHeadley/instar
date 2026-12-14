@@ -262,7 +262,7 @@ describe('account-owner dialog — the answer', () => {
   it('full two-step path: Copy (verified) → Enter → Continue (verified) → Enter', async () => {
     const pane = fakePane(ROWS, 0);
     const outcome = await answerAccountOwnerDialog(pane.deps);
-    expect(outcome).toEqual({ kind: 'confirmed', moves: 2, confirmMoves: 1 });
+    expect(outcome).toEqual({ kind: 'confirmed', moves: 2, confirmMoves: 1, login: 'user@example.com' });
     expect(pane.state.keys).toEqual(['Down', 'Down', 'Enter', 'Up', 'Enter']);
     expect(pane.state.phase).toBe('ready');
   });
@@ -313,7 +313,7 @@ describe('account-owner dialog — the answer', () => {
   it('chooses by words, not position: Copy listed first, Continue listed below Go Back', async () => {
     const pane = fakePane([ROWS[2], ROWS[0], ROWS[1]], 0, { confirmRows: ['Go Back', 'Continue'] });
     // The fake settles the confirmation focus on Go Back (index 0); Continue is below it.
-    expect(await answerAccountOwnerDialog(pane.deps)).toEqual({ kind: 'confirmed', moves: 0, confirmMoves: 1 });
+    expect(await answerAccountOwnerDialog(pane.deps)).toEqual({ kind: 'confirmed', moves: 0, confirmMoves: 1, login: 'user@example.com' });
     expect(pane.state.keys).toEqual(['Enter', 'Down', 'Enter']);
   });
 
@@ -323,17 +323,22 @@ describe('account-owner dialog — the answer', () => {
     expect(pane.state.keys).toEqual(['Up', 'Up', 'Enter', 'Up', 'Enter']);
   });
 
-  it('confirmation reworded → no key after the first Enter, reported as unrecognised', async () => {
+  it('Identity 2faa2374: confirmation reworded → no key after the first Enter, unverified with that Enter counted', async () => {
     const pane = fakePane(ROWS, 0, { confirmRows: ['Yes, copy it', 'Go Back'] });
     const outcome = await answerAccountOwnerDialog(pane.deps);
-    expect(outcome.kind).toBe('unrecognised');
-    expect(outcome.kind === 'unrecognised' && outcome.reason).toMatch(/Copy this session/);
+    expect(outcome.kind).toBe('unverified');
+    expect(outcome.kind === 'unverified' && outcome.reason).toMatch(/Copy this session/);
+    expect(outcome.kind === 'unverified' && outcome.entersAttempted).toBe(1);
+    expect(outcome.kind === 'unverified' && outcome.login).toBe('user@example.com');
     expect(pane.state.keys).toEqual(['Down', 'Down', 'Enter']);
   });
 
-  it('confirmation naming a different login → no key after the first Enter, unrecognised', async () => {
+  it('Identity 2faa2374: confirmation naming a different login → no key after the first Enter, unverified with that Enter counted', async () => {
     const pane = fakePane(ROWS, 0, { confirmLogin: 'other@example.com' });
-    expect((await answerAccountOwnerDialog(pane.deps)).kind).toBe('unrecognised');
+    const outcome = await answerAccountOwnerDialog(pane.deps);
+    expect(outcome.kind).toBe('unverified');
+    expect(outcome.kind === 'unverified' && outcome.entersAttempted).toBe(1);
+    expect(outcome.kind === 'unverified' && outcome.login).toBe('user@example.com');
     expect(pane.state.keys).toEqual(['Down', 'Down', 'Enter']);
   });
 
@@ -410,6 +415,65 @@ describe('account-owner dialog — the answer', () => {
     expect(pane.state.keys).toEqual(['Down']);
   });
 
+  it('13 Dec 2026: frames that do not parse after an arrow are read again, and the answer completes', async () => {
+    const pane = fakePane(ROWS, 0);
+    let flicker = 0;
+    const capture = pane.deps.capture;
+    const deps = {
+      ...pane.deps,
+      // Two unreadable frames after every arrow (a long transcript repainting under the dialog).
+      sendKey: (k: 'Up' | 'Down' | 'Enter') => { if (k !== 'Enter') flicker = 2; return pane.deps.sendKey(k); },
+      capture: () => (flicker-- > 0 ? '⏺ (history repainting)\n  Logged in' : capture()),
+    };
+    const outcome = await answerAccountOwnerDialog(deps);
+    expect(outcome.kind).toBe('confirmed');
+    expect(pane.state.phase).toBe('ready');
+    expect(pane.state.keys.filter(k => k === 'Enter')).toHaveLength(2);
+  });
+
+  it('a dialog that stays unreadable for the whole repaint window → unverified, no Enter', async () => {
+    const pane = fakePane(ROWS, 0);
+    let gone = false;
+    const deps = {
+      ...pane.deps,
+      sendKey: (k: 'Up' | 'Down' | 'Enter') => { gone = true; return pane.deps.sendKey(k); },
+      capture: () => (gone ? 'EXITED' : pane.deps.capture()),
+    };
+    const outcome = await answerAccountOwnerDialog(deps);
+    expect(outcome.kind).toBe('unverified');
+    expect(outcome.kind === 'unverified' && outcome.reason).toMatch(/changed or vanished/);
+    expect(pane.state.keys).toEqual(['Down']);
+  });
+
+  it('Identity 80b52151: a repaint naming a different login is not this dialog (no Enter)', async () => {
+    const pane = fakePane(ROWS, 0);
+    let moved = false;
+    const deps = {
+      ...pane.deps,
+      sendKey: (k: 'Up' | 'Down' | 'Enter') => { if (k !== 'Enter') moved = true; return pane.deps.sendKey(k); },
+      capture: () => (moved ? ownerPane(ROWS.map(r => r.replace('user@example.com', 'other@example.com')), pane.state.focused, 'other@example.com') : pane.deps.capture()),
+    };
+    const outcome = await answerAccountOwnerDialog(deps);
+    expect(outcome.kind).toBe('unverified');
+    expect(pane.state.keys).not.toContain('Enter');
+  });
+
+  it('Identity 80b52151: an expected login from an earlier answer must match, or no key is sent', async () => {
+    const pane = fakePane(ROWS, 0);
+    const outcome = await answerAccountOwnerDialog({ ...pane.deps, expectedLogin: 'other@example.com' });
+    expect(outcome.kind).toBe('unrecognised');
+    expect(pane.state.keys).toEqual([]);
+    const same = fakePane(ROWS, 0);
+    expect((await answerAccountOwnerDialog({ ...same.deps, expectedLogin: 'user@example.com' })).kind).toBe('confirmed');
+  });
+
+  it('entersAttempted: 0 when the answer fails before Enter, 1 once Enter went on Copy', async () => {
+    const before = await answerAccountOwnerDialog(fakePane(ROWS, 0, { ignoreArrows: true }).deps);
+    expect(before.kind === 'unverified' && before.entersAttempted).toBe(0);
+    const after = await answerAccountOwnerDialog(fakePane(ROWS, 2, { unfocusedCaptures: 1000 }).deps);
+    expect(after.kind === 'unverified' && after.entersAttempted).toBe(1);
+  });
+
   it('bounded: a Copy row further than the move cap is never confirmed', async () => {
     const rows = ['Exit Claude Code', 'A', 'B', 'C', 'Copy to user@example.com and continue'];
     const pane = fakePane(rows, 0);
@@ -417,6 +481,34 @@ describe('account-owner dialog — the answer', () => {
     expect(outcome.kind).toBe('unverified');
     expect(pane.state.keys.filter(k => k === 'Down')).toHaveLength(MAX_OWNER_DIALOG_MOVES);
     expect(pane.state.keys).not.toContain('Enter');
+  });
+
+  it('Identity bad8d525: an Enter that sendKey reports as failed still counts as sent (it may have arrived)', async () => {
+    const pane = fakePane(ROWS, 2);
+    const outcome = await answerAccountOwnerDialog({ ...pane.deps, sendKey: (k) => { pane.state.keys.push(k); return k !== 'Enter'; } });
+    expect(outcome.kind).toBe('unverified');
+    expect(outcome.kind === 'unverified' && outcome.entersAttempted).toBe(1);
+    expect(pane.state.keys).toEqual(['Enter']);
+  });
+
+  it('Identity 2faa2374: an Enter on Continue that sendKey reports as failed counts as a second attempt, and nothing more is sent', async () => {
+    const pane = fakePane(ROWS, 2);
+    let enters = 0;
+    const outcome = await answerAccountOwnerDialog({
+      ...pane.deps,
+      sendKey: (k) => { const ok = pane.deps.sendKey(k); if (k === 'Enter') enters++; return k === 'Enter' && enters === 2 ? false : ok; },
+    });
+    expect(outcome.kind).toBe('unverified');
+    expect(outcome.kind === 'unverified' && outcome.entersAttempted).toBe(2);
+    expect(outcome.kind === 'unverified' && outcome.login).toBe('user@example.com');
+    expect(pane.state.keys.filter(k => k === 'Enter')).toHaveLength(2);
+  });
+
+  it('Identity bad8d525: every answer that may have sent a key names the login it bound before the first key', async () => {
+    const frozen = await answerAccountOwnerDialog(fakePane(ROWS, 0, { ignoreArrows: true }).deps);
+    expect(frozen.kind === 'unverified' && frozen.login).toBe('user@example.com');
+    const done = await answerAccountOwnerDialog(fakePane(ROWS, 0).deps);
+    expect(done.kind === 'confirmed' && done.login).toBe('user@example.com');
   });
 
   it('no dialog on screen → nothing sent', async () => {

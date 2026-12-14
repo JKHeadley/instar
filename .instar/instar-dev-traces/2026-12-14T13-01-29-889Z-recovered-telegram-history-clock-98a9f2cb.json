@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "recovered-telegram-history-clock",
+  "sessionId": "8ecbe181-3f5d-4b9d-9c48-022fab94b09e",
+  "timestamp": "2026-12-14T13:01:29.889Z",
+  "artifactPath": "upgrades/side-effects/recovered-telegram-history-clock.md",
+  "artifactSha256": "aa920690c1e28a9d501205dbd4ceb53b2cbc82ac4f29c355ea361f58e9825859",
+  "coveredFiles": [
+    "tests/unit/telegram-origin/recovered-history-format.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Only one reversible test changes. The production recovery and delivery policy stays intact.",
+  "eli16Path": "docs/specs/recovered-telegram-history-clock.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/recovered-telegram-history-clock.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The existing poll keeps its 15-second monotonic budget and outer timeout."
+  }
+}

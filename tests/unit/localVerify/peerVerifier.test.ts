@@ -874,6 +874,36 @@ describe('coordinator — results', () => {
     expect(c.peer.calls.some((x) => x.kind === 'cancel')).toBe(true);
   });
 
+  it('a reserved row shows the peer\'s last answer (state, files finished, lanes running) and loses it when the attempt ends', async () => {
+    const { c } = await dispatched();
+    const row = () => c.svc.snapshot().peers.reserved.find((r) => r.pr === 2);
+    const answers = () => (c.svc as unknown as { remoteLastAnswer: Map<string, unknown> }).remoteLastAnswer;
+    const finishedAt = c.now() - 5_000;
+    c.peer.setResult(() => ({ state: 'running', progress: { finishedFiles: 12, lastFinishedAt: finishedAt, slowdown: 1, running: [
+      { file: 'tests/unit/a.test.ts', seconds: 4, lane: 'unit', recordedMs: null },
+      { file: 'tests/unit/b.test.ts', seconds: 2, lane: 'unit', recordedMs: 900 },
+      { file: 'tests/integration/c.test.ts', seconds: 9, lane: 'integration', recordedMs: null },
+    ] } }));
+    c.advance(PEER_LIMITS.pollMs + 1);
+    await c.svc.tick();
+    expect(row()).toMatchObject({ state: 'accepted', peerState: 'running', finishedFiles: 12,
+      lastAnswerAt: new Date(c.now()).toISOString(), lastFinishedAt: new Date(finishedAt).toISOString(), runningLanes: ['unit', 'integration'] });
+
+    // A bare running answer (progress off on the peer) still says when the peer last answered.
+    c.peer.setResult(() => ({ state: 'running' }));
+    c.advance(PEER_LIMITS.pollMs + 1);
+    await c.svc.tick();
+    expect(row()).toMatchObject({ peerState: 'running', finishedFiles: null, lastFinishedAt: null, runningLanes: [], lastAnswerAt: new Date(c.now()).toISOString() });
+
+    // The attempt ends: the row goes, and so does its kept answer.
+    c.peer.setResult(() => ({ state: 'unknown' }));
+    await c.svc.tick();
+    c.advance(PEER_LIMITS.unknownGraceMs + PEER_LIMITS.pollMs);
+    await c.svc.tick();
+    expect(row()).toBeUndefined();
+    expect(answers().size).toBe(0);
+  });
+
   it('a lease epoch change abandons the attempt and imports nothing', async () => {
     const { c, req } = await dispatched();
     c.setEpoch(8);

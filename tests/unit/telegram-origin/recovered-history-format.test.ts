@@ -33,8 +33,8 @@ async function recoverUntilSent(h: Awaited<ReturnType<typeof lateCapacityHarness
     warnings.push(args.map(String).join(' ').slice(0, 300)); realWarn(...args);
   });
   try {
-    const end = Date.now() + boundMs;
-    while (Date.now() < end) {
+    const end = performance.now() + boundMs;
+    while (performance.now() < end) {
       const pass = await h.runtime.recoverHeld();
       passes.push(pass);
       if (pass.recovered > 0) {
@@ -71,7 +71,9 @@ describe('origin recovery history representation', () => {
   });
 
   it('records authored Markdown after a capacity hold while replaying sealed HTML once', async () => {
-    const h = await lateCapacityHarness(worker);
+    const buffer = new SharedArrayBuffer(BigInt64Array.BYTES_PER_ELEMENT);
+    const clock = new BigInt64Array(buffer);
+    const h = await lateCapacityHarness(await compileOriginWorker('retry-clock'), buffer);
     cleanup.push(h.close);
     const adapter = new TelegramAdapter({ token: h.token, chatId: '-100123' }, h.stateDir, { suppressLifelineAutoCreate: true });
     cleanup.push(() => adapter.stop());
@@ -80,6 +82,7 @@ describe('origin recovery history representation', () => {
     const formatted = formatForTelegram(text, 'markdown');
     const capacity = vi.spyOn(h.runtime.service.options.capacity!, 'reserveExplained')
       .mockResolvedValue({ grant: null, refusal: { cause: 'account-unknown', leaseFreshness: null } });
+    const startedAt = Date.now();
     await expect(h.runtime.service.runWithSessionToken(h.sessionToken, async () =>
       h.runtime.service.runWithSendPolicyInput(text, undefined, () => telegramFetch(
         `https://api.telegram.org/bot${h.token}/sendMessage`, { method: 'POST',
@@ -92,9 +95,19 @@ describe('origin recovery history representation', () => {
     const row = (await h.runtime.store.listOrigins()).records[0];
     const nextAt = row.attempts.find(attempt => attempt.reason === 'credential-capacity-unavailable')?.nextAttemptAt;
     expect(Number.isSafeInteger(nextAt)).toBe(true);
+    expect(nextAt).toBeGreaterThanOrEqual(startedAt + 30_000);
     const waitMs = Math.max(0, nextAt! - Date.now() + 10);
     expect(waitMs).toBeLessThanOrEqual(31_000);
-    if (waitMs) await delay(waitMs);
+    // Read the real worker's selection as well as the runtime's in-memory holds.
+    Atomics.store(clock, 0, BigInt(nextAt! - 1));
+    vi.spyOn(Date, 'now').mockImplementation(() => Number(Atomics.load(clock, 0)));
+    expect(await h.runtime.store.recoverableAdmissions()).toHaveLength(0);
+    expect(await h.runtime.recoverHeld()).toMatchObject({ processed: 0, recovered: 0 });
+    expect(h.network).not.toHaveBeenCalled();
+    expect(adapter.getTopicHistory(42, 10)).toEqual([]);
+
+    Atomics.store(clock, 0, BigInt(nextAt!));
+    expect(await h.runtime.store.recoverableAdmissions()).toHaveLength(1);
     expect(await recoverUntilSent(h)).toBe(1);
     expect(h.network).toHaveBeenCalledOnce();
     const wire = JSON.parse(h.network.mock.calls[0][1].body as string);
@@ -105,7 +118,6 @@ describe('origin recovery history representation', () => {
     expect(await h.runtime.recoverHeld()).toMatchObject({ recovered: 0 });
     expect(h.network).toHaveBeenCalledOnce();
     expect(adapter.getTopicHistory(42, 10)).toHaveLength(1);
-    // Up to 31 s of wait plus the 15 s pass bound plus setup: a plain vitest timeout must not
-    // fire first and swallow the pass-loop diagnostics.
+    // Keep the outer timeout above the real 15 s poll budget so failures retain diagnostics.
   }, 90_000);
 });

@@ -59,7 +59,7 @@ function confirmPane(focused: number): string {
 }
 
 type Internals = {
-  answerAccountOwnerDialogIfShown(s: string, st: { attempted: boolean }): Promise<void>;
+  answerAccountOwnerDialogIfShown(s: string, st: { attempted: boolean; attempts?: number; login?: string | null }): Promise<void>;
   detectClaudePrompt(s: string): boolean;
 };
 
@@ -144,6 +144,176 @@ describe('SessionManager — account-owner dialog wiring', () => {
     expect(report).toHaveBeenCalledWith(expect.objectContaining({ feature: 'SessionManager.accountOwnerDialog' }));
     expect(errors.mock.calls.some(c => String(c[0]).includes('ACCOUNT-OWNER DIALOG NOT ANSWERED'))).toBe(true);
     expect(manager.classifyPaneState('s')).toBe('menu');
+  });
+
+  it('13 Dec 2026: an unverified answer is looked at again on the next readiness check and then confirmed', async () => {
+    const warns = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const report = vi.spyOn(DegradationReporter.getInstance(), 'report').mockImplementation(() => {});
+    const realSend = (manager.sendKey as unknown as { getMockImplementation(): (s: string, k: string) => boolean }).getMockImplementation()!;
+    let frozen = true; // the first answer's arrow does not move the focus
+    vi.spyOn(manager, 'sendKey').mockImplementation((s: string, key: string) => {
+      if (frozen && key !== 'Enter') { keys.push(key); return true; }
+      return realSend(s, key);
+    });
+    const state: { attempted: boolean; attempts?: number } = { attempted: false };
+    await (manager as unknown as Internals).answerAccountOwnerDialogIfShown('s', state);
+    expect(keys).toEqual(['Down']);
+    expect(state.attempted).toBe(false);
+    expect(report).not.toHaveBeenCalled();
+    expect(warns.mock.calls.some(c => String(c[0]).includes('attempt 1 of 3'))).toBe(true);
+    frozen = false;
+    await (manager as unknown as Internals).answerAccountOwnerDialogIfShown('s', state);
+    expect(keys).toEqual(['Down', 'Down', 'Down', 'Enter', 'Up', 'Enter']);
+    expect(state.attempted).toBe(true);
+    expect(pane.phase).toBe('ready');
+  }, 20_000);
+
+  it('three unverified answers → reported loudly once, then no further key in this wait', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const report = vi.spyOn(DegradationReporter.getInstance(), 'report').mockImplementation(() => {});
+    vi.spyOn(manager, 'sendKey').mockImplementation((_s: string, key: string) => { keys.push(key); return true; }); // focus never moves
+    const state: { attempted: boolean; attempts?: number } = { attempted: false };
+    for (let i = 0; i < 4; i++) await (manager as unknown as Internals).answerAccountOwnerDialogIfShown('s', state);
+    expect(keys).toEqual(['Down', 'Down', 'Down']);
+    expect(keys).not.toContain('Enter');
+    expect(report).toHaveBeenCalledTimes(1);
+    expect(errors.mock.calls.some(c => String(c[0]).includes('after 3 attempts'))).toBe(true);
+    expect(state.attempted).toBe(true);
+    expect(String((report.mock.calls[0][0] as { fallback: string }).fallback)).toContain('no Enter sent');
+    expect(manager.classifyPaneState('s')).toBe('menu');
+  }, 20_000);
+
+  it('Identity 80b52151: the first dialog lingering after Enter on Copy → reported once, never a second Enter', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const report = vi.spyOn(DegradationReporter.getInstance(), 'report').mockImplementation(() => {});
+    pane.focused = 2; pane.text = ownerPane(ROWS, 2); // Copy already focused
+    vi.spyOn(manager, 'sendKey').mockImplementation((_s: string, key: string) => { keys.push(key); return true; }); // Enter not taken
+    const state: { attempted: boolean; attempts?: number; login?: string | null } = { attempted: false };
+    for (let i = 0; i < 3; i++) await (manager as unknown as Internals).answerAccountOwnerDialogIfShown('s', state);
+    expect(keys).toEqual(['Enter']);
+    expect(report).toHaveBeenCalledTimes(1);
+    expect(errors.mock.calls.some(c => String(c[0]).includes('not retried'))).toBe(true);
+  }, 20_000);
+
+  it('Identity 80b52151: the second dialog stuck unfocused → reported on that attempt, not after three', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const report = vi.spyOn(DegradationReporter.getInstance(), 'report').mockImplementation(() => {});
+    const stuck = confirmPane(-1); // no row ever focused
+    vi.spyOn(manager, 'captureOutput').mockImplementation(() => (pane.phase === 'confirm' ? stuck : pane.text));
+    const state: { attempted: boolean; attempts?: number; login?: string | null } = { attempted: false };
+    await (manager as unknown as Internals).answerAccountOwnerDialogIfShown('s', state);
+    expect(state.attempted).toBe(true);
+    expect(report).toHaveBeenCalledTimes(1);
+    await (manager as unknown as Internals).answerAccountOwnerDialogIfShown('s', state);
+    expect(keys.filter(k => k === 'Enter')).toHaveLength(1);
+  }, 20_000);
+
+  it('Identity 80b52151: a retry whose dialog now names another login sends no key', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(DegradationReporter.getInstance(), 'report').mockImplementation(() => {});
+    vi.spyOn(manager, 'sendKey').mockImplementation((_s: string, key: string) => { keys.push(key); return true; }); // focus never moves
+    const state: { attempted: boolean; attempts?: number; login?: string | null } = { attempted: false };
+    await (manager as unknown as Internals).answerAccountOwnerDialogIfShown('s', state);
+    expect(keys).toEqual(['Down']);
+    expect(state.login).toBe('user@example.com');
+    pane.text = pane.text.split('user@example.com').join('other@example.com');
+    await (manager as unknown as Internals).answerAccountOwnerDialogIfShown('s', state);
+    expect(keys).toEqual(['Down']);
+    expect(state.attempted).toBe(true);
+  }, 20_000);
+
+  it('Identity bad8d525: the login is bound from the frame the answer acted on, never stored as null from an unreadable first frame', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(DegradationReporter.getInstance(), 'report').mockImplementation(() => {});
+    vi.spyOn(manager, 'sendKey').mockImplementation((_s: string, key: string) => { keys.push(key); return true; }); // focus never moves
+    let calls = 0;
+    // The first look sees the dialog mid-repaint: headline and footer, no rows (does not parse).
+    const torn = ['  This session belongs to another account', '', '  Enter to confirm · Esc to exit'].join('\n');
+    vi.spyOn(manager, 'captureOutput').mockImplementation(() => (calls++ === 0 ? torn : pane.text));
+    const state: { attempted: boolean; attempts?: number; login?: string | null } = { attempted: false };
+    await (manager as unknown as Internals).answerAccountOwnerDialogIfShown('s', state);
+    expect(keys).toEqual(['Down']);
+    expect(state.login).toBe('user@example.com');
+    pane.text = pane.text.split('user@example.com').join('other@example.com');
+    await (manager as unknown as Internals).answerAccountOwnerDialogIfShown('s', state);
+    expect(keys).toEqual(['Down']);
+  }, 20_000);
+
+  it('Identity bad8d525: an Enter that sendKey reports as failed is never retried, and the report says one Enter was attempted', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const report = vi.spyOn(DegradationReporter.getInstance(), 'report').mockImplementation(() => {});
+    pane.focused = 2; pane.text = ownerPane(ROWS, 2); // Copy already focused
+    vi.spyOn(manager, 'sendKey').mockImplementation((_s: string, key: string) => { keys.push(key); return key !== 'Enter'; });
+    const state: { attempted: boolean; attempts?: number; login?: string | null } = { attempted: false };
+    for (let i = 0; i < 3; i++) await (manager as unknown as Internals).answerAccountOwnerDialogIfShown('s', state);
+    expect(keys).toEqual(['Enter']);
+    expect(state.attempted).toBe(true);
+    expect(report).toHaveBeenCalledTimes(1);
+    expect(String((report.mock.calls[0][0] as { fallback: string }).fallback)).toContain('after one Enter attempt on the Copy row (delivery not confirmed)');
+    expect(errors.mock.calls.some(c => String(c[0]).includes('Enter was attempted once, on the Copy row'))).toBe(true);
+  }, 20_000);
+
+  // Identity 2faa2374: after Enter on Copy, a confirmation that cannot be answered is reported with
+  // that Enter counted (never as "no Enter sent") and is never answered again.
+  for (const [name, change] of [
+    ['reworded', (t: string) => t.replace('    Continue', '    Yes, copy it').replace('  ❯ Continue', '  ❯ Yes, copy it')],
+    ['naming another login', (t: string) => t.replace('Copy this session to user@example.com?', 'Copy this session to other@example.com?')],
+  ] as const) {
+    it(`Identity 2faa2374: a confirmation ${name} after Copy is reported as one Enter attempt and never retried`, async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const report = vi.spyOn(DegradationReporter.getInstance(), 'report').mockImplementation(() => {});
+      pane.focused = 2; pane.text = ownerPane(ROWS, 2); // Copy already focused
+      vi.spyOn(manager, 'captureOutput').mockImplementation(() => (pane.phase === 'confirm' ? change(pane.text) : pane.text));
+      const state: { attempted: boolean; attempts?: number; login?: string | null } = { attempted: false };
+      for (let i = 0; i < 3; i++) await (manager as unknown as Internals).answerAccountOwnerDialogIfShown('s', state);
+      expect(keys).toEqual(['Enter']);
+      expect(state.attempted).toBe(true);
+      expect(report).toHaveBeenCalledTimes(1);
+      const fallback = String((report.mock.calls[0][0] as { fallback: string }).fallback);
+      expect(fallback).toContain('after one Enter attempt on the Copy row (delivery not confirmed)');
+      expect(fallback).not.toContain('no Enter sent');
+      expect(errors.mock.calls.some(c => String(c[0]).includes('Enter was attempted once, on the Copy row'))).toBe(true);
+    }, 20_000);
+  }
+
+  it('Identity 2faa2374: an uncertain Enter on Continue is reported as two attempts and never retried', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const report = vi.spyOn(DegradationReporter.getInstance(), 'report').mockImplementation(() => {});
+    pane.focused = 2; pane.text = ownerPane(ROWS, 2); // Copy already focused; Continue focused after one Up
+    const move = manager.sendKey.bind(manager);
+    let enters = 0;
+    vi.spyOn(manager, 'sendKey').mockImplementation((s: string, key: string) => {
+      const ok = move(s, key);
+      if (key === 'Enter') enters++;
+      return key === 'Enter' && enters === 2 ? false : ok;
+    });
+    const state: { attempted: boolean; attempts?: number; login?: string | null } = { attempted: false };
+    for (let i = 0; i < 3; i++) await (manager as unknown as Internals).answerAccountOwnerDialogIfShown('s', state);
+    expect(keys.filter(k => k === 'Enter')).toHaveLength(2);
+    expect(state.attempted).toBe(true);
+    expect(report).toHaveBeenCalledTimes(1);
+    expect(String((report.mock.calls[0][0] as { fallback: string }).fallback)).toContain('after Enter attempts on the Copy row and on Continue (delivery not confirmed)');
+    expect(errors.mock.calls.some(c => String(c[0]).includes('Enter was attempted twice'))).toBe(true);
+  }, 20_000);
+
+  it('an unrecognised dialog is never answered a second time', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const report = vi.spyOn(DegradationReporter.getInstance(), 'report').mockImplementation(() => {});
+    pane.rows = ['Exit Claude Code', 'Change login', 'Copy conversation here'];
+    pane.text = ownerPane(pane.rows, 0);
+    const state: { attempted: boolean; attempts?: number } = { attempted: false };
+    await (manager as unknown as Internals).answerAccountOwnerDialogIfShown('s', state);
+    await (manager as unknown as Internals).answerAccountOwnerDialogIfShown('s', state);
+    expect(keys).toEqual([]);
+    expect(report).toHaveBeenCalledTimes(1);
   });
 
   it('the trust dialog is left to its existing handling (no keys from this path)', async () => {

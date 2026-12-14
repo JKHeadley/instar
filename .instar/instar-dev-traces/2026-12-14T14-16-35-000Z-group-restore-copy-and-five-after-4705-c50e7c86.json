@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "slug": "group-restore-copy-and-five-after-4705",
+  "sessionId": "7a4d8ecb-d222-4638-87a6-a24ea896db53",
+  "timestamp": "2026-12-14T14:16:35.000Z",
+  "artifactPath": "upgrades/side-effects/group-restore-copy-and-five-after-4705.md",
+  "sideEffectsPath": "upgrades/side-effects/group-restore-copy-and-five-after-4705.md",
+  "artifactSha256": "ac6509713cae427c8f00a2fb6076dd8d29e2d93497b4cd7c511315dd249c5dd4",
+  "coveredFiles": [
+    "scripts/blocking-decision-surfaces-baseline.json",
+    "src/core/CommitmentsSync.ts",
+    "src/core/SessionManager.ts",
+    "src/core/accountOwnerDialog.ts",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/monitoring/lateNoticeCore.ts",
+    "src/orders/orderModel.ts",
+    "src/server/mobileOpsRoutes.ts",
+    "src/server/routes.ts",
+    "src/templates/scripts/instar-shadow-restore.mjs",
+    "tests/e2e/orders-come-back-alive.test.ts",
+    "tests/integration/orders-routes.test.ts",
+    "tests/unit/CommitmentsSync.test.ts",
+    "tests/unit/account-owner-dialog.test.ts",
+    "tests/unit/late-notice-core.test.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts",
+    "tests/unit/session-manager-account-owner-dialog.test.ts",
+    "tests/unit/shadow-restore-helper.test.ts",
+    "tests/unit/telegram-origin/recovered-history-format.test.ts",
+    "tests/unit/whole-src-scan-tests-ratchet.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Reviewed changes on main after group 49b, no two sharing a file, each retaining its own record and review.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "the restore helper copies into a folder it just emptied and names lock errors; the dialog answer re-reads and retries only verified keys; the rest change a test rule, add display fields or keep unconfirmed orders out of overdue counts; the history change is test-only."
+  }
+}

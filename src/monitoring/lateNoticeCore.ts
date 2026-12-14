@@ -11,6 +11,7 @@
  * record() and the action-claim lane from durations ("soon" → +2h), so a notice
  * on it would tell a person about a time nobody promised them.
  */
+import { projectCommitmentDeadlines } from '../orders/orderModel.js';
 import type { Commitment } from './CommitmentTracker.js';
 import { resolveTimeZone } from './promisedUpdateDetector.js';
 
@@ -39,6 +40,7 @@ export type LateRow = Pick<
   Commitment,
   | 'id'
   | 'status'
+  | 'order'
   | 'topicId'
   | 'owner'
   | 'blockedOn'
@@ -72,8 +74,8 @@ export type LateNotDueReason =
 export type LateVerdict = { due: true; promisedTime: string; promisedMs: number } | { due: false; reason: LateNotDueReason };
 
 /** The promised time, or null. Only `softDeadlineAt` counts (see file header). */
-export function promisedTimeOf(c: Pick<Commitment, 'softDeadlineAt'>): { iso: string; ms: number } | null {
-  const iso = c.softDeadlineAt;
+export function promisedTimeOf(c: Pick<Commitment, 'softDeadlineAt' | 'order'>): { iso: string; ms: number } | null {
+  const iso = projectCommitmentDeadlines(c).softDeadlineAt;
   if (!iso || typeof iso !== 'string') return null;
   const ms = Date.parse(iso);
   if (Number.isNaN(ms)) return null;
@@ -111,7 +113,7 @@ export interface LateDueInput {
 
 /** Is a person-facing late notice owed for this row now? Every clause must hold. */
 export function isLateNoticeDue(input: LateDueInput): LateVerdict {
-  const c = input.commitment;
+  const c = projectCommitmentDeadlines(input.commitment);
   const t = promisedTimeOf(c);
   if (!c.softDeadlineAt) return { due: false, reason: 'no-promised-time' };
   if (!t) return { due: false, reason: 'unparseable-promised-time' };
@@ -145,7 +147,7 @@ export type NudgeVerdict = { due: true; promisedTime: string; promisedMs: number
 
 /** Is a session-only due-soon nudge owed for this row now? */
 export function isDueSoonNudgeDue(input: Omit<LateDueInput, 'epochMs'>): NudgeVerdict {
-  const c = input.commitment;
+  const c = projectCommitmentDeadlines(input.commitment);
   const t = promisedTimeOf(c);
   if (!c.softDeadlineAt) return { due: false, reason: 'no-promised-time' };
   if (!t) return { due: false, reason: 'unparseable-promised-time' };

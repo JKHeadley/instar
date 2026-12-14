@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "slug": "owner-dialog-reread",
+  "sessionId": "ebd2fce6-ea71-4c2f-b465-9730ccc91d4f",
+  "timestamp": "2026-12-14T14:02:13.416Z",
+  "artifactPath": "upgrades/side-effects/owner-dialog-reread.md",
+  "artifactSha256": "538b982fd49c72aa577873fc6fe88659276b9e2f69235d2d1a8f0ad325afca20",
+  "coveredFiles": [
+    "docs/specs/owner-dialog-reread.eli16.md",
+    "src/core/SessionManager.ts",
+    "src/core/accountOwnerDialog.ts",
+    "tests/unit/account-owner-dialog.test.ts",
+    "tests/unit/session-manager-account-owner-dialog.test.ts",
+    "upgrades/next/owner-dialog-reread.md",
+    "upgrades/side-effects/owner-dialog-reread.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Bounded re-read and pre-Enter-only retry inside the existing account-owner dialog answer, bound to the login parsed before the first key; Enters are counted as attempted (0/1/2) on every failure after Copy and never retried; every key still verified before Enter; no new route, config or state",
+  "eli16Path": "docs/specs/owner-dialog-reread.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/owner-dialog-reread.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
