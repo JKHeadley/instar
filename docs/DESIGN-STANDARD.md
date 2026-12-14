@@ -504,8 +504,8 @@ These rules can be measured without a person. They are the ones to build automat
 
 ### DS-WORDS-3 · An identifier is never a name
 - **Rule**: Every title, row label, picker entry and notification shows a human name. A number, code or id is never used as a name. If the name is not known, the screen says so plainly ("Account name unavailable") and keeps trying.
-- **Why**: "Topic 61449" tells the person nothing.
-- **Bad**: A chat titled "Topic 61449"; a session row titled "echo-topic-134088".
+- **Why**: "Topic 1234" tells the person nothing.
+- **Bad**: A chat titled "Topic 1234"; a session row titled "echo-topic-1234".
 - **Good**: The conversation's own title, with the technical name behind "Details".
 - **Surfaces**: All.
 - **Check**: review. Is any title or row label a number, code or technical name?

@@ -5,7 +5,7 @@
 | Entry | DF-0002 |
 | Date of feedback | 2026-11-22, 13:26 PST (2026-11-22T21:26:25Z) |
 | Card | Pending: commitment `CMT-2367` was recorded on 2026-11-27 from the source message; no Work Board card exists for it yet |
-| Source message | Owner message `4597726001389351` in conversation topic `141385` (Chief of Staff), recorded 2026-11-22T21:26:25Z (13:26 PST), with three photos. The history marks it as from the owner, but its authorship field is empty and the id is not a Telegram message number, so authorship is left to the card path's sender check |
+| Source message | Owner message in the Chief of Staff conversation (its message and topic numbers are kept in the agent's private records), recorded 2026-11-22T21:26:25Z (13:26 PST), with three photos. The history marks it as from the owner, but its authorship field is empty and the id is not a Telegram message number, so authorship is left to the card path's sender check |
 | Relay | The wording quoted under "Relayed Request" came through the Chief of Staff in message `e6e0479a-e8d7-4db1-b1bb-c4c371093ada` |
 | Standard | `docs/DESIGN-STANDARD.md` |
 
