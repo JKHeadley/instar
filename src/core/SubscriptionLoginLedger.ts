@@ -324,7 +324,12 @@ export class SubscriptionLoginLedger {
         `).run(input.at, windowOutcome, accountId, this.machineId);
         if (outcome.kind === 'transition-to-needs-reauth') {
           this.recordStatusInTransaction(accountId, input.at, 'needs-reauth', outcome.causeClass, outcome.corroboration);
-        } else if (outcome.kind === 'transition-to-active') {
+        } else if (outcome.kind === 'transition-to-active' || outcome.kind === 'resolved-clean') {
+          // A clean read of an account that is not needs-reauth also closes an open incident: a
+          // sign-in by any route other than the poller (follow-me submit-code, a by-hand sign-in)
+          // sets the account active directly, so the poller never sees a transition and only ever
+          // emits resolved-clean. Without this the incident stayed open forever (Mini, incident 42,
+          // 13 Dec 2026). With no open incident this is a no-op.
           this.recordStatusInTransaction(accountId, input.at, 'active', 'unrecognized-reason', 'status-preexisting');
         }
       }

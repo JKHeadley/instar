@@ -133,6 +133,46 @@ describe('SubscriptionLoginLedger', () => {
     expect(ledger.listCoverage()).toMatchObject([{ class: 'auth-path-observed', authResult: 'mixed' }]);
   });
 
+  it('closes an open incident on a clean read of an account signed in by another route', () => {
+    const ledger = new SubscriptionLoginLedger({ stateDir: temp(), machineId: 'm_local', writeEnabled: true });
+    ledger.recordObservation({ accountId: 'acct-1', at: '2026-12-13T21:11:28.000Z',
+      outcome: { kind: 'transition-to-needs-reauth', causeClass: 'exchange-failed', corroboration: 'exchange-corroborated' } });
+    expect(ledger.listEpisodes()).toMatchObject([{ closedAt: null, causeClass: 'exchange-failed' }]);
+    // The sign-in set the account active directly; the poller then reads it clean with no transition.
+    ledger.recordObservation({ accountId: 'acct-1', at: '2026-12-13T22:52:58.000Z', outcome: { kind: 'resolved-clean' } });
+    expect(ledger.listEpisodes()).toMatchObject([{ closedAt: '2026-12-13T22:52:58.000Z', outcome: 'resolved' }]);
+    const db = new Database(ledger.dbPath, { readonly: true });
+    try {
+      expect(db.prepare("SELECT COUNT(*) n FROM events WHERE kind='relogin-resolved' AND accountId='acct-1'").get())
+        .toEqual({ n: 1 });
+    } finally {
+      db.close();
+    }
+  });
+
+  it('a clean read with no open incident opens nothing and records no resolution', () => {
+    const ledger = new SubscriptionLoginLedger({ stateDir: temp(), machineId: 'm_local', writeEnabled: true });
+    ledger.recordObservation({ accountId: 'acct-1', at: '2026-12-13T22:52:58.000Z', outcome: { kind: 'resolved-clean' } });
+    expect(ledger.listEpisodes()).toEqual([]);
+    const db = new Database(ledger.dbPath, { readonly: true });
+    try {
+      expect(db.prepare("SELECT COUNT(*) n FROM events WHERE kind='relogin-resolved'").get()).toEqual({ n: 0 });
+    } finally {
+      db.close();
+    }
+  });
+
+  it('an absence read leaves an open incident open; a transition-to-active still closes it', () => {
+    const ledger = new SubscriptionLoginLedger({ stateDir: temp(), machineId: 'm_local', writeEnabled: true });
+    ledger.recordObservation({ accountId: 'acct-1', at: '2026-12-13T21:11:28.000Z',
+      outcome: { kind: 'transition-to-needs-reauth', causeClass: 'exchange-failed', corroboration: 'exchange-corroborated' } });
+    ledger.recordObservation({ accountId: 'acct-1', at: '2026-12-13T21:26:28.000Z',
+      outcome: { kind: 'observation-absence', causeClass: 'credential-absent-or-unreadable' } });
+    expect(ledger.listEpisodes()).toMatchObject([{ closedAt: null }]);
+    ledger.recordObservation({ accountId: 'acct-1', at: '2026-12-13T21:41:28.000Z', outcome: { kind: 'transition-to-active' } });
+    expect(ledger.listEpisodes()).toMatchObject([{ closedAt: '2026-12-13T21:41:28.000Z', outcome: 'resolved' }]);
+  });
+
   it('durably caps admission at 64, retains incumbents, and cancels removed cells', () => {
     const dir = temp();
     const ledger = new SubscriptionLoginLedger({ stateDir: dir, machineId: 'm_local', writeEnabled: true });

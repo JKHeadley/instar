@@ -400,6 +400,9 @@ describe('lint-dev-agent-dark-gate', () => {
     // Fleet reporting shortens the heartbeat defaults block by five lines.
     // Every later literal below was checked against its named config block;
     // the path set and the first two rows are unchanged.
+    // reaper-orphan-ppid-and-closeout-gate-default: a 3-line
+    // `closeoutLivenessGate: true` (with its comment) is inserted after
+    // sessionReaper's `dryRun` (line 434), so every row below 434 shifts +3.
     const EXPECTED: Record<string, string> = {
       // skill-learning-sentinel slice 0 (2026-11-06): `SKILL_LEARNING_DEFAULTS` (24 lines,
       // an exported const ABOVE SHARED_DEFAULTS — its `enabled: false` is the kill switch
@@ -491,7 +494,7 @@ describe('lint-dev-agent-dark-gate', () => {
       // except the two retired cartographer rows.
       '185': 'monitoring.windowRunLiveness.cadenceExecutor.enabled',
       '433': 'monitoring.sessionReaper.enabled',
-      '491': 'monitoring.agentWorktreeReaper.enabled',
+      '494': 'monitoring.agentWorktreeReaper.enabled',
       // disk-steward (2026-11-08, PR #2951): the 21-line `monitoring.diskSteward`
       // block sits right after agentWorktreeReaper. Its `prune.enabled: false` is a
       // real dark default (cache deletion, off for everyone; the update migration
@@ -499,16 +502,16 @@ describe('lint-dev-agent-dark-gate', () => {
       // DARK_GATE_EXCLUSIONS as destructive — so it ADDS one attributed row here,
       // and every row below it shifts by +21. RE-VERIFIED via attributeEnabledFalsePaths
       // on the merged ConfigDefaults (28 -> 29 entries, uniform +21 shift below 509).
-      '514': 'monitoring.diskSteward.prune.enabled',
-      '633': 'monitoring.mcpProcessReaper.enabled',
-      '647': 'monitoring.agentSleep.enabled',
-      '718': 'monitoring.correctionLearning.enabled',
+      '517': 'monitoring.diskSteward.prune.enabled',
+      '636': 'monitoring.mcpProcessReaper.enabled',
+      '650': 'monitoring.agentSleep.enabled',
+      '721': 'monitoring.correctionLearning.enabled',
       // Claim Verification v1 adds a six-line completion-claim provider-policy
       // default above these rows. It introduces no new `enabled: false` literal,
       // so the hand-audited path set is unchanged and later rows shift by +6.
-      '851': 'monitoring.apprenticeshipCycleSla.enabled',
-      '859': 'monitoring.geminiCapacityEscalation.enabled',
-      '889': 'monitoring.greenPrAutoMerge.enabled',
+      '854': 'monitoring.apprenticeshipCycleSla.enabled',
+      '862': 'monitoring.geminiCapacityEscalation.enabled',
+      '892': 'monitoring.greenPrAutoMerge.enabled',
       // red-pr-watchdog (2026-07-09): a 4-line `redPrWatchdog` default sub-block
       // (3 comment lines + `redPrWatchdog: { enabled: true, ... }`) was inserted
       // INSIDE the greenPrAutoMerge block, BELOW its `enabled: false` (668). It
@@ -529,15 +532,15 @@ describe('lint-dev-agent-dark-gate', () => {
       // 1505, 1556, 1566, 1595, 1856, 1923, 2051, 2096, 2121, 2186.
       // reaper-removal-out-of-process adds a 2-line net `reapIntervalMs` hourly default (+ comment)
       // in agentWorktreeReaper; no dark row is added and every later row shifts by +2.
-      '955': 'threadline.a2aCheckIn.enabled',
+      '958': 'threadline.a2aCheckIn.enabled',
       // a2a-inbound-id-ledger adds a 9-line dev-gated `threadline.inboundIdLedger`
       // block (omits `enabled`); no dark row is added, later rows shift by +9.
-      '1128': 'mentor.enabled',
+      '1131': 'mentor.enabled',
       // mentor.visibleEcho is a fleet-on child setting under the existing dark
       // mentor gate. It adds no `enabled: false` row and shifts every later
       // attribution down by one; the hand-audited dotted-path set is unchanged.
-      '1140': 'mentor.autonomousFix.enabled',
-      '1155': 'mentee.enabled',
+      '1143': 'mentor.autonomousFix.enabled',
+      '1158': 'mentee.enabled',
       // evolutionActions.autoExpiry adds a 10-line fleet-on/dry-run-first block;
       // no dark row is added, and every later attribution shifts by +10.
       // undatedResurfacer adds a further 15-line dev-gated block that omits
@@ -558,21 +561,21 @@ describe('lint-dev-agent-dark-gate', () => {
       // ACT-897 peerExecution adds an 8-line dev-gated dry-run block.
       // Server-down recovery adds four tuning/comment lines with enabled omitted.
       // Hand-checked each affected enabled:false line below in ConfigDefaults.
-      '1351': 'multiMachine.leaseSelfHeal.staleHolderTakeover.enabled',
-      '1355': 'multiMachine.leaseSelfHeal.silentStandbyRelinquish.enabled',
-      '1362': 'multiMachine.leaseSelfHeal.soloCaptainHold.enabled',
-      '1372': 'multiMachine.leaseSelfHeal.preferredCaptainHandback.enabled',
+      '1354': 'multiMachine.leaseSelfHeal.staleHolderTakeover.enabled',
+      '1358': 'multiMachine.leaseSelfHeal.silentStandbyRelinquish.enabled',
+      '1365': 'multiMachine.leaseSelfHeal.soloCaptainHold.enabled',
+      '1375': 'multiMachine.leaseSelfHeal.preferredCaptainHandback.enabled',
       // job-claim cutover readiness adds two explanatory lines above sessionPool.
-      '1611': 'multiMachine.sessionPool.enabled',
+      '1614': 'multiMachine.sessionPool.enabled',
       // #1367's moveIntent dev-gated sub-block was inserted under sessionPool
       // (docs/specs/nickname-move-intent-llm-rebuild.md); it OMITS `enabled` (rides
       // resolveDevAgentGate), adds no map row, and shifts the subsequent lines.
-      '1646': 'multiMachine.sessionPool.ownershipCheckedSpawn.enabled',
-      '1656': 'multiMachine.sessionPool.inboundQueue.enabled',
-      '1685': 'multiMachine.sessionPool.holdForStability.enabled',
+      '1649': 'multiMachine.sessionPool.ownershipCheckedSpawn.enabled',
+      '1659': 'multiMachine.sessionPool.inboundQueue.enabled',
+      '1688': 'multiMachine.sessionPool.holdForStability.enabled',
       // native-conversation-any-machine-access §3f: the 7-line `stateSync.sessionTranscripts` block
       // (an explicit dark default, a DARK_GATE_EXCLUSIONS entry) adds this row and shifts every row below by +7.
-      '1847': 'multiMachine.stateSync.sessionTranscripts.enabled',
+      '1850': 'multiMachine.stateSync.sessionTranscripts.enabled',
       // replicated-journal-compaction adds a 5-line compaction default block
       // above stateSync. It uses `run:false` (not an `enabled` gate), so the
       // attributed path set is unchanged and the four rows below shift by +5.
@@ -586,7 +589,7 @@ describe('lint-dev-agent-dark-gate', () => {
       // +32 lines, no `enabled:` literals) shift the cartographer rows below.
       // +15 below the #1561 baseline: this row is BELOW the failoverRunner insert,
       // so it carries both the +10 (missingLogin) and +15 (failoverRunner) shifts.
-      '1946': 'multiMachine.stateSync.threadlinePairing.enabled',
+      '1949': 'multiMachine.stateSync.threadlinePairing.enabled',
       // commitment-auto-expiry (2026-07-10): a 6-line `commitments.autoExpiry`
       // default sub-block was inserted above `promiseBeacon`/`cartographer`.
       // Its `enabled: true` literal is an explicit fleet-on default, not a dark
@@ -595,10 +598,10 @@ describe('lint-dev-agent-dark-gate', () => {
       // PromiseBeacon's four-line default-silent user-output boundary adds no
       // `enabled:` row, so only the three cartographer rows below it shift +4.
       // Below the failoverRunner insert → both +10 (missingLogin) and +15 shifts.
-      '2013': 'autonomousSessions.codexTaskContinuation.enabled',
+      '2016': 'autonomousSessions.codexTaskContinuation.enabled',
       // promise-review-and-priority: a 13-line `commitments.promiseReview` block
       // (enabled omitted for the dev gate) shifts the two rows below by +13.
-      '2154': 'cartographer.freshnessSweep.enabled',
+      '2157': 'cartographer.freshnessSweep.enabled',
       // Assisted relogin is intentionally fleet-dark until a per-agent
       // promotion; the exclusion registry classifies it as action-bearing.
       // The default-on subscriptionPool.wallRescue block above it (+9 lines,
@@ -606,7 +609,7 @@ describe('lint-dev-agent-dark-gate', () => {
       // seven more lines, without a new enabled:false row: 2202 + 7 = 2209,
       // then +13 for the promiseReview block, then +1 for
       // topicProfiles.proposalConfirmTtlMs (#4222) above it.
-      '2270': 'subscriptionPool.assistedRelogin.enabled',
+      '2273': 'subscriptionPool.assistedRelogin.enabled',
     };
     const actual = attributeRealConfigDefaults();
     expect(actual).toEqual(EXPECTED);

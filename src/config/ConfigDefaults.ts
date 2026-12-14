@@ -432,6 +432,9 @@ const SHARED_DEFAULTS: Record<string, unknown> = {
     sessionReaper: {
       enabled: false,
       dryRun: true,
+      // Never close out a live session on a stale "topic moved" record. Only
+      // withholds kills; on for everyone (graduated from the dev gate).
+      closeoutLivenessGate: true,
       tickIntervalSec: 120,
       minAgeMinutes: 30,
       confirmObservations: 3,
