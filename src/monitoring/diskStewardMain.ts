@@ -18,6 +18,7 @@ import { execFileSync } from 'node:child_process';
 import { pruneNpmCache, pruneDerivedData, realPruneSeams, type CategoryResult, type PruneSeams } from './diskSteward/pruneCategories.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import { pruneContextArchive, CONTEXT_ARCHIVE_DEFAULT_MAX_GIB } from './diskSteward/pruneContextArchive.js';
+import { pruneUpdateLeftovers } from './diskSteward/pruneUpdateLeftovers.js';
 import { measureWholeDisk, agentsFromRegistry, type WholeDiskResult } from './diskSteward/wholeDisk.js';
 
 export interface PruneChildInput {
@@ -204,6 +205,12 @@ export async function runPruneChild(input: PruneChildInput, seams: PruneSeams = 
     }));
   } catch (e) {
     categories.push({ category: 'context-archive', plannedBytes: 0, plannedItems: 0, removedItems: 0, bytesFreed: 0, error: (e instanceof Error ? e.message : String(e)).slice(0, 200) });
+  }
+  // Interrupted update candidates are this agent's own state too (#4163 part B).
+  try {
+    categories.push(await pruneUpdateLeftovers(seams, { stateDir: path.join(input.agentHome, '.instar'), dryRun: input.dryRun, budgetMs: input.categoryBudgetMs }));
+  } catch (e) {
+    categories.push({ category: 'update-leftovers', plannedBytes: 0, plannedItems: 0, removedItems: 0, bytesFreed: 0, error: (e instanceof Error ? e.message : String(e)).slice(0, 200) });
   }
   const result: PruneChildResult = {
     runId: input.runId, startedAt, finishedAt: 0, trigger: input.trigger, dryRun: input.dryRun, categories,

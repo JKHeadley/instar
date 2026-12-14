@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "slug": "group-43-397b1beb",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-14T06:18:33.000Z",
+  "artifactPath": "upgrades/side-effects/group-43-397b1beb.md",
+  "sideEffectsPath": "upgrades/side-effects/group-43-397b1beb.md",
+  "artifactSha256": "decd303742391eeee86f70fb89e4da778b554ca3d3a1d75d87a0e3359a373f93",
+  "coveredFiles": [
+    "src/core/AutoUpdater.ts",
+    "src/monitoring/DiskStewardPoster.ts",
+    "src/monitoring/diskSteward/pruneCategories.ts",
+    "src/monitoring/diskSteward/pruneUpdateLeftovers.ts",
+    "src/monitoring/diskStewardMain.ts",
+    "tests/unit/AutoUpdater-repeated-failure.test.ts",
+    "tests/unit/diskSteward-updateLeftovers.test.ts",
+    "tests/unit/job-portable-bundle.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Group 43 tree: two separately reviewed changes on 397b1beb, each retaining its own record and review.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "carried from the member records."
+  }
+}

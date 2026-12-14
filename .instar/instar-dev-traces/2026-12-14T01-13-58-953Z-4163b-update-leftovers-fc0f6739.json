@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "4163b-update-leftovers",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-14T01:13:58.953Z",
+  "artifactPath": "upgrades/side-effects/4163b-update-leftovers.md",
+  "artifactSha256": "07c9449a364b7ffbb5622149a2299a66b8d9472155b35e8c6a20fdd8043a7e50",
+  "coveredFiles": [
+    "src/core/AutoUpdater.ts",
+    "src/monitoring/DiskStewardPoster.ts",
+    "src/monitoring/diskSteward/pruneCategories.ts",
+    "src/monitoring/diskSteward/pruneUpdateLeftovers.ts",
+    "src/monitoring/diskStewardMain.ts",
+    "tests/unit/AutoUpdater-repeated-failure.test.ts",
+    "tests/unit/diskSteward-updateLeftovers.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One narrowly named Disk Steward cleanup category under its existing switch, dry run and budget, plus a signal-only alert after three failed installs; no config, route or authority change.",
+  "eli16Path": "docs/eli16/4163b-update-leftovers.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/4163b-update-leftovers.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/self-action-convergence.test.ts",
+      "howCaught": "The removal runs only inside the registered disk-steward controller cycle (one cleanup run per 6 h, three-strikes breaker turns automatic runs dry); it adds no trigger of its own. The failed-install alert fires once per run of failures (exactly at the third; persisted count; a success resets it), driven by the existing update cadence, so its steady-state bound is one item per failure streak."
+    }
+  }
+}

@@ -1,0 +1,96 @@
+{
+  "ts": "2026-12-14T05:22:19.933Z",
+  "slug": "4163b-update-leftovers",
+  "headCommit": "55904c8cc462fbcbff748bcbb7614922b7e90f9d",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 14,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/AutoUpdater.ts"
+    ],
+    "addedLines": 8,
+    "deletedLines": 6
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/self-action-convergence.test.ts",
+      "howCaught": "The removal runs only inside the registered disk-steward controller cycle (one cleanup run per 6 h, three-strikes breaker turns automatic runs dry); it adds no trigger of its own. The failed-install alert fires once per run of failures (exactly at the third; persisted count; a success resets it), driven by the existing update cadence, so its steady-state bound is one item per failure streak."
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One narrowly named Disk Steward cleanup category under its existing switch, dry run and budget, plus a signal-only alert after three failed installs; no config, route or authority change.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-14T05-19-41-412Z-4163b-r1-plain-alert.json",
+      "hash": "64b2ea5de37d27ed3ca61ac3920358752562f6f6",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/4163b-update-leftovers.md",
+      "hash": "82a0cf732cbb64889703fe354f15870484c19397",
+      "stagedHash": "82a0cf732cbb64889703fe354f15870484c19397"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 70
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 209
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 213
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 182
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 35
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 502
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 93
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 105
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 165
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/AutoUpdater.ts",
+        "added": 8,
+        "deleted": 6,
+        "baseBlob": "771dcefa641b099a3b593223368af6c5e5cd171d",
+        "stagedBlob": "451e54b299da6497e2f97bdefdf376f5c4d900bb"
+      }
+    ]
+  }
+}

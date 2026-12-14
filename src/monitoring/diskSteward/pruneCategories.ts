@@ -19,8 +19,8 @@ import { SafeFsExecutor } from '../../core/SafeFsExecutor.js';
 const execFileP = promisify(execFile);
 export const GiB = 1024 ** 3;
 
-/** `context-archive`: the per-topic transcript archive (context-budget-layered-summaries §9.7). */
-export type CategoryId = 'npm-cache' | 'derived-data' | 'context-archive';
+/** `context-archive`: the per-topic transcript archive (context-budget-layered-summaries §9.7). `update-leftovers`: interrupted update candidates (#4163 part B). */
+export type CategoryId = 'npm-cache' | 'derived-data' | 'context-archive' | 'update-leftovers';
 
 export interface CategoryResult {
   category: CategoryId;
@@ -52,7 +52,8 @@ export interface PruneSeams {
   readdir(p: string): string[] | null;
   lstat(p: string): fs.Stats | null;
   realpath(p: string): string | null;
-  remove(p: string): Promise<void>;
+  /** `operation` names the caller in the SafeFsExecutor audit; absent ⇒ the derived-data label. */
+  remove(p: string, operation?: string): Promise<void>;
   now(): number;
   home: string;
   platform: NodeJS.Platform;
@@ -273,7 +274,7 @@ export function realPruneSeams(): PruneSeams {
     readdir: (p) => { try { return fs.readdirSync(p); } catch { return null; } }, // @silent-fallback-ok — unreadable ⇒ category skips
     lstat: (p) => { try { return fs.lstatSync(p); } catch { return null; } }, // @silent-fallback-ok — absent ⇒ not a candidate
     realpath: (p) => { try { return fs.realpathSync(p); } catch { return null; } }, // @silent-fallback-ok — unresolvable ⇒ not contained ⇒ skipped
-    remove: (p) => SafeFsExecutor.safeRm(p, { recursive: true, force: true, operation: 'src/monitoring/diskSteward/pruneCategories.ts:derived-data' }),
+    remove: (p, operation) => SafeFsExecutor.safeRm(p, { recursive: true, force: true, operation: operation ?? 'src/monitoring/diskSteward/pruneCategories.ts:derived-data' }),
     now: () => Date.now(),
     home: os.homedir(),
     platform: process.platform,
