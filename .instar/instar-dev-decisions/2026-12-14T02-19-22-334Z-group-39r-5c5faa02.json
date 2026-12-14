@@ -1,0 +1,149 @@
+{
+  "ts": "2026-12-14T02:19:22.334Z",
+  "slug": "group-39r-5c5faa02",
+  "headCommit": "5c5faa0236b07dcc3ac32058d8f300594ef9776d",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added"
+  ],
+  "belowFloor": false,
+  "files": 10,
+  "loc": 929,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/JevFirstDecision.ts",
+      "src/core/JevFirstStopCheck.ts",
+      "src/core/JudgmentProvenanceLog.ts",
+      "src/core/stopCheckProvenanceShape.ts",
+      "src/data/awareness/local-verify-loss-counters.md",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/lossCounters.ts",
+      "src/localVerify/lossCountersRoutes.ts",
+      "src/localVerify/plannedGapRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 915,
+    "deletedLines": 14
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "carried from the member records."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Group 39 tree: six separately reviewed changes on 5c5faa02, each retaining its own record and review.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-14T02-18-00-000Z-group-39r-5c5faa02-3a22296d.json",
+      "hash": "b892fee7c5d773d765eefc34d331c3e9f6c84df2",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-39r-5c5faa02.md",
+      "hash": "97a09a25c87d41d36a037ad592485d506367ede6",
+      "stagedHash": "97a09a25c87d41d36a037ad592485d506367ede6"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 22
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 50
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 673
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/JevFirstDecision.ts",
+        "added": 22,
+        "deleted": 2,
+        "baseBlob": "d2fb26aa4dd6af8344242c5688b10184e3dfd802",
+        "stagedBlob": "e109e4ba2e4165f2cf6b0c4ffbc5b5a9585c2d0e"
+      },
+      {
+        "path": "src/core/JevFirstStopCheck.ts",
+        "added": 13,
+        "deleted": 3,
+        "baseBlob": "ba37bf443cbac84d9865605c01dfe82e483bed58",
+        "stagedBlob": "38e9ed8b541e51c6923bcfbd78b114342eb70236"
+      },
+      {
+        "path": "src/core/JudgmentProvenanceLog.ts",
+        "added": 350,
+        "deleted": 0,
+        "baseBlob": "44d83e80edcf843ff464d5cd6cfe84a795a22e45",
+        "stagedBlob": "f9c9a74277604cd6696dbf9c076f01a007ff60f9"
+      },
+      {
+        "path": "src/core/stopCheckProvenanceShape.ts",
+        "added": 218,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "82bc7fc1e04bf5e72cbe098955370c68b2baaa5f"
+      },
+      {
+        "path": "src/data/awareness/local-verify-loss-counters.md",
+        "added": 11,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "e4fd188305feda2803cabac3e5252089d0377516"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 58,
+        "deleted": 8,
+        "baseBlob": "eb402933f3088be8bc8d8016377bf709419e6e22",
+        "stagedBlob": "c33ec2fe8d84a9824c65ba1613f04c194cd1857e"
+      },
+      {
+        "path": "src/localVerify/lossCounters.ts",
+        "added": 210,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "d30e2bbbd28794d9a616e398f29ac1b090c37d43"
+      },
+      {
+        "path": "src/localVerify/lossCountersRoutes.ts",
+        "added": 29,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "d8bac0d47ad4a22ab78c7da6e71eb5cea36f7ac1"
+      },
+      {
+        "path": "src/localVerify/plannedGapRoutes.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "c6a350b15f28acdf8bb027c1d0c30ca74bcd64a9",
+        "stagedBlob": "f9d504afa5687904c601b0c1f80cd9a5e535969e"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "0dec93252967c81ee8f5034c0af23db1db9e3f06",
+        "stagedBlob": "6a178a09aa0305bdd60cacaff018cdf1e265453b"
+      }
+    ]
+  }
+}

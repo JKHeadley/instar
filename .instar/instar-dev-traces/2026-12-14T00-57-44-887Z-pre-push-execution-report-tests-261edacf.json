@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "pre-push-execution-report-tests",
+  "sessionId": "aee46efe-1857-43c0-ad12-fe28313d16fc",
+  "timestamp": "2026-12-14T00:57:44.887Z",
+  "artifactPath": "upgrades/side-effects/pre-push-execution-report-tests.md",
+  "artifactSha256": "b2b271d85ed2f1c20e014526cfa400452eadfab7acc2e295b1513fd74e2bf643",
+  "coveredFiles": [
+    "tests/unit/scripts/pre-push-direct.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Reversible regression tests on an existing interface, reviewed by One Decision Card.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Only synthetic commands run inside the existing private test fixture. No external action or additional retry is triggered."
+  }
+}

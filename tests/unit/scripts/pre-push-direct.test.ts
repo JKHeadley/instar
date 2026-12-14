@@ -22,7 +22,8 @@ const DISCOVERY = /^PRE_PUSH_SMOKE_DISCOVERY mode=(\S+) outcome=(\S+) elapsed_ms
 //                        FIXTURE_CASE_LIST=malformed writes broken JSON and =missing writes
 //                        no report, both with exit 0 (the files-only listing is unaffected)
 //   run with a report -> marks FIXTURE_FAILED files failed (FIXTURE_REPORT=none writes
-//                        no report), exits FIXTURE_FIRST_EXIT
+//                        no report, truncated drops the closing brace, duplicate repeats
+//                        failed rows), exits FIXTURE_FIRST_EXIT
 //   run, no report    -> the focused retry; exits FIXTURE_RETRY_EXIT
 const NPX = `
 const fs = require('node:fs');
@@ -53,12 +54,14 @@ if (runOut) {
   const failed = new Set(csv('FIXTURE_FAILED').map(f => path.resolve(f)));
   if (process.env.FIXTURE_REPORT !== 'none') {
     const files = args.filter(a => path.isAbsolute(a) && a.endsWith('.test.ts'));
-    fs.writeFileSync(runOut.slice('--outputFile.json='.length), JSON.stringify({
-      testResults: files.map(name => {
-        const status = failed.has(name) ? 'failed' : 'passed';
-        return { name, status, assertionResults: [{ status }] };
-      }),
-    }));
+    const testResults = files.flatMap(name => {
+      const status = failed.has(name) ? 'failed' : 'passed';
+      const row = { name, status, assertionResults: [{ status }] };
+      return process.env.FIXTURE_REPORT === 'duplicate' && failed.has(name) ? [row, row] : [row];
+    });
+    const report = JSON.stringify({ testResults });
+    fs.writeFileSync(runOut.slice('--outputFile.json='.length),
+      process.env.FIXTURE_REPORT === 'truncated' ? report.slice(0, -1) : report);
   }
   process.exit(Number(process.env.FIXTURE_FIRST_EXIT || '0'));
 }
@@ -214,6 +217,30 @@ describe('failed-file retry (today: once, on the failed subset, judged by exit s
       [...LIST, abs(a), abs(b), '--json=<report>'],
       [...RUN, abs(a), abs(b), ...REPORTERS],
       // The retry names the failed subset relative to the checkout and asks for no report.
+      [...RUN, a],
+    ]);
+  });
+
+  it('keeps the first failure when the execution report ends after the failed rows but before the closing brace', () => {
+    const result = smoke({ FIXTURE_REPORT: 'truncated', FIXTURE_FAILED: a, FIXTURE_FIRST_EXIT: '7', FIXTURE_RETRY_EXIT: '0' });
+
+    expect(result.status).toBe(7);
+    expect(result.stderr).toContain('could not read failed test files from Vitest JSON');
+    expect(result.stderr).toContain('preserving original failure');
+    expect(result.invocations.map(shape)).toEqual([
+      [...LIST, abs(a), abs(b), '--json=<report>'],
+      [...RUN, abs(a), abs(b), ...REPORTERS],
+    ]);
+  });
+
+  it('retries a duplicated failed file once and excludes the passing file', () => {
+    const result = smoke({ FIXTURE_REPORT: 'duplicate', FIXTURE_FAILED: a, FIXTURE_FIRST_EXIT: '1', FIXTURE_RETRY_EXIT: '3' });
+
+    expect(result.status).toBe(3);
+    expect(result.stdout).toContain('Attempt 1 failed — retrying 1 failed test file once.');
+    expect(result.invocations.map(shape)).toEqual([
+      [...LIST, abs(a), abs(b), '--json=<report>'],
+      [...RUN, abs(a), abs(b), ...REPORTERS],
       [...RUN, a],
     ]);
   });

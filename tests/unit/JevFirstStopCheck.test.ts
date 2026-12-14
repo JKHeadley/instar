@@ -166,7 +166,9 @@ describe('observeStopCheckShadow', () => {
     await observeStopCheckShadow({ jev: f, content: CONTENT, incumbent: Promise.resolve(ESCALATE), eventId: 'evt-1' });
     expect(f.rows).toHaveLength(1);
     const row = f.rows[0];
-    expect(row).toMatchObject({ decisionPoint: 'stop-check', decision: 'no', reason: 'shadow', producerCorrelationId: 'evt-1' });
+    // CMT-2880: the stop-gate event id rides its own typed field, never producerCorrelationId.
+    expect(row).toMatchObject({ decisionPoint: 'stop-check', decision: 'no', reason: 'shadow', stopGateEventId: 'evt-1' });
+    expect(row).not.toHaveProperty('producerCorrelationId');
     expect(row.context).toMatchObject({
       stage: 'shadow', jevProbability: 0.995, auditDisagree: true,
       jevChoice: { label: 'finished' }, jevYesChoices: ['finished', 'waiting_on_other', 'blocked_error'],

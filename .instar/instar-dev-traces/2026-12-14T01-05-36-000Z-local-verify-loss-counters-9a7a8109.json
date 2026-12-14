@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "local-verify-loss-counters",
+  "sessionId": "877d18dd-5138-4e99-b520-5bd59ade40d6",
+  "timestamp": "2026-12-14T01:05:36.000Z",
+  "artifactPath": "upgrades/side-effects/local-verify-loss-counters.md",
+  "sideEffectsPath": "upgrades/side-effects/local-verify-loss-counters.md",
+  "artifactSha256": "4d1bcefb03fea8fa26a5a1d0c7c808f25630618ccbe57d72a7a77090ab9f0581",
+  "coveredFiles": [
+    "src/data/awareness/local-verify-loss-counters.md",
+    "src/localVerify/lossCounters.ts",
+    "src/localVerify/lossCountersRoutes.ts",
+    "src/localVerify/plannedGapRoutes.ts",
+    "tests/integration/local-verify-losses-route.test.ts",
+    "tests/unit/lossCounters.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Read-only route and pure counting module over an existing audit log; no run, admission, merge or setting changes.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no self-triggered action: the route runs only when read."
+  }
+}
