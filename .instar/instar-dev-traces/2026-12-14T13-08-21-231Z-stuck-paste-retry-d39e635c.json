@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "stuck-paste-retry",
+  "sessionId": "53a46c00-0e90-438e-bb03-ae4a75145a3f",
+  "timestamp": "2026-12-14T13:08:21.231Z",
+  "artifactPath": "upgrades/side-effects/stuck-paste-retry.md",
+  "artifactSha256": "d39e635c37357530a9274973c52217989e42031e8ada0fec254a78fd4be2c77d",
+  "coveredFiles": [
+    "src/core/SessionManager.ts",
+    "src/core/stuckPaste.ts",
+    "tests/unit/stuck-paste-retry.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One small correction behind an observed failure: a monitor retry flag cleared per injection, and a pure placeholder check limited to the live input line.",
+  "sideEffectsPath": "upgrades/side-effects/stuck-paste-retry.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "eli16Path": "upgrades/next/stuck-paste-retry.md",
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Bounded: at most one Enter per injected message; no loop without a new message."
+  }
+}

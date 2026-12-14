@@ -67,6 +67,32 @@ resolve_node() {
   return 1
 }
 
+# The node an agent's own server runs: its state_dir/bin/node link when that runs, else the
+# node that link last pointed at while it worked (recorded on each healthy pass in the watchdog's
+# own state, never in the agent's home), else the
+# machine list above. A system node can differ from the server's, and one that differs can
+# fail where the server's does not (a folder copy that some Node releases refuse).
+record_last_good_node() {
+  # On a healthy pass: remember the absolute node the agent's own link points at (no exec, cheap).
+  # Kept in the watchdog's own state, keyed by label: nothing is written into the agent's home.
+  local link="$1/bin/node" rec="$HEAL_STATE_DIR/$2.last-good-node" last
+  last=$(readlink "$link" 2>/dev/null || true)
+  # Only an absolute target is recorded: a relative one would resolve against the wrong folder later.
+  [ "${last#/}" != "$last" ] && [ -x "$last" ] || return 0
+  [ "$(cat "$rec" 2>/dev/null)" = "$last" ] && return 0
+  mkdir -p "$HEAL_STATE_DIR" 2>/dev/null || true
+  printf '%s\n' "$last" > "$rec.tmp.$$" 2>/dev/null && mv -f "$rec.tmp.$$" "$rec" 2>/dev/null || rm -f "$rec.tmp.$$" 2>/dev/null || true
+}
+agent_node() {
+  local state_dir="$1" label="$2" link="$1/bin/node" last
+  # The explicit override still wins, as in resolve_node (tests and unusual deployments).
+  if [ -n "${INSTAR_WATCHDOG_NODE_BIN:-}" ] && [ -x "${INSTAR_WATCHDOG_NODE_BIN}" ]; then echo "${INSTAR_WATCHDOG_NODE_BIN}"; return 0; fi
+  if [ -x "$link" ] && "$link" --version >/dev/null 2>&1; then echo "$link"; return 0; fi
+  last=$(cat "$HEAL_STATE_DIR/$label.last-good-node" 2>/dev/null || true)
+  if [ -n "$last" ] && [ -x "$last" ] && "$last" --version >/dev/null 2>&1; then echo "$last"; return 0; fi
+  resolve_node
+}
+
 # Resolve the npm-cli.js entry point so we can invoke it as `node npm-cli.js`,
 # bypassing npm's `#!/usr/bin/env node` shebang (which fails under empty PATH).
 # Same fallback order as resolve_node.
@@ -154,7 +180,7 @@ try_self_heal() {
   if [ ! -f "$shadow_cli" ]; then
     log "HEAL: $label — shadow install missing, restoring its recorded version"
     local node_bin restore_out restore_rc
-    node_bin=$(resolve_node || true)
+    node_bin=$(agent_node "$state_dir" "$label" || true)
     if [ -z "$node_bin" ]; then
       log "HEAL-FAIL: $label — no node binary found to run the restore helper"
     elif [ ! -f "$restore_helper" ]; then
@@ -184,7 +210,7 @@ try_self_heal() {
     if ! $DRY_RUN; then
       mkdir -p "$state_dir/bin"
       local node_path
-      node_path=$(resolve_node || true)
+      node_path=$(agent_node "$state_dir" "$label" || true)
       if [ -n "$node_path" ]; then
         ln -sf "$node_path" "$node_symlink"
         log "HEAL-OK: $label — node symlink → $node_path"
@@ -776,6 +802,7 @@ for plist in "$LAUNCH_AGENTS_DIR"/ai.instar.*.plist; do
       probe_out=$(probe_server_identity "$project_dir" "$label") || probe_rc=$?
       if [ "$probe_rc" -eq 0 ]; then
         # Truly healthy — clear heal state
+        record_last_good_node "$project_dir/.instar" "$label"
         rm -f "$HEAL_STATE_DIR/$label.last-heal" 2>/dev/null || true
         rm -f "$HEAL_STATE_DIR/$label.bind-fail-conflict" 2>/dev/null || true
         reset_fail_counter "$label"

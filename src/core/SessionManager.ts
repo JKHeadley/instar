@@ -109,6 +109,7 @@ import { CodexRunningModel } from '../monitoring/CodexRunningModel.js';
 import { findRolloutFileSync } from '../providers/adapters/openai-codex/observability/sessionPaths.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import { SESSION_CAP_MAX, SESSION_CAP_MIN, isValidSessionCap } from './configuredMaxSessions.js';
+import { pasteStuckAtLivePrompt } from './stuckPaste.js';
 import { hostFreeMemPct, type MemReadDeps } from '../monitoring/hostMemoryPressure.js';
 import { detectRateLimited, nextIdleThrottleAction, RATE_LIMIT_SETTLED_CAPTURE_LINES, type ThrottleSettleState } from '../monitoring/rateLimitDetection.js';
 import { classifyIdleError } from './IdleErrorClassifier.js';
@@ -5212,16 +5213,21 @@ rm()  { "${shimRunner}" rm  "$@"; }
               this.seedIdleClock(session, now);
 
               // ── Pasted text stuck: detect unsubmitted paste and retry Enter ──
-              // Claude Code shows "[Pasted text #N]" when bracketed paste content
-              // sits in the input buffer without being submitted. This happens when
-              // the Enter key sent after the paste end sequence doesn't register.
-              // Re-send Enter to unstick it. Only try once per session to avoid loops.
+              // Claude Code shows "[Pasted text #N]" (or "[Pasted text #N +K lines]" for a
+              // multi-line paste) when bracketed paste content sits in the input buffer
+              // without being submitted. This happens when the Enter key sent after the
+              // paste end sequence doesn't register. Re-send Enter to unstick it, once per
+              // injection: every new injection re-arms the retry (rawInject), so a second
+              // swallowed Enter later in the same session is recovered too. Before 14 Dec
+              // 2026 the retry was spent once per session lifetime, and a later stuck paste
+              // sat until another message happened to arrive (9 minutes, group 49).
+              // Only a placeholder on the LIVE input line counts, never one in history.
               // A pane mid-submit shows "[Pasted text #N]" during its post-paste wait by design;
               // its own Enter is about to land, so this is not a stuck paste (CMT-2537).
               if (!this.pasteRetried.has(session.id) && !this.injectionSequencer().isBusy(session.tmuxSession)
                 && !this.injectionSequencer().isClosed()) {
                 const recentForPaste = await this.captureOutputMaybeAsync(session.tmuxSession, 15);
-                if (recentForPaste && /\[Pasted text #\d+\]/.test(recentForPaste)
+                if (recentForPaste && pasteStuckAtLivePrompt(recentForPaste)
                   && !this.injectionSequencer().isBusy(session.tmuxSession)
                   && !this.injectionSequencer().isClosed()) {
                   this.pasteRetried.add(session.id);
@@ -12571,6 +12577,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     if (match) {
       this.clearIdleClock(match);
       this.idleKillBackoff?.reset(match.id); // new input arriving → re-evaluate fresh, not a zombie
+      this.pasteRetried.delete(match.id); // a new paste may be swallowed too: re-arm its one retry
     }
 
     // Framework-specific submit semantics. Claude Code's readline buffers

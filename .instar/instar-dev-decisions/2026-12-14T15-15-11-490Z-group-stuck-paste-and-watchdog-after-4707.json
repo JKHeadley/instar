@@ -1,0 +1,99 @@
+{
+  "ts": "2026-12-14T15:15:11.490Z",
+  "slug": "group-stuck-paste-and-watchdog-after-4707",
+  "headCommit": "e6aac2dbbefa592a47988304f2f2503d17e0bf1b",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 84,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/blocking-decision-surfaces-baseline.json",
+      "src/core/SessionManager.ts",
+      "src/core/stuckPaste.ts",
+      "src/templates/scripts/instar-watchdog.sh"
+    ],
+    "addedLines": 75,
+    "deletedLines": 9
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "the stuck-paste retry is bounded to a paste seen stuck and never into a dialog; the watchdog only picks the node a repair runs on."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Reviewed changes on main after group 51 lands, sharing no file, each retaining its own record and review.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-14T14-49-53-000Z-group-stuck-paste-and-watchdog-after-4707-e42824b3.json",
+      "hash": "4d017be7a8f7e807cdd478052c1b46e695b7a47c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-stuck-paste-and-watchdog-after-4707.md",
+      "hash": "0737d33ceb14a66079bf3623f5c20fc1d7dd287d",
+      "stagedHash": "0737d33ceb14a66079bf3623f5c20fc1d7dd287d"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 102
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 53
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 424
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/blocking-decision-surfaces-baseline.json",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "7b2d51f9d7aba34e6c613da98f6be29010f10e3b",
+        "stagedBlob": "90e5645856ce8b28825c574c3c55eb325c7cc3a5"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 12,
+        "deleted": 5,
+        "baseBlob": "cb5afa2dbfa1bda8980d39735fe480b1bdad3d02",
+        "stagedBlob": "76ac6edc9d0f082172d7963999fcbddeb55b83b9"
+      },
+      {
+        "path": "src/core/stuckPaste.ts",
+        "added": 32,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "120e969514055cb082d5e2fb93c99e4293c9def3"
+      },
+      {
+        "path": "src/templates/scripts/instar-watchdog.sh",
+        "added": 29,
+        "deleted": 2,
+        "baseBlob": "1bf29a3cceb5abe65924c7c1323ed42c746bf3c5",
+        "stagedBlob": "cadf7f9f5c655244b021ee631c2cb5d2a3892d84"
+      }
+    ]
+  }
+}
