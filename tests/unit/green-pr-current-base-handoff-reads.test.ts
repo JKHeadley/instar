@@ -156,3 +156,27 @@ describe('stacked and unlabeled proofs keep their exact old answers', () => {
     expect(await thrown.w.tick(handoff(proof))).toEqual({ acted: false, reason: 'handoff-read-failed' });
   });
 });
+
+describe('a thrown pre-attempt PR read is a named failed read on every proof (B38)', () => {
+  // refetchPr now throws for a failed gh command instead of answering "vanished". Off the current-main path
+  // act() used to rethrow it, and the routine tick has no catch, so the throw would reach the process as an
+  // unhandled rejection. It is now a skip with a reason, never a rejection and never "vanished".
+  it.each([undefined, 'stacked' as const])('proof %s: resolves handoff-read-failed, audited pre-act-read-failed, nothing run', async (proof) => {
+    const h = harness();
+    h.deps.refetchPr = async () => { throw new Error('refetchPr: gh pr view failed: rate limited'); };
+    await expect(h.w.tick(handoff(proof))).resolves.toEqual({ acted: false, reason: 'handoff-read-failed' });
+    expect(h.audits).toContainEqual(expect.objectContaining({ event: 'pre-act-read-failed', pr: PR, reason: 'handoff-read-failed', stage: 'pre-act' }));
+    expect(h.audits.some((a) => a.event === 'skipped:vanished')).toBe(false);
+    expect(h.runCalls).toHaveLength(0);
+  });
+
+  it('a routine tick (no hand-off) with a throwing refetchPr resolves instead of rejecting, the path that would have restarted the server', async () => {
+    const h = harness();
+    h.deps.listOpenPrs = async () => [target()];
+    h.deps.refetchPr = async () => { throw new Error('refetchPr: gh pr view failed: HTTP 401'); };
+    await expect(h.w.tick()).resolves.toEqual({ acted: false, reason: 'skipped' });
+    expect(h.audits).toContainEqual(expect.objectContaining({ event: 'pre-act-read-failed', pr: PR, reason: 'handoff-read-failed', stage: 'pre-act' }));
+    expect(h.audits.some((a) => a.event === 'skipped:vanished')).toBe(false);
+    expect(h.runCalls).toHaveLength(0);
+  });
+});

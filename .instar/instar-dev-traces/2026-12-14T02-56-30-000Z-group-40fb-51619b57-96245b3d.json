@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "group-40fb-51619b57",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-14T02:56:30.000Z",
+  "artifactPath": "upgrades/side-effects/group-40fb-51619b57.md",
+  "sideEffectsPath": "upgrades/side-effects/group-40fb-51619b57.md",
+  "artifactSha256": "fd652378ba7778210c23700e84fa16155df0da7adafb3f8923198ecb69feda03",
+  "coveredFiles": [
+    "src/monitoring/GreenPrAutoMerger.ts",
+    "src/monitoring/greenPrAutomergeWiring.ts",
+    "tests/unit/green-pr-automerge-wiring.test.ts",
+    "tests/unit/green-pr-current-base-handoff-reads.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Group 40 fallback tree: B38 alone on 51619b57, keeping its own record and review.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "carried from the member records."
+  }
+}

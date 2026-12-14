@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "slug": "refetch-pr-failed-not-vanished",
+  "sessionId": "2f5ae440-053c-43dd-aeab-542e5c61a0cc",
+  "timestamp": "2026-12-14T01:38:50.509Z",
+  "artifactPath": "upgrades/side-effects/refetch-pr-failed-not-vanished.md",
+  "artifactSha256": "c49db0a1815bdf57d4cf10f434b8dce5e47523d38665e00d0f76af051d414a10",
+  "coveredFiles": [
+    "src/monitoring/GreenPrAutoMerger.ts",
+    "src/monitoring/greenPrAutomergeWiring.ts",
+    "tests/unit/green-pr-automerge-wiring.test.ts",
+    "tests/unit/green-pr-current-base-handoff-reads.test.ts",
+    "upgrades/eli16/refetch-pr-failed-not-vanished.md",
+    "upgrades/next/refetch-pr-failed-not-vanished.md",
+    "upgrades/side-effects/refetch-pr-failed-not-vanished.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One read in the merge watcher stops treating its own failure as a vanished pull request; a failed read now takes the existing named skip and retry path and never merges; no route, config, stored format or migration, and a revert restores the old behaviour exactly.",
+  "eli16Path": "upgrades/eli16/refetch-pr-failed-not-vanished.md",
+  "sideEffectsPath": "upgrades/side-effects/refetch-pr-failed-not-vanished.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

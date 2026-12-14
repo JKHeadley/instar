@@ -1384,10 +1384,11 @@ export class GreenPrAutoMerger extends EventEmitter {
     try {
       live = await this.deps.refetchPr(target.number);
     } catch (e) {
-      // A current-main hand-off names a thrown pre-attempt PR read as the transient read failure it is.
-      if (proof !== 'current-base') throw e;
-      this.deps.audit({ kind: 'green-pr-automerge', event: 'current-base-handoff-refused', pr: target.number, reason: 'handoff-read-failed', stage: 'pre-act',
-        detail: String((e as Error)?.message).slice(0, 200) });
+      // A thrown pre-attempt PR read is a failed read, never a vanished PR (B38), on every proof. It must not
+      // escape: the routine tick calls act() with no catch, and an unhandled rejection is fatal to the server.
+      // A current-main hand-off keeps its exact old audit; every other proof gets its own event name.
+      this.deps.audit({ kind: 'green-pr-automerge', event: proof === 'current-base' ? 'current-base-handoff-refused' : 'pre-act-read-failed',
+        pr: target.number, reason: 'handoff-read-failed', stage: 'pre-act', detail: String((e as Error)?.message).slice(0, 200) });
       return skip('handoff-read-failed');
     }
     if (!live) { this.deps.audit({ kind: 'green-pr-automerge', event: 'skipped:vanished', pr: target.number }); return skip('skipped:vanished'); }
