@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "group-stuck-paste-and-watchdog-after-4707",
+  "sessionId": "7a4d8ecb-d222-4638-87a6-a24ea896db53",
+  "timestamp": "2026-12-14T14:49:53.000Z",
+  "artifactPath": "upgrades/side-effects/group-stuck-paste-and-watchdog-after-4707.md",
+  "sideEffectsPath": "upgrades/side-effects/group-stuck-paste-and-watchdog-after-4707.md",
+  "artifactSha256": "c4a3cdc7a901f95d0cf2f2d31bad1e9d1e8910c6f89d18642448c5f792b7cef9",
+  "coveredFiles": [
+    "scripts/blocking-decision-surfaces-baseline.json",
+    "src/core/SessionManager.ts",
+    "src/core/stuckPaste.ts",
+    "src/templates/scripts/instar-watchdog.sh",
+    "tests/unit/stuck-paste-retry.test.ts",
+    "tests/unit/watchdog-agent-node.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Reviewed changes on main after group 51 lands, sharing no file, each retaining its own record and review.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "the stuck-paste retry is bounded to a paste seen stuck and never into a dialog; the watchdog only picks the node a repair runs on."
+  }
+}
