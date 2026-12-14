@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "group-watchdog-bind-fail-and-checked-shell",
+  "sessionId": "7a4d8ecb-d222-4638-87a6-a24ea896db53",
+  "timestamp": "2026-12-14T20:47:38.000Z",
+  "artifactPath": "upgrades/side-effects/group-watchdog-bind-fail-and-checked-shell.md",
+  "sideEffectsPath": "upgrades/side-effects/group-watchdog-bind-fail-and-checked-shell.md",
+  "artifactSha256": "ce7392eea36f1d9df34c9379a54d7db140143023808d4d887bc16d3652af126d",
+  "coveredFiles": [
+    "scripts/blocking-decision-surfaces-baseline.json",
+    "scripts/lib/checked.sh",
+    "src/templates/scripts/instar-watchdog.sh",
+    "tests/unit/checked-shell.test.ts",
+    "tests/unit/watchdog-bind-fail-continues.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Two reviewed changes sharing no file, each retaining its own record and review: a one-line watchdog template fix with its test, and one new shell helper file with its tests.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop or retry: the watchdog keeps its per-agent heal rate limit and escalation count; the helper runs once per call."
+  }
+}

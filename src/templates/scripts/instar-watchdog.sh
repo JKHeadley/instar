@@ -577,6 +577,10 @@ handle_bind_fail() {
   else
     $VERBOSE && log "FAIL-COUNT: $label — ${fail_count}/${ESCALATE_AFTER_FAILS}"
   fi
+  # A handled bind failure is not a watchdog failure. Without this the function returned the
+  # false "$VERBOSE" check above, and under set -e the run ended here, so every agent after
+  # this one went unchecked for the cycle.
+  return 0
 }
 
 # Out-of-process channel for the coordinated lifeline-restart signal.
