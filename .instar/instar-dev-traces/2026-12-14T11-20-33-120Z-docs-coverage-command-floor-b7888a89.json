@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "docs-coverage-command-floor",
+  "sessionId": "1f5c67b9-9627-4871-bc37-9be7b786df0a",
+  "timestamp": "2026-12-14T11:20:33.120Z",
+  "artifactPath": "upgrades/side-effects/docs-coverage-command-floor.md",
+  "artifactSha256": "b3dc4775d459199ac748aa85ebade613c3948d830a439a40d3039fffdbf78e44",
+  "coveredFiles": [
+    "docs/specs/docs-coverage-command-floor.eli16.md",
+    "site/src/content/docs/guides/contributor-checks.md",
+    "upgrades/next/docs-coverage-command-floor.md",
+    "upgrades/side-effects/docs-coverage-command-floor.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Docs only: two guide sections for existing commands restore the Docs Coverage command floor on main; no code or check changes.",
+  "eli16Path": "docs/specs/docs-coverage-command-floor.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/docs-coverage-command-floor.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

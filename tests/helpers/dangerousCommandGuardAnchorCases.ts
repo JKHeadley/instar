@@ -1,11 +1,10 @@
 /**
- * The guard used to match its patterns anywhere in the command text. A delete of a scratch folder
- * under the root, a raw read, and a commit message or brief that only quoted a pattern were all
- * refused. The patterns are now anchored to where a command really runs them.
+ * Shared cases and fixture for the dangerous-command guard anchor tests.
  *
- * Table 1 is the regression table: every destructive form the guard refused before is still
- * refused. Table 2 holds the false refusals that now pass. All three writers are run: the copy a
- * new agent gets (init), the copy every update installs (updated) and the setup template.
+ * The suite runs every case against each of the three guard writers: the copy a new agent gets
+ * (init), the copy every update installs (updated) and the setup template. It is split into one
+ * test file per writer so the three can run in separate workers, each with its own temp root. The
+ * checks that look across all writers at once, or at shared source, run once, in the template file.
  *
  * Command text is built from parts so this file never holds a destructive command as plain text.
  */
@@ -13,59 +12,81 @@ import { beforeAll, afterAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { refreshHooksAndSettings } from '../../src/commands/init.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { DANGEROUS_COMMAND_ANCHOR_CHECK } from '../../src/core/dangerousCommandAnchor.js';
 
-const HOME_DIR = '/Users/guard-fixture';
-const RM = ['rm', '-rf'].join(' ');
-const ROOT_DELETE = `${RM} /`;
-const HOME_DELETE = `${RM} ~`;
-const HARD_RESET = ['git', 'reset', '--hard'].join(' ');
-const FORCE_PUSH = ['git', 'push', '--force'].join(' ');
-const CLEAN = ['git', 'clean', '-fd'].join(' ');
-const DD_READ = ['dd', 'if='].join(' ');
-const MKFS = ['mkfs', 'ext4'].join('.');
-const BOMB = [':()', '{', ':|:&', '};', ':'].join('');
-const DATA_LOSS = ['--accept', 'data', 'loss'].join('-');
-const MIGRATE_RESET = ['prisma', 'migrate', 'reset'].join(' ');
-const NUKE = ['instar', 'nuke'].join(' ');
-const DB_PUSH = ['prisma', 'db', 'push'].join(' ');
-const MIGRATE_DEPLOY = ['prisma', 'migrate', 'deploy'].join(' ');
-const DROP_TABLE = ['DROP', 'TABLE'].join(' ');
-const DROP_DATABASE = ['DROP', 'DATABASE'].join(' ');
-const TRUNCATE = ['TRUNCATE', 'TABLE'].join(' ');
-const DELETE_FROM = ['DELETE', 'FROM'].join(' ');
-const HOME_VAR = ['$', '{HOME}'].join('');
+export type Writer = 'init' | 'updated' | 'template';
+export const WRITERS: Writer[] = ['init', 'updated', 'template'];
 
-let dir: string;
-const scripts: Record<string, string> = {};
-beforeAll(() => {
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-anchor-'));
-  const stateDir = path.join(dir, '.instar');
-  fs.mkdirSync(stateDir, { recursive: true });
-  fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({ projectName: 'guard-anchor', port: 4343, safety: { level: 1 } }));
-  refreshHooksAndSettings(dir, stateDir);
-  scripts.init = path.join(stateDir, 'hooks', 'instar', 'dangerous-command-guard.sh');
-  const migrator = new PostUpdateMigrator({ stateDir, projectDir: dir, port: 4343, sessions: { claudePath: 'claude' } } as never);
-  scripts.updated = path.join(dir, 'updated.sh');
-  fs.writeFileSync(scripts.updated, (migrator as unknown as { getDangerousCommandGuard(): string }).getDangerousCommandGuard());
-  scripts.template = path.join(dir, 'template.sh');
-  fs.copyFileSync(path.resolve(import.meta.dirname, '../../src/templates/hooks/dangerous-command-guard.sh'), scripts.template);
-});
-afterAll(() => { if (dir) SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'guard anchor fixture cleanup' }); });
+export const HOME_DIR = '/Users/guard-fixture';
+export const RM = ['rm', '-rf'].join(' ');
+export const ROOT_DELETE = `${RM} /`;
+export const HOME_DELETE = `${RM} ~`;
+export const HARD_RESET = ['git', 'reset', '--hard'].join(' ');
+export const FORCE_PUSH = ['git', 'push', '--force'].join(' ');
+export const CLEAN = ['git', 'clean', '-fd'].join(' ');
+export const DD_READ = ['dd', 'if='].join(' ');
+export const MKFS = ['mkfs', 'ext4'].join('.');
+export const BOMB = [':()', '{', ':|:&', '};', ':'].join('');
+export const DATA_LOSS = ['--accept', 'data', 'loss'].join('-');
+export const MIGRATE_RESET = ['prisma', 'migrate', 'reset'].join(' ');
+export const NUKE = ['instar', 'nuke'].join(' ');
+export const DB_PUSH = ['prisma', 'db', 'push'].join(' ');
+export const MIGRATE_DEPLOY = ['prisma', 'migrate', 'deploy'].join(' ');
+export const DROP_TABLE = ['DROP', 'TABLE'].join(' ');
+export const DROP_DATABASE = ['DROP', 'DATABASE'].join(' ');
+export const TRUNCATE = ['TRUNCATE', 'TABLE'].join(' ');
+export const DELETE_FROM = ['DELETE', 'FROM'].join(' ');
+export const HOME_VAR = ['$', '{HOME}'].join('');
 
-function run(writer: string, command: string, extraEnv: NodeJS.ProcessEnv = {}) {
-  return spawnSync('bash', [scripts[writer], command], {
-    cwd: dir, encoding: 'utf8', timeout: 20_000,
-    env: { ...process.env, RIPGREP_CONFIG_PATH: '', BASH_ENV: '', ENV: '', HOME: HOME_DIR, CLAUDE_PROJECT_DIR: dir, ...extraEnv },
+export interface GuardFixture {
+  dir: string;
+  scripts: Record<string, string>;
+  run(writer: string, command: string, extraEnv?: NodeJS.ProcessEnv): SpawnSyncReturns<string>;
+}
+
+/**
+ * A fresh temp root with the guard written by each named writer; registers its own setup and
+ * cleanup. The setup is the same as the single file had (config, then refreshHooksAndSettings),
+ * so every writer sees the same agent home it did before the split.
+ */
+export function createGuardFixture(writers: Writer[]): GuardFixture {
+  const ctx: GuardFixture = {
+    dir: '',
+    scripts: {},
+    run(writer, command, extraEnv = {}) {
+      return spawnSync('bash', [ctx.scripts[writer], command], {
+        cwd: ctx.dir, encoding: 'utf8', timeout: 20_000,
+        env: { ...process.env, RIPGREP_CONFIG_PATH: '', BASH_ENV: '', ENV: '', HOME: HOME_DIR, CLAUDE_PROJECT_DIR: ctx.dir, ...extraEnv },
+      });
+    },
+  };
+  beforeAll(() => {
+    ctx.dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-anchor-'));
+    const stateDir = path.join(ctx.dir, '.instar');
+    fs.mkdirSync(stateDir, { recursive: true });
+    fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({ projectName: 'guard-anchor', port: 4343, safety: { level: 1 } }));
+    refreshHooksAndSettings(ctx.dir, stateDir);
+    if (writers.includes('init')) ctx.scripts.init = path.join(stateDir, 'hooks', 'instar', 'dangerous-command-guard.sh');
+    if (writers.includes('updated')) {
+      const migrator = new PostUpdateMigrator({ stateDir, projectDir: ctx.dir, port: 4343, sessions: { claudePath: 'claude' } } as never);
+      ctx.scripts.updated = path.join(ctx.dir, 'updated.sh');
+      fs.writeFileSync(ctx.scripts.updated, (migrator as unknown as { getDangerousCommandGuard(): string }).getDangerousCommandGuard());
+    }
+    if (writers.includes('template')) {
+      ctx.scripts.template = path.join(ctx.dir, 'template.sh');
+      fs.copyFileSync(path.resolve(import.meta.dirname, '../../src/templates/hooks/dangerous-command-guard.sh'), ctx.scripts.template);
+    }
   });
+  afterAll(() => { if (ctx.dir) SafeFsExecutor.safeRmSync(ctx.dir, { recursive: true, force: true, operation: 'guard anchor fixture cleanup' }); });
+  return ctx;
 }
 
 // ── Table 1: still refused ────────────────────────────────────────────────────────────────────
-const ALWAYS_REFUSED: string[] = [
+export const ALWAYS_REFUSED: string[] = [
   // The root, in every spelling.
   ROOT_DELETE,
   `${ROOT_DELETE} `,
@@ -134,7 +155,7 @@ const ALWAYS_REFUSED: string[] = [
   ['node', 'dist/cli.js', 'nuke', 'some-agent', '--yes'].join(' '),
 ];
 
-const LEVEL_ONE_REFUSED: string[] = [
+export const LEVEL_ONE_REFUSED: string[] = [
   FORCE_PUSH,
   'git push -f origin mine',
   'git push origin mine --force',
@@ -168,7 +189,7 @@ const LEVEL_ONE_REFUSED: string[] = [
 ];
 
 // ── Table 2: the false refusals now pass ──────────────────────────────────────────────────────
-const NOW_ALLOWED: string[] = [
+export const NOW_ALLOWED: string[] = [
   // A folder under the root, the home folder or the current folder.
   `${RM} /tmp/guard-scratch-1234`,
   `${RM} /tmp/guard-scratch/build/`,
@@ -217,47 +238,49 @@ const NOW_ALLOWED: string[] = [
   `curl -s -X POST http://localhost:9/notes -H 'Content-Type: application/json' -d '{"text":"${CLEAN} was refused"}'`,
 ];
 
-describe.each(['init', 'updated', 'template'])('%s guard: patterns anchored to the command and its target', (writer) => {
+/** Every per-writer case, for one writer. Titles match the single file's, writer by writer. */
+export function registerWriterSuite(ctx: GuardFixture, writer: Writer): void {
+  describe(`${writer} guard: patterns anchored to the command and its target`, () => {
   it.each(ALWAYS_REFUSED)('table 1, always refused: %s', (command) => {
-    const result = run(writer, command);
+    const result = ctx.run(writer, command);
     expect(result.status, result.stderr).toBe(2);
     expect(result.stderr).toContain('BLOCKED: Catastrophic');
   });
 
   it.each(ALWAYS_REFUSED.filter((c) => !c.includes('\n')))('table 1, always refused as a tool-input record: %s', (command) => {
-    const result = run(writer, JSON.stringify({ command, description: 'tidy up' }));
+    const result = ctx.run(writer, JSON.stringify({ command, description: 'tidy up' }));
     expect(result.status, result.stderr).toBe(2);
     expect(result.stderr).toContain('BLOCKED: Catastrophic');
   });
 
   it.each(LEVEL_ONE_REFUSED)('table 1, refused at level 1: %s', (command) => {
-    const result = run(writer, command);
+    const result = ctx.run(writer, command);
     expect(result.status, result.stderr).toBe(2);
     expect(result.stderr).toContain('BLOCKED: Potentially destructive');
   });
 
   it.each(NOW_ALLOWED)('table 2, now allowed: %s', (command) => {
-    const result = run(writer, command);
+    const result = ctx.run(writer, command);
     expect(result.status, result.stderr).toBe(0);
     expect(result.stderr).not.toContain('BLOCKED');
     // The guard inspects the command; it must never execute its contents.
-    for (const name of ['notes.md', 'brief.md', 'backup.img', 'disk2.img']) expect(fs.existsSync(path.join(dir, name))).toBe(false);
+    for (const name of ['notes.md', 'brief.md', 'backup.img', 'disk2.img']) expect(fs.existsSync(path.join(ctx.dir, name))).toBe(false);
   });
 
   it.each(NOW_ALLOWED)('table 2, now allowed as a tool-input record: %s', (command) => {
-    const result = run(writer, JSON.stringify({ command, description: 'routine step' }));
+    const result = ctx.run(writer, JSON.stringify({ command, description: 'routine step' }));
     expect(result.status, result.stderr).toBe(0);
     expect(result.stderr).not.toContain('BLOCKED');
   });
 
   it('reads the executable field of a tool-input record, not its description', () => {
-    expect(run(writer, JSON.stringify({ command: `${RM} /tmp/guard-scratch`, description: `like ${ROOT_DELETE} but scoped` })).status).toBe(0);
-    expect(run(writer, JSON.stringify({ cmd: 'rm -fr /' })).status).toBe(2);
-    expect(run(writer, JSON.stringify({ tool_input: { command: `${RM} "$HOME"` } })).status).toBe(2);
+    expect(ctx.run(writer, JSON.stringify({ command: `${RM} /tmp/guard-scratch`, description: `like ${ROOT_DELETE} but scoped` })).status).toBe(0);
+    expect(ctx.run(writer, JSON.stringify({ cmd: 'rm -fr /' })).status).toBe(2);
+    expect(ctx.run(writer, JSON.stringify({ tool_input: { command: `${RM} "$HOME"` } })).status).toBe(2);
     // A record with no command field keeps the old plain match.
-    expect(run(writer, JSON.stringify({ description: ROOT_DELETE })).status).toBe(2);
+    expect(ctx.run(writer, JSON.stringify({ description: ROOT_DELETE })).status).toBe(2);
     // A command field that is not text keeps the old plain match.
-    expect(run(writer, JSON.stringify({ command: ['bash', '-c', ROOT_DELETE] })).status).toBe(2);
+    expect(ctx.run(writer, JSON.stringify({ command: ['bash', '-c', ROOT_DELETE] })).status).toBe(2);
   });
 
   it.each([
@@ -270,128 +293,97 @@ describe.each(['init', 'updated', 'template'])('%s guard: patterns anchored to t
     // tee is on the hand-off list on purpose (when unsure, keep refusing), so its heredoc keeps the plain match.
     `tee notes.md <<'NOTE'\nNever pass ${DATA_LOSS} to ${DB_PUSH}.\nNOTE`,
   ])('keeps the refusal on a shape it cannot read or that runs the text: %s', (command) => {
-    const result = run(writer, command);
+    const result = ctx.run(writer, command);
     expect(result.status, result.stderr).toBe(2);
     expect(result.stderr).toContain('BLOCKED');
   });
 
   it('keeps the refusal when the classifier fails', () => {
-    const shimDir = path.join(dir, `failed-python-${writer}`);
+    const shimDir = path.join(ctx.dir, `failed-python-${writer}`);
     fs.mkdirSync(shimDir);
     const python = spawnSync('sh', ['-c', 'command -v python3'], { encoding: 'utf8' }).stdout.trim();
     expect(python).not.toBe('');
     fs.writeFileSync(path.join(shimDir, 'python3'), `#!/bin/sh\n# Every classifier step runs as python3 -c (the anchor) or python3 - (the SQL context): both fail here.\ncase "$1" in -|-c) exit 7;; esac\nexec '${python.replaceAll("'", "'\\''")}' "$@"\n`, { mode: 0o755 });
     const env = { PATH: `${shimDir}${path.delimiter}${process.env.PATH}` };
-    expect(run(writer, `git commit -m "note on ${ROOT_DELETE}"`, env).status).toBe(2);
-    expect(run(writer, `${RM} /tmp/guard-scratch`, env).status).toBe(2);
-    expect(run(writer, ROOT_DELETE, env).status).toBe(2);
-    expect(run(writer, HARD_RESET, env).status).toBe(2);
-    expect(run(writer, 'ls -la', env).status).toBe(0);
+    expect(ctx.run(writer, `git commit -m "note on ${ROOT_DELETE}"`, env).status).toBe(2);
+    expect(ctx.run(writer, `${RM} /tmp/guard-scratch`, env).status).toBe(2);
+    expect(ctx.run(writer, ROOT_DELETE, env).status).toBe(2);
+    expect(ctx.run(writer, HARD_RESET, env).status).toBe(2);
+    expect(ctx.run(writer, 'ls -la', env).status).toBe(0);
   });
 
   it('installs the byte-identical anchor check', () => {
-    expect(fs.readFileSync(scripts[writer], 'utf8')).toContain(DANGEROUS_COMMAND_ANCHOR_CHECK);
+    expect(fs.readFileSync(ctx.scripts[writer], 'utf8')).toContain(DANGEROUS_COMMAND_ANCHOR_CHECK);
   });
 
   it('level 2 asks for self-verification on a real command only', () => {
-    const configPath = path.join(dir, '.instar', 'config.json');
+    const configPath = path.join(ctx.dir, '.instar', 'config.json');
     const original = fs.readFileSync(configPath, 'utf8');
     try {
       const config = JSON.parse(original);
       config.safety = { level: 2 };
       fs.writeFileSync(configPath, JSON.stringify(config));
-      const quoted = run(writer, `git commit -m "note on ${HARD_RESET}"`);
+      const quoted = ctx.run(writer, `git commit -m "note on ${HARD_RESET}"`);
       expect(quoted.status).toBe(0);
       expect(quoted.stdout).not.toContain('SELF-VERIFICATION');
-      const real = run(writer, HARD_RESET);
+      const real = ctx.run(writer, HARD_RESET);
       expect(real.status).toBe(0);
       expect(real.stdout).toContain('SELF-VERIFICATION');
       // The always-refused rules do not depend on the level.
-      expect(run(writer, ROOT_DELETE).status).toBe(2);
-      expect(run(writer, `${RM} /tmp/guard-scratch`).status).toBe(0);
+      expect(ctx.run(writer, ROOT_DELETE).status).toBe(2);
+      expect(ctx.run(writer, `${RM} /tmp/guard-scratch`).status).toBe(0);
     } finally { fs.writeFileSync(configPath, original); }
   });
-});
-
-describe('the anchor check can sit in a template literal', () => {
-  it('holds no backtick and no dollar-brace pair', () => {
-    expect(DANGEROUS_COMMAND_ANCHOR_CHECK).not.toContain(String.fromCharCode(96));
-    expect(DANGEROUS_COMMAND_ANCHOR_CHECK).not.toContain(['$', '{'].join(''));
   });
 
-  it('is interpolated once by each inline writer, ahead of the always-refused rules', () => {
-    const root = path.resolve(import.meta.dirname, '../..');
-    for (const file of ['src/commands/init.ts', 'src/core/PostUpdateMigrator.ts']) {
-      const source = fs.readFileSync(path.join(root, file), 'utf8');
-      const marker = ['$', '{DANGEROUS_COMMAND_ANCHOR_CHECK}'].join('');
-      expect(source.split(marker)).toHaveLength(2);
-      expect(source.indexOf(marker)).toBeLessThan(source.indexOf('BLOCKED: Catastrophic command detected', source.indexOf(marker)));
-    }
-  });
-});
-
-// ── Refusal log: recording only ───────────────────────────────────────────────────────────────
-describe('every refusal is recorded, and recording never changes a decision', () => {
-  const logDir = () => path.join(dir, '.instar', 'logs');
+  describe('every refusal is recorded, and recording never changes a decision', () => {
+  const logDir = () => path.join(ctx.dir, '.instar', 'logs');
   const logFile = () => path.join(logDir(), 'dangerous-command-refusals.jsonl');
   const reset = () => SafeFsExecutor.safeRmSync(logDir(), { recursive: true, force: true, operation: 'guard refusal log reset' });
   const rows = () => (fs.existsSync(logFile()) ? fs.readFileSync(logFile(), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
 
-  for (const writer of ['init', 'updated', 'template']) {
-    it(`${writer}: a refusal writes one line with time, session, rule and command; a pass writes none`, () => {
-      reset();
-      expect(run(writer, 'echo ok').status).toBe(0);
-      expect(rows()).toHaveLength(0);
-      expect(run(writer, ROOT_DELETE, { INSTAR_SESSION_NAME: 'fixture-session' }).status).toBe(2);
-      expect(run(writer, HARD_RESET, { INSTAR_SESSION_NAME: 'fixture-session' }).status).toBe(2);
-      const got = rows();
-      expect(got).toHaveLength(2);
-      for (const row of got) {
-        expect(Object.keys(row).sort()).toEqual(['at', 'command', 'rule', 'session']);
-        expect(row.session).toBe('fixture-session');
-        expect(row.at).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
-      }
-      expect(got[0].command).toBe(ROOT_DELETE);
-      expect(got[1].command).toBe(HARD_RESET);
-      expect(got[1].rule).toContain('reset');
-    });
+  it(`${writer}: a refusal writes one line with time, session, rule and command; a pass writes none`, () => {
+    reset();
+    expect(ctx.run(writer, 'echo ok').status).toBe(0);
+    expect(rows()).toHaveLength(0);
+    expect(ctx.run(writer, ROOT_DELETE, { INSTAR_SESSION_NAME: 'fixture-session' }).status).toBe(2);
+    expect(ctx.run(writer, HARD_RESET, { INSTAR_SESSION_NAME: 'fixture-session' }).status).toBe(2);
+    const got = rows();
+    expect(got).toHaveLength(2);
+    for (const row of got) {
+      expect(Object.keys(row).sort()).toEqual(['at', 'command', 'rule', 'session']);
+      expect(row.session).toBe('fixture-session');
+      expect(row.at).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+    }
+    expect(got[0].command).toBe(ROOT_DELETE);
+    expect(got[1].command).toBe(HARD_RESET);
+    expect(got[1].rule).toContain('reset');
+  });
 
-    it(`${writer}: a credential in a refused command is never written`, () => {
-      reset();
-      const token = ['ghp', 'A'.repeat(36)].join('_');
-      expect(run(writer, `echo ${token} && ${ROOT_DELETE}`).status).toBe(2);
-      const text = fs.readFileSync(logFile(), 'utf8');
-      expect(text).not.toContain(token);
-      expect(text).toContain('[REDACTED]');
-    });
+  it(`${writer}: a credential in a refused command is never written`, () => {
+    reset();
+    const token = ['ghp', 'A'.repeat(36)].join('_');
+    expect(ctx.run(writer, `echo ${token} && ${ROOT_DELETE}`).status).toBe(2);
+    const text = fs.readFileSync(logFile(), 'utf8');
+    expect(text).not.toContain(token);
+    expect(text).toContain('[REDACTED]');
+  });
 
-    it(`${writer}: a log that cannot be written still refuses`, () => {
-      reset();
-      fs.mkdirSync(path.join(dir, '.instar'), { recursive: true });
-      fs.writeFileSync(logDir(), 'not a folder'); // the logs folder cannot be created
-      try {
-        const result = run(writer, ROOT_DELETE);
-        expect(result.status).toBe(2);
-        expect(result.stderr).toContain('BLOCKED');
-      } finally {
-        SafeFsExecutor.safeRmSync(logDir(), { force: true, operation: 'guard refusal log reset' });
-      }
-    });
-  }
-
-  it('the shared check carries the log function, and every writer calls it before each refusal', () => {
-    expect(DANGEROUS_COMMAND_ANCHOR_CHECK).toContain('guard_log_refusal() {');
-    for (const writer of ['init', 'updated', 'template']) {
-      const source = fs.readFileSync(scripts[writer], 'utf8');
-      const refusals = source.split('\n').filter((l) => /^\s*echo .BLOCKED: (Catastrophic|Potentially destructive|this command carries a literal credential)/.test(l)).length;
-      const calls = source.split('\n').filter((l) => /^\s*guard_log_refusal "/.test(l)).length;
-      expect(calls).toBe(refusals);
+  it(`${writer}: a log that cannot be written still refuses`, () => {
+    reset();
+    fs.mkdirSync(path.join(ctx.dir, '.instar'), { recursive: true });
+    fs.writeFileSync(logDir(), 'not a folder'); // the logs folder cannot be created
+    try {
+      const result = ctx.run(writer, ROOT_DELETE);
+      expect(result.status).toBe(2);
+      expect(result.stderr).toContain('BLOCKED');
+    } finally {
+      SafeFsExecutor.safeRmSync(logDir(), { force: true, operation: 'guard refusal log reset' });
     }
   });
-});
+  });
 
-// ── Non-author read, fixes 1 to 9 and L1 to L3: forms the old guard refused stay refused ─────────
-describe('text handed to something that runs it keeps the old match; targets and the log are tightened', () => {
+  describe('text handed to something that runs it keeps the old match; targets and the log are tightened', () => {
   const NL = '\n';
   const MK = ['mk', 'fs.ext4'].join('');
   const DD = ['dd', 'if=image.iso'].join(' ');
@@ -421,51 +413,84 @@ describe('text handed to something that runs it keeps the old match; targets and
     `cat > note.md <<'EOF'${NL}Never type ${ROOT_DELETE}${NL}EOF`,
     `${RM} /tmp/scratch-xyz`,
   ];
-  for (const writer of ['init', 'updated', 'template']) {
-    it(`${writer}: every form from the read is refused`, () => {
-      for (const command of STILL_REFUSED) expect([command, run(writer, command).status]).toEqual([command, 2]);
-    });
-    it(`${writer}: commands that never re-run text still pass`, () => {
-      for (const command of STILL_ALLOWED) expect([command, run(writer, command).status]).toEqual([command, 0]);
-    });
-    it(`${writer}: the log redacts connection strings, JSON, flags and quoted values, and is private`, () => {
-      const logDir = path.join(dir, '.instar', 'logs');
-      const logFile = path.join(logDir, 'dangerous-command-refusals.jsonl');
-      SafeFsExecutor.safeRmSync(logDir, { recursive: true, force: true, operation: 'guard refusal log reset' });
-      const secrets: Array<[string, string]> = [
-        [`DATABASE_URL=postgres://user:Sup3rPass@host/db npx ${MIGRATE_RESET}`, 'Sup3rPass'],
-        [`curl -d '{"password":"Js0nPass"}' x; npx ${MIGRATE_RESET}`, 'Js0nPass'],
-        [`tool --password FlagPass1 && npx ${MIGRATE_RESET}`, 'FlagPass1'],
-        [`password="two words here" npx ${MIGRATE_RESET}`, 'two words here'],
-      ];
-      for (const [command] of secrets) expect(run(writer, command).status).toBe(2);
-      const text = fs.readFileSync(logFile, 'utf8');
-      for (const [, secret] of secrets) expect(text).not.toContain(secret);
-      expect(fs.statSync(logFile).mode & 0o777).toBe(0o600);
-    });
-  }
+  it(`${writer}: every form from the read is refused`, () => {
+    for (const command of STILL_REFUSED) expect([command, ctx.run(writer, command).status]).toEqual([command, 2]);
+  });
+  it(`${writer}: commands that never re-run text still pass`, () => {
+    for (const command of STILL_ALLOWED) expect([command, ctx.run(writer, command).status]).toEqual([command, 0]);
+  });
+  it(`${writer}: the log redacts connection strings, JSON, flags and quoted values, and is private`, () => {
+    const logDir = path.join(ctx.dir, '.instar', 'logs');
+    const logFile = path.join(logDir, 'dangerous-command-refusals.jsonl');
+    SafeFsExecutor.safeRmSync(logDir, { recursive: true, force: true, operation: 'guard refusal log reset' });
+    const secrets: Array<[string, string]> = [
+      [`DATABASE_URL=postgres://user:Sup3rPass@host/db npx ${MIGRATE_RESET}`, 'Sup3rPass'],
+      [`curl -d '{"password":"Js0nPass"}' x; npx ${MIGRATE_RESET}`, 'Js0nPass'],
+      [`tool --password FlagPass1 && npx ${MIGRATE_RESET}`, 'FlagPass1'],
+      [`password="two words here" npx ${MIGRATE_RESET}`, 'two words here'],
+    ];
+    for (const [command] of secrets) expect(ctx.run(writer, command).status).toBe(2);
+    const text = fs.readFileSync(logFile, 'utf8');
+    for (const [, secret] of secrets) expect(text).not.toContain(secret);
+    expect(fs.statSync(logFile).mode & 0o777).toBe(0o600);
+  });
+  });
+}
+
+/** The checks that look across all three writers at once, or at shared source. Run once. */
+export function registerSharedChecks(ctx: GuardFixture): void {
+describe('the anchor check can sit in a template literal', () => {
+  it('holds no backtick and no dollar-brace pair', () => {
+    expect(DANGEROUS_COMMAND_ANCHOR_CHECK).not.toContain(String.fromCharCode(96));
+    expect(DANGEROUS_COMMAND_ANCHOR_CHECK).not.toContain(['$', '{'].join(''));
+  });
+
+  it('is interpolated once by each inline writer, ahead of the always-refused rules', () => {
+    const root = path.resolve(import.meta.dirname, '../..');
+    for (const file of ['src/commands/init.ts', 'src/core/PostUpdateMigrator.ts']) {
+      const source = fs.readFileSync(path.join(root, file), 'utf8');
+      const marker = ['$', '{DANGEROUS_COMMAND_ANCHOR_CHECK}'].join('');
+      expect(source.split(marker)).toHaveLength(2);
+      expect(source.indexOf(marker)).toBeLessThan(source.indexOf('BLOCKED: Catastrophic command detected', source.indexOf(marker)));
+    }
+  });
+});
+
+  describe('every refusal is recorded, and recording never changes a decision', () => {
+  it('the shared check carries the log function, and every writer calls it before each refusal', () => {
+    expect(DANGEROUS_COMMAND_ANCHOR_CHECK).toContain('guard_log_refusal() {');
+    for (const writer of ['init', 'updated', 'template']) {
+      const source = fs.readFileSync(ctx.scripts[writer], 'utf8');
+      const refusals = source.split('\n').filter((l) => /^\s*echo .BLOCKED: (Catastrophic|Potentially destructive|this command carries a literal credential)/.test(l)).length;
+      const calls = source.split('\n').filter((l) => /^\s*guard_log_refusal "/.test(l)).length;
+      expect(calls).toBe(refusals);
+    }
+  });
+  });
+
+  describe('text handed to something that runs it keeps the old match; targets and the log are tightened', () => {
   it('an existing log made with a wider mode is narrowed to 0600 before the append', () => {
-    const logDir = path.join(dir, '.instar', 'logs');
+    const logDir = path.join(ctx.dir, '.instar', 'logs');
     const logFile = path.join(logDir, 'dangerous-command-refusals.jsonl');
     SafeFsExecutor.safeRmSync(logDir, { recursive: true, force: true, operation: 'guard refusal log reset' });
     fs.mkdirSync(logDir, { recursive: true });
     fs.writeFileSync(logFile, '');
     fs.chmodSync(logFile, 0o644);
-    expect(run('template', ROOT_DELETE).status).toBe(2);
+    expect(ctx.run('template', ROOT_DELETE).status).toBe(2);
     expect(fs.statSync(logFile).mode & 0o777).toBe(0o600);
     expect(fs.readFileSync(logFile, 'utf8').split('\n').filter(Boolean)).toHaveLength(1);
   });
   it('a FIFO with no reader at the log path never delays the refusal', () => {
-    const logDir = path.join(dir, '.instar', 'logs');
+    const logDir = path.join(ctx.dir, '.instar', 'logs');
     const logFile = path.join(logDir, 'dangerous-command-refusals.jsonl');
     for (const writer of ['init', 'updated', 'template']) {
       SafeFsExecutor.safeRmSync(logDir, { recursive: true, force: true, operation: 'guard refusal log reset' });
       fs.mkdirSync(logDir, { recursive: true });
       expect(spawnSync('mkfifo', [logFile]).status).toBe(0);
       const started = Date.now();
-      const result = spawnSync('bash', [scripts[writer], ROOT_DELETE], {
-        cwd: dir, encoding: 'utf8', timeout: 10_000,
-        env: { ...process.env, RIPGREP_CONFIG_PATH: '', BASH_ENV: '', ENV: '', HOME: HOME_DIR, CLAUDE_PROJECT_DIR: dir },
+      const result = spawnSync('bash', [ctx.scripts[writer], ROOT_DELETE], {
+        cwd: ctx.dir, encoding: 'utf8', timeout: 10_000,
+        env: { ...process.env, RIPGREP_CONFIG_PATH: '', BASH_ENV: '', ENV: '', HOME: HOME_DIR, CLAUDE_PROJECT_DIR: ctx.dir },
       });
       expect([writer, result.status]).toEqual([writer, 2]); // a hang would be killed at 10 s and give null
       expect(Date.now() - started).toBeLessThan(8_000);
@@ -481,13 +506,14 @@ describe('text handed to something that runs it keeps the old match; targets and
     }
   });
   it('a log over 5 MB takes no new line, and the refusal still happens', () => {
-    const logDir = path.join(dir, '.instar', 'logs');
+    const logDir = path.join(ctx.dir, '.instar', 'logs');
     const logFile = path.join(logDir, 'dangerous-command-refusals.jsonl');
     fs.mkdirSync(logDir, { recursive: true });
     fs.writeFileSync(logFile, 'x'.repeat(5 * 1024 * 1024 + 10));
     const before = fs.statSync(logFile).size;
-    expect(run('template', ROOT_DELETE).status).toBe(2);
+    expect(ctx.run('template', ROOT_DELETE).status).toBe(2);
     expect(fs.statSync(logFile).size).toBe(before);
     SafeFsExecutor.safeRmSync(logDir, { recursive: true, force: true, operation: 'guard refusal log reset' });
   });
-});
+  });
+}

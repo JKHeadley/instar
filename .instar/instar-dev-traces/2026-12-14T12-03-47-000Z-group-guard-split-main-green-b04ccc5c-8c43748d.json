@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "slug": "group-guard-split-main-green-b04ccc5c",
+  "sessionId": "7a4d8ecb-d222-4638-87a6-a24ea896db53",
+  "timestamp": "2026-12-14T12:03:47.000Z",
+  "artifactPath": "upgrades/side-effects/group-guard-split-main-green-b04ccc5c.md",
+  "sideEffectsPath": "upgrades/side-effects/group-guard-split-main-green-b04ccc5c.md",
+  "artifactSha256": "0d9432f10209976e0849b435d2c7c8a22d30f3fc5e77de3b20e88249317eb633",
+  "coveredFiles": [
+    "scripts/blocking-decision-surfaces-baseline.json",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/serviceSeams.ts",
+    "src/messaging/MessageStore.ts",
+    "src/templates/scripts/instar-shadow-restore.mjs",
+    "tests/helpers/clockedOriginWorker.ts",
+    "tests/helpers/dangerousCommandGuardAnchorCases.ts",
+    "tests/helpers/telegramLateCapacity.ts",
+    "tests/helpers/telegramOriginStore.ts",
+    "tests/unit/dangerous-command-guard-anchor-init.test.ts",
+    "tests/unit/dangerous-command-guard-anchor-template.test.ts",
+    "tests/unit/dangerous-command-guard-anchor-updated.test.ts",
+    "tests/unit/dangerous-command-guard-anchor.test.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "tests/unit/localVerify/mainHealth.test.ts",
+    "tests/unit/message-store-bounded-inbox.test.ts",
+    "tests/unit/shadow-restore-helper.test.ts",
+    "tests/unit/telegram-origin/adapter-authored-format.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Reviewed changes stacked one deep on group 47 (b04ccc5c), sharing no path, each retaining its own record and review.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "the coordinator only keeps a saved result longer when the order is uncertain; the test split runs in tests only; group 47 beneath: the inbox read only stops earlier and the restore helper only narrows lock takeover."
+  }
+}

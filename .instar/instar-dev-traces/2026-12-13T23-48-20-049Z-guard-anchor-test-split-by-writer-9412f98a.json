@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "guard-anchor-test-split-by-writer",
+  "sessionId": "1f5c67b9-9627-4871-bc37-9be7b786df0a",
+  "timestamp": "2026-12-13T23:48:20.049Z",
+  "artifactPath": "upgrades/side-effects/guard-anchor-test-split-by-writer.md",
+  "artifactSha256": "c88410ea081b2882ecc2654c32bbba653ecc4b522e21fb55ba4d0589818e0595",
+  "coveredFiles": [
+    "tests/helpers/dangerousCommandGuardAnchorCases.ts",
+    "tests/unit/dangerous-command-guard-anchor-init.test.ts",
+    "tests/unit/dangerous-command-guard-anchor-template.test.ts",
+    "tests/unit/dangerous-command-guard-anchor-updated.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tests only: the slowest unit file is split by guard writer into three files with a shared helper so its cases can run in separate workers; no guard or product code changes; lands only on a matched baseline/split elapsed-time gain; one revert.",
+  "eli16Path": "docs/specs/guard-anchor-test-split-by-writer.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/guard-anchor-test-split-by-writer.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

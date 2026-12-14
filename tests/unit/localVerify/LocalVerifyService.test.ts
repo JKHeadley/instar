@@ -145,6 +145,11 @@ function setup(opts: { peerOnly?: boolean; beforePrView?: () => Promise<void>; v
   };
 }
 
+function wireMainLine(svc: LocalVerifyService, ...heads: string[]): void {
+  const { seams } = svc as unknown as { seams: LocalVerifyServiceSeams };
+  seams.isAncestor = async (a, b) => heads.includes(a) && heads.indexOf(a) <= heads.indexOf(b);
+}
+
 function pinMainDispatch(svc: LocalVerifyService, read: () => Promise<string | null>): void {
   (svc as unknown as { seams: LocalVerifyServiceSeams }).seams.readMainForDispatch = read;
 }
@@ -740,6 +745,7 @@ describe('protected main equal-tree verification credit', () => {
     const retry = [{ file, lane: 'e2e', firstMessage: 'failed once', namedRetry: true as const,
       failedTests: ['unstable assertion'], failedTestsTotal: 1, soloPassedByName: ['unstable assertion'], testSetHash: 'a'.repeat(64) }];
     const s = setup({ watermark: { lastGreenHead: parent } });
+    wireMainLine(s.svc, parent, child, grandchild);
     let protectedMain = parent;
     pinMainDispatch(s.svc, async () => protectedMain);
     const seams = (s.svc as unknown as { seams: LocalVerifyServiceSeams }).seams;
@@ -831,6 +837,7 @@ describe('protected main equal-tree verification credit', () => {
     const file = 'tests/e2e/agy-wall-held-message-replay-lifecycle.test.ts';
     const test = 'D92 e2e: wall → held message → lift → the session answers that message wave 3: an APP conversation goes the same way (held, told in the app, replayed and bound, deleted by the app reply)';
     const s = setup({ stateDir });
+    wireMainLine(s.svc, baselineHead, head);
     wireLease(s.svc, 8);
     s.setDiskVersion('1.0.0');
     const flakyRetried = [{ file, lane: 'e2e', firstMessage: 'failed once in the full e2e lane', namedRetry: true as const,
@@ -884,6 +891,7 @@ describe('protected main equal-tree verification credit', () => {
     const file = 'tests/e2e/agy-wall-held-message-replay-lifecycle.test.ts';
     const test = 'D92 e2e: wall → held message → lift → the session answers that message wave 3: an APP conversation goes the same way (held, told in the app, replayed and bound, deleted by the app reply)';
     const s = setup({ watermark: { lastGreenHead: parent } });
+    wireMainLine(s.svc, parent, current);
     const flakyRetried = [{ file, lane: 'e2e', firstMessage: 'failed once in the full e2e lane', namedRetry: true as const,
       failedTests: [test], failedTestsTotal: 1, soloPassedByName: [test], testSetHash: 'f75b1e67cc557e58a3ed216aca8fc0cc98b568a4b42000ea6a25f99445b4d5c0' }];
     try {
@@ -1036,6 +1044,7 @@ describe('protected main equal-tree verification credit', () => {
     } finally { first.svc.shutdown(); }
 
     const second = setup({ stateDir: first.stateDir });
+    wireMainLine(second.svc, cleanHead, retryHead);
     wireLease(second.svc, 7);
     second.setDiskVersion('1.0.0');
     let current = cleanHead;
@@ -6240,6 +6249,7 @@ describe('the age of an unverified main survives a restart (2026-11-18: 12 boots
   it('a green verify of an older head ends unknown; the next observation sets now', async () => {
     const dir = stateDirWith();
     const s = setup({ stateDir: dir });
+    wireMainLine(s.svc, GREEN, sha('1'), sha('2'));
     await s.svc.boot();
     s.svc.noteMainHead(sha('1')); // unknown; the boot-time verify of head 1 starts
     await s.flush();
@@ -6836,16 +6846,52 @@ describe('a credited main head across restarts (2026-12-11: #4585 credited at 11
     return { ...next, events };
   }
 
-  it.each(['ancestor', 'descendant', 'diverged', 'unknown', 'direct parent', 'head moved'] as const)(
-    'records a late green for a %s head and advances the credited head only for a proven descendant', async (relation) => {
-      const head = relation === 'ancestor' ? parent : sha('e');
-      const expected = relation === 'descendant' || relation === 'direct parent' ? head : credited;
+  it.each(['ahead', 'behind', 'diverged', 'unreadable', 'wrong base'] as const)(
+    'checks a multi-hop peer green without local history after lease reset (%s)', async status => {
+      const head = sha('e');
+      const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'lv-main-compare-'));
+      dirs.push(bin);
+      const base = status === 'wrong base' ? parent : credited;
+      const response = status === 'wrong base' ? 'ahead' : status;
+      const calls = path.join(bin, 'calls');
+      fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh
+echo "$2" >> ${JSON.stringify(calls)}
+${status === 'unreadable' ? 'exit 1' : `echo '${base}\t${credited}\t${response}'`}
+`, { mode: 0o755 });
+      const github = buildDefaultServiceSeams({ repo: REPO, resolveGitHubEnv: () => ({ PATH: bin }) });
+      await creditThenStop('signed-import', 0, localRunFinishedAt, {
+        afterCredit: async s => {
+          s.svc.onLeaseAcquired({ foreignHolder: false, epoch: 8 });
+          const internal = s.svc as unknown as {
+            seams: LocalVerifyServiceSeams;
+            completeMain(r: LocalVerifyRecord, entry: { headSha: string }, run: undefined, at: number, source: 'peer'): void;
+          };
+          internal.seams.isAncestor = async () => null;
+          internal.seams.commitInfo = async () => ({ subject: 'later landing', parents: [sha('d')], files: [] });
+          internal.seams.compareMainHeads = github.compareMainHeads;
+          internal.completeMain(record({ kind: 'main', pr: 0, headSha: head, baseSha: head,
+            machineId: 'peer', lanes: fixture.records[1].lanes }), { headSha: head }, undefined, s.now(), 'peer');
+          await s.svc.settle();
+          expect(fs.readFileSync(calls, 'utf8').trim()).toBe(`repos/${REPO}/compare/${credited}...${head}?per_page=1`);
+          expect(s.svc.mainHealth().lastGreenHead).toBe(status === 'ahead' ? head : credited);
+        },
+      });
+    });
+
+  it.each(['ancestor', 'ancestor after lease reset', 'descendant after lease reset', 'descendant', 'diverged', 'unknown', 'direct parent', 'head moved'] as const)(
+    'records a late green (%s) and advances the credited head only for a proven descendant', async (relation) => {
+      const head = relation.startsWith('ancestor') ? parent : sha('e');
+      const expected = relation.startsWith('descendant') || relation === 'direct parent' ? head : credited;
       const stateDir = await creditThenStop('signed-import', 0, localRunFinishedAt, {
         afterCredit: async (s) => {
           const internal = s.svc as unknown as {
             seams: LocalVerifyServiceSeams;
             completeMain: (record: LocalVerifyRecord, entry: { headSha: string }) => void;
           };
+          if (relation.endsWith('after lease reset')) {
+            s.svc.onLeaseAcquired({ foreignHolder: false, epoch: 8 });
+            expect(s.svc.mainHealth().lastGreenHead).toBe(credited);
+          }
           if (relation === 'direct parent') {
             internal.seams.commitInfo = async sha => sha === head ? { subject: 'child', parents: [credited], files: [] } : null;
           }
@@ -6855,8 +6901,8 @@ describe('a credited main head across restarts (2026-12-11: #4585 credited at 11
               return true;
             }
             if (relation === 'unknown' || relation === 'direct parent') return null;
-            if (a === credited && b === head) return relation === 'descendant';
-            if (a === head && b === credited) return relation === 'ancestor';
+            if (a === credited && b === head) return relation.startsWith('descendant');
+            if (a === head && b === credited) return relation.startsWith('ancestor');
             return null;
           };
           const before = fs.readFileSync(s.svc.auditPath, 'utf8').length;
