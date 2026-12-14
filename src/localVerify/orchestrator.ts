@@ -31,6 +31,7 @@ export interface UnitProcessTranscript {
 }
 import { computeInventory, isInventoried, LANES, type LaneName } from './inventory.js';
 import { FILE_CAUSES_SUFFIX, readFileCauses, readProgress, readTaskUpdateTimeouts, readUnhandledErrors } from './unhandledErrorsReporter.js';
+import type { OpaqueReach } from './runtimeImportGraph.js';
 import { clearNamedFlakeFailures, namedFlakeRetryPassed, namedFlakeRetryPattern, namedFlakeRetrySelection } from './namedFlakeRetry.js';
 
 /** A progress snapshot larger than this is ignored (it is at most ~10 short paths). */
@@ -173,8 +174,18 @@ export interface OrchestratorSeams {
    * DegradationReporter records them (the child must not write the server's file). Absent ⇒ log only.
    */
   degrade?(event: RunDegradation): void;
-  /** Every file reachable through relative imports from `files` (absolute paths; roots included). */
+  /**
+   * Every file reachable through relative RUNTIME imports from `files` (absolute paths; roots
+   * included): runtimeImportGraph.ts. Throws when the scan cannot be trusted; the caller refuses.
+   */
   importGraph?(files: string[]): string[];
+  /**
+   * For a failed file no import edge links to the change: the first test-side file of its graph
+   * (`rel`, repo-relative) that can run changed code anyway (built output, a runnable entry, a
+   * spawned process, a changed file named), or null. Throws when a file cannot be read; the caller
+   * refuses on a throw or when this seam is absent (runtimeImportGraph.ts testSideRuntimeReach).
+   */
+  runtimeReach?(runDir: string, rel: readonly string[], changed: ReadonlySet<string>): { file: string; reason: OpaqueReach } | null;
   /** Absolute path of the trusted unhandled-errors reporter; null/absent ⇒ unknown ⇒ no isolation re-run. */
   unhandledErrorsReporter?(): string | null;
   /**
@@ -1686,11 +1697,31 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
     for (const f of failed) {
       if (changedForIsolation.has(f)) { out.add(f); continue; }
       if (notClean.has(f)) seams.log({ event: 'isolation-rerun-flaky-on-main', file: f });
-      let graph: string[] = [];
-      try { graph = seams.importGraph ? seams.importGraph([path.join(p.runDir, f)]) : []; } catch { graph = []; }
       if (!seams.importGraph) { out.add(f); continue; } // no import scan available ⇒ cannot rule a change out
+      let graph: string[];
+      try { graph = seams.importGraph([path.join(p.runDir, f)]); } catch (e) {
+        // An import scan that throws (unreadable file, parse diagnostics, a computed import target,
+        // no compiler) cannot rule the change out: the file gets no re-run. It used to read as an
+        // empty graph, which made the file "plain" (unrelated) and re-runnable.
+        seams.log({ event: 'import-scan-failed', file: f, error: String((e as Error)?.message ?? e).slice(0, 300) });
+        out.add(f);
+        continue;
+      }
       const rel = graph.map((g) => path.relative(p.runDir, g).split(path.sep).join('/'));
-      if (!rel.some((g) => changedForIsolation!.has(g))) continue; // plain
+      if (!rel.some((g) => changedForIsolation!.has(g))) {
+        // No import edge reaches the change. A test (or a helper it imports) that runs the built
+        // output, a runnable entry, a spawned process, or names a changed file can still run the
+        // change: it is treated as import-related, never as plain (runtimeImportGraph.ts).
+        if (!seams.runtimeReach) { out.add(f); continue; } // no runtime-reach check ⇒ cannot rule a change out
+        let reach: { file: string; reason: OpaqueReach } | null;
+        try { reach = seams.runtimeReach(p.runDir, rel, changedForIsolation); } catch (e) {
+          seams.log({ event: 'import-scan-failed', file: f, error: String((e as Error)?.message ?? e).slice(0, 300) });
+          out.add(f);
+          continue;
+        }
+        if (!reach) continue; // plain
+        seams.log({ event: 'isolation-runtime-reach', file: f, via: reach.file, reason: reach.reason });
+      }
       if (!ruleOn) { out.add(f); continue; }
       const verdict = importRelatedEligibility(report.files.get(f), listed.get(f));
       if (verdict.eligible) { importRelated.set(f, verdict.evidence); continue; }

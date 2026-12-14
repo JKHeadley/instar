@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "sessionId": "2f5ae440-053c-43dd-aeab-542e5c61a0cc",
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Group carrier of one already-reviewed member (isolation re-run walk); the member keeps its own record and rollback; one revert backs out the group.",
+  "eli16Path": "upgrades/eli16/isolation-runtime-walk.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "slug": "group-vc-car1-isolation-0d5e1dc5",
+  "timestamp": "2026-12-14T03:58:52.000Z",
+  "artifactPath": "upgrades/side-effects/group-vc-car1-isolation-0d5e1dc5.md",
+  "sideEffectsPath": "upgrades/side-effects/group-vc-car1-isolation-0d5e1dc5.md",
+  "artifactSha256": "d09ed9f5a5c54ec49ba68f9db159799ceec4ed062d611a2d41331c27b099dae2",
+  "coveredFiles": [
+    "src/localVerify/orchestrator.ts",
+    "src/localVerify/orchestratorSeams.ts",
+    "src/localVerify/runtimeImportGraph.ts",
+    "tests/unit/localVerify/firstPartFlow.test.ts",
+    "tests/unit/localVerify/orchestrator.test.ts",
+    "tests/unit/localVerify/runtimeImportGraph.test.ts"
+  ]
+}

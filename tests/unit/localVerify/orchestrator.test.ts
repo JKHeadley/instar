@@ -115,6 +115,10 @@ interface FakeOpts {
   noReporter?: boolean;
   /** Relative import graph per test file (default: the file alone). */
   imports?: Record<string, string[]>;
+  /** Test-side files (repo-relative) that reach changed code at runtime without an import edge. */
+  runtimeReach?: Record<string, import('../../../src/localVerify/runtimeImportGraph.js').OpaqueReach>;
+  /** Make the import graph seam throw for these failed files (repo-relative). */
+  importGraphThrows?: string[];
   /** `git log` responder (default: empty output). */
   log?: (args: string[]) => GitResult;
   /** Lanes whose run only ends when the run's fail-fast signal aborts it (when a signal is passed). */
@@ -332,8 +336,13 @@ function fake(o: FakeOpts = {}) {
     unhandledErrorsReporter: () => (o.noReporter ? null : '/opt/instar/dist/localVerify/unhandledErrorsReporter.js'),
     importGraph: (fs2) => fs2.flatMap((abs) => {
       const rel = path.relative(P.runDir, abs);
+      if (o.importGraphThrows?.includes(rel)) throw new Error(`import-scan-failed: computed import() target in ${rel}`);
       return [abs, ...(o.imports?.[rel] ?? []).map((x) => path.join(P.runDir, x))];
     }),
+    runtimeReach: (_runDir, rel) => {
+      const hit = rel.find((r) => o.runtimeReach?.[r]);
+      return hit ? { file: hit, reason: o.runtimeReach![hit] } : null;
+    },
   };
   return { seams, files, dirs, removed, gitCalls, execCalls, logs, shardLists, now: () => t };
 }
@@ -1777,6 +1786,74 @@ describe('runVerify — a failed file that imports a changed file, on named main
     expect(r.flakyTestLines).toBeUndefined(); // a PR run hands no lines to the service
   });
 
+  describe('no import edge to the change (runtimeImportGraph.ts)', () => {
+    /** x.test.ts imports only a test helper; the PR changed src/core/thing.ts. */
+    const unlinked = (over: FakeOpts = {}): FakeOpts => related({ imports: { [X]: ['tests/helpers/h.ts'] }, ...over });
+
+    it('control: no edge and no runtime reach is plain: one solo run clears the lane', async () => {
+      const f = fake(unlinked());
+      const r = rec(await runVerify(input({ isolation: iso(false) }), f.seams));
+      expect(r.record.outcome).toBe('success');
+      expect(vitestCalls(f)).toHaveLength(LANE_PROCS + 1);
+      expect(f.logs.some((l) => l.event === 'isolation-runtime-reach' || l.event === 'import-scan-failed')).toBe(false);
+    });
+
+    for (const reason of ['built-output', 'runnable-entry', 'spawns-process', 'names-changed-file'] as const) {
+      it(`a reached test helper with runtime reach (${reason}) is never plain: refused with the rule off`, async () => {
+        const f = fake(unlinked({ runtimeReach: { 'tests/helpers/h.ts': reason } }));
+        const r = rec(await runVerify(input({ isolation: iso(false) }), f.seams));
+        expect(r.record.outcome).toBe('failure');
+        expect(vitestCalls(f)).toHaveLength(LANE_PROCS);
+        expect(f.logs).toContainEqual({ event: 'isolation-runtime-reach', file: X, via: 'tests/helpers/h.ts', reason });
+        expect(ineligibleLog(f)).toEqual({ event: 'isolation-rerun-ineligible', files: [X] });
+      });
+    }
+
+    it('runtime reach on the test file itself counts too, and main evidence still clears it with three passes', async () => {
+      const f = fake(unlinked({ runtimeReach: { [X]: 'built-output' } }));
+      const r = rec(await runVerify(input({ isolation: iso(true) }), f.seams));
+      expect(r.record.outcome).toBe('success');
+      expect(vitestCalls(f).slice(LANE_PROCS)).toHaveLength(3);
+      expect(r.record.flakyRetried?.[0]).toMatchObject({ file: X, importRelated: true, soloPasses: 3 });
+    });
+
+    it('runtime reach without main evidence: refused as noMainEvidenceForTest, no re-run', async () => {
+      const f = fake(unlinked({ runtimeReach: { [X]: 'spawns-process' } }));
+      const r = rec(await runVerify(input({ isolation: iso(true, [{ file: X, tests: [ev('s other')] }]) }), f.seams));
+      expect(r.record.outcome).toBe('failure');
+      expect(vitestCalls(f)).toHaveLength(LANE_PROCS);
+      expect(r.isolationRefusals?.noMainEvidenceForTestCount).toBe(1);
+    });
+
+    it('an import scan that throws refuses (import-scan-failed); it used to read as an empty, unrelated graph', async () => {
+      for (const on of [false, true]) {
+        const f = fake(unlinked({ importGraphThrows: [X] }));
+        const r = rec(await runVerify(input({ isolation: iso(on) }), f.seams));
+        expect(r.record.outcome).toBe('failure');
+        expect(vitestCalls(f)).toHaveLength(LANE_PROCS);
+        expect(f.logs).toContainEqual({ event: 'import-scan-failed', file: X, error: `import-scan-failed: computed import() target in ${X}` });
+        expect(ineligibleLog(f)?.files).toEqual([X]);
+      }
+    });
+
+    it('a runtime-reach check that throws refuses too', async () => {
+      const f = fake(unlinked());
+      f.seams.runtimeReach = () => { throw new Error('EACCES: tests/helpers/h.ts'); };
+      const r = rec(await runVerify(input({ isolation: iso(false) }), f.seams));
+      expect(r.record.outcome).toBe('failure');
+      expect(vitestCalls(f)).toHaveLength(LANE_PROCS);
+      expect(f.logs).toContainEqual({ event: 'import-scan-failed', file: X, error: 'EACCES: tests/helpers/h.ts' });
+    });
+
+    it('no runtime-reach seam refuses (fail closed)', async () => {
+      const f = fake(unlinked());
+      delete f.seams.runtimeReach;
+      const r = rec(await runVerify(input({ isolation: iso(false) }), f.seams));
+      expect(r.record.outcome).toBe('failure');
+      expect(vitestCalls(f)).toHaveLength(LANE_PROCS);
+    });
+  });
+
   it('a failed test that is not on the list: no re-run, named in the log and in the result with its count', async () => {
     const f = fake(related());
     const r = rec(await runVerify(input({ isolation: iso(true, [{ file: X, tests: [ev('s other')] }]) }), f.seams));
@@ -2091,12 +2168,13 @@ describe('runVerify — a failed file that imports a changed file, on named main
     }
   });
 
-  it('an import scan that throws leaves the file plain (unchanged)', async () => {
+  it('an import scan that throws refuses the re-run (it used to leave the file plain)', async () => {
     const f = fake(related());
     f.seams.importGraph = () => { throw new Error('scan failed'); };
     const r = rec(await runVerify(input({ isolation: iso(true) }), f.seams));
-    expect(r.record.outcome).toBe('success');
-    expect(vitestCalls(f)).toHaveLength(LANE_PROCS + 1);
+    expect(r.record.outcome).toBe('failure');
+    expect(vitestCalls(f)).toHaveLength(LANE_PROCS);
+    expect(f.logs).toContainEqual({ event: 'import-scan-failed', file: X, error: 'scan failed' });
   });
 
   it('collection: a main solo pass records only the names that failed in the lane and passed by name, with their lines for the service', async () => {
