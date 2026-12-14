@@ -2,7 +2,7 @@
 
 Status: recorded, not yet diagnosed in code. No fix or live deployment is claimed.
 
-Source: Justin, Chief of Staff conversation [source: telegram 141385/150862 2026-11-28] (2026-11-28T21:05:29Z), verified in the Studio topic history by Project Alignment. Surface: Owner-facing message. Any screenshot stays in the private agent records and is not published here.
+Source: Justin, Chief of Staff conversation (source: Telegram message, 2026-11-28; its message and topic numbers are kept in the agent's private records) (2026-11-28T21:05:29Z), verified in the Studio topic history by Project Alignment. Surface: Owner-facing message. Any screenshot stays in the private agent records and is not published here.
 
 ## Owner's words
 > [photo] Everything after this point should not be shown to the user. It’s poorly formatted and impossible to digest with too much information
