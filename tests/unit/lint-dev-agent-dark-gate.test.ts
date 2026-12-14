@@ -14,15 +14,36 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '../..');
 const LINT = path.join(ROOT, 'scripts', 'lint-dev-agent-dark-gate.js');
 
-/** Run the lint's real attributor over the REAL ConfigDefaults.ts → { line→path }. */
-function attributeRealConfigDefaults(): Record<string, string> {
-  const { paths, error } = attributeEnabledFalsePaths(
-    path.join(ROOT, 'src', 'config', 'ConfigDefaults.ts'),
-  );
-  if (error) throw new Error(`attribution error: ${error}`);
-  const out: Record<string, string> = {};
-  for (const { line, dottedPath } of paths) out[String(line)] = dottedPath;
-  return out;
+const CONFIG_DEFAULTS = path.join(ROOT, 'src', 'config', 'ConfigDefaults.ts');
+
+/**
+ * The golden check of Assertion C (e), with no line number pinned. Runs the lint's real
+ * attributor over `file` and returns every problem found (empty = pass):
+ *  - the attributed dotted paths, in source order, must equal the hand-authored `expected`;
+ *  - every attributed line must really hold an `enabled: false` literal in that file;
+ *  - the attributed lines must strictly increase (no two paths on one line).
+ * An insertion that adds no dark default shifts lines but changes none of these, so it
+ * cannot break the canary; a new, removed, renamed or misattributed dark default still does.
+ */
+function goldenPathProblems(file: string, expected: readonly string[]): string[] {
+  const { paths, error } = attributeEnabledFalsePaths(file);
+  if (error) return [`attribution error: ${error}`];
+  const lines = fs.readFileSync(file, 'utf-8').split('\n');
+  const problems: string[] = [];
+  const inOrder = [...paths].sort((a, b) => a.line - b.line);
+  inOrder.forEach((p, i) => {
+    if (!/\benabled:\s*false\b/.test(lines[p.line - 1] ?? '')) {
+      problems.push(`line ${p.line} (${p.dottedPath}) holds no \`enabled: false\` literal`);
+    }
+    if (i > 0 && p.line <= inOrder[i - 1].line) problems.push(`line ${p.line} attributed twice`);
+  });
+  const actual = inOrder.map((p) => p.dottedPath);
+  if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+    const missing = expected.filter((e) => !actual.includes(e));
+    const extra = actual.filter((a) => !expected.includes(a));
+    problems.push(`paths differ from the hand-authored list: missing [${missing.join(', ')}], unexpected [${extra.join(', ')}]${missing.length || extra.length ? '' : ', order differs'}`);
+  }
+  return problems;
 }
 
 /** Run the lint; return { code, out }. Never throws on non-zero exit. */
@@ -291,333 +312,86 @@ describe('lint-dev-agent-dark-gate', () => {
     }
   });
 
-  it('Assertion C (e) golden-path: the resolver reproduces the HAND-AUTHORED dotted-path map for EVERY current `enabled:` line in the real ConfigDefaults (regeneration FORBIDDEN — edit by hand)', () => {
+  it('Assertion C (e) golden-path: the resolver reproduces the HAND-AUTHORED dotted-path list, in source order, for EVERY current `enabled: false` line in the real ConfigDefaults (regeneration FORBIDDEN — edit by hand)', () => {
     // ────────────────────────────────────────────────────────────────────────
-    // DRIFT CANARY. This map is HAND-AUTHORED by reading src/config/ConfigDefaults.ts
+    // DRIFT CANARY. This list is HAND-AUTHORED by reading src/config/ConfigDefaults.ts
     // directly. It is NOT a vitest snapshot and MUST NEVER be regenerated from the
     // resolver's own output (a snapshot regenerated from the resolver asserts
     // output == output and would bless any misattribution). Updating it is a manual
     // edit on a CODEOWNERS-reviewed path. If this fails, EITHER ConfigDefaults
-    // changed (update the map by hand after verifying the new paths) OR the
+    // changed (update the list by hand after verifying the new paths) OR the
     // attributor regressed (fix the attributor).
     // ────────────────────────────────────────────────────────────────────────
-    // WS1.3 reconcile: the seamlessness block gained the 7-line
-    // ws13Reconcile/ws13DryRun/ws13TickMs sub-block, shifting every entry at or
-    // after multiMachine.sessionPool by +7. Verified by hand against
-    // ConfigDefaults.ts after the post-#1079 merge.
-    // CMT-1438 (DEV-AGENT-DARK-GATE-TEETH): 4 paths LEFT this map because their
-    // `enabled: false` literal was REMOVED from ConfigDefaults so the dev-gate
-    // resolves them live (they moved to DEV_GATED_FEATURES): bootHealthBeacon,
-    // parallelWorkSentinel, failureLearning, releaseReadiness — they have NO
-    // attributed path now (dev-gated). The 3 D4-held additions
-    // (correctionLearning=cost-bearing, apprenticeshipCycleSla/geminiCapacityEscalation
-    // =action-bearing) KEEP their `enabled: false` and stay in this map.
-    // REBASE onto upstream/main @ v1.3.538 (credential-repointing Step 5/6 #1128/#1130
-    // + build-session-yield-safety #1129): those PRs added ConfigDefaults blocks above
-    // mcpProcessReaper (yieldSafety is dev-gated → NO new attributed path), shifting
-    // every entry from mcpProcessReaper down by +13; sessionReaper/agentWorktreeReaper
-    // unchanged. Every line below RE-VERIFIED by hand via the attributor against the
-    // MERGED ConfigDefaults.ts (each maps to a real `enabled: false,` line).
-    // tmux-event-loop-resilience Increment 1 (2026-06-22): a new `tmuxResilience`
-    // block + a dev-gated `degradedTmuxGuard` block (~29 lines total) were inserted
-    // near the TOP of SHARED_DEFAULTS (above sessionReaper). BOTH OMIT the `enabled:`
-    // literal (dev-gated via resolveDevAgentGate — a hardcoded `false` would dark dev
-    // agents, the #1001 anti-pattern), so they add NO new attributed path; they only
-    // shift EVERY `enabled: false` line below them DOWN by +29. The attributed path
-    // SET is UNCHANGED (still 22 entries, same dotted paths) — only line numbers moved.
-    // RE-VERIFIED by hand via the attributor on the edited ConfigDefaults (path set
-    // identical, uniform +29 shift, no new entries).
-    // F5 interactive-priority-lane (2026-06-26): added a 6-line
-    // `intelligence.spawnCap.interactivePriority` block (NO `enabled` literal — rides
-    // the dev-gate, NO new attributed path), shifting every key below it DOWN by +6.
-    // RE-VERIFIED via the attributor.
-    // REBASE onto JKHeadley/main @ v1.3.711 (U4.3+U4.5 #1323 + tone-gate #1325):
-    // main inserted monitoring.ropeHealth (+14, OMITS enabled — dev-gated) near the
-    // top and multiMachine.meshTransport.ropeRecoveryProbe (~25 lines, OMITS enabled
-    // — dev-gated) above sessionPool. NEITHER adds an attributed path; they shift
-    // every `enabled: false` line below them. Every key below RE-VERIFIED via the
-    // attributor against the MERGED ConfigDefaults (25 entries, each a real
-    // `enabled: false,` line).
-      // duplicate-session-standdown (2026-08-18, this PR): the
-      // `monitoring.standDown` defaults block (18 lines: comment + dryRun +
-      // seven tuning knobs) was inserted above monitoring.sessionReaper. It
-      // OMITS the `enabled` literal (dev-gated via resolveDevAgentGate — a
-      // hardcoded `false` would dark dev agents, the #1001 anti-pattern), so it
-      // adds NO attributed path — it only shifts every `enabled: false` line
-      // below it DOWN by +18. Path SET unchanged (still 25 entries, same dotted
-      // paths); every shifted line RE-VERIFIED by hand against the edited
-      // ConfigDefaults (each maps to a real `enabled: false,` in its named
-      // block; uniform +18 shift, no new/removed entries).
-    // jev-signal-live (2026-09-29): a 6-line `intelligence.jevSignalLive` block
-    // (OMITS `enabled` — dev-gated, NO new attributed path) was inserted at the top
-    // of the intelligence block, shifting every entry below it DOWN by +6.
-    // RE-VERIFIED by hand: the first entry moved 118 → 124 in ConfigDefaults.ts.
-    // jev-circles-shadow (2026-09-30): a 6-line `intelligence.jevCirclesShadow` block
-    // (OMITS `enabled` — dev-gated, NO new attributed path) inserted right after
-    // jevSignalLive, shifting every entry below it DOWN by +6.
-    // RE-VERIFIED by hand: the first entry moved 124 → 130 in ConfigDefaults.ts.
-    // threadline-encryption-ships-on (2026-10-20): an 18-line block (comments +
-    // `threadline.encryptToPinned: { enabled: true }` + `threadline.refuseDowngrade:
-    // { enabled: true }`) was added at the end of the threadline block. `enabled: true`
-    // adds NO attributed path; every entry from mentor.enabled down shifts by +18.
-    // RE-VERIFIED by hand: each shifted line (1052 … 2219) is a real `enabled: false,`.
-    // jev-review-flag-shadow (2026-10-05): a 6-line `intelligence.jevReviewFlagShadow`
-    // block (OMITS `enabled` — dev-gated, NO new attributed path) inserted right after
-    // jevCirclesShadow, shifting every entry below it DOWN by +6.
-    // RE-VERIFIED by hand: the first entry moved 130 → 136 in ConfigDefaults.ts.
-    // a2a-single-agent-identity §3 (2026-10-09): the `threadline` block gained the
-    // 15-line peerDarkNotice sub-block (no `enabled:` line — dev-gated via
-    // DEV_GATED_FEATURES), shifting every entry after line 979 by +15. Verified by
-    // hand against ConfigDefaults.ts (mentor.enabled now 1026, prGate.classClosure 1138,
-    // multiMachine.leaseSelfHeal.staleHolderTakeover 1254).
-    // maturation-followthrough-fix Standards A+B (2026-10-23, this PR): the
-    // `monitoring.growthAnalyst` block gained a 7-line `darkFlagInventory`
-    // sub-block (6 comment lines + `darkFlagInventory: { dryRun: true }`) right
-    // after `digestSendOnCalmWeeks`. It OMITS the `enabled` literal (it rides
-    // resolveDevAgentGate — a hardcoded `false` would dark dev agents, the
-    // #1001 anti-pattern this lint exists to catch; it caught exactly that on
-    // the first draft of this change), so it adds NO attributed path — it only
-    // shifts every `enabled: false` line at or below line 757 DOWN by +7. Path
-    // SET unchanged (still 28 entries, same dotted paths); every shifted line
-    // RE-VERIFIED by hand against the edited ConfigDefaults (each remains a real
-    // `enabled: false,` in its named block; uniform +7 shift, nothing added or
-    // removed).
-    // retire-staged-features-2026-10-25 (CMT-1004): four default blocks were
-    // DELETED from ConfigDefaults.ts, none of which carried an attributed path of
-    // its own except the last two: `intelligence.jevReviewFlagShadow` (-6 lines,
-    // top of the file: every row from windowRunLiveness down shifts -6);
-    // `multiMachine.sessionPool.moveIntent` (-18 lines under sessionPool: the
-    // sessionPool sub-entries and everything after shift a further -18, i.e. -24);
-    // `cartographer.conformanceAudit.llmEnrichment` + `cartographer.subtreeNav.llmRerank`
-    // (their two `enabled: false` rows are REMOVED from the map — the structural
-    // stubs are retired with their DARK_GATE_EXCLUSIONS rows; -9 and -6 lines);
-    // and `topicProfiles.intentClassifier` (-21 lines, no `enabled:` literal). Path
-    // SET is now 26 entries (28 - 2). After the 2026-10-28 merge of main the 26
-    // attributed rows sit at 141, 394, 452, 571, 585, 656, 787, 795, 825, 891,
-    // 1064, 1076, 1091, 1176, 1292, 1296, 1303, 1313, 1552, 1585, 1595, 1624,
-    // 1885, 1952, 2080, 2179 — each a real `enabled: false,` in its named block
-    // (the map below is checked against the live file by attributeRealConfigDefaults).
-    // Fleet reporting shortens the heartbeat defaults block by five lines.
-    // Every later literal below was checked against its named config block;
-    // the path set and the first two rows are unchanged.
-    // reaper-orphan-ppid-and-closeout-gate-default: a 3-line
-    // `closeoutLivenessGate: true` (with its comment) is inserted after
-    // sessionReaper's `dryRun` (line 434), so every row below 434 shifts +3.
-    const EXPECTED: Record<string, string> = {
-      // skill-learning-sentinel slice 0 (2026-11-06): `SKILL_LEARNING_DEFAULTS` (24 lines,
-      // an exported const ABOVE SHARED_DEFAULTS — its `enabled: false` is the kill switch
-      // of a staged feature with a ladder entry, and the attributor does not read it) plus
-      // the 2-line `monitoring.skillLearning` reference inside `monitoring` shift every
-      // row by +24 above that reference (line 728) and +26 below it. Path SET unchanged
-      // (still 28 entries); RE-VERIFIED via attributeEnabledFalsePaths on the edited file.
-      // The six-line remoteDesktop default adds one dark path and shifts all later rows.
-      // Quiet by Default adds one new explicit opt-in digest and shifts the existing rows by eleven.
-      // web-chat-durable-outbox adds a 3-line mobilePairing.browser outbox default (2 comment lines + 1)
-      // at the top of SHARED_DEFAULTS; it has no `enabled:` literal, so every row shifts by +3.
-      '64': 'notifications.selectivity.digest.enabled',
-      '74': 'remoteDesktop.enabled',
-      // Line->attributed-path map for every `enabled: false` literal in
-      // ConfigDefaults.ts. REGENERATED via attributeEnabledFalsePaths on the
-      // MERGED ConfigDefaults after rebasing echo/hubcommands-llm onto upstream/main
-      // (which now carries #1367's move-intent conversion). Two dev-gated blocks that
-      // OMIT `enabled` (so add NO attributed path, only shift the lines below them):
-      //   (a) threadline.hubIntent (Conversion #3, docs/specs/keyword-intent-conversions-1-and-3.md,
-      //       +20 lines) inserted after threadline.verifiedPairing — shifts everything
-      //       from mentor.enabled onward DOWN;
-      //   (b) multiMachine.sessionPool.moveIntent (#1367,
-      //       docs/specs/nickname-move-intent-llm-rebuild.md, +18 lines) inserted under
-      //       sessionPool — shifts the sessionPool sub-entries + everything after DOWN.
-      // Still 25 attributed paths (none added or removed); every entry maps to a real
-      // `enabled: false,` line in its named block.
-      // doorway-model-registry inc3 (2026-07-04, PR #1377): the config-knob migration
-      // seeds a `maintenance.doorwayScan` defaults block (~22 lines) near the TOP of
-      // SHARED_DEFAULTS (above monitoring.sessionReaper). Per spec D6 (deny-wins) it
-      // OMITS the `enabled` literal, so it adds NO attributed path — it only shifts
-      // EVERY `enabled: false` line below it DOWN by +22. Path SET unchanged (still 25
-      // entries, same dotted paths); RE-VERIFIED via attributeEnabledFalsePaths on the
-      // edited ConfigDefaults (uniform +22 shift, no new/removed entries).
-      // external-hog-zombie-autokill-sentinel (2026-07-04, PR #1370): the
-      // `monitoring.externalHogSentinel` defaults block (28 lines, at line 359 between
-      // agentWorktreeReaper and mcpProcessReaper) OMITS the `enabled` literal (it rides
-      // resolveDevAgentGate — a hardcoded `false` would dark dev agents, the #1001
-      // anti-pattern; the KILL side is separately gated by the PIN arm marker, never
-      // config). It adds NO attributed path — it only shifts every `enabled: false`
-      // line below it DOWN by +28. Path SET unchanged (still 25 entries, same dotted
-      // paths); RE-VERIFIED by hand against the edited ConfigDefaults (each shifted
-      // line remains a real `enabled: false,` in its named block; uniform +28 shift,
-      // no new/removed entries).
-      // dashboard-live-insights (2026-07-09, this PR): the `dashboard.liveInsights`
-      // default sub-block (17 lines: 9 comment + `dashboard:{ liveInsights:{ dryRun,
-      // ttlSeconds, maxLines, llmTimeoutMs } }`) was inserted at the TOP of
-      // SHARED_DEFAULTS (right after `maintenance`), ABOVE every attributed row. It
-      // OMITS `enabled` (it rides resolveDevAgentGate — a hardcoded `false` would
-      // dark dev agents, the #1001 anti-pattern), so it adds NO attributed path — it
-      // only shifts every `enabled: false` line below it DOWN by +17. Path SET
-      // unchanged (still 25 entries, same dotted paths); RE-VERIFIED via
-      // attributeRealConfigDefaults on the edited ConfigDefaults (uniform +17 shift,
-      // no new/removed entries).
-      //
-      // non-gating-swap-timeout (2026-07-10): a 6-line numeric timeout default
-      // (`intelligence.nonGatingSwapTimeoutMs`, no `enabled` literal) was inserted
-      // above monitoring. It adds NO attributed dark-gate path and shifts every
-      // existing `enabled: false` row below it DOWN by +6.
-      // autonomous-throughput-floor adds a 5-line fleet-dark default block above
-      // the existing monitoring gates. Its `enabled` value is true only inside the
-      // development-agent override and adds no attributed `enabled: false` row.
-      // SingleMachineFailoverGapDetector wiring (increment 2) inserts a ~10-line
-      // `monitoring.singleMachineFailoverGap: { dryRun: true }` default block above
-      // the monitoring gates — `enabled` OMITTED (rides resolveDevAgentGate), so it
-      // adds NO attributed row and shifts EVERY row below it DOWN by +10.
-      // MissingLoginSessionDetector wiring (increment 2, #1561) inserts a ~10-line
-      // `monitoring.missingLoginSession: { dryRun: true }` default block above the
-      // monitoring gates — `enabled` OMITTED (rides resolveDevAgentGate), so it adds
-      // NO attributed row and shifts EVERY row below it DOWN by +10.
-      // SessionPoolFailoverRunner wiring (drive10, this PR) inserts a 15-line
-      // `multiMachine.sessionPool.failoverRunner: { dryRun, tickIntervalMs,
-      // checkTimeoutMs }` default block INSIDE the sessionPool block (below the
-      // holdForStability row) — `enabled` OMITTED (rides resolveDevAgentGate), so it
-      // adds NO attributed row and shifts ONLY the 4 rows BELOW that insertion
-      // (threadlinePairing + the three cartographer rows) DOWN by +15. So the rows
-      // above sessionPool carry only the +10 (missingLogin) shift; the 4 trailing
-      // rows carry BOTH (+10 and +15). RE-VERIFIED via attributeRealConfigDefaults on
-      // the rebased ConfigDefaults (25 entries, none added/removed).
-      // goalRealignment adds a 12-line, dev-gated, dry-run-only monitoring
-      // default block above the existing dark rows. It rides the parent dev
-      // gate and adds no `enabled: false` literal, so all audited rows shift +12.
-      // job-cost-reduction adds an 11-line exported first-wave slug list above
-      // SHARED_DEFAULTS. Its jobs block is after every dark row and adds no
-      // `enabled: false` literal. Verified every existing row at +10 against
-      // ConfigDefaults.ts; the attributed path set remains unchanged.
-      // CMT-1004 retire bundle (rebased on main): removing the jevReviewFlagShadow
-      // default (-6) and the cartographer llmEnrichment/llmRerank blocks shifts
-      // later rows up; re-attributed from the merged ConfigDefaults, path set unchanged
-      // except the two retired cartographer rows.
-      '185': 'monitoring.windowRunLiveness.cadenceExecutor.enabled',
-      '433': 'monitoring.sessionReaper.enabled',
-      '494': 'monitoring.agentWorktreeReaper.enabled',
-      // disk-steward (2026-11-08, PR #2951): the 21-line `monitoring.diskSteward`
-      // block sits right after agentWorktreeReaper. Its `prune.enabled: false` is a
-      // real dark default (cache deletion, off for everyone; the update migration
-      // writes an explicit true on development agents only) and is registered in
-      // DARK_GATE_EXCLUSIONS as destructive — so it ADDS one attributed row here,
-      // and every row below it shifts by +21. RE-VERIFIED via attributeEnabledFalsePaths
-      // on the merged ConfigDefaults (28 -> 29 entries, uniform +21 shift below 509).
-      '517': 'monitoring.diskSteward.prune.enabled',
-      '636': 'monitoring.mcpProcessReaper.enabled',
-      '650': 'monitoring.agentSleep.enabled',
-      '721': 'monitoring.correctionLearning.enabled',
-      // Claim Verification v1 adds a six-line completion-claim provider-policy
-      // default above these rows. It introduces no new `enabled: false` literal,
-      // so the hand-audited path set is unchanged and later rows shift by +6.
-      '854': 'monitoring.apprenticeshipCycleSla.enabled',
-      '862': 'monitoring.geminiCapacityEscalation.enabled',
-      '892': 'monitoring.greenPrAutoMerge.enabled',
-      // red-pr-watchdog (2026-07-09): a 4-line `redPrWatchdog` default sub-block
-      // (3 comment lines + `redPrWatchdog: { enabled: true, ... }`) was inserted
-      // INSIDE the greenPrAutoMerge block, BELOW its `enabled: false` (668). It
-      // OMITS an `enabled: false` literal (its `enabled: true` is not a dark-gate
-      // row), so it adds NO attributed path — it only shifts every `enabled: false`
-      // line below it DOWN by +4. Path SET unchanged (still 25 entries, same dotted
-      // paths); RE-VERIFIED via attributeEnabledFalsePaths on the edited
-      // ConfigDefaults (uniform +4 shift, no new/removed entries).
-      // greenPrAutoMerge.agentNamespace adds an explicit four-line namespace
-      // default/comment below that block's own dark `enabled` row. It adds no
-      // `enabled: false` literal, so every later attribution shifts by +4.
-      // a2a-single-agent-identity (CMT-706): an 8-line `agentIdentity: { adoption:
-      // { enabled: true } }` default block (5 comment lines + 3) was inserted ABOVE
-      // threadline. Its `enabled: true` is a fleet-live kill switch, not a dark-gate
-      // row, so it adds NO attributed path and shifts every row below it DOWN by +8.
-      // Hand-verified against `grep -n 'enabled: false' src/config/ConfigDefaults.ts`
-      // on the merged branch: 879, 1019, 1031, 1046, 1131, 1247, 1251, 1258, 1268,
-      // 1505, 1556, 1566, 1595, 1856, 1923, 2051, 2096, 2121, 2186.
-      // reaper-removal-out-of-process adds a 2-line net `reapIntervalMs` hourly default (+ comment)
-      // in agentWorktreeReaper; no dark row is added and every later row shifts by +2.
-      '958': 'threadline.a2aCheckIn.enabled',
-      // a2a-inbound-id-ledger adds a 9-line dev-gated `threadline.inboundIdLedger`
-      // block (omits `enabled`); no dark row is added, later rows shift by +9.
-      '1131': 'mentor.enabled',
-      // mentor.visibleEcho is a fleet-on child setting under the existing dark
-      // mentor gate. It adds no `enabled: false` row and shifts every later
-      // attribution down by one; the hand-audited dotted-path set is unchanged.
-      '1143': 'mentor.autonomousFix.enabled',
-      '1158': 'mentee.enabled',
-      // evolutionActions.autoExpiry adds a 10-line fleet-on/dry-run-first block;
-      // no dark row is added, and every later attribution shifts by +10.
-      // undatedResurfacer adds a further 15-line dev-gated block that omits
-      // `enabled`, so it also shifts later rows without adding a dark default.
-      // retire-unharmful-gates (2026-12-08): the 9-line prGate.classClosure default
-      // block is DELETED (its row is removed: nothing reads the flag any more), so
-      // every row below it shifts -9; the 7-line sessionPool.commitmentCustodyTransfer
-      // block (no `enabled:` literal, never read by runtime code) is also deleted, so
-      // rows below it shift a further -7 (-16 total). RE-VERIFIED with
-      // `grep -n 'enabled: false' src/config/ConfigDefaults.ts` on the edited file.
-      // +21 lines below: spec #3's multiMachine.seamlessOrchestrator dev-gated
-      // sub-block (docs/specs/llm-seamlessness-orchestrator.md) was inserted at the
-      // TOP of the multiMachine block; it OMITS `enabled` (rides resolveDevAgentGate),
-      // adds no map row, and shifts every subsequent `enabled:` line by +21.
-      // Mutual SSH adds a 12-line dev-gated, dry-run-first block at the top of
-      // multiMachine. It has no `enabled: false` literal and therefore shifts
-      // every subsequent attribution without changing the audited path set.
-      // ACT-897 peerExecution adds an 8-line dev-gated dry-run block.
-      // Server-down recovery adds four tuning/comment lines with enabled omitted.
-      // Hand-checked each affected enabled:false line below in ConfigDefaults.
-      // signed-helper-placement: a 16-line block at the top of multiMachine (4 comment lines and a
-      // 12-line `placement.signedPlacement` default with separate send/receive switches, each an
-      // action-bearing DARK_GATE_EXCLUSIONS entry) adds these two rows and shifts every row below by +16.
-      '1274': 'multiMachine.placement.signedPlacement.send.enabled',
-      '1277': 'multiMachine.placement.signedPlacement.receive.enabled',
-      '1370': 'multiMachine.leaseSelfHeal.staleHolderTakeover.enabled',
-      '1374': 'multiMachine.leaseSelfHeal.silentStandbyRelinquish.enabled',
-      '1381': 'multiMachine.leaseSelfHeal.soloCaptainHold.enabled',
-      '1391': 'multiMachine.leaseSelfHeal.preferredCaptainHandback.enabled',
-      // job-claim cutover readiness adds two explanatory lines above sessionPool.
-      '1630': 'multiMachine.sessionPool.enabled',
-      // #1367's moveIntent dev-gated sub-block was inserted under sessionPool
-      // (docs/specs/nickname-move-intent-llm-rebuild.md); it OMITS `enabled` (rides
-      // resolveDevAgentGate), adds no map row, and shifts the subsequent lines.
-      '1665': 'multiMachine.sessionPool.ownershipCheckedSpawn.enabled',
-      '1675': 'multiMachine.sessionPool.inboundQueue.enabled',
-      '1704': 'multiMachine.sessionPool.holdForStability.enabled',
-      // native-conversation-any-machine-access §3f: the 7-line `stateSync.sessionTranscripts` block
-      // (an explicit dark default, a DARK_GATE_EXCLUSIONS entry) adds this row and shifts every row below by +7.
-      '1866': 'multiMachine.stateSync.sessionTranscripts.enabled',
-      // replicated-journal-compaction adds a 5-line compaction default block
-      // above stateSync. It uses `run:false` (not an `enabled` gate), so the
-      // attributed path set is unchanged and the four rows below shift by +5.
-      // ownership-gated-spawn (2026-07-11): four dev-gated sub-blocks
-      // (ownershipGatedSpawn / duplicateReconciler / judgmentArbiters /
-      // commitmentCustodyTransfer) inserted under sessionPool — each OMITS
-      // `enabled` (rides resolveDevAgentGate), adds NO map row, and shifts
-      // stateSync.threadlinePairing by +37. Tier 1.4 adds the four-line
-      // enforceLiveOwner default/comment without adding an `enabled:` row.
-      // The three top-level blocks (ownerDarkLadder / provenance / standards,
-      // +32 lines, no `enabled:` literals) shift the cartographer rows below.
-      // +15 below the #1561 baseline: this row is BELOW the failoverRunner insert,
-      // so it carries both the +10 (missingLogin) and +15 (failoverRunner) shifts.
-      '1965': 'multiMachine.stateSync.threadlinePairing.enabled',
-      // commitment-auto-expiry (2026-07-10): a 6-line `commitments.autoExpiry`
-      // default sub-block was inserted above `promiseBeacon`/`cartographer`.
-      // Its `enabled: true` literal is an explicit fleet-on default, not a dark
-      // default, so it adds NO attributed dark-gate row; it shifts the cartographer
-      // `enabled: false` rows below it DOWN by +6.
-      // PromiseBeacon's four-line default-silent user-output boundary adds no
-      // `enabled:` row, so only the three cartographer rows below it shift +4.
-      // Below the failoverRunner insert → both +10 (missingLogin) and +15 shifts.
-      '2032': 'autonomousSessions.codexTaskContinuation.enabled',
-      // promise-review-and-priority: a 13-line `commitments.promiseReview` block
-      // (enabled omitted for the dev gate) shifts the two rows below by +13.
-      '2173': 'cartographer.freshnessSweep.enabled',
-      // Assisted relogin is intentionally fleet-dark until a per-agent
-      // promotion; the exclusion registry classifies it as action-bearing.
-      // The default-on subscriptionPool.wallRescue block above it (+9 lines,
-      // `enabled: true`, no dark-gate row) shifts it down. Attribution adds
-      // seven more lines, without a new enabled:false row: 2202 + 7 = 2209,
-      // then +13 for the promiseReview block, then +1 for
-      // topicProfiles.proposalConfirmTtlMs (#4222) above it.
-      '2289': 'subscriptionPool.assistedRelogin.enabled',
-    };
-    const actual = attributeRealConfigDefaults();
-    expect(actual).toEqual(EXPECTED);
+    // The list holds dotted paths in SOURCE ORDER, not line numbers: a block inserted
+    // above (comments, an `enabled: true` default, a dev-gated block) shifts lines but
+    // changes no path, so it no longer breaks this canary (ledger B49: a line-keyed map
+    // turned the 13 Dec 2026 joint screen red on a pure insertion). Each attributed line
+    // is still checked against the file itself: it must hold a real `enabled: false`.
+    // Edit by hand when a dark default is added, removed, renamed or moved past another.
+    const EXPECTED_PATHS: readonly string[] = [
+      'notifications.selectivity.digest.enabled',
+      'remoteDesktop.enabled',
+      'monitoring.windowRunLiveness.cadenceExecutor.enabled',
+      'monitoring.sessionReaper.enabled',
+      'monitoring.agentWorktreeReaper.enabled',
+      'monitoring.diskSteward.prune.enabled',
+      'monitoring.mcpProcessReaper.enabled',
+      'monitoring.agentSleep.enabled',
+      'monitoring.correctionLearning.enabled',
+      'monitoring.apprenticeshipCycleSla.enabled',
+      'monitoring.geminiCapacityEscalation.enabled',
+      'monitoring.greenPrAutoMerge.enabled',
+      'threadline.a2aCheckIn.enabled',
+      'mentor.enabled',
+      'mentor.autonomousFix.enabled',
+      'mentee.enabled',
+      'multiMachine.placement.signedPlacement.send.enabled',
+      'multiMachine.placement.signedPlacement.receive.enabled',
+      'multiMachine.leaseSelfHeal.staleHolderTakeover.enabled',
+      'multiMachine.leaseSelfHeal.silentStandbyRelinquish.enabled',
+      'multiMachine.leaseSelfHeal.soloCaptainHold.enabled',
+      'multiMachine.leaseSelfHeal.preferredCaptainHandback.enabled',
+      'multiMachine.sessionPool.enabled',
+      'multiMachine.sessionPool.ownershipCheckedSpawn.enabled',
+      'multiMachine.sessionPool.inboundQueue.enabled',
+      'multiMachine.sessionPool.holdForStability.enabled',
+      'multiMachine.stateSync.sessionTranscripts.enabled',
+      'multiMachine.stateSync.threadlinePairing.enabled',
+      'autonomousSessions.codexTaskContinuation.enabled',
+      'cartographer.freshnessSweep.enabled',
+      'subscriptionPool.assistedRelogin.enabled',
+    ];
+    expect(goldenPathProblems(CONFIG_DEFAULTS, EXPECTED_PATHS)).toEqual([]);
+  });
+
+  it('Assertion C (e) insertion: a block that adds no dark default leaves the golden check passing; a new dark default still fails it', () => {
+    const real = fs.readFileSync(CONFIG_DEFAULTS, 'utf-8');
+    const expected = attributeEnabledFalsePaths(CONFIG_DEFAULTS).paths.sort((a, b) => a.line - b.line).map((p) => p.dottedPath);
+    const anchor = 'const SHARED_DEFAULTS: Record<string, unknown> = {\n';
+    expect(real.includes(anchor)).toBe(true);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dark-gate-shift-'));
+    try {
+      const file = path.join(dir, 'ConfigDefaults.ts');
+      const insert = (block: string) => fs.writeFileSync(file, real.replace(anchor, anchor + block));
+      // Seven lines above every mapped row: comments, an enabled: true default, a nested block.
+      insert([
+        '  // shift probe: comments and defaults that carry no dark default',
+        '  // (the kind of insertion that failed the 13 Dec 2026 joint screen)',
+        '  shiftProbeOn: { enabled: true },',
+        '  shiftProbeNested: {',
+        '    dryRun: true,',
+        '  },',
+        '  shiftProbeMs: 1000,',
+        '',
+      ].join('\n'));
+      expect(goldenPathProblems(file, expected)).toEqual([]);
+      // The same insertion with a dark default is still caught by name.
+      insert(['  shiftProbeDark: {', '    enabled: false,', '  },', ''].join('\n'));
+      const problems = goldenPathProblems(file, expected);
+      expect(problems.join('\n')).toContain('unexpected [shiftProbeDark.enabled]');
+    } finally {
+      SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/lint-dev-agent-dark-gate.test.ts' });
+    }
   });
 
   it('Assertion C (g) destructive-not-gated: the three reapers are in DARK_GATE_EXCLUSIONS and NOT in DEV_GATED_FEATURES', () => {

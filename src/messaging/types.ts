@@ -465,7 +465,7 @@ export interface SendResult {
   /**
    * Cross-machine outcome honesty (messages-send-cross-machine-honest): true
    * once the target machine accepted the envelope (phase received or later),
-   * false otherwise. Absent on same-machine sends.
+   * false otherwise. Local address refusals also return false.
    */
   delivered?: boolean;
   /** Why delivery failed (phase 'failed'), in the router's own words. */

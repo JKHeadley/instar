@@ -47,7 +47,33 @@ describe('classifyMachine (A3): enumerated reason codes', () => {
   it('in line when reachable, enabled, built, components equal', () => {
     expect(classifyMachine({ ...base, fetched: parseFetchedPeerStatus(200, status()) })).toEqual({ inLine: true, reasons: [], causes: [], observed: true });
   });
-  it('unreachable on no answer, non-200, or an open breaker', () => {
+  it.each([401, 403] as const)('records a fresh HTTP %i without trusting the response body', http => {
+    const fetched = parseFetchedPeerStatus(http, status({ enabled: false, verifier: PEER_SKEW }));
+    const result = classifyMachine({ ...base, fetched, breakerOpen: true });
+    expect(result).toEqual({ inLine: false, observed: false, causes: [], reasons: [{ code: 'auth-refused', httpStatus: http }] });
+    expect(renderReason(result.reasons[0])).toContain(`HTTP ${http}`);
+    expect(classifyMachine({ ...base, fetched, breakerOpen: true, fresh: false }).reasons).toEqual([{ code: 'unreachable' }]);
+  });
+
+  it('names exact differing verifier fingerprints only when both are well formed', () => {
+    const classify = (verifierVersion: string, policyHash = LEAD.policyHash) => classifyMachine({
+      ...base, fetched: parseFetchedPeerStatus(200, status({ verifier: undefined, verifierVersion, policyHash })),
+    });
+    const changed = classify(PEER_SKEW.verifierVersion);
+    expect(changed.causes).toEqual(['components-unavailable']);
+    expect(changed.reasons).toEqual([{ code: 'skew:components-unavailable',
+      verifierBuilds: { lead: LEAD.verifierVersion, peer: PEER_SKEW.verifierVersion } }]);
+    const label = renderReason(changed.reasons[0]);
+    expect(label).toContain(LEAD.verifierVersion);
+    expect(label).toContain(PEER_SKEW.verifierVersion);
+    for (const result of [classify(LEAD.verifierVersion, 'f'.repeat(64)), classify('invalid-peer-text'), classify(PEER_SKEW.verifierVersion + ' suffix')]) {
+      expect(result.inLine).toBe(false);
+      expect(result.reasons).toEqual([{ code: 'skew:components-unavailable' }]);
+    }
+    expect(renderReason({ code: 'skew:components-unavailable', verifierBuilds: { lead: LEAD.verifierVersion, peer: 'invalid-peer-text' } })).not.toContain('invalid-peer-text');
+  });
+
+  it('unreachable on no answer, a 503, or a stale answer behind an open breaker', () => {
     expect(classifyMachine({ ...base, fetched: null }).reasons).toEqual([{ code: 'unreachable' }]);
     expect(classifyMachine({ ...base, fetched: parseFetchedPeerStatus(503, {}) }).reasons).toEqual([{ code: 'unreachable' }]);
     // An open breaker with a CACHED non-fresh answer is unreachable; a fresh 200 this tick is judged on its content.

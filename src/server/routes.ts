@@ -523,7 +523,8 @@ import { annotateCompletionRealcheck } from '../core/AutonomousRealCheckAnnotato
 import { DP_COMPLETION_EVALUATE, DP_MESSAGING_TONE_GATE, PROVENANCE_COVERAGE, backlogTrackerExists, canonicalDecisionPoint, findWiredWithoutGraders } from '../data/provenanceCoverage.js';
 import { CheckInReminderReconciler } from '../monitoring/CheckInReminderReconciler.js';
 import { buildDateMissingHint } from '../monitoring/lateNoticeCore.js';
-import { detectPromisedTime } from '../monitoring/promisedUpdateDetector.js';
+import { detectPromisedTime, splitSentences } from '../monitoring/promisedUpdateDetector.js';
+import { notAnOrder } from './orderCaptureSpeech.js';
 import { makeHandOffPromise, makeLateEpochStore } from '../monitoring/promiseHandoff.js';
 import { CheckInReminderTicker, resolveCheckInTickIntervalMs } from '../monitoring/CheckInReminderTicker.js';
 import { recordSessionsReadDiscrepancy } from '../monitoring/SessionsReadDiscrepancyProbe.js';
@@ -43204,7 +43205,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   /** Set below: records an unconfirmed order from a dated handoff/request message (spec, proposal 1 item 2). */
   // Returns null when the message is not an order, else the record in flight and whether the
   // send's answer may wait for it (only when the recipient was found on this machine).
-  let orderCaptureFromSend: ((m: { messageId: string; type: string; fromSession: string; to: { session?: string; machine?: string }; subject: string; body: string }) => { waitForAnswer: boolean; record: Promise<string | null> } | null) | null = null;
+  let orderCaptureFromSend: ((m: { messageId: string; type: string; fromSession: string; to: { session?: string; machine?: string }; subject: string; body: string; report?: boolean }) => { waitForAnswer: boolean; record: Promise<string | null> } | null) | null = null;
   // ── Orders come back (docs/specs/orders-come-back.md, proposal 1) ──
   // Built whenever a commitment store exists; every route and the timer read
   // `followThrough.enabled` live, so turning it off takes effect without a restart.
@@ -43350,8 +43351,18 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         if (m.type !== 'handoff' && m.type !== 'request') return null;
         if (!m.to.session || m.to.session === m.fromSession) return null;
         if (/\bord_[0-9a-f]{20}\b/.test(`${m.subject}\n${m.body}`)) return null;
-        const found = detectPromisedTime(m.body, Date.now(), ftCfg<string | undefined>('timeZone', undefined));
-        if (!found || found.dueAtMs <= Date.now()) return null;
+        // B14: an order is the sender asking the receiver. A message marked as a report asks
+        // nothing; otherwise the FIRST dated sentence that is not the sender's own promise or a
+        // quoted deadline someone else set is the order (orderCaptureSpeech.ts), so a status line
+        // ahead of a real ask never hides the ask.
+        if (m.report === true) return null;
+        const zone = ftCfg<string | undefined>('timeZone', undefined);
+        let found: ReturnType<typeof detectPromisedTime> = null;
+        for (const sentence of splitSentences(m.body)) {
+          const hit = detectPromisedTime(sentence, Date.now(), zone);
+          if (hit && hit.dueAtMs > Date.now() && !notAnOrder({ sentence: hit.sentence })) { found = hit; break; }
+        }
+        if (!found) return null;
         const issuer = conversationOfTmux(m.fromSession);
         if (!issuer) return null;
         const localAssignee = (!m.to.machine || m.to.machine === 'local' || m.to.machine === selfId()) ? conversationOfTmux(m.to.session) : null;
@@ -48680,6 +48691,12 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }
     try {
       const { from, to, type, priority, subject, body, options } = req.body;
+      // B14: `"report": true` says this message asks nothing, so a time in it is never filed as an order.
+      const report: unknown = req.body?.report;
+      if (report !== undefined && typeof report !== 'boolean') {
+        res.status(400).json({ error: '"report" must be a boolean' });
+        return;
+      }
       if (!from || !to || !type || !priority || !subject || !body) {
         res.status(400).json({ error: 'Missing required fields: from, to, type, priority, subject, body' });
         return;
@@ -48721,7 +48738,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           // write, so the answer waits for it (bounded at 1.5 s as a safety net). A recipient on
           // another machine needs the pool session listing, so the answer never waits for that:
           // the record finishes in the background and the answer carries no orderRecorded.
-          const capture = orderCaptureFromSend({ messageId: msgId, type: String(type), fromSession, to, subject, body });
+          const capture = orderCaptureFromSend({ messageId: msgId, type: String(type), fromSession, to, subject, body, report: report === true });
           if (capture) {
             capture.record.catch((err) => console.warn(`[orders] capture from message failed: ${err instanceof Error ? err.message : String(err)}`)); // @silent-fallback-ok — the message itself was sent
             if (capture.waitForAnswer) {

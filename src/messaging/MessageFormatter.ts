@@ -66,7 +66,7 @@ export class MessageFormatter {
       const destination = machine
         ? `with to.machine "${machine}" (type handoff).`
         : '(type handoff) and set to.machine to the sender’s machine ID. Use "local" only if the sender is on this machine.';
-      lines.push(`Reply: POST /messages/send to session "${message.from.session}" ${destination} Never answer an agent message in a user topic.`);
+      lines.push(`Reply: POST /messages/send to session "${message.from.session}" ${destination} Add "report": true when the reply asks nothing, so a time in it is not filed as an order. Never answer an agent message in a user topic.`);
     } else if (opts?.replyHint) {
       lines.push(`Reply: ${opts.replyHint}`);
     } else {
