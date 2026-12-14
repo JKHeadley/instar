@@ -295,6 +295,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { MoneyLayerRefusal, MONEY_LAYER_LIMIT_DEFAULTS } from '../core/MoneyLayerEnableSurface.js';
 import type { SessionManager, SessionTerminateAuthority } from '../core/SessionManager.js';
+import { SESSION_CAP_MAX, SESSION_CAP_MIN, isValidSessionCap } from '../core/configuredMaxSessions.js';
 import {
   KNOWN_CLAUDE_MODEL_IDS,
   KNOWN_MODEL_IDS,
@@ -15520,6 +15521,23 @@ export function createRoutes(ctx: RouteContext): Router {
     }
     const parsedTopicId = topicBindingResult.binding.topicId;
     const cleanTopicName = topicBindingResult.binding.topicName;
+
+    // One session per topic: a live session already serving this topic, under any name, refuses a
+    // second start. The answer names it, so the caller sends its work there.
+    // Lane and orchestrator spawns are exempt: they are required to carry a topic and may share one.
+    if (parsedTopicId !== undefined && !topicBindingResult.binding.required) {
+      const serving = ctx.sessionManager.liveSessionForTopic?.(parsedTopicId) ?? null;
+      if (serving) {
+        res.status(409).json({
+          error: `A live session already serves this topic: ${serving.tmuxSession}. Nothing was started.`,
+          code: 'topic-has-live-session',
+          topicId: parsedTopicId,
+          existingSession: serving.tmuxSession,
+          existingSessionName: serving.name,
+        });
+        return;
+      }
+    }
 
     // A topic-bound spawn honours the topic's profile AT SPAWN TIME (the same
     // single resolution point spawnSessionForTopic uses) for every axis the
@@ -41973,6 +41991,21 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       }
     }
 
+    // ── SESSION CAP: a whole number in range, checked before anything is written. It is applied to
+    // the running SessionManager after the write below, so the new cap needs no restart.
+    let liveSessionCap: number | null = null;
+    {
+      const sess = (patch as Record<string, unknown>).sessions;
+      if (sess && typeof sess === 'object' && !Array.isArray(sess) && Object.prototype.hasOwnProperty.call(sess, 'maxSessions')) {
+        const wanted = (sess as Record<string, unknown>).maxSessions;
+        if (!isValidSessionCap(wanted)) {
+          res.status(400).json({ error: `sessions.maxSessions must be a whole number from ${SESSION_CAP_MIN} to ${SESSION_CAP_MAX}` });
+          return;
+        }
+        liveSessionCap = wanted;
+      }
+    }
+
     // ── ORIGIN AND ROUTING FENCE (SEC-151): the public address, the relay addresses, what a
     // peer-started session may touch, and which framework runs. The config file only.
     {
@@ -42244,9 +42277,17 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
 
       fs.writeFileSync(configPath, JSON.stringify(fileConfig, null, 2) + '\n');
 
+      // The running SessionManager keeps its own copy of the session settings: hand it the new cap.
+      const appliedLive: string[] = [];
+      if (liveSessionCap !== null && typeof ctx.sessionManager?.setMaxSessions === 'function') {
+        ctx.sessionManager.setMaxSessions(liveSessionCap);
+        appliedLive.push('sessions.maxSessions');
+      }
+
       res.json({
         success: true,
         patched: Object.keys(patch),
+        ...(appliedLive.length > 0 ? { appliedLive } : {}),
         note: 'Some changes may require a server restart to take full effect.',
       });
     } catch (err) {

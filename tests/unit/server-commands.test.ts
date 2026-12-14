@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
-import { shouldRejectServerLifecycleFromSession } from '../../src/core/SessionServerGuard.js';
+import { readLocalVerifyRunState, shouldRejectServerLifecycleFromSession } from '../../src/core/SessionServerGuard.js';
 
 describe('server command security', () => {
   it('execFileSync prevents shell injection in session names', () => {
@@ -82,19 +82,139 @@ describe('session server lifecycle guard', () => {
     expect(decision.reject).toBe(false);
   });
 
-  it('rejects restarting the current managing server and includes a supervisor hint', () => {
+  it('rejects restarting the current managing server and hands out no restart command', () => {
     const decision = shouldRejectServerLifecycleFromSession({
       action: 'server restart',
       currentProjectDir: '/tmp/codey',
       targetDir: '/tmp/codey',
       sessionId: 'session-123',
-      uid: 501,
-      projectName: 'codey',
     });
 
     expect(decision.reject).toBe(true);
     expect(decision.message).toContain("Cannot 'server restart' for this agent");
-    expect(decision.supervisorHint).toBe('launchctl kickstart -k gui/501/ai.instar.codey');
+    // No local test line here (no local-verify folder): the agent is sent to its operator.
+    expect(decision.next).toContain('Ask your operator for a restart');
+    expect(decision.next).not.toContain('test-line owner');
+    expect(decision).not.toHaveProperty('verifyRun');
+    expect(JSON.stringify(decision)).not.toContain('kickstart');
+    expect(JSON.stringify(decision)).not.toContain('launchctl');
+    expect(decision).not.toHaveProperty('supervisorHint');
+  });
+
+  describe('the refusal reports whether a test run is in flight', () => {
+    let root: string;
+    let stateDir: string;
+    let lvDir: string;
+    const refuse = () => shouldRejectServerLifecycleFromSession({
+      action: 'server restart',
+      currentProjectDir: root,
+      targetDir: root,
+      sessionId: 'session-123',
+      stateDir,
+    });
+    const record = { pr: 12, headSha: 'a'.repeat(40), baseSha: 'b'.repeat(40), baseRefName: 'main', attemptToken: 'tok-1', startedAt: 1, pid: null, pgid: null };
+
+    beforeEach(() => {
+      root = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-session-guard-lv-'));
+      stateDir = path.join(root, '.instar');
+      lvDir = path.join(stateDir, 'state', 'local-verify');
+    });
+    afterEach(() => {
+      SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: 'tests/unit/server-commands.test.ts:lv-cleanup' });
+    });
+
+    it('in flight: a well-formed record is reported as in flight', () => {
+      fs.mkdirSync(lvDir, { recursive: true });
+      fs.writeFileSync(path.join(lvDir, 'inflight.json'), JSON.stringify(record));
+      const decision = refuse();
+      expect(decision.verifyRun).toBe('in-flight');
+      expect(readLocalVerifyRunState(stateDir)).toBe('in-flight');
+      expect(decision.next).toContain('in flight on this machine right now');
+      expect(decision.next).toContain('Ask the test-line owner for a gap');
+    });
+
+    it('idle: a readable local-verify folder with no record (the service removes it when a run is recorded)', () => {
+      fs.mkdirSync(lvDir, { recursive: true });
+      const decision = refuse();
+      expect(decision.verifyRun).toBe('idle');
+      expect(readLocalVerifyRunState(stateDir)).toBe('idle');
+      expect(decision.next).toContain('is recorded in flight');
+      expect(decision.next).toContain('Ask the test-line owner for a gap');
+    });
+
+    it('an agent with no local test line (no local-verify folder): sent to its operator, no test-run line', () => {
+      const decision = refuse();
+      expect(decision.reject).toBe(true);
+      expect(decision).not.toHaveProperty('verifyRun');
+      expect(decision.next).toBe('Ask your operator for a restart; they can use /restart in the chat.');
+      expect(readLocalVerifyRunState(stateDir)).toBe('unknown');
+    });
+
+    it('unknown, never idle: a local test line whose record does not parse is treated as running', () => {
+      fs.mkdirSync(lvDir, { recursive: true });
+      fs.writeFileSync(path.join(lvDir, 'inflight.json'), '{"pr": 1');
+      const decision = refuse();
+      expect(decision.verifyRun).toBe('unknown');
+      expect(decision.next).toContain('Treat it as running');
+      expect(decision.next).toContain('Ask the test-line owner for a gap');
+    });
+
+    it('unknown, never idle: a record that cannot be read as a file', () => {
+      fs.mkdirSync(path.join(lvDir, 'inflight.json'), { recursive: true }); // a folder where the record should be
+      expect(refuse().verifyRun).toBe('unknown');
+    });
+
+    it.each([
+      ['not JSON', '{"pr": 12, "attemptTok'],
+      ['empty', ''],
+      ['a bare null', 'null'],
+      ['an array', '[]'],
+      ['no attempt token', JSON.stringify({ pr: 12 })],
+      ['an empty attempt token', JSON.stringify({ pr: 12, attemptToken: '' })],
+      ['a pr that is not a number', JSON.stringify({ pr: '12', attemptToken: 'tok-1' })],
+    ])('unknown, never idle: a malformed record (%s)', (_label, text) => {
+      fs.mkdirSync(lvDir, { recursive: true });
+      fs.writeFileSync(path.join(lvDir, 'inflight.json'), text);
+      expect(refuse().verifyRun).toBe('unknown');
+    });
+
+    it('the look is read-only: it creates and changes nothing', () => {
+      fs.mkdirSync(lvDir, { recursive: true });
+      fs.writeFileSync(path.join(lvDir, 'inflight.json'), JSON.stringify(record));
+      refuse();
+      expect(fs.readdirSync(lvDir)).toEqual(['inflight.json']);
+      expect(JSON.parse(fs.readFileSync(path.join(lvDir, 'inflight.json'), 'utf-8'))).toEqual(record);
+      const bare = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-session-guard-bare-'));
+      try {
+        readLocalVerifyRunState(path.join(bare, '.instar'));
+        expect(fs.readdirSync(bare)).toEqual([]);
+      } finally {
+        SafeFsExecutor.safeRmSync(bare, { recursive: true, force: true, operation: 'tests/unit/server-commands.test.ts:lv-bare-cleanup' });
+      }
+    });
+
+    it('no output string contains a restart command in any state', () => {
+      const outputs: string[] = [];
+      outputs.push(JSON.stringify(refuse())); // unknown
+      fs.mkdirSync(lvDir, { recursive: true });
+      outputs.push(JSON.stringify(refuse())); // idle
+      fs.writeFileSync(path.join(lvDir, 'inflight.json'), JSON.stringify(record));
+      outputs.push(JSON.stringify(refuse())); // in flight
+      for (const out of outputs) {
+        expect(out).not.toContain('kickstart');
+        expect(out).not.toContain('launchctl');
+      }
+    });
+  });
+
+  it('the CLI prints the refusal without a restart command', () => {
+    const cli = fs.readFileSync(path.join(process.cwd(), 'src', 'cli.ts'), 'utf-8');
+    const start = cli.indexOf('function rejectIfInsideSession(');
+    const body = cli.slice(start, cli.indexOf('\n}\n', start));
+    expect(start).toBeGreaterThan(-1);
+    expect(body).toContain('decision.next');
+    expect(body).not.toContain('supervisorHint');
+    expect(body).not.toContain('kickstart');
   });
 
   it('allows restarting a sibling agent server from inside a session', () => {
@@ -121,8 +241,6 @@ describe('session server lifecycle guard', () => {
         currentProjectDir,
         targetDir: linkedProjectDir,
         sessionId: 'session-123',
-        uid: 501,
-        projectName: 'codey',
       });
 
       expect(decision.reject).toBe(true);

@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "group-restart-hint-live-cap-after-4703",
+  "sessionId": "7a4d8ecb-d222-4638-87a6-a24ea896db53",
+  "timestamp": "2026-12-14T12:31:33.000Z",
+  "artifactPath": "upgrades/side-effects/group-restart-hint-live-cap-after-4703.md",
+  "sideEffectsPath": "upgrades/side-effects/group-restart-hint-live-cap-after-4703.md",
+  "artifactSha256": "95185c5429c45a56b993bf93df39c62969872ccb12df9c2ddd775fb6e88f253f",
+  "coveredFiles": [
+    "src/cli.ts",
+    "src/commands/server.ts",
+    "src/core/SessionManager.ts",
+    "src/core/SessionServerGuard.ts",
+    "src/core/configuredMaxSessions.ts",
+    "src/core/dashboardTopicProfile.ts",
+    "src/server/routes.ts",
+    "tests/integration/config-patch-session-lever-fence.test.ts",
+    "tests/unit/server-commands.test.ts",
+    "tests/unit/session-topic-live-guard.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Reviewed changes on main after group 48 lands, sharing no path, each retaining its own record and review.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "the change removes a printed restart command, applies a validated cap at once and refuses a second live session per topic."
+  }
+}

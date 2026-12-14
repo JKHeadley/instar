@@ -1,0 +1,123 @@
+{
+  "ts": "2026-12-14T12:43:01.304Z",
+  "slug": "group-restart-hint-live-cap-after-4703",
+  "headCommit": "30189f8475c5cb543b5946a5e0d692714901609c",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 7,
+  "loc": 230,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/cli.ts",
+      "src/commands/server.ts",
+      "src/core/SessionManager.ts",
+      "src/core/SessionServerGuard.ts",
+      "src/core/configuredMaxSessions.ts",
+      "src/core/dashboardTopicProfile.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 210,
+    "deletedLines": 20
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "the change removes a printed restart command, applies a validated cap at once and refuses a second live session per topic."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Reviewed changes on main after group 48 lands, sharing no path, each retaining its own record and review.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-14T12-31-33-000Z-group-restart-hint-live-cap-after-4703-fb0cf95c.json",
+      "hash": "de34b116bec6462f8444917d11e41f55ef8028c7",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-restart-hint-live-cap-after-4703.md",
+      "hash": "73d919788097b38c0905c29a6376d98e1d268314",
+      "stagedHash": "73d919788097b38c0905c29a6376d98e1d268314"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 90
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 53
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 307
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/cli.ts",
+        "added": 1,
+        "deleted": 3,
+        "baseBlob": "43a64ccbaa7b646772847c7f9591721b5eca967a",
+        "stagedBlob": "5b3f37b423c9b2325301224fecee5b764ab36185"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 16,
+        "deleted": 3,
+        "baseBlob": "d35c1804778f154bddfc2990744436708618c33f",
+        "stagedBlob": "592a91cc7cd800a1719f8d1e7154afb4eccacca0"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 70,
+        "deleted": 0,
+        "baseBlob": "728ca1edb5852858c84147edecb44dbd8f7420f2",
+        "stagedBlob": "1cd6e6647c104d7a144fab27cec602b2c83c94cd"
+      },
+      {
+        "path": "src/core/SessionServerGuard.ts",
+        "added": 66,
+        "deleted": 14,
+        "baseBlob": "513a686fcc73172e299a3666ca5e8acbeb012286",
+        "stagedBlob": "8b203d3087011c58069db87205441f792116df38"
+      },
+      {
+        "path": "src/core/configuredMaxSessions.ts",
+        "added": 9,
+        "deleted": 0,
+        "baseBlob": "caac8a92f99aa3b5e3d4f37c0de1662ba140668b",
+        "stagedBlob": "f5a284ac0c4a2b8377244c9b8db17d6ddbb2e0a4"
+      },
+      {
+        "path": "src/core/dashboardTopicProfile.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "7f266d5aa217d09f03393af30cd4c3aa042387b3",
+        "stagedBlob": "2714f0dbf5b6075653c8ccb7d6f1d78586c852cc"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 41,
+        "deleted": 0,
+        "baseBlob": "6828154a18e9c994d8782901f452e86cede445d8",
+        "stagedBlob": "a9bba19e5aba40cbb8b38c1302f26f0623166197"
+      }
+    ]
+  }
+}

@@ -13,3 +13,12 @@ export function configuredMaxSessions(
 ): number {
   return config.sessions?.maxSessions ?? config.maxSessions ?? fallback;
 }
+
+/** The range a live session-cap change accepts (PATCH /config, SessionManager.setMaxSessions). */
+export const SESSION_CAP_MIN = 1;
+export const SESSION_CAP_MAX = 200;
+
+/** A session cap is a whole number in [SESSION_CAP_MIN, SESSION_CAP_MAX]. A numeric string is not one. */
+export function isValidSessionCap(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= SESSION_CAP_MIN && value <= SESSION_CAP_MAX;
+}

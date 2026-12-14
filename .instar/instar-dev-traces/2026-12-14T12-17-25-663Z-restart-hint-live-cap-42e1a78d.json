@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "restart-hint-live-cap",
+  "sessionId": "53a46c00-0e90-438e-bb03-ae4a75145a3f",
+  "timestamp": "2026-12-14T12:17:25.663Z",
+  "artifactPath": "upgrades/side-effects/restart-hint-live-cap.md",
+  "artifactSha256": "42e1a78d08ba257a42c7185d7a6bfdb110998b8312193dc8c1e01c48146ab5e0",
+  "coveredFiles": [
+    "src/cli.ts",
+    "src/commands/server.ts",
+    "src/core/SessionManager.ts",
+    "src/core/SessionServerGuard.ts",
+    "src/core/configuredMaxSessions.ts",
+    "src/core/dashboardTopicProfile.ts",
+    "src/server/routes.ts",
+    "tests/integration/config-patch-session-lever-fence.test.ts",
+    "tests/unit/server-commands.test.ts",
+    "tests/unit/session-topic-live-guard.test.ts",
+    "upgrades/next/restart-hint-live-cap.md",
+    "upgrades/side-effects/restart-hint-live-cap.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Three small corrections behind observed failures: refusal text plus one read-only record read, a validated live setter for one config value, and a topic check (records plus registry binding) before a start. No new route, no config key, no migration.",
+  "sideEffectsPath": "upgrades/side-effects/restart-hint-live-cap.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "eli16Path": "upgrades/next/restart-hint-live-cap.md",
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No self-action loop: a refusal text with one read-only record read, a validated setter applied once per config write, and a check that refuses a second start. Nothing retries, restarts or repeats on its own."
+  }
+}
