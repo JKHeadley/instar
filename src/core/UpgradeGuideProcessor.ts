@@ -17,13 +17,14 @@
  * fit into its own situation.
  *
  * Flow:
- *   1. `instar migrate` runs (from NEW binary after npm update)
+ *   1. The installed version's server start runs the post-update migration (an updater's
+ *      plain `instar migrate` defers to it; `instar migrate --now` runs it in place)
  *   2. PostUpdateMigrator patches files mechanically
  *   3. UpgradeGuideProcessor finds unprocessed guides
  *   4. Writes pending guide to `.instar/state/pending-upgrade-guide.md`
  *   5. Session-start hook detects the file and injects it into agent context
  *   6. Agent reads, processes, and acts on the guidance
- *   7. Next `instar migrate` marks previous guides as processed
+ *   7. The next run (server start or `instar migrate --now`) marks previous guides as processed
  *
  * Born from Justin's vision: "It's literally guidance. Each agent is different,
  * evolving separately — they are best-informed and most knowledgeable on how

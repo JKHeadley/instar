@@ -561,6 +561,70 @@ describe('Periodic goal re-alignment Phase 1', () => {
     expect(status.counters).toMatchObject({ ticks: 1, reviewed: 1, injected: 0 });
   });
 
+  it('live: delivers a drifting verdict once to the session note path, and never re-delivers an unchanged verdict', async () => {
+    const ledger = new PriorityLedger({ stateDir });
+    const intake = new GoalRealignmentIntake({
+      ledger,
+      promptId: 'priority-v1',
+      model: 'fast-test',
+      extract: async (): Promise<PriorityExtraction> => ({
+        classification: 'priority',
+        normalizedPriority: 'Finish Phase 1.',
+        quote: 'finish Phase 1',
+        confidence: 0.98,
+      }),
+    });
+    await intake.ingest(message('121', 'Please finish Phase 1.'));
+    const priorityId = ledger.listPriorities(458)[0].priorityId;
+    const delivered: Array<{ verdict: string; unaddressed: string[] }> = [];
+    const reviewer = new AlignmentReviewer({
+      stateDir,
+      ledger,
+      dryRun: false,
+      deliver: (record, unaddressed) => { delivered.push({ verdict: record.verdict, unaddressed }); return true; },
+      review: async () => JSON.stringify({
+        verdict: 'drifting', confidence: 0.9, reason: 'The queue omits Phase 1.', unaddressedPriorityIds: [priorityId],
+      }),
+      promptId: 'alignment-v1',
+      model: 'fast-test',
+    });
+    const run = { topicId: 458, runId: 'run-1', focus: { goal: 'Work on unrelated cleanup', tasks: ['cleanup'] } };
+
+    expect(await reviewer.tick(run)).toMatchObject({ outcome: 'reviewed', verdict: 'drifting', dryRun: false });
+    expect(await reviewer.tick(run)).toMatchObject({ outcome: 'reused' });
+
+    expect(delivered).toEqual([{ verdict: 'drifting', unaddressed: ['Finish Phase 1.'] }]);
+    expect(reviewer.status(458).lastVerdict).toMatchObject({ disposition: 'live' });
+    expect(reviewer.status(458).counters).toMatchObject({ reviewed: 1, injected: 1 });
+  });
+
+  it('live: an aligned verdict is never delivered', async () => {
+    const ledger = new PriorityLedger({ stateDir });
+    const intake = new GoalRealignmentIntake({
+      ledger,
+      promptId: 'priority-v1',
+      model: 'fast-test',
+      extract: async (): Promise<PriorityExtraction> => ({
+        classification: 'priority', normalizedPriority: 'Finish Phase 1.', quote: 'finish Phase 1', confidence: 0.98,
+      }),
+    });
+    await intake.ingest(message('122', 'Please finish Phase 1.'));
+    const deliver = vi.fn(() => true);
+    const reviewer = new AlignmentReviewer({
+      stateDir,
+      ledger,
+      dryRun: false,
+      deliver,
+      review: async () => JSON.stringify({ verdict: 'aligned', confidence: 0.9, reason: 'On Phase 1.', unaddressedPriorityIds: [] }),
+      promptId: 'alignment-v1',
+      model: 'fast-test',
+    });
+    await reviewer.tick({ topicId: 458, runId: 'run-1', focus: { goal: 'Finish Phase 1', tasks: [] } });
+
+    expect(deliver).not.toHaveBeenCalled();
+    expect(reviewer.status(458).counters).toMatchObject({ injected: 0 });
+  });
+
   it('fails toward an observable counter for no run, empty digest, provider failure, and malformed verdict', async () => {
     const ledger = new PriorityLedger({ stateDir });
     const reviewer = new AlignmentReviewer({

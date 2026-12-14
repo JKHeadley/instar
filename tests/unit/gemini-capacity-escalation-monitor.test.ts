@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { GeminiCapacityEscalationMonitor } from '../../src/monitoring/GeminiCapacityEscalationMonitor.js';
+import { DegradationReporter } from '../../src/monitoring/DegradationReporter.js';
 import type { GeminiCapacityGate } from '../../src/providers/adapters/gemini-cli/observability/geminiCapacityPolicy.js';
 
 const NOW = 1_000_000;
@@ -100,6 +101,25 @@ describe('GeminiCapacityEscalationMonitor', () => {
     current = gate({ allow: false, retryAfterMs: 4 * 3600_000, deferredUntil: NOW + 99 * 3600_000 }); // NEW episode
     await m.tick();                                   // episode B → escalate again
     expect(raise).toHaveBeenCalledTimes(2);
+  });
+
+  it('with no raiseAttention given, a long block goes to the agent record and contacts no person', async () => {
+    DegradationReporter.resetForTesting();
+    const reporter = DegradationReporter.getInstance();
+    const telegramSender = vi.fn(async () => undefined);
+    reporter.connectDownstream({ telegramSender, alertTopicId: 7, notifyUser: true });
+    const m = new GeminiCapacityEscalationMonitor({
+      config: { enabled: true, escalateAfterMinutes: 60 },
+      now: () => NOW,
+      gateReader: () => gate({ allow: false, retryAfterMs: 3 * 3600_000, deferredUntil: NOW + 3 * 3600_000 }),
+    });
+    expect((await m.tick()).escalated).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const events = reporter.getEvents().filter((e) => e.feature === 'GeminiCapacityEscalation');
+    expect(events).toHaveLength(1);
+    expect(events[0].internalOnly).toBe(true);
+    expect(telegramSender).not.toHaveBeenCalled();
+    DegradationReporter.resetForTesting();
   });
 
   it('status() reports the live block + remaining without escalating', () => {

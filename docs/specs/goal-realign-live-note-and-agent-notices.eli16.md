@@ -1,0 +1,9 @@
+# Drifting runs get a nudge; agent-fixable notices stop reaching the owner (plain-language overview)
+
+This change does two things, both rebuilt from a batch of fixes made on 8 December that never reached the main code.
+
+First, goal realignment. During long autonomous runs, Instar can periodically check whether the run is still doing what the owner asked, or has drifted. Until now this check could only watch and log, because its "live" mode was hard-wired off. Now, if an agent's settings switch it to live, a run that looks "drifting" or "diverged" gets a short note inside its own session: what the check thinks, which asked-for priorities look unaddressed, and a reminder to carry on if the run is actually on track and not to message the owner about the note. The owner is never messaged. The same verdict never produces a second note, and a run judged "aligned" gets nothing. The default stays off. The code that delivers the note lives in its own small file, so the server's huge setup function does not grow.
+
+Second, notices that belong to the agent. On 24 November the owner set a rule: anything an agent can fix itself must never become a card for the owner. Three notice sources broke that rule. A session that lost its sign-in while running, and a Gemini model that hit its capacity limit, both created Attention items for the owner. These now go to the agent's own health record instead, at most once an hour per kind, where the agent can see and fix them. The token-burn alert gets a switch that keeps the detection and the automatic slowdown but sends no Telegram alert; it stays on unless an agent turns it off.
+
+One part of the 8 December batch is deliberately not here: the card that asks the owner to ratify changes to the standards. That one stays with the owner, because approving such changes is the owner's call. Undoing this change is a single revert.

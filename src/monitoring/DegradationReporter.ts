@@ -1200,7 +1200,33 @@ export class DegradationReporter {
 
       fs.writeFileSync(filePath, JSON.stringify(existing, null, 2));
     } catch {
-      // Disk persistence is best-effort
+      // @silent-fallback-ok: disk persistence is best-effort; this is the reporter's own
+      // save, so it cannot report its own failure, and the event stays in memory
     }
   }
+}
+
+const lastAgentNotice = new Map<string, number>();
+const AGENT_NOTICE_COOLDOWN_MS = 60 * 60 * 1000;
+
+/**
+ * The one route for a notice the agent can act on and the owner need not see.
+ * It lands in GET /health/degradations (which the agent reads) and never in a
+ * Telegram alert, the owner's Attention queue, Needs-you or a card: the harm it
+ * prevents is a message to a person about something an agent should handle.
+ * The same feature+title is recorded at most once an hour so a chatty caller
+ * cannot push real degradations out of the bounded record.
+ */
+export function reportToAgents(feature: string, title: string, body: string, now: number = Date.now()): boolean {
+  const key = `${feature}\u0000${title}`;
+  if (now - (lastAgentNotice.get(key) ?? -Infinity) < AGENT_NOTICE_COOLDOWN_MS) return false;
+  lastAgentNotice.set(key, now);
+  // This file defines the reporter, so it reads the instance directly rather
+  // than through the call-site form that files importing it use.
+  const reporter = DegradationReporter.getInstance();
+  reporter.report({
+    feature, primary: title, fallback: 'Left for the agent to handle; no person is contacted',
+    reason: body, impact: title, internalOnly: true,
+  });
+  return true;
 }

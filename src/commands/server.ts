@@ -375,7 +375,8 @@ import { TrustElevationTracker } from '../core/TrustElevationTracker.js';
 import { AutonomousEvolution } from '../core/AutonomousEvolution.js';
 import { DispatchScopeEnforcer } from '../core/DispatchScopeEnforcer.js';
 import { TrustRecovery } from '../core/TrustRecovery.js';
-import { DegradationReporter } from '../monitoring/DegradationReporter.js';
+import { DegradationReporter, reportToAgents } from '../monitoring/DegradationReporter.js';
+import { createGoalRealignmentDeliver } from '../monitoring/goalRealignmentDeliver.js';
 import { pairingPolicyFenceState as pairingPolicyFenceStateForConfig } from '../threadline/pairingPolicyServer.js';
 import { emergencyStopDegradationReporter } from '../monitoring/EmergencyStopDegradationReporter.js';
 import { normalizeStopTopicId, withdrawYieldSafetyCommitments, yieldSafetyCommitmentKey } from '../monitoring/operatorStopTopic.js';
@@ -20066,9 +20067,13 @@ export async function startServer(options: StartOptions): Promise<void> {
         const reviewer = new AlignmentReviewer({
           stateDir: config.stateDir,
           ledger,
-          // Phase 1 is structurally dry-run. An accidental config false
-          // cannot create injection because no such dependency exists.
-          dryRun: true,
+          // Live (dryRun false) only notes the run's own session; never a person.
+          dryRun: goalRealignmentCfg?.dryRun !== false,
+          deliver: createGoalRealignmentDeliver({
+            getSessionForTopic: (topicId) => telegram?.getSessionForTopic(topicId) ?? null,
+            isSessionAlive: (name) => sessionManager.isSessionAlive(name),
+            injectMessage: (name, text, opts) => sessionManager.injectMessage(name, text, opts),
+          }),
           review: createAlignmentReviewFn(queued),
           promptId: ALIGNMENT_REVIEW_PROMPT_ID,
           model: 'fast',
@@ -20108,7 +20113,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         };
         coordinator.start();
         (globalThis as Record<string, unknown>).__instarGoalRealignmentWired = true;
-        console.log(pc.green('  Goal realignment Phase 1 wired (durable ledger + dry-run reviewer)'));
+        console.log(pc.green(`  Goal realignment wired (durable ledger + ${goalRealignmentCfg?.dryRun !== false ? 'dry-run' : 'live, session-only'} reviewer)`));
       } catch (error) {
         console.warn('[GoalRealignment] init failed:', error instanceof Error ? error.message : String(error));
       }
@@ -36413,11 +36418,10 @@ export async function startServer(options: StartOptions): Promise<void> {
                     sessionName: s.tmuxSession,
                     configHome: sessionManager.configHomeForSession(s.tmuxSession),
                   })),
-                createAttentionItem: (item) => {
-                  // fire-and-forget into the real attention queue; a Telegram fault
-                  // must never crash the shared presence tick (fail toward silence).
-                  void telegram?.createAttentionItem(item)?.catch?.(() => {});
-                },
+                // A lost login under a live session is the agent's to repair
+                // (subscription-signin), so it goes to the agent record, never an
+                // owner Attention item. One per account (the detector dedupes).
+                createAttentionItem: (item) => { reportToAgents('MissingLoginSession', item.title, item.summary); },
               });
               // expectRuntime:true on the GUARD_MANIFEST entry — register the
               // synchronous runtime getter so /guards grades the guard's posture

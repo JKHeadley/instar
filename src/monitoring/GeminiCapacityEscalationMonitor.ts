@@ -7,7 +7,8 @@
  * subprocesses until the window passes. But it only schedules/defers — it never
  * ESCALATES. A short defer (a few minutes) is fine to absorb silently; a
  * multi-HOUR block means the agent/mentee is invisibly unavailable for half a
- * day, which the operator should know about. Item-3's original intent was
+ * day, which the agent should know about (the notice goes to the agent through
+ * reportToAgents by default, never to the owner). Item-3's original intent was
  * "detect quota → schedule/retry/ESCALATE, not silently stall" — this closes the
  * missing escalate half.
  *
@@ -27,6 +28,7 @@ import {
 } from '../providers/adapters/gemini-cli/observability/geminiCapacityPolicy.js';
 
 import { featureEvidence } from './FeatureEvidenceLog.js';
+import { reportToAgents } from './DegradationReporter.js';
 
 export interface GeminiCapacityEscalationConfig {
   enabled?: boolean;
@@ -83,7 +85,10 @@ export class GeminiCapacityEscalationMonitor {
     };
     this.now = opts.now ?? (() => Date.now());
     this.gateReader = opts.gateReader ?? getGeminiCapacityGate;
-    this.raiseAttention = opts.raiseAttention ?? null;
+    // Default: the agent-facing record. A capacity block is the agent's to work
+    // around, so it never opens an owner Attention topic (a message to a person).
+    this.raiseAttention = opts.raiseAttention
+      ?? ((item) => { reportToAgents('GeminiCapacityEscalation', item.title, item.summary); });
   }
 
   get enabled(): boolean {

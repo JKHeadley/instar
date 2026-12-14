@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "slug": "goal-realign-live-note-and-agent-notices",
+  "sessionId": "1f5c67b9-9627-4871-bc37-9be7b786df0a",
+  "timestamp": "2026-12-13T23:41:41.048Z",
+  "artifactPath": "upgrades/side-effects/goal-realign-live-note-and-agent-notices.md",
+  "artifactSha256": "f2cd8c8de45cddfd6e500b9511bc0d613152eb9def67130b747f680d7bfe8555",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/types.ts",
+    "src/monitoring/DegradationReporter.ts",
+    "src/monitoring/GeminiCapacityEscalationMonitor.ts",
+    "src/monitoring/GoalRealignment.ts",
+    "src/monitoring/goalRealignmentDeliver.ts",
+    "src/server/AgentServer.ts",
+    "tests/unit/burn-detection-phase-4.test.ts",
+    "tests/unit/degradation-reporter.test.ts",
+    "tests/unit/gemini-capacity-escalation-monitor.test.ts",
+    "tests/unit/goal-realignment-deliver.test.ts",
+    "tests/unit/goal-realignment-phase1.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Goal realignment gains an opt-in live mode that only notes the run's own session, and three agent-fixable notices move from owner surfaces to the agent's degradation record; defaults keep today's behaviour except those two owner items; one revert.",
+  "eli16Path": "docs/specs/goal-realign-live-note-and-agent-notices.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/goal-realign-live-note-and-agent-notices.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

@@ -6528,13 +6528,8 @@ export class AgentServer {
     try {
       const cfg = options.config.monitoring?.geminiCapacityEscalation;
       if (cfg?.enabled === true) {
-        const telegram = this.telegramAdapter;
-        this.geminiCapacityEscalationMonitor = new GeminiCapacityEscalationMonitor({
-          config: cfg,
-          raiseAttention: telegram
-            ? (item) => telegram.createAttentionItem(item)
-            : undefined,
-        });
+        // No raiseAttention: the monitor's default reports to the agent, not the owner.
+        this.geminiCapacityEscalationMonitor = new GeminiCapacityEscalationMonitor({ config: cfg });
       }
     } catch (err) {
       console.warn('[instar] gemini capacity escalation monitor init failed (non-fatal):', err);
@@ -10870,7 +10865,9 @@ export class AgentServer {
               const reporter = DegradationReporter.getInstance();
               const gate = LlmRateGate.instance();
               const telegram = this.telegramAdapter;
-              const burnAlertDelivery = telegram && typeof (telegram as { sendToTopic?: unknown }).sendToTopic === 'function'
+              // notify:false keeps detection and the automatic slowdown but sends no
+              // Telegram alert (a message to a person that is not his to act on).
+              const burnAlertDelivery = burnCfg?.notify !== false && telegram && typeof (telegram as { sendToTopic?: unknown }).sendToTopic === 'function'
                 && typeof (telegram as { createAttentionItem?: unknown }).createAttentionItem === 'function'
                 ? new BurnAlertDelivery({
                     sendToTopic: (topicId, text) => withNotificationEnvelope(stampSpendNotification(), async () => (telegram)!.sendToTopic(topicId, text)),

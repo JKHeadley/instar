@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-37-fb961602",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-14T00:41:00.000Z",
+  "artifactPath": "upgrades/side-effects/group-37-fb961602.md",
+  "sideEffectsPath": "upgrades/side-effects/group-37-fb961602.md",
+  "artifactSha256": "3947c06c49bf6a59f6bfc5a1400514e07b2951752206b42ea627b56a25de05bc",
+  "coveredFiles": [
+    "src/commands/postUpdateMigrateCommand.ts",
+    "src/commands/server.ts",
+    "src/core/UpgradeGuideProcessor.ts",
+    "src/core/types.ts",
+    "src/monitoring/DegradationReporter.ts",
+    "src/monitoring/GeminiCapacityEscalationMonitor.ts",
+    "src/monitoring/GoalRealignment.ts",
+    "src/monitoring/goalRealignmentDeliver.ts",
+    "src/server/AgentServer.ts",
+    "tests/unit/burn-detection-phase-4.test.ts",
+    "tests/unit/degradation-reporter.test.ts",
+    "tests/unit/gemini-capacity-escalation-monitor.test.ts",
+    "tests/unit/goal-realignment-deliver.test.ts",
+    "tests/unit/goal-realignment-phase1.test.ts",
+    "tests/unit/postUpdateMigrateCommand.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Group 37 tree: two separately reviewed changes on fb961602, each retaining its own record and review.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "carried from the member records."
+  }
+}

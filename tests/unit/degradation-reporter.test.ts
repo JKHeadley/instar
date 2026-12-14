@@ -13,7 +13,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { DegradationReporter, type NormalizedDegradationEvent } from '../../src/monitoring/DegradationReporter.js';
+import { DegradationReporter, reportToAgents, type NormalizedDegradationEvent } from '../../src/monitoring/DegradationReporter.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 describe('DegradationReporter', () => {
@@ -173,6 +173,26 @@ describe('DegradationReporter', () => {
     expect(warnSpy.mock.calls[0][0]).toContain('ConsoleTest');
 
     warnSpy.mockRestore();
+  });
+
+  it('reportToAgents records an internal-only event, contacts no person, and holds a repeat for an hour', async () => {
+    const reporter = DegradationReporter.getInstance();
+    reporter.configure({ stateDir: tmpDir, agentName: 'test-agent', instarVersion: '0.9.17' });
+    const telegramSender = vi.fn(async () => undefined);
+    const dispatch = vi.fn(async () => undefined);
+    reporter.connectDownstream({ telegramSender, alertTopicId: 7, notifyUser: true });
+    reporter.setRemediator({ dispatch });
+    const t0 = 5_000_000_000;
+    expect(reportToAgents('AgentRoute.test', 'Needs the agent', 'body', t0)).toBe(true);
+    expect(reportToAgents('AgentRoute.test', 'Needs the agent', 'body', t0 + 60_000)).toBe(false);
+    expect(reportToAgents('AgentRoute.test', 'Needs the agent', 'body', t0 + 61 * 60_000)).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const events = reporter.getEvents().filter((e) => e.feature === 'AgentRoute.test');
+    expect(events).toHaveLength(2);
+    expect(events.every((e) => e.internalOnly === true)).toBe(true);
+    expect(telegramSender).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+    reporter.setRemediator(null);
   });
 
   it('drains queued events when downstream connects', async () => {
