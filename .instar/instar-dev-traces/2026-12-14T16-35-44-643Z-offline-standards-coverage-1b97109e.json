@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "offline-standards-coverage",
+  "sessionId": "8ecbe181-3f5d-4b9d-9c48-022fab94b09e",
+  "timestamp": "2026-12-14T16:35:44.643Z",
+  "artifactPath": "upgrades/side-effects/offline-standards-coverage.md",
+  "artifactSha256": "4095ef699a6e21f73640ee90d891a945f9eb251654bec4b4d60f1be86988f42a",
+  "coveredFiles": [
+    "tests/unit/standards-coverage-ratchet.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Only two unit cases change their test input. No production behavior changes.",
+  "eli16Path": "docs/specs/offline-standards-coverage.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/offline-standards-coverage.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One bounded fixture invocation supplies the two cases. No automated repetition is added."
+  }
+}

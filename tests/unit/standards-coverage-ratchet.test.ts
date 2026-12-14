@@ -1180,17 +1180,28 @@ describe('standards-coverage ratchet script', () => {
     expect(r.out).toContain('Mystery evidence');
   });
 
-  // Both live-checkout tests read the same protected measurement. Keep the
-  // expensive CLI invocation once per file, with fresh parsed data per test.
+  // These cases check the checkout's registry and parser, not GitHub availability.
+  // Use that same checkout for both inputs. C3a–c above use distinct snapshots
+  // to test drift. Only the production invocation can establish protected main.
   let liveRegistryJson: string | undefined;
   function readLiveRegistryReport() {
     const realRoot = path.resolve(__dirname, '../..');
-    liveRegistryJson ??= execFileSync('node', [SCRIPT, '--json'], {
+    liveRegistryJson ??= execFileSync('node', [SCRIPT, '--allow-partial-registry', '--require-root', '--json'], {
       cwd: realRoot,
       encoding: 'utf8',
-      env: { ...process.env, STANDARDS_COVERAGE_ROOT: realRoot },
+      env: {
+        ...process.env,
+        STANDARDS_COVERAGE_ROOT: realRoot,
+        STANDARDS_ENFORCEMENT_BASE_ROOT: realRoot,
+      },
+      timeout: 90_000,
     });
-    return JSON.parse(liveRegistryJson);
+    const report = JSON.parse(liveRegistryJson);
+    expect(report.measurement.basis, JSON.stringify(report.measurement.errors)).toMatchObject({
+      source: 'explicit-test-fixture',
+      protectedMainSha: null,
+    });
+    return report;
   }
 
   it('keeps parser scope compatible while the protected measurement supersedes existence classification', () => {

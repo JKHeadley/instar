@@ -1,22 +1,14 @@
-/**
- * E2E test — Telegraph publishing flow.
- *
- * Makes REAL API calls to telegra.ph to verify the full pipeline:
- *   markdown → Node conversion → publish → verify URL → edit → verify
- *
- * These tests create real pages on Telegraph. Telegraph pages are
- * free, have no rate limits, and don't expire — so this is safe to run.
- *
- * Skip with: SKIP_E2E=1 npx vitest run --config vitest.e2e.config.ts
- */
-
-import { describe, it, expect, beforeAll, afterAll, type TestContext } from 'vitest';
+// Ordinary runs use an in-memory Telegraph transport. Only the explicitly
+// selected live suite publishes public pages. See tests/live/.
+import { describe, it, expect, beforeAll, afterAll, vi, type TestContext } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { TelegraphService } from '../../src/publishing/TelegraphService.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { isConfirmedExternalOutage } from '../helpers/externalOutage.js';
+
+import { livePublishing, localTelegraph } from '../helpers/localPublishing.js';
 
 const SKIP = process.env.SKIP_E2E === '1';
 
@@ -71,6 +63,7 @@ async function withTransientRetry<T>(
   host = API_HOST,
   attempts = 4,
 ): Promise<T> {
+  if (!livePublishing) return fn();
   let lastErr: unknown;
   for (let attempt = 1; attempt <= attempts; attempt++) {
     try {
@@ -97,13 +90,11 @@ describe('Telegraph E2E publish flow', () => {
   let stateDir: string;
   let service: TelegraphService;
 
-  // A deliberate live test: it publishes to the real Telegraph, so it opts out of the
-  // loopback-only fetch guard in tests/vitest-setup.ts for its own duration.
-  let priorAllow: string | undefined;
+  const fixture = livePublishing ? null : localTelegraph();
   beforeAll(() => {
     if (SKIP) return;
-    priorAllow = process.env.INSTAR_TEST_ALLOW_NETWORK;
-    process.env.INSTAR_TEST_ALLOW_NETWORK = '1';
+    if (fixture) vi.stubGlobal('fetch', fixture.fetch);
+    else vi.stubEnv('INSTAR_TEST_ALLOW_NETWORK', '1');
     stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-telegraph-e2e-'));
     service = new TelegraphService({
       stateDir,
@@ -114,8 +105,10 @@ describe('Telegraph E2E publish flow', () => {
 
   afterAll(() => {
     if (SKIP) return;
-    if (priorAllow === undefined) delete process.env.INSTAR_TEST_ALLOW_NETWORK; else process.env.INSTAR_TEST_ALLOW_NETWORK = priorAllow;
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
     SafeFsExecutor.safeRmSync(stateDir, { recursive: true, force: true, operation: 'tests/e2e/telegraph-publish.test.ts:38' });
+    fixture?.verify();
   });
 
   it.skipIf(SKIP)('creates a Telegraph account', async (ctx) => {

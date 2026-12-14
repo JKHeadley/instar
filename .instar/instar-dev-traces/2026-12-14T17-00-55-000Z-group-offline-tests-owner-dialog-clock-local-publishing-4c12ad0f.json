@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "group-offline-tests-owner-dialog-clock-local-publishing",
+  "sessionId": "7a4d8ecb-d222-4638-87a6-a24ea896db53",
+  "timestamp": "2026-12-14T17:00:55.000Z",
+  "artifactPath": "upgrades/side-effects/group-offline-tests-owner-dialog-clock-local-publishing.md",
+  "sideEffectsPath": "upgrades/side-effects/group-offline-tests-owner-dialog-clock-local-publishing.md",
+  "artifactSha256": "b1d540eb8a3104a6bd78c82472d4df50c38148e7ee2542cce825b1249c268535",
+  "coveredFiles": [
+    "tests/e2e/telegraph-publish.test.ts",
+    "tests/e2e/tunnel-private-view.test.ts",
+    "tests/helpers/localPublishing.ts",
+    "tests/live/publishes-public-pages-and-opens-tunnel.config.ts",
+    "tests/unit/session-manager-account-owner-dialog.test.ts",
+    "tests/unit/standards-coverage-ratchet.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Three reviewed test-only changes on main, sharing no file, each retaining its own record and review.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "test-only: what the tests assert is unchanged and the fixed-wait ratchet only goes down."
+  }
+}
