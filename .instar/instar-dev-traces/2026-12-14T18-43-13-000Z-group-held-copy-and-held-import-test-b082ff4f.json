@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-held-copy-and-held-import-test",
+  "sessionId": "7a4d8ecb-d222-4638-87a6-a24ea896db53",
+  "timestamp": "2026-12-14T18:43:13.000Z",
+  "artifactPath": "upgrades/side-effects/group-held-copy-and-held-import-test.md",
+  "sideEffectsPath": "upgrades/side-effects/group-held-copy-and-held-import-test.md",
+  "artifactSha256": "495c39b0199998763a5823cd7729fada7ab9fb658721ab0efaffa249752ae47f",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/HeldInServiceCopy.ts",
+    "src/core/UpdateChecker.ts",
+    "src/core/boundedRead.ts",
+    "src/core/heldInServiceCopyWiring.ts",
+    "src/core/shadowSwapLock.ts",
+    "src/data/awareness/held-in-service-copy.md",
+    "src/server/AgentServer.ts",
+    "src/server/heldCopyRoutes.ts",
+    "src/server/routes.ts",
+    "src/testing/selfActionRegistry.ts",
+    "tests/e2e/held-in-service-copy-lifecycle.test.ts",
+    "tests/integration/graph-source-paged-history-held.test.ts",
+    "tests/integration/held-copy-routes.test.ts",
+    "tests/unit/held-in-service-copy.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "One reviewed source change with its unit, integration and end-to-end tests, and one reviewed test-file change, sharing no file, each retaining its own record and review.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "the held-copy pass is bounded to three recorded attempts per build identity across restarts (registered as held-in-service-copy-attempt); the test member changes no source."
+  }
+}

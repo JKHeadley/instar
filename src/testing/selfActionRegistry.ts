@@ -56,6 +56,7 @@ import { CHROME_UPGRADE_INTERVAL_MS, MAX_INSTALL_ATTEMPTS, decideProvision, type
 import fs from 'node:fs';
 import os from 'node:os';
 import { checkThrowawayExpiry, MAX_TEARDOWN_ATTEMPTS } from '../core/ThrowawayAgentGuard.js';
+import { heldCopyAttemptDue, heldCopyAttemptSpent, HELD_COPY_ATTEMPTS, type CopyAttempts } from '../core/HeldInServiceCopy.js';
 import path from 'node:path';
 import { decideConnectEnable, CONNECT_ENABLE_RESTART_COOLDOWN_MS, type ConnectEnableRequestRecord } from '../threadline/connectEnable.js';
 import { EMPTY_KILL_LEDGER, isBreakerTripped, recordKill } from '../monitoring/ExternalHogKillLedger.js';
@@ -7448,7 +7449,51 @@ const prDescriptionCanary: SelfActionController = {
   makeUnderPressure: prDescriptionCanaryModel,
 };
 
+/**
+ * held-in-service-copy-attempt — the held-copy pass's costly copy of the whole install
+ * (docs/specs/held-in-service-copy.md, "Bounded attempts"). The pinned worst case: the copy of
+ * one build fails late on EVERY attempt (targetAlwaysRejects), and the pass is offered on every
+ * tick, as if the server restarted each hour (each boot schedules a first pass about 16 minutes
+ * later). The model calls the PRODUCTION decision (heldCopyAttemptDue / heldCopyAttemptSpent)
+ * with its record kept in the fixture's durable state, exactly as the pass keeps it on disk
+ * before copying, so a restart neither resets the count nor shortens the spacing. It settles at
+ * maxAttempts (3) attempts for the build, horizon-independent; only a new install (a new build
+ * identity) gets fresh attempts.
+ */
+const HELD_COPY_ATTEMPTS_KEY = 'held-in-service-copy-attempt:record';
+function makeHeldCopyAttemptLoop(f: PressureFixture, sink: ActionSink): { tick(): void } {
+  const buildKey = '1.2.3|pkg|dev|ino';
+  return {
+    tick() {
+      sink.considered += 1;
+      const prior = (f.durableState.get(HELD_COPY_ATTEMPTS_KEY) as CopyAttempts | undefined) ?? null;
+      if (!heldCopyAttemptDue(prior, buildKey, f.clock.nowMs()).due) return;
+      // Recorded before the copy, as in the pass; the copy then fails late (target always rejects).
+      f.durableState.set(HELD_COPY_ATTEMPTS_KEY, heldCopyAttemptSpent(prior, buildKey, f.clock.nowMs()));
+      sink.emit({ verb: 'retry-copy', target: buildKey });
+      sink.emitTimesMs.push(f.clock.nowMs());
+      if (!f.targetAlwaysRejects()) f.durableState.delete(HELD_COPY_ATTEMPTS_KEY);
+    },
+  };
+}
+const heldInServiceCopyAttempt: SelfActionController = {
+  id: 'held-in-service-copy-attempt',
+  actionVerb: 'retry-copy',
+  models: 'src/core/HeldInServiceCopy.ts (copyIfNeeded: durable per-build attempt record, heldCopyAttemptDue)',
+  modelsPath: 'src/core/HeldInServiceCopy.ts',
+  restartPosture: {
+    pressureSurvives: true,
+    restartUnderPressure: (f, sink) => makeHeldCopyAttemptLoop(f, sink),
+  },
+  boundK: HELD_COPY_ATTEMPTS.maxAttempts,
+  perTargetBoundK: HELD_COPY_ATTEMPTS.maxAttempts,
+  ticks: 48,
+  tickMs: 60 * 60_000, // one pass offered per hour: a restart every hour, the worst case
+  makeUnderPressure: (f, sink) => makeHeldCopyAttemptLoop(f, sink),
+};
+
 export const SELF_ACTION_CONTROLLERS: SelfActionController[] = [
+  heldInServiceCopyAttempt,
   orderFollowThroughPass,
   intentStuckRequestRouting,
   roleRestartDeferral,

@@ -2029,6 +2029,7 @@ export class AgentServer {
      *  GET /worktrees/agent-reaper. */
     agentWorktreeReaper?: import('../monitoring/AgentWorktreeReaper.js').AgentWorktreeReaper;
     diskSteward?: () => import('./diskStewardRoutes.js').DiskStewardRouteDeps | null;
+    heldCopy?: () => import('./heldCopyRoutes.js').HeldCopyRouteDeps | null;
     /** Owned-repository registry (docs/specs/no-data-loss-on-machine-death.md §1.7): GET /repos. */
     ownedRepos?: () => import('./ownedRepoRoutes.js').OwnedRepoRouteDeps | null;
     /** Project Momentum complete union read (docs/specs/project-momentum-registry-additions.md §1); absent ⇒ the read route answers incomplete. */
@@ -7589,6 +7590,7 @@ export class AgentServer {
       sessionReaper: options.sessionReaper ?? null,
       agentWorktreeReaper: options.agentWorktreeReaper ?? null,
       diskSteward: options.diskSteward ?? null,
+      heldCopy: options.heldCopy ?? null,
       ownedRepos: options.ownedRepos ?? null,
       projectMomentumUnion: options.projectMomentumUnion ?? null,
       projectMomentumWaitCheck: options.projectMomentumWaitCheck ?? null,

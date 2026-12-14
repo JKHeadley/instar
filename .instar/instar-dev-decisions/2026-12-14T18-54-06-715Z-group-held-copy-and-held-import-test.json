@@ -1,0 +1,158 @@
+{
+  "ts": "2026-12-14T18:54:06.715Z",
+  "slug": "group-held-copy-and-held-import-test",
+  "headCommit": "7af5a5cd6c5764fa66d270e83178bea46e6297b3",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": false,
+  "files": 11,
+  "loc": 1292,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/HeldInServiceCopy.ts",
+      "src/core/UpdateChecker.ts",
+      "src/core/boundedRead.ts",
+      "src/core/heldInServiceCopyWiring.ts",
+      "src/core/shadowSwapLock.ts",
+      "src/data/awareness/held-in-service-copy.md",
+      "src/server/AgentServer.ts",
+      "src/server/heldCopyRoutes.ts",
+      "src/server/routes.ts",
+      "src/testing/selfActionRegistry.ts"
+    ],
+    "addedLines": 1268,
+    "deletedLines": 24
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "the held-copy pass is bounded to three recorded attempts per build identity across restarts (registered as held-in-service-copy-attempt); the test member changes no source."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One reviewed source change with its unit, integration and end-to-end tests, and one reviewed test-file change, sharing no file, each retaining its own record and review.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-14T18-43-13-000Z-group-held-copy-and-held-import-test-b082ff4f.json",
+      "hash": "0eec4c8b562b1001d4ae6c876c7b43d70716894a",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-held-copy-and-held-import-test.md",
+      "hash": "ba567fd014833df3e690d43a053ef3f483cfc35e",
+      "stagedHash": "ba567fd014833df3e690d43a053ef3f483cfc35e"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 137
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 231
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 201
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 9,
+        "deleted": 1,
+        "baseBlob": "592a91cc7cd800a1719f8d1e7154afb4eccacca0",
+        "stagedBlob": "017d16e9c9aa188723e255171a811b3c47422f67"
+      },
+      {
+        "path": "src/core/HeldInServiceCopy.ts",
+        "added": 797,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "be5ace562d2784844224a7999df3705a885e4026"
+      },
+      {
+        "path": "src/core/UpdateChecker.ts",
+        "added": 33,
+        "deleted": 23,
+        "baseBlob": "6c32c578398fc5ed7ce841e2685461aac540da1c",
+        "stagedBlob": "891459ce06a77ef56b00dc428563d349e9c22f13"
+      },
+      {
+        "path": "src/core/boundedRead.ts",
+        "added": 77,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "ff646ad92e84ba4b95fcebd3dfa4b56dfafbcf5b"
+      },
+      {
+        "path": "src/core/heldInServiceCopyWiring.ts",
+        "added": 32,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "55be8757d907ffa43d691090b6db1215cdb2a6bf"
+      },
+      {
+        "path": "src/core/shadowSwapLock.ts",
+        "added": 245,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "a77398bfbd3fb6fa9841cd47fa31a4bd897c5af6"
+      },
+      {
+        "path": "src/data/awareness/held-in-service-copy.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "b3cce30401d6e2fe10fdb7fdd8736a550dee1f8d"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "c0ec10fb43c8b8151ca6d3bd2032f70edcbe2588",
+        "stagedBlob": "82f2346a0b7e74b24d4443073e58f5130b7121fd"
+      },
+      {
+        "path": "src/server/heldCopyRoutes.ts",
+        "added": 20,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "124a2dc90aec05c970e94b9f4fcf50fc0020f3a3"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "d496bcfa58dc0bfa818aed5c8d541a79579ce45e",
+        "stagedBlob": "9329caf409d754ffb00f49665d55922a82f51b59"
+      },
+      {
+        "path": "src/testing/selfActionRegistry.ts",
+        "added": 45,
+        "deleted": 0,
+        "baseBlob": "6785bc18ead35333d34924c21e74df2ecb97c20e",
+        "stagedBlob": "a03c908bfb53a693339d043a1815edeafbc1be4b"
+      }
+    ]
+  }
+}
