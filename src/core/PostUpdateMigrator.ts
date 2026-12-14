@@ -27214,6 +27214,10 @@ process.stdin.on('end', async () => {
     // outcome (native-conversation-base §3b). It printed "safe to send it again"
     // for every `not-delivered`, including one ended on purpose (safeToResend false).
     '7aaf8cdaf71049a3a0a190e6c7d7ae3a84c046b5ff4e3427efadb661a41a4d3f',
+    // Owner-read outcome version, shipped immediately BEFORE the secret-safe
+    // call (ir_curl). It put the auth token, the session origin credential and
+    // the message JSON on curl's command line, readable in a process listing.
+    '20bc8bfb9020325f835176d18c5a2a68f733f5c5b3c1a721bde7f8ffe040156b',
   ]);
 
   /**
@@ -27425,16 +27429,20 @@ process.stdin.on('end', async () => {
     const port = this.config.port;
     return `#!/bin/bash
 # telegram-reply.sh — fallback version (template file not found).
+# Tracing off, and no exported credential reaches any child process.
+{ set +x; } 2>/dev/null
+unset INSTAR_AUTH_TOKEN INSTAR_ORIGIN_TOKEN AUTH_TOKEN
 TOPIC_ID="$1"
 shift
 MSG="\${*:-$(cat)}"
 PORT="\${INSTAR_PORT:-${port}}"
 JSON_MSG=$(printf '%s' "$MSG" | python3 -c 'import sys,json; print(json.dumps(sys.stdin.read()))' 2>/dev/null)
-RESPONSE=$(curl -s -w "\\n%{http_code}" -X POST "http://localhost:\${PORT}/telegram/reply/\${TOPIC_ID}" \\
+# The body goes to curl on stdin (builtin printf), never as an argument.
+RESPONSE=$(printf '{"text":%s}' "\${JSON_MSG}" | curl -q -s -w "\\n%{http_code}" -X POST "http://localhost:\${PORT}/telegram/reply/\${TOPIC_ID}" \\
   --connect-timeout 3 \\
   --max-time 125 \\
   -H 'Content-Type: application/json' \\
-  -d "{\\"text\\":\${JSON_MSG}}")
+  --data-binary @-)
 CURL_STATUS=$?
 if [ "$CURL_STATUS" -ne 0 ]; then
   echo "AMBIGUOUS: Telegram relay transport ended without an HTTP outcome (curl \${CURL_STATUS})." >&2

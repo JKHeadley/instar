@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { OUTBOUND_MESSAGING_TIMEOUT_MS } from '../../src/server/middleware.js';
+import { CURL_STUB_PRELUDE } from '../helpers/curlStubPrelude.js';
 
 const SCRIPT = path.resolve('src/templates/scripts/telegram-reply.sh');
 const tmpDirs: string[] = [];
@@ -36,7 +37,7 @@ function runWithFailingCurl(mode: 'transport' | '408' = 'transport'): Promise<{ 
   const { dir, binDir, argsPath } = makeScriptHarness('telegram-bounded-outcome-');
   const curlStub = path.join(binDir, 'curl');
   const outcome = mode === 'transport' ? 'exit 28' : `printf '%s\\n%s\\n' '{"error":"Request timeout"}' '408'`;
-  fs.writeFileSync(curlStub, `#!/bin/sh\nprintf '%s\\n' "$@" > '${argsPath}'\n${outcome}\n`);
+  fs.writeFileSync(curlStub, `${CURL_STUB_PRELUDE}printf '%s\\n' "$@" > '${argsPath}'\n${outcome}\n`);
   fs.chmodSync(curlStub, 0o755);
 
   return new Promise((resolve, reject) => {
@@ -69,8 +70,7 @@ function runWithFailingCurl(mode: 'transport' | '408' = 'transport'): Promise<{ 
 function runAndCaptureBody(args: string[]): Promise<{ status: number | null; body: any }> {
   const { dir, binDir, bodyPath } = makeScriptHarness('telegram-decision-ref-');
   const curlStub = path.join(binDir, 'curl');
-  fs.writeFileSync(curlStub, `#!/bin/sh
-prev=''
+  fs.writeFileSync(curlStub, `${CURL_STUB_PRELUDE}prev=''
 for arg in "$@"; do
   if [ "$prev" = "-d" ]; then
     printf '%s' "$arg" > '${bodyPath}'
@@ -103,7 +103,8 @@ printf '%s\\n%s\\n' '{"ok":true}' '200'
 describe('telegram-reply.sh bounded final outcome', () => {
   it('keeps the client window just beyond the server outbound budget', () => {
     const source = fs.readFileSync(SCRIPT, 'utf8');
-    const seconds = Number(source.match(/CURL_ARGS=\([\s\S]*?--max-time (\d+)\n  -H/)?.[1]);
+    // The reply call: `RESPONSE=$(ir_curl "$JSON_BODY" ... --max-time N`.
+    const seconds = Number(source.match(/RESPONSE=\$\(ir_curl "\$JSON_BODY"[\s\S]*?--max-time (\d+)/)?.[1]);
     expect(seconds * 1000).toBe(OUTBOUND_MESSAGING_TIMEOUT_MS + 5_000);
   });
 

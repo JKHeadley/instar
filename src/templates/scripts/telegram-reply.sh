@@ -1,4 +1,8 @@
 #!/bin/bash
+# This script handles the agent's auth token and the session origin credential,
+# so shell tracing is switched off for all of it: `bash -x` would otherwise
+# print them where the header lines are built. `set -v` prints only source text.
+{ set +x; } 2>/dev/null
 # telegram-reply.sh — Send a message back to a Telegram topic via instar server.
 #
 # Usage:
@@ -244,6 +248,9 @@ AUTH_TOKEN="${INSTAR_AUTH_TOKEN:-}"
 AGENT_ID=""
 CONFIG_PORT=""
 if [ -f "$CONFIG_PATH" ]; then
+  # The values come back one per line, so a value holding CR or LF would shift
+  # a token fragment into a later field (the port, then curl's argv). Such a
+  # config is refused: python prints nothing and exits 3, and the send stops.
   CONFIG_VALUES=$(python3 -c "
 import json, sys
 try:
@@ -251,12 +258,22 @@ try:
 except Exception:
     sys.exit(0)
 v = c.get('authToken', '')
-print(v if isinstance(v, str) else '')
-print(c.get('projectName', ''))
-print(c.get('port', ''))
+v = v if isinstance(v, str) else ''
+name = c.get('projectName', '')
+port = c.get('port', '')
 t = (((c.get('messaging') or {}).get('outboundAdvisory') or {}).get('timeoutMs', ''))
-print(t if isinstance(t, (int, float)) else '')
+t = t if isinstance(t, (int, float)) else ''
+fields = [str(x) for x in (v, name, port, t)]
+if any(('\\r' in f) or ('\\n' in f) for f in fields):
+    sys.exit(3)
+for f in fields:
+    print(f)
 " "$CONFIG_PATH" 2>/dev/null)
+  CONFIG_RC=$?
+  if [ "$CONFIG_RC" = "3" ]; then
+    echo "NOT SENT: the agent config holds a line break inside authToken, projectName, port or the advisory timeout (value not shown). Repair the config before sending." >&2
+    exit 1
+  fi
   CONFIG_AUTH=$(printf '%s\n' "$CONFIG_VALUES" | sed -n '1p')
   [ -z "$AUTH_TOKEN" ] && AUTH_TOKEN="$CONFIG_AUTH"
   AGENT_ID=$(printf '%s\n' "$CONFIG_VALUES" | sed -n '2p')
@@ -272,6 +289,51 @@ else
   PORT=4040
   echo "WARN: telegram-reply.sh — no INSTAR_PORT env and no port in $CONFIG_PATH; falling back to 4040" >&2
 fi
+
+# ── Secret-safe local HTTP call: no credential and no message text in argv ──
+# Every curl call in this script goes through this one function. Before it,
+# the auth token, the session origin credential and the message JSON rode on
+# curl's command line, where a process listing, shell tracing or a crash
+# report could read them. Here:
+#   - header lines go to curl on its stdin (`--header @-`), written by the
+#     shell's builtin printf, so no process ever has them as an argument;
+#   - the body goes on a SEPARATE descriptor (`--data-binary @<(...)`), so the
+#     header reader can never consume message text, and the body bytes are
+#     sent exactly as built (no newline stripping);
+#   - tracing is switched off inside (the function is a subshell, so the
+#     caller's own trace setting is untouched);
+#   - a header value carrying CR or LF is refused (status 120, outside curl's
+#     own exit codes; the value is never
+#     printed), because a line break would split one header into two;
+#   - the exported secrets are unset in curl's own environment;
+#   - `-q` comes first, so no .curlrc can add options.
+# Usage: ir_curl BODY HEADER_LINE... -- CURL_ARG...
+#   BODY is the request body, or "" for a call with no body.
+# Exit status: curl's own, or 120 when a header value carries CR or LF.
+ir_curl() (
+  { set +x; } 2>/dev/null
+  set +v
+  _ir_body="$1"
+  shift
+  _ir_headers=""
+  while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do
+    case "$1" in
+      *$'\r'*|*$'\n'*)
+        echo "telegram-reply: refused a request header that contains a line break (value not shown)." >&2
+        exit 120
+        ;;
+    esac
+    _ir_headers="${_ir_headers}${1}"$'\n'
+    shift
+  done
+  [ "${1:-}" = "--" ] && shift
+  unset INSTAR_AUTH_TOKEN INSTAR_ORIGIN_TOKEN AUTH_TOKEN
+  if [ -n "$_ir_body" ]; then
+    printf '%s' "$_ir_headers" | curl -q --header @- --data-binary @<(printf '%s' "$_ir_body") "$@"
+  else
+    printf '%s' "$_ir_headers" | curl -q --header @- "$@"
+  fi
+)
 
 # ── Outbound advisory preflight (inform-only; spec outbound-jargon-filepath-gap §2.4) ──
 # Validate the scheduler-stamped env values against the literal enums BEFORE
@@ -321,17 +383,16 @@ print(json.dumps({
 ' <<<"$MSG" 2>/dev/null)
 
   if [ -n "$PREFLIGHT_BODY" ]; then
-    PREFLIGHT_CURL=(-s -X POST "http://localhost:${PORT}/messaging/preflight"
-      -H 'Content-Type: application/json'
-      --max-time "$ADV_SECS"
-      -d "$PREFLIGHT_BODY")
+    PREFLIGHT_HEADERS=('Content-Type: application/json')
     if [ -n "$AUTH_TOKEN" ]; then
-      PREFLIGHT_CURL+=(-H "Authorization: Bearer ${AUTH_TOKEN}")
+      PREFLIGHT_HEADERS+=("Authorization: Bearer ${AUTH_TOKEN}")
     fi
     if [ -n "$AGENT_ID" ]; then
-      PREFLIGHT_CURL+=(-H "X-Instar-AgentId: ${AGENT_ID}")
+      PREFLIGHT_HEADERS+=("X-Instar-AgentId: ${AGENT_ID}")
     fi
-    PREFLIGHT_RESP=$(curl "${PREFLIGHT_CURL[@]}" 2>/dev/null)
+    PREFLIGHT_RESP=$(ir_curl "$PREFLIGHT_BODY" "${PREFLIGHT_HEADERS[@]}" -- \
+      -s -X POST --max-time "$ADV_SECS" "http://localhost:${PORT}/messaging/preflight" 2>/dev/null)
+    unset PREFLIGHT_HEADERS
 
     # Parse advisories — every failure mode (empty/timeout/malformed/disabled)
     # yields an empty result and the send proceeds (fail-OPEN end-to-end).
@@ -450,10 +511,11 @@ fi
 # Build JSON body (text + optional format + optional kind metadata). A
 # conversational session (no kind env) produces the identical body it
 # always did.
-JSON_BODY=$(B_META="$METADATA_JSON" python3 -c '
+# The message text reaches python on stdin, never as an argument.
+JSON_BODY=$(printf '%s' "$MSG" | B_META="$METADATA_JSON" B_FMT="$FORMAT" python3 -c '
 import sys, json, os
-msg = sys.argv[1]
-fmt = sys.argv[2]
+msg = sys.stdin.read()
+fmt = os.environ.get("B_FMT", "")
 body = {"text": msg}
 if fmt:
     body["format"] = fmt
@@ -464,7 +526,7 @@ if meta_raw:
     except Exception:
         pass
 print(json.dumps(body))
-' "$MSG" "$FORMAT" 2>/dev/null)
+' 2>/dev/null)
 
 if [ -z "$JSON_BODY" ]; then
   # Fallback if python3 not available: basic escape, no format override.
@@ -493,16 +555,13 @@ ATTEMPTED_AT=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)
 # Assemble curl args. Always include X-Instar-AgentId when we can resolve it
 # from config — the server uses it to reject wrong-port requests before
 # evaluating the token.
-CURL_ARGS=(-s -w "\n%{http_code}" -X POST "http://localhost:${PORT}/telegram/reply/${TOPIC_ID}"
-  --connect-timeout 3
-  --max-time 125
-  -H 'Content-Type: application/json'
-  -d "$JSON_BODY")
+# Headers (credentials included) and the body go through ir_curl, never argv.
+REPLY_HEADERS=('Content-Type: application/json')
 if [ -n "$AUTH_TOKEN" ]; then
-  CURL_ARGS+=(-H "Authorization: Bearer ${AUTH_TOKEN}")
+  REPLY_HEADERS+=("Authorization: Bearer ${AUTH_TOKEN}")
 fi
 if [ -n "$AGENT_ID" ]; then
-  CURL_ARGS+=(-H "X-Instar-AgentId: ${AGENT_ID}")
+  REPLY_HEADERS+=("X-Instar-AgentId: ${AGENT_ID}")
 fi
 # A surviving session can be re-enrolled after a server update without killing
 # its process. Read only its own server-published tmux credential; never send a
@@ -514,20 +573,33 @@ if [ -n "${INSTAR_SESSION_NAME:-}" ] && command -v tmux >/dev/null 2>&1; then
   esac
   unset ORIGIN_ENV_ROW
 fi
+# The origin credential rides ONLY this reply call; the preflight, outcome
+# lookup and failure event never carry it.
 if [ -n "${INSTAR_ORIGIN_TOKEN:-}" ]; then
-  CURL_ARGS+=(-H "X-Instar-Origin-Session: ${INSTAR_ORIGIN_TOKEN}")
+  REPLY_HEADERS+=("X-Instar-Origin-Session: ${INSTAR_ORIGIN_TOKEN}")
 fi
 if [ -n "$DELIVERY_ID" ]; then
-  CURL_ARGS+=(-H "X-Instar-DeliveryId: ${DELIVERY_ID}")
+  REPLY_HEADERS+=("X-Instar-DeliveryId: ${DELIVERY_ID}")
 fi
 
-RESPONSE=$(curl "${CURL_ARGS[@]}")
+RESPONSE=$(ir_curl "$JSON_BODY" "${REPLY_HEADERS[@]}" -- \
+  -s -w "\n%{http_code}" -X POST --connect-timeout 3 --max-time 125 \
+  "http://localhost:${PORT}/telegram/reply/${TOPIC_ID}")
 CURL_STATUS=$?
+unset REPLY_HEADERS
 
 # A transport failure after request start is inherently ambiguous: the server
 # may still finish its tone review or Telegram send after our bounded client
 # window closes. Always render a terminal outcome so a yielded/reattached tool
 # call cannot complete silently, and never auto-enqueue/retry an unknown send.
+# Status 120 is ir_curl's own refusal before any request started: a header
+# value (a credential or id) carried a line break. Nothing reached the server,
+# so this is a definite not-sent, never an ambiguous one.
+if [ "$CURL_STATUS" -eq 120 ]; then
+  echo "NOT SENT: a request header contained a line break (a malformed credential or id), so nothing reached the server." >&2
+  echo "  Repair the credential before sending again; the value is not shown here." >&2
+  exit 1
+fi
 if [ "$CURL_STATUS" -ne 0 ]; then
   echo "AMBIGUOUS: Telegram relay transport ended without an HTTP outcome (curl ${CURL_STATUS})." >&2
   echo "  The message MAY still be delivered. Do NOT retry blindly or create a replacement send." >&2
@@ -657,9 +729,10 @@ print(d.get("custody") or "")' 2>/dev/null)
   VERDICT=""
   VERDICT_DETAIL=""
   if [ -n "$CHECK_URL" ] && [ -n "$AUTH_TOKEN" ]; then
-    CHECK_CURL=(-s --max-time 5 -H "Authorization: Bearer ${AUTH_TOKEN}" "$CHECK_URL")
-    [ -n "$AGENT_ID" ] && CHECK_CURL+=(-H "X-Instar-AgentId: ${AGENT_ID}")
-    CHECK_BODY=$(curl "${CHECK_CURL[@]}" 2>/dev/null || echo "")
+    CHECK_HEADERS=("Authorization: Bearer ${AUTH_TOKEN}")
+    [ -n "$AGENT_ID" ] && CHECK_HEADERS+=("X-Instar-AgentId: ${AGENT_ID}")
+    CHECK_BODY=$(ir_curl "" "${CHECK_HEADERS[@]}" -- -s --max-time 5 "$CHECK_URL" 2>/dev/null || echo "")
+    unset CHECK_HEADERS
     VERDICT_FIELDS=$(printf '%s' "$CHECK_BODY" | python3 -c 'import sys,json
 d=json.load(sys.stdin)
 print(d.get("outcome") or "")
@@ -681,7 +754,9 @@ print("yes" if d.get("safeToResend") is True else "no")' 2>/dev/null)
   # arrive. The server may still retry it (e.g. after a rate limit), so this is
   # not a licence to resend either.
   [ -z "$VERDICT" ] && [ "$HELD_OUTCOME" = "known-failed" ] && VERDICT="refused-attempt"
-  CHECK_LINE="  Check again: curl -s -H \"Authorization: Bearer \$INSTAR_AUTH_TOKEN\" -H \"X-Instar-AgentId: \$INSTAR_AGENT_ID\" ${CHECK_URL:-<no operation id returned>}"
+  # No copy-paste command here: the old hint put the token variable on a curl
+  # command line, which is the exposure this script now avoids.
+  CHECK_LINE="  Check again: ask the agent server for ${CHECK_URL:-<no operation id returned>} (an authenticated GET; the token goes in a header read from stdin or a file, never on a command line)."
   case "$VERDICT" in
     delivered|partially-delivered)
       echo "DELIVERED — Telegram accepted this message${HELD_MSG_ID:+ (message id ${HELD_MSG_ID})}. Do NOT resend it." >&2
@@ -1085,15 +1160,14 @@ print(json.dumps({
 ' 2>/dev/null)
 
     if [ -n "$EVENT_BODY" ] && [ -n "$AUTH_TOKEN" ]; then
-      EVENT_CURL=(-s -o /dev/null -w "%{http_code}" -X POST "http://localhost:${PORT}/events/delivery-failed"
-        -H 'Content-Type: application/json'
-        -H "Authorization: Bearer ${AUTH_TOKEN}"
-        --max-time 2
-        -d "$EVENT_BODY")
+      EVENT_HEADERS=('Content-Type: application/json' "Authorization: Bearer ${AUTH_TOKEN}")
       if [ -n "$AGENT_ID" ]; then
-        EVENT_CURL+=(-H "X-Instar-AgentId: ${AGENT_ID}")
+        EVENT_HEADERS+=("X-Instar-AgentId: ${AGENT_ID}")
       fi
-      curl "${EVENT_CURL[@]}" >/dev/null 2>&1 || true
+      ir_curl "$EVENT_BODY" "${EVENT_HEADERS[@]}" -- \
+        -s -o /dev/null -w "%{http_code}" -X POST --max-time 2 \
+        "http://localhost:${PORT}/events/delivery-failed" >/dev/null 2>&1 || true
+      unset EVENT_HEADERS
     fi
 
     echo "Queued for recovery (HTTP $HTTP_CODE, delivery_id ${DELIVERY_ID%%-*}…): $BODY" >&2

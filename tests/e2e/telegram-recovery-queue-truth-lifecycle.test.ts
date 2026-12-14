@@ -6,6 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import Database from 'better-sqlite3';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { CURL_STUB_PRELUDE } from '../helpers/curlStubPrelude.js';
 
 const TEMPLATE = path.resolve('src/templates/scripts/telegram-reply.sh');
 const dirs: string[] = [];
@@ -23,8 +24,7 @@ function fixture(blockState = false) {
   fs.chmodSync(path.join(root, '.instar', 'scripts', 'telegram-reply.sh'), 0o755);
   fs.writeFileSync(path.join(root, '.instar', 'config.json'), JSON.stringify({ port: 49999, projectName: 'echo', authToken: 'test' }));
   if (blockState) fs.writeFileSync(path.join(root, '.instar', 'state'), 'not-a-directory');
-  fs.writeFileSync(path.join(root, 'bin', 'curl'), `#!/bin/sh
-out=""
+  fs.writeFileSync(path.join(root, 'bin', 'curl'), `${CURL_STUB_PRELUDE}out=""
 while [ "$#" -gt 0 ]; do
   [ "$1" = "-o" ] && { shift; out="$1"; }
   shift

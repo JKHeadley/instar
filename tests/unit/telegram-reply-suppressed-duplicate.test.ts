@@ -23,6 +23,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { CURL_STUB_PRELUDE } from '../helpers/curlStubPrelude.js';
 
 const SCRIPT = path.resolve('src/templates/scripts/telegram-reply.sh');
 const TOPIC = '458';
@@ -64,8 +65,7 @@ function runWithReplyBody(
   const curlStub = path.join(binDir, 'curl');
   fs.writeFileSync(
     curlStub,
-    `#!/bin/sh
-for arg in "$@"; do
+    `${CURL_STUB_PRELUDE}for arg in "$@"; do
   case "$arg" in
     *"/telegram/reply/"*)
       printf '%s\\n%s' '${body}' '${httpCode}'

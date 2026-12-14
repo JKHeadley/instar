@@ -20,6 +20,7 @@ import { promisify } from 'node:util';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { CURL_STUB_PRELUDE } from '../helpers/curlStubPrelude.js';
 
 const execFileAsync = promisify(execFile);
 const SCRIPT = path.resolve(__dirname, '../../src/templates/scripts/telegram-reply.sh');
@@ -30,8 +31,7 @@ let curlLog: string;
 function writeFakeCurl(sendHttpCode: string, sendBody: string) {
   const shimDir = path.join(dir, 'bin');
   fs.mkdirSync(shimDir, { recursive: true });
-  const fake = `#!/bin/bash
-printf '%s\\n' "CURL_CALL_BEGIN" >> "${curlLog}"
+  const fake = `${CURL_STUB_PRELUDE}printf '%s\\n' "CURL_CALL_BEGIN" >> "${curlLog}"
 for a in "$@"; do printf 'ARG:%s\\n' "$a" >> "${curlLog}"; done
 printf '%s\\n' "CURL_CALL_END" >> "${curlLog}"
 url=""
