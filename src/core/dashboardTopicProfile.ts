@@ -457,6 +457,12 @@ export interface SpawnForTopicDeps {
    * overwrites it. Absent ⇒ any mapping refuses (legacy behavior).
    */
   isSessionAlive?: (tmuxSession: string) => boolean;
+  /**
+   * One session per topic: the name of a LIVE session already serving this topic under any name
+   * (SessionManager.liveSessionForTopic), or null. When it names one, the spawn is refused as
+   * `topic-has-session` even though the adapter's mapping is empty or points at a dead session.
+   */
+  liveSessionForTopic?: (topicId: number) => string | null;
   /** The ONE spawn chokepoint, called with silentStart. A throw propagates. */
   spawn: (topicId: number, name: string) => Promise<string>;
 }
@@ -474,6 +480,7 @@ export function createSpawnForTopic(deps: SpawnForTopicDeps): (topicId: number, 
     if (!guard || !tg) return { ok: false, code: 'telegram-routing-not-wired' };
     const mapped = tg.getSessionForTopic(topicId);
     if (mapped && (!deps.isSessionAlive || deps.isSessionAlive(mapped))) return { ok: false, code: 'topic-has-session' };
+    if (deps.liveSessionForTopic?.(topicId)) return { ok: false, code: 'topic-has-session' };
     if (guard.has(topicId)) return { ok: false, code: 'topic-spawning' };
     const token = guard.add(topicId);
     try {

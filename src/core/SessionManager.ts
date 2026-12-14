@@ -108,6 +108,7 @@ export interface SessionDiagnostics {
 import { CodexRunningModel } from '../monitoring/CodexRunningModel.js';
 import { findRolloutFileSync } from '../providers/adapters/openai-codex/observability/sessionPaths.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
+import { SESSION_CAP_MAX, SESSION_CAP_MIN, isValidSessionCap } from './configuredMaxSessions.js';
 import { hostFreeMemPct, type MemReadDeps } from '../monitoring/hostMemoryPressure.js';
 import { detectRateLimited, nextIdleThrottleAction, RATE_LIMIT_SETTLED_CAPTURE_LINES, type ThrottleSettleState } from '../monitoring/rateLimitDetection.js';
 import { classifyIdleError } from './IdleErrorClassifier.js';
@@ -5705,6 +5706,75 @@ rm()  { "${shimRunner}" rm  "$@"; }
       if (d && !d.allowed) return { ok: false, reason: d.detail ?? 'this machine is overloaded' };
     } catch { /* @silent-fallback-ok: an unreadable admission gate is treated as room, exactly as checkAdmission fails toward starting */ }
     return { ok: true };
+  }
+
+  /**
+   * One session per topic: the LIVE session (live tmux, agent process running) already serving
+   * this topic, under ANY name, or null. It matches the running-session records on the topic id,
+   * never on the tmux name: two starts that raced gave one topic two sessions under two names,
+   * and the name check passed both. `except` leaves one name out (the caller's own).
+   * A record whose session is dead does not count.
+   */
+  liveSessionForTopic(topicId: number, except?: string | null): Session | null {
+    if (typeof topicId !== 'number' || !Number.isInteger(topicId)) return null;
+    const running = this.listRunningSessions();
+    // A session POST /sessions/spawn started for a topic is bound in the topic registry, but its
+    // headless record carries no telegramTopicId: read the registry binding too, or the guard
+    // would never see the sessions that route itself started.
+    const bound = this.sessionNameForTopic(topicId);
+    if (bound && bound !== except) {
+      const record = running.find((s) => s.tmuxSession === bound);
+      if (record && this.isSessionAlive(bound)) return record;
+    }
+    for (const record of running) {
+      if (record.telegramTopicId !== topicId || record.tmuxSession === except || record.tmuxSession === bound) continue;
+      // Job and headless one-shot sessions never take a topic's messages (same rule as routeTargetForTopic).
+      if (record.jobSlug || record.launchLane === 'headless') continue;
+      if (this.isSessionAlive(record.tmuxSession)) return record;
+    }
+    return null;
+  }
+
+  /**
+   * Where a message for this topic goes. The registered session when it is alive (the ordinary
+   * case: one liveness check, no roster scan); otherwise a live interactive session that already
+   * serves the topic under another name (returned with `rebound: true`, so the caller re-points the
+   * registry at it instead of starting a second session); otherwise the registered name unchanged
+   * (the caller respawns or starts as before). Job and headless one-shot sessions never take a
+   * topic's messages, even when stamped with its topic id. A registered session whose tmux session
+   * exists but whose agent is not running yet (a swap or restart starting it) keeps its messages,
+   * and a session that started before the registered one is never chosen: in a swap the old
+   * session is the one being ended.
+   */
+  routeTargetForTopic(topicId: number, registered: string | null | undefined): { session: string | null; rebound: boolean } {
+    const mapped = registered || null;
+    if (mapped && this.isSessionAlive(mapped)) return { session: mapped, rebound: false };
+    if (typeof topicId !== 'number' || !Number.isInteger(topicId)) return { session: mapped, rebound: false };
+    if (mapped && this.tmuxSessionExists(mapped)) return { session: mapped, rebound: false };
+    const running = this.listRunningSessions();
+    const mappedStarted = mapped ? Date.parse(running.find((s) => s.tmuxSession === mapped)?.startedAt ?? '') : Number.NaN;
+    for (const record of running) {
+      if (record.telegramTopicId !== topicId || record.tmuxSession === mapped) continue;
+      if (record.jobSlug || record.launchLane === 'headless') continue;
+      if (Number.isFinite(mappedStarted) && !(Date.parse(record.startedAt) > mappedStarted)) continue;
+      if (this.isSessionAlive(record.tmuxSession)) return { session: record.tmuxSession, rebound: true };
+    }
+    return { session: mapped, rebound: false };
+  }
+
+  /**
+   * Apply a new session cap to this running manager. The manager holds its own copy of the session
+   * settings, so a config write alone left the spawn cap and the absolute cap (three times the cap)
+   * on the old number until a restart. Throws on a value that is not a whole number in range.
+   */
+  setMaxSessions(n: number): void {
+    if (!isValidSessionCap(n)) throw new RangeError(`maxSessions must be a whole number from ${SESSION_CAP_MIN} to ${SESSION_CAP_MAX}`);
+    this.config.maxSessions = n;
+  }
+
+  /** The session cap this manager enforces right now. */
+  getMaxSessions(): number {
+    return this.config.maxSessions;
   }
 
   async spawnSession(options: Parameters<SessionManager['spawnSessionInternal']>[0]): Promise<Session> {
