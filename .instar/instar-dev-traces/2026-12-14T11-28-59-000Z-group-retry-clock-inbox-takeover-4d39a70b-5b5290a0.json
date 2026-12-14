@@ -1,0 +1,30 @@
+{
+  "version": 2,
+  "slug": "group-retry-clock-inbox-takeover-4d39a70b",
+  "sessionId": "7a4d8ecb-d222-4638-87a6-a24ea896db53",
+  "timestamp": "2026-12-14T11:28:59.000Z",
+  "artifactPath": "upgrades/side-effects/group-retry-clock-inbox-takeover-4d39a70b.md",
+  "sideEffectsPath": "upgrades/side-effects/group-retry-clock-inbox-takeover-4d39a70b.md",
+  "artifactSha256": "6c541af1f5355197cf4767b24375963faffad8eee5e08915415a902b57b2a4bc",
+  "coveredFiles": [
+    "scripts/blocking-decision-surfaces-baseline.json",
+    "src/messaging/MessageStore.ts",
+    "src/templates/scripts/instar-shadow-restore.mjs",
+    "tests/helpers/clockedOriginWorker.ts",
+    "tests/helpers/telegramLateCapacity.ts",
+    "tests/helpers/telegramOriginStore.ts",
+    "tests/unit/message-store-bounded-inbox.test.ts",
+    "tests/unit/shadow-restore-helper.test.ts",
+    "tests/unit/telegram-origin/adapter-authored-format.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Three reviewed changes on 4d39a70b that share no path, each retaining its own record and review.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "the inbox read only stops earlier; the restore helper restores once per agent under its lock and this change only narrows lock takeover; the test clock runs in tests only."
+  }
+}

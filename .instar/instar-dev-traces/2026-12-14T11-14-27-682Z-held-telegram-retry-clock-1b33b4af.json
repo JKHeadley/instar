@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "held-telegram-retry-clock",
+  "sessionId": "8ecbe181-3f5d-4b9d-9c48-022fab94b09e",
+  "timestamp": "2026-12-14T11:14:27.682Z",
+  "artifactPath": "upgrades/side-effects/held-telegram-retry-clock.md",
+  "artifactSha256": "2f59b78c6305675573b6784f5a9b2b87f80961d0bc3f3bd1ab468ad4a73432d2",
+  "coveredFiles": [
+    "tests/helpers/clockedOriginWorker.ts",
+    "tests/helpers/telegramLateCapacity.ts",
+    "tests/helpers/telegramOriginStore.ts",
+    "tests/unit/telegram-origin/adapter-authored-format.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "This reversible test improvement checks a persisted retry deadline with a fixture clock. No shipped behavior changes.",
+  "eli16Path": "docs/specs/held-telegram-retry-clock.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/held-telegram-retry-clock.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Only an existing bounded test poll repeats. Its ten-second monotonic budget and enclosing test timeout remain active."
+  }
+}

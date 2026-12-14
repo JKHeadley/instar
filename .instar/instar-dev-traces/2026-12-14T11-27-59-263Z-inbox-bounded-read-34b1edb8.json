@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "inbox-bounded-read",
+  "sessionId": "84da7f2f-8a29-4be5-ba1e-a671c679ac01",
+  "timestamp": "2026-12-14T11:27:59.263Z",
+  "artifactPath": "upgrades/side-effects/inbox-bounded-read.md",
+  "artifactSha256": "34b1edb81805ed4349aefc37484fb840961e73912081e8b93a7d18db8103b31b",
+  "coveredFiles": [
+    "src/messaging/MessageStore.ts",
+    "tests/unit/message-store-bounded-inbox.test.ts",
+    "upgrades/next/inbox-bounded-read.md",
+    "upgrades/side-effects/inbox-bounded-read.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A limited inbox query reads store files newest first and stops once its page is settled; same page as a full read, one stated clock-skew difference",
+  "sideEffectsPath": "upgrades/side-effects/inbox-bounded-read.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "eli16Path": "upgrades/next/inbox-bounded-read.md"
+}

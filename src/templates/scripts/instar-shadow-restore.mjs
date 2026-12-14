@@ -21,6 +21,8 @@ import { fileURLToPath } from 'node:url';
 const RUN_BUDGET_MS = 6 * 60 * 1000;
 /** A lock (or staging folder) older than this is from a run that died or was killed; it is well past RUN_BUDGET_MS. */
 const LOCK_STALE_MS = 15 * 60 * 1000;
+/** A takeover folder older than this was left by a run killed mid-takeover (a takeover takes milliseconds). */
+const TAKEOVER_STALE_MS = 60 * 1000;
 const startedAt = Date.now();
 
 const VERSION_RE = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
@@ -74,24 +76,58 @@ function takeLock(shadow) {
     try {
       if (tryCreate()) return true;
       if (attempt === 2) return false;
-      // Judge staleness on ONE snapshot of the lock, and take it over only if what we moved is that snapshot.
-      let snap, st;
-      try { snap = fs.readFileSync(lock, 'utf-8'); st = fs.statSync(lock); } catch (err) { if (err && err.code === 'ENOENT') continue; return false; }
-      if (Date.now() - st.mtimeMs < LOCK_STALE_MS && holderAlive(snap)) return false;
-      const aside = `${lock}.stale-${process.pid}`;
-      try { fs.renameSync(lock, aside); } catch { continue; }
-      let moved = null;
-      try { moved = fs.readFileSync(aside, 'utf-8'); } catch { /* vanished: treat as not ours */ }
-      if (moved !== snap) {
-        // We moved another contender's fresh lock: put it back (EEXIST if a third run already holds one), and yield.
-        try { fs.linkSync(aside, lock); } catch { /* someone holds it */ }
+      // Only one contender at a time judges and removes a stale lock. Without this, two contenders that read
+      // the same dead lock could interleave: the slower one moves the winner's fresh lock aside, and while it
+      // puts it back a third contender creates its own, so two restores install at once.
+      if (!enterTakeover(lock)) return false;
+      try {
+        // Judge staleness on ONE snapshot of the lock, and take it over only if what we moved is that snapshot.
+        let snap, st;
+        try { snap = fs.readFileSync(lock, 'utf-8'); st = fs.statSync(lock); } catch (err) { if (err && err.code === 'ENOENT') continue; return false; }
+        if (Date.now() - st.mtimeMs < LOCK_STALE_MS && holderAlive(snap)) return false;
+        const aside = `${lock}.stale-${process.pid}`;
+        try { fs.renameSync(lock, aside); } catch { continue; }
+        let moved = null;
+        try { moved = fs.readFileSync(aside, 'utf-8'); } catch { /* vanished: treat as not ours */ }
+        if (moved !== snap) {
+          // The holder released and a new run took the lock between our read and our move: put it back
+          // (EEXIST if a third run already holds one), and yield.
+          try { fs.linkSync(aside, lock); } catch { /* someone holds it */ }
+          try { fs.unlinkSync(aside); } catch { /* our renamed copy */ }
+          return false;
+        }
         try { fs.unlinkSync(aside); } catch { /* our renamed copy */ }
-        return false;
+      } finally {
+        leaveTakeover(lock);
       }
-      try { fs.unlinkSync(aside); } catch { /* our renamed copy */ }
     } catch { return false; }
   }
   return false;
+}
+
+/**
+ * The takeover folder: an exclusive mkdir, so it works on volumes without hard links too. A contender that
+ * finds it held yields ("another restore is running"); the holder is about to take the lock. A folder older
+ * than TAKEOVER_STALE_MS was left by a run killed mid-takeover and is removed once, then the mkdir is retried.
+ */
+function enterTakeover(lock) {
+  const dir = `${lock}.takeover`;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    // Any error other than "already held" propagates to takeLock, which refuses (exit 3) and changes nothing.
+    try { fs.mkdirSync(dir, { mode: 0o700 }); return true; } catch (err) { if (!err || err.code !== 'EEXIST') throw err; }
+    if (attempt === 1) return false;
+    let st;
+    try { st = fs.statSync(dir); } catch (err) { if (err && err.code === 'ENOENT') continue; throw err; }
+    if (Date.now() - st.mtimeMs < TAKEOVER_STALE_MS) return false;
+    // ENOENT: another contender removed the leftover folder first; the mkdir below decides who enters.
+    try { fs.rmdirSync(dir); } catch (err) { if (!err || err.code !== 'ENOENT') throw err; }
+  }
+  return false;
+}
+
+function leaveTakeover(lock) {
+  // ENOENT only: the folder is ours, so any other error is real and reaches takeLock's refusal.
+  try { fs.rmdirSync(`${lock}.takeover`); } catch (err) { if (!err || err.code !== 'ENOENT') throw err; }
 }
 
 /** Whether the process named in a lock file is still running (a killed run's lock is stale at once). */
