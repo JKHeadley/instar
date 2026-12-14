@@ -26,6 +26,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 import type { MigratorConfig } from './PostUpdateMigrator.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import { SafeFsExecutor } from './SafeFsExecutor.js';
+import { guardedSwap } from './shadowSwapLock.js';
 import { withSyncOp } from './InFlightSyncOpMarker.js';
 import { isHostRestricted, POLICY_CAPABILITY } from '../threadline/MachineLocalPairingPolicy.js';
 import { BOOT_PAIRING_POLICY_HOLD_MARKER } from './bootPairingPolicyHold.js';
@@ -786,7 +787,9 @@ export class UpdateChecker {
         console.error('[UpdateChecker] Holding shadow-install.previous: this machine\'s pairing policy is in force and that build does not carry it; only a capability-carrying candidate may fill the empty slot');
         return true;
       }
-      fs.renameSync(previousDir, shadowDir);
+      // Every rename of the active install runs under the swap lock and bumps the swap
+      // generation, so a held-copy pass can tell the install was switched (held-in-service-copy.md).
+      guardedSwap(this.stateDir, () => fs.renameSync(previousDir, shadowDir));
       return false;
     }
     // A leftover is retired only directly before promotion, once a validated candidate is ready
@@ -803,18 +806,22 @@ export class UpdateChecker {
   private promoteCandidate(candidateDir: string, besideHeldPrevious = false): void {
     const shadowDir = path.join(this.stateDir, 'shadow-install');
     const previousDir = path.join(this.stateDir, 'shadow-install.previous');
-    if (besideHeldPrevious && !fs.existsSync(shadowDir)) {
-      fs.renameSync(candidateDir, shadowDir);
-      return;
-    }
-    if (fs.existsSync(previousDir)) throw new Error('Previous install backup still exists; refusing to overwrite it');
-    if (fs.existsSync(shadowDir)) fs.renameSync(shadowDir, previousDir);
-    try {
-      fs.renameSync(candidateDir, shadowDir);
-    } catch (promotionError) {
-      if (fs.existsSync(previousDir)) fs.renameSync(previousDir, shadowDir);
-      throw promotionError;
-    }
+    // Under the swap lock with a generation bump (held-in-service-copy.md): a held-copy pass never
+    // publishes or retires across this switch.
+    guardedSwap(this.stateDir, () => {
+      if (besideHeldPrevious && !fs.existsSync(shadowDir)) {
+        fs.renameSync(candidateDir, shadowDir);
+        return;
+      }
+      if (fs.existsSync(previousDir)) throw new Error('Previous install backup still exists; refusing to overwrite it');
+      if (fs.existsSync(shadowDir)) fs.renameSync(shadowDir, previousDir);
+      try {
+        fs.renameSync(candidateDir, shadowDir);
+      } catch (promotionError) {
+        if (fs.existsSync(previousDir)) fs.renameSync(previousDir, shadowDir);
+        throw promotionError;
+      }
+    });
   }
 
   /** The installed boot wrapper must know how to restore the backup before we create a rename gap. */
@@ -937,18 +944,21 @@ export class UpdateChecker {
         } else {
           // Active install aside first: if this stops between the two renames, startup recovery restores the
           // previous install (the target) into the empty active path.
-          fs.renameSync(shadowDir, candidateDir);
-          try {
-            fs.renameSync(previousDir, shadowDir);
-          } catch (swapError) {
+          // Under the swap lock with a generation bump (held-in-service-copy.md).
+          guardedSwap(this.stateDir, () => {
+            fs.renameSync(shadowDir, candidateDir);
             try {
-              fs.renameSync(candidateDir, shadowDir);
-            } catch (backError) {
-              keepCandidate = true;
-              throw new Error(`restoring the local copy failed (${swapError instanceof Error ? swapError.message : String(swapError)}), and moving the current install back also failed (${backError instanceof Error ? backError.message : String(backError)}); the current install is kept at ${path.basename(candidateDir)}`);
+              fs.renameSync(previousDir, shadowDir);
+            } catch (swapError) {
+              try {
+                fs.renameSync(candidateDir, shadowDir);
+              } catch (backError) {
+                keepCandidate = true;
+                throw new Error(`restoring the local copy failed (${swapError instanceof Error ? swapError.message : String(swapError)}), and moving the current install back also failed (${backError instanceof Error ? backError.message : String(backError)}); the current install is kept at ${path.basename(candidateDir)}`);
+              }
+              throw swapError;
             }
-            throw swapError;
-          }
+          });
           // candidateDir now holds the version rolled back from; the finally block retires it.
         }
       } else {

@@ -60,6 +60,7 @@ const stampPromiseNotice = notificationStamper('src/server/routes.ts', 'promise-
 const stampProfileConfirmation = notificationStamper('src/server/routes.ts', 'profile-confirmation');
 import { mountNotificationRoutes } from './notificationRoutes.js';
 import { mountDiskStewardRoutes, type DiskStewardRouteDeps } from './diskStewardRoutes.js';
+import { mountHeldCopyRoutes, type HeldCopyRouteDeps } from './heldCopyRoutes.js';
 import { mountOwnedRepoRoutes, type OwnedRepoRouteDeps } from './ownedRepoRoutes.js';
 import { mountOwnerRecordRoutes, type OwnerRecordRouteDeps } from './ownerRecordRoutes.js';
 import { jobReportChoice } from '../messaging/notificationCategories.js';
@@ -2317,6 +2318,8 @@ export interface RouteContext {
   agentWorktreeReaper?: import('../monitoring/AgentWorktreeReaper.js').AgentWorktreeReaper | null;
   /** Disk Steward (docs/specs/disk-steward.md); null when turned off. Read lazily. */
   diskSteward?: (() => DiskStewardRouteDeps | null) | null;
+  /** docs/specs/held-in-service-copy.md: GET /updates/held-copy (503 while off). */
+  heldCopy?: (() => HeldCopyRouteDeps | null) | null;
   ownedRepos?: (() => OwnedRepoRouteDeps | null) | null;
   projectMomentumUnion?: (() => import('../core/ProjectMomentumUnion.js').MomentumUnionRead) | null;
   projectMomentumWaitCheck?: import('../core/MomentumWaitCheckService.js').MomentumWaitCheckService | null;
@@ -3545,6 +3548,7 @@ export function createRoutes(ctx: RouteContext): Router {
   });
   mountNotificationRoutes(router, ctx, headers => lifelineIngressGuard.evaluate(headers as import('node:http').IncomingHttpHeaders, 'telegram-forward').verified);
   mountDiskStewardRoutes(router, () => ctx.diskSteward?.() ?? null);
+  mountHeldCopyRoutes(router, () => ctx.heldCopy?.() ?? null);
   mountOwnedRepoRoutes(router, () => ctx.ownedRepos?.() ?? null);
   // docs/specs/user-intent-alignment.md: read-only request ledger routes (503 while the feature is off).
   mountIntentAlignmentRoutes(router, getIntentAlignmentRuntime);

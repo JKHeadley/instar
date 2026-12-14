@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "slug": "held-in-service-copy",
+  "sessionId": "2f5ae440-053c-43dd-aeab-542e5c61a0cc",
+  "timestamp": "2026-12-14T17:43:26.458Z",
+  "artifactPath": "upgrades/side-effects/held-in-service-copy.md",
+  "artifactSha256": "0fa28dcf55507dfe435d916b11fd95fa430a1471e03d592cb99c1abee9044ed0",
+  "specPath": "docs/specs/held-in-service-copy.md",
+  "coveredFiles": [
+    "docs/specs/held-in-service-copy.eli16.md",
+    "docs/specs/held-in-service-copy.md",
+    "src/commands/server.ts",
+    "src/core/HeldInServiceCopy.ts",
+    "src/core/UpdateChecker.ts",
+    "src/core/boundedRead.ts",
+    "src/core/heldInServiceCopyWiring.ts",
+    "src/core/shadowSwapLock.ts",
+    "src/data/awareness/held-in-service-copy.md",
+    "src/server/AgentServer.ts",
+    "src/server/heldCopyRoutes.ts",
+    "src/server/routes.ts",
+    "src/testing/selfActionRegistry.ts",
+    "tests/e2e/held-in-service-copy-lifecycle.test.ts",
+    "tests/integration/held-copy-routes.test.ts",
+    "tests/unit/held-in-service-copy.test.ts",
+    "upgrades/next/held-in-service-copy.md",
+    "upgrades/side-effects/held-in-service-copy.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "A new background step keeps one verified copy of the running build per machine, bounded to three copy attempts per build, and adds a short lock around the three update switches; it removes only folders it made and recorded, so it gets the full spec, a non-author read and all three test tiers.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/self-action-convergence.test.ts",
+      "howCaught": "The whole-install copy is registered as held-in-service-copy-attempt; its model calls the production decision heldCopyAttemptDue/heldCopyAttemptSpent with the record in durable state, recorded before the copy, and under a copy that always fails late with a restart every hour it settles at 3 attempts per build, horizon-independent and across reconstruction; a new build or re-install gets a fresh budget."
+    }
+  }
+}

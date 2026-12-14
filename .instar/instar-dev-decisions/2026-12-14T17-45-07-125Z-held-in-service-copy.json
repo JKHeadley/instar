@@ -1,0 +1,197 @@
+{
+  "ts": "2026-12-14T17:45:07.125Z",
+  "slug": "held-in-service-copy",
+  "headCommit": "6dbe71fdd61d8b39a188b6e0898480431cdb7b0c",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": false,
+  "files": 11,
+  "loc": 1291,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/HeldInServiceCopy.ts",
+      "src/core/UpdateChecker.ts",
+      "src/core/boundedRead.ts",
+      "src/core/heldInServiceCopyWiring.ts",
+      "src/core/shadowSwapLock.ts",
+      "src/data/awareness/held-in-service-copy.md",
+      "src/server/AgentServer.ts",
+      "src/server/heldCopyRoutes.ts",
+      "src/server/routes.ts",
+      "src/testing/selfActionRegistry.ts"
+    ],
+    "addedLines": 1267,
+    "deletedLines": 24
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/self-action-convergence.test.ts",
+      "howCaught": "The whole-install copy is registered as held-in-service-copy-attempt; its model calls the production decision heldCopyAttemptDue/heldCopyAttemptSpent with the record in durable state, recorded before the copy, and under a copy that always fails late with a restart every hour it settles at 3 attempts per build, horizon-independent and across reconstruction; a new build or re-install gets a fresh budget."
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A new background step keeps one verified copy of the running build per machine, bounded to three copy attempts per build, and adds a short lock around the three update switches; it removes only folders it made and recorded, so it gets the full spec, a non-author read and all three test tiers.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-14T17-43-26-458Z-held-in-service-copy-0a5347ca.json",
+      "hash": "bef41bf3a7f76c6976fc0392eafe7772421e12e5",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/held-in-service-copy.md",
+      "hash": "2e7ad96d3c2104bf8ca3f95fd799644f309c52e7",
+      "stagedHash": "2e7ad96d3c2104bf8ca3f95fd799644f309c52e7"
+    },
+    "spec": {
+      "path": "docs/specs/held-in-service-copy.md",
+      "hash": "72030cc9a31c34a558bbee4d58e7646b09a43bab",
+      "stagedHash": "72030cc9a31c34a558bbee4d58e7646b09a43bab",
+      "staged": true,
+      "convergenceReport": null
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 1034
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 939
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 311
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 483
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 169
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 745
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 523
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 341
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 433
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 45
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 51
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 628
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 9,
+        "deleted": 1,
+        "baseBlob": "592a91cc7cd800a1719f8d1e7154afb4eccacca0",
+        "stagedBlob": "017d16e9c9aa188723e255171a811b3c47422f67"
+      },
+      {
+        "path": "src/core/HeldInServiceCopy.ts",
+        "added": 796,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "220113afb6b24d62bbf998baeeb45c882c29cf46"
+      },
+      {
+        "path": "src/core/UpdateChecker.ts",
+        "added": 33,
+        "deleted": 23,
+        "baseBlob": "6c32c578398fc5ed7ce841e2685461aac540da1c",
+        "stagedBlob": "891459ce06a77ef56b00dc428563d349e9c22f13"
+      },
+      {
+        "path": "src/core/boundedRead.ts",
+        "added": 77,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "ff646ad92e84ba4b95fcebd3dfa4b56dfafbcf5b"
+      },
+      {
+        "path": "src/core/heldInServiceCopyWiring.ts",
+        "added": 32,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "55be8757d907ffa43d691090b6db1215cdb2a6bf"
+      },
+      {
+        "path": "src/core/shadowSwapLock.ts",
+        "added": 245,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "a77398bfbd3fb6fa9841cd47fa31a4bd897c5af6"
+      },
+      {
+        "path": "src/data/awareness/held-in-service-copy.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "b3cce30401d6e2fe10fdb7fdd8736a550dee1f8d"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "c0ec10fb43c8b8151ca6d3bd2032f70edcbe2588",
+        "stagedBlob": "82f2346a0b7e74b24d4443073e58f5130b7121fd"
+      },
+      {
+        "path": "src/server/heldCopyRoutes.ts",
+        "added": 20,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "124a2dc90aec05c970e94b9f4fcf50fc0020f3a3"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "d496bcfa58dc0bfa818aed5c8d541a79579ce45e",
+        "stagedBlob": "9329caf409d754ffb00f49665d55922a82f51b59"
+      },
+      {
+        "path": "src/testing/selfActionRegistry.ts",
+        "added": 45,
+        "deleted": 0,
+        "baseBlob": "6785bc18ead35333d34924c21e74df2ecb97c20e",
+        "stagedBlob": "a03c908bfb53a693339d043a1815edeafbc1be4b"
+      }
+    ]
+  }
+}
