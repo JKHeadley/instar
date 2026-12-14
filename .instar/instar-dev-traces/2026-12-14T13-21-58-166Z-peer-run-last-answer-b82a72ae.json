@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "peer-run-last-answer",
+  "sessionId": "1f5c67b9-9627-4871-bc37-9be7b786df0a",
+  "timestamp": "2026-12-14T13:21:58.166Z",
+  "artifactPath": "upgrades/side-effects/peer-run-last-answer.md",
+  "artifactSha256": "8962a009d42c9340e5aede400b5ad6c14cfa5a6f3ba5db75fb0f2e81eb6ab385",
+  "coveredFiles": [
+    "docs/specs/peer-run-last-answer.eli16.md",
+    "src/localVerify/LocalVerifyService.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts",
+    "upgrades/next/peer-run-last-answer.md",
+    "upgrades/side-effects/peer-run-last-answer.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Display-only: five read-only fields on the coordinator's existing status rows for peer runs, from a poll answer it already receives; no decision reads them.",
+  "eli16Path": "docs/specs/peer-run-last-answer.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/peer-run-last-answer.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

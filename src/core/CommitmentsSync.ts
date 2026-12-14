@@ -28,6 +28,7 @@
  */
 
 import fs from 'node:fs';
+import { validatePeerBlock, withoutCommitmentDeadlines } from '../orders/orderModel.js';
 import path from 'node:path';
 
 import { redactForLiveTail } from './liveTailRedaction.js';
@@ -191,7 +192,15 @@ function serveRecord(c: Commitment, ownMachineId: string): ReplicatedCommitment 
 // well-formed.)
 const OWNER_VALUES = new Set(['agent', 'user']);
 const BLOCKED_ON_VALUES = new Set(['none', 'external', 'user-input', 'user-authorization']);
+function clampReplicatedOrder(row: ReplicatedCommitment, nowMs: number): ReplicatedCommitment {
+  if (row.order === undefined) return row;
+  const checked = validatePeerBlock(row.order, nowMs);
+  if (checked.ok) return { ...row, order: checked.value };
+  return withoutCommitmentDeadlines({ ...row, order: undefined });
+}
+
 export function clampReplicatedRow(row: ReplicatedCommitment): ReplicatedCommitment {
+  row = clampReplicatedOrder(row, Date.now());
   const owner = OWNER_VALUES.has(((row as { owner?: string }).owner ?? '')) ? row.owner : 'agent';
   const blockedOn = BLOCKED_ON_VALUES.has(((row as { blockedOn?: string }).blockedOn ?? ''))
     ? row.blockedOn
@@ -475,7 +484,7 @@ export function mergeCommitmentViews(deps: MergeDeps): MergedCommitmentRow[] {
     const staleness = Math.max(0, nowMs - new Date(rep.receivedAt).getTime());
     for (const c of rep.records) {
       rows.push({
-        ...c,
+        ...clampReplicatedOrder(c, nowMs),
         viewSource: 'replica',
         stalenessMs: staleness,
         replicaOwnerMachineId: rep.ownerMachineId,

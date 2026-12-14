@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-stuck-paste-and-three-after-4705",
+  "sessionId": "7a4d8ecb-d222-4638-87a6-a24ea896db53",
+  "timestamp": "2026-12-14T13:56:51.000Z",
+  "artifactPath": "upgrades/side-effects/group-stuck-paste-and-three-after-4705.md",
+  "sideEffectsPath": "upgrades/side-effects/group-stuck-paste-and-three-after-4705.md",
+  "artifactSha256": "452105e57ee127eb98ac9f2f85ada7bb9d2ef5b12ceb68f0f1eb7d145c4e174a",
+  "coveredFiles": [
+    "src/core/CommitmentsSync.ts",
+    "src/core/SessionManager.ts",
+    "src/core/stuckPaste.ts",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/monitoring/lateNoticeCore.ts",
+    "src/orders/orderModel.ts",
+    "src/server/mobileOpsRoutes.ts",
+    "src/server/routes.ts",
+    "tests/e2e/orders-come-back-alive.test.ts",
+    "tests/integration/orders-routes.test.ts",
+    "tests/unit/CommitmentsSync.test.ts",
+    "tests/unit/late-notice-core.test.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts",
+    "tests/unit/stuck-paste-retry.test.ts",
+    "tests/unit/whole-src-scan-tests-ratchet.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Reviewed changes on main after group 49b lands, no two sharing a file, each retaining its own record and review.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "the stuck-paste retry is bounded to a paste seen stuck and never into a dialog; the rest change a test rule, add display fields or keep unconfirmed orders out of overdue counts."
+  }
+}

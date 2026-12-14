@@ -123,6 +123,33 @@ describe('Orders come back E2E lifecycle (feature is alive)', () => {
     }
   });
 
+  it('keeps a past-dated proposal visible without projecting an actionable deadline', async () => {
+    const svc = new OrderService({ store: new OrderStore(tracker), selfMachineId: () => 'local', leaseHolder: () => 'local', conversationKnown: () => true });
+    const dueAt = new Date(Date.now() - 60 * 60_000).toISOString();
+    const proposal = await svc.create(
+      { assignee: 'telegram:22', softDeadlineAt: dueAt, expectedResult: 'review the draft', kind: 'routine', retryId: 'e2e-proposal' },
+      { session: 'echo-cos', conversationKey: 'telegram:11', verified: true },
+      { unconfirmed: true, sourceMessageId: 'e2e-handoff' },
+    );
+    const server = await bootServer();
+    try {
+      const app = server.getApp();
+      const orders = await request(app).get('/orders?issuer=telegram:11&state=unconfirmed').set(auth());
+      expect(orders.status).toBe(200);
+      expect(orders.body.orders).toContainEqual(expect.objectContaining({ orderId: proposal.block.orderId, dueAt }));
+      const list = await request(app).get('/commitments?status=active&scope=mesh').set(auth());
+      expect(list.status).toBe(200);
+      const row = list.body.commitments.find((c: { order?: { orderId: string } }) => c.order?.orderId === proposal.block.orderId);
+      expect(row.order.dueAt).toBe(dueAt);
+      expect(row.softDeadlineAt).toBeUndefined();
+      const dismissed = await request(app).post(`/orders/${proposal.block.orderId}/dismiss`)
+        .set(auth()).set('X-Instar-Session', 'echo-cos').send({ reason: 'retire the fixture' });
+      expect(dismissed.status).toBe(200);
+    } finally {
+      await server.stop();
+    }
+  });
+
   it('a past-due order produces one morning list and one start request; a restart the same day sends neither again', async () => {
     // A verified issuer is a memory-token caller; seed its order through the same store the route uses.
     const svc = new OrderService({ store: new OrderStore(tracker), selfMachineId: () => 'local', leaseHolder: () => 'local', conversationKnown: () => true });

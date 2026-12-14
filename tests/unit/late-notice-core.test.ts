@@ -23,12 +23,36 @@ import {
   type LateRow,
 } from '../../src/monitoring/lateNoticeCore.js';
 import { detectPromisedTime } from '../../src/monitoring/promisedUpdateDetector.js';
+import type { OrderBlock } from '../../src/orders/orderModel.js';
 
 const SELF = 'm_self';
 const NOW = Date.parse('2026-11-17T22:00:00.000Z'); // 14:00 PT
 const NOON_PT = '2026-11-17T20:00:00.000Z'; // passed 2h ago
 const SOON = '2026-11-17T22:20:00.000Z'; // 20 min ahead
 const EPOCH = Date.parse('2026-11-17T21:00:00.000Z');
+
+it('keeps a captured proposal out of generic late notices and deadline nudges', () => {
+  const order: OrderBlock = {
+    orderId: 'ord_fixture',
+    issuer: { conversationKey: 'telegram:101', verified: true },
+    assignee: { conversationKey: 'telegram:202' },
+    expectedResult: 'bench refreshed',
+    kind: 'routine',
+    dueAt: NOON_PT,
+    createdAt: '2026-11-17T01:51:59.890Z',
+    unconfirmed: true,
+    history: [],
+  };
+  const late = row({ order });
+  expect(isLateNoticeDue({ commitment: late, nowMs: NOW, epochMs: EPOCH }).due).toBe(false);
+  expect(isDueSoonNudgeDue({ commitment: row({ order, softDeadlineAt: SOON }), nowMs: NOW }).due).toBe(false);
+
+  const confirmed = row({ order: { ...order, history: [{
+    eventId: 'confirm-fixture', kind: 'confirm', at: NOON_PT, originMachineId: SELF,
+    actor: { conversationKey: 'telegram:101', verified: true },
+  }] } });
+  expect(isLateNoticeDue({ commitment: confirmed, nowMs: NOW, epochMs: EPOCH }).due).toBe(true);
+});
 
 function row(over: Partial<LateRow> = {}): LateRow {
   return {
