@@ -1601,9 +1601,7 @@ function rejectIfInsideSession(action: string, targetDir?: string): boolean {
 
   console.error(pc.red(decision.message ?? `Cannot '${action}' from inside a session.`));
   if (decision.detail) console.error(pc.dim(decision.detail));
-  if (decision.supervisorHint) {
-    console.error(pc.dim(`If you need to bounce this agent, use the supervisor: ${decision.supervisorHint}`));
-  }
+  if (decision.next) console.error(pc.dim(decision.next));
   return true;
 }
 

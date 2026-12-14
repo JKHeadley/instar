@@ -3733,8 +3733,16 @@ export function wireTelegramRouting(
     const storedTopicName = telegram.getTopicName(topicId) || undefined;
     const pipeline = messageToPipeline(msg, storedTopicName);
 
-    // Route message to corresponding session
-    const targetSession = telegram.getSessionForTopic(topicId);
+    // Route message to corresponding session. One session per topic: when the registered session
+    // is missing or dead and a live session already serves this topic under another name, the
+    // message goes to that one instead of a second session starting. The registry is left as it
+    // is: the session pool below may still own this topic elsewhere, and swaps write it themselves.
+    const registeredSession = telegram.getSessionForTopic(topicId);
+    const topicRoute = sessionManager.routeTargetForTopic?.(topicId, registeredSession) ?? { session: registeredSession, rebound: false };
+    const targetSession = topicRoute.session;
+    if (topicRoute.rebound && targetSession) {
+      console.warn(`[telegram→session] ${topicRef(topicId)} already has a live session under another name (${targetSession}); routing to it instead of starting a second one`);
+    }
 
     // ── Multi-Machine Session Pool (§L4): route through the pool when active ──
     // When the rollout stage is past 'dark', consult the SessionRouter: it may
@@ -4285,9 +4293,12 @@ export function wireTelegramRouting(
     const senderFirstName = sender?.firstName ?? 'User';
     const senderUserId = typeof sender?.userId === 'number' ? sender.userId : Number(sender?.userId ?? 0) || 0;
     const resolvedUser = senderUserId && userManager ? userManager.resolveFromTelegramUserId(senderUserId) : null;
-    const targetSession = telegram.getSessionForTopic(topicId);
     const verifiedTopicName = telegram.getTopicName(topicId);
     const topicName = verifiedTopicName || `topic-${topicId}`; // unique internal spawn key
+    // One session per topic (same rule as the live inbound path above).
+    const drainRegistered = telegram.getSessionForTopic(topicId);
+    const drainRoute = sessionManager.routeTargetForTopic?.(topicId, drainRegistered) ?? { session: drainRegistered, rebound: false };
+    const targetSession = drainRoute.session;
 
     if (targetSession && sessionManager.isSessionAlive(targetSession)) {
       // Direct inject: receipt FIRST (the §3.4 handover point), stop re-check,
@@ -37430,6 +37441,8 @@ export async function startServer(options: StartOptions): Promise<void> {
               // A mapping left behind by a reaped/crashed session must not
               // refuse the spawn (2026-10-14: the 2.0 desk topic).
               isSessionAlive: (tmux) => sessionManager.isSessionAlive(tmux),
+              // One session per topic: a live session under any name refuses a second start.
+              liveSessionForTopic: (topicId) => sessionManager.liveSessionForTopic(topicId)?.tmuxSession ?? null,
               spawn: (topicId, name) => spawnSessionForTopic(
                 sessionManager, telegram!, name, topicId,
                 undefined, undefined, undefined, undefined, undefined,
