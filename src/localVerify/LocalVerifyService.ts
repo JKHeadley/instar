@@ -78,7 +78,7 @@ import { readProgress } from './unhandledErrorsReporter.js';
 import { DURATIONS_MAX_BYTES } from './shardPlan.js';
 import { requestDigest, signPeerResult, verifyPeerResult, type PeerResultRefusal } from './peerResultSignature.js';
 import { SIGNED_IMPORT_PROOF_COMPACT_AT_BYTES, SignedImportProofStore, buildSignedImportProof, qualifySignedImport, type SignedImportVerdict } from './signedImportProof.js';
-import { holdingDecision, matchingLocalMainReceipt, keptHolding, noteDuration, refreshAgeMs, noteLocallyVerified, olderClock, peerMainRoutingAllowed, peersGreenOn, readPeerTrust, rememberPeerGreen, resetHoldingState, validMainCreditReceipt, writePeerTrust, type MainCreditReceipt, type PeerTrustState } from './peerTrust.js';
+import { PEER_TRUST_LIMITS, holdingDecision, matchingLocalMainReceipt, keptHolding, noteDuration, refreshAgeMs, noteLocallyVerified, olderClock, peerMainRoutingAllowed, peersGreenOn, readPeerTrust, rememberPeerGreen, resetHoldingState, validMainCreditReceipt, writePeerTrust, type MainCreditReceipt, type PeerTrustState } from './peerTrust.js';
 import type { MachineKeyLookup, MachineSignature, MachineSigner } from '../core/AppRecordSignatures.js';
 import type { MainRunEnd, MainRunObserver, MainRunStart } from './mainRunObserver.js';
 import { attemptRef, ATTEMPT_REF_RE, retireExclusion, treeVerdict } from './staleRunRetire.js';
@@ -10927,6 +10927,46 @@ export class LocalVerifyService {
     if (!this.cfg.peerOnly && this.mainObs.head) this.enqueueMain(this.mainObs.head, 'rerun');
   }
 
+  /**
+   * Which restore check failed first, in the order of the refusal condition in
+   * restoreEqualTreeRetryHistory (ledger B16). Recording only: it never decides. The local main
+   * receipt check is split into its own parts so an install's new verifier version and the 2.5 h
+   * receipt age can be told apart.
+   */
+  private retryHistoryRestoreFailure(history: FlakyHistory, trust: PeerTrustState,
+    lease: { holds: boolean; epoch: number | null; holder: string | null; unreadable?: true }, decidedAt: number): { failed: string; receiptAgeMs?: number } {
+    const state = history.equalTreeRetryHistory;
+    const anchor = trust.anchor;
+    const me = this.cfg.machineId;
+    if (!state?.known) return { failed: 'history-not-known' };
+    if (!state.cleanMain) return { failed: 'history-no-clean-main' };
+    if (!state.anchor?.fullEvidence) return { failed: 'history-anchor-not-full' };
+    if (!anchor?.fullEvidence) return { failed: 'trust-anchor-not-full' };
+    if (!trust.holding) return { failed: 'trust-no-holding' };
+    if (!lease.holds) return { failed: 'lease-not-held' };
+    if (holdingDecision(state.holding, lease, me) !== 'keep') return { failed: 'history-holding-changed' };
+    if (holdingDecision(trust.holding, lease, me) !== 'keep') return { failed: 'trust-holding-changed' };
+    if (anchor.machineId !== me) return { failed: 'receipt-machine' };
+    if (anchor.verifierVersion !== this.cfg.verifierVersion) return { failed: 'receipt-verifier-version' };
+    if (anchor.policyHash !== this.policyHash) return { failed: 'receipt-policy' };
+    if (anchor.nodeVersion !== this.cfg.nodeVersion) return { failed: 'receipt-node-version' };
+    const finishedAt = Date.parse(anchor.finishedAt);
+    const receiptAgeMs = decidedAt - finishedAt;
+    if (!Number.isFinite(finishedAt) || receiptAgeMs < 0) return { failed: 'receipt-time-invalid' };
+    if (receiptAgeMs >= PEER_TRUST_LIMITS.refreshCapMs) return { failed: 'receipt-age', receiptAgeMs };
+    if (state.anchor.head !== anchor.head || state.anchor.finishedAt !== anchor.finishedAt) return { failed: 'history-anchor-differs' };
+    if (state.anchor.machineId !== me) return { failed: 'history-machine' };
+    if (state.anchor.verifierVersion !== this.cfg.verifierVersion) return { failed: 'history-verifier-version' };
+    if (state.anchor.policyHash !== this.policyHash) return { failed: 'history-policy' };
+    if (state.anchor.nodeVersion !== this.cfg.nodeVersion) return { failed: 'history-node-version' };
+    if (history.greenMain?.origin !== 'local' || history.greenMain.headSha !== anchor.head
+      || history.greenMain.finishedAt !== anchor.finishedAt) return { failed: 'green-main-differs' };
+    if (!Number.isFinite(Date.parse(state.cleanMain.finishedAt)) || Date.parse(state.cleanMain.finishedAt) > Date.parse(anchor.finishedAt)
+      || !isValidSha(state.cleanMain.headSha)) return { failed: 'clean-main-invalid' };
+    if (history.greenMain.notClean.some((file) => !state.files.some((row) => row.file === file))) return { failed: 'not-clean-file-missing' };
+    return { failed: 'unidentified' };
+  }
+
   private restoreEqualTreeRetryHistory(): boolean {
     this.equalTreeRetryHistoryKnown = false;
     this.equalTreeRepeatRetryFiles.clear();
@@ -10941,12 +10981,14 @@ export class LocalVerifyService {
     const trust = this.trust();
     const anchor = trust.anchor;
     const lease = this.leaseState();
+    // One clock reading decides the receipt age and names the cause, so the two can never disagree.
+    const decidedAt = this.now();
     if (!state?.known || !state.cleanMain || !state.anchor?.fullEvidence || !anchor?.fullEvidence || !trust.holding
       || !lease.holds || holdingDecision(state.holding, lease, this.cfg.machineId) !== 'keep'
       || holdingDecision(trust.holding, lease, this.cfg.machineId) !== 'keep'
       || !matchingLocalMainReceipt(trust, { head: anchor.head, machineId: this.cfg.machineId,
         verifierVersion: this.cfg.verifierVersion, policyHash: this.policyHash,
-        nodeVersion: this.cfg.nodeVersion, now: this.now() }, lease)
+        nodeVersion: this.cfg.nodeVersion, now: decidedAt }, lease)
       || state.anchor?.head !== anchor.head || state.anchor.finishedAt !== anchor.finishedAt
       || state.anchor.machineId !== this.cfg.machineId || state.anchor.verifierVersion !== this.cfg.verifierVersion
       || state.anchor.policyHash !== this.policyHash || state.anchor.nodeVersion !== this.cfg.nodeVersion
@@ -10955,7 +10997,9 @@ export class LocalVerifyService {
       || !Number.isFinite(Date.parse(state.cleanMain.finishedAt)) || Date.parse(state.cleanMain.finishedAt) > Date.parse(anchor.finishedAt)
       || !isValidSha(state.cleanMain.headSha)
       || history.greenMain.notClean.some((file) => !state.files.some((row) => row.file === file))) {
-      this.audit({ event: 'equal-tree-retry-history-restore-refused', reason: 'receipt-or-identity-mismatch' });
+      // B16: name the first check that failed (recording only; the condition above decides).
+      this.audit({ event: 'equal-tree-retry-history-restore-refused', reason: 'receipt-or-identity-mismatch',
+        ...this.retryHistoryRestoreFailure(history, trust, lease, decidedAt) });
       return false;
     }
     const now = this.now();

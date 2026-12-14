@@ -1,0 +1,5 @@
+# Reports with a time in them are not orders (plain-language overview)
+
+When one of the agent's sessions hands work to another with a deadline, the server keeps a note so the deadline is not forgotten. It decided what counts as such an order very simply: any hand-over message containing "by" plus a time. But sessions also send reports that mention times, such as "I'll have it ready by 17:45" (a promise the sender makes) or "the Chief said this lands by 17:15" (someone else's deadline). Those were wrongly filed as orders the receiver owed, which cluttered the list of late work and hid the real items.
+
+Now three kinds of message are left alone: a message the sender marks as a report, a sentence where the sender promises something themselves, and a sentence quoting someone else's deadline that does not ask the receiver to do anything. A real request ("Please have it merged by tomorrow night") is still recorded as before. The message itself is always delivered; only the reminder note is affected.

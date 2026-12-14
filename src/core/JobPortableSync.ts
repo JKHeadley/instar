@@ -8,7 +8,7 @@ import { isPeerUrlAllowedForCredentials, type PeerEndpointKind } from '../server
 import { poolPeerFetch, type PoolPeerTarget, type RopeResultRecorder } from '../server/poolPeerFetch.js';
 import { validJobDependencyPath } from './JobDependency.js';
 import type { JobCoverageEntry } from './JobCoverage.js';
-import { portableRead, portableWrite, portableRemoveIfHash, portableQuarantineIfHash } from './JobPortableFs.js';
+import { portableRead, portableReadIfPresent, portableWrite, portableRemoveIfHash, portableQuarantineIfHash } from './JobPortableFs.js';
 import { featureEvidence } from '../monitoring/FeatureEvidenceLog.js';
 import { SafeFsExecutor } from './SafeFsExecutor.js';
 import {
@@ -368,7 +368,9 @@ export class JobPortableSync {
     if (fs.existsSync(existingManifest) && !prior) throw new Error('local-job-ownership-conflict');
     const ordered = [...bundle.files].sort((a, b) => Number(a.path === manifestPath) - Number(b.path === manifestPath));
     let pendingWritten = false;
-    const changed: Array<{ base: string; relative: string; hash: string; kind: 'created' | 'updated'; old: Buffer }> = [];
+    // `uncertain`: a forward write whose helper errored. It may have renamed the new bytes in before it was
+    // stopped (a 3 s kill under load), so it is restored if, and only if, the file now holds the new bytes.
+    const changed: Array<{ base: string; relative: string; hash: string; kind: 'created' | 'updated'; old: Buffer; uncertain?: true }> = [];
     const owned: Record<string, string> = {};
     const expected = Object.fromEntries(bundle.files.map(row => [row.path, row.sha256]));
     let latchWritten = false;
@@ -393,7 +395,15 @@ export class JobPortableSync {
         const base = isJob ? this.options.stateDir : this.options.projectDir;
         const relative = isJob ? row.path.slice('.instar/'.length) : row.path;
         const content = Buffer.from(row.content, 'base64');
-        const result = portableWrite(base, relative, content, prior?.owned?.[row.path]);
+        const before = portableReadIfPresent(base, relative);
+        let result: ReturnType<typeof portableWrite>;
+        try {
+          result = portableWrite(base, relative, content, prior?.owned?.[row.path]);
+        } catch (writeError) {
+          changed.push({ base, relative, hash: row.sha256, kind: before === null ? 'created' : 'updated',
+            old: before ?? Buffer.alloc(0), uncertain: true });
+          throw writeError;
+        }
         if (result.kind !== 'same') {
           changed.push({ base, relative, hash: row.sha256, kind: result.kind, old: result.old });
           owned[row.path] = row.sha256;
@@ -411,14 +421,27 @@ export class JobPortableSync {
     } catch (error) {
       let rollbackComplete = true;
       const rollbackFailures: string[] = [];
+      // Each helper call keeps its 3 s limit (it is synchronous inside the server), so a restore that loses to load
+      // is retried: up to RESTORE_ATTEMPTS per file, and no new attempt after RESTORE_BUDGET_MS. Every attempt
+      // re-checks the hash, so a file changed by someone else is never overwritten.
+      const restoreDeadline = performance.now() + RESTORE_BUDGET_MS;
       for (const row of changed.reverse()) {
-        try {
-          if (row.kind === 'created') portableRemoveIfHash(row.base, row.relative, row.hash);
-          else portableWrite(row.base, row.relative, row.old, row.hash);
-        } catch (rollbackError) {
-          // Changed after installation: preserve and withhold the job. Say why, so a failed restore is never silent.
+        let restored = false;
+        let lastError: unknown;
+        for (let attempt = 1; attempt <= RESTORE_ATTEMPTS && !restored; attempt++) {
+          try {
+            restoreChanged(row);
+            restored = true;
+          } catch (rollbackError) {
+            lastError = rollbackError;
+            if (performance.now() >= restoreDeadline) break;
+          }
+        }
+        if (!restored) {
+          // Changed after installation, or the helper never finished: preserve and withhold the job. Say why,
+          // so a failed restore is never silent.
           rollbackComplete = false;
-          rollbackFailures.push(`${row.relative}: ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`);
+          rollbackFailures.push(`${row.relative}: ${lastError instanceof Error ? lastError.message : String(lastError)}`);
         }
       }
       if (rollbackFailures.length > 0) console.warn(`[JobPortableSync] rollback of ${bundle.slug} left ${rollbackFailures.length} file(s) unrestored: ${rollbackFailures.join('; ').slice(0, 2000)}`);
@@ -435,4 +458,17 @@ export class JobPortableSync {
       throw error;
     }
   }
+}
+
+const RESTORE_ATTEMPTS = 3;
+const RESTORE_BUDGET_MS = 10_000;
+function restoreChanged(row: { base: string; relative: string; hash: string; kind: 'created' | 'updated'; old: Buffer; uncertain?: true }): void {
+  const current = row.uncertain || row.kind === 'created' ? portableReadIfPresent(row.base, row.relative) : undefined;
+  // Only bytes this install wrote are undone: absent, or anything other than the new bytes, is not ours.
+  if (row.uncertain && (current === null || createHash('sha256').update(current!).digest('hex') !== row.hash)) return;
+  if (row.kind === 'created') {
+    // Already gone, e.g. an earlier attempt unlinked it and was stopped before it replied: that is restored.
+    if (current === null) return;
+    portableRemoveIfHash(row.base, row.relative, row.hash);
+  } else portableWrite(row.base, row.relative, row.old, row.hash);
 }

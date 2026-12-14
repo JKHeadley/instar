@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "dark-gate-golden-by-path",
+  "sessionId": "1f5c67b9-9627-4871-bc37-9be7b786df0a",
+  "timestamp": "2026-12-14T01:07:02.630Z",
+  "artifactPath": "upgrades/side-effects/dark-gate-golden-by-path.md",
+  "artifactSha256": "69cefd0d1b18d5c00bfb07031e21e05bb51627716a58348a1f6c6324d9d19cca",
+  "coveredFiles": [
+    "tests/unit/lint-dev-agent-dark-gate.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tests only: the dark-gate golden check compares hand-authored dotted paths in source order and checks each attributed line holds enabled: false, instead of pinning line numbers that every insertion shifts; no lint, product or config change; one revert.",
+  "eli16Path": "docs/specs/dark-gate-golden-by-path.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/dark-gate-golden-by-path.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

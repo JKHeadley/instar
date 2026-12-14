@@ -49,6 +49,16 @@ export function portableCollect(root: string, dependencies: string[]): Array<{ p
 export function portableRead(root: string, relative: string): Buffer {
   return run('read', root, relative);
 }
+/** The file's bytes, or null when it (or a parent directory) does not exist. Any other refusal throws. */
+export function portableReadIfPresent(root: string, relative: string): Buffer | null {
+  try {
+    return run('read', root, relative);
+  } catch (error) {
+    // The helper reports a missing path as Python's FileNotFoundError ("[Errno 2] ..."); only that is absence.
+    if (error instanceof Error && /\[Errno 2\]/.test(error.message)) return null;
+    throw error;
+  }
+}
 export function portableWrite(root: string, relative: string, content: Buffer, expectedOld?: string): {
   kind: 'same' | 'created' | 'updated'; old: Buffer;
 } {

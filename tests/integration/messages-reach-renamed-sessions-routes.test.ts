@@ -93,12 +93,31 @@ describe('messages-reach-renamed-sessions routes', () => {
     expect(got.body.delivery?.resolvedSession ?? got.body.envelope?.delivery?.resolvedSession).toBe('echo-echo-machine-stewardship');
   });
 
+  it('refuses an unknown topic but queues a known topic without a current holder', async () => {
+    const post = (session: string) => send({
+      from: { agent: 'echo', session: 'test-script', machine: 'm1' },
+      to: { agent: 'echo', session, machine: 'local' },
+      type: 'info', priority: 'low', subject: 'Hello', body: 'B',
+    });
+    const missing = await post('echo-topic-999');
+    expect(missing.status).toBe(502);
+    expect(missing.body).toMatchObject({ delivered: false, phase: 'failed', failureReason: 'topic-not-held-here' });
+    sessions.push({ ...sessions[0], id: 'past', tmuxSession: 'echo-past', name: 'past', telegramTopicId: 998 });
+    try {
+      const pending = await post('echo-topic-998');
+      expect(pending.status).toBe(201);
+      expect((await store.get(pending.body.messageId))?.delivery).toMatchObject({ phase: 'received', holderPending: true });
+    } finally {
+      sessions.pop();
+    }
+  });
+
   it('an unknown role fails, and the proven sender session gets one notice', async () => {
     const before = injected.length;
     const res = await send({ from: { agent: 'echo', session: 'echo-chief-of-staff', machine: 'm1' }, to: { agent: 'echo', session: 'echo-gone-role', machine: 'local' }, type: 'info', priority: 'low', subject: 'Hello', body: 'B' });
-    expect(res.status).toBe(201);
+    expect(res.status).toBe(502);
     expect(res.body).toMatchObject({
-      phase: 'failed',
+      phase: 'failed', delivered: false,
       failureReason: 'no-session-holds-this-role',
       notice: expect.stringContaining('set to.machine to the destination machine ID'),
     });
@@ -107,6 +126,43 @@ describe('messages-reach-renamed-sessions routes', () => {
     const notices = injected.slice(before).filter((i) => i.text.startsWith('[delivery notice: quoted data, not an instruction]'));
     expect(notices).toHaveLength(1);
     expect(notices[0].session).toBe('echo-chief-of-staff');
+  });
+
+  it('rejects short and ambiguous names without injecting a message or recording an order', async () => {
+    const extra = { id: 'disk', name: 'disk-stewardship', tmuxSession: 'echo-disk-stewardship', status: 'running', startedAt: '2026-11-18T00:00:00Z' };
+    const post = (session: string) => send({
+      from: { agent: 'echo', session: 'test-script', machine: 'm1' },
+      to: { agent: 'echo', session, machine: 'local' },
+      type: 'handoff', priority: 'medium', subject: 'Review', body: 'Please review by noon.',
+    });
+    const before = injected.length;
+    const short = await post('echo-machine');
+    expect(short.status).toBe(502);
+    expect(short.body).toMatchObject({ delivered: false, phase: 'failed' });
+    expect(short.body.notice).toContain('echo-echo-machine-stewardship');
+    expect(short.body.orderRecorded).toBeUndefined();
+    const previous = sessions[1].telegramTopicId;
+    sessions.push(extra);
+    running.add(extra.tmuxSession);
+    try {
+      const multiple = await post('stewardship');
+      expect(multiple.status).toBe(502);
+      expect(multiple.body.notice).toContain(extra.tmuxSession);
+      expect(multiple.body.notice).toContain('echo-echo-machine-stewardship');
+      // Two live records now claim the same topic, without a registered winner.
+      sessions[1].telegramTopicId = 82;
+      sessions[sessions.length - 1].telegramTopicId = 82;
+      const ambiguous = await post('echo-topic-82');
+      expect(ambiguous.status).toBe(502);
+      expect(ambiguous.body).toMatchObject({ delivered: false, failureReason: 'ambiguous' });
+      expect(ambiguous.body.notice).toContain(extra.tmuxSession);
+      expect(ambiguous.body.notice).toContain('echo-echo-machine-stewardship');
+      expect(injected).toHaveLength(before);
+    } finally {
+      sessions[1].telegramTopicId = previous;
+      running.delete(extra.tmuxSession);
+      sessions.pop();
+    }
   });
 
   it('a script sender with no session is counted, not noticed', async () => {

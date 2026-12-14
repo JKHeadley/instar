@@ -81,6 +81,16 @@ export function dropRelayedSenderMarker(envelope: { message?: { from?: unknown }
   if (from && typeof from === 'object') delete (from as { senderUnverified?: unknown }).senderUnverified;
 }
 
+// Returned only to the initiating local send. Never store suggested addresses on a relay or order.
+type AddressRefusal = { failureReason: string; notice: string };
+
+function addressFailure(reason?: string): string | undefined {
+  if (reason === 'no-session-holds-this-role' || reason === 'topic-not-held-here') return reason;
+  if (reason?.startsWith('topic-held-on ')) return 'topic-held-on';
+  if (reason?.startsWith('ambiguous:')) return 'ambiguous';
+  return undefined;
+}
+
 export interface MessageRouterConfig {
   localAgent: string;
   localMachine: string;
@@ -626,7 +636,8 @@ export class MessageRouter implements IMessageRouter {
       // 'queued'/'undelivered' — so sessions had no working private channel to
       // each other and fell back to posting in the user's Telegram topic
       // (bug 2026-11-03, Echo Bugs topic 10000001474).
-      await this.deliverSameAgentLocal(envelope, undefined, true);
+      const refusal = await this.deliverSameAgentLocal(envelope, undefined, true);
+      if (refusal) return { messageId, threadId, phase: 'failed', delivered: false, ...refusal };
     }
     // Broadcast ('*') and an unresolved 'best' stay saved locally as before.
 
@@ -649,9 +660,12 @@ export class MessageRouter implements IMessageRouter {
       result.delivered = false;
       result.failureReason = delivery.failureReason;
       result.notice = unknownAgentNotice(to.agent, this.config.localAgent);
-    } else if (isLocalAgent && delivery?.phase === 'failed' && delivery.failureReason === 'no-session-holds-this-role') {
-      result.failureReason = delivery.failureReason;
-      result.notice = 'No session holds this role on this machine. If the recipient is on another machine, set to.machine to the destination machine ID.';
+    } else if (isLocalAgent && delivery?.phase === 'failed'
+      && addressFailure(delivery.failureReason)) {
+      // A concurrent delivery attempt may already have recorded the refusal.
+      result.delivered = false;
+      result.failureReason = addressFailure(delivery.failureReason);
+      result.notice = 'The message was not delivered. Check the full session address and destination machine.';
     }
     return result;
   }
@@ -993,7 +1007,7 @@ export class MessageRouter implements IMessageRouter {
    * 'failed'. The retry loop re-resolves it each pass (redeliverSameAgentLocal);
    * when the lane is exhausted the sender gets the plain reason.
    */
-  private async deliverSameAgentLocal(envelope: MessageEnvelope, inheritedClaim?: DeliveryAttemptClaim, initialOnly = false): Promise<void> {
+  private async deliverSameAgentLocal(envelope: MessageEnvelope, inheritedClaim?: DeliveryAttemptClaim, initialOnly = false): Promise<AddressRefusal | undefined> {
     const inherited = ownsDeliveryAttempt(inheritedClaim, envelope.message.id);
     const claim = inherited ? inheritedClaim! : beginDeliveryAttempt(envelope.message.id);
     if (!claim) return;
@@ -1022,11 +1036,12 @@ export class MessageRouter implements IMessageRouter {
         await this.setPhase(envelope, 'failed', 'TTL expired', { deliveryPending: false });
         this.reportTerminalFailure(envelope, 'TTL expired'); return;
       }
-      await this.doDeliverSameAgentLocal(envelope);
+      return await this.doDeliverSameAgentLocal(envelope);
     } finally { if (!inherited) claim.release(); }
   }
 
-  private async doDeliverSameAgentLocal(envelope: MessageEnvelope): Promise<void> {
+  private async doDeliverSameAgentLocal(envelope: MessageEnvelope): Promise<AddressRefusal | undefined> {
+    let addressRefusal: AddressRefusal | undefined;
     const requested = envelope.message.to.session;
     let target = requested;
     let success = false;
@@ -1091,6 +1106,18 @@ export class MessageRouter implements IMessageRouter {
         // A resolver that threw is not a holder verdict; only a real refusal waits.
         holderPending = !reason.startsWith('resolver failed') && isHolderPendingRefusal(refused);
         if (refused.kind === 'none') refusalDetail = describeHolderRefusal(refused, requested, asOf);
+        const failureReason = addressFailure(reason);
+        if (!holderPending && failureReason) {
+          const options = refused.kind === 'ambiguous' ? refused.candidates : refused.suggestions;
+          const names = options?.filter(n => /^[A-Za-z0-9_-]{1,128}$/.test(n)).slice(0, 5);
+          const hint = names?.length ? ' Check the full session name before sending again (' + names.join(', ') + ').' : '';
+          addressRefusal = {
+            failureReason,
+            notice: (refused.kind === 'ambiguous'
+              ? 'More than one session could match.'
+              : 'No session holds this role on this machine. If the recipient is on another machine, set to.machine to the destination machine ID.') + hint,
+          };
+        }
         await this.auditRefusal({
           ts: new Date().toISOString(),
           kind: 'holder-refusal',
@@ -1182,6 +1209,7 @@ export class MessageRouter implements IMessageRouter {
       else if (reason === 'target-session-generation-changed') this.recordGenerationEvidence('held', 'generation-changed', envelope.message.id);
     }
     if (to === 'failed' && outcomePersisted) this.reportTerminalFailure(envelope, refusalDetail ?? reason);
+    return addressRefusal;
   }
 
   /**

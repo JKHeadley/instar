@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "local-verify-restore-refusal-cause",
+  "sessionId": "877d18dd-5138-4e99-b520-5bd59ade40d6",
+  "timestamp": "2026-12-14T02:26:04.000Z",
+  "artifactPath": "upgrades/side-effects/local-verify-restore-refusal-cause.md",
+  "sideEffectsPath": "upgrades/side-effects/local-verify-restore-refusal-cause.md",
+  "artifactSha256": "f3f37fffc5fb776fb5acb53a7678b6bedcd2cfe37a7dc7ef0f478572c2eb83bb",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One added field on one existing audit line; the restore decision is unchanged.",
+  "secondPass": true,
+  "reviewerConcurred": true
+}

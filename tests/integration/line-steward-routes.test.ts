@@ -147,7 +147,7 @@ describe('peer half wiring (Part B)', () => {
     const leadStateDir = path.join(leadHome, '.instar');
     fs.mkdirSync(path.join(leadStateDir, 'state'), { recursive: true });
     const leadIdentity = await new MachineIdentityManager(leadStateDir).generateIdentity({ name: 'lead' });
-    new IdentityStore({ stateDir }).apply({ identity: leadIdentity, scope: 'remote', actor: 'test-pair', path: 'pair' });
+    new IdentityStore({ stateDir }).apply({ identity: leadIdentity, scope: 'remote', actor: 'pairing-trust', path: 'pair' });
     const leadSigner = loadMachineSigner(leadStateDir)!;
     const m_lead = leadIdentity.machineId;
     lease = { holds: false, holder: m_lead, epoch: 3 };
@@ -195,6 +195,21 @@ describe('gate', () => {
     expect(lineStewardApplies({}, { peer: { enabled: true } }, true)).toBe(false);
     expect(lineStewardApplies({}, { peer: { enabled: true }, selfHeal: { enabled: true } }, true)).toBe(true);
     expect(lineStewardApplies({ developmentAgent: true }, { peer: { enabled: true }, selfHeal: { enabled: false } }, true)).toBe(false);
+  });
+});
+
+describe('lead status diagnostics', () => {
+  it('exposes only the refusal status when the peer body fails to stream', async () => {
+    runtime.stop();
+    live.set('monitoring.localVerify.peers', [{ machineId: 'm_denied', url: 'http://denied.invalid' }]);
+    runtime = build({ fetchImpl: async () => new Response(new ReadableStream({
+      start(controller) { controller.error(new Error('private-body')); },
+    }), { status: 403 }) });
+    await runtime.componentsReady;
+    await runtime.steward.tick();
+    const result = await request(app(runtime)).get('/local-verify/out-of-line').set(auth()).expect(200);
+    expect(result.body.episodes.machines.m_denied.open.reasons).toEqual([{ code: 'auth-refused', httpStatus: 403 }]);
+    expect(JSON.stringify(result.body)).not.toContain('private-body');
   });
 });
 

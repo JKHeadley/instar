@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "slug": "peer-status-refusal-detail",
+  "sessionId": "8ecbe181-3f5d-4b9d-9c48-022fab94b09e",
+  "timestamp": "2026-12-14T01:02:35.082Z",
+  "artifactPath": "upgrades/side-effects/peer-status-refusal-detail.md",
+  "artifactSha256": "a76496450340fc4e9373e7cb5cf135907eeec091ac15ced983974310267f7be6",
+  "coveredFiles": [
+    "src/data/awareness/line-steward.md",
+    "src/localVerify/lineSteward/LineSteward.ts",
+    "src/localVerify/lineSteward/lineState.ts",
+    "src/localVerify/lineSteward/wiring.ts",
+    "tests/e2e/line-steward-lifecycle.test.ts",
+    "tests/integration/line-steward-routes.test.ts",
+    "tests/unit/line-steward-lead.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "This reversible diagnostic correction preserves existing eligibility and repair decisions. It reports fixed refusal statuses and validated verifier fingerprints.",
+  "eli16Path": "docs/specs/peer-status-refusal-detail.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/peer-status-refusal-detail.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Diagnostic formatting only. Each observation is classified once within the existing bounded alert schedule. No new self-triggered action."
+  }
+}

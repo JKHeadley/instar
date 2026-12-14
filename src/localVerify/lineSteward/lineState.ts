@@ -86,6 +86,7 @@ export type LineReasonCode =
   | 'peer-disabled'
   | `memory:${string}`
   | 'unreachable'
+  | 'auth-refused'
   | 'restart-pending'
   | 'service-not-built'
   | 'verifier-hold'
@@ -97,6 +98,9 @@ export interface LineReasonDetail {
   code: LineReasonCode;
   /** Peer-reported labels, already restricted to the record alphabet, rendered quoted. */
   labels?: string[];
+  httpStatus?: 401 | 403;
+  /** Diagnostic fingerprints only. These do not establish package versions or repair authority. */
+  verifierBuilds?: { lead: string; peer: string };
 }
 
 export interface LineEpisode {

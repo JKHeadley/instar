@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "report-not-filed-as-order",
+  "sessionId": "ebd2fce6-ea71-4c2f-b465-9730ccc91d4f",
+  "timestamp": "2026-12-14T01:28:04.624Z",
+  "artifactPath": "upgrades/side-effects/report-not-filed-as-order.md",
+  "artifactSha256": "e66ca86524d2c9f04b2bbf51ed610edb364bbbf60ad9e0425b66a62698b08698",
+  "coveredFiles": [
+    "docs/specs/report-not-filed-as-order.eli16.md",
+    "src/data/awareness/orders-come-back.md",
+    "src/messaging/MessageFormatter.ts",
+    "src/server/orderCaptureSpeech.ts",
+    "src/server/routes.ts",
+    "tests/integration/orders-routes.test.ts",
+    "tests/unit/order-capture-speech.test.ts",
+    "upgrades/next/report-not-filed-as-order.md",
+    "upgrades/side-effects/report-not-filed-as-order.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Order capture judges each dated sentence and skips reports, the sender's own promise and quoted deadlines; messages are always delivered, a revert fully undoes it.",
+  "eli16Path": "docs/specs/report-not-filed-as-order.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/report-not-filed-as-order.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

@@ -169,6 +169,46 @@ describe('order routes', () => {
     expect(info.body.orderRecorded).toBeUndefined();
   });
 
+  it('B14: a report, the sender\'s own promise and a quoted deadline are not recorded as orders; an ask still is', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-07T18:00:00Z'));
+    onTestFinished(() => { vi.useRealTimers(); });
+    const { app } = await boot({ enabled: true, timeZone: 'UTC' });
+    const send = (body: string, extra: Record<string, unknown> = {}) => request(app).post('/messages/send').set(auth).send({
+      from: { agent: 'test', session: 'echo-issuer', machine: 'local' },
+      to: { agent: 'test', session: 'echo-assignee', machine: 'local' },
+      type: 'handoff', priority: 'medium', subject: 'status', body, ...extra,
+    });
+    const marked = await send('Please have the bench refresh merged by 11:59 PM tomorrow.', { report: true });
+    expect(marked.status).toBe(201);
+    expect(marked.body.orderRecorded).toBeUndefined();
+    const promise = await send("I'll have the bench refresh merged by 11:59 PM tomorrow.");
+    expect(promise.body.orderRecorded).toBeUndefined();
+    const quoted = await send('The Chief ruled that the group lands by 11:59 PM tomorrow.');
+    expect(quoted.body.orderRecorded).toBeUndefined();
+    let list = await request(app).get('/orders?state=unconfirmed').set(auth);
+    expect(list.body.orders).toHaveLength(0);
+    // A status line ahead of a real ask never hides the ask: every dated sentence is judged.
+    const mixed = await send("I'll have part 2 merged by 11 PM tomorrow. Please screen part 1 by 11:59 PM tomorrow.");
+    expect(mixed.body.orderRecorded).toMatch(/^ord_[0-9a-f]{20}$/);
+    list = await request(app).get('/orders?state=unconfirmed').set(auth);
+    expect(list.body.orders).toHaveLength(1);
+    const ask = await send('Please have the bench refresh merged by 11:59 PM tomorrow.');
+    expect(ask.body.orderRecorded).toMatch(/^ord_[0-9a-f]{20}$/);
+    list = await request(app).get('/orders?state=unconfirmed').set(auth);
+    expect(list.body.orders).toHaveLength(2);
+  });
+
+  it('B14: a non-boolean report is refused with 400 and nothing is sent', async () => {
+    const { app } = await boot({ enabled: true, timeZone: 'UTC' });
+    const res = await request(app).post('/messages/send').set(auth).send({
+      from: { agent: 'test', session: 'echo-issuer', machine: 'local' },
+      to: { agent: 'test', session: 'echo-assignee', machine: 'local' },
+      type: 'handoff', priority: 'medium', subject: 's', body: 'b', report: 'yes',
+    });
+    expect(res.status).toBe(400);
+  });
+
   it('the pass sends the creation notice to the running assignee as an inter-session message', async () => {
     const { app } = await boot({ enabled: true });
     const { body } = await request(app).post('/orders').set(auth).set('X-Instar-Session', 'echo-issuer')

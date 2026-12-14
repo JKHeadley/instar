@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "portable-restore-under-load",
+  "sessionId": "2f5ae440-053c-43dd-aeab-542e5c61a0cc",
+  "timestamp": "2026-12-14T01:14:41.604Z",
+  "artifactPath": "upgrades/side-effects/portable-restore-under-load.md",
+  "artifactSha256": "49bd452fde5d9ab1d3668fdbcde29297d80eb75eafe1dfae1d1ac24a4215b534",
+  "coveredFiles": [
+    "src/core/JobPortableFs.ts",
+    "src/core/JobPortableSync.ts",
+    "tests/unit/job-portable-restore.test.ts",
+    "upgrades/eli16/portable-restore-under-load.md",
+    "upgrades/next/portable-restore-under-load.md",
+    "upgrades/side-effects/portable-restore-under-load.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One rollback path in approved portable job import made complete: read before write, restore by content hash, bounded retry; no route, config, stored format or migration, and a revert restores the old behaviour exactly.",
+  "eli16Path": "upgrades/eli16/portable-restore-under-load.md",
+  "sideEffectsPath": "upgrades/side-effects/portable-restore-under-load.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

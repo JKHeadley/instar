@@ -123,6 +123,33 @@ describe('sessionAddressResolver', () => {
     expect(r.kind).toBe('none');
   });
 
+  it('suggests the full name for a short address without resolving it', () => {
+    const live = ctx([s({ tmuxSession: 'echo-echo-build-review' })]);
+    for (const target of ['echo-build', 'build-review', 'review']) {
+      expect(resolveSessionTarget(target, live)).toEqual({
+        kind: 'none', reason: 'no-session-holds-this-role', known: false,
+        suggestions: ['echo-echo-build-review'],
+      });
+    }
+    expect(resolveSessionTarget('view', live)).not.toHaveProperty('suggestions');
+    expect(resolveSessionTarget('echo-build-review', live)).toMatchObject({ kind: 'redirected', via: 'prefix' });
+  });
+
+  it('never redirects a short address or suggests a stopped, newer, job or standing-down session', () => {
+    const live = ctx([
+      s({ tmuxSession: 'echo-review-z' }), s({ tmuxSession: 'echo-review-a' }),
+      s({ tmuxSession: 'echo-review-ended', status: 'completed' }),
+      s({ tmuxSession: 'echo-review-new', startedAt: at(90) }),
+      s({ tmuxSession: 'echo-review-job', jobSlug: 'review' }),
+      s({ tmuxSession: 'echo-review-stop', telegramTopicId: 1 }),
+    ], { isStandingDown: () => true });
+    expect(resolveSessionTarget('echo-review', live)).toMatchObject({
+      kind: 'none', known: false, suggestions: ['echo-review-a', 'echo-review-z'],
+    });
+    expect(resolveSessionTarget('echo-review-a', live)).toMatchObject({ kind: 'exact' });
+    expect(resolveSessionTarget('echo-review-ended', live)).not.toHaveProperty('suggestions');
+  });
+
   it('nobody holds an unknown role', () => {
     expect(resolveSessionTarget('echo-nope', ctx([s({ tmuxSession: 'echo-a' })]))).toMatchObject({ kind: 'none', reason: 'no-session-holds-this-role', known: false });
   });
