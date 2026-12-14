@@ -154,7 +154,7 @@ describe('a green whose hand-off was refused for its status is offered again whe
     expect(calls).toEqual([1, 1]);
   });
 
-  it('retries contexts-unverifiable once for the same PR/head and records only scrubbed detail', async () => {
+  it('uses the 30 s contexts-unverifiable timer only once for the same PR/head and records only scrubbed detail', async () => {
     const s = setup({ views: { 1: view(sha('a')) } });
     const calls: number[] = [];
     s.svc.setMergeHandoff(async (rec) => {
@@ -167,9 +167,11 @@ describe('a green whose hand-off was refused for its status is offered again whe
     expect(s.auditLines().filter((l) => l.event === 'merge-handoff-result').map((l) => l.detail)).toEqual(['http-status:503']);
     await s.fireTimer(30_000);
     expect(calls).toEqual([1, 1]);
-    expect(s.auditLines().filter((l) => l.event === 'merge-handoff-retry-scheduled').map((l) => l.maxAttempts)).toEqual([1]);
+    const scheduled = s.auditLines().filter((l) => l.event === 'merge-handoff-retry-scheduled');
+    // The timer is only ever the first re-offer; any later one waits for a successful reconciliation.
+    expect(scheduled.filter((l) => l.delayMs === 30_000).map((l) => [l.attempt, l.maxAttempts])).toEqual([[1, 3]]);
+    expect(scheduled.every((l) => l.maxAttempts === 3)).toBe(true);
     expect(s.auditLines().filter((l) => l.event === 'merge-handoff-result').map((l) => l.detail)).toEqual(['http-status:503', 'http-status:503']);
-    expect(s.auditLines().filter((l) => l.event === 'merge-handoff-retry-exhausted').length).toBe(1);
     expect(calls).toEqual([1, 1]);
   });
 

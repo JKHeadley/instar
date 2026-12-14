@@ -861,6 +861,30 @@ export function readChecksWithRetry(read, sleepFn, backoffMs = CHECKS_READ_RETRY
 }
 
 /**
+ * The opening PR read with the checks read's backoff, kept strictly inside the deadline: a wait
+ * starts only when it ENDS before the deadline, and the clock is read again after it (a sleep can
+ * overrun), so no read starts at or after the deadline. Throws the last error when every read
+ * failed (the caller refuses error:pr-unreadable).
+ */
+export function readOpeningWithRetry(read, sleepFn, backoffMs = CHECKS_READ_RETRY_BACKOFF_MS, deadline = Infinity, now = Date.now) {
+  let lastErr;
+  for (let attempt = 0; attempt <= backoffMs.length; attempt++) {
+    if (attempt > 0) {
+      const wait = backoffMs[attempt - 1];
+      if (now() + wait >= deadline) break; // the wait would reach the deadline: refuse now
+      sleepFn(wait);
+      if (now() >= deadline) break; // the sleep overran into the deadline: no read after it
+    }
+    try {
+      return read();
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  throw lastErr;
+}
+
+/**
  * Pure read of branch-protection data. `branchData` is `GET /branches/<b>`
  * (readable by a non-admin); `protectionData` is `GET /branches/<b>/protection`
  * when it was readable (an admin token), else null. Required contexts come
@@ -1424,7 +1448,11 @@ async function main() {
   // --- PR state + head pin -------------------------------------------------
   let view;
   try {
-    view = ghJson(['pr', 'view', pr, '--repo', repo, '--json', 'state,mergedAt,headRefOid,headRefName,baseRefName,reviewDecision,isDraft,author,isCrossRepository']);
+    // The opening read gets the checks read's short backoff (5 s, then 10 s), strictly inside the
+    // deadline (readOpeningWithRetry): a slow path to GitHub (14 Dec, 4-6 s TLS handshakes for ten
+    // minutes) failed single reads while the next one passed. Nothing is merged before this read succeeds.
+    view = readOpeningWithRetry(() => ghJson(['pr', 'view', pr, '--repo', repo, '--json', 'state,mergedAt,headRefOid,headRefName,baseRefName,reviewDecision,isDraft,author,isCrossRepository']),
+      sleep, CHECKS_READ_RETRY_BACKOFF_MS, deadline);
   } catch (e) {
     result({ result: 'error:pr-unreadable', detail: String(e.message).slice(0, 300) });
     process.exit(2);

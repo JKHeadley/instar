@@ -101,7 +101,7 @@ import { MainRedNotice, type LineNotice } from './mainRedNotice.js';
 import { FirstPartGroups } from './firstPartTrial.js';
 import { FirstPartReport, observation, redMainEpisode, type FirstPartEvidence, type ObservationDetail } from './firstPartReport.js';
 import { PLANNED_GAP_DEFERRED_EVENT, type AdmissionDecision, type AdmissionQuery } from './PlannedGapStore.js';
-import { HandoffReadRetryStore, LEFT_FOR_WATCHER, isRetryableHandoffReadFailure, type PendingHandoffReadRetry } from './handoffReadRetry.js';
+import { HANDOFF_READ_RETRY, HandoffReadRetryStore, LEFT_FOR_WATCHER, isRetryableHandoffReadFailure, type PendingHandoffReadRetry } from './handoffReadRetry.js';
 
 /** A verify peer's fit for a full verify (resource-aware placement §4). */
 export interface PeerFit {
@@ -1407,14 +1407,18 @@ export class LocalVerifyService {
   private readonly healthDeclinedGreens = new Map<number, {
     record: LocalVerifyRecord; leaseEpoch: number | null; leaseHolder: string | null;
   }>();
-  /** One automatic retry per exact PR/head for transient CI-context read failures. */
-  private readonly transientHandoffRetried = new Set<string>();
+  /**
+   * Automatic re-offers spent per exact PR/head across every transient read cause (both retry
+   * paths), bounded by HANDOFF_READ_RETRY.budgetPerHead. Spent when armed.
+   */
+  private readonly transientHandoffRetried = new Map<string, number>();
   private readonly transientHandoffReady = new Set<string>();
   private readonly strandedStatusKeys = new Set<string>();
   /**
    * Current-main greens whose hand-off failed on a read before any merge attempt, waiting for
    * the next successful status reconciliation of their head (handoffReadRetry.ts). They share
-   * `transientHandoffRetried`: one extra attempt per PR/head across every transient cause.
+   * `transientHandoffRetried`: at most HANDOFF_READ_RETRY.budgetPerHead extra attempts per PR/head
+   * across every transient cause.
    */
   private readonly handoffReadRetry = new HandoffReadRetryStore<LocalVerifyRecord>({
     now: () => this.now(),
@@ -8179,7 +8183,7 @@ export class LocalVerifyService {
         // An unreadable base on an unmoved main is a failed read, not a moved base: keep the green
         // for the one budgeted retry, which re-proves a fresh stacked candidate through offerMerge.
         if (outcome === 'refused:stacked-base-unreadable' && stackedCandidate.expectedBaseSha === this.mainObs.head
-          && !this.transientHandoffRetried.has(`${record.pr}:${record.headSha}`)) {
+          && this.handoffRetriesSpent(`${record.pr}:${record.headSha}`) < HANDOFF_READ_RETRY.budgetPerHead) {
           this.armHandoffReadRetry(record, stackedCandidate.expectedBaseSha, outcome, false, hold.since);
         } else if (outcome === 'refused:stacked-base-moved' || outcome === 'refused:stacked-base-unreadable') {
           this.requestFreshStaleBase(record, this.mainObs.head);
@@ -8198,12 +8202,15 @@ export class LocalVerifyService {
         this.audit({ event: 'merge-handoff-stranded', pr: record.pr, headSha: record.headSha, outcome });
       } else if (!acted && outcome === 'refused:contexts-unverifiable'
         && (safeDetail !== undefined && (/^http-status:(?:408|425|429|5\d\d)$/.test(safeDetail)
-          || /^network:(?:ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|ENETUNREACH)$/.test(safeDetail)))) {
+          || /^network:(?:ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|ENETUNREACH)$/.test(safeDetail)))
+        // The 30 s timer is only ever the FIRST re-offer; any later one waits for a successful
+        // status reconciliation (the general branch below), which proves GitHub reads work again.
+        && this.handoffRetriesSpent(`${record.pr}:${record.headSha}`) === 0) {
         const retryKey = `${record.pr}:${record.headSha}`;
-        if (!this.transientHandoffRetried.has(retryKey)) {
-          this.transientHandoffRetried.add(retryKey);
+        {
+          const attempt = this.spendHandoffRetry(retryKey);
           this.strandedGreens.set(record.pr, record);
-          this.audit({ event: 'merge-handoff-retry-scheduled', pr: record.pr, headSha: record.headSha, reason: 'contexts-unverifiable', delayMs: 30_000, maxAttempts: 1 });
+          this.audit({ event: 'merge-handoff-retry-scheduled', pr: record.pr, headSha: record.headSha, reason: 'contexts-unverifiable', delayMs: 30_000, attempt, maxAttempts: HANDOFF_READ_RETRY.budgetPerHead });
           setTimer(() => {
             if (this.strandedGreens.get(record.pr) !== record) return;
             this.transientHandoffReady.add(retryKey);
@@ -8217,18 +8224,23 @@ export class LocalVerifyService {
             this.audit({ event: 'merge-handoff-retry-ready', pr: record.pr, headSha: record.headSha, reason: 'contexts-unverifiable' });
             this.reofferStranded();
           }, 30_000);
-        } else {
-          this.strandedGreens.delete(record.pr);
-          this.transientHandoffReady.delete(retryKey);
-          this.audit({ event: 'merge-handoff-retry-exhausted', pr: record.pr, headSha: record.headSha, reason: 'contexts-unverifiable', attempts: 1 });
         }
       } else {
         this.strandedGreens.delete(record.pr);
         if (this.strandedStatusKeys.delete(`${record.pr}:${record.headSha}`)) this.writeStrandedKeys();
         this.transientHandoffReady.delete(`${record.pr}:${record.headSha}`);
-        // A current-main hand-off that failed on a read before any merge attempt keeps its
-        // green for one retry on the next successful status reconciliation (never a new verify).
-        if (!acted && currentBaseProof && isRetryableHandoffReadFailure(outcome)) {
+        // A current-main hand-off that failed on a read before any merge call keeps its green for
+        // a re-offer on the next successful status reconciliation (never a new verify), within the
+        // per-head budget. A failure after a merge call, or of unknown position, is not retryable.
+        // safe-merge's own failed reads (checks, or the opening PR read) are kept only when their kept
+        // category says the read itself failed: a transient HTTP status, a named network code, or an
+        // unclassified read error. A definite answer (403 and other 4xx) or a missing category is
+        // never re-offered, as on main.
+        const scriptRead = outcome === 'refused:contexts-unverifiable' || outcome === 'error:pr-unreadable';
+        const failedReadCategory = safeDetail !== undefined && (safeDetail === 'unclassified-read-error'
+          || /^http-status:(?:408|425|429|5\d\d)$/.test(safeDetail)
+          || /^network:(?:ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|ENETUNREACH)$/.test(safeDetail));
+        if (!acted && currentBaseProof && isRetryableHandoffReadFailure(outcome) && (!scriptRead || failedReadCategory)) {
           this.armHandoffReadRetry(record, currentBaseProof.expectedBaseSha, outcome, true, hold.since);
         }
       }
@@ -8311,12 +8323,21 @@ export class LocalVerifyService {
    * budget is shared with the CI-context retry: a head that already used it is not kept (the
    * ordinary watcher can still find it). Never requests a new verification.
    */
+  private handoffRetriesSpent(key: string): number { return this.transientHandoffRetried.get(key) ?? 0; }
+
+  /** Spends one re-offer for this PR/head and returns its number (1..budgetPerHead). */
+  private spendHandoffRetry(key: string): number {
+    const n = this.handoffRetriesSpent(key) + 1;
+    this.transientHandoffRetried.set(key, n);
+    return n;
+  }
+
   private armHandoffReadRetry(record: LocalVerifyRecord, expectedBaseSha: string, reason: string,
     requireCurrentBase: boolean, handoffStartedAt: number): void {
     const key = `${record.pr}:${record.headSha}`;
-    if (this.transientHandoffRetried.has(key)) {
+    if (this.handoffRetriesSpent(key) >= HANDOFF_READ_RETRY.budgetPerHead) {
       this.handoffReadRetry.noteExhausted(record.pr, record.headSha, reason);
-      this.audit({ event: 'merge-handoff-retry-exhausted', pr: record.pr, headSha: record.headSha, reason, attempts: 1, ...LEFT_FOR_WATCHER });
+      this.audit({ event: 'merge-handoff-retry-exhausted', pr: record.pr, headSha: record.headSha, reason, attempts: this.handoffRetriesSpent(key), ...LEFT_FOR_WATCHER });
       return;
     }
     const lease = this.leaseState();
@@ -8327,10 +8348,10 @@ export class LocalVerifyService {
     }
     // Arming spends the budget now: an entry that later expires, is evicted or is invalidated has
     // still used it, so nothing ever turns an ended entry into a second, unbudgeted attempt.
-    this.transientHandoffRetried.add(key);
+    const attempt = this.spendHandoffRetry(key);
     const p = this.handoffReadRetry.arm({ key, pr: record.pr, headSha: record.headSha, record, reason, expectedBaseSha,
       requireCurrentBase, handoffStartedAt, leaseEpoch: lease.epoch ?? null, leaseHolder: lease.holder ?? null });
-    this.audit({ event: 'merge-handoff-retry-scheduled', pr: record.pr, headSha: record.headSha, reason, maxAttempts: 1,
+    this.audit({ event: 'merge-handoff-retry-scheduled', pr: record.pr, headSha: record.headSha, reason, attempt, maxAttempts: HANDOFF_READ_RETRY.budgetPerHead,
       waitFor: 'status-reconciled', expectedBaseSha, expiresAt: new Date(p.expiresAt).toISOString(), budgetSpent: true,
       sinceHandoffMs: p.armedAt - handoffStartedAt });
   }

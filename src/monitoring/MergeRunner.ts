@@ -593,7 +593,10 @@ export function classifyReadFailureDetail(value: unknown): string | null {
   return 'unclassified-read-error';
 }
 
-/** Keep only a fixed category from the contexts-unverifiable result; discard raw detail. */
+/**
+ * Keep only a fixed category from a failed-read result (contexts-unverifiable, or the opening
+ * PR read's pr-unreadable); discard raw detail. Both are written before any merge call is sent.
+ */
 export function parseResultDetail(stdout: string): string | null {
   const lines = stdout.split('\n');
   for (let i = lines.length - 1; i >= 0; i--) {
@@ -601,7 +604,7 @@ export function parseResultDetail(stdout: string): string | null {
     if (!m) continue;
     try {
       const parsed = JSON.parse(m[1]);
-      return parsed.result === 'refused:contexts-unverifiable'
+      return parsed.result === 'refused:contexts-unverifiable' || parsed.result === 'error:pr-unreadable'
         ? classifyReadFailureDetail(parsed.detail)
         : null;
     } catch { /* @silent-fallback-ok: malformed result details are not persisted */ return null; }

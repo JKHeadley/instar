@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "unit-time-config-reader",
+  "sessionId": "ebd2fce6-ea71-4c2f-b465-9730ccc91d4f",
+  "timestamp": "2026-12-14T16:50:04.084Z",
+  "artifactPath": "upgrades/side-effects/unit-time-config-reader.md",
+  "artifactSha256": "67d6915458b883a865a91513a462fdaa11751e4c226869bc4924deaaa666b1bc",
+  "coveredFiles": [
+    "docs/specs/unit-time-config-reader.eli16.md",
+    "tests/unit/telegram-origin/config-reader.test.ts",
+    "upgrades/side-effects/unit-time-config-reader.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test-only: two reads built to time out move past the read budget on a fake clock that still follows real time; assertions unchanged; no product file",
+  "eli16Path": "docs/specs/unit-time-config-reader.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/unit-time-config-reader.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

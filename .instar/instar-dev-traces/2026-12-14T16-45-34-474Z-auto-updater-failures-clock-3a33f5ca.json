@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "auto-updater-failures-clock",
+  "sessionId": "e4112cf0-8606-46fc-8e7e-e980e520881d",
+  "timestamp": "2026-12-14T16:45:34.474Z",
+  "artifactPath": "upgrades/side-effects/auto-updater-failures-clock.md",
+  "artifactSha256": "3060d8da9e0119b3f06a5a4b66f15641eb9c8235d90f1dbc055909b7257edfe4",
+  "coveredFiles": [
+    "docs/specs/auto-updater-failures-clock.eli16.md",
+    "tests/unit/auto-updater-failures.test.ts",
+    "upgrades/side-effects/auto-updater-failures-clock.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Only one test file changes how it advances time. All product code and expectations remain intact.",
+  "eli16Path": "docs/specs/auto-updater-failures-clock.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/auto-updater-failures-clock.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Only a test clock changes. No autonomous actions or retries are introduced.",
+    "component": "auto-updater-failures"
+  }
+}

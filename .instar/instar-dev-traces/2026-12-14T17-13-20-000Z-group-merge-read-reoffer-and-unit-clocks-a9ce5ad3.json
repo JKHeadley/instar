@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-merge-read-reoffer-and-unit-clocks",
+  "sessionId": "7a4d8ecb-d222-4638-87a6-a24ea896db53",
+  "timestamp": "2026-12-14T17:13:20.000Z",
+  "artifactPath": "upgrades/side-effects/group-merge-read-reoffer-and-unit-clocks.md",
+  "sideEffectsPath": "upgrades/side-effects/group-merge-read-reoffer-and-unit-clocks.md",
+  "artifactSha256": "7d652a37b6b76a944726119a4fd2fb772a3473c70a41bab4b40779f05a765abd",
+  "coveredFiles": [
+    "scripts/safe-merge.mjs",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/handoffReadRetry.ts",
+    "src/monitoring/MergeRunner.ts",
+    "tests/integration/local-verify-routes.test.ts",
+    "tests/integration/safe-merge-opening-read-retry.test.ts",
+    "tests/unit/AutoUpdater-restart-holds.test.ts",
+    "tests/unit/auto-updater-failures.test.ts",
+    "tests/unit/console-development.test.ts",
+    "tests/unit/graceful-updates-phase2.test.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "tests/unit/localVerify/handoffReadRetry.test.ts",
+    "tests/unit/localVerify/strandedGreenReoffer.test.ts",
+    "tests/unit/merge-runner.test.ts",
+    "tests/unit/safe-merge-opening-read.test.ts",
+    "tests/unit/telegram-origin/config-reader.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "One reviewed source correction with its tests plus five reviewed test-file changes, sharing no file, each retaining its own record and review.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "the re-offer is bounded per head and keeps every ordinary gate; the clock members keep every assertion and the fixed-wait ratchet only goes down."
+  }
+}

@@ -66,10 +66,18 @@ function createMockState(overrides?: Record<string, unknown>): StateManager {
 describe('AutoUpdater — failure paths', () => {
   let tmpDir: string;
 
+  // These fixtures have no session manager. Drive the silent restart grace
+  // period, then await the tick itself so failures still reach the test.
+  async function runTick(updater: AutoUpdater) {
+    const tick = (updater as any).tick();
+    await vi.advanceTimersByTimeAsync(2_000);
+    await tick;
+  }
+
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'auto-updater-fail-'));
     fs.mkdirSync(path.join(tmpDir, 'state'), { recursive: true });
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.useFakeTimers();
   });
 
   afterEach(() => {
@@ -90,7 +98,7 @@ describe('AutoUpdater — failure paths', () => {
       );
 
       // Trigger tick which will apply update and call requestRestart
-      await (updater as any).tick();
+      await runTick(updater);
 
       const flagPath = path.join(tmpDir, 'state', 'restart-requested.json');
       expect(fs.existsSync(flagPath)).toBe(true);
@@ -124,7 +132,7 @@ describe('AutoUpdater — failure paths', () => {
       );
 
       // Should not throw — requestRestart catches write errors
-      await (updater as any).tick();
+      await runTick(updater);
 
       // Error was logged
       expect(consoleSpy.mock.calls.some(
@@ -169,7 +177,7 @@ describe('AutoUpdater — failure paths', () => {
         { autoApply: true, autoRestart: true, applyDelayMinutes: 0 },
       );
 
-      await (updater as any).tick();
+      await runTick(updater);
 
       const status = updater.getStatus();
       // Error recorded
@@ -207,7 +215,7 @@ describe('AutoUpdater — failure paths', () => {
         telegram,
       );
 
-      await (updater as any).tick();
+      await runTick(updater);
 
       // Notification about the failure was sent
       expect(telegram.sendToTopic).toHaveBeenCalled();
@@ -231,7 +239,7 @@ describe('AutoUpdater — failure paths', () => {
         { autoApply: true },
       );
 
-      await (updater as any).tick();
+      await runTick(updater);
 
       // isApplying should be false, not stuck
       expect((updater as any).isApplying).toBe(false);
@@ -240,7 +248,7 @@ describe('AutoUpdater — failure paths', () => {
       expect(updater.getStatus().lastError).toBe('network timeout');
 
       // A second tick should not be blocked by isApplying
-      await (updater as any).tick();
+      await runTick(updater);
       expect(mockChecker.check).toHaveBeenCalledTimes(2);
     });
   });
@@ -261,7 +269,7 @@ describe('AutoUpdater — failure paths', () => {
         telegram,
       );
 
-      await (updater as any).tick();
+      await runTick(updater);
 
       // Update was applied successfully despite notification failure
       const status = updater.getStatus();
@@ -282,7 +290,7 @@ describe('AutoUpdater — failure paths', () => {
         null as any, // No telegram adapter
       );
 
-      await (updater as any).tick();
+      await runTick(updater);
 
       // Silent restart — no Telegram notification, just console log
       const logCalls = consoleSpy.mock.calls.map(c => c.join(' '));
@@ -338,6 +346,8 @@ describe('AutoUpdater — failure paths', () => {
         restartNeeded: false,
         healthCheck: 'skipped',
       });
+      // Even restartNeeded: false reaches gatedRestart after a successful apply.
+      await vi.advanceTimersByTimeAsync(2_000);
       await tick1;
     });
   });
@@ -371,7 +381,7 @@ describe('AutoUpdater — failure paths', () => {
       );
 
       // Should not throw — 0.0.0 is a valid (degraded) state
-      await (updater as any).tick();
+      await runTick(updater);
 
       const status = updater.getStatus();
       expect(status.lastAppliedVersion).toBe('0.9.9');
@@ -425,7 +435,7 @@ describe('AutoUpdater — failure paths', () => {
       try {
         // tick calls saveState internally — should not throw
         // (saveState catches write errors silently)
-        await (updater as any).tick();
+        await runTick(updater);
 
         // The check still ran successfully even though state couldn't persist
         expect(mockChecker.check).toHaveBeenCalled();
