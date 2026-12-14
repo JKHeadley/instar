@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "portable-rollback-failure-visible",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-13T21:27:27.000Z",
+  "artifactPath": "upgrades/side-effects/portable-rollback-failure-visible.md",
+  "sideEffectsPath": "upgrades/side-effects/portable-rollback-failure-visible.md",
+  "artifactSha256": "0e1f448cc1b5b19f6bba772a36e6080b7989bd4ee903f856299efca66c15f697",
+  "coveredFiles": [
+    "src/core/JobPortableSync.ts",
+    "tests/unit/job-portable-bundle.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One catch block in JobPortableSync now reports which files a failed rollback left unrestored; behaviour unchanged; the test assertion carries the report.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no action started; one log line per failed rollback."
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "url-provenance-tool-output-credit",
+  "sessionId": "1f5c67b9-9627-4871-bc37-9be7b786df0a",
+  "timestamp": "2026-12-13T23:32:47.620Z",
+  "artifactPath": "upgrades/side-effects/url-provenance-tool-output-credit.md",
+  "artifactSha256": "36d225fc74a6c438fcc8b0f9fdbf2d78237dced91fc02d88803c55df64b5c38a",
+  "coveredFiles": [
+    "src/core/PostUpdateMigrator.ts",
+    "src/templates/hooks/grounding-before-messaging.sh",
+    "src/templates/scripts/convergence-check.sh",
+    "tests/unit/convergence-check-url-tool-output-credit.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The outbound link check credits a link only when the same link appears in a successful tool result with a named, non-report parent call in this session's transcript; no network; fails closed; no transcript means unchanged behaviour; the PostUpdateMigrator touch is the hook text it always overwrites; one revert.",
+  "eli16Path": "docs/specs/url-provenance-tool-output-credit.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/url-provenance-tool-output-credit.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

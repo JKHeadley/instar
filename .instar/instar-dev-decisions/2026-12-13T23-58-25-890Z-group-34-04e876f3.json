@@ -1,0 +1,102 @@
+{
+  "ts": "2026-12-13T23:58:25.890Z",
+  "slug": "group-34-04e876f3",
+  "headCommit": "632b285b4815413ffa85f059e6ef5b2e3461897a",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 137,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/JobPortableSync.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/templates/hooks/grounding-before-messaging.sh",
+      "src/templates/scripts/convergence-check.sh"
+    ],
+    "addedLines": 131,
+    "deletedLines": 6
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "carried from the members: neither starts, retries or repeats anything."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Group 34 tree: two separately reviewed changes on 04e876f3 (URL provenance tool-output credit; portable rollback failure visible), each retaining its own record and review.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-13T23-47-22-000Z-group-34-04e876f3-27739e95.json",
+      "hash": "8c4bdc3e1febec88e01724772668441bdf90dfb3",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-34-04e876f3.md",
+      "hash": "4793881ed6f7549016a62ed48867aa0adc94b48e",
+      "stagedHash": "4793881ed6f7549016a62ed48867aa0adc94b48e"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 22
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 50
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 464
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/JobPortableSync.ts",
+        "added": 7,
+        "deleted": 1,
+        "baseBlob": "c00c29eb9fc6a54f8b35d8231ab4bb40b16c11e1",
+        "stagedBlob": "68d5255ab1b3c7e215e78780a355c671a58ddb59"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 15,
+        "deleted": 2,
+        "baseBlob": "f6ed2f91cae5162a58605a76716386aef77627d4",
+        "stagedBlob": "4cbd33d07357af427c36165140f220ddc260e824"
+      },
+      {
+        "path": "src/templates/hooks/grounding-before-messaging.sh",
+        "added": 14,
+        "deleted": 1,
+        "baseBlob": "9c06c7ec4a32a131e7937baf38fea92ede4902c5",
+        "stagedBlob": "b8ca373891d7017e73e8626eb52f142a1eb9e408"
+      },
+      {
+        "path": "src/templates/scripts/convergence-check.sh",
+        "added": 95,
+        "deleted": 2,
+        "baseBlob": "d5dd899ba804b8b45e670f32ce01db542a122ea6",
+        "stagedBlob": "e5dfeeb7b04fbf31e60c25c0c2875b1dfd53d0df"
+      }
+    ]
+  }
+}

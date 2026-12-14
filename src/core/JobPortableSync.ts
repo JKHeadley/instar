@@ -410,12 +410,18 @@ export class JobPortableSync {
         context: { source: sourceMachineId, slug: bundle.slug } });
     } catch (error) {
       let rollbackComplete = true;
+      const rollbackFailures: string[] = [];
       for (const row of changed.reverse()) {
         try {
           if (row.kind === 'created') portableRemoveIfHash(row.base, row.relative, row.hash);
           else portableWrite(row.base, row.relative, row.old, row.hash);
-        } catch { rollbackComplete = false; /* changed after installation; preserve and withhold job */ }
+        } catch (rollbackError) {
+          // Changed after installation: preserve and withhold the job. Say why, so a failed restore is never silent.
+          rollbackComplete = false;
+          rollbackFailures.push(`${row.relative}: ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`);
+        }
       }
+      if (rollbackFailures.length > 0) console.warn(`[JobPortableSync] rollback of ${bundle.slug} left ${rollbackFailures.length} file(s) unrestored: ${rollbackFailures.join('; ').slice(0, 2000)}`);
       if (pendingWritten && rollbackComplete) {
         try {
           if (prior) journal[bundle.slug] = prior; else delete journal[bundle.slug];
