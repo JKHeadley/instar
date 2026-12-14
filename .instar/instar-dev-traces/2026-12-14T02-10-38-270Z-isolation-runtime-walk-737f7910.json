@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "isolation-runtime-walk",
+  "sessionId": "2f5ae440-053c-43dd-aeab-542e5c61a0cc",
+  "timestamp": "2026-12-14T02:10:38.270Z",
+  "artifactPath": "upgrades/side-effects/isolation-runtime-walk.md",
+  "artifactSha256": "e3483307eb2b14e1e68524cfbb23698326bfea769b56576b1896fa380988b0b6",
+  "coveredFiles": [
+    "src/localVerify/orchestrator.ts",
+    "src/localVerify/orchestratorSeams.ts",
+    "src/localVerify/runtimeImportGraph.ts",
+    "tests/unit/localVerify/firstPartFlow.test.ts",
+    "tests/unit/localVerify/orchestrator.test.ts",
+    "tests/unit/localVerify/runtimeImportGraph.test.ts",
+    "upgrades/eli16/isolation-runtime-walk.md",
+    "upgrades/next/isolation-runtime-walk.md",
+    "upgrades/side-effects/isolation-runtime-walk.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One decision in Local Verify (which failed files may get a solo re-run on a PR verify) made stricter where it cannot prove a file is unrelated and looser only for parser-proven type edges; no state, config, route or migration, and a revert undoes it completely.",
+  "eli16Path": "upgrades/eli16/isolation-runtime-walk.md",
+  "sideEffectsPath": "upgrades/side-effects/isolation-runtime-walk.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

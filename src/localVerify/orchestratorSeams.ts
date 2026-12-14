@@ -26,7 +26,7 @@ import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import { getHostTestRunnerSemaphore, TestRunnerCapacityTimeoutError, TestRunnerStormCeilingError } from '../core/hostTestRunnerSemaphore.js';
 import { fileURLToPath } from 'node:url';
 import type { ExecResult, GitCallOpts, GitResult, OrchestratorSeams, RunDegradation } from './orchestrator.js';
-import { localImportGraph } from './verifierVersion.js';
+import { runtimeImportGraph, testSideRuntimeReach } from './runtimeImportGraph.js';
 import { reapLeftovers, realReapDeps } from './leftoverReaper.js';
 import { registryServerPid, sampleHostNow } from './runLoadSample.js';
 
@@ -411,7 +411,8 @@ export function realSeams(log: (event: Record<string, unknown>) => void, verifyR
     },
     holdSuiteSlot: () => holdSuiteSlot(log),
     log,
-    importGraph: (files) => localImportGraph(files),
+    importGraph: (files) => runtimeImportGraph(files),
+    runtimeReach: (runDir, rel, changed) => testSideRuntimeReach(runDir, rel, changed),
     unhandledErrorsReporter: installedUnhandledErrorsReporter,
     reapLeftovers: (prefixes, o) => reapLeftovers(realReapDeps(), prefixes, o),
     // The server pid comes from the machine agent registry: this child is not the server and,

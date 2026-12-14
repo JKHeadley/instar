@@ -160,6 +160,7 @@ function fake(sim: Sim) {
     log: (ev) => { logs.push(ev); },
     unhandledErrorsReporter: () => REPORTER,
     importGraph: (fs2) => fs2,
+    runtimeReach: () => null,
   };
   return { seams, lanes, logs, calls, allExec, worktrees, removedWorktrees, files, now: () => t };
 }

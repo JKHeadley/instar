@@ -1,0 +1,81 @@
+{
+  "ts": "2026-12-14T04:01:03.812Z",
+  "slug": "group-vc-car1-isolation-0d5e1dc5",
+  "headCommit": "0d5e1dc54d4b2ce7bd8305cd17559f1e3b2db7f1",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 257,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/orchestrator.ts",
+      "src/localVerify/orchestratorSeams.ts",
+      "src/localVerify/runtimeImportGraph.ts"
+    ],
+    "addedLines": 251,
+    "deletedLines": 6
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Group carrier of one already-reviewed member (isolation re-run walk); the member keeps its own record and rollback; one revert backs out the group.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-14T03-58-52-000Z-group-vc-car1-isolation-0d5e1dc5-ee77252b.json",
+      "hash": "b6b2ea127153beaede76ef71437542211342cfb8",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-vc-car1-isolation-0d5e1dc5.md",
+      "hash": "0a5a0e659d02bef56c5b0cc8ee267209b0b51b41",
+      "stagedHash": "0a5a0e659d02bef56c5b0cc8ee267209b0b51b41"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 1834
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/orchestrator.ts",
+        "added": 35,
+        "deleted": 4,
+        "baseBlob": "5ab1f74b307b9f4e2d500e91d6024b4727dac987",
+        "stagedBlob": "e38c12de785f83525259c25cb937591149141175"
+      },
+      {
+        "path": "src/localVerify/orchestratorSeams.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "518924594f47d59203625930eb0017c3a9dbc04d",
+        "stagedBlob": "5bbde0d9453017a72a8352e24e9a9d79f3a96e85"
+      },
+      {
+        "path": "src/localVerify/runtimeImportGraph.ts",
+        "added": 213,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "35df2246ca4a13f5ff460b21bc828ff2576c258f"
+      }
+    ]
+  }
+}
