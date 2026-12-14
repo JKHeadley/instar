@@ -154,10 +154,15 @@ describe('HandoffReadRetryStore (bounded, coalesced, expiring)', () => {
     return { s, audits, timers, arm, advance: (ms: number) => { t += ms; } };
   };
 
-  it('the retryable set is exactly the transient pre-attempt reads', () => {
-    expect([...RETRYABLE_HANDOFF_READ_REASONS].sort()).toEqual(['current-base-main-unreadable', 'current-base-pins-changed', 'current-base-pr-unreadable', 'handoff-held:settings-unreadable', 'handoff-read-failed']);
+  it('the retryable set is exactly the transient reads before any merge call', () => {
+    expect([...RETRYABLE_HANDOFF_READ_REASONS].sort()).toEqual(['current-base-main-unreadable', 'current-base-pins-changed', 'current-base-pr-unreadable', 'error:pr-unreadable',
+      'handoff-held:settings-unreadable', 'handoff-read-failed', 'refused:contexts-unverifiable']);
+    // Never retryable: anything after a merge call was sent (unconfirmed, confirmation unreadable),
+    // and anything whose position relative to the merge call cannot be told (timeout, a thrown
+    // hand-off, no result line, a killed run, a post-run error).
     for (const no of ['current-base-ownership-lost', 'current-base-pr-absent', 'current-base-pr-not-main', 'current-base-moved', 'refused:main-base-moved', 'timeout', 'error:handoff',
-      'status-pending', 'floor-actions', 'handoff-not-eligible:held', 'refused:contexts-unverifiable', 'stacked-base-unreadable']) {
+      'status-pending', 'floor-actions', 'handoff-not-eligible:held', 'stacked-base-unreadable',
+      'error:merge-unconfirmed', 'error:confirm-unreadable', 'error:no-result-line', 'refused:checks-timeout', 'error:post-run', 'refused-or-unknown', 'merged', 'armed']) {
       expect(isRetryableHandoffReadFailure(no)).toBe(false);
     }
   });
@@ -203,7 +208,8 @@ describe('#4661 replay: a current-main hand-off that failed on a read keeps its 
     expect(calls).toEqual([{ pr: 4661, expectedBaseSha: MAIN }]);
     expect(s.svc.mergeLine().hold).toBeNull(); // released while waiting
     expect(s.spawned).toHaveLength(1); // no new verification for a transient read failure
-    expect(s.events('merge-handoff-retry-scheduled')).toEqual([expect.objectContaining({ pr: 4661, reason: 'current-base-main-unreadable', waitFor: 'status-reconciled', maxAttempts: 1 })]);
+    expect(s.events('merge-handoff-retry-scheduled')).toEqual([expect.objectContaining({ pr: 4661, reason: 'current-base-main-unreadable', waitFor: 'status-reconciled',
+      attempt: 1, maxAttempts: HANDOFF_READ_RETRY.budgetPerHead })]);
     expect(s.svc.mergeLine().readRetries).toEqual([expect.objectContaining({ pr: 4661, reason: 'current-base-main-unreadable', waitingFor: 'status-reconciled' })]);
     // Passes during the outage are not successful reconciliations: nothing is called.
     s.advance(30 * SEC);
@@ -220,9 +226,53 @@ describe('#4661 replay: a current-main hand-off that failed on a read keeps its 
     expect(s.spawned).toHaveLength(1);
   });
 
-  it.each([...RETRYABLE_HANDOFF_READ_REASONS])('a hand-off failing with %s is kept for one retry', async (reason) => {
+  it('#4707 replay (14 Dec): a main read fails, the re-offer fails on an unclassified checks read, the next re-offer merges', async () => {
     const s = setup();
-    const calls = scripted(s, [{ acted: false, reason }, { acted: true, reason: 'merged' }]);
+    const calls = scripted(s, [
+      { acted: false, reason: 'current-base-main-unreadable' },
+      { acted: false, reason: 'refused:contexts-unverifiable', detail: 'unclassified-read-error' },
+      { acted: true, reason: 'merged' },
+    ]);
+    await s.greenOnCurrentMain();
+    s.advance(4 * MIN);
+    await s.reconciled();
+    expect(calls).toHaveLength(2);
+    s.advance(5 * MIN);
+    await s.reconciled();
+    expect(calls).toHaveLength(3);
+    expect(s.events('merge-handoff-result').map((l) => l.outcome)).toEqual(['current-base-main-unreadable', 'refused:contexts-unverifiable', 'merged']);
+    expect(s.events('merge-handoff-retry-scheduled').map((l) => [l.reason, l.attempt, l.waitFor])).toEqual([
+      ['current-base-main-unreadable', 1, 'status-reconciled'], ['refused:contexts-unverifiable', 2, 'status-reconciled']]);
+    expect(s.spawned).toHaveLength(1); // never a new test run
+  });
+
+  it.each([['http-status:403'], ['http-status:404'], [undefined]])('a merge-script read failure with category %s (a definite answer, or none) is never re-offered, as on main', async (detail) => {
+    for (const reason of ['refused:contexts-unverifiable', 'error:pr-unreadable']) {
+      const s = setup();
+      const calls = scripted(s, [{ acted: false, reason, ...(detail ? { detail } : {}) }, { acted: true, reason: 'merged' }]);
+      await s.greenOnCurrentMain();
+      s.advance(SEC);
+      await s.reconciled();
+      expect(calls).toHaveLength(1);
+      expect(s.events('merge-handoff-retry-scheduled')).toHaveLength(0);
+    }
+  });
+
+  it('a failed opening PR read (error:pr-unreadable) is kept, and its re-offer merges', async () => {
+    const s = setup();
+    const calls = scripted(s, [{ acted: false, reason: 'error:pr-unreadable', detail: 'network:ETIMEDOUT' }, { acted: true, reason: 'merged' }]);
+    await s.greenOnCurrentMain();
+    expect(s.events('merge-handoff-result')).toEqual([expect.objectContaining({ outcome: 'error:pr-unreadable', detail: 'network:ETIMEDOUT' })]);
+    s.advance(SEC);
+    await s.reconciled();
+    expect(calls).toHaveLength(2);
+    expect(s.events('merge-handoff-result').map((l) => l.outcome)).toEqual(['error:pr-unreadable', 'merged']);
+  });
+
+  it.each([...RETRYABLE_HANDOFF_READ_REASONS])('a hand-off failing with %s is kept for a re-offer', async (reason) => {
+    const s = setup();
+    // safe-merge's own read failures carry the runner's kept category; the service's own carry none.
+    const calls = scripted(s, [{ acted: false, reason, detail: 'unclassified-read-error' }, { acted: true, reason: 'merged' }]);
     await s.greenOnCurrentMain();
     expect(s.events('merge-handoff-retry-scheduled').map((l) => l.reason)).toEqual([reason]);
     s.advance(SEC);
@@ -238,6 +288,21 @@ describe('#4661 replay: a current-main hand-off that failed on a read keeps its 
     const calls = scripted(s, [{ acted: false, reason }]);
     await s.greenOnCurrentMain();
     s.advance(SEC);
+    await s.reconciled();
+    expect(calls).toHaveLength(1);
+    expect(s.events('merge-handoff-retry-scheduled')).toHaveLength(0);
+    expect(s.svc.mergeLine().readRetries).toEqual([]);
+  });
+
+  it.each([
+    ['error:merge-unconfirmed'], ['error:confirm-unreadable'], ['error:no-result-line'], ['refused:checks-timeout'], ['error:post-run'],
+  ])('%s (after a merge call, or position unknown) is never re-offered, even with acted false', async (reason) => {
+    const s = setup();
+    const calls = scripted(s, [{ acted: false, reason, detail: 'unclassified-read-error' }, { acted: true, reason: 'merged' }]);
+    await s.greenOnCurrentMain();
+    s.advance(SEC);
+    await s.reconciled();
+    s.advance(MIN);
     await s.reconciled();
     expect(calls).toHaveLength(1);
     expect(s.events('merge-handoff-retry-scheduled')).toHaveLength(0);
@@ -336,35 +401,45 @@ describe('each read on the service side', () => {
   });
 });
 
-describe('bounds: one attempt, shared budget, persistent failure, expiry', () => {
-  it('persistent failure: the one retry fails again and the green is left for the watcher (no third call, no new test run)', async () => {
+describe('bounds: three re-offers per head, shared budget, persistent failure, expiry', () => {
+  it('persistent failure: three re-offers across mixed read causes, then the fourth refusal is left for the watcher (no fifth call, no new test run)', async () => {
     const s = setup();
-    const calls = scripted(s, [{ acted: false, reason: 'handoff-read-failed' }, { acted: false, reason: 'current-base-main-unreadable' }]);
+    const calls = scripted(s, [
+      { acted: false, reason: 'handoff-read-failed' },
+      { acted: false, reason: 'refused:contexts-unverifiable', detail: 'unclassified-read-error' },
+      { acted: false, reason: 'error:pr-unreadable', detail: 'unclassified-read-error' },
+      { acted: false, reason: 'current-base-main-unreadable' },
+      { acted: true, reason: 'merged' },
+    ]);
     await s.greenOnCurrentMain();
-    s.advance(SEC);
-    await s.reconciled();
-    s.advance(MIN);
-    await s.reconciled();
-    expect(calls).toHaveLength(2);
-    expect(s.events('merge-handoff-retry-exhausted')).toEqual([expect.objectContaining({ pr: 4661, reason: 'current-base-main-unreadable',
+    for (let i = 0; i < 4; i++) { s.advance(MIN); await s.reconciled(); }
+    expect(calls).toHaveLength(4);
+    expect(s.events('merge-handoff-retry-scheduled').map((l) => [l.reason, l.attempt, l.maxAttempts])).toEqual([
+      ['handoff-read-failed', 1, 3], ['refused:contexts-unverifiable', 2, 3], ['error:pr-unreadable', 3, 3]]);
+    expect(s.events('merge-handoff-retry-exhausted')).toEqual([expect.objectContaining({ pr: 4661, reason: 'current-base-main-unreadable', attempts: 3,
       outcome: 'left-for-watcher', dependsOn: 'complete-watcher-paging', budgetSpent: true })]);
     expect(s.svc.mergeLine().readRetryEnded.counts.exhausted).toBe(1);
     expect(s.spawned).toHaveLength(1);
   });
 
-  it('the budget is shared with the CI-context retry: one extra attempt per PR/head across causes', async () => {
+  it('the budget is shared with the CI-context retry; its 30 s timer is only ever the first re-offer', async () => {
     const s = setup();
     const calls = scripted(s, [
       { acted: false, reason: 'refused:contexts-unverifiable', detail: 'http-status:503' },
-      { acted: false, reason: 'current-base-main-unreadable' },
+      { acted: false, reason: 'refused:contexts-unverifiable', detail: 'http-status:503' },
+      { acted: true, reason: 'merged' },
     ]);
     await s.greenOnCurrentMain();
-    await s.fireTimer(30_000); // the CI-context retry uses the budget
+    await s.fireTimer(30_000); // attempt 1: the CI-context timer
+    expect(calls).toHaveLength(2); // attempt 2 waits for a successful reconciliation, not a timer
+    s.advance(30_000);
+    await s.flush();
     expect(calls).toHaveLength(2);
-    expect(s.events('merge-handoff-retry-exhausted').map((l) => l.reason)).toEqual(['current-base-main-unreadable']);
+    expect(s.events('merge-handoff-retry-scheduled').map((l) => [l.attempt, l.delayMs ?? null, l.waitFor ?? null])).toEqual([[1, 30_000, null], [2, null, 'status-reconciled']]);
     s.advance(SEC);
     await s.reconciled();
-    expect(calls).toHaveLength(2);
+    expect(calls).toHaveLength(3);
+    expect(s.events('merge-handoff-result').map((l) => l.outcome).at(-1)).toBe('merged');
   });
 
   it('expires visibly after the watcher interval when no successful reconciliation came', async () => {
@@ -381,21 +456,24 @@ describe('bounds: one attempt, shared budget, persistent failure, expiry', () =>
     expect(s.svc.mergeLine().readRetryEnded).toMatchObject({ counts: { expired: 1 }, leftFor: 'ordinary-watcher', dependsOn: 'complete-watcher-paging' });
   });
 
-  it('expiry never becomes a second, unbudgeted attempt: a later retryable failure of the same head is exhausted, not kept', async () => {
+  it('an expired entry still spent its slot: three expiries leave the fourth read failure exhausted, never kept', async () => {
     const s = setup();
-    const calls = scripted(s, [{ acted: false, reason: 'current-base-main-unreadable' }, { acted: false, reason: 'current-base-main-unreadable' }]);
+    const fail = { acted: false, reason: 'current-base-main-unreadable' };
+    const calls = scripted(s, [fail, fail, fail, fail]);
     await s.greenOnCurrentMain();
-    s.advance(HANDOFF_READ_RETRY.lifetimeMs);
-    await s.fireTimer(HANDOFF_READ_RETRY.lifetimeMs);
-    // The same record offered again (e.g. the health re-offer) fails on a read again: the budget was spent at arming.
-    (s.svc as unknown as { offerMerge(r: LocalVerifyRecord, requireCurrentBase?: boolean): void }).offerMerge(record(), true);
-    await s.flush();
-    expect(calls).toHaveLength(2);
-    expect(s.events('merge-handoff-retry-scheduled')).toHaveLength(1);
-    expect(s.events('merge-handoff-retry-exhausted')).toHaveLength(1);
+    for (let i = 0; i < 3; i++) {
+      s.advance(HANDOFF_READ_RETRY.lifetimeMs);
+      await s.fireTimer(HANDOFF_READ_RETRY.lifetimeMs);
+      // The same record offered again (e.g. the health re-offer) fails on a read again.
+      (s.svc as unknown as { offerMerge(r: LocalVerifyRecord, requireCurrentBase?: boolean): void }).offerMerge(record(), true);
+      await s.flush();
+    }
+    expect(calls).toHaveLength(4);
+    expect(s.events('merge-handoff-retry-scheduled').map((l) => l.attempt)).toEqual([1, 2, 3]);
+    expect(s.events('merge-handoff-retry-exhausted')).toEqual([expect.objectContaining({ attempts: 3 })]);
     s.advance(SEC);
     await s.reconciled();
-    expect(calls).toHaveLength(2);
+    expect(calls).toHaveLength(4);
     expect(s.spawned).toHaveLength(1);
   });
 });
@@ -840,7 +918,7 @@ describe('ownership sampled after the final await (r2)', () => {
       expect(s.events('merge-handoff-stale-base-reverify')).toHaveLength(0);
     });
 
-    type RetryInternals = { mainObs: { head: string | null }; transientHandoffRetried: Set<string>; seams: LocalVerifyServiceSeams };
+    type RetryInternals = { mainObs: { head: string | null }; transientHandoffRetried: Map<string, number>; seams: LocalVerifyServiceSeams };
     const retryInternals = (s: ReturnType<typeof setup>) => s.svc as unknown as RetryInternals;
 
     it('stacked base unreadable on an unmoved main: the green is kept for the read retry, no fresh verify', async () => {
@@ -879,7 +957,7 @@ describe('ownership sampled after the final await (r2)', () => {
     it('stacked base unreadable with the head budget already spent: the fresh verify is requested, no second retry', async () => {
       const s = setup();
       retryInternals(s).mainObs.head = MAIN;
-      retryInternals(s).transientHandoffRetried.add(`4661:${HEAD}`);
+      retryInternals(s).transientHandoffRetried.set(`4661:${HEAD}`, HANDOFF_READ_RETRY.budgetPerHead);
       const calls = scripted(s, [{ acted: false, reason: 'refused:stacked-base-unreadable' }]);
       startStacked(s, () => MAIN);
       await s.until(() => s.events('merge-handoff-stale-base-reverify').length === 1, 'the stacked repair requested');

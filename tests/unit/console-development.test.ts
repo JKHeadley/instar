@@ -5,7 +5,7 @@
  * through the shared PIN sheet (the PIN is sent once, in that request's body, and the
  * field is gone afterwards).
  */
-import { describe, it, expect, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { JSDOM } from 'jsdom';
 import {
   maintainerMode, sourceState, buildShipping, watcherLine, releaseLine, holdWords, verifyWords, rollbackWords,
@@ -505,7 +505,11 @@ describe('shared DOM builders', () => {
 
 describe('development page in a DOM', () => {
   let dom: JSDOM;
-  afterEach(() => dom?.window.close());
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => {
+    dom?.window.close();
+    vi.useRealTimers();
+  });
 
   /** Boots the shipped console on the page with a read table; posts are recorded, never acted on. */
   async function bootPage(hash: string, over: Record<string, { status?: number; body: unknown }> = {}) {
@@ -542,10 +546,11 @@ describe('development page in a DOM', () => {
     };
     vi.resetModules();
     await import('../../dashboard/console/console.js');
+    await vi.dynamicImportSettled();
     await settle();
     return { doc: dom.window.document, posted, scrolled };
   }
-  const settle = async () => { for (let i = 0; i < 25; i++) await new Promise((r) => setTimeout(r, 20)); };
+  const settle = async () => { await vi.advanceTimersByTimeAsync(500); };
   const expanded = (doc: Document, id: string) => doc.querySelector(`#sec-${id} .list-head`)!.getAttribute('aria-expanded');
   const stoppedGate = { gate: { rollback: ['L1', 'L2'], emergencyPause: [], poolArmed: true, mergeAllowed: false } };
 
@@ -597,12 +602,12 @@ describe('development page in a DOM', () => {
 
     const press = async (b: HTMLButtonElement) => {
       b.click();
-      for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 10));
+      await vi.advanceTimersByTimeAsync(50);
       const pin = doc.querySelector('.sheet form.pin-form input.pin-input') as HTMLInputElement;
       expect(pin).toBeTruthy();
       pin.value = '246810';
       pin.form!.dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true }));
-      for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 20));
+      await vi.advanceTimersByTimeAsync(100);
       (doc.querySelector('.sheet-close') as HTMLButtonElement | null)?.click();
     };
     await press(card.querySelector('button') as HTMLButtonElement);
@@ -722,7 +727,8 @@ describe('development page in a DOM', () => {
     };
     vi.resetModules();
     await import('../../dashboard/console/console.js');
-    for (let i = 0; i < 25; i++) await new Promise((r) => setTimeout(r, 20));
+    await vi.dynamicImportSettled();
+    await vi.advanceTimersByTimeAsync(500);
     const doc = dom.window.document;
     // One Feedback approval + one Shipping needs-you row.
     expect(doc.querySelector('.page-title')!.textContent).toBe('2 things need you.');
@@ -740,13 +746,13 @@ describe('development page in a DOM', () => {
 
     // Approve → the shared PIN sheet → one POST carrying the PIN → the field is gone.
     (card.querySelector('button[data-authority-action="create"]') as HTMLButtonElement).click();
-    for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 10));
+    await vi.advanceTimersByTimeAsync(50);
     const pin = doc.querySelector('.sheet form.pin-form input.pin-input') as HTMLInputElement;
     expect(pin).toBeTruthy();
     expect(doc.querySelector('.sheet .confirm-text')!.textContent).toContain(p.summary);
     pin.value = '246810';
     pin.form!.dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true }));
-    for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 20));
+    await vi.advanceTimersByTimeAsync(200);
     expect(posted).toHaveLength(1);
     expect(posted[0].url).toBe('/feedback-factory/readiness-authorities');
     expect(posted[0].headers['X-Instar-Request']).toBe('1');
@@ -757,7 +763,7 @@ describe('development page in a DOM', () => {
     expect(card.querySelector('.action-status')!.textContent).toBe('Approved (generation 3). The next run starts sorting.');
 
     // After the success refresh, the other two folds open in place: Shipping with its four tiles and PR rows, Pace honest about GitHub.
-    for (let i = 0; i < 60; i++) await new Promise((r) => setTimeout(r, 20));
+    await vi.advanceTimersByTimeAsync(1200);
     (doc.querySelector('#sec-shipping .list-head') as HTMLButtonElement).click();
     expect(doc.querySelectorAll('#sec-shipping .dev-tile')).toHaveLength(4);
     expect([...doc.querySelectorAll('#sec-shipping .dev-tile-label')].map((n) => n.textContent)).toEqual(['Needs you', 'Testing', 'Set to merge', 'Stuck']);

@@ -1,11 +1,11 @@
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { OriginConfigReader } from '../../../src/messaging/telegram-origin/OriginConfigReader.js';
 import { migrateSecrets } from '../../../src/core/SecretMigrator.js';
 import { compileOriginConfigWorker, temporaryState } from '../../helpers/telegramOriginStore.js';
 
-const control = vi.hoisted(() => ({ path: '', release: null as (() => void) | null, started: 0, reads: 0, workers: 0 }));
+const control = vi.hoisted(() => ({ path: '', release: null as (() => void) | null, blocked: null as (() => void) | null, started: 0, reads: 0, workers: 0 }));
 vi.mock('node:fs/promises', async importOriginal => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   return { ...actual, readFile: vi.fn(async (...args: Parameters<typeof readFile>) => {
@@ -14,7 +14,7 @@ vi.mock('node:fs/promises', async importOriginal => {
   }), stat: vi.fn(async (...args: Parameters<typeof stat>) => {
     if (String(args[0]) === control.path) {
       control.started++;
-      if (control.started === 1) await new Promise<void>(resolve => { control.release = resolve; });
+      if (control.started === 1) await new Promise<void>(resolve => { control.release = resolve; control.blocked?.(); });
     }
     return (actual.stat as any)(...args);
   }) };
@@ -37,7 +37,25 @@ const BUDGET_MS = 5_000;
 const settled = (reader: OriginConfigReader) =>
   vi.waitFor(() => expect(reader.getHealth().busy).toBe(false), { timeout: 10_000, interval: 5 });
 const readers: OriginConfigReader[] = [];
-afterEach(() => { control.release?.(); for (const reader of readers.splice(0)) reader.close(); control.path = ''; });
+// The two reads that must time out are held by the blocked stat; their budget used to run out in
+// real time (5 s each). The clock is faked but still follows real time (shouldAdvanceTime), so the
+// reads that must succeed keep a real 5 s budget, and only the timed-out ones are moved past it.
+beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true }); });
+afterEach(() => { control.blocked = null; control.release?.(); for (const reader of readers.splice(0)) reader.close(); control.path = ''; vi.useRealTimers(); });
+// Once the blocked stat has started (signalled by the stat mock itself, with no fake time passing,
+// so the running source poller gets no extra turn: Jobs' read), move the fake clock past the read
+// budget. The expectation is attached first, so the rejection is never unhandled while it moves.
+// The signal is installed before the read starts: the stat runs synchronously inside read() (Jobs' read).
+const timesOut = async <T,>(start: () => Promise<T>): Promise<{ pending: Promise<T> }> => {
+  const blocked = new Promise<void>(resolve => { control.blocked = resolve; });
+  const pending = start();
+  const rejected = expect(pending).rejects.toThrow('origin-config-reader-timeout');
+  await blocked;
+  expect(control.started).toBe(1);
+  await vi.advanceTimersByTimeAsync(BUDGET_MS);
+  await rejected;
+  return { pending }; // wrapped: an async function returning the promise itself would adopt its rejection
+};
 describe('config reader owns actual source work beyond caller timeout', () => {
   it('fences a late stat, starts no late vault worker, and admits a fresh read only after that source settles', async () => {
     const stateDir = temporaryState(); await mkdir(path.join(stateDir, 'state'), { recursive: true });
@@ -47,8 +65,7 @@ describe('config reader owns actual source work beyond caller timeout', () => {
     migrateSecrets(filename, stateDir);
     control.path = filename; control.started = 0; control.reads = 0; control.workers = 0;
     const reader = new OriginConfigReader(stateDir, worker, BUDGET_MS); readers.push(reader);
-    const first = reader.read();
-    await expect(first).rejects.toThrow('origin-config-reader-timeout');
+    const { pending: first } = await timesOut(() => reader.read());
     const retryWhileBlocked = reader.read(); expect(retryWhileBlocked).toBe(first);
     await expect(retryWhileBlocked).rejects.toThrow('origin-config-reader-timeout');
     expect(control.started).toBe(1); expect(control.workers).toBe(0);
@@ -76,7 +93,7 @@ describe('config reader owns actual source work beyond caller timeout', () => {
     await settled(reader);
     // The read stalls past its budget: nothing was learned about the source.
     control.path = filename; control.started = 0;
-    await expect(reader.read()).rejects.toThrow('origin-config-reader-timeout');
+    await timesOut(() => reader.read());
     expect(reader.revision).toBe(good.revision);
     expect(invalidated).not.toHaveBeenCalled();
     control.release!(); control.path = '';

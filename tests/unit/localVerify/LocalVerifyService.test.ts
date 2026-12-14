@@ -4663,7 +4663,7 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
       expect(lines.filter((l) => l.event === 'merge-handoff-main-base-unreadable'))
         .toEqual([expect.objectContaining({ pr: 1, headSha: s.sourceHead, recordedBase: s.testedBase, stage: 'first-read' })]);
       expect(lines.filter((l) => l.event === 'merge-handoff-retry-scheduled'))
-        .toEqual([expect.objectContaining({ pr: 1, reason: 'current-base-main-unreadable', waitFor: 'status-reconciled', maxAttempts: 1 })]);
+        .toEqual([expect.objectContaining({ pr: 1, reason: 'current-base-main-unreadable', waitFor: 'status-reconciled', attempt: 1, maxAttempts: 3 })]);
       expect(s.captured).toHaveLength(0);
       for (const no of ['merge-handoff', 'merge-handoff-stale-base', 'merge-handoff-stale-base-reverify', 'merge-handoff-stacked-tree-declined', 'merge-handoff-ownership-lost']) {
         expect(lines.filter((l) => l.event === no)).toEqual([]);

@@ -55,6 +55,13 @@ describe('AutoUpdater restart holds', () => {
   const gated = (u: AutoUpdater, bypassWindow = false, bypassHolds = false) =>
     (u as unknown as { gatedRestart(v: string, w?: boolean, h?: boolean): Promise<void> })
       .gatedRestart('0.9.9', bypassWindow, bypassHolds);
+  // A restart that goes ahead pauses 2 s before it commits. These timers are fake but follow the
+  // real clock (shouldAdvanceTime), so a test awaiting that call directly sat out the 2 s for real
+  // (about 16 s for the file). Move the fake clock past the pause instead; 3 s, as elsewhere here.
+  const restarted = async <T,>(pending: Promise<T>): Promise<T> => {
+    await vi.advanceTimersByTimeAsync(3_000);
+    return pending;
+  };
 
   it('releases the admission fence when the first restart decision throws', async () => {
     const u = updater(() => []);
@@ -229,7 +236,7 @@ describe('AutoUpdater restart holds', () => {
     await vi.advanceTimersByTimeAsync(3_000);
     expect(fs.existsSync(restartFile())).toBe(false);
     expect(u.getStatus().restartDeferral?.currentBlockers).toEqual(['pairing-invite:abcd1234']);
-    await gated(u, true, true);
+    await restarted(gated(u, true, true));
     await vi.advanceTimersByTimeAsync(3_000);
     expect(fs.existsSync(restartFile())).toBe(true);
     u.stop();
@@ -273,7 +280,7 @@ describe('AutoUpdater restart holds', () => {
     const u = updater(() => [{ name: 'local-verify:pr-7', until: Date.now() + 40 * 60_000, reason: 'verify running' }]);
     await gated(u, true);
     expect(u.getStatus().restartDeferral?.currentBlockers).toEqual(['local-verify:pr-7']);
-    await u.applyPendingUpdate({ bypassWindow: true, bypassHolds: true });
+    await restarted(u.applyPendingUpdate({ bypassWindow: true, bypassHolds: true }));
     await vi.advanceTimersByTimeAsync(3_000);
     expect(fs.existsSync(restartFile())).toBe(true);
     expect(JSON.parse(fs.readFileSync(restartFile(), 'utf8')).bypassHolds).toBe(true);
@@ -312,7 +319,7 @@ describe('AutoUpdater restart holds', () => {
     });
     publishRestartRequestFile(restartFile(), existing);
 
-    await gated(u, true);
+    await restarted(gated(u, true));
     await vi.advanceTimersByTimeAsync(3_000);
 
     expect(u.getStatus().updateActivationPendingSince).not.toBeNull();
@@ -322,7 +329,7 @@ describe('AutoUpdater restart holds', () => {
 
   it('no holds: restarts as before', async () => {
     const u = updater(() => []);
-    await gated(u);
+    await restarted(gated(u));
     await vi.advanceTimersByTimeAsync(3_000);
     expect(fs.existsSync(restartFile())).toBe(true);
     expect(u.getStatus().updateActivationPendingSince).toBeTypeOf('string'); // old process stays fenced until exit
@@ -340,7 +347,7 @@ describe('AutoUpdater restart holds', () => {
     await gated(u); // loses: same-version cooldown
     expect(log.mock.calls.some((c) => String(c[0]).includes('Restart cooldown'))).toBe(true);
     expect(u.getStatus().updateActivationPendingSince).toBeTypeOf('string');
-    await winner;
+    await restarted(winner);
     await vi.advanceTimersByTimeAsync(3_000);
     expect(fs.existsSync(restartFile())).toBe(true);
     expect(u.getStatus().updateActivationPendingSince).toBeTypeOf('string');
@@ -354,7 +361,7 @@ describe('AutoUpdater restart holds', () => {
     expect(u.getStatus().updateActivationPendingSince).toBeNull();
 
     holds = [];
-    await gated(u); // owner, restart requested: fence kept for the restart
+    await restarted(gated(u)); // owner, restart requested: fence kept for the restart
     await vi.advanceTimersByTimeAsync(3_000);
     expect(fs.existsSync(restartFile())).toBe(true);
     expect(u.getStatus().updateActivationPendingSince).toBeTypeOf('string');

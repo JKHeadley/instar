@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "unit-time-graceful-phase2",
+  "sessionId": "ebd2fce6-ea71-4c2f-b465-9730ccc91d4f",
+  "timestamp": "2026-12-14T16:45:37.582Z",
+  "artifactPath": "upgrades/side-effects/unit-time-graceful-phase2.md",
+  "artifactSha256": "e3e344f899f577b4aecd0a7e8909c1eecb55bbb3566cb0f00ad20c85b58d934f",
+  "coveredFiles": [
+    "docs/specs/unit-time-graceful-phase2.eli16.md",
+    "tests/unit/graceful-updates-phase2.test.ts",
+    "upgrades/side-effects/unit-time-graceful-phase2.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test-only: six awaits in one unit file move the fake clock past the 2 s restart pause; assertions unchanged; no product file",
+  "eli16Path": "docs/specs/unit-time-graceful-phase2.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/unit-time-graceful-phase2.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

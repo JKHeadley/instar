@@ -86,6 +86,15 @@ function createMockSessionMonitor(health: SessionHealthEntry[] = []): SessionMon
   };
 }
 
+// A restart that goes ahead pauses 2 s before it commits. These suites' fake timers follow the
+// real clock (shouldAdvanceTime), so a test awaiting that call directly sat out the 2 s for real
+// (about 12 s for the file). Move the fake clock past the pause instead; if the advance ever runs
+// before the pause is set, the real clock still finishes it, so this cannot hang.
+async function restarted<T>(pending: Promise<T>): Promise<T> {
+  await vi.advanceTimersByTimeAsync(3_000);
+  return pending;
+}
+
 // ── Phase 2A: Update Coalescing ─────────────────────────────────
 
 describe('Phase 2A: Update coalescing', () => {
@@ -193,7 +202,12 @@ describe('Phase 2A: Update coalescing', () => {
       { autoApply: true, applyDelayMinutes: 0 },
     );
 
-    await (updater as any).tick();
+    const tick = (updater as any).tick();
+    // Applied before any fake time passes: a regression that put the apply on a timer and
+    // returned would not be hidden by the restart advance below (Jobs' read, 14 Dec 2026).
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mockChecker.applyUpdate).toHaveBeenCalledTimes(1);
+    await restarted(tick);
 
     // Should have applied immediately
     expect(mockChecker.applyUpdate).toHaveBeenCalledTimes(1);
@@ -490,7 +504,7 @@ describe('Phase 2B+E: AutoUpdater with session gating', () => {
     );
     updater.setSessionDeps(sm, monitor);
 
-    await (updater as any).tick();
+    await restarted((updater as any).tick());
 
     // Restart should have proceeded
     const flagPath = path.join(tmpDir, 'state', 'restart-requested.json');
@@ -508,7 +522,7 @@ describe('Phase 2B+E: AutoUpdater with session gating', () => {
     );
     // NOT calling setSessionDeps
 
-    await (updater as any).tick();
+    await restarted((updater as any).tick());
 
     const flagPath = path.join(tmpDir, 'state', 'restart-requested.json');
     expect(fs.existsSync(flagPath)).toBe(true);
@@ -548,7 +562,7 @@ describe('Phase 2B+E: AutoUpdater with session gating', () => {
     );
     updater.setSessionDeps(sm, monitor);
 
-    await (updater as any).tick();
+    await restarted((updater as any).tick());
 
     // Should have notified about the upcoming restart
     const calls = (telegram.sendToTopic as any).mock.calls;
@@ -578,7 +592,7 @@ describe('Phase 2B+E: AutoUpdater with session gating', () => {
     );
     updater.setSessionDeps(sm, monitor);
 
-    await (updater as any).tick();
+    await restarted((updater as any).tick());
 
     // No "just updated / restarting" narration for a patch bump.
     const messages = (telegram.sendToTopic as any).mock.calls.map((c: any[]) => c[1] as string);
@@ -668,7 +682,7 @@ describe('Phase 2C: Notify-only mode (autoApply: false)', () => {
     expect(mockChecker.applyUpdate).not.toHaveBeenCalled();
 
     // Manual trigger
-    await updater.applyPendingUpdate();
+    await restarted(updater.applyPendingUpdate());
 
     expect(mockChecker.applyUpdate).toHaveBeenCalledTimes(1);
     expect(updater.getStatus().lastAppliedVersion).toBe('0.9.9');

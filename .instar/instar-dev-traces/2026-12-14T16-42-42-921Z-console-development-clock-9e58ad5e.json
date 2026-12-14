@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "console-development-clock",
+  "sessionId": "e4112cf0-8606-46fc-8e7e-e980e520881d",
+  "timestamp": "2026-12-14T16:42:42.921Z",
+  "artifactPath": "upgrades/side-effects/console-development-clock.md",
+  "artifactSha256": "f006f38d7158f3209c2863ce818b9f66fae9358a00a093b2d12a159d5e1883bd",
+  "coveredFiles": [
+    "docs/specs/console-development-clock.eli16.md",
+    "tests/unit/console-development.test.ts",
+    "upgrades/side-effects/console-development-clock.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Only one test file changes how it advances time. All product code and expectations remain intact.",
+  "eli16Path": "docs/specs/console-development-clock.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/console-development-clock.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Only a test clock changes. No autonomous actions or retries are introduced.",
+    "component": "console-development"
+  }
+}

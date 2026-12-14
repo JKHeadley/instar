@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "unit-time-restart-holds",
+  "sessionId": "ebd2fce6-ea71-4c2f-b465-9730ccc91d4f",
+  "timestamp": "2026-12-14T16:42:38.840Z",
+  "artifactPath": "upgrades/side-effects/unit-time-restart-holds.md",
+  "artifactSha256": "04cfbc3666a97231533dc24bc3018ab3129704fe4ff1bffd7b614973171198c4",
+  "coveredFiles": [
+    "docs/specs/unit-time-restart-holds.eli16.md",
+    "tests/unit/AutoUpdater-restart-holds.test.ts",
+    "upgrades/side-effects/unit-time-restart-holds.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test-only: six awaits in one unit file move the fake clock past the 2 s restart pause; assertions unchanged; no product file",
+  "eli16Path": "docs/specs/unit-time-restart-holds.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/unit-time-restart-holds.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

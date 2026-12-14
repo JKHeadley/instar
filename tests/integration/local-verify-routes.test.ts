@@ -377,9 +377,12 @@ describe('local-verify routes (integration)', () => {
   });
 
   // r1 (Chief f86afa3e): exhaustion is visible over HTTP, with the watcher-paging dependency named.
-  it('merge line over HTTP: a retry that fails again is exhausted, counted in readRetryEnded, and never verified again', async () => {
+  // Budget three per head (Chief 14 Dec): the first failure and the next two re-offers' failures each keep the
+  // green; the third re-offer's failure is exhausted.
+  it('merge line over HTTP: a head whose three re-offers all fail is exhausted, counted in readRetryEnded, and never verified again', async () => {
     const s = setup({ 7: view() });
-    const answers = [{ acted: false, reason: 'current-base-main-unreadable' }, { acted: false, reason: 'handoff-read-failed' }];
+    const answers = [{ acted: false, reason: 'current-base-main-unreadable' }, { acted: false, reason: 'handoff-read-failed' },
+      { acted: false, reason: 'handoff-read-failed' }, { acted: false, reason: 'handoff-read-failed' }];
     const handed: number[] = [];
     s.svc.setMergeHandoff(async (rec) => { handed.push(rec.pr); return answers.shift() ?? { acted: false, reason: 'unexpected' }; });
     const a = app(baseCtx(s.stateDir, { localVerify: s.svc }));
@@ -388,16 +391,18 @@ describe('local-verify routes (integration)', () => {
     s.children[0].resolve({ status: 0, signal: null });
     await s.svc.whenIdle();
     for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r));
-    s.svc.onStatusReconciled(sha('a'), Date.now() + 1);
-    for (let i = 0; i < 3; i++) { await new Promise((r) => setImmediate(r)); await s.svc.whenIdle(); }
+    for (let offer = 1; offer <= 3; offer++) {
+      s.svc.onStatusReconciled(sha('a'), Date.now() + offer);
+      for (let i = 0; i < 3; i++) { await new Promise((r) => setImmediate(r)); await s.svc.whenIdle(); }
+    }
     const body = (await request(a).get('/local-verify')).body;
-    expect(handed).toEqual([7, 7]);
+    expect(handed).toEqual([7, 7, 7, 7]);
     expect(body.mergeLine.readRetries).toEqual([]);
     expect(body.mergeLine.readRetryEnded).toMatchObject({ counts: { exhausted: 1 }, last: { pr: 7, ending: 'exhausted', why: 'handoff-read-failed' },
       leftFor: 'ordinary-watcher', dependsOn: 'complete-watcher-paging', budgetSpent: true });
-    s.svc.onStatusReconciled(sha('a'), Date.now() + 2);
+    s.svc.onStatusReconciled(sha('a'), Date.now() + 4);
     await new Promise((r) => setImmediate(r));
-    expect(handed).toHaveLength(2);
+    expect(handed).toHaveLength(4);
     expect(s.children).toHaveLength(1);
     s.svc.shutdown();
   });
