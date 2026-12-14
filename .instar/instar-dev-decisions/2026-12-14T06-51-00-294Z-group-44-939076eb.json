@@ -1,0 +1,83 @@
+{
+  "ts": "2026-12-14T06:51:00.294Z",
+  "slug": "group-44-939076eb",
+  "headCommit": "1467910313b9cc4b1834f65c97b2ee91d765ff55",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 109,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/JobPortableFs.ts",
+      "src/core/JobPortableSync.ts"
+    ],
+    "addedLines": 91,
+    "deletedLines": 18
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "carried from the member records."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Restore revision alone, one reviewed change on 939076eb, each retaining its own record and review.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-14T06-21-23-000Z-group-44-939076eb-e3e9a9d0.json",
+      "hash": "baaf0d766c6eba4d130d5f62691871db032f43d3",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-44-939076eb.md",
+      "hash": "1fe24d4cedd1b4b9d5dd0242d24d76d4096043d4",
+      "stagedHash": "1fe24d4cedd1b4b9d5dd0242d24d76d4096043d4"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 22
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 18
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 469
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/JobPortableFs.ts",
+        "added": 10,
+        "deleted": 0,
+        "baseBlob": "0272b0f7147ed4d78f02b18aafb373e33087070d",
+        "stagedBlob": "19eaa8baf29593046b0fc99c13eda9391b3ca733"
+      },
+      {
+        "path": "src/core/JobPortableSync.ts",
+        "added": 81,
+        "deleted": 18,
+        "baseBlob": "68d5255ab1b3c7e215e78780a355c671a58ddb59",
+        "stagedBlob": "1f6a9c3b61845eaa3a5de020efcb3ba00b3e704a"
+      }
+    ]
+  }
+}
