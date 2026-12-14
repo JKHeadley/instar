@@ -61,6 +61,7 @@ describe('agent-session placement routes', () => {
       meshSelfId: SELF,
       resolvePeerUrls: () => [{ machineId: 'm_m5', url: peer.url, kind: 'lan' }],
       state: { listSessions: () => [], getSession: () => null },
+      subscriptionPool: { list: () => [{ id: 'gearfinity3d', framework: 'claude-code', configHome: '/h/.claude-gear', status: 'active' }] },
       sessionManager: {
         spawnSession: async (o: Record<string, unknown>) => { localSpawns.push(o); return { id: 'local-1', name: o.name, tmuxSession: `echo-${o.name}`, status: 'running' }; },
         captureOutput: () => null,
@@ -204,6 +205,34 @@ describe('agent-session placement routes', () => {
     expect(r.status).toBe(409);
     expect(r.body.placementOutcome).toBe('exists-on-peer');
     expect(localSpawns).toHaveLength(0);
+  });
+
+  it('a named account (accountId) still honours a name placed on a peer: 409, nothing starts here', async () => {
+    await spawn({ name: 'review-helper', prompt: 'p', placement: 'auto' });
+    peerRunning = [{ name: 'review-helper', tmuxSession: 'echo-review-helper', status: 'running' }];
+    const r = await spawn({ name: 'review-helper', prompt: 'p', accountId: 'gearfinity3d' });
+    expect(r.status).toBe(409);
+    expect(r.body.placementOutcome).toBe('exists-on-peer');
+    expect(localSpawns).toHaveLength(0);
+  });
+
+  it('a named account with placement:"auto" on a busy machine starts here on that account, never on the peer', async () => {
+    const r = await spawn({ name: 'pinned-helper', prompt: 'p', placement: 'auto', accountId: 'gearfinity3d' });
+    expect(r.status).toBe(201);
+    expect(peerSpawns).toHaveLength(0);
+    expect(localSpawns).toHaveLength(1);
+    expect(localSpawns[0].accountPin).toEqual({ accountId: 'gearfinity3d', configHome: '/h/.claude-gear' });
+  });
+
+  it('a forwarded spawn (X-Instar-Placed) that names an account is refused: nothing starts, even for a peer-bound name', async () => {
+    await spawn({ name: 'review-helper', prompt: 'p', placement: 'auto' });
+    peerRunning = [{ name: 'review-helper', tmuxSession: 'echo-review-helper', status: 'running' }];
+    const spawnsBefore = peerSpawns.length;
+    const r = await spawn({ name: 'review-helper', prompt: 'p', accountId: 'gearfinity3d' }, { 'X-Instar-Placed': '1' });
+    expect(r.status).toBe(409);
+    expect(r.body.code).toBe('account-pin-not-forwardable');
+    expect(localSpawns).toHaveLength(0);
+    expect(peerSpawns).toHaveLength(spawnsBefore);
   });
 
   it('a placement error before anything is sent never blocks the spawn: it starts here', async () => {

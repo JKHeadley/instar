@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "group-42-74b96d7b",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-14T04:43:46.000Z",
+  "artifactPath": "upgrades/side-effects/group-42-74b96d7b.md",
+  "sideEffectsPath": "upgrades/side-effects/group-42-74b96d7b.md",
+  "artifactSha256": "ffb6586a0245801043c7cee5abe36c11ffd0a1c8ac6220c4d61d8b142942b75d",
+  "coveredFiles": [
+    "src/data/awareness/spawn-named-account.md",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/runtimeImportGraph.ts",
+    "src/server/routes.ts",
+    "src/server/sessionSpawnAccountPin.ts",
+    "tests/integration/agent-session-placement-routes.test.ts",
+    "tests/integration/sessions-spawn-account-pin.test.ts",
+    "tests/unit/localVerify/handoffReadRetry.test.ts",
+    "tests/unit/localVerify/runtimeImportGraph.test.ts",
+    "tests/unit/session-spawn-account-pin.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Group 42 tree: three separately reviewed changes on 74b96d7b, each retaining its own record and review.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "carried from the member records."
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "isolation-workspace-alias",
+  "sessionId": "2f5ae440-053c-43dd-aeab-542e5c61a0cc",
+  "timestamp": "2026-12-14T04:43:14.571Z",
+  "artifactPath": "upgrades/side-effects/isolation-workspace-alias.md",
+  "artifactSha256": "e0fa92a4e3b1b1fca15e8104fa43dedef9373010dc7257d8d9ef36be052b1296",
+  "coveredFiles": [
+    "src/localVerify/runtimeImportGraph.ts",
+    "tests/unit/localVerify/runtimeImportGraph.test.ts",
+    "upgrades/eli16/isolation-workspace-alias.md",
+    "upgrades/next/isolation-workspace-alias.md",
+    "upgrades/side-effects/isolation-workspace-alias.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One walk function in Local Verify follows each lane's configured test aliases and refuses unprovable workspace imports; it moves eligibility only toward refusal or proven reach, with no state, config, route or migration, and a revert undoes it completely.",
+  "eli16Path": "upgrades/eli16/isolation-workspace-alias.md",
+  "sideEffectsPath": "upgrades/side-effects/isolation-workspace-alias.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
