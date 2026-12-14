@@ -1481,6 +1481,8 @@ export class LocalVerifyService {
   private readonly remoteLastOkAt = new Map<string, number>();
   /** attemptId → consecutive polls the peer did not answer (a `main` reservation is given back on silence). */
   private readonly remoteMisses = new Map<string, number>();
+  /** attemptId → the peer's last answer to a result poll, for `GET /local-verify` only (display; nothing reads it to decide). */
+  private readonly remoteLastAnswer = new Map<string, { at: number; state: string; finishedFiles: number | null; lastFinishedAt: number | null; runningLanes: string[] }>();
   /** Starts true so a heartbeat left by an earlier process is removed once, then idle ticks do no file I/O. */
   private peerHoldCount = 0;
   private peerHoldFilePresent = true;
@@ -5382,11 +5384,13 @@ export class LocalVerifyService {
         } else if (ans.reason === 'peer-busy') {
           // Backpressure, not a failure: the attempt does not count and the breaker is untouched.
           entry.remote = undefined;
+          this.remoteLastAnswer.delete(marker.attemptId); // a poll may have answered while run() was pending
           entry.remoteAttempts = Math.max(0, (entry.remoteAttempts ?? 1) - 1);
           h.statusAt = 0;
           this.audit({ event: 'peer-dispatch-busy', pr: entry.pr, peer: peer.machineId });
         } else {
           entry.remote = undefined;
+          this.remoteLastAnswer.delete(marker.attemptId);
           this.audit({ event: 'peer-dispatch-refused', pr: entry.pr, peer: peer.machineId, attemptId: marker.attemptId, reason: ans.reason });
           // The peer could not confirm `main` contains this head (its own read of main, a clone
           // that lacks the commit): the attempt is spent, but that says nothing about its health.
@@ -5495,6 +5499,7 @@ export class LocalVerifyService {
     this.remotePolledAt.delete(m.attemptId);
     this.remoteLastOkAt.delete(m.attemptId);
     this.remoteMisses.delete(m.attemptId);
+    this.remoteLastAnswer.delete(m.attemptId);
     this.endPeerHold(m.attemptId, 'abandoned');
     // docs/specs/local-verify-peer-works-through-restart.md C.4: a restart that changed the verifier gives
     // the attempt back, once per entry for its stay in the queue (a new head is a new entry).
@@ -5607,6 +5612,7 @@ export class LocalVerifyService {
         const res = await this.peerClient.result(peer, m.attemptId).catch(() => null);
         if (entry.remote !== m) continue; // changed while we waited
         if (res && res.state !== 'unknown') this.remoteLastOkAt.set(m.attemptId, this.now());
+        if (res) this.noteRemoteAnswer(m.attemptId, res);
         if (!this.queue.includes(entry)) {
           this.abandonRemote(entry, 'entry-no-longer-queued', { failure: false, cancel: true });
           continue;
@@ -5733,6 +5739,7 @@ export class LocalVerifyService {
         this.remotePolledAt.delete(m.attemptId);
         this.remoteLastOkAt.delete(m.attemptId);
         this.remoteMisses.delete(m.attemptId);
+        this.remoteLastAnswer.delete(m.attemptId);
         this.endPeerHold(m.attemptId, 'imported');
         const i = this.queue.indexOf(entry);
         if (i >= 0) this.queue.splice(i, 1);
@@ -5783,9 +5790,25 @@ export class LocalVerifyService {
     }
   }
 
+  /** Coordinator: keep the peer's last result answer for display (`peers.reserved`); progress is already bounded by the client. */
+  private noteRemoteAnswer(attemptId: string, res: PeerResult): void {
+    const progress = res.state === 'running' && res.progress && Array.isArray(res.progress.running) ? res.progress : null;
+    const lanes = progress ? [...new Set(progress.running.map((r) => r.lane))].slice(0, 8) : [];
+    this.remoteLastAnswer.set(attemptId, { at: this.now(), state: res.state, finishedFiles: progress ? progress.finishedFiles : null,
+      lastFinishedAt: progress ? progress.lastFinishedAt : null, runningLanes: lanes });
+  }
+
+  private remoteAnswerInfo(attemptId: string): { lastAnswerAt: string | null; peerState: string | null; finishedFiles: number | null; lastFinishedAt: string | null; runningLanes: string[] } {
+    const a = this.remoteLastAnswer.get(attemptId);
+    if (!a) return { lastAnswerAt: null, peerState: null, finishedFiles: null, lastFinishedAt: null, runningLanes: [] };
+    return { lastAnswerAt: new Date(a.at).toISOString(), peerState: a.state, finishedFiles: a.finishedFiles,
+      lastFinishedAt: a.lastFinishedAt !== null && Math.abs(a.lastFinishedAt) <= 8.64e15 ? new Date(a.lastFinishedAt).toISOString() : null, runningLanes: a.runningLanes };
+  }
+
   /** Coordinator view of the peers for `GET /local-verify`. */
   peersInfo(): { configured: Array<{ machineId: string; healthy: boolean; status: PeerStatus | null; statusAgeMs: number | null; outstandingAttemptId: string | null; consecutiveFailures: number; openUntil: string | null; deadlineScale: number; busyLoadPerCore: number | null }>;
-    reserved: Array<{ pr: number; peer: string; attemptId: string; state: string; sentAt: string; sentDuringPause: string | null; adoptedEpoch: number | null; deadlineScale: number }>;
+    reserved: Array<{ pr: number; peer: string; attemptId: string; state: string; sentAt: string; sentDuringPause: string | null; adoptedEpoch: number | null; deadlineScale: number;
+      lastAnswerAt: string | null; peerState: string | null; finishedFiles: number | null; lastFinishedAt: string | null; runningLanes: string[] }>;
     trust: ReturnType<LocalVerifyService['peerTrustInfo']>;
     worksThroughRestart: boolean; restartEpisode: { id: string; startedAt: string } | null } {
     const now = this.now();
@@ -5802,7 +5825,9 @@ export class LocalVerifyService {
       }),
       // docs/specs/local-verify-peer-works-through-restart.md Visibility: display only (never compared with the lease here).
       reserved: this.queue.filter((e) => e.remote).map((e) => ({ pr: e.pr, peer: e.remote!.machineId, attemptId: e.remote!.attemptId, state: e.remote!.state, sentAt: new Date(e.remote!.sentAt).toISOString(),
-        sentDuringPause: e.remote!.sentDuringPause ?? null, adoptedEpoch: e.remote!.adoptedEpoch ?? null, deadlineScale: carrierScale(e.remote!) })),
+        sentDuringPause: e.remote!.sentDuringPause ?? null, adoptedEpoch: e.remote!.adoptedEpoch ?? null, deadlineScale: carrierScale(e.remote!),
+        // The peer's last poll answer (at most one poll interval old): is it still running, and how far.
+        ...this.remoteAnswerInfo(e.remote!.attemptId) })),
       trust: this.peerTrustInfo(),
       worksThroughRestart: this.peerWorksThroughRestartOn(),
       restartEpisode: this.restartEpisode ? { id: this.restartEpisode.id, startedAt: new Date(this.restartEpisode.startedAt).toISOString() } : null,

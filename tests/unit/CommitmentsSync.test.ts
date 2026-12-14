@@ -26,6 +26,8 @@ import {
 } from '../../src/core/CommitmentsSync.js';
 import { CommitmentTracker, type Commitment } from '../../src/monitoring/CommitmentTracker.js';
 import { LiveConfig } from '../../src/config/LiveConfig.js';
+import { projectCommitmentDeadlines, type OrderBlock } from '../../src/orders/orderModel.js';
+import { summarizeCommitments } from '../../src/server/mobileOpsRoutes.js';
 
 let tmpDir: string;
 
@@ -320,6 +322,58 @@ describe('CommitmentReplicaStore — receive side (§3.2)', () => {
 });
 
 describe('mergeCommitmentViews + resolveBareId (§3.1/§3.3)', () => {
+  it('keeps malformed and proposed replica Orders out of generic deadlines without losing the rows', () => {
+    const now = new Date('2026-12-12T16:00:00Z');
+    const dueAt = '2026-12-12T15:00:00.000Z';
+    const createdAt = '2026-12-12T14:00:00Z';
+    const order: OrderBlock = {
+      orderId: 'ord_0123456789abcdef0123',
+      issuer: { conversationKey: 'telegram:101', verified: true },
+      assignee: { conversationKey: 'telegram:202' },
+      expectedResult: 'bench refreshed',
+      kind: 'routine',
+      dueAt,
+      createdAt,
+      unconfirmed: true,
+      history: [{
+        eventId: 'create-fixture',
+        kind: 'create',
+        at: createdAt,
+        originMachineId: 'm_b',
+        actor: { conversationKey: 'telegram:101', verified: true },
+      }],
+    };
+    const peer = (id: string, payload?: OrderBlock): ReplicatedCommitment => ({
+      ...fakeCommitment({ id, createdAt, order: payload, hardDeadlineAt: dueAt, softDeadlineAt: dueAt }),
+      originMachineId: 'm_b',
+    });
+    const rows = mergeCommitmentViews({
+      ownMachineId: 'm_a',
+      own: [],
+      replicas: [{
+        ownerMachineId: 'm_b',
+        receivedAt: now.toISOString(),
+        records: [
+          peer('CMT-bad', { ...order, history: undefined } as unknown as OrderBlock),
+          peer('CMT-proposal', order),
+          peer('CMT-ordinary'),
+        ],
+      }],
+      now: () => now,
+    });
+    const projected = rows.map(projectCommitmentDeadlines);
+    expect(projected).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'CMT-bad', order: undefined, softDeadlineAt: undefined }),
+      expect.objectContaining({ id: 'CMT-proposal', order: expect.objectContaining({ dueAt }), softDeadlineAt: undefined }),
+      expect.objectContaining({ id: 'CMT-ordinary', softDeadlineAt: dueAt }),
+    ]));
+    expect(summarizeCommitments(rows, now.getTime()).commitments).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'CMT-bad', dueAt: null, overdue: false }),
+      expect.objectContaining({ id: 'CMT-proposal', dueAt: null, overdue: false }),
+      expect.objectContaining({ id: 'CMT-ordinary', dueAt, overdue: true }),
+    ]));
+  });
+
   it('cross-machine id collision: two CMT-007s merge as TWO rows; bare-id resolution is 409-ambiguous; ?origin resolves', () => {
     const rows = mergeCommitmentViews({
       ownMachineId: 'm_a',

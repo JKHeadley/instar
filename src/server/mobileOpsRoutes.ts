@@ -39,6 +39,8 @@ export const PROMISE_TEXT_MAX = 280;
 /** A replicated promise older than this is marked stale (the console's REPLICA_FRESH_MS). */
 export const REPLICA_FRESH_MS = 15 * 60_000;
 
+import { isOverdue as isOrderOverdue, projectCommitmentDeadlines, replayOrder, type OrderBlock } from '../orders/orderModel.js';
+
 type Rec = Record<string, unknown>;
 const str = (v: unknown): string | null => (typeof v === 'string' && v.length > 0 ? v : null);
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
@@ -272,7 +274,7 @@ export function summarizeCommitments(
   const out: Array<MobileCommitment & { _due: number | null; _at: number }> = [];
   for (const raw of list) {
     if (!raw || typeof raw !== 'object') continue;
-    const c = raw as Rec;
+    const c = projectCommitmentDeadlines(raw as Rec & { order?: OrderBlock });
     const id = str(c.id);
     const status = str(c.status);
     if (!id || !status) continue;
@@ -285,6 +287,7 @@ export function summarizeCommitments(
     }
     const due = nextDue(c);
     const hard = Date.parse(String(c.hardDeadlineAt ?? ''));
+    const order = c.order ? replayOrder(c.order) : null;
     const blockedOn = str(c.blockedOn);
     const waitingOn: MobileCommitment['waitingOn'] = c.owner === 'user' && (!blockedOn || blockedOn === 'none') ? 'you' : (blockedOn ? WAIT_WORDS[blockedOn] ?? null : null);
     const replica = c.viewSource === 'replica';
@@ -297,7 +300,7 @@ export function summarizeCommitments(
       status: /^[a-z-]{1,24}$/.test(status) ? status : 'unknown',
       open,
       dueAt: due !== null ? new Date(due).toISOString() : null,
-      overdue: open && Number.isFinite(hard) && hard < now,
+      overdue: open && (order ? isOrderOverdue(order, now) : Number.isFinite(hard) && hard < now),
       waitingOn: open ? waitingOn : null,
       atRisk: open && c.atRisk === true,
       createdAt: Number.isFinite(created) ? new Date(created).toISOString() : null,

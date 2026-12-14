@@ -57,13 +57,13 @@ function npmCalls(): string[][] {
   return fs.readFileSync(npmLog, 'utf-8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
 }
 
-function run(...extra: string[]): { code: number | null; out: string } {
+function run(...extra: string[]): { code: number | null; out: string; err: string } {
   const r = spawnSync(process.execPath, [HELPER, stateDir, ...extra], {
     encoding: 'utf-8',
     env: { ...process.env, INSTAR_SHADOW_RESTORE_NPM_CLI: npmStub },
     timeout: 30_000,
   });
-  return { code: r.status, out: (r.stdout || '').trim() };
+  return { code: r.status, out: (r.stdout || '').trim(), err: (r.stderr || '').trim() };
 }
 
 /** Every file under `dir` with its content, for byte-for-byte comparison. */
@@ -100,7 +100,7 @@ describe('shadow-restore helper: restores the recorded version or refuses', () =
   it('does nothing when the entry point is present', () => {
     fakeInstall(shadow(), '1.3.2300');
     const r = run();
-    expect(r.code).toBe(0);
+    expect(r.code, `${r.out}\n${r.err}`).toBe(0);
     expect(r.out).toMatch(/nothing to restore/);
     expect(npmCalls()).toHaveLength(0);
   });
@@ -110,7 +110,7 @@ describe('shadow-restore helper: restores the recorded version or refuses', () =
     // The installed package.json is the first source; make it unreadable so the lock is used.
     fs.writeFileSync(path.join(shadow(), 'node_modules', 'instar', 'package.json'), '{ not json');
     const r = run();
-    expect(r.code).toBe(0);
+    expect(r.code, `${r.out}\n${r.err}`).toBe(0);
     expect(r.out).toMatch(/restored v1\.3\.2300 \(recorded in package-lock\.json\) from the registry/);
     const calls = npmCalls();
     // Install with scripts off, then rebuild the native module: the update path's two steps.
@@ -129,7 +129,7 @@ describe('shadow-restore helper: restores the recorded version or refuses', () =
   it('a partial install: the version in its own package.json is restored', () => {
     fakeInstall(shadow(), '1.3.2301', { noCli: true });
     const r = run();
-    expect(r.code).toBe(0);
+    expect(r.code, `${r.out}\n${r.err}`).toBe(0);
     expect(npmCalls()[0]).toContain('instar@1.3.2301');
     expect(shadowVersion()).toBe('1.3.2301');
   });
@@ -141,7 +141,7 @@ describe('shadow-restore helper: restores the recorded version or refuses', () =
     fakeInstall(prev, dev);
     const before = snapshot(prev);
     const r = run();
-    expect(r.code).toBe(0);
+    expect(r.code, `${r.out}\n${r.err}`).toBe(0);
     expect(r.out).toMatch(/from local copy shadow-install\.previous/);
     expect(npmCalls()).toHaveLength(0);
     expect(shadowVersion()).toBe(dev);
@@ -157,7 +157,7 @@ describe('shadow-restore helper: restores the recorded version or refuses', () =
     fakeInstall(held, dev);
     const before = snapshot(held);
     const r = run();
-    expect(r.code).toBe(0);
+    expect(r.code, `${r.out}\n${r.err}`).toBe(0);
     expect(r.out).toMatch(/shadow-install\.held-previous-ST-1/);
     expect(shadowVersion()).toBe(dev);
     expect(snapshot(held)).toEqual(before);
@@ -169,7 +169,7 @@ describe('shadow-restore helper: restores the recorded version or refuses', () =
     fakeInstall(path.join(stateDir, 'shadow-install.previous'), '1.3.2214');
     const before = snapshot(stateDir);
     const r = run();
-    expect(r.code).toBe(3);
+    expect(r.code, `${r.out}\n${r.err}`).toBe(3);
     expect(r.out).toMatch(/refused: .*development or prerelease build/);
     expect(npmCalls()).toHaveLength(0);
     expect(snapshot(stateDir)).toEqual(before);
@@ -178,7 +178,7 @@ describe('shadow-restore helper: restores the recorded version or refuses', () =
   it('the whole folder vanished: the version from last-migrated-version.json is restored exactly', () => {
     fs.writeFileSync(path.join(stateDir, 'state', 'last-migrated-version.json'), JSON.stringify({ version: '1.3.2299' }));
     const r = run();
-    expect(r.code).toBe(0);
+    expect(r.code, `${r.out}\n${r.err}`).toBe(0);
     expect(r.out).toMatch(/recorded in last-migrated-version\.json/);
     expect(npmCalls()[0]).toContain('instar@1.3.2299');
     expect(shadowVersion()).toBe('1.3.2299');
@@ -186,7 +186,7 @@ describe('shadow-restore helper: restores the recorded version or refuses', () =
 
   it('no recorded version anywhere: refuses and never writes "latest"', () => {
     const r = run();
-    expect(r.code).toBe(3);
+    expect(r.code, `${r.out}\n${r.err}`).toBe(3);
     expect(r.out).toMatch(/no recorded version/);
     expect(npmCalls()).toHaveLength(0);
     expect(fs.existsSync(shadow())).toBe(false);
@@ -196,7 +196,7 @@ describe('shadow-restore helper: restores the recorded version or refuses', () =
     writeNpmStub('1.3.9999');
     fakeInstall(shadow(), '1.3.2300', { noCli: true });
     const r = run();
-    expect(r.code).toBe(1);
+    expect(r.code, `${r.out}\n${r.err}`).toBe(1);
     expect(r.out).toMatch(/npm installed v1\.3\.9999, not v1\.3\.2300/);
     expect(hasCli()).toBe(false);
     expect(shadowVersion()).toBe('1.3.2300');
@@ -212,7 +212,7 @@ describe('shadow-restore helper: restores the recorded version or refuses', () =
     fs.copyFileSync(HELPER, helperCopy);
     fs.writeFileSync(path.join(odd, 'state', 'last-migrated-version.json'), JSON.stringify({ version: '1.3.2299' }));
     const r = spawnSync(process.execPath, [helperCopy, odd], { encoding: 'utf-8', env: { ...process.env, INSTAR_SHADOW_RESTORE_NPM_CLI: npmStub }, timeout: 30_000 });
-    expect(r.status).toBe(0);
+    expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(0);
     expect(r.stdout).toMatch(/restored v1\.3\.2299/);
     expect(fs.existsSync(path.join(odd, 'shadow-install', 'node_modules', 'instar', 'dist', 'cli.js'))).toBe(true);
   });
@@ -228,7 +228,7 @@ describe('shadow-restore helper: restores the recorded version or refuses', () =
     const old = new Date(Date.now() - 20 * 60 * 1000);
     fs.utimesSync(lock, old, old);
     const r = run();
-    expect(r.code).toBe(0);
+    expect(r.code, `${r.out}\n${r.err}`).toBe(0);
     expect(fs.existsSync(lock)).toBe(false);
   });
 
@@ -242,7 +242,7 @@ describe('shadow-restore helper: restores the recorded version or refuses', () =
     const t = new Date(Date.now() - 20 * 60 * 1000);
     fs.utimesSync(old, t, t);
     const r = run();
-    expect(r.code).toBe(0);
+    expect(r.code, `${r.out}\n${r.err}`).toBe(0);
     expect(fs.existsSync(old)).toBe(false);
     expect(fs.existsSync(fresh)).toBe(true);
     expect(fs.existsSync(`${shadow()}.restore.lock`)).toBe(false);
@@ -269,7 +269,7 @@ describe('shadow-restore helper: restores the recorded version or refuses', () =
     fs.writeFileSync(`${shadow()}.restore.lock`, `99999999 2026-12-08T00:00:00Z\n`);
     fs.mkdirSync(`${shadow()}.restore.lock.takeover`);
     const r = run();
-    expect(r.code).toBe(3);
+    expect(r.code, `${r.out}\n${r.err}`).toBe(3);
     expect(r.out).toMatch(/another restore of this install is running/);
     expect(npmCalls()).toHaveLength(0);
     expect(fs.existsSync(`${shadow()}.restore.lock.takeover`)).toBe(true);
@@ -283,17 +283,34 @@ describe('shadow-restore helper: restores the recorded version or refuses', () =
     const t = new Date(Date.now() - 2 * 60 * 1000);
     fs.utimesSync(takeover, t, t);
     const r = run();
-    expect(r.code).toBe(0);
+    expect(r.code, `${r.out}\n${r.err}`).toBe(0);
     expect(npmCalls().filter((a) => a[0] === 'install')).toHaveLength(1);
     expect(hasCli()).toBe(true);
     expect(fs.existsSync(takeover)).toBe(false);
     expect(fs.existsSync(`${shadow()}.restore.lock`)).toBe(false);
   });
 
+  // A root user ignores the folder's write bit, so the fault cannot be made there.
+  it.skipIf(typeof process.getuid === 'function' && process.getuid() === 0)('a lock that cannot be written is refused by its error code, not reported as a busy restore', () => {
+    fakeInstall(shadow(), '1.3.2300', { noCli: true });
+    fs.chmodSync(stateDir, 0o555);
+    let r: ReturnType<typeof run>;
+    try {
+      r = run();
+    } finally {
+      fs.chmodSync(stateDir, 0o755);
+    }
+    expect(r.code, `${r.out}\n${r.err}`).toBe(3);
+    expect(r.out).toMatch(/restore lock could not be taken \(EACCES/);
+    expect(r.out).not.toMatch(/another restore of this install is running/);
+    expect(npmCalls()).toHaveLength(0);
+    expect(fs.existsSync(`${shadow()}.restore.lock`)).toBe(false);
+  });
+
   it('--local-only (the lifeline preflight) never uses the registry', () => {
     fakeInstall(shadow(), '1.3.2300', { noCli: true });
     const r = run('--local-only');
-    expect(r.code).toBe(3);
+    expect(r.code, `${r.out}\n${r.err}`).toBe(3);
     expect(r.out).toMatch(/does not use the registry/);
     expect(npmCalls()).toHaveLength(0);
   });
@@ -302,7 +319,7 @@ describe('shadow-restore helper: restores the recorded version or refuses', () =
     fakeInstall(shadow(), '1.3.2300', { noCli: true });
     const before = snapshot(stateDir);
     const r = run('--dry-run');
-    expect(r.code).toBe(0);
+    expect(r.code, `${r.out}\n${r.err}`).toBe(0);
     expect(r.out).toMatch(/dry run: would install exactly instar@1\.3\.2300/);
     expect(npmCalls()).toHaveLength(0);
     expect(snapshot(stateDir)).toEqual(before);
@@ -311,7 +328,7 @@ describe('shadow-restore helper: restores the recorded version or refuses', () =
   it('a version string that is not a version is never used', () => {
     fs.writeFileSync(path.join(stateDir, 'state', 'last-migrated-version.json'), JSON.stringify({ version: 'latest' }));
     const r = run();
-    expect(r.code).toBe(3);
+    expect(r.code, `${r.out}\n${r.err}`).toBe(3);
     expect(npmCalls()).toHaveLength(0);
   });
 });

@@ -167,6 +167,27 @@ describe('order routes', () => {
       type: 'info', priority: 'low', subject: 'fyi', body: 'Done by 11 PM tomorrow.',
     });
     expect(info.body.orderRecorded).toBeUndefined();
+
+    const proposal = list.body.orders[0];
+    vi.setSystemTime(new Date(Date.parse(proposal.dueAt) + 60_000));
+    for (const scope of ['', '&scope=mesh']) {
+      const commitments = await request(app).get(`/commitments?status=active${scope}`).set(auth);
+      const stored = commitments.body.commitments.find((c: { order?: { orderId: string } }) => c.order?.orderId === proposal.orderId);
+      expect(stored.order.dueAt).toBe(proposal.dueAt);
+      expect(stored.softDeadlineAt).toBeUndefined();
+    }
+    const pending = await request(app).get('/orders?state=unconfirmed').set(auth);
+    expect(pending.body.orders).toEqual([expect.objectContaining({ orderId: proposal.orderId, dueAt: proposal.dueAt })]);
+    expect((await request(app).get('/orders?state=overdue').set(auth)).body.orders).toEqual([]);
+
+    const confirmed = await request(app).post(`/orders/${proposal.orderId}/confirm`).set(auth)
+      .set('X-Instar-Session', 'echo-issuer').send({ expectedResult: 'bench refresh merged', kind: 'routine' });
+    expect(confirmed.status).toBe(200);
+    const overdue = await request(app).get('/orders?state=overdue').set(auth);
+    expect(overdue.body.orders).toEqual([expect.objectContaining({ orderId: proposal.orderId })]);
+    const commitments = await request(app).get('/commitments?status=active').set(auth);
+    expect(commitments.body.commitments).toEqual([expect.objectContaining({ softDeadlineAt: proposal.dueAt })]);
+
   });
 
   it('B14: a report, the sender\'s own promise and a quoted deadline are not recorded as orders; an ask still is', async () => {

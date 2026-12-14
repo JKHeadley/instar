@@ -25,9 +25,13 @@ const FIXTURE_JOIN =
 // leading ../ parts). A quoted file path inside src does not match, and neither does an import
 // specifier, because both end in a file name with an extension.
 const SRC_DIR = /['"`](?:\.\.\/)*src(?:\/[\w-]+)*\/?['"`]/;
+// A single file inside src written as separate join arguments (the src folder, then core, then x.ts): the last
+// argument names a file (it has an extension), so this is a one-file read, not a directory. Removed
+// before looking for the src directory, like a quoted file path.
+const SRC_FILE_ARGS = /['"`](?:\.\.\/)*src['"`](?:\s*,\s*['"`][\w-]+['"`])*\s*,\s*['"`][\w.-]*\.\w+['"`]/g;
 
 function walksSrc(text: string): boolean {
-  const t = text.replace(FIXTURE_JOIN, '');
+  const t = text.replace(FIXTURE_JOIN, '').replace(SRC_FILE_ARGS, '');
   return WALK.test(t) && SRC_DIR.test(t);
 }
 
@@ -48,6 +52,9 @@ describe('walksSrc', () => {
     expect(walksSrc(`fs.readdirSync(path.resolve(__dirname, '../../${S}'))`)).toBe(true);
     expect(walksSrc(`fs.readdirSync(path.join(ROOT, '${S}/server'))`)).toBe(true);
     expect(walksSrc(`const SCAN_ROOTS = ['${S}', 'tests']; readdirSync(d);`)).toBe(true);
+    // Separate join arguments that name a directory (no extension) still count.
+    expect(walksSrc(`fs.readdirSync(path.join(ROOT, '${S}', 'server'))`)).toBe(true);
+    expect(walksSrc(`fs.readdirSync(path.join(ROOT, '${S}'))`)).toBe(true);
   });
 
   it('does not count imports, single-file reads, or a fixture src folder', () => {
@@ -55,6 +62,9 @@ describe('walksSrc', () => {
     expect(walksSrc(`fs.readFileSync(path.join(ROOT, '${S}/core/x.ts')); fs.readdirSync(tmp);`)).toBe(false);
     expect(walksSrc(`fs.readdirSync(path.join(wt, '${S}'))`)).toBe(false);
     expect(walksSrc(`const p = path.join(ROOT, '${S}');`)).toBe(false);
+    // A temp-folder listing beside one src file read as separate join arguments (#4704's false positive).
+    expect(walksSrc(`fs.readdirSync(lvDir); fs.readFileSync(path.join(process.cwd(), '${S}', 'cli.ts'));`)).toBe(false);
+    expect(walksSrc(`fs.readdirSync(tmp); fs.readFileSync(path.join(ROOT, '${S}', 'core', 'x.ts'));`)).toBe(false);
   });
 });
 

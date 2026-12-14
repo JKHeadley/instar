@@ -29,6 +29,8 @@ const VERSION_RE = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
 const RELEASE_RE = /^\d+\.\d+\.\d+$/;
 
 let releaseLock = () => {};
+/** An error that stopped takeLock (not a busy lock): reported by its code so a disk or permission fault is not read as a busy lock. */
+let lockError = null;
 let stagedToClean = null;
 
 function done(code, line) {
@@ -83,7 +85,7 @@ function takeLock(shadow) {
       try {
         // Judge staleness on ONE snapshot of the lock, and take it over only if what we moved is that snapshot.
         let snap, st;
-        try { snap = fs.readFileSync(lock, 'utf-8'); st = fs.statSync(lock); } catch (err) { if (err && err.code === 'ENOENT') continue; return false; }
+        try { snap = fs.readFileSync(lock, 'utf-8'); st = fs.statSync(lock); } catch (err) { if (err && err.code === 'ENOENT') continue; lockError = err; return false; }
         if (Date.now() - st.mtimeMs < LOCK_STALE_MS && holderAlive(snap)) return false;
         const aside = `${lock}.stale-${process.pid}`;
         try { fs.renameSync(lock, aside); } catch { continue; }
@@ -100,7 +102,7 @@ function takeLock(shadow) {
       } finally {
         leaveTakeover(lock);
       }
-    } catch { return false; }
+    } catch (err) { lockError = err; return false; }
   }
   return false;
 }
@@ -264,7 +266,10 @@ export function main(argv) {
 
   const shadow = path.join(stateDir, 'shadow-install');
   if (hasCli(shadow)) done(0, 'nothing to restore: the entry point is present');
-  if (!dryRun && !takeLock(shadow)) done(3, 'refused: another restore of this install is running');
+  if (!dryRun && !takeLock(shadow)) {
+    if (lockError) done(3, `refused: the restore lock could not be taken (${(lockError && lockError.message) || String(lockError)}); nothing changed`);
+    done(3, 'refused: another restore of this install is running');
+  }
   if (!dryRun) sweepStaleStaging(stateDir);
   if (hasCli(shadow)) done(0, 'nothing to restore: the entry point is present');
 
@@ -279,7 +284,11 @@ export function main(argv) {
     let staged;
     try {
       staged = makeStaging(shadow);
-      fs.cpSync(from, staged, { recursive: true, verbatimSymlinks: true, errorOnExist: true, force: false });
+      // Copy entry by entry into the empty staging folder: copying the folder itself onto the existing
+      // staging folder is refused as EEXIST by some Node versions (26.10) and allowed by others.
+      for (const name of fs.readdirSync(from)) {
+        fs.cpSync(path.join(from, name), path.join(staged, name), { recursive: true, verbatimSymlinks: true, errorOnExist: true, force: false });
+      }
       if (installedVersionAt(staged) !== version || !hasCli(staged)) throw new Error('the copy did not read back as the recorded version');
       swapIn(stateDir, staged, version);
     } catch (err) {

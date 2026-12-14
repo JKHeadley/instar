@@ -99,7 +99,7 @@ import { createMobileTrustPort } from './mobileTrustApproval.js';
 import { registerWorkBoardRoutes, performOwnerTap, type WorkBoardRouteDeps } from './workBoardRoutes.js';
 import { registerOrderRoutes } from './orderRoutes.js';
 import { buildOrderRuntime, buildPeerOrderReader, buildPeerLedgerReader, locateFromPoolListing, type PeerOrderReaderDeps } from '../orders/orderWiring.js';
-import { captureRetryId, normalizeConversationKey } from '../orders/orderModel.js';
+import { captureRetryId, normalizeConversationKey, projectCommitmentDeadlines } from '../orders/orderModel.js';
 import { projectQuestionRoute, projectQuestionReadRoute } from './chiefOfStaffQuestionRoute.js';
 import { answerPhoneCardCreate, phoneCardPrecheck } from './phoneWorkCards.js';
 import { telegramTopicKnown } from '../messaging/telegramTopicKnown.js';
@@ -42905,7 +42905,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   });
 
   // The ?scope=mesh merge, shared with the phone's GET /mobile/commitments (mobile-native-ops-screens).
-  async function commitmentsMeshRows(activeOnly: boolean): Promise<unknown[]> {
+  async function commitmentsMeshRows(activeOnly: boolean) {
     const tracker = ctx.commitmentTracker!;
     const syncMod = await import('../core/CommitmentsSync.js');
     const own = activeOnly ? tracker.getActive() : tracker.getAll();
@@ -42947,16 +42947,16 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // (own rows only); a dark replica layer degrades mesh scope to own
     // rows too (200, never 503 — single-machine agents answer normally).
     if (req.query.scope === 'mesh') {
-      res.json({ enabled: true, scope: 'mesh', commitments: byPriority(await commitmentsMeshRows(status === 'active')) });
+      res.json({ enabled: true, scope: 'mesh', commitments: byPriority(await commitmentsMeshRows(status === 'active')).map(projectCommitmentDeadlines) });
       return;
     }
     // agent-work-cards-default §3 Detectors: the requests whose card is not written yet (a retryable gap), never zero by omission.
     const cardPendingOnly = req.query.cardPending === '1' || req.query.cardPending === 'true';
     const byCardPending = <T,>(rows: T[]): T[] => cardPendingOnly ? rows.filter((c) => (c as { cardPending?: boolean }).cardPending === true) : rows;
     if (status === 'active') {
-      res.json({ enabled: true, commitments: byCardPending(byPriority(ctx.commitmentTracker.getActive())) });
+      res.json({ enabled: true, commitments: byCardPending(byPriority(ctx.commitmentTracker.getActive())).map(projectCommitmentDeadlines) });
     } else {
-      res.json({ enabled: true, commitments: byCardPending(byPriority(ctx.commitmentTracker.getAll())) });
+      res.json({ enabled: true, commitments: byCardPending(byPriority(ctx.commitmentTracker.getAll())).map(projectCommitmentDeadlines) });
     }
   });
 

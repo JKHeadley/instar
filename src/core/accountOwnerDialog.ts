@@ -217,11 +217,20 @@ export type AccountOwnerDialogOutcome =
   /** The dialog was not on screen; nothing was sent. */
   | { kind: 'not-shown' }
   /** Both dialogs answered: Copy and then Continue, each verified by re-capture before Enter. */
-  | { kind: 'confirmed'; moves: number; confirmMoves: number }
+  | { kind: 'confirmed'; moves: number; confirmMoves: number; login: string }
   /** A dialog is shown but its shape or target row is not recognised; no further key was sent. */
   | { kind: 'unrecognised'; reason: string; rows: string[] }
-  /** A focus could not be verified, or the second dialog never appeared; no further Enter was sent. */
-  | { kind: 'unverified'; reason: string; moves: number };
+  /**
+   * A focus could not be verified, the second dialog never appeared, or anything after the Copy
+   * Enter (a confirmation reworded or naming another login) could not be answered; no further Enter
+   * was sent. `entersAttempted` counts the Enters handed to sendKey: 0 = none, 1 = on the Copy row,
+   * 2 = on Copy and on Continue. An attempted Enter counts even when sendKey reported a failure (the
+   * key may still have arrived), so the number reports attempts, never delivery. Once it is above 0
+   * the answer must never be repeated (a lingering dialog could take another Enter), only reported.
+   * `login` is the login this answer bound to before its first key; a caller retrying must pass it
+   * back as `expectedLogin`.
+   */
+  | { kind: 'unverified'; reason: string; moves: number; entersAttempted: 0 | 1 | 2; login: string };
 
 export interface AccountOwnerDialogDeps {
   /** Capture the pane's current text (null when unreadable). */
@@ -229,12 +238,23 @@ export interface AccountOwnerDialogDeps {
   /** Press one tmux key in the pane. False = the key did not go. */
   sendKey: (key: 'Up' | 'Down' | 'Enter') => boolean;
   sleep: (ms: number) => Promise<void>;
+  /**
+   * The login a previous answer in the same readiness wait read on "Logged in as". When set, a
+   * dialog naming any other login is not answered (unrecognised).
+   */
+  expectedLogin?: string | null;
 }
 
 /** At most this many arrow presses on the first dialog (three rows). */
 export const MAX_OWNER_DIALOG_MOVES = 3;
 /** At most this many arrow presses on the second dialog (two rows). */
 export const MAX_COPY_CONFIRM_MOVES = 2;
+/**
+ * At most this many answers per readiness wait when an answer ends unverified (a focus that could
+ * not be confirmed). An unrecognised dialog is never answered again: that is a shape we do not
+ * know, and guessing at it could pick Exit or Change login.
+ */
+export const MAX_OWNER_DIALOG_ATTEMPTS = 3;
 /** After each arrow, re-capture up to this many times waiting for the focus to move. */
 const REPAINT_POLLS = 8;
 const REPAINT_POLL_MS = 200;
@@ -242,7 +262,8 @@ const REPAINT_POLL_MS = 200;
 const SECOND_DIALOG_POLLS = 15;
 
 type FocusView = { focusedIndex: number; targetIndex: number };
-type StepResult = { ok: true; moves: number } | { ok: false; reason: string; moves: number };
+/** `enterAttempted`: Enter was handed to sendKey (it may have arrived even if sendKey said no). */
+type StepResult = { ok: true; moves: number } | { ok: false; reason: string; moves: number; enterAttempted: boolean };
 
 /**
  * Move the focus to the target row, verifying every move by re-capture, then press Enter only
@@ -259,24 +280,28 @@ async function focusTargetAndConfirm(
   let view = start;
   let moves = 0;
   for (;;) {
-    if (view.focusedIndex < 0) return { ok: false, reason: `the focused row of the ${what} could not be read`, moves };
+    if (view.focusedIndex < 0) return { ok: false, reason: `the focused row of the ${what} could not be read`, moves, enterAttempted: false };
     if (view.focusedIndex === view.targetIndex) {
-      if (!deps.sendKey('Enter')) return { ok: false, reason: `Enter could not be sent on the ${what}`, moves };
+      if (!deps.sendKey('Enter')) return { ok: false, reason: `Enter may not have reached the ${what} (sendKey reported a failure)`, moves, enterAttempted: true };
       return { ok: true, moves };
     }
-    if (moves >= maxMoves) return { ok: false, reason: `the target row of the ${what} was not focused after ${moves} moves`, moves };
+    if (moves >= maxMoves) return { ok: false, reason: `the target row of the ${what} was not focused after ${moves} moves`, moves, enterAttempted: false };
     const key = view.targetIndex > view.focusedIndex ? 'Down' : 'Up';
     const before = view.focusedIndex;
-    if (!deps.sendKey(key)) return { ok: false, reason: `${key} could not be sent on the ${what}`, moves };
+    if (!deps.sendKey(key)) return { ok: false, reason: `${key} could not be sent on the ${what}`, moves, enterAttempted: false };
     moves++;
+    // An unreadable frame is read again, never taken as the end of the dialog: on 13 Dec 2026 a
+    // resume of a long conversation repainted while this wait read it, the first frame after the
+    // arrow did not parse, and the answer gave up after 0.5 s. Only a dialog that stays unreadable
+    // for the whole repaint window counts as changed or vanished.
     let next: FocusView | null = null;
     for (let p = 0; p < REPAINT_POLLS; p++) {
       await deps.sleep(REPAINT_POLL_MS);
       next = read(deps.capture());
-      if (!next || next.focusedIndex !== before) break;
+      if (next && next.focusedIndex !== before) break;
     }
-    if (!next) return { ok: false, reason: `the ${what} changed or vanished while moving to its target row`, moves };
-    if (next.focusedIndex === before) return { ok: false, reason: `the focus did not move after an arrow key on the ${what}`, moves };
+    if (!next) return { ok: false, reason: `the ${what} changed or vanished while moving to its target row`, moves, enterAttempted: false };
+    if (next.focusedIndex === before) return { ok: false, reason: `the focus did not move after an arrow key on the ${what}`, moves, enterAttempted: false };
     view = next;
   }
 }
@@ -293,10 +318,15 @@ export async function answerAccountOwnerDialog(deps: AccountOwnerDialogDeps): Pr
   if (!parsed) {
     return { kind: 'unrecognised', reason: 'the account-owner dialog is on screen but its layout is not the recognised one (reworded by a CLI update?)', rows: [] };
   }
-  if (parsed.copyIndex < 0) {
+  // A Copy row is only ever identified when it names the "Logged in as" login, so a found row
+  // implies a read login; the null check states that for the type checker and changes nothing.
+  if (parsed.copyIndex < 0 || parsed.login === null) {
     return { kind: 'unrecognised', reason: 'no row reads "Copy to <logged-in login> and continue"', rows: parsed.rows };
   }
-  const login = parsed.login;
+  const login: string = parsed.login;
+  if (deps.expectedLogin != null && login !== deps.expectedLogin) {
+    return { kind: 'unrecognised', reason: 'the account-owner dialog now names a different login than when it was first read', rows: parsed.rows };
+  }
 
   // Step 1: "Copy to <login> and continue".
   const step1 = await focusTargetAndConfirm(
@@ -304,12 +334,13 @@ export async function answerAccountOwnerDialog(deps: AccountOwnerDialogDeps): Pr
     { focusedIndex: parsed.focusedIndex, targetIndex: parsed.copyIndex },
     (text) => {
       const v = parseAccountOwnerDialog(text);
-      return v && v.copyIndex >= 0 ? { focusedIndex: v.focusedIndex, targetIndex: v.copyIndex } : null;
+      // Bound to the login first read: a repaint naming another login is not this dialog.
+      return v && v.copyIndex >= 0 && v.login === login ? { focusedIndex: v.focusedIndex, targetIndex: v.copyIndex } : null;
     },
     MAX_OWNER_DIALOG_MOVES,
     'account-owner dialog',
   );
-  if (!step1.ok) return { kind: 'unverified', reason: step1.reason, moves: step1.moves };
+  if (!step1.ok) return { kind: 'unverified', reason: step1.reason, moves: step1.moves, entersAttempted: step1.enterAttempted ? 1 : 0, login };
 
   // Step 2: wait (bounded) for "Copy this session to <login>?" with a focused row.
   let second: CopyConfirmDialogView | null = null;
@@ -329,11 +360,13 @@ export async function answerAccountOwnerDialog(deps: AccountOwnerDialogDeps): Pr
     }
     sawSecond = true;
     const v = parseCopyConfirmDialog(text);
+    // From here on Enter was already attempted on Copy: every failure is reported as unverified with
+    // that Enter counted, never as unrecognised (which a caller reads as "no Enter sent").
     if (!v) {
-      return { kind: 'unrecognised', reason: 'the "Copy this session" confirmation is on screen but not in its recognised shape (rows exactly Continue and Go Back)', rows: [] };
+      return { kind: 'unverified', reason: 'the "Copy this session" confirmation is on screen but not in its recognised shape (rows exactly Continue and Go Back)', moves: step1.moves, entersAttempted: 1, login };
     }
     if (v.login !== login) {
-      return { kind: 'unrecognised', reason: 'the "Copy this session" confirmation names a different login than the first dialog', rows: v.rows };
+      return { kind: 'unverified', reason: 'the "Copy this session" confirmation names a different login than the first dialog', moves: step1.moves, entersAttempted: 1, login };
     }
     if (v.focusedIndex >= 0) { second = v; break; }
     // No row focused yet (the first ~0.6 s): keep re-capturing.
@@ -345,6 +378,8 @@ export async function answerAccountOwnerDialog(deps: AccountOwnerDialogDeps): Pr
         ? 'the "Copy this session" confirmation never showed a focused row'
         : 'the "Copy this session" confirmation did not appear after Copy was chosen',
       moves: step1.moves,
+      entersAttempted: 1,
+      login,
     };
   }
 
@@ -358,6 +393,6 @@ export async function answerAccountOwnerDialog(deps: AccountOwnerDialogDeps): Pr
     MAX_COPY_CONFIRM_MOVES,
     '"Copy this session" confirmation',
   );
-  if (!step2.ok) return { kind: 'unverified', reason: step2.reason, moves: step1.moves + step2.moves };
-  return { kind: 'confirmed', moves: step1.moves, confirmMoves: step2.moves };
+  if (!step2.ok) return { kind: 'unverified', reason: step2.reason, moves: step1.moves + step2.moves, entersAttempted: step2.enterAttempted ? 2 : 1, login };
+  return { kind: 'confirmed', moves: step1.moves, confirmMoves: step2.moves, login };
 }

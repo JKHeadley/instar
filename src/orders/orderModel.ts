@@ -452,6 +452,23 @@ export function isOverdue(view: OrderView, nowMs: number): boolean {
   return Number.isFinite(due) && nowMs >= due;
 }
 
+/** Keep the proposed date on the Order while omitting actionable commitment deadlines. */
+export function projectCommitmentDeadlines<T extends { order?: OrderBlock }>(row: T): T {
+  if (!row.order || !replayOrder(row.order).unconfirmed) return row;
+  return withoutCommitmentDeadlines(row);
+}
+
+/** A malformed replica can remain visible without asserting a deadline. */
+export function withoutCommitmentDeadlines<T extends object>(row: T): T {
+  return {
+    ...row,
+    softDeadlineAt: undefined,
+    hardDeadlineAt: undefined,
+    checkInAt: undefined,
+    nextUpdateDueAt: undefined,
+  };
+}
+
 /** Due-soon fires only when the order was given more than an hour ahead of its date. */
 export function isDueSoon(block: OrderBlock, view: OrderView, nowMs: number): boolean {
   if (view.state !== 'open' || view.unconfirmed) return false;

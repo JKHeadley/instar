@@ -1,0 +1,147 @@
+{
+  "ts": "2026-12-14T14:23:37.386Z",
+  "slug": "group-restore-copy-and-five-after-4705",
+  "headCommit": "cbbe061b2066042c994a9602a04b5d278a72fd96",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 10,
+  "loc": 229,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/blocking-decision-surfaces-baseline.json",
+      "src/core/CommitmentsSync.ts",
+      "src/core/SessionManager.ts",
+      "src/core/accountOwnerDialog.ts",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/monitoring/lateNoticeCore.ts",
+      "src/orders/orderModel.ts",
+      "src/server/mobileOpsRoutes.ts",
+      "src/server/routes.ts",
+      "src/templates/scripts/instar-shadow-restore.mjs"
+    ],
+    "addedLines": 178,
+    "deletedLines": 51
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "the restore helper copies into a folder it just emptied and names lock errors; the dialog answer re-reads and retries only verified keys; the rest change a test rule, add display fields or keep unconfirmed orders out of overdue counts; the history change is test-only."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Reviewed changes on main after group 49b, no two sharing a file, each retaining its own record and review.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-14T14-16-35-000Z-group-restore-copy-and-five-after-4705-c50e7c86.json",
+      "hash": "470b369ad96f6c8d3429a31fdaac4d1d13c5a068",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-restore-copy-and-five-after-4705.md",
+      "hash": "5f4caaa22e4f9dfb14321a6ce027f907b713528b",
+      "stagedHash": "5f4caaa22e4f9dfb14321a6ce027f907b713528b"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 202
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 53
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 346
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/blocking-decision-surfaces-baseline.json",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "efdbe4e73acd2ad4d5617c5addd7ee33ae4465bc",
+        "stagedBlob": "7b2d51f9d7aba34e6c613da98f6be29010f10e3b"
+      },
+      {
+        "path": "src/core/CommitmentsSync.ts",
+        "added": 10,
+        "deleted": 1,
+        "baseBlob": "b0d1e53c2abbd77c3772961b142a2b4df5b9a4f7",
+        "stagedBlob": "cb2571ab845ec4fca6e80a9b1dc274c43bbca35b"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 39,
+        "deleted": 12,
+        "baseBlob": "1cd6e6647c104d7a144fab27cec602b2c83c94cd",
+        "stagedBlob": "cb5afa2dbfa1bda8980d39735fe480b1bdad3d02"
+      },
+      {
+        "path": "src/core/accountOwnerDialog.ts",
+        "added": 54,
+        "deleted": 19,
+        "baseBlob": "3c604648bb282ea5061278b7ba1cca41af58b686",
+        "stagedBlob": "cface8d323ae8c97f8e2ed58df2d5c56efd97860"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 27,
+        "deleted": 2,
+        "baseBlob": "4ba03e4bbb244a3d84b26121bb606684f57e6866",
+        "stagedBlob": "0473650945ab75f3945a33f2003e61d0ee335c26"
+      },
+      {
+        "path": "src/monitoring/lateNoticeCore.ts",
+        "added": 6,
+        "deleted": 4,
+        "baseBlob": "e8e29399e9e1ab560243fa5cf380a1417c602ff3",
+        "stagedBlob": "5664b6f618cea5f93d9cc81ded65dd404d7ad2bf"
+      },
+      {
+        "path": "src/orders/orderModel.ts",
+        "added": 17,
+        "deleted": 0,
+        "baseBlob": "1e769bcdb07cb1d564b22e6dfafa42354dec0789",
+        "stagedBlob": "d9be0882dd1733adbc8f67ba6edd24cb285d34e1"
+      },
+      {
+        "path": "src/server/mobileOpsRoutes.ts",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "7f3bf684e991615104df7f8c2ee9cc55094c287a",
+        "stagedBlob": "ee208517b424c04afdd1a91c330733dc21427994"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 5,
+        "deleted": 5,
+        "baseBlob": "a9bba19e5aba40cbb8b38c1302f26f0623166197",
+        "stagedBlob": "d496bcfa58dc0bfa818aed5c8d541a79579ce45e"
+      },
+      {
+        "path": "src/templates/scripts/instar-shadow-restore.mjs",
+        "added": 13,
+        "deleted": 4,
+        "baseBlob": "bff6b61b5f322f78f25f32cac09ef8dcc934ec3d",
+        "stagedBlob": "6a5dc2ff214617594aef03fd7a7bedfe35b0a41d"
+      }
+    ]
+  }
+}
