@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "portable-restore-no-preread",
+  "sessionId": "2f5ae440-053c-43dd-aeab-542e5c61a0cc",
+  "timestamp": "2026-12-14T05:27:49.669Z",
+  "artifactPath": "upgrades/side-effects/portable-restore-no-preread.md",
+  "artifactSha256": "16dc2418da48718db63355c2654bc8308b0232a704f8d9cfc02060880bc06939",
+  "coveredFiles": [
+    "src/core/JobPortableFs.ts",
+    "src/core/JobPortableSync.ts",
+    "tests/unit/job-portable-restore.test.ts",
+    "upgrades/eli16/portable-restore-no-preread.md",
+    "upgrades/next/portable-restore-no-preread.md",
+    "upgrades/side-effects/portable-restore-no-preread.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One rollback path in portable job import made honest under load with no extra helper launch on the normal path; no state format, route, config or migration change, and a revert undoes it completely.",
+  "eli16Path": "upgrades/eli16/portable-restore-no-preread.md",
+  "sideEffectsPath": "upgrades/side-effects/portable-restore-no-preread.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

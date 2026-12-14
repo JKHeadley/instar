@@ -8,7 +8,7 @@ import { isPeerUrlAllowedForCredentials, type PeerEndpointKind } from '../server
 import { poolPeerFetch, type PoolPeerTarget, type RopeResultRecorder } from '../server/poolPeerFetch.js';
 import { validJobDependencyPath } from './JobDependency.js';
 import type { JobCoverageEntry } from './JobCoverage.js';
-import { portableRead, portableWrite, portableRemoveIfHash, portableQuarantineIfHash } from './JobPortableFs.js';
+import { portableRead, portableReadIfPresent, portableWrite, portableRemoveIfHash, portableQuarantineIfHash } from './JobPortableFs.js';
 import { featureEvidence } from '../monitoring/FeatureEvidenceLog.js';
 import { SafeFsExecutor } from './SafeFsExecutor.js';
 import {
@@ -262,14 +262,16 @@ export class JobPortableSync {
   gaps(): string[] {
     try {
       return [...(fs.existsSync(this.rollbackLatch) ? ['Portable transfer disarmed after rollback'] : []),
-        ...(fs.existsSync(path.join(this.options.stateDir, 'state', 'job-portable-pending'))
-          ? fs.readdirSync(path.join(this.options.stateDir, 'state', 'job-portable-pending')).slice(0, 100)
-            .map(name => `${name}: portable installation interrupted; job withheld`) : []),
+        // Journal rows first: they can name the files left as found, and the coverage monitor reads only the first 20.
         ...Object.entries(this.readImportJournal()).filter(([slug, row]) => row.state === 'pending'
           || !this.activationApprovals.isApproved(slug, row.root))
           .map(([slug, row]) => row.state === 'pending'
-            ? `${slug}: portable installation interrupted; job withheld`
+            ? `${slug}: portable installation interrupted; job withheld${row.unrestored?.length
+              ? ` (files left as found: ${row.unrestored.slice(0, 5).join(', ')})` : ''}`
             : `${slug}: portable activation revoked; job withheld`),
+        ...(fs.existsSync(path.join(this.options.stateDir, 'state', 'job-portable-pending'))
+          ? fs.readdirSync(path.join(this.options.stateDir, 'state', 'job-portable-pending')).slice(0, 100)
+            .map(name => `${name}: portable installation interrupted; job withheld`) : []),
         ...Object.entries(this.readStatuses()).filter(([, row]) => row.state !== 'active')
         .slice(0, 100).map(([key, row]) => `${key}: portable definition ${row.state}${row.reason ? ` (${row.reason})` : ' awaits local approval'}`)];
     } catch { return ['Portable transfer status unavailable; coverage cannot be proven']; }
@@ -313,7 +315,7 @@ export class JobPortableSync {
   }
   private applyLatch(slug: string): string { return path.join(this.options.stateDir, 'state', 'job-portable-pending', `${slug}.json`); }
   private journalPath(): string { return path.join(this.options.stateDir, 'state', 'job-portable-import-journal.json'); }
-  private readImportJournal(): Record<string, { source: string; root: string; manifestHash: string; owned?: Record<string, string>; state?: 'pending' | 'active'; previous?: { root: string; manifestHash: string }; expected?: Record<string, string> }> {
+  private readImportJournal(): Record<string, { source: string; root: string; manifestHash: string; owned?: Record<string, string>; state?: 'pending' | 'active'; unrestored?: string[]; previous?: { root: string; manifestHash: string }; expected?: Record<string, string> }> {
     try {
       const raw = fs.readFileSync(this.journalPath(), 'utf8');
       if (raw.length > 8 * 1024 * 1024) throw new Error('import-journal-oversized');
@@ -325,7 +327,7 @@ export class JobPortableSync {
       throw error;
     }
   }
-  private writeImportJournal(jobs: Record<string, { source: string; root: string; manifestHash: string; owned?: Record<string, string>; state?: 'pending' | 'active'; previous?: { root: string; manifestHash: string }; expected?: Record<string, string> }>): void {
+  private writeImportJournal(jobs: Record<string, { source: string; root: string; manifestHash: string; owned?: Record<string, string>; state?: 'pending' | 'active'; unrestored?: string[]; previous?: { root: string; manifestHash: string }; expected?: Record<string, string> }>): void {
     const file = this.journalPath();
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
@@ -368,10 +370,19 @@ export class JobPortableSync {
     if (fs.existsSync(existingManifest) && !prior) throw new Error('local-job-ownership-conflict');
     const ordered = [...bundle.files].sort((a, b) => Number(a.path === manifestPath) - Number(b.path === manifestPath));
     let pendingWritten = false;
-    const changed: Array<{ base: string; relative: string; hash: string; kind: 'created' | 'updated'; old: Buffer }> = [];
+    // `uncertain`: a forward write whose helper errored. It may have renamed the new bytes in before it was
+    // stopped (a 3 s kill under load). Its earlier bytes were never read (a read before every write would cost
+    // one more helper launch per file on the normal path), so it is never undone: if the file now holds the new
+    // bytes it is preserved and the rollback reported incomplete, which withholds the job; otherwise nothing landed.
+    // `path` is the bundle's own validated path, the only name ever shown for a file.
+    const changed: Array<{ path: string; base: string; relative: string; hash: string; kind: 'created' | 'updated'; old: Buffer }
+      | { path: string; base: string; relative: string; hash: string; uncertain: true }> = [];
     const owned: Record<string, string> = {};
     const expected = Object.fromEntries(bundle.files.map(row => [row.path, row.sha256]));
     let latchWritten = false;
+    // The pending row as written before any file write; an incomplete rollback persists exactly this (never the
+    // in-memory row, which is already 'active' when the final journal write is what failed).
+    let pendingRow: ReturnType<JobPortableSync['readImportJournal']>[string] | undefined;
     try {
       const latch = this.applyLatch(bundle.slug);
       fs.mkdirSync(path.dirname(latch), { recursive: true, mode: 0o700 });
@@ -382,9 +393,10 @@ export class JobPortableSync {
       try { fs.fsyncSync(latchDirFd); } finally { fs.closeSync(latchDirFd); }
       latchWritten = true;
       const plannedManifest = bundle.files.find(row => row.path === manifestPath)!;
-      journal[bundle.slug] = { source: sourceMachineId, root: bundle.root,
-        manifestHash: plannedManifest.sha256, owned, expected, state: 'pending',
+      pendingRow = { source: sourceMachineId, root: bundle.root,
+        manifestHash: plannedManifest.sha256, owned: { ...owned }, expected, state: 'pending',
         ...(prior ? { previous: { root: prior.root, manifestHash: prior.manifestHash } } : {}) };
+      journal[bundle.slug] = pendingRow;
       this.writeImportJournal(journal);
       pendingWritten = true;
       for (const row of ordered) {
@@ -393,9 +405,15 @@ export class JobPortableSync {
         const base = isJob ? this.options.stateDir : this.options.projectDir;
         const relative = isJob ? row.path.slice('.instar/'.length) : row.path;
         const content = Buffer.from(row.content, 'base64');
-        const result = portableWrite(base, relative, content, prior?.owned?.[row.path]);
+        let result: ReturnType<typeof portableWrite>;
+        try {
+          result = portableWrite(base, relative, content, prior?.owned?.[row.path]);
+        } catch (writeError) {
+          changed.push({ path: row.path, base, relative, hash: row.sha256, uncertain: true });
+          throw writeError;
+        }
         if (result.kind !== 'same') {
-          changed.push({ base, relative, hash: row.sha256, kind: result.kind, old: result.old });
+          changed.push({ path: row.path, base, relative, hash: row.sha256, kind: result.kind, old: result.old });
           owned[row.path] = row.sha256;
         } else if (prior?.owned?.[row.path] === row.sha256) {
           owned[row.path] = row.sha256;
@@ -411,17 +429,41 @@ export class JobPortableSync {
     } catch (error) {
       let rollbackComplete = true;
       const rollbackFailures: string[] = [];
+      const unrestored: string[] = [];
+      // Each helper call keeps its 3 s limit (it is synchronous inside the server), so a restore that loses to load
+      // is retried: up to RESTORE_ATTEMPTS per file, and no new attempt after RESTORE_BUDGET_MS. Every attempt
+      // re-checks the hash, so a file changed by someone else is never overwritten.
+      const restoreDeadline = performance.now() + RESTORE_BUDGET_MS;
       for (const row of changed.reverse()) {
-        try {
-          if (row.kind === 'created') portableRemoveIfHash(row.base, row.relative, row.hash);
-          else portableWrite(row.base, row.relative, row.old, row.hash);
-        } catch (rollbackError) {
-          // Changed after installation: preserve and withhold the job. Say why, so a failed restore is never silent.
+        let restored = false;
+        let lastError: unknown;
+        for (let attempt = 1; attempt <= RESTORE_ATTEMPTS && !restored; attempt++) {
+          try {
+            restoreChanged(row);
+            restored = true;
+          } catch (rollbackError) {
+            lastError = rollbackError;
+            // A preserved file is a verdict, not a transient failure: retrying would only read it again.
+            if (rollbackError instanceof PreservedNotRestored || performance.now() >= restoreDeadline) break;
+          }
+        }
+        if (!restored) {
+          // Changed after installation, or the helper never finished: preserve and withhold the job. Say why,
+          // so a failed restore is never silent.
           rollbackComplete = false;
-          rollbackFailures.push(`${row.relative}: ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`);
+          unrestored.push(row.path);
+          rollbackFailures.push(`${row.relative}: ${lastError instanceof Error ? lastError.message : String(lastError)}`);
         }
       }
       if (rollbackFailures.length > 0) console.warn(`[JobPortableSync] rollback of ${bundle.slug} left ${rollbackFailures.length} file(s) unrestored: ${rollbackFailures.join('; ').slice(0, 2000)}`);
+      if (pendingWritten && !rollbackComplete && pendingRow) {
+        // Name the files left as found where the coverage status reads it (gaps()), not only in the server log.
+        // Best effort: the job is withheld by the pending journal and latch either way.
+        try {
+          journal[bundle.slug] = { ...pendingRow, unrestored: unrestored.slice(0, 5).map(name => name.slice(0, 160)) };
+          this.writeImportJournal(journal);
+        } catch { /* the pending row without names still withholds the job */ }
+      }
       if (pendingWritten && rollbackComplete) {
         try {
           if (prior) journal[bundle.slug] = prior; else delete journal[bundle.slug];
@@ -435,4 +477,25 @@ export class JobPortableSync {
       throw error;
     }
   }
+}
+
+class PreservedNotRestored extends Error {}
+const RESTORE_ATTEMPTS = 3;
+const RESTORE_BUDGET_MS = 10_000;
+function restoreChanged(row: { path: string; base: string; relative: string; hash: string; kind: 'created' | 'updated'; old: Buffer }
+  | { path: string; base: string; relative: string; hash: string; uncertain: true }): void {
+  if ('uncertain' in row) {
+    // Read only on this failure path. The new bytes in place cannot be proven to be ours to undo (the file may
+    // have held identical bytes before) and its earlier bytes are unknown: preserve it and withhold the job.
+    const current = portableReadIfPresent(row.base, row.relative);
+    if (current !== null && createHash('sha256').update(current).digest('hex') === row.hash) {
+      throw new PreservedNotRestored('forward write may have landed; earlier bytes unknown, file preserved');
+    }
+    return;
+  }
+  if (row.kind === 'created') {
+    // Already gone, e.g. an earlier attempt unlinked it and was stopped before it replied: that is restored.
+    if (portableReadIfPresent(row.base, row.relative) === null) return;
+    portableRemoveIfHash(row.base, row.relative, row.hash);
+  } else portableWrite(row.base, row.relative, row.old, row.hash);
 }
