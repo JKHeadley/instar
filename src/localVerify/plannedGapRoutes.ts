@@ -16,6 +16,7 @@
  */
 import type { Router, Request, Response } from 'express';
 import { computeDailyGapMinutes, daysOverlapped, readPlannedGapDeferralsWithMeta, type PlannedGapStore } from './PlannedGapStore.js';
+import { registerLossCounterRoutes } from './lossCountersRoutes.js';
 
 export interface PlannedGapRouteDeps {
   /** null ⇒ 503 (no state directory). */
@@ -27,6 +28,8 @@ export interface PlannedGapRouteDeps {
 }
 
 export function registerPlannedGapRoutes(router: Router, d: PlannedGapRouteDeps): void {
+  // The test-line loss counters read the same audit log; registered here so routes.ts is not touched.
+  registerLossCounterRoutes(router, { stateDir: d.stateDir, now: d.now });
   router.get('/local-verify/planned-gaps', (_req: Request, res: Response) => {
     const store = d.store();
     if (!store) { res.status(503).json({ error: 'planned-gaps-unavailable' }); return; }

@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "main-green-order",
+  "sessionId": "5681fa5d-d5cc-42d4-af29-53782cfb6330",
+  "timestamp": "2026-12-14T01:20:03.385Z",
+  "artifactPath": "upgrades/side-effects/main-green-order.md",
+  "artifactSha256": "7143f1d02a5e01a3715442ce4ef5882276b139b2d8bd77710fce4e950071b1d5",
+  "specPath": "docs/specs/local-verify-merge-authority.md",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "The change affects verifier credit after a main check and requires coordinated deployment.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Each completion checks ancestry once before updating health. The change creates no retry loop or new dispatch."
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "slug": "cmt-2880-stop-check-event-link",
+  "sessionId": "57e5615a-e622-4f71-b1f9-dbfbd077ec7c",
+  "timestamp": "2026-12-14T00:57:09.186Z",
+  "artifactPath": "upgrades/side-effects/cmt-2880-stop-check-event-link.md",
+  "artifactSha256": "2937839b6529a1ade3f9b8631be10ebea6b3a604f50418778b00b7bc619d9aca",
+  "coveredFiles": [
+    "docs/specs/cmt-2880-stop-check-event-link.eli16.md",
+    "src/core/JevFirstDecision.ts",
+    "src/core/JevFirstStopCheck.ts",
+    "src/core/JudgmentProvenanceLog.ts",
+    "src/core/stopCheckProvenanceShape.ts",
+    "src/server/routes.ts",
+    "tests/fixtures/cmt-2880/intrinsic-hooks-child.ts",
+    "tests/integration/jev-first-stop-check-route.test.ts",
+    "tests/unit/JevFirstStopCheck.test.ts",
+    "tests/unit/jev-first-stop-check-event-link.test.ts",
+    "upgrades/next/cmt-2880-stop-check-event-link.md",
+    "upgrades/side-effects/cmt-2880-stop-check-event-link.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Carry the reviewed private stop-event link from #4412 unchanged. The new base and member record do not change the decision or peer projection.",
+  "eli16Path": "docs/specs/cmt-2880-stop-check-event-link.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/cmt-2880-stop-check-event-link.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

@@ -17,7 +17,7 @@ import { UnjustifiedStopGate } from '../../src/core/UnjustifiedStopGate.js';
 import { buildStopCheckJevFirst } from '../../src/core/JevFirstStopCheck.js';
 import { setMode, _resetForTests } from '../../src/server/stopGate.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
-import type { DecisionRowInput } from '../../src/core/JudgmentProvenanceLog.js';
+import { JudgmentProvenanceLog, type DecisionRowInput } from '../../src/core/JudgmentProvenanceLog.js';
 import type { JevFirstDeps } from '../../src/core/JevFirstDecision.js';
 import type { IntelligenceProvider } from '../../src/core/types.js';
 
@@ -40,20 +40,21 @@ afterEach(async () => {
 });
 
 type Ask = JevFirstDeps['askJev'];
-async function boot(askJev: Ask, developmentAgent = true, verdict: string = ESCALATE) {
+async function boot(askJev: Ask, developmentAgent = true, verdict: string = ESCALATE, realLog?: JudgmentProvenanceLog) {
   db = new StopGateDb({ dbPath: path.join(dir, 'stop-gate.db') });
   const intelligence: IntelligenceProvider = { evaluate: async () => verdict };
   const gate = new UnjustifiedStopGate({ intelligence, clientTimeoutMs: 2_000, breakerStateStore: db, breakerKey: 'jev-stop' });
   const rows: DecisionRowInput[] = [];
   const stopCheckJevFirst = buildStopCheckJevFirst({ stateDir: dir, developmentAgent,
     readConfig: () => undefined, readKey: () => 'test-key', askJev,
-    provenance: () => ({ recordDecisionFlushed: (r: DecisionRowInput) => { rows.push(r); return `jp-${rows.length}`; } }) as never });
+    provenance: () => realLog ?? ({ recordDecisionFlushed: (r: DecisionRowInput) => { rows.push(r); return `jp-${rows.length}`; } }) as never });
   const app = express();
   app.use(express.json());
   app.use(authMiddleware('test-token', 'test-agent'));
   app.use(createRoutes({
     config: { authToken: 'test-token', stateDir: dir, projectDir: dir, projectName: 'echo', port: 0, developmentAgent: false },
     stateDir: dir, startTime: new Date(), unjustifiedStopGate: gate, stopGateDb: db, stopCheckJevFirst,
+    ...(realLog ? { judgmentProvenance: realLog } : {}),
   } as any));
   server = app.listen(0);
   await new Promise<void>(r => server!.once('listening', () => r()));
@@ -76,10 +77,36 @@ describe('Jev-first stop-check shadow on the real stop route', () => {
     expect(json).toMatchObject({ decision: 'escalate', rule: 'U_AMBIGUOUS_INSUFFICIENT_SIGNAL' });
     await waitFor(() => rows.length === 1);
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ decisionPoint: 'stop-check', reason: 'shadow', decision: 'no', producerCorrelationId: json.eventId });
+    // CMT-2880: the stop-gate event id rides its own typed field, never producerCorrelationId.
+    expect(rows[0]).toMatchObject({ decisionPoint: 'stop-check', reason: 'shadow', decision: 'no', stopGateEventId: json.eventId });
+    expect(rows[0]).not.toHaveProperty('producerCorrelationId');
+    expect(rows[0].contextShapeRejected).toBeUndefined();
     expect(rows[0].context).toMatchObject({ auditDisagree: true, fallbackDetail: { incumbent: 'escalate' }, jevChoice: { label: 'finished' } });
     expect(askJev.mock.calls[0][0]).toMatchObject({ model: 'jev-1.13.0', choice: expect.objectContaining({ yesChoices: ['finished', 'waiting_on_other', 'blocked_error'] }) });
     expect(String(askJev.mock.calls[0][0].state)).toContain('All done: the report is sent');
+  });
+
+  it('CMT-2880: through the REAL writer, the row joins exactly the route\'s StopGateDb event and the id is never served', async () => {
+    const askJev = vi.fn<Ask>(async () => ({ model: 'jev-1.13.0', probability: 1, ms: 30, tokensIn: 200, choice: { label: 'finished', probabilities: FINISHED } }));
+    const logDir = path.join(dir, 'judgment-provenance');
+    const log = new JudgmentProvenanceLog({ dir: logDir });
+    const { url } = await boot(askJev, true, ESCALATE, log);
+    setMode('enforce');
+    const json = await (await post(url)).json() as { eventId: string };
+    expect(json.eventId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    const lines = (): string[] => fs.existsSync(logDir)
+      ? fs.readdirSync(logDir).filter((f) => f.endsWith('.jsonl')).flatMap((f) => fs.readFileSync(path.join(logDir, f), 'utf8').split('\n').filter(Boolean))
+      : [];
+    await waitFor(() => lines().length === 1);
+    const [line] = lines();
+    const row = JSON.parse(line);
+    expect(row.decisionPoint).toBe('stop-check');
+    expect(row.contextFull._contentFull.stopGateEventId).toBe(json.eventId);
+    expect(line.split(json.eventId).length - 1).toBe(1);
+    expect(db!.eventById(json.eventId)?.eventId).toBe(json.eventId);
+    const served = await (await fetch(`${url}/judgment-provenance`, { headers: { Authorization: 'Bearer test-token' } })).json() as { rows: unknown[] };
+    expect(served.rows).toHaveLength(1);
+    expect(JSON.stringify(served)).not.toContain(json.eventId);
   });
 
   it('a slow Jev never holds the hook', async () => {

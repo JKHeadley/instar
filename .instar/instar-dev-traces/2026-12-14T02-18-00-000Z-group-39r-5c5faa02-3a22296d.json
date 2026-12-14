@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "slug": "group-39r-5c5faa02",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-14T02:18:00.000Z",
+  "artifactPath": "upgrades/side-effects/group-39r-5c5faa02.md",
+  "sideEffectsPath": "upgrades/side-effects/group-39r-5c5faa02.md",
+  "artifactSha256": "2ef7fc6f0e5b66011ee170a31d3cb9feae4a5a6792a7b2ea7c4f3097a6b8a1b0",
+  "coveredFiles": [
+    "src/core/JevFirstDecision.ts",
+    "src/core/JevFirstStopCheck.ts",
+    "src/core/JudgmentProvenanceLog.ts",
+    "src/core/stopCheckProvenanceShape.ts",
+    "src/data/awareness/local-verify-loss-counters.md",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/lossCounters.ts",
+    "src/localVerify/lossCountersRoutes.ts",
+    "src/localVerify/plannedGapRoutes.ts",
+    "src/server/routes.ts",
+    "tests/fixtures/cmt-2880/intrinsic-hooks-child.ts",
+    "tests/integration/jev-first-stop-check-route.test.ts",
+    "tests/integration/local-verify-losses-route.test.ts",
+    "tests/unit/JevFirstStopCheck.test.ts",
+    "tests/unit/jev-first-stop-check-event-link.test.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "tests/unit/lossCounters.test.ts",
+    "tests/unit/scripts/pre-push-direct.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Group 39 tree: six separately reviewed changes on 5c5faa02, each retaining its own record and review.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "carried from the member records."
+  }
+}

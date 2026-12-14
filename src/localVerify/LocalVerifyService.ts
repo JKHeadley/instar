@@ -1337,6 +1337,8 @@ export class LocalVerifyService {
   private queueRestoredAt = 0;
   /** head → when a different `main` head was first observed after it (see `noteHeadSuperseded`). In memory; rebuilt after a restart. */
   private readonly mainSupersededAt = new Map<string, number>();
+  /** Consecutive main-read deferrals per queued main entry (B40); cleared on a confirmed read. */
+  private readonly mainReadDeferrals = new WeakMap<QueueEntry, number>();
   private blockedBy: InFlightIntent | null = null;
   private readonly index = new Map<string, LocalVerifyRecord>();
   private readonly execIndex = new Map<string, LocalVerifyRecord>();
@@ -2943,7 +2945,13 @@ export class LocalVerifyService {
       ...(baselineReason === 'independent-baseline-missing' ? { diagnostic: this.independentBaselineMissingDiagnostic() } : {}),
     });
 
-    if (info.parents.length === 1 && !await this.seams.squashAuditInputsUnchanged?.(proofBaseSha, sha).catch(() => false)) {
+    // The audit ratchet reads each report from the tested PR head, so either proof binds the landed
+    // audit inputs to a green check: unchanged from the tested base (its green parent read them), or
+    // equal to the tested head (the tested run read exactly them). A landing that adds an audit
+    // report passes only the second (#4674, #4675).
+    const auditInputsMatch = async (from: string): Promise<boolean> =>
+      await this.seams.squashAuditInputsUnchanged?.(from, sha).catch(() => false) === true;
+    if (info.parents.length === 1 && !await auditInputsMatch(proofBaseSha) && !await auditInputsMatch(headSha)) {
       this.audit({ event: 'main-equal-tree-audit-inputs-unproved', headSha: sha, pr });
       return decline('squash-audit-inputs-unproved', pr);
     }
@@ -6558,14 +6566,21 @@ export class LocalVerifyService {
     const observed = this.mainObs.head;
     const fresh = await this.seams.readMainForDispatch!().catch(() => null);
     if (!this.queue.includes(entry)) return null;
-    if (!isValidSha(fresh)
-      || (this.mainObs.head !== observed && this.mainObs.head !== fresh)
-      || this.mainSupersededAt.has(fresh)) {
+    // Which of the three checks failed, so a run of deferrals can be explained afterwards
+    // (ledger B40). Recording only: the 60-second deferral itself is unchanged.
+    const cause = !isValidSha(fresh) ? 'read-not-a-commit'
+      : (this.mainObs.head !== observed && this.mainObs.head !== fresh) ? 'head-changed-during-read'
+        : this.mainSupersededAt.has(fresh) ? 'read-head-superseded'
+          : null;
+    if (cause) {
+      const consecutive = (this.mainReadDeferrals.get(entry) ?? 0) + 1;
+      this.mainReadDeferrals.set(entry, consecutive);
       entry.notBefore = this.now() + 60_000;
-      this.audit({ event: 'main-dispatch-deferred', headSha: entry.headSha, reason: 'main-read-unconfirmed' });
+      this.audit({ event: 'main-dispatch-deferred', headSha: entry.headSha, reason: 'main-read-unconfirmed', cause, consecutive });
       return null;
     }
-    return fresh;
+    this.mainReadDeferrals.delete(entry);
+    return fresh as string;
   }
 
   private isPinnedMainSecondStrike(entry: QueueEntry, fresh: string): boolean {
@@ -9060,6 +9075,18 @@ export class LocalVerifyService {
     this.enqueueMain(head, 'rerun');
   }
 
+  /** A full run may finish after a later landing earned credit. Preserve its result and
+   * local refresh accounting, but only a proved descendant may replace that credit.
+   * The verifier clone can lack the squash commit, so also accept a direct parent
+   * from the same commit metadata used by the landing proof. */
+  private async canAdvanceCreditedMain(previous: string, head: string): Promise<boolean> {
+    const forward = await this.ancestry(previous, head);
+    if (forward !== null) return forward;
+    // @silent-fallback-ok: unreadable metadata refuses advancement and the caller audits the refusal.
+    const info = await this.seams.commitInfo?.(head).catch(() => null);
+    return info?.parents[0] === previous;
+  }
+
   /** Completion of a `main` verify: feeds main health only, never the PR index or journal. */
   private completeMain(record: LocalVerifyRecord, entry: QueueEntry, run?: { reasons: string[]; failures?: FailureDetail[]; runLog?: string; flakyTestLines?: unknown; fileCounts?: unknown; retriedMainEvidence?: { coverage: string; failedFiles: string[] } }, dispatchedAt?: number, source: 'local' | 'peer' = 'local', attemptToken?: string): void {
     const previousRetriedMain = this.retriedMainCandidate;
@@ -9071,6 +9098,10 @@ export class LocalVerifyService {
       return;
     }
     const head = record.headSha;
+    // Capture before this completion can reset the credit budget or clear its in-memory set.
+    const previous = this.health.snapshot().lastGreenHead;
+    const protectedGreen = record.outcome === 'success' && previous && previous !== head
+      && this.equalTreeMainCreditedHeads.has(previous) ? previous : null;
     const retryEvidence = run?.retriedMainEvidence;
     const started = this.localMainRunLease;
     const retryHistory = source === 'local' && retryEvidence && !this.equalTreeRetryHistoryKnown
@@ -9315,7 +9346,26 @@ export class LocalVerifyService {
     this.mainRunOnCurrentHead = null;
     // A green verify hands the age over, so it is written in the same watermark write as the green head (and ends an unknown age).
     const redBefore = this.health.snapshot().redHead;
-    const work = this.health.onVerify(head, record.outcome, detail, record.outcome === 'success' ? { oldestUnverifiedAt: this.mainObs.oldestUnverifiedAt } : undefined).then(async (action) => {
+    const age = record.outcome === 'success' ? { oldestUnverifiedAt: this.mainObs.oldestUnverifiedAt } : undefined;
+    const updateCredited = async (prior: string) => {
+      const before = this.health.snapshot();
+      const generation = this.mainCreditGeneration;
+      const forward = await this.canAdvanceCreditedMain(prior, head);
+      // Recheck at the write, including after an asynchronous red-head ancestry read.
+      const unchanged = () => {
+        const live = this.health.snapshot();
+        return !this.stopped && this.mainCreditGeneration === generation && live.lastGreenHead === prior
+          && live.state === before.state && live.redHead === before.redHead && this.mainObs.head === current;
+      };
+      if (!forward || !unchanged()) {
+        this.audit({ event: 'main-green-retained', headSha: head, lastGreenHead: this.health.snapshot().lastGreenHead,
+          reason: forward ? 'state-changed' : 'descendant-not-proved' });
+        return 'stale' as const;
+      }
+      return this.health.onVerify(head, record.outcome, detail, age, unchanged);
+    };
+    const healthWrite = protectedGreen ? updateCredited(protectedGreen) : this.health.onVerify(head, record.outcome, detail, age);
+    const work = healthWrite.then(async (action) => {
       if (this.health.isHealthy()) {
         this.clearMainFailure();
         if (this.strandedGreens.size > 0) {
@@ -9365,7 +9415,7 @@ export class LocalVerifyService {
       if (action === 'rerun') this.enqueueMain(head, 'rerun');
       else if (action === 'cleared') { this.recoveryLift = null; if (redBefore) await this.rerunFailures(redBefore); }
       if (localParentFullEvidence && pendingCreditHead) {
-        try { await this.creditCurrentLandingAfterParentGreen(head); }
+        try { if (action !== 'stale') await this.creditCurrentLandingAfterParentGreen(head); }
         finally {
           if (this.mainParentCreditPendingHead === pendingCreditHead) this.mainParentCreditPendingHead = null;
           if (this.lateParentEvidence?.head === head) this.lateParentEvidence = null;

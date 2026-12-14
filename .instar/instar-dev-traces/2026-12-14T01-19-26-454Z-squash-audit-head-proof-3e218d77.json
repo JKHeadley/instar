@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "squash-audit-head-proof",
+  "sessionId": "1f5c67b9-9627-4871-bc37-9be7b786df0a",
+  "timestamp": "2026-12-14T01:19:26.454Z",
+  "artifactPath": "upgrades/side-effects/squash-audit-head-proof.md",
+  "artifactSha256": "4eb03d4a5ea0c7a60da09bf740a3f91eb5decff5293d36465526551948b2d14c",
+  "coveredFiles": [
+    "docs/specs/squash-audit-head-proof.eli16.md",
+    "src/localVerify/LocalVerifyService.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "upgrades/next/squash-audit-head-proof.md",
+    "upgrades/side-effects/squash-audit-head-proof.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One condition in the equal-tree credit accepts a second exact-tree proof of the audit inputs; small, reversible, existing seam, two tests.",
+  "eli16Path": "docs/specs/squash-audit-head-proof.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/squash-audit-head-proof.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

@@ -608,6 +608,31 @@ describe('protected main equal-tree verification credit', () => {
     } finally { s.svc.shutdown(); }
   });
 
+  it('credits a squash whose audit inputs changed from the tested base when they equal the tested PR head', async () => {
+    const proofs: Array<[string, string]> = [];
+    const s = await observe({ squash: true, auditInputCheck: async (from, landedSha) => {
+      proofs.push([from, landedSha]);
+      return from === landed.parents[1] && landedSha === landed.mergeCommit;
+    } });
+    try {
+      expect(proofs).toEqual([[landed.parents[0], landed.mergeCommit], [landed.parents[1], landed.mergeCommit]]);
+      expect(s.svc.mainHealth().lastGreenHead).toBe(landed.mergeCommit);
+      expect(s.landingRuns).toHaveLength(0);
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('refuses a squash whose audit inputs match neither the tested base nor the tested PR head', async () => {
+    const s = await observe({ squash: true, auditInputCheck: async (from) => from !== landed.parents[0] && from !== landed.parents[1] });
+    try {
+      expect(s.svc.mainHealth().lastGreenHead).toBe(landed.parents[0]);
+      expect(s.landingRuns).toHaveLength(1);
+      const declines = fs.readFileSync(s.svc.auditPath, 'utf8').split('\n').filter(Boolean)
+        .map((line) => JSON.parse(line) as { event?: string; reason?: string })
+        .filter((entry) => entry.event === 'main-equal-tree-credit-declined');
+      expect(declines).toContainEqual(expect.objectContaining({ reason: 'squash-audit-inputs-unproved' }));
+    } finally { s.svc.shutdown(); }
+  });
+
   it('audits a declined credit by condition and leaves the full main verify queued', async () => {
     const s = await observe({ withProof: false });
     try {
@@ -6736,6 +6761,51 @@ describe('a credited main head across restarts (2026-12-11: #4585 credited at 11
     return { ...next, events };
   }
 
+  it.each(['ancestor', 'descendant', 'diverged', 'unknown', 'direct parent', 'head moved'] as const)(
+    'records a late green for a %s head and advances the credited head only for a proven descendant', async (relation) => {
+      const head = relation === 'ancestor' ? parent : sha('e');
+      const expected = relation === 'descendant' || relation === 'direct parent' ? head : credited;
+      const stateDir = await creditThenStop('signed-import', 0, localRunFinishedAt, {
+        afterCredit: async (s) => {
+          const internal = s.svc as unknown as {
+            seams: LocalVerifyServiceSeams;
+            completeMain: (record: LocalVerifyRecord, entry: { headSha: string }) => void;
+          };
+          if (relation === 'direct parent') {
+            internal.seams.commitInfo = async sha => sha === head ? { subject: 'child', parents: [credited], files: [] } : null;
+          }
+          internal.seams.isAncestor = async (a, b) => {
+            if (relation === 'head moved') {
+              s.svc.noteMainHead(sha('d'));
+              return true;
+            }
+            if (relation === 'unknown' || relation === 'direct parent') return null;
+            if (a === credited && b === head) return relation === 'descendant';
+            if (a === head && b === credited) return relation === 'ancestor';
+            return null;
+          };
+          const before = fs.readFileSync(s.svc.auditPath, 'utf8').length;
+          // The parent already has a successful run. Identify this completion by its own finish time.
+          const finishedAt = '2026-10-21T12:02:00.000Z';
+          internal.completeMain(record({ kind: 'main', pr: 0, headSha: head, baseSha: head,
+            lanes: fixture.records[1].lanes, finishedAt }), { headSha: head });
+          await s.svc.settle();
+          const events = fs.readFileSync(s.svc.auditPath, 'utf8').slice(before)
+            .split('\n').filter(Boolean).map((line) => JSON.parse(line));
+          expect(events).toContainEqual(expect.objectContaining({
+            event: 'main-record', headSha: head, outcome: 'success', finishedAt,
+          }));
+          if (expected === credited) expect(events).toContainEqual(expect.objectContaining({
+            event: 'main-green-retained', headSha: head, lastGreenHead: credited,
+            reason: relation === 'head moved' ? 'state-changed' : 'descendant-not-proved',
+          }));
+          expect(s.svc.mainHealth()).toMatchObject({ state: 'healthy', lastGreenHead: expected });
+        },
+      });
+      const saved = JSON.parse(fs.readFileSync(path.join(stateDir, 'state/local-verify/main-health.json'), 'utf8'));
+      expect(saved).toMatchObject({ state: 'healthy', lastGreenHead: expected });
+    });
+
   it('writes a receipt that carries no baseline time of its own', async () => {
     const stateDir = await creditThenStop();
     const saved = JSON.parse(fs.readFileSync(trustFile(stateDir), 'utf8'));
@@ -7155,5 +7225,81 @@ describe('first observed GitHub head', () => {
     expect(rows).toContainEqual(expect.objectContaining({ event: 'head-observation-unavailable', pr: 1, headSha: sha('a') }));
     expect(fs.readFileSync(path.join(dir, '1.json'), 'utf8')).toBe('{not json');
     s.svc.shutdown();
+  });
+});
+
+// ── 2026-12-13 (ledger B40): a deferred main check records which read check failed, and how many times in a row ──
+describe('main-dispatch-deferred names its cause and the consecutive count', () => {
+  type Internals = {
+    queue: QueueEntry[];
+    mainObs: { head: string | null };
+    mainSupersededAt: Map<string, number>;
+    readQueuedMainTarget(entry: QueueEntry): Promise<string | null>;
+  };
+  const mainEntry = (head: string): QueueEntry => ({
+    id: 'main', pr: 0, headSha: head, baseSha: head, baseRefName: 'main', kind: 'main',
+    firstQueuedAt: 0, attempts: 0, errorRetries: 0, starvedRaised: false, priority: 1,
+  });
+  const deferrals = (auditPath: string) => fs.readFileSync(auditPath, 'utf8').trim().split('\n')
+    .map((l) => JSON.parse(l) as Record<string, unknown>).filter((e) => e.event === 'main-dispatch-deferred');
+
+  function fixture() {
+    const s = setup();
+    const internals = s.svc as unknown as Internals;
+    internals.mainObs.head = sha('a');
+    const entry = mainEntry(sha('a'));
+    internals.queue.push(entry);
+    return { s, internals, entry };
+  }
+
+  it('a read that is not a commit is recorded as read-not-a-commit, and a thrown read the same way', async () => {
+    const { s, internals, entry } = fixture();
+    pinMainDispatch(s.svc, async () => 'not-a-sha');
+    expect(await internals.readQueuedMainTarget(entry)).toBeNull();
+    pinMainDispatch(s.svc, async () => { throw new Error('network'); });
+    expect(await internals.readQueuedMainTarget(entry)).toBeNull();
+    const lines = deferrals(s.svc.auditPath);
+    expect(lines.map((l) => [l.reason, l.cause, l.consecutive])).toEqual([
+      ['main-read-unconfirmed', 'read-not-a-commit', 1],
+      ['main-read-unconfirmed', 'read-not-a-commit', 2],
+    ]);
+    expect(entry.notBefore).toBe(s.now() + 60_000);
+  });
+
+  it('main moving during the read to a head other than the one read is recorded as head-changed-during-read', async () => {
+    const { s, internals, entry } = fixture();
+    pinMainDispatch(s.svc, async () => { internals.mainObs.head = sha('c'); return sha('b'); });
+    expect(await internals.readQueuedMainTarget(entry)).toBeNull();
+    expect(deferrals(s.svc.auditPath).map((l) => [l.cause, l.consecutive])).toEqual([['head-changed-during-read', 1]]);
+  });
+
+  it('a read of a head already marked superseded is recorded as read-head-superseded', async () => {
+    const { s, internals, entry } = fixture();
+    internals.mainSupersededAt.set(sha('b'), s.now());
+    pinMainDispatch(s.svc, async () => sha('b'));
+    expect(await internals.readQueuedMainTarget(entry)).toBeNull();
+    expect(deferrals(s.svc.auditPath).map((l) => [l.cause, l.consecutive])).toEqual([['read-head-superseded', 1]]);
+  });
+
+  it('a confirmed read returns the head, writes no deferral, and restarts the count', async () => {
+    const { s, internals, entry } = fixture();
+    pinMainDispatch(s.svc, async () => null);
+    await internals.readQueuedMainTarget(entry);
+    await internals.readQueuedMainTarget(entry);
+    pinMainDispatch(s.svc, async () => sha('b'));
+    expect(await internals.readQueuedMainTarget(entry)).toBe(sha('b'));
+    pinMainDispatch(s.svc, async () => null);
+    await internals.readQueuedMainTarget(entry);
+    expect(deferrals(s.svc.auditPath).map((l) => l.consecutive)).toEqual([1, 2, 1]);
+  });
+
+  it('the count is per entry: a different queued main entry starts at one', async () => {
+    const { s, internals, entry } = fixture();
+    pinMainDispatch(s.svc, async () => null);
+    await internals.readQueuedMainTarget(entry);
+    const other = mainEntry(sha('d'));
+    internals.queue.push(other);
+    await internals.readQueuedMainTarget(other);
+    expect(deferrals(s.svc.auditPath).map((l) => [l.headSha, l.consecutive])).toEqual([[sha('a'), 1], [sha('d'), 1]]);
   });
 });

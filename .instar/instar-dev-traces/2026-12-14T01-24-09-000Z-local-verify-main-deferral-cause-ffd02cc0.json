@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "local-verify-main-deferral-cause",
+  "sessionId": "877d18dd-5138-4e99-b520-5bd59ade40d6",
+  "timestamp": "2026-12-14T01:24:09.000Z",
+  "artifactPath": "upgrades/side-effects/local-verify-main-deferral-cause.md",
+  "sideEffectsPath": "upgrades/side-effects/local-verify-main-deferral-cause.md",
+  "artifactSha256": "90c719299a1837f8b17bcba91924ae70cf8e8a476ee10010bf0f573996011972",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two added fields on one existing audit line; no behaviour, setting or route change.",
+  "secondPass": true,
+  "reviewerConcurred": true
+}
