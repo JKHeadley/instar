@@ -148,6 +148,13 @@ export function buildDefaultServiceSeams(opts: DefaultServiceSeamOpts): Omit<Loc
           mergeable: row.mergeable, commitSha: commit.oid, parents: parents as string[], tree: commit.tree.oid };
       } catch { return null; } // @silent-fallback-ok: missing or stale GitHub potential merge evidence requires a full verify
     },
+    async compareMainHeads(previous, head) {
+      if (![previous, head].every(sha => /^[0-9a-f]{40}$/.test(sha))) return null;
+      const out = await gh(['api', `repos/${opts.repo}/compare/${previous}...${head}?per_page=1`,
+        '--jq', '[.base_commit.sha, .merge_base_commit.sha, .status] | @tsv']);
+      if (!out) return null;
+      return out.trim() === `${previous}\t${previous}\tahead`;
+    },
     async commitInfo(sha) {
       if (!/^[0-9a-f]{40}$/.test(sha)) return null;
       const out = await gh(['api', `repos/${opts.repo}/commits/${sha}`, '--jq', '{subject: (.commit.message | split("\n")[0]), parents: [.parents[].sha], tree: .commit.tree.sha, files: [(.files // [])[] | {filename, patch}]}']);

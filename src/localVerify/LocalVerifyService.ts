@@ -424,6 +424,8 @@ export interface LocalVerifyServiceSeams {
   onDegradation?(event: RunDegradation): void;
   /** `git merge-base --is-ancestor` through the verifier's git funnel; null = undecidable (main health stays unhealthy). */
   isAncestor?(ancestor: string, descendant: string): Promise<boolean | null>;
+  /** Exact remote commit comparison for a green received without local history. */
+  compareMainHeads?(previous: string, head: string): Promise<boolean | null>;
   /** Synchronous hook after every main-health state change (event-driven withdrawal). */
   onMainHealthChange?(snap: MainHealthSnapshot, prev: MainHealthSnapshot): void;
   /** The AutoUpdater state rule (b) needs (narrow seam; absent or null ⇒ never pauses). */
@@ -9089,7 +9091,10 @@ export class LocalVerifyService {
     if (forward !== null) return forward;
     // @silent-fallback-ok: unreadable metadata refuses advancement and the caller audits the refusal.
     const info = await this.seams.commitInfo?.(head).catch(() => null);
-    return info?.parents[0] === previous;
+    if (info?.parents[0] === previous) return true;
+    // A peer can verify several landings ahead of the coordinator's clone.
+    // @silent-fallback-ok: unresolved history keeps the saved green and is audited by the caller.
+    return (await this.seams.compareMainHeads?.(previous, head).catch(() => null)) === true;
   }
 
   /** Completion of a `main` verify: feeds main health only, never the PR index or journal. */
@@ -9103,10 +9108,10 @@ export class LocalVerifyService {
       return;
     }
     const head = record.headSha;
-    // Capture before this completion can reset the credit budget or clear its in-memory set.
+    // The saved watermark survives a lease change or credit-budget reset. Its order
+    // must not depend on the shorter-lived set used for equal-tree accounting.
     const previous = this.health.snapshot().lastGreenHead;
-    const protectedGreen = record.outcome === 'success' && previous && previous !== head
-      && this.equalTreeMainCreditedHeads.has(previous) ? previous : null;
+    const protectedGreen = record.outcome === 'success' && previous && previous !== head ? previous : null;
     const retryEvidence = run?.retriedMainEvidence;
     const started = this.localMainRunLease;
     const retryHistory = source === 'local' && retryEvidence && !this.equalTreeRetryHistoryKnown

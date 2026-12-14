@@ -394,10 +394,10 @@ describe('LocalVerifyService — the main verify', () => {
   it('sustained merging: green verifies of heads that have already moved on keep main healthy past the 3 h alarm', async () => {
     // 2026-11-14: a verify takes ~35 min and merges landed every 20-40, so no verify was ever of the
     // current head; the unverified clock was never cleared and every merge stopped 3 h after a restart.
-    const s = svcSetup();
+    const heads = ['1', '2', '3', '4', '5', '6', '7', '8', '9'].map(sha);
+    const s = svcSetup({ ancestor: (a, b) => heads.includes(a) && heads.indexOf(a) <= heads.indexOf(b) });
     let now = Date.parse('2026-10-21T12:00:00.000Z');
     const adv = (ms: number) => { s.advance(ms); now += ms; };
-    const heads = ['1', '2', '3', '4', '5', '6', '7', '8', '9'].map(sha);
     s.svc.noteMainHead(heads[0]);
     expect(s.spawned).toHaveLength(1);
     for (let i = 0; i < 8; i++) {
@@ -575,7 +575,7 @@ describe('a pending main verify starts on the head current at its start (2026-11
   };
 
   it('healthy, main moved to B while A waited: the run starts on B, audited, and its green leaves no second main verify due', async () => {
-    const s = await pendingA();
+    const s = await pendingA({ ancestor: (a, b) => a === sha('1') && b === B });
     await s.svc.settle();
     expect(mainQueue(s)).toEqual([A]);
     s.advance(MIN); s.svc.noteMainHead(B); // too fresh to be queued on its own: the pending entry still says A

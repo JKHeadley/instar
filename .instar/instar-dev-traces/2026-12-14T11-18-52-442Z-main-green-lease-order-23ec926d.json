@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "main-green-lease-order",
+  "sessionId": "5681fa5d-d5cc-42d4-af29-53782cfb6330",
+  "timestamp": "2026-12-14T11:18:52.442Z",
+  "artifactPath": "upgrades/side-effects/main-green-lease-order.md",
+  "artifactSha256": "d5a81c2aa174202449ba138f199f26fe25082823cc0a9a279d84bd8e6feba9e7",
+  "specPath": "docs/specs/local-verify-merge-authority.md",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/serviceSeams.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "tests/unit/localVerify/mainHealth.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "The verifier coordinates main health across machines and needs a coordinated deployment.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The completion performs at most one additional exact commit comparison and creates no new retry or dispatch loop."
+  }
+}

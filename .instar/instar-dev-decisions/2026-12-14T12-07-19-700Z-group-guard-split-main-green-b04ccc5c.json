@@ -1,0 +1,83 @@
+{
+  "ts": "2026-12-14T12:07:19.700Z",
+  "slug": "group-guard-split-main-green-b04ccc5c",
+  "headCommit": "7cec0517d80b926cc93af387fafc9959dcc87dbf",
+  "suggestedTier": 1,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 20,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/serviceSeams.ts"
+    ],
+    "addedLines": 16,
+    "deletedLines": 4
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "the coordinator only keeps a saved result longer when the order is uncertain; the test split runs in tests only; group 47 beneath: the inbox read only stops earlier and the restore helper only narrows lock takeover."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Reviewed changes stacked one deep on group 47 (b04ccc5c), sharing no path, each retaining its own record and review.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-14T12-03-47-000Z-group-guard-split-main-green-b04ccc5c-8c43748d.json",
+      "hash": "11bcfe45d7ce7623477b30d3146f790de2dba959",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-guard-split-main-green-b04ccc5c.md",
+      "hash": "87b6387f74281e2bd536f9f58b1d1dd7c1039bf2",
+      "stagedHash": "87b6387f74281e2bd536f9f58b1d1dd7c1039bf2"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 140
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 84
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 417
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 9,
+        "deleted": 4,
+        "baseBlob": "536298a63a8be2dda199902b78e4399afdefd2c1",
+        "stagedBlob": "4ba03e4bbb244a3d84b26121bb606684f57e6866"
+      },
+      {
+        "path": "src/localVerify/serviceSeams.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "58ad0a4e69fa15e0ea60afb65e3795e63dbacdb9",
+        "stagedBlob": "cb5335336086ef1f016b86dfdb222fc182b4c54b"
+      }
+    ]
+  }
+}
