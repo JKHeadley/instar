@@ -839,5 +839,84 @@ describe('ownership sampled after the final await (r2)', () => {
       expect(s.events('merge-handoff-stacked-tree-declined')).toHaveLength(0);
       expect(s.events('merge-handoff-stale-base-reverify')).toHaveLength(0);
     });
+
+    type RetryInternals = { mainObs: { head: string | null }; transientHandoffRetried: Set<string>; seams: LocalVerifyServiceSeams };
+    const retryInternals = (s: ReturnType<typeof setup>) => s.svc as unknown as RetryInternals;
+
+    it('stacked base unreadable on an unmoved main: the green is kept for the read retry, no fresh verify', async () => {
+      const s = setup();
+      retryInternals(s).mainObs.head = MAIN;
+      const calls = scripted(s, [{ acted: false, reason: 'refused:stacked-base-unreadable' }]);
+      startStacked(s, () => MAIN);
+      await s.until(() => s.events('merge-handoff-result').length === 1, 'the hand-off settled');
+      entered(s);
+      expect(calls).toHaveLength(1);
+      settledAs(s, 'refused:stacked-base-unreadable', false);
+      expect(s.events('merge-handoff-retry-scheduled')).toEqual([expect.objectContaining({ pr: 4661, headSha: HEAD,
+        reason: 'refused:stacked-base-unreadable', expectedBaseSha: MAIN, waitFor: 'status-reconciled' })]);
+      expect(s.events('merge-handoff-stale-base-reverify')).toHaveLength(0);
+      expect(s.spawned).toHaveLength(0);
+    });
+
+    it('stacked base unreadable after main moved: the fresh verify is still requested, no retry', async () => {
+      const s = setup();
+      retryInternals(s).mainObs.head = MAIN;
+      // The service's own stacked read still sees MAIN; main moves while the watcher's read fails.
+      const calls: number[] = [];
+      s.svc.setMergeHandoff(async () => {
+        calls.push(4661);
+        s.moveMain(MOVED);
+        retryInternals(s).mainObs.head = MOVED;
+        return { acted: false, reason: 'refused:stacked-base-unreadable' };
+      }, { enabled: () => true });
+      startStacked(s, () => MAIN);
+      await s.until(() => s.events('merge-handoff-stale-base-reverify').length === 1, 'the stacked repair requested');
+      expect(calls).toHaveLength(1);
+      expect(s.events('merge-handoff-retry-scheduled')).toHaveLength(0);
+      expect(s.svc.mergeLine().readRetries).toEqual([]);
+    });
+
+    it('stacked base unreadable with the head budget already spent: the fresh verify is requested, no second retry', async () => {
+      const s = setup();
+      retryInternals(s).mainObs.head = MAIN;
+      retryInternals(s).transientHandoffRetried.add(`4661:${HEAD}`);
+      const calls = scripted(s, [{ acted: false, reason: 'refused:stacked-base-unreadable' }]);
+      startStacked(s, () => MAIN);
+      await s.until(() => s.events('merge-handoff-stale-base-reverify').length === 1, 'the stacked repair requested');
+      expect(calls).toHaveLength(1);
+      expect(s.events('merge-handoff-retry-scheduled')).toHaveLength(0);
+      expect(s.svc.mergeLine().readRetries).toEqual([]);
+    });
+
+    it('end to end: a real stacked green fails its base read once, then the next reconciliation re-proves it and merges', async () => {
+      const s = setup();
+      const eventNames = () => s.auditLines().map((l) => String(l.event)).join(', ');
+      const step = async (cond: () => boolean, what: string) => {
+        try { await s.until(cond, what); } catch (e) { throw new Error(`${(e as Error).message}; audit events: ${eventNames()}`); }
+      };
+      const calls = scripted(s, [{ acted: false, reason: 'refused:stacked-base-unreadable' }, { acted: true, reason: 'merged' }]);
+      // Verified on STACK_BASE; main has since moved to MAIN with the same base tree.
+      s.moveMain(STACK_BASE);
+      expect((await s.svc.request(4661)).ok).toBe(true);
+      s.moveMain(MAIN);
+      const si = retryInternals(s);
+      si.mainObs.head = MAIN;
+      si.seams.prospectiveMergeTree = async () => ({ state: 'OPEN', baseRefName: 'main', baseSha: MAIN, headSha: HEAD,
+        mergeable: 'MERGEABLE', commitSha: sha('7'), parents: [MAIN, HEAD], tree: sha('d') });
+      si.seams.commitInfo = async () => ({ subject: 'x', parents: [], tree: sha('8') });
+      // The stacked proof needs every gating lane green (hasCompleteGreenGatingLanes).
+      const lanes = (['unit', 'integration', 'e2e'] as const).map((name) => ({ name, gating: true, files: 1, tests: 3, passed: 3, failed: 0, skipped: 0, todo: 0, seconds: 1 }));
+      await s.finish(0, ok(record({ baseSha: STACK_BASE, lanes })));
+      await step(() => s.events('merge-handoff-retry-scheduled').length === 1, 'the read retry armed');
+      expect(calls).toHaveLength(1);
+      expect(s.events('merge-handoff-stale-base-reverify')).toHaveLength(0);
+      s.advance(SEC);
+      await s.reconciled();
+      await step(() => s.events('merge-handoff-result').length === 2, 'the retry settled');
+      expect(calls).toHaveLength(2);
+      expect(s.events('merge-handoff-stacked-tree-accepted')).toHaveLength(2); // re-proved, not reused
+      expect(s.events('merge-handoff-result').map((l) => l.outcome)).toEqual(['refused:stacked-base-unreadable', 'merged']);
+      expect(s.spawned).toHaveLength(1);
+    });
   });
 });

@@ -4,7 +4,7 @@ import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { runtimeImportGraph, runtimeSpecifiers, opaqueRuntimeReach, testSideRuntimeReach } from '../../../src/localVerify/runtimeImportGraph.js';
+import { runtimeImportGraph, runtimeSpecifiers, opaqueRuntimeReach, testSideRuntimeReach, LANE_ALIASES } from '../../../src/localVerify/runtimeImportGraph.js';
 import { localImportGraph } from '../../../src/localVerify/verifierVersion.js';
 import { loadTypescript } from '../../../src/localVerify/skipRatchet.js';
 
@@ -218,5 +218,104 @@ describe('testSideRuntimeReach', () => {
 
   it('throws on an unreadable test-side file', () => {
     expect(() => testSideRuntimeReach(dir, ['tests/missing.ts'], changed)).toThrow(/ENOENT/);
+  });
+});
+
+describe('runtimeImportGraph: the aliases of each lane (workspace packages and the supertest wrapper)', () => {
+  const repo = process.cwd();
+  /** A fixture checkout: a vitest.config.ts marks its root; packages/ holds the workspace; the real wrapper's shape. */
+  const checkout = () => {
+    write('vitest.config.ts', 'export default {};\n');
+    write('packages/threadline-core/package.json', JSON.stringify({ name: '@sagemindai/threadline-core' }));
+    write('packages/threadline-core/src/index.ts', "export { core } from './core.js';\n");
+    write('packages/threadline-core/src/core.ts', 'export const core = 1;\n');
+    write('packages/witness/package.json', JSON.stringify({ name: 'instar-witness' }));
+    write('packages/witness/src/index.ts', 'export const w = 1;\n');
+    write('tests/setup/supertest-with-retry.ts', "import supertest from 'supertest/index.js';\nexport default supertest;\n");
+  };
+  const realGraph = (t: string) => runtimeImportGraph([path.join(repo, t)], ts).map((g) => path.relative(repo, g));
+
+  it('pins the lane table to the three lane configs: a change in any of them must update the walk', () => {
+    const aliasOf = (config: string) => /resolve:\s*\{\s*alias:\s*\[(.*)\]\s*\}/.exec(fs.readFileSync(path.join(repo, config), 'utf8'))?.[1];
+    const both = "{ find: '@sagemindai/threadline-core', replacement: new URL('./packages/threadline-core/src/index.ts', import.meta.url).pathname }, supertestRetryAlias";
+    expect(aliasOf('vitest.config.ts')).toBe(both);
+    expect(aliasOf('vitest.e2e.config.ts')).toBe(both);
+    expect(aliasOf('vitest.integration.config.ts')).toBe('supertestRetryAlias');
+    const supertest = fs.readFileSync(path.join(repo, 'tests/setup/supertest-alias.ts'), 'utf8');
+    expect(supertest).toContain('find: /^supertest$/');
+    expect(supertest).toContain("new URL('./supertest-with-retry.ts', import.meta.url)");
+    const core = { spec: '@sagemindai/threadline-core', target: 'packages/threadline-core/src/index.ts' };
+    const wrapper = { spec: 'supertest', target: 'tests/setup/supertest-with-retry.ts' };
+    expect(LANE_ALIASES).toEqual([
+      { prefixes: ['tests/unit/', 'tests/real-world-state/'], aliases: [core, wrapper] },
+      { prefixes: ['tests/e2e/'], aliases: [core, wrapper] },
+      { prefixes: ['tests/integration/'], aliases: [wrapper] },
+    ]);
+  });
+
+  it('the real checkout\'s integration lane: threadline-core is declared at a registry version, so a route test is not refused', () => {
+    const graph = realGraph('tests/integration/account-add-face-id.test.ts');
+    expect(graph.some((g) => g.startsWith('src/threadline/'))).toBe(true);
+    expect(graph).not.toContain('packages/threadline-core/src/index.ts');
+  });
+
+  it('the real supertest wrapper: unit, integration and e2e tests reach it, and its own supertest/index.js stays external', () => {
+    for (const t of ['tests/unit/anti-replay-receiver.test.ts', 'tests/integration/account-add-face-id.test.ts', 'tests/e2e/context-layer-topic-intent-alive.test.ts']) {
+      expect(realGraph(t)).toContain('tests/setup/supertest-with-retry.ts');
+    }
+    expect(realGraph('tests/setup/supertest-with-retry.ts')).not.toContain('node_modules/supertest/index.js');
+  });
+
+  it('the two threadline-core tests Throughput found reach the package source on this checkout (13 Dec 2026)', () => {
+    for (const t of ['tests/unit/threadline-core/pair-tools.test.ts', 'tests/unit/threadline-core/approval-page-pairing.test.ts']) {
+      expect(realGraph(t)).toContain('packages/threadline-core/src/index.ts');
+    }
+  });
+
+  it('a unit test follows an aliased workspace package through its relative imports, and the wrapper', () => {
+    checkout();
+    write('tests/unit/pair.test.ts', "import { core } from '@sagemindai/threadline-core';\nimport request from 'supertest';\nvoid core; void request;\n");
+    expect(reach('tests/unit/pair.test.ts')).toEqual(['packages/threadline-core/src/core.ts', 'packages/threadline-core/src/index.ts', 'tests/setup/supertest-with-retry.ts']);
+  });
+
+  it('the integration lane does not alias threadline-core: installed at a registry version it is external; linked or undeclared it refuses', () => {
+    checkout();
+    write('tests/integration/pair.test.ts', "import { core } from '@sagemindai/threadline-core';\nvoid core;\n");
+    write('package.json', JSON.stringify({ dependencies: { '@sagemindai/threadline-core': '0.1.0' } }));
+    expect(reach('tests/integration/pair.test.ts')).toEqual([]);
+    write('package.json', JSON.stringify({ dependencies: { '@sagemindai/threadline-core': 'file:packages/threadline-core' } }));
+    expect(() => reach('tests/integration/pair.test.ts')).toThrow(/import-scan-failed: workspace package import @sagemindai\/threadline-core is not aliased exactly in this lane/);
+    write('package.json', JSON.stringify({}));
+    expect(() => reach('tests/integration/pair.test.ts')).toThrow(/is not aliased exactly in this lane/);
+    write('tests/integration/route.test.ts', "import request from 'supertest';\nvoid request;\n");
+    expect(reach('tests/integration/route.test.ts')).toEqual(['tests/setup/supertest-with-retry.ts']);
+  });
+
+  it('refuses an unaliased workspace package and any subpath of one, in every lane; a path no lane claims gets no aliases', () => {
+    checkout();
+    write('package.json', JSON.stringify({ dependencies: { '@sagemindai/threadline-core': '0.1.0' } }));
+    write('tests/unit/w.test.ts', "import { w } from 'instar-witness';\nvoid w;\n");
+    expect(() => reach('tests/unit/w.test.ts')).toThrow(/workspace package import instar-witness is not aliased/);
+    write('tests/e2e/sub.test.ts', "import { core } from '@sagemindai/threadline-core/src/core.js';\nvoid core;\n");
+    expect(() => reach('tests/e2e/sub.test.ts')).toThrow(/workspace package import @sagemindai\/threadline-core\/src\/core\.js is not aliased/);
+    write('tests/contract/c.test.ts', "import { core } from '@sagemindai/threadline-core';\nvoid core;\n");
+    expect(reach('tests/contract/c.test.ts')).toEqual([]);
+    write('tests/contract/s.test.ts', "import { core } from '@sagemindai/threadline-core/dist/core.js';\nvoid core;\n");
+    expect(() => reach('tests/contract/s.test.ts')).toThrow(/is not aliased exactly in this lane/);
+  });
+
+  it('refuses an alias whose target is missing', () => {
+    write('vitest.config.ts', 'export default {};\n');
+    write('tests/unit/pair.test.ts', "import { core } from '@sagemindai/threadline-core';\nvoid core;\n");
+    expect(() => reach('tests/unit/pair.test.ts')).toThrow(/import-scan-failed: aliased import @sagemindai\/threadline-core resolves to no file/);
+  });
+
+  it('still skips packages outside the checkout, and bare specifiers in a file outside any checkout', () => {
+    checkout();
+    write('tests/unit/plain.test.ts', "import fs from 'node:fs';\nimport ts from 'typescript';\nimport { x } from '../../src/x.js';\nvoid fs; void ts; void x;\n");
+    expect(reach('tests/unit/plain.test.ts')).toEqual(['src/x.ts']);
+    write('loose/a.ts', "import { w } from 'instar-witness';\nvoid w;\n");
+    SafeFsExecutor.safeRmSync(path.join(dir, 'vitest.config.ts'), { force: true, operation: 'tests/unit/localVerify/runtimeImportGraph.test.ts:no-checkout' });
+    expect(() => runtimeImportGraph([path.join(dir, 'loose/a.ts')], ts)).not.toThrow();
   });
 });

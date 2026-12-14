@@ -509,6 +509,7 @@ import { TeamConfinement } from '../users/TeamConfinement.js';
 import { persistDiskTopicSessionBinding, resolveSessionSpawnTopicBinding, resolveTopicSpawnProfile } from './sessionSpawnTopicBinding.js';
 import { forwardSignedPlacement, mintPlacementRequestId, signedPlacementSendEnabled } from '../core/signedHelperPlacement.js';
 import { verify as verifyMachineSignature } from '../core/MachineIdentity.js';
+import { resolveSessionSpawnAccountPin } from './sessionSpawnAccountPin.js';
 import { acceptedHeavy, classifySpawnRefusal, heavyReservations, previewPlacement, heavyPlacementExecutor, forwardHeavySpawn } from '../core/heavyWorkPlacement.js';
 import { AgentSessionPlacementService, AgentSessionPlacementStore, agentSessionPlacementEnabled, decideAgentSessionPlacement, isUnresolved, setActiveAgentSessionPlacement, travelBlocker } from '../core/agentSessionPlacement.js';
 import { isWorkWeight } from '../core/machineResourceProfile.js';
@@ -15546,6 +15547,29 @@ export function createRoutes(ctx: RouteContext): Router {
       return;
     }
 
+    // A named `accountId` (sessionSpawnAccountPin.ts) is resolved before any placement, and a
+    // spawn that names one runs on THIS machine: the caller must never silently get another account.
+    const accountPinResult = resolveSessionSpawnAccountPin({
+      accountId: req.body.accountId,
+      // The effective framework (not only an explicit one): the model allowlist and the ultracode
+      // guard above were checked against it, so a pin of another framework is refused, not launched.
+      requestedFramework: effectiveSpawnFramework,
+      targetMachineId,
+      accounts: req.body.accountId === undefined ? null : (ctx.subscriptionPool?.list() ?? null),
+    });
+    if (!accountPinResult.ok) {
+      res.status(accountPinResult.status).json({ error: accountPinResult.error, code: accountPinResult.code });
+      return;
+    }
+    const accountPin = accountPinResult.pin;
+    // A named account is a login home on the machine that was asked. A forwarded spawn
+    // (X-Instar-Placed) skips the name lock and the bound-name answer, so it must never carry a pin:
+    // this machine's own forwards never send one, and a request that does is refused before dispatch.
+    if (accountPin && req.headers['x-instar-placed'] === '1') {
+      res.status(409).json({ error: '"accountId" names an account on the machine that was asked; a forwarded spawn cannot carry one', code: 'account-pin-not-forwardable' });
+      return;
+    }
+
     // Owner bootstrap can publish the owned runtime after server boot. Await
     // its already-registered composition before dispatch; a stale static
     // runtime must never stand in for a held newer binding.
@@ -15584,58 +15608,64 @@ export function createRoutes(ctx: RouteContext): Router {
           // A name with an unresolved placement is read-only for every request, auto or not.
           const bound = await agentSessionPlacement.boundAnswer(name);
           if (bound) { res.status(bound.status).json(bound.body); return; }
-          const blocker = travelBlocker(req.body ?? {}, req.headers as Record<string, unknown>);
-          // Antigravity D59: work pinned to antigravity-cli prefers machines where it is enabled and signed in.
-          const agyReady = (framework ?? effectiveSpawnFramework) === ANTIGRAVITY_CLI_FRAMEWORK
-            ? (await import('../providers/adapters/antigravity-cli/peerReadings.js')).agyMachineReadiness({
-              selfMachineId: ctx.meshSelfId ?? null,
-              selfEnabled: (ctx.config.enabledFrameworks ?? []).includes(ANTIGRAVITY_CLI_FRAMEWORK),
-            })
-            : null;
-          const decide = () => decideAgentSessionPlacement({ capacities: ctx.machinePoolRegistry!.getCapacities(), selfMachineId: ctx.meshSelfId ?? null, workWeight: weight, frameworkReady: agyReady, signedPlacement: signedPlacementSeam() });
-          const runningHere = resolveActiveSessionTmux(ctx.state.listSessions(), name) !== null;
-          if (placement !== 'auto' || blocker || runningHere) {
-            const d = decide();
-            agentSessionPlacement.log({ name, topicBound: parsedTopicId !== undefined, weight, mode: 'shadow', self: d.self, wouldPlaceOn: d.target, wouldPlaceOnNickname: d.targetNickname, why: d.reason, blocker: blocker ?? (runningHere ? 'name-running-here' : null) });
-            if (placement === 'auto') localPlacement = { outcome: 'local', reason: blocker ?? 'name-running-here' };
+          // A named account (`accountId`) is a login home on THIS machine: the spawn keeps the
+          // name lock and the bound-name answer above, but is never placed on a peer.
+          if (accountPin) {
+            if (placement === 'auto') localPlacement = { outcome: 'local', reason: 'account-pinned' };
           } else {
-            // One request id per placement: every attempt and the reconcile ask under it.
-            const signedRequestId = mintPlacementRequestId();
-            let signedTarget: { machineId: string; body: Record<string, unknown> } | null = null;
-            const viaSignedPlacement = signedPlacementOn();
-            const result = await agentSessionPlacement.placeLive({
-              name, weight, lockHeld: true,
-              transport: viaSignedPlacement ? 'signed' : 'bearer',
-              body: { name, prompt, workWeight: weight, ...(framework !== undefined ? { framework } : {}), ...(model !== undefined ? { model } : {}) },
-              decision: decide,
-              ...(viaSignedPlacement ? {
-                reconcileSame: () => (signedTarget
-                  ? sendSignedPlacement(signedTarget.machineId, signedTarget.body, signedRequestId, true)
-                  : Promise.resolve({ kind: 'unconfirmed' as const, status: null, detail: 'nothing-to-reconcile' })),
-              } : {}),
-              forward: async (machineId, body) => {
-                if (viaSignedPlacement) {
-                  signedTarget = { machineId, body };
-                  // `sent` stays false only when nothing left this machine (no mesh address).
+            const blocker = travelBlocker(req.body ?? {}, req.headers as Record<string, unknown>);
+            // Antigravity D59: work pinned to antigravity-cli prefers machines where it is enabled and signed in.
+            const agyReady = (framework ?? effectiveSpawnFramework) === ANTIGRAVITY_CLI_FRAMEWORK
+              ? (await import('../providers/adapters/antigravity-cli/peerReadings.js')).agyMachineReadiness({
+                selfMachineId: ctx.meshSelfId ?? null,
+                selfEnabled: (ctx.config.enabledFrameworks ?? []).includes(ANTIGRAVITY_CLI_FRAMEWORK),
+              })
+              : null;
+            const decide = () => decideAgentSessionPlacement({ capacities: ctx.machinePoolRegistry!.getCapacities(), selfMachineId: ctx.meshSelfId ?? null, workWeight: weight, frameworkReady: agyReady, signedPlacement: signedPlacementSeam() });
+            const runningHere = resolveActiveSessionTmux(ctx.state.listSessions(), name) !== null;
+            if (placement !== 'auto' || blocker || runningHere) {
+              const d = decide();
+              agentSessionPlacement.log({ name, topicBound: parsedTopicId !== undefined, weight, mode: 'shadow', self: d.self, wouldPlaceOn: d.target, wouldPlaceOnNickname: d.targetNickname, why: d.reason, blocker: blocker ?? (runningHere ? 'name-running-here' : null) });
+              if (placement === 'auto') localPlacement = { outcome: 'local', reason: blocker ?? 'name-running-here' };
+            } else {
+              // One request id per placement: every attempt and the reconcile ask under it.
+              const signedRequestId = mintPlacementRequestId();
+              let signedTarget: { machineId: string; body: Record<string, unknown> } | null = null;
+              const viaSignedPlacement = signedPlacementOn();
+              const result = await agentSessionPlacement.placeLive({
+                name, weight, lockHeld: true,
+                transport: viaSignedPlacement ? 'signed' : 'bearer',
+                body: { name, prompt, workWeight: weight, ...(framework !== undefined ? { framework } : {}), ...(model !== undefined ? { model } : {}) },
+                decision: decide,
+                ...(viaSignedPlacement ? {
+                  reconcileSame: () => (signedTarget
+                    ? sendSignedPlacement(signedTarget.machineId, signedTarget.body, signedRequestId, true)
+                    : Promise.resolve({ kind: 'unconfirmed' as const, status: null, detail: 'nothing-to-reconcile' })),
+                } : {}),
+                forward: async (machineId, body) => {
+                  if (viaSignedPlacement) {
+                    signedTarget = { machineId, body };
+                    // `sent` stays false only when nothing left this machine (no mesh address).
+                    sent = true;
+                    const out = await sendSignedPlacement(machineId, body, signedRequestId);
+                    if (out === 'no-address') sent = false;
+                    return out;
+                  }
+                  const peer = (ctx.resolvePeerUrls?.() ?? []).find((p) => p.machineId === machineId) ?? null;
+                  if (!peer) return 'no-address';
                   sent = true;
-                  const out = await sendSignedPlacement(machineId, body, signedRequestId);
-                  if (out === 'no-address') sent = false;
-                  return out;
-                }
-                const peer = (ctx.resolvePeerUrls?.() ?? []).find((p) => p.machineId === machineId) ?? null;
-                if (!peer) return 'no-address';
-                sent = true;
-                return forwardHeavySpawn({
-                  url: peer.url,
-                  authHeader: `Bearer ${ctx.config.authToken}`,
-                  headers: { 'X-Instar-AgentId': ctx.config.projectName ?? '', 'X-Instar-Placed': '1' },
-                  body,
-                  dial: (init: RequestInit) => poolPeerFetch(ctx.recordRopeResult ?? undefined, peer, '/sessions/spawn', init),
-                });
-              },
-            });
-            if (result.kind === 'respond') { res.status(result.status).json(result.body); return; }
-            localPlacement = { outcome: result.outcome, reason: result.reason };
+                  return forwardHeavySpawn({
+                    url: peer.url,
+                    authHeader: `Bearer ${ctx.config.authToken}`,
+                    headers: { 'X-Instar-AgentId': ctx.config.projectName ?? '', 'X-Instar-Placed': '1' },
+                    body,
+                    dial: (init: RequestInit) => poolPeerFetch(ctx.recordRopeResult ?? undefined, peer, '/sessions/spawn', init),
+                  });
+                },
+              });
+              if (result.kind === 'respond') { res.status(result.status).json(result.body); return; }
+              localPlacement = { outcome: result.outcome, reason: result.reason };
+            }
           }
         } catch (err) {
           // Placement must never stop a spawn from answering. Before anything was sent to a
@@ -15670,9 +15700,10 @@ export function createRoutes(ctx: RouteContext): Router {
         prompt,
         model: topicSpawnProfile.model,
         jobSlug,
-        framework: topicSpawnProfile.framework,
+        framework: accountPin ? accountPin.framework : topicSpawnProfile.framework,
         ultracode,
         topicId: parsedTopicId,
+        ...(accountPin ? { accountPin: { accountId: accountPin.accountId, configHome: accountPin.configHome } } : {}),
       });
       let topicOwnership: string | undefined;
       if (parsedTopicId !== undefined) {

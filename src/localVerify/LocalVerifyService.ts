@@ -8149,7 +8149,12 @@ export class LocalVerifyService {
         this.stackedCandidatesByLandingKey.delete(`${record.pr}:${record.headSha}`);
         this.audit({ event: 'merge-handoff-stacked-tree-declined', pr: record.pr, headSha: record.headSha,
           reason: outcome === 'refused:stacked-base-moved' ? 'base-moved-before-merge' : 'handoff-not-acted', outcome });
-        if (outcome === 'refused:stacked-base-moved' || outcome === 'refused:stacked-base-unreadable') {
+        // An unreadable base on an unmoved main is a failed read, not a moved base: keep the green
+        // for the one budgeted retry, which re-proves a fresh stacked candidate through offerMerge.
+        if (outcome === 'refused:stacked-base-unreadable' && stackedCandidate.expectedBaseSha === this.mainObs.head
+          && !this.transientHandoffRetried.has(`${record.pr}:${record.headSha}`)) {
+          this.armHandoffReadRetry(record, stackedCandidate.expectedBaseSha, outcome, false, hold.since);
+        } else if (outcome === 'refused:stacked-base-moved' || outcome === 'refused:stacked-base-unreadable') {
           this.requestFreshStaleBase(record, this.mainObs.head);
         }
       }

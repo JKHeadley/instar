@@ -1,0 +1,107 @@
+{
+  "ts": "2026-12-14T05:11:34.221Z",
+  "slug": "group-42-74b96d7b",
+  "headCommit": "d2ae90797cb1398cf2e0db367187a09fafb45228",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 361,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/awareness/spawn-named-account.md",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/runtimeImportGraph.ts",
+      "src/server/routes.ts",
+      "src/server/sessionSpawnAccountPin.ts"
+    ],
+    "addedLines": 305,
+    "deletedLines": 56
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "carried from the member records."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Group 42 tree: three separately reviewed changes on 74b96d7b, each retaining its own record and review.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-14T04-43-46-000Z-group-42-74b96d7b-eab2401d.json",
+      "hash": "70157d0be5b2e4c800e75778cbfaa03dfe4e7ad9",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-42-74b96d7b.md",
+      "hash": "40ec5417774153aede2a23d324c647eceade5460",
+      "stagedHash": "40ec5417774153aede2a23d324c647eceade5460"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 22
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 50
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1446
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/awareness/spawn-named-account.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "6aa211ff71eff4a6a0b478f64f498b563dce6785"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "e6675b1125955fe0a302faa4eea1c49aafec60b4",
+        "stagedBlob": "536298a63a8be2dda199902b78e4399afdefd2c1"
+      },
+      {
+        "path": "src/localVerify/runtimeImportGraph.ts",
+        "added": 133,
+        "deleted": 4,
+        "baseBlob": "35df2246ca4a13f5ff460b21bc828ff2576c258f",
+        "stagedBlob": "8634d77e82a4aedad79630e044adf4b69518d58f"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 82,
+        "deleted": 51,
+        "baseBlob": "51aedc09a804c0a42023824133f94d2186aef67e",
+        "stagedBlob": "6828154a18e9c994d8782901f452e86cede445d8"
+      },
+      {
+        "path": "src/server/sessionSpawnAccountPin.ts",
+        "added": 80,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "241569762dbf9e531392bb415602e718761ff136"
+      }
+    ]
+  }
+}

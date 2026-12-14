@@ -42,6 +42,126 @@ function resolveSpecifier(fromFile: string, spec: string): string | null {
   return null;
 }
 
+type TestAlias = { spec: string; target: string };
+const THREADLINE_CORE: TestAlias = { spec: '@sagemindai/threadline-core', target: 'packages/threadline-core/src/index.ts' };
+/** The supertest wrapper: an exact alias of the bare `supertest` only; `supertest/index.js` stays the external package. */
+const SUPERTEST: TestAlias = { spec: 'supertest', target: 'tests/setup/supertest-with-retry.ts' };
+
+/**
+ * Each lane's module aliases (`resolve.alias` in vitest.config.ts, vitest.e2e.config.ts and
+ * vitest.integration.config.ts), mirrored exactly; a unit test pins this table to the config texts. A test's lane
+ * is chosen by its path, as the configs' `include` lists choose it. A path no lane claims gets no aliases.
+ */
+export const LANE_ALIASES: ReadonlyArray<{ prefixes: readonly string[]; aliases: readonly TestAlias[] }> = [
+  { prefixes: ['tests/unit/', 'tests/real-world-state/'], aliases: [THREADLINE_CORE, SUPERTEST] },
+  { prefixes: ['tests/e2e/'], aliases: [THREADLINE_CORE, SUPERTEST] },
+  { prefixes: ['tests/integration/'], aliases: [SUPERTEST] },
+];
+
+/** The aliases every root's lane applies (a walk from roots in two lanes follows only what both alias). */
+function walkAliases(roots: readonly string[]): readonly TestAlias[] {
+  let common: readonly TestAlias[] | null = null;
+  for (const r of roots) {
+    const root = checkoutRoot(r);
+    const rel = root === null ? null : path.relative(root, r).split(path.sep).join('/');
+    const lane = rel === null ? undefined : LANE_ALIASES.find((l) => l.prefixes.some((p) => rel.startsWith(p)));
+    const own = lane?.aliases ?? [];
+    common = common === null ? own : common.filter((a) => own.includes(a));
+  }
+  return common ?? [];
+}
+
+/** The checkout a file belongs to: the nearest directory holding vitest.config.ts. Cached for one walk. */
+const rootCache = new Map<string, string | null>();
+function checkoutRoot(file: string): string | null {
+  let dir = path.dirname(file);
+  const visited: string[] = [];
+  for (;;) {
+    const hit = rootCache.get(dir);
+    if (hit !== undefined) { for (const v of visited) rootCache.set(v, hit); return hit; }
+    visited.push(dir);
+    if (fs.statSync(path.join(dir, 'vitest.config.ts'), { throwIfNoEntry: false })?.isFile()) {
+      for (const v of visited) rootCache.set(v, dir);
+      return dir;
+    }
+    const up = path.dirname(dir);
+    if (up === dir) { for (const v of visited) rootCache.set(v, null); return null; }
+    dir = up;
+  }
+}
+
+/** The names of the checkout's workspace packages (packages/<dir>/package.json), for one walk. An unreadable one throws: refuse. */
+const workspaceCache = new Map<string, Set<string>>();
+function workspacePackages(root: string): Set<string> {
+  let names = workspaceCache.get(root);
+  if (names) return names;
+  names = new Set<string>();
+  const dir = path.join(root, 'packages');
+  if (fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) {
+    for (const entry of fs.readdirSync(dir)) {
+      const manifest = path.join(dir, entry, 'package.json');
+      if (!fs.statSync(manifest, { throwIfNoEntry: false })?.isFile()) continue;
+      const name = (JSON.parse(fs.readFileSync(manifest, 'utf8')) as { name?: unknown }).name;
+      if (typeof name === 'string') names.add(name);
+    }
+  }
+  workspaceCache.set(root, names);
+  return names;
+}
+
+/** The package a bare specifier names: `@scope/name` or `name`, without a subpath. */
+function packageName(spec: string): string {
+  const parts = spec.split('/');
+  return spec.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0];
+}
+
+/**
+ * Where a non-relative specifier leads inside the checkout: an alias target to follow, null for a package
+ * outside it (`node:fs`, `typescript`, `supertest/index.js`, a workspace package installed at a registry version),
+ * and a throw (refuse) for a workspace import the lane does not alias and that cannot be proven external: any
+ * subpath (an exact alias does not apply to it), or a package not declared at a registry version.
+ */
+function resolveBare(fromFile: string, spec: string, aliases: readonly TestAlias[]): string | null {
+  if (spec.startsWith('node:')) return null;
+  const root = checkoutRoot(fromFile);
+  if (root === null) return null;
+  const alias = aliases.find((a) => a.spec === spec);
+  if (alias) {
+    const target = path.join(root, alias.target);
+    if (!fs.statSync(target, { throwIfNoEntry: false })?.isFile()) {
+      throw new Error(`import-scan-failed: aliased import ${spec} resolves to no file in ${fromFile}`);
+    }
+    return target;
+  }
+  const name = packageName(spec);
+  if (!workspacePackages(root).has(name)) return null;
+  // Not aliased in this lane, so it resolves through node_modules. The exact name declared at a registry version is
+  // the installed package, not this checkout's source (the integration lane's threadline-core): external. A subpath,
+  // or a package declared as a link into the checkout or not declared, cannot be proven: refuse.
+  if (spec === name && isRegistryVersion(rootDependencies(root)[name])) return null;
+  throw new Error(`import-scan-failed: workspace package import ${spec} is not aliased exactly in this lane, in ${fromFile}`);
+}
+
+/** A plain registry version or range (`0.1.0`, `^1.2.0`), not `file:`, `link:`, `workspace:`, a path, a URL or a tag. */
+function isRegistryVersion(range: string | undefined): boolean {
+  return typeof range === 'string' && /^[\^~]?\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(range);
+}
+
+/** The checkout's declared dependencies (package.json), for one walk. An unreadable one throws: refuse. */
+const dependencyCache = new Map<string, Record<string, string>>();
+function rootDependencies(root: string): Record<string, string> {
+  let deps = dependencyCache.get(root);
+  if (deps) return deps;
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')) as Record<string, unknown>;
+  deps = {};
+  for (const field of ['dependencies', 'devDependencies', 'optionalDependencies']) {
+    const table = manifest[field];
+    if (table && typeof table === 'object') Object.assign(deps, table);
+  }
+  dependencyCache.set(root, deps);
+  return deps;
+}
+
 function scriptKind(ts: TsModule, file: string): TS.ScriptKind {
   if (file.endsWith('.tsx')) return ts.ScriptKind.TSX;
   if (/\.(ts|mts|cts)$/.test(file)) return ts.ScriptKind.TS;
@@ -127,13 +247,18 @@ function cachedSpecifiers(ts: TsModule, file: string): string[] {
 }
 
 /**
- * Every file reachable through relative runtime edges from `roots` (roots included). Sorted,
- * absolute. Package specifiers (`node:fs`, `typescript`) are not followed, as in
- * localImportGraph. `tsModule` is for tests; otherwise the compiler is loaded from the root's
+ * Every file reachable through relative runtime edges, and through the roots' lane aliases, from `roots`
+ * (roots included). Sorted, absolute. Package specifiers outside the checkout (`node:fs`, `typescript`) are not
+ * followed; a workspace package or alias subpath that cannot be followed exactly throws (refuse). `tsModule` is for tests; otherwise the compiler is loaded from the root's
  * own checkout (the run worktree), then the verifier install.
  */
 export function runtimeImportGraph(roots: readonly string[], tsModule?: TsModule): string[] {
   const ts = tsModule ?? loadTypescript(roots.map((r) => path.dirname(path.resolve(r))));
+  // Checkout roots and workspace names are read fresh for each walk: a worktree can be removed and made again.
+  rootCache.clear();
+  workspaceCache.clear();
+  dependencyCache.clear();
+  const aliases = walkAliases(roots.map((r) => path.resolve(r)));
   const seen = new Set<string>();
   const stack = roots.map((r) => path.resolve(r));
   while (stack.length) {
@@ -143,7 +268,11 @@ export function runtimeImportGraph(roots: readonly string[], tsModule?: TsModule
     // A data file (`.json`) is reached but has no imports of its own: it is a leaf, not parsed.
     if (!CODE_EXT.test(f)) continue;
     for (const spec of cachedSpecifiers(ts, f)) {
-      if (!spec.startsWith('./') && !spec.startsWith('../')) continue;
+      if (!spec.startsWith('./') && !spec.startsWith('../')) {
+        const target = resolveBare(f, spec, aliases);
+        if (target !== null && !seen.has(target)) stack.push(target);
+        continue;
+      }
       const r = resolveSpecifier(f, spec);
       // A relative import that resolves to no file is an unknown edge, not a missing one.
       if (r === null) throw new Error(`import-scan-failed: relative import ${spec} resolves to no file in ${f}`);

@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "spawn-named-account",
+  "sessionId": "ebd2fce6-ea71-4c2f-b465-9730ccc91d4f",
+  "timestamp": "2026-12-14T03:26:52.300Z",
+  "artifactPath": "upgrades/side-effects/spawn-named-account.md",
+  "artifactSha256": "96f345157e92fae218958936b6c58a15d2ac060000efc0d1ee2ed8504080c562",
+  "coveredFiles": [
+    "docs/specs/spawn-named-account.eli16.md",
+    "src/data/awareness/spawn-named-account.md",
+    "src/server/routes.ts",
+    "src/server/sessionSpawnAccountPin.ts",
+    "tests/integration/agent-session-placement-routes.test.ts",
+    "tests/integration/sessions-spawn-account-pin.test.ts",
+    "tests/unit/session-spawn-account-pin.test.ts",
+    "upgrades/next/spawn-named-account.md",
+    "upgrades/side-effects/spawn-named-account.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Optional accountId on the spawn route, resolved into the existing account pin; refusal-first, requests without it are unchanged, a revert fully undoes it.",
+  "eli16Path": "docs/specs/spawn-named-account.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/spawn-named-account.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

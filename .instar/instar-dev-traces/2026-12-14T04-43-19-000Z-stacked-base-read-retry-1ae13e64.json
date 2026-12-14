@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "slug": "stacked-base-read-retry",
+  "sessionId": "7a4d8ecb-d222-4638-87a6-a24ea896db53",
+  "timestamp": "2026-12-14T04:43:19.000Z",
+  "artifactPath": "upgrades/side-effects/stacked-base-read-retry.md",
+  "artifactSha256": "dbd0fc9ed7442c6168e443594bc52860a0656931435db586bcbedb4fa47dee4a",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "tests/unit/localVerify/handoffReadRetry.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One finish-handler branch: an unreadable stacked base on an unmoved main spends the existing one-per-head handoff read retry instead of a reverify; no new state, config or route.",
+  "eli16Path": "upgrades/eli16/stacked-base-read-retry.md",
+  "sideEffectsPath": "upgrades/side-effects/stacked-base-read-retry.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The retry is bounded by the existing transientHandoffRetried budget, one per PR head; a moved main or a spent budget reverifies as before."
+  },
+  "causalAutopsy": {
+    "origin": "latent",
+    "notes": "The stacked hand-off treated refused:stacked-base-unreadable the same as refused:stacked-base-moved, so one transient GitHub read failure discarded a green stacked proof."
+  }
+}
