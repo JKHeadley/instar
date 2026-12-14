@@ -38,6 +38,7 @@ import { DP_MESSAGING_TONE_GATE } from '../../src/data/provenanceCoverage.js';
 import { getDecisionQualityRecorder } from '../../src/core/decisionQualityTypes.js';
 import type { DecisionQualityRecorderImpl } from '../../src/core/DecisionQualityRecorderImpl.js';
 import { MessagingToneGate } from '../../src/core/MessagingToneGate.js';
+import { CURL_STUB_PRELUDE } from '../helpers/curlStubPrelude.js';
 
 function createMockSessionManager() {
   return {
@@ -73,8 +74,7 @@ function runInstalledReplyScript(opts: {
   const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tone-advisory-client-e2e-bin-'));
   const bodyPath = path.join(binDir, 'body.json');
   const curlStub = path.join(binDir, 'curl');
-  fs.writeFileSync(curlStub, `#!/bin/sh
-prev=''
+  fs.writeFileSync(curlStub, `${CURL_STUB_PRELUDE}prev=''
 for arg in "$@"; do
   if [ "$prev" = "-d" ]; then
     printf '%s' "$arg" > '${bodyPath}'

@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { CURL_STUB_PRELUDE } from '../helpers/curlStubPrelude.js';
 
 const SCRIPT = path.resolve('src/templates/scripts/telegram-reply.sh');
 const tmpDirs: string[] = [];
@@ -34,8 +35,7 @@ function run(replyBody: string, outcomeBody: string | null): Promise<{ status: n
   fs.writeFileSync(path.join(dir, '.instar', 'config.json'), JSON.stringify({ port: 49999, projectName: 'test-agent' }));
   fs.writeFileSync(path.join(dir, 'reply.json'), replyBody);
   if (outcomeBody !== null) fs.writeFileSync(path.join(dir, 'outcome.json'), outcomeBody);
-  fs.writeFileSync(path.join(binDir, 'curl'), `#!/bin/sh
-for arg in "$@"; do
+  fs.writeFileSync(path.join(binDir, 'curl'), `${CURL_STUB_PRELUDE}for arg in "$@"; do
   case "$arg" in
     *"/telegram/reply/"*) cat '${dir}/reply.json'; printf '\\n409'; exit 0 ;;
     *"/outcome"*) [ -f '${dir}/outcome.json' ] && cat '${dir}/outcome.json' && exit 0; exit 7 ;;

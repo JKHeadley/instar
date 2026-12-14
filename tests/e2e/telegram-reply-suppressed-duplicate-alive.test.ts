@@ -28,6 +28,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { CURL_STUB_PRELUDE } from '../helpers/curlStubPrelude.js';
 
 const TEMPLATE = path.resolve('src/templates/scripts/telegram-reply.sh');
 const PRE_SUPPRESSION_FIX_FIXTURE = path.resolve(
@@ -61,8 +62,7 @@ function runDeployedScript(
   const curlStub = path.join(binDir, 'curl');
   fs.writeFileSync(
     curlStub,
-    `#!/bin/sh
-for arg in "$@"; do
+    `${CURL_STUB_PRELUDE}for arg in "$@"; do
   case "$arg" in
     *"/telegram/reply/"*) printf '%s\\n%s' '${body}' '200'; exit 0 ;;
   esac
