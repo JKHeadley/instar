@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "group-4411-860f441b",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-14T09:26:02.000Z",
+  "artifactPath": "upgrades/side-effects/group-4411-860f441b.md",
+  "sideEffectsPath": "upgrades/side-effects/group-4411-860f441b.md",
+  "artifactSha256": "b04328f13fcc0652b554a4c1b8c9773a59104dac2c74c0fef32349061e758eec",
+  "coveredFiles": [],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Design Standards documents change alone, one reviewed change on 860f441b, each retaining its own record and review.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "documentation only."
+  }
+}
