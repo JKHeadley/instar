@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "flaky-list-rescue",
+  "sessionId": "2f5ae440-053c-43dd-aeab-542e5c61a0cc",
+  "timestamp": "2026-12-14T02:12:10.678Z",
+  "artifactPath": "upgrades/side-effects/flaky-list-rescue.md",
+  "artifactSha256": "b013ede692c65232d9bfe3399dd8cfcecd12d14a3a1f3ce8904771460f8b0b8a",
+  "coveredFiles": [
+    "src/localVerify/flakyList.ts",
+    "src/localVerify/orchestrator.ts",
+    "src/localVerify/record.ts",
+    "tests/flaky-list.json",
+    "tests/unit/localVerify/flakyList.test.ts",
+    "tests/unit/localVerify/orchestrator.test.ts",
+    "upgrades/eli16/flaky-list-rescue.md",
+    "upgrades/next/flaky-list-rescue.md",
+    "upgrades/side-effects/flaky-list-rescue.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One decision in Local Verify (which import-related failed files get three solo re-runs on a PR verify) gains a reviewed, owned, time-limited evidence source read only from trusted main, and every three-pass run is made stricter; no state, config, route or migration, and a revert undoes it completely.",
+  "eli16Path": "upgrades/eli16/flaky-list-rescue.md",
+  "sideEffectsPath": "upgrades/side-effects/flaky-list-rescue.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

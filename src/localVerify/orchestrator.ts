@@ -32,6 +32,7 @@ export interface UnitProcessTranscript {
 import { computeInventory, isInventoried, LANES, type LaneName } from './inventory.js';
 import { FILE_CAUSES_SUFFIX, readFileCauses, readProgress, readTaskUpdateTimeouts, readUnhandledErrors } from './unhandledErrorsReporter.js';
 import type { OpaqueReach } from './runtimeImportGraph.js';
+import { FLAKY_LIST_PATH, flakyListEligibility, parseFlakyList, type FlakyList, type FlakyListEntry } from './flakyList.js';
 import { clearNamedFlakeFailures, namedFlakeRetryPassed, namedFlakeRetryPattern, namedFlakeRetrySelection } from './namedFlakeRetry.js';
 
 /** A progress snapshot larger than this is ignored (it is at most ~10 short paths). */
@@ -379,6 +380,8 @@ export type VerifyRunResult = (
     kind: 'record'; record: LocalVerifyRecord; reasons: string[]; overlaps: Overlap[]; keptWorktree: string | null; failures?: FailureDetail[]; flakyRetried?: FlakyRetry[];
     /** PR verifies with the import-related rule on: the import-related files that got no re-run. */
     isolationRefusals?: IsolationRefusals;
+    /** List-eligible files (reviewed flaky list) that got no rescue attempt, with why: counted beside rescues. */
+    flakyRescueNotAttempted?: { count: number; files: Array<{ file: string; reason: string }> };
     /**
      * `main` verifies: for each `flakyRetried` file, the distinguishing failure line of each test
      * the record names (the same names, nothing more). The service stores it with the evidence.
@@ -648,6 +651,19 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
   let boundedFailedFiles: string[] | null = null;
   const flakyRetried: FlakyRetry[] = [];
   const importRelatedRefusals: ImportRelatedRefusal[] = [];
+  /** The reviewed flaky list read at the trusted main commit (null: none, unread or unusable). */
+  let flakyList: FlakyList | null = null;
+  /** Import-related files cleared for three passes on the list's evidence, with the entries used. */
+  const listRescue = new Map<string, FlakyListEntry[]>();
+  /** List-eligible files that got no rescue attempt, each with why (bounded on the result). */
+  const rescueNotAttempted: Array<{ file: string; reason: string }> = [];
+  const noteNotAttempted = (lane: string, files: readonly string[], reason: string) => {
+    for (const file of files) {
+      if (!listRescue.has(file) || rescueNotAttempted.some((x) => x.file === file)) continue;
+      rescueNotAttempted.push({ file, reason });
+      seams.log({ event: 'flaky-rescue-not-attempted', lane, file, reason });
+    }
+  };
   const flakyTestLines: Record<string, Array<{ test: string; line: string; lineCut?: true }>> = {};
   /** Only with `input.fileCounts` on a `main` verify: each clean file's counts and digest (the baseline results). */
   const wantFileCounts = input.kind === 'main' && input.fileCounts === true;
@@ -765,6 +781,23 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
         const mb = (await gitOk(['merge-base', input.baseSha, input.headSha], 'merge-base', undefined, preflightGitBudget())).trim();
         changedForIsolation = new Set(parseNameStatus(await gitOk(['diff', '--name-status', '--no-renames', mb, input.headSha], 'diff', undefined, preflightGitBudget())).map((r) => r.path));
       } catch { changedForIsolation = null; }
+      // The reviewed flaky list, from the trusted main commit only: the main pinned with a stacked
+      // start, else the base when it is main. Never the head or the candidate tree, so a change
+      // (or a lower car of a stack) cannot grant itself a rescue. No file, an unreadable one or a
+      // malformed one: no list rescue, logged.
+      const trusted = input.stackReviewBaseSha ?? (input.baseRefName === 'main' ? input.baseSha : null);
+      if (input.isolation?.importRelatedRerun === true && trusted) {
+        const shown = await git(['show', `${trusted}:${FLAKY_LIST_PATH}`], 'flaky-list', undefined, preflightGitBudget());
+        if (shown.status !== 0) seams.log({ event: 'flaky-list-unread', at: trusted, error: (shown.stderr || '').trim().slice(0, 200) });
+        else {
+          try {
+            flakyList = parseFlakyList(shown.stdout, seams.now());
+            seams.log({ event: 'flaky-list-read', at: trusted, entries: flakyList.entries.length, ignored: flakyList.ignored.slice(0, 20) });
+          } catch (e) {
+            seams.log({ event: 'flaky-list-unread', at: trusted, error: String((e as Error)?.message ?? e).slice(0, 200) });
+          }
+        }
+      }
     }
 
     // The installed verifier, not the PR's test code, decides whether this
@@ -1293,6 +1326,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
           importRelated: new Set(classed.importRelated.keys()),
           ...(priorFailed > 0 ? { priorFailed } : {}),
         });
+        if (decision.reason !== 'eligible') noteNotAttempted(lane.name, [...classed.importRelated.keys()], decision.reason);
         if (decision.reason === 'eligible' && decision.rerun.length > 0 && report) {
           // A record entry names at most 3 tests (record.ts), so a file with more failed tests takes
           // the whole-file re-run below instead of a name filter.
@@ -1316,6 +1350,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
             : named && cost > rerunBudget ? 'budget'
             : null;
           if (refusedBy) {
+            noteNotAttempted(lane.name, decision.rerun, `named-flake-retry-${refusedBy}`);
             seams.log({ event: 'named-flake-retry-refused', lane: lane.name, reason: refusedBy, ...(part ? { part } : {}) });
             return exitCode;
           }
@@ -1661,6 +1696,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
   return {
     kind: 'record', record, reasons: evaluationReasons, overlaps, keptWorktree: kept, failures, ...(flakyRetried.length ? { flakyRetried } : {}),
     ...(isolationRefusals ? { isolationRefusals } : {}),
+    ...(rescueNotAttempted.length > 0 ? { flakyRescueNotAttempted: { count: rescueNotAttempted.length, files: rescueNotAttempted.slice(0, 10) } } : {}),
     ...(input.kind === 'main' && Object.keys(flakyTestLines).length > 0 ? { flakyTestLines } : {}),
     ...(retriedMainEvidence ? { retriedMainEvidence } : {}),
     ...(wantFileCounts ? { fileCounts: mainFileCounts } : {}),
@@ -1725,6 +1761,16 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       if (!ruleOn) { out.add(f); continue; }
       const verdict = importRelatedEligibility(report.files.get(f), listed.get(f));
       if (verdict.eligible) { importRelated.set(f, verdict.evidence); continue; }
+      // The reviewed list is the second source: every failed test must match an owned, unexpired
+      // entry by full name and first error line, and the change must edit no subject file.
+      const byList = flakyListEligibility(f, report.files.get(f), flakyList, changedForIsolation, IMPORT_RELATED_RERUN.recordNames);
+      if (byList.eligible) {
+        importRelated.set(f, byList.evidence);
+        listRescue.set(f, byList.entries);
+        seams.log({ event: 'flaky-list-eligible', file: f, tests: byList.entries.map((e) => e.test).slice(0, 20) });
+        continue;
+      }
+      if (byList.reason !== 'noListEntry' || byList.test !== undefined) seams.log({ event: 'flaky-list-refused', file: f, reason: byList.reason, ...(byList.test !== undefined ? { test: byList.test } : {}) });
       out.add(f);
       refused.push({ file: f, reason: verdict.reason, ...(verdict.test !== undefined ? { test: verdict.test } : {}), ...(verdict.namesCut ? { namesCut: true as const } : {}) });
     }
@@ -1775,6 +1821,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       const ir = evidence !== undefined;
       // The lane already holds a final failure: this file cannot clear it. One run, for the detail only.
       const detailOnly = ir && !all;
+      if (detailOnly) noteNotAttempted(lane, [file], 'lane-already-failed');
       const named = first.failedTests ?? [];
       const failedNames = named.map((x) => x.name);
       const selectedNames = ir ? undefined : namedSelection?.get(file);
@@ -1791,6 +1838,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
         const ms = Math.min(laneDeadlineAt - seams.now(), remaining());
         if (ms <= 0) {
           rerunMessages.set(file, ir ? `${label(n)}not finished inside the lane deadline` : 'isolation re-run not started: lane budget spent');
+          if (n === 1) noteNotAttempted(lane, [file], 'deadline');
           seams.log({ event: 'isolation-rerun', lane, file, outcome: ir ? 'deadline' : 'no-budget', ...irLog, ...(ir ? { seconds: 0 } : {}) });
           cleared = false;
           break;
@@ -1815,6 +1863,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
           // The run already failed in another lane: the re-run's answer no longer matters.
           rerunMessages.set(file, 'isolation re-run stopped: another lane had already failed');
           rerunCutOff.add(file);
+          if (n === 1) noteNotAttempted(lane, [file], 'stopped');
           seams.log({ event: 'isolation-rerun', lane, file, outcome: 'stopped', ...irLog });
           cleared = false;
           break;
@@ -1842,11 +1891,13 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
         const confirmedFile = !!c && byName.notPassed.length === 0 && sameSkipped && c.todo === first.todo
           && c.passed === first.passed + first.failed && again?.files.size === 1
           && !!first.recoveredOutcomeHash && c.recoveredOutcomeHash === first.recoveredOutcomeHash;
-        const passed = ranClean && (!ir || (byName.notPassed.length === 0 && sameSkipped))
+        // A three-pass run also reproduces the lane run's test inventory and to-do count, with no signal.
+        const passed = ranClean && (!ir || (byName.notPassed.length === 0 && sameSkipped && sameTestInventory && c!.todo === first.todo && !r.signal))
           && (!selectedNames || (!r.signal && c?.fileLevelFailure === false
             && (filterNames ? (confirmFile || sameTestInventory) && namedFlakeRetryPassed(again, file, filterNames) : sameTestInventory && confirmedFile)));
         const seconds = Math.round((seams.now() - t0) / 1000);
-        const outcome = passed ? 'passed' : r.deadlineKilled ? 'deadline' : !ranClean ? 'failed' : byName.notPassed.length > 0 ? 'failed-test-not-passed' : 'skipped-count-changed';
+        const outcome = passed ? 'passed' : r.deadlineKilled ? 'deadline' : !ranClean ? 'failed' : byName.notPassed.length > 0 ? 'failed-test-not-passed'
+          : !sameSkipped ? 'skipped-count-changed' : 'inventory-changed';
         seams.log({ event: 'isolation-rerun', lane, file, outcome, ...irLog, ...(ir ? { seconds } : {}) });
         if (!passed) {
           cleared = false;
@@ -1856,8 +1907,10 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
             rerunMessages.set(file, r.deadlineKilled ? 'isolation re-run hit the lane deadline' : (c?.message || `isolation re-run exit ${r.status ?? r.signal}`));
           } else if (r.deadlineKilled) {
             rerunMessages.set(file, `${label(n)}not finished inside the lane deadline`);
-          } else if (ranClean && byName.notPassed.length === 0) {
+          } else if (ranClean && byName.notPassed.length === 0 && !sameSkipped) {
             rerunMessages.set(file, `${label(n)}skipped-count-changed: ${first.skipped} skipped in the lane run, ${c!.skipped} in the solo run`);
+          } else if (ranClean && byName.notPassed.length === 0) {
+            rerunMessages.set(file, `${label(n)}inventory-changed: the solo run's test set or to-do count differs from the lane run`);
           } else if (ranClean) {
             const miss = byName.notPassed[0];
             const was = c!.notPassedTests?.find((x) => x.name === miss)?.status ?? ((c!.passedTests ?? []).includes(miss) ? 'passed fewer times than it failed' : 'missing');
@@ -1898,6 +1951,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
             ...(evidence![i].lineCut ? { mainLineCut: true as const } : {}), ...(x.lineCut ? { prLineCut: true as const } : {}),
             mainRunLog: evidence![i].runLog,
           })),
+          ...(listRescue.has(file) ? { flakyList: listRescue.get(file)!.map((e) => ({ test: e.test, owner: e.owner, added: e.added, expires: e.expires })) } : {}),
         } : {}),
       };
       flakyRetried.push(entry);

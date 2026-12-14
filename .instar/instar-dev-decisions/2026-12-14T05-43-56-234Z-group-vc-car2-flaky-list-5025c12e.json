@@ -1,0 +1,81 @@
+{
+  "ts": "2026-12-14T05:43:56.234Z",
+  "slug": "group-vc-car2-flaky-list-5025c12e",
+  "headCommit": "a9b46864bebcdb594a4c5fa0b32fed4a3df7b111",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 193,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/flakyList.ts",
+      "src/localVerify/orchestrator.ts",
+      "src/localVerify/record.ts"
+    ],
+    "addedLines": 190,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Group carrier of one already-reviewed member (reviewed flaky list), stacked on car 1; the member keeps its own record and rollback; one revert backs out the group.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-14T05-12-54-000Z-group-vc-car2-flaky-list-5025c12e-11c0b88f.json",
+      "hash": "996230dde67351c3c4abd564857bdaf2be893628",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-vc-car2-flaky-list-5025c12e.md",
+      "hash": "1f94ba23d067923eca1bef2052bd7e4465c0d712",
+      "stagedHash": "1f94ba23d067923eca1bef2052bd7e4465c0d712"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 260
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/flakyList.ts",
+        "added": 131,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "191a94674e21409b4f8a1e883755652f00299dec"
+      },
+      {
+        "path": "src/localVerify/orchestrator.ts",
+        "added": 57,
+        "deleted": 3,
+        "baseBlob": "e38c12de785f83525259c25cb937591149141175",
+        "stagedBlob": "3675cc5152744f35d9519c44d8175b2e6ba1f721"
+      },
+      {
+        "path": "src/localVerify/record.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "2c3af9cdc443c37121d0e54510068d99b61f9dc3",
+        "stagedBlob": "b49c7390c90ea29d16630bf7a1d52aecc21ef357"
+      }
+    ]
+  }
+}

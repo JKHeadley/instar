@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "sessionId": "2f5ae440-053c-43dd-aeab-542e5c61a0cc",
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Group carrier of one already-reviewed member (reviewed flaky list), stacked on car 1; the member keeps its own record and rollback; one revert backs out the group.",
+  "eli16Path": "upgrades/eli16/flaky-list-rescue.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "slug": "group-vc-car2-flaky-list-5025c12e",
+  "timestamp": "2026-12-14T05:12:54.000Z",
+  "artifactPath": "upgrades/side-effects/group-vc-car2-flaky-list-5025c12e.md",
+  "sideEffectsPath": "upgrades/side-effects/group-vc-car2-flaky-list-5025c12e.md",
+  "artifactSha256": "a9014b0e4ba05d3c40bf26766c1cbd957c66c7deb13821d4da3493d3b9ef1106",
+  "coveredFiles": [
+    "src/localVerify/flakyList.ts",
+    "src/localVerify/orchestrator.ts",
+    "src/localVerify/record.ts",
+    "tests/flaky-list.json",
+    "tests/unit/localVerify/flakyList.test.ts",
+    "tests/unit/localVerify/orchestrator.test.ts"
+  ]
+}
