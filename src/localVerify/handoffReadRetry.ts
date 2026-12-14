@@ -32,11 +32,18 @@ export const HANDOFF_READ_RETRY = Object.freeze({
   maxPending: 16,
   /** A waiting green expires after the watcher's ordinary interval (10 minutes). */
   lifetimeMs: 10 * 60_000,
+  /**
+   * Re-offers per exact PR/head across every read cause, shared by both retry paths. Spent when
+   * armed, so an entry that expires, is evicted or is invalidated still used its slot. Three
+   * because on 14 Dec one slow-network episode lasted about eleven minutes and spent a single
+   * re-offer inside itself; a GitHub that never reconciles fires none.
+   */
+  budgetPerHead: 3,
 });
 
 /**
  * Hand-off outcomes that are a transient READ failure before any merge attempt, on a
- * current-main proof. Each is retried at most once (the per-head transient budget):
+ * current-main proof. Together they share the per-head budget (`budgetPerHead`):
  * - `handoff-read-failed`: the exact PR read threw or answered malformed JSON.
  * - `current-base-pr-unreadable`: the PR read answered a malformed row.
  * - `current-base-main-unreadable`: the live main read failed (watcher or service).
@@ -47,8 +54,13 @@ export const HANDOFF_READ_RETRY = Object.freeze({
  *   healthy main and proves everything again).
  * Ownership loss (`current-base-ownership-lost`: stop, hold or lease lost while main was read)
  * is neither retried nor repaired: nothing about main was proven, and the hold may be another's.
- * A verified absent or ineligible PR, a moved base, a policy hold, an ambiguous or
- * post-spawn result and every refusal are NOT in this set.
+ * - `refused:contexts-unverifiable` and `error:pr-unreadable`: safe-merge could not read the
+ *   checks or the PR. They come from the merge script after it started but BEFORE any merge call
+ *   is sent: safe-merge prints them and exits, and its merge helper (mergeAndConfirm) ends the
+ *   process on every path, so no read failure is ever printed after a merge call.
+ * A verified absent or ineligible PR, a moved base, a policy hold, an ambiguous result (timeout,
+ * no result line, a thrown hand-off), anything after a merge call (merge unconfirmed,
+ * confirmation unreadable) and every other refusal are NOT in this set.
  */
 export const RETRYABLE_HANDOFF_READ_REASONS: ReadonlySet<string> = new Set([
   'handoff-read-failed',
@@ -56,6 +68,8 @@ export const RETRYABLE_HANDOFF_READ_REASONS: ReadonlySet<string> = new Set([
   'current-base-main-unreadable',
   'handoff-held:settings-unreadable',
   'current-base-pins-changed',
+  'refused:contexts-unverifiable',
+  'error:pr-unreadable',
 ]);
 
 export function isRetryableHandoffReadFailure(outcome: string): boolean {

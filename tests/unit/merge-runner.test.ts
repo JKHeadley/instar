@@ -137,6 +137,12 @@ describe('parseResultDetail', () => {
     expect(parseResultDetail('safe-merge-result: {"result":"refused:contexts-unverifiable","detail":"Bearer secret-value"}'))
       .toBe('unclassified-read-error');
     expect(parseResultDetail('safe-merge-result: {"result":"refused:red-checks","detail":"HTTP 503"}')).toBeNull();
+    // The opening PR read keeps a category too (14 Dec: its gh error text was dropped), never raw text.
+    expect(parseResultDetail('safe-merge-result: {"result":"error:pr-unreadable","detail":"gh pr view exited 1: net/http: TLS handshake timeout https://api.github.com/x?token=secret"}'))
+      .toBe('unclassified-read-error');
+    expect(parseResultDetail('safe-merge-result: {"result":"error:pr-unreadable","detail":"gh pr view exited 1: HTTP 502 Bad Gateway"}'))
+      .toBe('http-status:502');
+    expect(parseResultDetail('safe-merge-result: {"result":"error:merge-unconfirmed","detail":"HTTP 503"}')).toBeNull();
     expect(classifyReadFailureDetail('HTTP 403 Invalid auth token')).toBe('http-status:403');
   });
 });

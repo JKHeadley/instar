@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "group-merge-read-reoffer-after-4708",
+  "sessionId": "7a4d8ecb-d222-4638-87a6-a24ea896db53",
+  "timestamp": "2026-12-14T16:04:10.000Z",
+  "artifactPath": "upgrades/side-effects/group-merge-read-reoffer-after-4708.md",
+  "sideEffectsPath": "upgrades/side-effects/group-merge-read-reoffer-after-4708.md",
+  "artifactSha256": "1821dc774f87ec18f383da31997bac36e4d2e99b71fd36cb53a639bbadb58dc9",
+  "coveredFiles": [
+    "scripts/safe-merge.mjs",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/handoffReadRetry.ts",
+    "src/monitoring/MergeRunner.ts",
+    "tests/integration/safe-merge-opening-read-retry.test.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "tests/unit/localVerify/handoffReadRetry.test.ts",
+    "tests/unit/localVerify/strandedGreenReoffer.test.ts",
+    "tests/unit/merge-runner.test.ts",
+    "tests/unit/safe-merge-opening-read.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "One reviewed change on main after group 52 lands, sharing no file, retaining its own record and review.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "re-offers are bounded at three per pull request and head, each needs a successful GitHub read first, and nothing after a merge call is ever retried."
+  }
+}

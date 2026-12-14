@@ -1,0 +1,99 @@
+{
+  "ts": "2026-12-14T16:24:39.262Z",
+  "slug": "group-merge-read-reoffer-after-4708",
+  "headCommit": "3f808b202420c32e061314cab732207f924566d8",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 118,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/safe-merge.mjs",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/handoffReadRetry.ts",
+      "src/monitoring/MergeRunner.ts"
+    ],
+    "addedLines": 92,
+    "deletedLines": 26
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "re-offers are bounded at three per pull request and head, each needs a successful GitHub read first, and nothing after a merge call is ever retried."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One reviewed change on main after group 52 lands, sharing no file, retaining its own record and review.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-14T16-04-10-000Z-group-merge-read-reoffer-after-4708-51675c27.json",
+      "hash": "6a23304be0081df9c46fd96d3107fd0fe0d9c1e2",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-merge-read-reoffer-after-4708.md",
+      "hash": "9d0ca0faed1c43bdd16600c467709bbdbb108265",
+      "stagedHash": "9d0ca0faed1c43bdd16600c467709bbdbb108265"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 70
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 53
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 252
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/safe-merge.mjs",
+        "added": 29,
+        "deleted": 1,
+        "baseBlob": "4a0e1239ef95d3c5efb1ac315c460453f9358873",
+        "stagedBlob": "19c62d275ea7e7f5ab7dd90b7ad45b40291a2812"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 41,
+        "deleted": 20,
+        "baseBlob": "0473650945ab75f3945a33f2003e61d0ee335c26",
+        "stagedBlob": "f9306912df8285d0820455837921ce9d1730832c"
+      },
+      {
+        "path": "src/localVerify/handoffReadRetry.ts",
+        "added": 17,
+        "deleted": 3,
+        "baseBlob": "b72165ae8abdc70e5f95743e260470a3586eec33",
+        "stagedBlob": "108651f23123baa953a335c9a4b6203114257f38"
+      },
+      {
+        "path": "src/monitoring/MergeRunner.ts",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "0387e1fcd07dbf131b0b950fb499301d180dbd5d",
+        "stagedBlob": "772ee0534419f049dfa5c37f037e9bac96795043"
+      }
+    ]
+  }
+}
