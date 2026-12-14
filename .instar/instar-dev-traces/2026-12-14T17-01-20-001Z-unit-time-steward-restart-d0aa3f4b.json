@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "unit-time-steward-restart",
+  "sessionId": "ebd2fce6-ea71-4c2f-b465-9730ccc91d4f",
+  "timestamp": "2026-12-14T17:01:20.001Z",
+  "artifactPath": "upgrades/side-effects/unit-time-steward-restart.md",
+  "artifactSha256": "17b5985605b498ced80f096824040307b44ec3b63a153bf99eadc8cd04f7d160",
+  "coveredFiles": [
+    "docs/specs/unit-time-steward-restart.eli16.md",
+    "tests/unit/AutoUpdater-steward-restart.test.ts",
+    "upgrades/side-effects/unit-time-steward-restart.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test-only: four awaits in one unit file move the fake clock past the 2 s restart pause; assertions unchanged; no product file",
+  "eli16Path": "docs/specs/unit-time-steward-restart.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/unit-time-steward-restart.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

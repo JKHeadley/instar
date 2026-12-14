@@ -146,6 +146,8 @@ export class FloorGate {
   private lastReadAt: number | null = null;
   private lastReadErrors: FloorReadErrors = {};
   private lastState: FloorSettingsState | null = null;
+  /** When the settings read last became readable again after `settings-unreadable` (record only). */
+  private readableAgainAt: number | null = null;
   private readonly raised = new Set<string>();
 
   constructor(private readonly cfg: FloorGateConfig, private readonly seams: FloorGateSeams) {}
@@ -169,6 +171,7 @@ export class FloorGate {
     this.lastReadAt = this.seams.now();
     const state = this.state();
     if (state !== this.lastState) {
+      if (this.lastState === 'settings-unreadable') this.readableAgainAt = this.lastReadAt;
       this.seams.audit({ event: 'floor-settings', state, from: this.lastState, rulesetRequiresCheck: s.rulesetRequiresCheck, classicContexts: s.classicContexts?.length ?? null, bypass: s.bypass,
         ...(Object.keys(errors).length > 0 ? { readErrors: errors } : {}) });
       this.lastState = state;
@@ -185,6 +188,14 @@ export class FloorGate {
     this.raised.add(key);
     this.seams.audit({ event: 'signal', key, ...detail });
     try { this.seams.signal?.(key, detail); } catch { /* @silent-fallback-ok: a sink failure never changes the floor */ }
+  }
+
+  /**
+   * When GitHub's settings read last worked again after a `settings-unreadable` spell, or null if it has
+   * not failed since boot. Record only: the hand-off retry's ready line reports the time since it.
+   */
+  settingsReadableAgainAt(): number | null {
+    return this.readableAgainAt;
   }
 
   state(): FloorSettingsState {

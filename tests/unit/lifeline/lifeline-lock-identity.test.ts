@@ -8,6 +8,8 @@
 
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { waitFor } from '../../helpers/setup.js';
+import { once } from 'node:events';
+import { Worker } from 'node:worker_threads';
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -30,6 +32,40 @@ function plainSleeper(): ChildProcess {
   const child = spawn('sleep', ['600'], { stdio: 'ignore' });
   children.push(child);
   return child;
+}
+
+// acquireLockFile polls synchronously. A child of this event loop stays
+// unreaped for that entire grace period. Have a separate event loop reap
+// the real holder while the test calls the same production code.
+async function withReaper(node: boolean, takeOver: (pid: number) => Promise<void>) {
+  const worker = new Worker(`
+    const { parentPort, workerData } = require('node:worker_threads');
+    const { spawn } = require('node:child_process');
+    const child = spawn(workerData.command, workerData.args, { stdio: 'ignore', timeout: 15000 });
+    child.once('spawn', () => parentPort.postMessage(child.pid));
+    parentPort.once('message', () => child.kill('SIGKILL'));
+    child.once('exit', (_, signal) => {
+      parentPort.postMessage(signal);
+      parentPort.close();
+    });
+  `, {
+    eval: true,
+    workerData: node
+      ? { command: process.execPath, args: ['-e', 'setInterval(()=>{}, 1000)'] }
+      : { command: 'sleep', args: ['600'] },
+  });
+  const finished = once(worker, 'exit');
+  try {
+    const [pid] = await once(worker, 'message');
+    const exited = once(worker, 'message');
+    await takeOver(pid);
+    const [signal] = await exited;
+    expect(signal).toBe('SIGTERM');
+    expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }));
+  } finally {
+    worker.postMessage('cleanup');
+    await finished;
+  }
 }
 
 async function startOf(pid: number): Promise<number> {
@@ -134,15 +170,13 @@ describe('acquireLockFile', () => {
   });
 
   it('a proven holder wedged sleeping >5 min is terminated and the lock taken over', async () => {
-    const own = plainSleeper();
-    const procStart = await startOf(own.pid!);
-    const exited = new Promise((r) => own.once('exit', r));
-    const lockPath = path.join(lockDir(), 'lifeline.lock');
-    fs.writeFileSync(lockPath, JSON.stringify({ pid: own.pid, procStart, startedAt: tenMinutesAgo() }));
-    expect(acquireLockFile(lockPath)).toBe(true);
-    await exited;
-    expect(alive(own)).toBe(false);
-    expect(JSON.parse(fs.readFileSync(lockPath, 'utf-8')).pid).toBe(process.pid);
+    await withReaper(false, async (pid) => {
+      const procStart = await startOf(pid);
+      const lockPath = path.join(lockDir(), 'lifeline.lock');
+      fs.writeFileSync(lockPath, JSON.stringify({ pid, procStart, startedAt: tenMinutesAgo() }));
+      expect(acquireLockFile(lockPath)).toBe(true);
+      expect(JSON.parse(fs.readFileSync(lockPath, 'utf-8')).pid).toBe(process.pid);
+    });
   }, 15_000);
 });
 
@@ -216,7 +250,7 @@ describe('a holder that heartbeats (issue #2485)', () => {
     return child;
   }
 
-  async function heldLock(child: ChildProcess, heartbeatAgeMs: number): Promise<string> {
+  async function heldLock(child: Pick<ChildProcess, 'pid'>, heartbeatAgeMs: number): Promise<string> {
     const procStart = await startOf(child.pid!);
     const lockPath = path.join(lockDir(), 'lifeline.lock');
     fs.writeFileSync(lockPath, JSON.stringify({ pid: child.pid, procStart, startedAt: tenMinutesAgo(), heartbeatMs: 30_000 }));
@@ -236,13 +270,11 @@ describe('a holder that heartbeats (issue #2485)', () => {
   });
 
   it('a holder whose heartbeat stopped >5 min ago is terminated and the lock taken over', async () => {
-    const holder = idleNode();
-    const exited = new Promise((r) => holder.once('exit', r));
-    const lockPath = await heldLock(holder, 6 * 60_000);
-    expect(acquireLockFile(lockPath, { secondLookMs: 300 })).toBe(true);
-    await exited;
-    expect(alive(holder)).toBe(false);
-    expect(JSON.parse(fs.readFileSync(lockPath, 'utf-8')).pid).toBe(process.pid);
+    await withReaper(true, async (pid) => {
+      const lockPath = await heldLock({ pid }, 6 * 60_000);
+      expect(acquireLockFile(lockPath, { secondLookMs: 300 })).toBe(true);
+      expect(JSON.parse(fs.readFileSync(lockPath, 'utf-8')).pid).toBe(process.pid);
+    });
   }, 15_000);
 
   it('a stale heartbeat that moves during the second look is left alone (a Mac waking from sleep)', async () => {
@@ -374,20 +406,32 @@ describe('only one starter wins the lock', () => {
     const lib = path.join(process.cwd(), 'dist/lifeline/lifelineLock.js');
     const script = path.join(dir, 'starter.mjs');
     fs.writeFileSync(script, `import { acquireLockFile } from ${JSON.stringify(lib)};
-const when = Number(process.argv[3]);
-await new Promise((r) => setTimeout(r, Math.max(0, when - Date.now() - 5)));
-while (Date.now() < when) {}
-console.log(acquireLockFile(process.argv[2]) ? 'WON' : 'lost');
-setTimeout(() => process.exit(0), 800);
+process.once('message', (when) => {
+  const start = () => {
+    while (Date.now() < when) {}
+    process.send(acquireLockFile(process.argv[2]) ? 'WON' : 'lost');
+    process.once('message', () => process.disconnect());
+  };
+  setTimeout(start, Math.max(0, when - Date.now() - 5));
+});
+process.send('ready');
 `);
-    const when = Date.now() + 3000;
-    const outputs = await Promise.all(Array.from({ length: 20 }, () => new Promise<string>((resolve) => {
-      const child = spawn(process.execPath, [script, lockPath, String(when)], { stdio: ['ignore', 'pipe', 'ignore'] });
+    // Start together only after all 20 have loaded the module. Keep even the
+    // winner alive until every contender has reported its decision.
+    const racers = Array.from({ length: 20 }, () => {
+      const child = spawn(process.execPath, [script, lockPath], { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
       children.push(child);
-      let out = '';
-      child.stdout!.on('data', (d) => { out += d; });
-      child.on('exit', () => resolve(out));
-    })));
+      return child;
+    });
+    const ready = await Promise.all(racers.map((child) => once(child, 'message')));
+    expect(ready.every(([state]) => state === 'ready')).toBe(true);
+    const results = racers.map((child) => once(child, 'message'));
+    const when = Date.now() + 50;
+    for (const child of racers) child.send(when);
+    const outputs = (await Promise.all(results)).map(([result]) => String(result));
+    const exits = racers.map((child) => once(child, 'exit'));
+    for (const child of racers) child.send('done');
+    for (const [code] of await Promise.all(exits)) expect(code).toBe(0);
     expect(outputs.filter((o) => o.includes('lost') || o.includes('WON'))).toHaveLength(20);
     expect(outputs.filter((o) => o.includes('WON'))).toHaveLength(1);
   }, 30_000);

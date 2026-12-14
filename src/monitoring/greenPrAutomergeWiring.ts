@@ -40,6 +40,7 @@ import { installedSafeMergePath } from '../core/installedSafeMerge.js';
 import { DegradationReporter } from './DegradationReporter.js';
 import { GuardLatchStore, type GuardLatchEntry } from './GuardLatchStore.js';
 import type { AgentStopFacts } from './agentStopRelease.js';
+import { GitHubReadJournal, journaledGhExec } from './githubReadJournal.js';
 import { DefaultMergeRunner } from './MergeRunner.js';
 import type { AttentionObservation } from '../messaging/TelegramAdapter.js';
 import { OpenPrListError, listOpenPrRowsPaged, readHandoffPrRow } from './greenPrOpenPrList.js';
@@ -306,11 +307,16 @@ export function buildAgentStopFacts(opts: GreenPrWiringOpts): AgentStopFacts {
 export function buildGreenPrDeps(opts: GreenPrWiringOpts, latches: GuardLatchStore): GreenPrAutoMergerDeps {
   const githubRuntime = opts.githubRuntime
     ?? createAuthenticatedGitHubCliRuntimeResolver({ stateDir: opts.stateDir });
-  const exec = opts.ghExec ?? createAuthenticatedGhExec({
+  const rawExec = opts.ghExec ?? createAuthenticatedGhExec({
     stateDir: opts.stateDir,
     resolveRuntime: githubRuntime,
   });
   const now = opts.now ?? (() => Date.now());
+  // Every failed gh call leaves one journal line with a fixed category, its time and its place in a
+  // failing streak; the first success after a streak says so. Record only: answers are unchanged.
+  // (`audit` is declared below; the journal only writes once a call has run.)
+  const readJournal = new GitHubReadJournal('merge-watcher', { now, audit: (e) => audit({ kind: 'green-pr-automerge', ...e }) });
+  const exec = journaledGhExec(rawExec, readJournal, now);
 
   const runner = new DefaultMergeRunner(
     {

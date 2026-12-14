@@ -1,0 +1,157 @@
+{
+  "ts": "2026-12-14T18:09:57.393Z",
+  "slug": "group-journal-reasons-peer-reply-and-unit-clocks",
+  "headCommit": "493aa3edefb02fd3532447e83ad6f58ccdd6b5f0",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": false,
+  "files": 11,
+  "loc": 276,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/githubRuntime.ts",
+      "src/data/awareness/peer-reply-read-by-thread.md",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/StatusReconciler.ts",
+      "src/localVerify/floorGate.ts",
+      "src/localVerify/localVerifyWiring.ts",
+      "src/localVerify/reconcilerSeams.ts",
+      "src/monitoring/GreenPrAutoMerger.ts",
+      "src/monitoring/MergeRunner.ts",
+      "src/monitoring/githubReadJournal.ts",
+      "src/monitoring/greenPrAutomergeWiring.ts"
+    ],
+    "addedLines": 263,
+    "deletedLines": 13
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "the journal lines are additive and decide nothing; the clock members keep every assertion and the fixed-wait ratchet only goes down."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One reviewed record-only source change with its tests, one reviewed awareness entry and seven unit test files from four reviewed test-only members, sharing no file, each retaining its own record and review.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-14T17-57-14-000Z-group-journal-reasons-peer-reply-and-unit-clocks-0fd395aa.json",
+      "hash": "d62853ac5359ba9975475de6a06987f00430ff67",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-journal-reasons-peer-reply-and-unit-clocks.md",
+      "hash": "6cddd918b5f20810b3b74a8deb196a0a8ce43273",
+      "stagedHash": "6cddd918b5f20810b3b74a8deb196a0a8ce43273"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 210
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 118
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 275
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/githubRuntime.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "fb0d5ee860529153d31925a4f7d0846b0c10fbc2",
+        "stagedBlob": "1acb1ffef234c2665aef0ac3d7d84e897ba75e15"
+      },
+      {
+        "path": "src/data/awareness/peer-reply-read-by-thread.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "abd554a338802078588eecdcaaa604436920544a"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 11,
+        "deleted": 5,
+        "baseBlob": "f9306912df8285d0820455837921ce9d1730832c",
+        "stagedBlob": "7f33590e85fc229698c91c44698d5e7aba101b5b"
+      },
+      {
+        "path": "src/localVerify/StatusReconciler.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "add9869d51e9a8b4b1aa0c4a4b8b325ed5a16ac3",
+        "stagedBlob": "12939aecbef943b2d78c8cff4932b1e0f527d485"
+      },
+      {
+        "path": "src/localVerify/floorGate.ts",
+        "added": 11,
+        "deleted": 0,
+        "baseBlob": "d233f36d32c00f28c2f39cc8cc014bd2164979f5",
+        "stagedBlob": "5f7c91f7840eb46b37652812669f5b453932e910"
+      },
+      {
+        "path": "src/localVerify/localVerifyWiring.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "fad8b66cef2ab12bd65a1cafabb521940ad6a34b",
+        "stagedBlob": "e71b777eb662937fa4bed2653002f2fdbcdba050"
+      },
+      {
+        "path": "src/localVerify/reconcilerSeams.ts",
+        "added": 5,
+        "deleted": 3,
+        "baseBlob": "ef753a6221bafe1a4b6b27e9a4fafff412d35366",
+        "stagedBlob": "68297ca4f20f066fb9369234cd7acc012802b3d5"
+      },
+      {
+        "path": "src/monitoring/GreenPrAutoMerger.ts",
+        "added": 24,
+        "deleted": 1,
+        "baseBlob": "6deec3933d4500578d155c9982119f84435b991b",
+        "stagedBlob": "2bd6b0465054e3f1f44c4036dd2a78a05fbe2519"
+      },
+      {
+        "path": "src/monitoring/MergeRunner.ts",
+        "added": 37,
+        "deleted": 1,
+        "baseBlob": "772ee0534419f049dfa5c37f037e9bac96795043",
+        "stagedBlob": "7ab8b8b1cb1ed14a8e97560b5b9b85cc6aeb44f2"
+      },
+      {
+        "path": "src/monitoring/githubReadJournal.ts",
+        "added": 155,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "19ddcef909b6c2085717a7831ca696de7f073e17"
+      },
+      {
+        "path": "src/monitoring/greenPrAutomergeWiring.ts",
+        "added": 7,
+        "deleted": 1,
+        "baseBlob": "0a8129e214b0e35e51b23b644c8c704c59731980",
+        "stagedBlob": "02658578368ee61152152c94bdbc58480927655f"
+      }
+    ]
+  }
+}

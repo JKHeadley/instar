@@ -51,6 +51,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
+import { classifyGitHubFailure } from './githubReadJournal.js';
 import type { MergeAttempt, MergeRunResult, MergeRunner } from './GreenPrAutoMerger.js';
 
 /** A spawned child's observable result (seam over child_process). */
@@ -325,7 +326,9 @@ export class DefaultMergeRunner implements MergeRunner {
     this.clearInFlight();
     const reasons = parseResultReasons(out.stdout);
     const detail = parseResultDetail(out.stdout);
-    const result: MergeRunResult = { outcome, confirmedMerged, deadlineKilled: out.deadlineKilled, ...(priorRecord ? { priorRecord } : {}), ...(reasons ? { reasons } : {}), ...(detail ? { detail } : {}) };
+    const failureCategory = mergeFailureCategory(outcome, out);
+    const result: MergeRunResult = { outcome, confirmedMerged, deadlineKilled: out.deadlineKilled, elapsedMs: Math.max(0, this.now() - record.startedAt),
+      ...(failureCategory ? { failureCategory } : {}), ...(priorRecord ? { priorRecord } : {}), ...(reasons ? { reasons } : {}), ...(detail ? { detail } : {}) };
     if (outcome === 'armed') result.armedHead = attempt.headRefOid;
     if (outcome === 'deferred:rate-limited') {
       const retryAt = parseResultRetryAt(out.stdout);
@@ -591,6 +594,39 @@ export function classifyReadFailureDetail(value: unknown): string | null {
   const network = value.match(/\b(ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|ENETUNREACH)\b/i);
   if (network) return `network:${network[1].toUpperCase()}`;
   return 'unclassified-read-error';
+}
+
+/**
+ * A fixed category for an attempt that did not merge or arm, for the journal (never free text):
+ * the merge step past its deadline is `merge-deadline`; GitHub's rate limit is `rate-limited`; a result line that carries a detail is
+ * classified from it; the merge command's own failure (`refused-or-*`, `error:merge-command-failed`)
+ * from the tail of safe-merge's stderr, where it prints gh's answer just before the result line;
+ * another refusal is `policy` (a gate said no; the outcome names it); any other error `unclassified`.
+ * Null for merged, armed, already-merged and closed. Record only.
+ */
+export function mergeFailureCategory(outcome: string, out: { stdout: string; stderr: string; deadlineKilled?: boolean }): string | null {
+  if (outcome === 'merged' || outcome === 'armed' || outcome === 'already-merged' || outcome === 'closed') return null;
+  if (out.deadlineKilled) return 'merge-deadline';
+  if (outcome === 'deferred:rate-limited') return 'rate-limited';
+  const detail = resultDetailText(out.stdout);
+  if (detail !== null) return classifyGitHubFailure(detail);
+  if (outcome.startsWith('refused-or-') || outcome === 'error:merge-command-failed') return classifyGitHubFailure((out.stderr ?? '').slice(-600));
+  if (outcome.startsWith('refused:') || outcome.startsWith('deferred:')) return 'policy';
+  return 'unclassified';
+}
+
+/** The raw `detail` string of the result line, or null. Used only to classify; never stored. */
+function resultDetailText(stdout: string): string | null {
+  const lines = stdout.split('\n');
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const m = lines[i].match(/safe-merge-result:\s*(\{.*\})/);
+    if (!m) continue;
+    try {
+      const d = JSON.parse(m[1]).detail;
+      return typeof d === 'string' && d.length > 0 ? d : null;
+    } catch { /* @silent-fallback-ok: a malformed result line has no detail to classify */ return null; }
+  }
+  return null;
 }
 
 /**

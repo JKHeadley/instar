@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "peer-reply-read-by-thread",
+  "sessionId": "19a8b92f-497e-40b0-b8ab-b5111b5e2fc8",
+  "timestamp": "2026-12-14T17:09:47.891Z",
+  "artifactPath": "upgrades/side-effects/peer-reply-read-by-thread.md",
+  "artifactSha256": "3cbd5923dafc5cda41c4069a68beeb3259d7e8ecd41cdb4fc947c526a25d9e8d",
+  "coveredFiles": [
+    "src/data/awareness/peer-reply-read-by-thread.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One sentence of agent guidance in an awareness entry; no code or behaviour change.",
+  "sideEffectsPath": "upgrades/side-effects/peer-reply-read-by-thread.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "eli16Path": "upgrades/next/peer-reply-read-by-thread.md",
+  "classClosure": {
+    "defectClass": "agent-authored-artifact",
+    "closure": "n/a",
+    "reason": "Guidance text only; no runtime surface."
+  }
+}

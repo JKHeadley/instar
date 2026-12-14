@@ -8361,14 +8361,16 @@ export class LocalVerifyService {
    * readable, no local-floor hold, and a success status for the head. `passStartedAt` is when
    * that pass's reads began: only a green kept before then is woken (a pass that read before
    * the failure proves nothing). Level-triggered: every such pass wakes it, so a recovery that
-   * raced the failure waits one pass at most. No-op when nothing is kept.
+   * raced the failure waits one pass at most. No-op when nothing is kept. `settingsReadableAgainAt`
+   * (when GitHub's settings read last worked again after failing, or null) is record only: the
+   * ready line reports the time from it to the re-offer.
    */
-  onStatusReconciled(headSha: string, passStartedAt: number): void {
+  onStatusReconciled(headSha: string, passStartedAt: number, settingsReadableAgainAt: number | null = null): void {
     if (this.handoffReadRetry.size === 0) return;
-    for (const p of this.handoffReadRetry.due(headSha, passStartedAt)) this.fireHandoffReadRetry(p);
+    for (const p of this.handoffReadRetry.due(headSha, passStartedAt)) this.fireHandoffReadRetry(p, settingsReadableAgainAt);
   }
 
-  private fireHandoffReadRetry(p: PendingHandoffReadRetry<LocalVerifyRecord>): void {
+  private fireHandoffReadRetry(p: PendingHandoffReadRetry<LocalVerifyRecord>, settingsReadableAgainAt: number | null = null): void {
     const record = p.record;
     const lease = this.leaseState();
     // Invalidated: the kept green can no longer be the one this machine hands off.
@@ -8399,8 +8401,12 @@ export class LocalVerifyService {
     }
     if (!this.handoffReadRetry.take(p)) return; // another wake already took it
     const now = this.now();
+    // Record only (14 Dec, #4707: ready 221 s after the settings read worked again): the time from
+    // GitHub's settings read working again, when that happened during this hand-off, to this re-offer.
+    const readOkAgain = settingsReadableAgainAt !== null && settingsReadableAgainAt >= p.handoffStartedAt && settingsReadableAgainAt <= now
+      ? { sinceSettingsReadableMs: now - settingsReadableAgainAt } : {};
     this.audit({ event: 'merge-handoff-retry-ready', pr: record.pr, headSha: record.headSha, reason: p.reason,
-      trigger: 'status-reconciled', waitedMs: now - p.armedAt, sinceHandoffMs: now - p.handoffStartedAt });
+      trigger: 'status-reconciled', waitedMs: now - p.armedAt, sinceHandoffMs: now - p.handoffStartedAt, ...readOkAgain });
     this.offerMerge(record, p.requireCurrentBase);
   }
 

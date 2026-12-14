@@ -190,6 +190,18 @@ describe('FloorGate — a settings-unreadable hold says why (2026-12-11, Studio 
     expect(g.status().readErrors).toEqual({ rules: 'net/http: TLS handshake timeout', branch: 'unexpected EOF', bypass: 'HTTP 502' });
   });
 
+  it('records when the settings read works again after failing (record only; null until a failure ends)', async () => {
+    const { g, st } = failing({ bypass: new Error('HTTP 504') });
+    expect(g.settingsReadableAgainAt()).toBeNull();
+    await g.refresh();
+    expect(g.state()).toBe('settings-unreadable');
+    expect(g.settingsReadableAgainAt()).toBeNull();
+    delete st.bypass;
+    await g.refresh();
+    expect(g.state()).not.toBe('settings-unreadable');
+    expect(g.settingsReadableAgainAt()).toBe(0); // the seam clock reads 0
+  });
+
   it('only the bypass read failing names only that read', async () => {
     const { g } = failing({ bypass: new Error('HTTP 504') });
     await g.refresh();

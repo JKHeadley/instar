@@ -14,7 +14,6 @@
  * bridge can clear the bad UUID from TopicResumeMap.
  */
 
-import { waitFor } from '../helpers/setup.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -128,9 +127,21 @@ describe('spawnInteractiveSession: resume-failure fallback', () => {
     newSessionInvocations.length = 0;
     killStartupAttempts = 0;
     failAllSpawns = false;
+    // After the manager is built, so only the spawn and readiness timers are faked.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
   });
 
+  // The readiness probe sleeps a fixed 3 s before its first look (SessionManager.waitForClaudeReady),
+  // and these cases used to sit that out in real time (about 3 s each). The clock is faked but still
+  // follows real time, so nothing can hang: move it in bounded 100 ms steps until the condition
+  // holds, then require that it did.
+  const advanceUntil = async (cond: () => boolean, maxMs: number): Promise<void> => {
+    for (let t = 0; t < maxMs && !cond(); t += 100) await vi.advanceTimersByTimeAsync(100);
+    expect(cond()).toBe(true);
+  };
+
   afterEach(() => {
+    vi.useRealTimers();
     manager.stopMonitoring();
     SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'tests/unit/spawn-resume-fallback.test.ts' });
   });
@@ -151,7 +162,9 @@ describe('spawnInteractiveSession: resume-failure fallback', () => {
     );
 
     // Wait for the async readiness path to run.
-    await waitFor(() => failures.length === 1, 5000);
+    // resumeFailed fires before the tmux cleanup and the fresh spawn, so also wait for the fresh spawn.
+    await advanceUntil(() => failures.length === 1
+      && newSessionInvocations.some(n => n.args[0] === 'new-session' && !n.args.includes('--resume')), 5000);
 
     expect(failures).toHaveLength(1);
     expect(failures[0].telegramTopicId).toBe(42);
@@ -170,7 +183,7 @@ describe('spawnInteractiveSession: resume-failure fallback', () => {
       '[telegram:42] hello', undefined,
       { telegramTopicId: 42, resumeSessionId: 'stale-uuid-deadbeef' },
     );
-    await waitFor(() => newSessionInvocations.filter(n => n.args[0] === 'new-session').length === 2, 5000);
+    await advanceUntil(() => newSessionInvocations.filter(n => n.args[0] === 'new-session').length === 2, 5000);
     const createdNames = newSessionInvocations
       .filter(n => n.args[0] === 'new-session')
       .map(n => n.args[n.args.indexOf('-s') + 1]);
@@ -183,7 +196,8 @@ describe('spawnInteractiveSession: resume-failure fallback', () => {
 
     await manager.spawnInteractiveSession('hi', 'fresh-session', { telegramTopicId: 99 });
 
-    await new Promise(r => setTimeout(r, 200)); // fixed-wait-ok: observe no resume failure for a fresh session
+    // Past the 3 s readiness delay, so the probe has really run before "no resume failure" is read.
+    await vi.advanceTimersByTimeAsync(4_000);
     expect(resumeFailedFired).toBe(false);
   });
 
@@ -216,7 +230,7 @@ describe('spawnInteractiveSession: resume-failure fallback', () => {
 
       // Wait for the resumeFailed event AND the degradation report.
       // Two startup-crash sleeps (3s each) + small slack = ~7s.
-      await waitFor(() => failures.length === 1 && reports.some(r => r.feature === 'SessionManager.handleReadyAndInject'), 15000);
+      await advanceUntil(() => failures.length === 1 && reports.some(r => r.feature === 'SessionManager.handleReadyAndInject'), 15000);
 
       expect(failures.length).toBe(1); // resumeFailed only fires once.
       const sessionMgrReport = reports.find(r => r.feature === 'SessionManager.handleReadyAndInject');
@@ -240,7 +254,8 @@ describe('spawnInteractiveSession: resume-failure fallback', () => {
       resumeSessionId: 'uuid-that-works',
     });
 
-    await new Promise(r => setTimeout(r, 200)); // fixed-wait-ok: observe no resume failure when the resumed session is alive
+    // Past the 3 s readiness delay, so the probe has really run before "no resume failure" is read.
+    await vi.advanceTimersByTimeAsync(4_000);
     expect(resumeFailedFired).toBe(false);
   });
 });

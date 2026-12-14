@@ -226,6 +226,32 @@ describe('#4661 replay: a current-main hand-off that failed on a read keeps its 
     expect(s.spawned).toHaveLength(1);
   });
 
+  it('the ready line records the time from the settings read working again to the re-offer (record only, #4707: 221 s)', async () => {
+    const s = setup();
+    const calls = scripted(s, [{ acted: false, reason: 'current-base-main-unreadable' }, { acted: true, reason: 'merged' }]);
+    await s.greenOnCurrentMain();
+    s.advance(60 * SEC);
+    const readableAgain = s.now();
+    s.advance(221 * SEC);
+    s.svc.onStatusReconciled(HEAD, s.now(), readableAgain);
+    await s.flush();
+    expect(calls).toHaveLength(2);
+    expect(s.events('merge-handoff-retry-ready')).toEqual([expect.objectContaining({ pr: 4661, sinceSettingsReadableMs: 221 * SEC })]);
+  });
+
+  it('the ready line leaves the field out when the settings read never failed during the hand-off', async () => {
+    const s = setup();
+    const before = s.now() - 3_600 * SEC; // a recovery from an older spell, before this hand-off
+    scripted(s, [{ acted: false, reason: 'current-base-main-unreadable' }, { acted: true, reason: 'merged' }]);
+    await s.greenOnCurrentMain();
+    s.advance(30 * SEC);
+    s.svc.onStatusReconciled(HEAD, s.now(), before);
+    await s.flush();
+    const [ready] = s.events('merge-handoff-retry-ready');
+    expect(ready).toBeDefined();
+    expect('sinceSettingsReadableMs' in ready).toBe(false);
+  });
+
   it('#4707 replay (14 Dec): a main read fails, the re-offer fails on an unclassified checks read, the next re-offer merges', async () => {
     const s = setup();
     const calls = scripted(s, [
