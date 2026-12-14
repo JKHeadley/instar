@@ -103,6 +103,18 @@ function app(ctx: RouteContext): express.Express {
 }
 
 describe('local-verify routes (integration)', () => {
+  it('reports split mode without reserving, signing or launching anything', async () => {
+    const { svc, stateDir, children } = setup({});
+    const server = app(baseCtx(stateDir, { localVerify: svc }));
+    for (const [setting, mode] of [[undefined, 'off'], [true, 'off'], ['count', 'off'], ['practice', 'practice']] as const) {
+      if (setting !== undefined) svc.setSplitPractice(() => setting);
+      const response = await request(server).get('/local-verify/split-practice').expect(200);
+      expect(response.body).toEqual({ mode, crediting: false, reviewAfterDistinctTrees: 30 });
+    }
+    expect(children).toEqual([]);
+    expect(fs.existsSync(path.join(stateDir, 'state/local-verify/split-practice'))).toBe(false);
+  });
+
   it('projects an advisory peer diagnosis onto a red record without changing merge authority', async () => {
     const s = setup({ 7: view() });
     const a = app(baseCtx(s.stateDir, { localVerify: s.svc }));

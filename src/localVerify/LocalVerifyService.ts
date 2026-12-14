@@ -76,6 +76,8 @@ import { STALE_PREVIEW_LIMITS, decideIndependentMerge, decideStalePreview, type 
 import { RULE_TESTS_LIMITS } from './ruleTestsFirst.js';
 import { readProgress } from './unhandledErrorsReporter.js';
 import { DURATIONS_MAX_BYTES } from './shardPlan.js';
+import { PracticeJournal, comparePractice, practiceHost, requirePractice, SPLIT_REVIEW_PAIRS,
+  type PracticeBoundary, type HostRunner, type ComparisonInputs } from './splitPractice.js';
 import { requestDigest, signPeerResult, verifyPeerResult, type PeerResultRefusal } from './peerResultSignature.js';
 import { SIGNED_IMPORT_PROOF_COMPACT_AT_BYTES, SignedImportProofStore, buildSignedImportProof, qualifySignedImport, type SignedImportVerdict } from './signedImportProof.js';
 import { PEER_TRUST_LIMITS, holdingDecision, matchingLocalMainReceipt, keptHolding, noteDuration, refreshAgeMs, noteLocallyVerified, olderClock, peerMainRoutingAllowed, peersGreenOn, readPeerTrust, rememberPeerGreen, resetHoldingState, validMainCreditReceipt, writePeerTrust, type MainCreditReceipt, type PeerTrustState } from './peerTrust.js';
@@ -1751,6 +1753,46 @@ export class LocalVerifyService {
   setImportRelatedRerunEnabled(fn: (() => boolean) | null): void { this.importRelatedRerunEnabled = fn; }
 
   setQueueCap(fn: () => unknown): void { this.queueCapSetting = fn; }
+
+  private splitMode?: () => unknown;
+  setSplitPractice(fn: () => unknown): void { this.splitMode = fn; }
+
+  splitPracticeStatus() {
+    const mode = this.splitMode?.() === 'practice' ? 'practice' : 'off';
+    return { mode, crediting: false, reviewAfterDistinctTrees: SPLIT_REVIEW_PAIRS };
+  }
+
+  // No HTTP start, sign or import route. Only the trusted booking owner supplies
+  // local observations and the restricted runner. The two servers never lend
+  // their signing capability to test processes.
+  private practiceBoundary(booking: Pick<PracticeBoundary, 'current' | 'treePaths' | 'assignments'>, coordinator: boolean): PracticeBoundary {
+    const signer = this.peerSigner;
+    const current = () => {
+      if (this.stopped || this.splitPracticeStatus().mode !== 'practice' || !this.peerKeyLookupFactory) return null;
+      const pins = booking.current();
+      if (!pins || pins.repo !== this.cfg.repo || pins.verifier !== this.cfg.verifierVersion
+        || pins.policy !== this.policyHash || pins.node !== this.cfg.nodeVersion
+        || !pins.hosts.some(h => h.host === this.cfg.machineId)) return null;
+      const lease = this.leaseState();
+      if (lease.unreadable || lease.epoch !== pins.epoch || lease.holder !== pins.hosts[0].host
+        || (coordinator && (!lease.holds || pins.hosts[0].host !== this.cfg.machineId))) return null;
+      return pins;
+    };
+    requirePractice(current() && signer && signer.machineId() === this.cfg.machineId, 'unavailable');
+    return {
+      now: () => this.now(), current, treePaths: () => booking.treePaths(), assignments: () => booking.assignments(),
+      signer, lookup: (id, hash, at) => this.peerKeyLookupFactory!()(id, hash, at),
+      journal: new PracticeJournal(this.lvStateDir),
+    };
+  }
+
+  bookedSplitHost(booking: Pick<PracticeBoundary, 'current' | 'treePaths' | 'assignments'>, runner: HostRunner) {
+    return practiceHost(this.practiceBoundary(booking, false), runner);
+  }
+
+  compareBookedSplit(booking: Pick<PracticeBoundary, 'current' | 'treePaths' | 'assignments'>, input: ComparisonInputs) {
+    return comparePractice(this.practiceBoundary(booking, true), input);
+  }
 
   setRoutineMainDispatch(fn: () => unknown): void { this.routineMainDispatchSetting = fn; }
 

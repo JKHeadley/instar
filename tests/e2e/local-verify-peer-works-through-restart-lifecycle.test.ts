@@ -115,6 +115,23 @@ const audits = (stateDir: string, event: string) => {
 };
 
 describe('local-verify peer works through restart (production wiring, lifecycle)', () => {
+  it('starts split practice off, refuses unbooked work and never enables credit on restart', () => {
+    const { home, stateDir } = sourceCheckout();
+    const values: Record<string, unknown> = {};
+    const options = { home, stateDir, values, lease: { holds: true, epoch: 7, holder: 'm_coord' } };
+    const first = buildCoordinator(options).svc;
+    expect(first.splitPracticeStatus().mode).toBe('off');
+    values['monitoring.localVerify.splitPractice'] = 'practice';
+    expect(first.splitPracticeStatus()).toEqual({ mode: 'practice', crediting: false, reviewAfterDistinctTrees: 30 });
+    const empty = { current: () => null, treePaths: () => [], assignments: () => [] };
+    expect(() => first.compareBookedSplit(empty, {} as never)).toThrow('unavailable');
+    const next = buildCoordinator(options).svc;
+    expect(next.splitPracticeStatus().crediting).toBe(false);
+    values['monitoring.localVerify.splitPractice'] = 'authoritative';
+    expect(next.splitPracticeStatus().mode).toBe('off');
+    expect(fs.existsSync(path.join(stateDir, 'state/local-verify/split-practice'))).toBe(false);
+  });
+
   it.each([1, 2] as const)('routes a reduced PR with %i unit workers only when the peer confirms the contract', async (unitWorkers) => {
     const { home, stateDir } = sourceCheckout();
     const machineId = 'm_' + '3'.repeat(32);

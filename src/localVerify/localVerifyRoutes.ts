@@ -690,6 +690,12 @@ export function registerLocalVerifyRoutes(router: Router, deps: LocalVerifyRoute
     res.status(a.status).json(a.body);
   });
 
+  router.get('/local-verify/split-practice', (_req: Request, res: Response) => {
+    const service = deps.service();
+    if (!service) return res.status(503).json({ error: 'local-verify not configured' });
+    return res.json(service.splitPracticeStatus());
+  });
+
   router.get('/local-verify/peer-diagnosis-status', (_req: Request, res: Response) => {
     const svc = peerGate(res);
     if (svc) res.json(svc.diagnosisPeerStatus());
