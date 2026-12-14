@@ -1,0 +1,75 @@
+{
+  "ts": "2026-12-15T00:00:35.576Z",
+  "slug": "group-held-copy-names-and-test-clocks",
+  "headCommit": "f57303a65eb46fa7031fbcab7e205c7b545e6357",
+  "suggestedTier": 1,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 9,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/HeldInServiceCopy.ts"
+    ],
+    "addedLines": 5,
+    "deletedLines": 4
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop or retry: the held-copy pass runs once per call, and the tests only change how they wait."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Six reviewed changes sharing no file, each retaining its own record and review: one held-copy reporting fix with its tests, and five test-only changes.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-14T23-43-15-000Z-group-held-copy-names-and-test-clocks-e43c5d84.json",
+      "hash": "f42f0fecc14d387e351aa06125d74fb51eeeccba",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-held-copy-names-and-test-clocks.md",
+      "hash": "5b7591fb588aeded10c68b372f2e0b50ff1f5173",
+      "stagedHash": "5b7591fb588aeded10c68b372f2e0b50ff1f5173"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 174
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 348
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 314
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/HeldInServiceCopy.ts",
+        "added": 5,
+        "deleted": 4,
+        "baseBlob": "be5ace562d2784844224a7999df3705a885e4026",
+        "stagedBlob": "bc8bdac4ec58cce0238eee9a17d62d58c77e8660"
+      }
+    ]
+  }
+}

@@ -1,6 +1,6 @@
 {
   "generatedFrom": "d4c2755c1b9412fd0bb31b54eb276e1f56df83b2 d4c2755c1b9412fd0bb31b54eb276e1f56df83b2",
-  "total": 334,
+  "total": 332,
   "perFile": {
     "tests/contract/slack-api-contract.test.ts": 1,
     "tests/e2e/app-conversations-lease-renewal.test.ts": 2,
@@ -123,7 +123,6 @@
     "tests/integration/ws44-pool-cache-route.test.ts": 1,
     "tests/unit/AgentServer-mentor-visible-echo-wiring.test.ts": 1,
     "tests/unit/EngagementGrounding.test.ts": 1,
-    "tests/unit/HealthChecker.test.ts": 2,
     "tests/unit/InjectionSequencer.test.ts": 1,
     "tests/unit/JobScheduler-email.test.ts": 1,
     "tests/unit/MacDesktopHostCapture.test.ts": 2,

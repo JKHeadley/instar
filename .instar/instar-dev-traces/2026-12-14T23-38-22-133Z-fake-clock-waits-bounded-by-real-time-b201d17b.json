@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "fake-clock-waits-bounded-by-real-time",
+  "sessionId": "067c6a61-1a77-4a18-9e9d-0a670cbd9c08",
+  "timestamp": "2026-12-14T23:38:22.133Z",
+  "artifactPath": "upgrades/side-effects/fake-clock-waits-bounded-by-real-time.md",
+  "artifactSha256": "9ff5b076bd23e9aa7445b73bda52ba13a75811f4aa5a61efa7d1747b4cd67753",
+  "coveredFiles": [
+    "docs/specs/fake-clock-waits-bounded-by-real-time.eli16.md",
+    "tests/unit/console-chats-page.test.ts",
+    "tests/unit/spawn-resume-fallback.test.ts",
+    "upgrades/side-effects/fake-clock-waits-bounded-by-real-time.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two test files change how their waits are limited (real time instead of a count of fake-clock steps). No product code changes.",
+  "eli16Path": "docs/specs/fake-clock-waits-bounded-by-real-time.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/fake-clock-waits-bounded-by-real-time.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

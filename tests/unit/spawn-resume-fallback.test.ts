@@ -135,9 +135,13 @@ describe('spawnInteractiveSession: resume-failure fallback', () => {
   // and these cases used to sit that out in real time (about 3 s each). The clock is faked but still
   // follows real time, so nothing can hang: move it in bounded 100 ms steps until the condition
   // holds, then require that it did.
+  // The limit is real time (vi.waitFor runs on real timers): a fixed count of fake steps ends in
+  // milliseconds on a loaded machine, before real work (fs, the spawn path) has finished.
   const advanceUntil = async (cond: () => boolean, maxMs: number): Promise<void> => {
-    for (let t = 0; t < maxMs && !cond(); t += 100) await vi.advanceTimersByTimeAsync(100);
-    expect(cond()).toBe(true);
+    await vi.waitFor(async () => {
+      if (!cond()) await vi.advanceTimersByTimeAsync(100);
+      expect(cond()).toBe(true);
+    }, { timeout: maxMs, interval: 10 });
   };
 
   afterEach(() => {
