@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "slug": "design-feedback-source-numbers-followup",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-14T09:43:31.000Z",
+  "artifactPath": "upgrades/side-effects/design-feedback-source-numbers-followup.md",
+  "artifactSha256": "673866961fa40c8a2d718f74501487e83242b18f5fb8f3c37c7d23b1f8c7b8f9",
+  "coveredFiles": [
+    "docs/DESIGN-STANDARD.md",
+    "docs/design-feedback/DF-0002-fixed-chief-of-staff.md",
+    "docs/design-feedback/DF-0003-native-context-menus.md",
+    "docs/design-feedback/DF-0004-generated-chat-parentage.md",
+    "upgrades/eli16/design-feedback-source-numbers-followup.md",
+    "upgrades/next/design-feedback-source-numbers-followup.md",
+    "upgrades/side-effects/design-feedback-source-numbers-followup.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Documentation only: five lines in four public documents lose private conversation numbers; no runtime code.",
+  "eli16Path": "upgrades/eli16/design-feedback-source-numbers-followup.md",
+  "sideEffectsPath": "upgrades/side-effects/design-feedback-source-numbers-followup.md",
+  "secondPass": true,
+  "reviewerConcurred": true
+}

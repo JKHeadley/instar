@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "group-docs-numbers-eca7a724",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-14T10:04:14.000Z",
+  "artifactPath": "upgrades/side-effects/group-docs-numbers-eca7a724.md",
+  "sideEffectsPath": "upgrades/side-effects/group-docs-numbers-eca7a724.md",
+  "artifactSha256": "bac8761c35deb4083b83aef4b129ec6948d24ad2f89c34d42e43a832af0259a3",
+  "coveredFiles": [],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Design feedback numbers follow-up alone, one reviewed change on eca7a724, each retaining its own record and review.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "documentation only."
+  }
+}
