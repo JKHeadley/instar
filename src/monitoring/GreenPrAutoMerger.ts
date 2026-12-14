@@ -219,6 +219,10 @@ export interface MergeRunResult {
   reasons?: string[];
   /** Fixed, scrubbed category for an unreadable CI-context check, never free text. */
   detail?: string;
+  /** How long the merge step ran (record only). */
+  elapsedMs?: number;
+  /** A fixed category when the attempt did not merge or arm (MergeRunner mergeFailureCategory), never free text. */
+  failureCategory?: string;
   /**
    * How a surviving in-flight record from an EARLIER attempt was resolved at
    * the start of this run (e.g. reaped-open, merged-by-other,
@@ -1467,11 +1471,30 @@ export class GreenPrAutoMerger extends EventEmitter {
       this.inFlight = false;
     }
     try {
-      return { ...this.afterRun(target, state, result), settle };
+      const acted = this.afterRun(target, state, result);
+      this.journalMergeStep(target, state, result, acted.outcome);
+      return { ...acted, settle };
     } catch (e) { /* @silent-fallback-ok: the bookkeeping failed, the attempt itself is over; the waiter must still be released */
       this.deps.audit({ kind: 'green-pr-automerge', event: 'post-run-error', pr: target.number, detail: String((e as Error)?.message).slice(0, 200) });
       return { acted: false, outcome: 'error:post-run', settle };
     }
+  }
+
+  /**
+   * One journal line for a merge step that did not merge or arm: a fixed category, how long it ran and
+   * which attempt it was for this PR (14 Dec 2026: #4707 sat green twelve minutes and the journal could
+   * not say why). Record only; written after the bookkeeping, so `attempt` counts this one.
+   */
+  private journalMergeStep(target: PrSummary, state: GreenPrState, result: MergeRunResult, outcome: string | null): void {
+    if (!outcome || outcome === 'merged' || outcome === 'armed') return;
+    // A runner or spawn throw puts 40 characters of its message in the outcome; the journal keeps a fixed label.
+    const label = /^error:(runner|spawn)-/.test(outcome) ? outcome.replace(/^(error:(?:runner|spawn))-[\s\S]*$/, '$1') : outcome;
+    try {
+      this.deps.audit({ kind: 'green-pr-automerge', event: 'merge-step-failed', pr: target.number, outcome: label,
+        category: result.failureCategory ?? (outcome === 'error:merge-unconfirmed' ? 'unconfirmed' : 'unclassified'),
+        ...(typeof result.elapsedMs === 'number' ? { elapsedMs: result.elapsedMs } : {}),
+        attempt: state.episodes[target.number]?.attempts ?? null });
+    } catch { /* @silent-fallback-ok: the journal line is record only; a failing sink never changes the attempt's result */ }
   }
 
   /** The bookkeeping after an attempt (breaker, B10 classification, the episode ladder). */

@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "console-chats-page-clock",
+  "sessionId": "e4112cf0-8606-46fc-8e7e-e980e520881d",
+  "timestamp": "2026-12-14T17:06:57.721Z",
+  "artifactPath": "upgrades/side-effects/console-chats-page-clock.md",
+  "artifactSha256": "77b5ba56b4c73e4432dde774bbe3217d8c07c99d8f1da3879540935b5f1268ce",
+  "coveredFiles": [
+    "docs/specs/console-chats-page-clock.eli16.md",
+    "tests/unit/console-chats-page.test.ts",
+    "upgrades/side-effects/console-chats-page-clock.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Only one test file changes how it advances time. All product code and expectations remain intact.",
+  "eli16Path": "docs/specs/console-chats-page-clock.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/console-chats-page-clock.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Only a test clock changes. No autonomous actions or retries are introduced.",
+    "component": "console-chats-page"
+  }
+}

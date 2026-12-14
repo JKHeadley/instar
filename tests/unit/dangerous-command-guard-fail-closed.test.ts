@@ -16,7 +16,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { SQL_COMMAND_CONTEXT_CHECK } from '../../src/core/sqlCommandContext.js';
@@ -91,12 +91,17 @@ function guardEnv(proj: string, extra?: Record<string, string>) {
   return { ...env, ...(extra ?? {}) };
 }
 
-function run(guard: string, opts: { arg?: string; stdin?: string; level?: unknown; env?: Record<string, string> } = {}) {
+function prepare(opts: { arg?: string; stdin?: string; level?: unknown; env?: Record<string, string> } = {}) {
   const proj = fs.mkdtempSync(path.join(tmp, 'proj-'));
   fs.mkdirSync(path.join(proj, '.instar'));
   if (opts.level !== undefined) {
     fs.writeFileSync(path.join(proj, '.instar', 'config.json'), JSON.stringify({ safety: { level: opts.level } }));
   }
+  return proj;
+}
+
+function run(guard: string, opts: Parameters<typeof prepare>[0] = {}) {
+  const proj = prepare(opts);
   const r = spawnSync(BASH, [guards[guard], opts.arg ?? ''], {
     cwd: proj,
     input: opts.stdin ?? '',
@@ -104,6 +109,22 @@ function run(guard: string, opts: { arg?: string; stdin?: string; level?: unknow
     env: guardEnv(proj, opts.env),
   });
   return { rc: r.status, out: `${r.stdout}${r.stderr}` };
+}
+
+// Only the independent argument table overlaps. Each row uses the real
+// guard in a private project with its own environment. The timing checks
+// remain sequential, outside this group of concurrent Vitest cases.
+function tableExit(guard: string, command: string, extra: Record<string, string>) {
+  const cwd = prepare();
+  return new Promise<number | null>((resolve, reject) => {
+    const child = spawn(BASH, [guards[guard], command], {
+      cwd, env: guardEnv(cwd, extra), stdio: ['ignore', 'pipe', 'pipe'], timeout: 10_000,
+    });
+    child.stdout.resume();
+    child.stderr.resume();
+    child.once('error', reject);
+    child.once('close', (code) => resolve(code));
+  });
 }
 
 const ALL = ['migrator', 'init', 'template'] as const;
@@ -374,8 +395,8 @@ describe.each(INLINE)('dangerous-command-guard (%s copy): gh pr merge gate fails
     ['a # line inside a quoted comment body is data', "gh pr comment 5 -R o/r -F - <<'EOF'\n# don't merge yet\nEOF", { GH_CHECKS: RED }, 0],
   ];
   for (const [name, cmd, env, want] of cases) {
-    it(`${name} → ${want === 0 ? 'allowed' : 'refused'}`, () => {
-      expect(run(g, { arg: cmd, env }).rc).toBe(want);
+    it.concurrent(`${name} → ${want === 0 ? 'allowed' : 'refused'}`, async () => {
+      expect(await tableExit(g, cmd, env)).toBe(want);
     });
   }
   it('a checks lookup that hangs is refused within the 5-second engine limit', () => {

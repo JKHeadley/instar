@@ -16,7 +16,7 @@ import { RECONCILER_LIMITS, type CombinedStatusRead, type OpenPr, type RollupEnt
 const execFileAsync = promisify(execFile);
 
 export interface GhRunner {
-  (args: string[]): Promise<{ ok: true; stdout: string } | { ok: false; status: number | null; stderr: string }>;
+  (args: string[]): Promise<{ ok: true; stdout: string } | { ok: false; status: number | null; stderr: string; timedOut?: true }>;
 }
 
 export function buildGhRunner(resolveGitHubEnv: () => NodeJS.ProcessEnv | null): GhRunner {
@@ -27,10 +27,12 @@ export function buildGhRunner(resolveGitHubEnv: () => NodeJS.ProcessEnv | null):
       const { stdout } = await execFileAsync('gh', args, { env, timeout: 30_000, maxBuffer: 16 * 1024 * 1024 });
       return { ok: true, stdout };
     } catch (e) {
-      const err = e as { stderr?: string | Buffer; message?: string };
+      const err = e as { stderr?: string | Buffer; message?: string; killed?: boolean; code?: unknown };
       const stderr = String(err.stderr ?? err.message ?? '');
       const m = /HTTP (\d{3})/.exec(stderr);
-      return { ok: false, status: m ? Number(m[1]) : null, stderr };
+      // Killed at the 30 s timeout (not for an over-long answer, which is also a kill): named so the journal can say so.
+      const timedOut = err.killed === true && err.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER';
+      return { ok: false, status: m ? Number(m[1]) : null, stderr, ...(timedOut ? { timedOut: true as const } : {}) };
     }
   };
 }

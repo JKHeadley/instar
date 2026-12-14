@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "unit-time-spawn-resume-fallback",
+  "sessionId": "ebd2fce6-ea71-4c2f-b465-9730ccc91d4f",
+  "timestamp": "2026-12-14T17:30:58.691Z",
+  "artifactPath": "upgrades/side-effects/unit-time-spawn-resume-fallback.md",
+  "artifactSha256": "da1410ff0c8de85097e5844acdbb43ffb6723835fce310989f758538bf28bdfe",
+  "coveredFiles": [
+    "docs/specs/unit-time-spawn-resume-fallback.eli16.md",
+    "tests/unit/spawn-resume-fallback.test.ts",
+    "upgrades/side-effects/unit-time-spawn-resume-fallback.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test-only: one unit file moves past the 3 s readiness delay on a bounded fake clock that follows real time; positive assertions unchanged, two negative checks now wait past the probe; no product file",
+  "eli16Path": "docs/specs/unit-time-spawn-resume-fallback.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/unit-time-spawn-resume-fallback.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

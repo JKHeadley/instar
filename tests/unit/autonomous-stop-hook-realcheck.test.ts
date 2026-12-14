@@ -16,6 +16,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { waitFor } from '../helpers/setup.js';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -211,20 +212,29 @@ describe('the gate — REAL command execution (timeout ladder)', () => {
 
   it('the perl group-kill reaps a grandchild on timeout (no orphan survives)', async () => {
     const marker = path.join(tmp, 'grandchild-marker.txt');
+    const pidFile = path.join(tmp, 'grandchild.pid');
     // The command spawns a background grandchild that touches a marker after 6s, and
     // itself sleeps 6s. With a 5s-floored real-check timeout, the perl group-kill must
     // reap the whole group so the grandchild never writes the marker. (rcTimeoutMs floors
     // to 5s in the hook, so the grandchild window must exceed 5s to be a real test.)
     writeState({
       condition: 'done', rcTimeoutMs: 1000, // floored to 5s by the hook
-      verificationCommand: `( sleep 6 && touch ${marker} ) & sleep 6`,
+      verificationCommand: `( sleep 6 && touch '${marker}' ) & echo $! > '${pidFile}'; sleep 6`,
     });
     const r = runHook('all tasks complete', { INSTAR_HOOK_EVAL_OVERRIDE: 'met', INSTAR_HOOK_VERIFY_NO_TIMEOUT: '1' });
     expect(r.decision).toBe('block');
     expect(realcheckRows().at(-1)).toMatchObject({ outcome: 'timeout', exitCode: 124 });
-    // The hook returned at ~5s (timeout). Wait past the grandchild's 6s window (relative
-    // to the command start, which was ~5s+ ago); a reaped grandchild never writes.
-    await new Promise((res) => setTimeout(res, 3000));
+    // Prove the marker writer existed and actually exited. A surviving writer
+    // still fails even if it has not reached the marker yet.
+    const pid = Number(fs.readFileSync(pidFile, 'utf8').trim());
+    expect(Number.isSafeInteger(pid) && pid > 1).toBe(true);
+    await waitFor(() => {
+      try { process.kill(pid, 0); return false; }
+      catch (e) {
+        if ((e as NodeJS.ErrnoException).code === 'ESRCH') return true;
+        throw e;
+      }
+    }, 3000);
     expect(fs.existsSync(marker)).toBe(false);
   }, 20000);
 });

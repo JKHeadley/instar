@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "real-process-unit-work",
+  "sessionId": "5681fa5d-d5cc-42d4-af29-53782cfb6330",
+  "timestamp": "2026-12-14T16:47:38.539Z",
+  "artifactPath": "upgrades/side-effects/real-process-unit-work.md",
+  "artifactSha256": "c1a76a3182b1326da8e1b9fe70ab3c096d5694fd63f8db66721087069d5d0a54",
+  "coveredFiles": [
+    "tests/unit/autonomous-stop-hook-realcheck.test.ts",
+    "tests/unit/dangerous-command-guard-fail-closed.test.ts",
+    "tests/unit/identity/KeyRevocation.test.ts",
+    "tests/unit/lifeline/lifeline-lock-identity.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Four test-only changes preserve production behavior and can be reverted without restoring state.",
+  "eli16Path": "docs/specs/real-process-unit-work.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/real-process-unit-work.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "These tests use finite inputs and introduce no automatic production retries."
+  }
+}

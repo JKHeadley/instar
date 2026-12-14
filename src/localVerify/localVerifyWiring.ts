@@ -23,6 +23,7 @@ import { createAuthenticatedGitHubCliRuntimeResolver } from '../core/githubRunti
 import { PROTECTED_PATH_PREFIXES } from '../monitoring/greenPrAutomergeWiring.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import { LocalVerifyService, appendLocalVerifyAudit, type LocalVerifyServiceSeams, type UpdatePendingState } from './LocalVerifyService.js';
+import { GitHubReadJournal, journaledGhRunner } from '../monitoring/githubReadJournal.js';
 import { parsePeerBorrowedExtras, parsePeerMainRun, parsePeerProgress, type PeerClient, type PeerResult, type PeerRunAnswer, type PeerStatus } from './peer.js';
 import { computeVerifierVersion } from './verifierVersion.js';
 import type { RestartHold } from '../core/UpdateGate.js';
@@ -632,6 +633,9 @@ export async function buildStatusReconciler(opts: StatusReconcilerWiringOpts): P
   }
   const auditPath = path.join(opts.stateDir, 'logs', 'local-verify.jsonl');
   const audit = (event: Record<string, unknown>) => appendLocalVerifyAudit(auditPath, { src: 'status', ...event }, Date.now());
+  // Every failed GitHub call of the reconciler and the floor gate leaves one journal line with a fixed
+  // category, its time and its place in a failing streak (record only: answers are unchanged).
+  gh = journaledGhRunner(gh, new GitHubReadJournal('local-verify', { now: () => Date.now(), audit }), () => Date.now());
   const setTimer = (fn: () => void, ms: number) => { const t = setTimeout(fn, ms); t.unref?.(); };
   const floorGate = new FloorGate(
     { repo: opts.repo, configFloor: opts.configFloor, watcherRepo: opts.watcherRepo },

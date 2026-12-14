@@ -47,10 +47,17 @@ describe('AutoUpdater steward restart', () => {
   }
   const gated = (u: AutoUpdater, v: string, bypassWindow = false, bypassHolds = false, steward = false) =>
     (u as unknown as { gatedRestart(v: string, w?: boolean, h?: boolean, s?: boolean): Promise<void> }).gatedRestart(v, bypassWindow, bypassHolds, steward);
+  // A restart that goes ahead pauses 2 s before it commits. These timers are fake but follow the
+  // real clock (shouldAdvanceTime), so a test awaiting that call directly sat out the 2 s for real
+  // (about 8 s for the file). Move the fake clock past the pause instead; 3 s, as elsewhere here.
+  const restarted = async <T,>(pending: Promise<T>): Promise<T> => {
+    await vi.advanceTimersByTimeAsync(3_000);
+    return pending;
+  };
 
   it('the same-version cooldown stops an ordinary re-request but not a steward one', async () => {
     const u = updater();
-    await gated(u, '1.3.2140');
+    await restarted(gated(u, '1.3.2140'));
     await vi.advanceTimersByTimeAsync(3_000);
     expect(fs.existsSync(restartFile())).toBe(true);
     SafeFsExecutor.safeUnlinkSync(restartFile(), { operation: 'test' });
@@ -59,7 +66,7 @@ describe('AutoUpdater steward restart', () => {
     await vi.advanceTimersByTimeAsync(3_000);
     expect(fs.existsSync(restartFile())).toBe(false);
     // Steward: the re-request after the lift goes through.
-    const r = await u.requestStewardRestart('1.3.2140', { reason: 'line-steward', episodeId: 'ep-1' });
+    const r = await restarted(u.requestStewardRestart('1.3.2140', { reason: 'line-steward', episodeId: 'ep-1' }));
     await vi.advanceTimersByTimeAsync(3_000);
     expect(r).toEqual({ requested: true, deferred: false });
     expect(fs.existsSync(restartFile())).toBe(true);
@@ -103,7 +110,7 @@ describe('AutoUpdater steward restart', () => {
     const order: string[] = [];
     u.setRestartCommittedListener((v) => { order.push(`listener:${v}:file=${fs.existsSync(restartFile())}`); throw new Error('lift bookkeeping failed'); });
     const warn = vi.spyOn(console, 'warn');
-    const r = await u.requestStewardRestart('1.3.2140', { reason: 'line-steward', episodeId: 'ep-3' });
+    const r = await restarted(u.requestStewardRestart('1.3.2140', { reason: 'line-steward', episodeId: 'ep-3' }));
     await vi.advanceTimersByTimeAsync(3_000);
     expect(r.requested).toBe(true);
     expect(order).toEqual(['listener:1.3.2140:file=false']);
@@ -118,7 +125,7 @@ describe('AutoUpdater steward restart', () => {
     (u as unknown as { lastRestartRequestedVersion: string; lastRestartRequestedAt: string }).lastRestartRequestedAt = new Date(Date.now() - 60_000).toISOString(); // one minute ago: inside the 30-minute cooldown
     const uc = (u as unknown as { updateChecker: { installExactVersion?: unknown } }).updateChecker;
     uc.installExactVersion = vi.fn().mockResolvedValue({ success: true, previousVersion: '1.3.2133', newVersion: '1.3.2140', message: 'installed' });
-    const r = await u.applyExactVersion('1.3.2140', { reason: 'line-steward', episodeId: 'ep-4', stewardRestart: true });
+    const r = await restarted(u.applyExactVersion('1.3.2140', { reason: 'line-steward', episodeId: 'ep-4', stewardRestart: true }));
     await vi.advanceTimersByTimeAsync(3_000);
     expect(r.ok).toBe(true);
     expect((r as { restartRequested?: boolean }).restartRequested).toBe(true);

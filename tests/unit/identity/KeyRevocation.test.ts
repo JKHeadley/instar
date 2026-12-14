@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -17,21 +17,31 @@ describe('RevocationManager', () => {
   let tmpDir: string;
   let manager: RevocationManager;
   let primaryKeypair: { publicKey: Buffer; privateKey: Buffer };
-  let recoveryPhrase: string;
-  let recoverySalt: Buffer;
+  let valid: ReturnType<typeof deriveRecoveryKeypair>;
+  let invalid: ReturnType<typeof deriveRecoveryKeypair>;
   let recoveryKeypair: { publicKey: Buffer; privateKey: Buffer };
   let commitment: string;
   let canonicalId: string;
   let newKeypair: { publicKey: Buffer; privateKey: Buffer };
+
+  // Derive two real keys with the same salt, once. Never share mutable
+  // key material, the primary identity, commitments or state across cases.
+  beforeAll(() => {
+    const salt = generateRecoverySalt();
+    valid = deriveRecoveryKeypair(generateRecoveryPhrase(), salt);
+    invalid = deriveRecoveryKeypair(generateRecoveryPhrase(), salt);
+  }, 30_000);
+
+  function copyKey(pair: typeof valid) {
+    return { privateKey: Buffer.from(pair.privateKey), publicKey: Buffer.from(pair.publicKey) };
+  }
 
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'revocation-test-'));
     manager = new RevocationManager(tmpDir);
 
     primaryKeypair = generateIdentityKeyPair();
-    recoveryPhrase = generateRecoveryPhrase();
-    recoverySalt = generateRecoverySalt();
-    recoveryKeypair = deriveRecoveryKeypair(recoveryPhrase, recoverySalt);
+    recoveryKeypair = copyKey(valid);
     commitment = createRecoveryCommitment(recoveryKeypair.publicKey, primaryKeypair.privateKey);
     canonicalId = computeCanonicalId(primaryKeypair.publicKey);
     newKeypair = generateIdentityKeyPair();
@@ -56,7 +66,7 @@ describe('RevocationManager', () => {
     });
 
     it('rejects with wrong recovery commitment', () => {
-      const wrongKeypair = deriveRecoveryKeypair(generateRecoveryPhrase(), recoverySalt);
+      const wrongKeypair = copyKey(invalid);
       expect(() => manager.initiate(
         wrongKeypair.privateKey, wrongKeypair.publicKey,
         canonicalId, newKeypair.publicKey,
@@ -66,7 +76,7 @@ describe('RevocationManager', () => {
 
     it('enforces rate limiting after max attempts', () => {
       // Use up all attempts (some will fail with wrong commitment)
-      const wrongKeypair = deriveRecoveryKeypair(generateRecoveryPhrase(), recoverySalt);
+      const wrongKeypair = copyKey(invalid);
       for (let i = 0; i < MAX_RECOVERY_ATTEMPTS; i++) {
         try {
           manager.initiate(

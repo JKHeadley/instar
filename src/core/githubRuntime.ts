@@ -117,7 +117,8 @@ function explicitGitHubEnv(env: NodeJS.ProcessEnv, token: string, executable: st
   };
 }
 
-export type AuthenticatedGhResult = { code: number; stdout: string; stderr: string };
+/** `timedOut` is set (only) when the run was killed at its timeout, so a caller can name a slow network. */
+export type AuthenticatedGhResult = { code: number; stdout: string; stderr: string; timedOut?: true };
 export type AuthenticatedGhExec = (args: string[]) => Promise<AuthenticatedGhResult>;
 
 export interface AuthenticatedGitHubCliRuntime {
@@ -209,6 +210,8 @@ export function createAuthenticatedGhExec(options: AuthenticatedGhOptions): Auth
             : 1) : 0,
           stdout: stdout ?? '',
           stderr: stderr ?? '',
+          // Killed at the timeout (not for an over-long answer, which is also a kill).
+          ...(err && (err as { killed?: boolean }).killed && (err as { code?: unknown }).code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? { timedOut: true as const } : {}),
         }),
       );
     });

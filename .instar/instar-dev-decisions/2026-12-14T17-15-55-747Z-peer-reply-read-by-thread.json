@@ -1,0 +1,93 @@
+{
+  "ts": "2026-12-14T17:15:55.747Z",
+  "slug": "peer-reply-read-by-thread",
+  "headCommit": "3f808b202420c32e061314cab732207f924566d8",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 4,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/awareness/peer-reply-read-by-thread.md"
+    ],
+    "addedLines": 4,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "agent-authored-artifact",
+    "closure": "n/a",
+    "reason": "Guidance text only; no runtime surface."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One sentence of agent guidance in an awareness entry; no code or behaviour change.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-14T17-09-47-891Z-peer-reply-read-by-thread-3cbd5923.json",
+      "hash": "4d857b19710a3562b07e5055411773df7935d65a",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/peer-reply-read-by-thread.md",
+      "hash": "0ba3f2b55049e09d5073d5eba05f17d81fc5da43",
+      "stagedHash": "0ba3f2b55049e09d5073d5eba05f17d81fc5da43"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 5
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 258
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 386
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 31
+      },
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 296
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 48
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 98
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 81
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 306
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/awareness/peer-reply-read-by-thread.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "abd554a338802078588eecdcaaa604436920544a"
+      }
+    ]
+  }
+}

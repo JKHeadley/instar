@@ -409,6 +409,45 @@ describe('GreenPrAutoMerger — outcomes', () => {
     expect(h.audits.some(a => a.event === 'error:merge-unconfirmed')).toBe(true);
   });
 
+  it('a failed merge step leaves one journal line: category, elapsed time and attempt number', async () => {
+    const h = harness({ runResult: { outcome: 'refused:contexts-unverifiable', confirmedMerged: false, failureCategory: 'network-timeout', elapsedMs: 31_000 } });
+    prime(h);
+    await new GreenPrAutoMerger(h.deps, cfg).tick();
+    expect(h.audits.filter(a => a.event === 'merge-step-failed')).toEqual([
+      { kind: 'green-pr-automerge', event: 'merge-step-failed', pr: 100, outcome: 'refused:contexts-unverifiable', category: 'network-timeout', elapsedMs: 31_000, attempt: h.state.episodes[100]?.attempts ?? null },
+    ]);
+  });
+
+  it('a thrown runner leaves a fixed error:runner label, never the thrown text', async () => {
+    const h = harness({});
+    h.deps.runner.run = async () => { throw new Error('PRIVATE-MARKER-7f3a secret text from a thrown runner'); };
+    prime(h);
+    await new GreenPrAutoMerger(h.deps, cfg).tick();
+    const rows = h.audits.filter(a => a.event === 'merge-step-failed');
+    expect(rows).toEqual([expect.objectContaining({ pr: 100, outcome: 'error:runner', category: 'unclassified' })]);
+    expect(JSON.stringify(rows)).not.toContain('PRIVATE-MARKER');
+  });
+
+  it('a throwing audit sink on the merge-step line never turns the attempt into error:post-run', async () => {
+    const h = harness({ runResult: { outcome: 'refused:verify-record-unmeasurable', confirmedMerged: false, failureCategory: 'policy', elapsedMs: 5 } });
+    const sink = h.deps.audit;
+    h.deps.audit = (e) => { if (e.event === 'merge-step-failed') throw new Error('disk full'); sink(e); };
+    prime(h);
+    await new GreenPrAutoMerger(h.deps, cfg).tick();
+    // The attempt's own refusal line is still written, and no post-run error replaces it.
+    expect(h.audits.some(a => a.event === 'refused:verify-record-unmeasurable')).toBe(true);
+    expect(h.audits.some(a => a.event === 'post-run-error')).toBe(false);
+  });
+
+  it('a merged or armed attempt leaves no merge-step-failed line', async () => {
+    for (const outcome of ['merged', 'armed']) {
+      const h = harness({ runResult: { outcome, confirmedMerged: outcome === 'merged' } });
+      prime(h);
+      await new GreenPrAutoMerger(h.deps, cfg).tick();
+      expect(h.audits.some(a => a.event === 'merge-step-failed')).toBe(false);
+    }
+  });
+
   it('a deadline-killed attempt feeds the deadline-kill breaker counter', async () => {
     const h = harness({ runResult: { outcome: 'refused:checks-timeout', confirmedMerged: false, deadlineKilled: true } });
     prime(h);

@@ -5,7 +5,7 @@
  * the credential question appears before a key-shaped message is sent; the key survives a refusal
  * answered "unknown"; text from the server is rendered as text, never markup.
  */
-import { describe, it, expect, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { JSDOM } from 'jsdom';
 import crypto from 'node:crypto';
@@ -177,7 +177,10 @@ function serializedLocks() {
 type Call = { url: string; method: string; headers: Record<string, string>; body: string | undefined };
 let dom: JSDOM;
 let calls: Call[];
-const flush = (ms = 20) => new Promise((r) => setTimeout(r, ms));
+// Directly awaited storage transactions also schedule callbacks. Let those
+// progress between explicit advances while skipping the long UI delays.
+beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true, advanceTimeDelta: 1 }); });
+const flush = (ms = 20) => vi.advanceTimersByTimeAsync(ms);
 
 // Each boot() imports a fresh console module, and closing the JSDOM window does not stop
 // it: a request it started (signing on Node's crypto thread pool, a fake IndexedDB step, a
@@ -269,6 +272,7 @@ afterEach(() => {
   for (const c of pageChannels) { try { c.close(); } catch { /* already closed */ } }
   pageChannels.clear();
   dom?.window.close();
+  vi.useRealTimers();
 });
 
 // The production status route samples the server clock per answer. A frozen stamp would rewind
@@ -306,15 +310,17 @@ describe('Conversations page', () => {
       if (c.url.startsWith('/mobile/conversations?scope=pool')) return { status: 200, body: { conversations: [{ id: UUID, platform: 'app', title: '<b>Plans</b>', lastActivity: new Date().toISOString(), lastPreview: 'hi' }], nextCursor: null, pool: { failed: [] } } };
       return undefined;
     }, '#/work/chats', idb);
+    await vi.waitFor(() => expect([...doc.querySelectorAll('button')].some(b => b.textContent === 'Set up this browser')).toBe(true));
     const setup = [...doc.querySelectorAll('button')].find((b) => b.textContent === 'Set up this browser') as HTMLButtonElement;
     expect(setup).toBeTruthy();
     setup.click();
-    for (let i = 0; i < 10; i++) await flush();
+    // Key creation and signing use the real crypto pool. Observe each UI result.
+    await vi.waitFor(() => expect(doc.querySelector('input.pin-input')).toBeTruthy());
     const pin = doc.querySelector('input.pin-input') as HTMLInputElement;
     expect(pin).toBeTruthy();
     pin.value = '1234';
     pin.closest('form')!.dispatchEvent(new dom.window.Event('submit', { cancelable: true }));
-    for (let i = 0; i < 30; i++) await flush();
+    await vi.waitFor(() => expect(doc.querySelector('.chat-row-title')).toBeTruthy());
     expect(storedAtSend).toMatchObject({ status: 'enrolling', machineId: 'm1' });
     const list = calls.find((c) => c.url.startsWith('/mobile/conversations?scope=pool'));
     expect(list).toBeTruthy();
@@ -342,17 +348,17 @@ describe('Conversations page', () => {
       if (c.url === `/mobile/chat/app/${UUID}` && c.method === 'POST') { sent = c; return { status: 200, body: { ok: true, messageId: 'msg-2', deliveryState: 'delivered' } }; }
       return undefined;
     }, `#/work/chats?c=${encodeURIComponent(`app:${UUID}`)}`, idb);
-    for (let i = 0; i < 10; i++) await flush();
+    await vi.waitFor(() => expect(doc.querySelector('.chat-bubble.chat-left .chat-text')?.textContent).toBe('hello'), { interval: 5 });
     expect(doc.querySelector('.chat-bubble.chat-left .chat-text')?.textContent).toBe('hello');
     const box = doc.querySelector('textarea.chat-compose') as HTMLTextAreaElement;
     box.value = 'my key is ghp_' + 'A'.repeat(36);
     box.dispatchEvent(new dom.window.Event('input'));
     (doc.querySelector('button.chat-send') as HTMLButtonElement).click();
-    for (let i = 0; i < 5; i++) await flush();
+    await vi.waitFor(() => expect(doc.body.textContent).toContain('This looks like a password or key.'), { interval: 5 });
     expect(doc.body.textContent).toContain('This looks like a password or key.');
     expect(sent).toBeNull();
     ([...doc.querySelectorAll('button')].find((b) => b.textContent === 'Send as written') as HTMLButtonElement).click();
-    for (let i = 0; i < 20; i++) await flush();
+    await vi.waitFor(() => expect(sent).not.toBeNull(), { interval: 5 });
     expect(sent).not.toBeNull();
     expect(verifySigned(sent!, publicKey).ok).toBe(true);
     expect(JSON.parse(sent!.body!).requestId).toMatch(/^\d{13}-/);
@@ -396,7 +402,7 @@ describe('Conversations page', () => {
       }
       return undefined;
     }, `#/work/chats?c=${encodeURIComponent(`app:${UUID}`)}`, idb);
-    for (let i = 0; i < 10; i++) await flush();
+    await vi.waitFor(() => expect(doc.querySelector('.chat-pinbar')?.textContent).toContain('hello'), { interval: 5 });
     const bar = doc.querySelector('.chat-pinbar') as HTMLElement;
     expect(bar.hidden).toBe(false);
     expect(bar.textContent).toContain('Pinned');
@@ -406,7 +412,7 @@ describe('Conversations page', () => {
     (doc.querySelector('.chat-bubble[data-message-id="msg-2"] .chat-msg-menu') as HTMLButtonElement).click();
     await flush();
     ([...doc.querySelectorAll('button')].find((b) => b.textContent === 'Pin') as HTMLButtonElement).click();
-    for (let i = 0; i < 10; i++) await flush();
+    await vi.waitFor(() => expect(doc.querySelector('.chat-pinbar')?.textContent).toContain('1 of 2'), { interval: 5 });
     expect(pinCall).not.toBeNull();
     expect(verifySigned(pinCall!, publicKey).ok).toBe(true);
     expect(JSON.parse(pinCall!.body!)).toMatchObject({ messageId: 'msg-2', pinned: true });
@@ -435,7 +441,7 @@ describe('Conversations page', () => {
       if (c.url.startsWith(`/mobile/chat/app/${UUID}/events`)) return { status: 200, body: { events: [], cursor: 'c1' } };
       return undefined;
     }, `#/work/chats?c=${encodeURIComponent(`app:${UUID}`)}`, idb);
-    for (let i = 0; i < 10; i++) await flush();
+    await vi.waitFor(() => expect(doc.querySelector('.chat-bubble[data-message-id="msg-new"] .chat-time')).toBeTruthy(), { interval: 5 });
     const oldTime = doc.querySelector('.chat-bubble[data-message-id="msg-old"] .chat-time')?.textContent ?? '';
     expect(oldTime).toContain('2025');
     expect(oldTime).toMatch(/\d{1,2}:05/);
@@ -470,7 +476,7 @@ describe('Conversations page', () => {
       }
       return undefined;
     }, `#/work/chats?c=${encodeURIComponent(`app:${UUID}`)}`, idb);
-    for (let i = 0; i < 10; i++) await flush();
+    await vi.waitFor(() => expect(doc.querySelector('textarea.chat-compose')).toBeTruthy(), { interval: 5 });
     const box = doc.querySelector('textarea.chat-compose') as HTMLTextAreaElement;
     box.value = 'only once please';
     box.dispatchEvent(new dom.window.Event('input'));
@@ -495,7 +501,7 @@ describe('Conversations page', () => {
       if (c.url.startsWith(`/mobile/chat/app/${UUID}/events`)) return { status: 200, body: { events: [], cursor: 'c1' } };
       return undefined;
     }, `#/work/chats?c=${encodeURIComponent(`app:${UUID}`)}`, idb);
-    for (let i = 0; i < 10; i++) await flush();
+    await vi.waitFor(() => expect(doc.querySelector('.chat-title')?.textContent).toBe('Conversation'), { interval: 5 });
     // The list was answered 404 (not loaded yet): the header falls back.
     expect(doc.querySelector('.chat-title')?.textContent).toBe('Conversation');
     // The list arrives later with the title.
@@ -600,10 +606,10 @@ describe('Conversations page', () => {
       if (c.url === '/mobile/chat/slack/-126660833' && c.method === 'POST') { sent = c; return { status: 200, body: { ok: true, outcome: 'delivered', eventId: 'op-1', messageId: 'msg-slack-1', deliveryState: 'delivered' } }; }
       return undefined;
     }, '#/work/chats', idb);
-    for (let i = 0; i < 10; i++) await flush();
+    await vi.waitFor(() => expect(doc.querySelector('.chat-row')).toBeTruthy(), { interval: 5 });
     (doc.querySelector('.chat-row') as HTMLAnchorElement).click();
     dom.window.location.hash = `#/work/chats?c=${encodeURIComponent('slack:-126660833')}`;
-    for (let i = 0; i < 20; i++) await flush();
+    await vi.waitFor(() => expect(doc.body.textContent).toContain('Slack inbound'), { interval: 5 });
     expect(reads.length).toBeGreaterThan(0);
     expect(reads.every((u) => u.includes('machine=m_slack'))).toBe(true);
     expect([...doc.querySelectorAll('.chat-bubble .chat-text')].map((n) => n.textContent)).toContain('Slack inbound');
@@ -611,7 +617,7 @@ describe('Conversations page', () => {
     box.value = 'from the dashboard';
     box.dispatchEvent(new dom.window.Event('input'));
     (doc.querySelector('button.chat-send') as HTMLButtonElement).click();
-    for (let i = 0; i < 20; i++) await flush();
+    await vi.waitFor(() => expect(sent).not.toBeNull(), { interval: 5 });
     expect(sent).not.toBeNull();
     expect(JSON.parse(sent!.body!).machine).toBe('m_slack');
   });
@@ -629,7 +635,7 @@ describe('Conversations page', () => {
       if (c.url === '/mobile/chat/slack/-126660833' && c.method === 'POST') return { status: 409, body: { error: 'wrong-machine' } };
       return undefined;
     }, `#/work/chats?c=${encodeURIComponent('slack:-126660833')}`, idb);
-    for (let i = 0; i < 10; i++) await flush();
+    await vi.waitFor(() => expect(doc.querySelector('textarea.chat-compose')).toBeTruthy(), { interval: 5 });
     const box = doc.querySelector('textarea.chat-compose') as HTMLTextAreaElement;
     expect(box).toBeTruthy(); box.value = 'Keep my message for the original Slack holder';
     box.dispatchEvent(new dom.window.Event('input'));
@@ -653,7 +659,7 @@ describe('Conversations page', () => {
       if (c.url.startsWith('/mobile/conversations')) return { status: 401, body: { error: 'device-unauthorized', machineId: 'm1' } };
       return undefined;
     }, '#/work/chats', idb);
-    for (let i = 0; i < 10; i++) await flush();
+    await vi.waitFor(() => expect(doc.body.textContent).toContain("Couldn't check this browser right now."), { interval: 5 });
     expect(doc.body.textContent).toContain('Couldn\'t check this browser right now.');
     expect(idb.stores.get('device')?.has('m1')).toBe(true);
   });
@@ -673,7 +679,7 @@ describe('Conversations page', () => {
       if (c.url === '/mobile/conversations/pins' && c.method === 'POST') { pinCall = c; pinned = [rows[0], rows[1]]; return { status: 200, body: { ok: true, changed: true, pinned: [] } }; }
       return undefined;
     }, '#/work/chats', idb);
-    for (let i = 0; i < 10; i++) await flush();
+    await vi.waitFor(() => expect(doc.querySelectorAll('.chat-group-label')).toHaveLength(2), { interval: 5 });
     const labels = () => [...doc.querySelectorAll('.chat-group-label')].map((x) => x.textContent);
     expect(labels()).toEqual(['Pinned', 'All conversations']);
     const titles = () => [...doc.querySelectorAll('.chat-row-title')].map((x) => x.textContent);
@@ -681,7 +687,7 @@ describe('Conversations page', () => {
     expect(doc.querySelector('.chat-list-unpin')?.textContent).toBe('Unpin');
     // Pin "Plans" from its button.
     ([...doc.querySelectorAll('.chat-list-pin')].find((b) => b.textContent === 'Pin') as HTMLButtonElement).click();
-    for (let i = 0; i < 10; i++) await flush();
+    await vi.waitFor(() => expect(doc.querySelectorAll('.chat-list-unpin')).toHaveLength(2), { interval: 5 });
     expect(pinCall).not.toBeNull();
     expect(verifySigned(pinCall!, publicKey).ok).toBe(true);
     expect(JSON.parse(pinCall!.body!)).toEqual({ ref: `app:${UUID}`, pinned: true });
@@ -717,7 +723,7 @@ describe('Conversations page', () => {
       if (c.url.startsWith('/mobile/conversation-graph/roots?view=all')) return { status: 200, body: GRAPH };
       return undefined;
     }, '#/work/chats', idb);
-    for (let i = 0; i < 10; i++) await flush();
+    await vi.waitFor(() => expect(doc.querySelector('.chat-effort-row')).toBeTruthy(), { interval: 5 });
     const graphRead = calls.find((c) => c.url.startsWith('/mobile/conversation-graph/roots'))!;
     expect(verifySigned(graphRead, publicKey).ok).toBe(true);
     const titles = () => [...doc.querySelectorAll('.chat-rows .chat-row-title')].map((x) => x.textContent);
@@ -774,7 +780,7 @@ describe('Conversations page', () => {
       if (c.url === '/work/projects') return { status: 200, body: { projects: [{ key: 'telegram:9', conversationKey: 'telegram:9', title: 'App project', state: 'waiting-on-you' }] } };
       return undefined;
     }, '#/work/chats', idb);
-    for (let i = 0; i < 10; i++) await flush();
+    await vi.waitFor(() => expect(doc.querySelector('.chat-project-status')?.textContent).toBe('Needs you'), { interval: 5 });
     const rows = [...doc.querySelectorAll('.chat-effort-row')] as HTMLButtonElement[];
     expect(rows).toHaveLength(2);
     const [proj, folder] = rows;
@@ -807,7 +813,7 @@ describe('Conversations page', () => {
       if (c.url === '/work/projects') return { status: 500, body: {} };
       return undefined;
     }, '#/work/chats', idb);
-    for (let i = 0; i < 10; i++) await flush();
+    await vi.waitFor(() => expect(doc.querySelector('.chat-effort-row')).toBeTruthy(), { interval: 5 });
     const head = doc.querySelector('.chat-effort-row') as HTMLButtonElement;
     expect(head).toBeTruthy();
     expect(head.classList.contains('chat-project-row')).toBe(false);
@@ -822,7 +828,7 @@ describe('Conversations page', () => {
       if (c.url.startsWith('/mobile/conversation-graph/roots?view=all')) return { status: 200, body: GRAPH };
       return undefined;
     }, '#/work/chats', idb);
-    for (let i = 0; i < 10; i++) await flush();
+    await vi.waitFor(() => expect(doc.querySelector('.chat-view-toggle')?.hasAttribute('hidden')).toBe(false), { interval: 5 });
     expect((doc.querySelector('.chat-view-toggle') as HTMLElement).hidden).toBe(false);
     expect(doc.querySelector('.chat-effort-row')).toBeNull();
     expect([...doc.querySelectorAll('.chat-rows .chat-row-title')]).toHaveLength(4);
@@ -831,13 +837,19 @@ describe('Conversations page', () => {
   for (const [status, chatRoute] of [[403, '#/work/chats'], [404, '#/work/chats'], [503, '#/work/chats'], [503, '?phone=1#/chats']] as const) {
     it(`hierarchy answers ${status}: the flat list exactly as before, no toggle (${chatRoute})`, async () => {
       const { idb } = await seeded();
-      const { doc } = await boot((c) => {
+      const opened = await boot((c) => {
         if (c.url.startsWith('/mobile/browser-devices/status')) return { status: 200, body: STATUS };
         if (c.url.startsWith('/mobile/conversations?scope=pool')) return { status: 200, body: LIST() };
         if (c.url.startsWith('/mobile/conversation-graph/roots')) return { status, body: { code: 'x' } };
         return undefined;
       }, chatRoute, idb);
-      for (let i = 0; i < 10; i++) await flush();
+      const { doc } = opened;
+      // Flat rows can paint before the signed hierarchy read. Wait for its final repaint.
+      await vi.waitFor(() => {
+        expect(opened.page?.hierarchyAt).toBeGreaterThan(0);
+        expect(opened.page?.hierarchyLoading).toBe(false);
+      }, { interval: 5 });
+      await vi.waitFor(() => expect(doc.querySelectorAll('.chat-rows .chat-row-title')).toHaveLength(4), { interval: 5 });
       expect((doc.querySelector('.chat-view-toggle') as HTMLElement).hidden).toBe(true);
       expect(doc.querySelector('.chat-effort-row')).toBeNull();
       expect(doc.querySelector('.chat-ungrouped-label')).toBeNull();
@@ -857,7 +869,7 @@ describe('Conversations page', () => {
       if (c.url.startsWith('/mobile/conversations')) return { status: 401, body: { error: 'device-unauthorized' } };
       return undefined;
     }, '#/work/chats', idb);
-    for (let i = 0; i < 10; i++) await flush();
+    await vi.waitFor(() => expect(doc.body.textContent).toContain('This browser was removed.'), { interval: 5 });
     expect(doc.body.textContent).toContain('This browser was removed.');
     expect(idb.stores.get('device')?.has('m1')).toBe(false);
   });
@@ -875,7 +887,7 @@ describe('Conversations page', () => {
       if (c.url.startsWith(`/mobile/chat/app/${UUID}/events`)) return { status: 200, body: { events: [], cursor: 'c1' } };
       return undefined;
     }, `#/work/chats?c=${encodeURIComponent(`app:${UUID}`)}`, idb);
-    for (let i = 0; i < 10; i++) await flush();
+    await vi.waitFor(() => expect(doc.querySelector('.chat-bubble.chat-left .chat-text strong')).toBeTruthy(), { interval: 5 });
     const body = doc.querySelector('.chat-bubble.chat-left .chat-text')!;
     expect(body).toBeTruthy();
     expect(body.querySelector('strong')?.textContent).toBe('Build things.');
@@ -1186,7 +1198,7 @@ describe('card source message navigation', () => {
       if (c.url.startsWith(`/mobile/chat/app/${UUID}/events`)) return { status: 200, body: { events: [], cursor: 'c1' } };
       return undefined;
     }, `#/work/chats?c=${encodeURIComponent(`app:${UUID}`)}`, idb);
-    for (let i = 0; i < 10; i++) await flush();
+    await vi.waitFor(() => expect(doc.querySelector('textarea.chat-compose')).toBeTruthy(), { interval: 5 });
     const W = dom.window as unknown as { File: typeof File; Event: typeof Event };
     const box = doc.querySelector('textarea.chat-compose') as HTMLTextAreaElement;
     const send = doc.querySelector('button.chat-send') as HTMLButtonElement;
@@ -1263,14 +1275,17 @@ describe('durable send admission', () => {
       if (c.url === `/mobile/chat/app/${UUID}` && c.method === 'POST') return { status: 200, body: { ok: true, messageId: 'should-not-send', deliveryState: 'delivered' } };
       return undefined;
     }, `#/work/chats?c=${encodeURIComponent(`app:${UUID}`)}`, idb);
-    for (let i = 0; i < 10; i++) await flush();
+    await vi.waitFor(() => expect(doc.querySelector('textarea.chat-compose')).toBeTruthy(), { interval: 5 });
     const box = doc.querySelector('textarea.chat-compose') as HTMLTextAreaElement;
     expect(box).not.toBeNull();
     box.value = 'Keep my offline draft';
     box.dispatchEvent(new dom.window.Event('input'));
     idb.open = () => { throw new DOMException('The disk is full', 'QuotaExceededError'); };
-    (doc.querySelector('button.chat-send') as HTMLButtonElement).click();
-    for (let i = 0; i < 10; i++) await flush();
+    const send = doc.querySelector('button.chat-send') as HTMLButtonElement;
+    send.click();
+    expect(send.disabled).toBe(true);
+    // The click handler re-enables the original button in finally, after admission ends.
+    await vi.waitFor(() => expect(send.disabled).toBe(false));
     expect(box.value).toBe('Keep my offline draft');
     expect(calls.filter((c) => c.url === `/mobile/chat/app/${UUID}` && c.method === 'POST')).toHaveLength(0);
   });
@@ -1287,8 +1302,9 @@ describe('durable send admission', () => {
       if (c.url.startsWith(`/mobile/chat/app/${UUID}/events`)) return { status: 200, body: { events: [], cursor: 'c1' } };
       return undefined;
     }, `#/work/chats?c=${encodeURIComponent(`app:${UUID}`)}`, idb);
-    const controller = (await import('../../dashboard/console/outbox-runner.js')).getConsoleOutbox()!;
-    await vi.waitFor(() => expect(controller.record?.deviceId).toBe('dev-b1234567'));
+    const { getConsoleOutbox } = await import('../../dashboard/console/outbox-runner.js');
+    await vi.waitFor(() => expect(getConsoleOutbox()?.record?.deviceId).toBe('dev-b1234567'));
+    const controller = getConsoleOutbox()!;
     return { ...opened, controller };
   }
 
@@ -1329,13 +1345,16 @@ describe('durable send admission', () => {
     const admission = vi.spyOn(controller.store, 'admit');
     const composer = doc.querySelector('textarea.chat-compose') as HTMLTextAreaElement;
     composer.value = 'my key is ghp_' + 'A'.repeat(36); composer.dispatchEvent(new dom.window.Event('input'));
-    (doc.querySelector('button.chat-send') as HTMLButtonElement).click();
+    const send = doc.querySelector('button.chat-send') as HTMLButtonElement;
+    send.click();
+    expect(send.disabled).toBe(true);
     await vi.waitFor(() => expect(doc.body.textContent).toContain('This looks like a password or key.'));
     expect(admission).not.toHaveBeenCalled();
     expect(await controller.store.list(controller.session, controller.record)).toEqual([]);
     if (choice === 'cancel') (doc.querySelector('.sheet-close') as HTMLButtonElement).click();
     else ([...doc.querySelectorAll('button')].find((b) => b.textContent === 'Use a Secret Drop link') as HTMLButtonElement).click();
-    for (let i = 0; i < 5; i++) await flush();
+    // The click handler re-enables the original button in finally, after admission ends.
+    await vi.waitFor(() => expect(send.disabled).toBe(false));
     expect(admission).not.toHaveBeenCalled();
     expect(await controller.store.list(controller.session, controller.record)).toEqual([]);
     expect(calls.filter((c) => c.method === 'POST' && (c.url === `/mobile/chat/app/${UUID}` || c.url === '/mobile/media/uploads'))).toHaveLength(0);
@@ -1529,13 +1548,16 @@ describe('interactive chat history explanations', () => {
     const bd = await import('../../dashboard/console/browser-device.js');
     const { keyPair, publicKey } = await bd.generateDeviceKey();
     idb.stores.set('device', new Map([['m1', { machineId: 'm1', deviceId: 'dev-b1234567', host: 'localhost:4040', status: 'active', keyPair, publicKey, keyHash: await bd.keyHashOf(publicKey) }]]));
-    return boot(c => {
+    const opened = await boot(c => {
       if (c.url.startsWith('/mobile/browser-devices/status')) return { status: 200, body: STATUS };
       if (c.url.startsWith('/mobile/conversations?scope=pool')) return { status: 200, body: { conversations: [{ id: UUID, platform: 'app', title: 'Plans', lastActivity: new Date().toISOString(), lastPreview: '' }], nextCursor: null } };
       if (c.url.startsWith(`/mobile/chat/app/${UUID}/messages`)) return history(c);
       if (c.url.includes('/events')) return { status: 200, body: { events: [], cursor: 'c1' } };
       return undefined;
     }, `#/work/chats?c=${encodeURIComponent(`app:${UUID}`)}`, idb);
+    // Even intentionally unresolved reads must have reached the signed request.
+    await vi.waitFor(() => expect(calls.some(c => c.url.startsWith(`/mobile/chat/app/${UUID}/messages`))).toBe(true));
+    return opened;
   }
 
   it('explains a pending first read, names the wait after ten seconds, then explains an empty result', async () => {
@@ -1574,12 +1596,15 @@ describe('interactive chat history explanations', () => {
     compose.value = 'Keep this draft';
     sessionStorage.setItem('instar_chat_unfinished', JSON.stringify([{ ref: `app:${UUID}`, requestId: `${Date.now()}-unfinished`, deviceId: 'dev-b1234567', machineId: 'm1', text: 'Earlier unfinished send', uploads: [], firstSentAt: Date.now() }]));
     retry.click(); retry.click();
+    // Signing runs on the real crypto pool, outside the simulated clock.
+    await vi.waitFor(() => expect(reads).toBe(2));
     await flush(100);
     expect(reads).toBe(2);
     expect(compose.value).toBe('Keep this draft');
     finish({ status: 200, body: { messages: [{ eventId: 'e1', messageId: 'm1', role: 'agent', text: 'Saved history', at: new Date().toISOString() }], nextBefore: null } });
     await flush(100);
     expect(doc.querySelector('.chat-messages')?.textContent).toContain('Saved history');
+    expect(reads).toBe(2);
     expect((doc.querySelector('.chat-history-state') as HTMLElement).hidden).toBe(true);
     expect(compose.value).toBe('Keep this draft');
     expect(calls.some(c => c.method === 'POST' && /mobile\/chat.*$/.test(c.url))).toBe(false);
@@ -1591,8 +1616,7 @@ describe('interactive chat history explanations', () => {
     const { doc } = await openHistory(() => pending);
     const otherTab = new BroadcastChannel('instar-chat');
     otherTab.postMessage({ type: 'result', mode: 'events', ref: `app:${UUID}`, data: { events: [{ kind: 'message', eventId: 'live-e1', messageId: 'live-m1', role: 'agent', text: 'Already received', at: new Date().toISOString() }] } });
-    await flush(100);
-    expect(doc.querySelector('.chat-messages')?.textContent).toContain('Already received');
+    await vi.waitFor(() => expect(doc.querySelector('.chat-messages')?.textContent).toContain('Already received'));
     expect((doc.querySelector('.chat-history-state') as HTMLElement).hidden).toBe(true);
     finish({ status: 200, body: { messages: [], nextBefore: null } });
     await flush(100);
@@ -1606,8 +1630,7 @@ describe('interactive chat history explanations', () => {
     expect(doc.querySelector('.chat-history-state')?.textContent).toContain("Couldn't load");
     const otherTab = new BroadcastChannel('instar-chat');
     otherTab.postMessage({ type: 'result', mode: 'pool', ref: `app:${UUID}`, data: { messages: [{ eventId: 'recovered', messageId: 'recovered', role: 'agent', text: 'Recovered messages', at: new Date().toISOString() }], nextBefore: null } });
-    await flush(100);
-    expect(doc.querySelector('.chat-messages')?.textContent).toContain('Recovered messages');
+    await vi.waitFor(() => expect(doc.querySelector('.chat-messages')?.textContent).toContain('Recovered messages'));
     expect((doc.querySelector('.chat-history-state') as HTMLElement).hidden).toBe(true);
     otherTab.close();
   });
@@ -1621,6 +1644,8 @@ describe('interactive chat history explanations', () => {
       const pending = new Promise<{ status: number; body: unknown }>(resolve => { finish = resolve; });
       const { doc } = await openHistory(() => ++reads === 1 ? { status: 503 } : pending);
       window.dispatchEvent(new dom.window.Event('focus'));
+      // Signing runs on the real crypto pool, outside the simulated clock.
+      await vi.waitFor(() => expect(reads).toBe(2));
       await flush(100);
       expect(reads).toBe(2);
       (doc.querySelector('.chat-history-retry') as HTMLButtonElement).click();
@@ -1630,6 +1655,7 @@ describe('interactive chat history explanations', () => {
       finish({ status: 200, body: { messages: [{ eventId: 'shared', messageId: 'shared', role: 'agent', text: 'One shared history result', at: new Date().toISOString() }], nextBefore: null } });
       await flush(100);
       expect(doc.querySelector('.chat-messages')?.textContent).toContain('One shared history result');
+      expect(reads).toBe(2);
       expect((doc.querySelector('.chat-history-state') as HTMLElement).hidden).toBe(true);
     } finally { locksOverride = null; }
   });

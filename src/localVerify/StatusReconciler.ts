@@ -346,7 +346,7 @@ export class StatusReconciler {
       || !this.floorGate.settingsReadable() || this.localHold(enabled) !== null) return;
     const ok = this.cfg.postStatuses() ? this.observed.get(head)?.state === 'success' : this.reproject(head).state === 'success';
     if (!ok) return;
-    try { this.service.onStatusReconciled(head, readsStartedAt); } catch (e) { // @silent-fallback-ok: the wake is best-effort; the kept green expires visibly
+    try { this.service.onStatusReconciled(head, readsStartedAt, this.floorGate.settingsReadableAgainAt()); } catch (e) { // @silent-fallback-ok: the wake is best-effort; the kept green expires visibly
       this.seams.audit({ event: 'reconciled-wake-error', head, detail: e instanceof Error ? e.message : String(e) });
     }
   }
