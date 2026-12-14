@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "group-local-verify-split-practice",
+  "sessionId": "7a4d8ecb-d222-4638-87a6-a24ea896db53",
+  "timestamp": "2026-12-14T22:36:05.000Z",
+  "artifactPath": "upgrades/side-effects/group-local-verify-split-practice.md",
+  "sideEffectsPath": "upgrades/side-effects/group-local-verify-split-practice.md",
+  "artifactSha256": "1f19a54a90bfe2de5452fc4f73af4c7d5f1b5ddbd8002b5e420e550170c0d8d7",
+  "coveredFiles": [
+    "src/data/awareness/split-verification-practice.md",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/localVerifyRoutes.ts",
+    "src/localVerify/localVerifyWiring.ts",
+    "src/localVerify/splitEvidence.ts",
+    "src/localVerify/splitPractice.ts",
+    "tests/e2e/local-verify-peer-works-through-restart-lifecycle.test.ts",
+    "tests/integration/local-verify-routes.test.ts",
+    "tests/unit/splitEvidence.test.ts",
+    "tests/unit/splitPractice.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "One reviewed default-off capability in the local verify service with its unit, integration and end-to-end tests, retaining its own record and review.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop: a practice comparison consumes each grant once and is checked once; the shared retry budget is the existing one."
+  }
+}

@@ -1,0 +1,118 @@
+{
+  "ts": "2026-12-14T22:38:57.341Z",
+  "slug": "group-local-verify-split-practice",
+  "headCommit": "9aed0ab0474815449f207f3938b2da3bff025fa6",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 736,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/awareness/split-verification-practice.md",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/localVerifyRoutes.ts",
+      "src/localVerify/localVerifyWiring.ts",
+      "src/localVerify/splitEvidence.ts",
+      "src/localVerify/splitPractice.ts"
+    ],
+    "addedLines": 735,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop: a practice comparison consumes each grant once and is checked once; the shared retry budget is the existing one."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One reviewed default-off capability in the local verify service with its unit, integration and end-to-end tests, retaining its own record and review.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-14T22-36-05-000Z-group-local-verify-split-practice-47d80463.json",
+      "hash": "e167d46ccefcd3ae02a5b89f031bcdf8349830e2",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-local-verify-split-practice.md",
+      "hash": "c5a6abc0981931658d8b3ddb689dbba11292fabe",
+      "stagedHash": "c5a6abc0981931658d8b3ddb689dbba11292fabe"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 185
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 183
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 219
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/awareness/split-verification-practice.md",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "84ac9ac74831191af3214b1e2f1bd815bc11b7cb"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 42,
+        "deleted": 0,
+        "baseBlob": "7f33590e85fc229698c91c44698d5e7aba101b5b",
+        "stagedBlob": "329b06e9d75a6cab65418decdc95988fae20614b"
+      },
+      {
+        "path": "src/localVerify/localVerifyRoutes.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "d5142ea5574a6526b2ec1d850e95d59a2eda47b0",
+        "stagedBlob": "b434b43775b21f0bca54aa4b030e8ce25242649c"
+      },
+      {
+        "path": "src/localVerify/localVerifyWiring.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "e71b777eb662937fa4bed2653002f2fdbcdba050",
+        "stagedBlob": "432cd0bfa66093f740ddf5788bc6cb5832653037"
+      },
+      {
+        "path": "src/localVerify/splitEvidence.ts",
+        "added": 245,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "cec2058ef69288b4b41c46ca57231e9d7ccb4673"
+      },
+      {
+        "path": "src/localVerify/splitPractice.ts",
+        "added": 433,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "40b243248d8d494d40cfe12ae4d3e7e4030d1528"
+      }
+    ]
+  }
+}
