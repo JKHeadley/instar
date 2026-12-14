@@ -27,7 +27,7 @@ import {
   HEAVY_WORK_FLOOR, PendingHeavyWork, effectivePending, freshLoadPerCore, heavyFit, heavyHeadroom, peerMemoryReason,
   type WorkWeight,
 } from './machineResourceProfile.js';
-import { heavyReservations, type ForwardOutcome } from './heavyWorkPlacement.js';
+import { NO_SIGNED_PLACEMENT_REASON, heavyReservations, signedCapable, type ForwardOutcome } from './heavyWorkPlacement.js';
 import { peerAuthRefusals } from './peerAuthRefusals.js';
 import { SafeFsExecutor } from './SafeFsExecutor.js';
 import { maybeRotateJsonl } from '../utils/jsonl-rotation.js';
@@ -150,6 +150,12 @@ export function decideAgentSessionPlacement(o: {
    * and a ready peer has room, the work goes there even if this machine has room.
    */
   frameworkReady?: ((machineId: string) => boolean | null) | null;
+  /**
+   * signed-helper-placement: present while signed placement is on. A peer advertising the
+   * signed verb is judged on that transport alone; a peer without it never receives the
+   * work. Absent = the bearer forward and its refusal registry decide, as before.
+   */
+  signedPlacement?: ((machineId: string) => boolean) | null;
 }): AgentPlacementDecision {
   const nowMs = o.nowMs ?? Date.now();
   const selfRow = o.selfMachineId ? o.capacities.find((c) => c.machineId === o.selfMachineId) : undefined;
@@ -162,8 +168,12 @@ export function decideAgentSessionPlacement(o: {
   const peers = others.map((m) => {
     const room = peerRoom(m, o.workWeight, nowMs);
     peerAuthRefusals.noteNickname(m.machineId, m.nickname);
-    // A peer refusing this machine's credentials looks live but every start there fails.
-    if (peerAuthRefusals.get(m.machineId)) return { machineId: m.machineId, nickname: m.nickname ?? null, eligible: false, reason: 'refuses-this-machine-calls' };
+    if (o.signedPlacement) {
+      if (!signedCapable(o.signedPlacement, m.machineId)) return { machineId: m.machineId, nickname: m.nickname ?? null, eligible: false, reason: NO_SIGNED_PLACEMENT_REASON };
+    } else if (peerAuthRefusals.get(m.machineId)) {
+      // A peer refusing this machine's credentials looks live but every start there fails.
+      return { machineId: m.machineId, nickname: m.nickname ?? null, eligible: false, reason: 'refuses-this-machine-calls' };
+    }
     return ready(m.machineId) === false
       ? { machineId: m.machineId, nickname: m.nickname ?? null, eligible: false, reason: 'framework-not-ready' }
       : { machineId: m.machineId, nickname: m.nickname ?? null, ...room };
@@ -214,6 +224,13 @@ export interface PlacementEntry {
   told?: boolean;
   /** When the entry became not-observed (the 24 h hold runs from here). */
   notObservedAt?: string;
+  /**
+   * signed transport: the peer's answer was a refusal or an unknown outcome that no signed
+   * receipt for this request authenticated (SEC-114). The name stays held until an
+   * authenticated terminal outcome of the SAME request id; an unresolved window ends in
+   * `unknown` (never `not-observed`, whose 24 h hold would release the name without proof).
+   */
+  awaitingAuthenticatedOutcome?: boolean;
 }
 
 export function isUnresolved(e: PlacementEntry, nowMs: number = Date.now()): boolean {
@@ -259,10 +276,16 @@ export class AgentSessionPlacementStore {
     const now = this.now();
     return [...new Set(Object.values(this.entries).filter((e) => isUnresolved(e, now)).map((e) => e.machineId))];
   }
-  setPending(name: string, machineId: string): void {
+  /**
+   * Record a placement BEFORE anything is sent. `awaitingAuthenticatedOutcome` (signed transport,
+   * Identity 06:35) is written in this same durable save, so a crash or restart while the send is
+   * still in flight leaves the name held as unresolved: no list read, window end or 24 h hold
+   * releases it without a signed receipt for this request.
+   */
+  setPending(name: string, machineId: string, opts: { awaitingAuthenticatedOutcome?: boolean } = {}): void {
     const at = new Date(this.now()).toISOString();
     this.prune(PLACEMENT_STORE_MAX - 1);
-    this.entries[name] = { machineId, state: 'pending', at, lastSeenAt: null, lastCheckAt: null, okReads: 0 };
+    this.entries[name] = { machineId, state: 'pending', at, lastSeenAt: null, lastCheckAt: null, okReads: 0, ...(opts.awaitingAuthenticatedOutcome ? { awaitingAuthenticatedOutcome: true } : {}) };
     this.save();
   }
   update(name: string, patch: Partial<PlacementEntry>): void {
@@ -349,10 +372,27 @@ export interface ShadowRow {
   why?: string;
   blocker?: string | null;
   outcome?: string;
+  /** How a live hand-off travelled: the signed mesh verb, or the bearer forward. */
+  transport?: 'signed' | 'bearer';
 }
 
 export class AgentSessionPlacementService {
   private readonly locks = new Map<string, Promise<void>>();
+  /**
+   * signed transport: per held name, the same-request-id re-ask and the release of its load
+   * reservations, kept in memory only (the prompt is never written to the store, and the receiver
+   * matches a re-ask by the hash of the whole payload, so it cannot be rebuilt from the store).
+   * The pool tick re-asks during the reconciliation window.
+   *
+   * After a restart (Identity 05:44): the store entry survives with `pending` and
+   * `awaitingAuthenticatedOutcome`, but this map is empty, so no re-ask is possible. The entry is
+   * then reconciled read-only: a list read showing the name running keeps it `pending` (never
+   * `live`, never "session exists"), a `not-running` read never frees it, the window ends in
+   * `unknown` with one attention item, and every later request for the name answers 202
+   * unconfirmed. Nothing is released and nothing starts locally without a receipt; the load
+   * reservations were in memory and are gone with the process (they also expire on their own).
+   */
+  private readonly sameIdReconcilers = new Map<string, { ask: () => Promise<ForwardOutcome | 'no-address'>; release: () => void }>();
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
   private ticking = false;
@@ -411,11 +451,14 @@ export class AgentSessionPlacementService {
     this.recordRead(name, r);
     const cur = store.get(name) ?? existing;
     const who = { machineId: existing.machineId, nickname: this.deps.nickname(existing.machineId) };
-    if (r === 'running') {
+    // signed transport (Identity 05:44): a name whose start no signed receipt proved is never
+    // answered "session exists", even when a session list shows it running. It stays pending.
+    const unproven = cur.awaitingAuthenticatedOutcome === true;
+    if (r === 'running' && !unproven) {
       return { status: 409, body: { error: 'session-exists', code: 'session-exists', placementOutcome: 'exists-on-peer', placedOn: who, tmuxSession: cur.tmuxSession ?? name } };
     }
     if (cur.state === 'gone') { store.remove(name); return null; }
-    if (cur.state === 'pending' || cur.state === 'unknown') {
+    if (cur.state === 'pending' || cur.state === 'unknown' || unproven) {
       return { status: 202, body: { placementOutcome: 'unconfirmed', placedOn: who, tmuxSession: name, next: `This name was already handed to ${who.nickname ?? who.machineId} and its start is not confirmed yet. Do not start the same work under a new name; check that machine.` } };
     }
     return { status: 409, body: { error: 'placement-bound-elsewhere', code: 'placement-bound-elsewhere', placementOutcome: 'placement-bound-elsewhere', placedOn: who, next: 'This name was placed on another machine and its outcome is not known. Use a new name to run the work again, after checking that machine.' } };
@@ -446,8 +489,14 @@ export class AgentSessionPlacementService {
     if (!e) return;
     const iso = new Date(this.now()).toISOString();
     if (r === 'read-failed') { this.deps.store.update(name, { lastCheckAt: iso }); return; }
+    // An unproven signed start seen running in a list keeps its state (`pending` inside the
+    // window, `unknown` after it), never `live`: the list is not this request's receipt.
+    if (r === 'running' && e.awaitingAuthenticatedOutcome) { this.deps.store.update(name, { lastSeenAt: iso, lastCheckAt: iso, okReads: e.okReads + 1 }); return; }
     if (r === 'running') { this.deps.store.update(name, { state: 'live', lastSeenAt: iso, lastCheckAt: iso, okReads: e.okReads + 1 }); return; }
     // A successful read where the name is NOT running: seen before → gone; never seen → stays as it is.
+    // A start no signed receipt proved (`awaitingAuthenticatedOutcome`) is never freed by an
+    // unsigned list read: the name stays held.
+    if (e.lastSeenAt && e.awaitingAuthenticatedOutcome) { this.deps.store.update(name, { lastCheckAt: iso, okReads: e.okReads + 1 }); return; }
     if (e.lastSeenAt) { this.deps.store.update(name, { state: 'gone', lastCheckAt: iso, okReads: e.okReads + 1 }); return; }
     this.deps.store.update(name, { lastCheckAt: iso, okReads: e.okReads + 1 });
   }
@@ -475,16 +524,32 @@ export class AgentSessionPlacementService {
     const now = this.now();
     const sinceCheck = e.lastCheckAt ? now - Date.parse(e.lastCheckAt) : Infinity;
     if (e.state === 'pending') {
-      if (sinceCheck >= PENDING_RECHECK_MS) this.recordRead(name, await this.readPeer(e.machineId, name, e));
+      if (sinceCheck >= PENDING_RECHECK_MS) {
+        // signed transport: ask the receiver the SAME request id first (its signed receipt is
+        // the only answer that may release the name), then read the session list.
+        const same = this.sameIdReconcilers.get(name);
+        if (same) {
+          const rowBase = { name, topicBound: false, weight: 'standard' as const, mode: 'live' as const, wouldPlaceOn: e.machineId, transport: 'signed' as const };
+          const settled = await this.applySameIdAnswer(name, e.machineId, rowBase, await this.askSame(same.ask), same.release);
+          // Settled (started or authenticated refusal): no session-list read in this tick. The list
+          // can lag the spawn, and a `not-running` read right after a start would mark it gone.
+          if (settled || !this.deps.store.get(name)) return;
+        }
+        this.recordRead(name, await this.readPeer(e.machineId, name, e));
+      }
       const cur = this.deps.store.get(name);
+      if (cur && cur.state !== 'pending') this.sameIdReconcilers.delete(name);
       if (cur && cur.state === 'pending' && this.now() - Date.parse(cur.at) >= RECONCILE_WINDOW_MS) {
-        const next: PlacementState = cur.okReads > 0 ? 'not-observed' : 'unknown';
+        // The re-ask stops with the window: a much later admission would surprise the person the
+        // attention item has told. The name stays held; nothing is released without proof.
+        this.sameIdReconcilers.delete(name);
+        const next: PlacementState = cur.okReads > 0 && !cur.awaitingAuthenticatedOutcome ? 'not-observed' : 'unknown';
         this.deps.store.update(name, { state: next, ...(next === 'not-observed' ? { notObservedAt: new Date(this.now()).toISOString() } : {}) });
         this.tell(name, next);
       }
     } else if ((e.state === 'live' || e.state === 'unknown') && sinceCheck >= LIVE_RECHECK_MS) {
       const r = await this.readPeer(e.machineId, name, e);
-      if (e.state === 'unknown' && r === 'not-running' && !e.lastSeenAt) {
+      if (e.state === 'unknown' && r === 'not-running' && !e.lastSeenAt && !e.awaitingAuthenticatedOutcome) {
         const iso = new Date(this.now()).toISOString();
         this.deps.store.update(name, { state: 'not-observed', notObservedAt: iso, lastCheckAt: iso, okReads: e.okReads + 1 });
       } else {
@@ -526,18 +591,28 @@ export class AgentSessionPlacementService {
     reconcileGapMs?: number;
     /** The caller already holds this name's lock (the spawn route does). */
     lockHeld?: boolean;
+    /** Written on every row of this placement, so signed and bearer hand-offs are counted apart. */
+    transport?: 'signed' | 'bearer';
+    /**
+     * signed transport only: ask the same peer again under the SAME request id after an
+     * unconfirmed hand-off (the receiver answers its recorded outcome, never a second start).
+     */
+    reconcileSame?: () => Promise<ForwardOutcome | 'no-address'>;
   }): Promise<{ kind: 'respond'; status: number; body: Record<string, unknown> } | { kind: 'local'; reason: string; outcome: 'local' | 'local-fallback' }> {
     const { name, store } = { name: o.name, store: this.deps.store };
     const placedOn = (id: string) => ({ machineId: id, nickname: this.deps.nickname(id) });
     const run = async (): Promise<{ kind: 'respond'; status: number; body: Record<string, unknown> } | { kind: 'local'; reason: string; outcome: 'local' | 'local-fallback' }> => {
       const bound = await this.boundAnswer(name);
       if (bound) return { kind: 'respond', ...bound };
+      // The name is free: a re-ask left from an earlier run of this name is never this run's.
+      this.sameIdReconcilers.delete(name);
       const d = o.decision();
-      const rowBase = { name, topicBound: false, weight: o.weight, mode: 'live' as const, self: d.self, wouldPlaceOn: d.target, wouldPlaceOnNickname: d.targetNickname, why: d.reason };
+      const rowBase = { name, topicBound: false, weight: o.weight, mode: 'live' as const, self: d.self, wouldPlaceOn: d.target, wouldPlaceOnNickname: d.targetNickname, why: d.reason, ...(o.transport ? { transport: o.transport } : {}) };
       if (!d.target) { this.log({ ...rowBase, outcome: 'local' }); return { kind: 'local', reason: d.reason, outcome: 'local' }; }
       if (store.isFull()) { this.reportFull(); return { kind: 'local', reason: 'placement-store-full', outcome: 'local' }; }
       const target = d.target;
-      store.setPending(name, target);
+      // signed transport: the unresolved marker is durable before the send leaves (Identity 06:35).
+      store.setPending(name, target, { awaitingAuthenticatedOutcome: o.transport === 'signed' });
       const heavyToken = o.weight === 'heavy' ? heavyReservations.record(target) : null;
       const burstToken = o.weight === 'heavy' ? null : agentSessionReservations.record(target);
       const releaseAll = () => {
@@ -550,27 +625,63 @@ export class AgentSessionPlacementService {
         this.log({ ...rowBase, outcome: 'local-fallback:target-unreachable' });
         return { kind: 'local', reason: 'target-unreachable', outcome: 'local-fallback' };
       }
-      if (out.kind === 'started') {
+      // signed transport: only a start whose receipt verifies for THIS request is terminal
+      // (Identity 05:44). An apparent start without one is held and reconciled below.
+      if (out.kind === 'started' && (o.transport !== 'signed' || out.authenticated === true)) {
         const b = out.body as { tmuxSession?: unknown; id?: unknown };
-        store.update(name, { state: 'live', lastSeenAt: new Date(this.now()).toISOString(), ...(typeof b.tmuxSession === 'string' ? { tmuxSession: b.tmuxSession } : {}), ...(typeof b.id === 'string' ? { sessionId: b.id } : {}) });
+        // signed: the receipt proved this start, so the before-send marker is cleared (bearer: untouched).
+        store.update(name, { state: 'live', ...(o.transport === 'signed' ? { awaitingAuthenticatedOutcome: false } : {}), lastSeenAt: new Date(this.now()).toISOString(), ...(typeof b.tmuxSession === 'string' ? { tmuxSession: b.tmuxSession } : {}), ...(typeof b.id === 'string' ? { sessionId: b.id } : {}) });
         this.log({ ...rowBase, outcome: 'peer' });
         return { kind: 'respond', status: 201, body: { ...out.body, placedOn: placedOn(target), placementOutcome: 'peer' } };
       }
       if (out.kind === 'refused') {
-        if (out.code === 'session-exists') {
+        if (out.code === 'session-exists' && o.transport !== 'signed') {
           // That name may be an earlier attempt of this very request: never start it here.
+          // (signed transport: session-exists is a refusal like any other, final only with its
+          // receipt; an unsigned one is held and reconciled below, never answered "exists".)
           store.upsertLive(name, target);
           this.log({ ...rowBase, outcome: 'exists-on-peer' });
           return { kind: 'respond', status: 409, body: { error: 'session-exists', code: 'session-exists', placementOutcome: 'exists-on-peer', placedOn: placedOn(target), tmuxSession: name } };
         }
-        store.remove(name); releaseAll();
         const reason = `peer-refused:${out.code ?? out.status}`;
-        this.log({ ...rowBase, outcome: `local-fallback:${reason}` });
-        return { kind: 'local', reason, outcome: 'local-fallback' };
+        if (o.transport !== 'signed') {
+          store.remove(name); releaseAll();
+          this.log({ ...rowBase, outcome: `local-fallback:${reason}` });
+          return { kind: 'local', reason, outcome: 'local-fallback' };
+        }
+        // Only a refusal whose signed receipt proves it is THIS request's terminal outcome frees
+        // the name and the reservation (Identity follow-up 05:14). An unsigned refusal is held
+        // and reconciled like an unknown outcome, below.
+        if (out.authenticated) {
+          store.remove(name); releaseAll();
+          return this.signedRefusal(rowBase, target, out, reason);
+        }
+        store.update(name, { awaitingAuthenticatedOutcome: true });
+        this.log({ ...rowBase, outcome: `refusal-unauthenticated:${reason}` });
       }
-      // Unconfirmed: the peer may have started it. No local start; reconcile, then 202.
+      if (out.kind === 'started') {
+        // signed, no receipt for this request: its session id and tmux name are not recorded
+        // (an unproven id could point the list read at someone else's session).
+        this.log({ ...rowBase, outcome: 'start-unauthenticated' });
+      }
+      // Unconfirmed (or an unsigned refusal): the peer may have started it. No local start;
+      // reconcile, then 202.
+      if (o.transport === 'signed') {
+        store.update(name, { awaitingAuthenticatedOutcome: true });
+        if (o.reconcileSame) {
+          // SEC-114: reconcile the SAME request id with the receiver before anything else.
+          const settled = await this.applySameIdAnswer(name, target, rowBase, await this.askSame(o.reconcileSame), releaseAll);
+          if (settled) return settled;
+          // Still unauthenticated: the pool tick keeps asking the same request id in the window.
+          this.sameIdReconcilers.set(name, { ask: o.reconcileSame, release: releaseAll });
+        }
+      }
       const found = await this.reconcileNow(name, target, o.reconcileReads ?? 3, o.reconcileGapMs ?? 5_000);
-      if (found) {
+      // A session list showing the name is not this request's receipt: still unconfirmed.
+      if (found && store.get(name)?.awaitingAuthenticatedOutcome === true) {
+        this.log({ ...rowBase, outcome: 'running-unauthenticated' });
+      } else if (found) {
+        this.sameIdReconcilers.delete(name);
         this.log({ ...rowBase, outcome: 'peer-after-reconcile' });
         return { kind: 'respond', status: 201, body: { tmuxSession: store.get(name)?.tmuxSession ?? name, name, placedOn: placedOn(target), placementOutcome: 'peer' } };
       }
@@ -578,12 +689,64 @@ export class AgentSessionPlacementService {
       return {
         kind: 'respond', status: 202,
         body: {
-          tmuxSession: name, placedOn: placedOn(target), placementOutcome: 'unconfirmed', detail: out.detail,
+          tmuxSession: name, placedOn: placedOn(target), placementOutcome: 'unconfirmed',
+          detail: out.kind === 'refused' ? `refusal-not-authenticated:${out.code ?? out.status}` : out.kind === 'started' ? 'start-not-authenticated' : out.detail,
           next: `The hand-off to ${placedOn(target).nickname ?? target} timed out and it may have started. Do not start the same work again under a new name; this machine keeps checking and raises one attention item if it cannot confirm.`,
         },
       };
     };
     return o.lockHeld ? run() : this.withNameLock(name, run);
+  }
+
+  private async askSame(ask: () => Promise<ForwardOutcome | 'no-address'>): Promise<ForwardOutcome | 'no-address'> {
+    try { return await ask(); } catch { return { kind: 'unconfirmed', status: null, detail: 'reconcile-threw' }; /* @silent-fallback-ok — stays unconfirmed: no local start, name held */ }
+  }
+
+  /**
+   * Apply one same-request-id answer. Only an outcome whose receipt is authenticated for this
+   * request is terminal (Identity 05:44): a signed start → live, a signed refusal (session-exists
+   * included) → name and reservation released. Anything else (an unsigned start, an unsigned
+   * refusal or session-exists, unknown, no address) → null: the name stays held and pending.
+   */
+  private async applySameIdAnswer(
+    name: string, target: string, rowBase: Omit<ShadowRow, 'outcome'>,
+    again: ForwardOutcome | 'no-address', release: () => void,
+  ): Promise<{ kind: 'respond'; status: number; body: Record<string, unknown> } | null> {
+    const store = this.deps.store;
+    if (again === 'no-address' || again.kind === 'unconfirmed') return null;
+    if (again.kind === 'started' && again.authenticated !== true) { this.log({ ...rowBase, outcome: 'start-unauthenticated' }); return null; }
+    if (again.kind === 'started') {
+      const b = again.body as { tmuxSession?: unknown; id?: unknown };
+      store.update(name, { state: 'live', awaitingAuthenticatedOutcome: false, lastSeenAt: new Date(this.now()).toISOString(), ...(typeof b.tmuxSession === 'string' ? { tmuxSession: b.tmuxSession } : {}), ...(typeof b.id === 'string' ? { sessionId: b.id } : {}) });
+      this.sameIdReconcilers.delete(name);
+      this.log({ ...rowBase, outcome: 'peer-after-reconcile' });
+      return { kind: 'respond', status: 201, body: { ...again.body, placedOn: { machineId: target, nickname: this.deps.nickname(target) }, placementOutcome: 'peer' } };
+    }
+    if (!again.authenticated) { this.log({ ...rowBase, outcome: `refusal-unauthenticated:peer-refused:${again.code ?? again.status}` }); return null; }
+    store.remove(name); release();
+    this.sameIdReconcilers.delete(name);
+    return this.signedRefusal(rowBase, target, again, `peer-refused:${again.code ?? again.status}`);
+  }
+
+  /** True while the tick holds a same-request-id re-ask for this name (tests and the route). */
+  hasSameIdReconciler(name: string): boolean { return this.sameIdReconcilers.has(name); }
+
+  /**
+   * A refusal over the signed transport, authenticated by the receiver's signed receipt for
+   * this request. It never starts the helper here: the caller is told it was refused and decides
+   * what to do.
+   */
+  private signedRefusal(rowBase: Omit<ShadowRow, 'outcome'>, target: string, out: Extract<ForwardOutcome, { kind: 'refused' }>, reason: string): { kind: 'respond'; status: number; body: Record<string, unknown> } {
+    this.log({ ...rowBase, outcome: `refused:${reason}` });
+    return {
+      kind: 'respond', status: 409,
+      body: {
+        error: typeof out.body.error === 'string' ? out.body.error.slice(0, 300) : reason,
+        code: 'peer-refused', peerCode: out.code, placementOutcome: 'refused',
+        placedOn: { machineId: target, nickname: this.deps.nickname(target) },
+        next: 'The other machine did not start this helper, and it was not started here either. Start it again without placement, or later.',
+      },
+    };
   }
 
   /** Called when a new placement could not be recorded because every entry is unresolved. */

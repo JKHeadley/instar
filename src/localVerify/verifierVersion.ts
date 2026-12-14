@@ -44,7 +44,13 @@ const MODULE_EXT = /\.(js|mjs|cjs|ts)$/;
 // Relative specifiers in static imports/exports, side-effect imports and dynamic imports.
 const SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)(['"])(\.{1,2}\/[^'"\n]+)\1/g;
 
-const TYPE_ONLY_IMPORT = /^\s*(?:import|export)\s+type\b[\s\S]*?\bfrom\s*(['"])[^'"\n]+\1;?/gm;
+// Only a real type-only import or re-export: `import type {..} | * as X | X from`, and
+// `export type {..} | * [as X] from`. The clause is bounded, so a type alias
+// (`export type A = string;`) can never stretch across lines and erase the real
+// import that follows it from the graph. Whitespace is optional at punctuation
+// (`import type{A}from`, `export type*from`) and required between words, so
+// `import type from './x.js'` (a value import of a default named `type`) is kept.
+const TYPE_ONLY_IMPORT = /^\s*(?:import\s+type\s*(?:\{[^}]*\}\s*|\*\s*as\s+[\w$]+\s+|\s[\w$]+\s+)|export\s+type\s*(?:\{[^}]*\}\s*|\*\s*(?:as\s+[\w$]+\s+)?))from\s*(['"])[^'"\n]+\1;?/gm;
 
 /**
  * The graph roots: the run child's entry and the server-side modules that decide what a

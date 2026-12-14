@@ -507,6 +507,8 @@ import { isPeerUrlAllowedForCredentials, type PeerEndpointKind } from './peerUrl
 import { poolPeerFetch, PoolPeerBootingError, isCloudflareEdgeFailure } from './poolPeerFetch.js';
 import { TeamConfinement } from '../users/TeamConfinement.js';
 import { persistDiskTopicSessionBinding, resolveSessionSpawnTopicBinding, resolveTopicSpawnProfile } from './sessionSpawnTopicBinding.js';
+import { forwardSignedPlacement, mintPlacementRequestId, signedPlacementSendEnabled } from '../core/signedHelperPlacement.js';
+import { verify as verifyMachineSignature } from '../core/MachineIdentity.js';
 import { acceptedHeavy, classifySpawnRefusal, heavyReservations, previewPlacement, heavyPlacementExecutor, forwardHeavySpawn } from '../core/heavyWorkPlacement.js';
 import { AgentSessionPlacementService, AgentSessionPlacementStore, agentSessionPlacementEnabled, decideAgentSessionPlacement, isUnresolved, setActiveAgentSessionPlacement, travelBlocker } from '../core/agentSessionPlacement.js';
 import { isWorkWeight } from '../core/machineResourceProfile.js';
@@ -15351,6 +15353,30 @@ export function createRoutes(ctx: RouteContext): Router {
   // agent-sessions-placed-by-load Step 1: the shadow log for every agent-started spawn and
   // opt-in live placement of topicless helpers. Built once per router; null when the
   // feature is off (dev-gated) or there is no pool. The pool tick drives its reconciler.
+  // signed-helper-placement: while the SENDING switch is on and this machine has a signing
+  // transport, a helper goes to a peer only as a signed `helper-placement` command (the same mesh
+  // send the signed reads use; no token travels) and only to a peer advertising the verb. No
+  // bearer hop. The receiving switch is separate and never read here.
+  const signedPlacementOn = (): boolean => signedPlacementSendEnabled(ctx.config as never) && !!ctx.meshSignedRead;
+  const signedPlacementSeam = (): ((machineId: string) => boolean) | null => (signedPlacementOn()
+    ? (id: string) => ctx.machinePoolRegistry?.getCapacity(id)?.seamlessnessFlags?.signedHelperPlacement === true
+    : null);
+  /** `afterUnanswered` = a same-request-id reconcile after an unconfirmed hand-off (SEC-114). */
+  // A peer's answer is authenticated only by its signed receipt for this exact request, checked
+  // against the peer's REGISTERED signing key (Identity follow-up 05:14). No self id or no
+  // registry = nothing is authenticated: names stay held and are reconciled.
+  const placementReceiptVerify = (canonical: string, signature: string, machineId: string): boolean => {
+    const pem = ctx.coordinator?.managers?.identityManager?.getSigningPublicKeyPem(machineId) ?? null;
+    if (!pem) return false;
+    try { return verifyMachineSignature(canonical, signature, pem); } catch { return false; /* @silent-fallback-ok — unverifiable = unauthenticated: the name stays held */ }
+  };
+  const sendSignedPlacement = (machineId: string, body: Record<string, unknown>, requestId: string, afterUnanswered = false) => forwardSignedPlacement({
+    machineId, body, requestId,
+    send: (id, command, timeoutMs) => ctx.meshSignedRead!(id, command, timeoutMs),
+    ...(ctx.meshSelfId ? { receipts: { origin: ctx.meshSelfId, verify: placementReceiptVerify } } : {}),
+    ...(afterUnanswered ? { afterUnanswered: true, attempts: 1 } : {}),
+  });
+
   const agentSessionPlacement: AgentSessionPlacementService | null = (() => {
     if (!ctx.machinePoolRegistry || !agentSessionPlacementEnabled(ctx.config as never, resolveDevAgentGate as never)) return null;
     const stateRoot = ctx.config.stateDir;
@@ -15359,6 +15385,14 @@ export function createRoutes(ctx: RouteContext): Router {
       store: new AgentSessionPlacementStore(path.join(stateRoot, 'state', 'agent-session-placements.json')),
       logPath: path.join(stateRoot, '..', 'logs', 'agent-session-placement.jsonl'),
       readPeerSessions: async (machineId) => {
+        if (signedPlacementOn()) {
+          // The placed helper is confirmed from the peer's signed session list; a truncated
+          // list cannot prove absence, so it reads as a failed read.
+          const r = await ctx.meshSignedRead!(machineId, { type: 'session-transcript-pull', mode: 'list' }, 5_000);
+          const b = r.ok ? r.result as { ok?: unknown; sessions?: unknown; truncated?: unknown } | null : null;
+          if (!b || b.ok !== true || !Array.isArray(b.sessions) || b.truncated === true) throw new Error(r.ok ? 'unusable signed session list' : (r.reason ?? `HTTP ${r.status}`));
+          return b.sessions;
+        }
         const peer = peerTarget(machineId);
         if (!peer) throw new Error('no-address');
         const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, peer, '/sessions?enrich=false', {
@@ -15557,18 +15591,36 @@ export function createRoutes(ctx: RouteContext): Router {
               selfEnabled: (ctx.config.enabledFrameworks ?? []).includes(ANTIGRAVITY_CLI_FRAMEWORK),
             })
             : null;
-          const decide = () => decideAgentSessionPlacement({ capacities: ctx.machinePoolRegistry!.getCapacities(), selfMachineId: ctx.meshSelfId ?? null, workWeight: weight, frameworkReady: agyReady });
+          const decide = () => decideAgentSessionPlacement({ capacities: ctx.machinePoolRegistry!.getCapacities(), selfMachineId: ctx.meshSelfId ?? null, workWeight: weight, frameworkReady: agyReady, signedPlacement: signedPlacementSeam() });
           const runningHere = resolveActiveSessionTmux(ctx.state.listSessions(), name) !== null;
           if (placement !== 'auto' || blocker || runningHere) {
             const d = decide();
             agentSessionPlacement.log({ name, topicBound: parsedTopicId !== undefined, weight, mode: 'shadow', self: d.self, wouldPlaceOn: d.target, wouldPlaceOnNickname: d.targetNickname, why: d.reason, blocker: blocker ?? (runningHere ? 'name-running-here' : null) });
             if (placement === 'auto') localPlacement = { outcome: 'local', reason: blocker ?? 'name-running-here' };
           } else {
+            // One request id per placement: every attempt and the reconcile ask under it.
+            const signedRequestId = mintPlacementRequestId();
+            let signedTarget: { machineId: string; body: Record<string, unknown> } | null = null;
+            const viaSignedPlacement = signedPlacementOn();
             const result = await agentSessionPlacement.placeLive({
               name, weight, lockHeld: true,
+              transport: viaSignedPlacement ? 'signed' : 'bearer',
               body: { name, prompt, workWeight: weight, ...(framework !== undefined ? { framework } : {}), ...(model !== undefined ? { model } : {}) },
               decision: decide,
+              ...(viaSignedPlacement ? {
+                reconcileSame: () => (signedTarget
+                  ? sendSignedPlacement(signedTarget.machineId, signedTarget.body, signedRequestId, true)
+                  : Promise.resolve({ kind: 'unconfirmed' as const, status: null, detail: 'nothing-to-reconcile' })),
+              } : {}),
               forward: async (machineId, body) => {
+                if (viaSignedPlacement) {
+                  signedTarget = { machineId, body };
+                  // `sent` stays false only when nothing left this machine (no mesh address).
+                  sent = true;
+                  const out = await sendSignedPlacement(machineId, body, signedRequestId);
+                  if (out === 'no-address') sent = false;
+                  return out;
+                }
                 const peer = (ctx.resolvePeerUrls?.() ?? []).find((p) => p.machineId === machineId) ?? null;
                 if (!peer) return 'no-address';
                 sent = true;
@@ -29876,6 +29928,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       capacities: ctx.machinePoolRegistry.getCapacities(),
       selfMachineId: ctx.meshSelfId ?? null,
       workWeight: w,
+      signedPlacement: signedPlacementSeam(),
       ...(command !== undefined ? { command } : {}),
     }));
   });
@@ -29930,7 +29983,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }
     const capacities = ctx.machinePoolRegistry.getCapacities();
     const selfId = ctx.meshSelfId ?? null;
-    const preview = previewPlacement({ capacities, selfMachineId: selfId, workWeight: weight, executor: heavyPlacementExecutor() });
+    const preview = previewPlacement({ capacities, selfMachineId: selfId, workWeight: weight, executor: heavyPlacementExecutor(), signedPlacement: signedPlacementSeam() });
     const d = preview.decision;
     if (d.outcome !== 'placed' || !d.chosenMachine) {
       res.status(409).json({ ok: false, code: 'heavy-work-no-machine', decision: d, machines: preview.machines });
@@ -29944,21 +29997,55 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const selfHost = ctx.config.host && ctx.config.host !== '0.0.0.0' && ctx.config.host !== '::' ? ctx.config.host : '127.0.0.1';
     const peerTarget = isSelf ? null : (ctx.resolvePeerUrls?.() ?? []).find((p) => p.machineId === target) ?? null;
     const url = isSelf ? `http://${selfHost.includes(':') ? `[${selfHost}]` : selfHost}:${ctx.config.port}` : peerTarget?.url ?? null;
-    if (!url) {
+    // A peer is reached over the signed mesh while signed placement is on (its own address book).
+    const viaSigned = !isSelf && signedPlacementOn();
+    if (!url && !viaSigned) {
       res.status(502).json({ ok: false, code: 'target-unreachable', error: `No address is known for ${d.chosenNickname ?? target}, so nothing was sent.`, decision: d });
       return;
     }
     const token = weight === 'heavy' ? heavyReservations.record(target) : null;
-    const out = await forwardHeavySpawn({
-      url,
+    const placedBody = { name, prompt, workWeight: weight, ...(framework !== undefined ? { framework } : {}), ...(model !== undefined ? { model } : {}) };
+    const heavyRequestId = mintPlacementRequestId();
+    let signedOut = viaSigned ? await sendSignedPlacement(target, placedBody, heavyRequestId) : null;
+    // SEC-114 / Identity 05:14: an unsigned refusal or unknown outcome is reconciled once under the
+    // SAME request id; only a receipt-authenticated refusal releases the reservation below.
+    // Identity 05:44: an apparent start without a receipt for this request is not terminal either.
+    if (signedOut && signedOut !== 'no-address' && (signedOut.kind === 'unconfirmed' || !signedOut.authenticated)) {
+      const first = signedOut;
+      const again = await sendSignedPlacement(target, placedBody, heavyRequestId, true);
+      signedOut = again !== 'no-address' && again.kind !== 'unconfirmed' && again.authenticated === true ? again : first;
+    }
+    if (signedOut === 'no-address') {
+      if (token !== null) heavyReservations.release(token);
+      res.status(502).json({ ok: false, code: 'target-unreachable', error: `No address is known for ${d.chosenNickname ?? target}, so nothing was sent.`, decision: d });
+      return;
+    }
+    const out = signedOut ?? await forwardHeavySpawn({
+      url: url as string,
       authHeader: `Bearer ${ctx.config.authToken}`,
       headers: { 'X-Instar-AgentId': ctx.config.projectName, 'X-Instar-Placed': '1' },
-      body: { name, prompt, workWeight: weight, ...(framework !== undefined ? { framework } : {}), ...(model !== undefined ? { model } : {}) },
+      body: placedBody,
       ...(peerTarget ? { dial: (init: RequestInit) => poolPeerFetch(ctx.recordRopeResult ?? undefined, peerTarget, '/sessions/spawn', init) } : {}),
     });
     const who = { machine: target, nickname: d.chosenNickname };
+    if (out.kind === 'started' && viaSigned && out.authenticated !== true) {
+      // Held: an apparent start no signed receipt proves is never reported as started.
+      res.status(504).json({
+        ok: false, outcome: 'unconfirmed', code: 'target-unconfirmed', ...who, sessionName: name, detail: 'start-not-authenticated', decision: d,
+        next: 'Do not retry. The start could not be proven to come from that machine. Read GET /sessions?scope=pool&include=all for this machine to learn whether the helper started.',
+      });
+      return;
+    }
     if (out.kind === 'started') {
       res.status(201).json({ ok: true, outcome: 'started', ...who, sessionName: (out.body as { tmuxSession?: string }).tmuxSession ?? (out.body as { name?: string }).name ?? name, decision: d });
+      return;
+    }
+    if (out.kind === 'refused' && viaSigned && !out.authenticated) {
+      // Held: the reservation is kept (it expires on its own) and the caller must not retry.
+      res.status(504).json({
+        ok: false, outcome: 'unconfirmed', code: 'target-unconfirmed', ...who, sessionName: name, detail: `refusal-not-authenticated:${out.code ?? out.status}`, decision: d,
+        next: 'Do not retry. The refusal could not be proven to come from that machine. Read GET /sessions?scope=pool&include=all for this machine to learn whether the helper started.',
+      });
       return;
     }
     if (out.kind === 'refused') {

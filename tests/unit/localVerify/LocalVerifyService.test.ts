@@ -4120,6 +4120,50 @@ describe('verifierVersion: the real import graph, node, and a child-side check',
     const g = localImportGraph([path.join(dir, 'runVerifyMain.js')]).map((f) => path.relative(root, f));
     expect(g).toEqual(['dist/core/SafeGitExecutor.js', 'dist/core/SourceTreeGuard.js', 'dist/localVerify/runVerifyMain.js']);
   });
+  it('a type alias never hides the real import or re-export after it; real type-only forms are still skipped', () => {
+    const typeOnly = ['typeA', 'typeNs', 'typeD', 'typeB', 'typeStar', 'typeStarAs', 'compactA', 'compactB', 'compactNs', 'compactStar'];
+    const files = (over: Record<string, string> = {}) => ({
+      'dist/localVerify/runVerifyMain.js': [
+        'export type Alias = string;',
+        "import { run } from './runtime.js';",
+        'export type Fn = (x: number) => void;',
+        "export { y } from './reexported.js';",
+        "import type from './typeNamedDefault.js';",
+        "import type { A } from './typeA.js';",
+        "import type * as N from './typeNs.js';",
+        "import type D from './typeD.js';",
+        "export type { B } from './typeB.js';",
+        "export type * from './typeStar.js';",
+        "export type * as S from './typeStarAs.js';",
+        "import type{C} from './compactA.js';",
+        "export type{E}from './compactB.js';",
+        "import type*as M from './compactNs.js';",
+        "export type*from './compactStar.js';",
+        'run();',
+      ].join('\n') + '\n',
+      'dist/localVerify/runtime.js': 'export const run = () => 1;\n',
+      'dist/localVerify/reexported.js': 'export const y = 1;\n',
+      'dist/localVerify/typeNamedDefault.js': 'export default 1;\n',
+      ...Object.fromEntries(typeOnly.map((n) => [`dist/localVerify/${n}.js`, 'export {};\n'])),
+      ...over,
+    });
+    const { root, dir } = pkg(files());
+    const g = localImportGraph([path.join(dir, 'runVerifyMain.js')]).map((f) => path.relative(root, f));
+    expect(g).toEqual([
+      'dist/localVerify/reexported.js',
+      'dist/localVerify/runVerifyMain.js',
+      'dist/localVerify/runtime.js',
+      'dist/localVerify/typeNamedDefault.js',
+    ]);
+    const base = v(dir);
+    // An edit to a file the build keeps changes the version; an edit to a type-only target does not.
+    for (const kept of ['runtime', 'reexported', 'typeNamedDefault']) {
+      expect(v(pkg(files({ [`dist/localVerify/${kept}.js`]: 'export const changed = 2;\n' })).dir)).not.toBe(base);
+    }
+    for (const erased of typeOnly) {
+      expect(v(pkg(files({ [`dist/localVerify/${erased}.js`]: 'export const changed = 2;\n' })).dir)).toBe(base);
+    }
+  });
   it('a change anywhere in the graph changes the version; wiring-only and unreachable files do not', () => {
     const a = pkg(files());
     const base = v(a.dir);

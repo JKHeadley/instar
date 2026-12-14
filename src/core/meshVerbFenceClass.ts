@@ -26,6 +26,7 @@ export const MESH_VERB_FENCE_CLASS: Readonly<Record<MeshCommand['type'], { cls: 
   drain: { cls: 'work', why: 'orders an owner to hand a session over; never sent to a below machine' },
   'inbound-delivery-transfer': { cls: 'work', why: 'hands message-ledger custody to the target' },
   deliverMessage: { cls: 'conversation', why: "a message for a topic the recipient already owns; refusing it would read as an unreachable owner and trigger failover's double replies" },
+  'helper-placement': { cls: 'work', why: 'starts a helper session on the target; never sent to a below machine' },
   'ownership-nudge': { cls: 'work', why: 'asks an owner to act on its topics' },
   'interrupted-move-resume': { cls: 'work', why: 'resumes an interrupted move on the target' },
   'handback-offer': { cls: 'work', why: 'offers the lease away: never sent to a below machine; from a below holder it only gives the lease up' },

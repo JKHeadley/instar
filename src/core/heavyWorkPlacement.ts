@@ -59,6 +59,14 @@ function round2(n: number | null): number | null {
   return n === null ? null : Math.round(n * 100) / 100;
 }
 
+/** Why a peer without the signed placement verb is left out while signed placement is on. */
+export const NO_SIGNED_PLACEMENT_REASON = 'no-signed-placement';
+
+/** A capability read that throws counts as "not advertised": nothing is sent on a guess. */
+export function signedCapable(read: (machineId: string) => boolean, machineId: string): boolean {
+  try { return read(machineId) === true; } catch { return false; /* @silent-fallback-ok — unknown capability = unavailable for remote placement, the safe side */ }
+}
+
 /** Read-only dry run. `now` is injectable for tests. */
 export function previewPlacement(o: {
   capacities: MachineCapacity[];
@@ -67,14 +75,23 @@ export function previewPlacement(o: {
   command?: string;
   executor?: PlacementExecutor;
   nowMs?: number;
+  /**
+   * signed-helper-placement: present while signed placement is on. A peer that advertises the
+   * signed verb is judged on that transport alone (a refused bearer read elsewhere does not
+   * exclude it); a peer that does not is unavailable for remote placement. Absent = the
+   * bearer forward and its refusal registry decide, as before.
+   */
+  signedPlacement?: ((machineId: string) => boolean) | null;
 }): PlacementPreview {
   const nowMs = o.nowMs ?? Date.now();
   const exec = o.executor ?? heavyPlacementExecutor();
   // A peer whose last authenticated call was refused (bad credentials) still looks
   // live and idle; it is left out of the decision so no work is sent there to fail.
-  const refusedOf = (id: string) => (id === o.selfMachineId ? null : peerAuthRefusals.get(id));
+  const signed = o.signedPlacement ?? null;
+  const refusedOf = (id: string) => (id === o.selfMachineId || signed ? null : peerAuthRefusals.get(id));
+  const noSignedRoute = (id: string) => signed !== null && id !== o.selfMachineId && !signedCapable(signed, id);
   for (const m of o.capacities) peerAuthRefusals.noteNickname(m.machineId, m.nickname);
-  const candidates = o.capacities.filter((m) => refusedOf(m.machineId) === null);
+  const candidates = o.capacities.filter((m) => refusedOf(m.machineId) === null && !noSignedRoute(m.machineId));
   const decision = exec.decide({ sessionKey: 'placement-preview', topicMetadata: {}, machineRegistry: candidates, reason: 'new', workWeight: o.workWeight });
   const nick = (id: string | null) => (id ? o.capacities.find((c) => c.machineId === id)?.nickname ?? null : null);
   const machines: PreviewRow[] = o.capacities.map((m) => {
@@ -87,6 +104,8 @@ export function previewPlacement(o: {
       ? 'offline'
       : refused
         ? refusedWhy(refused)
+        : noSignedRoute(m.machineId)
+        ? NO_SIGNED_PLACEMENT_REASON
         : o.workWeight === 'heavy'
         ? fit.reason
         : lpc === null ? 'load-unknown' : 'fits';
@@ -105,7 +124,7 @@ export function previewPlacement(o: {
       verdict: m.loadVerdict ?? 'unknown',
       headroom: fit.headroom,
       pendingHeavy: pending,
-      eligible: m.online && refused === null && (o.workWeight === 'heavy' ? fit.eligible : true),
+      eligible: m.online && refused === null && !noSignedRoute(m.machineId) && (o.workWeight === 'heavy' ? fit.eligible : true),
       why,
     };
   });
@@ -143,9 +162,19 @@ export function classifySpawnRefusalMessage(msg: string): 'admission-refused' | 
 }
 
 export type ForwardOutcome =
-  | { kind: 'started'; status: number; body: Record<string, unknown> }
-  | { kind: 'refused'; status: number; body: Record<string, unknown>; code: string | null }
+  | ({ kind: 'started'; status: number; body: Record<string, unknown> } & ForwardAuthentication)
+  | ({ kind: 'refused'; status: number; body: Record<string, unknown>; code: string | null } & ForwardAuthentication)
   | { kind: 'unconfirmed'; status: number | null; detail: string };
+
+/**
+ * signed-helper-placement: set only by the signed transport, when the receiver's signed receipt
+ * verifies for this exact request (origin, recipient, request id, payload). Absent = unsigned.
+ */
+export interface ForwardAuthentication {
+  authenticated?: boolean;
+  /** The receiver's admission ledger records this outcome under the request id. */
+  recorded?: boolean;
+}
 
 /**
  * POST the helper spawn to ONE target URL (never a second path for a POST). 2xx →

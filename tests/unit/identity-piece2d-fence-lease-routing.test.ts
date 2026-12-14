@@ -27,7 +27,7 @@ describe('the verb table (§2b)', () => {
     const src = fs.readFileSync(path.join(__dirname, '../../src/core/MeshRpc.ts'), 'utf8');
     const block = src.slice(src.indexOf('export type MeshCommand ='), src.indexOf('\n\n', src.indexOf('export type MeshCommand =')));
     const literal = [...block.matchAll(/type: '([A-Za-z0-9-]+)'/g)].map((m) => m[1]);
-    for (const t of [...literal, 'deliverMessage', 'telegram-origin', 'app-media-pull', 'owner-record-push', 'owner-record-pull']) {
+    for (const t of [...literal, 'deliverMessage', 'telegram-origin', 'app-media-pull', 'owner-record-push', 'owner-record-pull', 'helper-placement']) {
       expect(MESH_VERB_FENCE_CLASS[t as MeshCommand['type']], `missing row for ${t}`).toBeDefined();
     }
     for (const row of Object.values(MESH_VERB_FENCE_CLASS)) expect(row.why.length).toBeGreaterThan(5);

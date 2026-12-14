@@ -187,6 +187,8 @@ import { TopicSpawnBriefStore, formatCarriedBriefBlock, formatInternalNoticeBloc
 import { effectivePending, heavyFit, HEAVY_WORK_FLOOR, PENDING_HEAVY_PER_CORE, peerMemoryReason, selfHeavyJobProfile } from '../core/machineResourceProfile.js';
 import { loadReportSignals } from '../core/machineLoadReport.js';
 import { acceptedHeavy, heavyReservations } from '../core/heavyWorkPlacement.js';
+import { NO_MESH_ADDRESS, signedPlacementReceiveAdvertised } from '../core/signedHelperPlacement.js';
+import { signedPlacementReceiverOnFirstUse } from './signedPlacementBootWiring.js';
 import { CodexResumeMap, type CodexSpawnFence } from '../core/CodexResumeMap.js';
 import { resolveStageBProductionActivation } from '../core/StageBActivationGate.js';
 import { createInboundDeliveryTransferHandler, createInboundDeliveryTransferStep, writeStageCActivationLease } from '../core/CodexLifecycleProductionComposition.js';
@@ -29462,7 +29464,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 // WS1.1 capability advertisement (spec invariant 5): a bounded
                 // fixed-size summary, never an inventory. Reported live each
                 // heartbeat so a queue going dark withdraws the capability.
-                seamlessnessFlags: { ws11DeliverReceive: !!_inboundQueue, ws12DrainReceive: !!_drainRunner, appConversationsPool: _appPoolAdvertised(), memoryPrivacyEnforced: _memoryPrivacyEnforced(), dashboardCreateReceive: _sessionPoolStage() !== 'dark' && !!telegram && !!_topicProfileCtxRef?.spawnForTopic, ws44PoolLinks: !!_poolLink, ws44PoolCache: !!_poolPollCache, ws43JournalLease: JOB_LEASE_POOL_AUTHORITY_READY && resolveDevAgentGate(config.multiMachine?.seamlessness?.ws43JournalLease, config) && (config.multiMachine?.seamlessness?.ws43JournalLeaseDryRun ?? !resolveDevAgentGate(undefined, config)) !== true, stateSyncReceive: selfStateSyncReceive(), pinBudgetPoolWide: _pinShare?.state().enabled ?? false, pinShare: _pinShare ? _pinShare.state().share : null, documentsDecisionRows: true, agentArchiveReader: true, teamLogComputerRows: true, documentsOrigin: (config.tunnel as { type?: string; hostname?: string } | undefined)?.type === 'named' && (config.tunnel as { hostname?: string } | undefined)?.hostname ? `https://${String((config.tunnel as { hostname?: string }).hostname).toLowerCase()}` : null, undatedActionStateOwnerMachineId: config.evolutionActions?.undatedResurfacer?.stateOwnerMachineId?.trim() || null, conversationGraphImportAuthority: true },
+                seamlessnessFlags: { ws11DeliverReceive: !!_inboundQueue, ws12DrainReceive: !!_drainRunner, appConversationsPool: _appPoolAdvertised(), memoryPrivacyEnforced: _memoryPrivacyEnforced(), dashboardCreateReceive: _sessionPoolStage() !== 'dark' && !!telegram && !!_topicProfileCtxRef?.spawnForTopic, ws44PoolLinks: !!_poolLink, ws44PoolCache: !!_poolPollCache, ws43JournalLease: JOB_LEASE_POOL_AUTHORITY_READY && resolveDevAgentGate(config.multiMachine?.seamlessness?.ws43JournalLease, config) && (config.multiMachine?.seamlessness?.ws43JournalLeaseDryRun ?? !resolveDevAgentGate(undefined, config)) !== true, stateSyncReceive: selfStateSyncReceive(), pinBudgetPoolWide: _pinShare?.state().enabled ?? false, pinShare: _pinShare ? _pinShare.state().share : null, documentsDecisionRows: true, agentArchiveReader: true, teamLogComputerRows: true, documentsOrigin: (config.tunnel as { type?: string; hostname?: string } | undefined)?.type === 'named' && (config.tunnel as { hostname?: string } | undefined)?.hostname ? `https://${String((config.tunnel as { hostname?: string }).hostname).toLowerCase()}` : null, undatedActionStateOwnerMachineId: config.evolutionActions?.undatedResurfacer?.stateOwnerMachineId?.trim() || null, conversationGraphImportAuthority: true, signedHelperPlacement: signedPlacementReceiveAdvertised(config as never) },
                 // Machine-coherence advert (machine-coherence-guard §3.2).
                 // Emission is UNCONDITIONAL (M3, normative): it ships live with
                 // the code, regardless of the sentinel's dev-gate/enabled/dryRun
@@ -32325,6 +32327,8 @@ export async function startServer(options: StartOptions): Promise<void> {
         // token, so the signed answer carries exactly what the bearer answer did. A transcript is
         // read directly: the verb serves the agent's own machines, and each answer names the
         // conversations the session served so the machine answering a person applies the audience.
+        // signed-helper-placement: the receive side, built on first use (signedPlacementBootWiring.ts).
+        const _helperPlacement = signedPlacementReceiverOnFirstUse({ config, meshSelfId, meshIdMgr, state });
         let _poolReadServers: { history: ReturnType<typeof createTopicHistoryPoolHandler>; transcript: ReturnType<typeof createSessionTranscriptPullHandler>; subscriptionPool: () => Promise<{ ok: true; pool: unknown } | { ok: false; reason: string }> } | null = null;
         const _servePoolReads = () => {
           if (_poolReadServers) return _poolReadServers;
@@ -32450,6 +32454,8 @@ export async function startServer(options: StartOptions): Promise<void> {
               return setup.advert();
             },
             'capacity-report': () => machinePoolRegistry?.getCapacities() ?? [],
+            // signed-helper-placement: `sender` is the verified envelope sender; the handler is the gate.
+            'helper-placement': (cmd, sender) => _helperPlacement().handle(cmd, sender),
             'session-status': () => {
               const base = machinePoolRegistry?.getCapacity(meshSelfId) ?? { machineId: meshSelfId };
               // COHERENCE-JOURNAL-SPEC §3.4 rule 5: advertise this machine's OWN
@@ -34132,7 +34138,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           // URL or a transport error, which the route reports as that machine's failure.
           _meshSignedRead = (machineId, command, timeoutMs) => {
             const url = peerUrl(machineId);
-            if (!url) return Promise.reject(new Error('no known address for that machine'));
+            if (!url) return Promise.reject(new Error(NO_MESH_ADDRESS));
             return meshClient.send({ machineId, url }, command, 0, { timeoutMs });
           };
           // Pool-scope readers must use the same validated multi-rope resolver as

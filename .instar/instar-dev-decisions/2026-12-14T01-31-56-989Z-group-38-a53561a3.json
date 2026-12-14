@@ -1,0 +1,190 @@
+{
+  "ts": "2026-12-14T01:31:56.989Z",
+  "slug": "group-38-a53561a3",
+  "headCommit": "43d91ecd20ca034c29e9d15ec01318531c57712a",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added",
+    "new capability: new config key added"
+  ],
+  "belowFloor": false,
+  "files": 15,
+  "loc": 1260,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/commands/signedPlacementBootWiring.ts",
+      "src/config/ConfigDefaults.ts",
+      "src/core/MeshRpc.ts",
+      "src/core/agentSessionPlacement.ts",
+      "src/core/devGatedFeatures.ts",
+      "src/core/heavyWorkPlacement.ts",
+      "src/core/meshVerbFenceClass.ts",
+      "src/core/signedHelperPlacement.ts",
+      "src/core/types.ts",
+      "src/data/awareness/local-verify-named-flake-retry.md",
+      "src/data/awareness/signed-helper-placement.md",
+      "src/data/feature-ladders.json",
+      "src/localVerify/verifierVersion.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 1224,
+    "deletedLines": 36
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "carried from the member records."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Group 38 tree: three separately reviewed changes on a53561a3, each retaining its own record and review.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-14T01-05-12-000Z-group-38-a53561a3-d4a06bfe.json",
+      "hash": "ee2b0c1cf64b4a05c47460c59742d2997abdf74b",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-38-a53561a3.md",
+      "hash": "a3f46bad777f02b9f3bb1b9c3f2c2120fb9cd8bc",
+      "stagedHash": "a3f46bad777f02b9f3bb1b9c3f2c2120fb9cd8bc"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 22
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 50
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 754
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 8,
+        "deleted": 2,
+        "baseBlob": "6d096d46875a239ddc5d96461ca0e6d3a782d6bf",
+        "stagedBlob": "d35c1804778f154bddfc2990744436708618c33f"
+      },
+      {
+        "path": "src/commands/signedPlacementBootWiring.ts",
+        "added": 72,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "d0445a65e49352b1ba9ab0186caa92ba581af455"
+      },
+      {
+        "path": "src/config/ConfigDefaults.ts",
+        "added": 16,
+        "deleted": 0,
+        "baseBlob": "421e08255c042b3c0e6fd76abc0f4efc8492d862",
+        "stagedBlob": "5d3c61197eb1dc306522a11ca9c7ee9070befc07"
+      },
+      {
+        "path": "src/core/MeshRpc.ts",
+        "added": 17,
+        "deleted": 0,
+        "baseBlob": "8ec2dceacca5950d4ce71923870b4e942f26a4bd",
+        "stagedBlob": "121445584fb819fb0f82fde1912421ae48760870"
+      },
+      {
+        "path": "src/core/agentSessionPlacement.ts",
+        "added": 184,
+        "deleted": 21,
+        "baseBlob": "6891111d30fa13476bba24bc6123e3a079f2c1b9",
+        "stagedBlob": "f6867baf740e53a56bc8c04fe4f80e3bcc4926b0"
+      },
+      {
+        "path": "src/core/devGatedFeatures.ts",
+        "added": 12,
+        "deleted": 0,
+        "baseBlob": "0b26d8f4c57e2d4921d65bfe65fc45f7eda24c4f",
+        "stagedBlob": "6ff7ee3d0b6f0abcfd6a0e61ca1f96416bba384c"
+      },
+      {
+        "path": "src/core/heavyWorkPlacement.ts",
+        "added": 34,
+        "deleted": 5,
+        "baseBlob": "4963fb2fd960d7b7aa3f546ffec99fc84c6495f0",
+        "stagedBlob": "7e4e98ed8fde38d445532b8e2421013689acc800"
+      },
+      {
+        "path": "src/core/meshVerbFenceClass.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "6076a73301fe466addf5efc2b1aa0f18eebaa8e1",
+        "stagedBlob": "4751b44122fe913883c651591f718e0c6d76e5e7"
+      },
+      {
+        "path": "src/core/signedHelperPlacement.ts",
+        "added": 761,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "ec90e8f4e49949d525d27849e7fa5f73993b2e70"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "a8822993c63717e6556520045a53a817d8d4490e",
+        "stagedBlob": "da9e27e1abf6fdf6b0c4eed966e290d2ea73c1e7"
+      },
+      {
+        "path": "src/data/awareness/local-verify-named-flake-retry.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "0e8b6ac3313b8a0c86030927ed52d8e67822ab8b",
+        "stagedBlob": "ab544b8639ca66880fc15b45f4bdc0f22bc095ef"
+      },
+      {
+        "path": "src/data/awareness/signed-helper-placement.md",
+        "added": 14,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "b1a413075df385e5fcfe0fa2b1633961b6ee180a"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "6c978deb1d3286145c8b36eaa00283bdff4b3426",
+        "stagedBlob": "98b8f3309793e0ce254157ab954b6c22aa0353e1"
+      },
+      {
+        "path": "src/localVerify/verifierVersion.ts",
+        "added": 7,
+        "deleted": 1,
+        "baseBlob": "de77d4b2fa2272a0305294774dd46e1fa53b59a8",
+        "stagedBlob": "5052dedec1fc0980c23dae4a6944ec30ba0146a6"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 93,
+        "deleted": 6,
+        "baseBlob": "801dfccf3feb9fcb4a71ead1277784cc0cb1a3b9",
+        "stagedBlob": "0dec93252967c81ee8f5034c0af23db1db9e3f06"
+      }
+    ]
+  }
+}

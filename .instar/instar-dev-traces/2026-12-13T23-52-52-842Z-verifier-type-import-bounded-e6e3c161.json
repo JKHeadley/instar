@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "slug": "verifier-type-import-bounded",
+  "sessionId": "1f5c67b9-9627-4871-bc37-9be7b786df0a",
+  "timestamp": "2026-12-13T23:52:52.842Z",
+  "artifactPath": "upgrades/side-effects/verifier-type-import-bounded.md",
+  "artifactSha256": "e734597b12267683fc01e3241c8e732916294a78bb10ad19f692d284952b99e7",
+  "coveredFiles": [
+    "src/localVerify/verifierVersion.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One pattern in the verifier-version import walk is bounded to real type-only forms so a type alias cannot hide the next real import; same verifier graph today (92 files); one-time version change on install, batched with another verifier change; one revert.",
+  "eli16Path": "docs/specs/verifier-type-import-bounded.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/verifier-type-import-bounded.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

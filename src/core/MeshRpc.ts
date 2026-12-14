@@ -176,6 +176,12 @@ export type MeshCommand =
       consentToken: import('./FencedLease.js').HandbackConsentToken;
       expiresAt: string;
     }
+  // signed-helper-placement: start one topicless helper on the recipient. The origin is the VERIFIED
+  // envelope sender (never a field); `requestId` is scoped to (origin, recipient) and bound to the
+  // normalized fields on the receiver's durable row, so an exact duplicate answers the recorded
+  // outcome and reuse with other fields is refused. The handler runs this machine's ordinary
+  // admission and never re-forwards. An older peer answers `claim-unauthorized` (nothing starts).
+  | import('./signedHelperPlacement.js').HelperPlacementCommand
   | { type: 'capacity-report' }
   // identity-security piece 2b §6: keep the owner record in step. The receiver judges every entry itself
   // with the 2a evaluator, so the command carries no authority of its own.
@@ -766,6 +772,17 @@ export function checkCommandRBAC(command: MeshCommand, sender: MachineId, deps: 
     // S11 §8: the asker is the receiving machine, never the router. The holder's handler answers only while it holds
     // the lease and signs its answer; the asker verifies that signature against its freshly pulled lease (case 129).
     case 'purposeBriefCurrent':
+      return { ok: true, reason: 'ok' };
+    case 'helper-placement':
+      // signed-helper-placement: deliberately its OWN case. Any registered ACTIVE peer of this agent
+      // may ASK (verifyEnvelope proved signature, recipient binding, nonce and freshness; the fence
+      // class `work` keeps the verb from being SENT TO a below-minimum-build machine, and does not
+      // stop such a machine from asking). RBAC adds no role
+      // check, stated so no reviewer assumes one: the HANDLER is the gate. It refuses while the
+      // receiving switch is off and for any verified origin or work weight this machine has not
+      // listed, binds the request id to the verified sender and the normalized fields, and
+      // runs this machine's own admission (validation, rate limit, caps, resource and framework
+      // checks). A capability advert selects transport only and grants nothing here.
       return { ok: true, reason: 'ok' };
     case 'commitment-mutate':
     // order-write: same posture as commitment-mutate; the order store re-validates every write.
