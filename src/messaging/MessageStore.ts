@@ -41,6 +41,16 @@ import { isSafeFileId, MAX_FILE_ID_BYTES } from '../core/safeFileId.js';
 const DIRS = ['store', 'index', 'dead-letter', 'pending', 'threads', 'threads/archive', 'drop', 'outbound'];
 
 const MESSAGE_SCAN_BATCH = 16;
+/** Stat calls are cheap, so a limited inbox read times files in larger batches. */
+const INBOX_STAT_BATCH = 256;
+/** How far a sender's clock may run ahead of a file's write time (60 min). */
+const INBOX_CLOCK_SKEW_MS = 60 * 60 * 1000;
+
+/** A message's createdAt in ms; a date that does not parse ranks oldest (0). */
+function createdAtMs(e: MessageEnvelope): number {
+  const t = new Date(e.message.createdAt).getTime();
+  return Number.isFinite(t) ? t : 0;
+}
 
 interface CachedRetryEntry {
   revision: string;
@@ -273,7 +283,16 @@ export class MessageStore implements IMessageStore {
   }
 
   async queryInbox(agentName: string, filter?: MessageFilter): Promise<MessageEnvelope[]> {
-    const envelopes = await this.readInboxEnvelopes();
+    // A limited query reads the store newest file first and stops once no
+    // unread file can still rank in the page; an unlimited one reads it all.
+    // Only a plain positive limit and non-negative offset are bounded; anything
+    // else (a negative value slices from the end) reads the whole store as before.
+    const limit = filter?.limit, offset = filter?.offset ?? 0;
+    const wanted = Number.isInteger(limit) && (limit as number) > 0 && Number.isInteger(offset) && offset >= 0
+      ? offset + (limit as number) : 0;
+    const envelopes = wanted > 0
+      ? await this.readNewestInboxEnvelopes(e => this.matchesInbox(e, agentName, filter), wanted)
+      : await this.readInboxEnvelopes();
 
     let results = envelopes.filter(e => {
       // Match messages addressed to this agent (or broadcast)
@@ -298,9 +317,11 @@ export class MessageStore implements IMessageStore {
       results = results.filter(e => e.message.threadId === filter.threadId);
     }
 
-    // Sort by creation time (newest first)
+    // Sort by creation time (newest first); an unreadable date ranks oldest and
+    // equal times fall back to the message id, so the order never depends on
+    // the order files were read in.
     results.sort((a, b) =>
-      new Date(b.message.createdAt).getTime() - new Date(a.message.createdAt).getTime(),
+      createdAtMs(b) - createdAtMs(a) || (a.message.id < b.message.id ? -1 : a.message.id > b.message.id ? 1 : 0),
     );
 
     // Apply pagination
@@ -737,6 +758,100 @@ export class MessageStore implements IMessageStore {
     return { active, resolved, stale };
   }
 
+  /** The same tests queryInbox applies, as one predicate for the bounded scan. */
+  private matchesInbox(e: MessageEnvelope, agentName: string, filter?: MessageFilter): boolean {
+    const toAgent = e.message?.to?.agent;
+    if (toAgent !== agentName && toAgent !== '*') return false;
+    if (filter?.type && e.message.type !== filter.type) return false;
+    if (filter?.priority && e.message.priority !== filter.priority) return false;
+    if (filter?.unread && e.delivery?.phase === 'read') return false;
+    if (filter?.fromAgent && e.message.from?.agent !== filter.fromAgent) return false;
+    if (filter?.threadId && e.message.threadId !== filter.threadId) return false;
+    return true;
+  }
+
+  /**
+   * Read only as much of the store as a page of `wanted` newest matches needs.
+   *
+   * Files are read newest modification time first. A file is written when its
+   * message is created and rewritten on each delivery update, so its time is
+   * never earlier than the message's createdAt (allowing INBOX_CLOCK_SKEW_MS
+   * for a sender's clock). Once `wanted` matches are held and the oldest of
+   * them is newer than the next unread file's time plus that allowance, no
+   * unread file can rank in the page, so the scan stops. The page is the same
+   * one a full read gives; only the number of files read changes. One known
+   * difference: a message whose sender's clock ran more than the allowance
+   * ahead shows on an unlimited query but can be left off a limited one once
+   * an hour of newer files exists. An unreadable createdAt ranks oldest, as in
+   * the full read's sort.
+   */
+  private async readNewestInboxEnvelopes(
+    match: (e: MessageEnvelope) => boolean,
+    wanted: number,
+  ): Promise<MessageEnvelope[]> {
+    const storeDir = path.join(this.basePath, 'store');
+    let files: string[];
+    try {
+      files = await fs.promises.readdir(storeDir);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        this.lastInboxSkipCount = 0;
+        return [];
+      }
+      throw error;
+    }
+
+    const names = files.filter(file => file.endsWith('.json'));
+    const timed: Array<{ name: string; mtimeMs: number }> = [];
+    for (let offset = 0; offset < names.length; offset += INBOX_STAT_BATCH) {
+      const batch = names.slice(offset, offset + INBOX_STAT_BATCH);
+      const stats = await Promise.all(batch.map(async name => {
+        try {
+          return { name, mtimeMs: (await fs.promises.stat(path.join(storeDir, name))).mtimeMs };
+        } catch { // @silent-fallback-ok: a file removed between list and stat is no longer in the store
+          return null;
+        }
+      }));
+      for (const s of stats) if (s) timed.push(s);
+    }
+    timed.sort((a, b) => b.mtimeMs - a.mtimeMs);
+
+    const matches: MessageEnvelope[] = [];
+    let skippedEnvelopes = 0;
+    for (let offset = 0; offset < timed.length; offset += MESSAGE_SCAN_BATCH) {
+      const batch = timed.slice(offset, offset + MESSAGE_SCAN_BATCH);
+      const results = await Promise.all(batch.map(async ({ name }) => {
+        try {
+          const data = await fs.promises.readFile(path.join(storeDir, name), 'utf8');
+          return JSON.parse(data) as MessageEnvelope;
+        } catch { // @silent-fallback-ok: counted here and reported as one count-only warning below
+          skippedEnvelopes++;
+          return null;
+        }
+      }));
+      for (const envelope of results) {
+        if (envelope && match(envelope)) matches.push(envelope);
+      }
+      const next = timed[offset + MESSAGE_SCAN_BATCH];
+      if (!next || matches.length < wanted) continue;
+      const created = matches.map(createdAtMs).sort((a, b) => b - a);
+      if (created[wanted - 1] > next.mtimeMs + INBOX_CLOCK_SKEW_MS) break;
+    }
+    this.noteInboxSkips(skippedEnvelopes);
+    return matches;
+  }
+
+  private noteInboxSkips(skippedEnvelopes: number): void {
+    const previousInboxSkipCount = this.lastInboxSkipCount;
+    this.lastInboxSkipCount = skippedEnvelopes;
+    // A persistent unreadable file should not trigger synchronous diagnostics
+    // on every inbox poll. Report the onset of a degraded scan and count changes.
+    if (skippedEnvelopes > 0 && skippedEnvelopes !== previousInboxSkipCount) {
+      // The legacy degradation reporter performs synchronous disk I/O.
+      console.warn(`[MessageStore] Skipped ${skippedEnvelopes} inbox envelope file(s) that could not be read or parsed`);
+    }
+  }
+
   private async readInboxEnvelopes(): Promise<MessageEnvelope[]> {
     const storeDir = path.join(this.basePath, 'store');
     let files: string[];
@@ -768,14 +883,7 @@ export class MessageStore implements IMessageStore {
         if (envelope) envelopes.push(envelope);
       }
     }
-    const previousInboxSkipCount = this.lastInboxSkipCount;
-    this.lastInboxSkipCount = skippedEnvelopes;
-    // A persistent unreadable file should not trigger synchronous diagnostics
-    // on every inbox poll. Report the onset of a degraded scan and count changes.
-    if (skippedEnvelopes > 0 && skippedEnvelopes !== previousInboxSkipCount) {
-      // The legacy degradation reporter performs synchronous disk I/O.
-      console.warn(`[MessageStore] Skipped ${skippedEnvelopes} inbox envelope file(s) that could not be read or parsed`);
-    }
+    this.noteInboxSkips(skippedEnvelopes);
     return envelopes;
   }
 

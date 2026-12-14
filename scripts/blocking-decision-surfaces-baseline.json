@@ -246,8 +246,8 @@
     },
     {
       "path": "src/templates/scripts/instar-shadow-restore.mjs",
-      "sha256": "ead0cc7d2131691a87689d2f002714965794827e9057ab2a570570c27bf70513",
-      "reason": "Declared 2026-12-08 (watchdog-heal-keeps-version, CMT-3132): a standard-library helper the watchdog, boot wrappers and lifeline preflight call to restore a missing shadow install at its recorded version. Its exit 3 refuses only that internal restore (an unrecorded or invalid version, a busy lock, a registry refusal), changing nothing; it gates no user, session, tool or message. Covered by tests/unit/shadow-restore-helper.test.ts and tests/integration/watchdog-heal-keeps-version.test.ts."
+      "sha256": "74fdde9aa1a9bd3e67f08592dd400461bfffcc51f9c73a757bbbe150b5e310b4",
+      "reason": "Declared 2026-12-08 (watchdog-heal-keeps-version, CMT-3132): a standard-library helper the watchdog, boot wrappers and lifeline preflight call to restore a missing shadow install at its recorded version. Its exit 3 refuses only that internal restore (an unrecorded or invalid version, a busy lock, a registry refusal), changing nothing; it gates no user, session, tool or message. Covered by tests/unit/shadow-restore-helper.test.ts and tests/integration/watchdog-heal-keeps-version.test.ts. Re-reviewed 2026-12-14 (shadow-restore-single-takeover): only one contender at a time may take over a dead lock (an exclusive takeover folder); a contender that finds it held yields with the same exit 3 busy-lock refusal. It still gates only that internal restore."
     }
   ]
 }

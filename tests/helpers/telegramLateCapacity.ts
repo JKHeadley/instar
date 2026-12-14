@@ -11,10 +11,12 @@ const privateKey = generateKeyPairSync('ed25519').privateKey.export({ type: 'pkc
 
 /** Real runtime, durable worker and owner authority; only the remote Bot API is
  * a fixture. Callers own runtime.close and restoring the fetch stub/spies. */
-export async function lateCapacityHarness(workerUrl: URL) {
+export async function lateCapacityHarness(workerUrl: URL, retryClock?: SharedArrayBuffer) {
   const stateDir = temporaryState(), token = `123:${randomUUID()}`;
   let lifecycle: OriginSessionLifecycle | undefined;
-  const runtime = await TelegramOriginRuntime.open({ storage: { stateDir, agentId: 'echo', requestTimeoutMs: SLOW_DISK_STORE_REQUEST_TIMEOUT_MS }, workerUrl,
+  const storage = { stateDir, agentId: 'echo', requestTimeoutMs: SLOW_DISK_STORE_REQUEST_TIMEOUT_MS,
+    ...(retryClock ? { retryClock } : {}) };
+  const runtime = await TelegramOriginRuntime.open({ storage, workerUrl,
     identity: { agentId: 'echo', agentName: 'Echo', originMachineId: 'studio', originMachineName: 'Studio' },
     signingKey: { privateKey, keyId: 'studio-1', keyEpoch: 1 },
     bot: { token, accountId: '123', chatId: '-100123' },

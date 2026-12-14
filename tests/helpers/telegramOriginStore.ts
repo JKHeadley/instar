@@ -36,9 +36,10 @@ export const temporaryState = (): string => fs.mkdtempSync(path.join(os.tmpdir()
 // workers in the writable, ignored test cache under the repo: native imports
 // (such as better-sqlite3) still need to resolve from this repo's node_modules.
 const workerOutput = (name: string): string => path.resolve('.vitest/telegram-origin-tests', randomUUID(), name);
-export async function compileOriginWorker(): Promise<URL> {
+export async function compileOriginWorker(mode?: 'retry-clock'): Promise<URL> {
   const output = workerOutput('OriginStore.worker.mjs');
-  await build({ entryPoints: [path.resolve('src/messaging/telegram-origin/OriginStore.worker.ts')], outfile: output, bundle: true, platform: 'node', format: 'esm', packages: 'external', logLevel: 'silent' });
+  const entry = mode === 'retry-clock' ? 'tests/helpers/clockedOriginWorker.ts' : 'src/messaging/telegram-origin/OriginStore.worker.ts';
+  await build({ entryPoints: [path.resolve(entry)], outfile: output, bundle: true, platform: 'node', format: 'esm', packages: 'external', logLevel: 'silent' });
   return pathToFileURL(output);
 }
 /** The real worker behind a test-only fault-injection wrapper (see stallableOriginWorker.ts). */

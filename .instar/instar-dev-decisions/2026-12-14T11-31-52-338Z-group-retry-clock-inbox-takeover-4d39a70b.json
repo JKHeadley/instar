@@ -1,0 +1,91 @@
+{
+  "ts": "2026-12-14T11:31:52.338Z",
+  "slug": "group-retry-clock-inbox-takeover-4d39a70b",
+  "headCommit": "4d39a70bd44086aae7d059b574cd1b31a1ca9941",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 194,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/blocking-decision-surfaces-baseline.json",
+      "src/messaging/MessageStore.ts",
+      "src/templates/scripts/instar-shadow-restore.mjs"
+    ],
+    "addedLines": 169,
+    "deletedLines": 25
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "the inbox read only stops earlier; the restore helper restores once per agent under its lock and this change only narrows lock takeover; the test clock runs in tests only."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Three reviewed changes on 4d39a70b that share no path, each retaining its own record and review.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-14T11-28-59-000Z-group-retry-clock-inbox-takeover-4d39a70b-5b5290a0.json",
+      "hash": "80bf94fa83d542be7990a802d0c4d8cd4c9ccfc6",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-retry-clock-inbox-takeover-4d39a70b.md",
+      "hash": "07ee612fb83563ac97f3f9e5a660e3f1c1d93604",
+      "stagedHash": "07ee612fb83563ac97f3f9e5a660e3f1c1d93604"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 90
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 84
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 274
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/blocking-decision-surfaces-baseline.json",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "a55a216e3d8bc21d88f6453ae3f46f4ae8eb4019",
+        "stagedBlob": "efdbe4e73acd2ad4d5617c5addd7ee33ae4465bc"
+      },
+      {
+        "path": "src/messaging/MessageStore.ts",
+        "added": 118,
+        "deleted": 10,
+        "baseBlob": "21ed1da68cfb2f204da2445da2b7a9dc6d31a615",
+        "stagedBlob": "c39c59bb8fcbe8c033f1685c1f45392083842a3c"
+      },
+      {
+        "path": "src/templates/scripts/instar-shadow-restore.mjs",
+        "added": 49,
+        "deleted": 13,
+        "baseBlob": "ad3d4fda1c6d309ca02fae7903845d9f44554a30",
+        "stagedBlob": "bff6b61b5f322f78f25f32cac09ef8dcc934ec3d"
+      }
+    ]
+  }
+}

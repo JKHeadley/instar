@@ -264,6 +264,32 @@ describe('shadow-restore helper: restores the recorded version or refuses', () =
     expect(fs.existsSync(`${shadow()}.restore.lock`)).toBe(false);
   }, 30_000);
 
+  it('a dead lock while another run is mid-takeover: this run yields and installs nothing', () => {
+    fakeInstall(shadow(), '1.3.2300', { noCli: true });
+    fs.writeFileSync(`${shadow()}.restore.lock`, `99999999 2026-12-08T00:00:00Z\n`);
+    fs.mkdirSync(`${shadow()}.restore.lock.takeover`);
+    const r = run();
+    expect(r.code).toBe(3);
+    expect(r.out).toMatch(/another restore of this install is running/);
+    expect(npmCalls()).toHaveLength(0);
+    expect(fs.existsSync(`${shadow()}.restore.lock.takeover`)).toBe(true);
+  });
+
+  it('a takeover folder left by a run killed mid-takeover is cleared, and the dead lock is taken over', () => {
+    fakeInstall(shadow(), '1.3.2300', { noCli: true });
+    fs.writeFileSync(`${shadow()}.restore.lock`, `99999999 2026-12-08T00:00:00Z\n`);
+    const takeover = `${shadow()}.restore.lock.takeover`;
+    fs.mkdirSync(takeover);
+    const t = new Date(Date.now() - 2 * 60 * 1000);
+    fs.utimesSync(takeover, t, t);
+    const r = run();
+    expect(r.code).toBe(0);
+    expect(npmCalls().filter((a) => a[0] === 'install')).toHaveLength(1);
+    expect(hasCli()).toBe(true);
+    expect(fs.existsSync(takeover)).toBe(false);
+    expect(fs.existsSync(`${shadow()}.restore.lock`)).toBe(false);
+  });
+
   it('--local-only (the lifeline preflight) never uses the registry', () => {
     fakeInstall(shadow(), '1.3.2300', { noCli: true });
     const r = run('--local-only');
