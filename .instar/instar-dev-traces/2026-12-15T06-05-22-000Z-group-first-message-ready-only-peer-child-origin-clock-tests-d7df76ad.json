@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-first-message-ready-only-peer-child-origin-clock-tests",
+  "sessionId": "7a4d8ecb-d222-4638-87a6-a24ea896db53",
+  "timestamp": "2026-12-15T06:05:22.000Z",
+  "artifactPath": "upgrades/side-effects/group-first-message-ready-only-peer-child-origin-clock-tests.md",
+  "sideEffectsPath": "upgrades/side-effects/group-first-message-ready-only-peer-child-origin-clock-tests.md",
+  "artifactSha256": "4c51de38644954d8453646a63f6c4650df8d8768a9350eea97d5660a319b14a9",
+  "coveredFiles": [
+    "src/core/SessionManager.ts",
+    "src/core/claudeReadinessProbe.ts",
+    "src/data/awareness/local-verify-routine-main-dispatch.md",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/routineMainDispatch.ts",
+    "tests/e2e/codex-session-lifecycle-reliability.test.ts",
+    "tests/e2e/local-verify-stacked-start-lifecycle.test.ts",
+    "tests/integration/local-verify-stacked-start.test.ts",
+    "tests/integration/threadline/single-store-cmt497.test.ts",
+    "tests/unit/drop-pickup.test.ts",
+    "tests/unit/inject-refuses-menu-pane.test.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts",
+    "tests/unit/resume-follows-account-dead-pane.test.ts",
+    "tests/unit/session-manager-pending-inject-wiring.test.ts",
+    "tests/unit/telegram-origin/origin-stage-deadlines.test.ts",
+    "tests/unit/test-fixed-wait-ratchet.baseline.json"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Four reviewed changes, each retaining its own record and review: one dark capability, two corrections and one test-only change; the first-message check is part of the session-stall fix and leads; no two members share a source file.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no unbounded loop: the first-message check reads the pane every half second for at most three seconds and then refuses."
+  }
+}

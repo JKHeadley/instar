@@ -5,4 +5,6 @@ To give the coordinator a short chance to take a screened group before routine m
 
 Set optional `preferredPeerMachineId` to give a configured faster peer up to two seconds to take an ordinary ready change. A group nominated for the coordinator using `groupPr` is exempt from this preference. If the peer is busy or the short offer expires, ordinary local dispatch can resume.
 
-When the policy is enabled and a peer is running a change, use stacked admission against that exact run to start its dependent on the Studio. Peer changes wait while a Studio change runs, and independent changes wait in the queue. This protects both runs from a merge changing their tested base.
+When the policy is enabled and a peer is running a change, use stacked admission against that exact run to start its dependent on the Studio. Independent changes wait in the queue. By default, peer changes also wait while a Studio change runs.
+
+To let one dependent run on the preferred peer while its parent runs on the Studio, keep this policy enabled, configure `preferredPeerMachineId` and set `allowPeerStackOnLocal` to true before stacked admission. Group publication must support stacked review first. The result remains provisional until the parent lands and the verifier confirms the tested tree. To stop new overlaps in this direction, set only `allowPeerStackOnLocal` to false. Disabling the whole policy restores the legacy scheduler.

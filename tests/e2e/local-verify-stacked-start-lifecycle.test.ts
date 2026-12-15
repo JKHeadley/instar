@@ -14,7 +14,7 @@ import type { LocalVerifyServiceSeams } from '../../src/localVerify/LocalVerifyS
 import { projectLocal } from '../../src/localVerify/statusProjection.js';
 import { validateRecord, type LocalVerifyRecord } from '../../src/localVerify/record.js';
 import { createRoutes, type RouteContext } from '../../src/server/routes.js';
-import { buildLocalVerifyService, wireLocalVerifyPeers } from '../../src/localVerify/localVerifyWiring.js';
+import { buildLocalVerifyService, wireLocalVerifyPeers, wireLocalVerifySwitches } from '../../src/localVerify/localVerifyWiring.js';
 import { authMiddleware } from '../../src/server/middleware.js';
 import type { LocalVerifyService } from '../../src/localVerify/LocalVerifyService.js';
 
@@ -81,7 +81,7 @@ const originalMain = 'a'.repeat(40), landedMain = 'b'.repeat(40);
 const baseHead = 'c'.repeat(40), depHead = 'd'.repeat(40);
 const baseTree = 'e'.repeat(40), unionTree = 'f'.repeat(40);
 
-async function fixture() {
+async function fixture(localParent = false) {
   const coordinator = sourceCheckout(), peerHome = sourceCheckout();
   const services: LocalVerifyService[] = [];
   const completed: LocalVerifyRecord[] = [];
@@ -158,6 +158,10 @@ async function fixture() {
   const peerUrl = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
   function coordinatorService() {
     const svc = build(coordinator, 'm_coord');
+    if (localParent) wireLocalVerifySwitches(svc, { get: <T,>(key: string, fallback: T) =>
+      key === 'monitoring.localVerify.routineMainDispatch'
+        ? { enabled: true, groupPr: basePr, preferredPeerMachineId: 'm_peer', allowPeerStackOnLocal: true } as T
+        : fallback });
     wireLocalVerifyPeers(svc, { liveConfig: { get: <T,>(key: string, fallback: T) =>
       key === 'monitoring.localVerify.peers' ? [{ machineId: 'm_peer', url: peerUrl }] as T : fallback },
       authToken: 'fixture-only', agentId: 'echo', stateDir: coordinator.stateDir, lease });
@@ -192,6 +196,26 @@ async function fixture() {
     expect([...execIndex.values()].some(record => record.headSha === depHead)).toBe(false);
   }
   return { post, proof, children, completed, until, credit, hidden,
+    async runLocalParentPair() {
+      coordBusy = false;
+      svc.noteMainHead(originalMain, false);
+      await svc.tick();
+      expect((await post({ pr: basePr })).body.ok).toBe(true);
+      await until(() => children.some(child => child.pr === basePr && child.machineId === 'm_coord'));
+      expect((await post({ pr: depPr, stackOnPr: basePr })).body.ok).toBe(true);
+      await until(() => children.some(child => child.pr === depPr && child.machineId === 'm_peer'));
+      const child = children.find(candidate => candidate.pr === depPr)!;
+      expect(child.baseSha).toBe(baseHead);
+      const attempt = svc.snapshot().peers.reserved.find(entry => entry.pr === depPr)!.attemptId;
+      child.finish();
+      await until(() => peer.peerResult(attempt).state === 'done');
+      clock += PEER_LIMITS.pollMs + 1;
+      await until(() => svc.stackedInfo().some(item => item.pr === depPr && item.provisional));
+      hidden();
+      children.find(candidate => candidate.pr === basePr)!.finish();
+      await until(() => svc.getRecord(basePr, baseHead, 'main')?.outcome === 'success');
+      hidden();
+    },
     async start() {
       await svc.tick();
       expect((await post({ pr: basePr })).body).toMatchObject({ ok: true, status: 'queued' });
@@ -229,6 +253,18 @@ async function fixture() {
 }
 
 describe('stacked verification through the production startup and HTTP routes', () => {
+  it('holds a preferred peer child until its local parent lands with exact tree proof', async () => {
+    const f = await fixture(true);
+    try {
+      await f.runLocalParentPair();
+      f.land();
+      await f.until(() => f.credit() === 'success');
+      expect(f.proof.merged).toHaveBeenCalledWith(basePr, landedMain, baseHead);
+      expect(f.completed.filter(r => r.pr === depPr)).toHaveLength(1);
+      expect(f.children.filter(c => c.pr === depPr)).toHaveLength(1);
+    } finally { f.stop(); }
+  });
+
   it('rejects self-dependency, caller-chosen base and a third PR stacked on the dependent', async () => {
     const f = await fixture();
     try {

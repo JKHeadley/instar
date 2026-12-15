@@ -20,6 +20,12 @@ import { pickupDroppedMessages } from '../../src/messaging/DropPickup.js';
 import { generateAgentToken, computeDropHmac } from '../../src/messaging/AgentTokenManager.js';
 import type { MessageEnvelope } from '../../src/messaging/types.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { useHermeticHome } from '../setup/hermetic-home.js';
+
+// The drop folder and agent tokens live under ~/.instar with fixed agent names. A private HOME
+// keeps this file off the operator's real home, and keeps two verify runs on one machine from
+// reading or overwriting each other's drops and tokens.
+useHermeticHome();
 
 function createTempDir(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'instar-drop-test-'));

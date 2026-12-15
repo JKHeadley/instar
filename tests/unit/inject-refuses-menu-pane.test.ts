@@ -18,17 +18,25 @@
  * So the timeout branch consults `classifyPaneState` — which exists precisely
  * for callers whose not-ready branch is destructive — and refuses. The message
  * is retained as a durable pending inject rather than dropped.
+ *
+ * 2026-12-14: the timeout branch now types only on a fresh POSITIVE ready reading,
+ * and the ready path reads the pane again after its settle wait and refuses a menu
+ * or a dialog-shaped screen (see the cases below).
  */
 
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi, onTestFinished } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { DegradationReporter } from '../../src/monitoring/DegradationReporter.js';
+import { tailHasPromptEvidence, tailShowsComposerWithText } from '../../src/core/claudeReadinessProbe.js';
 
 const mockTmuxSessions = new Set<string>();
 /** What capture-pane returns for a live session — set per test. */
 let paneContent = '';
+/** When non-empty, capture-pane returns these frames in order (the last one repeats). */
+let paneFrames: string[] = [];
 /** Every send-keys invocation, so "did we type into the menu?" is observable. */
 const sendKeysInvocations: string[][] = [];
 
@@ -42,7 +50,10 @@ vi.mock('node:child_process', () => {
     }
     if (args[0] === 'capture-pane') {
       const target = args[args.indexOf('-t') + 1]?.replace(/^=/, '').replace(/:$/, '');
-      return mockTmuxSessions.has(target!) ? paneContent : '';
+      if (!mockTmuxSessions.has(target!)) return '';
+      if (paneFrames.length > 1) return paneFrames.shift()!;
+      if (paneFrames.length === 1) return paneFrames[0];
+      return paneContent;
     }
     if (args[0] === 'send-keys') {
       sendKeysInvocations.push([...args]);
@@ -80,6 +91,36 @@ const CODEX_UPDATE_MENU = [
   '  Press enter to continue',
 ].join('\n');
 
+/** A choice screen no recogniser knows: unnumbered rows, the prompt glyph on the focused row. */
+const UNKNOWN_DIALOG = [
+  '  Something new needs an answer',
+  '  ❯ Quit',
+  '    Keep going',
+  '  Enter to confirm · Esc to cancel',
+].join('\n');
+
+/** The same choice screen with NO footer: only the glyph on the focused row (Identity 41ee1012). */
+const FOOTERLESS_DIALOG = [
+  '  Something new needs an answer',
+  '  ❯ Quit',
+  '    Keep going',
+].join('\n');
+
+/** The input box holding a pasted multi-line message, with no footer drawn. */
+const COMPOSER_WITH_PASTE = [
+  '╭──────────────────────────────────╮',
+  '│ ❯ [Pasted text #1 +1 lines]      │',
+  '╰──────────────────────────────────╯',
+].join('\n');
+
+/** The ready prompt. */
+const READY_PROMPT = [
+  '╭───────────────────╮',
+  '│ ❯                 │',
+  '╰───────────────────╯',
+  '  ? for shortcuts',
+].join('\n');
+
 /** A pane that is genuinely just still painting — no menu, no prompt. */
 const STILL_BOOTING = [
   '  Loading configuration…',
@@ -106,6 +147,7 @@ describe('handleReadyAndInject: the timeout branch refuses a MENU pane', () => {
       tmuxPath: '/usr/bin/tmux',
       claudePath: '/usr/local/bin/claude',
       projectDir: path.basename(tmpDir),
+      projectName: 'inject-refuses-test',
       maxSessions: 3,
       protectedSessions: [],
       completionPatterns: [],
@@ -115,6 +157,7 @@ describe('handleReadyAndInject: the timeout branch refuses a MENU pane', () => {
     mockTmuxSessions.clear();
     mockTmuxSessions.add(TMUX);
     sendKeysInvocations.length = 0;
+    paneFrames = [];
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
   });
 
@@ -134,12 +177,232 @@ describe('handleReadyAndInject: the timeout branch refuses a MENU pane', () => {
     expect(sendKeysInvocations).toHaveLength(0);
   });
 
-  it('STILL blind-injects a merely-unrecognised pane — the fallback is not disabled', async () => {
-    // Guard against over-correction: the timeout branch exists for genuine
-    // prompt-detection false negatives, and must keep working for them.
+  // 2026-12-14 (safeguard: never press Enter on an unexpected screen). This branch used
+  // to type into any live pane that was not a recognised menu, to cover prompt-detection
+  // false negatives. On a resumed session under another login that Enter landed on the
+  // account-owner dialog's focused "Exit Claude Code" and the session quit, over and
+  // over. Now the first message is typed after a timeout only on a fresh positive ready
+  // reading; the named cost is that a prompt the probe fails to recognise waits for
+  // re-delivery instead of a blind type.
+  it('does NOT type into a merely-unrecognised pane after the readiness timeout', async () => {
     paneContent = STILL_BOOTING;
-    await injectAfterReadinessWait();
+    await expect(injectAfterReadinessWait())
+      .rejects.toThrow('the pane is not the ready prompt after the readiness timeout');
+    expect(sendKeysInvocations).toHaveLength(0);
+  });
 
-    expect(sendKeysInvocations.length).toBeGreaterThan(0);
+  it('does NOT type into an unreadable pane after the readiness timeout', async () => {
+    paneContent = '';
+    await expect(injectAfterReadinessWait())
+      .rejects.toThrow('the pane is not the ready prompt after the readiness timeout');
+    expect(sendKeysInvocations).toHaveLength(0);
+  });
+
+  it('does NOT type into an unrecognised dialog with a confirm footer, even when its row carries the prompt glyph', async () => {
+    paneContent = UNKNOWN_DIALOG;
+    await expect(injectAfterReadinessWait())
+      .rejects.toThrow('Initial message injection refused for menu-bound session');
+    expect(sendKeysInvocations).toHaveLength(0);
+  });
+});
+
+describe('handleReadyAndInject: the pane is read again after the settle wait', () => {
+  let tmpDir: string;
+  let manager: SessionManager;
+  const TMUX = 'test-claude-session';
+
+  async function injectAfterPositiveReady(): Promise<void> {
+    // Readiness is positive (the prompt painted); what the pane shows by the
+    // time of the write is set per test through paneContent.
+    vi.spyOn(manager as unknown as { waitForClaudeReadyWithRetry(s: string, t: number): Promise<boolean> }, 'waitForClaudeReadyWithRetry')
+      .mockResolvedValue(true);
+    const injection = (manager as unknown as {
+      handleReadyAndInject: (t: string, n: string | undefined, m: string, ms: number, o?: unknown) => Promise<void>;
+    }).handleReadyAndInject(TMUX, undefined, 'the user first message', 100, { resumeSessionId: '56f6396f-85ff-4e3a-8003-9ed6c3bf5ca2' });
+    await Promise.all([injection, vi.runAllTimersAsync()]);
+  }
+
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-inject-settle-'));
+    fs.mkdirSync(path.join(tmpDir, 'state'), { recursive: true });
+    const state = new StateManager(path.join(tmpDir, 'state'));
+    const config: SessionManagerConfig = {
+      tmuxPath: '/usr/bin/tmux',
+      claudePath: '/usr/local/bin/claude',
+      projectDir: path.basename(tmpDir),
+      projectName: 'inject-refuses-test',
+      maxSessions: 3,
+      protectedSessions: [],
+      completionPatterns: [],
+    };
+    manager = new SessionManager(config, state);
+    mockTmuxSessions.clear();
+    mockTmuxSessions.add(TMUX);
+    sendKeysInvocations.length = 0;
+    paneFrames = [];
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    // Not vi.restoreAllMocks(): it would also reset the module-level tmux mock above.
+    // Spies here are on a fresh manager per test; the reporter spy is restored by its test.
+    SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'tests/unit/inject-refuses-menu-pane.test.ts' });
+  });
+
+  it('a dialog that opened during the settle wait is not typed into', async () => {
+    paneContent = UNKNOWN_DIALOG;
+    await expect(injectAfterPositiveReady())
+      .rejects.toThrow('Initial message injection refused for menu-bound session');
+    expect(sendKeysInvocations).toHaveLength(0);
+  });
+
+  it('a numbered menu that opened during the settle wait is not typed into', async () => {
+    paneContent = CODEX_UPDATE_MENU;
+    await expect(injectAfterPositiveReady())
+      .rejects.toThrow('Initial message injection refused for menu-bound session');
+    expect(sendKeysInvocations).toHaveLength(0);
+  });
+
+  it('the ready prompt is still typed into after the settle wait', async () => {
+    const inject = vi.spyOn(manager as unknown as { injectMessage(s: string, m: string): boolean }, 'injectMessage')
+      .mockReturnValue(true);
+    paneContent = READY_PROMPT;
+    await injectAfterPositiveReady();
+    expect(inject).toHaveBeenCalled();
+  });
+
+  it('a repaint that returns to the prompt within the bounded wait still gets the message', async () => {
+    const inject = vi.spyOn(manager as unknown as { injectMessage(s: string, m: string): boolean }, 'injectMessage')
+      .mockReturnValue(true);
+    paneFrames = [STILL_BOOTING, STILL_BOOTING, READY_PROMPT];
+    await injectAfterPositiveReady();
+    expect(inject).toHaveBeenCalled();
+  });
+
+  it('a prompt that becomes an unreadable pane and stays so is not typed into', async () => {
+    // Identity 8bb68587: ready at first, then nothing readable through the settle and the wait.
+    paneContent = '';
+    await expect(injectAfterPositiveReady())
+      .rejects.toThrow('the pane is not the ready prompt after the settle wait');
+    expect(sendKeysInvocations).toHaveLength(0);
+  });
+
+  it('a screen that never returns to the prompt is not typed into', async () => {
+    paneContent = STILL_BOOTING;
+    await expect(injectAfterPositiveReady())
+      .rejects.toThrow('the pane is not the ready prompt after the settle wait');
+    expect(sendKeysInvocations).toHaveLength(0);
+  });
+
+  it('a dialog that appears between the check and the write is caught at the write', async () => {
+    // First capture (the check before queueing) reads the prompt; the capture taken at
+    // the moment of the write shows a dialog. Nothing may be typed.
+    paneFrames = [READY_PROMPT, UNKNOWN_DIALOG];
+    await expect(injectAfterPositiveReady())
+      .rejects.toThrow('Initial message injection refused for');
+    expect(sendKeysInvocations).toHaveLength(0);
+  });
+
+  it('a footerless dialog whose focused row carries the prompt glyph is not typed into', async () => {
+    paneContent = FOOTERLESS_DIALOG;
+    await expect(injectAfterPositiveReady())
+      .rejects.toThrow('the pane is not the ready prompt after the settle wait');
+    expect(sendKeysInvocations).toHaveLength(0);
+  });
+
+  it('a refusal at the write of a QUEUED first message is reported once', async () => {
+    const report = vi.spyOn(DegradationReporter.getInstance(), 'report');
+    onTestFinished(() => report.mockRestore());
+    const priv = manager as unknown as {
+      injectMessage(s: string, m: string, o: unknown): boolean;
+      injectBootstrap(s: string, m: string, c: number | undefined, o: unknown): Promise<void>;
+    };
+    paneContent = READY_PROMPT;
+    // An earlier multi-line write holds the pane (its Enter is still pending), so the
+    // first message queues behind it.
+    expect(priv.injectMessage(TMUX, 'earlier\nwrite', { firstParty: { source: 'test' } })).toBe(true);
+    await priv.injectBootstrap(TMUX, 'first\nmessage', undefined, { wait: false, promptGate: true });
+    paneContent = UNKNOWN_DIALOG; // a dialog opens before the queued write's turn
+    report.mockClear();
+    await vi.runAllTimersAsync();
+    const typedFirst = sendKeysInvocations.some(args => args.some(a => a.includes('first')));
+    expect(typedFirst).toBe(false);
+    const features = report.mock.calls.map(c => (c[0] as { feature: string }).feature);
+    expect(features.filter(f => f === 'SessionManager.handleReadyAndInject')).toHaveLength(1);
+    expect(features.filter(f => f === 'SessionManager.injectMessage')).toHaveLength(0);
+  });
+
+  // Identity 7f87e21e: the delayed Enter needs POSITIVE evidence that the box holds the
+  // message; a footerless "Quit" dialog and an unreadable pane must stop it too.
+  it.each([
+    ['a dialog with a confirm footer', () => UNKNOWN_DIALOG],
+    ['a footerless dialog with the glyph on its focused row', () => FOOTERLESS_DIALOG],
+    ['an unreadable pane', () => ''],
+  ])('%s after the paste stops the delayed Enter, once, and the message is not replayed', async (_name, frame) => {
+    const report = vi.spyOn(DegradationReporter.getInstance(), 'report');
+    onTestFinished(() => report.mockRestore());
+    const priv = manager as unknown as {
+      pendingInjects: { record(e: { tmuxSession: string; initialMessage: string }): void; list(): { records: Array<{ tmuxSession: string; doNotReplay?: boolean }> } };
+      injectBootstrap(s: string, m: string, c: number | undefined, o: unknown): Promise<void>;
+    };
+    priv.pendingInjects.record({ tmuxSession: TMUX, initialMessage: 'first\nmessage' });
+    paneContent = READY_PROMPT;
+    await priv.injectBootstrap(TMUX, 'first\nmessage', undefined, { wait: false, promptGate: true });
+    // The paste is in (synchronous); the Enter waits. The screen changes now.
+    expect(sendKeysInvocations.some(args => args.some(a => a.includes('first')))).toBe(true);
+    paneContent = frame();
+    report.mockClear();
+    await vi.runAllTimersAsync();
+    expect(sendKeysInvocations.some(args => args.includes('Enter'))).toBe(false);
+    const features = report.mock.calls.map(c => (c[0] as { feature: string }).feature);
+    expect(features.filter(f => f === 'SessionManager.handleReadyAndInject')).toHaveLength(1);
+    expect(features.filter(f => f === 'SessionManager.injectMessage')).toHaveLength(0);
+    const kept = priv.pendingInjects.list().records.find(r => r.tmuxSession === TMUX);
+    expect(kept?.doNotReplay).toBe(true);
+  });
+
+  it('the delayed Enter is pressed when the box shows the pasted message, even with no footer', async () => {
+    const priv = manager as unknown as {
+      injectBootstrap(s: string, m: string, c: number | undefined, o: unknown): Promise<void>;
+    };
+    paneContent = READY_PROMPT;
+    await priv.injectBootstrap(TMUX, 'first\nmessage', undefined, { wait: false, promptGate: true });
+    paneContent = COMPOSER_WITH_PASTE;
+    await vi.runAllTimersAsync();
+    expect(sendKeysInvocations.some(args => args.includes('Enter'))).toBe(true);
+  });
+
+  it('classification and footer come from one capture, so a ready frame never vouches for a later one', () => {
+    const read = (manager as unknown as { firstMessagePaneState(s: string): string | null }).firstMessagePaneState.bind(manager);
+    paneFrames = [READY_PROMPT, ''];
+    expect(read(TMUX)).toBe('ready');
+    expect(read(TMUX)).toBe(null);
+    paneFrames = [];
+    paneContent = UNKNOWN_DIALOG;
+    expect(read(TMUX)).toBe('menu');
+  });
+});
+
+describe('tailHasPromptEvidence: a glyph alone is not the prompt', () => {
+  it('accepts the Claude box, the bare prompt and a Claude footer', () => {
+    expect(tailHasPromptEvidence(READY_PROMPT)).toBe(true);
+    expect(tailHasPromptEvidence('  › ')).toBe(true);
+    expect(tailHasPromptEvidence('❯ Try something\n  ⏵⏵ bypass permissions on')).toBe(true);
+  });
+
+  it('accepts the live Codex ready pane (placeholder text, then its status line)', () => {
+    expect(tailHasPromptEvidence('› Ask Codex to do anything\n  gpt-5.6-sol high · ~/work')).toBe(true);
+  });
+
+  it('refuses a focused dialog row with no other evidence', () => {
+    expect(tailHasPromptEvidence(FOOTERLESS_DIALOG)).toBe(false);
+  });
+
+  it('after a paste: the paste placeholder or the message start is composer evidence; a dialog row is not', () => {
+    expect(tailShowsComposerWithText(COMPOSER_WITH_PASTE, 'first\nmessage')).toBe(true);
+    expect(tailShowsComposerWithText('❯ CONTINUATION of the conversation', 'CONTINUATION of the conversation\nmore')).toBe(true);
+    expect(tailShowsComposerWithText(FOOTERLESS_DIALOG, 'first\nmessage')).toBe(false);
+    expect(tailShowsComposerWithText('', 'first\nmessage')).toBe(false);
   });
 });

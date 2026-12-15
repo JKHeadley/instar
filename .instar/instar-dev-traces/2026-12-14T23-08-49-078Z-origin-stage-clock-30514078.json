@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "origin-stage-clock",
+  "sessionId": "e4112cf0-8606-46fc-8e7e-e980e520881d",
+  "timestamp": "2026-12-14T23:08:49.078Z",
+  "artifactPath": "upgrades/side-effects/origin-stage-clock.md",
+  "artifactSha256": "22b2a0c42c3ace588da05d45577a12e40dd4dc7929adf7db7b6f915a91db0203",
+  "coveredFiles": [
+    "docs/specs/origin-stage-clock.eli16.md",
+    "tests/unit/telegram-origin/origin-stage-deadlines.test.ts",
+    "tests/unit/test-fixed-wait-ratchet.baseline.json",
+    "upgrades/side-effects/origin-stage-clock.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Only unit test timing and related test records change. No runtime or installation changes.",
+  "eli16Path": "docs/specs/origin-stage-clock.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/origin-stage-clock.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Only unit test timing changes. No autonomous action is introduced.",
+    "component": "origin-stage-clock"
+  }
+}
