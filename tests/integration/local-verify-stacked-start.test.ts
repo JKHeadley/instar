@@ -97,6 +97,26 @@ async function finishDependent(f: Fixture) {
 }
 
 describe('authenticated stacked Local Verify requests', () => {
+  it('uses only the explicit stack route to overlap a local parent with its peer child', async () => {
+    const { h, post, get } = fixture();
+    h.svc.setRoutineMainDispatch(() => ({
+      enabled: true, groupPr: base, preferredPeerMachineId: 'peer1', allowPeerStackOnLocal: true,
+    }));
+    h.svc.noteMainHead(originalMain, false);
+    await post({ pr: base }).expect(202);
+    await h.runTimers();
+    expect(h.startedPrs()).toEqual([base]);
+    await post({ pr: 33 }).expect(202);
+    await h.runTimers();
+    expect(h.peer.runs()).toEqual([]);
+    await post({ pr: dependent, stackOnPr: base }).expect(202);
+    await h.runTimers();
+    expect(h.peer.runs()).toMatchObject([{ pr: dependent, stackPin: {
+      basePr: base, baseHeadSha: headOf(base), headSha: headOf(dependent), observedMainSha: originalMain,
+    } }]);
+    await get().expect(404);
+  });
+
   it('requires authentication for both request shapes and still serves ordinary results', async () => {
     const f = fixture();
     for (const body of [{ pr: dependent }, { pr: dependent, stackOnPr: base }]) {

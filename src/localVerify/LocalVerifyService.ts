@@ -5158,14 +5158,35 @@ export class LocalVerifyService {
 
   private readonly parallelStackAttempts = new WeakMap<QueueEntry, string>();
 
-  private parallelChangeAllowed(entry: QueueEntry, placement: 'local' | 'peer'): boolean {
-    if (entry.kind === 'main' || !this.readRoutineMainDispatch()) return true;
+  // One child per actual local run, even after a provisional result leaves the queue.
+  // Neither a restored entry nor a retry with the same head can inherit this association.
+  private readonly localStackChild = new WeakMap<InFlight, {
+    child: QueueEntry; pr: number; basePr: number; head: string; baseHead: string; main: string; peer: string;
+  }>();
+
+  private localStackMatches(parent: InFlight, child: QueueEntry, peer: string): boolean {
+    const pin = this.localStackChild.get(parent);
+    const base = parent.entry;
+    return !!pin && pin.child === child && pin.peer === peer && this.inFlight === parent
+      && !parent.cancelled && !parent.settled && !parent.replacement
+      && base.kind !== 'main' && !base.stack && base.baseRefName === 'main'
+      && base.pr === pin.basePr && child.pr === pin.pr && base.headSha === pin.baseHead && base.baseSha === pin.main && this.mainObs.head === pin.main
+      && child.baseRefName === 'main' && child.headSha === pin.head && child.baseSha === pin.baseHead
+      && child.stack?.basePr === base.pr && child.stack.baseHeadSha === pin.baseHead
+      && child.stack.observedMainSha === pin.main;
+  }
+
+  private parallelChangeAllowed(entry: QueueEntry, placement: 'local' | 'peer', peer?: string): boolean {
+    if (entry.kind === 'main') return true;
+    const policy = this.readRoutineMainDispatch();
+    if (!policy) return true;
 
     const remote = this.queue.filter((item) => item.kind !== 'main' && item.remote);
     if (placement === 'peer') {
-      return remote.length === 0
-        && (!this.starting || this.starting.kind === 'main')
-        && (!this.inFlight || this.inFlight.entry.kind === 'main');
+      if (remote.length || (this.starting && this.starting.kind !== 'main')) return false;
+      if (!this.inFlight || this.inFlight.entry.kind === 'main') return true;
+      return !this.starting && policy.allowPeerStackOnLocal && !!peer && policy.preferredPeerMachineId === peer
+        && this.localStackMatches(this.inFlight, entry, peer);
     }
 
     if (remote.length === 0) return true;
@@ -5182,8 +5203,8 @@ export class LocalVerifyService {
       && this.parallelStackAttempts.get(entry) === attempt;
   }
 
-  private dispatchable(e: QueueEntry, heldPrs: Set<number>): boolean {
-    if (!this.parallelChangeAllowed(e, 'peer')) return false;
+  private dispatchable(e: QueueEntry, heldPrs: Set<number>, peer?: string): boolean {
+    if (!this.parallelChangeAllowed(e, 'peer', peer)) return false;
     if (this.manualMergeDefersMain(e)) return false;
     if (e.kind === 'main' && e.headSha === this.mainParentCreditPendingHead) return false;
     if (e.kind !== 'main' && this.mergeConflictCheckHead !== null) return false;
@@ -5297,7 +5318,7 @@ export class LocalVerifyService {
           // eligible one (a ladder car during a drain, say) can still go to it.
           let gapHeld = false;
           const eligible = (e: QueueEntry) => {
-            if (!this.dispatchable(e, held) || !this.preferredPeerAllows(e, peer.machineId)) return false;
+            if (!this.dispatchable(e, held, peer.machineId) || !this.preferredPeerAllows(e, peer.machineId)) return false;
             if (this.plannedGapHolds(e, peer.machineId)) { gapHeld = true; return false; }
             return true;
           };
@@ -5319,9 +5340,16 @@ export class LocalVerifyService {
           return chosen;
         };
         const picked = pick();
-        if (picked === null) return;
+        if (picked === null) {
+          // A pin for a later peer must not end the whole pass at the first idle peer.
+          const pin = this.inFlight && this.localStackChild.get(this.inFlight);
+          if (pin && pin.peer !== peer.machineId && this.queue.includes(pin.child)) continue;
+          return;
+        }
         if (picked === 'skip-peer') continue;
         const entry: QueueEntry = picked;
+        const localParent = this.inFlight && this.localStackChild.get(this.inFlight)?.child === entry
+          ? this.inFlight : null;
         // A short offer must never acquire an unbounded base-refresh reservation.
         if (offer?.entry === entry && (entry.stack || decideBaseRefresh(entry, { now: this.now(), mainMovedAt: this.mainMovedAt }))) continue;
         let mainAtDispatch: string | null = null;
@@ -5337,7 +5365,7 @@ export class LocalVerifyService {
           if (mainAtDispatch === null || retarget !== 'start') continue;
         }
         // Stacked: the same start-time pin check a local start uses (the peer checks them again).
-        if (entry.stack && (this.stackPinsStale(entry) || decideBaseRefresh(entry, { now: this.now(), mainMovedAt: this.mainMovedAt }))) {
+        if (entry.stack && (localParent || this.stackPinsStale(entry) || decideBaseRefresh(entry, { now: this.now(), mainMovedAt: this.mainMovedAt }))) {
           this.dispatching = entry;
           try { await this.checkStackPinsAtStart(entry); }
           finally { this.dispatching = null; }
@@ -5372,7 +5400,7 @@ export class LocalVerifyService {
         const lease2 = this.leaseState();
         const hold2 = this.holdDecision();
         const held2 = new Set(hold2.active ? hold2.heldPrs.map((x) => x.pr) : []);
-        if (!this.queue.includes(entry) || !this.dispatchable(entry, held2) || !this.preferredPeerAllows(entry, peer.machineId)
+        if (!this.queue.includes(entry) || !this.dispatchable(entry, held2, peer.machineId) || !this.preferredPeerAllows(entry, peer.machineId)
           || !lease2.holds || lease2.epoch !== lease.epoch) continue;
         // The scheduling holds again too: a merge hand-off (or anything else that holds the queue)
         // that began during the awaits means the next verify must wait for it, remote or local.
@@ -5411,6 +5439,13 @@ export class LocalVerifyService {
         if (!currentPeer || !this.meetsPeerLoadCeiling(currentPeer)) continue;
         // Planned gaps, again at the moment of reserving (the gap may have begun during the awaits above).
         if (this.plannedGapHolds(entry, peer.machineId)) continue;
+        // A parent ending during the reads must cause a fresh pick, never turn
+        // this concurrent reservation into an unchecked ordinary one.
+        if (localParent) {
+          const policy = this.readRoutineMainDispatch();
+          if (!policy?.allowPeerStackOnLocal || policy.preferredPeerMachineId !== peer.machineId
+            || !this.localStackMatches(localParent, entry, peer.machineId)) continue;
+        }
         // The head is fixed here, before the snapshot: a reserved entry is never retargeted.
         if (mainAtDispatch !== null) {
           // A peer only accepts the current protected head. Keep an older second strike local.
@@ -6264,7 +6299,6 @@ export class LocalVerifyService {
     if (!paused) return;
     const hold = this.holdDecision();
     const held = new Set(hold.active ? hold.heldPrs.map((x) => x.pr) : []);
-    const prWaiting = this.queue.some((e) => e.kind !== 'main' && this.dispatchable(e, held));
     let available = false;
     let idle = false;
     for (const p of this.configuredPeers()) {
@@ -6272,6 +6306,7 @@ export class LocalVerifyService {
       const st = h?.status ?? null;
       // "In its own pause": busy, but not with an attempt of ours.
       if (!h || !st || !peerHealthy(h, now) || (st.slotBusy && !st.inFlight) || st.verifierVersion !== this.cfg.verifierVersion) continue;
+      const prWaiting = this.queue.some((e) => e.kind !== 'main' && this.dispatchable(e, held, p.machineId));
       const reserved = this.queue.some((e) => e.remote?.machineId === p.machineId);
       if (prWaiting || reserved) available = true;
       if (prWaiting && !reserved && !st.inFlight) idle = true;
@@ -7511,6 +7546,9 @@ export class LocalVerifyService {
     if (!isValidPr(pr) || !isValidPr(basePr) || pr === basePr) return { ok: false, code: 'stack-invalid' };
     if (this.cfg.peerOnly) return { ok: false, code: 'peer-only' };
     if (this.stopped) return { ok: false, code: 'stopping' };
+    // Snapshot before the first await. A repeated request cannot repin a restored child.
+    const localParent = !this.restoring && this.inFlight?.entry.pr === basePr ? this.inFlight : null;
+    const localPolicy = localParent && this.readRoutineMainDispatch();
     if (this.restoring) await this.restoring.catch(() => undefined); // @silent-fallback-ok: a failed restore still lets the request read live state.
     const refuse = (code: Extract<RequestResult, { ok: false }>['code'], reason: string, extra: Record<string, unknown> = {}): RequestResult => {
       this.audit({ event: 'stacked-start-refused', pr, basePr, reason, ...extra });
@@ -7620,6 +7658,13 @@ export class LocalVerifyService {
     if (base === runningBase && runningAttempt
       && runningAttempt === base.remote?.attemptId) {
       this.parallelStackAttempts.set(entry, runningAttempt);
+    } else if (localParent && localParent === this.inFlight && localParent.entry === base && base === runningBase
+      && !localParent.cancelled && !localParent.settled && !localParent.replacement
+      && localPolicy?.allowPeerStackOnLocal && localPolicy.preferredPeerMachineId
+      && !this.localStackChild.has(localParent) && liveMain === base.baseSha && liveMain === this.mainObs.head) {
+      this.localStackChild.set(localParent, {
+        child: entry, pr, basePr, head: headSha, baseHead: base.headSha, main: liveMain, peer: localPolicy.preferredPeerMachineId,
+      });
     }
     this.queue.push(entry);
     this.firstPartGroups.assign(pr);

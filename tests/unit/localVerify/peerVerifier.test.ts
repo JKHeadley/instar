@@ -669,7 +669,7 @@ describe('coordinator — results', () => {
   });
 
   describe('signed answers (SEC-113 D1)', () => {
-    const entry2 = (c: Awaited<ReturnType<typeof dispatched>>['c']) => c.queueFile().entries.find((e: { pr: number }) => e.pr === 2) as { remote?: unknown; remoteAttempts?: number } | undefined;
+    const entry2 = (c: Awaited<ReturnType<typeof dispatched>>['c']) => c.queueFile().entries.find(e => e.pr === 2) as { remote?: unknown; remoteAttempts?: number } | undefined;
 
     it('an unsigned answer is refused, counted against the peer, and the PR is not sent to a peer again', async () => {
       const { c, req } = await dispatched();
@@ -2886,7 +2886,6 @@ describe('a main verify on whichever host is free', () => {
 
 // ── borrowed helpers through the peer exchange (docs/specs/local-verify-borrowed-slices-count.md, F) ──
 
-import { verifyPeerResult } from '../../../src/localVerify/peerResultSignature.js';
 import { parsePeerBorrowedExtras } from '../../../src/localVerify/peer.js';
 import type { BorrowedRunSeam } from '../../../src/localVerify/mainRunObserver.js';
 
@@ -3105,7 +3104,7 @@ describe('coordinator — a peer with deadlineScale (CMT-2085 D1)', () => {
     return { c, req: c.peer.runs()[0] };
   }
   const audits = (dir: string) => fs.readFileSync(path.join(dir, 'logs', 'local-verify.jsonl'), 'utf-8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>);
-  const marker2 = (c: Awaited<ReturnType<typeof scaledDispatch>>['c']) => (c.queueFile().entries.find((e: { pr: number }) => e.pr === 2) as { remote?: { deadlineScale?: number; doneObservedAt?: number } } | undefined)?.remote;
+  const marker2 = (c: Awaited<ReturnType<typeof scaledDispatch>>['c']) => (c.queueFile().entries.find(e => e.pr === 2) as { remote?: { deadlineScale?: number; doneObservedAt?: number } } | undefined)?.remote;
 
   it('the request and the durable marker carry the scale; an unscaled peer sends neither', async () => {
     const { c, req } = await scaledDispatch(2);
@@ -3379,6 +3378,129 @@ describe('stacked start — peer lane', () => {
   const PIN = { basePr: 1, baseHeadSha: sha('a'), headSha: sha('c'), observedMainSha: sha('b') };
   const auditOf = (dir: string) => fs.readFileSync(path.join(dir, 'logs', 'local-verify.jsonl'), 'utf-8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>);
 
+  async function localParent(peerIds = ['peer1']) {
+    const c = coordinator({ peerIds, watermark: { lastGreenHead: sha('b'), lastGreenAt: '2026-10-21T12:00:00.000Z' } });
+    const policy = { enabled: true, groupPr: 1, preferredPeerMachineId: 'peer1', allowPeerStackOnLocal: true };
+    c.svc.setRoutineMainDispatch(() => policy);
+    c.svc.noteMainHead(sha('b'), false);
+    await c.svc.request(1);
+    await c.runTimers();
+    expect(c.spawned).toHaveLength(1);
+    expect(c.peer.runs()).toEqual([]);
+    return { ...c, policy };
+  }
+
+  it('counts pause time only while the peer eligible for the stacked child is idle', async () => {
+    const c = await localParent(['peer2', 'peer1']);
+    try {
+      expect(await c.svc.requestStacked(2, 1)).toMatchObject({ ok: true });
+      c.svc.setUpdatePendingProvider(() => ({ pending: true, pendingSinceMs: c.now(), otherBlockers: false }));
+      const state = c.svc as unknown as {
+        peerHealth: Map<string, PeerHealth>;
+        noteRestartEpisode(): { peerIdleMs: number } | null;
+        noteEpisodeProgress(paused: boolean): void;
+      };
+      const episode = state.noteRestartEpisode();
+      const idle: PeerHealth = { consecutiveFailures: 0, openUntil: null, statusAt: c.now(),
+        status: { inFlight: null, verifierVersion: '1.0.0', policyHash: POLICY, slotBusy: false, signerKeyHash: PEER_KEY_HASH } };
+      state.peerHealth.clear();
+      state.peerHealth.set('peer2', idle);
+      c.advance(500);
+      state.noteEpisodeProgress(true);
+      expect(episode?.peerIdleMs).toBe(0);
+      state.peerHealth.set('peer1', idle);
+      c.advance(500);
+      state.noteEpisodeProgress(true);
+      expect(episode?.peerIdleMs).toBe(500);
+    } finally { c.svc.shutdown(); }
+  });
+
+  it('passes the earlier idle peer and sends only the pinned child to the preferred peer', async () => {
+    const c = await localParent(['peer2', 'peer1']);
+    try {
+      await c.svc.request(3);
+      await c.runTimers();
+      expect(c.peer.runs()).toEqual([]);
+      expect(await c.svc.requestStacked(2, 1)).toMatchObject({ ok: true });
+      await c.runTimers();
+      expect(c.peer.runs()).toMatchObject([{ pr: 2, stackPin: PIN }]);
+      expect(c.svc.snapshot().peers.reserved).toMatchObject([{ pr: 2, peer: 'peer1' }]);
+    } finally { c.svc.shutdown(); }
+  });
+
+  it.each(['off', 'peer changed', 'gap', 'parent replaced', 'parent cancelled', 'main changed',
+    'parent head changed', 'child head changed', 'pin lost'])('refuses overlap at reservation if %s', async reason => {
+    const c = await localParent();
+    try {
+      expect(await c.svc.requestStacked(2, 1)).toMatchObject({ ok: true });
+      const state = c.svc as unknown as { inFlight: { cancelled: boolean }; localStackChild: WeakMap<object, unknown> };
+      let checked = false;
+      c.seams.baseHead = async () => {
+        checked = true;
+        if (reason === 'off') c.policy.allowPeerStackOnLocal = false;
+        if (reason === 'peer changed') c.policy.preferredPeerMachineId = 'peer2';
+        if (reason === 'parent replaced') state.inFlight = { ...state.inFlight };
+        if (reason === 'parent cancelled') state.inFlight.cancelled = true;
+        if (reason === 'pin lost') state.localStackChild.delete(state.inFlight);
+        if (reason === 'gap') c.seams.plannedGapAdmission = ({ machine }) => machine === 'peer1'
+          ? { blocked: true, gapId: 'maintenance', phase: 'window', startAt: new Date(c.now()).toISOString(),
+              endAt: new Date(c.now() + 60_000).toISOString(), purpose: 'maintenance' }
+          : { blocked: false };
+        return reason === 'main changed' ? sha('f') : sha('b');
+      };
+      if (reason === 'parent head changed') c.views[1] = view({ headRefOid: sha('f') });
+      if (reason === 'child head changed') c.views[2] = view({ headRefOid: sha('f') });
+      await c.runTimers();
+      expect(checked).toBe(true);
+      expect(c.peer.runs()).toEqual([]);
+    } finally { c.svc.shutdown(); }
+  });
+
+  it('does not pin a same-head replacement during admission or repin a repeated request', async () => {
+    const c = await localParent();
+    try {
+      const state = c.svc as unknown as { inFlight: object };
+      const read = c.seams.prView;
+      c.seams.prView = async pr => {
+        if (pr === 2) state.inFlight = { ...state.inFlight };
+        return read(pr);
+      };
+      expect(await c.svc.requestStacked(2, 1)).toMatchObject({ ok: true });
+      c.seams.prView = read;
+      expect(await c.svc.requestStacked(2, 1)).toMatchObject({ ok: true, status: 'already-queued' });
+      await c.runTimers();
+      expect(c.peer.runs()).toEqual([]);
+    } finally { c.svc.shutdown(); }
+  });
+
+  it.each(['cancel', 'replace'])('keeps the reservation exclusive through a late acceptance after parent %s', async action => {
+    const c = await localParent();
+    let accept!: (answer: PeerRunAnswer) => void;
+    const pending = new Promise<PeerRunAnswer>(resolve => { accept = resolve; });
+    try {
+      const run = c.peer.client.run;
+      c.peer.client.run = async (peer, request) => {
+        await run(peer, request);
+        return pending;
+      };
+      expect(await c.svc.requestStacked(2, 1)).toMatchObject({ ok: true });
+      await c.runTimers();
+      expect(c.peer.runs()).toHaveLength(1);
+      const state = c.svc as unknown as { inFlight: { cancelled: boolean } };
+      if (action === 'cancel') state.inFlight.cancelled = true;
+      else state.inFlight = { ...state.inFlight };
+      const attemptId = c.peer.runs()[0].attemptId;
+      expect(c.svc.snapshot().peers.reserved).toMatchObject([{ pr: 2, attemptId }]);
+      accept({ ok: true, attemptId });
+      await c.runTimers();
+      await c.svc.request(3);
+      await c.runTimers();
+      expect(c.svc.snapshot().peers.reserved).toMatchObject([{ pr: 2, attemptId }]);
+      expect(c.peer.runs()).toHaveLength(1);
+      expect(c.svc.getRecord(2, sha('c'), 'main')).toBeNull();
+    } finally { c.svc.shutdown(); }
+  });
+
   /** Base PR 1 runs on the coordinator; dependent PR 2 is stacked on it and dispatched to the peer. */
   async function stackedDispatch() {
     const c = coordinator();
@@ -3405,8 +3527,8 @@ describe('stacked start — peer lane', () => {
    * Without these the tick ends the stack (record-not-exact-green, then proof-seams-missing) and
    * nothing is held: that was run-625.
    */
-  async function stackedGreenHeld() {
-    const { c, req } = await stackedDispatch();
+  async function stackedGreenHeld(pair?: Awaited<ReturnType<typeof stackedDispatch>>) {
+    const { c, req } = pair ?? await stackedDispatch();
     c.seams.mergedPr = async () => false; // the base PR has not landed
     c.seams.commitInfo = async () => null;
     c.seams.prospectiveMergeTree = async () => null;
@@ -3422,6 +3544,37 @@ describe('stacked start — peer lane', () => {
     expect(c.svc.stackedInfo()).toEqual([expect.objectContaining({ pr: 2, basePr: 1, provisional: true })]);
     return { c };
   }
+
+  it('retains the one-child limit after a signed provisional green leaves the queue', async () => {
+    const c = await localParent();
+    try {
+      expect(await c.svc.requestStacked(2, 1)).toMatchObject({ ok: true });
+      await c.runTimers();
+      await stackedGreenHeld({ c, req: c.peer.runs()[0] });
+      expect(c.svc.getRecord(2, sha('c'), 'main')).toBeNull();
+      expect(await c.svc.requestStacked(3, 1)).toMatchObject({ ok: true });
+      await c.runTimers();
+      expect(c.peer.runs()).toHaveLength(1);
+    } finally { c.svc.shutdown(); }
+  });
+
+  it('never promotes a signed child after its parent fails', async () => {
+    const c = await localParent();
+    try {
+      expect(await c.svc.requestStacked(2, 1)).toMatchObject({ ok: true });
+      await c.runTimers();
+      await stackedGreenHeld({ c, req: c.peer.runs()[0] });
+      const red = record({ machineId: 'coord', outcome: 'failure',
+        lanes: [{ ...GREEN_LANES[0], passed: 2, failed: 1 }] });
+      await c.finish(0, { kind: 'record', record: red, reasons: ['lane-failed:unit:1'], overlaps: [], keptWorktree: null });
+      await c.svc.tick();
+      await c.runTimers();
+      expect(c.svc.getRecord(2, sha('c'), 'main')).toBeNull();
+      expect(auditOf(c.stateDir)).toContainEqual(expect.objectContaining({
+        event: 'stacked-start-fallback', pr: 2, reason: 'base-red',
+      }));
+    } finally { c.svc.shutdown(); }
+  });
 
   it('the coordinator pins the dispatched request: base = the base PR head, with the stack pin the peer signs back', async () => {
     const { c, req } = await stackedDispatch();

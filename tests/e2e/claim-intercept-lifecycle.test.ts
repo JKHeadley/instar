@@ -33,6 +33,7 @@ import { execSync, execFileSync } from 'node:child_process';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { CanonicalState } from '../../src/core/CanonicalState.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { waitDeadlineMs } from '../helpers/loadScale.js';
 
 // ── Test infrastructure ──────────────────────────────────────────────
 
@@ -43,14 +44,21 @@ let postToolUseHook: string;
 let stopHook: string;
 let canonicalState: CanonicalState;
 
-/** Execute a hook as a subprocess, piping JSON to stdin. Returns { stdout, exitCode }. */
+/**
+ * Execute a hook as a subprocess, piping JSON to stdin. Returns { stdout, exitCode }.
+ * The deadline scales with machine load (waitDeadlineMs). A fixed 3 s most likely killed a healthy hook on a loaded
+ * Studio (#4727, 15 Dec 2026, load about 26: the same file passed 117/117 alone on the Mini), though the old helper
+ * read every kill as "exit code 1", so the log cannot prove it. A hook stopped by its deadline now throws saying so;
+ * a hook ended by any other signal throws naming that signal. Both give the elapsed time and the limit.
+ */
 function runHook(
   hookPath: string,
   input: Record<string, unknown>,
   opts?: { cwd?: string; timeout?: number },
 ): { stdout: string; exitCode: number } {
   const cwd = opts?.cwd ?? tmpDir;
-  const timeout = opts?.timeout ?? 5000;
+  const timeout = waitDeadlineMs(opts?.timeout ?? 5000);
+  const started = Date.now();
   try {
     const stdout = execFileSync('node', [hookPath], {
       input: JSON.stringify(input),
@@ -61,6 +69,14 @@ function runHook(
     });
     return { stdout: stdout.trim(), exitCode: 0 };
   } catch (err: any) {
+    const elapsed = Date.now() - started;
+    const stderr = String(err.stderr ?? '').trim().slice(0, 300) || '(empty)';
+    if (err.code === 'ETIMEDOUT') {
+      throw new Error(`hook ${path.basename(hookPath)} hit its ${timeout} ms deadline and was stopped after ${elapsed} ms; stderr: ${stderr}`);
+    }
+    if (err.signal) {
+      throw new Error(`hook ${path.basename(hookPath)} was ended by ${err.signal} after ${elapsed} ms (limit ${timeout} ms, not reached as far as node knows); stderr: ${stderr}`);
+    }
     return {
       stdout: (err.stdout || '').trim(),
       exitCode: err.status ?? 1,
@@ -228,13 +244,13 @@ describe('Phase 1: Hook generation & installation', () => {
 
   it('PostToolUse hook is valid JavaScript (parses without error)', () => {
     expect(() => {
-      execFileSync('node', ['--check', postToolUseHook], { timeout: 3000 });
+      execFileSync('node', ['--check', postToolUseHook], { timeout: waitDeadlineMs(3000) });
     }).not.toThrow();
   });
 
   it('Stop hook is valid JavaScript (parses without error)', () => {
     expect(() => {
-      execFileSync('node', ['--check', stopHook], { timeout: 3000 });
+      execFileSync('node', ['--check', stopHook], { timeout: waitDeadlineMs(3000) });
     }).not.toThrow();
   });
 
@@ -1012,7 +1028,7 @@ describe('Phase 11: Edge cases', () => {
         input: '',
         encoding: 'utf-8',
         cwd: tmpDir,
-        timeout: 3000,
+        timeout: waitDeadlineMs(3000),
       });
       expect(stdout).toBe('');
     } catch (err: any) {
@@ -1027,7 +1043,7 @@ describe('Phase 11: Edge cases', () => {
         input: '{not valid json!!!',
         encoding: 'utf-8',
         cwd: tmpDir,
-        timeout: 3000,
+        timeout: waitDeadlineMs(3000),
       });
       expect(stdout).toBe('');
     } catch (err: any) {

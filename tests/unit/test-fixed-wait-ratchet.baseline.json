@@ -1,6 +1,6 @@
 {
   "generatedFrom": "d4c2755c1b9412fd0bb31b54eb276e1f56df83b2 d4c2755c1b9412fd0bb31b54eb276e1f56df83b2",
-  "total": 332,
+  "total": 331,
   "perFile": {
     "tests/contract/slack-api-contract.test.ts": 1,
     "tests/e2e/app-conversations-lease-renewal.test.ts": 2,
@@ -183,7 +183,6 @@
     "tests/unit/telegram-messaging.test.ts": 1,
     "tests/unit/telegram-origin/detector-canary-cleanup.test.ts": 1,
     "tests/unit/telegram-origin/lease-freshness-lapse.test.ts": 3,
-    "tests/unit/telegram-origin/origin-stage-deadlines.test.ts": 1,
     "tests/unit/telegram-origin/recovered-history-format.test.ts": 1,
     "tests/unit/threadline/relay/A2ABridge.test.ts": 1,
     "tests/unit/trust-journey-corrupt-state.test.ts": 1,

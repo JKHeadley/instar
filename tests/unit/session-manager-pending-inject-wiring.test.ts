@@ -87,6 +87,10 @@ describe('SessionManager pending-inject wiring (finding 8d300555)', () => {
       framework: 'claude-code',
     };
     manager = new SessionManager(config, state);
+    // These cases fake readiness and leave capture-pane empty; the first message now also
+    // needs one capture that reads as the prompt (first-message-ready-only), so the fake
+    // pane reads as the prompt too. inject-refuses-menu-pane covers the refusals.
+    vi.spyOn(manager as unknown as { firstMessagePaneState(s: string): string | null }, 'firstMessagePaneState').mockReturnValue('ready');
   });
 
   afterEach(() => {

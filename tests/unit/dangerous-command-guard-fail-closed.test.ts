@@ -399,10 +399,32 @@ describe.each(INLINE)('dangerous-command-guard (%s copy): gh pr merge gate fails
       expect(await tableExit(g, cmd, env)).toBe(want);
     });
   }
-  it('a checks lookup that hangs is refused within the 5-second engine limit', () => {
+  // The shortest engine hook timeout (Codex) kills the hook at 5 s, and a killed hook lets the command run.
+  const ENGINE_LIMIT_MS = 5_000;
+  it('the shared lookup deadline sits below the engine limit and bounds every remaining lookup', () => {
+    // Deterministic: the wall-clock case below carries a scheduling margin, so it alone cannot catch an
+    // internal deadline drifting to or past the engine limit. Read the rendered copy itself.
+    const src = fs.readFileSync(guards[g], 'utf-8');
+    const deadlines = [...src.matchAll(/^\s*DCG_DEADLINE=(\d+)\s*$/gm)].map((m) => Number(m[1]));
+    expect(deadlines).toHaveLength(1);
+    expect(deadlines[0] * 1000).toBeLessThan(ENGINE_LIMIT_MS);
+    expect(deadlines[0]).toBeGreaterThanOrEqual(1);
+    const fn = src.slice(src.indexOf('dcg_gh() {'), src.indexOf('\n  }', src.indexOf('dcg_gh() {')));
+    expect(fn).toContain('DCG_LEFT=$((DCG_DEADLINE - SECONDS))');
+    expect(fn).toContain('[ "$DCG_LEFT" -ge 1 ] || return 124');
+    expect(fn).toMatch(/alarm \$t;[\s\S]*' "\$DCG_LEFT" env -u GH_REPO/);
+  });
+  it('a checks lookup that hangs is refused within the engine limit plus a 1.5-second scheduling margin', () => {
+    // A wall-clock bound equal to the limit it measures fails on any scheduling noise (15 Dec 2026: 5020 ms
+    // on a loaded machine). The bound is the limit plus a stated margin, still well short of the fake gh's
+    // sleep, so a guard that waited for the hung lookup instead of cutting it off still fails here. The case
+    // above checks the internal deadline itself stays below the engine limit.
+    const SCHEDULING_MARGIN_MS = 1_500;
+    const HUNG_LOOKUP_S = 8;
+    expect(ENGINE_LIMIT_MS + SCHEDULING_MARGIN_MS).toBeLessThan(HUNG_LOOKUP_S * 1000);
     const t0 = Date.now();
-    expect(run(g, { arg: 'gh pr merge 12 -R o/r', env: { ...G, GH_SLEEP: '8' } }).rc).toBe(2);
-    expect(Date.now() - t0).toBeLessThan(5000);
+    expect(run(g, { arg: 'gh pr merge 12 -R o/r', env: { ...G, GH_SLEEP: String(HUNG_LOOKUP_S) } }).rc).toBe(2);
+    expect(Date.now() - t0).toBeLessThan(ENGINE_LIMIT_MS + SCHEDULING_MARGIN_MS);
   });
   it('each merge-gate decision leaves one metadata line, without the command text', () => {
     const home = fs.mkdtempSync(path.join(tmp, 'logged-'));

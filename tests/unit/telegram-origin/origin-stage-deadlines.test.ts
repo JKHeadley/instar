@@ -25,9 +25,20 @@ const key = generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', fo
 let worker: URL;
 const stores: OriginStore[] = [];
 beforeAll(async () => { worker = await compileOriginWorker(); });
-afterEach(async () => { vi.restoreAllMocks(); await Promise.all(stores.splice(0).map(s => s.close())); });
+afterEach(async () => {
+  vi.restoreAllMocks();
+  try { await Promise.all(stores.splice(0).map(s => s.close())); }
+  finally { vi.useRealTimers(); }
+});
 
-const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+// The service calls the slow operation first, then arms its deadline in within()
+// on the same stack. Yield once so the real deadline is competing before we
+// simulate the delay. Advance synchronously so even a timeout leaves no delayed
+// callback that could start a write after teardown.
+async function elapseStage(ms: number) {
+  await Promise.resolve();
+  vi.advanceTimersByTime(ms);
+}
 const GENEROUS = 20_000;
 const ALL_GENEROUS: OriginStageDeadlines = { storeEvidenceMs: GENEROUS, spoolEvidenceMs: GENEROUS, peerEvidenceMs: GENEROUS, verifiedEvidenceMs: GENEROUS, admitMs: GENEROUS };
 /**
@@ -60,11 +71,14 @@ async function harness(stageDeadlines?: Partial<OriginStageDeadlines>) {
   const network = vi.fn(async () => new Response(JSON.stringify({ ok: true, result: {
     message_id: 7, chat: { id: -100123 }, message_thread_id: 42,
   } }), { status: 200 }));
+  // Start after worker setup. Keep time moving for real I/O deadlines and
+  // leave timestamps, signing and worker messages on their normal clocks.
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'], shouldAdvanceTime: true });
   const send = () => service.runAsAutomation('telegram-server', () => service.sendBot(input, network));
   /** Make a store method take `ms` longer and then do its real work. */
   const slow = (method: 'putEvidence' | 'admit', ms: number) => {
     const real = (store[method] as (...args: unknown[]) => Promise<unknown>).bind(store);
-    return vi.spyOn(store, method as never).mockImplementation((async (...args: unknown[]) => { await sleep(ms); return real(...args); }) as never);
+    return vi.spyOn(store, method as never).mockImplementation((async (...args: unknown[]) => { await elapseStage(ms); return real(...args); }) as never);
   };
   return { store, service, network, send, spoolEvidence, slow };
 }
@@ -106,7 +120,7 @@ describe('evidence into the spool (default 500 ms)', () => {
   const brokenStoreSlowSpool = async (stageDeadlines?: Partial<OriginStageDeadlines>) => {
     const h = await harness(stageDeadlines);
     vi.spyOn(h.store, 'putEvidence').mockRejectedValue(new Error('database unavailable'));
-    h.spoolEvidence.mockImplementation(async () => { await sleep(1000); return undefined; });
+    h.spoolEvidence.mockImplementation(async () => { await elapseStage(1000); return undefined; });
     return h;
   };
   it('default: a spool write slower than the budget holds the send', async () => {
