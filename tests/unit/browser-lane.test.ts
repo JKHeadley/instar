@@ -10,7 +10,7 @@ import path from 'node:path';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { EventEmitter } from 'node:events';
 import { fileURLToPath } from 'node:url';
-import { acquireBrowserLane, browserLaneLockPath, holdUntilTeardown } from '../setup/browserLane.js';
+import { acquireBrowserLane, browserLaneLockPath, holdUntilTeardown, warmChrome } from '../setup/browserLane.js';
 
 const OP = 'tests/unit/browser-lane.test.ts';
 const OTHER_PID = '999999';
@@ -156,5 +156,45 @@ describe('ratchet: every test file that starts a real Chrome joins the browser l
   it.each(browserFiles)('%s calls useBrowserLane()', (f) => {
     const src = fs.readFileSync(path.join(root, f), 'utf8');
     expect(src, `${f} starts a real Chrome: add useBrowserLane() at its top level (tests/setup/browserLane.ts)`).toContain('useBrowserLane()');
+  });
+});
+
+describe('warmChrome — pays the cold first Chrome start before any case runs', () => {
+  function fake(open: () => Promise<unknown>) {
+    const calls: string[] = [];
+    const dirs: string[] = [];
+    const createBrowser = async (dir: string) => {
+      dirs.push(dir);
+      calls.push('create');
+      return { open: async (url: string) => { calls.push(`open:${url}`); return open(); }, close: async () => { calls.push('close'); } };
+    };
+    return { calls, dirs, createBrowser };
+  }
+
+  it('opens and closes one browser, then removes its profile', async () => {
+    const f = fake(async () => undefined);
+    await warmChrome({ chromePath: () => '/fake/chrome', createBrowser: f.createBrowser });
+    expect(f.calls).toEqual(['create', 'open:about:blank', 'close']);
+    expect(fs.existsSync(f.dirs[0])).toBe(false);
+  });
+
+  it('does nothing when there is no system Chrome', async () => {
+    const f = fake(async () => undefined);
+    await warmChrome({ chromePath: () => null, createBrowser: f.createBrowser });
+    expect(f.calls).toEqual([]);
+  });
+
+  it('swallows a failed launch and still closes the browser', async () => {
+    const f = fake(async () => { throw new Error('cdp-timeout:Target.setAutoAttach'); });
+    await expect(warmChrome({ chromePath: () => '/fake/chrome', createBrowser: f.createBrowser })).resolves.toBeUndefined();
+    expect(f.calls).toEqual(['create', 'open:about:blank', 'close']);
+  });
+
+  it('gives up on a launch that overruns its budget, without throwing', async () => {
+    const f = fake(() => new Promise(() => {}));
+    const t0 = Date.now();
+    await expect(warmChrome({ chromePath: () => '/fake/chrome', createBrowser: f.createBrowser, timeoutMs: 50 })).resolves.toBeUndefined();
+    expect(Date.now() - t0).toBeLessThan(5_000);
+    expect(f.calls).toContain('close');
   });
 });

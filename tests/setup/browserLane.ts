@@ -30,6 +30,17 @@
  * and passes `extraChromeArgs: TEST_CHROME_ARGS` to every browser it constructs.
  *
  * Files that only script a fake CDP `send` (no Chrome process) do not join.
+ *
+ * WARM-UP. After taking the lane, useBrowserLane() starts and closes one throwaway
+ * Chrome (warmChrome()) before the file's own cases run. The first Chrome start in a
+ * loaded CI worker is cold (binary, frameworks and fonts not yet paged in) and took
+ * 20-41s, past the 30s launch cap, so whichever case happened to run first failed with
+ * cdp-timeout:Target.setAutoAttach while every later launch in the same file took
+ * 1-5s. passkey-browser-fixture.test.ts got its own warm-up for this on 2026-11-26
+ * (#4000) and stopped failing; on 2026-12-14 web-chat-durable-outbox-alive.test.ts,
+ * which had none, failed its first case the same way at 32.7s (run 49192203639, node
+ * 20 shard 3/4) and its five later cases passed in 1-2s. Doing it here covers every
+ * file that joins the lane, including ones written later.
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -147,8 +158,64 @@ export function useBrowserLane(): void {
   let teardown: (() => void) | null = null;
   beforeAll(async () => {
     teardown = holdUntilTeardown(await acquireBrowserLane());
-  }, BROWSER_LANE_WAIT_MS + 30_000);
+    await warmChrome();
+  }, BROWSER_LANE_WAIT_MS + CHROME_WARMUP_MS + 30_000);
   afterAll(() => { teardown?.(); teardown = null; });
+}
+
+/** The most a warm-up may take before the file's cases start anyway. */
+export const CHROME_WARMUP_MS = 90_000;
+
+/** The one browser the warm-up starts. Matches ChromeCdpReloginBrowser's open/close. */
+export interface WarmableBrowser {
+  open(url: string): Promise<unknown>;
+  close(): Promise<unknown>;
+}
+
+export interface WarmChromeOptions {
+  /** Defaults to resolveChromeExecutable(); null means no system Chrome, so nothing to warm. */
+  chromePath?: () => string | null;
+  /** Defaults to a passkey-mode (pipe) ChromeCdpReloginBrowser, the transport that timed out. */
+  createBrowser?: (userDataDir: string) => Promise<WarmableBrowser>;
+  timeoutMs?: number;
+}
+
+/**
+ * Start one throwaway headless Chrome and close it, so the cold first start is paid
+ * here and not by whichever test case runs first. Never throws: a warm-up that fails
+ * or overruns is not a test result, and every case still launches its own browser and
+ * fails on its own if Chrome is really broken. Call it only while holding the lane.
+ */
+export async function warmChrome(o: WarmChromeOptions = {}): Promise<void> {
+  let chromePath = o.chromePath;
+  let createBrowser = o.createBrowser;
+  if (!chromePath || !createBrowser) {
+    // Loaded lazily so files that only test the lane lock never load the browser module.
+    const mod = await import('../../src/core/ChromeCdpReloginBrowser.js');
+    chromePath ??= mod.resolveChromeExecutable;
+    createBrowser ??= async (userDataDir) => new mod.ChromeCdpReloginBrowser({
+      userDataDir, headless: true, passkeyMode: true, launchTimeoutMs: 30_000, extraChromeArgs: TEST_CHROME_ARGS,
+    });
+  }
+  if (chromePath() === null) return;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-lane-warm-'));
+  let browser: WarmableBrowser | null = null;
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    browser = await createBrowser(dir);
+    const opening = browser.open('about:blank');
+    opening.catch(() => {}); // @silent-fallback-ok — an overrun warm-up's late rejection is not a result
+    await Promise.race([
+      opening,
+      new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('chrome-warmup-timeout')), o.timeoutMs ?? CHROME_WARMUP_MS); }),
+    ]);
+  } catch {
+    // @silent-fallback-ok — warm-up only; real Chrome failures surface in the file's own cases
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (browser) await browser.close().catch(() => {}); // @silent-fallback-ok — throwaway browser
+    await SafeFsExecutor.safeRm(dir, { recursive: true, force: true, maxRetries: 3, operation: OP }).catch(() => {}); // @silent-fallback-ok — tmp profile
+  }
 }
 
 type ExitProcess = Pick<NodeJS.Process, 'once' | 'removeListener'>;
