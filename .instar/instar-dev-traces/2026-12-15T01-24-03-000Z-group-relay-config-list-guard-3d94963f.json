@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "slug": "group-relay-config-list-guard",
+  "sessionId": "7a4d8ecb-d222-4638-87a6-a24ea896db53",
+  "timestamp": "2026-12-15T01:24:03.000Z",
+  "artifactPath": "upgrades/side-effects/group-relay-config-list-guard.md",
+  "sideEffectsPath": "upgrades/side-effects/group-relay-config-list-guard.md",
+  "artifactSha256": "e9d1ba9d9912881c81caa25febf6c6261a9251bc00d7260cb3f4efe101dfd885",
+  "coveredFiles": [
+    "src/core/PostUpdateMigrator.ts",
+    "src/templates/scripts/telegram-reply.sh",
+    "tests/unit/telegram-reply-port-resolution.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "One reviewed correction travelling alone as the fallback for the larger group, retaining its own record and review.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop: one send per post."
+  }
+}

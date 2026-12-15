@@ -3,7 +3,7 @@
  *
  * Spec: docs/specs/telegram-delivery-robustness.md § Layer 1a.
  *
- * Resolution order (env > config > 4040-warn) plus mandatory
+ * Resolution order (env > config, else refused: no default port) plus mandatory
  * `X-Instar-AgentId` header sourced from `.instar/config.json#projectName`.
  *
  * The originating incident was: when INSTAR_PORT is unset and the script
@@ -82,7 +82,11 @@ interface RunOpts {
   stdin?: string;
   /** When true, do NOT write a config.json. */
   noConfig?: boolean;
-  /** Keep the fallback probe off a real agent server listening on 4040. */
+  /** Extra top-level config fields, e.g. a LIST-valued `messaging` (the real shape). */
+  extraConfig?: Record<string, unknown>;
+  /** Write these exact bytes as config.json instead of building one. */
+  rawConfig?: string;
+  /** Replace curl with a stub that prints its argv and fails (proves no request ran). */
   stubCurl?: boolean;
 }
 
@@ -91,6 +95,8 @@ interface RunResult {
   stdout: string;
   stderr: string;
   cwd: string;
+  /** True when the curl stub ran at all (it writes a marker file first). */
+  curlRan: boolean;
 }
 
 async function runScript(opts: RunOpts): Promise<RunResult> {
@@ -102,14 +108,16 @@ async function runScript(opts: RunOpts): Promise<RunResult> {
     if (opts.configPort !== undefined) cfg.port = opts.configPort;
     if (opts.authToken !== undefined) cfg.authToken = opts.authToken;
     if (opts.agentId !== undefined) cfg.projectName = opts.agentId;
-    fs.writeFileSync(path.join(cfgDir, 'config.json'), JSON.stringify(cfg));
+    Object.assign(cfg, opts.extraConfig ?? {});
+    fs.writeFileSync(path.join(cfgDir, 'config.json'), opts.rawConfig ?? JSON.stringify(cfg));
   }
   const env: NodeJS.ProcessEnv = { PATH: process.env.PATH };
   if (opts.stubCurl) {
     const bin = path.join(tmpCwd, 'bin');
     fs.mkdirSync(bin);
     const curl = path.join(bin, 'curl');
-    fs.writeFileSync(curl, CURL_STUB_PRELUDE + 'printf "%s\\n" "$@" >&2\nexit 7\n', { mode: 0o755 });
+    const marker = path.join(tmpCwd, 'curl-ran');
+    fs.writeFileSync(curl, CURL_STUB_PRELUDE + `: > '${marker}'\n` + 'printf "%s\\n" "$@" >&2\nexit 7\n', { mode: 0o755 });
     env.PATH = `${bin}:${env.PATH}`;
   }
   if (opts.envPort !== undefined) env.INSTAR_PORT = opts.envPort;
@@ -133,7 +141,7 @@ async function runScript(opts: RunOpts): Promise<RunResult> {
     }, 10_000);
     proc.on('close', (status) => {
       clearTimeout(kill);
-      resolve({ status, stdout, stderr, cwd: tmpCwd });
+      resolve({ status, stdout, stderr, cwd: tmpCwd, curlRan: fs.existsSync(path.join(tmpCwd, 'curl-ran')) });
     });
     proc.stdin.write(opts.stdin ?? 'hello\n');
     proc.stdin.end();
@@ -188,14 +196,76 @@ describe('telegram-reply.sh — port resolution', () => {
     expect(mockB.lastRequest()).not.toBeNull();
   });
 
-  it('falls back to 4040 with a stderr warning when neither env nor config is readable', async () => {
-    // No config file, no env. We don't actually want to hit port 4040 —
-    // we just want to assert the warning fires and the script tries 4040.
-    // The connect will fail; the script will exit 1 with the warning still
-    // on stderr.
-    const result = await runScript({ noConfig: true, stubCurl: true });
-    expect(result.stderr).toMatch(/falling back to 4040|no INSTAR_PORT/i);
-    expect(result.stderr).toContain('4040');
+  it('refuses before any request when neither env nor config names a port (no default port)', async () => {
+    for (const opts of [{ noConfig: true }, { agentId: 'echo' }]) {
+      const result = await runScript({ ...opts, stubCurl: true });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('NOT SENT');
+      expect(result.curlRan).toBe(false);
+    }
+  });
+
+  it('reads port and agent id when config.messaging is a LIST of adapters (the real shape), with no INSTAR_PORT', async () => {
+    mockA.reset();
+    const result = await runScript({
+      configPort: mockA.port, agentId: 'echo', authToken: 'tok',
+      extraConfig: { messaging: [{ type: 'telegram', enabled: true }, { type: 'slack', enabled: false }] },
+    });
+    expect(result.stderr).not.toMatch(/falling back to 4040/i);
+    expect(result.status).toBe(0);
+    const req = mockA.lastRequest();
+    expect(req).not.toBeNull();
+    expect(req!.port).toBe(mockA.port);
+    expect(req!.agentIdHeader).toBe('echo');
+    expect(req!.authHeader).toBe('Bearer tok');
+  });
+
+  it('a messaging object whose outboundAdvisory is not an object still keeps the port and agent id', async () => {
+    mockA.reset();
+    const result = await runScript({
+      configPort: mockA.port, agentId: 'echo', authToken: 'tok',
+      extraConfig: { messaging: { outboundAdvisory: ['not', 'an', 'object'] } },
+    });
+    expect(result.status).toBe(0);
+    expect(mockA.lastRequest()!.agentIdHeader).toBe('echo');
+  });
+
+  it('a config.json that exists but cannot be read is refused before any request when INSTAR_PORT is absent', async () => {
+    for (const rawConfig of ['{not json', '[1, 2]']) {
+      const result = await runScript({ rawConfig, stubCurl: true });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('NOT SENT');
+      expect(result.stderr).not.toMatch(/falling back to 4040/i);
+      expect(result.curlRan).toBe(false);
+    }
+  });
+
+  it('a config.json that cannot be read sends to the session port INSTAR_PORT, and says so on stderr', async () => {
+    mockB.reset();
+    const result = await runScript({ rawConfig: '{not json', envPort: String(mockB.port) });
+    expect(result.status).toBe(0);
+    expect(mockB.lastRequest()).not.toBeNull();
+    expect(result.stderr).toContain('config unreadable; using the session port');
+  });
+
+  it('refuses before any request when the port is not a decimal 1-65535, from either source', async () => {
+    const cases: RunOpts[] = [
+      { configPort: 0 as number },
+      { configPort: 70000 },
+      { extraConfig: { port: '4042/evil?x=' } },
+      { extraConfig: { port: true } },
+      { extraConfig: { port: 4042.5 } },
+      { extraConfig: { port: '04042' } },
+      { envPort: 'localhost:1@other' },
+      { envPort: '65536' },
+      { envPort: '0' },
+    ];
+    for (const c of cases) {
+      const result = await runScript({ ...c, agentId: 'echo', authToken: 'tok', stubCurl: true });
+      expect(result.status, JSON.stringify(c)).toBe(1);
+      expect(result.stderr).toContain('NOT SENT');
+      expect(result.curlRan, JSON.stringify(c)).toBe(false);
+    }
   });
 
   it('sends X-Instar-AgentId header sourced from config.projectName', async () => {

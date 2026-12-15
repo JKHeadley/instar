@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "relay-config-list-guard",
+  "sessionId": "701d491e-728a-469b-a34d-32d3c77975d7",
+  "timestamp": "2026-12-15T01:16:24.016Z",
+  "artifactPath": "upgrades/side-effects/relay-config-list-guard.md",
+  "artifactSha256": "b6aa13e0af68795eddab6362b07bedd513890f247fe7d25d15103d1db33999e3",
+  "coveredFiles": [
+    "docs/specs/relay-config-list-guard.eli16.md",
+    "src/core/PostUpdateMigrator.ts",
+    "src/templates/scripts/telegram-reply.sh",
+    "tests/unit/telegram-reply-port-resolution.test.ts",
+    "upgrades/next/relay-config-list-guard.md",
+    "upgrades/side-effects/relay-config-list-guard.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Small correction to one shell script's config read and port check, with tests; reversible by revert; reviewed by Identity and the author of the change it corrects.",
+  "eli16Path": "docs/specs/relay-config-list-guard.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/relay-config-list-guard.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

@@ -82,8 +82,9 @@
 # Port resolution (in order):
 #   1. INSTAR_PORT environment variable (explicit operator override).
 #   2. `port` field in .instar/config.json (the canonical agent-local truth).
-#   3. Hardcoded fallback to 4040, with a stderr warning. This is the path
-#      that historically caused cross-tenant misroutes on multi-agent hosts.
+#   3. Neither: the send is REFUSED before any request (no default port). A
+#      guessed port historically caused cross-tenant misroutes on multi-agent
+#      hosts, and would hand the token to whatever listens there.
 #
 # Auth:
 #   Sends `Authorization: Bearer <authToken>` AND `X-Instar-AgentId: <projectName>`
@@ -238,7 +239,7 @@ fi
 CONFIG_PATH="$AGENT_HOME/.instar/config.json"
 
 # Resolve config-derived values from the owning agent's config (single python3
-# invocation). Env > config > 4040-warn for port. Auth: INSTAR_AUTH_TOKEN env
+# invocation). Env > config for port, else refused. Auth: INSTAR_AUTH_TOKEN env
 # first (SessionManager injects it per spawned session; survives the
 # secret-externalization refactor that moved authToken out of config.json into
 # the encrypted store), legacy plaintext-config fallback with a string-type
@@ -251,17 +252,27 @@ if [ -f "$CONFIG_PATH" ]; then
   # The values come back one per line, so a value holding CR or LF would shift
   # a token fragment into a later field (the port, then curl's argv). Such a
   # config is refused: python prints nothing and exits 3, and the send stops.
+  # A config that cannot be read (exit 4, or any other failure) yields no port:
+  # the send then uses INSTAR_PORT (the session's own server) or is refused.
+  # `messaging` is a LIST of adapters on most agents, so every nested read is
+  # type-guarded: one wrong shape must never lose the port and agent id.
   CONFIG_VALUES=$(python3 -c "
 import json, sys
 try:
     c = json.load(open(sys.argv[1]))
 except Exception:
-    sys.exit(0)
+    sys.exit(4)
+if not isinstance(c, dict):
+    sys.exit(4)
 v = c.get('authToken', '')
 v = v if isinstance(v, str) else ''
 name = c.get('projectName', '')
 port = c.get('port', '')
-t = (((c.get('messaging') or {}).get('outboundAdvisory') or {}).get('timeoutMs', ''))
+m = c.get('messaging')
+m = m if isinstance(m, dict) else {}
+oa = m.get('outboundAdvisory')
+oa = oa if isinstance(oa, dict) else {}
+t = oa.get('timeoutMs', '')
 t = t if isinstance(t, (int, float)) else ''
 fields = [str(x) for x in (v, name, port, t)]
 if any(('\\r' in f) or ('\\n' in f) for f in fields):
@@ -281,13 +292,32 @@ for f in fields:
   CONFIG_ADVISORY_TIMEOUT_MS=$(printf '%s\n' "$CONFIG_VALUES" | sed -n '4p')
 fi
 
+# Fail closed: no credentialed request ever goes to a default port. A port
+# guessed when the config could not be read can belong to another agent's
+# server or an unrelated listener, which would receive the message, the token
+# and the origin credential.
 if [ -n "$INSTAR_PORT" ]; then
   PORT="$INSTAR_PORT"
 elif [ -n "$CONFIG_PORT" ]; then
   PORT="$CONFIG_PORT"
 else
-  PORT=4040
-  echo "WARN: telegram-reply.sh — no INSTAR_PORT env and no port in $CONFIG_PATH; falling back to 4040" >&2
+  echo "NOT SENT: this agent's server port is not known (no INSTAR_PORT, and no port could be read from $CONFIG_PATH). Nothing was sent; repair the config or set INSTAR_PORT." >&2
+  exit 1
+fi
+# The port is interpolated into every credentialed URL below, so only a plain
+# decimal 1-65535 is accepted, from either source.
+case "$PORT" in
+  [1-9]|[1-9][0-9]|[1-9][0-9][0-9]|[1-9][0-9][0-9][0-9]|[1-9][0-9][0-9][0-9][0-9]) ;;
+  *) PORT="" ;;
+esac
+if [ -z "$PORT" ] || [ "$PORT" -gt 65535 ]; then
+  echo "NOT SENT: the configured server port is not a number from 1 to 65535 (value not shown). Nothing was sent; repair the config or INSTAR_PORT." >&2
+  exit 1
+fi
+# A config that could not be read still sends when the session's own server
+# gave it INSTAR_PORT at spawn: that is the agent's home port, not a guess.
+if [ -f "$CONFIG_PATH" ] && [ "${CONFIG_RC:-0}" != "0" ] && [ -n "$INSTAR_PORT" ]; then
+  echo "WARN: telegram-reply.sh — config unreadable; using the session port (INSTAR_PORT)" >&2
 fi
 
 # ── Secret-safe local HTTP call: no credential and no message text in argv ──
