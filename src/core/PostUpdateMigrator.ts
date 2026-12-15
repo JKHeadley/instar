@@ -27218,6 +27218,10 @@ process.stdin.on('end', async () => {
     // call (ir_curl). It put the auth token, the session origin credential and
     // the message JSON on curl's command line, readable in a process listing.
     '20bc8bfb9020325f835176d18c5a2a68f733f5c5b3c1a721bde7f8ffe040156b',
+    // Secret-safe call version, shipped immediately BEFORE the type-guarded config
+    // read. On an agent whose config 'messaging' is a list, its config reader lost
+    // the port and agent id, fell back to port 4040 and every post failed.
+    '3d5e40dc95430eb98c95c67c4addf6934c8bd0bfa8e813b95286f2380e3e06d6',
   ]);
 
   /**

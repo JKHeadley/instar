@@ -1,0 +1,86 @@
+{
+  "ts": "2026-12-15T01:25:40.539Z",
+  "slug": "group-relay-config-list-guard",
+  "headCommit": "401545a6d606747876ad11396d59fa2cc7af5cb8",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 48,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/PostUpdateMigrator.ts",
+      "src/templates/scripts/telegram-reply.sh"
+    ],
+    "addedLines": 41,
+    "deletedLines": 7
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop: one send per post."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One reviewed correction travelling alone as the fallback for the larger group, retaining its own record and review.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-15T01-24-03-000Z-group-relay-config-list-guard-3d94963f.json",
+      "hash": "1794878e3db3673b8d29477cf1d92bf6767bc51a",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-relay-config-list-guard.md",
+      "hash": "43e3a197e281f37677ad95d30e8e52176d8e6adb",
+      "stagedHash": "43e3a197e281f37677ad95d30e8e52176d8e6adb"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 163
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 310
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 246
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "a6eee4cf0e49ac714690468afa7e864236e72c49",
+        "stagedBlob": "d1ddad82df56948b8c53ca071d46a2bcc92e7199"
+      },
+      {
+        "path": "src/templates/scripts/telegram-reply.sh",
+        "added": 37,
+        "deleted": 7,
+        "baseBlob": "d3b63b694a26002901f53b323c631145e961a174",
+        "stagedBlob": "aa757acd9ea83cefcf850e3530a0d33cebb48fc4"
+      }
+    ]
+  }
+}
