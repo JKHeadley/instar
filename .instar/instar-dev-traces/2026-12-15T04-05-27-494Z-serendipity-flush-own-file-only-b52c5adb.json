@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "slug": "serendipity-flush-own-file-only",
+  "sessionId": "067c6a61-1a77-4a18-9e9d-0a670cbd9c08",
+  "timestamp": "2026-12-15T04:05:27.494Z",
+  "artifactPath": "upgrades/side-effects/serendipity-flush-own-file-only.md",
+  "artifactSha256": "5337a2768f5325d7bb397c1cb53ddf4dc7643342aa4ee7f16eb7c8b2c83758a7",
+  "coveredFiles": [
+    "src/core/PostUpdateMigrator.ts",
+    "src/templates/scripts/serendipity-capture.sh",
+    "tests/unit/secret-externalization-survivability-migrator.test.ts",
+    "tests/unit/serendipity-capture.test.ts",
+    "upgrades/next/serendipity-flush-own-file-only.md",
+    "upgrades/side-effects/serendipity-flush-own-file-only.eli16.md",
+    "upgrades/side-effects/serendipity-flush-own-file-only.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A capture script step now flushes only its own file instead of every disk; the update step edits only the exact old line in place. No new authority or refusal.",
+  "eli16Path": "upgrades/side-effects/serendipity-flush-own-file-only.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/serendipity-flush-own-file-only.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

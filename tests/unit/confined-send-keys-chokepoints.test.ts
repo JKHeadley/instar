@@ -75,6 +75,8 @@ describe('every raw tmux send-keys site is guarded for confined sessions or allo
       expect(GUARD_RE.test(src.slice(at, next)), `${fn} consults the guard before its first send-keys`).toBe(true);
     }
     // The server's MessageDelivery tmux operations (built by createMessageDeliveryTmuxOps) refuse first.
-    expect(/sendKeys\(tmuxSession: string, text: string(?:, onSubmitted\?: \(\) => void)?\): boolean \{\n[^\n]*\n\s*if \(sessionManager\.isConfinedWriteRefused\(tmuxSession\)\) return false;/.test(fs.readFileSync(path.join(ROOT, 'src/messaging/messageDeliveryTmuxOps.ts'), 'utf8'))).toBe(true);
+    // The refusal may record that nothing was typed (CMT-2792) and must still return false as the FIRST statement;
+    // the one line allowed between the signature and the guard must be a comment, never a statement.
+    expect(/sendKeys\(tmuxSession: string, text: string(?:, onSubmitted\?: \(\) => void)?\): boolean \{\n\s*\/\/[^\n]*\n\s*if \(sessionManager\.isConfinedWriteRefused\(tmuxSession\)\) (?:return false;|\{ refusedBeforeTyping\.add\(tmuxSession\); return false; \})\n/.test(fs.readFileSync(path.join(ROOT, 'src/messaging/messageDeliveryTmuxOps.ts'), 'utf8'))).toBe(true);
   });
 });

@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-serendipity-flush-codex-refusal-portable-budget-attempt-roots-release-patch",
+  "sessionId": "7a4d8ecb-d222-4638-87a6-a24ea896db53",
+  "timestamp": "2026-12-15T20:26:53.000Z",
+  "artifactPath": "upgrades/side-effects/group-serendipity-flush-codex-refusal-portable-budget-attempt-roots-release-patch.md",
+  "sideEffectsPath": "upgrades/side-effects/group-serendipity-flush-codex-refusal-portable-budget-attempt-roots-release-patch.md",
+  "artifactSha256": "aa8ac7c1c5f681a890a911afe6343e509a594aee27549d26843b080126f18e9e",
+  "coveredFiles": [
+    "src/core/JobPortableSync.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/SessionManager.ts",
+    "src/localVerify/attemptRoot.ts",
+    "src/localVerify/orchestrator.ts",
+    "src/localVerify/orchestratorSeams.ts",
+    "src/messaging/MessageDelivery.ts",
+    "src/messaging/messageDeliveryTmuxOps.ts",
+    "src/templates/scripts/serendipity-capture.sh",
+    "tests/helpers/codexFollowupFixture.ts",
+    "tests/unit/confined-send-keys-chokepoints.test.ts",
+    "tests/unit/job-portable-restore.test.ts",
+    "tests/unit/local-verify-attempt-isolation.test.ts",
+    "tests/unit/local-verify-attempt-sweep.test.ts",
+    "tests/unit/refused-before-typing-cmt2792.test.ts",
+    "tests/unit/secret-externalization-survivability-migrator.test.ts",
+    "tests/unit/serendipity-capture.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Six reviewed changes, each retaining its own record and review: three corrections, two dormant capabilities stacked as isolation then sweep, and one release tier change.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no unbounded loop: the flush runs once per written file, the refusal report runs once per event, the restore checks its budget once per file, the attempt sweep runs once per run set-up, and the release tier is read once per landing."
+  }
+}

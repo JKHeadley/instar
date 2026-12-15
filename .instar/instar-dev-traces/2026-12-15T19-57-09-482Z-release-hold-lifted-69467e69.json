@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "release-hold-lifted",
+  "sessionId": "701d491e-728a-469b-a34d-32d3c77975d7",
+  "timestamp": "2026-12-15T19:57:09.482Z",
+  "artifactPath": "upgrades/side-effects/release-hold-lifted.md",
+  "artifactSha256": "0830f10b1facea9f0cf0d50dbbc1e8ac8b8880e0d376c3d5bd29ca0e4b71bf51",
+  "coveredFiles": [
+    ".instar/release-tier.json",
+    "docs/specs/release-hold-lifted.eli16.md",
+    "upgrades/next/release-hold-lifted.md",
+    "upgrades/side-effects/release-hold-lifted.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One setting value and a release note, no code: the release tier moves from hold to patch on the Chief of Staff's decision, with the disclosure Identity reviewed. Back-out is one commit setting it to hold.",
+  "eli16Path": "docs/specs/release-hold-lifted.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/release-hold-lifted.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

@@ -194,6 +194,7 @@ import {
   resolveFrameworkAlias,
 } from './frameworkFacts.js';
 import {
+  InboundDeliveryBackpressureError,
   InboundDeliveryStore,
   InboundDeliveryStoreUnavailableError,
   loadOrCreateDeliveryHmacKey,
@@ -1572,6 +1573,8 @@ export class SessionManager extends EventEmitter {
   private pendingInjects!: PendingInjectStore;
   /** Sessions whose latest accepted message was queued in the delivery ledger, not typed (CMT-2795). */
   private readonly queuedNotTyped = new Set<string>();
+  /** Sessions whose latest message was refused before anything was typed (CMT-2792). */
+  private readonly refusedBeforeTyping = new Set<string>();
   /** tmux session name → when noteCodexNeverStarted asked for its restarts since it last started. */
   private readonly codexNeverStartedFlagged = new Map<string, number[]>();
   /** Session names whose never-started restarts ran out and were reported once. */
@@ -8939,6 +8942,16 @@ rm()  { "${shimRunner}" rm  "$@"; }
     return this.queuedNotTyped.delete(tmuxSession);
   }
 
+  /**
+   * True when the last message for `tmuxSession` was refused before anything was
+   * typed into its pane (confined pane, shutting down, or a Codex delivery that
+   * could not be journaled or verified). Such a false is a certain refusal, not a
+   * send that may have half-landed. Read once, straight after the refusing call (CMT-2792).
+   */
+  consumeRefusedBeforeTyping(tmuxSession: string): boolean {
+    return this.refusedBeforeTyping.delete(tmuxSession);
+  }
+
   /** The transport state of one delivery-ledger row, or null when there is no ledger or no row (CMT-2795 close replay). */
   inboundDeliveryTransportState(conversationId: string, deliveryId: string): string | null {
     try { return this.inboundDeliveries?.get(conversationId, deliveryId)?.transportState ?? null; }
@@ -12567,12 +12580,16 @@ rm()  { "${shimRunner}" rm  "$@"; }
    */
   private rawInject(tmuxSession: string, text: string, authoritativeConversationId?: string, onHandedOff?: () => void, onSubmitted?: () => void, writeGate?: () => boolean, beforeDelayedEnter?: () => void): boolean {
     this.queuedNotTyped.delete(tmuxSession);
-    if (this.confinedWriteRefused(tmuxSession, 'text')) return false;
+    this.refusedBeforeTyping.delete(tmuxSession);
+    // Every refusal below returns before any pane effect: nothing was typed, so the
+    // caller can report a certain refusal instead of an unknown outcome (CMT-2792).
+    const refuseBeforeTyping = (): false => { this.refusedBeforeTyping.add(tmuxSession); return false; };
+    if (this.confinedWriteRefused(tmuxSession, 'text')) return refuseBeforeTyping();
     // Shutting down (CMT-2537): refuse before anything is journaled, so the sender keeps sole
     // custody and a retry after restart can never race a journal row delivering the same text.
     if (this.injectionSequencer().isClosed()) {
       console.error(`[SessionManager] Injection into ${tmuxSession} refused: the server is shutting down; the message stays with its sender.`);
-      return false;
+      return refuseBeforeTyping();
     }
     // Strip any EMBEDDED bracketed-paste markers from the prompt content before
     // we wrap it in our own \x1b[200~…\x1b[201~ (june15-headless-spawn-reroute,
@@ -12631,7 +12648,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // established injection path byte-equivalent until they gain their own
     // generation-bound acceptance adapter.
     if (this.stageBActivation.active && framework === 'codex-cli') {
-      if (!this.inboundDeliveries || !this.inboundDeliveryHmacKey) return false;
+      if (!this.inboundDeliveries || !this.inboundDeliveryHmacKey) return refuseBeforeTyping();
       try {
         const transcriptPath = match ? this.codexRolloutPathForSession(match) : null;
         let baseline = -1;
@@ -12651,7 +12668,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
           // Codex incarnation that never started a conversation would refuse
           // every message forever. Flag it once so the server restarts it.
           if (match && !rolloutId) this.noteCodexNeverStarted(match);
-          return false;
+          return refuseBeforeTyping();
         }
         const admission = studioTraceBegin('delivery-admission', { characters: text.length });
         let outcome: 'ok' | 'error' | 'deferred' = 'error';
@@ -12696,16 +12713,21 @@ rm()  { "${shimRunner}" rm  "$@"; }
         if (!preRolloutBootstrap && !this.inboundDeliveries.bindRolloutBaseline(
           conversationId, delivery.deliveryId, transcriptPath!, rolloutId!, baseline,
         )) {
-          this.inboundDeliveries.transition(conversationId, delivery.deliveryId, 'prepared', 'dispatch-failed');
+          // The row is durable: a certain refusal only when it is confirmed closed, so the drain
+          // cannot still deliver it (CMT-2792).
+          const closed = this.inboundDeliveries.transition(conversationId, delivery.deliveryId, 'prepared', 'dispatch-failed');
           this.refreshLifecycleCompatibilityProjection();
           console.error(`[SessionManager] Refusing unverifiable Codex injection for ${tmuxSession}: rollout baseline unavailable`);
-          return false;
+          return closed ? refuseBeforeTyping() : false;
         }
         delivery = this.inboundDeliveries.get(conversationId, delivery.deliveryId);
         this.refreshLifecycleCompatibilityProjection();
       } catch (err) {
         console.error(`[SessionManager] Refusing unjournaled tmux injection: ${err instanceof Error ? err.message : String(err)}`);
-        return false;
+        // Only the journal's typed backpressure refusal is certain: it is thrown after its
+        // transaction wrote no row. Any other throw may follow a committed row (prepare commits,
+        // then reads it back) that the drain can still deliver, so the outcome stays unknown.
+        return !delivery && err instanceof InboundDeliveryBackpressureError ? refuseBeforeTyping() : false;
       }
     }
     // Every pane effect runs through the per-session sequencer: the paste is

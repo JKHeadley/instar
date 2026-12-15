@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "slug": "job-portable-restore-budget",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-15T03:41:03.958Z",
+  "artifactPath": "upgrades/side-effects/job-portable-restore-budget.md",
+  "artifactSha256": "50cfec6846ab3ccd7bc5f8d5afcedbda7b88ffd72f39b2b75e276d1f2496e57e",
+  "coveredFiles": [
+    "src/core/JobPortableSync.ts",
+    "tests/unit/job-portable-restore.test.ts",
+    "upgrades/eli16/job-portable-restore-budget.md",
+    "upgrades/next/job-portable-restore-budget.md",
+    "upgrades/side-effects/job-portable-restore-budget.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One existing import recovery loop and a focused regression case. No change to state formats, permissions, protocols or installation. Revert independently.",
+  "eli16Path": "upgrades/eli16/job-portable-restore-budget.md",
+  "sideEffectsPath": "upgrades/side-effects/job-portable-restore-budget.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "A failed installation triggers one bounded unwind of its own file list. It cannot schedule a new installation or invoke itself.",
+    "component": "JobPortableSync"
+  }
+}

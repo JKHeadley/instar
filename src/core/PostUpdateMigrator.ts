@@ -3467,6 +3467,7 @@ export class PostUpdateMigrator {
     this.migrateResumeQueueTopicStopText(result);
     this.migrateScripts(result);
     this.migrateSecretExternalizationSurvivability(result);
+    this.migrateSerendipityPerFileFlush(result);
     this.migrateSettings(result);
     this.migrateConfig(result);
     this.migrateMachineIdentityEpochs(result);
@@ -19324,6 +19325,38 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       }
     } catch (err) {
       result.errors.push(`emit-session-clock.sh: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  /**
+   * serendipity-capture.sh ran a bare `sync <file>`, which on macOS flushes every mounted volume and held a
+   * capture for 30 s and more behind a busy external drive. Only the exact shipped line is replaced, in place,
+   * with a flush of that one file; nothing else in the script changes, so a customised copy keeps its edits and
+   * a script that merely names this file is never touched. Idempotent: the replaced line is gone after one run.
+   */
+  private migrateSerendipityPerFileFlush(result: MigrationResult): void {
+    const scriptPath = path.join(this.config.stateDir, 'scripts', 'serendipity-capture.sh');
+    if (!fs.existsSync(scriptPath)) return;
+    // Whole lines only: the leading newline stops a match inside a commented-out or prefixed line.
+    const legacy = '\n  sync "$SERENDIPITY_DIR/${PATCH_FILENAME}.tmp" 2>/dev/null || true\n';
+    const current = [
+      '',
+      '  # Flush THIS file only (serendipity-feature: per-file-flush). A bare `sync` flushes every mounted volume on',
+      '  # macOS, so a busy external drive held the capture for 30 s and more. Best effort: the rename below is what',
+      '  # keeps a reader from seeing a partial patch.',
+      "  python3 -c 'import os, sys; fd = os.open(sys.argv[1], os.O_RDONLY); os.fsync(fd); os.close(fd)' \\",
+      '    "$SERENDIPITY_DIR/${PATCH_FILENAME}.tmp" 2>/dev/null || true',
+      '',
+    ].join('\n');
+    try {
+      const existing = fs.readFileSync(scriptPath, 'utf-8');
+      // Exactly one whole legacy line; lastIndexOf also finds a second line that shares the newline between them.
+      const at = existing.indexOf(legacy);
+      if (!existing.startsWith('#!/bin/bash\n# serendipity-capture.sh — ') || at < 0 || at !== existing.lastIndexOf(legacy)) return;
+      fs.writeFileSync(scriptPath, existing.slice(0, at) + current + existing.slice(at + legacy.length), { mode: 0o755 });
+      result.upgraded.push('scripts/serendipity-capture.sh (flushes only its own patch file)');
+    } catch (err) {
+      result.errors.push(`scripts/serendipity-capture.sh: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 

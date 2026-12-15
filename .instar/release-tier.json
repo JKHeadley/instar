@@ -1,6 +1,6 @@
 {
-  "tier": "hold",
-  "reason": "The legacy updater fallback can overwrite custom Codex hooks when candidate migration fails. Review Friday December 11 at noon Pacific. Lift: enforceable public-side containment, or exact evidence that affected legacy auto-update cases cannot reach the destructive fallback; then disclose untested public cases and the recovery path, and get Identity concurrence again (Identity ce2ee53d).",
-  "setAt": "2026-12-02T07:43:51.671Z",
-  "setBy": "Chief of Staff, decision 6a1342b7-fa89-4172-9882-d77eca59f60e"
+  "tier": "patch",
+  "reason": "Stable publication resumes: the hold set on December 2 is lifted on December 15. Evidence on the signed build of main cdc9d4bd: in the tested cases the 1.3.2215 updater deferred migration without invoking fallback (a configuration error, a copy with a delay added only to the full migrator, and an unreadable hooks file). Known residual, accepted with disclosure: Before updating, save a private copy of .codex/hooks.json and check that Node runs. If the legacy updater cannot launch the migration, it can remove custom commands in shared Instar hook groups and keeps no backup. Restore missing commands from the saved copy or a previously tracked Git revision, or re-add them manually. Verify after restart. Windows and owner-set version fences were untested.",
+  "setAt": "2026-12-15T19:54:16.000Z",
+  "setBy": "Chief of Staff, decision 6a1342b7-fa89-4172-9882-d77eca59f60e, hold lifted 15 Dec 2026 with Identity concurrence"
 }
