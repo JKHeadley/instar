@@ -34,7 +34,7 @@ export function codexFollowupFixture() {
   const managers: SessionManager[] = [];
   function boot() {
     const manager = new SessionManager({
-      tmuxPath: tmux, claudePath: '/usr/bin/echo', projectDir: project.dir,
+      tmuxPath: tmux, claudePath: '/usr/bin/echo', projectDir: project.dir, projectName: 'codex-followup-fixture',
       maxSessions: 2, protectedSessions: [], completionPatterns: [], framework: 'codex-cli',
     }, project.state, {
       stageBActivation: { configured: true, pendingActivation: false, active: true, reason: 'candidate-canary', artifactDigest: null },

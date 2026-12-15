@@ -47,6 +47,21 @@ describe('poll-ownership lease — wiring integrity', () => {
     expect(topologyResolution).toBeLessThan(fullPoll);
   });
 
+  it('the lifeline shares its 409 evidence and both server verdicts read it (no hard-coded false)', () => {
+    const life = read('src/lifeline/TelegramLifeline.ts');
+    expect(life).toContain("import { write409Evidence } from './TelegramPollOwnerLease.js';");
+    // written on each 409, and cleared on a successful poll and on a reclaim
+    expect(life).toContain('this.share409Evidence(this.consecutive409s);');
+    expect(life.split('this.share409Evidence(0);').length - 1).toBe(2);
+    expect(life).toContain('if (this.consecutive409s > 0 || !this.conflict409EvidenceWritten) this.share409Evidence(0);');
+    const server = read('src/commands/server.ts');
+    expect(server).toMatch(/\.evaluateNobodyPolling\(\s*[^\n]*\n\s*lifelineSawRecent409\(config\.stateDir\),/);
+    const routes = read('src/server/routes.ts');
+    expect(routes).toContain('lifelineSawRecent409(ctx.config.stateDir),');
+    expect(server).not.toMatch(/write409Evidence/);
+    expect(routes).not.toMatch(/write409Evidence/);
+  });
+
   it('the server NEVER writes the lease (only the lifeline does — single-writer)', () => {
     const src = read('src/commands/server.ts');
     expect(src).not.toMatch(/writeLease\s*\(/);

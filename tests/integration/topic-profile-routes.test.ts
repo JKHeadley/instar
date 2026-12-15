@@ -453,6 +453,45 @@ describe('identity-security-creation-provenance v5: propose with confirmIn', () 
     expect(f.sends[2].text).not.toContain('framework →'); expect(bundle.store.resolve(23)).toBeNull();
   });
 
+  it('a reminder sent to the wrong conversation names where the question is still open, and sends nothing', async () => {
+    const bundle = buildBundle(FLEET_REGIME, { boundOperator: false });
+    const f = fakes(); const app = buildApp(bundle, f.extra);
+    const one = await request(app).post('/topic-profile/23/propose').set('X-Instar-Request', '1')
+      .send({ framework: 'codex-cli', confirmIn: 130715 });
+    expect(one.status).toBe(200);
+    const sendsBefore = f.sends.length;
+    const miss = await request(app).post('/topic-profile/23/propose').set('X-Instar-Request', '1')
+      .send({ remindRequestId: one.body.requestId });
+    expect(miss.status).toBe(409);
+    expect(miss.body).toMatchObject({ ok: false, reason: 'wrong-confirm-conversation', confirmIn: 130715 });
+    expect(f.sends.length).toBe(sendsBefore);
+    expect(bundle.confirmSlots.proposals.list('130715')).toHaveLength(1);
+    const gone = await request(app).post('/topic-profile/23/propose').set('X-Instar-Request', '1')
+      .send({ remindRequestId: 'R-0000000000000000', confirmIn: 130715 });
+    expect(gone.status).toBe(409); expect(gone.body.reason).toBe('fresh-proposal-needed');
+  });
+
+  it.each([
+    ['the source conversation loses its verified operator', (o: { sourceOperator?: number | null }, _c: Record<string, unknown>) => { o.sourceOperator = null; }],
+    ['cross-topic confirmation is switched off', (_o: { sourceOperator?: number | null }, c: Record<string, unknown>) => { c.developmentAgent = false; }],
+  ])('names no conversation once %s: generic miss, no send, question kept', async (_label, confine) => {
+    const bundle = buildBundle(FLEET_REGIME, { boundOperator: false });
+    const o: { sourceOperator?: number | null } = {};
+    const f = fakes(o); const app = buildApp(bundle, f.extra);
+    const one = await request(app).post('/topic-profile/23/propose').set('X-Instar-Request', '1')
+      .send({ framework: 'codex-cli', confirmIn: 130715 });
+    expect(one.status).toBe(200);
+    confine(o, (f.extra as { config: Record<string, unknown> }).config);
+    const sendsBefore = f.sends.length;
+    const miss = await request(app).post('/topic-profile/23/propose').set('X-Instar-Request', '1')
+      .send({ remindRequestId: one.body.requestId });
+    expect(miss.status).toBe(409);
+    expect(miss.body).toEqual({ ok: false, reason: 'fresh-proposal-needed', message: 'That question is no longer available. Ask for a fresh question.' });
+    expect(JSON.stringify(miss.body)).not.toContain('130715');
+    expect(f.sends.length).toBe(sendsBefore);
+    expect(bundle.confirmSlots.proposals.list('130715')).toHaveLength(1);
+  });
+
   it.each(['shared', 'unreadable'])('server-owned clarification hides both pending changes for a %s audience', async mode => {
     const bundle = buildBundle(FLEET_REGIME, { boundOperator: false }); const f = fakes();
     const app = buildApp(bundle, f.extra);

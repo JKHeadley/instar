@@ -15,6 +15,7 @@ import { MachineIdentityManager } from '../../src/core/MachineIdentity.js';
 import { MachinePoolRegistry, captureHardware } from '../../src/core/MachinePoolRegistry.js';
 import type { MachineIdentity } from '../../src/core/types.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { write409Evidence } from '../../src/lifeline/TelegramPollOwnerLease.js';
 
 function identity(machineId: string, name: string, platform = 'darwin-arm64'): MachineIdentity {
   return { machineId, signingPublicKey: 'sk', encryptionPublicKey: 'ek', name, platform, createdAt: new Date().toISOString(), capabilities: ['sessions'] };
@@ -122,6 +123,23 @@ describe('Session Pool API — GET /pool + PATCH /pool/machines/:id (§L2)', () 
     expect(r.status).toBe(200);
     expect(r.body.verdict).toBe('indeterminate');
     expect(r.body.hasVisibilityGap).toBe(true);
+  });
+
+  it('GET /pool/poller-count: this lifeline saw a recent 409 → dual even with one visible poller', async () => {
+    registry.recordHeartbeat({ machineId: 'm_a', selfReportedLastSeen: new Date().toISOString(), pollingActive: true });
+    registry.recordHeartbeat({ machineId: 'm_b', selfReportedLastSeen: new Date().toISOString(), pollingActive: false });
+    write409Evidence(dir, 3, Date.now());
+    const r = await api('/pool/poller-count');
+    expect(r.status).toBe(200);
+    expect(r.body.verdict).toBe('dual');
+  });
+
+  it('GET /pool/poller-count: 409 evidence cleared by a successful poll → back to ok', async () => {
+    registry.recordHeartbeat({ machineId: 'm_a', selfReportedLastSeen: new Date().toISOString(), pollingActive: true });
+    registry.recordHeartbeat({ machineId: 'm_b', selfReportedLastSeen: new Date().toISOString(), pollingActive: false });
+    write409Evidence(dir, 0, Date.now());
+    const r = await api('/pool/poller-count');
+    expect(r.body.verdict).toBe('ok');
   });
 
   it('PATCH /pool/machines/:id renames a machine; GET reflects it', async () => {

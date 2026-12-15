@@ -1,0 +1,198 @@
+{
+  "ts": "2026-12-15T00:52:22.273Z",
+  "slug": "group-caller-record-reminders-refusals-and-repairs",
+  "headCommit": "401545a6d606747876ad11396d59fa2cc7af5cb8",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/data/awareness/auth-caller-record.md matches auth path",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": false,
+  "files": 16,
+  "loc": 759,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/ProfileProposalRequests.ts",
+      "src/core/SessionManager.ts",
+      "src/core/SubscriptionReloginRuntime.ts",
+      "src/data/awareness/auth-caller-record.md",
+      "src/data/awareness/profile-question-reminder-conversation.md",
+      "src/lifeline/TelegramLifeline.ts",
+      "src/lifeline/TelegramPollOwnerLease.ts",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/peerTrust.ts",
+      "src/messaging/MessageDelivery.ts",
+      "src/messaging/messageDeliveryTmuxOps.ts",
+      "src/server/AgentServer.ts",
+      "src/server/authCallerRecord.ts",
+      "src/server/middleware.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 688,
+    "deletedLines": 71
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop or retry: the caller record flushes on its existing hourly timer, and the corrections run once per request, restore or repair."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Six reviewed changes, each retaining its own record and review: one new caller record and five corrections; two members touch the same routes file in separate handlers, merged clean and screened together.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-15T00-50-11-000Z-group-caller-record-reminders-refusals-and-repairs-3ffc7636.json",
+      "hash": "f1e0a4dd10bf8ed2ce4fc6d04ccdc5e1662e5c97",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-caller-record-reminders-refusals-and-repairs.md",
+      "hash": "ecfb400efa12db088aa31ff62cae3874f74144fc",
+      "stagedHash": "ecfb400efa12db088aa31ff62cae3874f74144fc"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 208
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 325
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 321
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "017d16e9c9aa188723e255171a811b3c47422f67",
+        "stagedBlob": "8f30a72413832d41efac3a23689b19f903946b28"
+      },
+      {
+        "path": "src/core/ProfileProposalRequests.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "2ada56cc75ea7fa7f0531e3d2f5757cde37baede",
+        "stagedBlob": "b953282db7b67b1bf73db67bf485d28a099f9314"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 29,
+        "deleted": 7,
+        "baseBlob": "76ac6edc9d0f082172d7963999fcbddeb55b83b9",
+        "stagedBlob": "40be582320afd86e90d4b811ec004230b0594660"
+      },
+      {
+        "path": "src/core/SubscriptionReloginRuntime.ts",
+        "added": 27,
+        "deleted": 10,
+        "baseBlob": "4e8a2b98829aa81a9ced99cc854de836eb1483b0",
+        "stagedBlob": "7f22874862a9c2ec9cbb8a4cd06a7f234ba11ccc"
+      },
+      {
+        "path": "src/data/awareness/auth-caller-record.md",
+        "added": 9,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "53146ef69a5980ad2ce69c4cacd39d6b49dc225f"
+      },
+      {
+        "path": "src/data/awareness/profile-question-reminder-conversation.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "fb865b4e0cae1b2cf8f4fd4d24d2b51fbae9eca1"
+      },
+      {
+        "path": "src/lifeline/TelegramLifeline.ts",
+        "added": 18,
+        "deleted": 0,
+        "baseBlob": "be1d3d2d4527b1198d4cf9992de69d149f06b1b7",
+        "stagedBlob": "4c6974aa58217787cf507f1f0d018fd0444175d1"
+      },
+      {
+        "path": "src/lifeline/TelegramPollOwnerLease.ts",
+        "added": 63,
+        "deleted": 0,
+        "baseBlob": "70afcea331bf25b7b0fe58140ecc4bba9aa68d8c",
+        "stagedBlob": "524498c3dd971cc6f024c26795fd95ae878d54a1"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 166,
+        "deleted": 46,
+        "baseBlob": "329b06e9d75a6cab65418decdc95988fae20614b",
+        "stagedBlob": "cc55b3156f3ea5a923aedf7869b3352f58cab198"
+      },
+      {
+        "path": "src/localVerify/peerTrust.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "2338eb14db1c1f3d495054d8026ecc959774c54d",
+        "stagedBlob": "1d7c29e93b21cd7f2c67be53584e4a5c037fbf46"
+      },
+      {
+        "path": "src/messaging/MessageDelivery.ts",
+        "added": 14,
+        "deleted": 0,
+        "baseBlob": "ad8406b58385c9ea529b66d79f4730a302dba031",
+        "stagedBlob": "bd29798ad3de1f3196040d9d7fb3dd6b7dfd6c65"
+      },
+      {
+        "path": "src/messaging/messageDeliveryTmuxOps.ts",
+        "added": 17,
+        "deleted": 3,
+        "baseBlob": "490aa457412d8e51af8968c9750b187ba324073c",
+        "stagedBlob": "9bc107d1f96c8e41e94aecb928adaa08dd49aa72"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 22,
+        "deleted": 0,
+        "baseBlob": "82f2346a0b7e74b24d4443073e58f5130b7121fd",
+        "stagedBlob": "380ed00a096db8c2bc4c2efe2bdce375c1b2900d"
+      },
+      {
+        "path": "src/server/authCallerRecord.ts",
+        "added": 259,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "07aaa5789b9522b37105a00f0718e0647ad98ed7"
+      },
+      {
+        "path": "src/server/middleware.ts",
+        "added": 11,
+        "deleted": 0,
+        "baseBlob": "a805d95189b821c50a0f467e1f5387de7a767565",
+        "stagedBlob": "ac280e56a08bf648667872a823ce9a83d92191bc"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 32,
+        "deleted": 4,
+        "baseBlob": "9329caf409d754ffb00f49665d55922a82f51b59",
+        "stagedBlob": "774a1a56e1d02524bf1a31b532fc788683bf1ce6"
+      }
+    ]
+  }
+}

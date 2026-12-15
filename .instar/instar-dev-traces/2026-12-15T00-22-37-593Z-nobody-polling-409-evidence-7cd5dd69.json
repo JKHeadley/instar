@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "nobody-polling-409-evidence",
+  "sessionId": "701d491e-728a-469b-a34d-32d3c77975d7",
+  "timestamp": "2026-12-15T00:22:37.593Z",
+  "artifactPath": "upgrades/side-effects/nobody-polling-409-evidence.md",
+  "artifactSha256": "338fd05c2d0de4583d09acfb54684205af43e77d14acaf4f60ca22e2503849b1",
+  "coveredFiles": [
+    "docs/specs/nobody-polling-409-evidence.eli16.md",
+    "src/commands/server.ts",
+    "src/lifeline/TelegramLifeline.ts",
+    "src/lifeline/TelegramPollOwnerLease.ts",
+    "src/server/routes.ts",
+    "tests/integration/pool-routes.test.ts",
+    "tests/unit/TelegramPollOwnerLease.test.ts",
+    "tests/unit/lifeline-poll-start.test.ts",
+    "tests/unit/poll-owner-lease-wiring.test.ts",
+    "upgrades/side-effects/nobody-polling-409-evidence.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The poller count and the nobody-polling check read the lifeline's own 409 evidence; best-effort file, tests and records; one revert undoes it.",
+  "eli16Path": "docs/specs/nobody-polling-409-evidence.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/nobody-polling-409-evidence.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

@@ -45,6 +45,8 @@ export interface TmuxOperations {
   sendKeys(tmuxSession: string, text: string, onSubmitted?: () => void): boolean;
   /** True when the last accepted sendKeys for this session queued the text instead of typing it. Read once. */
   consumeQueuedNotTyped?(tmuxSession: string): boolean;
+  /** True when the last sendKeys for this session was refused before anything was typed. Read once (CMT-2792). */
+  consumeRefusedBeforeTyping?(tmuxSession: string): boolean;
   getOutputLineCount(tmuxSession: string): number;
   /**
    * Called once after a confirmed send (Project Momentum S11 §5: the message joins the session's current turn for the
@@ -159,6 +161,18 @@ export class MessageDelivery implements IMessageDelivery {
     }
     catch { /* @silent-fallback-ok: classify a physical injection error as uncertain, never retry it */ }
     if (!success) {
+      // The session refused before typing anything (CMT-2792): a certain refusal, not an
+      // unknown outcome. Not retried here, exactly as before; only the report changes.
+      let refusedBeforeTyping = false;
+      try { refusedBeforeTyping = this.tmux.consumeRefusedBeforeTyping?.(sessionId) === true; }
+      catch { /* @silent-fallback-ok: without the flag the result stays outcome-unknown, the safe report */ }
+      if (refusedBeforeTyping) {
+        return {
+          success: false, phase: 'failed',
+          failureReason: 'refused before typing: the receiving session refused the message and nothing was typed',
+          shouldRetry: false,
+        };
+      }
       // A chunk or Enter may have reached tmux before the error/timeout. False
       // cannot establish "nothing typed", so do not retry this physical attempt.
       return {

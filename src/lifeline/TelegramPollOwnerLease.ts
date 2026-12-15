@@ -27,6 +27,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
+import { hasRecent409 } from './pollDecision.js';
 
 /** SHA-256 of the bot token (hex). The lease NEVER holds the raw token. */
 export function tokenHash(botToken: string): string {
@@ -161,4 +162,66 @@ export function lifelinePollIsReachable(
   if (!lease || lease.tokenHash !== tokenHash(botToken)) return false;
   const ageMs = now - lease.heartbeatTs;
   return Number.isFinite(ageMs) && ageMs >= 0 && ageMs <= staleMs;
+}
+
+/**
+ * Recent Telegram 409 evidence, shared by the lifeline with its own server.
+ *
+ * Only the lifeline polls, so only it sees a 409 ("another instance is polling
+ * this token"). The server's poller verdicts (GET /pool/poller-count and the
+ * nobody-polling evaluation) take that evidence as `localSaw409`; before this
+ * file they always passed `false`, so a second poller whose heartbeat was dark
+ * could never read as `dual`. The file holds only a count and a time, never the
+ * token. Fail direction: an absent, unreadable or stale file reads `false`,
+ * which is the old behaviour; a `true` makes the verdict `dual`, which only
+ * stops a machine from claiming the poll slot.
+ */
+export interface Conflict409Evidence {
+  /** Consecutive 409s since the last successful poll (0 after a success). */
+  consecutive409s: number;
+  /** Date.now() ms of the most recent 409. */
+  last409AtMs: number;
+  v: 1;
+}
+
+/** Conventional path under the agent's stateDir, beside the poll-owner lease. */
+export function conflict409Path(stateDir: string): string {
+  return join(stateDir, 'telegram-poll-409.json');
+}
+
+/** Write the evidence atomically. Best-effort: never throws, never stops polling. */
+export function write409Evidence(stateDir: string, consecutive409s: number, last409AtMs: number): void {
+  const target = conflict409Path(stateDir);
+  const tmp = `${target}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+  const evidence: Conflict409Evidence = { consecutive409s, last409AtMs, v: 1 };
+  try {
+    try { mkdirSync(dirname(target), { recursive: true }); } catch { /* dir exists */ }
+    writeFileSync(tmp, JSON.stringify(evidence));
+    renameSync(tmp, target);
+  } catch (err) {
+    try { SafeFsExecutor.safeUnlinkSync(tmp, { operation: 'src/lifeline/TelegramPollOwnerLease.ts:write409Evidence' }); } catch { /* ignore */ }
+    // @silent-fallback-ok: a failed 409 evidence write is warned on the next line and reads as no 409, the behaviour before this file existed.
+    console.warn(`[poll-owner-lease] 409 evidence write failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+/**
+ * Did this machine's lifeline see a 409 inside the recent window
+ * (pollDecision.hasRecent409)? Any missing, malformed or unreadable file is `false`.
+ */
+export function readRecent409(stateDir: string, now: number = Date.now()): boolean {
+  const target = conflict409Path(stateDir);
+  if (!existsSync(target)) return false;
+  try {
+    const parsed = JSON.parse(readFileSync(target, 'utf8')) as Partial<Conflict409Evidence>;
+    if (typeof parsed !== 'object' || parsed === null || parsed.v !== 1
+      || typeof parsed.consecutive409s !== 'number' || !Number.isFinite(parsed.consecutive409s)
+      || typeof parsed.last409AtMs !== 'number' || !Number.isFinite(parsed.last409AtMs)) return false;
+    // A future-dated time is not evidence of a recent conflict.
+    if (parsed.last409AtMs > now) return false;
+    return hasRecent409({ consecutive409s: parsed.consecutive409s, last409AtMs: parsed.last409AtMs, nowMs: now });
+  } catch {
+    // @silent-fallback-ok: unreadable evidence reads as no 409, the behaviour before this file existed.
+    return false;
+  }
 }

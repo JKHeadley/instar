@@ -37,6 +37,8 @@ export interface MessageDeliverySessionManager {
   runPaneWrite?(tmuxSession: string, label: string, write: () => boolean): boolean;
   /** True when the last accepted message was queued in the delivery ledger, not typed (CMT-2795). Read once. */
   consumeQueuedNotTyped?(tmuxSession: string): boolean;
+  /** True when the last message was refused before anything was typed (CMT-2792). Read once. */
+  consumeRefusedBeforeTyping?(tmuxSession: string): boolean;
 }
 
 export interface MessageDeliveryTmuxOpsDeps {
@@ -49,6 +51,8 @@ export interface MessageDeliveryTmuxOpsDeps {
 export function createMessageDeliveryTmuxOps(deps: MessageDeliveryTmuxOpsDeps): TmuxOperations {
   const { sessionManager, tmuxBin } = deps;
   const exec = deps.exec ?? ((file, args, opts) => execFileSync(file, args, opts));
+  /** Sessions whose latest send through these ops was refused before anything was typed (CMT-2792). */
+  const refusedBeforeTyping = new Set<string>();
   return {
     currentSessionGeneration: (name) => sessionManager.listRunningSessions().find((s) => s.tmuxSession === name)?.id ?? null,
     isSessionGeneration: (tmuxSession, sessionId) =>
@@ -70,9 +74,16 @@ export function createMessageDeliveryTmuxOps(deps: MessageDeliveryTmuxOpsDeps): 
     consumeQueuedNotTyped(tmuxSession: string): boolean {
       return sessionManager.consumeQueuedNotTyped?.(tmuxSession) === true;
     },
+    consumeRefusedBeforeTyping(tmuxSession: string): boolean {
+      return refusedBeforeTyping.delete(tmuxSession);
+    },
     sendKeys(tmuxSession: string, text: string, onSubmitted?: () => void): boolean {
+      // The refusal signal belongs to this send only (CMT-2792): drop any flag left by an
+      // earlier send or by another caller of SessionManager before deciding anything.
+      refusedBeforeTyping.delete(tmuxSession);
+      sessionManager.consumeRefusedBeforeTyping?.(tmuxSession);
       // D3 (docs/specs/confined-spawn-subscription-reroute.md): no Instar writer types into a confined session.
-      if (sessionManager.isConfinedWriteRefused(tmuxSession)) return false;
+      if (sessionManager.isConfinedWriteRefused(tmuxSession)) { refusedBeforeTyping.add(tmuxSession); return false; }
       // SEC-137: peer-authored text is typed key-by-key, so a CR, Ctrl-U or ESC inside it would act
       // as a keystroke (early submit, erased sender tag). Same cleaning as SessionManager.rawInject.
       const typed = sanitizeTypedText(text);
@@ -80,7 +91,9 @@ export function createMessageDeliveryTmuxOps(deps: MessageDeliveryTmuxOpsDeps): 
       // framework-aware inject waits longer, presses Enter twice and records the stranded-draft
       // marker StuckInputSentinel rescues. It returns false (never throws) when the send fails.
       if (sessionManager.frameworkForSession(tmuxSession) === CODEX_CLI_FRAMEWORK) {
-        return onSubmitted ? sessionManager.sendInput(tmuxSession, typed, onSubmitted) : sessionManager.sendInput(tmuxSession, typed);
+        const sent = onSubmitted ? sessionManager.sendInput(tmuxSession, typed, onSubmitted) : sessionManager.sendInput(tmuxSession, typed);
+        if (!sent && sessionManager.consumeRefusedBeforeTyping?.(tmuxSession) === true) refusedBeforeTyping.add(tmuxSession);
+        return sent;
       }
       const typeAndSubmit = (): boolean => {
         const span = studioTraceBegin('delivery-effect', () => ({
@@ -102,7 +115,8 @@ export function createMessageDeliveryTmuxOps(deps: MessageDeliveryTmuxOpsDeps): 
         }
       };
       const write = (): boolean => {
-        if (sessionManager.isConfinedWriteRefused(tmuxSession) || !typeAndSubmit()) return false;
+        if (sessionManager.isConfinedWriteRefused(tmuxSession)) { refusedBeforeTyping.add(tmuxSession); return false; }
+        if (!typeAndSubmit()) return false;
         onSubmitted?.();
         return true;
       };
