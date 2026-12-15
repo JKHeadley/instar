@@ -50,8 +50,12 @@
 /** The focused-row cursor Claude Code paints (shared with its input box). */
 const SELECTOR = '❯';
 
-/** The dialog's footer. Must be the LAST non-blank line: the dialog is drawn at the bottom. */
-const FOOTER_RE = /^Enter to confirm\b/;
+/**
+ * The dialog's footer. Must be the LAST non-blank line: the dialog is drawn at the bottom.
+ * Case-insensitive: Claude Code 2.1.347 prints it in lower case ("enter to confirm · esc to
+ * exit"); the case-sensitive test missed every dialog from that version on (14 Dec 2026).
+ */
+const FOOTER_RE = /^enter to confirm\b/i;
 /** The headline. Used to recognise a REWORDED dialog that the structured parse rejects. */
 const HEADLINE_RE = /belongs to another account/i;
 const STARTED_RE = /^Started as\s+/;
@@ -63,6 +67,15 @@ const COPY_ROW_RE = /^Copy to (\S+) and continue$/;
 const MAX_ROWS_SPAN = 10;
 /** How far above the footer the headline may sit for the reworded-dialog check. */
 const HEADLINE_SPAN = 14;
+/**
+ * The headline as a whole line, any case. Fail-closed check: this line near the bottom of the
+ * pane with no ready prompt below it is the dialog, whatever its footer says, so a future change
+ * to the footer cannot make the pane read ready again. A whole-line match, so a sentence that
+ * merely quotes the headline does not count.
+ */
+const HEADLINE_LINE_RE = /^this session belongs to another account$/i;
+/** Markers only the ready input area prints (kept in step with AT_PROMPT_FOOTERS in claudeReadinessProbe.ts). */
+const READY_BELOW_RE = /bypass permissions|\? for shortcuts|shift\+tab to cycle|auto-accept edits/i;
 
 export interface AccountOwnerDialogView {
   /** Row labels, top to bottom, cursor glyph removed. */
@@ -197,7 +210,8 @@ function paneShowsCopyConfirmDialog(text: string): boolean {
 
 /**
  * True when the pane shows either dialog in ANY shape we can tell apart: the recognised shape,
- * or a reworded one (its headline above a bottom "Enter to confirm" footer). A pane that shows
+ * a reworded one (its headline above a bottom "Enter to confirm" footer, any case), or the
+ * headline line near the bottom with no ready prompt below it (any footer). A pane that shows
  * one is never ready for typing, whatever glyphs it carries.
  */
 export function paneShowsAccountOwnerDialog(text: string | null | undefined): boolean {
@@ -206,9 +220,15 @@ export function paneShowsAccountOwnerDialog(text: string | null | undefined): bo
   if (paneShowsCopyConfirmDialog(text)) return true;
   const lines = nonBlankLines(text);
   const footer = lines.length - 1;
-  if (footer < 0 || !FOOTER_RE.test(lines[footer])) return false;
-  for (let i = footer - 1; i >= Math.max(0, footer - HEADLINE_SPAN); i--) {
-    if (HEADLINE_RE.test(lines[i])) return true;
+  if (footer < 0) return false;
+  if (FOOTER_RE.test(lines[footer])) {
+    for (let i = footer - 1; i >= Math.max(0, footer - HEADLINE_SPAN); i--) {
+      if (HEADLINE_RE.test(lines[i])) return true;
+    }
+  }
+  // Fail closed whatever the footer: the headline line near the bottom with no ready prompt below.
+  for (let i = footer; i >= Math.max(0, footer - HEADLINE_SPAN); i--) {
+    if (HEADLINE_LINE_RE.test(lines[i])) return !lines.slice(i + 1).some(l => READY_BELOW_RE.test(l));
   }
   return false;
 }

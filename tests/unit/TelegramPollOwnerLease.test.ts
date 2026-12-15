@@ -22,6 +22,9 @@ import {
   lifelineOwnsPoll,
   lifelinePollIsReachable,
   leasePath,
+  write409Evidence,
+  readRecent409,
+  conflict409Path,
   DEFAULT_LEASE_STALE_MS,
   type PollOwnerLease,
 } from '../../src/lifeline/TelegramPollOwnerLease.js';
@@ -151,5 +154,50 @@ describe('lifelinePollIsReachable — positive liveness evidence', () => {
       operation: 'tests/unit/TelegramPollOwnerLease.test.ts',
     });
     expect(lifelinePollIsReachable(stateDir, TOKEN, 1_001)).toBe(false);
+  });
+});
+
+describe('409 evidence shared with the server', () => {
+  const NOW = 1_800_000_000_000;
+
+  it('a 409 inside the recent window reads true', () => {
+    write409Evidence(stateDir, 2, NOW - 10_000);
+    expect(readRecent409(stateDir, NOW)).toBe(true);
+  });
+
+  it('a count reset to 0 by a successful poll reads false', () => {
+    write409Evidence(stateDir, 0, NOW - 10_000);
+    expect(readRecent409(stateDir, NOW)).toBe(false);
+  });
+
+  it('a 409 older than the recent window reads false (a dead lifeline cannot pin dual)', () => {
+    write409Evidence(stateDir, 5, NOW - 120_001);
+    expect(readRecent409(stateDir, NOW)).toBe(false);
+  });
+
+  it('missing, malformed, wrong-version or future-dated evidence reads false', () => {
+    expect(readRecent409(stateDir, NOW)).toBe(false);
+    fs.writeFileSync(conflict409Path(stateDir), 'not json');
+    expect(readRecent409(stateDir, NOW)).toBe(false);
+    fs.writeFileSync(conflict409Path(stateDir), JSON.stringify({ consecutive409s: 1, last409AtMs: NOW, v: 2 }));
+    expect(readRecent409(stateDir, NOW)).toBe(false);
+    fs.writeFileSync(conflict409Path(stateDir), JSON.stringify({ consecutive409s: '1', last409AtMs: NOW, v: 1 }));
+    expect(readRecent409(stateDir, NOW)).toBe(false);
+    write409Evidence(stateDir, 1, NOW + 60_000);
+    expect(readRecent409(stateDir, NOW)).toBe(false);
+  });
+
+  it('holds only a count and a time, never the token, and leaves no temp file', () => {
+    write409Evidence(stateDir, 1, NOW);
+    const raw = fs.readFileSync(conflict409Path(stateDir), 'utf8');
+    expect(JSON.parse(raw)).toEqual({ consecutive409s: 1, last409AtMs: NOW, v: 1 });
+    expect(raw).not.toContain(TOKEN);
+    expect(fs.readdirSync(stateDir).filter((f) => f.endsWith('.tmp'))).toEqual([]);
+  });
+
+  it('a write into an unwritable place never throws', () => {
+    const file = path.join(stateDir, 'a-file');
+    fs.writeFileSync(file, 'x');
+    expect(() => write409Evidence(path.join(file, 'nested'), 1, NOW)).not.toThrow();
   });
 });

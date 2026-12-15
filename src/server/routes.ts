@@ -246,6 +246,7 @@ import type { TestRunnerHolderRow } from '../core/hostTestRunnerSemaphore.js';
 import { activeSpawnPollers } from '../core/SpawnCapIntelligenceProvider.js';
 import { SwapLedger, manualSwapRow } from '../core/SwapLedger.js';
 import { poolPollerVerdict } from '../core/pollerCount.js';
+import { readRecent409 as lifelineSawRecent409 } from '../lifeline/TelegramPollOwnerLease.js';
 import { writeServeProgress } from '../core/serveProgress.js';
 import { readDoorwayRegistry } from '../core/DoorwayRegistryReader.js';
 import {
@@ -15220,6 +15221,32 @@ export function createRoutes(ctx: RouteContext): Router {
     if (typeof remindId === 'string') {
       const prior = proposals.get(String(echoTopic), remindId);
       if (!prior || prior.target !== gate.key) {
+        // A miss is not proof the question closed: it may still be open in the conversation it was
+        // asked in. Name that conversation only while it is still a valid place to confirm from:
+        // the cross-topic switch is live, the source is still eligible for this target, and the
+        // question's placement is unchanged. Anything else, or any failed read, gets the generic miss.
+        const open = prior ? null : proposals.openSourceOf(remindId);
+        if (open && open.target === gate.key && open.source !== String(echoTopic)) {
+          let askedIn: number | null | undefined;
+          try {
+            const placementNow = profileProposalPlacement(ctx.sessionOwnershipRegistry, ctx.meshSelfId, open.source, gate.key, !!ctx.coordinator?.enabled);
+            if (placementNow !== null && placementNow === open.contextStamp) {
+              if (open.source === gate.key) askedIn = null;
+              else if (/^\d+$/.test(open.source)) {
+                const switchNow = ctx.liveConfig?.get<boolean | undefined>('security.crossTopicConfirm.enabled', undefined)
+                  ?? (ctx.config as { security?: { crossTopicConfirm?: { enabled?: boolean } } }).security?.crossTopicConfirm?.enabled;
+                if (resolveDevAgentGate(switchNow, ctx.config) && crossTopicEligibilityFor(Number(open.source), gate.key).ok) askedIn = Number(open.source);
+              }
+            }
+          } catch { askedIn = undefined; /* @silent-fallback-ok: an unreadable check gets the generic miss, which names nothing */ }
+          if (askedIn !== undefined) {
+            res.status(409).json({ ok: false, reason: 'wrong-confirm-conversation', confirmIn: askedIn,
+              message: askedIn === null
+                ? 'That question is still open in this conversation. Send the reminder without confirmIn.'
+                : `That question is still open in conversation ${askedIn}. Send the reminder with confirmIn ${askedIn}.` });
+            return;
+          }
+        }
         res.status(409).json({ ok: false, reason: 'fresh-proposal-needed', message: 'That question is no longer available. Ask for a fresh question.' }); return;
       }
       Object.assign(patch, prior.patch);
@@ -29562,14 +29589,15 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   // the exactly-one-Telegram-listener verdict over the pool — ok (exactly one
   // fresh poller) / dual (≥2 → 409 war) / silence (real zero) / indeterminate (a
   // peer is dark → can't confirm; NEVER a false alarm). Observe-only, never gates.
-  // localSaw409 isn't yet plumbed from the lifeline to the server, so the verdict
-  // is driven by the heartbeat pollingActive count here (the 409 cross-check is a
-  // follow-up); single-machine → ok when self is polling.
+  // localSaw409 is this machine's lifeline's recent-409 evidence (telegram-poll-409.json,
+  // written by the lifeline): a 409 reads dual even when the other poller's heartbeat
+  // is dark. Missing or unreadable evidence reads false; single-machine → ok when self
+  // is polling.
   router.get('/pool/poller-count', (_req, res) => {
     const caps = ctx.machinePoolRegistry?.getCapacities() ?? [];
     const verdict = poolPollerVerdict(
       caps.map((c) => ({ machineId: c.machineId, online: c.online, pollingActive: c.pollingActive })),
-      false,
+      lifelineSawRecent409(ctx.config.stateDir),
     );
     res.json({
       enabled: !!ctx.machinePoolRegistry,

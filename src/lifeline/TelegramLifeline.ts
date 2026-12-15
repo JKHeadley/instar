@@ -87,6 +87,7 @@ import { recordRestartRequest } from '../core/restartRequestAttribution.js';
 import { readPollIntent, effectivePollIntent, writePollActive, pidAlive } from '../core/pollIntent.js';
 import { resolveDevAgentGate } from '../core/devAgentGate.js';
 import { writeLease as writePollOwnerLease } from './TelegramPollOwnerLease.js';
+import { write409Evidence } from './TelegramPollOwnerLease.js';
 import { RestartOrchestrator } from './RestartOrchestrator.js';
 import { writeWakeRequestIfSlept } from './agentSleepWake.js';
 import { detectLaunchdSupervised } from './detectLaunchdSupervised.js';
@@ -272,6 +273,10 @@ export class TelegramLifeline {
   private consecutive409s = 0;
   /** When the last 409 arrived; with the count, says whether the conflict is still current. */
   private last409AtMs = 0;
+  /** True once this instance has written the 409 evidence file's current state. A new
+   *  lifeline starts false, so its first successful poll also clears a conflict an earlier
+   *  lifeline left on disk (consecutive409s starts at 0 here). */
+  private conflict409EvidenceWritten = false;
   /** One report per process when the watchdog's daily restart cap is reached. */
   private selfRestartExhaustedReported = false;
   /** One report per process when the restart-history file is corrupt. */
@@ -1386,6 +1391,7 @@ export class TelegramLifeline {
       }
       // Success — reset backoff counters
       this.conflict409StartedAt = null;
+      if (this.consecutive409s > 0 || !this.conflict409EvidenceWritten) this.share409Evidence(0);
       this.consecutive409s = 0;
       this.consecutive429s = 0;
       this.pollBackoffMs = this.config.pollIntervalMs ?? 2000;
@@ -1412,6 +1418,8 @@ export class TelegramLifeline {
         if (this.consecutive409s === 0 || this.conflict409StartedAt === null) this.conflict409StartedAt = Date.now();
         this.consecutive409s++;
         this.last409AtMs = Date.now();
+        // Share the evidence with this machine's server (GET /pool/poller-count, nobody-polling).
+        this.share409Evidence(this.consecutive409s);
         // Exponential backoff: 4s, 8s, 16s, 32s, max 60s
         this.pollBackoffMs = Math.min(60_000, 2000 * Math.pow(2, this.consecutive409s));
         if (this.consecutive409s === 1 || this.consecutive409s % 10 === 0) {
@@ -1431,6 +1439,7 @@ export class TelegramLifeline {
             });
             console.log('[Lifeline] Polling reclaimed successfully');
             this.consecutive409s = 0;
+            this.share409Evidence(0);
             this.conflict409StartedAt = null;
             this.pollBackoffMs = this.config.pollIntervalMs ?? 2000;
           } catch {
@@ -1455,6 +1464,15 @@ export class TelegramLifeline {
 
     if (loopId !== this.pollLoopId) return;
     this.pollTimeout = setTimeout(() => this.poll(loopId), this.pollBackoffMs);
+  }
+
+  /** Publish this lifeline's 409 state for its own server (TelegramPollOwnerLease.write409Evidence).
+   *  A record only: it never throws into the poll loop. */
+  private share409Evidence(count: number): void {
+    const stateDir = this.projectConfig?.stateDir;
+    if (typeof stateDir !== 'string') return;
+    write409Evidence(stateDir, count, this.last409AtMs);
+    this.conflict409EvidenceWritten = true;
   }
 
   private notificationInbound = new Map<number, Map<string, number>>();

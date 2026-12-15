@@ -85,6 +85,13 @@ export class ProfileProposalRequests {
   get(source: string, id: string): ProfileProposal | null {
     return this.list(source).find(r => r.id === id) ?? null;
   }
+  /** Where an open question was asked, whatever conversation the caller looked in; null when it is gone. */
+  openSourceOf(id: string): { source: string; target: string; contextStamp: string } | null {
+    this.cleanup();
+    const r = this.requests.get(id);
+    return r && !r.consumed && this.now() - r.armedAt <= this.ttl()
+      ? { source: r.source, target: r.target, contextStamp: r.contextStamp } : null;
+  }
   validAtCommit(proposal: ProfileProposal): boolean {
     const r = this.requests.get(proposal.id);
     return !!r && r.source === proposal.source && this.now() - r.armedAt <= this.ttl();
