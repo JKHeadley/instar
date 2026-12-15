@@ -94,7 +94,9 @@ describe('PostUpdateMigrator — Session Boot Self-Knowledge migration parity', 
     const src = (migrator as unknown as { getSessionStartHook(): string }).getSessionStartHook();
     expect(src).toContain('# SESSION BOOT SELF-KNOWLEDGE injection');
     expect(src).toContain('/self-knowledge/session-context');
-    expect(src).toContain('curl -sf --max-time 4 --connect-timeout 1');
+    // Through ir_curl: the token rides on curl's stdin, never its arguments.
+    expect(src).toContain('-- -sf --max-time 4 --connect-timeout 1');
+    expect(src).toContain('ir_curl() (');
   });
 
   it('the regenerated compaction-recovery hook RE-injects the block (long-session survival)', () => {

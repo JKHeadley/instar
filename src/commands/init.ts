@@ -4595,7 +4595,7 @@ done
 if echo "\$INPUT" | grep -qE -e '(gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60,}|sk-ant-[A-Za-z0-9_-]{20,}|xox[abprs]-[0-9A-Za-z-]{20,}|[0-9]{8,10}:AA[A-Za-z0-9_-]{33})'; then
   guard_log_refusal "literal-credential"
   echo 'BLOCKED: this command carries a literal credential (a token, an API key or a bot token).' >&2
-  echo 'A command line is visible to every process on this machine while it runs. Read the secret inside the command instead, for example GH_TOKEN="\$(gh auth token)" or pass a vault value with secret-get.mjs NAME --run -- COMMAND. To write a file that holds a fixture, use the Write tool.' >&2
+  echo 'A command line is visible to every process on this machine while it runs. Let the tool use its own configured sign-in (gh needs no token on the command line), or pass a vault value privately with secret-get.mjs NAME --run -- COMMAND. To write a file that holds a fixture, use the Write tool.' >&2
   exit 2
 fi
 
@@ -4928,6 +4928,14 @@ def excise_heredocs(text):
         result.append((data, p['body']))
     return main, result
 
+# 15 Dec 2026: a merge word hidden in a substitution after a literal gh pr was allowed: the tokenizer splits a
+# substitution off, so no merge was seen, and the early exit below cannot see a merge word built at run time. So a
+# command whose whole raw text (heredoc bodies included) has the word gh anywhere and a $( ), <( ), >( ) or backquote
+# anywhere is refused here, before heredoc handling and before any early exit. Nothing is split or parsed, so no part
+# can be read as separate from another; a single-quoted $( ) counts too. Run any substitution in its own command,
+# without gh.
+if GHW.search(sys.argv[1]) and (re.search(r'\\$\\(|<\\(|>\\(', sys.argv[1]) or chr(96) in sys.argv[1]):
+    refuse('a command with gh in it also holds a $( ), process or backquote substitution; run the substitution in its own command, without gh')
 src = strip_quoted_heredocs(sys.argv[1])
 if src == sys.argv[1] and '<<' in src:
     excised = excise_heredocs(src)

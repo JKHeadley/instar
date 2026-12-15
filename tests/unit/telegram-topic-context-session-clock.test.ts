@@ -26,12 +26,14 @@ function genHook(): string {
 }
 
 describe('telegram-topic-context.sh — session-clock query injection', () => {
-  it('the generated hook calls emit-session-clock.sh in query mode with PORT + AUTH + TOPIC + AGENT', () => {
+  it('the generated hook calls emit-session-clock.sh in query mode with PORT + TOPIC + AGENT, the token in the environment', () => {
     const hook = genHook();
     expect(hook).toContain('emit-session-clock.sh');
     expect(hook).toContain('query');
     // the call passes the resolved vars (literal in the generated bash)
-    expect(hook).toMatch(/emit-session-clock\.sh"\s+query\s+"\$TOPIC_ID"\s+"\$PORT"\s+"\$AUTH_TOKEN"\s+"\$AGENT_ID"/);
+    // The token goes in SESSION_CLOCK_AUTH, never on the script's command line ("-" holds its place).
+    expect(hook).toMatch(/SESSION_CLOCK_AUTH="\$AUTH_TOKEN"\s+bash\s+"\$INSTAR_DIR\/scripts\/emit-session-clock\.sh"\s+query\s+"\$TOPIC_ID"\s+"\$PORT"\s+-\s+"\$AGENT_ID"/);
+    expect(hook).not.toMatch(/emit-session-clock\.sh"[^\n]*"\$AUTH_TOKEN"/);
     expect(hook).toContain('X-Instar-AgentId: ${AGENT_ID}');
     // still emits the absolute CURRENT TIME block (unchanged)
     expect(hook).toContain('CURRENT TIME');

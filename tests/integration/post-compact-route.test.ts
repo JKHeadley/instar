@@ -117,6 +117,20 @@ describe('POST /hooks/post-compact — real AgentServer', () => {
     expect(fs.existsSync(path.join(stateDir, 'state', 'context-layers'))).toBe(false);
   });
 
+  it('a hook POST with no body at all (an empty summary) is refused the same way as an empty JSON body', async () => {
+    // The post-compact hook sends no body when the summary is empty; before, it sent an empty one.
+    const noBody = await request(server.getApp()).post('/hooks/post-compact')
+      .set('Authorization', `Bearer ${TOKEN}`).set('X-Instar-Session-Id', 'inst-topic');
+    const emptyBody = await request(server.getApp()).post('/hooks/post-compact')
+      .set('Authorization', `Bearer ${TOKEN}`).set('X-Instar-Session-Id', 'inst-topic')
+      .set('Content-Type', 'application/json').send('');
+    for (const res of [noBody, emptyBody]) {
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({ recorded: false, reason: 'not-post-compact' });
+    }
+    expect(fs.existsSync(path.join(stateDir, 'state', 'context-layers'))).toBe(false);
+  });
+
   it('requires the bearer token', async () => {
     const res = await post('inst-topic', hook('x'), false);
     expect(res.status).toBe(401);

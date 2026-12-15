@@ -24,6 +24,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import express from 'express';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
+import { irCurlDefinition } from '../helpers/hookExcerpt.js';
 import { createRoutes } from '../../src/server/routes.js';
 import { authMiddleware } from '../../src/server/middleware.js';
 import type { RouteContext } from '../../src/server/routes.js';
@@ -71,20 +72,25 @@ describe('Topic Operator session-start hook injection E2E', () => {
     if (server) await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 
-  /** Extract the topic-operator injection block from the generated hook source. */
-  function extractBlock(): string {
-    const migrator = new PostUpdateMigrator({ projectDir: tmpDir, stateDir, port, authToken: AUTH_TOKEN, agentName: 'topic-op-hook-e2e' });
-    const src = migrator.getHookContent('session-start');
+  function generateSessionStart(atPort: number): string {
+    const migrator = new PostUpdateMigrator({ projectDir: tmpDir, stateDir, port: atPort, hasTelegram: false, projectName: 'topic-op-hook-e2e' });
+    return migrator.getHookContent('session-start');
+  }
+
+  /** The topic-operator block, and the ir_curl definition it calls, from ONE generated hook. */
+  function extractBlock(): { block: string; irCurl: string } {
+    const src = generateSessionStart(port);
     const start = src.indexOf('# TOPIC OPERATOR injection');
     expect(start).toBeGreaterThanOrEqual(0);
     const after = src.indexOf('# SESSION BOOT SELF-KNOWLEDGE injection', start);
     expect(after).toBeGreaterThan(start);
-    return src.slice(start, after);
+    return { block: src.slice(start, after), irCurl: irCurlDefinition(src) };
   }
 
   async function runBlock(topicId: number): Promise<string> {
-    const block = extractBlock();
-    const script = `#!/bin/bash\nPORT=${port}\nTOKEN="${AUTH_TOKEN}"\nINSTAR_TELEGRAM_TOPIC=${topicId}\n${block}`;
+    const { block, irCurl } = extractBlock();
+    // The block calls ir_curl, which the whole hook defines near its top.
+    const script = `#!/bin/bash\nPORT=${port}\nTOKEN="${AUTH_TOKEN}"\nINSTAR_TELEGRAM_TOPIC=${topicId}\n${irCurl}\n${block}`;
     const scriptPath = path.join(tmpDir, `topic-op-block-${topicId}.sh`);
     fs.writeFileSync(scriptPath, script, { mode: 0o755 });
     const { stdout } = await execFileAsync('bash', [scriptPath], { encoding: 'utf-8' });
@@ -104,8 +110,7 @@ describe('Topic Operator session-start hook injection E2E', () => {
   });
 
   it('Phase 1 — the generated hook source wires the /topic-operator/session-context fetch', () => {
-    const migrator = new PostUpdateMigrator({ projectDir: tmpDir, stateDir, port: 0, authToken: AUTH_TOKEN, agentName: 'x' });
-    const src = migrator.getHookContent('session-start');
+    const src = generateSessionStart(0);
     expect(src).toContain('/topic-operator/session-context');
     expect(src).toContain('TOPIC_OP_BLOCK');
     expect(src).toContain('topicId=${INSTAR_TELEGRAM_TOPIC}');

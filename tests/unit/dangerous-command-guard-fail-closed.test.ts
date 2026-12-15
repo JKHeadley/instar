@@ -310,7 +310,8 @@ describe.each(INLINE)('dangerous-command-guard (%s copy): gh pr merge gate fails
     ['a pin that is not a full SHA', 'gh pr merge 12 -R o/r --match-head-commit abc123', G, 2],
     ['a PR title that says merge gate', 'gh pr create --title "fix(guard): merge gate fails closed" --body x', { GH_CHECKS: RED }, 0],
     ['a PR comment that says ready to merge', 'gh pr comment 12 --body "ready to merge"', { GH_CHECKS: RED }, 0],
-    ['a PR body heredoc inside $( ) that says merge', "gh pr create --title t --body \"$(cat <<'EOF'\nSafe to merge.\nEOF\n)\"", { GH_CHECKS: RED }, 0],
+    // 15 Dec 2026: a command with the word gh and any substitution is refused as a whole (write the body to a file first).
+    ['a PR body heredoc inside $( ) that says merge', "gh pr create --title t --body \"$(cat <<'EOF'\nSafe to merge.\nEOF\n)\"", { GH_CHECKS: RED }, 2],
     ['source before a green merge', 'source ./x.sh; gh pr merge 12 -R o/r', G, 2],
     ['a push before a green merge', 'git push origin HEAD && gh pr merge 12 -R o/r', G, 2],
     ['a flag before merge (gh pr -R o/r merge)', 'gh pr -R o/r merge 5 --admin', { GH_CHECKS: RED }, 2],
@@ -320,7 +321,8 @@ describe.each(INLINE)('dangerous-command-guard (%s copy): gh pr merge gate fails
     ['echo piped into sh', "echo 'gh pr merge 5 -R o/r' | sh", { GH_CHECKS: RED }, 2],
     ['a split-quoted merge word', "gh pr mer''ge 5 -R o/r", { GH_CHECKS: RED }, 2],
     ['update-branch before a green merge', 'gh pr update-branch 5 -R o/r && gh pr merge 5 -R o/r', G, 2],
-    ['a commit heredoc message that mentions gh pr merge', "git commit -m \"$(cat <<'EOF'\ndocs: gh pr merge needs -R\nEOF\n)\"", { GH_CHECKS: RED }, 0],
+    // 15 Dec 2026: the word gh plus a substitution anywhere is refused (git commit -F - with a quoted heredoc is the route).
+    ['a commit heredoc message that mentions gh pr merge', "git commit -m \"$(cat <<'EOF'\ndocs: gh pr merge needs -R\nEOF\n)\"", { GH_CHECKS: RED }, 2],
     ['git commit -F - with a quoted heredoc', "git commit -F - <<'EOF'\ngh pr merge 12 is documented\nEOF", { GH_CHECKS: RED }, 0],
     ['a quoted heredoc into bash is still checked', "bash <<'EOF'\ngh pr merge 5 -R o/r\nEOF", { GH_CHECKS: RED }, 2],
     ['git log --grep for gh pr merge', "git log --grep='gh pr merge'", { GH_CHECKS: RED }, 0],
@@ -393,6 +395,28 @@ describe.each(INLINE)('dangerous-command-guard (%s copy): gh pr merge gate fails
     ['a # inside a quoted subject is not a comment', 'gh pr merge 5 -R o/r --squash --subject "fix #12"', G, 0],
     ['${#x} is not a comment', 'echo "${#x}" gh merge', G, 0],
     ['a # line inside a quoted comment body is data', "gh pr comment 5 -R o/r -F - <<'EOF'\n# don't merge yet\nEOF", { GH_CHECKS: RED }, 0],
+    // 15 Dec 2026: a merge word hidden in a substitution after a literal gh pr was allowed. A command whose whole raw text
+    // has the word gh and any substitution is refused, before heredoc handling and the early exit for commands with no merge.
+    ['merge hidden in a substitution after gh pr', 'gh pr $(echo merge) 5 -R o/r --admin', G, 2],
+    ['merge built at run time in a substitution (no merge in the text)', 'gh pr $(printf %s%s mer ge) 5 -R o/r --admin', G, 2],
+    ['merge split by quotes inside a substitution', 'gh pr $(echo mer""ge) 5 -R o/r --admin', G, 2],
+    ['gh and half of merge inside a substitution', '$(echo gh pr mer)ge 5 -R o/r --admin', G, 2],
+    ['merge built in backquotes after gh pr', 'gh pr `printf %s%s mer ge` 5 -R o/r --admin', G, 2],
+    ['a substitution adding a flag to a green merge', 'gh pr merge 12 -R o/r $(echo --admin)', G, 2],
+    ['a process substitution in a green merge', 'gh pr merge 12 -R o/r --squash <(echo x)', G, 2],
+    ['a substitution in an assignment attached to a green merge', 'X=$(date) gh pr merge 12 -R o/r --squash', G, 2],
+    ['a read command with a substitution beside a separate gh view', 'gh pr view 12 -R o/r; cat "$(pwd)/notes.txt"', G, 2],
+    ['a date substitution in echo beside a separate gh view', 'echo "$(date) done"; gh pr view 12 -R o/r', G, 2],
+    ['a single-quoted $( ) counts under the whole-text rule', "gh pr comment 5 -R o/r --body 'run $(date) later'", G, 2],
+    ['a substitution after a descriptor duplication', 'gh pr merge 12 -R o/r --squash 2>&1 $(echo --admin)', G, 2],
+    ['a substitution after combined output', 'gh pr merge 12 -R o/r --squash &>/dev/null $(echo --admin)', G, 2],
+    ['a substitution after a forced overwrite', 'gh pr merge 12 -R o/r --squash >|out.txt $(echo --admin)', G, 2],
+    ['a read with a descriptor duplication, no substitution', 'gh pr view 12 -R o/r 2>&1', G, 0],
+    ['a read with combined output, no substitution', 'gh pr view 12 -R o/r &>/dev/null', G, 0],
+    ['a read with a forced overwrite, no substitution', 'gh pr view 12 -R o/r >|out.txt', G, 0],
+    // 15 Dec 2026: a gh token read inside the command is a substitution holding gh, so both inline copies refuse it
+    // like any other (no exemption).
+    ['a gh token read inside the command (GH_TOKEN="$(gh auth token)")', 'GH_TOKEN="$(gh auth token)" npx vitest run tests/unit/x.test.ts', G, 2],
   ];
   for (const [name, cmd, env, want] of cases) {
     it.concurrent(`${name} → ${want === 0 ? 'allowed' : 'refused'}`, async () => {

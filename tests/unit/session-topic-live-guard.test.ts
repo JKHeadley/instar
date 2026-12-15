@@ -56,6 +56,9 @@ beforeEach(() => {
   // A tmux session exists when its agent is alive, or while it is still starting.
   vi.spyOn(manager, 'tmuxSessionExists').mockImplementation((name: string) => live.has(name) || starting.has(name));
   vi.spyOn(manager, 'isSessionAlive').mockImplementation((name: string) => { probes.push(name); return live.has(name); });
+  // The registered-path consistency check reads the cached record by tmux name.
+  const state = (manager as unknown as { state: StateManager }).state;
+  vi.spyOn(state, 'findSessionByTmux').mockImplementation((name: string) => records.find((r) => r.tmuxSession === name));
 });
 
 afterEach(() => {
@@ -212,6 +215,60 @@ describe('SessionManager.routeTargetForTopic (the topic-message path)', () => {
     records.push(fresh, old);
     live.add(old.tmuxSession); // the registered one died outright: no tmux session at all
     expect(manager.routeTargetForTopic(TOPIC, fresh.tmuxSession)).toEqual({ session: fresh.tmuxSession, rebound: false });
+  });
+
+  // Registered-path consistency (security review, 14 Dec): the registered name is checked
+  // against its own record before delivery, on both sides of the line.
+  it('a live registered session stamped for ANOTHER topic does not get the message; a live one for this topic does', () => {
+    const crossed = record('crossed', OTHER_TOPIC);
+    const own = record('own', TOPIC);
+    records.push(crossed, own);
+    live.add(crossed.tmuxSession); live.add(own.tmuxSession);
+    expect(manager.routeTargetForTopic(TOPIC, crossed.tmuxSession)).toEqual({ session: own.tmuxSession, rebound: true });
+  });
+
+  it('a registered session stamped for another topic, with nothing live for this one: no target (the caller starts one)', () => {
+    const crossed = record('crossed', OTHER_TOPIC);
+    records.push(crossed);
+    live.add(crossed.tmuxSession);
+    expect(manager.routeTargetForTopic(TOPIC, crossed.tmuxSession)).toEqual({ session: null, rebound: false });
+  });
+
+  it('a registered session for another topic that is only starting is not kept either', () => {
+    const crossed = record('crossed', OTHER_TOPIC);
+    records.push(crossed);
+    starting.add(crossed.tmuxSession);
+    expect(manager.routeTargetForTopic(TOPIC, crossed.tmuxSession)).toEqual({ session: null, rebound: false });
+  });
+
+  it('a registered scheduled job run never takes the topic message', () => {
+    const job = { ...record('nightly'), jobSlug: 'nightly-job', triggeredBy: 'scheduler:cron' } as Session;
+    records.push(job);
+    live.add(job.tmuxSession);
+    expect(manager.routeTargetForTopic(TOPIC, job.tmuxSession)).toEqual({ session: null, rebound: false });
+  });
+
+  it('a registered session with NO topic stamp keeps its messages: one still starting, and one the spawn route started (job name, headless)', () => {
+    const startingUp = record('starting-up');
+    records.push(startingUp);
+    starting.add(startingUp.tmuxSession);
+    expect(manager.routeTargetForTopic(TOPIC, startingUp.tmuxSession)).toEqual({ session: startingUp.tmuxSession, rebound: false });
+    const spawned = { ...record('spawned'), jobSlug: 'asked-for-work', launchLane: 'headless', triggeredBy: 'api' } as Session;
+    records.push(spawned);
+    live.add(spawned.tmuxSession);
+    expect(manager.routeTargetForTopic(TOPIC, spawned.tmuxSession)).toEqual({ session: spawned.tmuxSession, rebound: false });
+  });
+
+  it('a registered name with no record at all (still being written) keeps its messages', () => {
+    live.add('fixture-unrecorded');
+    expect(manager.routeTargetForTopic(TOPIC, 'fixture-unrecorded')).toEqual({ session: 'fixture-unrecorded', rebound: false });
+  });
+
+  it('a finished record that reused the name does not count against a live registered session', () => {
+    const old = { ...record('reused', OTHER_TOPIC), status: 'completed' } as Session;
+    records.push(old);
+    live.add(old.tmuxSession);
+    expect(manager.routeTargetForTopic(TOPIC, old.tmuxSession)).toEqual({ session: old.tmuxSession, rebound: false });
   });
 
   it('a job or headless session stamped with the topic never takes its messages', () => {

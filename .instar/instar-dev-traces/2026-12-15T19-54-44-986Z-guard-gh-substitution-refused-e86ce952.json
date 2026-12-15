@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "guard-gh-substitution-refused",
+  "sessionId": "067c6a61-1a77-4a18-9e9d-0a670cbd9c08",
+  "timestamp": "2026-12-15T19:54:44.986Z",
+  "artifactPath": "upgrades/side-effects/guard-gh-substitution-refused.md",
+  "artifactSha256": "10435e69107e461d07ccfa334278f8910de41a3984f394f09009d67207652fdc",
+  "specPath": null,
+  "coveredFiles": [
+    "src/commands/init.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/templates/hooks/dangerous-command-guard.sh",
+    "tests/unit/dangerous-command-guard-fail-closed.test.ts",
+    "tests/unit/dangerous-command-guard-literal-credential.test.ts",
+    "upgrades/side-effects/guard-gh-substitution-refused.eli16.md",
+    "upgrades/side-effects/guard-gh-substitution-refused.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "safety guard refusal added in both template copies; whole-text rule, no parsing; refusal advice no longer recommends the refused form",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

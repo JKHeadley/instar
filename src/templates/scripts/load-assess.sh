@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# This script handles the agent's auth token, so shell tracing is switched off:
+# `bash -x` would otherwise print it where the request headers are built.
+{ set +x; } 2>/dev/null
 # load-assess.sh — the DURABLE go-to method for evaluating machine load.
 #
 # WHY THIS EXISTS: `uptime` 1-minute load average is the WRONG signal for "can I
@@ -62,13 +65,47 @@ L1=$(echo "$LOADS" | awk -F'[ ,]+' '{print $1}')
 L5=$(echo "$LOADS" | awk -F'[ ,]+' '{print $2}')
 LOAD_PER_CORE=$(awk -v l="${L5:-0}" -v c="${CORES:-0}" 'BEGIN{if(c+0>0)printf "%.2f", l/c; else print "?"}')
 
+# ir_curl: one HTTP call with the header lines (the auth token included) and
+# the body kept off curl's command line, where a process listing or shell
+# tracing could read them. Header lines go to curl on stdin (`--header @-`,
+# written by the builtin printf); the body goes on a separate descriptor;
+# tracing is off inside; a header carrying CR or LF is refused (status 120,
+# value not printed); the exported secrets are unset in curl's environment;
+# `-q` first, so no .curlrc can add options.
+# Usage: ir_curl BODY HEADER_LINE... -- CURL_ARG...   (BODY "" = no body)
+# Exit status: curl's own, or 120 when a header value carries CR or LF.
+ir_curl() (
+  { set +x; } 2>/dev/null
+  set +v
+  _ir_body="$1"
+  shift
+  _ir_headers=""
+  while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do
+    case "$1" in
+      *$'\r'*|*$'\n'*)
+        echo "load-assess: refused a request header that contains a line break (value not shown)." >&2
+        exit 120
+        ;;
+    esac
+    _ir_headers="${_ir_headers}${1}"$'\n'
+    shift
+  done
+  [ "${1:-}" = "--" ] && shift
+  unset INSTAR_AUTH_TOKEN INSTAR_ORIGIN_TOKEN AUTH_TOKEN
+  if [ -n "$_ir_body" ]; then
+    printf '%s' "$_ir_headers" | curl -q --header @- --data-binary @<(printf '%s' "$_ir_body") "$@"
+  else
+    printf '%s' "$_ir_headers" | curl -q --header @- "$@"
+  fi
+)
+
 # --- instar ResourceLedger: time-windowed agent-attributed CPU (the durable signal) ---
 LEDGER="unavailable"
 AUTH=$(node .instar/scripts/secret-get.mjs authToken --pipe-fd3 3>&1 >/dev/null 2>/dev/null || echo "")
 PORT=$(node -pe "require('./.instar/config.json').port" 2>/dev/null || echo 4042)
 AGENT_ID="${INSTAR_AGENT_ID:-$(node -pe "require('./.instar/config.json').projectName" 2>/dev/null || echo "")}"
 if [ -n "$AUTH" ]; then
-  LEDGER=$(curl -s -m 8 -H "Authorization: Bearer $AUTH" -H "X-Instar-AgentId: ${AGENT_ID}" "http://localhost:${PORT}/resources/summary?sinceHours=1" 2>/dev/null \
+  LEDGER=$(ir_curl "" "Authorization: Bearer $AUTH" "X-Instar-AgentId: ${AGENT_ID}" -- -s -m 8 "http://localhost:${PORT}/resources/summary?sinceHours=1" 2>/dev/null \
     | node -e "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{try{const j=JSON.parse(d);const a=(j.sources||[]).find(s=>s.source==='aggregate')||{};console.log('avg='+(a.avgCpuPercent??'?')+' peak='+(a.peakCpuPercent??'?')+' current='+(a.currentCpuPercent??'?')+' samples='+(j.sampleCount??'?'))}catch(e){console.log('unavailable')}})" 2>/dev/null || echo "unavailable")
 fi
 

@@ -87,6 +87,14 @@ export function createGuardFixture(writers: Writer[]): GuardFixture {
 
 // ── Table 1: still refused ────────────────────────────────────────────────────────────────────
 export const ALWAYS_REFUSED: string[] = [
+  // A completed document never hides a protected target or code in the document.
+  `python3 - <<'PY'\nprint(1)\nPY\n${ROOT_DELETE}`,
+  `node <<'JS'\nvoid 0\nJS\n${RM} /tmp/guard-scratch /tmp/..`,
+  `bash <<'SH'\ntrue\nSH\n${RM} /Users/guard-fixture`,
+  `python3 <<'PY'\nrun("${ROOT_DELETE}")\nPY\n${RM} /tmp/guard-scratch`,
+  `tee notes <<'END'\n${ROOT_DELETE}\nEND\n${RM} /tmp/guard-scratch`,
+  `python3 <<'PY'\nprint(1)\n${RM} /tmp/guard-scratch`,
+  `python3 <<'PY'\nprint(1)\nPY\n${RM} ${HOME_DIR}/../other-user`,
   // The root, in every spelling.
   ROOT_DELETE,
   `${ROOT_DELETE} `,
@@ -190,6 +198,10 @@ export const LEVEL_ONE_REFUSED: string[] = [
 
 // ── Table 2: the false refusals now pass ──────────────────────────────────────────────────────
 export const NOW_ALLOWED: string[] = [
+  // Literal cleanup after a completed interpreter heredoc is a separate command.
+  `python3 - <<'PY'\nprint(1)\nPY\n${RM} /tmp/guard-scratch`,
+  `node <<JS\nvoid 0\nJS\n${RM} /private/tmp/guard-one /tmp/guard-two`,
+  `bash <<-'SH'\n\ttrue\n\tSH\n${RM} /tmp/guard-scratch\n`,
   // A folder under the root, the home folder or the current folder.
   `${RM} /tmp/guard-scratch-1234`,
   `${RM} /tmp/guard-scratch/build/`,
