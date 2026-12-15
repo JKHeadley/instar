@@ -154,22 +154,32 @@ describe('HealthChecker', () => {
     const config = makeConfig({ stateDir: project.stateDir });
     checker = new HealthChecker(config, mockSM as any);
 
-    checker.startPeriodicChecks(100);
+    // Fake clock: the 100 ms interval is advanced, not slept through.
+    vi.useFakeTimers();
+    try {
+      checker.startPeriodicChecks(100);
 
-    // Should run immediately
-    expect(checker.getLastStatus()).not.toBeNull();
+      // Should run immediately
+      expect(checker.getLastStatus()).not.toBeNull();
+      const ts0 = checker.getLastStatus()!.timestamp;
 
-    // Wait for another check
-    await new Promise(r => setTimeout(r, 250));
-    const ts1 = checker.getLastStatus()!.timestamp;
+      // No second check before the interval ends
+      vi.advanceTimersByTime(99);
+      expect(checker.getLastStatus()!.timestamp).toBe(ts0);
 
-    await new Promise(r => setTimeout(r, 200));
-    const ts2 = checker.getLastStatus()!.timestamp;
+      // The next tick runs another check
+      vi.advanceTimersByTime(1);
+      const ts1 = checker.getLastStatus()!.timestamp;
+      expect(ts1).not.toBe(ts0);
 
-    // Timestamps should differ (multiple checks ran)
-    expect(ts2).not.toBe(ts1);
+      // And the one after that
+      vi.advanceTimersByTime(100);
+      expect(checker.getLastStatus()!.timestamp).not.toBe(ts1);
 
-    checker.stopPeriodicChecks();
+      checker.stopPeriodicChecks();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('reports degraded scheduler when not running', () => {

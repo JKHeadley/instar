@@ -76,6 +76,12 @@ describe('AutoUpdater lastAppliedVersion reconciliation (#2282)', () => {
     return updater;
   }
 
+  async function applyAndRestart(updater: AutoUpdater) {
+    // A successful apply pauses for two seconds before a silent restart, even
+    // when restartNeeded is false. Advance the existing clock through that pause.
+    await Promise.all([updater.applyPendingUpdate(), vi.advanceTimersByTimeAsync(2_000)]);
+  }
+
   it('reconciles a stale lastAppliedVersion once the newer build is running (PP state)', async () => {
     fs.writeFileSync(stateFile, JSON.stringify({
       lastApply: '2026-10-01T00:00:00.000Z',
@@ -119,7 +125,7 @@ describe('AutoUpdater lastAppliedVersion reconciliation (#2282)', () => {
       }),
     });
     const updater = new AutoUpdater(checker, createMockState(), tmpDir, { autoApply: true, autoRestart: false });
-    await updater.applyPendingUpdate();
+    await applyAndRestart(updater);
     expect(readState().lastAppliedVersion).toBe('1.3.1387');
   });
 
@@ -137,7 +143,7 @@ describe('AutoUpdater lastAppliedVersion reconciliation (#2282)', () => {
       }),
     });
     const updater = new AutoUpdater(checker, createMockState(), tmpDir, { autoApply: true, autoRestart: false });
-    await updater.applyPendingUpdate();
+    await applyAndRestart(updater);
     expect(readState().lastAppliedVersion).toBe('1.3.1387');
   });
 });

@@ -23,25 +23,31 @@ afterAll(() => {
   SafeFsExecutor.safeRmSync(base, { recursive: true, force: true, operation: 'tests/e2e/test-agent-leak-guard-lifecycle.test.ts' });
 });
 
-function makeAgent(name: string, cfg: Record<string, unknown>): string {
+async function makeAgent(name: string, cfg: Record<string, unknown>) {
+  const port = await bindAndRelease(0);
   const dir = path.join(base, name);
   fs.mkdirSync(path.join(dir, '.instar', 'state'), { recursive: true });
   // loadConfig checks these binary paths before the expired-agent startup gate.
   // The gate exits before either binary can run, so a real executable path keeps
   // this lifecycle test independent of what CI has installed.
   fs.writeFileSync(path.join(dir, '.instar', 'config.json'), JSON.stringify({
-    projectName: name, port: 5677, authToken: 't',
+    projectName: name, authToken: 't',
     sessions: { tmuxPath: process.execPath, claudePath: process.execPath },
     ...cfg,
+    port,
   }, null, 2));
-  return dir;
+  return { dir, port };
 }
 
-function portFree(port: number): Promise<boolean> {
-  return new Promise((resolve) => {
+// Zero asks the OS to select a port. After startup we probe the very same number.
+function bindAndRelease(port: number): Promise<number> {
+  return new Promise((resolve, reject) => {
     const s = net.createServer();
-    s.once('error', () => resolve(false));
-    s.listen(port, '127.0.0.1', () => s.close(() => resolve(true)));
+    s.once('error', reject);
+    s.listen(port, '127.0.0.1', () => {
+      const address = s.address() as net.AddressInfo;
+      s.close((err) => err ? reject(err) : resolve(address.port));
+    });
   });
 }
 
@@ -49,7 +55,7 @@ describe('expired throwaway: production startup path', () => {
   it('server start exits 0, writes the marker, binds no port', async () => {
     const cli = path.join(process.cwd(), 'dist', 'cli.js');
     if (!fs.existsSync(cli)) return;
-    const dir = makeAgent('tlg-expired', { throwawayAgent: { createdAt: '2000-01-01T00:00:00Z', expiresAt: '2000-01-02T00:00:00Z' } });
+    const { dir, port } = await makeAgent('tlg-expired', { throwawayAgent: { createdAt: '2000-01-01T00:00:00Z', expiresAt: '2000-01-02T00:00:00Z' } });
     const r = spawnSync(process.execPath, [cli, 'server', 'start', '--foreground', '--dir', dir], {
       encoding: 'utf-8',
       timeout: 60_000,
@@ -59,7 +65,7 @@ describe('expired throwaway: production startup path', () => {
     expect(r.status, `stdout: ${r.stdout}\nstderr: ${r.stderr}`).toBe(0);
     expect(r.stdout).toContain('throwaway agent expired');
     expect(fs.existsSync(expiredMarkerPath(dir))).toBe(true);
-    expect(await portFree(5677)).toBe(true);
+    expect(await bindAndRelease(port)).toBe(port);
     // A second start stops at the marker straight away.
     const r2 = spawnSync(process.execPath, [cli, 'server', 'start', '--foreground', '--dir', dir], {
       encoding: 'utf-8', timeout: 60_000, env: { ...process.env, VITEST: 'true', INSTAR_SKIP_LAUNCHCTL_LOAD: '1' },
@@ -67,8 +73,8 @@ describe('expired throwaway: production startup path', () => {
     expect(r2.status).toBe(0);
   }, 150_000);
 
-  it('a live temp-folder agent is told to run, gets a backfilled expiry, and its job guard refuses', () => {
-    const dir = makeAgent('tlg-live', {});
+  it('a live temp-folder agent is told to run, gets a backfilled expiry, and its job guard refuses', async () => {
+    const { dir } = await makeAgent('tlg-live', {});
     const d = throwawayStartupDecision('tlg-live', dir);
     expect(d.decision).toBe('run');
     expect(d.backfilled?.expiresAt).toBeDefined();

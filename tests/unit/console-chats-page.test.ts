@@ -460,12 +460,14 @@ describe('Conversations page', () => {
     idb.stores.set('device', new Map([['m1', { machineId: 'm1', deviceId: 'dev-b1234567', host: 'localhost:4040', status: 'active', keyPair, publicKey, keyHash: await bd.keyHashOf(publicKey) }]]));
     const posts: Call[] = [];
     let delivered = false;
+    let eventsAfterDelivery = 0;
     const at = new Date().toISOString();
     const { doc } = await boot((c) => {
       if (c.url.startsWith('/mobile/browser-devices/status')) return { status: 200, body: STATUS };
       if (c.url.startsWith('/mobile/conversations?scope=pool')) return { status: 200, body: { conversations: [{ id: UUID, platform: 'app', title: 'Plans', lastActivity: at, lastPreview: '' }], nextCursor: null } };
       if (c.url.startsWith(`/mobile/chat/app/${UUID}/messages`)) return { status: 200, body: { conversationKey: UUID, messages: [{ eventId: 'e1', messageId: 'msg-1', role: 'agent', text: 'hello', at }], nextBefore: null } };
       if (c.url.startsWith(`/mobile/chat/app/${UUID}/events`)) {
+        if (delivered) eventsAfterDelivery++;
         return { status: 200, body: { events: delivered ? [{ kind: 'message', eventId: 'e9', messageId: 'msg-9', role: 'operator', text: 'only once please', at: new Date().toISOString(), deliveryState: 'delivered', originVerified: 'verified' }] : [], cursor: 'c1' } };
       }
       if (c.url === `/mobile/chat/app/${UUID}` && c.method === 'POST') {
@@ -481,12 +483,28 @@ describe('Conversations page', () => {
     box.value = 'only once please';
     box.dispatchEvent(new dom.window.Event('input'));
     (doc.querySelector('button.chat-send') as HTMLButtonElement).click();
-    for (let i = 0; i < 40 && posts.length < 2; i++) await flush(100);
+    // The retried POST is signed on the real crypto pool: wait on the result in real time, not by
+    // advancing the fake clock a fixed number of times (that ends in milliseconds on a loaded machine).
+    await vi.waitFor(async () => {
+      if (posts.length < 2) await flush(100);
+      expect(posts.length).toBe(2);
+    }, { timeout: 10_000, interval: 10 });
+    // The duplicate check means something only once the page has read its events feed after the
+    // delivery (the feed then carries the delivered copy) and painted the bubble.
+    // The poll runs on page timers (fake here), so each try also moves the fake clock on.
+    await vi.waitFor(async () => {
+      if (eventsAfterDelivery < 1) await flush(100);
+      expect(eventsAfterDelivery).toBeGreaterThanOrEqual(1);
+    }, { timeout: 10_000, interval: 10 });
+    const mine = () => [...doc.querySelectorAll('.chat-bubble .chat-text')].filter((n) => n.textContent === 'only once please');
+    await vi.waitFor(async () => {
+      if (mine().length < 1) await flush(100);
+      expect(mine().length).toBeGreaterThanOrEqual(1);
+    }, { timeout: 10_000, interval: 10 });
     for (let i = 0; i < 20; i++) await flush(50);
     expect(posts.length).toBe(2);
     expect(JSON.parse(posts[1]!.body!).requestId).toBe(JSON.parse(posts[0]!.body!).requestId);
-    const copies = [...doc.querySelectorAll('.chat-bubble .chat-text')].filter((n) => n.textContent === 'only once please');
-    expect(copies).toHaveLength(1);
+    expect(mine()).toHaveLength(1);
   }, 15_000);
 
   it('opened from a link before the list arrives, the header shows the real title once the list paints (live proof finding)', async () => {
@@ -516,7 +534,10 @@ describe('Conversations page', () => {
     const retry = doc.querySelector<HTMLButtonElement>('button.chat-list-retry');
     expect(retry?.hidden).toBe(false);
     retry!.click();
-    for (let i = 0; i < 60 && doc.querySelector('.chat-title')?.textContent !== 'Plans for Saturday'; i++) await flush(100);
+    await vi.waitFor(async () => {
+      if (doc.querySelector('.chat-title')?.textContent !== 'Plans for Saturday') await flush(100);
+      expect(doc.querySelector('.chat-title')?.textContent).toBe('Plans for Saturday');
+    }, { timeout: 10_000, interval: 10 });
     expect(doc.querySelector('.chat-title')?.textContent).toBe('Plans for Saturday');
   }, 15_000);
 
@@ -1251,7 +1272,10 @@ it('an obsolete list401 status answer cannot delete the key or repaint after dis
     if (c.url.startsWith('/mobile/conversations?')) return { status: 401, body: {} };
     return undefined;
   }, '#/work/chats', idb);
-  for (let i = 0; i < 30 && !calls.some(c => c.url.includes('status?keyHash=')); i++) await flush();
+  await vi.waitFor(async () => {
+    if (!calls.some(c => c.url.includes('status?keyHash='))) await flush();
+    expect(calls.some(c => c.url.includes('status?keyHash='))).toBe(true);
+  }, { timeout: 10_000, interval: 10 });
   expect(calls.some(c => c.url.includes('status?keyHash='))).toBe(true);
   disposePage();
   const before = doc.body.textContent;

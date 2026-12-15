@@ -728,6 +728,10 @@ describe('TriageOrchestrator', () => {
     });
 
     it('respects concurrency limit', async () => {
+      // Fake clock: the first triage waits out the orchestrator's 5 s startup delay, which the
+      // test advances instead of sleeping through.
+      vi.useFakeTimers();
+      try {
       const { orchestrator, deps } = createOrchestrator(undefined, {
         maxConcurrentTriages: 1,
         heuristicFastPath: false, // Disable to force LLM path
@@ -743,14 +747,19 @@ describe('TriageOrchestrator', () => {
 
       // Try second — should be blocked by concurrency
       // Need a small delay to let the first get registered
-      await new Promise(r => setTimeout(r, 10));
+      await vi.advanceTimersByTimeAsync(10);
       const r2 = await orchestrator.activate(200, 'session-2', 'stall_detector');
       expect(r2.checkCount).toBe(0);
 
       // Clean up the stuck promise
       (deps.isTriageSessionAlive as any).mockReturnValue(false);
       (deps.captureTriageOutput as any).mockReturnValue('{}');
-      await p1.catch(() => {}); // May fail due to parse, that's OK
+      const settled = p1.catch(() => {}); // May fail due to parse, that's OK
+      await vi.advanceTimersByTimeAsync(10_000);
+      await settled;
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 
@@ -891,10 +900,22 @@ describe('TriageOrchestrator', () => {
       expect(deps.sendInput).toHaveBeenCalledWith('test-session', 'Hello world');
     });
 
-    it('sends C-c on "auto_interrupt"', async () => {
-      const deps = await exec('auto_interrupt');
-      expect(deps.sendKey).toHaveBeenCalledWith('test-session', 'C-c');
-      expect(deps.sendToTopic).toHaveBeenCalled();
+    it('sends C-c on "auto_interrupt", then the follow-up note after its 3 s pause', async () => {
+      // Fake clock: the 3 s pause before the follow-up note is advanced, not slept through.
+      vi.useFakeTimers();
+      try {
+        const sendInput = vi.fn();
+        const pending = exec('auto_interrupt', { sendInput });
+        await vi.advanceTimersByTimeAsync(2_999);
+        expect(sendInput).not.toHaveBeenCalled(); // not before the pause ends
+        await vi.advanceTimersByTimeAsync(1);
+        const deps = await pending;
+        expect(deps.sendKey).toHaveBeenCalledWith('test-session', 'C-c');
+        expect(deps.sendToTopic).toHaveBeenCalled();
+        expect(sendInput).toHaveBeenCalledWith('test-session', expect.stringContaining('interrupted by the session triage system'));
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it('respawns session on "auto_restart"', async () => {

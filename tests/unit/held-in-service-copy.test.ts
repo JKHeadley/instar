@@ -228,6 +228,35 @@ describe('replacing the older copy', () => {
     expect(r.preserved).toContain(heldCopyName('1.3.10-dev.1'));
   });
 
+  it('a held copy kept at retirement is named together with its reason', async () => {
+    await madeAt('1.3.10-dev.1');
+    const dir = path.join(stateDir, heldCopyName('1.3.10-dev.1'));
+    fs.writeFileSync(path.join(dir, 'node_modules', 'instar', 'package.json'), JSON.stringify({ name: 'instar', version: '9.9.9' }));
+    setVersion('1.3.11-dev.2');
+    const r = await make(() => '1.3.11-dev.2').pass();
+    expect(r.outcome).toBe('made');
+    expect(r.retired).toBeUndefined();
+    expect(fs.existsSync(dir)).toBe(true);
+    expect(r.preserved).toContain(heldCopyName('1.3.10-dev.1'));
+    expect(r.preserved).toContain('retire-preserved:package-differs');
+  });
+
+  it('a hand-made replacement that appears just before retirement is kept and named with identity-differs', async () => {
+    await madeAt('1.3.10-dev.1');
+    const dir = path.join(stateDir, heldCopyName('1.3.10-dev.1'));
+    setVersion('1.3.11-dev.2');
+    const r = await make(() => '1.3.11-dev.2', { beforeRetireHook: () => {
+      fs.cpSync(dir, `${dir}.hand`, { recursive: true, verbatimSymlinks: true });
+      SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'test:replace-by-hand' });
+      fs.renameSync(`${dir}.hand`, dir);
+    } }).pass();
+    expect(r.outcome).toBe('made');
+    expect(r.retired).toBeUndefined();
+    expect(fs.existsSync(dir)).toBe(true);
+    expect(r.preserved).toContain(heldCopyName('1.3.10-dev.1'));
+    expect(r.preserved).toContain('retire-preserved:identity-differs');
+  });
+
   it('a mismatched owner marker with matching package and recorded filesystem identity is preserved', async () => {
     await madeAt('1.3.10-dev.1');
     const dir = path.join(stateDir, heldCopyName('1.3.10-dev.1'));
@@ -249,6 +278,7 @@ describe('replacing the older copy', () => {
     expect(r.retired).toBeUndefined();
     expect(fs.existsSync(moved)).toBe(true);
     expect(r.preserved).toContain(path.basename(moved));
+    expect(r.preserved).toContain('retire-preserved:owner-marker-differs');
   });
 
   it('forged record names and versions own nothing', async () => {
@@ -362,6 +392,19 @@ describe('restart and repair', () => {
       const r = await make(() => '1.3.11-dev.2').pass();
       expect(fs.existsSync(retiring)).toBe(true);
       expect(r.preserved).toContain(`${path.basename(retiring)}:no-record-entry`);
+    });
+
+    it('a stat error other than not-found never reads as missing: the retiring folder is kept and named', async () => {
+      const { retiring } = await interruptedRetire();
+      const real = fs.lstatSync;
+      (fs as { lstatSync: unknown }).lstatSync = ((p: fs.PathLike, o?: unknown) => {
+        if (String(p) === retiring) throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+        return (real as (p: fs.PathLike, o?: unknown) => unknown)(p, o);
+      }) as typeof fs.lstatSync;
+      let r;
+      try { r = await make(() => '1.3.11-dev.2').pass(); } finally { (fs as { lstatSync: unknown }).lstatSync = real; }
+      expect(fs.existsSync(retiring)).toBe(true);
+      expect(r.preserved).toContain(`${path.basename(retiring)}:stat-failed`);
     });
   });
 
@@ -653,6 +696,29 @@ describe('bounded copy attempts per build (the self-action convergence bound)', 
     expect(r).toMatchObject({ outcome: 'skipped', reason: 'record-unreadable' });
     expect(tempNames()).toHaveLength(1);
     expect(fs.existsSync(path.join(stateDir, tempNames()[0], 'unexpected'))).toBe(true);
+    expect(r.preserved).toEqual(tempNames()); // kept and named
+  });
+
+  it('an unrecorded staging folder that cannot be read is kept and named', async () => {
+    let staging = '';
+    const real = fs.promises.readdir;
+    // A read error scoped to the staging folder (a permission change would not stop a privileged runner).
+    (fs.promises as { readdir: unknown }).readdir = (async (p: fs.PathLike, o?: unknown) => {
+      if (staging && String(p) === staging) throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+      return (real as (p: fs.PathLike, o?: unknown) => Promise<unknown>)(p, o);
+    }) as typeof fs.promises.readdir;
+    let r;
+    try {
+      r = await make(() => '1.3.10-dev.1', {
+        beforeAttemptRecordHook: () => {
+          staging = path.join(stateDir, tempNames()[0]);
+          fs.writeFileSync(REC(), '{ bad');
+        },
+      }).pass();
+    } finally { (fs.promises as { readdir: unknown }).readdir = real; }
+    expect(r).toMatchObject({ outcome: 'skipped', reason: 'record-unreadable' });
+    expect(tempNames()).toEqual([path.basename(staging)]);
+    expect(r.preserved).toEqual(tempNames());
   });
 
   it('an attempt count that changed under the pass stops it before copying', async () => {

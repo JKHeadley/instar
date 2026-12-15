@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "group-held-copy-names-and-test-clocks",
+  "sessionId": "7a4d8ecb-d222-4638-87a6-a24ea896db53",
+  "timestamp": "2026-12-14T23:43:15.000Z",
+  "artifactPath": "upgrades/side-effects/group-held-copy-names-and-test-clocks.md",
+  "sideEffectsPath": "upgrades/side-effects/group-held-copy-names-and-test-clocks.md",
+  "artifactSha256": "50836fdd876dd356c16db67b6c0c64226e9354e6b92bbd8f0ee14eacafd5a084",
+  "coveredFiles": [
+    "src/core/HeldInServiceCopy.ts",
+    "tests/e2e/test-agent-leak-guard-lifecycle.test.ts",
+    "tests/unit/AutoUpdater-lastAppliedVersion.test.ts",
+    "tests/unit/HealthChecker.test.ts",
+    "tests/unit/TriageOrchestrator.test.ts",
+    "tests/unit/console-chats-page.test.ts",
+    "tests/unit/framework-id-ratchet.test.ts",
+    "tests/unit/held-in-service-copy.test.ts",
+    "tests/unit/spawn-resume-fallback.test.ts",
+    "tests/unit/test-fixed-wait-ratchet.baseline.json"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Six reviewed changes sharing no file, each retaining its own record and review: one held-copy reporting fix with its tests, and five test-only changes.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop or retry: the held-copy pass runs once per call, and the tests only change how they wait."
+  }
+}

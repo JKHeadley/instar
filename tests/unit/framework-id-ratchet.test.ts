@@ -329,32 +329,39 @@ function referenceCount(files: { path: string; content: string }[]): Counts {
 }
 
 describe('T8 this PR against FROZEN main counts (D7: zero delta)', { timeout: 60_000 }, () => {
+  // This suite reads a fixed checkout. Parse it once per independent counter.
+  // Lazy evaluation keeps filtered runs independent and retains only the totals by file.
+  let reference: Counts | undefined;
+  let measured: Counts | undefined;
+  const referenceCounts = () => (reference ??= referenceCount(srcFiles()));
+  const moduleCounts = (count: Mod['countFrameworkLiterals']) =>
+    (measured ??= count(srcFiles(), { exclude: EXCLUDE }));
+
   // Decreases are allowed (the ratchet permits them), so this is <=, not ===.
   // AFTER A REBASE onto a main that gained literals, re-capture FROZEN_MAIN from the new main
   // (unmodified src/, same reference counter) BEFORE re-applying this PR's src changes, and record
   // the new main sha in the comment above; never re-capture from the PR tree.
   it('the reference count of src/ does not exceed the frozen main total (no net new literal anywhere)', () => {
-    const now = referenceCount(srcFiles());
+    const now = referenceCounts();
     const grew = Object.entries(now.perFile).filter(([f, n]) => n > (FROZEN_MAIN.perFile[f] ?? 0)).map(([f, n]) => `${f}: ${FROZEN_MAIN.perFile[f] ?? 0} -> ${n}`);
     expect(now.total, `framework-id literals grew past frozen main (${grew.join('; ')})`).toBeLessThanOrEqual(FROZEN_MAIN.total);
   });
 
   it('the module counts src/ exactly as the reference does', async () => {
     const { countFrameworkLiterals } = await load();
-    const files = srcFiles();
-    expect(countFrameworkLiterals(files, { exclude: EXCLUDE })).toEqual(referenceCount(files));
+    expect(moduleCounts(countFrameworkLiterals)).toEqual(referenceCounts());
   });
 
   it('the module, run against frozen main, passes its own ratchet', async () => {
     const { countFrameworkLiterals, checkRatchet } = await load();
-    expect(checkRatchet(countFrameworkLiterals(srcFiles(), { exclude: EXCLUDE }), FROZEN_MAIN)).toEqual({ ok: true, reasons: [] });
+    expect(checkRatchet(moduleCounts(countFrameworkLiterals), FROZEN_MAIN)).toEqual({ ok: true, reasons: [] });
   });
 
   it('the checked-in baseline equals the real counts and is no looser than frozen main', async () => {
     const { countFrameworkLiterals } = await load();
     expect(fs.existsSync(BASELINE_FILE), 'scripts/framework-name-ratchet-baseline.json is missing').toBe(true);
     const baseline = JSON.parse(fs.readFileSync(BASELINE_FILE, 'utf-8')) as Counts;
-    const counts = countFrameworkLiterals(srcFiles(), { exclude: EXCLUDE });
+    const counts = moduleCounts(countFrameworkLiterals);
     expect(baseline.total).toBe(counts.total);
     expect(baseline.perFile).toEqual(counts.perFile);
     expect(baseline.total, 'the baseline was raised above frozen main').toBeLessThanOrEqual(FROZEN_MAIN.total);

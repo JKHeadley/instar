@@ -662,7 +662,7 @@ export class HeldInServiceCopy {
         const entries = await fs.promises.readdir(staging).catch(() => null);
         if (entries && entries.length === 1 && entries[0] === OWNER_MARKER) {
           await this.removeOwnTemp({ kind: 'staging', nonce, dev: String(sst.dev), ino: String(sst.ino) }, preserved);
-        } else if (entries) preserved.push(path.basename(staging));
+        } else preserved.push(path.basename(staging)); // unexpected contents or an unreadable folder: kept and named
       } catch { preserved.push(path.basename(staging)); } // @silent-fallback-ok: kept and named in the result (a lost lock lands here)
       throw err;
     }
@@ -724,7 +724,7 @@ export class HeldInServiceCopy {
   /** The full ownership test for one recorded copy, synchronous so it can run inside the swap lock. */
   private ownedSync(e: HeldCopyEntry, dir: string): string | null {
     let st: fs.BigIntStats;
-    try { st = fs.lstatSync(dir, { bigint: true }); } catch { return 'missing'; } // @silent-fallback-ok: any stat error reads as missing; callers then drop the record entry and never remove the folder
+    try { st = fs.lstatSync(dir, { bigint: true }); } catch (err) { return (err as NodeJS.ErrnoException)?.code === 'ENOENT' ? 'missing' : 'stat-failed'; } // @silent-fallback-ok: a stat error is a named reason and prevents removal in this pass; only ENOENT reads as missing
     if (!st.isDirectory()) return 'not-a-directory';
     if (path.dirname(dir) !== this.stateDir) return 'outside-state-dir';
     if (String(st.dev) !== e.dev || String(st.ino) !== e.ino) return 'identity-differs';
@@ -763,13 +763,14 @@ export class HeldInServiceCopy {
           moved = true;
         }, { waitMs: this.deps.swapWaitMs });
       } catch (err) {
-        // @silent-fallback-ok: the folder is kept and its name goes into the pass result's preserved list; only deferrals also record their reason
+        // @silent-fallback-ok: the folder is kept; its name and the reason go into the pass result's preserved list
         preserved.push(e.name);
         if (err instanceof ShadowSwapUnsafeError || (err instanceof PassStop && ['install-switched', 'live-install-changed', 'promotion-or-restore-in-flight', 'swap-generation-unsafe', 'restore-lock-lost', 'swap-lock-lost', 'budget-exceeded'].includes(err.reason))) {
           // A switch or rollback since the copy began: retire nothing this pass; the next pass decides again.
           preserved.push(`retire-deferred:${err instanceof PassStop ? err.reason : 'swap-lock-unsafe'}`);
           break;
         }
+        preserved.push(err instanceof PassStop ? err.reason : `retire-preserved:${err instanceof Error ? err.name : 'unknown-error'}`);
         if (!moved) { const r = this.readRecord(); if (r.pending?.kind === 'retiring' && r.pending.nonce === e.nonce) { r.pending = null; this.writeRecord(r); } }
         continue;
       }
@@ -777,7 +778,7 @@ export class HeldInServiceCopy {
       // Validate the moved folder again before the recursive removal; on any doubt, preserve it.
       const after = this.ownedSync(e, retiring);
       if (after) {
-        preserved.push(path.basename(retiring));
+        preserved.push(path.basename(retiring), `retire-preserved:${after}`);
         const r = this.readRecord();
         r.pending = null;
         r.copies = r.copies.filter((c) => c.nonce !== e.nonce);
