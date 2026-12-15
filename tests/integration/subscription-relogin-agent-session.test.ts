@@ -45,7 +45,8 @@ const CODE = 'c'.repeat(30) + '#' + 'd'.repeat(30);
 function world(opts: { helperAccounts?: Array<Partial<SubscriptionAccount>>; mode?: 'approval' | 'unattended';
   codexCli?: 'signed-in' | 'signed-out'; codexSource?: 'codex-app-server' | 'codex-rollout'; helperPostsCode?: boolean;
   brokenFramework?: 'claude-code' | 'codex-cli'; codexLiveReadAvailable?: boolean; identities?: string[];
-  offsetMs?: { value: number }; hardLine?: string; backupCodes?: string;
+  offsetMs?: { value: number }; hardLine?: string; backupCodes?: string; sharedBackupName?: boolean;
+  fixedPage?: 'success' | 'google-backup-code-entry';
   /** Quiet hours for approval re-offers. Tests default to OFF so they never depend on the wall-clock time of day. */
   quietHours?: { startHour: number; endHour: number } | null;
   /** Spec relogin-last-resort-model: a last-resort model port whose availability the test controls. */
@@ -84,7 +85,7 @@ function world(opts: { helperAccounts?: Array<Partial<SubscriptionAccount>>; mod
   const profiles = { resolve: () => ({ profile: { id: 'profile-1' }, dirExists: true }), listProfiles: () => [{
     id: 'profile-1', userDataDir, description: '', isDefault: false, createdAt: '', dirExists: true,
     accounts: [{ service: 'google', identity: broken.email, owner: 'operator', vaultRefs: ['google_password_person'],
-      vaultBindings: { password: 'google_password_person', ...(opts.backupCodes !== undefined ? { backupCode: 'google_backup_codes_person' } : {}) },
+      vaultBindings: { password: 'google_password_person', ...(opts.backupCodes !== undefined ? { backupCode: opts.sharedBackupName ? 'google_password_person' : 'google_backup_codes_person' } : {}) },
       loginMethod: 'password', lastAsserted: true, lastVerifiedAt: null, note: '', danglingRefs: [] }] }] } as unknown as PlaywrightProfileRegistry;
   const loginChecks = new Map<string, 'ok' | 'signed-out' | 'unavailable'>();
   const pollAccount = vi.fn(async (acct: SubscriptionAccount) => ({
@@ -123,6 +124,14 @@ function world(opts: { helperAccounts?: Array<Partial<SubscriptionAccount>>; mod
   observeControls: vi.fn(async () => ({ title: 'Review our new terms', path: '/terms',
     controls: [{ n: 1, text: 'Review our new terms', identities: [] }, { n: 2, text: 'I agree and continue', identities: [] }], inputKinds: [] })),
   clickControl: vi.fn(async () => { fallbackClicked = true; }) };
+  // The fixed driver's browser for an unattended backup-bound account: one fixed page.
+  const fixedBrowser: ReloginBrowserPort = { open: vi.fn(async () => {}), snapshot: vi.fn(async () => ({
+    origin: opts.fixedPage === 'google-backup-code-entry' ? 'https://accounts.google.com' : 'https://claude.ai',
+    pageClass: opts.fixedPage ?? 'success', expectedAccountVisible: true,
+    hasGoogleSignIn: false, hasNext: false, hasAuthorize: false, requestedScopes: [] as string[],
+  })), chooseExpectedAccount: vi.fn(), fillPublic: vi.fn(), fillSecret: vi.fn(), click: vi.fn(),
+  readPasteCode: vi.fn(async () => CODE), wait: vi.fn(), close: vi.fn(async () => {}) } as unknown as ReloginBrowserPort;
+  const resolvedNames: string[] = [];
   const lastResortPort = { available: vi.fn(() => opts.lastResort?.available === true), beginDrive: vi.fn(), endDrive: vi.fn(),
     status: () => ({ available: true as const, keyName: 'relogin_last_resort_anthropic_api_key', model: 'fast' as const, callsToday: 0,
       maxCallsPerDay: 300, callsThisDrive: 0, maxCallsPerDrive: 60, driveEpisodeId: null, preferredThisDrive: false, lastUsedAt: null, lastError: null, capRefusals: 0 }) };
@@ -136,10 +145,11 @@ function world(opts: { helperAccounts?: Array<Partial<SubscriptionAccount>>; mod
     pasteBack,
     // The server-side driver's browser: opened ONLY by a last-resort drive (spec relogin-last-resort-model).
     createBrowser: () => {
+      if (opts.fixedPage) return fixedBrowser;
       if (!opts.lastResort?.available) throw new Error('the driver browser must not open on the agent-session path');
       return fallbackBrowser;
     },
-    resolveSecret: async (name: string) => name === 'google_backup_codes_person' ? (opts.backupCodes ?? null) : null,
+    resolveSecret: async (name: string) => { resolvedNames.push(name); return name === 'google_backup_codes_person' ? (opts.backupCodes ?? null) : null; },
     supervise: async ({ allowedActions }) => {
       if (!opts.lastResort?.available) throw new Error('no supervisor on this path');
       return allowedActions[0]!;
@@ -155,7 +165,7 @@ function world(opts: { helperAccounts?: Array<Partial<SubscriptionAccount>>; mod
     helperSession: { spawn, kill, isAlive: (t) => tmux.get(t) === true, listHelpers: () => [], hasCapacity: () => true, serverPort: 4042,
       codexLoginStatus: async () => opts.codexCli ?? 'signed-in', timing: { pollMs: 10, startGraceMs: 0, exitSettleMs: 0 } },
   });
-  return { runtime, spawn, kill, pasteBack, pollAccount, accounts, broken, loginChecks, enrollment, fallbackBrowser, lastResortPort, navigateCalls,
+  return { runtime, spawn, kill, pasteBack, pollAccount, accounts, broken, loginChecks, enrollment, fallbackBrowser, lastResortPort, navigateCalls, fixedBrowser, resolvedNames,
     replaceLogin: (patch: Record<string, unknown>) => { pending = { ...pending, ...patch }; } };
 }
 
@@ -340,16 +350,44 @@ describe('agent-session sign-in repair runtime', () => {
     w.runtime.close();
   });
 
-  it('on the helper path a backup-code account is always held at approval (spent codes are not removed from the vault there)', async () => {
-    const w = world({ mode: 'unattended', backupCodes: '1111 2222 3333 4444 5555 6666' }); // 3 eight-digit codes; floor = maxAttempts (3) + 1
+  it('unattended + a bound backup code: no helper session; the fixed driver repairs it with NO tap and never resolves the backup entry', async () => {
+    const w = world({ mode: 'unattended', backupCodes: '11112222 33334444 55556666 77778888 99990000', fixedPage: 'success' });
+    await w.runtime.service.tick();
+    const episode = w.runtime.store.list()[0]!;
+    expect(episode.mode).toBe('unattended');
+    await vi.waitFor(() => expect(w.runtime.store.get(episode.id)?.state).toBe('succeeded'), WAIT);
+    expect(w.spawn).not.toHaveBeenCalled();
+    expect(w.fixedBrowser.open).toHaveBeenCalled();
+    expect(w.resolvedNames).not.toContain('google_backup_codes_person');
+    const events = w.runtime.store.listEvents(episode.id).map((e) => e.eventClass);
+    expect(events).toContain('browser-drive-started');
+    expect(events).not.toContain('agent-session-drive-started');
+    expect(events).not.toContain('operator-approved');
+    w.runtime.close();
+  });
+
+  it('unattended + a bound backup code: a backup-code page stops the fixed driver, goes to the operator, and is never retried', async () => {
+    const clock = { value: 0 };
+    const w = world({ mode: 'unattended', backupCodes: '11112222 33334444 55556666 77778888 99990000', fixedPage: 'google-backup-code-entry', offsetMs: clock });
+    await w.runtime.service.tick();
+    const id = w.runtime.store.list()[0]!.id;
+    await vi.waitFor(() => expect(w.runtime.store.get(id)?.state).toBe('waiting-operator-only'), WAIT);
+    expect(w.runtime.store.get(id)).toMatchObject({ failureClass: 'agent-hard-line' });
+    for (let i = 0; i < 2; i++) { clock.value += 30 * 60 * 60_000; await w.runtime.service.tick(); }
+    expect(w.runtime.store.get(id)).toMatchObject({ state: 'waiting-operator-only', slowRetryCount: 0, nextAttemptAt: null });
+    expect(w.spawn).not.toHaveBeenCalled();
+    expect(w.fixedBrowser.fillSecret).not.toHaveBeenCalledWith('backup-code', expect.anything());
+    expect(w.resolvedNames).not.toContain('google_backup_codes_person');
+    w.runtime.close();
+  });
+
+  it('a backup entry that shares its vault name with another binding stays on explicit approval', async () => {
+    const w = world({ mode: 'unattended', backupCodes: '11112222 33334444 55556666 77778888 99990000', sharedBackupName: true, fixedPage: 'success' });
     await w.runtime.service.tick();
     expect(w.runtime.store.list()[0]).toMatchObject({ state: 'suggested', mode: 'approval' });
     expect(w.spawn).not.toHaveBeenCalled();
+    expect(w.fixedBrowser.open).not.toHaveBeenCalled();
     w.runtime.close();
-    const full = world({ mode: 'unattended', backupCodes: '11112222 33334444 55556666 77778888 99990000' });
-    await full.runtime.service.tick();
-    expect(full.runtime.store.list()[0]).toMatchObject({ mode: 'approval' });
-    full.runtime.close();
   });
 
   it('a LEGACY failed row (no recorded login) is re-offered and the operator\'s approval then runs despite its own leftover login', async () => {

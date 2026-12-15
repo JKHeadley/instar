@@ -484,6 +484,7 @@ import { BurnThrottleRunbook, type BurnThrottleConfig } from '../monitoring/Burn
 import { BurnVerifier } from '../monitoring/BurnVerifier.js';
 import { LlmRateGate } from '../monitoring/LlmRateGate.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
+import { AuthCallerRecord, collectRouteHeads } from './authCallerRecord.js';
 import { RouteStartRecord, RouteTemplateIndex, buildRouteTemplateIndex } from '../monitoring/RouteStartRecord.js';
 import { PlatformMediaForSession, getPlatformMediaForSession, setPlatformMediaForSession } from '../core/platformMediaForSession.js';
 import { telegramDownloadDirs } from './forwardedInboundMedia.js';
@@ -633,6 +634,8 @@ export class AgentServer {
    *  falls back to fresh instances for callers/tests that don't supply them. */
   private readonly ownerApprovedActionStore: OwnerApprovedActionStore;
   private readonly ownerApprovedActionPending: PendingApprovalRegistry;
+  /** Who presented the agent token, hourly and bounded (authCallerRecord.ts). Machine-local. */
+  readonly authCallerRecord: AuthCallerRecord;
   private desktopAssertionReplay: DesktopAssertionReplayStore | null = null;
   private dashboardPinVersion: string | null = null;
 
@@ -3342,6 +3345,23 @@ export class AgentServer {
     // supplies the same instances it hands the MCP server), else fresh (callers/tests).
     this.ownerApprovedActionStore = options.ownerApprovedActionStore ?? new OwnerApprovedActionStore();
     this.ownerApprovedActionPending = options.ownerApprovedActionPending ?? new PendingApprovalRegistry();
+    // The caller record: which kind of route, from which socket, with which outcome. The route
+    // heads are read from this app's own registered routes, so an unmatched path is never copied.
+    let routeHeads: { size: number; heads: ReadonlySet<string> } | null = null;
+    this.authCallerRecord = new AuthCallerRecord({
+      file: path.join(options.config.stateDir, 'logs', 'auth-callers.jsonl'),
+      routeHeads: () => {
+        const stackSize = (this.app as unknown as { _router?: { stack?: unknown[] } })._router?.stack?.length ?? 0;
+        if (!routeHeads || routeHeads.size !== stackSize) routeHeads = { size: stackSize, heads: collectRouteHeads(this.app) };
+        return routeHeads.heads;
+      },
+      onWriteFailure: (reason) => DegradationReporter.getInstance().report({
+        feature: 'AuthCallerRecord', primary: 'Hourly record of agent-token callers',
+        fallback: 'This flush of caller rows is dropped', reason: `auth-caller-record-write-failed: ${reason}`,
+        impact: 'Some agent-token use in this hour is not recorded', internalOnly: true,
+      }),
+    });
+    this.authCallerRecord.start();
     this.app.use(authMiddleware(
       () => this.config.authToken,
       options.config.projectName,
@@ -3362,6 +3382,7 @@ export class AgentServer {
       // SEC-002b: a credential route with a dst_ token needs a fresh live-PIN step-up proof (distinct
       // token type, minted only by POST /dashboard/session/step-up).
       (req: Request) => this.dashboardStepUpSessions.verify(req.get('X-Instar-Step-Up') ?? undefined),
+      (req, outcome) => this.authCallerRecord.note(req, outcome),
     ));
     // Capture the routes under investigation before their first filesystem call.
     // Fixed route keys keep request data, path parameters and credentials out.
@@ -11292,6 +11313,7 @@ export class AgentServer {
   }
 
   async stop(): Promise<void> {
+    try { this.authCallerRecord?.stop(); } catch { /* @silent-fallback-ok: a last flush never blocks shutdown */ }
     this.routeStartRecord?.close();
     this.routeStartRecord = null;
     this.conversationGraphCosTreeImport?.stop();

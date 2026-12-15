@@ -1,0 +1,182 @@
+{
+  "ts": "2026-12-15T01:58:41.056Z",
+  "slug": "group-owner-screen-caller-record-reminders-409-retry-relogin",
+  "headCommit": "3e90b23cc0aff1b13bf45bbac1d566c62a69b0d7",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/data/awareness/auth-caller-record.md matches auth path",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": false,
+  "files": 14,
+  "loc": 721,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/ProfileProposalRequests.ts",
+      "src/core/SubscriptionReloginRuntime.ts",
+      "src/core/accountOwnerDialog.ts",
+      "src/data/awareness/auth-caller-record.md",
+      "src/data/awareness/profile-question-reminder-conversation.md",
+      "src/lifeline/TelegramLifeline.ts",
+      "src/lifeline/TelegramPollOwnerLease.ts",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/peerTrust.ts",
+      "src/server/AgentServer.ts",
+      "src/server/authCallerRecord.ts",
+      "src/server/middleware.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 654,
+    "deletedLines": 67
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop or retry: the caller record flushes on its existing hourly timer, the owner screen check runs once per resume, and the corrections run once per request, restore or repair."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Six reviewed changes, each retaining its own record and review: one new caller record and five corrections; two members touch the same routes file in separate handlers, merged clean and screened together.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-15T01-30-59-000Z-group-owner-screen-caller-record-reminders-409-retry-relogin-e72f5963.json",
+      "hash": "56374b75104313fd158f3117ee7a63988e82a835",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-owner-screen-caller-record-reminders-409-retry-relogin.md",
+      "hash": "a895ae5a8aa6125db276cde7c7d9ea71d2109327",
+      "stagedHash": "a895ae5a8aa6125db276cde7c7d9ea71d2109327"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 208
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 367
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 309
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "017d16e9c9aa188723e255171a811b3c47422f67",
+        "stagedBlob": "8f30a72413832d41efac3a23689b19f903946b28"
+      },
+      {
+        "path": "src/core/ProfileProposalRequests.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "2ada56cc75ea7fa7f0531e3d2f5757cde37baede",
+        "stagedBlob": "b953282db7b67b1bf73db67bf485d28a099f9314"
+      },
+      {
+        "path": "src/core/SubscriptionReloginRuntime.ts",
+        "added": 27,
+        "deleted": 10,
+        "baseBlob": "4e8a2b98829aa81a9ced99cc854de836eb1483b0",
+        "stagedBlob": "7f22874862a9c2ec9cbb8a4cd06a7f234ba11ccc"
+      },
+      {
+        "path": "src/core/accountOwnerDialog.ts",
+        "added": 26,
+        "deleted": 6,
+        "baseBlob": "cface8d323ae8c97f8e2ed58df2d5c56efd97860",
+        "stagedBlob": "6d869c62db9646c48e62e307a589219c4b32512d"
+      },
+      {
+        "path": "src/data/awareness/auth-caller-record.md",
+        "added": 9,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "53146ef69a5980ad2ce69c4cacd39d6b49dc225f"
+      },
+      {
+        "path": "src/data/awareness/profile-question-reminder-conversation.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "fb865b4e0cae1b2cf8f4fd4d24d2b51fbae9eca1"
+      },
+      {
+        "path": "src/lifeline/TelegramLifeline.ts",
+        "added": 18,
+        "deleted": 0,
+        "baseBlob": "be1d3d2d4527b1198d4cf9992de69d149f06b1b7",
+        "stagedBlob": "4c6974aa58217787cf507f1f0d018fd0444175d1"
+      },
+      {
+        "path": "src/lifeline/TelegramPollOwnerLease.ts",
+        "added": 63,
+        "deleted": 0,
+        "baseBlob": "70afcea331bf25b7b0fe58140ecc4bba9aa68d8c",
+        "stagedBlob": "524498c3dd971cc6f024c26795fd95ae878d54a1"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 166,
+        "deleted": 46,
+        "baseBlob": "329b06e9d75a6cab65418decdc95988fae20614b",
+        "stagedBlob": "cc55b3156f3ea5a923aedf7869b3352f58cab198"
+      },
+      {
+        "path": "src/localVerify/peerTrust.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "2338eb14db1c1f3d495054d8026ecc959774c54d",
+        "stagedBlob": "1d7c29e93b21cd7f2c67be53584e4a5c037fbf46"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 22,
+        "deleted": 0,
+        "baseBlob": "82f2346a0b7e74b24d4443073e58f5130b7121fd",
+        "stagedBlob": "380ed00a096db8c2bc4c2efe2bdce375c1b2900d"
+      },
+      {
+        "path": "src/server/authCallerRecord.ts",
+        "added": 259,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "07aaa5789b9522b37105a00f0718e0647ad98ed7"
+      },
+      {
+        "path": "src/server/middleware.ts",
+        "added": 11,
+        "deleted": 0,
+        "baseBlob": "a805d95189b821c50a0f467e1f5387de7a767565",
+        "stagedBlob": "ac280e56a08bf648667872a823ce9a83d92191bc"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 32,
+        "deleted": 4,
+        "baseBlob": "9329caf409d754ffb00f49665d55922a82f51b59",
+        "stagedBlob": "774a1a56e1d02524bf1a31b532fc788683bf1ce6"
+      }
+    ]
+  }
+}

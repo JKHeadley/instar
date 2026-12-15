@@ -9,6 +9,17 @@ function arm(p: ProfileProposalRequests, target = 'B') {
 }
 const reply = (id: number, to: number, text = 'yes') => ({ text, messageId: id, replyTo: to, forwarded: false });
 describe('identified proposal controls', () => {
+  it('openSourceOf names where an open question was asked, and nothing once it is answered or expired', async () => {
+    let t = 1_000_000;
+    const p = new ProfileProposalRequests({ now: () => t }); const a = arm(p); p.complete('A', a.request.id, a.attemptId, 10);
+    expect(p.openSourceOf(a.request.id)).toEqual({ source: 'A', target: 'B', contextStamp: 'epoch-1' });
+    expect(p.openSourceOf('R-unknown')).toBeNull();
+    const b = arm(p, 'C'); p.complete('A', b.request.id, b.attemptId, 11);
+    await p.reply('A', reply(12, 11), vi.fn(async () => saved));
+    expect(p.openSourceOf(b.request.id)).toBeNull();
+    t += 1_800_001;
+    expect(p.openSourceOf(a.request.id)).toBeNull();
+  });
   it('keeps two targets through unrelated messages and writes only the replied request', async () => {
     const p = new ProfileProposalRequests(); const a = arm(p); const b = arm(p, 'C');
     p.complete('A', a.request.id, a.attemptId, 10); p.complete('A', b.request.id, b.attemptId, 11);

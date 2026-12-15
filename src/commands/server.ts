@@ -250,6 +250,7 @@ import { flushInternalCodexCalls, isInternalCodexAccountHeld, lastInternalCodexA
 import { FeedbackManager } from '../core/FeedbackManager.js';
 import { FeedbackAnomalyDetector } from '../monitoring/FeedbackAnomalyDetector.js';
 import { lifelineOwnsPoll as lifelineOwnsTelegramPoll } from '../lifeline/TelegramPollOwnerLease.js';
+import { readRecent409 as lifelineSawRecent409 } from '../lifeline/TelegramPollOwnerLease.js';
 import { DispatchManager } from '../core/DispatchManager.js';
 import { UpdateChecker } from '../core/UpdateChecker.js';
 import { AutoUpdater, effectiveAutoApply } from '../core/AutoUpdater.js';
@@ -29565,7 +29566,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             void coordinator
               .evaluateNobodyPolling(
                 machinePoolRegistry!.getCapacities().map((c) => ({ machineId: c.machineId, online: c.online, pollingActive: c.pollingActive })),
-                false,
+                lifelineSawRecent409(config.stateDir),
                 new Date().toISOString(),
               )
               .catch(() => { /* @silent-fallback-ok — G2 eval is best-effort signal */ });

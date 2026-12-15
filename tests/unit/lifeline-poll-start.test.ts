@@ -11,6 +11,7 @@ import { BOOT_POLL_HOLD_MAX_MS, RECENT_409_WINDOW_MS } from '../../src/lifeline/
 import { MachineIdentityManager } from '../../src/core/MachineIdentity.js';
 import { pollIntentPath, writePollIntent } from '../../src/core/pollIntent.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { write409Evidence, readRecent409 } from '../../src/lifeline/TelegramPollOwnerLease.js';
 
 type Rig = {
   polling: boolean; bootPollHeldSinceMs: number; pollStartPending: boolean; pollStartGen: number; pollLoopId: number;
@@ -247,5 +248,36 @@ describe('the watchdog still times a new 409 fight', () => {
     expect(l.conflict409StartedAt).toBe(Date.now());
     expect(l.last409AtMs).toBe(Date.now());
     expect(l.consecutive409s).toBe(4);
+  });
+});
+
+describe('409 evidence a previous lifeline left on disk', () => {
+  type Fresh = { polling: boolean; pollLoopId: number; consecutive409s: number; last409AtMs: number; conflict409StartedAt: number | null;
+    consecutive429s: number; pollBackoffMs: number; config: object; projectConfig: object; pollTimeout: ReturnType<typeof setTimeout> | null;
+    lastUpdateId: number; getUpdates: () => Promise<never[]> };
+  const fresh = (getUpdates: () => Promise<never[]>): Fresh => {
+    const l = Object.create(TelegramLifeline.prototype) as Fresh;
+    Object.assign(l, { polling: true, pollLoopId: 1, consecutive409s: 0, last409AtMs: 0, conflict409StartedAt: null, consecutive429s: 0,
+      pollBackoffMs: 2000, config: { token: '1:test' }, projectConfig: { stateDir: dir }, pollTimeout: null, lastUpdateId: 0, getUpdates });
+    return l;
+  };
+  const runPoll = async (l: Fresh) => {
+    await (TelegramLifeline.prototype as unknown as { poll: (id: number) => Promise<void> }).poll.call(l, 1);
+    if (l.pollTimeout) clearTimeout(l.pollTimeout);
+  };
+
+  it("a new lifeline's first successful poll clears it, though its own count starts at 0", async () => {
+    write409Evidence(dir, 5, Date.now());
+    expect(readRecent409(dir)).toBe(true);
+    await runPoll(fresh(async () => []));
+    expect(readRecent409(dir)).toBe(false);
+  });
+
+  it('a new lifeline whose first poll fails without a 409 leaves it in place', async () => {
+    write409Evidence(dir, 5, Date.now());
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await runPoll(fresh(() => Promise.reject(new Error('network down'))));
+    err.mockRestore();
+    expect(readRecent409(dir)).toBe(true);
   });
 });

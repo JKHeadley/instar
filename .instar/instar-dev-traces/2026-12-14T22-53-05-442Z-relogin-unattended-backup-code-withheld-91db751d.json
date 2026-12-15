@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "relogin-unattended-backup-code-withheld",
+  "sessionId": "701d491e-728a-469b-a34d-32d3c77975d7",
+  "timestamp": "2026-12-14T22:53:05.442Z",
+  "artifactPath": "upgrades/side-effects/relogin-unattended-backup-code-withheld.md",
+  "artifactSha256": "0367ae082027424fea103c9bc5869f9ac97a77ce111626dd0ac3d29fa8825335",
+  "coveredFiles": [
+    "docs/specs/relogin-unattended-backup-code-withheld.eli16.md",
+    "src/core/SubscriptionReloginRuntime.ts",
+    "tests/integration/subscription-relogin-agent-session.test.ts",
+    "upgrades/side-effects/relogin-unattended-backup-code-withheld.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One runtime file narrows what an unattended sign-in repair can reach; tests and records; one revert undoes it.",
+  "eli16Path": "docs/specs/relogin-unattended-backup-code-withheld.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/relogin-unattended-backup-code-withheld.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

@@ -48,6 +48,27 @@ const OWNER_DIALOG_CAPTURE = [
   '',
 ].join('\n');
 
+/**
+ * Claude Code 2.1.347 (14 Dec 2026): the same dialog with its footer in LOWER case, from the
+ * startup tail of a session that died at it (login replaced). The case-sensitive footer test
+ * missed it, the pane read ready, and the first message's Enter chose "Exit Claude Code".
+ */
+const OWNER_DIALOG_CAPTURE_2_1_347 = [
+  '  The rule is noted: any work on the Laptop goes through Turns, one job at a time.',
+  '✻ Cooked for 5s · done 4:46 PM',
+  '▔'.repeat(200),
+  '  This session belongs to another account',
+  '  Started as    another account',
+  '  Logged in as  user@example.com',
+  '  ❯ Exit Claude Code',
+  '    Change login',
+  '    Copy to user@example.com and continue',
+  '  enter to confirm · esc to exit',
+].join('\n');
+
+/** The same frames as the 2.1.337 captures, with the 2.1.347 lower-case footer. */
+const lowerFooter = (text: string) => text.replace(/Enter to confirm · Esc to/g, 'enter to confirm · esc to');
+
 /** Captured on the same machine (claude 2.1.337): the folder-trust dialog. Must be untouched. */
 const TRUST_DIALOG_CAPTURE = [
   '─'.repeat(200),
@@ -231,6 +252,89 @@ describe('account-owner dialog — recognition', () => {
     ].join('\n');
     expect(paneShowsAccountOwnerDialog(reworded)).toBe(true);
     expect(parseAccountOwnerDialog(reworded)).toBeNull();
+  });
+});
+
+describe('account-owner dialog — Claude Code 2.1.347 lower-case footer, and failing closed', () => {
+  it('parses the 2.1.347 capture: three rows, Exit focused, Copy row found by its words', () => {
+    const view = parseAccountOwnerDialog(OWNER_DIALOG_CAPTURE_2_1_347);
+    expect(view).not.toBeNull();
+    expect(view!.rows).toEqual(['Exit Claude Code', 'Change login', 'Copy to user@example.com and continue']);
+    expect(view!.focusedIndex).toBe(0);
+    expect(view!.copyIndex).toBe(2);
+  });
+
+  it('the 2.1.347 capture is a MENU, never ready (full capture and the 6-line tail)', () => {
+    expect(paneShowsAccountOwnerDialog(OWNER_DIALOG_CAPTURE_2_1_347)).toBe(true);
+    expect(classifyPaneReadiness(tail6(OWNER_DIALOG_CAPTURE_2_1_347))).toBe('menu');
+    expect(isReadyPromptTail(tail6(OWNER_DIALOG_CAPTURE_2_1_347))).toBe(false);
+  });
+
+  it('the confirmation with the lower-case footer is recognised and never ready', () => {
+    expect(parseCopyConfirmDialog(lowerFooter(COPY_CONFIRM_FOCUSED))).not.toBeNull();
+    expect(paneShowsAccountOwnerDialog(lowerFooter(COPY_CONFIRM_UNFOCUSED))).toBe(true);
+    expect(classifyPaneReadiness(tail6(lowerFooter(COPY_CONFIRM_FOCUSED)))).toBe('menu');
+  });
+
+  it('the merged answer works again on the lower-case screens: Copy, then Continue', async () => {
+    const keys: string[] = [];
+    let text = OWNER_DIALOG_CAPTURE_2_1_347;
+    let confirmReads = 0;
+    const unfocused = lowerFooter(COPY_CONFIRM_UNFOCUSED);
+    const capture = () => {
+      if (text === unfocused && ++confirmReads > 3) text = lowerFooter(COPY_CONFIRM_FOCUSED);
+      return text;
+    };
+    const outcome = await answerAccountOwnerDialog({
+      capture,
+      sendKey: (key) => {
+        keys.push(key);
+        if (text.includes('This session belongs to another account')) {
+          if (key === 'Enter') { text = unfocused; return true; }
+          const lines = text.split('\n');
+          const at = lines.findIndex(l => l.trimStart().startsWith('❯ '));
+          lines[at] = lines[at].replace('❯ ', '  ');
+          lines[at + 1] = lines[at + 1].replace(/^(\s*)  /, '$1❯ ');
+          text = lines.join('\n');
+        } else if (key === 'Up') {
+          text = unfocused.replace('    Continue', '  ❯ Continue');
+        } else if (key === 'Enter') {
+          text = READY_CAPTURE;
+        }
+        return true;
+      },
+      sleep: async () => {},
+    });
+    expect(outcome.kind).toBe('confirmed');
+    expect(keys).toEqual(['Down', 'Down', 'Enter', 'Up', 'Enter']);
+  });
+
+  it('fails CLOSED: the headline with a footer of any other wording is still the dialog, never ready', () => {
+    const unknownFooter = OWNER_DIALOG_CAPTURE_2_1_347.replace('enter to confirm · esc to exit', 'Press return to choose');
+    expect(paneShowsAccountOwnerDialog(unknownFooter)).toBe(true);
+    const noFooter = OWNER_DIALOG_CAPTURE_2_1_347.replace('  enter to confirm · esc to exit', '');
+    expect(paneShowsAccountOwnerDialog(noFooter)).toBe(true);
+    // No key is sent to a shape that does not parse.
+    expect(parseAccountOwnerDialog(unknownFooter)).toBeNull();
+  });
+
+  it('the headline scrolled up under a ready prompt is not on screen (any case)', () => {
+    expect(paneShowsAccountOwnerDialog(`${OWNER_DIALOG_CAPTURE_2_1_347}\n${READY_CAPTURE}`)).toBe(false);
+    expect(classifyPaneReadiness(tail6(`${OWNER_DIALOG_CAPTURE_2_1_347}\n${READY_CAPTURE}`))).toBe('ready');
+  });
+
+  it('a transcript line that only quotes the headline in a sentence does not block a ready pane', () => {
+    const quoted = [
+      '⏺ Luna saw "This session belongs to another account" and the session exited.',
+      READY_CAPTURE,
+    ].join('\n');
+    expect(paneShowsAccountOwnerDialog(quoted)).toBe(false);
+    expect(classifyPaneReadiness(tail6(quoted))).toBe('ready');
+  });
+
+  it('the folder-trust dialog is still not mistaken for it, in either case', () => {
+    expect(paneShowsAccountOwnerDialog(lowerFooter(TRUST_DIALOG_CAPTURE))).toBe(false);
+    expect(parseAccountOwnerDialog(lowerFooter(TRUST_DIALOG_CAPTURE))).toBeNull();
   });
 });
 
