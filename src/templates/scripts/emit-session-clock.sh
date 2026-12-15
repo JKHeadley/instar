@@ -1,4 +1,7 @@
 #!/bin/bash
+# This script handles the agent's auth token, so shell tracing is switched off:
+# `bash -x` would otherwise print it where the request headers are built.
+{ set +x; } 2>/dev/null
 # emit-session-clock.sh — render the SESSION CLOCK line for an active time-boxed
 # session, so an agent always sees how much of a timed run remains and never
 # winds down early. Signal-only: pure stdout, never blocks.
@@ -13,7 +16,8 @@
 #     computed) values. The caller (autonomous-stop-hook) has already resolved
 #     the record + computed elapsed/remaining, so there is NO re-resolution —
 #     the injected clock can never disagree with the hook's expiry verdict.
-#   query <topic> <port> <auth> [agent-id]
+#   query <topic> <port> <auth|-> [agent-id]
+#     Pass "-" as <auth> and the token in SESSION_CLOCK_AUTH to keep it off argv.
 #     Curls GET /session/clock?topic=<topic> and prints the SESSION CLOCK line
 #     for the first active session (or nothing if none / server unreachable).
 
@@ -34,6 +38,40 @@ render_line() { # startedISO durationSec elapsedSec remainingSec label
   echo "⏱ SESSION CLOCK${lbl}: $(humanize "$el") elapsed${remstr}${pct}. Do NOT conclude the session is over while remaining is large."
 }
 
+# ir_curl: one HTTP call with the header lines (the auth token included) and
+# the body kept off curl's command line, where a process listing or shell
+# tracing could read them. Header lines go to curl on stdin (`--header @-`,
+# written by the builtin printf); the body goes on a separate descriptor;
+# tracing is off inside; a header carrying CR or LF is refused (status 120,
+# value not printed); the exported secrets are unset in curl's environment;
+# `-q` first, so no .curlrc can add options.
+# Usage: ir_curl BODY HEADER_LINE... -- CURL_ARG...   (BODY "" = no body)
+# Exit status: curl's own, or 120 when a header value carries CR or LF.
+ir_curl() (
+  { set +x; } 2>/dev/null
+  set +v
+  _ir_body="$1"
+  shift
+  _ir_headers=""
+  while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do
+    case "$1" in
+      *$'\r'*|*$'\n'*)
+        echo "emit-session-clock: refused a request header that contains a line break (value not shown)." >&2
+        exit 120
+        ;;
+    esac
+    _ir_headers="${_ir_headers}${1}"$'\n'
+    shift
+  done
+  [ "${1:-}" = "--" ] && shift
+  unset INSTAR_AUTH_TOKEN INSTAR_ORIGIN_TOKEN AUTH_TOKEN
+  if [ -n "$_ir_body" ]; then
+    printf '%s' "$_ir_headers" | curl -q --header @- --data-binary @<(printf '%s' "$_ir_body") "$@"
+  else
+    printf '%s' "$_ir_headers" | curl -q --header @- "$@"
+  fi
+)
+
 MODE="${1:-}"
 shift 2>/dev/null || true
 
@@ -43,10 +81,15 @@ case "$MODE" in
     ;;
   query)
     TOPIC="${1:-}"; PORT="${2:-}"; AUTH="${3:-}"; AGENT_ID="${4:-${INSTAR_AGENT_ID:-}}"
+    # The token comes from the environment when the caller passes "-" in its place, so it is
+    # never on this script's command line. A literal third argument still works for an older
+    # caller (it is that caller's argv, already visible).
+    if [ "$AUTH" = "-" ]; then AUTH="${SESSION_CLOCK_AUTH:-}"; fi
+    unset SESSION_CLOCK_AUTH
     [ -z "$PORT" ] && exit 0
     URL="http://localhost:${PORT}/session/clock"
     [ -n "$TOPIC" ] && URL="${URL}?topic=${TOPIC}"
-    RESP=$(curl -s --max-time 3 -H "Authorization: Bearer ${AUTH}" -H "X-Instar-AgentId: ${AGENT_ID}" "$URL" 2>/dev/null)
+    RESP=$(ir_curl "" "Authorization: Bearer ${AUTH}" "X-Instar-AgentId: ${AGENT_ID}" -- -s --max-time 3 "$URL" 2>/dev/null)
     [ -z "$RESP" ] && exit 0
     printf '%s' "$RESP" | python3 -c "
 import sys, json

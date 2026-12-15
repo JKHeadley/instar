@@ -222,7 +222,8 @@ describe('Session Boot Self-Knowledge E2E lifecycle', () => {
       const src = migrator.getHookContent('session-start');
       expect(src).toContain('/self-knowledge/session-context');
       const block = src.slice(src.indexOf('# SESSION BOOT SELF-KNOWLEDGE injection'));
-      expect(block).toContain('curl -sf --max-time 4 --connect-timeout 1');
+      expect(block).toContain('ir_curl "" "Authorization: Bearer');
+      expect(block).toContain('-- -sf --max-time 4 --connect-timeout 1');
       expect(block).toContain('Authorization: Bearer');
       expect(block).not.toContain('?token='); // the token travels ONLY in the header
     });
@@ -298,7 +299,8 @@ describe('Session Boot Self-Knowledge E2E lifecycle', () => {
     it('the compact hook source wires the re-injection fetch', () => {
       const block = extractCompactBlock();
       expect(block).toContain('/self-knowledge/session-context');
-      expect(block).toContain('curl -sf --max-time 4 --connect-timeout 1');
+      expect(block).toContain('ir_curl "" "Authorization: Bearer');
+      expect(block).toContain('-- -sf --max-time 4 --connect-timeout 1');
       expect(block).not.toContain('?token=');
     });
 

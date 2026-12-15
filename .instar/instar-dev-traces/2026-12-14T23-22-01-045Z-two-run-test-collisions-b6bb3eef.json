@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "two-run-test-collisions",
+  "sessionId": "2f5ae440-053c-43dd-aeab-542e5c61a0cc",
+  "timestamp": "2026-12-14T23:22:01.045Z",
+  "artifactPath": "upgrades/side-effects/two-run-test-collisions.md",
+  "artifactSha256": "99e9ba39309ff8422bc516d4214d3f0544f5695a980d48f750168826ba5891b7",
+  "coveredFiles": [
+    "tests/integration/threadline/single-store-cmt497.test.ts",
+    "tests/unit/drop-pickup.test.ts",
+    "upgrades/next/two-run-test-collisions.md",
+    "upgrades/side-effects/two-run-test-collisions.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test-only: two test files take the existing per-file private home; no source change; revert-only rollback.",
+  "eli16Path": "/private/tmp/claude-501/s/910821797757/scratchpad/coll-eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/two-run-test-collisions.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

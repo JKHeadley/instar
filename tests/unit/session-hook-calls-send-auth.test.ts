@@ -6,7 +6,8 @@
  * and did not know it (repeated or dropped work; a reply sent blind).
  *
  * Checked against the rendered hook text (the same text init and every update write):
- *   - every curl to one of the three routes carries the Authorization header
+ *   - every curl to one of the three routes carries the Authorization header,
+ *     through ir_curl (header lines on curl's stdin, never its arguments)
  *   - the token is only ever a curl header: no echo or printf line names it
  *   - a failed topic-context read prints one plain line instead of nothing,
  *     and a good read does not print it
@@ -27,10 +28,13 @@ function render(name: string): string {
   return (migrator as unknown as { getHookContent(n: string): string }).getHookContent(name);
 }
 
-/** Each curl command to one of the three routes, joined across its backslash-continued lines. */
+/**
+ * Each curl command to one of the three routes, joined across its backslash-continued
+ * lines: a bare `curl -s ...` or an `ir_curl BODY HEADER... -- -s ...` call.
+ */
 function curlCommands(hook: string): string[] {
   const joined = hook.replace(/\\\n\s*/g, ' ');
-  return joined.split('\n').filter((line) => /\bcurl -s/.test(line) && ROUTES.test(line) && !/^\s*echo /.test(line));
+  return joined.split('\n').filter((line) => (/\bcurl -s/.test(line) || /\bir_curl "/.test(line)) && ROUTES.test(line) && !/^\s*echo /.test(line));
 }
 
 describe.each(['session-start', 'compaction-recovery'])('%s hook: token-gated calls send the token', (name) => {
@@ -46,10 +50,15 @@ describe.each(['session-start', 'compaction-recovery'])('%s hook: token-gated ca
   it('sends the Authorization header on every one of them', () => {
     // compaction-recovery keeps one header-less topic-context call for the no-token branch
     // (the else of `if [ -n "$AWARENESS_TOKEN" ]`); session-start has no such branch.
-    const bare = calls.filter((c) => !/-H "Authorization: Bearer \$\{?[A-Z_]+\}?"/.test(c));
+    const bare = calls.filter((c) => !/"Authorization: Bearer \$\{?[A-Z_]+\}?"/.test(c));
     if (name === 'session-start') expect(bare).toEqual([]);
     else expect(bare.filter((c) => !c.includes('/topic/context/'))).toEqual([]);
     if (name === 'compaction-recovery') expect(bare.length).toBeLessThanOrEqual(1);
+  });
+
+  it('never puts the Authorization header on a bare curl command line', () => {
+    const onArgv = calls.filter((c) => /(^|[^_\w])curl -s[^\n]*Authorization/.test(c));
+    expect(onArgv).toEqual([]);
   });
 
   it('never prints the token', () => {

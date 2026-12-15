@@ -1,4 +1,7 @@
 #!/bin/bash
+# This hook handles the agent's auth token, so shell tracing is switched off:
+# `bash -x` would otherwise print it where the request headers are built.
+{ set +x; } 2>/dev/null
 # Compaction recovery — INJECTS identity when Claude's context compresses.
 # Without this, the agent loses its identity every 30-60 minutes.
 #
@@ -19,6 +22,40 @@ AGENT_ID="${INSTAR_AGENT_ID:-}"
 if [ -z "$AGENT_ID" ] && [ -f "$CONFIG_FILE" ]; then
   AGENT_ID=$(python3 -c "import json; print(json.load(open('$CONFIG_FILE')).get('projectName',''))" 2>/dev/null)
 fi
+
+# ir_curl: one HTTP call with the header lines (the auth token included) and
+# the body kept off curl's command line, where a process listing or shell
+# tracing could read them. Header lines go to curl on stdin (`--header @-`,
+# written by the builtin printf); the body goes on a separate descriptor;
+# tracing is off inside; a header carrying CR or LF is refused (status 120,
+# value not printed); the exported secrets are unset in curl's environment;
+# `-q` first, so no .curlrc can add options.
+# Usage: ir_curl BODY HEADER_LINE... -- CURL_ARG...   (BODY "" = no body)
+# Exit status: curl's own, or 120 when a header value carries CR or LF.
+ir_curl() (
+  { set +x; } 2>/dev/null
+  set +v
+  _ir_body="$1"
+  shift
+  _ir_headers=""
+  while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do
+    case "$1" in
+      *$'\r'*|*$'\n'*)
+        echo "compaction-recovery: refused a request header that contains a line break (value not shown)." >&2
+        exit 120
+        ;;
+    esac
+    _ir_headers="${_ir_headers}${1}"$'\n'
+    shift
+  done
+  [ "${1:-}" = "--" ] && shift
+  unset INSTAR_AUTH_TOKEN INSTAR_ORIGIN_TOKEN AUTH_TOKEN
+  if [ -n "$_ir_body" ]; then
+    printf '%s' "$_ir_headers" | curl -q --header @- --data-binary @<(printf '%s' "$_ir_body") "$@"
+  else
+    printf '%s' "$_ir_headers" | curl -q --header @- "$@"
+  fi
+)
 
 echo "=== COMPACTION RECOVERY — IDENTITY RESTORATION ==="
 echo ""
@@ -41,7 +78,7 @@ if [ -f "$INSTAR_DIR/soul.md" ]; then
     # Check integrity via server if available
     SOUL_INTEGRITY="valid"
     if [ -n "$PORT" ] && [ -n "$AUTH_TOKEN" ]; then
-      INTEGRITY_CHECK=$(curl -s -H "Authorization: Bearer ${AUTH_TOKEN}" -H "X-Instar-AgentId: ${AGENT_ID}" \
+      INTEGRITY_CHECK=$(ir_curl "" "Authorization: Bearer ${AUTH_TOKEN}" "X-Instar-AgentId: ${AGENT_ID}" -- -s \
         "http://localhost:${PORT}/identity/soul/integrity" 2>/dev/null)
       SOUL_INTEGRITY=$(echo "$INTEGRITY_CHECK" | python3 -c "
 import sys, json
@@ -185,7 +222,7 @@ if [ -f "$CONFIG_FILE" ]; then
     if [ -z "$AUTH_TOKEN" ]; then
       AUTH_TOKEN=$(python3 -c "import json; v=json.load(open('$CONFIG_FILE')).get('authToken',''); print(v if isinstance(v, str) else '')" 2>/dev/null)
     fi
-    FEATURES_JSON=$(curl -s -H "Authorization: Bearer ${AUTH_TOKEN}" -H "X-Instar-AgentId: ${AGENT_ID}" \
+    FEATURES_JSON=$(ir_curl "" "Authorization: Bearer ${AUTH_TOKEN}" "X-Instar-AgentId: ${AGENT_ID}" -- -s \
       "http://localhost:${PORT}/features/summary" 2>/dev/null)
     if [ -n "$FEATURES_JSON" ]; then
       DISCOVERY_STATE=$(echo "$FEATURES_JSON" | python3 -c "
@@ -250,7 +287,7 @@ if [ -f "$CONFIG_FILE" ]; then
     # Inject recent conversation context after compaction — thread context is often
     # the first thing lost in compaction; re-injecting it immediately restores continuity.
     # Supports both Telegram topics and Slack channels via their respective env vars.
-    HEALTH=$(curl -s -o /dev/null -w "%{http_code}" "http://localhost:${PORT}/health" 2>/dev/null)
+    HEALTH=$(ir_curl "" -- -s -o /dev/null -w "%{http_code}" "http://localhost:${PORT}/health" 2>/dev/null)
     if [ "$HEALTH" = "200" ]; then
       # Slack channel context — if INSTAR_SLACK_CHANNEL is set, this is a Slack session
       SLACK_CHANNEL="${INSTAR_SLACK_CHANNEL:-}"
@@ -259,8 +296,7 @@ if [ -f "$CONFIG_FILE" ]; then
     if [ -z "$AUTH_TOKEN" ]; then
       AUTH_TOKEN=$(python3 -c "import json; v=json.load(open('$CONFIG_FILE')).get('authToken',''); print(v if isinstance(v, str) else '')" 2>/dev/null)
     fi
-        SLACK_MSGS=$(curl -s \
-          -H "Authorization: Bearer ${AUTH_TOKEN}" -H "X-Instar-AgentId: ${AGENT_ID}" \
+        SLACK_MSGS=$(ir_curl "" "Authorization: Bearer ${AUTH_TOKEN}" "X-Instar-AgentId: ${AGENT_ID}" -- -s \
           "http://localhost:${PORT}/slack/channels/${SLACK_CHANNEL}/messages?limit=20" 2>/dev/null)
 
         echo "$SLACK_MSGS" | python3 -c "
@@ -366,11 +402,10 @@ except Exception:
       AUTH_TOKEN=$(python3 -c "import json; v=json.load(open('$CONFIG_FILE')).get('authToken',''); print(v if isinstance(v, str) else '')" 2>/dev/null)
     fi
         if [ -n "$AUTH_TOKEN" ]; then
-          RECENT_MSGS=$(curl -s \
-            -H "Authorization: Bearer ${AUTH_TOKEN}" -H "X-Instar-AgentId: ${AGENT_ID}" \
+          RECENT_MSGS=$(ir_curl "" "Authorization: Bearer ${AUTH_TOKEN}" "X-Instar-AgentId: ${AGENT_ID}" -- -s \
             "http://localhost:${PORT}/telegram/topics/${TOPIC_FOR_CONTEXT}/messages?limit=15" 2>/dev/null)
         else
-          RECENT_MSGS=$(curl -s \
+          RECENT_MSGS=$(ir_curl "" -- -s \
             "http://localhost:${PORT}/telegram/topics/${TOPIC_FOR_CONTEXT}/messages?limit=15" 2>/dev/null)
         fi
 
@@ -380,11 +415,10 @@ except Exception:
         # Its first visible awareness line is "THREE AWARENESS LEVELS (orientation, not authority".
         TOPIC_BRIEFING=""
         if [ -n "$AUTH_TOKEN" ]; then
-          TOPIC_BRIEFING=$(curl -sf --max-time 2 \
-            -H "Authorization: Bearer ${AUTH_TOKEN}" -H "X-Instar-AgentId: ${AGENT_ID}" \
+          TOPIC_BRIEFING=$(ir_curl "" "Authorization: Bearer ${AUTH_TOKEN}" "X-Instar-AgentId: ${AGENT_ID}" -- -sf --max-time 2 \
             "http://localhost:${PORT}/topic-intent/${TOPIC_FOR_CONTEXT}/briefing" 2>/dev/null)
         else
-          TOPIC_BRIEFING=$(curl -sf --max-time 2 \
+          TOPIC_BRIEFING=$(ir_curl "" -- -sf --max-time 2 \
             "http://localhost:${PORT}/topic-intent/${TOPIC_FOR_CONTEXT}/briefing" 2>/dev/null)
         fi
 
@@ -467,7 +501,7 @@ if [ -f "$CONFIG_FILE" ]; then
     if [ -z "$AUTH_TOKEN" ]; then
       AUTH_TOKEN=$(python3 -c "import json; v=json.load(open('$CONFIG_FILE')).get('authToken',''); print(v if isinstance(v, str) else '')" 2>/dev/null)
     fi
-    WORKING_MEM=$(curl -s -H "Authorization: Bearer ${AUTH_TOKEN}" -H "X-Instar-AgentId: ${AGENT_ID}" \
+    WORKING_MEM=$(ir_curl "" "Authorization: Bearer ${AUTH_TOKEN}" "X-Instar-AgentId: ${AGENT_ID}" -- -s \
       "http://localhost:${PORT}/context/working-memory?prompt=compaction-recovery&limit=5" 2>/dev/null)
     if [ -n "$WORKING_MEM" ]; then
       CONTEXT=$(echo "$WORKING_MEM" | python3 -c "
@@ -505,10 +539,10 @@ if [ -f "$CONFIG_FILE" ] && command -v tmux >/dev/null 2>&1; then
     if [ -z "$AUTH_TOKEN" ]; then
       AUTH_TOKEN=$(python3 -c "import json; v=json.load(open('$CONFIG_FILE')).get('authToken',''); print(v if isinstance(v, str) else '')" 2>/dev/null)
     fi
-    curl -s -m 2 -X POST \
-      -H "Authorization: Bearer ${AUTH_TOKEN}" -H "X-Instar-AgentId: ${AGENT_ID}" \
-      -H "Content-Type: application/json" \
-      -d "{\"sessionName\":\"${TMUX_SESSION}\"}" \
+    ir_curl "{\"sessionName\":\"${TMUX_SESSION}\"}" \
+      "Authorization: Bearer ${AUTH_TOKEN}" "X-Instar-AgentId: ${AGENT_ID}" \
+      "Content-Type: application/json" -- \
+      -s -m 2 -X POST \
       "http://localhost:${PORT}/internal/compaction-resume" >/dev/null 2>&1 &
   fi
 fi

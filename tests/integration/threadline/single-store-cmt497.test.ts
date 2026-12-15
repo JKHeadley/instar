@@ -20,6 +20,12 @@ import path from 'node:path';
 import { ThreadResumeMap, type ThreadResumeEntry } from '../../../src/threadline/ThreadResumeMap.js';
 import { ConversationStore } from '../../../src/threadline/ConversationStore.js';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
+import { useHermeticHome } from '../../setup/hermetic-home.js';
+
+// The fake session JSONL goes under ~/.claude/projects/cmt497-test-project, a fixed name that
+// cleanup removes. A private HOME keeps it off the operator's real home, and keeps two verify
+// runs on one machine from removing each other's file mid-test.
+useHermeticHome();
 
 function tmp(): { stateDir: string; cleanup: () => void } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cmt497-'));

@@ -1,4 +1,7 @@
 #!/bin/bash
+# This hook handles the agent's auth token, so shell tracing is switched off:
+# `bash -x` would otherwise print it where the request headers are built.
+{ set +x; } 2>/dev/null
 # Session Start — INJECTS working memory context at the beginning of every session.
 # Bootstraps the agent with relevant knowledge from all memory layers before
 # any work begins. This is the "right context at the right moment" — not a dump
@@ -39,10 +42,43 @@ if [ -z "$AGENT_ID" ]; then
   AGENT_ID=$(python3 -c "import json; print(json.load(open('$CONFIG_FILE')).get('projectName',''))" 2>/dev/null)
 fi
 
+# ir_curl: one HTTP call with the header lines (the auth token included) and
+# the body kept off curl's command line, where a process listing or shell
+# tracing could read them. Header lines go to curl on stdin (`--header @-`,
+# written by the builtin printf); the body goes on a separate descriptor;
+# tracing is off inside; a header carrying CR or LF is refused (status 120,
+# value not printed); the exported secrets are unset in curl's environment;
+# `-q` first, so no .curlrc can add options.
+# Usage: ir_curl BODY HEADER_LINE... -- CURL_ARG...   (BODY "" = no body)
+# Exit status: curl's own, or 120 when a header value carries CR or LF.
+ir_curl() (
+  { set +x; } 2>/dev/null
+  set +v
+  _ir_body="$1"
+  shift
+  _ir_headers=""
+  while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do
+    case "$1" in
+      *$'\r'*|*$'\n'*)
+        echo "session-start: refused a request header that contains a line break (value not shown)." >&2
+        exit 120
+        ;;
+    esac
+    _ir_headers="${_ir_headers}${1}"$'\n'
+    shift
+  done
+  [ "${1:-}" = "--" ] && shift
+  unset INSTAR_AUTH_TOKEN INSTAR_ORIGIN_TOKEN AUTH_TOKEN
+  if [ -n "$_ir_body" ]; then
+    printf '%s' "$_ir_headers" | curl -q --header @- --data-binary @<(printf '%s' "$_ir_body") "$@"
+  else
+    printf '%s' "$_ir_headers" | curl -q --header @- "$@"
+  fi
+)
+
 # Check if server is alive
-HEALTH=$(curl -s -o /dev/null -w "%{http_code}" \
-  -H "Authorization: Bearer ${AUTH_TOKEN}" \
-  -H "X-Instar-AgentId: ${AGENT_ID}" \
+HEALTH=$(ir_curl "" "Authorization: Bearer ${AUTH_TOKEN}" "X-Instar-AgentId: ${AGENT_ID}" -- \
+  -s -o /dev/null -w "%{http_code}" \
   "http://localhost:${PORT}/health" 2>/dev/null)
 if [ "$HEALTH" != "200" ]; then
   exit 0
@@ -50,22 +86,18 @@ fi
 
 # Reset scope coherence state — prevents accumulated counts from prior sessions
 # leaking into this session and causing false-positive hook triggers.
-curl -s -X POST "http://localhost:${PORT}/scope-coherence/reset" -o /dev/null 2>/dev/null || true
+ir_curl "" -- -s -X POST "http://localhost:${PORT}/scope-coherence/reset" -o /dev/null 2>/dev/null || true
 
 # Record session start for reflection metrics (usage-based reflection trigger)
-curl -s -X POST "http://localhost:${PORT}/reflection/session-start" \
-  -H "Authorization: Bearer ${AUTH_TOKEN}" \
-  -H "X-Instar-AgentId: ${AGENT_ID}" \
-  -H "Content-Type: application/json" -o /dev/null 2>/dev/null || true
+ir_curl "" "Authorization: Bearer ${AUTH_TOKEN}" "X-Instar-AgentId: ${AGENT_ID}" "Content-Type: application/json" -- \
+  -s -X POST "http://localhost:${PORT}/reflection/session-start" -o /dev/null 2>/dev/null || true
 
 # Reset homeostasis state for new session (work-velocity awareness)
-curl -s -X POST "http://localhost:${PORT}/homeostasis/reset" \
-  -H "Authorization: Bearer ${AUTH_TOKEN}" \
-  -H "X-Instar-AgentId: ${AGENT_ID}" \
-  -H "Content-Type: application/json" -o /dev/null 2>/dev/null || true
+ir_curl "" "Authorization: Bearer ${AUTH_TOKEN}" "X-Instar-AgentId: ${AGENT_ID}" "Content-Type: application/json" -- \
+  -s -X POST "http://localhost:${PORT}/homeostasis/reset" -o /dev/null 2>/dev/null || true
 
 # Check reflection metrics — usage-based reflection suggestion
-REFLECTION_CHECK=$(curl -s -H "Authorization: Bearer ${AUTH_TOKEN}" -H "X-Instar-AgentId: ${AGENT_ID}" \
+REFLECTION_CHECK=$(ir_curl "" "Authorization: Bearer ${AUTH_TOKEN}" "X-Instar-AgentId: ${AGENT_ID}" -- -s \
   "http://localhost:${PORT}/reflection/metrics" 2>/dev/null)
 if [ -n "$REFLECTION_CHECK" ]; then
   SUGGESTED=$(echo "$REFLECTION_CHECK" | python3 -c "import sys,json; print(json.load(sys.stdin).get('suggested',False))" 2>/dev/null)
@@ -173,7 +205,7 @@ if [ -n "$JOB_SLUG" ]; then
   QUERY_URL="${QUERY_URL}&jobSlug=${JOB_SLUG_ENCODED}"
 fi
 
-WORKING_MEM=$(curl -s -H "Authorization: Bearer ${AUTH_TOKEN}" -H "X-Instar-AgentId: ${AGENT_ID}" "$QUERY_URL" 2>/dev/null)
+WORKING_MEM=$(ir_curl "" "Authorization: Bearer ${AUTH_TOKEN}" "X-Instar-AgentId: ${AGENT_ID}" -- -s "$QUERY_URL" 2>/dev/null)
 
 if [ -z "$WORKING_MEM" ]; then
   exit 0
@@ -212,7 +244,7 @@ DOCS_TOKEN="${INSTAR_AUTH_TOKEN:-}"
 if [ -n "$DOCS_PORT" ] && [ -n "$DOCS_TOKEN" ]; then
   DOCS_QUERY=""
   if [ -n "$INSTAR_TELEGRAM_TOPIC" ]; then DOCS_QUERY="?conversation=telegram:${INSTAR_TELEGRAM_TOPIC}"; fi
-  DOCS_CTX=$(curl -s --max-time 3 -H "Authorization: Bearer ${DOCS_TOKEN}" -H "X-Instar-AgentId: ${INSTAR_AGENT_ID:-}" "http://localhost:${DOCS_PORT}/docs/session-context${DOCS_QUERY}" 2>/dev/null)
+  DOCS_CTX=$(ir_curl "" "Authorization: Bearer ${DOCS_TOKEN}" "X-Instar-AgentId: ${INSTAR_AGENT_ID:-}" -- -s --max-time 3 "http://localhost:${DOCS_PORT}/docs/session-context${DOCS_QUERY}" 2>/dev/null)
   DOCS_TEXT=$(printf '%s' "$DOCS_CTX" | python3 -c "import sys,json
 try:
     print((json.load(sys.stdin).get('text') or '').strip())
@@ -229,7 +261,7 @@ fi
 # Active commitments injection (PROMISE-BEACON-SPEC Round 3 #7).
 # Surfaces beacon-watched pending commitments so the agent can self-regulate
 # pacing across compaction. Capped server-side at 20 entries.
-ACTIVE_COMMITMENTS=$(curl -s -H "Authorization: Bearer ${AUTH_TOKEN}" -H "X-Instar-AgentId: ${AGENT_ID}" \
+ACTIVE_COMMITMENTS=$(ir_curl "" "Authorization: Bearer ${AUTH_TOKEN}" "X-Instar-AgentId: ${AGENT_ID}" -- -s \
   "http://localhost:${PORT}/commitments/active-context" 2>/dev/null)
 if [ -n "$ACTIVE_COMMITMENTS" ]; then
   python3 -c "
@@ -354,12 +386,12 @@ if [ -n "$PORT" ] && [ -n "$AUTH_TOKEN" ]; then
     *monitor*|*check*|*status*|*health*) INTENT="monitoring" ;;
   esac
 
-  EVAL_RESULT=$(curl -s --max-time 6 -X POST \
-    -H "Authorization: Bearer ${AUTH_TOKEN}" \
-    -H "X-Instar-AgentId: ${AGENT_ID}" \
-    -H "Content-Type: application/json" \
+  EVAL_RESULT=$(ir_curl "{\"topicCategory\":\"${TOPIC_LABEL}\",\"conversationIntent\":\"${INTENT}\",\"problemCategories\":[],\"autonomyProfile\":\"collaborative\",\"enabledFeatures\":[]}" \
+    "Authorization: Bearer ${AUTH_TOKEN}" \
+    "X-Instar-AgentId: ${AGENT_ID}" \
+    "Content-Type: application/json" -- \
+    -s --max-time 6 -X POST \
     "http://localhost:${PORT}/features/evaluate-context" \
-    -d "{\"topicCategory\":\"${TOPIC_LABEL}\",\"conversationIntent\":\"${INTENT}\",\"problemCategories\":[],\"autonomyProfile\":\"collaborative\",\"enabledFeatures\":[]}" \
     2>/dev/null)
 
   if [ -n "$EVAL_RESULT" ]; then

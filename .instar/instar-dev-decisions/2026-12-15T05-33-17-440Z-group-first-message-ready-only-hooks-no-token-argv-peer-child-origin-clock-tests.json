@@ -1,0 +1,159 @@
+{
+  "ts": "2026-12-15T05:33:17.440Z",
+  "slug": "group-first-message-ready-only-hooks-no-token-argv-peer-child-origin-clock-tests",
+  "headCommit": "cdc9d4bd7a1163e53a8481bcf960520b325b9a15",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new config key added"
+  ],
+  "belowFloor": false,
+  "files": 11,
+  "loc": 751,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/blocking-decision-surfaces-baseline.json",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/SessionManager.ts",
+      "src/core/claudeReadinessProbe.ts",
+      "src/data/awareness/local-verify-routine-main-dispatch.md",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/routineMainDispatch.ts",
+      "src/templates/hooks/compaction-recovery.sh",
+      "src/templates/hooks/session-start.sh",
+      "src/templates/scripts/emit-session-clock.sh",
+      "src/templates/scripts/load-assess.sh"
+    ],
+    "addedLines": 597,
+    "deletedLines": 154
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no unbounded loop: the first-message check reads the pane every half second for at most three seconds and then refuses, and the hooks send one request per call."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Five reviewed changes, each retaining its own record and review: one dark capability, three corrections and one test-only change; the first-message check and the hooks change are part of the session-stall fix and lead; no two members share a source file.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-15T05-32-00-000Z-group-first-message-ready-only-hooks-no-token-argv-peer-child-origin-clock-tests-e6796e2a.json",
+      "hash": "e3a91fc60cf1756f5c4165199c7f5b941d34b681",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-first-message-ready-only-hooks-no-token-argv-peer-child-origin-clock-tests.md",
+      "hash": "a531a3922fecc97c2cd2425f4185f0213401b50f",
+      "stagedHash": "a531a3922fecc97c2cd2425f4185f0213401b50f"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 235
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 512
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 477
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/blocking-decision-surfaces-baseline.json",
+        "added": 8,
+        "deleted": 8,
+        "baseBlob": "bc1e1192c032170d898bf1821f6c42509350f2c1",
+        "stagedBlob": "f9aba1b5de70cef1d7f291a50d3446a6398eee05"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 131,
+        "deleted": 68,
+        "baseBlob": "d1ddad82df56948b8c53ca071d46a2bcc92e7199",
+        "stagedBlob": "d384043e452e380ca9a92e13f3adfcd9ecca1d85"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 157,
+        "deleted": 23,
+        "baseBlob": "76ac6edc9d0f082172d7963999fcbddeb55b83b9",
+        "stagedBlob": "341137063fae0e7e9bed6a31223e41d10a20fca9"
+      },
+      {
+        "path": "src/core/claudeReadinessProbe.ts",
+        "added": 51,
+        "deleted": 0,
+        "baseBlob": "7913aa61632613a000e06a70a3c72ec096d6a0e3",
+        "stagedBlob": "a223461774c0878dc13ec9ddaf8342addccd5560"
+      },
+      {
+        "path": "src/data/awareness/local-verify-routine-main-dispatch.md",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "2a307d79b6dca941e0dfc9988236228d8b65da36",
+        "stagedBlob": "90d2f6cc69127749375b83961bee4fbc09416769"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 57,
+        "deleted": 12,
+        "baseBlob": "cc55b3156f3ea5a923aedf7869b3352f58cab198",
+        "stagedBlob": "69f9b579547e9987f17a72fd62ed8b3ab1f2763b"
+      },
+      {
+        "path": "src/localVerify/routineMainDispatch.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "43cb9bbfa088993120614e43f2396dab033903be",
+        "stagedBlob": "1f737be32f54a5d2184113ffe3204b5c2ce5cd88"
+      },
+      {
+        "path": "src/templates/hooks/compaction-recovery.sh",
+        "added": 50,
+        "deleted": 16,
+        "baseBlob": "4bbc3c2fd8ef7b82039c8b321109a1bcda5094b0",
+        "stagedBlob": "03b42c5b79fd332f3d33e4e7054616a5668470f8"
+      },
+      {
+        "path": "src/templates/hooks/session-start.sh",
+        "added": 53,
+        "deleted": 21,
+        "baseBlob": "8367f5c32090bb7be8c08e2a29551d63b9265e56",
+        "stagedBlob": "1b549b1a0091464d17826ff285f890838abbf382"
+      },
+      {
+        "path": "src/templates/scripts/emit-session-clock.sh",
+        "added": 45,
+        "deleted": 2,
+        "baseBlob": "e69b6fd67f14067f8104b8edcd8767ebe843091b",
+        "stagedBlob": "569e512be814d62f74aba60985af132f16f30acf"
+      },
+      {
+        "path": "src/templates/scripts/load-assess.sh",
+        "added": 38,
+        "deleted": 1,
+        "baseBlob": "398d385990f80af2ee47723e5f60fc4075f35457",
+        "stagedBlob": "b19be6adafe68d94ac51dd0cda44bbd6676f2af2"
+      }
+    ]
+  }
+}

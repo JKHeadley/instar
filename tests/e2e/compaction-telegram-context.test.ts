@@ -16,6 +16,7 @@ import os from 'node:os';
 import { execFileSync, execSync } from 'node:child_process';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { CURL_STUB_PRELUDE } from '../helpers/curlStubPrelude.js';
 
 describe('Compaction & Telegram context recovery E2E', () => {
   let tmpDir: string;
@@ -46,8 +47,7 @@ describe('Compaction & Telegram context recovery E2E', () => {
     const binDir = path.join(tmpDir, 'fake-bin');
     fs.mkdirSync(binDir, { recursive: true });
     const curlPath = path.join(binDir, 'curl');
-    fs.writeFileSync(curlPath, [
-      '#!/bin/bash',
+    fs.writeFileSync(curlPath, CURL_STUB_PRELUDE + [
       'ARGS="$*"',
       'if [[ "$ARGS" == *"/health"* ]]; then printf "200"; exit 0; fi',
       'REQUIRED_AUTH=0',

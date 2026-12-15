@@ -51,7 +51,9 @@ describeMaybe('Codex session lifecycle reliability — production AgentServer pa
     fs.mkdirSync(path.join(stateDir, 'state', 'sessions'), { recursive: true });
     fs.mkdirSync(path.join(stateDir, 'state', 'jobs'), { recursive: true });
     const mockCodex = path.join(projectDir, 'mock-codex.sh');
-    fs.writeFileSync(mockCodex, '#!/bin/bash\necho READY\nwhile IFS= read -r line; do echo "RECEIVED:$line"; done\n');
+    // The prompt line (codex's ›) lets the first message pass the ready-prompt check
+    // at its write (first-message-ready-only); a first message is never typed blind.
+    fs.writeFileSync(mockCodex, '#!/bin/bash\necho READY\necho "›"\nwhile IFS= read -r line; do echo "RECEIVED:$line"; done\n');
     fs.chmodSync(mockCodex, 0o755);
     config = {
       projectName: 'codex-lifecycle-e2e', projectDir, stateDir, port: 0, authToken: AUTH,

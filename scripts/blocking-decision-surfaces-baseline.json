@@ -101,8 +101,8 @@
     },
     {
       "path": "src/templates/hooks/compaction-recovery.sh",
-      "sha256": "ffbdc114a6845550085e282d2da08dd8790dc584539110f11c4bb2c8365b6e57",
-      "reason": "Re-reviewed 2026-09-29 (hook-paths-project-dir): the change only anchors the config read on CLAUDE_PROJECT_DIR; the hook injects context and makes no blocking decision"
+      "sha256": "c9210a00d05962ab1a10e3e39ab67108a5dce56ab262d729328fb9a36da6834d",
+      "reason": "Re-reviewed 2026-12-14 (hooks-no-secret-argv): every HTTP call goes through ir_curl, which keeps the token and body off the curl command line; outputs and exit handling are unchanged and the script makes no blocking decision"
     },
     {
       "path": "src/templates/hooks/model-tier-reconciler.js",
@@ -116,8 +116,8 @@
     },
     {
       "path": "src/templates/hooks/session-start.sh",
-      "sha256": "6c76a9926404681de70912f3ff5b46bf977d02fa0c07cb5bc520ff3b16b3e830",
-      "reason": "injects startup context; exits open when config/port/health are unavailable"
+      "sha256": "d1e1958e9183e3237db361a4b2f03fe794320d57cc6dd0db34cfb99b0e7529fc",
+      "reason": "Re-reviewed 2026-12-14 (hooks-no-secret-argv): every HTTP call goes through ir_curl, which keeps the token and body off the curl command line; outputs and exit handling are unchanged and the script makes no blocking decision"
     },
     {
       "path": "src/templates/hooks/skill-usage-telemetry.sh",
@@ -166,8 +166,8 @@
     },
     {
       "path": "src/templates/scripts/emit-session-clock.sh",
-      "sha256": "6111425eed298b093b95677bd8dc8f0c751344e103b3b4fed7042b327852663b",
-      "reason": "states 'signal-only: pure stdout, never blocks'; exits 0 on unsupported modes"
+      "sha256": "7ad1ca031f70539a96eb08d3dcee7b7736e17ce9004bc7b454c4224a8274c4e0",
+      "reason": "Re-reviewed 2026-12-14 (hooks-no-secret-argv): every HTTP call goes through ir_curl, which keeps the token and body off the curl command line; outputs and exit handling are unchanged and the script makes no blocking decision"
     },
     {
       "path": "src/templates/scripts/health-watchdog.sh",
@@ -186,8 +186,8 @@
     },
     {
       "path": "src/templates/scripts/load-assess.sh",
-      "sha256": "79209f35b4e8f44a4cdd1dbea194b15a77bcdcd6d1c14574a58d47499fff8b77",
-      "reason": "Re-reviewed 2026-11-25: the auth token uses a dedicated pipe. The script reports machine load and makes no blocking decision"
+      "sha256": "893c52aee20618a40c8207f0fe023f1c4bfffdb11433b99617e692c36445bc3d",
+      "reason": "Re-reviewed 2026-12-14 (hooks-no-secret-argv): every HTTP call goes through ir_curl, which keeps the token and body off the curl command line; outputs and exit handling are unchanged and the script makes no blocking decision"
     },
     {
       "path": "src/templates/scripts/secret-drop-retrieve.mjs",
