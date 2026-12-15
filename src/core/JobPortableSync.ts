@@ -438,13 +438,18 @@ export class JobPortableSync {
         let restored = false;
         let lastError: unknown;
         for (let attempt = 1; attempt <= RESTORE_ATTEMPTS && !restored; attempt++) {
+          // The budget covers first attempts on later files as well as retries.
+          if (performance.now() >= restoreDeadline) {
+            lastError ??= new Error('restore deadline reached');
+            break;
+          }
           try {
             restoreChanged(row);
             restored = true;
           } catch (rollbackError) {
             lastError = rollbackError;
             // A preserved file is a verdict, not a transient failure: retrying would only read it again.
-            if (rollbackError instanceof PreservedNotRestored || performance.now() >= restoreDeadline) break;
+            if (rollbackError instanceof PreservedNotRestored) break;
           }
         }
         if (!restored) {

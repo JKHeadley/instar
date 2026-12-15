@@ -1,0 +1,143 @@
+{
+  "ts": "2026-12-15T20:57:50.041Z",
+  "slug": "group-serendipity-flush-codex-refusal-portable-budget-attempt-roots-release-patch",
+  "headCommit": "51718d1bcb8cd4d869f18a8f67aa7b51fe24ed98",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": false,
+  "files": 9,
+  "loc": 534,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/JobPortableSync.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/SessionManager.ts",
+      "src/localVerify/attemptRoot.ts",
+      "src/localVerify/orchestrator.ts",
+      "src/localVerify/orchestratorSeams.ts",
+      "src/messaging/MessageDelivery.ts",
+      "src/messaging/messageDeliveryTmuxOps.ts",
+      "src/templates/scripts/serendipity-capture.sh"
+    ],
+    "addedLines": 510,
+    "deletedLines": 24
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no unbounded loop: the flush runs once per written file, the refusal report runs once per event, the restore checks its budget once per file, the attempt sweep runs once per run set-up, and the release tier is read once per landing."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Six reviewed changes, each retaining its own record and review: three corrections, two dormant capabilities stacked as isolation then sweep, and one release tier change.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-15T20-26-53-000Z-group-serendipity-flush-codex-refusal-portable-budget-attempt-roots-release-patch-6a956eb6.json",
+      "hash": "83d0c7d8a8e607a6d299b27d2442243851f3e396",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-serendipity-flush-codex-refusal-portable-budget-attempt-roots-release-patch.md",
+      "hash": "e822a1071185b77050c762c73b097d5a1fc949b8",
+      "stagedHash": "e822a1071185b77050c762c73b097d5a1fc949b8"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 433
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 824
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 420
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/JobPortableSync.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "1f6a9c3b61845eaa3a5de020efcb3ba00b3e704a",
+        "stagedBlob": "306daeeef895d7e5ef149c884f0d49c9fb365753"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 33,
+        "deleted": 0,
+        "baseBlob": "d1ddad82df56948b8c53ca071d46a2bcc92e7199",
+        "stagedBlob": "d4724d145535f3b25ff38f0d3085ccf4a4fd96f9"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 29,
+        "deleted": 7,
+        "baseBlob": "341137063fae0e7e9bed6a31223e41d10a20fca9",
+        "stagedBlob": "de07af72360b866569204a5d3f8b18733806e419"
+      },
+      {
+        "path": "src/localVerify/attemptRoot.ts",
+        "added": 287,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "779fe9843b13ac3424aa3e774241b12a76f24f86"
+      },
+      {
+        "path": "src/localVerify/orchestrator.ts",
+        "added": 116,
+        "deleted": 12,
+        "baseBlob": "3675cc5152744f35d9519c44d8175b2e6ba1f721",
+        "stagedBlob": "8e93e9fd9a561e9e84a5e1d7f26eb39ab5f31677"
+      },
+      {
+        "path": "src/localVerify/orchestratorSeams.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "5bbde0d9453017a72a8352e24e9a9d79f3a96e85",
+        "stagedBlob": "fe80da2a63a563a74135e2df14acd7fcb07c18c6"
+      },
+      {
+        "path": "src/messaging/MessageDelivery.ts",
+        "added": 14,
+        "deleted": 0,
+        "baseBlob": "ad8406b58385c9ea529b66d79f4730a302dba031",
+        "stagedBlob": "bd29798ad3de1f3196040d9d7fb3dd6b7dfd6c65"
+      },
+      {
+        "path": "src/messaging/messageDeliveryTmuxOps.ts",
+        "added": 18,
+        "deleted": 3,
+        "baseBlob": "490aa457412d8e51af8968c9750b187ba324073c",
+        "stagedBlob": "7ddc6376b309382b9292904fd8b5aa7057e4e10d"
+      },
+      {
+        "path": "src/templates/scripts/serendipity-capture.sh",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "03fec4f79a7ae8a337b502ee6a5c05fe6012d3ce",
+        "stagedBlob": "cacc2b521d01d75c3d6cb125c50d212e2a554a12"
+      }
+    ]
+  }
+}

@@ -234,7 +234,11 @@ AGENT_TYPE="${CLAUDE_AGENT_TYPE:-general-purpose}"
 if [ -n "$PATCH_FILE" ]; then
   PATCH_FILENAME="${FINDING_ID}.patch"
   cp "$PATCH_FILE" "$SERENDIPITY_DIR/${PATCH_FILENAME}.tmp"
-  sync "$SERENDIPITY_DIR/${PATCH_FILENAME}.tmp" 2>/dev/null || true
+  # Flush THIS file only (serendipity-feature: per-file-flush). A bare `sync` flushes every mounted volume on
+  # macOS, so a busy external drive held the capture for 30 s and more. Best effort: the rename below is what
+  # keeps a reader from seeing a partial patch.
+  python3 -c 'import os, sys; fd = os.open(sys.argv[1], os.O_RDONLY); os.fsync(fd); os.close(fd)' \
+    "$SERENDIPITY_DIR/${PATCH_FILENAME}.tmp" 2>/dev/null || true
   mv "$SERENDIPITY_DIR/${PATCH_FILENAME}.tmp" "$SERENDIPITY_DIR/${PATCH_FILENAME}"
 fi
 

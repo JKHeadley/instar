@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "codex-refusal-reported-as-refused",
+  "sessionId": "067c6a61-1a77-4a18-9e9d-0a670cbd9c08",
+  "timestamp": "2026-12-15T01:31:20.736Z",
+  "artifactPath": "upgrades/side-effects/codex-refusal-reported-as-refused.md",
+  "artifactSha256": "5c77badc50adcef0b551e6ad46e5da90e5d54701bf30f66d27241610ae6be950",
+  "coveredFiles": [
+    "src/core/SessionManager.ts",
+    "src/messaging/MessageDelivery.ts",
+    "src/messaging/messageDeliveryTmuxOps.ts",
+    "tests/helpers/codexFollowupFixture.ts",
+    "tests/unit/confined-send-keys-chokepoints.test.ts",
+    "tests/unit/refused-before-typing-cmt2792.test.ts",
+    "upgrades/next/codex-refusal-reported-as-refused.md",
+    "upgrades/side-effects/codex-refusal-reported-as-refused.eli16.md",
+    "upgrades/side-effects/codex-refusal-reported-as-refused.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A refusal before typing is reported as refused instead of possibly arrived; the confined-write guard stays first. No new authority; the delivery result only gets more precise.",
+  "eli16Path": "upgrades/side-effects/codex-refusal-reported-as-refused.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/codex-refusal-reported-as-refused.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

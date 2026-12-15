@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "slug": "local-verify-attempt-sweep",
+  "sessionId": "2f5ae440-053c-43dd-aeab-542e5c61a0cc",
+  "timestamp": "2026-12-14T23:16:18.783Z",
+  "artifactPath": "upgrades/side-effects/local-verify-attempt-sweep.md",
+  "artifactSha256": "e26284075f1494120fc2fc641490d47ee745bb5cc1911f1ceaf086b12559ba56",
+  "coveredFiles": [
+    "src/localVerify/attemptRoot.ts",
+    "src/localVerify/orchestrator.ts",
+    "src/localVerify/orchestratorSeams.ts",
+    "tests/unit/local-verify-attempt-sweep.test.ts",
+    "upgrades/next/local-verify-attempt-sweep.md",
+    "upgrades/side-effects/local-verify-attempt-sweep.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Dormant: runs only inside a run with an attempt id, and nothing passes one; removes only finished attempt roots this verifier made, under identity, liveness and fresh-use checks; revert-only rollback.",
+  "eli16Path": "/private/tmp/claude-501/s/910821797757/scratchpad/sweep-eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/local-verify-attempt-sweep.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "process.kill(pid, 0) is a liveness probe with signal 0: it sends no signal and acts on nothing. The sweep is one bounded pass per run over a capped folder list, not a loop that re-drives an action."
+  }
+}

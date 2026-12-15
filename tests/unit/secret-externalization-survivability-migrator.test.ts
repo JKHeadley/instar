@@ -165,6 +165,96 @@ describe('secret-externalization survivability migration', () => {
     expect(second.upgraded.some(u => u.includes('slack-channel-context.sh'))).toBe(false);
   });
 
+  it('replaces only the shipped bare sync line in serendipity-capture.sh, keeping the rest, then leaves it alone', () => {
+    const legacyLine = '  sync "$SERENDIPITY_DIR/${PATCH_FILENAME}.tmp" 2>/dev/null || true';
+    const shipped = [
+      '#!/bin/bash',
+      '# serendipity-capture.sh — Capture a serendipity finding from a sub-agent.',
+      'AUTH="${INSTAR_AUTH_TOKEN:-}"',
+      '# a local edit the owner made',
+      legacyLine,
+      'mv a b',
+    ].join('\n') + '\n';
+    const scriptPath = path.join(scriptsDir, 'serendipity-capture.sh');
+    fs.writeFileSync(scriptPath, shipped);
+
+    const first = runMigrate(makeMigrator());
+    const final = fs.readFileSync(scriptPath, 'utf-8');
+    expect(final).toContain('serendipity-feature: per-file-flush');
+    expect(final).toContain('os.fsync(fd)');
+    expect(final).not.toMatch(/^\s*sync\b/m);
+    expect(final).toContain('# a local edit the owner made');
+    expect(final.endsWith('mv a b\n')).toBe(true);
+    expect(first.upgraded.some(u => u.includes('flushes only its own patch file'))).toBe(true);
+
+    const second = runMigrate(makeMigrator());
+    expect(second.upgraded.some(u => u.includes('flushes only its own patch file'))).toBe(false);
+    expect(fs.readFileSync(scriptPath, 'utf-8')).toBe(final);
+  });
+
+  it('turns the shipped script with the old sync line into exactly the current template', () => {
+    const template = fs.readFileSync(path.resolve(__dirname, '../../src/templates/scripts/serendipity-capture.sh'), 'utf-8');
+    const start = template.indexOf('  # Flush THIS file only');
+    const end = template.indexOf('  mv "$SERENDIPITY_DIR/${PATCH_FILENAME}.tmp"');
+    expect(start).toBeGreaterThan(0);
+    expect(end).toBeGreaterThan(start);
+    const oldShipped = template.slice(0, start) + '  sync "$SERENDIPITY_DIR/${PATCH_FILENAME}.tmp" 2>/dev/null || true\n' + template.slice(end);
+    const scriptPath = path.join(scriptsDir, 'serendipity-capture.sh');
+    fs.writeFileSync(scriptPath, oldShipped);
+
+    runMigrate(makeMigrator());
+    expect(fs.readFileSync(scriptPath, 'utf-8')).toBe(template);
+  });
+
+  it('leaves a shipped copy whose sync line was commented out byte-identical', () => {
+    const disabled = [
+      '#!/bin/bash',
+      '# serendipity-capture.sh — Capture a serendipity finding from a sub-agent.',
+      'AUTH="${INSTAR_AUTH_TOKEN:-}"',
+      '#  sync "$SERENDIPITY_DIR/${PATCH_FILENAME}.tmp" 2>/dev/null || true',
+      'mv a b',
+    ].join('\n') + '\n';
+    const scriptPath = path.join(scriptsDir, 'serendipity-capture.sh');
+    fs.writeFileSync(scriptPath, disabled);
+
+    const result = runMigrate(makeMigrator());
+    expect(fs.readFileSync(scriptPath, 'utf-8')).toBe(disabled);
+    expect(result.upgraded.some(u => u.includes('serendipity-capture.sh'))).toBe(false);
+  });
+
+  it('leaves a shipped copy with two adjacent old sync lines byte-identical (ambiguous, not rewritten)', () => {
+    const legacyLine = '  sync "$SERENDIPITY_DIR/${PATCH_FILENAME}.tmp" 2>/dev/null || true';
+    const doubled = [
+      '#!/bin/bash',
+      '# serendipity-capture.sh — Capture a serendipity finding from a sub-agent.',
+      'AUTH="${INSTAR_AUTH_TOKEN:-}"',
+      legacyLine,
+      legacyLine,
+      'mv a b',
+    ].join('\n') + '\n';
+    const scriptPath = path.join(scriptsDir, 'serendipity-capture.sh');
+    fs.writeFileSync(scriptPath, doubled);
+
+    const result = runMigrate(makeMigrator());
+    expect(fs.readFileSync(scriptPath, 'utf-8')).toBe(doubled);
+    expect(result.upgraded.some(u => u.includes('serendipity-capture.sh'))).toBe(false);
+  });
+
+  it('leaves a custom script that only names serendipity-capture.sh byte-identical', () => {
+    const custom = [
+      '#!/bin/bash',
+      '# my own wrapper; usage: like .instar/scripts/serendipity-capture.sh --title ...',
+      'AUTH="${INSTAR_AUTH_TOKEN:-}"',
+      'echo custom',
+    ].join('\n') + '\n';
+    const scriptPath = path.join(scriptsDir, 'serendipity-capture.sh');
+    fs.writeFileSync(scriptPath, custom);
+
+    const result = runMigrate(makeMigrator());
+    expect(fs.readFileSync(scriptPath, 'utf-8')).toBe(custom);
+    expect(result.upgraded.some(u => u.includes('serendipity-capture.sh'))).toBe(false);
+  });
+
   it('upgrades a slack-channel-context.sh that interpolates $CONFIG_FILE into Python source', () => {
     // The round-1 shape: an absolute path with an apostrophe breaks the Python.
     const interpolated = [

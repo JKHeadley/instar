@@ -383,6 +383,8 @@ export function realSeams(log: (event: Record<string, unknown>) => void, verifyR
       // One process view for the whole sweep: the scans (lsof, ps) are taken once and reused
       // for every candidate within the next 10 s, not once per candidate.
       inUse: (dir) => runCheckoutInUse(dir, processView()),
+      // Read fresh: the attempt sweep asks again just before each removal.
+      inUseNow: (dir) => runCheckoutInUse(dir, readProcessView()),
       treeSize: (dir) => {
         try {
           const out = execFileSync('du', ['-sk', dir], { encoding: 'utf-8', timeout: 15_000, stdio: ['ignore', 'pipe', 'ignore'] });

@@ -82,7 +82,7 @@ async function setup() {
     internals.writeInbox(sourceId, bundle);
     return () => sync.approveImport(sourceId, 'data-scout', bundle.root);
   };
-  return { sync, internals, stage, destinationFile };
+  return { sync, internals, stage, destinationFile, sourceFile, destination };
 }
 const isInput = (relative: string) => relative.endsWith('input.txt');
 
@@ -221,6 +221,43 @@ describe('a failed portable import never silently leaves a file changed', () => 
     expect(sync.gaps()[0]).toBe('data-scout: portable installation interrupted; job withheld (files left as found: projects/data-scout/input.txt)');
     faults.write = null;
     expect(stage('second')).toThrow('interrupted-import-needs-rollback');
+  }, 120_000);
+
+  it('starts no further restore at the shared deadline even when every previous restore succeeded', async () => {
+    const { sync, internals, stage, sourceFile, destination } = await setup();
+    // Seven new files including the three in setup. Five successful restores consume the budget.
+    for (const name of ['a', 'b', 'c', 'd']) {
+      fs.writeFileSync(path.join(path.dirname(sourceFile), name + '.txt'), name);
+    }
+    const approve = stage('first');
+    const originalJournal = internals.writeImportJournal.bind(internals);
+    let journalWrites = 0;
+    vi.spyOn(internals, 'writeImportJournal').mockImplementation(jobs => {
+      if (++journalWrites === 2) throw new Error('journal-failure');
+      originalJournal(jobs);
+    });
+    const warn = vi.spyOn(console, 'warn');
+    let elapsed = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => elapsed);
+    const starts: number[] = [];
+    faults.remove = (real, root, relative, expected) => {
+      starts.push(elapsed);
+      real(root, relative, expected);
+      elapsed += 2_000;
+    };
+    expect(approve).toThrow('journal-failure');
+    expect(starts).toEqual([0, 2_000, 4_000, 6_000, 8_000]);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('left 2 file(s) unrestored'));
+    const state = path.join(destination, '.instar', 'state');
+    const journal = JSON.parse(fs.readFileSync(path.join(state, 'job-portable-import-journal.json'), 'utf8'));
+    const row = journal.jobs['data-scout'];
+    expect(row.state).toBe('pending');
+    const remaining = Object.keys(row.expected).filter(file => fs.existsSync(path.join(destination, file)));
+    expect(remaining).toHaveLength(2);
+    expect(row.unrestored.sort()).toEqual(remaining.sort());
+    expect(fs.existsSync(path.join(state, 'job-portable-pending', 'data-scout.json'))).toBe(true);
+    expect(sync.gaps()[0]).toContain('job withheld');
+    expect(approve).toThrow('interrupted-import-needs-rollback');
   }, 120_000);
 
   it('counts a created file as restored when a retried remove finds it already gone', async () => {

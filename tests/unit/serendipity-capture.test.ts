@@ -30,7 +30,18 @@ let serendipityDir: string;
 const AUTH_TOKEN = 'test-auth-token-for-serendipity';
 const SESSION_ID = 'test-session-123';
 
+// The last capture run, so a test that finds no finding file reports why (exit code, stderr, time taken)
+// instead of failing later on an undefined file name.
+let lastRun: { status: number; timedOut: boolean; stderr: string; ms: number } | null = null;
+
 function runCapture(args: string[], env: Record<string, string> = {}): { status: number; stdout: string; stderr: string } {
+  const started = Date.now();
+  const result = runCaptureOnce(args, env);
+  lastRun = { status: result.status, timedOut: result.timedOut === true, stderr: result.stderr, ms: Date.now() - started };
+  return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+}
+
+function runCaptureOnce(args: string[], env: Record<string, string>): { status: number; stdout: string; stderr: string; timedOut?: boolean } {
   // Ambient-credential hygiene: agent shells export the REAL INSTAR_AUTH_TOKEN,
   // and the script under test prefers that env var over the fixture config's
   // authToken when deriving the HMAC key — so every HMAC assertion failed on any
@@ -59,6 +70,7 @@ function runCapture(args: string[], env: Record<string, string> = {}): { status:
   } catch (err: any) {
     return {
       status: err.status ?? 1,
+      timedOut: err.code === 'ETIMEDOUT', // execFileSync's deadline killed the script
       stdout: err.stdout?.toString() ?? '',
       stderr: err.stderr?.toString() ?? '',
     };
@@ -88,7 +100,11 @@ function listFindings(): string[] {
   return fs.readdirSync(serendipityDir).filter(f => f.endsWith('.json') && !f.endsWith('.tmp'));
 }
 
-function readFinding(filename: string): any {
+function readFinding(filename: string | undefined): any {
+  if (filename === undefined) {
+    const run = lastRun ? `${lastRun.timedOut ? 'killed at the test deadline' : `exit ${lastRun.status}`} after ${lastRun.ms} ms, stderr: ${lastRun.stderr.trim().slice(0, 500) || '(empty)'}` : 'no capture run';
+    throw new Error(`no finding file was written; last capture: ${run}`);
+  }
   return JSON.parse(fs.readFileSync(path.join(serendipityDir, filename), 'utf-8'));
 }
 
@@ -355,6 +371,15 @@ describe('serendipity-capture.sh', () => {
   });
 
   describe('patch file handling', () => {
+    it('flushes only its own patch file, never every mounted volume', () => {
+      // A bare `sync` flushes every volume on macOS and held captures past the test deadline while an
+      // external drive was busy (main 3e90b23c, 14 Dec 2026).
+      const script = fs.readFileSync(scriptPath, 'utf-8');
+      expect(script).not.toMatch(/^\s*sync\b/m);
+      expect(script).toContain('os.fsync(fd)');
+      expect(script).toContain('serendipity-feature: per-file-flush');
+    });
+
     it('accepts a valid patch file', () => {
       const patchFile = path.join(tmpDir, 'valid.patch');
       fs.writeFileSync(patchFile, `--- a/src/utils.ts\n+++ b/src/utils.ts\n@@ -1 +1 @@\n-old code\n+new code\n`);

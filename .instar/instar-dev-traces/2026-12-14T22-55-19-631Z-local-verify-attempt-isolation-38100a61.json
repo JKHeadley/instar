@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "local-verify-attempt-isolation",
+  "sessionId": "2f5ae440-053c-43dd-aeab-542e5c61a0cc",
+  "timestamp": "2026-12-14T22:55:19.631Z",
+  "artifactPath": "upgrades/side-effects/local-verify-attempt-isolation.md",
+  "artifactSha256": "4f0af2e43205e338ec7583ea0ac5d9daa0f99b0ecf699d742dd1d09e69f012be",
+  "coveredFiles": [
+    "src/localVerify/attemptRoot.ts",
+    "src/localVerify/orchestrator.ts",
+    "tests/unit/local-verify-attempt-isolation.test.ts",
+    "upgrades/next/local-verify-attempt-isolation.md",
+    "upgrades/side-effects/local-verify-attempt-isolation.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Dormant opt-in: nothing passes an attempt id, so no run takes the new path; default paths and cleanup are byte-identical; revert-only rollback.",
+  "eli16Path": "/private/tmp/claude-501/s/910821797757/scratchpad/iso-eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/local-verify-attempt-isolation.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

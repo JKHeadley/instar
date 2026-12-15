@@ -50,6 +50,7 @@ import { effectivePreflightMode, PREFLIGHT_LIMITS } from './preflight.js';
 import { PreflightCleanupError, runFocusedPreflight } from './runFocusedPreflight.js';
 import { effectiveRuleTestsMode, RULE_TESTS_LIMITS, RULE_TESTS_LIST_PATH } from './ruleTestsFirst.js';
 import { runRuleTestsFirst } from './runRuleTestsFirst.js';
+import { attemptOwns, attemptRootPath, claimAttempt, processAlive, realPathOf, resolvesWithin, sweepAttemptRoots, type AttemptClaim } from './attemptRoot.js';
 import { measureSwitchedOff, parseUniverseOutput, universeScript, withOneRetry, type EvalResult, type SwitchedOff } from './switchedOffSet.js';
 import { IMPORT_RELATED_RERUN, LOCAL_VERIFY_DEADLINES, LOCAL_VERIFY_IDENTITY, LOCAL_VERIFY_LIMITS, type LocalVerifyDeadlines } from './policy.js';
 export type { FlakyOnMainFile, FlakyOnMainTest, ImportRelatedRefusal } from './laneReport.js';
@@ -122,6 +123,8 @@ export interface OrchestratorFs {
    * the orphan sweep is skipped.
    */
   inUse?(dir: string): boolean | null;
+  /** The same as `inUse`, from a process view read now (no reuse). Absent ⇒ the attempt sweep is skipped. */
+  inUseNow?(dir: string): boolean | null;
   /** The folder `mkdtemp` creates run temp folders in. Absent seam ⇒ leftover `lv-tmp-` folders are not swept. */
   tempRoot?(): string;
   /** Modification time (ms) of a real directory, never following a symlink; null for anything else or when unreadable. */
@@ -139,6 +142,8 @@ export interface OrchestratorFs {
 }
 
 export interface OrchestratorSeams {
+  /** Whether a process is running (the attempt sweep's owner check). Absent ⇒ signal 0. */
+  pidAlive?(pid: number): boolean;
   /**
    * Run git with repository discovery closed: `gitDir` (the bare clone, or a run worktree's
    * admin dir under `<bare>/worktrees/`) and, for working-tree steps, `workTree` are pinned
@@ -244,6 +249,12 @@ export interface VerifyRunInput {
   kind?: 'main';
   /** The agent home; the verifier owns `<agentHome>/.worktrees/.verify/` only. */
   agentHome: string;
+  /**
+   * Opt-in: a trusted attempt id (lower-case hex, 16-64). When set, every path the run writes
+   * lives under `<verifyRoot>/attempts/<id>/`, claimed exclusively before set-up (attemptRoot.ts),
+   * so two attempts on one head never remove each other's files. Absent: the paths are unchanged.
+   */
+  attemptId?: string;
   /** Fetch URL for the bare clone's `origin`. */
   remoteUrl: string;
   nodeVersion: string;
@@ -421,17 +432,20 @@ export interface VerifyPaths {
   durationsPath: string;
 }
 
-export function verifyPaths(agentHome: string, headSha: string): VerifyPaths {
+export function verifyPaths(agentHome: string, headSha: string, opts?: { attemptId?: string }): VerifyPaths {
   const verifyRoot = path.join(agentHome, '.worktrees', '.verify');
   const sha12 = headSha.slice(0, 12);
+  // With an attempt id, everything but the verify root (the executors' boundary) moves under the
+  // attempt's private root. attemptRootPath refuses an id that is not trusted hex.
+  const base = opts?.attemptId !== undefined ? attemptRootPath(verifyRoot, opts.attemptId) : verifyRoot;
   return {
     verifyRoot,
-    bare: path.join(verifyRoot, 'repo.git'),
-    runsDir: path.join(verifyRoot, 'runs'),
-    runDir: path.join(verifyRoot, 'runs', sha12),
-    reportsDir: path.join(verifyRoot, 'reports', sha12),
-    keptListFile: path.join(verifyRoot, 'kept-failed.json'),
-    durationsPath: path.join(verifyRoot, 'file-durations.json'),
+    bare: path.join(base, 'repo.git'),
+    runsDir: path.join(base, 'runs'),
+    runDir: path.join(base, 'runs', sha12),
+    reportsDir: path.join(base, 'reports', sha12),
+    keptListFile: path.join(base, 'kept-failed.json'),
+    durationsPath: path.join(base, 'file-durations.json'),
   };
 }
 
@@ -503,6 +517,52 @@ class Requeue extends Error {
 // ── The run ────────────────────────────────────────────────────────────
 
 /**
+ * An attempt's view of the seams: a write, a directory creation, a removal or a git worktree add
+ * or remove is refused (logged, then thrown) unless its target is inside the attempt's claimed
+ * root (checked again each time: same directory, same place, no symlink) or inside a temp folder
+ * this run made. The verify root and its attempts folder may be created. Everything else passes.
+ */
+export function attemptScopedSeams(seams: OrchestratorSeams, verifyRoot: string, claim: AttemptClaim): OrchestratorSeams {
+  const attempts = path.resolve(path.dirname(claim.root));
+  const ownTemps = new Set<string>();
+  // Real paths of this run's own temp folders; a target counts only if it resolves inside one.
+  const inOwnTemp = (target: string): boolean => {
+    for (const d of ownTemps) if (resolvesWithin(d, target)) return true;
+    return false;
+  };
+  const check = (op: string, target: string): void => {
+    if (inOwnTemp(target)) return;
+    const why = attemptOwns(verifyRoot, claim, target);
+    if (!why) return;
+    seams.log({ event: 'attempt-scope-refused', attemptId: claim.id, op, target, reason: why });
+    throw new Error(`attempt-scope-refused: ${op} ${why}`);
+  };
+  const fsx: OrchestratorFs = {
+    ...seams.fs,
+    mkdirp: (p) => {
+      const r = path.resolve(p);
+      if (r !== path.resolve(verifyRoot) && r !== attempts) check('mkdirp', p);
+      seams.fs.mkdirp(p);
+    },
+    mkdtemp: (prefix) => { const d = seams.fs.mkdtemp(prefix); ownTemps.add(realPathOf(d)); return d; },
+    writeFile: (p, data, options) => { check('writeFile', p); seams.fs.writeFile(p, data, options); },
+    removeTree: async (p) => { check('removeTree', p); await seams.fs.removeTree(p); },
+  };
+  return {
+    ...seams,
+    fs: fsx,
+    git: async (args, opts) => {
+      if (args[0] === 'worktree' && (args[1] === 'add' || args[1] === 'remove')) {
+        const target = args.slice(2).find((a) => !a.startsWith('-'));
+        if (target === undefined) throw new Error(`attempt-scope-refused: git worktree ${args[1]} with no target`);
+        check(`git-worktree-${args[1]}`, target);
+      }
+      return seams.git(args, opts);
+    },
+  };
+}
+
+/**
  * Signals a machine sends to stop a process (shutdown, reboot, a session ending). Only these make
  * a lane "killed by the machine"; a crash signal (SIGSEGV, SIGABRT, ...) can come from the change
  * under test and stays a failure.
@@ -511,7 +571,25 @@ const STOP_SIGNALS: ReadonlySet<string> = new Set(['SIGTERM', 'SIGKILL', 'SIGHUP
 
 export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams): Promise<VerifyRunResult> {
   const d = input.deadlines ?? LOCAL_VERIFY_DEADLINES;
-  const p = verifyPaths(input.agentHome, input.headSha);
+  const p = verifyPaths(input.agentHome, input.headSha, input.attemptId !== undefined ? { attemptId: input.attemptId } : undefined);
+  // Claimed before anything is created, sampled or cleaned: a refused claim (a reused id, an
+  // existing root, a symlink) throws here, so a losing duplicate never reaches the cleanup that
+  // would remove the winner's files.
+  const attempt: AttemptClaim | null = input.attemptId !== undefined ? claimAttempt(p.verifyRoot, input.attemptId) : null;
+  /** With an attempt: may this run remove `dir`? Logs and returns false when it may not. */
+  const mayRemove = (dir: string): boolean => {
+    if (!attempt) return true;
+    const why = attemptOwns(p.verifyRoot, attempt, dir);
+    if (why) seams.log({ event: 'attempt-cleanup-refused', attemptId: attempt.id, target: dir, reason: why });
+    return why === null;
+  };
+  // With an attempt, every write, directory creation, removal and worktree add or remove the run
+  // makes (set-up, the orphan sweep, the measurement checkout, eviction from the kept list, the
+  // fallback removal) is refused outside the attempt's claimed root or the run's own temp folders.
+  // Other attempts' finished roots are removed by the sweep below, before this run's seams are
+  // scoped to its own root; the sweep checks each root's identity itself.
+  const unscoped = seams;
+  if (attempt) seams = attemptScopedSeams(seams, p.verifyRoot, attempt);
   const sampleHost = seams.sampleHost ? (() => seams.sampleHost!(input.agentHome)) : null;
   const runLoadSample = createRunLoadSampler(p.verifyRoot, (sample) => seams.log(sample), sampleHost ? { sampleHost } : {});
   const startedAtMs = seams.now();
@@ -700,6 +778,17 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
     // Checkouts left by runs cut short (restart, update, crash) are never cleaned by
     // their own run; sweep them now, while this run is the only one (disk-steward §5).
     await sweepOrphanVerifyRuns(seams, p);
+    // Roots of attempts that are over (owner gone, folder unused) beyond the newest kept few.
+    if (attempt && unscoped.fs.inUse && unscoped.fs.inUseNow) {
+      const inUse = unscoped.fs.inUse.bind(unscoped.fs);
+      const inUseNow = unscoped.fs.inUseNow.bind(unscoped.fs);
+      await sweepAttemptRoots(p.verifyRoot, attempt.id, LOCAL_VERIFY_LIMITS.keepFailedWorktrees, {
+        inUse, inUseNow, pidAlive: unscoped.pidAlive ?? processAlive,
+        removeTree: (dir) => unscoped.fs.removeTree(dir),
+        log: (e) => seams.log(e),
+        ...(unscoped.fs.treeSize ? { treeSize: unscoped.fs.treeSize.bind(unscoped.fs) } : {}),
+      });
+    }
 
     await gitOk(['fetch', '--no-tags', '--no-recurse-submodules', 'origin', input.headSha, input.baseSha], 'fetch', undefined, d.fetchMs);
     await gitOk(['update-ref', 'refs/heads/main', input.baseSha], 'update-ref');
@@ -2190,8 +2279,12 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
         seams.log({ event: 'unit-transcript-write-failed' });
       }
     }
+    // A root that is no longer this attempt's (swapped, moved, a symlink) gets nothing written,
+    // kept or removed under it, and its path is never reported as kept.
+    // The checkout itself is checked too: a runs/<sha> replaced by a link elsewhere is never kept.
+    const rootStillOurs = !attempt || (mayRemove(attempt.root) && mayRemove(p.runDir));
     try {
-      if (worktreeCreated) {
+      if (worktreeCreated && rootStillOurs) {
         if (failed) {
           kept = p.runDir;
           // Processes have stopped. Replace only this diagnostic, never follow a
@@ -2211,8 +2304,8 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
           } catch (e) {
             seams.log({ event: 'raw-reports-write-failed', detail: e instanceof Error ? e.message : String(e) });
           }
-          await keepFailed(seams, p);
-        } else {
+          if (mayRemove(p.keptListFile)) await keepFailed(seams, p);
+        } else if (mayRemove(p.runDir)) {
           await removeWorktree(seams, p, p.runDir);
         }
       }
@@ -2220,8 +2313,19 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       seams.log({ event: 'cleanup-failed', detail: e instanceof Error ? e.message : String(e) });
     }
     if (measurementWorktree) await cleanMeasurementWorktree();
-    for (const dir of [...tempDirs, p.reportsDir]) {
+    for (const dir of tempDirs) {
       await seams.fs.removeTree(dir).catch(() => { /* @silent-fallback-ok: temp cleanup is best-effort; logged by the seam */ });
+    }
+    if (mayRemove(p.reportsDir)) {
+      await seams.fs.removeTree(p.reportsDir).catch(() => { /* @silent-fallback-ok: temp cleanup is best-effort; logged by the seam */ });
+    }
+    // A finished attempt that kept nothing gives back its whole root (its own clone included).
+    // The used-id marker beside it stays, so the id can never be claimed again. A failed attempt
+    // keeps its root: the checkout, its failure evidence and raw reports stay for diagnosis.
+    if (attempt && kept === null && mayRemove(attempt.root)) {
+      await seams.fs.removeTree(attempt.root).catch((e) => { // @silent-fallback-ok: logged; the root stays and its id stays used
+        seams.log({ event: 'attempt-root-remove-failed', attemptId: attempt.id, detail: e instanceof Error ? e.message : String(e) });
+      });
     }
     return kept;
   }

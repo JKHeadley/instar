@@ -1,0 +1,11 @@
+# Stable releases resume, in plain words
+
+**What this is.** Since 2 December, Instar has published no new stable version. The pause was there because an older version of the updater had a dangerous backup plan. When a new version's setup step failed, it fell back to old setup code that could rewrite an agent's Codex hooks file and throw away commands the owner had added there themselves. Every fix made since 2 December has been waiting behind that pause, so no agent outside our own machines has received any of them.
+
+**What changed to make it safe.** A change merged on 13 December makes a new version answer the old updater's setup call immediately, with "setup will run when the new version starts", instead of doing the work during the update. In the tested cases the old updater got that clean answer and did not run its dangerous backup plan. The real setup runs when the new version starts, and that newer setup code leaves the owner's hooks alone.
+
+**How we know.** On a throwaway test agent, we used the real old updater to install the signed build of current main. Before the update, the hooks file held one of the owner's own commands. We forced three kinds of trouble: a broken settings file, a very slow setup step, and a hooks file the updater was not allowed to read. In those tested cases the update got its quick answer, the backup plan never ran, and the hooks file was unchanged byte for byte. Separate full-setup runs confirmed the settings error and the delay are real, and a separate read confirmed the updater really was denied the unreadable file.
+
+**What is still not safe.** If the computer cannot start Node at the moment of the update, the old updater's backup plan still runs and can drop the owner's added commands. It keeps no copy. The Chief of Staff accepted this, because it needs an unusual failure and can be repaired. The release note tells owners exactly what to do: save a copy of the hooks file before updating, check that Node runs, and restore any missing command afterwards from that copy or from Git, or add it again by hand.
+
+**What this change does.** It flips one setting from "hold" to "patch", so the publishing workflow is allowed to release again, and adds the release note with that caution. No program code changes.
