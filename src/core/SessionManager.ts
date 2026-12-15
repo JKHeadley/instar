@@ -63,7 +63,7 @@ import { paneShowsClaudeWorking } from './claudeActivityIndicators.js';
 import { BASELINE_PROCESS_PATTERNS, CLAUDE_TOOL_SHELL_PATTERN, FRAMEWORK_RESIDENT_HELPER_PATTERNS, isMcpLauncherShell, isToolShellCommand } from './baselineProcessPatterns.js';
 import { chunkLiteralForTmux, buildLiteralSendArgs } from './tmuxLiteralSend.js';
 import { classifyTmuxFailure, describeTmuxFailure, formatExitValues, safeErrorDetail } from './safeErrorDetail.js';
-import { isReadyPromptTail, classifyPaneReadiness, type PaneReadiness } from './claudeReadinessProbe.js';
+import { isReadyPromptTail, classifyPaneReadiness, paneShowsDialogFooter, tailHasPromptEvidence, tailShowsComposerWithText, type PaneReadiness } from './claudeReadinessProbe.js';
 import { answerAccountOwnerDialog, paneShowsAccountOwnerDialog, MAX_OWNER_DIALOG_ATTEMPTS } from './accountOwnerDialog.js';
 import { RerouteRefusedError } from './rerouteRefusedError.js';
 import { SessionCapacityRefusedError } from './sessionCapacityRefusedError.js';
@@ -123,6 +123,21 @@ import type { InputDetector } from '../monitoring/PromptGate.js';
 import { toPaneTailLines, type PermissionPromptAutoResolver, RESOLVER_PREGATE_RE } from '../monitoring/PermissionPromptAutoResolver.js';
 
 const execFileAsync = promisify(execFile);
+
+/**
+ * How long a starting session's first message waits for one capture to read as the
+ * ready prompt (after the settle wait, or after a readiness timeout) before it is held
+ * instead of typed. Covers an ordinary repaint; a dialog is refused at once.
+ */
+const FIRST_MESSAGE_PROMPT_WAIT_MS = 3000;
+
+/** Thrown before a delayed Enter when a dialog opened after the first message was pasted. */
+class FirstMessageHeldError extends Error {
+  constructor(tmuxSession: string) {
+    super(`the first message for "${tmuxSession}" was pasted but a dialog opened before its Enter; no key pressed`);
+    this.name = 'FirstMessageHeldError';
+  }
+}
 import type { Session, SessionManagerConfig, SessionStatus, ModelTier } from './types.js';
 import type { IntelligenceFramework } from './intelligenceProviderFactory.js';
 import { applyClaudeChildAuth } from './claudeChildAuth.js';
@@ -11084,11 +11099,17 @@ rm()  { "${shimRunner}" rm  "$@"; }
     tmuxSession: string,
     initialMessage: string,
     conversationId: number | undefined,
-    options: { wait: boolean; onHandedOff?: () => void },
+    options: { wait: boolean; onHandedOff?: () => void; promptGate?: boolean },
   ): Promise<void> {
     let handedOff = false;
     const accepted = this.injectMessage(tmuxSession, initialMessage, {
       firstParty: { source: 'session-bootstrap' },
+      // A starting session's first message: at the moment of the write, one fresh capture
+      // must read as the ready prompt, or nothing is typed and the pending record stays.
+      ...(options.promptGate ? {
+        writeGate: () => this.firstMessageWriteGate(tmuxSession),
+        beforeDelayedEnter: () => this.firstMessageDelayedEnterCheck(tmuxSession, initialMessage),
+      } : {}),
       conversationId: conversationId === undefined ? undefined : String(conversationId),
       onHandedOff: () => {
         handedOff = true;
@@ -11136,6 +11157,10 @@ rm()  { "${shimRunner}" rm  "$@"; }
     if (ready) {
       const stabilizationMs = options?.resumeSessionId ? 5000 : 1000;
       await new Promise(r => setTimeout(r, stabilizationMs));
+      // The pane can change during the settle wait (a dialog can open after the prompt
+      // first painted). Require the prompt again, read from one capture, before queueing;
+      // the write itself checks once more (promptGate).
+      await this.awaitFirstMessagePrompt(tmuxSession, 'after the settle wait');
       // First-party provenance (F7): this initial message is instar's OWN
       // composed bootstrap (session context + the MANDATORY Telegram-relay
       // instructions). Marking it here covers every spawn lane that funnels
@@ -11145,7 +11170,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       options?.assertBootstrapAudience?.();
       await this.injectBootstrap(tmuxSession, initialMessage,
         options?.bootstrapConversationIds?.[0] ?? options?.telegramTopicId,
-        { wait: options?.awaitInitialInjection === true, onHandedOff: () => this.pendingInjects.clear(tmuxSession) });
+        { wait: options?.awaitInitialInjection === true, promptGate: true, onHandedOff: () => this.pendingInjects.clear(tmuxSession) });
       console.log(`[SessionManager] Injected initial message into "${tmuxSession}" (${initialMessage.length} chars${stabilizationMs ? ', after stabilization delay' : ''})`);
       return;
     }
@@ -11276,25 +11301,19 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // respawn on the next inbound message. What this branch guarantees is
       // narrow and worth having on its own: the message is never typed into a
       // menu, and its non-delivery is never silent.
-      const paneState = this.classifyPaneState(tmuxSession);
-      if (paneState === 'menu') {
-        console.error(`[SessionManager] Session "${tmuxSession}" is sitting on a MENU — refusing to inject (Enter would select an option). Pending inject retained for re-delivery.`);
-        DegradationReporter.getInstance().report({
-          feature: 'SessionManager.handleReadyAndInject',
-          primary: 'Inject the initial message once the session is ready',
-          fallback: `Session "${tmuxSession}" is parked on a selection menu; the message was NOT typed into it`,
-          reason: 'Why: typing at a menu selects an option rather than sending text — it can answer a permission/update question on the operator\'s behalf, and on some menus the focused option terminates the process.',
-          impact: 'The initial message is retained as a durable pending inject (re-delivered at the next server boot while unexpired, reported as a loss otherwise); the bridge also respawns on the next inbound message. The parked menu itself is reported by PermissionPromptAutoResolver Layer 3.',
-        });
-        throw new Error(`Initial message injection refused for menu-bound session "${tmuxSession}"`);
-      }
-      console.error(`[SessionManager] Session not ready in "${tmuxSession}" — message NOT injected. Session may need manual intervention.`);
-      console.log(`[SessionManager] Session "${tmuxSession}" still alive — attempting injection anyway`);
+      // 2026-12-14: the readiness wait timed out, so the pane was never read as the
+      // prompt. Typing anyway pressed Enter on whatever screen was there: a resumed
+      // session's account-owner dialog (focused row "Exit Claude Code") quit on it,
+      // over and over. The message is typed only if a fresh reading is now positively
+      // the prompt; anything else (a menu, an unrecognised dialog, an unreadable pane)
+      // is refused, reported, and the message kept as a pending inject.
+      await this.awaitFirstMessagePrompt(tmuxSession, 'after the readiness timeout');
+      console.log(`[SessionManager] Session "${tmuxSession}" reads as ready on a fresh check after the readiness timeout — injecting`);
       // Same instar-composed bootstrap as the ready path above — first-party (F7).
       options?.assertBootstrapAudience?.();
       await this.injectBootstrap(tmuxSession, initialMessage,
         options?.bootstrapConversationIds?.[0] ?? options?.telegramTopicId,
-        { wait: options?.awaitInitialInjection === true, onHandedOff: () => this.pendingInjects.clear(tmuxSession) });
+        { wait: options?.awaitInitialInjection === true, promptGate: true, onHandedOff: () => this.pendingInjects.clear(tmuxSession) });
       return;
     }
 
@@ -12253,6 +12272,10 @@ rm()  { "${shimRunner}" rm  "$@"; }
       onHandedOff?: () => void;
       /** Observes a successful pane submit in this process. Durable custody alone does not fire it. */
       onSubmitted?: () => void;
+      /** First-party only: checked at the moment of the pane write; false types nothing. */
+      writeGate?: () => boolean;
+      /** First-party only: runs before each delayed Enter after a paste; a throw stops the keys. */
+      beforeDelayedEnter?: () => void;
     },
   ): boolean {
     text = this.withInboundFilesInScope(tmuxSession, text);
@@ -12271,7 +12294,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
           });
         } catch { /* logging must never block a bootstrap injection */ }
       }
-      return this.rawInject(tmuxSession, text, opts.conversationId, opts.onHandedOff, opts.onSubmitted);
+      return this.rawInject(tmuxSession, text, opts.conversationId, opts.onHandedOff, opts.onSubmitted, opts.writeGate, opts.beforeDelayedEnter);
     }
 
     // ── Input Guard: Layer 1 + 1.5 (deterministic, synchronous) ──
@@ -12542,7 +12565,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * Raw tmux send-keys injection. No validation — just sends text to the session.
    * Used by injectMessage after provenance checks pass.
    */
-  private rawInject(tmuxSession: string, text: string, authoritativeConversationId?: string, onHandedOff?: () => void, onSubmitted?: () => void): boolean {
+  private rawInject(tmuxSession: string, text: string, authoritativeConversationId?: string, onHandedOff?: () => void, onSubmitted?: () => void, writeGate?: () => boolean, beforeDelayedEnter?: () => void): boolean {
     this.queuedNotTyped.delete(tmuxSession);
     if (this.confinedWriteRefused(tmuxSession, 'text')) return false;
     // Shutting down (CMT-2537): refuse before anything is journaled, so the sender keeps sole
@@ -12715,6 +12738,16 @@ rm()  { "${shimRunner}" rm  "$@"; }
       try { onSubmitted?.(); } catch { /* @silent-fallback-ok: submission observers cannot change delivery */ }
     };
     const paneReplaced = new Error('the session ended or was respawned while this message waited for the pane');
+    let refusedByWriteGate = false;
+    // Set when the first-message check stopped the delayed Enter: that path has reported once,
+    // and a tracked dispatch rewraps the throw, so the flag (not the error type) marks it.
+    let heldBeforeEnter = false;
+    const delayedEnterCheck = beforeDelayedEnter ? (): void => {
+      try { beforeDelayedEnter(); } catch (err) {
+        if (err instanceof FirstMessageHeldError) heldBeforeEnter = true;
+        throw err;
+      }
+    } : undefined;
     const incarnationAtAccept = this.injectionIncarnationId(tmuxSession);
     const tmuxIdAtAccept = this.injectionSequencer().isBusy(tmuxSession) ? this.tmuxSessionIdOf(tmuxSession) : null;
     const step = (ctx: { deferred: boolean }): { value: boolean; tail?: Promise<unknown> } => {
@@ -12728,6 +12761,14 @@ rm()  { "${shimRunner}" rm  "$@"; }
         throw paneReplaced;
       }
       if (this.confinedWriteRefused(tmuxSession, 'text')) {
+        if (trackedDelivery) {
+          this.inboundDeliveries?.transition(conversationId, trackedDelivery.deliveryId, 'prepared', 'dispatch-failed');
+          this.refreshLifecycleCompatibilityProjection();
+        }
+        return { value: false };
+      }
+      if (writeGate && !writeGate()) {
+        refusedByWriteGate = true; // reported once by the gate; the queued callback must not report it again
         if (trackedDelivery) {
           this.inboundDeliveries?.transition(conversationId, trackedDelivery.deliveryId, 'prepared', 'dispatch-failed');
           this.refreshLifecycleCompatibilityProjection();
@@ -12748,7 +12789,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
             conversationId, trackedDelivery.deliveryId, ownerMachineId, ownerEpoch,
           ) && this.localMachineId() === ownerMachineId
             && this.ownerEpochForConversation(conversationId) === ownerEpoch,
-          effect: (lease) => this.performTmuxInjectionEffect(tmuxSession, text, framework, () => lease.assertHeld()),
+          effect: (lease) => this.performTmuxInjectionEffect(tmuxSession, text, framework, () => { lease.assertHeld(); delayedEnterCheck?.(); }),
         });
         // Bookkeeping must never free the pane while a submit is still scheduled: a throwing
         // refresh is logged, and the tail below is still handed to the sequencer.
@@ -12776,12 +12817,14 @@ rm()  { "${shimRunner}" rm  "$@"; }
         afterSubmit();
         return { value: true };
       }
-      const submit = this.performTmuxInjectionEffect(tmuxSession, text, framework);
+      const submit = this.performTmuxInjectionEffect(tmuxSession, text, framework, delayedEnterCheck);
       if (submit) return { value: true, tail: submit.then(afterSubmit) };
       afterSubmit();
       return { value: true };
     };
     const reportInjectFailure = (err: unknown): void => {
+      // A first message held before its Enter was already reported once, with its own words.
+      if (err instanceof FirstMessageHeldError || heldBeforeEnter) return;
       // A failed tmux send-keys command can carry the user's full message in the error.
       // Keep only fixed failure kinds and exit values in logs and degradation reports.
       const errMsg = err === paneReplaced
@@ -12801,7 +12844,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     };
     try {
       const run = this.injectionSequencer().run(tmuxSession, step, reportInjectFailure, (accepted) => {
-        if (!accepted) reportInjectFailure(new Error('queued injection was refused when its turn came (see the refusal logged above)'));
+        if (!accepted && !refusedByWriteGate) reportInjectFailure(new Error('queued injection was refused when its turn came (see the refusal logged above)'));
       });
       if (run.mode === 'refused') {
         console.error(`[SessionManager] Injection into ${tmuxSession} refused: ${run.reason === 'shutting-down'
@@ -13421,6 +13464,97 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * Returns `null` when the pane cannot be captured — an unreadable pane is not
    * evidence of anything, and must not be read as a reason to act.
    */
+  /**
+   * What a starting session's pane shows, read from ONE capture: the account-owner
+   * dialog, a choice-screen footer and the prompt are all judged on the same frame, so an
+   * earlier ready frame can never be combined with a later unknown one. A choice-screen
+   * footer wins over a ready reading: an unrecognised dialog can carry the prompt glyph on
+   * its focused row. Null when the pane cannot be captured.
+   */
+  private firstMessagePaneState(tmuxSession: string): PaneReadiness | null {
+    const output = this.captureOutput(tmuxSession, 20);
+    if (!output) return null;
+    const lines = output.split('\n').filter(l => l.trim());
+    if (lines.length === 0) return null;
+    if (paneShowsAccountOwnerDialog(output) || paneShowsDialogFooter(output)) return 'menu';
+    const tail = lines.slice(-6).join('\n');
+    const classified = classifyPaneReadiness(tail);
+    // A glyph alone is ambiguous (a footerless dialog's focused row carries it too): the
+    // first message needs independent prompt evidence before it counts as ready.
+    if (classified === 'ready' && !tailHasPromptEvidence(tail)) return 'not-ready';
+    return classified;
+  }
+
+  /**
+   * Wait, bounded, until one fresh capture reads as the ready prompt, then return. A menu
+   * or dialog is refused at once; anything else (a repaint, an unreadable pane) is read
+   * again every half second for up to FIRST_MESSAGE_PROMPT_WAIT_MS and refused if the
+   * prompt never shows. On a refusal nothing is typed, the durable pending-inject record is
+   * left in place (only a hand-off clears it: re-delivered at the next server boot while
+   * unexpired, reported as a loss otherwise, and the bridge respawns on the next inbound
+   * message), one report is made, and this throws.
+   */
+  private async awaitFirstMessagePrompt(tmuxSession: string, when: string): Promise<void> {
+    const deadline = Date.now() + FIRST_MESSAGE_PROMPT_WAIT_MS;
+    for (;;) {
+      const paneState = this.firstMessagePaneState(tmuxSession);
+      if (paneState === 'ready') return;
+      if (paneState === 'menu' || Date.now() >= deadline) {
+        this.reportFirstMessageRefusal(tmuxSession, paneState, when);
+        throw new Error(paneState === 'menu'
+          ? `Initial message injection refused for menu-bound session "${tmuxSession}"`
+          : `Initial message injection refused for "${tmuxSession}": the pane is not the ready prompt ${when}`);
+      }
+      await new Promise(r => setTimeout(r, 500));
+    }
+  }
+
+  /** The write-time check for a starting session's first message (see injectBootstrap). */
+  private firstMessageWriteGate(tmuxSession: string): boolean {
+    const paneState = this.firstMessagePaneState(tmuxSession);
+    if (paneState === 'ready') return true;
+    this.reportFirstMessageRefusal(tmuxSession, paneState, 'at the moment of the write');
+    return false;
+  }
+
+  /**
+   * Before each delayed Enter of a starting session's first message (the paste is already
+   * in): press it only on POSITIVE evidence, from one capture, that the input box holds the
+   * message (tailShowsComposerWithText) and no dialog is showing. Anything else (a menu, a
+   * footerless dialog, an unreadable pane) presses no further key. The text may be sitting
+   * unsubmitted, so the pending record is kept but marked never to be replayed (a replay
+   * would type it a second time), and one report says the outcome is uncertain.
+   */
+  private firstMessageDelayedEnterCheck(tmuxSession: string, message: string): void {
+    const output = this.captureOutput(tmuxSession, 20);
+    const lines = (output ?? '').split('\n').filter(l => l.trim());
+    const dialog = !!output && (paneShowsAccountOwnerDialog(output) || paneShowsDialogFooter(output));
+    if (!dialog && lines.length > 0 && tailShowsComposerWithText(lines.slice(-8).join('\n'), message)) return;
+    const pending = this.pendingInjects.list().records.find(r => r.tmuxSession === tmuxSession && !r.tombstone && !r.doNotReplay);
+    if (pending) this.pendingInjects.record({ ...pending, doNotReplay: true });
+    console.error(`[SessionManager] A menu or dialog opened in "${tmuxSession}" after the first message was pasted: no Enter pressed. Outcome uncertain; the message is not replayed.`);
+    DegradationReporter.getInstance().report({
+      feature: 'SessionManager.handleReadyAndInject',
+      primary: 'Submit the initial message once it is pasted',
+      fallback: `A menu or dialog opened in "${tmuxSession}" after the paste; no Enter was pressed`,
+      reason: 'Why: Enter on a menu or dialog selects its focused option, which can quit the session.',
+      impact: 'The initial message may be sitting unsubmitted; it is NOT replayed automatically (a replay could type it twice). Its pending record is kept, marked do-not-replay, and expires; the bridge respawns on the next inbound message.',
+    });
+    throw new FirstMessageHeldError(tmuxSession);
+  }
+
+  private reportFirstMessageRefusal(tmuxSession: string, paneState: PaneReadiness | null, when: string): void {
+    const seen = paneState === 'menu' ? 'a selection menu or dialog' : paneState === null ? 'an unreadable pane' : 'a screen that is not the prompt';
+    console.error(`[SessionManager] Session "${tmuxSession}" shows ${seen} ${when}: refusing to type the first message (Enter would answer the screen). Pending inject retained for re-delivery.`);
+    DegradationReporter.getInstance().report({
+      feature: 'SessionManager.handleReadyAndInject',
+      primary: 'Inject the initial message once the session is ready',
+      fallback: `Session "${tmuxSession}" showed ${seen} ${when}; the message was NOT typed into it`,
+      reason: 'Why: the first message is typed only on a positive ready reading. Enter on any other screen answers that screen: on a menu or dialog it selects the focused option, which can quit the session or answer a question on the operator\'s behalf.',
+      impact: 'The initial message is retained as a durable pending inject (re-delivered at the next server boot while unexpired, reported as a loss otherwise); the bridge also respawns on the next inbound message.',
+    });
+  }
+
   classifyPaneState(tmuxSession: string): PaneReadiness | null {
     const output = this.captureOutput(tmuxSession, 20);
     if (!output) return null;

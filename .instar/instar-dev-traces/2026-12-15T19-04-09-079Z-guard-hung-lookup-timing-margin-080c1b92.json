@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "guard-hung-lookup-timing-margin",
+  "sessionId": "067c6a61-1a77-4a18-9e9d-0a670cbd9c08",
+  "timestamp": "2026-12-15T19:04:09.079Z",
+  "artifactPath": "upgrades/side-effects/guard-hung-lookup-timing-margin.md",
+  "artifactSha256": "c8638130f821470f4d529c7987c415aa6f32a216d76a6c5559014a32e992c439",
+  "coveredFiles": [
+    "tests/unit/dangerous-command-guard-fail-closed.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "test-only change: one timing bound gets a stated margin and a static deadline check",
+  "eli16Path": "upgrades/side-effects/guard-hung-lookup-timing-margin.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/guard-hung-lookup-timing-margin.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

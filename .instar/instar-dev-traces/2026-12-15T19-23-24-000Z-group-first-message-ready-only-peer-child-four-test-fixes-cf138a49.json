@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "slug": "group-first-message-ready-only-peer-child-four-test-fixes",
+  "sessionId": "7a4d8ecb-d222-4638-87a6-a24ea896db53",
+  "timestamp": "2026-12-15T19:23:24.000Z",
+  "artifactPath": "upgrades/side-effects/group-first-message-ready-only-peer-child-four-test-fixes.md",
+  "sideEffectsPath": "upgrades/side-effects/group-first-message-ready-only-peer-child-four-test-fixes.md",
+  "artifactSha256": "e7695437896de9a4574c0c4bb84e99023207948520341779ea0d2800736b00d2",
+  "coveredFiles": [
+    "src/core/SessionManager.ts",
+    "src/core/claudeReadinessProbe.ts",
+    "src/data/awareness/local-verify-routine-main-dispatch.md",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/routineMainDispatch.ts",
+    "tests/e2e/claim-intercept-lifecycle.test.ts",
+    "tests/e2e/codex-session-lifecycle-reliability.test.ts",
+    "tests/e2e/local-verify-stacked-start-lifecycle.test.ts",
+    "tests/integration/local-verify-stacked-start.test.ts",
+    "tests/integration/threadline/single-store-cmt497.test.ts",
+    "tests/unit/dangerous-command-guard-fail-closed.test.ts",
+    "tests/unit/drop-pickup.test.ts",
+    "tests/unit/inject-refuses-menu-pane.test.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts",
+    "tests/unit/resume-follows-account-dead-pane.test.ts",
+    "tests/unit/session-manager-pending-inject-wiring.test.ts",
+    "tests/unit/telegram-origin/origin-stage-deadlines.test.ts",
+    "tests/unit/test-fixed-wait-ratchet.baseline.json"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Six reviewed changes, each retaining its own record and review: one dark capability, two corrections and three test-only changes; the first-message check is part of the session-stall fix and leads; the two timing fixes joined after the group's full run failed twice on fixed test time limits; no two members share a source file.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no unbounded loop: the first-message check reads the pane every half second for at most three seconds and then refuses."
+  }
+}

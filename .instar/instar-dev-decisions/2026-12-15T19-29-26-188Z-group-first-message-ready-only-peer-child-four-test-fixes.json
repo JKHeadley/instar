@@ -1,0 +1,107 @@
+{
+  "ts": "2026-12-15T19:29:26.188Z",
+  "slug": "group-first-message-ready-only-peer-child-four-test-fixes",
+  "headCommit": "cdc9d4bd7a1163e53a8481bcf960520b325b9a15",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 310,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/SessionManager.ts",
+      "src/core/claudeReadinessProbe.ts",
+      "src/data/awareness/local-verify-routine-main-dispatch.md",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/routineMainDispatch.ts"
+    ],
+    "addedLines": 272,
+    "deletedLines": 38
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no unbounded loop: the first-message check reads the pane every half second for at most three seconds and then refuses."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Six reviewed changes, each retaining its own record and review: one dark capability, two corrections and three test-only changes; the first-message check is part of the session-stall fix and leads; the two timing fixes joined after the group's full run failed twice on fixed test time limits; no two members share a source file.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-15T19-23-24-000Z-group-first-message-ready-only-peer-child-four-test-fixes-cf138a49.json",
+      "hash": "00b5246bd76faebc8251adfd49a8b5de0ce1aa3d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-first-message-ready-only-peer-child-four-test-fixes.md",
+      "hash": "b5cb6a535585bedbd8bb794dce9c568a13271c76",
+      "stagedHash": "b5cb6a535585bedbd8bb794dce9c568a13271c76"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 181
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 377
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 584
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 157,
+        "deleted": 23,
+        "baseBlob": "76ac6edc9d0f082172d7963999fcbddeb55b83b9",
+        "stagedBlob": "341137063fae0e7e9bed6a31223e41d10a20fca9"
+      },
+      {
+        "path": "src/core/claudeReadinessProbe.ts",
+        "added": 51,
+        "deleted": 0,
+        "baseBlob": "7913aa61632613a000e06a70a3c72ec096d6a0e3",
+        "stagedBlob": "a223461774c0878dc13ec9ddaf8342addccd5560"
+      },
+      {
+        "path": "src/data/awareness/local-verify-routine-main-dispatch.md",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "2a307d79b6dca941e0dfc9988236228d8b65da36",
+        "stagedBlob": "90d2f6cc69127749375b83961bee4fbc09416769"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 57,
+        "deleted": 12,
+        "baseBlob": "cc55b3156f3ea5a923aedf7869b3352f58cab198",
+        "stagedBlob": "69f9b579547e9987f17a72fd62ed8b3ab1f2763b"
+      },
+      {
+        "path": "src/localVerify/routineMainDispatch.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "43cb9bbfa088993120614e43f2396dab033903be",
+        "stagedBlob": "1f737be32f54a5d2184113ffe3204b5c2ce5cd88"
+      }
+    ]
+  }
+}

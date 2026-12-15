@@ -124,11 +124,11 @@ describe('Resume Follows the Account — dead pane handling', () => {
     expect(spawn.mock.calls[0][2]).not.toHaveProperty('resumeSessionId');
   });
 
-  it('an unprobeable pane keeps the previous inject-anyway behaviour', async () => {
+  it('an unprobeable pane-dead fact takes no fresh retry; a pane that reads ready is typed into', async () => {
     sessions.add('topic-b'); deadPanes.add('topic-b'); probeThrows = true;
     const spawn = vi.spyOn(manager, 'spawnInteractiveSessionUnlocked').mockResolvedValue('topic-b');
     const inject = vi.spyOn(manager as unknown as { injectMessage(s: string, m: string): boolean }, 'injectMessage').mockReturnValue(true);
-    vi.spyOn(manager as unknown as { classifyPaneState(s: string): string }, 'classifyPaneState').mockReturnValue('unknown');
+    vi.spyOn(manager as unknown as { firstMessagePaneState(s: string): string }, 'firstMessagePaneState').mockReturnValue('ready');
 
     await (manager as unknown as Handle).handleReadyAndInject('topic-b', 'b', 'bootstrap', 1, {
       resumeSessionId: '56f6396f-85ff-4e3a-8003-9ed6c3bf5ca2', telegramTopicId: 1,
@@ -138,12 +138,12 @@ describe('Resume Follows the Account — dead pane handling', () => {
     expect(inject).toHaveBeenCalled();
   });
 
-  it('with the kill switch off, a dead pane is treated as before (inject-anyway)', async () => {
+  it('with the kill switch off, a dead pane is treated as before (no fresh retry; typed into once it reads ready)', async () => {
     build({ resumeFollowsAccount: { enabled: false } });
     sessions.add('topic-c'); deadPanes.add('topic-c');
     const spawn = vi.spyOn(manager, 'spawnInteractiveSessionUnlocked').mockResolvedValue('topic-c');
     const inject = vi.spyOn(manager as unknown as { injectMessage(s: string, m: string): boolean }, 'injectMessage').mockReturnValue(true);
-    vi.spyOn(manager as unknown as { classifyPaneState(s: string): string }, 'classifyPaneState').mockReturnValue('unknown');
+    vi.spyOn(manager as unknown as { firstMessagePaneState(s: string): string }, 'firstMessagePaneState').mockReturnValue('ready');
 
     await (manager as unknown as Handle).handleReadyAndInject('topic-c', 'c', 'bootstrap', 1, {
       resumeSessionId: '56f6396f-85ff-4e3a-8003-9ed6c3bf5ca2', telegramTopicId: 1,

@@ -241,6 +241,57 @@ export function classifyPaneReadiness(tail: string): PaneReadiness {
 }
 
 /**
+ * Independent evidence that a ready-looking tail is the input prompt and not the focused
+ * row of a dialog. `classifyPaneReadiness` accepts a selector glyph anywhere, so an
+ * unrecognised, footerless dialog whose focused row reads "❯ Quit" also reads as ready;
+ * typing a first message there would press Enter on "Quit". Accepted evidence:
+ *   - a glyph line with nothing typed after the glyph (the bare prompt or an empty box);
+ *   - a Claude Code prompt footer (bypass permissions, ? for shortcuts, shift+tab to cycle,
+ *     auto-accept edits);
+ *   - a glyph line followed by a Codex status line (a line carrying " · ").
+ * Used only to hold a first message, never to press a key.
+ */
+const BARE_PROMPT_LINE_RE = /^[\s│|]*[❯›>][\s│|]*$/;
+export function tailHasPromptEvidence(tail: string): boolean {
+  if (!tail) return false;
+  if (AT_PROMPT_FOOTERS.some(marker => tail.includes(marker))) return true;
+  const lines = tail.split('\n').filter(l => l.trim());
+  for (let i = 0; i < lines.length; i++) {
+    if (BARE_PROMPT_LINE_RE.test(lines[i])) return true;
+    if (hasSelectorGlyph(lines[i]) && lines.slice(i + 1).some(l => l.includes(' · '))) return true;
+  }
+  return false;
+}
+
+/**
+ * Positive evidence, after a paste, that the input box holds the message and the next
+ * Enter submits it: a prompt line carrying a paste placeholder ("[Pasted text #1 +3
+ * lines]", "[Pasted Content ...]") or the start of the message itself, a Claude Code
+ * prompt footer, or a Codex status line below a glyph line. A menu never counts. Used
+ * only to hold an Enter, never to press one.
+ */
+export function tailShowsComposerWithText(tail: string, message: string): boolean {
+  if (!tail || tailShowsMenu(tail)) return false;
+  if (tailHasPromptEvidence(tail)) return true;
+  const firstLine = (message.split('\n').find(l => l.trim()) ?? '').trim().slice(0, 24);
+  return tail.split('\n').some(line => hasSelectorGlyph(line)
+    && (/\[Pasted (text|content)\b/i.test(line) || (firstLine.length >= 8 && line.includes(firstLine))));
+}
+
+/**
+ * True when a pane shows the footer of a choice screen of any kind, recognised or not:
+ * "Enter to confirm", "Esc to cancel", "Press enter to continue", "to select" or "to
+ * navigate" hints. Used only to REFUSE typing (never to press a key), so a false positive
+ * costs a held message, never an answered dialog.
+ */
+const DIALOG_FOOTER_RE = /\benter to confirm\b|\besc to (cancel|go back|exit)\b|\bpress enter to continue\b|\bto (select|navigate)\b.*\benter\b|\benter to (select|choose)\b/i;
+export function paneShowsDialogFooter(text: string): boolean {
+  if (!text) return false;
+  const tail = text.split('\n').filter(l => l.trim()).slice(-8);
+  return tail.some(l => DIALOG_FOOTER_RE.test(l));
+}
+
+/**
  * Boolean façade: can text be typed into this pane right now?
  *
  * A menu answers `false` — correct for every caller that is about to type. A
