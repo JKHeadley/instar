@@ -272,7 +272,15 @@ export function authMiddleware(
   dashboardSessionVerify?: (token: string) => boolean,
   /** True iff THIS request carries a valid fresh-PIN step-up proof (for a credential route). */
   dashboardStepUpOk?: (req: Request) => boolean,
+  /**
+   * Caller record (authCallerRecord.ts): told the outcome of each agent-token request. A record
+   * only: it never changes or delays the outcome, and a throw from it is swallowed here.
+   */
+  noteCaller?: (req: Request, outcome: 'accepted' | 'wrong-token' | 'agent-id-mismatch') => void,
 ) {
+  const note = (req: Request, outcome: 'accepted' | 'wrong-token' | 'agent-id-mismatch'): void => {
+    try { noteCaller?.(req, outcome); } catch { /* @silent-fallback-ok: a record never changes an auth outcome */ }
+  };
   return (req: Request, res: Response, next: NextFunction): void => {
     // Identity A4: a request that arrived on the same-network (home) listener is judged here, FIRST and
     // on its own terms, whatever else is configured (no agent token included): the pairing redeem and
@@ -625,6 +633,7 @@ export function authMiddleware(
         // sub-code so the client (sentinel) can categorize precisely.
         // Do NOT echo any token bytes — the response only carries the
         // expected agent-id, which is operator-public information.
+        note(req, 'agent-id-mismatch');
         res.status(403).json({ error: 'agent_id_mismatch', expected: agentId });
         return;
       }
@@ -636,10 +645,12 @@ export function authMiddleware(
     const ha = createHash('sha256').update(token).digest();
     const hb = createHash('sha256').update(resolvedToken).digest();
     if (!timingSafeEqual(ha, hb)) {
+      note(req, 'wrong-token');
       res.status(403).json({ error: 'Invalid auth token' });
       return;
     }
 
+    note(req, 'accepted');
     next();
   };
 }

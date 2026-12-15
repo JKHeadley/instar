@@ -53,6 +53,14 @@ export interface PeerTrustState {
    * `LocalVerifyService.restoreCreditedMainAtStartup`.
    */
   mainCredit?: MainCreditReceipt | null;
+  /**
+   * When a retry-history persistence failure was recorded (ISO time). Written with the same trust
+   * write that strips the anchor's full evidence, so a restart refuses the saved retry history even
+   * when the history file itself could not be rewritten as not known. Cleared only after a clean
+   * main established in a later process state has been durably saved as the new history. Dropped
+   * with the rest of this state when the holding is broken, which refuses the history anyway.
+   */
+  retryHistoryInvalidatedAt?: string | null;
 }
 
 /**

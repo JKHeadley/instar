@@ -192,8 +192,18 @@ interface EqualTreeRetryHistory {
   cleanMain: { headSha: string; finishedAt: string } | null;
   anchor: PeerTrustState['anchor'];
   holding: PeerTrustState['holding'];
+  /**
+   * Who wrote the retry evidence: the process identity at write time. Restore makes the retry
+   * history known from this proof, the clean origin and the holding, never from the anchor, so a
+   * later late or retried green (which replaces the anchor without full evidence) no longer erases
+   * the history at restart. Absent on files written before it existed; restore then reads the
+   * identity from a full-evidence `anchor` as before.
+   */
+  proof?: EqualTreeRetryProof | null;
   writtenAt: string;
 }
+
+interface EqualTreeRetryProof { machineId: string; verifierVersion: string; policyHash: string; nodeVersion: string }
 
 /**
  * The flaky history. Per file: `seen`, the times an isolation re-run passed it (PR and `main`
@@ -210,6 +220,15 @@ interface FlakyHistory {
   named?: NamedFlakeHistory[];
   equalTreeRetryHistory?: EqualTreeRetryHistory;
   unreadable?: true;
+}
+
+/** The identity the retry evidence was written under; older files carry it on a full-evidence anchor. */
+function retryHistoryProof(h: EqualTreeRetryHistory): EqualTreeRetryProof | null {
+  if (h.proof) return h.proof;
+  const a = h.anchor;
+  return a?.fullEvidence === true && typeof a.machineId === 'string' && typeof a.verifierVersion === 'string'
+    && typeof a.policyHash === 'string' && typeof a.nodeVersion === 'string'
+    ? { machineId: a.machineId, verifierVersion: a.verifierVersion, policyHash: a.policyHash, nodeVersion: a.nodeVersion } : null;
 }
 
 function validEqualTreeRetryHistory(value: unknown): value is EqualTreeRetryHistory {
@@ -231,6 +250,9 @@ function validEqualTreeRetryHistory(value: unknown): value is EqualTreeRetryHist
     && (clean === null || (!!clean && typeof clean.headSha === 'string' && isValidSha(clean.headSha)
       && typeof clean.finishedAt === 'string' && Number.isFinite(Date.parse(clean.finishedAt))))
     && validAnchor && validHolding
+    && (h.proof === undefined || h.proof === null || (!!h.proof && typeof h.proof.machineId === 'string'
+      && typeof h.proof.verifierVersion === 'string' && typeof h.proof.policyHash === 'string'
+      && typeof h.proof.nodeVersion === 'string'))
     && typeof h.writtenAt === 'string' && Number.isFinite(Date.parse(h.writtenAt));
 }
 
@@ -1305,6 +1327,12 @@ export class LocalVerifyService {
   /** Retry history is unknown until a clean full local main or an exact durable receipt restores it. */
   private equalTreeRetryHistoryKnown = false;
   private equalTreeCleanMain: { headSha: string; finishedAt: string } | null = null;
+  /**
+   * True only when `equalTreeCleanMain` was established by a clean main in this process (a current
+   * run or a clean late parent), never when it was read back by a restore. Only such fresh evidence,
+   * once durably saved, may clear the trust record's retry-history invalidation.
+   */
+  private equalTreeCleanMainFresh = false;
   /**
    * Diagnostic only, never a gate: what last cleared the independent baseline, the last startup
    * receipt that was refused, and the last green local main that could not become the baseline.
@@ -2592,8 +2620,40 @@ export class LocalVerifyService {
     const retryingReceipt = (priorGreenMain?.notClean?.length ?? 0) > 0;
     const retryFilesCovered = (priorGreenMain?.notClean ?? []).every((file) =>
       this.equalTreeRepeatRetryFiles.has(file));
-    const retryReceiptKnown = retryingReceipt && this.equalTreeRetryHistoryKnown && retryFilesCovered;
+    // Restore no longer proves the anchor and green pair (retry history is restored from its own
+    // evidence), so the retry arm proves it here: retry file membership alone never gives credit.
+    const retryReceiptKnown = retryingReceipt && this.equalTreeRetryHistoryKnown && retryFilesCovered
+      && this.fullRetryReceiptPaired(head, flakyHistory);
     return priorMainWasClean || retryReceiptKnown;
+  }
+
+  /**
+   * The full receipt check a retrying startup receipt needs (the restore condition before the retry
+   * evidence had its own proof): the saved history, the full-evidence anchor and the local green all
+   * name the same run of `head` on this machine, verifier, policy and Node, both holdings are present
+   * and kept by the live held lease, the receipt is inside its age cap, the clean origin is no later
+   * than the anchor, and every not-clean file is in the saved retry rows. Harm prevented: a different
+   * head or time with identical retry files getting direct or stacked credit.
+   */
+  private fullRetryReceiptPaired(head: string, history: FlakyHistory = this.readFlakyHistory()): boolean {
+    const state = history.equalTreeRetryHistory;
+    const trust = this.trust();
+    const anchor = trust.anchor;
+    const lease = this.leaseState();
+    const me = this.cfg.machineId;
+    return !history.unreadable && !!state?.known && !!state.cleanMain && state.anchor?.fullEvidence === true
+      && anchor?.fullEvidence === true && anchor.head === head && !!state.holding && !!trust.holding
+      && lease.holds && holdingDecision(state.holding, lease, me) === 'keep' && holdingDecision(trust.holding, lease, me) === 'keep'
+      && !!matchingLocalMainReceipt(trust, { head, machineId: me, verifierVersion: this.cfg.verifierVersion,
+        policyHash: this.policyHash, nodeVersion: this.cfg.nodeVersion, now: this.now() }, lease)
+      && state.anchor.head === anchor.head && state.anchor.finishedAt === anchor.finishedAt
+      && state.anchor.machineId === me && state.anchor.verifierVersion === this.cfg.verifierVersion
+      && state.anchor.policyHash === this.policyHash && state.anchor.nodeVersion === this.cfg.nodeVersion
+      && history.greenMain?.origin === 'local' && history.greenMain.headSha === anchor.head
+      && history.greenMain.finishedAt === anchor.finishedAt
+      && Number.isFinite(Date.parse(state.cleanMain.finishedAt)) && Date.parse(state.cleanMain.finishedAt) <= Date.parse(anchor.finishedAt)
+      && isValidSha(state.cleanMain.headSha)
+      && history.greenMain.notClean.every((file) => state.files.some((row) => row.file === file));
   }
 
   /**
@@ -2750,6 +2810,7 @@ export class LocalVerifyService {
     this.equalTreeRepeatRetryFiles.clear();
     this.equalTreeRetryHistoryKnown = false;
     this.equalTreeCleanMain = null;
+    this.equalTreeCleanMainFresh = false;
     this.equalTreeRepeatRetryFallback = null;
   }
 
@@ -3173,6 +3234,7 @@ export class LocalVerifyService {
     if (p.clean) {
       this.equalTreeRetryHistoryKnown = true;
       this.equalTreeCleanMain = { headSha: p.head, finishedAt: p.finishedAt };
+      this.equalTreeCleanMainFresh = true;
     }
     // The anchor must be on disk before anything rests on it: a history or receipt written over an
     // anchor that exists only in memory would let a restart trust what was never saved.
@@ -9161,6 +9223,7 @@ export class LocalVerifyService {
       this.retriedMainBaseline = true;
       this.equalTreeRetryHistoryKnown = true;
       this.equalTreeCleanMain = null;
+      this.equalTreeCleanMainFresh = false;
       this.localMainBaselineAt = candidate.finishedAt;
       this.equalTreeMainCredits = 0;
       this.equalTreeMainCreditedHeads.clear();
@@ -9352,6 +9415,7 @@ export class LocalVerifyService {
               this.equalTreeRepeatRetryFiles.clear();
               this.equalTreeRetryHistoryKnown = true;
               this.equalTreeCleanMain = { headSha: head, finishedAt: record.finishedAt };
+              this.equalTreeCleanMainFresh = true;
             }
             const baselineFailedChecks = [
               ...(isCurrent ? [] : ['head-not-current']),
@@ -11023,84 +11087,123 @@ export class LocalVerifyService {
     this.mainCreditGeneration++;
     this.equalTreeMainCredits = 0;
     this.equalTreeMainCreditedHeads.clear();
+    this.equalTreeCleanMainFresh = false;
     const trust = this.trust();
     if (trust.anchor) delete trust.anchor.fullEvidence;
     delete trust.mainCredit;
+    // The explicit invalidation travels with this trust write: a restart refuses the saved retry
+    // history while it stands, even if the history rewrite and the pending marker below both fail.
+    trust.retryHistoryInvalidatedAt = new Date(this.now()).toISOString();
     this.saveTrust();
+    this.recordRetryHistoryUnknownOnDisk();
     this.audit({ event: 'equal-tree-retry-history-disabled', reason });
     if (!this.cfg.peerOnly && this.mainObs.head) this.enqueueMain(this.mainObs.head, 'rerun');
   }
 
   /**
+   * Retry history restores from its own evidence, not from the full-evidence anchor this failure
+   * strips, so the failure must reach the history file itself: the saved history is rewritten as
+   * not known, and when that write cannot be made a pending marker makes the restore refuse. An
+   * existing marker already does. Harm prevented: a restart restoring a known history that is
+   * missing the retry whose write just failed, so a repeat of it reads as a first retry.
+   */
+  private recordRetryHistoryUnknownOnDisk(): void {
+    if (this.cfg.peerOnly) return;
+    try {
+      const history = this.readFlakyHistory();
+      const state = history.equalTreeRetryHistory;
+      if (!history.unreadable && (!state || !state.known)) return;
+      if (state && !history.unreadable) {
+        history.equalTreeRetryHistory = { ...state, known: false, writtenAt: new Date(this.now()).toISOString() };
+        if (this.writeFlakyHistory(history)) {
+          this.syncRetryHistoryDirectory();
+          return;
+        }
+      }
+    } catch (error) {
+      // @silent-fallback-ok: an unwritten not-known history falls through to the pending marker below
+      this.audit({ event: 'equal-tree-retry-history-write-failed', phase: 'mark-unknown', detail: String(error).slice(0, 160) });
+    }
+    if (fs.existsSync(this.equalTreeRetryPendingPath)) return;
+    if (!this.beginEqualTreeRetryHistoryAttempt('retry-history-persistence-failed')) {
+      this.audit({ event: 'equal-tree-retry-history-write-failed', phase: 'mark-unknown-marker' });
+    }
+  }
+
+  /**
    * Which restore check failed first, in the order of the refusal condition in
-   * restoreEqualTreeRetryHistory (ledger B16). Recording only: it never decides. The local main
-   * receipt check is split into its own parts so an install's new verifier version and the 2.5 h
-   * receipt age can be told apart.
+   * restoreEqualTreeRetryHistory (ledger B16). Recording only: it never decides. The retry evidence
+   * is restored from its own proof (who wrote it, the clean origin, both holdings kept by the live
+   * held lease, and its write age), never from the full-evidence anchor, which only credit needs.
    */
   private retryHistoryRestoreFailure(history: FlakyHistory, trust: PeerTrustState,
-    lease: { holds: boolean; epoch: number | null; holder: string | null; unreadable?: true }, decidedAt: number): { failed: string; receiptAgeMs?: number } {
+    lease: { holds: boolean; epoch: number | null; holder: string | null; unreadable?: true }, decidedAt: number): { failed: string; historyAgeMs?: number } {
     const state = history.equalTreeRetryHistory;
-    const anchor = trust.anchor;
     const me = this.cfg.machineId;
     if (!state?.known) return { failed: 'history-not-known' };
     if (!state.cleanMain) return { failed: 'history-no-clean-main' };
-    if (!state.anchor?.fullEvidence) return { failed: 'history-anchor-not-full' };
-    if (!anchor?.fullEvidence) return { failed: 'trust-anchor-not-full' };
+    if (trust.retryHistoryInvalidatedAt) return { failed: 'trust-retry-invalidated' };
+    // holdingDecision returns keep for a missing stored holding, so both must be present first.
+    if (!state.holding) return { failed: 'history-no-holding' };
     if (!trust.holding) return { failed: 'trust-no-holding' };
     if (!lease.holds) return { failed: 'lease-not-held' };
     if (holdingDecision(state.holding, lease, me) !== 'keep') return { failed: 'history-holding-changed' };
     if (holdingDecision(trust.holding, lease, me) !== 'keep') return { failed: 'trust-holding-changed' };
-    if (anchor.machineId !== me) return { failed: 'receipt-machine' };
-    if (anchor.verifierVersion !== this.cfg.verifierVersion) return { failed: 'receipt-verifier-version' };
-    if (anchor.policyHash !== this.policyHash) return { failed: 'receipt-policy' };
-    if (anchor.nodeVersion !== this.cfg.nodeVersion) return { failed: 'receipt-node-version' };
-    const finishedAt = Date.parse(anchor.finishedAt);
-    const receiptAgeMs = decidedAt - finishedAt;
-    if (!Number.isFinite(finishedAt) || receiptAgeMs < 0) return { failed: 'receipt-time-invalid' };
-    if (receiptAgeMs >= PEER_TRUST_LIMITS.refreshCapMs) return { failed: 'receipt-age', receiptAgeMs };
-    if (state.anchor.head !== anchor.head || state.anchor.finishedAt !== anchor.finishedAt) return { failed: 'history-anchor-differs' };
-    if (state.anchor.machineId !== me) return { failed: 'history-machine' };
-    if (state.anchor.verifierVersion !== this.cfg.verifierVersion) return { failed: 'history-verifier-version' };
-    if (state.anchor.policyHash !== this.policyHash) return { failed: 'history-policy' };
-    if (state.anchor.nodeVersion !== this.cfg.nodeVersion) return { failed: 'history-node-version' };
-    if (history.greenMain?.origin !== 'local' || history.greenMain.headSha !== anchor.head
-      || history.greenMain.finishedAt !== anchor.finishedAt) return { failed: 'green-main-differs' };
-    if (!Number.isFinite(Date.parse(state.cleanMain.finishedAt)) || Date.parse(state.cleanMain.finishedAt) > Date.parse(anchor.finishedAt)
+    const proof = retryHistoryProof(state);
+    if (!proof) return { failed: 'history-proof-missing' };
+    const writtenAt = Date.parse(state.writtenAt);
+    const historyAgeMs = decidedAt - writtenAt;
+    if (!Number.isFinite(writtenAt) || historyAgeMs < 0) return { failed: 'history-time-invalid' };
+    if (historyAgeMs >= PEER_TRUST_LIMITS.refreshCapMs) return { failed: 'history-age', historyAgeMs };
+    if (proof.machineId !== me) return { failed: 'history-machine' };
+    if (proof.verifierVersion !== this.cfg.verifierVersion) return { failed: 'history-verifier-version' };
+    if (proof.policyHash !== this.policyHash) return { failed: 'history-policy' };
+    if (proof.nodeVersion !== this.cfg.nodeVersion) return { failed: 'history-node-version' };
+    if (!Number.isFinite(Date.parse(state.cleanMain.finishedAt)) || Date.parse(state.cleanMain.finishedAt) > writtenAt
       || !isValidSha(state.cleanMain.headSha)) return { failed: 'clean-main-invalid' };
-    if (history.greenMain.notClean.some((file) => !state.files.some((row) => row.file === file))) return { failed: 'not-clean-file-missing' };
+    if (history.greenMain?.origin === 'local'
+      && history.greenMain.notClean.some((file) => !state.files.some((row) => row.file === file))) return { failed: 'not-clean-file-missing' };
     return { failed: 'unidentified' };
   }
 
+  /**
+   * Make the retry history known again after a restart or same-holder lease acquisition. Only the
+   * retry rows (which files retried, and when) are restored: they started from a clean local main
+   * and every later attempt rewrote them under a pending marker. Restoring them never creates,
+   * refreshes or extends credit, its age or its budget; a startup receipt still needs the full
+   * anchor and green pair (fullRetryReceiptPaired). Harm prevented: a late or retried green that
+   * replaced the anchor making every later main run after a restart refused as a baseline.
+   */
   private restoreEqualTreeRetryHistory(): boolean {
     this.equalTreeRetryHistoryKnown = false;
     this.equalTreeRepeatRetryFiles.clear();
     this.equalTreeCleanMain = null;
+    this.equalTreeCleanMainFresh = false;
     if (this.cfg.peerOnly || !this.startupReceiptAllowed || !this.health.isHealthy()) return false;
     if (fs.existsSync(this.equalTreeRetryPendingPath)) {
-      this.audit({ event: 'equal-tree-retry-history-restore-refused', reason: 'pending-attempt' });
+      this.audit({ event: 'equal-tree-retry-history-restore-refused', reason: 'pending-attempt', failed: 'pending-attempt' });
       return false;
     }
     const history = this.readFlakyHistory();
     const state = history.equalTreeRetryHistory;
     const trust = this.trust();
-    const anchor = trust.anchor;
     const lease = this.leaseState();
-    // One clock reading decides the receipt age and names the cause, so the two can never disagree.
+    const me = this.cfg.machineId;
+    // One clock reading decides the history age and names the cause, so the two can never disagree.
     const decidedAt = this.now();
-    if (!state?.known || !state.cleanMain || !state.anchor?.fullEvidence || !anchor?.fullEvidence || !trust.holding
-      || !lease.holds || holdingDecision(state.holding, lease, this.cfg.machineId) !== 'keep'
-      || holdingDecision(trust.holding, lease, this.cfg.machineId) !== 'keep'
-      || !matchingLocalMainReceipt(trust, { head: anchor.head, machineId: this.cfg.machineId,
-        verifierVersion: this.cfg.verifierVersion, policyHash: this.policyHash,
-        nodeVersion: this.cfg.nodeVersion, now: decidedAt }, lease)
-      || state.anchor?.head !== anchor.head || state.anchor.finishedAt !== anchor.finishedAt
-      || state.anchor.machineId !== this.cfg.machineId || state.anchor.verifierVersion !== this.cfg.verifierVersion
-      || state.anchor.policyHash !== this.policyHash || state.anchor.nodeVersion !== this.cfg.nodeVersion
-      || history.greenMain?.origin !== 'local' || history.greenMain.headSha !== anchor.head
-      || history.greenMain.finishedAt !== anchor.finishedAt
-      || !Number.isFinite(Date.parse(state.cleanMain.finishedAt)) || Date.parse(state.cleanMain.finishedAt) > Date.parse(anchor.finishedAt)
+    const proof = state ? retryHistoryProof(state) : null;
+    const writtenAt = state ? Date.parse(state.writtenAt) : NaN;
+    if (!state?.known || !state.cleanMain || !!trust.retryHistoryInvalidatedAt || !state.holding || !trust.holding
+      || !lease.holds || holdingDecision(state.holding, lease, me) !== 'keep'
+      || holdingDecision(trust.holding, lease, me) !== 'keep'
+      || !proof || !Number.isFinite(writtenAt) || writtenAt > decidedAt
+      || decidedAt - writtenAt >= PEER_TRUST_LIMITS.refreshCapMs
+      || proof.machineId !== me || proof.verifierVersion !== this.cfg.verifierVersion
+      || proof.policyHash !== this.policyHash || proof.nodeVersion !== this.cfg.nodeVersion
+      || !Number.isFinite(Date.parse(state.cleanMain.finishedAt)) || Date.parse(state.cleanMain.finishedAt) > writtenAt
       || !isValidSha(state.cleanMain.headSha)
-      || history.greenMain.notClean.some((file) => !state.files.some((row) => row.file === file))) {
+      || (history.greenMain?.origin === 'local'
+        && history.greenMain.notClean.some((file) => !state.files.some((row) => row.file === file)))) {
       // B16: name the first check that failed (recording only; the condition above decides).
       this.audit({ event: 'equal-tree-retry-history-restore-refused', reason: 'receipt-or-identity-mismatch',
         ...this.retryHistoryRestoreFailure(history, trust, lease, decidedAt) });
@@ -11108,7 +11211,7 @@ export class LocalVerifyService {
     }
     const now = this.now();
     if (state.files.some((row) => row.seenAt > now || !row.file || row.file.includes('\0'))) {
-      this.audit({ event: 'equal-tree-retry-history-restore-refused', reason: 'invalid-or-future-entry' });
+      this.audit({ event: 'equal-tree-retry-history-restore-refused', reason: 'invalid-or-future-entry', failed: 'invalid-or-future-entry' });
       return false;
     }
     for (const row of state.files) {
@@ -11116,23 +11219,31 @@ export class LocalVerifyService {
     }
     this.equalTreeCleanMain = state.cleanMain;
     this.equalTreeRetryHistoryKnown = true;
-    this.audit({ event: 'equal-tree-retry-history-restored', headSha: anchor.head,
-      finishedAt: anchor.finishedAt, files: this.equalTreeRepeatRetryFiles.size });
+    this.audit({ event: 'equal-tree-retry-history-restored', cleanHead: state.cleanMain.headSha,
+      writtenAt: state.writtenAt, headSha: trust.anchor?.head ?? null, finishedAt: trust.anchor?.finishedAt ?? null,
+      anchorFullEvidence: trust.anchor?.fullEvidence === true, files: this.equalTreeRepeatRetryFiles.size });
     return true;
   }
 
-  /** Persist retry state under the same full-evidence anchor and continuous lease that guard startup receipts. */
+  /**
+   * Persist retry state. The retry rows are known whenever this process knows them from a clean
+   * origin, bound to this process identity and the lease holding; they no longer depend on the
+   * anchor having full evidence. The full-evidence anchor is still saved beside them, paired with
+   * the local green, for the startup receipt check.
+   */
   private persistEqualTreeRetryHistory(clearPendingMarker = true, attemptToken?: string): boolean {
     this.pruneEqualTreeRepeatRetryFiles();
     const trust = this.trust();
     const anchor = trust.anchor?.fullEvidence ? trust.anchor : null;
     const state: EqualTreeRetryHistory = {
       v: 1,
-      known: this.equalTreeRetryHistoryKnown && !!anchor && !!this.equalTreeCleanMain,
+      known: this.equalTreeRetryHistoryKnown && !!this.equalTreeCleanMain,
       files: [...this.equalTreeRepeatRetryFiles].map(([file, seenAt]) => ({ file, seenAt })).sort((a, b) => a.file.localeCompare(b.file)),
       cleanMain: this.equalTreeCleanMain,
       anchor,
       holding: trust.holding,
+      proof: { machineId: this.cfg.machineId, verifierVersion: this.cfg.verifierVersion,
+        policyHash: this.policyHash, nodeVersion: this.cfg.nodeVersion },
       writtenAt: new Date(this.now()).toISOString(),
     };
     const history = this.readFlakyHistory();
@@ -11157,6 +11268,15 @@ export class LocalVerifyService {
     if (clearPendingMarker && !this.clearEqualTreeRetryHistoryAttempt(attemptToken)) {
       this.failEqualTreeRetryHistoryPersistence('pending-marker-clear-failed');
       return false;
+    }
+    // A recorded invalidation is lifted only by fresh evidence: a clean main established in this
+    // process, now saved and synced as known history. The history is on disk before the trust
+    // write, so a crash between them leaves the invalidation standing (restore refuses). A failed
+    // trust write also leaves it standing.
+    if (trust.retryHistoryInvalidatedAt && state.known && this.equalTreeCleanMainFresh) {
+      delete trust.retryHistoryInvalidatedAt;
+      if (this.saveTrust()) this.audit({ event: 'equal-tree-retry-history-invalidation-cleared', cleanHead: state.cleanMain?.headSha ?? null });
+      else trust.retryHistoryInvalidatedAt = new Date(this.now()).toISOString();
     }
     return true;
   }

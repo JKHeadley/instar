@@ -294,11 +294,21 @@ export function createSubscriptionReloginRuntime(deps: SubscriptionReloginRuntim
   const lastResortDrives = new Set<string>();
   const lastResortDriveAvailable = (): boolean =>
     deps.lastResort?.available() === true && typeof deps.navigate === 'function';
+  // An unattended repair of an account whose Google profile binds a backup code never runs the
+  // helper, because a helper session has general vault access. It runs on the fixed server-side
+  // driver, whose secret resolver refuses the backup-code entry (spec
+  // relogin-unattended-backup-code-withheld).
+  const backupBoundUnattended = (episode: SubscriptionReloginEpisode): boolean => {
+    if (episode.mode !== 'unattended') return false;
+    const acct = account(episode);
+    return !!acct && !!profileContext(acct).browserAccount?.vaultBindings?.backupCode;
+  };
   const orchestrator = new SubscriptionReloginOrchestrator({
     store,
     driveEventClass: (episode) => lastResortDrives.has(episode.id) ? 'last-resort-drive-started'
-      : helper ? 'agent-session-drive-started' : agentNavigation ? 'agent-drive-started' : 'browser-drive-started',
+      : helper && !backupBoundUnattended(episode) ? 'agent-session-drive-started' : agentNavigation ? 'agent-drive-started' : 'browser-drive-started',
     preAttempt: helper ? async (episode, signal) => {
+      if (backupBoundUnattended(episode)) return { kind: 'ok' };
       const verdict = await helper.preAttempt(episode, signal);
       if (verdict.kind === 'no-healthy-seat' && lastResortDriveAvailable()) {
         lastResortDrives.add(episode.id);
@@ -367,10 +377,13 @@ export function createSubscriptionReloginRuntime(deps: SubscriptionReloginRuntim
       const unattended = episode.mode === 'unattended';
       const { backupCode, ...otherSecretRefs } = browserAccount.vaultBindings ?? {};
       const secretRefs = unattended ? otherSecretRefs : { ...otherSecretRefs, backupCode };
-      if (helper && unattended && backupCode) {
-        return { outcome: 'operator-only', failureClass: 'agent-hard-line', reason: 'unattended-backup-code-forbidden' };
+      // Unattended with a bound backup code: the fixed driver only, and its resolver refuses the
+      // backup-code entry. A backup entry that shares its name with another binding is refused.
+      const fixedOnly = unattended && typeof backupCode === 'string';
+      if (fixedOnly && Object.values(otherSecretRefs).includes(backupCode)) {
+        return { outcome: 'operator-only', failureClass: 'agent-hard-line', reason: 'unattended-backup-code-shared-binding' };
       }
-      if (helper && !lastResortDrives.has(episode.id)) {
+      if (helper && !fixedOnly && !lastResortDrives.has(episode.id)) {
         const result = await helper.drive({ episode, artifact, verificationUrl: login.verificationUrl, expectedEmail: acct.email,
           provider: acct.provider, profileDir: (windowsHelper ? detail.windowsUserDataDir : undefined) ?? detail.userDataDir,
           vaultBindingNames: Object.values(secretRefs).filter((name): name is string => typeof name === 'string'),
@@ -386,8 +399,9 @@ export function createSubscriptionReloginRuntime(deps: SubscriptionReloginRuntim
       // drive always navigates by agent (the fallback exists for a page the table cannot read);
       // its model calls are capped per drive by the port, bracketed here.
       const driver = new AnthropicReloginBrowserDriver({ browser: deps.createBrowser(detail.userDataDir),
-        resolveSecret: deps.resolveSecret, takeBackupCode: unattended ? undefined : deps.takeBackupCode, supervise: deps.supervise, seatLease, now,
-        navigation: agentNavigation || lastResortDrive ? 'agent' : 'closed', navigate: deps.navigate,
+        resolveSecret: fixedOnly ? async (name: string) => name === backupCode ? null : deps.resolveSecret(name) : deps.resolveSecret,
+        takeBackupCode: unattended ? undefined : deps.takeBackupCode, supervise: deps.supervise, seatLease, now,
+        navigation: !fixedOnly && (agentNavigation || lastResortDrive) ? 'agent' : 'closed', navigate: deps.navigate,
         ...(deps.judgeDeviceLimitPage ? { judgeDeviceLimitPage: (text: string) => deps.judgeDeviceLimitPage!(acct.id, text) } : {}) });
       deps.lastResort?.beginDrive(episode.id);
       try {
@@ -467,9 +481,12 @@ export function createSubscriptionReloginRuntime(deps: SubscriptionReloginRuntim
       browserAccount?.loginMethod ?? null);
     const oldestSuccessAt = evidence.oldestSuccessAt === null ? null : Date.parse(evidence.oldestSuccessAt);
     const optedInIdentities = deps.unattendedPolicy?.identities ?? [];
-    // A helper has access to the machine vault. Keep accounts with a bound
-    // recovery code on explicit approval instead of entrusting that boundary to its prompt.
-    const helperHasBackupCode = !!helper && !!browserAccount?.vaultBindings?.backupCode;
+    // An unattended repair keeps the backup code away by construction (fixed driver, guarded
+    // resolver). A backup entry that shares its vault name with another binding defeats that guard,
+    // so such an account stays on explicit approval.
+    const bindings = browserAccount?.vaultBindings ?? {};
+    const backupBindingShared = typeof bindings.backupCode === 'string'
+      && Object.entries(bindings).some(([key, name]) => key !== 'backupCode' && name === bindings.backupCode);
     // The repair's OWN leftover login (the one its failed attempt created; reissues keep createdAt)
     // does not block its retry: the orchestrator replaces it at cli-starting, as for any attempt.
     // Any other pending login (an operator's) still blocks.
@@ -504,7 +521,7 @@ export function createSubscriptionReloginRuntime(deps: SubscriptionReloginRuntim
         minimumSuccessfulRepairs: deps.unattendedPolicy?.minimumSuccessfulRepairs,
         minimumEvidenceDays: deps.unattendedPolicy?.minimumEvidenceDays,
         helperHardLines: evidence.helperHardLines,
-        backupCodesLow: helperHasBackupCode,
+        backupCodesLow: backupBindingShared,
       } });
   };
   const scanCandidates = async () => {
