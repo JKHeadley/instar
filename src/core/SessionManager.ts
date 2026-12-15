@@ -5771,19 +5771,49 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * session is the one being ended.
    */
   routeTargetForTopic(topicId: number, registered: string | null | undefined): { session: string | null; rebound: boolean } {
-    const mapped = registered || null;
+    let mapped = registered || null;
+    const validTopic = typeof topicId === 'number' && Number.isInteger(topicId);
+    // The registered name is checked against its own record before anything is delivered to it:
+    // a record stamped for ANOTHER topic, or a scheduled job run, never takes this topic's messages
+    // (a stale or crossed registry row would otherwise hand them to the wrong session). A record
+    // with no topic stamp is kept: a conversation session that is still starting, and a session
+    // the spawn route started for this topic (its record carries no stamp), are both legitimate.
+    const mismatch = mapped && validTopic ? this.registeredSessionMismatch(topicId, mapped) : null;
+    if (mapped && mismatch) {
+      console.warn(`[routeTargetForTopic] topic ${topicId} is registered to "${mapped}", which ${mismatch}: not delivering to it`);
+      mapped = null;
+    }
     if (mapped && this.isSessionAlive(mapped)) return { session: mapped, rebound: false };
-    if (typeof topicId !== 'number' || !Number.isInteger(topicId)) return { session: mapped, rebound: false };
+    if (!validTopic) return { session: mapped, rebound: false };
     if (mapped && this.tmuxSessionExists(mapped)) return { session: mapped, rebound: false };
     const running = this.listRunningSessions();
     const mappedStarted = mapped ? Date.parse(running.find((s) => s.tmuxSession === mapped)?.startedAt ?? '') : Number.NaN;
     for (const record of running) {
-      if (record.telegramTopicId !== topicId || record.tmuxSession === mapped) continue;
+      if (record.telegramTopicId !== topicId || record.tmuxSession === mapped || record.tmuxSession === registered) continue;
       if (record.jobSlug || record.launchLane === 'headless') continue;
       if (Number.isFinite(mappedStarted) && !(Date.parse(record.startedAt) > mappedStarted)) continue;
       if (this.isSessionAlive(record.tmuxSession)) return { session: record.tmuxSession, rebound: true };
     }
     return { session: mapped, rebound: false };
+  }
+
+  /**
+   * Why the session registered for a topic must not take that topic's messages, or null when it
+   * may. Read from the session's own running record: stamped for another topic, or a scheduled job
+   * run (no route binds one to a topic). No running record, no stamp, or a stamp for this topic:
+   * null. Read from the cached session records (no tmux probe), so the ordinary case still costs
+   * one liveness check.
+   */
+  private registeredSessionMismatch(topicId: number, registered: string): string | null {
+    const record = this.state.findSessionByTmux(registered);
+    if (!record || record.status !== 'running') return null;
+    if (typeof record.telegramTopicId === 'number' && record.telegramTopicId !== topicId) {
+      return `serves ${topicRef(record.telegramTopicId)}`;
+    }
+    if (typeof record.triggeredBy === 'string' && record.triggeredBy.startsWith('scheduler:')) {
+      return `is a scheduled job run (${record.jobSlug ?? 'no job name'})`;
+    }
+    return null;
   }
 
   /**
@@ -13611,6 +13641,24 @@ rm()  { "${shimRunner}" rm  "$@"; }
     if (!paneShowsAccountOwnerDialog(pane)) return;
     // Never press keys into a pane mid-submit (CMT-2537); the next readiness poll retries.
     if (this.injectionSequencer().isBusy(tmuxSession)) return;
+    // One answerer per tmux session. Two readiness waits can watch one session at once (a resumed
+    // session's spawn wait and an inject wait); each holds its own state, so a flag per wait let
+    // both answer the same dialog: the second read frames the first was moving through, ended
+    // unverified, and raised a false "no Enter sent" alarm. The other wait looks again on its
+    // next readiness check, when this answer has finished.
+    if (this.ownerDialogAnswering.has(tmuxSession)) return;
+    this.ownerDialogAnswering.add(tmuxSession);
+    try {
+      await this.answerAccountOwnerDialogOnce(tmuxSession, state);
+    } finally {
+      this.ownerDialogAnswering.delete(tmuxSession);
+    }
+  }
+
+  /** Tmux sessions whose account-owner dialog an answer is working on right now. */
+  private readonly ownerDialogAnswering = new Set<string>();
+
+  private async answerAccountOwnerDialogOnce(tmuxSession: string, state: { attempted: boolean; attempts?: number; login?: string | null }): Promise<void> {
     state.attempts = (state.attempts ?? 0) + 1;
     const attempt = state.attempts;
     console.log(`[SessionManager] Account-owner dialog in "${tmuxSession}" (resumed under another login) — selecting "Copy to … and continue"`);

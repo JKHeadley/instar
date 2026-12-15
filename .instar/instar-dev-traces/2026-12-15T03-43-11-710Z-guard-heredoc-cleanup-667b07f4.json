@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "guard-heredoc-cleanup",
+  "sessionId": "57e5615a-e622-4f71-b1f9-dbfbd077ec7c",
+  "timestamp": "2026-12-15T03:43:11.710Z",
+  "artifactPath": "upgrades/side-effects/guard-heredoc-cleanup.md",
+  "artifactSha256": "cbd8167dc09aeb70271953eb421294a10d860a95236f174538161b5aeeceaaa3",
+  "coveredFiles": [
+    "src/core/dangerousCommandAnchor.ts",
+    "src/templates/hooks/dangerous-command-guard.sh",
+    "tests/helpers/dangerousCommandGuardAnchorCases.ts",
+    "upgrades/next/guard-heredoc-cleanup.md",
+    "upgrades/side-effects/guard-heredoc-cleanup.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Narrow reversible correction to the existing guard. Only a final literal cleanup after a parsed heredoc leaves the raw fallback. Structural target checks remain unchanged.",
+  "eli16Path": "upgrades/next/guard-heredoc-cleanup.md",
+  "sideEffectsPath": "upgrades/side-effects/guard-heredoc-cleanup.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

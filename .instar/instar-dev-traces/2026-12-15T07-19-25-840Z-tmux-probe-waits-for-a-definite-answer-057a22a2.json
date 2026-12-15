@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "tmux-probe-waits-for-a-definite-answer",
+  "sessionId": "067c6a61-1a77-4a18-9e9d-0a670cbd9c08",
+  "timestamp": "2026-12-15T07:19:25.840Z",
+  "artifactPath": "upgrades/side-effects/tmux-probe-waits-for-a-definite-answer.md",
+  "artifactSha256": "696dc2c86d412c7e329aa85a0aa0eed517e531e9f47536a178f5ddd405fe8458",
+  "coveredFiles": [
+    "tests/e2e/context-budget-sentinel-lifecycle.test.ts",
+    "upgrades/side-effects/tmux-probe-waits-for-a-definite-answer.eli16.md",
+    "upgrades/side-effects/tmux-probe-waits-for-a-definite-answer.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test-only: one e2e test asks the tmux probe again until it gives a definite answer. No production change.",
+  "eli16Path": "upgrades/side-effects/tmux-probe-waits-for-a-definite-answer.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/tmux-probe-waits-for-a-definite-answer.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

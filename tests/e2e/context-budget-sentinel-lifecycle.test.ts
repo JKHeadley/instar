@@ -29,8 +29,27 @@ import { listClearSeedPointers } from '../../src/monitoring/clearSeedPointer.js'
 import { PendingInjectStore } from '../../src/core/PendingInjectStore.js';
 import { initSelfActionGovernor, governor, consumeAdmissionToken } from '../../src/monitoring/selfaction/governor.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { waitFor } from '../helpers/setup.js';
 
 const OP = 'tests/e2e/context-budget-sentinel-lifecycle.test.ts';
+
+/**
+ * The real probe answers 'unknown' when tmux is slow (its own 5 s limit) or prints something it does not
+ * recognise, which happens on a loaded machine (main 17:07 and 22:49, 14 Dec 2026). Ask again until it gives a
+ * definite answer; if it never does, fail with what tmux itself said rather than "expected 'unknown' to be false".
+ */
+async function definiteTmuxAnswer(name: string): Promise<boolean> {
+  const seen: { answer: boolean | 'unknown' } = { answer: 'unknown' };
+  try {
+    await waitFor(() => (seen.answer = tmuxHasSession(name)) !== 'unknown', 15_000, 250);
+  } catch {
+    const r = spawnSync('tmux', ['has-session', '-t', `=${name}`], { encoding: 'utf-8', timeout: 5_000 });
+    throw new Error(`the tmux probe stayed 'unknown' for ${name}; a follow-up probe said: status ${r.status}, signal ${r.signal}, `
+      + `error ${r.error?.message ?? 'none'}, stderr ${String(r.stderr ?? '').trim().slice(0, 300) || '(empty)'}`);
+  }
+  return seen.answer === true; // waitFor returned, so the answer is definite
+}
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const TOPIC = '141133';
 
@@ -111,7 +130,7 @@ describe('ContextBudgetSentinel across a real crash', () => {
     const name = `cbsent-${process.pid}-${Date.now() % 100000}`;
     expect(spawnSync('tmux', ['new-session', '-d', '-s', name, 'sleep 600']).status).toBe(0);
     try {
-      expect(tmuxHasSession(name)).toBe(true);
+      expect(await definiteTmuxAnswer(name)).toBe(true);
       const built = buildFoldCoordinator({
         stateDir, runningTopicSessions: () => [{ topicKey: TOPIC }], poolPlacementLive: () => false, inboundQueueLive: () => true,
         topicRowsPresent: () => true, sentinelHeartbeatFresh: () => true, layerKindPresent: () => true,
@@ -140,7 +159,7 @@ describe('ContextBudgetSentinel across a real crash', () => {
         now: () => Date.now() + offset,
       });
       offset += QUARANTINE_RECONCILE_BOUND_MS; await sentinel.tick();
-      expect(tmuxHasSession(name)).toBe(false); // really ended
+      expect(await definiteTmuxAnswer(name)).toBe(false); // really ended
       offset += CONTEXT_BUDGET_SENTINEL_TICK_MS; await sentinel.tick();
       expect(new FoldRecordStore(stateDir).get(TOPIC, rec.foldId)).toMatchObject({ state: 'rolled-back' });
     } finally { spawnSync('tmux', ['kill-session', '-t', `=${name}`]); }

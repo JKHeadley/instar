@@ -145,6 +145,42 @@ describe('SessionManager — account-owner dialog wiring', () => {
     expect(keys).toEqual(['Down', 'Down', 'Enter', 'Up', 'Enter']);
   });
 
+  it('two readiness waits on one session: exactly one answers, and no false alarm fires', async () => {
+    const report = vi.spyOn(DegradationReporter.getInstance(), 'report');
+    const internals = manager as unknown as Internals;
+    const first = { attempted: false };
+    const second: { attempted: boolean; attempts?: number } = { attempted: false };
+    // Both start on the same dialog at the same moment, as the inject wait and a resumed
+    // session's spawn wait did (Token Pacing reproduction, 14 Dec).
+    const a = internals.answerAccountOwnerDialogIfShown('s', first);
+    const b = internals.answerAccountOwnerDialogIfShown('s', second);
+    await vi.advanceTimersByTimeAsync(60_000);
+    await Promise.all([a, b]);
+    expect(keys).toEqual(['Down', 'Down', 'Enter', 'Up', 'Enter']);
+    expect(first.attempted).toBe(true);
+    expect(second.attempted).toBe(false);
+    expect(second.attempts ?? 0).toBe(0);
+    expect(report.mock.calls.filter(c => (c[0] as { feature: string }).feature === 'SessionManager.accountOwnerDialog')).toHaveLength(0);
+    // The second wait looks again on its next check: the dialog is gone, so it sends nothing.
+    await answer(second);
+    expect(keys).toEqual(['Down', 'Down', 'Enter', 'Up', 'Enter']);
+  });
+
+  it('the per-session hold is released when an answer ends, even on a throw, and never blocks another session', async () => {
+    const internals = manager as unknown as Internals & { ownerDialogAnswering: Set<string> };
+    vi.mocked(manager.sendKey).mockImplementationOnce(() => { throw new Error('tmux gone'); });
+    // The rejection is handled on the inner promise before any timer moves (Identity 78d04df1).
+    const thrown = expect(internals.answerAccountOwnerDialogIfShown('s', { attempted: false })).rejects.toThrow('tmux gone');
+    await vi.advanceTimersByTimeAsync(60_000);
+    await thrown;
+    expect(internals.ownerDialogAnswering.size).toBe(0);
+    internals.ownerDialogAnswering.add('another-session');
+    pane.phase = 'owner'; pane.focused = 0; pane.text = ownerPane(ROWS, 0); keys.length = 0;
+    const state = { attempted: false };
+    await answer(state);
+    expect(state.attempted).toBe(true);
+  });
+
   it('unrecognised dialog → no keys sent, reported loudly', async () => {
     const report = vi.spyOn(DegradationReporter.getInstance(), 'report').mockImplementation(() => {});
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});

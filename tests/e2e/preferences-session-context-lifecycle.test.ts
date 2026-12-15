@@ -37,6 +37,7 @@ import { StateManager } from '../../src/core/StateManager.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { PreferencesManager } from '../../src/core/PreferencesManager.js';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
+import { irCurlDefinition } from '../helpers/hookExcerpt.js';
 import { createRoutes } from '../../src/server/routes.js';
 import { authMiddleware } from '../../src/server/middleware.js';
 import type { RouteContext } from '../../src/server/routes.js';
@@ -268,14 +269,19 @@ describe('Preferences session-start injection E2E lifecycle', () => {
      * next "# BEGIN" marker — and run JUST that block against the live server.
      * This is the exact bash + python the production hook runs for this feature.
      */
-    function extractPrefBlock(): string {
-      const migrator = new PostUpdateMigrator({ projectDir: tmpDir, stateDir, port, authToken: AUTH_TOKEN, agentName: 'prefs-hook-e2e' });
-      const src = migrator.getHookContent('session-start');
+    function generateSessionStart(atPort: number): string {
+      const migrator = new PostUpdateMigrator({ projectDir: tmpDir, stateDir, port: atPort, hasTelegram: false, projectName: 'prefs-hook-e2e' });
+      return migrator.getHookContent('session-start');
+    }
+
+    /** The block, and the ir_curl definition it calls, from ONE generated hook. */
+    function extractPrefBlock(): { block: string; irCurl: string } {
+      const src = generateSessionStart(port);
       const start = src.indexOf('# AUTO-LEARNED PREFERENCES injection');
       expect(start).toBeGreaterThanOrEqual(0);
       const after = src.indexOf('# BEGIN integrated-being-v2', start);
       expect(after).toBeGreaterThan(start);
-      return src.slice(start, after);
+      return { block: src.slice(start, after), irCurl: irCurlDefinition(src) };
     }
 
     // Async exec so the in-process Express server's event loop stays free to
@@ -283,9 +289,10 @@ describe('Preferences session-start injection E2E lifecycle', () => {
     // deadlock — the single Node event loop can't serve the request while
     // blocked inside execFileSync).
     async function runPrefBlock(): Promise<string> {
-      const block = extractPrefBlock();
-      // Provide the PORT/TOKEN env the surrounding hook would have set.
-      const script = `#!/bin/bash\nPORT=${port}\nTOKEN="${AUTH_TOKEN}"\n${block}`;
+      const { block, irCurl } = extractPrefBlock();
+      // Provide the PORT/TOKEN env the surrounding hook would have set, and the
+      // ir_curl function the whole hook defines near its top (the block calls it).
+      const script = `#!/bin/bash\nPORT=${port}\nTOKEN="${AUTH_TOKEN}"\n${irCurl}\n${block}`;
       const scriptPath = path.join(tmpDir, 'pref-block.sh');
       fs.writeFileSync(scriptPath, script, { mode: 0o755 });
       const { stdout } = await execFileAsync('bash', [scriptPath], { encoding: 'utf-8' });
@@ -304,8 +311,7 @@ describe('Preferences session-start injection E2E lifecycle', () => {
     });
 
     it('the full hook source wires the /preferences/session-context fetch', () => {
-      const migrator = new PostUpdateMigrator({ projectDir: tmpDir, stateDir, port: 0, authToken: AUTH_TOKEN, agentName: 'x' });
-      const src = migrator.getHookContent('session-start');
+      const src = generateSessionStart(0);
       expect(src).toContain('/preferences/session-context');
       expect(src).toContain('PREFS_BLOCK');
     });

@@ -174,7 +174,7 @@ def named(name):
     if name == 'PWD': return '.'
     return UNKNOWN
 
-def scan(s, depth, groups, start=0, closer=False):
+def scan(s, depth, groups, start=0, closer=False, doc_ends=None):
     # Splits shell text into simple commands. Raises on any shape it does not know.
     # With closer set it reads a substitution body and returns the index of its closing parenthesis.
     if depth > 8 or len(s) > 262144: raise ValueError('too deep or too long')
@@ -310,6 +310,7 @@ def scan(s, depth, groups, start=0, closer=False):
                     if probe.rstrip('\r') == marker: break
                     lines.append(line)
                 owner['d'].append(('\n'.join(lines), literal))
+            if pending and doc_ends is not None: doc_ends.append(min(j, n))
             pending = []
             flush_cmd(False)
             i = min(j, n)
@@ -449,10 +450,10 @@ def live_words(cmd):
         kept.append(a)
     return kept, []
 
-def collect(source, depth):
+def collect(source, depth, doc_ends=None):
     groups = []
     try:
-        scan(source, depth, groups)
+        scan(source, depth, groups, doc_ends=doc_ends)
     except (ValueError, IndexError, RecursionError):
         LEGACY.append(source)
         return
@@ -581,8 +582,18 @@ try:
         pass
     SOURCES.extend(sources)
     for text in sources:
-        if readable: collect(text, 0)
-        if not readable or hands_off(text): LEGACY.append(text)
+        doc_ends = []
+        if readable: collect(text, 0, doc_ends)
+        if not readable or hands_off(text):
+            # Only a complete outer heredoc can end the hand-off here. A final literal
+            # cleanup is already in LIVE, where rm_hits checks every operand. Keep the
+            # raw fallback for the entire prefix and for any more complex suffix.
+            # A failed scan independently kept the whole source in LEGACY.
+            tail = text[doc_ends[-1]:].strip(' \t\n') if doc_ends else ''
+            # Parent traversal can leave the home or cross a symlink. Keep the fallback.
+            if re.fullmatch(r'rm -rf(?:[ \t]+/[-A-Za-z0-9_./+]+)+', tail) and '..' not in re.split(r'[/ \t]', tail):
+                text = text[:doc_ends[-1]]
+            LEGACY.append(text)
     for rule in rules:
         if is_real(rule):
             print(rule)
@@ -649,7 +660,7 @@ done
 if echo "$INPUT" | grep -qE -e '(gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60,}|sk-ant-[A-Za-z0-9_-]{20,}|xox[abprs]-[0-9A-Za-z-]{20,}|[0-9]{8,10}:AA[A-Za-z0-9_-]{33})'; then
   guard_log_refusal "literal-credential"
   echo 'BLOCKED: this command carries a literal credential (a token, an API key or a bot token).' >&2
-  echo 'A command line is visible to every process on this machine while it runs. Read the secret inside the command instead, for example GH_TOKEN="$(gh auth token)" or pass a vault value with secret-get.mjs NAME --run -- COMMAND. To write a file that holds a fixture, use the Write tool.' >&2
+  echo 'A command line is visible to every process on this machine while it runs. Let the tool use its own configured sign-in (gh needs no token on the command line), or pass a vault value privately with secret-get.mjs NAME --run -- COMMAND. To write a file that holds a fixture, use the Write tool.' >&2
   exit 2
 fi
 

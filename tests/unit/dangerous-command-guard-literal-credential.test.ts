@@ -55,13 +55,15 @@ describe('dangerous-command-guard: a literal credential in a command is always r
         const r = run(scripts[name], command);
         expect(r.status, command).toBe(2);
         expect(r.stderr).toContain('literal credential');
-        expect(r.stderr).toContain('$(gh auth token)');
+        expect(r.stderr).toContain('its own configured sign-in');
+        expect(r.stderr).toContain('secret-get.mjs NAME --run -- COMMAND');
+        expect(r.stderr).not.toContain('$(gh auth token)');
       }
     });
 
-    it(`${name}: reading the secret inside the command, and a short or partial shape, pass`, () => {
+    it(`${name}: reading a non-GitHub secret inside the command, and a short or partial shape, pass`, () => {
       for (const command of [
-        'GH_TOKEN="$(gh auth token)" npx vitest run tests/unit/x.test.ts',
+        ...(name === 'template' ? ['GH_TOKEN="$(gh auth token)" npx vitest run tests/unit/x.test.ts'] : []),
         'TOKEN="$(node .instar/scripts/secret-get.mjs telegram_pr2760_test_bot_token)" node probe.mjs',
         "grep -E 'gh[pousr]_[A-Za-z0-9]{36}' src/x.ts",
         'echo ghp_short',
@@ -71,11 +73,23 @@ describe('dangerous-command-guard: a literal credential in a command is always r
         expect(r.status, `${command}\n${r.stderr}`).not.toBe(2);
       }
     });
+
+    // The inline guards (migrated, and init's copy) refuse any command whose text holds gh and a $( ) substitution
+    // (guard-gh-substitution-refused, 15 Dec 2026), so a gh token read inside the command is refused there; the
+    // standalone template has no such gate. The refusal advice points to the tool's own sign-in instead.
+    if (name === 'migrated') {
+      it('migrated: a gh token read inside the command is refused by the gh-substitution rule', () => {
+        const r = run(scripts[name], 'GH_TOKEN="$(gh auth token)" npx vitest run tests/unit/x.test.ts');
+        expect(r.status).toBe(2);
+        expect(r.stderr).toContain('run the substitution in its own command, without gh');
+      });
+    }
   }
 
   it('init.ts inline copy carries the same rule (with its $ escapes)', () => {
     const src = fs.readFileSync(path.join(REPO_ROOT, 'src/commands/init.ts'), 'utf-8');
     expect(src).toContain("if echo \"\\$INPUT\" | grep -qE -e '(gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60,}|sk-ant-[A-Za-z0-9_-]{20,}|xox[abprs]-[0-9A-Za-z-]{20,}|[0-9]{8,10}:AA[A-Za-z0-9_-]{33})'; then");
-    expect(src).toContain('GH_TOKEN="\\$(gh auth token)"');
+    expect(src).toContain('Let the tool use its own configured sign-in (gh needs no token on the command line), or pass a vault value privately with secret-get.mjs NAME --run -- COMMAND.');
+    expect(src).not.toContain('GH_TOKEN="\\$(gh auth token)"');
   });
 });
