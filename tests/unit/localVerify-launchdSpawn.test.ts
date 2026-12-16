@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { LaunchdNoFallbackError, buildPlist, parseExit, spawnViaLaunchd, sweepStale, launchdLabelPrefix, type LaunchdSpawnSeams } from '../../src/localVerify/launchdSpawn.js';
+import { LaunchdHostUnavailableError, LaunchdNoFallbackError, buildPlist, parseExit, spawnViaLaunchd, sweepStale, launchdLabelPrefix, type LaunchdSpawnSeams } from '../../src/localVerify/launchdSpawn.js';
 
 function tmp(): string { return fs.mkdtempSync(path.join(os.tmpdir(), 'lv-launchd-')); }
 
@@ -94,6 +94,31 @@ describe('launchdSpawn', () => {
     expect(f.calls.some((c) => c[0] === 'bootout')).toBe(true);
     expect(fs.readdirSync(dir)).toEqual([]);
   });
+
+  it('identifies host-unavailable only after a missing pid and successful cleanup', () => {
+    const f = fakeSeams({ startWritesPid: false, printOut: 'gui/501 = {\n\ttype = login\n\ton-demand count = 1\n}' });
+    const dir = tmp();
+    const run = () => spawnViaLaunchd({ command: 'c', args: [], env: {}, logFile: '/l' },
+      { dir, labelPrefix: 'p', cwd: '/', seams: f.s });
+    expect(run).toThrow(LaunchdHostUnavailableError);
+    expect(f.calls.at(-2)?.[0]).toBe('bootout');
+    expect(f.calls.at(-1)).toEqual(['print', 'gui/501']);
+    expect(fs.readdirSync(dir)).toEqual([]);
+    expect(new LaunchdHostUnavailableError().message).toContain('on-demand-only');
+  });
+
+  it.each(['on-demand count = 0', 'on-demand count = 1x', 'on-demand count = -1',
+    'on-demand count = 1\n\ton-demand count = 0', 'services = {\n\t\ton-demand count = 1', 'unavailable'])(
+    'retains the ordinary missing-pid failure for %s', header => {
+      const f = fakeSeams({ startWritesPid: false, printOut: 'gui/501 = {\n\t' + header + '\n}' });
+      const original = f.s.launchctl;
+      f.s.launchctl = args => {
+        if (header === 'unavailable' && args[0] === 'print') throw new Error('unavailable');
+        return original(args);
+      };
+      expect(() => spawnViaLaunchd({ command: 'c', args: [], env: {}, logFile: '/l' },
+        { dir: tmp(), labelPrefix: 'p', cwd: '/', seams: f.s })).toThrow(/^launchd job recorded no pid$/);
+    });
 
   it('no pid and the job cannot be stopped (still listed): refuses the plain-spawn fallback', () => {
     const dir = tmp();

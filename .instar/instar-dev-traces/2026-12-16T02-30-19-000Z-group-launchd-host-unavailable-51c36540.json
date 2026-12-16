@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "slug": "group-launchd-host-unavailable",
+  "sessionId": "7a4d8ecb-d222-4638-87a6-a24ea896db53",
+  "timestamp": "2026-12-16T02:30:19.000Z",
+  "artifactPath": "upgrades/side-effects/group-launchd-host-unavailable.md",
+  "sideEffectsPath": "upgrades/side-effects/group-launchd-host-unavailable.md",
+  "artifactSha256": "0bb4e8f9fd63c880969ed712359013117832626936a7be99d33443c2c6feae5a",
+  "coveredFiles": [
+    "src/localVerify/launchdSpawn.ts",
+    "tests/integration/localVerify-launchdSpawn.test.ts",
+    "tests/unit/localVerify-launchdSpawn.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "One reviewed correction that adds two runtime skips tied only to a typed host error, with an independent second-pass review.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop added: one header read per launch that recorded no process id."
+  }
+}
