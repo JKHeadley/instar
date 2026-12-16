@@ -1,0 +1,204 @@
+/**
+ * pool-route-get: a pool read of another machine's own GET route over the signed mesh.
+ *
+ * Each machine has its own API token (they are not synced), so a pool fan-out that sent the asking
+ * machine's token by bearer was refused by every other machine (15 Dec 2026: every pool view blind,
+ * 403 in all six machine pairs). The asking machine now sends a signed `pool-route-get` naming one
+ * path; the answering machine checks the path against this exact allowlist, reads its own route with
+ * its own token on 127.0.0.1 (as the other signed reads' ownRead does) and answers the redacted body.
+ * No token travels.
+ *
+ * The allowlist is exact: read-only GET routes, each with the query SHAPES its pool callers send, required
+ * keys included, and nothing more. A bare /playwright-profiles (the full listing, which can seed the
+ * registry) or a bare /maturation/board (the whole board) is not a caller shape and is refused. Both
+ * sides check it.
+ *
+ * Three outcomes, kept distinct: `allowed`; `managed-refused` (a managed route with a query no caller
+ * sends: refused, and never sent by bearer instead); `unmanaged` (a route this verb does not cover: the
+ * caller's old read is unchanged).
+ *
+ * No bearer fallback: a mesh answer is not signed, so "I cannot serve this" can be forged to make the
+ * asker send its token (SEC-114). Once the signed transport is wired, managed reads go signed only.
+ */
+
+type Shape = { required: Record<string, RegExp>; optional?: Record<string, RegExp> };
+
+interface RouteRule {
+  path: RegExp;
+  /** For a route with an id segment: the route whatever the id, so an invalid id is refused, not unrelated. */
+  family?: RegExp;
+  /** The query shapes callers send; `[{ required: {} }]` = no query at all. */
+  shapes: readonly Shape[];
+}
+
+const INT = /^\d{1,9}$/;
+const NONE: readonly Shape[] = [{ required: {} }];
+const WINDOW_DAYS = /^(?:[7-9]|[1-8]\d|90)$/; // 7..90, as the board route accepts
+
+const ROUTES: readonly RouteRule[] = [
+  { path: /^\/jobs$/, shapes: NONE },
+  { path: /^\/provenance$/, shapes: NONE },
+  { path: /^\/mobile\/devices$/, shapes: NONE },
+  { path: /^\/playwright-profiles$/, shapes: [{ required: { view: /^accounts$/ } }] },
+  {
+    path: /^\/maturation\/board$/,
+    shapes: [
+      { required: { part: /^measurement$/, subject: /^[a-z0-9][a-z0-9-]{0,62}$/, windowDays: WINDOW_DAYS } },
+      { required: { part: /^coverage$/ } },
+      { required: { scope: /^local$/, part: /^owners$/ } },
+      { required: { scope: /^local$/, part: /^review$/ } },
+    ],
+  },
+  { path: /^\/telegram\/topics$/, shapes: NONE },
+  {
+    path: /^\/telegram\/topics\/-?\d{1,20}\/messages$/,
+    family: /^\/telegram\/topics\/[^/]+\/messages$/,
+    shapes: [{ required: { limit: INT }, optional: { before: /^\d{1,16}$/, beforeMessageId: INT, includeOrigin: /^1$/ } }],
+  },
+  { path: /^\/attention$/, shapes: [{ required: {}, optional: { status: /^[a-z][a-z_-]{0,31}$/ } }] },
+  { path: /^\/repos$/, shapes: NONE },
+  { path: /^\/spec\/constitution-checks$/, shapes: NONE },
+  {
+    path: /^\/subscription-relogin$/,
+    shapes: [{ required: {}, optional: { state: /^[a-z][a-z_-]{0,39}$/, accountId: /^[A-Za-z0-9._@+:-]{1,200}$/, limit: INT } }],
+  },
+  { path: /^\/subscription-relogin\/[A-Za-z0-9._:-]{1,128}\/events$/, family: /^\/subscription-relogin\/[^/]+\/events$/, shapes: NONE },
+  { path: /^\/evolution\/archive$/, shapes: [{ required: { offset: INT, limit: /^50$/ } }] },
+];
+
+/** The most a pool-route-get answer may carry: the incoming body and the final encoded body, in UTF-8 bytes. */
+export const POOL_ROUTE_GET_MAX_BYTES = 4 * 1024 * 1024;
+
+export type PoolRouteGetClass = 'allowed' | 'managed-refused' | 'unmanaged';
+
+function parseQuery(queryPart: string): Map<string, string> | null {
+  const out = new Map<string, string>();
+  for (const pair of queryPart.split('&')) {
+    const eq = pair.indexOf('=');
+    if (eq <= 0) return null;
+    const key = pair.slice(0, eq);
+    if (out.has(key)) return null;
+    try { out.set(key, decodeURIComponent(pair.slice(eq + 1).replace(/\+/g, ' '))); } catch { return null; } // @silent-fallback-ok: malformed encoding is refused
+  }
+  return out;
+}
+
+function fitsShape(q: Map<string, string>, shape: Shape): boolean {
+  for (const [key, re] of Object.entries(shape.required)) {
+    const v = q.get(key);
+    if (v === undefined || !re.test(v)) return false;
+  }
+  for (const [key, v] of q) {
+    if (Object.prototype.hasOwnProperty.call(shape.required, key)) continue;
+    const re = shape.optional && Object.prototype.hasOwnProperty.call(shape.optional, key) ? shape.optional[key] : undefined;
+    if (!re || !re.test(v)) return false;
+  }
+  return true;
+}
+
+/**
+/** Whether a path is already in the form URL normalization leaves unchanged. */
+function isCanonicalPath(pathPart: string): boolean {
+  return pathPart.slice(1).split('/').every((seg) => seg !== '' && seg !== '.' && seg !== '..' && !/%2e|%2f|%5c/i.test(seg));
+}
+
+/**
+ * Which of the three outcomes `target` (a path with an optional query, as a pool caller builds it) has.
+ * A path that is not canonical is refused; a path that matches a managed route exactly is managed; then the whole target must be plain (no
+ * fragment or backslash, at most 2048 characters) and its query must fit one caller shape exactly.
+ */
+export function classifyPoolRouteGet(target: unknown): PoolRouteGetClass {
+  if (typeof target !== 'string' || !target.startsWith('/')) return 'unmanaged';
+  const q = target.indexOf('?');
+  const pathPart = q === -1 ? target : target.slice(0, q);
+  // A path that URL normalization would rewrite (a '.' or '..' segment, an encoded dot, slash or
+  // backslash, an empty segment) could select a local handler outside this list: refused before any
+  // dispatch, on both sides, and never sent by bearer instead.
+  if (!isCanonicalPath(pathPart)) return 'managed-refused';
+  const rule = ROUTES.find((r) => r.path.test(pathPart));
+  // The same route with an id outside its shape (an operator-typed episode id, say) is refused, never bearer.
+  if (!rule) return ROUTES.some((r) => r.family?.test(pathPart)) ? 'managed-refused' : 'unmanaged';
+  if (target.length > 2048 || target.includes('#') || target.includes('\\')) return 'managed-refused';
+  const query = q === -1 ? new Map<string, string>() : parseQuery(target.slice(q + 1));
+  if (!query) return 'managed-refused';
+  return rule.shapes.some((s) => fitsShape(query, s)) ? 'allowed' : 'managed-refused';
+}
+
+/** Whether `target` is one of the allowed reads exactly. */
+export function poolRouteGetAllowed(target: unknown): boolean {
+  return classifyPoolRouteGet(target) === 'allowed';
+}
+
+/** Redact every decoded string (keys too) of a parsed JSON value; numbers, booleans and null are kept. */
+function cleanJson(v: unknown, clean: (s: string) => string): unknown {
+  if (typeof v === 'string') return clean(v);
+  if (Array.isArray(v)) return v.map((x) => cleanJson(x, clean));
+  if (v && typeof v === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, x] of Object.entries(v as Record<string, unknown>)) out[clean(k)] = cleanJson(x, clean);
+    return out;
+  }
+  return v;
+}
+
+/**
+ * Redact a route's body for a peer: a JSON body is parsed, its decoded strings (error text included)
+ * cleaned, and serialized again, so a secret written with JSON escapes is still found and a short PIN
+ * inside a number cannot break the JSON. A body that is not JSON is cleaned as text.
+ */
+export function redactPoolRouteBody(text: string, clean: (s: string) => string): string {
+  let parsed: unknown;
+  try { parsed = JSON.parse(text); } catch { return clean(text); } // @silent-fallback-ok: a non-JSON body is cleaned as plain text
+  return JSON.stringify(cleanJson(parsed, clean));
+}
+
+/** Read a body to text, stopping as soon as it passes `maxBytes`; null when it is too large. */
+async function readBounded(r: Response, maxBytes: number): Promise<string | null> {
+  if (!r.body) return '';
+  const reader = r.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const next = await reader.read();
+    if (next.done) break;
+    size += next.value.byteLength;
+    if (size > maxBytes) {
+      await reader.cancel().catch(() => { /* @silent-fallback-ok: the read is already refused as too large */ });
+      return null;
+    }
+    chunks.push(next.value);
+  }
+  return Buffer.concat(chunks.map((c) => Buffer.from(c.buffer, c.byteOffset, c.byteLength))).toString('utf8');
+}
+
+/** What the answering machine returns for one pool-route-get. */
+export type PoolRouteGetAnswer = { ok: true; status: number; body: string } | { ok: false; reason: string };
+
+/**
+ * The answering side: reads one allowed route of THIS machine with its own token at `baseUrl`
+ * (127.0.0.1), as a GET that never follows a redirect; the body is bounded while it streams in,
+ * redacted on its parsed JSON, and bounded again as encoded.
+ */
+export function createPoolRouteGetHandler(o: {
+  baseUrl: string;
+  token: string;
+  clean: (text: string) => string;
+  fetchImpl?: typeof fetch;
+  maxBytes?: number;
+}): (target: unknown) => Promise<PoolRouteGetAnswer> {
+  const doFetch = o.fetchImpl ?? fetch;
+  const maxBytes = o.maxBytes ?? POOL_ROUTE_GET_MAX_BYTES;
+  return async (target) => {
+    if (typeof target !== 'string' || !poolRouteGetAllowed(target)) return { ok: false, reason: 'path-not-allowed' };
+    try {
+      const r = await doFetch(`${o.baseUrl}${target}`, { method: 'GET', headers: { Authorization: `Bearer ${o.token}` }, redirect: 'error', signal: AbortSignal.timeout(8_000) });
+      const text = await readBounded(r, maxBytes);
+      if (text === null) return { ok: false, reason: 'too-large' };
+      const body = redactPoolRouteBody(text, o.clean);
+      if (Buffer.byteLength(body, 'utf8') > maxBytes) return { ok: false, reason: 'too-large' };
+      return { ok: true, status: r.status, body };
+    } catch {
+      return { ok: false, reason: 'local-read-failed' }; // @silent-fallback-ok: reported to the asker as this machine's failure
+    }
+  };
+}

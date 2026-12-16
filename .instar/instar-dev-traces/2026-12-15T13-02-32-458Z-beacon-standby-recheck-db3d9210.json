@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "beacon-standby-recheck",
+  "sessionId": "067c6a61-1a77-4a18-9e9d-0a670cbd9c08",
+  "timestamp": "2026-12-15T13:02:32.458Z",
+  "artifactPath": "upgrades/side-effects/beacon-standby-recheck.md",
+  "artifactSha256": "0150c9ab060becc613fa7fc55e75a285beaffe08bdbf4ff947f441fc35aa7f73",
+  "coveredFiles": [
+    "src/monitoring/PromiseBeacon.ts",
+    "tests/unit/promise-beacon-standby-recheck.test.ts",
+    "tests/unit/ws3-one-voice-wiring.test.ts",
+    "upgrades/side-effects/beacon-standby-recheck.eli16.md",
+    "upgrades/side-effects/beacon-standby-recheck.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One scheduling constant at two re-arm calls: a machine that may not speak re-checks once a minute instead of every second. No new authority, config or migration.",
+  "eli16Path": "upgrades/side-effects/beacon-standby-recheck.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/beacon-standby-recheck.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

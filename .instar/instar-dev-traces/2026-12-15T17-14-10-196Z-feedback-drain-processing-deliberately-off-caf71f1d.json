@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "feedback-drain-processing-deliberately-off",
+  "sessionId": "067c6a61-1a77-4a18-9e9d-0a670cbd9c08",
+  "timestamp": "2026-12-15T17:14:10.196Z",
+  "artifactPath": "upgrades/side-effects/feedback-drain-processing-deliberately-off.md",
+  "artifactSha256": "b1c14a7b510f889333b51e4d977864e0d3342cc0da07eb9ece2c025b011daa37",
+  "coveredFiles": [
+    "src/feedback-factory/drain/FeedbackDrainPosture.ts",
+    "src/server/AgentServer.ts",
+    "src/server/routes.ts",
+    "tests/unit/feedback-drain-posture.test.ts",
+    "upgrades/side-effects/feedback-drain-processing-deliberately-off.eli16.md",
+    "upgrades/side-effects/feedback-drain-processing-deliberately-off.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Posture classification only: an explicit processing-off becomes dark instead of unavailable; no behaviour blocked; reviewed by Jobs (non-author).",
+  "eli16Path": "upgrades/side-effects/feedback-drain-processing-deliberately-off.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/feedback-drain-processing-deliberately-off.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

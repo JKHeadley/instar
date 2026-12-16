@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "metered-key-blanked-at-spawn",
+  "sessionId": "067c6a61-1a77-4a18-9e9d-0a670cbd9c08",
+  "timestamp": "2026-12-15T17:10:26.378Z",
+  "artifactPath": "upgrades/side-effects/metered-key-blanked-at-spawn.md",
+  "artifactSha256": "44e756e648af75afe07ab161eecea233bc3d64495fc768ea62bd437e7946869a",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/claudeChildAuth.ts",
+    "src/core/meteredAnthropicKey.ts",
+    "src/lifeline/ServerSupervisor.ts",
+    "src/lifeline/TelegramLifeline.ts",
+    "src/providers/adapters/anthropic-headless/config.ts",
+    "src/providers/adapters/anthropic-headless/transport/agenticSessionHeadless.ts",
+    "src/providers/adapters/anthropic-headless/transport/oneShotCompletion.ts",
+    "src/providers/adapters/anthropic-interactive-pool/config.ts",
+    "src/providers/adapters/anthropic-interactive-pool/pool.ts",
+    "tests/unit/metered-key-adapter-factories.test.ts",
+    "tests/unit/metered-key-blanked-at-spawn.test.ts",
+    "upgrades/side-effects/metered-key-blanked-at-spawn.eli16.md",
+    "upgrades/side-effects/metered-key-blanked-at-spawn.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Spawn argv and child env only: blanks an inherited paid key and narrows ambient credential selection; explicit config unchanged; no state or config change; reviewed by Jobs (non-author).",
+  "eli16Path": "upgrades/side-effects/metered-key-blanked-at-spawn.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/metered-key-blanked-at-spawn.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

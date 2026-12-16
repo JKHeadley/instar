@@ -1,0 +1,30 @@
+{
+  "version": 2,
+  "slug": "pool-route-get-signed-reads",
+  "sessionId": "067c6a61-1a77-4a18-9e9d-0a670cbd9c08",
+  "timestamp": "2026-12-15T16:54:49.149Z",
+  "artifactPath": "upgrades/side-effects/pool-route-get-signed-reads.md",
+  "artifactSha256": "4c04dd4cfe166ac93ed5f03e10a19e1d2b0eb186beffa6c92aff9d797fd33295",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/MeshRpc.ts",
+    "src/core/meshVerbFenceClass.ts",
+    "src/core/poolRouteGet.ts",
+    "src/server/AgentServer.ts",
+    "src/server/ownedRepoRoutes.ts",
+    "src/server/poolPeerFetch.ts",
+    "src/server/projectMomentumS12bWiring.ts",
+    "src/server/routes.ts",
+    "tests/integration/pool-route-get-signed.test.ts",
+    "tests/unit/pool-route-get.test.ts",
+    "upgrades/side-effects/pool-route-get-signed-reads.eli16.md",
+    "upgrades/side-effects/pool-route-get-signed-reads.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Read-class mesh verb with an exact allowlist on both sides; no bearer fallback; no state or config change; reviewed by Identity (non-author).",
+  "eli16Path": "upgrades/side-effects/pool-route-get-signed-reads.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/pool-route-get-signed-reads.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

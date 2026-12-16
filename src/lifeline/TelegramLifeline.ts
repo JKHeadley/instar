@@ -3077,7 +3077,8 @@ export class TelegramLifeline {
       '-s', sessionName,
       '-c', this.projectConfig.projectDir,
       '-x', '200', '-y', '50',
-      // Do NOT blank ANTHROPIC_API_KEY — the debug session needs it
+      // The paid key is blanked: the doctor signs in through the auth file above (no paid API use).
+      '-e', 'ANTHROPIC_API_KEY=',
       // Do blank database credentials (consistent with existing pattern)
       '-e', 'DATABASE_URL=',
       '-e', 'DIRECT_DATABASE_URL=',

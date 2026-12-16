@@ -1,0 +1,222 @@
+/**
+ * pool-route-get allowlist (src/core/poolRouteGet.ts): every path a pool caller sends is allowed, a
+ * managed route with any other query is refused (never sent by bearer instead), an unrelated route is
+ * left alone; and the answering side's redaction and byte bounds.
+ */
+import { describe, expect, it } from 'vitest';
+import {
+  classifyPoolRouteGet, poolRouteGetAllowed, createPoolRouteGetHandler, redactPoolRouteBody, POOL_ROUTE_GET_MAX_BYTES,
+} from '../../src/core/poolRouteGet.js';
+import { installPoolRouteGet, signedPoolRouteGet } from '../../src/server/poolPeerFetch.js';
+import { redactForDevice } from '../../src/server/mobileSessionTerminalRoutes.js';
+
+// Built the way each caller builds it (Stewardship's list on cdc9d4bd, plus both /jobs readers).
+const CALLER_PATHS = [
+  '/jobs',
+  '/provenance',
+  '/mobile/devices',
+  '/playwright-profiles?view=accounts',
+  '/maturation/board?part=measurement&subject=build-skill&windowDays=90',
+  '/maturation/board?part=measurement&subject=build-skill&windowDays=7',
+  '/maturation/board?part=coverage',
+  '/maturation/board?scope=local&part=owners',
+  '/maturation/board?scope=local&part=review',
+  '/telegram/topics',
+  '/telegram/topics/154261/messages?limit=50',
+  '/telegram/topics/-1001234/messages?limit=50&before=1765800000000&beforeMessageId=77&includeOrigin=1',
+  '/attention',
+  '/attention?status=open',
+  '/repos',
+  '/spec/constitution-checks',
+  '/subscription-relogin',
+  '/subscription-relogin?state=waiting-operator&accountId=acct-1&limit=20',
+  '/subscription-relogin/rl-20261215-abc/events',
+  '/subscription-relogin/rl.2026.12.15.abc/events',
+  `/subscription-relogin/${'a'.repeat(128)}/events`,
+  '/evolution/archive?offset=0&limit=50',
+];
+
+// Managed routes with a query no caller sends: refused on both sides, never by bearer.
+const MANAGED_REFUSED: Array<[string, string]> = [
+  ['the full profile listing (can seed the registry)', '/playwright-profiles'],
+  ['an empty query', '/playwright-profiles?'],
+  ['an empty view', '/playwright-profiles?view='],
+  ['another view', '/playwright-profiles?view=full'],
+  ['the whole board', '/maturation/board'],
+  ['a board query with an empty part', '/maturation/board?part='],
+  ['measurement without its fields', '/maturation/board?part=measurement'],
+  ['measurement without windowDays', '/maturation/board?part=measurement&subject=a'],
+  ['windowDays under 7', '/maturation/board?part=measurement&subject=a&windowDays=6'],
+  ['windowDays over 90', '/maturation/board?part=measurement&subject=a&windowDays=91'],
+  ['a hop to another machine', '/maturation/board?part=measurement&subject=a&windowDays=90&machine=m_other'],
+  ['owners without scope=local', '/maturation/board?part=owners'],
+  ['scope other than local', '/maturation/board?scope=pool&part=owners'],
+  ['coverage with a scope', '/maturation/board?scope=local&part=coverage'],
+  ['an unknown board part', '/maturation/board?part=board'],
+  ['scope=pool (no recursion)', '/jobs?scope=pool'],
+  ['a query on a no-query route', '/jobs?x=1'],
+  ['a trailing ? on a no-query route', '/jobs?'],
+  ['messages without limit', '/telegram/topics/1/messages'],
+  ['an empty limit', '/telegram/topics/1/messages?limit='],
+  ['a value of the wrong shape', '/telegram/topics/1/messages?limit=abc'],
+  ['an empty status', '/attention?status='],
+  ['a repeated key', '/attention?status=open&status=done'],
+  ['a key without a value', '/attention?status'],
+  ['a malformed encoding', '/attention?status=%E0%A4%A'],
+  ['an archive page of another size', '/evolution/archive?offset=0&limit=5000'],
+  ['an archive page without offset', '/evolution/archive?limit=50'],
+  ['a fragment', '/attention?status=open#x'],
+  ['too long', `/attention?status=${'a'.repeat(3000)}`],
+  // Noncanonical paths: URL normalization could reach a handler off the list.
+  ['a single-dot episode segment', '/subscription-relogin/./events'],
+  ['a double-dot episode segment', '/subscription-relogin/../events'],
+  ['an encoded double-dot episode segment', '/subscription-relogin/%2e%2e/events'],
+  ['an encoded single-dot segment, upper case', '/subscription-relogin/%2E/events'],
+  ['an encoded slash in a segment', '/subscription-relogin/a%2Fb/events'],
+  ['a double-dot walk out of a managed route', '/jobs/../config'],
+  ['an encoded double-dot topic', '/telegram/topics/%2e%2e/messages'],
+  ['a scheme-relative path', '//evil.example/jobs'],
+  ['an empty segment', '/telegram//topics'],
+  ['a trailing slash', '/jobs/'],
+  // The same id routes with an id outside its shape (the repair cell encodes any operator-typed id).
+  ['an episode id with an encoded space', '/subscription-relogin/a%20b/events'],
+  ['an episode id with other encoded characters', `/subscription-relogin/${encodeURIComponent('rl 1/é?x')}/events`],
+  ['an overlong episode id', `/subscription-relogin/${'a'.repeat(129)}/events`],
+  ['a non-numeric topic', '/telegram/topics/abc/messages'],
+  ['an overlong topic id', `/telegram/topics/${'1'.repeat(21)}/messages`],
+];
+
+// Not routes this verb covers: the caller's old read is unchanged.
+const UNMANAGED: unknown[] = ['/config', '/sessions', '/subscription-relogin/a/b/events', '/telegram/topics/1/other', '/sessions/a%20b', 'http://127.0.0.1:4042/jobs', '', 42];
+
+describe('the paths the pool callers send are allowed', () => {
+  for (const p of CALLER_PATHS) it(p, () => expect(classifyPoolRouteGet(p)).toBe('allowed'));
+});
+
+describe('a managed route with any other query is refused', () => {
+  for (const [why, p] of MANAGED_REFUSED) it(why, () => expect(classifyPoolRouteGet(p)).toBe('managed-refused'));
+});
+
+describe('an unrelated route is left alone', () => {
+  for (const p of UNMANAGED) it(String(p).slice(0, 60) || '(empty)', () => {
+    expect(classifyPoolRouteGet(p)).toBe('unmanaged');
+    expect(poolRouteGetAllowed(p)).toBe(false);
+  });
+});
+
+describe('the asking side', () => {
+  it('a managed route with a bad query throws without a mesh call, so it can never go by bearer', async () => {
+    let calls = 0;
+    installPoolRouteGet(async () => { calls++; return { ok: true, status: 200, result: { ok: true, status: 200, body: '{}' } }; });
+    try {
+      for (const [, p] of MANAGED_REFUSED) await expect(signedPoolRouteGet('m_peer', p)).rejects.toThrow(/query shape not allowed/);
+      expect(calls).toBe(0);
+      expect(await signedPoolRouteGet('m_peer', '/config')).toBeNull();
+      expect(calls).toBe(0);
+    } finally { installPoolRouteGet(null); }
+  });
+
+  it('refuses an answer over the byte bound, counted in UTF-8 bytes', async () => {
+    const body = 'é'.repeat(POOL_ROUTE_GET_MAX_BYTES / 2 + 1); // fewer characters than the bound, more bytes
+    installPoolRouteGet(async () => ({ ok: true, status: 200, result: { ok: true, status: 200, body } }));
+    try {
+      await expect(signedPoolRouteGet('m_peer', '/jobs')).rejects.toThrow(/too large/);
+    } finally { installPoolRouteGet(null); }
+  });
+});
+
+function recordingFetch(respond: () => Response) {
+  const calls: Array<{ url: string; init: RequestInit | undefined }> = [];
+  const fetchImpl = (async (url: string, init?: RequestInit) => { calls.push({ url, init }); return respond(); }) as unknown as typeof fetch;
+  return { calls, fetchImpl };
+}
+
+describe('the answering handler', () => {
+  it('reads an allowed route as a GET with its own token, refusing redirects, and redacts the body', async () => {
+    const f = recordingFetch(() => new Response(JSON.stringify({ jobs: [{ slug: 'a', note: 'own-secret' }] }), { status: 200 }));
+    const handle = createPoolRouteGetHandler({ baseUrl: 'http://127.0.0.1:1', token: 'own-secret', clean: (t) => t.split('own-secret').join('[gone]'), fetchImpl: f.fetchImpl });
+    const answer = await handle('/jobs');
+    expect(answer).toEqual({ ok: true, status: 200, body: JSON.stringify({ jobs: [{ slug: 'a', note: '[gone]' }] }) });
+    expect(f.calls).toHaveLength(1);
+    expect(f.calls[0].url).toBe('http://127.0.0.1:1/jobs');
+    expect(f.calls[0].init?.method).toBe('GET');
+    expect(f.calls[0].init?.redirect).toBe('error');
+    expect((f.calls[0].init?.headers as Record<string, string>).Authorization).toBe('Bearer own-secret');
+  });
+
+  it('refuses missing, empty and off-shape queries, and anything off the list, with zero local calls', async () => {
+    const f = recordingFetch(() => new Response('{}'));
+    const handle = createPoolRouteGetHandler({ baseUrl: 'http://127.0.0.1:1', token: 't', clean: (t) => t, fetchImpl: f.fetchImpl });
+    for (const [, p] of MANAGED_REFUSED) expect(await handle(p)).toEqual({ ok: false, reason: 'path-not-allowed' });
+    for (const p of UNMANAGED) expect(await handle(p)).toEqual({ ok: false, reason: 'path-not-allowed' });
+    expect(await handle({ path: '/jobs' })).toEqual({ ok: false, reason: 'path-not-allowed' });
+    expect(f.calls).toHaveLength(0);
+  });
+
+  it('answers a failed local read as this machine\'s failure', async () => {
+    const handle = createPoolRouteGetHandler({ baseUrl: 'http://127.0.0.1:1', token: 't', clean: (t) => t, fetchImpl: (async () => { throw new TypeError('redirect'); }) as unknown as typeof fetch });
+    expect(await handle('/jobs')).toEqual({ ok: false, reason: 'local-read-failed' });
+  });
+});
+
+describe('redaction works on the parsed JSON', () => {
+  const PIN = '123456';
+  const TOKEN = 'server-token-secret';
+  const clean = (t: string) => redactForDevice(t, [TOKEN, PIN]);
+
+  it('a PIN inside a number keeps the JSON valid and the number unchanged', () => {
+    const raw = JSON.stringify({ at: 1712345678, error: `refused, pin ${PIN}` });
+    const out = redactPoolRouteBody(raw, clean);
+    const parsed = JSON.parse(out);
+    expect(parsed.at).toBe(1712345678);
+    expect(parsed.error).toBe('refused, pin [redacted]');
+    // Cleaning the serialized text instead would have broken the number.
+    expect(() => JSON.parse(clean(raw))).toThrow();
+  });
+
+  it('a secret written with JSON escapes is still found, in values and keys', () => {
+    const raw = '{"note":"has \\u0073erver-token-secret inside","\\u0073erver-token-secret":"k"}';
+    expect(raw).not.toContain(TOKEN);
+    const out = redactPoolRouteBody(raw, clean);
+    expect(out).not.toContain(TOKEN);
+    expect(JSON.parse(out)).toEqual({ note: 'has [redacted] inside', '[redacted]': 'k' });
+  });
+
+  it('a body that is not JSON is cleaned as text', () => {
+    expect(redactPoolRouteBody(`plain ${TOKEN}`, clean)).toBe('plain [redacted]');
+  });
+});
+
+describe('the byte bounds', () => {
+  const handlerFor = (respond: () => Response, maxBytes?: number, clean: (t: string) => string = (t) => t) =>
+    createPoolRouteGetHandler({ baseUrl: 'http://127.0.0.1:1', token: 't', clean, fetchImpl: recordingFetch(respond).fetchImpl, maxBytes });
+
+  it('an oversized body is refused', async () => {
+    const big = JSON.stringify({ a: 'x'.repeat(POOL_ROUTE_GET_MAX_BYTES) });
+    expect(await handlerFor(() => new Response(big))('/jobs')).toEqual({ ok: false, reason: 'too-large' });
+  });
+
+  it('a multibyte body under the bound in characters but over it in bytes is refused', async () => {
+    const body = JSON.stringify({ a: 'é'.repeat(POOL_ROUTE_GET_MAX_BYTES / 2 + 8) });
+    expect(body.length).toBeLessThan(POOL_ROUTE_GET_MAX_BYTES);
+    expect(await handlerFor(() => new Response(body))('/jobs')).toEqual({ ok: false, reason: 'too-large' });
+  });
+
+  it('the stream is cut at the bound, not read to its end', async () => {
+    let pulled = 0;
+    let cancelled = false;
+    const endless = new ReadableStream<Uint8Array>({
+      pull(c) { pulled++; c.enqueue(new Uint8Array(64 * 1024).fill(97)); },
+      cancel() { cancelled = true; },
+    });
+    expect(await handlerFor(() => new Response(endless), 256 * 1024)('/jobs')).toEqual({ ok: false, reason: 'too-large' });
+    expect(cancelled).toBe(true);
+    expect(pulled).toBeLessThan(10);
+  });
+
+  it('the final encoded body is bounded too, after redaction grows it', async () => {
+    const body = JSON.stringify({ a: 'abcd'.repeat(20_000) }); // ~80 KB in, ~200 KB out
+    const answer = await handlerFor(() => new Response(body), 100 * 1024, (t) => t.split('abcd').join('[redacted]'))('/jobs');
+    expect(answer).toEqual({ ok: false, reason: 'too-large' });
+  });
+});

@@ -258,3 +258,86 @@ describe('ThreadlineRouter — another agent\'s place', () => {
     });
   });
 });
+
+describe('ThreadlineRouter — a refused peer message is reported, never silent (refusedPeerNotice)', () => {
+  const BODY_MARKER = 'BODY-MARKER-7f3c-never-in-a-notice';
+  let spawnManager: { evaluate: ReturnType<typeof vi.fn>; handleDenial: ReturnType<typeof vi.fn> };
+  let policy: PeerPlacePolicy & { [k: string]: any };
+  let router: ThreadlineRouter;
+  let noticed: any[];
+
+  beforeEach(() => {
+    noticed = [];
+    spawnManager = {
+      evaluate: vi.fn().mockResolvedValue({ approved: true, sessionId: 'sid', tmuxSession: 'echo-msg-place-1', reason: 'ok' }),
+      handleDenial: vi.fn(),
+    };
+    policy = {
+      active: vi.fn(() => true),
+      admit: vi.fn((fp: string | null) => (fp ? { kind: 'place', placeKey: placeOf(fp), fingerprint: fp } : { kind: 'refused', reason: AGENT_SESSIONS_REFUSED_REASON, cause: 'no-identity' })),
+      linkedPeerReplies: vi.fn(() => 'deliver'),
+      topicAudienceKind: vi.fn(() => 'owner'),
+      sessionAudienceKey: vi.fn(() => null),
+      hasStoredMessages: vi.fn(async () => false),
+      livePlaceSession: vi.fn(() => null),
+      postLinkedReplyToTopic: vi.fn(async () => {}),
+      endPlace: vi.fn(),
+    } as any;
+    router = new ThreadlineRouter({ getThread: vi.fn().mockResolvedValue({ messages: [] }) } as any, spawnManager as any, fakeResumeMap() as any, {} as any, config, null, { deliverToSession: vi.fn().mockResolvedValue({ success: true }) } as any, undefined, () => Date.parse('2026-12-14T23:35:04.000Z'));
+    router.setPeerPlacePolicy(policy);
+    router.setPeerRefusedNotice((info) => { noticed.push(info); });
+  });
+
+  it('no authenticated fingerprint: the refusal is unchanged and the notice has no identity and no body', async () => {
+    const env = envelope('claimed-name', 't1', BODY_MARKER);
+    const result = await router.handleInboundMessage(env, relay(A));
+    expect(result).toEqual({ handled: false, accepted: false, delivered: false, threadId: 't1', error: AGENT_SESSIONS_REFUSED_REASON });
+    expect(noticed).toEqual([{ peerFingerprint: null, messageId: env.message.id, receivedAt: '2026-12-14T23:35:04.000Z', subject: 'hi' }]);
+    expect(JSON.stringify(noticed)).not.toContain(BODY_MARKER);
+    expect(spawnManager.evaluate).not.toHaveBeenCalled();
+  });
+
+  it('a verified relay sender with no memory fingerprint is named by its verified fingerprint only', async () => {
+    const env = envelope('claimed-name', 't1', BODY_MARKER);
+    await router.handleInboundMessage(env, { trust: { kind: 'verified', senderFingerprint: B }, senderFingerprint: 'display-only', senderName: 'claimed', trustLevel: 'verified' });
+    expect(noticed.map((n) => n.peerFingerprint)).toEqual([B]);
+  });
+
+  it('admission refused (no grant, new thread): the same refusal, policy calls unchanged, one notice with the proven fingerprint', async () => {
+    policy.admit = vi.fn(() => ({ kind: 'refused', reason: AGENT_SESSIONS_REFUSED_REASON, cause: 'no-grant' })) as any;
+    const env = envelope(A, 't1', BODY_MARKER);
+    const result = await router.handleInboundMessage(env, relay(A), { memoryPeerFingerprint: A });
+    expect(result.error).toBe(AGENT_SESSIONS_REFUSED_REASON);
+    expect(result.handled).toBe(false);
+    expect(policy.endPlace).toHaveBeenCalledWith(A);
+    expect(policy.admit).toHaveBeenCalledTimes(2);
+    expect(noticed).toHaveLength(1);
+    expect(noticed[0]).toMatchObject({ peerFingerprint: A, messageId: env.message.id, subject: 'hi' });
+    expect(Object.keys(noticed[0]).sort()).toEqual(['messageId', 'peerFingerprint', 'receivedAt', 'subject']);
+    expect(JSON.stringify(noticed)).not.toContain(BODY_MARKER);
+  });
+
+  it('admission refused at delivery (after the thread check passed): reported once', async () => {
+    policy.admit = vi.fn()
+      .mockReturnValueOnce({ kind: 'place', placeKey: placeOf(A), fingerprint: A })
+      .mockReturnValue({ kind: 'refused', reason: AGENT_SESSIONS_REFUSED_REASON, cause: 'switch' }) as any;
+    const env = envelope(A, 't1', BODY_MARKER);
+    const result = await router.handleInboundMessage(env, relay(A), { memoryPeerFingerprint: A });
+    expect(result.handled).toBe(false);
+    expect(result.error).toBe(AGENT_SESSIONS_REFUSED_REASON);
+    expect(noticed).toHaveLength(1);
+    expect(noticed[0].peerFingerprint).toBe(A);
+  });
+
+  it('an admitted message raises no notice', async () => {
+    const result = await router.handleInboundMessage(envelope(A, 't1'), relay(A), { memoryPeerFingerprint: A });
+    expect(result.handled).toBe(true);
+    expect(noticed).toEqual([]);
+  });
+
+  it('a notice hook that throws never changes the refusal', async () => {
+    router.setPeerRefusedNotice(() => { throw new Error('boom'); });
+    const result = await router.handleInboundMessage(envelope('x', 't1'), relay(A));
+    expect(result).toEqual({ handled: false, accepted: false, delivered: false, threadId: 't1', error: AGENT_SESSIONS_REFUSED_REASON });
+  });
+});

@@ -23,7 +23,7 @@
  *    never inside a synchronous per-message CAS (FD-2).
  */
 
-// canonical-migration-producer: threadline-inbound-canonical-store@5
+// canonical-migration-producer: threadline-inbound-canonical-store@6
 
 import { storageMachineName } from '../core/storageMachineName.js';
 import fs from 'node:fs';
@@ -187,6 +187,12 @@ export class ThreadMessageRecorder {
   private failCounts = new Map<string, number>();
   /** Pending coalesced head refresh: threadId → debounce timer. */
   private headTimers = new Map<string, NodeJS.Timeout>();
+  /**
+   * The session that last sent a message to each peer (peer fingerprint → session and the
+   * machine that authored the leg), read by the refused-peer notice. In memory only and
+   * capped: after a restart it is empty, and a notice then goes to the attention hub.
+   */
+  private lastWriterByPeer = new Map<string, { sessionName: string; machineId: string | null }>();
 
   constructor(deps: ThreadMessageRecorderDeps) {
     this.d = deps;
@@ -210,11 +216,24 @@ export class ThreadMessageRecorder {
     return digest === entry.contentDigest ? m.body : null;
   }
 
+  /** The session (and its authoring machine) that last sent a message to this peer, if one did since this process started. */
+  lastOutboundWriter(peerFingerprint: string): { sessionName: string; machineId: string | null } | null {
+    return this.lastWriterByPeer.get(peerFingerprint.toLowerCase()) ?? null;
+  }
+
   /**
    * Append one message to its canonical log. Returns synchronously (off the send
    * critical path); never throws into the caller.
    */
   record(input: RecordThreadMessageInput): RecordThreadMessageResult {
+    if (input.direction === 'outbound' && input.peerFingerprint) {
+      const fp = input.peerFingerprint.toLowerCase();
+      this.lastWriterByPeer.delete(fp);
+      // A leg with no named author leaves the latest writer unknown: nothing is kept, so a
+      // notice goes to the hub rather than to an older writer.
+      if (input.author?.sessionName) this.lastWriterByPeer.set(fp, { sessionName: input.author.sessionName, machineId: input.author.machineId ?? null });
+      if (this.lastWriterByPeer.size > 512) this.lastWriterByPeer.delete(this.lastWriterByPeer.keys().next().value as string);
+    }
     if (input.createdAtSource === 'receive-time') {
       // No sender stamp: this end's receive time differs on every retry, so the
       // candidate is compared against the ALREADY-LOGGED leg using THAT entry's

@@ -468,6 +468,27 @@ export class ThreadlineRouter {
   setPeerPlacePolicy(policy: PeerPlacePolicy | null): void {
     this.peerPlace = policy;
   }
+  /**
+   * Told once per peer message that memory privacy refuses (refusedPeerNotice.ts), so a
+   * refusal is never silent. Receives only the authenticated fingerprint, receipt time,
+   * subject and message id. Unset: refusals behave exactly as before.
+   */
+  private onPeerRefused: ((info: import('./refusedPeerNotice.js').RefusedPeerInfo) => void) | null = null;
+
+  setPeerRefusedNotice(fn: ((info: import('./refusedPeerNotice.js').RefusedPeerInfo) => void) | null): void {
+    this.onPeerRefused = fn;
+  }
+
+  /** Report one refusal to the notice hook. Never throws and never changes the refusal. */
+  private notePeerRefused(message: { id: string; subject?: string }, peerFingerprint: string | null): void {
+    if (!this.onPeerRefused) return;
+    try {
+      this.onPeerRefused({ peerFingerprint, messageId: message.id, receivedAt: new Date(this.nowFn()).toISOString(), subject: message.subject });
+    } catch (err) {
+      // @silent-fallback-ok — the refusal stands either way; the notifier reports its own undelivered notices, and this line records a hook that threw
+      console.warn(`[ThreadlineRouter] refused-peer notice hook failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
   /** peer-conversation-homebase-topic §2.6: where this peer's user-meant messages go. Optional. */
   private peerUserTopic: ((q: { threadId: string; peers: string[] }) => { topicId: number | null; via: string }) | null = null;
 
@@ -796,6 +817,7 @@ export class ThreadlineRouter {
       placeFp = typeof opts?.memoryPeerFingerprint === 'string' && opts.memoryPeerFingerprint.trim()
         ? opts.memoryPeerFingerprint.trim() : null;
       if (!placeFp) {
+        this.notePeerRefused(message, relayContext?.trust.kind === 'verified' ? relayContext.trust.senderFingerprint : null);
         return { handled: false, accepted: false, delivered: false, threadId: message.threadId, error: AGENT_SESSIONS_REFUSED_REASON };
       }
       // A sender that may not open a place writes nothing: it may only continue a thread it
@@ -803,6 +825,7 @@ export class ThreadlineRouter {
       if (this.peerPlace.admit(placeFp).kind !== 'place' && this.threadResumeMap.ownership(message.threadId).owner !== placeFp) {
         const refused = this.peerPlace.admit(placeFp);
         this.peerPlace.endPlace?.(placeFp);
+        this.notePeerRefused(message, placeFp);
         return { handled: false, accepted: false, delivered: false, threadId: message.threadId, error: refused.kind === 'refused' ? refused.reason : AGENT_SESSIONS_REFUSED_REASON };
       }
       let owned = false;
@@ -1069,6 +1092,7 @@ export class ThreadlineRouter {
       const reason = admission.kind === 'refused' ? admission.reason : AGENT_SESSIONS_REFUSED_REASON;
       // A conversation does not survive a refusal past the peer's next message (§1).
       policy.endPlace?.(placeFp);
+      this.notePeerRefused(envelope.message, placeFp);
       return { handled: false, accepted: false, delivered: false, threadId, error: reason };
     }
     const place = { placeKey: admission.placeKey, fp: placeFp };

@@ -1,7 +1,7 @@
 import type { ListenerSessionManager } from './ListenerSessionManager.js';
 import type { ThreadLog } from './ThreadLog.js';
 
-// canonical-migration-consumer: threadline-inbound-canonical-store@5
+// canonical-migration-consumer: threadline-inbound-canonical-store@6
 
 export interface ThreadlineReplyValidationSources {
   listenerManager?: Pick<ListenerSessionManager, 'readCanonicalInboxEntry'> | null;

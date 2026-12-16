@@ -33,6 +33,7 @@
 import { isPeerUrlAllowedForCredentials, type PeerEndpointSelection } from './peerUrlGuard.js';
 import { isPeerBooting } from './BootReadiness.js';
 import { isAuthRefusal, peerAuthRefusals } from '../core/peerAuthRefusals.js';
+import { classifyPoolRouteGet, POOL_ROUTE_GET_MAX_BYTES } from '../core/poolRouteGet.js';
 
 export type RopeKind = 'tailscale' | 'lan' | 'cloudflare';
 
@@ -112,6 +113,12 @@ export async function poolPeerFetch(
   admit: (rope: { url: string; kind: string }) => boolean = defaultAdmit,
 ): Promise<Response> {
   const method = String(init?.method ?? 'GET').toUpperCase();
+  // pool-route-get: an allowed read that would send this machine's token goes over the signed mesh
+  // instead, and only there (no bearer fallback). Not an allowed path, or no mesh: unchanged below.
+  if (method === 'GET' && carriesBearer(init)) {
+    const signed = await signedPoolRouteGet(peer.machineId, path, init?.signal ?? null);
+    if (signed) return signed;
+  }
   const fallbacks = method === 'GET' && Array.isArray(peer.ropes)
     ? peer.ropes.filter((r) => r && r.url !== peer.url && typeof r.url === 'string')
     : [];
@@ -148,6 +155,49 @@ export async function poolPeerFetch(
   }
   if (lastEdge) return lastEdge;
   throw lastError;
+}
+
+/** The signed mesh read of one peer route; set once at boot when the signed mesh is wired. */
+export type PoolRouteSignedRead = (machineId: string, path: string, timeoutMs: number) => Promise<{ ok: boolean; status: number; result?: unknown; reason?: string }>;
+let poolRouteSignedRead: PoolRouteSignedRead | null = null;
+const POOL_ROUTE_GET_TIMEOUT_MS = 8_000;
+
+/** Called by server.ts once the signed mesh client exists; null (tests, no mesh) keeps the bearer reads. */
+export function installPoolRouteGet(read: PoolRouteSignedRead | null): void {
+  poolRouteSignedRead = read;
+}
+
+/**
+ * pool-route-get (src/core/poolRouteGet.ts): a peer's allowed read-only route over the signed mesh,
+ * as a Response its caller reads exactly as it read the bearer reply. Null when this read does not go
+ * signed (no mesh wired here, or a route this verb does not cover), so the caller keeps its old read.
+ * Throws when the signed read fails or is refused, or a managed route has a query no caller sends:
+ * that machine's failure, and no token is sent after.
+ */
+export async function signedPoolRouteGet(machineId: string, path: string, signal?: AbortSignal | null): Promise<Response | null> {
+  if (!poolRouteSignedRead) return null;
+  const cls = classifyPoolRouteGet(path);
+  if (cls === 'unmanaged') return null;
+  // A managed route with a query no caller sends is refused here, and never sent by bearer instead.
+  if (cls === 'managed-refused') throw new Error('signed pool read refused: query shape not allowed');
+  signal?.throwIfAborted();
+  const pending = poolRouteSignedRead(machineId, path, POOL_ROUTE_GET_TIMEOUT_MS);
+  const res = signal
+    ? await Promise.race([
+      pending,
+      new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true })),
+    ])
+    : await pending;
+  pending.catch(() => { /* @silent-fallback-ok: the abort above already ended this read */ });
+  if (!res.ok) throw new Error(`signed pool read refused: ${res.reason ?? `HTTP ${res.status}`}`);
+  const body = res.result as { ok?: unknown; status?: unknown; body?: unknown; reason?: unknown } | null | undefined;
+  if (!body || body.ok !== true || typeof body.status !== 'number' || typeof body.body !== 'string') {
+    throw new Error(`signed pool read refused: ${String(body?.reason ?? 'malformed answer')}`);
+  }
+  if (!Number.isInteger(body.status) || body.status < 200 || body.status > 599) throw new Error('signed pool read refused: bad status');
+  if (Buffer.byteLength(body.body, 'utf8') > POOL_ROUTE_GET_MAX_BYTES) throw new Error('signed pool read refused: too large');
+  const empty = body.status === 204 || body.status === 205 || body.status === 304;
+  return new Response(empty ? null : body.body, { status: body.status, headers: { 'content-type': 'application/json; charset=utf-8' } });
 }
 
 /** Whether the request carried a Bearer credential (only those say anything about trust). */

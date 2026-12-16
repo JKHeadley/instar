@@ -2,6 +2,8 @@
  * Configuration shape for the anthropic-interactive-pool adapter.
  */
 
+import { ambientOauthToken } from '../../../core/meteredAnthropicKey.js';
+
 import type { CanaryLlmFallback } from './canary/emptyPromptCanary.js';
 
 export interface InteractivePoolConfig {
@@ -85,7 +87,9 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Interactive
     maxMessagesPerSession: parseInt(env['INTERACTIVE_POOL_MAX_MESSAGES'] || '50', 10),
     maxIdleMinutes: parseInt(env['INTERACTIVE_POOL_MAX_IDLE_MINUTES'] || '30', 10),
     allocateTimeoutMs: 60_000,
-    credential: env['CLAUDE_CODE_OAUTH_TOKEN'] || env['ANTHROPIC_API_KEY'],
+    // No paid API use: the paid key is never taken from the environment (explicit `credential` only),
+    // and only a real subscription token is.
+    credential: ambientOauthToken(env['CLAUDE_CODE_OAUTH_TOKEN']),
     apiBaseUrl: env['ANTHROPIC_BASE_URL'],
     model: env['INTERACTIVE_POOL_MODEL'] || undefined,
     idleMarkers: ['? for shortcuts', 'bypass permissions on', 'shift+tab to cycle'],

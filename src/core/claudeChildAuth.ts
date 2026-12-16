@@ -28,7 +28,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { SafeFsExecutor } from './SafeFsExecutor.js';
 
-const OAUTH_KEY_PREFIX = 'sk-ant-oat';
+export const OAUTH_KEY_PREFIX = 'sk-ant-oat';
 
 let keySource: (() => string | undefined) | null = null;
 let baseUrlSource: (() => string | undefined) | null = null;

@@ -1,0 +1,144 @@
+/**
+ * refusedPeerNotice — a peer message that memory privacy refuses is never left in silence.
+ *
+ * On an agent that serves several people, another agent's message opens a session only
+ * for a peer with an explicit grant, or as a reply on a thread our side started
+ * (memory-privacy-agent-places §1). Before this module a refused message stayed in the
+ * message store as `received` and nobody was told, so a reply someone was waiting for
+ * sat unread (2026-12-14: two replies from a same-owner agent, found only by reading
+ * the store).
+ *
+ * The refusal itself is unchanged and stays a privacy decision: the notice carries
+ * WHO (only the authenticated peer fingerprint, never a claimed name), WHEN (receipt
+ * time) and the SUBJECT (untrusted text: control characters removed, whitespace collapsed,
+ * length-capped, quoted; a fixed placeholder when absent). It never carries the body or
+ * the message id; the id is used only inside, to notice each message at most once.
+ *
+ * Where it goes: the session that last wrote to that peer, when that writer was a session
+ * on THIS machine and is running now; otherwise the agent's attention hub. When no route
+ * accepts it, a metadata-only failure is reported (onUndelivered), never silence.
+ */
+
+export interface RefusedPeerInfo {
+  /** The authenticated peer fingerprint, or null when the sender was not authenticated. */
+  peerFingerprint: string | null;
+  messageId: string;
+  /** Receipt time on this agent (ISO). */
+  receivedAt: string;
+  /** The message's own subject field, as received (untrusted). */
+  subject: string | null | undefined;
+}
+
+export interface RefusedPeerNoticeDeps {
+  /** The session on this machine that last sent a message to this peer, or null (none, another machine, or unresolved). */
+  lastWriterSession: (peerFingerprint: string) => string | null;
+  /** Whether a session of that name is running now. */
+  sessionRunning: (sessionName: string) => boolean;
+  /** Send the notice text into a running session; true when accepted. */
+  sendToSession: (sessionName: string, text: string) => Promise<boolean>;
+  /** Post the notice to the attention hub; true when accepted. */
+  postToHub: (text: string) => Promise<boolean>;
+  log?: (line: string) => void;
+  /** Called when no route accepted the notice: metadata only (fingerprint, receipt time). */
+  onUndelivered?: (meta: { peerFingerprint: string | null; receivedAt: string }) => void;
+}
+
+export type RefusedPeerNoticeRoute = 'session' | 'hub' | 'none' | 'duplicate';
+
+export const SUBJECT_PLACEHOLDER = '(no subject given)';
+const SUBJECT_MAX = 120;
+const SEEN_MAX = 1000;
+
+/** The subject as safe display text: never the body, never unbounded, never raw control characters. */
+export function displaySubject(subject: string | null | undefined): string {
+  if (typeof subject !== 'string') return SUBJECT_PLACEHOLDER;
+  // eslint-disable-next-line no-control-regex
+  const clean = subject.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, ' ').replace(/\s+/g, ' ').replace(/"/g, "'").trim();
+  if (!clean) return SUBJECT_PLACEHOLDER;
+  const capped = clean.length > SUBJECT_MAX ? `${clean.slice(0, SUBJECT_MAX)}\u2026` : clean;
+  return `"${capped}"`;
+}
+
+/** The notice text. Built only from the sender fingerprint, receipt time and subject. */
+export function refusedPeerNoticeText(info: RefusedPeerInfo): string {
+  const who = info.peerFingerprint ? `agent ${info.peerFingerprint}` : 'an agent whose identity was not verified';
+  return [
+    `A message from ${who} arrived at ${info.receivedAt} and was refused by memory privacy, so no session received it.`,
+    `Subject: ${displaySubject(info.subject)}.`,
+    'Its text stays in the message store and is not shown here. A peer without a grant can reach a session here only by replying on a thread this agent started.',
+  ].join('\n');
+}
+
+export class RefusedPeerNotifier {
+  private readonly seen = new Set<string>();
+
+  constructor(private readonly deps: RefusedPeerNoticeDeps) {}
+
+  /** Tell someone a peer message was refused. Never throws. */
+  async notify(info: RefusedPeerInfo): Promise<RefusedPeerNoticeRoute> {
+    if (this.seen.has(info.messageId)) return 'duplicate';
+    this.seen.add(info.messageId);
+    if (this.seen.size > SEEN_MAX) this.seen.delete(this.seen.values().next().value as string);
+    const text = refusedPeerNoticeText(info);
+    try {
+      const writer = info.peerFingerprint ? this.deps.lastWriterSession(info.peerFingerprint) : null;
+      if (writer && this.deps.sessionRunning(writer)) {
+        try {
+          if (await this.deps.sendToSession(writer, text)) return 'session';
+        } catch (err) {
+          this.deps.log?.(`[refused-peer-notice] session ${writer} did not take a refused-message notice: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+      if (await this.deps.postToHub(text)) return 'hub';
+    } catch (err) {
+      this.deps.log?.(`[refused-peer-notice] a refused-message notice failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    this.deps.log?.(`[refused-peer-notice] no route took the notice for a refused message from ${info.peerFingerprint ?? 'an unverified sender'} received ${info.receivedAt}`);
+    try { this.deps.onUndelivered?.({ peerFingerprint: info.peerFingerprint, receivedAt: info.receivedAt }); } catch { /* @silent-fallback-ok — the log line above already records it */ }
+    return 'none';
+  }
+}
+
+/**
+ * Whether a recorded writer is a session on THIS machine. A leg authored on another machine
+ * (a forwarded standby) is not: a same-named local session must never receive it. A leg with
+ * no machine counts as local only when this agent has no mesh identity at all (one machine,
+ * so the leg was recorded by this process); with a mesh identity it is unresolved.
+ */
+export function localWriterSession(
+  writer: { sessionName: string; machineId: string | null } | null,
+  selfMachineId: string | null,
+): string | null {
+  if (!writer) return null;
+  if (writer.machineId) return selfMachineId && writer.machineId === selfMachineId ? writer.sessionName : null;
+  return selfMachineId ? null : writer.sessionName;
+}
+
+export interface AttentionHubPosterDeps {
+  /** The production batcher's immediate send, which reports whether the sink accepted it. */
+  batcher: { sendImmediate(topicId: number, message: string): Promise<boolean> };
+  /** The attention hub topic, or 0/null when none is set. */
+  hubTopicId: () => number | null | undefined;
+  /** The Slack attention channel, when Slack is set up. */
+  slack?: { channel: () => string | null | undefined; send: (channel: string, text: string) => Promise<unknown> } | null;
+  log?: (line: string) => void;
+}
+
+/** Post to the attention hub (Telegram, and Slack when set up); true only when a sink accepted it. */
+export function makeAttentionHubPoster(deps: AttentionHubPosterDeps): (text: string) => Promise<boolean> {
+  return async (text: string) => {
+    let accepted = false;
+    const topicId = deps.hubTopicId();
+    if (topicId) {
+      try { accepted = (await deps.batcher.sendImmediate(topicId, text)) || accepted; }
+      catch (err) { deps.log?.(`[refused-peer-notice] attention topic refused the notice: ${err instanceof Error ? err.message : String(err)}`); }
+    }
+    const channel = deps.slack?.channel();
+    if (deps.slack && channel) {
+      try { await deps.slack.send(channel, text); accepted = true; }
+      catch (err) { deps.log?.(`[refused-peer-notice] Slack attention channel refused the notice: ${err instanceof Error ? err.message : String(err)}`); }
+    }
+    if (!topicId && !channel) deps.log?.('[refused-peer-notice] no attention topic and no Slack attention channel are set');
+    return accepted;
+  };
+}

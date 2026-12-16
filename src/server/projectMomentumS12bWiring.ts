@@ -13,6 +13,7 @@
  *
  * E2E-PAIRING: EXEMPT — no route here; the S12b acknowledgement routes are exercised by tests/e2e/project-momentum-alive.test.ts and the edges by tests/unit/projectMomentumS12bWiring.test.ts.
  */
+import { signedPoolRouteGet } from './poolPeerFetch.js';
 import { maskIdentity, type HeldAccessReaders, type InventoryItem, type MachineListing } from '../core/MomentumHeldAccess.js';
 import type { Recipient } from '../core/MomentumOwnerFixService.js';
 import type { SourceReading } from '../core/MomentumWaitCheck.js';
@@ -65,6 +66,18 @@ async function getJson(fetchImpl: typeof fetch, url: string, token: string, time
   } catch { return null; } // @silent-fallback-ok: an unreadable source is null; the inventory then reads incomplete, never "nothing held"
 }
 
+/**
+ * A peer's account list over the signed mesh (pool-route-get; machine tokens are not shared). Undefined
+ * when this read does not go signed (no mesh here), so the caller keeps its bearer read; null when it fails.
+ */
+async function signedAccounts(machineId: string): Promise<unknown | null | undefined> {
+  try {
+    const r = await signedPoolRouteGet(machineId, '/playwright-profiles?view=accounts');
+    if (!r) return undefined;
+    return r.ok ? await r.json() : null;
+  } catch { return null; } // @silent-fallback-ok: an unreadable source is null; the inventory then reads incomplete, never "nothing held"
+}
+
 function accountsToItems(body: unknown, machineId: string): InventoryItem[] | null {
   const b = body as { profiles?: Array<{ accounts?: Array<{ service?: unknown; identity?: unknown }> }> } | null;
   if (!b || !Array.isArray(b.profiles)) return null;
@@ -107,7 +120,9 @@ export function buildS12bDeps(h: S12bServerHandles): S12bRuntimeDeps {
         for (const id of ids) {
           const meta = machines.find((m) => m.machineId === id);
           const url = id === h.selfMachineId ? local : peerUrl(peers.get(id), meta?.lastKnownUrl);
-          const body = url ? await getJson(f, `${url}/playwright-profiles?view=accounts`, h.authToken) : null;
+          // pool-route-get: a peer's list is read signed when the mesh is wired (tokens are not shared).
+        const signed = id === h.selfMachineId ? undefined : await signedAccounts(id);
+        const body = signed !== undefined ? signed : url ? await getJson(f, `${url}/playwright-profiles?view=accounts`, h.authToken) : null;
           const items = body ? accountsToItems(body, id) : null;
           out.push({ machineId: id, ok: items !== null, items: items ?? [], joinedAt: meta?.joinedAt ?? null });
         }
