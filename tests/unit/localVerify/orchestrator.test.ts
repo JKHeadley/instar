@@ -2344,6 +2344,12 @@ describe('runVerify — fail-fast across lanes (PR verifies)', () => {
 });
 
 describe('runVerify — a lane deadline (brainstorm 2026-11-12 E2)', () => {
+  it('allows a 59-minute integration run within the fixed one-hour limit', async () => {
+    expect(LOCAL_VERIFY_DEADLINES.lanes.integration).toBe(60 * MIN);
+    const f = fake({ durations: { integration: 59 * MIN } });
+    const r = await runVerify(input({ laneShards: { integration: 1, e2e: 1 } }), f.seams);
+    expect(r.kind === 'record' && r.record.outcome).toBe('success');
+  });
   it('stops the sibling lanes at once, with or without failFast, and the run is a deadline error', async () => {
     for (const failFast of [false, true]) {
       const f = fake({ durations: { integration: LOCAL_VERIFY_DEADLINES.lanes.integration + 1 }, hang: ['e2e'] });
