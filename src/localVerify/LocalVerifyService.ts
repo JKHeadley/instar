@@ -578,6 +578,8 @@ export interface QueueEntry {
    * In memory only: a persisted `main` entry is peer-reserved and never retargeted.
    */
   explicitRerun?: true;
+  /** A local diagnostic pending before a possible full main rerun. Never sent to peers. */
+  mainFailureFiles?: string[];
   /** Time spent paused for a pending update; subtracted from the starved clock. */
   pausedMs?: number;
   /** When `baseSha` was last read from the base branch (request, in-place update or pre-start refresh). */
@@ -2499,17 +2501,19 @@ export class LocalVerifyService {
         const covered = new Set<string>(trusted);
         const green = this.health.snapshot().lastGreenHead;
         if (green && this.health.isHealthy() && this.equalTreeMainCreditedHeads.has(green) && !this.mainBaselineRequired()) covered.add(green);
-        for (const pend of this.queue) if (pend.kind === 'main') covered.add(pend.headSha); // pending, or running on a peer
-        if (this.inFlight?.entry.kind === 'main' && !this.inFlight.cancelled) covered.add(this.inFlight.entry.headSha);
+        // A diagnostic never completes a full main record or supplies a late parent verdict.
+        const fullMain = (entry: QueueEntry) => entry.kind === 'main' && !entry.mainFailureFiles;
+        for (const pend of this.queue) if (fullMain(pend)) covered.add(pend.headSha);
+        if (this.inFlight && fullMain(this.inFlight.entry) && !this.inFlight.cancelled) covered.add(this.inFlight.entry.headSha);
         const work = this.seams.commitInfo(sha).catch(() => null).then(async (info) => {
           if (!currentObservation()) return;
           const parent = releaseCollapsesInto(info, covered);
           // A release can share an already scheduled local full even while a
           // baseline is due. Only a previously completed or peer run is insufficient.
           const parentHasLocalRun = parent !== null && (
-            this.inFlight?.entry.kind === 'main' && !this.inFlight.entry.peerAttempt
+            this.inFlight && fullMain(this.inFlight.entry) && !this.inFlight.entry.peerAttempt
               && !this.inFlight.cancelled && this.inFlight.entry.headSha === parent
-            || this.queue.some((entry) => entry.kind === 'main' && !entry.remote && entry.headSha === parent)
+            || this.queue.some((entry) => fullMain(entry) && !entry.remote && entry.headSha === parent)
           );
           if (parent === null || this.mainBaselineRequired() && !parentHasLocalRun) {
             if (this.equalTreeMainCreditedHeads.has(sha)) return;
@@ -3386,18 +3390,36 @@ export class LocalVerifyService {
    * unchanged for hours (verify only). The verify's own result moves main health through its usual
    * two-strike path; neither changes merge admission.
    */
-  private onSharedFailure(shared: SharedFailure): void {
+  private onSharedFailure(shared: SharedFailure, files: string[] = [shared.file]): void {
     const head = this.mainObs.head;
     if (head === null) return;
     this.audit({ event: 'main-shared-failure', kind: shared.kind, headSha: head, file: shared.file, prs: shared.prs });
     if (shared.kind === 'shared') try {
       this.seams.signal?.(`local-verify:main-shared-failure:${head.slice(0, 12)}`, {
         headSha: head, file: shared.file, prs: shared.prs,
-        note: `Two different changes (#${shared.prs.join(', #')}) failed ${shared.file} on the current main head ${head.slice(0, 12)}. Main itself is probably red; a main verify has been started.`,
+        note: `Two different changes (#${shared.prs.join(', #')}) failed ${shared.file} on the current main head ${head.slice(0, 12)}. Main itself is probably red; the verifier will check the failing files on main.`,
       });
     } catch { /* @silent-fallback-ok: a signal sink failure never changes the line */ }
     const snap = this.health.snapshot();
-    if (snap.state === 'healthy' || (snap.state === 'main-suspect' && snap.redHead === null)) this.enqueueMain(head, 'head-changed', true);
+    if (snap.state === 'healthy' && snap.lastGreenHead === head && !this.mainBaselineRequired()) {
+      this.enqueueMain(head, 'head-changed', true, [...new Set(files)], shared.kind);
+    } else if (snap.state === 'healthy' || (snap.state === 'main-suspect' && snap.redHead === null)) {
+      this.enqueueMain(head, 'head-changed', true, undefined, shared.kind);
+    }
+  }
+
+  private finishMainFocus(entry: QueueEntry, outcome: 'passed' | 'failed' | 'inconclusive'): void {
+    const headSha = entry.headSha;
+    this.audit({ event: 'main-focus-result', headSha, files: entry.mainFailureFiles, outcome });
+    if (outcome === 'passed') return;
+    if (outcome === 'inconclusive') {
+      try {
+        this.seams.signal?.('local-verify:main-focus-inconclusive:' + headSha.slice(0, 12), {
+          headSha, note: 'Failed-file check on main was inconclusive. A full main check is required.',
+        });
+      } catch (error) { this.audit({ event: 'main-focus-signal-error', detail: String(error) }); }
+    }
+    this.enqueueMain(this.mainObs.head ?? headSha, 'rerun', true, undefined, 'main-focus-' + outcome);
   }
 
   /**
@@ -3406,7 +3428,7 @@ export class LocalVerifyService {
    * `explicitRerun`, so a later retarget to an already-proven landing cannot credit it away.
    * Harm prevented: a suspicion-driven main check cancelled by evidence older than the suspicion.
    */
-  private enqueueMain(sha: string, why: 'head-changed' | 'rerun', mustRun = why === 'rerun'): void {
+  private enqueueMain(sha: string, why: 'head-changed' | 'rerun', mustRun = why === 'rerun', focus?: string[], auditWhy: string = why): void {
     // A deliberate full check of the credited head voids its restart receipt, also when a run of
     // that head already in flight covers the request (that run is lost with the process).
     if (mustRun) this.voidMainCreditReceiptForMustRun(sha);
@@ -3418,10 +3440,20 @@ export class LocalVerifyService {
     const i = this.queue.findIndex((e) => e.kind === 'main' && !e.remote);
     const d = decideMainEnqueue({
       sha, why,
-      inFlightMain: f?.entry.kind === 'main' ? { headSha: f.entry.headSha, cancelled: f.cancelled } : remote ? { headSha: remote.headSha, cancelled: false } : null,
+      inFlightMain: f?.entry.kind === 'main' && !f.entry.mainFailureFiles ? { headSha: f.entry.headSha, cancelled: f.cancelled } : remote ? { headSha: remote.headSha, cancelled: false } : null,
       pendingMainHead: i >= 0 ? this.queue[i].headSha : null,
     });
     if (d.action === 'skip') {
+      // A pending full check covers any subset. A subset cannot absorb an independent check.
+      if (i >= 0 && this.queue[i].mainFailureFiles) {
+        const pending = this.queue[i];
+        if (focus) {
+          pending.mainFailureFiles = [...new Set([...pending.mainFailureFiles!, ...focus])];
+          return;
+        }
+        delete pending.mainFailureFiles;
+      }
+      if (focus) return;
       // The pending entry covers this request, so it inherits "run in full": a rerun (also one for
       // another head, which the newer pending head covers) or a deliberate check of the pending head.
       if (mustRun && i >= 0 && (why === 'rerun' || this.queue[i].headSha === sha)) {
@@ -3441,12 +3473,13 @@ export class LocalVerifyService {
     this.queue.push({
       id: crypto.randomBytes(6).toString('hex'), pr: MAIN_VERIFY_PR, headSha: sha, baseSha: sha, baseRefName: 'main',
       firstQueuedAt: this.now(), attempts: 0, errorRetries: 0, starvedRaised: false, priority: MAIN_VERIFY_LIMITS.priority, kind: 'main',
+      ...(focus && d.action === 'push' ? { mainFailureFiles: focus } : {}),
       ...(mustRun || carried ? { explicitRerun: true as const } : {}),
     });
     // A must-run mark carried over from a replaced entry binds this head as well.
     if (carried) this.voidMainCreditReceiptForMustRun(sha);
     if (this.mainBaselineRequired()) this.lastMainBaselineRequestAt = this.now();
-    this.audit({ event: 'main-queued', headSha: sha, why });
+    this.audit({ event: focus && d.action === 'push' ? 'main-focus-queued' : 'main-queued', headSha: sha, why: auditWhy });
     this.pump();
   }
 
@@ -4451,7 +4484,7 @@ export class LocalVerifyService {
     if (this.queue.some((e) => e.kind === 'main') || this.inFlight?.entry.kind === 'main' || this.starting?.kind === 'main') return;
     this.corroborationFiredFor = key;
     this.audit({ event: 'main-local-corroboration', headSha: head, notLocallyVerifiedSinceMs: this.now() - t.notLocallyVerifiedAt });
-    this.enqueueMain(head, 'head-changed', true);
+    this.enqueueMain(head, 'head-changed', true, undefined, 'local-corroboration');
   }
 
   /**
@@ -5253,7 +5286,7 @@ export class LocalVerifyService {
     // A peer is offered `main` only while the switch is on and main is healthy: a peer can make
     // main suspect, never red (the confirming re-run and every run while suspect or red are the
     // coordinator's own).
-    if (e.kind === 'main' && (!this.mainOnPeersOn() || !this.health.isHealthy() || this.mainBaselineRequired())) return false;
+    if (e.kind === 'main' && (e.mainFailureFiles || !this.mainOnPeersOn() || !this.health.isHealthy() || this.mainBaselineRequired())) return false;
     // SEC-113 D2.3: no local anchor, no measurement, or main commits only peers have checked past the
     // refresh age: `main` runs here, so a peer's green can never carry main past the 3 h bound alone.
     if (e.kind === 'main' && !peerMainRoutingAllowed(this.trust(), this.now(), MAIN_HEALTH_LIMITS.unverifiedSuspectMs).allowed) return false;
@@ -6800,6 +6833,7 @@ export class LocalVerifyService {
     if (this.isPinnedMainSecondStrike(entry, fresh)) return;
     if (entry.headSha !== fresh) {
       this.audit({ event: 'main-replaced', oldHead: entry.headSha, newHead: fresh, why: 'protected-read-at-start' });
+      delete entry.mainFailureFiles;
       entry.headSha = fresh;
       entry.baseSha = fresh;
       entry.errorRetries = 0;
@@ -8658,7 +8692,13 @@ export class LocalVerifyService {
     const inputPath = path.join(this.runsDir, `${token}.input.json`);
     const resultPath = path.join(this.runsDir, `${token}.result.json`);
     const logFile = path.join(this.runsDir, `${token}.log`);
+    if (entry.mainFailureFiles && (entry.kind !== 'main' || entry.peerAttempt || this.mainBaselineRequired()
+      || !this.health.isHealthy() || this.health.snapshot().lastGreenHead !== entry.headSha)) {
+      delete entry.mainFailureFiles;
+      this.voidMainCreditReceiptForMustRun(entry.headSha);
+    }
     const input: VerifyRunInput = {
+      ...(entry.mainFailureFiles ? { mainFailureFiles: entry.mainFailureFiles } : {}),
       repo: this.cfg.repo, pr: entry.pr, headSha: entry.headSha, baseSha: entry.baseSha, baseRefName: entry.baseRefName,
       // Stacked start: baseSha is the pinned base PR head; the flags and the independent review are judged on main→head.
       ...(entry.kind !== 'main' && entry.stack ? { stackReviewBaseSha: entry.stack.observedMainSha } : {}),
@@ -8740,6 +8780,11 @@ export class LocalVerifyService {
         this.audit({ event: 'spawn-failed', pr: entry.pr, detail: e instanceof Error ? e.message : String(e), stacked: true });
         this.stackNonGreen(entry, 'stacked-spawn-failed');
         this.pump();
+        return;
+      }
+      if (entry.mainFailureFiles) {
+        this.persistEqualTreeRetryHistory(true, token);
+        this.finishMainFocus(entry, 'inconclusive');
         return;
       }
       const failed = this.syntheticError(entry, 'spawn');
@@ -9115,10 +9160,19 @@ export class LocalVerifyService {
       // `main` entries alike — the old 'error' record burned the whole queue in a second
       // (2026-10-24, three times: 9, 4 and 10 PRs), each record dequeuing its entry, so the next boot restored nothing.
       f.entry.attempts = Math.max(0, f.entry.attempts - 1);
-      this.queue.unshift(f.entry);
+      this.retry(f.entry);
       this.enterVerifierHold(String((result as { detail: string }).detail), 'run', { pr: f.entry.pr, headSha: f.entry.headSha, ...(f.entry.kind ? { kind: f.entry.kind } : {}), exit });
+    } else if (f.entry.kind === 'main' && f.entry.mainFailureFiles && result?.kind !== 'requeue') {
+      this.mainRunOnCurrentHead = null;
+      this.localMainRunLease = null;
+      this.persistEqualTreeRetryHistory(true, f.token);
+      const focusResult = result?.kind === 'main-focus' ? result : null;
+      const trusted = exit.status === 0 && !exit.signal && focusResult
+        && focusResult.headSha === f.entry.headSha && JSON.stringify(focusResult.files) === JSON.stringify(f.entry.mainFailureFiles);
+      this.finishMainFocus(f.entry, trusted && (focusResult.outcome === 'passed' || focusResult.outcome === 'failed')
+        ? focusResult.outcome : 'inconclusive');
     } else if (f.entry.kind === 'main' && result?.kind !== 'requeue') {
-      if (!result || result.kind === 'crash' || result.kind === 'invalid') {
+      if (!result || result.kind === 'crash' || result.kind === 'invalid' || result.kind === 'main-focus') {
         this.audit({ event: 'run-error', kind: 'main', headSha: f.entry.headSha, exit });
         this.completeMain(this.syntheticError(f.entry, !result || result.kind === 'crash' ? 'crash' : 'invalid-record'), f.entry,
           undefined, undefined, 'local', f.token);
@@ -9131,7 +9185,7 @@ export class LocalVerifyService {
       if (!result || result.kind !== 'record') this.audit({ event: 'run-error', pr: f.entry.pr, step: !result || result.kind === 'crash' ? 'crash' : 'invalid-record', exit, stacked: true });
       else for (const o of result.overlaps) this.audit({ event: 'overlap', where: `before-${o.beforeLane}`, holders: o.holders });
       this.stackFinish(f.entry, result?.kind === 'record' ? result.record : null, 'run');
-    } else if (!result || result.kind === 'crash' || result.kind === 'invalid') {
+    } else if (!result || result.kind === 'crash' || result.kind === 'invalid' || result.kind === 'main-focus') {
       const step = !result ? 'crash' : result.kind === 'crash' ? 'crash' : 'invalid-record';
       this.audit({ event: 'run-error', pr: f.entry.pr, step, exit, detail: result && 'detail' in result ? result.detail : undefined });
       const synthetic = this.syntheticError(f.entry, step);
@@ -9169,7 +9223,7 @@ export class LocalVerifyService {
     if (f.entry.kind !== 'main') tellBorrowed(borrowedOutcome.outcome, borrowedOutcome.recorded);
     if (f.entry.kind === 'main' && !f.entry.peerAttempt) {
       // After completeMain: the record is written before the borrowed shadow compares anything.
-      const recorded = !f.cancelled && !isVerifierMismatch(result) && result?.kind !== 'requeue';
+      const recorded = !f.entry.mainFailureFiles && !f.cancelled && !isVerifierMismatch(result) && result?.kind !== 'requeue';
       const rr = recorded && result?.kind === 'record' ? result : null;
       this.notifyMainRunObserver('end', {
         headSha: f.entry.headSha, runToken: f.token, recorded, outcome: recorded ? (result?.kind === 'record' ? result.record.outcome : 'error') : null, cancelled: f.cancelled,
@@ -9281,6 +9335,16 @@ export class LocalVerifyService {
   /* @self-action-controller: local-verify-capacity-requeue */
   /** The automatic re-run emit: back to the front of the queue (an error re-run or a capacity requeue). */
   private retry(entry: QueueEntry): void {
+    if (entry.mainFailureFiles) {
+      const pending = this.queue.find(e => e.kind === 'main' && !e.remote);
+      if (pending) {
+        // A newer head supersedes this diagnostic. A full run always has priority.
+        if (pending.headSha === entry.headSha && pending.mainFailureFiles) {
+          pending.mainFailureFiles = [...new Set([...pending.mainFailureFiles, ...entry.mainFailureFiles])];
+        }
+        return;
+      }
+    }
     this.queue.unshift(entry);
   }
 
@@ -9934,7 +9998,7 @@ export class LocalVerifyService {
       const counted = record.failedFiles.filter((f) => !cut.has(f));
       if (counted.length > 0) this.likelyFailing.record({ pr: record.pr, files: counted, at: Date.parse(record.finishedAt) });
       const shared = this.sharedFailures.note(this.mainObs.head, { pr: record.pr, baseSha: record.baseSha, files: counted }, this.now());
-      if (shared) this.onSharedFailure(shared);
+      if (shared) this.onSharedFailure(shared, counted);
     }
     this.seams.onRecord?.(record);
     this.operatorOnResult(record);

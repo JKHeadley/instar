@@ -2,7 +2,7 @@
  * The source marker: how a statement credited to a person points at the logged
  * message it came from. Spec: docs/specs/attribution-paper-trail.md section 1.
  *
- * Sourced:   Justin: "exact words" [source: telegram 102965/123160 2026-10-08]
+ * Sourced:   Name: "exact words" [source: <channel> <conversation>/<message> <date>]
  * Unsourced: ... [source unknown]  or  ... [my inference]
  *
  * Parsing is exact and needs no model. Whether a marker is TRUE is decided later,
@@ -62,7 +62,11 @@ export function decodeSourceId(id: string): string {
   }
 }
 
-export function formatMarker(ref: SourceRef): string {
+// This public placeholder is deliberately outside the grammar for evidence.
+export const PUBLIC_SOURCE_REFERENCE = '[private source]';
+
+export function formatMarker(ref: SourceRef, audience: 'public' | 'private' = 'public'): string {
+  if (audience !== 'private') return PUBLIC_SOURCE_REFERENCE;
   return `[source: ${ref.channel} ${encodeSourceId(ref.conversation)}/${encodeSourceId(ref.message)} ${ref.date}]`;
 }
 

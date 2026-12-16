@@ -247,6 +247,8 @@ export interface VerifyRunInput {
   baseRefName: string;
   /** 'main' for a post-merge verify of `main` (pr 0, headSha == baseSha); absent for a PR. */
   kind?: 'main';
+  /** Coordinator-only failed-file diagnostic. Never produces a verification record. */
+  mainFailureFiles?: string[];
   /** The agent home; the verifier owns `<agentHome>/.worktrees/.verify/` only. */
   agentHome: string;
   /**
@@ -415,6 +417,7 @@ export type VerifyRunResult = (
     confirmedFailed?: string[];
   }
   | { kind: 'requeue'; reason: 'foreign-suite-at-start' | 'foreign-suite-wait-exceeded'; overlaps: Overlap[] }
+  | { kind: 'main-focus'; headSha: string; files: string[]; outcome: 'passed' | 'failed' | 'inconclusive' }
   | { kind: 'invalid'; errors: string[] }
 ) & {
   /** Carried from the run child to the server, which has the only DegradationReporter that reaches /health. */
@@ -808,7 +811,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
 
     // Evaluate the base while its checkout, lockfile and dependencies are still
     // outside PR command custody. Keep only the result in memory for the comparison.
-    mainMeasurement = await measureTrustedBase();
+    if (!input.mainFailureFiles) mainMeasurement = await measureTrustedBase();
 
     if (seams.fs.exists(p.runDir)) await removeWorktree(seams, p, p.runDir);
     await gitOk(['worktree', 'add', '--detach', p.runDir, mergeCommit], 'worktree-add');
@@ -842,6 +845,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       return b;
     };
     for (const [phase, list] of [['build', splitScript(scripts.build)], ['lint', splitScript(scripts.lint)]] as const) {
+      if (input.mainFailureFiles && phase === 'lint') continue;
       for (const cmd of list) {
         const r = await exec('sh', ['-c', cmd], 'build-lint', shared());
         if (r.status !== 0) {
@@ -1069,6 +1073,12 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       }
     }
     try {
+      if (input.mainFailureFiles) {
+        const files = input.mainFailureFiles;
+        const outcome = await checkMainFailures(files);
+        await cleanup(false);
+        return { kind: 'main-focus', headSha: input.headSha, files, outcome };
+      }
       const settled = await Promise.allSettled(LANES.map((lane) => runLane(lane)));
       const firstError = settled.find((s): s is PromiseRejectedResult => s.status === 'rejected');
       if (firstError) throw firstError.reason;
@@ -1091,6 +1101,52 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       if (Object.keys(observed).length > 0) {
         try { seams.fs.writeFile(p.durationsPath, JSON.stringify(mergeDurations(durations, observed))); } catch { /* @silent-fallback-ok: a missed update only makes the next plan less balanced */ }
       }
+    }
+
+    // Use the same isolated checkout, inventory, suite lock and reporter as a full run.
+    // Vitest filters by substring. Refuse ambiguous selections before executing any file.
+    async function checkMainFailures(files: string[]): Promise<'passed' | 'failed' | 'inconclusive'> {
+      if (!reporter || input.kind !== 'main' || input.pr !== 0 || input.baseSha !== input.headSha
+        || !files.length || inventory.errors.length) return 'inconclusive';
+      const wanted = new Set(files);
+      const selected = inventory.files.filter(f => wanted.has(f.path));
+      if (selected.length !== files.length) return 'inconclusive';
+      const end = seams.now() + 5 * 60_000;
+      for (const lane of LANES) {
+        const paths = selected.filter(f => f.lane === lane.name).map(f => f.path);
+        if (!paths.length) continue;
+        const filters = paths.map(f => f.toLowerCase());
+        if (inventory.byLane[lane.name].some(f => !wanted.has(f) && filters.some(q => f.toLowerCase().includes(q)))) return 'inconclusive';
+        const out = path.join(p.reportsDir, lane.name + '-focus.json');
+        const errors = out + '.errors';
+        const tmp = seams.fs.mkdtemp('lv-tmp-');
+        const tmux = seams.fs.mkdtemp('lv-tmux-');
+        tempDirs.push(tmp, tmux);
+        const left = end - seams.now();
+        if (left <= 0) return 'inconclusive';
+        const r = await exec(path.join(binDir, 'vitest'), ['run', '--config', lane.config,
+          '--allowOnly=false', '--reporter=json', '--reporter=' + reporter, '--outputFile=' + out, ...paths],
+        'main-focus-' + lane.name, budget(left), { ...runEnv, TMPDIR: tmp, TMUX_TMPDIR: tmux,
+          LOCAL_VERIFY_UNHANDLED_ERRORS_FILE: errors, AUDIT_CHANGE_KIND: 'pull_request',
+          AUDIT_CHANGE_BASE_SHA: input.baseSha, AUDIT_CHANGE_HEAD_SHA: input.headSha });
+        const raw = seams.fs.readFile(out) ?? '';
+        const report = parseVitestJson(raw, p.runDir, { checkCompletion: true });
+        if (report.files.size !== paths.length || paths.some(f => !report.files.has(f))) return 'inconclusive';
+        const counts = [...report.files.values()];
+        if (r.signal || r.aborted || readUnhandledErrors(seams.fs.readFile(errors), true) !== 0
+          || counts.some(c => !(c.passed + c.failed) || c.skipped || c.todo || c.nonAssertionFailure)) return 'inconclusive';
+        if (r.status === 1 && counts.some(c => c.failed > 0)) {
+          const summary = JSON.parse(raw);
+          const failed = counts.reduce((n, c) => n + c.failed, 0);
+          const passed = counts.reduce((n, c) => n + c.passed, 0);
+          return summary.success === false && summary.testResults.length === paths.length
+            && summary.numFailedTests === failed && summary.numPassedTests === passed
+            && summary.numPendingTests === 0 && summary.numTodoTests === 0 && summary.numTotalTests === failed + passed
+            ? 'failed' : 'inconclusive';
+        }
+        if (r.status !== 0 || !report.completeAndClean) return 'inconclusive';
+      }
+      return 'passed';
     }
 
     async function runLane(lane: (typeof LANES)[number]): Promise<LaneRunInput> {
@@ -1680,6 +1736,11 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
     if (e instanceof Requeue) {
       await cleanup(false);
       return { kind: 'requeue', reason: e.reason, overlaps };
+    }
+    if (input.mainFailureFiles) {
+      seams.log({ event: 'main-focus-inconclusive', step: e instanceof RunError ? e.step : 'setup-or-report' });
+      await cleanup(false);
+      return { kind: 'main-focus', headSha: input.headSha, files: input.mainFailureFiles, outcome: 'inconclusive' };
     }
     if (e instanceof RunFailure) {
       outcome = 'failure';

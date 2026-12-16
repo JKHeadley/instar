@@ -7822,3 +7822,110 @@ describe('main-dispatch-deferred names its cause and the consecutive count', () 
     expect(deferrals(s.svc.auditPath).map((l) => [l.headSha, l.consecutive])).toEqual([[sha('a'), 1], [sha('d'), 1]]);
   });
 });
+
+describe('failed files on green main', () => {
+  const head = sha('b');
+  const files = ['tests/unit/a.test.ts', 'tests/e2e/b.test.ts'];
+  async function ready() {
+    const s = setup({ watermark: { lastGreenHead: head } });
+    const control = s.svc as unknown as {
+      localMainBaselineAt: number;
+      onSharedFailure(shared: { kind: string; file: string; prs: number[] }, paths: string[]): void;
+      enqueueMain(head: string, why: 'rerun'): void;
+    };
+    await s.svc.boot();
+    s.svc.noteMainHead(head, false);
+    control.localMainBaselineAt = s.now();
+    const trigger = () => control.onSharedFailure({ kind: 'stale-head', file: files[0], prs: [4727] }, files);
+    return { s, control, trigger };
+  }
+
+  it.each(['passed', 'failed', 'inconclusive', 'crash', 'partial', 'wrong-head'] as const)(
+    'keeps %s diagnostic results out of main history and falls back unless proven clean', async outcome => {
+      const { s, trigger } = await ready();
+      try {
+        trigger();
+        await s.flush();
+        expect(s.spawned[0].inputAtSpawn).toMatchObject({ kind: 'main', headSha: head, mainFailureFiles: files });
+        await s.finish(0, outcome === 'crash' ? null : {
+          kind: 'main-focus', files: outcome === 'partial' ? files.slice(1) : files,
+          headSha: outcome === 'wrong-head' ? sha('c') : head,
+          outcome: outcome === 'failed' || outcome === 'inconclusive' ? outcome : 'passed',
+        });
+        await s.flush();
+        const rows = fs.readFileSync(s.svc.auditPath, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+        expect(rows).toContainEqual(expect.objectContaining({ event: 'main-focus-queued', why: 'stale-head' }));
+        expect(rows.some(r => r.event === 'main-record')).toBe(false);
+        expect(s.signals.some(x => x.key.includes('main-focus-inconclusive'))).toBe(!['passed', 'failed'].includes(outcome));
+        expect(s.spawned).toHaveLength(outcome === 'passed' ? 1 : 2);
+        if (outcome !== 'passed') {
+          expect(s.spawned[1].inputAtSpawn).toMatchObject({ kind: 'main', headSha: head });
+          expect(s.spawned[1].inputAtSpawn).not.toHaveProperty('mainFailureFiles');
+        }
+      } finally { s.svc.shutdown(); }
+    });
+
+  it.each([
+    { queued: true, due: false }, { queued: false, due: false },
+    { queued: true, due: true }, { queued: false, due: true },
+  ])('a diagnostic cannot stand in for a release parent (queued=$queued, baseline due=$due)', async ({ queued, due }) => {
+    const { s, control, trigger } = await ready();
+    const release = sha('c');
+    const state = s.svc as unknown as { verifiedMainHeads: string[]; seams: LocalVerifyServiceSeams };
+    try {
+      state.verifiedMainHeads.push(head);
+      if (queued) s.setHolders([999]);
+      trigger();
+      await s.flush();
+      if (queued) expect(s.svc.snapshot().queue[0]).toMatchObject({ mainFailureFiles: files });
+      else expect(s.spawned[0].inputAtSpawn).toMatchObject({ mainFailureFiles: files });
+      state.seams.baseHead = async () => release;
+      state.seams.commitInfo = async () => ({
+        subject: 'chore: release v1.2.3 [skip ci]', parents: [head], releaseDelta: '1'.repeat(64),
+        files: [{ filename: 'package-lock.json' }],
+      });
+      if (due) control.localMainBaselineAt -= 24 * 60 * 60_000;
+      s.svc.noteMainHead(release);
+      s.advance(10 * 60_000);
+      s.svc.noteMainHead(release);
+      await s.svc.settle();
+      expect(s.svc.mainHealth().lastGreenHead).toBe(due ? head : release);
+      if (due) {
+        const pending = s.svc.snapshot().queue;
+        expect(pending).toHaveLength(1);
+        expect(pending[0]).toMatchObject({ kind: 'main', headSha: release });
+        expect(pending[0]).not.toHaveProperty('mainFailureFiles');
+      } else if (!queued) {
+        await s.finish(0, { kind: 'main-focus', files, headSha: head, outcome: 'passed' });
+        await s.flush();
+        expect(s.svc.mainHealth().lastGreenHead).toBe(release);
+        expect(s.spawned).toHaveLength(1);
+      }
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('a capacity return cannot get ahead of an independent full rerun', async () => {
+    const { s, control, trigger } = await ready();
+    try {
+      trigger();
+      await s.flush();
+      expect(s.spawned[0].inputAtSpawn).toHaveProperty('mainFailureFiles');
+      control.enqueueMain(head, 'rerun');
+      await s.finish(0, { kind: 'requeue', reason: 'foreign-suite-at-start', overlaps: [] });
+      await s.flush();
+      expect(s.spawned[1].inputAtSpawn).not.toHaveProperty('mainFailureFiles');
+      expect(s.svc.snapshot().queue).toHaveLength(0);
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('keeps an independent full request when the diagnostic is pending', async () => {
+    const { s, control, trigger } = await ready();
+    try {
+      s.setHolders([999]);
+      trigger();
+      control.enqueueMain(head, 'rerun');
+      expect(s.svc.snapshot().queue).toHaveLength(1);
+      expect(s.svc.snapshot().queue[0]).not.toHaveProperty('mainFailureFiles');
+    } finally { s.svc.shutdown(); }
+  });
+});

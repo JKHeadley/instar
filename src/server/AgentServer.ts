@@ -587,6 +587,8 @@ export interface LiveTestRunnerWiring {
 }
 
 export class AgentServer {
+  /** stop() force-closes lingering keep-alive connections after this long; tests bound stop() by it. */
+  static readonly STOP_FORCE_CLOSE_MS = 5_000;
   private readonly graphSourceInventory=new GraphSourceInventoryBinding<import('./ConversationGraphReplicationRuntime.js').ConversationGraphReplicationRuntime,import('./ConversationGraphSourceInventoryRuntime.js').ConversationGraphSourceInventoryRuntime>();
   private app: Express;
   /** Project apps part 2: the known-address inputs for the frame/wrapper origin (project-apps-sandbox §3.6). */
@@ -11609,12 +11611,12 @@ export class AgentServer {
         resolve();
       };
 
-      // Force-close after 5 seconds if graceful close hangs (keep-alive connections)
+      // Force-close after STOP_FORCE_CLOSE_MS if graceful close hangs (keep-alive connections)
       const forceTimer = setTimeout(() => {
         console.log('[instar] Force-closing server (keep-alive timeout)');
         this.server?.closeAllConnections?.();
         done();
-      }, 5000);
+      }, AgentServer.STOP_FORCE_CLOSE_MS);
       forceTimer.unref(); // Don't prevent process exit during shutdown
 
       this.server.close(() => done());

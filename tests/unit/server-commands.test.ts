@@ -142,6 +142,16 @@ describe('session server lifecycle guard', () => {
       expect(decision.next).toContain('Ask the test-line owner for a gap');
     });
 
+    it('treats a dangling in-flight record as unknown and still refuses the restart', () => {
+      fs.mkdirSync(lvDir, { recursive: true });
+      fs.symlinkSync('missing-record.json', path.join(lvDir, 'inflight.json'), 'file');
+
+      const decision = refuse();
+      expect(decision.reject).toBe(true);
+      expect(decision.verifyRun).toBe('unknown');
+      expect(decision.next).toContain('Treat it as running');
+    });
+
     it('an agent with no local test line (no local-verify folder): sent to its operator, no test-run line', () => {
       const decision = refuse();
       expect(decision.reject).toBe(true);

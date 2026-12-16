@@ -25,6 +25,8 @@ import type { ForwardDeps, ForwardLeaseView } from '../../src/messaging/telegram
 import type { BotParameters } from '../../src/messaging/telegram-origin/types.js';
 import { fixtureOriginContentDedup } from '../helpers/originContentDedup.js';
 import { compileOriginWorker, temporaryState } from '../helpers/telegramOriginStore.js';
+import { withinLimit } from '../helpers/elapsedBound.js';
+import { OWNER_READ_ROUTE_DEADLINE_MS } from '../../src/messaging/telegram-origin/OriginOwnerRead.js';
 
 let worker: URL;
 beforeAll(async () => { worker = await compileOriginWorker(); });
@@ -162,7 +164,7 @@ describe('outcome route asks the execution owner (native-conversation-base §3b)
     }
   });
 
-  it('owner stopped, 20 distinct ids: every answer returns inside 4 s with why, and none says resend', async () => {
+  it('owner stopped, 20 distinct ids: every answer returns inside the 4 s route deadline plus the scheduling margin, with why, and none says resend', async () => {
     const h = await boot();
     h.stop('owner');
     // 20 forwarded replies whose last forward was refused (so the author must ask the owner).
@@ -175,9 +177,10 @@ describe('outcome route asks the execution owner (native-conversation-base §3b)
     }
     const started = Date.now();
     const answers = await Promise.all(ids.map(async id => { const t = Date.now(); const a = await h.outcome('author', id); return { ...a, ms: Date.now() - t }; }));
-    expect(Date.now() - started).toBeLessThan(4500);
+    // Bound = the route's real deadline plus the shared scheduling margin (tests/helpers/elapsedBound.ts).
+    expect(Date.now() - started).toBeLessThan(withinLimit(OWNER_READ_ROUTE_DEADLINE_MS));
     for (const a of answers) {
-      expect(a.ms).toBeLessThan(4500);
+      expect(a.ms).toBeLessThan(withinLimit(OWNER_READ_ROUTE_DEADLINE_MS));
       expect(a.body).toMatchObject({ outcome: 'pending', safeToResend: false, ownerAnswered: false, why: 'timeout' });
     }
   }, 30_000);

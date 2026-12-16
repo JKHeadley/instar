@@ -34,6 +34,12 @@ import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { CanonicalState } from '../../src/core/CanonicalState.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { waitDeadlineMs } from '../helpers/loadScale.js';
+import { withinLimit } from '../helpers/elapsedBound.js';
+
+// Phase 17 budgets. A hook run includes a node cold start, which a loaded test machine can delay by more than a
+// second, so each budget is bounded with the shared scheduling margin (tests/helpers/elapsedBound.ts).
+const HOOK_RUN_BUDGET_MS = 500;
+const TEN_HOOK_RUNS_BUDGET_MS = 3_000;
 
 // ── Test infrastructure ──────────────────────────────────────────────
 
@@ -1500,7 +1506,7 @@ describe('Phase 16: Bash tool_result (stdout) checking', () => {
 // ════════════════════════════════════════════════════════════════════════
 
 describe('Phase 17: Performance', () => {
-  it('PostToolUse hook completes within 500ms for normal input', () => {
+  it('PostToolUse hook completes within its 500 ms budget plus the scheduling margin for normal input', () => {
     clearRateLimit();
     const start = Date.now();
     runHook(postToolUseHook, {
@@ -1508,20 +1514,20 @@ describe('Phase 17: Performance', () => {
       tool_input: { command: "echo 'I cannot access the PostgreSQL database from this environment right now'" },
     });
     const elapsed = Date.now() - start;
-    expect(elapsed).toBeLessThan(500);
+    expect(elapsed).toBeLessThan(withinLimit(HOOK_RUN_BUDGET_MS));
   });
 
-  it('Stop hook completes within 500ms for normal input', () => {
+  it('Stop hook completes within its 500 ms budget plus the scheduling margin for normal input', () => {
     clearRateLimit();
     const start = Date.now();
     runHook(stopHook, {
       last_assistant_message: "I cannot access the PostgreSQL database from this environment and I'm not sure how to proceed with this task at all.",
     });
     const elapsed = Date.now() - start;
-    expect(elapsed).toBeLessThan(500);
+    expect(elapsed).toBeLessThan(withinLimit(HOOK_RUN_BUDGET_MS));
   });
 
-  it('clean exit (no denial) is faster than contradiction detection', () => {
+  it('clean exit (no denial) and contradiction detection each finish within the 500 ms budget plus the scheduling margin', () => {
     clearRateLimit();
     const startClean = Date.now();
     runHook(postToolUseHook, {
@@ -1539,11 +1545,11 @@ describe('Phase 17: Performance', () => {
     const denialElapsed = Date.now() - startDenial;
 
     // Both should be fast, but clean exit should be at least as fast
-    expect(cleanElapsed).toBeLessThan(500);
-    expect(denialElapsed).toBeLessThan(500);
+    expect(cleanElapsed).toBeLessThan(withinLimit(HOOK_RUN_BUDGET_MS));
+    expect(denialElapsed).toBeLessThan(withinLimit(HOOK_RUN_BUDGET_MS));
   });
 
-  it('10 consecutive hook invocations complete within 3 seconds total', () => {
+  it('10 consecutive hook invocations complete within their 3 s budget plus the scheduling margin', () => {
     const start = Date.now();
     for (let i = 0; i < 10; i++) {
       clearRateLimit();
@@ -1553,7 +1559,7 @@ describe('Phase 17: Performance', () => {
       });
     }
     const elapsed = Date.now() - start;
-    expect(elapsed).toBeLessThan(3000);
+    expect(elapsed).toBeLessThan(withinLimit(TEN_HOOK_RUNS_BUDGET_MS));
   });
 });
 

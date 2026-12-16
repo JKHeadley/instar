@@ -164,7 +164,9 @@ STATE = {'bomb': False}
 LEGACY = []   # text that keeps the old match anywhere in it
 SOURCES = []  # the command texts read, for the dd redirect check
 LIVE = []     # word lists of commands that really run
+HANDOFF_TEXTS = []  # readable, parsed texts kept in LEGACY only because they hand off (dd exception)
 REDIRS = []   # redirect targets
+REDIR_OPS = []   # (operator, target) for every redirect read; the dd exception needs the operator
 
 def base(word):
     return word.rsplit('/', 1)[-1]
@@ -184,6 +186,7 @@ def scan(s, depth, groups, start=0, closer=False, doc_ends=None):
     word = None
     quoted = False
     redir = None
+    redir_op = None
     pending = []
     bare = []
     opens = 0
@@ -198,7 +201,9 @@ def scan(s, depth, groups, start=0, closer=False, doc_ends=None):
         word = None
         if redir == '<<' or redir == '<<-': pending.append((cur, text, quoted, redir == '<<-'))
         elif redir == '<<<': cur['d'].append((text, True))
-        elif redir is not None: cur['r'].append(text)
+        elif redir is not None:
+            cur['r'].append(text)
+            REDIR_OPS.append((redir_op, text))
         else: cur['w'].append(text)
         redir = None
         quoted = False
@@ -325,6 +330,7 @@ def scan(s, depth, groups, start=0, closer=False, doc_ends=None):
                 flush_word()
                 if redir is not None: raise ValueError('double redirect')
                 redir = '>'
+                redir_op = '&>>' if s[i + 2:i + 3] == '>' else '&>'
                 i += 3 if s[i + 2:i + 3] == '>' else 2
                 continue
             bare.append(c)
@@ -376,6 +382,7 @@ def scan(s, depth, groups, start=0, closer=False, doc_ends=None):
                 i += 2
             else:
                 redir = c
+                redir_op = c + s[i + 1:i + 2] if s[i + 1:i + 2] in ('>', '|', '&') else c
                 i += 1
                 if s[i:i + 1] in ('>', '|', '&'): i += 1
             continue
@@ -548,9 +555,62 @@ def hands_off(text):
 
 DEV_WRITE = re.compile(r'(?:>|\btee\s+(?:-\S+\s+)*)\s*/+dev/(?!(?:null|zero|stdout|stderr|tty|u?random|fd/[0-9]+)\b)')
 
+# The dd rule only: a dd that reads into /dev/null under a known pass-through wrapper is not refused just
+# because the wrapper word hands the text off. Everything must hold, or the refusal stays:
+#  - every LEGACY text is a readable, fully parsed text kept there only because it hands off: no parse
+#    failure, no unreadable input, no opaque text handed to another program (an sh -c body is parsed into
+#    real commands; if it cannot be, LEGACY grows and this is off);
+#  - with the known wrappers removed (perl -e 'alarm N; exec @ARGV', sh|bash|zsh -c, env, nohup), no text
+#    hands off any more, so python -c, eval, xargs, a variable in command position and the like keep it;
+#  - every redirect that opens a file for writing (>, >>, >|, &>, &>>, <>, >& or <& to a name) targets
+#    exactly /dev/null: the shell creates or truncates it before dd starts. Only a plain input (<) and
+#    a duplication onto descriptor 0, 1, 2 or a close (-) open no file;
+#  - EVERY parsed command that holds a dd word runs that dd itself, after nothing but those wrappers
+#    (and timeout N, nice), with no second dd, at least one of= and every of= exactly /dev/null;
+#  - those parsed dd commands are at least as many as the texts' matches of the rule.
+WRAPPER_TEXT = re.compile(r'(?:^|(?<=[\s;&|(]))(?:perl -e ' + chr(39) + r'alarm [0-9]+; exec @ARGV' + chr(39) + r'|(?:sh|bash|zsh) -c|env|nohup)(?=\s)')
+ALARM_SCRIPT = re.compile(r'alarm [0-9]+; exec @ARGV$')
+
+def dd_wrapped_by(prefix):
+    i = 0
+    while i < len(prefix):
+        w = prefix[i]
+        if w == 'perl' and prefix[i + 1:i + 2] == ['-e'] and i + 2 < len(prefix) and ALARM_SCRIPT.match(prefix[i + 2]): i += 3
+        elif w == 'timeout' and i + 1 < len(prefix) and re.match(r'[0-9]+(?:\.[0-9]+)?[smhd]?$', prefix[i + 1]): i += 2
+        elif w == 'env':
+            i += 1
+            while i < len(prefix) and re.match(r'[A-Za-z_][A-Za-z0-9_]*=[^$' + TICK + r']*$', prefix[i]): i += 1
+        elif w in ('nohup', 'nice'): i += 1
+        else: return False
+    return True
+
+def dd_null_read_under_alarm(plain):
+    if not HANDOFF_TEXTS or len(LEGACY) != len(HANDOFF_TEXTS): return False
+    for text in HANDOFF_TEXTS:
+        if hands_off(WRAPPER_TEXT.sub(' ', text)): return False
+    for op, target in REDIR_OPS:
+        if op == '<': continue
+        if op in ('>&', '<&') and target in ('0', '1', '2', '-'): continue
+        if target != '/dev/null': return False
+    runs = 0
+    for words in LIVE:
+        found = [i for i, w in enumerate(words) if base(w).lower() == 'dd']
+        if not found: continue
+        k = found[0]
+        if len(found) > 1 or words[k] != 'dd' or not dd_wrapped_by(words[:k]): return False
+        # A value the scanner cannot resolve ($X, "$@", $(...), even if=$f) can expand into another of=
+        # or extra words, and quoted and unquoted forms read the same here, so any one keeps the refusal.
+        if any(UNKNOWN in w for w in words): return False
+        sinks = [a[3:] for a in words[k + 1:] if a.lower().startswith('of=')]
+        if not sinks or any(value != '/dev/null' for value in sinks): return False
+        runs += 1
+    matches = sum(len(plain.findall(text)) for text in HANDOFF_TEXTS)
+    return runs >= 1 and runs >= matches
+
 def is_real(rule):
     plain = re.compile(re.escape(rule) if rule == BOMB_RULE else rule, re.I)
-    if any(plain.search(text) for text in LEGACY): return True
+    if any(plain.search(text) for text in LEGACY):
+        if rule != DD_RULE or not dd_null_read_under_alarm(plain): return True
     if rule == BOMB_RULE: return STATE['bomb']
     if rule == DEVICE_RULE: return any(t.startswith('/dev/sda') for t in REDIRS)
     if rule in RM_RULES: return any(rm_hits(words, RM_RULES[rule]) for words in LIVE)
@@ -594,6 +654,7 @@ try:
             if re.fullmatch(r'rm -rf(?:[ \t]+/[-A-Za-z0-9_./+]+)+', tail) and '..' not in re.split(r'[/ \t]', tail):
                 text = text[:doc_ends[-1]]
             LEGACY.append(text)
+            if readable and hands_off(text): HANDOFF_TEXTS.append(text)
     for rule in rules:
         if is_real(rule):
             print(rule)

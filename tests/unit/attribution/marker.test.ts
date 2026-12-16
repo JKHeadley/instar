@@ -46,7 +46,9 @@ describe('ids', () => {
   it('round-trips an id holding characters outside the grammar', () => {
     const id = 'thread/with space+é';
     const ref = { channel: 'whatsapp' as const, conversation: id, message: 'm1', date: '2026-01-01' };
-    expect(parseMarkers(formatMarker(ref)).markers[0].ref.conversation).toBe(id);
+    expect(formatMarker(ref)).toBe('[private source]');
+    expect(parseMarkers(formatMarker(ref)).markers).toHaveLength(0);
+    expect(parseMarkers(formatMarker(ref, 'private')).markers[0].ref.conversation).toBe(id);
   });
 
   it('keeps plain ids readable', () => {

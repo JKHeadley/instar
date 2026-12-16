@@ -68,7 +68,7 @@ export async function findLocal(deps: LocalFindDeps, options: FindOptions): Prom
       authorship: channel === 'telegram' ? deps.readers.authorshipOf(row) : undefined,
     });
     if (!eligibility.eligible) return;
-    candidates.push({ ref, text: row.text.slice(0, 600), marker: formatMarker(ref), strength: eligibility.strength, machine: deps.machine });
+    candidates.push({ ref, text: row.text.slice(0, 600), marker: formatMarker(ref, 'private'), strength: eligibility.strength, machine: deps.machine });
   };
 
   const memory = deps.topicMemory?.();

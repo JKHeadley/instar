@@ -25,7 +25,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const [slug, ...ids] = process.argv.slice(2);
-if (!slug || ids.length === 0) {
+if (!/^[a-z0-9][a-z0-9_-]*$/i.test(slug ?? '') || !ids.length || ids.some(id => !/^CMT-[0-9]+$/.test(id))) {
   console.error('Usage: node scripts/refresh-carrier-ledger.mjs <slug> CMT-#### [CMT-#### …]');
   process.exit(1);
 }
@@ -49,12 +49,13 @@ for (const id of ids) {
   }
   const body = await res.json();
   const c = body.commitment ?? body;
-  out.carriers[id] = {
-    status: c.status ?? null,
-    owner: c.owner ?? null,
-    blockedOn: c.blockedOn ?? null,
-    excerpt: String(c.agentResponse ?? '').slice(0, 400),
-  };
+  // The public lint needs existence alone. All free text stays in the registry.
+  if (!c || typeof c !== 'object' || c.id !== id) {
+    console.error(`  ${id}: unexpected commitment response`);
+    missing++;
+    continue;
+  }
+  out.carriers[id] = { verified: true };
 }
 
 const dir = 'docs/specs/carriers';

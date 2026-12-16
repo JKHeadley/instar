@@ -61,9 +61,8 @@ export function readLocalVerifyRunState(stateDir: string): LocalVerifyRunState {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return 'unknown';
     try {
-      // The record is absent. That means "idle" only where the folder it lives in can be listed.
-      fs.readdirSync(dir);
-      return 'idle';
+      // ENOENT also covers a dangling link. Only a missing directory entry means idle.
+      return fs.readdirSync(dir).includes('inflight.json') ? 'unknown' : 'idle';
     } catch {
       // @silent-fallback-ok: no readable state folder is reported as unknown, never as idle.
       return 'unknown';
