@@ -671,3 +671,53 @@ describe('the proof', () => {
     expect(() => issueOperatorProofFromConsumedReceipt({ proposalHash: HASH, receiptRef: 'x', acceptanceRef: 'y', principal: 'owner', kind: 'pin' as never })).toThrow();
   });
 });
+
+describe('a phone the approver-mark migration kept may take the first acceptance (kept-approver)', () => {
+  const input = (d: DeviceSnapshot, keyPolicy = 'userPresence') => ({ deviceId: d.deviceId, keyFingerprint: d.keyFingerprint!, presenceKeyHash: d.presenceKeyHash!, keyPolicy, disclosureHash: H('d') });
+
+  it('a kept phone that was paired remotely records the first acceptance, and propose then reaches it as accepted', async () => {
+    const svc = mkService(mkStore());
+    const kept = devices.add('kphone', { keptApprover: true });
+    // Before: no device accepted, and the set-up words point the kept phone at turning approvals on.
+    expect((await svc.approvalDelivery()).state).toBe('setup');
+    expect((await svc.approvalDelivery()).message).toContain('turn on approvals');
+    expect(await svc.recordDeviceAcceptance(input(kept))).toMatchObject({ status: 'recorded', via: 'kept-approver' });
+    expect((await svc.approvalDelivery()).state).toBe('accepted');
+    expect(await svc.propose(change)).toMatchObject({ status: 'sent', via: 'device' });
+  });
+
+  it('a phone that was not kept, and a kept phone now revoked, are still refused', async () => {
+    const svc = mkService(mkStore());
+    const remote = devices.add('rphone');
+    expect(await svc.recordDeviceAcceptance(input(remote))).toMatchObject({ status: 'refused', reason: 'approval-needed' });
+    const revoked = devices.add('xphone', { keptApprover: true, active: false });
+    expect(await svc.recordDeviceAcceptance(input(revoked))).toMatchObject({ status: 'refused', reason: 'device-not-active' });
+    expect(await svc.sweepDeviceAcceptances()).toHaveLength(0);
+  });
+
+  it('a kept computer is not eligible: the kept path is for phones only', async () => {
+    const svc = mkService(mkStore());
+    const mac = devices.add('kmac', { deviceKind: 'computer', keptApprover: true });
+    expect(await svc.recordDeviceAcceptance(input(mac, 'biometryCurrentSet'))).toMatchObject({ status: 'refused', reason: 'approval-needed' });
+  });
+
+  it('only the first acceptance: while any acceptance is current a kept phone needs an approval from that device (the second path is unchanged)', async () => {
+    const svc = mkService(mkStore());
+    await acceptMac(svc);
+    const kept = devices.add('kphone', { keptApprover: true });
+    expect(await svc.recordDeviceAcceptance(input(kept))).toMatchObject({ status: 'refused', reason: 'approval-needed' });
+    expect(await svc.withdrawDeviceAcceptance(null)).toBe(1);
+    expect(await svc.recordDeviceAcceptance(input(kept))).toMatchObject({ status: 'recorded', via: 'kept-approver' });
+  });
+
+  it('two kept phones accepting at once: exactly one takes the first acceptance', async () => {
+    const store = mkStore();
+    const a = mkService(store);
+    const b = mkService(store);
+    const p1 = devices.add('aphone', { keptApprover: true });
+    const p2 = devices.add('bphone', { keptApprover: true });
+    const [r1, r2] = await Promise.all([a.recordDeviceAcceptance(input(p1)), b.recordDeviceAcceptance(input(p2))]);
+    expect([r1.status, r2.status].filter((s) => s === 'recorded')).toHaveLength(1);
+    expect(await a.sweepDeviceAcceptances()).toHaveLength(1);
+  });
+});

@@ -1,0 +1,25 @@
+{
+  "ts": "2026-12-06T22:35:27.960Z",
+  "slug": "unknown",
+  "headCommit": "b84595991cc6710522aa50de3ce475f2ece5d33a",
+  "suggestedTier": 1,
+  "declaredTier": null,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 27,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/trustJourney/AccountPathService.ts",
+      "src/core/trustJourney/TrustJourneyStore.ts",
+      "src/server/mobileTrustApproval.ts"
+    ],
+    "addedLines": 19,
+    "deletedLines": 8
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass"
+}
