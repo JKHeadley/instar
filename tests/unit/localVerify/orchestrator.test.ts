@@ -270,6 +270,13 @@ function fake(o: FakeOpts = {}) {
         // vitest's real rule: a file runs when any filter is a case-insensitive substring of its path.
         const mine = (o.laneFiles?.[lane] ? Object.keys(o.laneFiles[lane]!) : [TEST_FILES.find((f) => f.includes(`/${lane}/`))!]).filter((f) => positional.some((q) => f.toLowerCase().includes(q.toLowerCase())));
         files.set(out, mine.length ? vitestReportMany(Object.fromEntries(mine.map((f) => [f, o.laneFiles?.[lane]?.[f] ?? o.laneStatuses?.[lane] ?? ['passed']]))) : JSON.stringify({ testResults: [] }));
+        if (out.endsWith('-focus.json')) {
+          const doc = JSON.parse(files.get(out)!);
+          const statuses = mine.flatMap(file => o.laneFiles?.[lane]?.[file] ?? o.laneStatuses?.[lane] ?? ['passed']);
+          files.set(out, JSON.stringify({ ...doc, success: statuses.every(x => x === 'passed'),
+            numFailedTestSuites: statuses.includes('failed') ? 1 : 0, numPendingTestSuites: 0, numFailedTests: statuses.filter(x => x === 'failed').length,
+            numPassedTests: statuses.filter(x => x === 'passed').length, numPendingTests: 0, numTodoTests: 0, numTotalTests: statuses.length }));
+        }
         return r(mine.some((f) => (o.laneFiles?.[lane]?.[f] ?? o.laneStatuses?.[lane] ?? []).includes('failed')) ? 1 : 0);
       }
       if (positional.length > 0) {
@@ -3284,5 +3291,36 @@ describe('runVerify: the switched-off step respects the run (second pass, findin
     expect(f.gitCalls.filter(({ args }) => args[0] === 'worktree' && args[1] === 'add' && args[4] === BASE)).toHaveLength(1);
     expect(f.execCalls.filter((c) => c.command === 'npm')).toHaveLength(2); // main's install and the run's, once
     expect(f.execCalls.filter((c) => c.command === process.execPath)).toHaveLength(2); // main twice, without evaluating the head
+  });
+});
+
+describe('main failed-file diagnostic', () => {
+  const files = [TEST_FILES[0], TEST_FILES[2]];
+  const selected = (paths = files) => input({ pr: 0, kind: 'main', baseSha: HEAD, mainFailureFiles: paths });
+  it('runs only the named files with their lane configs and produces no full record', async () => {
+    const f = fake();
+    const result = await runVerify(selected(), f.seams);
+    expect(f.shardLists).toEqual([{ lane: 'unit', files: [files[0]] }, { lane: 'e2e', files: [files[1]] }]);
+    expect(result).toMatchObject({ kind: 'main-focus', outcome: 'passed', files, headSha: HEAD });
+    expect(result).not.toHaveProperty('record');
+  });
+  it('recognizes a reproduced failure', async () => {
+    const f = fake({ laneStatuses: { e2e: ['failed'] } });
+    expect(await runVerify(selected(), f.seams)).toMatchObject({ kind: 'main-focus', outcome: 'failed' });
+  });
+  it('requires the reporter sidecar even when a test failed', async () => {
+    const f = fake({ laneStatuses: { e2e: ['failed'] } });
+    const read = f.seams.fs.readFile;
+    f.seams.fs.readFile = name => name.endsWith('e2e-focus.json.errors') ? null : read(name);
+    expect(await runVerify(selected(), f.seams)).toMatchObject({ kind: 'main-focus', outcome: 'inconclusive' });
+  });
+  it('rejects absent, skipped, unhandled and incomplete evidence', async () => {
+    for (const [opts, paths] of [
+      [{}, ['tests/unit/missing.test.ts']], [{ laneStatuses: { unit: ['skipped'] } }, files],
+      [{ unhandled: { unit: 1 } }, files], [{ npmCiStatus: 1 }, files],
+      [{ laneFiles: { unit: { 'tests/unit/other.test.ts': ['passed'] } } }, files],
+    ] as [FakeOpts, string[]][]) {
+      expect(await runVerify(selected(paths), fake(opts).seams)).toMatchObject({ kind: 'main-focus', outcome: 'inconclusive' });
+    }
   });
 });

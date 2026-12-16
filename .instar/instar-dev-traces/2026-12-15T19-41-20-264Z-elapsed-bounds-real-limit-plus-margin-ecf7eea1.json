@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "slug": "elapsed-bounds-real-limit-plus-margin",
+  "sessionId": "067c6a61-1a77-4a18-9e9d-0a670cbd9c08",
+  "timestamp": "2026-12-15T19:41:20.264Z",
+  "artifactPath": "upgrades/side-effects/elapsed-bounds-real-limit-plus-margin.md",
+  "artifactSha256": "48559bef2bfec6b7a2d3f2bc15f9944bad6e90e16b6aa65487ea4343bc694121",
+  "coveredFiles": [
+    "src/server/AgentServer.ts",
+    "src/server/DesktopMeshBroker.ts",
+    "tests/e2e/claim-intercept-lifecycle.test.ts",
+    "tests/e2e/telegram-origin-owner-read-alive.test.ts",
+    "tests/helpers/dangerousCommandGuardAnchorCases.ts",
+    "tests/helpers/elapsedBound.ts",
+    "tests/integration/telegram-origin-outcome-owner.test.ts",
+    "tests/unit/desktop-mesh-broker.test.ts",
+    "tests/unit/server-graceful-stop.test.ts",
+    "upgrades/side-effects/elapsed-bounds-real-limit-plus-margin.eli16.md",
+    "upgrades/side-effects/elapsed-bounds-real-limit-plus-margin.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "test bounds rewritten as their real limit plus one shared margin; two product constants named with unchanged values",
+  "eli16Path": "upgrades/side-effects/elapsed-bounds-real-limit-plus-margin.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/elapsed-bounds-real-limit-plus-margin.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

@@ -15,6 +15,7 @@ import { AgentServer } from '../../src/server/AgentServer.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { SessionManager } from '../../src/core/SessionManager.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { withinLimit } from '../helpers/elapsedBound.js';
 
 describe('AgentServer — graceful shutdown', () => {
   let tmpDir: string;
@@ -76,7 +77,7 @@ describe('AgentServer — graceful shutdown', () => {
     await expect(server.stop()).resolves.toBeUndefined();
   });
 
-  it('stop() resolves within timeout even with keep-alive', async () => {
+  it('stop() resolves within its force-close timer plus the scheduling margin even with keep-alive', async () => {
     const server = createServer();
     await server.start();
 
@@ -96,11 +97,11 @@ describe('AgentServer — graceful shutdown', () => {
       req.end();
     });
 
-    // stop() should resolve within 6 seconds (5s force timeout + buffer)
+    // stop() resolves by its force-close timer at the latest, plus the shared scheduling margin.
     const start = Date.now();
     await server.stop();
     const elapsed = Date.now() - start;
-    expect(elapsed).toBeLessThan(6000);
+    expect(elapsed).toBeLessThan(withinLimit(AgentServer.STOP_FORCE_CLOSE_MS));
 
     agent.destroy();
   });

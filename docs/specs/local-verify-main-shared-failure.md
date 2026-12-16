@@ -14,6 +14,10 @@ related-work-review-sha256: 48cf97f05872039d65fe98ddeda459cad2cfb11f98ae99c76823
 
 # Main gone red without a merge raises an alert
 
+## Focused checks on a verified head (December 15)
+
+The trigger rules below still apply. For a healthy, already verified current head with a current independent baseline, the coordinator first checks the final failed files on that head in its local suite slot. The journal records main-focus-queued with stale-head or shared and then main-focus-result. An exact clean result ends the diagnostic without changing main health, refreshing any baseline or clearing the change’s failure. A reproduced failure queues a full verification. Inconclusive evidence also queues full verification and raises an alert. Independent full checks take precedence and a change of head discards the old file selection.
+
 ## Problem
 
 The test line judges `main` only by a verify of `main` itself. That verify runs when main's head

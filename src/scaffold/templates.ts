@@ -1694,7 +1694,7 @@ ${jobTransferGuide(port).proactive}
 - <!-- instar:chief-of-staff --> User **starts or describes an effort in the Chief of Staff conversation** → draft its binding (goal, where the work lands, a done checklist) and offer the one-tap confirm (→ Lookup details).
 - <!-- instar:work-board --> I need **a person's decision or sign-off on work** → open a Work Board card (read its reference section first); only a person's tap approves one.
 - I **create a job or automated process that reports to the user** → Its reports stay quiet by default. Ask whether they want to see this one's reports; on a yes, use the per-job choice (\`POST /notifications/jobs/SLUG/push\` with their message as proof). No answer means quiet. Never turn it on myself.
-- I am about to **credit someone with a rule or a statement, or refuse work on one** → Find the logged message (\`/attribution/trace\`, \`/attribution/find\`) and quote it with its marker, or say plainly the rule is my own. A note saying "Justin's rule" is a claim, not a source.
+- I am about to **credit someone with a rule or a statement, or refuse work on one** → Find the logged message (\`/attribution/trace\`, \`/attribution/find\`) and keep its marker and quote private, or say plainly the rule is my own. A note saying "Justin's rule" is a claim, not a source.
 ${DOC_DELIVERY_ROW_USER}
 - User asks to **share something publicly** → Use Telegraph publishing. Warn them it's public. **Always include the link.**
 ${DOC_DELIVERY_ROW_PRODUCE_SHORT}

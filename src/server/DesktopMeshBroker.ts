@@ -11,7 +11,7 @@ import { peerKeyOrEmpty } from './machineAuth.js';
 export const DESKTOP_REPLAY_REFUSED = 'Remote desktop request was refused by the target\'s replay check: it did not accept the request\'s number, time or one-time value (for example because requests arrived out of order). Try again.';
 
 /** Longest the replay sniff may wait for a 403 body before keeping the generic text. */
-const REPLAY_SNIFF_MS = 1_000;
+export const REPLAY_SNIFF_MS = 1_000;
 /** Most bytes the replay sniff keeps; a longer body is not the receiver's short answer. */
 const REPLAY_SNIFF_BYTES = 1_024;
 /** Most reads the sniff makes, so a stream of empty chunks cannot spin it. */

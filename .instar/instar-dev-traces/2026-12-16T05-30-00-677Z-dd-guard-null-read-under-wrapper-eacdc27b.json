@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "dd-guard-null-read-under-wrapper",
+  "sessionId": "6b6d82a4-b033-4b36-b22f-36c9dba18db4",
+  "timestamp": "2026-12-16T05:30:00.677Z",
+  "artifactPath": "upgrades/side-effects/dd-guard-null-read-under-wrapper.md",
+  "artifactSha256": "9b88c282bdf64bd9d9e0dd815ecd9a8dc141021c582d71c34be15058c611f098",
+  "coveredFiles": [
+    "src/core/dangerousCommandAnchor.ts",
+    "src/templates/hooks/dangerous-command-guard.sh",
+    "tests/helpers/dangerousCommandGuardAnchorCases.ts",
+    "upgrades/side-effects/dd-guard-null-read-under-wrapper.eli16.md",
+    "upgrades/side-effects/dd-guard-null-read-under-wrapper.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One narrow exception inside the guard's dd-rule hand-off fallback, proven from the parse; no new authority, all other rules unchanged",
+  "eli16Path": "upgrades/side-effects/dd-guard-null-read-under-wrapper.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/dd-guard-null-read-under-wrapper.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

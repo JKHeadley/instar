@@ -285,7 +285,7 @@ describe('first parts lifecycle (production wiring)', () => {
     const peerContext = { ...ctx(peerStateDir, peer), coordinator: { holdsLease: () => false, getSyncStatus: () => ({ leaseHolder: 'm_coord', leaseEpoch: 7 }) } } as never;
     const server = http.createServer(serve(peerContext));
     servers.push(server);
-    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     const peerUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     // No peer is offered work until the list has something in it.
     let peers: unknown[] = [];
@@ -326,4 +326,44 @@ describe('first parts lifecycle (production wiring)', () => {
     coordinator.shutdown();
     peer.shutdown();
   });
+});
+
+it('a production-built verifier escalates a reproduced failure to one full main run', async () => {
+  const { home, stateDir } = sourceCheckout();
+  const head = sha('b');
+  const dir = path.join(stateDir, 'state', 'local-verify');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'main-health.json'), JSON.stringify({
+    v: 1, machineId: 'm_e2e', state: 'healthy', redHead: null, lastGreenHead: head, reason: 'green', updatedAt: new Date().toISOString(),
+  }));
+  const svc = buildLocalVerifyService({
+    config: { enabled: true, operatorGhLogin: 'JKHeadley' }, expectedGhLogin: 'EchoOfDawn',
+    repo: 'JKHeadley/instar', repoPath: home, stateDir, agentHome: home, machineId: 'm_e2e', mainEntry: DIST_ENTRY,
+  }).service!;
+  const { runs, seams } = fakeRuns(svc, { 3: sha('a') }, 9400);
+  // The dispatch read closes over branchHead independently of the baseHead seam.
+  let dispatchReads = 0;
+  seams.readMainForDispatch = async () => { dispatchReads++; return head; };
+  try {
+    await svc.boot();
+    const control = svc as unknown as { localMainBaselineAt: number; sharedFailures: { noteHead(head: string, now: number): void } };
+    control.localMainBaselineAt = Date.now();
+    control.sharedFailures.noteHead(head, Date.now() - 3 * 3600_000);
+    svc.noteMainHead(head, false);
+    expect((await svc.request(3, { explicit: true })).ok).toBe(true);
+    await until(() => runs.length === 1);
+    fs.writeFileSync(runs[0].resultPath, JSON.stringify({ kind: 'record', record: failedRecordFor(runs[0].input, [F1]), reasons: [], overlaps: [], keptWorktree: null }));
+    runs[0].end({ status: 0, signal: null });
+    await until(() => runs.length === 2);
+    expect(runs).toHaveLength(2);
+    expect(dispatchReads).toBe(1);
+    expect(runs[1].input).toMatchObject({ kind: 'main', headSha: head, mainFailureFiles: [F1] });
+    fs.writeFileSync(runs[1].resultPath, JSON.stringify({ kind: 'main-focus', outcome: 'failed', headSha: head, files: [F1] }));
+    runs[1].end({ status: 0, signal: null });
+    await until(() => runs.length === 3);
+    expect(runs).toHaveLength(3);
+    expect(dispatchReads).toBe(2);
+    expect(runs[2].input).toMatchObject({ kind: 'main', headSha: head });
+    expect(runs[2].input).not.toHaveProperty('mainFailureFiles');
+  } finally { svc.shutdown(); }
 });

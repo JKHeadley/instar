@@ -77,6 +77,19 @@ describe('attribution migration parity', () => {
     expect(text).not.toContain('${port}');
   });
 
+  it('replaces the old shipped citation instruction once and keeps personal notes', () => {
+    const file = path.join(project, 'CLAUDE.md');
+    const old = "- **Sourced:** the person's exact words in quotes, then a marker on the same line: example channels are telegram, slack, imessage, whatsapp, app, threadline.";
+    fs.writeFileSync(file, ['## Attribution paper trail', old, 'My own note'].join('\n'));
+    const m = migrator() as unknown as { migrateClaudeMd(r: MigrationResult): void };
+    m.migrateClaudeMd(empty());
+    m.migrateClaudeMd(empty());
+    const text = fs.readFileSync(file, 'utf8');
+    expect(text.match(/\[private source\]/g)).toHaveLength(1);
+    expect(text).not.toContain(old);
+    expect(text).toContain('My own note');
+  });
+
   it('migrateConfig adds record mode and never turns it on or to enforce', () => {
     const cfg: Record<string, unknown> = {};
     applyDefaults(cfg, getMigrationDefaults('standalone'));
@@ -96,6 +109,8 @@ describe('attribution migration parity', () => {
   it('the template teaches the capability, the registry row and the trigger', () => {
     const text = generateClaudeMd('p', 'a', 4042, false);
     expect(text).toContain('## Attribution paper trail');
+    expect(text).toContain('[private source]');
+    expect(text).not.toMatch(/\[source: telegram \d+\/\d+/);
     expect(text).toContain('/attribution/trace?q=WORDS');
     expect(text).toContain('credit someone with a rule or a statement');
     expect(text).not.toContain('localhost:${port}/attribution');

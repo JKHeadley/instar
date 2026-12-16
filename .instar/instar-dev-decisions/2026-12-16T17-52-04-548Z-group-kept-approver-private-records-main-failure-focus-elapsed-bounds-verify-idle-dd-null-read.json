@@ -1,0 +1,206 @@
+{
+  "ts": "2026-12-16T17:52:04.548Z",
+  "slug": "group-kept-approver-private-records-main-failure-focus-elapsed-bounds-verify-idle-dd-null-read",
+  "headCommit": "8e38d2a7f1f9656f070e846fee7170ec9acdb8f9",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": false,
+  "files": 17,
+  "loc": 405,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      ".husky/pre-commit",
+      "scripts/check-private-view-links.mjs",
+      "scripts/refresh-carrier-ledger.mjs",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/SessionServerGuard.ts",
+      "src/core/attribution/findSources.ts",
+      "src/core/attribution/marker.ts",
+      "src/core/dangerousCommandAnchor.ts",
+      "src/core/trustJourney/AccountPathService.ts",
+      "src/core/trustJourney/TrustJourneyStore.ts",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/orchestrator.ts",
+      "src/scaffold/templates.ts",
+      "src/server/AgentServer.ts",
+      "src/server/DesktopMeshBroker.ts",
+      "src/server/mobileTrustApproval.ts",
+      "src/templates/hooks/dangerous-command-guard.sh"
+    ],
+    "addedLines": 356,
+    "deletedLines": 49
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no unbounded loop: acceptance runs once per device tap, the privacy filter once per write, the failed-files check once per failing change, the tests once per run, the restart advice once per refusal, and the guard once per reviewed command."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Six reviewed corrections, each retaining its own record and review.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-16T17-49-28-000Z-group-kept-approver-private-records-main-failure-focus-elapsed-bounds-verify-idle-dd-null-read-deb545cf.json",
+      "hash": "131192ec2e9b16d6ec8ead0d3330651ebd5255b6",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-kept-approver-private-records-main-failure-focus-elapsed-bounds-verify-idle-dd-null-read.md",
+      "hash": "63f2878aba6290cceb3fad4215f442382661f239",
+      "stagedHash": "63f2878aba6290cceb3fad4215f442382661f239"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 296
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 418
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 993
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": ".husky/pre-commit",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "aeac1615b1a1f65529a37d813ab30de407750eb8",
+        "stagedBlob": "a580178a29c1468ea7216897824b4c9c1ad79316"
+      },
+      {
+        "path": "scripts/check-private-view-links.mjs",
+        "added": 27,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "4af8dc190b146f016ec63fbd01d20ae675b8d8bf"
+      },
+      {
+        "path": "scripts/refresh-carrier-ledger.mjs",
+        "added": 8,
+        "deleted": 7,
+        "baseBlob": "7b912eb26781e5e8939ec6dcbb1d7fe8a8e3e8d2",
+        "stagedBlob": "624b690a815dbea7ac7137e310ab93030eecd5ca"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 14,
+        "deleted": 1,
+        "baseBlob": "083faa344a44075531d7664a2d21d2d97b6773a6",
+        "stagedBlob": "8037652955bc8a821d11857835fa00a42cb30e15"
+      },
+      {
+        "path": "src/core/SessionServerGuard.ts",
+        "added": 2,
+        "deleted": 3,
+        "baseBlob": "8b203d3087011c58069db87205441f792116df38",
+        "stagedBlob": "81c946f562a4d55c7d16141a20b2d0eeeab5068e"
+      },
+      {
+        "path": "src/core/attribution/findSources.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "66f57f5fbf13a6156200aeb05488870c4f32bbb3",
+        "stagedBlob": "901e76cb3738c015a4ee3aabef214273b2185171"
+      },
+      {
+        "path": "src/core/attribution/marker.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "459ba228713cdac8afd45a061a004cd2cb7c8a41",
+        "stagedBlob": "63d3fbfe8393f04f50d051c5daf0894ae8f92291"
+      },
+      {
+        "path": "src/core/dangerousCommandAnchor.ts",
+        "added": 63,
+        "deleted": 2,
+        "baseBlob": "846ed5edc56e34fa9cb3c3e8868e6c9cbfe5adb7",
+        "stagedBlob": "b590ed7723652f2ae8ee28f547a11125f492727a"
+      },
+      {
+        "path": "src/core/trustJourney/AccountPathService.ts",
+        "added": 11,
+        "deleted": 5,
+        "baseBlob": "2cc6ecf515576ae2152c65c84274fef005ba79a9",
+        "stagedBlob": "f0a62fc09fecda05b127998d92b299dbf765baf4"
+      },
+      {
+        "path": "src/core/trustJourney/TrustJourneyStore.ts",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "bf3e3d105935dc870deae7c3b445426b07b3316a",
+        "stagedBlob": "91eb766a9af31dc2a4488f80bc38e78d2ba68b84"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 81,
+        "deleted": 17,
+        "baseBlob": "9c385a141804a7c010d00d1ebafafdaa8b224244",
+        "stagedBlob": "a7637b94b126befd4848b7cdf1c5710224f68aaf"
+      },
+      {
+        "path": "src/localVerify/orchestrator.ts",
+        "added": 62,
+        "deleted": 1,
+        "baseBlob": "8e93e9fd9a561e9e84a5e1d7f26eb39ab5f31677",
+        "stagedBlob": "a8e3418f80df6e1e43e3b675bef929fd50d609d6"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "b6436520390583a0b8a0e6b79461c861fbfc4ed2",
+        "stagedBlob": "4e0e56da7da372c59459d74d4c94b95e1365856c"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "63a61a9dfe5be7ef95e14b6d01e6838b236057c1",
+        "stagedBlob": "c8494850884f1674c466e67933e1dd8d4eb38a13"
+      },
+      {
+        "path": "src/server/DesktopMeshBroker.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "cb4ead920661e4362a081037647d3d5ccc8cf6a1",
+        "stagedBlob": "3fbec2c42af7b15b799a47626eca008b8e3d0cfb"
+      },
+      {
+        "path": "src/server/mobileTrustApproval.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "63659de5452fd0cf4ed96ceca2c5e1f9c80df9c7",
+        "stagedBlob": "53325a1a86b7d40820b73326d3c2fdc64fbf6009"
+      },
+      {
+        "path": "src/templates/hooks/dangerous-command-guard.sh",
+        "added": 63,
+        "deleted": 2,
+        "baseBlob": "a041bc3a2a234066871835105cb130a0f79afd6b",
+        "stagedBlob": "32e83ef7f3e802693f514122959016512df73442"
+      }
+    ]
+  }
+}

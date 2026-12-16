@@ -18,6 +18,9 @@ import { refreshHooksAndSettings } from '../../src/commands/init.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { DANGEROUS_COMMAND_ANCHOR_CHECK } from '../../src/core/dangerousCommandAnchor.js';
 
+/** The FIFO case kills a hung guard here; a guard that returns before it did not hang. */
+const FIFO_HANG_KILL_MS = 10_000;
+
 export type Writer = 'init' | 'updated' | 'template';
 export const WRITERS: Writer[] = ['init', 'updated', 'template'];
 
@@ -152,6 +155,45 @@ export const ALWAYS_REFUSED: string[] = [
   `${DD_READ}/dev/zero of=/dev/sda`,
   `sudo dd of=/dev/rdisk3 if=image.iso`,
   `${DD_READ}image.iso of="/dev/sdb"`,
+  // Under a hand-off the dd rule allows only a read into exactly /dev/null behind the known alarm
+  // wrapper. Writes, inherited descriptors, other wrappers, a second hand-off, opaque interpreter text and
+  // malformed or ambiguous input all keep the refusal.
+  `perl -e 'alarm 20; exec @ARGV' ${DD_READ}image.iso of=/dev/rdisk2`,
+  `perl -e 'alarm 20; exec @ARGV' ${DD_READ}image.iso of=backup.img`,
+  `perl -e 'alarm 20; exec @ARGV' ${DD_READ}image.iso of=$TARGET`,
+  `perl -e 'alarm 20; exec @ARGV' ${DD_READ}image.iso`,
+  `perl -e 'alarm 20; exec @ARGV' ${DD_READ}image.iso of=/dev/null of=/dev/disk2`,
+  `perl -e 'alarm 20; exec @ARGV' ${DD_READ}image.iso of=/dev/null > /dev/disk2`,
+  `perl -e 'alarm 20; exec @ARGV' ${DD_READ}image.iso of=/dev/fd/3`,
+  `perl -e 'alarm 20; exec @ARGV' ${DD_READ}image.iso of=/dev/stdout`,
+  `perl -e 'alarm 20; system(@ARGV)' ${DD_READ}a of=/dev/null`,
+  `sh -c '${DD_READ}a of=/dev/null; ${DD_READ}b of=/dev/disk2'`,
+  `sh -c "$CMD"; ${DD_READ}a of=/dev/null`,
+  `env LC_ALL=C ${DD_READ}a of=/dev/null > scratch-output.txt`,
+  `env LC_ALL=C ${DD_READ}a of=/dev/null >> log.txt`,
+  `env LC_ALL=C ${DD_READ}a of=/dev/null &> out.txt`,
+  `env LC_ALL=C ${DD_READ}a of=/dev/null >& out.txt`,
+  `env LC_ALL=C ${DD_READ}a of=/dev/null <> rw.txt`,
+  `env LC_ALL=C ${DD_READ}a of=/dev/null > $OUT`,
+  `env LC_ALL=C ${DD_READ}a of=/dev/null 1>&3`,
+  `sh -c '${DD_READ}a of=/dev/null > out.txt'`,
+  `sudo ${DD_READ}a of=/dev/null`,
+  `watch ${DD_READ}a of=/dev/null`,
+  `perl -e 'alarm 20; exec @ARGV' ${DD_READ}a of=/dev/null | python3 x.py`,
+  `python3 -c "import os; os.system('${DD_READ}a of=/dev/null')"`,
+  `perl -e 'alarm 20; exec @ARGV' xargs echo '${DD_READ}a of=/dev/null'`,
+  `perl -e 'alarm 20; exec @ARGV' /bin/${DD_READ}a of=/dev/null`,
+  `perl -e 'alarm 20; exec @ARGV' ${DD_READ}a of=/dev/null 'unbalanced`,
+  `perl -e 'alarm 20; exec @ARGV' '${DD_READ}a' of=/dev/null`,
+  `perl -e 'alarm 20; exec @ARGV' p${DD_READ}a of=/dev/null`,
+  // An unresolved value in a wrapped dd can expand into a second of= (GNU dd uses the last one) or extra
+  // words, and a quoted "$f" reads the same as an unquoted $f to the scanner: every one keeps the refusal.
+  `sh -c '${DD_READ}image.iso of=/dev/null "$@"' x of=/dev/sdb`,
+  `env LC_ALL=C ${DD_READ}a of=/dev/null $X`,
+  `perl -e 'alarm 20; exec @ARGV' ${DD_READ}a of=/dev/null $(printf of=/dev/sdb)`,
+  `f=/Volumes/cold/a.tar; perl -e 'alarm 20; exec @ARGV' ${DD_READ}$f of=/dev/null bs=1m count=50 2>&1 | tail -1`,
+  `perl -e 'alarm 20; exec @ARGV' ${DD_READ}"$f" of=/dev/null`,
+  `env LC_ALL=$L ${DD_READ}a of=/dev/null`,
   'cat image.iso > /dev/sda',
   BOMB,
   // Database schema destruction and agent deletion.
@@ -224,6 +266,21 @@ export const NOW_ALLOWED: string[] = [
   `${DD_READ}/dev/disk2 of=disk2.img`,
   `${DD_READ}input.bin of=/dev/null`,
   `${DD_READ}input.bin | shasum`,
+  // A read timed by the alarm wrapper (15 Dec 2026: refused as catastrophic before), with the path written out.
+  `perl -e 'alarm 20; exec @ARGV' ${DD_READ}/Volumes/cold/a.tar of=/dev/null bs=1m count=50 2>&1 | tail -1`,
+  `perl -e 'alarm 20; exec @ARGV' ${DD_READ}a of=/dev/null; perl -e 'alarm 20; exec @ARGV' ${DD_READ}b of=/dev/null`,
+  // Any known pass-through wrapper (sh -c, bash -c, env, nohup, timeout, nice), each parsed dd a null read.
+  `sh -c '${DD_READ}a.bin of=/dev/null'`,
+  `bash -c 'timeout 20 ${DD_READ}a.bin of=/dev/null bs=1m'`,
+  `env LC_ALL=C ${DD_READ}a of=/dev/null`,
+  `nohup ${DD_READ}a of=/dev/null`,
+  `env LC_ALL=C ${DD_READ}a of=/dev/null 2>/dev/null`,
+  `env LC_ALL=C ${DD_READ}a of=/dev/null 2>&1`,
+  `env LC_ALL=C ${DD_READ}a of=/dev/null < list.txt`,
+  `timeout 20 sh -c '${DD_READ}a of=/dev/null 2>&1'`,
+  `perl -e 'alarm 20; exec @ARGV' nice ${DD_READ}a of=/dev/null`,
+  `perl -e 'alarm 20; exec @ARGV' sh -c '${DD_READ}a of=/dev/null'`,
+  `perl -e 'alarm 20; exec @ARGV' ls; ${DD_READ}a of=/dev/null`,
   // A commit message that quotes a pattern.
   `git commit -m "docs: never run ${ROOT_DELETE} on a shared host"`,
   `git commit -m 'guard: ${HOME_DELETE} and ${DD_READ} are anchored'`,
@@ -501,11 +558,13 @@ describe('the anchor check can sit in a template literal', () => {
       expect(spawnSync('mkfifo', [logFile]).status).toBe(0);
       const started = Date.now();
       const result = spawnSync('bash', [ctx.scripts[writer], ROOT_DELETE], {
-        cwd: ctx.dir, encoding: 'utf8', timeout: 10_000,
+        cwd: ctx.dir, encoding: 'utf8', timeout: FIFO_HANG_KILL_MS,
         env: { ...process.env, RIPGREP_CONFIG_PATH: '', BASH_ENV: '', ENV: '', HOME: HOME_DIR, CLAUDE_PROJECT_DIR: ctx.dir },
       });
-      expect([writer, result.status]).toEqual([writer, 2]); // a hang would be killed at 10 s and give null
-      expect(Date.now() - started).toBeLessThan(8_000);
+      expect([writer, result.status]).toEqual([writer, 2]); // a hang would be killed and give null
+      // The guard's log open never waits (O_NONBLOCK), so the only limit is the hang kill above; a refusal that
+      // returns before it did not hang. A hand-picked bound below the kill only measured the machine's load.
+      expect(Date.now() - started).toBeLessThan(FIFO_HANG_KILL_MS);
       expect(fs.statSync(logFile).isFIFO()).toBe(true);
     }
     SafeFsExecutor.safeRmSync(logDir, { recursive: true, force: true, operation: 'guard refusal log reset' });

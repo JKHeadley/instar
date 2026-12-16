@@ -21,6 +21,8 @@ import { HOLD_REASON_LEASE_NOT_HELD } from '../../src/messaging/telegram-origin/
 import { createMockSessionManager } from '../helpers/setup.js';
 import { compileOriginWorker, compileOriginConfigWorker } from '../helpers/telegramOriginStore.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { withinLimit } from '../helpers/elapsedBound.js';
+import { OWNER_READ_ROUTE_DEADLINE_MS } from '../../src/messaging/telegram-origin/OriginOwnerRead.js';
 
 const cleanup = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); }, 30_000);
@@ -93,7 +95,8 @@ describe('owner-read outcome route lifecycle', () => {
         reason: 'origin-relay-acceptance-unknown', at: Date.now(), noticeDelivered: false, ladder: { attempts: 0, nextAt: Date.now() + 60_000 } } });
     const started = Date.now();
     const silent = await (await fetch(`${base}/telegram/origins/operations/${second.record.operationId}/outcome`, { headers: auth })).json();
-    expect(Date.now() - started).toBeLessThan(4500);
+    // Bound = the route's real deadline plus the shared scheduling margin (tests/helpers/elapsedBound.ts).
+    expect(Date.now() - started).toBeLessThan(withinLimit(OWNER_READ_ROUTE_DEADLINE_MS));
     expect(silent).toMatchObject({ outcome: 'pending', safeToResend: false, ownerAnswered: false, why: 'timeout' });
 
     // The counters the 2026-11-25 review reads.

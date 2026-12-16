@@ -1,3 +1,4 @@
+import { PUBLIC_SOURCE_REFERENCE } from './attribution/marker.js';
 import { isActionableApproval } from './trustJourney/approvalPresentation.js';
 import { addAgentSpeedDeadlines } from '../scaffold/agentSpeedDeadlines.js';
 import { installedSafeMergePath } from './installedSafeMerge.js';
@@ -1199,11 +1200,13 @@ export const TONE_ADVISORY_FLAG_POSITION_CLAUDEMD_SECTION = `- **How to send the
   \`\`\`
   Use \`--tone-complied <RULE>\` instead of \`--tone-ack\`/\`--tone-reason\` when you agreed and revised. A flag in the wrong position is now REFUSED (it used to be sent to the user as literal text with its effect silently dropped, which is exactly how a correct check once got graded \`wrong\`). If such a token is genuinely part of your message, pipe the text on stdin — the check only inspects arguments.`;
 
+const ATTRIBUTION_SOURCE_GUIDANCE = `- **Sourced:** In public files write only the decision and \`${PUBLIC_SOURCE_REFERENCE}\`. Keep quotes, conversation and message identifiers, and private links in the private attribution log. Only there, pair the exact words with \`[source: <channel> <conversation>/<message> <YYYY-MM-DD>]\` using the UTC date.`;
+
 export const ATTRIBUTION_CLAUDEMD_SECTION = `## Attribution paper trail (who said this, and how did it change?)
 
 Anything I credit to a person, in my memory, notes, rules or messages, either points at the logged message it came from or says plainly that it has no source. A note that said "Justin corrected me" with no pointer can harden over months into "his standing rule" and refuse real work on words he never said; this is what stops that.
 
-- **Sourced:** the person's exact words in quotes, then a marker on the same line: \`Name: "exact words" [source: telegram 102965/123160 2026-10-08]\`. The format is \`[source: <channel> <conversation>/<message> <YYYY-MM-DD>]\`, the date being the record's UTC date; channels are telegram, slack, imessage, whatsapp, app, threadline.
+${ATTRIBUTION_SOURCE_GUIDANCE}
 - **Unsourced:** \`[source unknown]\`, or \`[my inference]\` for my own conclusion. **A label removes the credit; it does not decorate it.** \`Name's standing rule: X [source unknown]\` still credits them and is refused. \`X. An earlier note credited this to Name; source unknown. [source unknown]\` passes.
 - **Who said this?** (Registry First) \`curl -H "Authorization: Bearer $AUTH" "http://localhost:\${port}/attribution/trace?q=<words>"\` (or \`?claim=<id>\`, \`?channel=&conversation=&message=&date=\`) → the origin record, then every wording in order, across my machines, with a \`failed\` list. \`GET /attribution/resolve?marker=<marker>\` checks one citation; \`GET /attribution/find?person=&claim=\` suggests sources and never writes one.
 - **Outcomes stay distinct:** \`found\`, \`pinned-copy\` (no longer in the log), \`not-found\` (not on any live machine, never "false"), \`unverifiable\` (older than a log, or in a declared gap), \`unreachable\` (a machine did not answer), \`removed\` (the person deleted it).
@@ -11626,6 +11629,16 @@ setTimeout(() => process.exit(0), 2000);
       content += `\n${ATTRIBUTION_CLAUDEMD_SECTION.replace(/\$\{port\}/g, String(port))}\n`;
       patched = true;
       result.upgraded.push('CLAUDE.md: added the attribution paper trail');
+    } else {
+      // Update only the two shipped instructions. Preserve personal notes and citations.
+      const updated = content
+        .replace(/^- \*\*Sourced:\*\* the person's exact words in quotes, then a marker on the same line: .*?channels are telegram, slack, imessage, whatsapp, app, threadline\.$/m, ATTRIBUTION_SOURCE_GUIDANCE)
+        .replace('and quote it with its marker, or say plainly the rule is my own.', 'and keep its marker and quote private, or say plainly the rule is my own.');
+      if (updated !== content) {
+        content = updated;
+        patched = true;
+        result.upgraded.push('CLAUDE.md: keep attribution details private');
+      }
     }
 
     if (!content.includes('Sending the operator to a page: link, words, and look first')) {

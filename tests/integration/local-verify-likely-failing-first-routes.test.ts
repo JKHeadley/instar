@@ -177,3 +177,40 @@ describe('first parts over HTTP (integration)', () => {
     s.svc.shutdown();
   });
 });
+
+it('a clean focused check preserves the failed PR record over HTTP', async () => {
+  const s = setup({ 7: view(sha('a')) });
+  const a = app(baseCtx(s.stateDir, { localVerify: s.svc }));
+  try {
+    const head = sha('b');
+    const internal = s.svc as unknown as {
+      localMainBaselineAt: number;
+      sharedFailures: { noteHead(head: string, now: number): void };
+    };
+    fs.writeFileSync(path.join(s.lvDir, 'main-health.json'), JSON.stringify({
+      v: 1, machineId: 'm1', state: 'healthy', redHead: null, lastGreenHead: head, reason: 'green', updatedAt: new Date().toISOString(),
+    }));
+    await s.svc.boot();
+    internal.localMainBaselineAt = Date.now();
+    internal.sharedFailures.noteHead(head, Date.now() - 3 * 3600_000);
+    s.svc.noteMainHead(head, false);
+    expect((await s.svc.request(7, { explicit: true })).ok).toBe(true);
+    fs.writeFileSync(s.children[0].resultPath, JSON.stringify({
+      kind: 'record', record: failedRecord(7, sha('a'), [F1, F2]), reasons: [], overlaps: [], keptWorktree: null,
+    }));
+    s.children[0].resolve({ status: 0, signal: null });
+    await new Promise(resolve => setImmediate(resolve));
+    await s.svc.settle();
+    const check = s.children[1];
+    expect(check.input).toMatchObject({ pr: 0, headSha: head, mainFailureFiles: [F1, F2] });
+    fs.writeFileSync(check.resultPath, JSON.stringify({ kind: 'main-focus', headSha: head, files: [F1, F2], outcome: 'passed' }));
+    check.resolve({ status: 0, signal: null });
+    await s.svc.whenIdle();
+    const status = await request(a).get('/local-verify');
+    expect(status.status).toBe(200);
+    expect(status.body.likelyFailingFirst.list.files).toBe(2);
+    const rec = await request(a).get('/local-verify/record?pr=7&head=' + sha('a') + '&base=main');
+    expect(rec.body.record).toMatchObject({ outcome: 'failure', failedFiles: [F1, F2] });
+    expect(s.children).toHaveLength(2);
+  } finally { s.svc.shutdown(); }
+});

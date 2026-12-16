@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { DesktopMeshBroker } from '../../src/server/DesktopMeshBroker.js';
+import { DesktopMeshBroker, REPLAY_SNIFF_MS } from '../../src/server/DesktopMeshBroker.js';
+import { withinLimit } from '../helpers/elapsedBound.js';
+
+/** The body a Response accepts (the DOM BodyInit name is not in this project's type libs). */
+type ResponseBody = ConstructorParameters<typeof Response>[0];
 import { generateSigningKeyPair, verify } from '../../src/core/MachineIdentity.js';
 import { canonicalDesktopOperatorAssertion } from '../../src/core/DesktopOperatorAssertion.js';
 
@@ -224,7 +228,7 @@ describe('DesktopMeshBroker — a named replay refusal', () => {
     browserEcdhPublicKey: 'ecdh-key', browserNonce: '0123456789abcdef' };
   const TUNNEL = { url: 'https://echo-mini.dawn-tunnel.dev', kind: 'cloudflare' as const };
 
-  const make = (keyPem: string, body: () => BodyInit | null) => new DesktopMeshBroker({ selfMachineId: SELF, signingKeyPem: keyPem,
+  const make = (keyPem: string, body: () => ResponseBody) => new DesktopMeshBroker({ selfMachineId: SELF, signingKeyPem: keyPem,
     peers: () => [{ machineId: TARGET, ...TUNNEL }], verifyFrontSession: () => true, startupQuarantineMs: 0,
     fetch: (async () => new Response(body(), { status: 403, headers: { 'Content-Type': 'application/json' } })) as unknown as typeof fetch,
   });
@@ -265,7 +269,7 @@ describe('DesktopMeshBroker — a named replay refusal', () => {
     ['the prefix with a whitespace-only reason', () => JSON.stringify({ error: 'Anti-replay check failed:   ' })],
   ])('keeps the generic text for %s', async (_name, body) => {
     const keys = generateSigningKeyPair();
-    const broker = make(keys.privateKey, body as () => BodyInit);
+    const broker = make(keys.privateKey, body as () => ResponseBody);
     await expect(broker.begin('front-pin', input)).rejects.toThrow(GENERIC);
     broker.close();
   });
@@ -275,7 +279,7 @@ describe('DesktopMeshBroker — a named replay refusal', () => {
     const broker = make(keys.privateKey, () => new ReadableStream({ start() { /* never enqueues */ } }));
     const started = Date.now();
     await expect(broker.begin('front-pin', input)).rejects.toThrow(GENERIC);
-    expect(Date.now() - started).toBeLessThan(1_500);
+    expect(Date.now() - started).toBeLessThan(withinLimit(REPLAY_SNIFF_MS));
     broker.close();
   });
 
@@ -285,7 +289,7 @@ describe('DesktopMeshBroker — a named replay refusal', () => {
     const broker = make(keys.privateKey, () => new ReadableStream({ start() { /* never enqueues */ }, cancel }));
     const started = Date.now();
     await expect(broker.begin('front-pin', input)).rejects.toThrow(GENERIC);
-    expect(Date.now() - started).toBeLessThan(1_500);
+    expect(Date.now() - started).toBeLessThan(withinLimit(REPLAY_SNIFF_MS));
     expect(cancel).toHaveBeenCalledTimes(1);
     broker.close();
   });
