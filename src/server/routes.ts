@@ -507,7 +507,7 @@ import {
 import { GUARD_MANIFEST } from '../monitoring/guardManifest.js';
 import { GuardRegistry } from '../monitoring/GuardRegistry.js';
 import { isPeerUrlAllowedForCredentials, type PeerEndpointKind } from './peerUrlGuard.js';
-import { poolPeerFetch, PoolPeerBootingError, isCloudflareEdgeFailure } from './poolPeerFetch.js';
+import { poolPeerFetch, PoolPeerBootingError, isCloudflareEdgeFailure, signedPoolRouteGet } from './poolPeerFetch.js';
 import { TeamConfinement } from '../users/TeamConfinement.js';
 import { persistDiskTopicSessionBinding, resolveSessionSpawnTopicBinding, resolveTopicSpawnProfile } from './sessionSpawnTopicBinding.js';
 import { forwardSignedPlacement, mintPlacementRequestId, signedPlacementSendEnabled } from '../core/signedHelperPlacement.js';
@@ -2182,7 +2182,7 @@ export interface RouteContext {
   feedbackTriage?: import('../feedback-factory/triage/buildFeedbackTriage.js').FeedbackTriageRouteContext | null;
   /** Feedback executor (docs/specs/feedback-triage-and-execution.md §4). Null when triage is dark → execute routes 503. */
   feedbackExecute?: import('../feedback-factory/execute/buildFeedbackExecutor.js').FeedbackExecuteRouteContext | null;
-  feedbackDrainPosture?: { state: 'dark' | 'unavailable' | 'live'; reason: 'intentionally-fleet-dark' | 'misclassified-development-install' | 'enabled-missing-canonical-data-directory' | 'enabled-missing-operated-host-owner' | 'initialization-failure' | 'live-healthy' };
+  feedbackDrainPosture?: { state: 'dark' | 'unavailable' | 'live'; reason: 'intentionally-fleet-dark' | 'misclassified-development-install' | 'processing-deliberately-off' | 'enabled-missing-canonical-data-directory' | 'enabled-missing-operated-host-owner' | 'initialization-failure' | 'live-healthy' };
   /** Cross-topic activity index (Parallel-Work Awareness Phase A). Backs GET /parallel-work/activities. */
   parallelActivityIndex?: import('../core/ParallelActivityIndex.js').ParallelActivityIndex | null;
   /** Action-derived activity notes (CMT-810). Written by the action-claim observe path; read by the index. */
@@ -45831,7 +45831,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       targetEpisode = ctx.subscriptionRelogin?.store.get(episodeId) ?? null;
     } else {
       try {
-        const response = await fetch(`${base}/subscription-relogin/${encodeURIComponent(episodeId)}/events`, {
+        // pool-route-get: signed when the mesh is wired (machine tokens are not shared).
+        const response = (await signedPoolRouteGet(machineId, `/subscription-relogin/${encodeURIComponent(episodeId)}/events`)) ?? await fetch(`${base}/subscription-relogin/${encodeURIComponent(episodeId)}/events`, {
           headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.timeout(5_000),
         });
         if (response.ok) targetEpisode = ((await response.json()) as { episode?: typeof targetEpisode }).episode ?? null;

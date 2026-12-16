@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { CommitmentTracker } from '../../src/monitoring/CommitmentTracker.js';
+import { LiveConfig } from '../../src/config/LiveConfig.js';
 import { SpeakerElection } from '../../src/monitoring/SpeakerElection.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
@@ -35,7 +36,7 @@ function tmpState(): string {
 describe('WS3.2 — CommitmentTracker stamps ownerMachineId at creation', () => {
   it('defaults ownerMachineId to the creating machine (originMachineId)', () => {
     const stateDir = tmpState();
-    const tracker = new CommitmentTracker({ stateDir, originMachineId: 'm_creator' });
+    const tracker = new CommitmentTracker({ stateDir, liveConfig: new LiveConfig(stateDir), originMachineId: 'm_creator' });
     const c = tracker.record({
       userRequest: 'test', agentResponse: 'will do', type: 'one-time-action', topicId: 42,
     });
@@ -45,7 +46,7 @@ describe('WS3.2 — CommitmentTracker stamps ownerMachineId at creation', () => 
 
   it('an explicit caller-supplied owner still wins', () => {
     const stateDir = tmpState();
-    const tracker = new CommitmentTracker({ stateDir, originMachineId: 'm_creator' });
+    const tracker = new CommitmentTracker({ stateDir, liveConfig: new LiveConfig(stateDir), originMachineId: 'm_creator' });
     const c = tracker.record({
       userRequest: 'test', agentResponse: 'will do', type: 'one-time-action', topicId: 42,
       ownerMachineId: 'm_other',
@@ -55,7 +56,7 @@ describe('WS3.2 — CommitmentTracker stamps ownerMachineId at creation', () => 
 
   it('no originMachineId configured (single-machine legacy) → field stays absent, gate stays inert', () => {
     const stateDir = tmpState();
-    const tracker = new CommitmentTracker({ stateDir });
+    const tracker = new CommitmentTracker({ stateDir, liveConfig: new LiveConfig(stateDir) });
     const c = tracker.record({
       userRequest: 'test', agentResponse: 'will do', type: 'one-time-action', topicId: 42,
     });
@@ -70,9 +71,9 @@ describe('WS3 — sentinel gate wiring (source-level seams)', () => {
 
   it('PromiseBeacon consults the election with the stamp as FALLBACK (live re-resolution first)', () => {
     expect(beaconSrc).toMatch(/speakerElection\.decide\(c\.topicId, c\.ownerMachineId \?\? null\)/);
-    // Silent verdicts re-arm (schedule), never drop the commitment.
+    // Silent verdicts re-arm (schedule) at the standby wait, never drop the commitment.
     const gate = beaconSrc.match(/speakerElection\.decide[\s\S]{0,200}/)![0];
-    expect(gate).toContain('this.schedule(c)');
+    expect(gate).toContain('this.schedule(c, this.standbyRecheckMs(c))');
   });
 
   it('PromiseBeacon keeps the legacy static gate when no election is wired (back-compat)', () => {

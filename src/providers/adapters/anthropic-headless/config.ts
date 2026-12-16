@@ -2,6 +2,8 @@
  * Configuration shape for the anthropic-headless adapter.
  */
 
+import { ambientOauthToken } from '../../../core/meteredAnthropicKey.js';
+
 export interface AnthropicHeadlessConfig {
   /** Absolute path to the `claude` CLI binary. */
   claudePath: string;
@@ -51,7 +53,9 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): AnthropicHe
     claudePath: env['CLAUDE_PATH'] || '/opt/homebrew/bin/claude',
     tmuxPath: env['TMUX_PATH'] || '/opt/homebrew/bin/tmux',
     defaultModel: 'balanced',
-    credential: env['ANTHROPIC_API_KEY'] || env['CLAUDE_CODE_OAUTH_TOKEN'],
+    // No paid API use: the paid key is never taken from the environment. A caller that means to use one
+    // passes it as `credential` explicitly; only a real subscription token may come from the environment.
+    credential: ambientOauthToken(env['CLAUDE_CODE_OAUTH_TOKEN']),
     apiBaseUrl: env['ANTHROPIC_BASE_URL'],
     defaultOneShotTimeoutMs: 30_000,
     defaultSessionDurationMinutes: 240,

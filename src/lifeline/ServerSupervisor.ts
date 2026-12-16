@@ -15,6 +15,7 @@
  * binary resolution failures, restart loops).
  */
 
+import { meteredKeyTmuxArgs } from '../core/meteredAnthropicKey.js';
 import { removeActiveRestartRequestFile } from '../core/restartRequestFile.js';
 import { describeRestartRequester, recordRestartRequest } from '../core/restartRequestAttribution.js';
 import { markRestartAdmissionTimeout, restartAdmissionTimedOut } from '../core/plannedRestartAdmissionTimeout.js';
@@ -1467,6 +1468,7 @@ export class ServerSupervisor extends EventEmitter {
         '-s', this.serverSessionName,
         '-c', this.projectDir,
         '-e', 'GIT_TERMINAL_PROMPT=0',
+        ...meteredKeyTmuxArgs(),
         `bash`, '-c', nodeCmd,
       ], { stdio: 'ignore' });
 

@@ -923,6 +923,17 @@ export class NotificationBatcher {
   }
 
   /**
+   * Send one IMMEDIATE notice now, through the same sink as enqueue() uses for that tier,
+   * and say whether the sink accepted it. For a caller that must never count a dropped
+   * notice as sent (refusedPeerNotice). A quiet hold or a failed send is false.
+   */
+  async sendImmediate(topicId: number, message: string): Promise<boolean> {
+    const result = await this.sendDirect(topicId, message);
+    if (result === true) this.observeDelivery(topicId, Date.now());
+    return result === true;
+  }
+
+  /**
    * Returns TRUE only on a CONFIRMED delivery. The caller uses that to decide
    * whether to dequeue, write suppression, and consume a rate-limit slot.
    *

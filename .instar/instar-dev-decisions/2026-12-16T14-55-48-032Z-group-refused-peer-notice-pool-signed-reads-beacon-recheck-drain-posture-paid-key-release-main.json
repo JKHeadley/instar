@@ -1,0 +1,317 @@
+{
+  "ts": "2026-12-16T14:55:48.032Z",
+  "slug": "group-refused-peer-notice-pool-signed-reads-beacon-recheck-drain-posture-paid-key-release-main",
+  "headCommit": "b4d750b0fac2c7b6a3dee534af638827cf3fe809",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": false,
+  "files": 31,
+  "loc": 896,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/MeshRpc.ts",
+      "src/core/claudeChildAuth.ts",
+      "src/core/meshVerbFenceClass.ts",
+      "src/core/meteredAnthropicKey.ts",
+      "src/core/poolRouteGet.ts",
+      "src/feedback-factory/drain/FeedbackDrainPosture.ts",
+      "src/lifeline/ServerSupervisor.ts",
+      "src/lifeline/TelegramLifeline.ts",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/mainHealth.ts",
+      "src/localVerify/releaseDelta.ts",
+      "src/localVerify/serviceSeams.ts",
+      "src/messaging/NotificationBatcher.ts",
+      "src/monitoring/PromiseBeacon.ts",
+      "src/providers/adapters/anthropic-headless/config.ts",
+      "src/providers/adapters/anthropic-headless/transport/agenticSessionHeadless.ts",
+      "src/providers/adapters/anthropic-headless/transport/oneShotCompletion.ts",
+      "src/providers/adapters/anthropic-interactive-pool/config.ts",
+      "src/providers/adapters/anthropic-interactive-pool/pool.ts",
+      "src/server/AgentServer.ts",
+      "src/server/ownedRepoRoutes.ts",
+      "src/server/poolPeerFetch.ts",
+      "src/server/projectMomentumS12bWiring.ts",
+      "src/server/routes.ts",
+      "src/threadline/ThreadLog.ts",
+      "src/threadline/ThreadlineReapRecovery.ts",
+      "src/threadline/ThreadlineReplyValidation.ts",
+      "src/threadline/ThreadlineRouter.ts",
+      "src/threadline/recordThreadMessage.ts",
+      "src/threadline/refusedPeerNotice.ts"
+    ],
+    "addedLines": 860,
+    "deletedLines": 36
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no unbounded loop: the notice runs once per refused message within its hourly limits, the pool read once per request, the beacon check once a minute on a standby, the drain posture once per posture read, the key blanking once per spawn, and the release check once per new main head."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Six reviewed corrections, each retaining its own record and review.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-16T14-34-04-000Z-group-refused-peer-notice-pool-signed-reads-beacon-recheck-drain-posture-paid-key-release-main-24c6688e.json",
+      "hash": "13ba8b1956cab15832199fb9614e207c3c061d5d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-refused-peer-notice-pool-signed-reads-beacon-recheck-drain-posture-paid-key-release-main.md",
+      "hash": "bedd9caf737e232d769966059d440d4461556e1f",
+      "stagedHash": "bedd9caf737e232d769966059d440d4461556e1f"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 272
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 468
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1099
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 60,
+        "deleted": 6,
+        "baseBlob": "8f30a72413832d41efac3a23689b19f903946b28",
+        "stagedBlob": "c55ae8b794c1218fe0a9a16461292c0eff082d92"
+      },
+      {
+        "path": "src/core/MeshRpc.ts",
+        "added": 9,
+        "deleted": 0,
+        "baseBlob": "121445584fb819fb0f82fde1912421ae48760870",
+        "stagedBlob": "8e71f2411e238aa9a8a81c5008e37a574741f3fb"
+      },
+      {
+        "path": "src/core/claudeChildAuth.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "ef761363ed7f9cb820accece187bf4dc18a05016",
+        "stagedBlob": "95cb7f778869d5f6c47271a1ffc541cef7b062d3"
+      },
+      {
+        "path": "src/core/meshVerbFenceClass.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "4751b44122fe913883c651591f718e0c6d76e5e7",
+        "stagedBlob": "e2c59fd7111833d33581021c482c762585cec3b6"
+      },
+      {
+        "path": "src/core/meteredAnthropicKey.ts",
+        "added": 29,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "8d983b2a48058d496a317ad937fcc86ae6080680"
+      },
+      {
+        "path": "src/core/poolRouteGet.ts",
+        "added": 206,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "52610defa2927a267ae4b11c1e6d5fd6a9b1b3de"
+      },
+      {
+        "path": "src/feedback-factory/drain/FeedbackDrainPosture.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "0fe2e81ac331b12a2789a289ee50ba455a355659",
+        "stagedBlob": "2587b9203f02daec768f008d263cce8393526c78"
+      },
+      {
+        "path": "src/lifeline/ServerSupervisor.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "87815e4747e15789ebcefbe5f0b3ec025a860182",
+        "stagedBlob": "bfa7c3806a3e5834a7c692a088e2118d99769d52"
+      },
+      {
+        "path": "src/lifeline/TelegramLifeline.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "4c6974aa58217787cf507f1f0d018fd0444175d1",
+        "stagedBlob": "30fd4aea2a6156c33581e95474c04b8c78e11bc2"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 63,
+        "deleted": 4,
+        "baseBlob": "69f9b579547e9987f17a72fd62ed8b3ab1f2763b",
+        "stagedBlob": "9c385a141804a7c010d00d1ebafafdaa8b224244"
+      },
+      {
+        "path": "src/localVerify/mainHealth.ts",
+        "added": 4,
+        "deleted": 4,
+        "baseBlob": "2a0dcc631453ffba65321273370570ddc76afa35",
+        "stagedBlob": "fc5e4daeca8528232d50561cb2d061c07b3a2fef"
+      },
+      {
+        "path": "src/localVerify/releaseDelta.ts",
+        "added": 82,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "b66ad06799509d06588f0e27d0fe42ccc48d708a"
+      },
+      {
+        "path": "src/localVerify/serviceSeams.ts",
+        "added": 10,
+        "deleted": 3,
+        "baseBlob": "cb5335336086ef1f016b86dfdb222fc182b4c54b",
+        "stagedBlob": "9d3aa0ea7940ae3220a7617d81df1a415674e22f"
+      },
+      {
+        "path": "src/messaging/NotificationBatcher.ts",
+        "added": 11,
+        "deleted": 0,
+        "baseBlob": "b357b5f672f0ca2b1e1131fb5161521d84475fbe",
+        "stagedBlob": "4a2f3debdd3c4c4eca668355909f0873f8759717"
+      },
+      {
+        "path": "src/monitoring/PromiseBeacon.ts",
+        "added": 17,
+        "deleted": 2,
+        "baseBlob": "e6a530486624b340a520deb2f48c132a7525ccd0",
+        "stagedBlob": "0b6455e6a6c46d6e11537acb587d960afa884469"
+      },
+      {
+        "path": "src/providers/adapters/anthropic-headless/config.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "a529c597c46ef377500f55305c65bc96c400bf13",
+        "stagedBlob": "9b3c9c49892db0ea48116409498e83a106ae9db5"
+      },
+      {
+        "path": "src/providers/adapters/anthropic-headless/transport/agenticSessionHeadless.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "bf0545fc30823a37c7dbeb8269aafe2cd5a99aeb",
+        "stagedBlob": "ebbe246e193fc053bcbf03ba1aa673b240b0beb9"
+      },
+      {
+        "path": "src/providers/adapters/anthropic-headless/transport/oneShotCompletion.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "ec133e21cf7dff247347e43b642467ea09e27061",
+        "stagedBlob": "c52739238641456c7a11599377e8338238f36e6c"
+      },
+      {
+        "path": "src/providers/adapters/anthropic-interactive-pool/config.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "6b5da4888bcc4a263965695df3701adb8b655ef4",
+        "stagedBlob": "cd1d99258638751002c9dfc24364af12c176fef2"
+      },
+      {
+        "path": "src/providers/adapters/anthropic-interactive-pool/pool.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "ea8ff94cd14133b0c11be647c1524ba10ee400f6",
+        "stagedBlob": "a885f238ae1ffdf95ced6c27a185ff2c497b6cee"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 5,
+        "deleted": 3,
+        "baseBlob": "380ed00a096db8c2bc4c2efe2bdce375c1b2900d",
+        "stagedBlob": "63a61a9dfe5be7ef95e14b6d01e6838b236057c1"
+      },
+      {
+        "path": "src/server/ownedRepoRoutes.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "1cb2dd2c3c22f128ed16b9d04544c79c362f0226",
+        "stagedBlob": "8ea4816d8da5092c7d42c16bc83eec1ef707a7d6"
+      },
+      {
+        "path": "src/server/poolPeerFetch.ts",
+        "added": 50,
+        "deleted": 0,
+        "baseBlob": "8152b24308ed47cd80400aad122e2b24ac7cdd85",
+        "stagedBlob": "a6574911e4eab5269da0487c40cf2bb9b8ee2c2c"
+      },
+      {
+        "path": "src/server/projectMomentumS12bWiring.ts",
+        "added": 16,
+        "deleted": 1,
+        "baseBlob": "c492e6db172d6035d8972e78fa3bdc5ae1545198",
+        "stagedBlob": "e0cfb9c7bfa156e31f5280a0d57ad4fb16d4ec9c"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 4,
+        "deleted": 3,
+        "baseBlob": "774a1a56e1d02524bf1a31b532fc788683bf1ce6",
+        "stagedBlob": "183090c93b6b02835dd2096520429753f03353e8"
+      },
+      {
+        "path": "src/threadline/ThreadLog.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "0ccc98af8b7c9dc671eedb92eb2c6769cd7f84ac",
+        "stagedBlob": "61463ca98cefb791d217bd94e845a728c5fc9c10"
+      },
+      {
+        "path": "src/threadline/ThreadlineReapRecovery.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "3c3733e482ff2a4e622bc74090bc5e4086379de2",
+        "stagedBlob": "ecc629874c7ece87ecfd8139bc490515a825c524"
+      },
+      {
+        "path": "src/threadline/ThreadlineReplyValidation.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "f662b2b6504119066c25b1557edac239b403ec9f",
+        "stagedBlob": "d224e7db0cf03231195496772f26d67ac93dc16f"
+      },
+      {
+        "path": "src/threadline/ThreadlineRouter.ts",
+        "added": 31,
+        "deleted": 0,
+        "baseBlob": "8027a0fc6a1e76d0d59066e6a7c75af31f161771",
+        "stagedBlob": "fcbced544b3a427747152e485e6391c527483345"
+      },
+      {
+        "path": "src/threadline/recordThreadMessage.ts",
+        "added": 20,
+        "deleted": 1,
+        "baseBlob": "8cd902bfbd9d4709eec535bf0a942d13f1a0f56f",
+        "stagedBlob": "ebe6a2f9a8f479cee7009274156903368ec061a3"
+      },
+      {
+        "path": "src/threadline/refusedPeerNotice.ts",
+        "added": 200,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "3cd6c10680259e6d754922cc7bd90272c7a9d1bf"
+      }
+    ]
+  }
+}

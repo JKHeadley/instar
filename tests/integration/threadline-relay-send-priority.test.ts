@@ -12,7 +12,7 @@
  * 'low'), defaults to 'medium' when omitted, and rejects invalid values
  * with 400.
  *
- * canonical-migration-validator: threadline-inbound-canonical-store@5
+ * canonical-migration-validator: threadline-inbound-canonical-store@6
  */
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';

@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 import { LocalVerifyService, type LocalVerifyServiceSeams, type PrView, type InFlightIntent, type QueueEntry } from '../../../src/localVerify/LocalVerifyService.js';
 import { computePolicyHash } from '../../../src/localVerify/policy.js';
@@ -107,7 +107,7 @@ function setup(opts: { stateDir?: string } = {}) {
   const moveMain = async (to: string) => { main = to; svc.noteMainHead(to, false); await svc.settle(); await flush(); };
   const internal = svc as unknown as { inFlight: { entry: QueueEntry; token: string } | null; queue: QueueEntry[] };
   return {
-    svc, stateDir, views, trees, spawned, alive, kills, procArgs, lease, audits, queueFile, moveMain, finish, flush, internal, intentPath,
+    svc, seams, stateDir, views, trees, spawned, alive, kills, procArgs, lease, audits, queueFile, moveMain, finish, flush, internal, intentPath,
     setMain: (m: string) => { main = m; },
     setGate: (g: Promise<void> | null) => { gate = g; },
     setControls: (v: boolean) => { controls = v; },
@@ -372,5 +372,33 @@ describe('operator cancel of one exact run', () => {
     s.internal.inFlight!.entry.peerAttempt = { id: 'a'.repeat(32), coordinatorMachineId: 'm2', leaseEpoch: 1 } as never;
     expect(s.svc.operatorCancelRun({ pr: 1, attemptRef: ref, by: 'x', reason: 'r' })).toEqual({ ok: false, code: 'remote-run' });
     expect(s.kills).toEqual([]);
+  });
+});
+
+describe('release during a local run', () => {
+  it.each([true, false])('only an identical release on the live preview can use the result (same=%s)', async (same) => {
+    const s = await running();
+    const proof = '4'.repeat(64);
+    s.seams.commitInfo = async (c) => c === C
+      ? { tree: s.trees[C], subject: 'chore: release v1.2.3 [skip ci]', parents: [B], files: [{ filename: 'package-lock.json' }], releaseDelta: proof }
+      : { tree: s.trees[B], subject: 'parent', parents: [] };
+    s.seams.prospectiveMergeTree = async () => ({ state: 'OPEN', baseRefName: 'main', baseSha: C, headSha: sha('a'),
+      mergeable: 'MERGEABLE', commitSha: sha('d'), parents: [C, sha('a')], tree: sha('f') });
+    s.seams.releasePreviewDelta = async (before, after) => before === sha('e') && after === sha('f') && same ? proof : '0'.repeat(64);
+    const offered: string[] = [];
+    s.svc.setMergeHandoff(async (rec, context) => {
+      offered.push(rec.baseSha + ':' + context.expectedBaseSha);
+      return { acted: true, reason: 'merged' };
+    });
+    await s.moveMain(C);
+    expect(sigterms(s)).toEqual([]);
+    const lanes = (['unit', 'integration', 'e2e'] as const).map(name => ({ ...record().lanes[0], name }));
+    await s.finish(0, ok(record({ lanes })));
+    await s.svc.settle();
+    // The detached handoff retries a differing stacked preview before it declines.
+    await vi.waitFor(() => {
+      expect(s.audits().some(a => a.event === (same ? 'merge-handoff-release-preview' : 'merge-handoff-stale-base'))).toBe(true);
+      expect(offered).toEqual(same ? [B + ':' + C] : []);
+    }, { timeout: 3000 });
   });
 });

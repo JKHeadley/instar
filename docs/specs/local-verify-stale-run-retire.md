@@ -23,3 +23,7 @@ Verification covers eligibility and stale evidence at unit level, owner authenti
 ## Review and approval
 
 One Decision Card independently reviewed the implementation and confirmed that this specification matched it. The Chief approved the exact specification text in tree 24ac33e6 for the commit trace. The Mini screen supplies runtime evidence separately.
+
+## Stable release exception (December 15)
+
+The release subject is a signal to check evidence. Only a single child of the tested base with the workflow bot identity and a complete version-only tree delta may keep the attempt across a tree change. Compare the two package versions, the root lock entry, the new version guide and any consumed Markdown fragments. Reject extra edits, missing evidence and mode changes. A healthy covered parent can cover this child under existing baseline and lease limits. Do not advance the local verification clock. At handoff require a fresh mergeable preview on the exact release and PR head with the identical before and after blob changes from the tested merge tree. Recheck main, lease and health before acting. Ordinary moves still require fresh verification.

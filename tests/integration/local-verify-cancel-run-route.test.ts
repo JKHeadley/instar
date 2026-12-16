@@ -37,6 +37,8 @@ function setup(opts: { controls?: boolean; session?: boolean } = {}) {
     protectedList: ['.github/'], baseEnv: { PATH: '/usr/bin' }, nice: false,
   }, {
     prView: async () => ({ author: { login: 'EchoOfDawn' }, isCrossRepository: false, headRefName: 'echo/x', headRefOid: sha('a'), baseRefName: 'main', baseRefOid: sha('b') }),
+    commitInfo: async (c) => ({ subject: 'chore: release v1.2.3 [skip ci]', parents: [sha('b')], tree: c,
+      files: [{ filename: 'package-lock.json' }], releaseDelta: '1'.repeat(64) }),
     isPrOpen: async () => true, baseHead: async () => sha('b'),
     spawnRun: () => {
       let resolve!: (x: { status: number | null; signal: string | null }) => void;
@@ -118,4 +120,16 @@ describe('POST /local-verify/queue/cancel-run (the real router)', () => {
     expect(parseCancelRunBody({ pr: 1, attemptRef: 'a'.repeat(16), by: 'x' }).ok).toBe(false);
     expect(parseCancelRunBody({ pr: 1, attemptRef: 'a'.repeat(16), by: 'x', reason: 'r'.repeat(501) }).ok).toBe(false);
   });
+});
+
+it('keeps the exact running attempt visible across a proven release', async () => {
+  const s = setup();
+  expect((await request(s.a).post('/local-verify').send({ pr: 1 })).status).toBe(202);
+  const ref = (await request(s.a).get('/local-verify')).body.inFlight.attemptRef;
+  expect(ref).toMatch(/^[a-f0-9]{16}$/);
+  s.svc.noteMainHead(sha('c'), false);
+  await s.svc.settle();
+  expect((await request(s.a).get('/local-verify')).body.inFlight.attemptRef).toBe(ref);
+  expect(s.audits().some(row => row.event === 'stale-base-kept' && row.reason === 'release-only')).toBe(true);
+  expect(s.kills).toEqual([]);
 });

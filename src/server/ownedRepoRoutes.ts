@@ -9,6 +9,7 @@
  *
  * Read-only: it lists and reports; it changes nothing.
  */
+import { signedPoolRouteGet } from './poolPeerFetch.js';
 import type { Router } from 'express';
 import type { OwnedRepoRegistry, RepoDefect } from '../monitoring/ownedRepos/OwnedRepoRegistry.js';
 import { defectsFor } from '../monitoring/ownedRepos/OwnedRepoRegistry.js';
@@ -71,7 +72,8 @@ export function mountOwnedRepoRoutes(router: Router, get: () => OwnedRepoRouteDe
       if (!p.url) return fallback('no-known-url');
       if (!p.allowed) return fallback('url-rejected');
       try {
-        const r = await doFetch(`${p.url.replace(/\/$/, '')}/repos`, { headers: d.authToken ? { Authorization: `Bearer ${d.authToken}` } : {}, signal: AbortSignal.timeout(PEER_WAIT_MS) });
+        // pool-route-get: signed when the mesh is wired (machine tokens are not shared).
+        const r = (await signedPoolRouteGet(p.machineId, '/repos', AbortSignal.timeout(PEER_WAIT_MS))) ?? await doFetch(`${p.url.replace(/\/$/, '')}/repos`, { headers: d.authToken ? { Authorization: `Bearer ${d.authToken}` } : {}, signal: AbortSignal.timeout(PEER_WAIT_MS) });
         if (r.status === 503) return { machineId: p.machineId, machineName: p.name, source: 'live', error: 'switched-off', repos: [], defects: [] };
         if (!r.ok) return fallback(`HTTP ${r.status}`);
         const body = await r.json() as { repos?: unknown[]; defects?: RepoDefect[]; machineName?: string };

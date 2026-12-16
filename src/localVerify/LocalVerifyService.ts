@@ -475,6 +475,7 @@ export interface LocalVerifyServiceSeams {
   clearSignal?(key: string, resolution: string): void;
   /** A `main` head's subject and parents (release collapse); null when unreadable (verify as usual). */
   commitInfo?(sha: string): Promise<CommitInfo | null>;
+  releasePreviewDelta?(before: string, after: string): Promise<string | null>;
   mergedPr?(pr: number, sha: string, headSha: string): Promise<boolean>;
   /**
    * The independent, read-only prospective merge of exact `mainSha` (first) and `headSha`
@@ -2496,6 +2497,8 @@ export class LocalVerifyService {
         // With `mainOnPeers` off no peer ever served main, so every verified head is this machine's own (unchanged behaviour).
         const trusted = this.cfg.peerOnly || !this.mainOnPeersOn() ? this.verifiedMainHeads : [...this.trust().locallyVerified, ...(this.trust().anchor ? [this.trust().anchor!.head] : [])];
         const covered = new Set<string>(trusted);
+        const green = this.health.snapshot().lastGreenHead;
+        if (green && this.health.isHealthy() && this.equalTreeMainCreditedHeads.has(green) && !this.mainBaselineRequired()) covered.add(green);
         for (const pend of this.queue) if (pend.kind === 'main') covered.add(pend.headSha); // pending, or running on a peer
         if (this.inFlight?.entry.kind === 'main' && !this.inFlight.cancelled) covered.add(this.inFlight.entry.headSha);
         const work = this.seams.commitInfo(sha).catch(() => null).then(async (info) => {
@@ -2519,6 +2522,11 @@ export class LocalVerifyService {
             }
             return;
           }
+          if (!parentHasLocalRun && !await this.creditRelease(sha, parent, info!, currentObservation)) {
+            if (currentObservation() && this.health.snapshot().lastGreenHead !== sha) this.enqueueMain(sha, 'head-changed');
+            return;
+          }
+          if (!currentObservation()) return;
           this.releaseAlias.set(sha, parent);
           if (this.releaseAlias.size > 50) this.releaseAlias.delete(this.releaseAlias.keys().next().value as string);
           if (parent === this.health.snapshot().lastGreenHead && this.mainObs.head === sha) { this.health.clearUnverifiedAge(); this.mainObs.oldestUnverifiedAt = null; }
@@ -3248,6 +3256,19 @@ export class LocalVerifyService {
     return true;
   }
 
+  /** Share only the health verdict. The parent owns the baseline, credit count and retry history. */
+  private async creditRelease(sha: string, parent: string, info: CommitInfo, current: () => boolean): Promise<boolean> {
+    const eligible = () => current() && !this.mainBaselineRequired()
+      && this.health.isHealthy() && this.health.snapshot().lastGreenHead === parent;
+    if (!eligible()) return false;
+    const live = await this.seams.baseHead?.('main').catch(() => null); // @silent-fallback-ok: no credit without an authoritative read
+    if (live !== sha || !eligible() || await this.health.onVerify(sha, 'success', undefined,
+      { oldestUnverifiedAt: null }, eligible) === 'stale' || !current()) return false;
+    this.mainObs.oldestUnverifiedAt = null;
+    this.audit({ event: 'main-release-credit', headSha: sha, parent, delta: info.releaseDelta });
+    return true;
+  }
+
   /**
    * A merge can land while its parent main verify is running. The first observation
    * correctly refuses credit until that parent turns green; retry once the full local
@@ -3267,12 +3288,26 @@ export class LocalVerifyService {
     if (!head || head === parentHead) return;
     if (!isValidSha(head)) { decline('invalid-current-main-head', head); return; }
     if (this.mainSupersededAt.has(head)) { decline('child-head-superseded', head); return; }
+    const lease = this.leaseState();
+    const generation = this.mainCreditGeneration;
     const info = this.seams.commitInfo ? await this.seams.commitInfo(head).catch(() => null) : null;
     if (!info) { decline('child-commit-info-unavailable', head); return; }
     if (info.parents.length !== 1 && info.parents.length !== 2) { decline('child-not-squash-or-merge', head); return; }
     if (info.parents[0] !== parentHead) { decline('child-parent-does-not-match-verified-parent', head); return; }
     if (this.mainObs.head !== head) { decline('main-head-changed-during-child-read', head); return; }
-    if (!await this.maybeCreditEqualTreeMain(head, info, true)) return;
+    if (releaseCollapsesInto(info, new Set([parentHead])) === parentHead) {
+      const current = () => {
+        const live = this.leaseState();
+        return this.mainObs.head === head && !this.stopped && generation === this.mainCreditGeneration
+          && lease.holds && live.holds && lease.epoch === live.epoch && lease.holder === live.holder;
+      };
+      if (!await this.creditRelease(head, parentHead, info, current)) {
+        if (current() && this.health.snapshot().lastGreenHead !== head) this.enqueueMain(head, 'head-changed');
+        return;
+      }
+      this.releaseAlias.set(head, parentHead);
+      if (this.releaseAlias.size > 50) this.releaseAlias.delete(this.releaseAlias.keys().next().value as string);
+    } else if (!await this.maybeCreditEqualTreeMain(head, info, true)) return;
 
     const index = this.queue.findIndex((entry) => entry.kind === 'main' && !entry.remote && entry.headSha === head);
     if (index >= 0) {
@@ -7426,9 +7461,16 @@ export class LocalVerifyService {
     if (lostAfterFirst) return lostAfterFirst;
     if (!freshBase || !isValidSha(freshBase)) return { unreadableMain: 'first-read' };
     if (freshBase !== record.baseSha) {
-      if (wasUnhealthy || requireCurrentBase) return null;
-      const stackedCandidate = await this.prepareStackedMergeCandidate(record, hold);
-      return lost() ?? (stackedCandidate ? { stackedCandidate } : null);
+      if (wasUnhealthy) return null;
+      const release = await this.matchesReleasePreview(record, freshBase);
+      const lostAfterProof = lost();
+      if (lostAfterProof) return lostAfterProof;
+      if (!release) {
+        if (requireCurrentBase) return null;
+        const stackedCandidate = await this.prepareStackedMergeCandidate(record, hold);
+        return lost() ?? (stackedCandidate ? { stackedCandidate } : null);
+      }
+      this.audit({ event: 'merge-handoff-release-preview', pr: record.pr, testedBase: record.baseSha, release: freshBase });
     }
     const stableBase = await this.seams.baseHead('main').catch(() => null); // @silent-fallback-ok: a failed second read cannot establish a stable current-base proof; it is kept for one read retry.
     const lostAfter = lost();
@@ -7441,6 +7483,19 @@ export class LocalVerifyService {
     }
     return { currentBaseProof: { expectedBaseSha: freshBase, generation: this.mainCreditGeneration,
       leaseEpoch: lease.epoch, leaseHolder: lease.holder } };
+  }
+
+  private async matchesReleasePreview(record: LocalVerifyRecord, base: string): Promise<boolean> {
+    if (!this.seams.commitInfo || !this.seams.releasePreviewDelta || !this.seams.prospectiveMergeTree
+      || record.borrowed || !isValidSha(record.mergeTree) || record.verifierVersion !== this.cfg.verifierVersion
+      || record.policyHash !== this.policyHash || record.nodeVersion !== this.cfg.nodeVersion || !hasCompleteGreenGatingLanes(record)) return false;
+    const info = await this.seams.commitInfo(base);
+    if (!info?.releaseDelta || releaseCollapsesInto(info, new Set([record.baseSha])) !== record.baseSha) return false;
+    const preview = await this.seams.prospectiveMergeTree(record.pr);
+    if (!preview || preview.state !== 'OPEN' || preview.mergeable !== 'MERGEABLE' || preview.baseRefName !== 'main'
+      || preview.headSha !== record.headSha || preview.parents.length !== 2 || preview.parents[0] !== base
+      || preview.parents[1] !== record.headSha || !isValidSha(preview.tree)) return false;
+    return await this.seams.releasePreviewDelta(record.mergeTree, preview.tree) === info.releaseDelta;
   }
 
   private async prepareStackedMergeCandidate(record: LocalVerifyRecord, hold: { pr: number; headSha: string; since: number }): Promise<StackedMergeCandidate | null> {
@@ -8816,6 +8871,10 @@ export class LocalVerifyService {
       commitInfo(newMain).catch(() => null), // @silent-fallback-ok: an unreadable tree keeps the run (audited below)
     ]).then(([tested, main]) => {
       if (!still()) return; // a newer observation, the run's own exit, a cancel or a lease change decides instead
+      if (main?.releaseDelta && releaseCollapsesInto(main, new Set([testedBase])) === testedBase) {
+        keep('release-only');
+        return;
+      }
       const verdict = treeVerdict(tested?.tree, main?.tree);
       if (verdict !== 'differs') { keep(verdict === 'equal' ? 'base-tree-equal' : 'base-tree-unreadable'); return; }
       if (this.operatorHeld(f.entry.pr)) { keep('operator-held'); return; }

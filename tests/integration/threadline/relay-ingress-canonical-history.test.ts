@@ -9,7 +9,7 @@
  * step (classifyRelayIngress → recordGatePassedIngress).
  */
 
-// canonical-migration-validator: threadline-inbound-canonical-store@5
+// canonical-migration-validator: threadline-inbound-canonical-store@6
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import express from 'express';
 import request from 'supertest';
