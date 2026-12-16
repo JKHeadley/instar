@@ -617,6 +617,11 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
     try { failureEvidence.capture(lane, report); }
     catch { logCaptureFault(); }
   };
+  /** Diagnostic only: a bounded summary in case this report is too large to keep raw on a red run. */
+  const noteReport = (reportPath: string, report: ParsedLaneReport, trusted: readonly string[]) => {
+    try { failureEvidence.noteReport(reportPath, report, trusted); }
+    catch { logCaptureFault(); }
+  };
   /** Diagnostic only: a capture fault is logged and never changes the verdict. */
   const captureProcessExit = (step: string, r: { status: number | null; signal?: string | null; stdout: string; stderr: string }, reporterJson: string | null = null) => {
     try { failureEvidence.captureProcessExit({ step, status: r.status, signal: r.signal ?? null, stdout: r.stdout, stderr: r.stderr }, reporterJson); }
@@ -638,6 +643,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
   const tempDirs: string[] = [];
   /** Raw lane and re-run reports written this run; a red run keeps them (bounded) beside its record. */
   const rawReportFiles: string[] = [];
+  const causeFiles: string[] = [];
   let mergeTree = '';
   let mergeCommit = '';
   let worktreeCreated = false;
@@ -1208,6 +1214,8 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
         const reportPath = path.join(p.reportsDir, `${key}.json`);
         const errorsPath = path.join(p.reportsDir, `${key}.errors.json`);
         rawReportFiles.push(reportPath, errorsPath);
+        // A withheld file-level cause points at this file (FALLBACK_CAUSE_WITHHELD, CMT-5043); kept after every report.
+        causeFiles.push(`${errorsPath}${FILE_CAUSES_SUFFIX}`);
         const pTmp = seams.fs.mkdtemp('lv-tmp-');
         const pTmux = seams.fs.mkdtemp('lv-tmux-');
         tempDirs.push(pTmp, pTmux);
@@ -1279,7 +1287,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
             }
           }
         }
-        if (report) captureFailures(lane.name, report);
+        if (report) { captureFailures(lane.name, report); noteReport(reportPath, report, inventory.byLane[lane.name] ?? []); }
         collectEvidence(() => {
           if (report) for (const [file, counts] of report.files) if (counts.failed > 0) observedFailures.set(file, {
             file, lane: lane.name, firstPart: firstParts.get(lane.name)?.files.includes(file) ?? false,
@@ -1996,6 +2004,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
         const out = path.join(p.reportsDir, `${namePrefix}-rerun-${k}-${n}.json`);
         const errs = path.join(p.reportsDir, `${namePrefix}-rerun-${k}-${n}.errors.json`);
         rawReportFiles.push(out, errs);
+        causeFiles.push(`${errs}${FILE_CAUSES_SUFFIX}`);
         // A fresh TMPDIR and TMUX_TMPDIR for each re-run (nothing from the lane run, or an earlier solo run, leaks in).
         const rTmp = seams.fs.mkdtemp('lv-tmp-');
         const rTmux = seams.fs.mkdtemp('lv-tmux-');
@@ -2021,7 +2030,9 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
         let again: ParsedLaneReport | null = null;
         const text = r.deadlineKilled ? null : seams.fs.readFile(out);
         if (text != null) { try { again = parseVitestJson(text, p.runDir, { solo: true, namedRetry: !!selectedNames }); } catch { again = null; } }
-        if (again) captureFailures(lane, again);
+        // Diagnostic trust only: the re-run's file is kept in its summary only when the inventory
+        // assigned it to this lane (a first report can name an extra failed path; that never makes it trusted).
+        if (again) { captureFailures(lane, again); noteReport(out, again, (expectedFiles[lane] ?? []).includes(file) ? [file] : []); }
         const c = again?.files.get(file);
         const rerunErrors = r.deadlineKilled ? null : seams.fs.readFile(errs);
         const rerunUnhandled = r.deadlineKilled ? null : readUnhandledErrors(rerunErrors, !!selectedNames);
@@ -2360,8 +2371,9 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
             seams.log({ event: 'failure-evidence-write-failed', path: evidencePath });
           }
           try {
-            const raw = await keepRawReports(seams.fs, p.runDir, rawReportFiles);
-            seams.log({ event: 'raw-reports-kept', path: raw.dir, files: raw.kept, bytes: raw.bytes, ...(raw.skipped.length > 0 ? { skipped: raw.skipped } : {}) });
+            const held = failureEvidence.reportSummaries();
+            const raw = await keepRawReports(seams.fs, p.runDir, rawReportFiles, held.summaries, causeFiles);
+            seams.log({ event: 'raw-reports-kept', path: raw.dir, files: raw.kept, bytes: raw.bytes, ...(raw.summarized > 0 ? { summarized: raw.summarized } : {}), ...(raw.causesKept > 0 ? { causesKept: raw.causesKept } : {}), ...(held.dropped > 0 ? { summariesDropped: held.dropped } : {}), ...(raw.skipped.length > 0 ? { skipped: raw.skipped } : {}) });
           } catch (e) {
             seams.log({ event: 'raw-reports-write-failed', detail: e instanceof Error ? e.message : String(e) });
           }

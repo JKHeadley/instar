@@ -676,6 +676,11 @@ describe('named failure text in the private summary is masked (#3739 inventory i
     expect(result.failures[0].message).toBe('file-level failure (status failed, no message from the reporter): 1 skipped' + FALLBACK_CAUSE_WITHHELD);
   });
 
+  it('a withheld cause points at the kept causes file, where the cause really is (CMT-5043)', () => {
+    expect(FALLBACK_CAUSE_WITHHELD).toContain('.errors.json.causes.json');
+    expect(FALLBACK_CAUSE_WITHHELD).not.toContain('the raw report copy has it');
+  });
+
   it('Identity r2 finding 3: a file status cut at 40 is withheld behind the fixed reason', () => {
     const parsed = fallbackReport(SYNTH_ANTHROPIC);
     const head = parsed.files.get('tests/unit/named.test.ts')!.message!;

@@ -7,6 +7,7 @@
  * child are stand-ins (patched on the built seams).
  */
 
+import { failedMainLookup } from '../helpers/mainCommitFixture.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -80,7 +81,7 @@ function production() {
   const a = express();
   a.use(express.json());
   a.use(createRoutes(ctx));
-  return { svc, a, seams, bases, kills, exits, setMain: (m: string) => { main = m; } };
+  return { svc, a, seams, bases, kills, exits, stateDir, setMain: (m: string) => { main = m; } };
 }
 
 describe('local-verify stale-run retirement and owner cancel (production wiring)', () => {
@@ -139,4 +140,24 @@ it('the production service keeps a release-only move but retires on the next cod
   p.exits[0]();
   await waitFor(() => p.bases.length === 2);
   expect(p.bases).toEqual([B, next]);
+});
+
+it('boots, exhausts one metadata retry and starts exactly one ordinary full check', async () => {
+  const p = production();
+  const lookup = failedMainLookup(p.stateDir, true);
+  p.seams.commitInfo = lookup.commitInfo;
+  p.seams.readMainForDispatch = async () => B;
+  await p.svc.boot();
+  p.svc.noteMainHead(B);
+  await p.svc.settle();
+  await waitFor(() => p.bases.length === 1);
+  expect(p.bases).toEqual([B]);
+  expect(lookup.calls()).toBe(2);
+  const status = await request(p.a).get('/local-verify');
+  expect(status.status).toBe(200);
+  const audit = fs.readFileSync(path.join(p.stateDir, 'logs', 'local-verify.jsonl'), 'utf8');
+  expect(audit).toContain('main-queued');
+  expect(audit).not.toContain('main-release-credit');
+  expect(audit + JSON.stringify(status.body)).not.toContain('PRIVATE_');
+  expect(p.kills).toEqual([]);
 });

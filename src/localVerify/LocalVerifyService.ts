@@ -474,7 +474,7 @@ export interface LocalVerifyServiceSeams {
   /** Close a deduped attention item whose condition ended (the main-red hold item, on green). */
   clearSignal?(key: string, resolution: string): void;
   /** A `main` head's subject and parents (release collapse); null when unreadable (verify as usual). */
-  commitInfo?(sha: string): Promise<CommitInfo | null>;
+  commitInfo?(sha: string, observation?: import('./mainCommitRead.js').MainCommitObservation): Promise<CommitInfo | null>;
   releasePreviewDelta?(before: string, after: string): Promise<string | null>;
   mergedPr?(pr: number, sha: string, headSha: string): Promise<boolean>;
   /**
@@ -2497,16 +2497,28 @@ export class LocalVerifyService {
         // force-pushed main (parent from an old history with no record here) is verified.
         // SEC-113 D2.3: covered by THIS machine's own verdicts (a peer's green is not enough to skip a release commit).
         // With `mainOnPeers` off no peer ever served main, so every verified head is this machine's own (unchanged behaviour).
-        const trusted = this.cfg.peerOnly || !this.mainOnPeersOn() ? this.verifiedMainHeads : [...this.trust().locallyVerified, ...(this.trust().anchor ? [this.trust().anchor!.head] : [])];
-        const covered = new Set<string>(trusted);
-        const green = this.health.snapshot().lastGreenHead;
-        if (green && this.health.isHealthy() && this.equalTreeMainCreditedHeads.has(green) && !this.mainBaselineRequired()) covered.add(green);
         // A diagnostic never completes a full main record or supplies a late parent verdict.
         const fullMain = (entry: QueueEntry) => entry.kind === 'main' && !entry.mainFailureFiles;
-        for (const pend of this.queue) if (fullMain(pend)) covered.add(pend.headSha);
-        if (this.inFlight && fullMain(this.inFlight.entry) && !this.inFlight.cancelled) covered.add(this.inFlight.entry.headSha);
-        const work = this.seams.commitInfo(sha).catch(() => null).then(async (info) => {
+        const coveredHeads = () => {
+          const trusted = this.cfg.peerOnly || !this.mainOnPeersOn() ? this.verifiedMainHeads : [...this.trust().locallyVerified, ...(this.trust().anchor ? [this.trust().anchor!.head] : [])];
+          const covered = new Set<string>(trusted);
+          const green = this.health.snapshot().lastGreenHead;
+          if (green && this.health.isHealthy() && this.equalTreeMainCreditedHeads.has(green) && !this.mainBaselineRequired()) covered.add(green);
+          for (const pend of this.queue) if (fullMain(pend)) covered.add(pend.headSha);
+          if (this.inFlight && fullMain(this.inFlight.entry) && !this.inFlight.cancelled) covered.add(this.inFlight.entry.headSha);
+          return covered;
+        };
+        const covered = coveredHeads();
+        const work = this.seams.commitInfo(sha, {
+          current: currentObservation,
+          report: (category, attempt, elapsedMs) => this.audit({
+            event: 'main-commit-read', headSha: sha, category, attempt, elapsedMs,
+          }),
+        }).catch(() => null).then(async (info) => {
           if (!currentObservation()) return;
+          // Never gain coverage while waiting or rely on a departed parent.
+          const liveCoverage = coveredHeads();
+          for (const head of covered) if (!liveCoverage.has(head)) covered.delete(head);
           const parent = releaseCollapsesInto(info, covered);
           // A release can share an already scheduled local full even while a
           // baseline is due. Only a previously completed or peer run is insufficient.

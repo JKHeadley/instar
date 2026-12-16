@@ -1,0 +1,107 @@
+{
+  "ts": "2026-12-16T23:56:40.164Z",
+  "slug": "group-main-commit-read-report-summary-deadlines-preflight-waits-release-red-tests",
+  "headCommit": "64311b977153ff94181c49b9f5a907ab13fadffa",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 285,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/failureEvidence.ts",
+      "src/localVerify/mainCommitRead.ts",
+      "src/localVerify/orchestrator.ts",
+      "src/localVerify/serviceSeams.ts"
+    ],
+    "addedLines": 262,
+    "deletedLines": 23
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no unbounded loop: the commit read retries at most once within its original budget, a summary is written once per oversize report, the deadline count runs once per test run, and the preflight waits end on their events or the test limit"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Five reviewed corrections, each retaining its own record and non-author review.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-16T23-35-04-000Z-group-main-commit-read-report-summary-deadlines-preflight-waits-release-red-tests-0337b0c6.json",
+      "hash": "cdf3e6dc86d55349db65f09222aadcc8c5441d60",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-main-commit-read-report-summary-deadlines-preflight-waits-release-red-tests.md",
+      "hash": "c429a846e300dc508762220bd75a8c55c8831210",
+      "stagedHash": "c429a846e300dc508762220bd75a8c55c8831210"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 182
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 399
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 332
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 20,
+        "deleted": 8,
+        "baseBlob": "a7637b94b126befd4848b7cdf1c5710224f68aaf",
+        "stagedBlob": "0767e1e2cfe8ba7e4ca06237b3d3877e772282c4"
+      },
+      {
+        "path": "src/localVerify/failureEvidence.ts",
+        "added": 160,
+        "deleted": 9,
+        "baseBlob": "da137569c8c376038df502bdf1c01bf8adb33a95",
+        "stagedBlob": "260557bd7554cdac2c4aa9f8dfb16d4343c9bc57"
+      },
+      {
+        "path": "src/localVerify/mainCommitRead.ts",
+        "added": 57,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "7e6055ea6f96a30a3c8fcc6adbfb7d67c2bc4878"
+      },
+      {
+        "path": "src/localVerify/orchestrator.ts",
+        "added": 16,
+        "deleted": 4,
+        "baseBlob": "a8e3418f80df6e1e43e3b675bef929fd50d609d6",
+        "stagedBlob": "7c1b388c865f6b08663f80cde1ee40b36d765698"
+      },
+      {
+        "path": "src/localVerify/serviceSeams.ts",
+        "added": 9,
+        "deleted": 2,
+        "baseBlob": "9d3aa0ea7940ae3220a7617d81df1a415674e22f",
+        "stagedBlob": "e22e53a8e85efcf190b07449bf207e831392f9e2"
+      }
+    ]
+  }
+}

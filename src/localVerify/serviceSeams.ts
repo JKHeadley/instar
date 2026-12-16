@@ -7,6 +7,7 @@
 
 import { SQUASH_AUDIT_INPUTS } from '../../scripts/local-verify-floor.mjs';
 import { execFile, spawn } from 'node:child_process';
+import { readMainCommit } from './mainCommitRead.js';
 import { releaseDelta, releaseVersion } from './releaseDelta.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -158,9 +159,15 @@ export function buildDefaultServiceSeams(opts: DefaultServiceSeamOpts): Omit<Loc
       return out.trim() === `${previous}\t${previous}\tahead`;
     },
     releasePreviewDelta: (before, after) => releaseDelta(readObject, before, after),
-    async commitInfo(sha) {
+    async commitInfo(sha, observation) {
       if (!/^[0-9a-f]{40}$/.test(sha)) return null;
-      const out = await gh(['api', `repos/${opts.repo}/commits/${sha}`, '--jq', '{sha, author: .commit.author, committer: .commit.committer, subject: (.commit.message | split("\n")[0]), parents: [.parents[].sha], tree: .commit.tree.sha, files: [(.files // [])[] | {filename, patch}]}']);
+      const args = ['api', `repos/${opts.repo}/commits/${sha}`, '--jq', '{sha, author: .commit.author, committer: .commit.committer, subject: (.commit.message | split("\n")[0]), parents: [.parents[].sha], tree: .commit.tree.sha, files: [(.files // [])[] | {filename, patch}]}'];
+      const out = observation ? await readMainCommit(sha, observation, async timeout => {
+        const env = opts.resolveGitHubEnv();
+        if (!env) return null;
+        const result = await execFileAsync('gh', args, { env, timeout, maxBuffer: 4 * 1024 * 1024 });
+        return result.stdout;
+      }) : await gh(args);
       if (!out) return null;
       try {
         const o = JSON.parse(out) as { sha?: string; author?: { name: string; email: string }; committer?: { name: string; email: string }; subject?: unknown; parents?: unknown; tree?: unknown; files?: unknown };
