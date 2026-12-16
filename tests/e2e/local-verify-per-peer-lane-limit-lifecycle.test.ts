@@ -19,6 +19,7 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { buildLocalVerifyService, wireLocalVerifyPeers, wireLocalVerifySwitches } from '../../src/localVerify/localVerifyWiring.js';
 import type { LocalVerifyService, LocalVerifyServiceSeams } from '../../src/localVerify/LocalVerifyService.js';
 import type { PeerClient, PeerRunAnswer, PeerStatus } from '../../src/localVerify/peer.js';
+import { LOCAL_VERIFY_DEADLINES } from '../../src/localVerify/policy.js';
 import { createRoutes, type RouteContext } from '../../src/server/routes.js';
 
 const ROOT = path.resolve(__dirname, '..', '..');
@@ -126,7 +127,9 @@ describe('local-verify per-peer lane limit (production wiring, two services over
       const argv = spawned[0]!;
       const input = JSON.parse(fs.readFileSync(argv[argv.indexOf('--input') + 1]!, 'utf-8')) as { deadlineScale?: number; deadlines?: { totalActiveMs: number; lanes: Record<string, number> } };
       expect(input.deadlineScale).toBe(2);
-      expect(input.deadlines).toMatchObject({ totalActiveMs: 240 * 60_000, lanes: { integration: 90 * 60_000 } });
+      expect(LOCAL_VERIFY_DEADLINES.lanes.integration).toBe(60 * 60_000);
+      expect(input.deadlines?.lanes.integration).toBe(2 * LOCAL_VERIFY_DEADLINES.lanes.integration);
+      expect(input.deadlines?.totalActiveMs).toBe(240 * 60_000);
       // The status surface shows the configured scale and the reservation's scale (the feature is alive, not 503).
       await waitFor(() => coord.snapshot().peers.reserved.length === 1);
       const res = await request(coordApp).get('/local-verify');

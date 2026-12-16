@@ -1,0 +1,75 @@
+{
+  "ts": "2026-12-16T08:39:46.548Z",
+  "slug": "group-integration-lane-sixty-minutes",
+  "headCommit": "0ac333e0ee780cae64f6afeeb905b9ddaa64b671",
+  "suggestedTier": 1,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 3,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/policy.ts"
+    ],
+    "addedLines": 2,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop added: a constant changes value."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One reviewed correction to a single limit constant, with a boundary test and an independent second-pass review.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-16T08-33-25-000Z-group-integration-lane-sixty-minutes-6ff64c8e.json",
+      "hash": "6274a5750988815b8ce185fbe5a52ed68b1d164b",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-integration-lane-sixty-minutes.md",
+      "hash": "e46e7ff99ab086dd696404b0b48bce43676735a7",
+      "stagedHash": "e46e7ff99ab086dd696404b0b48bce43676735a7"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 286
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 186
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 496
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/policy.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "7a624bae75d3255b0c58f6ff5b7f7374de49125c",
+        "stagedBlob": "8d3d330b10d33ed856fd189a69da20ad8c5ee888"
+      }
+    ]
+  }
+}
