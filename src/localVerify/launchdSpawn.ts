@@ -150,6 +150,29 @@ export function sweepStale(prefix: string, dir: string, s: LaunchdSpawnSeams): n
 /** The launchd job could not be confirmed stopped: the caller must NOT fall back to a plain spawn (it might run twice). */
 export class LaunchdNoFallbackError extends Error {}
 
+/** The job was removed safely, but the GUI domain currently defers RunAtLoad. */
+export class LaunchdHostUnavailableError extends Error {
+  constructor() {
+    super('launchd job recorded no pid: host-unavailable (GUI domain in on-demand-only mode)');
+    this.name = 'LaunchdHostUnavailableError';
+  }
+}
+
+function onDemandOnly(s: LaunchdSpawnSeams, domain: string): boolean {
+  let output: string;
+  try { output = s.launchctl(['print', domain]); }
+  catch { return false; } // @silent-fallback-ok: unreadable state keeps the ordinary no-pid failure
+  // Only the requested domain's header counts. Never log the domain dump.
+  const [header, ...lines] = output.split(/\r?\n/);
+  if (header !== domain + ' = {') return false;
+  const counts: string[] = [];
+  for (const line of lines) {
+    if (line.includes('{') || line.includes('}')) break;
+    if (/^\s*on-demand count\b/.test(line)) counts.push(line.trim());
+  }
+  return counts.length === 1 && /^on-demand count = [1-9]\d*$/.test(counts[0]);
+}
+
 export function spawnViaLaunchd(
   a: { command: string; args: string[]; env: NodeJS.ProcessEnv; logFile: string },
   opts: LaunchdSpawnOpts,
@@ -193,6 +216,7 @@ export function spawnViaLaunchd(
     rm(plistPath);
     rm(pidPath);
     if (!stopped) throw new LaunchdNoFallbackError('launchd job recorded no pid and could not be stopped');
+    if (onDemandOnly(s, domain)) throw new LaunchdHostUnavailableError();
     throw new Error('launchd job recorded no pid');
   }
   const exited = new Promise<{ status: number | null; signal: string | null }>((resolve) => {

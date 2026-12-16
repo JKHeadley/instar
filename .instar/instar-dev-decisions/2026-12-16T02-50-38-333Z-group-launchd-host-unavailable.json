@@ -1,0 +1,77 @@
+{
+  "ts": "2026-12-16T02:50:38.333Z",
+  "slug": "group-launchd-host-unavailable",
+  "headCommit": "c27c669a5c404d21a2587fb0a0a18f3ac906d43c",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 24,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/launchdSpawn.ts"
+    ],
+    "addedLines": 24,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop added: one header read per launch that recorded no process id."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One reviewed correction that adds two runtime skips tied only to a typed host error, with an independent second-pass review.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-16T02-30-19-000Z-group-launchd-host-unavailable-51c36540.json",
+      "hash": "56e8e2edaa8815a0d61e145c389211be1257c486",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-launchd-host-unavailable.md",
+      "hash": "dabf08bdff4fba6294a54244ed9ba79829551561",
+      "stagedHash": "dabf08bdff4fba6294a54244ed9ba79829551561"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 136
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 205
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 287
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/launchdSpawn.ts",
+        "added": 24,
+        "deleted": 0,
+        "baseBlob": "09a759b75b27e261611b134c260e986bce2e6378",
+        "stagedBlob": "a846e06720661c2d02667e7b6bd8c4451b543489"
+      }
+    ]
+  }
+}
