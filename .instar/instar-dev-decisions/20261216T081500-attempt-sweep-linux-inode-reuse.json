@@ -1,0 +1,8 @@
+{
+  "timestamp": "2026-12-16T08:15:00.000Z", "slug": "attempt-sweep-linux-inode-reuse",
+  "riskFloor": 1, "decision": "implement", "tier": 1,
+  "tierReasoning": "Small correction that makes an existing delete guard more conservative: sweepAttemptRoots now compares ctimeNs and birthtimeNs as well as dev+ino before removing a finished attempt root. It can only turn a removal into a keep. A revert fully undoes it.",
+  "scope": { "summary": "On Linux (ext4/tmpfs) a freed inode number is reused, so a root or .used marker replaced during the sweep kept the same dev+ino and the guard removed it. Added change/birth time to the identity comparison.", "basis": "staged-in-scope-additions-plus-deletions", "files": ["src/localVerify/attemptRoot.ts"] },
+  "evidence": { "incident": "instar main CI runs 49656938777 and 49674985202: two sweepAttemptRoots tests fail on node 20 and 22 since #4729; pass on macOS APFS, which does not reuse inode numbers.", "test": "tests/unit/local-verify-attempt-sweep.test.ts (existing); this PR's Linux CI shard 2/4 is the verification.", "darkFlag": "none (correction to an existing guard)" },
+  "note": "Written by hand: the build clone has no node_modules, so the husky pre-commit gate was not wired. Recorded so the presence gate can see the audit; reviewer should treat it as such."
+}
