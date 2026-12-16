@@ -1188,7 +1188,18 @@ export class ChromeCdpReloginBrowser implements ReloginBrowserPort {
     if (!transport || !transport.open) return Promise.reject(new Error('cdp-not-connected'));
     const id = ++this.requestId;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { this.pending.delete(id); reject(new Error(`cdp-timeout:${method}`)); }, timeoutMs);
+      // The message keeps its `cdp-timeout:<method>` prefix and adds where the command went (the
+      // browser itself, which for Target.setAutoAttach is the launch handshake, or an attached
+      // target's session), its limit, and the real time from send to the timer firing. Elapsed
+      // near the limit only says no reply was processed by the deadline (it does not prove a slow
+      // Chrome); elapsed well above it says this process delivered the timer late, without saying
+      // why (#4737: seven launch-handshake sightings with no timing evidence).
+      const sentAt = performance.now();
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        const elapsedMs = Math.round(performance.now() - sentAt);
+        reject(new Error(`cdp-timeout:${method} (to ${sessionId ? 'session' : 'browser'}, limit ${timeoutMs} ms, elapsed ${elapsedMs} ms)`));
+      }, timeoutMs);
       this.pending.set(id, { resolve, reject, timer });
       try {
         transport.send(JSON.stringify(sessionId ? { id, method, params, sessionId } : { id, method, params }));

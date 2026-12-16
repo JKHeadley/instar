@@ -1,0 +1,91 @@
+{
+  "ts": "2026-12-16T20:50:55.494Z",
+  "slug": "group-stable-test-names-reclaim-async-writes-cdp-timeout-diagnostic",
+  "headCommit": "64311b977153ff94181c49b9f5a907ab13fadffa",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 125,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/ChromeCdpReloginBrowser.ts",
+      "src/monitoring/agentWorktreeReclaimMain.ts",
+      "src/monitoring/agentWorktreeReclaimRunner.ts"
+    ],
+    "addedLines": 96,
+    "deletedLines": 29
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no unbounded loop: reclaim runs once per cleanup request under its existing exclusion, the diagnostic runs once per timed-out command, and test names are static"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Three reviewed corrections, each retaining its own record or review.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-16T20-39-13-000Z-group-stable-test-names-reclaim-async-writes-cdp-timeout-diagnostic-3dcfb5e6.json",
+      "hash": "23fa468fdb4215ecd389b4999ef2cb45fd874011",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-stable-test-names-reclaim-async-writes-cdp-timeout-diagnostic.md",
+      "hash": "6c1b3108de4f46807f89c4c5dcbc956e90509f44",
+      "stagedHash": "6c1b3108de4f46807f89c4c5dcbc956e90509f44"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 177
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 182
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 503
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/ChromeCdpReloginBrowser.ts",
+        "added": 12,
+        "deleted": 1,
+        "baseBlob": "b6aabbc1cb701c2ce7895644c0eebd05c4474fd5",
+        "stagedBlob": "0252dd984900eaf88f5e9f718ef5ad663bd58453"
+      },
+      {
+        "path": "src/monitoring/agentWorktreeReclaimMain.ts",
+        "added": 13,
+        "deleted": 0,
+        "baseBlob": "41ec33cf171488ff0a774a9b2731af06c8a8f5fc",
+        "stagedBlob": "83ab648b8036cae835cebec070e8c756275c41a3"
+      },
+      {
+        "path": "src/monitoring/agentWorktreeReclaimRunner.ts",
+        "added": 71,
+        "deleted": 28,
+        "baseBlob": "ac0acd998913742b81f4d03a1522d4dbfa468a12",
+        "stagedBlob": "761bc084654b87e52afe481e308cf9de9467c8c4"
+      }
+    ]
+  }
+}

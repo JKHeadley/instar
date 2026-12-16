@@ -75,22 +75,22 @@ describe('Path Traversal Defense', () => {
     tmpHome.cleanup();
   });
 
-  const traversalPaths = [
-    '/etc/passwd',
-    '/etc/shadow',
-    '/root/.ssh',
-    '/tmp',
-    '../../../../../../etc/passwd',
-    `${os.tmpdir()}/../../etc/passwd`,
-    '/var/log',
-    '/usr/bin',
-    '/System/Library',
+  const traversalPaths: [string, string][] = [
+    ['system password file', '/etc/passwd'],
+    ['system shadow file', '/etc/shadow'],
+    ['root SSH directory', '/root/.ssh'],
+    ['absolute temporary root', '/tmp'],
+    ['relative parent traversal', '../../../../../../etc/passwd'],
+    ['temporary directory parent traversal', `${os.tmpdir()}/../../etc/passwd`],
+    ['system logs directory', '/var/log'],
+    ['system binaries directory', '/usr/bin'],
+    ['system library directory', '/System/Library'],
     // Null byte injection attempts
-    '/tmp/agent\x00/../../etc/passwd',
+    ['embedded null byte', '/tmp/agent\x00/../../etc/passwd'],
   ];
 
-  for (const maliciousPath of traversalPaths) {
-    it(`rejects path traversal: ${maliciousPath.substring(0, 50)}`, () => {
+  for (const [label, maliciousPath] of traversalPaths) {
+    it(`rejects path traversal: ${label}`, () => {
       const registryDir = path.join(tmpHome.dir, '.instar');
       fs.mkdirSync(registryDir, { recursive: true });
 

@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "slug": "group-stable-test-names-reclaim-async-writes-cdp-timeout-diagnostic",
+  "sessionId": "7a4d8ecb-d222-4638-87a6-a24ea896db53",
+  "timestamp": "2026-12-16T20:39:13.000Z",
+  "artifactPath": "upgrades/side-effects/group-stable-test-names-reclaim-async-writes-cdp-timeout-diagnostic.md",
+  "sideEffectsPath": "upgrades/side-effects/group-stable-test-names-reclaim-async-writes-cdp-timeout-diagnostic.md",
+  "artifactSha256": "77653065c215f964b0ee21f51b92918003da1a0df29e670d2df19d81f7f7375f",
+  "coveredFiles": [
+    "src/core/ChromeCdpReloginBrowser.ts",
+    "src/monitoring/agentWorktreeReclaimMain.ts",
+    "src/monitoring/agentWorktreeReclaimRunner.ts",
+    "tests/unit/DiscoverySecurity.test.ts",
+    "tests/unit/agent-worktree-reclaim-runner.test.ts",
+    "tests/unit/chrome-cdp-timeout-diagnostic.test.ts",
+    "tests/unit/real-embedding-test-cache.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Three reviewed corrections, each retaining its own record or review.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no unbounded loop: reclaim runs once per cleanup request under its existing exclusion, the diagnostic runs once per timed-out command, and test names are static"
+  }
+}

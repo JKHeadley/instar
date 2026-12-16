@@ -137,6 +137,19 @@ export function appendDurableRow(file: string, row: ReclaimRow): void {
   } finally { fs.closeSync(fd); }
 }
 
+/**
+ * The same durable append without blocking the caller's event loop: the server-side
+ * runner uses this one, because an fsync on a busy disk can take seconds.
+ */
+export async function appendDurableRowAsync(file: string, row: ReclaimRow): Promise<void> {
+  await fs.promises.mkdir(path.dirname(file), { recursive: true });
+  const fh = await fs.promises.open(file, 'a', 0o600);
+  try {
+    await fh.writeFile(Buffer.from(JSON.stringify(row) + '\n', 'utf8'));
+    await fh.sync();
+  } finally { await fh.close(); }
+}
+
 /** Parse a rows file. A torn (unparseable) line is ignored. */
 export function parseRows(raw: string): ReclaimRow[] {
   const out: ReclaimRow[] = [];

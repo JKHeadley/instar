@@ -97,19 +97,19 @@ describe('real embedding model test preparation', () => {
 
 describe('real-model setup selection', () => {
   it.each([
-    [[], true],
-    [['run', 'tests/unit/vector-search.test.ts'], true],
-    [['run', './tests/unit/vector-search.test.ts'], true],
-    [['run', path.resolve('tests/unit/vector-search.test.ts')], true],
-    [['run', 'tests/integration/hybrid-search.test.ts'], true],
-    [['run', 'tests/e2e/hybrid-search-lifecycle.test.ts'], true],
-    [['run', 'tests/unit/grok-build-adapter-policy.test.ts'], false],
-    [['run', 'tests/unit/real-embedding-test-cache.test.ts'], false],
-    [['run', 'tests/**/*.test.ts'], true],
-    [['list', 'tests/unit/vector-search.test.ts'], false],
-    [['related', 'src/memory/EmbeddingProvider.ts'], true],
-    [['run', '--changed', 'HEAD'], true],
-  ])('prepares only selected executable model coverage: %j', (argv, expected) => {
+    ['full suite', [], true],
+    ['relative vector test', ['run', 'tests/unit/vector-search.test.ts'], true],
+    ['dot-relative vector test', ['run', './tests/unit/vector-search.test.ts'], true],
+    ['absolute vector test', ['run', path.resolve('tests/unit/vector-search.test.ts')], true],
+    ['hybrid search integration', ['run', 'tests/integration/hybrid-search.test.ts'], true],
+    ['hybrid search lifecycle', ['run', 'tests/e2e/hybrid-search-lifecycle.test.ts'], true],
+    ['unrelated unit test', ['run', 'tests/unit/grok-build-adapter-policy.test.ts'], false],
+    ['cache helper test', ['run', 'tests/unit/real-embedding-test-cache.test.ts'], false],
+    ['test glob', ['run', 'tests/**/*.test.ts'], true],
+    ['list only', ['list', 'tests/unit/vector-search.test.ts'], false],
+    ['related files', ['related', 'src/memory/EmbeddingProvider.ts'], true],
+    ['changed files', ['run', '--changed', 'HEAD'], true],
+  ] as [string, string[], boolean][])('prepares only selected executable model coverage: %s', (_label, argv, expected) => {
     expect(needsEmbeddingModel(argv as string[])).toBe(expected);
   });
 });

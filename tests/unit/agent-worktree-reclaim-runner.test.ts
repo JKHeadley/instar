@@ -3,11 +3,13 @@
  * durable intent before spawn, ownership by process group, corroboration by run
  * id, escalating kill, adoption after restart, and attempt outcomes read once.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import {
   AgentWorktreeReclaimRunner,
@@ -36,13 +38,16 @@ describe('AgentWorktreeReclaimRunner', () => {
   let bootTime: number;
 
   const real = realReclaimRunnerSeams();
+  /** Durable writes are asynchronous; tick() waits for every one the fake seams started. */
+  let pending: Array<Promise<unknown>> = [];
+  const track = <T,>(p: Promise<T>): Promise<T> => { pending.push(p); return p; };
   const seams = (): ReclaimRunnerSeams => ({
     spawnChild: (args, cwd) => { spawned.push({ args, cwd }); return { pid: nextPid }; },
     groupMembers: async (pgid) => (members.has(pgid) ? members.get(pgid)! : []),
     findGroupByArgs: async () => null,
     killGroup: (pgid, signal) => { kills.push({ pgid, signal }); },
-    writeDurable: (f, d) => (failWrites ? false : real.writeDurable(f, d)),
-    appendRow: (f, r) => (failRows ? false : real.appendRow(f, r)),
+    writeDurable: (f, d) => track(failWrites ? Promise.resolve(false) : real.writeDurable(f, d)),
+    appendRow: (f, r) => track(failRows ? Promise.resolve(false) : real.appendRow(f, r)),
     readFile: real.readFile,
     exists: real.exists,
     bootTime: () => bootTime,
@@ -53,7 +58,10 @@ describe('AgentWorktreeReclaimRunner', () => {
   const tick = async (): Promise<void> => {
     const due = timers.splice(0);
     for (const t of due) if (!t.cancelled) t.fn();
-    for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+    for (let i = 0; i < 20; i++) {
+      await new Promise((r) => setImmediate(r));
+      if (pending.length) await Promise.allSettled(pending.splice(0));
+    }
   };
   const mk = (over: Partial<ConstructorParameters<typeof AgentWorktreeReclaimRunner>[0]> = {}) => new AgentWorktreeReclaimRunner({
     stateDir, processName: 'agentWorktreeReclaimMain', mainScript: '/x/agentWorktreeReclaimMain.js', nodePath: process.execPath,
@@ -71,9 +79,9 @@ describe('AgentWorktreeReclaimRunner', () => {
     clock = 1_000_000_000_000;
     bootTime = clock - 86_400_000;
     timers = []; members = new Map(); spawned = []; kills = [];
-    failWrites = false; failRows = false; nextPid = 5555;
+    failWrites = false; failRows = false; nextPid = 5555; pending = [];
   });
-  afterEach(() => { SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: OP }); });
+  afterEach(() => { vi.restoreAllMocks(); SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: OP }); });
 
   it('writes the intent durably BEFORE spawning, and spawns from the agent home with the run id on argv', async () => {
     const r = mk();
@@ -270,6 +278,135 @@ describe('AgentWorktreeReclaimRunner', () => {
         await new Promise((r) => setTimeout(r, 100));
       }
       throw new Error('group never emptied');
+    });
+  });
+  describe('durable writes never block the server event loop (#4737 reclaim-live recurrence)', () => {
+    it('a second start while the first awaits its durable writes refuses busy, with exactly one spawn', async () => {
+      // Every durable write waits for the test to release it, so each await point in startRun
+      // is held open while a second start is tried (Throughput's exclusion check on c2350253).
+      const held: Array<() => void> = [];
+      const hold = <T,>(p: () => Promise<T>): Promise<T> => track(new Promise<void>((r) => { held.push(r); }).then(p));
+      const r = new AgentWorktreeReclaimRunner({
+        stateDir, processName: 'agentWorktreeReclaimMain', mainScript: '/x/agentWorktreeReclaimMain.js', nodePath: process.execPath,
+        agentHome: root, projectDir: root, worktreesDir, configPath: path.join(root, 'config.json'),
+        githubMergeCheck: () => false, maxReaps: () => 20,
+      }, { ...seams(), writeDurable: (f, d) => hold(() => real.writeDurable(f, d)), appendRow: (f, row) => hold(() => real.appendRow(f, row)) });
+      /** Wait (real time: the released writes do real file I/O) until the next write is held. */
+      const nextHeld = async (): Promise<void> => {
+        for (let i = 0; i < 400 && held.length === 0; i++) await new Promise((res) => setTimeout(res, 5)); // fixed-wait-ok: bounded poll for real file I/O
+        expect(held.length).toBe(1);
+      };
+      const first = r.startRun({ excludedPaths: [] });
+      expect(r.busy()).toBe(true);
+      await nextHeld(); // the run-file intent write
+      expect(await r.startRun({ excludedPaths: [] })).toEqual({ started: false, reason: 'busy' });
+      expect(await r.recover()).toBe('adopted'); // a concurrent boot recovery does not adopt the run being started
+      held.shift()!();
+      await nextHeld(); // the intent row
+      expect(await r.startRun({ excludedPaths: [] })).toEqual({ started: false, reason: 'busy' });
+      expect(spawned).toHaveLength(0);
+      held.shift()!();
+      await nextHeld(); // the post-spawn record write
+      expect(spawned).toHaveLength(1);
+      expect(await r.startRun({ excludedPaths: [] })).toEqual({ started: false, reason: 'busy' });
+      held.shift()!();
+      const res = await first;
+      expect(res.started).toBe(true);
+      expect(spawned).toHaveLength(1);
+      expect(r.busy()).toBe(true); // handed to track(): still exclusive
+      expect(readRecord().state).toBe('spawned');
+    });
+
+    it('a failed start releases exclusion, so the next start can run', async () => {
+      failWrites = true;
+      const r = mk();
+      expect(await r.startRun({ excludedPaths: [] })).toEqual({ started: false, reason: 'intent-failed' });
+      expect(r.busy()).toBe(false);
+      failWrites = false;
+      const again = await r.startRun({ excludedPaths: [] });
+      expect(again.started).toBe(true);
+      expect(spawned).toHaveLength(1);
+    });
+
+    // The runner runs inside the server. Its run record and rows are fsynced; on a busy disk
+    // one fsync can take seconds, and the live test saw a 3.2 s event-loop block. Here the
+    // synchronous fsync is made to block for 1.5 s and the asynchronous one to take 1.5 s:
+    // a runner that still used the synchronous call would block past the live test's 1 s limit.
+    it('writeDurable and appendRow complete correctly while the event loop stays under 1 s of delay', async () => {
+      const blockFor = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+      const syncFsync = vi.spyOn(fs, 'fsyncSync').mockImplementation(() => { blockFor(1_500); });
+      const probe = await fs.promises.open(path.join(root, 'probe'), 'w');
+      const handleProto = Object.getPrototypeOf(probe) as { sync: () => Promise<void> };
+      await probe.close();
+      const asyncSync = handleProto.sync;
+      const slowSync = vi.spyOn(handleProto, 'sync').mockImplementation(async function (this: unknown) {
+        await new Promise((r) => setTimeout(r, 1_500)); // fixed-wait-ok: models a slow fsync, waits for no condition
+        return asyncSync.call(this);
+      });
+      const h = monitorEventLoopDelay({ resolution: 10 });
+      h.enable();
+      const file = path.join(stateDir, 'run.json');
+      const rows = path.join(stateDir, 'runs', 'r.jsonl');
+      const [wrote, appended] = await Promise.all([
+        real.writeDurable(file, '{"runId":"r"}'),
+        real.appendRow(rows, { t: 'intent', at: 1, runId: 'r' }),
+      ]);
+      h.disable();
+      expect(wrote).toBe(true);
+      expect(appended).toBe(true);
+      expect(fs.readFileSync(file, 'utf8')).toBe('{"runId":"r"}');
+      expect(fs.readFileSync(rows, 'utf8')).toBe('{"t":"intent","at":1,"runId":"r"}\n');
+      expect(syncFsync).not.toHaveBeenCalled();
+      expect(slowSync).toHaveBeenCalledTimes(2); // both writes really fsync
+      expect(h.max / 1e6).toBeLessThan(1_000);
+      expect(fs.readdirSync(stateDir).filter((f) => f.endsWith('.tmp'))).toEqual([]);
+    }, 20_000);
+
+    it('a failed durable write reports false and leaves no temp file behind', async () => {
+      const file = path.join(stateDir, 'run.json');
+      fs.mkdirSync(file, { recursive: true }); // a directory where the file should go: the rename fails
+      expect(await real.writeDurable(file, '{}')).toBe(false);
+      expect(fs.readdirSync(stateDir).filter((f) => f.endsWith('.tmp'))).toEqual([]);
+    });
+
+    it('never truncates or removes an existing file at the temp name, and writes nothing', async () => {
+      const fixed = Buffer.from('a1b2c3d4e5f6', 'hex');
+      vi.spyOn(crypto, 'randomBytes').mockImplementation((() => fixed) as unknown as typeof crypto.randomBytes);
+      const file = path.join(stateDir, 'run.json');
+      const tmp = `${file}.${process.pid}.a1b2c3d4e5f6.tmp`;
+      fs.mkdirSync(stateDir, { recursive: true });
+      fs.writeFileSync(tmp, 'NOT-OURS');
+      const unlink = vi.spyOn(SafeFsExecutor, 'safeUnlink');
+      try {
+        expect(await real.writeDurable(file, '{"runId":"r"}')).toBe(false);
+        expect(fs.readFileSync(tmp, 'utf8')).toBe('NOT-OURS');
+        expect(fs.existsSync(file)).toBe(false);
+        expect(unlink).not.toHaveBeenCalled();
+      } finally {
+        vi.restoreAllMocks();
+      }
+    });
+
+    it('removes its own temp when the write fails after the temp was created', async () => {
+      const file = path.join(stateDir, 'run.json');
+      const probe = await fs.promises.open(path.join(root, 'probe2'), 'w');
+      const handleProto = Object.getPrototypeOf(probe) as { sync: () => Promise<void> };
+      await probe.close();
+      let createdTemp: string | null = null;
+      vi.spyOn(handleProto, 'sync').mockImplementation(async () => {
+        createdTemp = fs.readdirSync(stateDir).find((f) => f.endsWith('.tmp')) ?? null;
+        throw new Error('injected fsync failure');
+      });
+      const unlink = vi.spyOn(SafeFsExecutor, 'safeUnlink');
+      try {
+        expect(await real.writeDurable(file, '{"runId":"r"}')).toBe(false);
+        expect(createdTemp).not.toBeNull();
+        expect(unlink).toHaveBeenCalledTimes(1);
+        expect(fs.readdirSync(stateDir).filter((f) => f.endsWith('.tmp'))).toEqual([]);
+        expect(fs.existsSync(file)).toBe(false);
+      } finally {
+        vi.restoreAllMocks();
+      }
     });
   });
 });
