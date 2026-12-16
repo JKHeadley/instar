@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-engine-cache-hook-limit-compact-while-working",
+  "sessionId": "7a4d8ecb-d222-4638-87a6-a24ea896db53",
+  "timestamp": "2026-12-16T13:25:24.000Z",
+  "artifactPath": "upgrades/side-effects/group-engine-cache-hook-limit-compact-while-working.md",
+  "sideEffectsPath": "upgrades/side-effects/group-engine-cache-hook-limit-compact-while-working.md",
+  "artifactSha256": "bfcb1a8d57ae5e3e9aca1f225ac1871757fde9943d1bd24a1d1d86db77ddae21",
+  "coveredFiles": [
+    "src/core/SessionManager.ts",
+    "src/monitoring/ContextCompactionControl.ts",
+    "src/monitoring/SessionRecovery.ts",
+    "tests/fixtures/e2e-hook-timeout/tests/inner-deadline.fixture.ts",
+    "tests/fixtures/e2e-hook-timeout/tests/stuck-default.fixture.ts",
+    "tests/fixtures/e2e-hook-timeout/tests/stuck-explicit.fixture.ts",
+    "tests/fixtures/e2e-hook-timeout/vitest.fixture.config.ts",
+    "tests/integration/context-compaction-control.test.ts",
+    "tests/unit/context-exhaustion-recovery.test.ts",
+    "tests/unit/engine-cache-respawn.test.ts",
+    "tests/unit/test-lanes-config.test.ts",
+    "vitest.e2e.config.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Three reviewed corrections, each retaining its own record and non-author review.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop added: the engine read runs once per session creation, the hook limit is a constant, and recovery acts at most once per existing check."
+  }
+}

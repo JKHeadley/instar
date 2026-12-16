@@ -1,0 +1,91 @@
+{
+  "ts": "2026-12-16T13:27:00.266Z",
+  "slug": "group-engine-cache-hook-limit-compact-while-working",
+  "headCommit": "528066cf5d852270ac2d0b7b6d89000f9bdc80e6",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 261,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/SessionManager.ts",
+      "src/monitoring/ContextCompactionControl.ts",
+      "src/monitoring/SessionRecovery.ts"
+    ],
+    "addedLines": 222,
+    "deletedLines": 39
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop added: the engine read runs once per session creation, the hook limit is a constant, and recovery acts at most once per existing check."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Three reviewed corrections, each retaining its own record and non-author review.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-16T13-25-24-000Z-group-engine-cache-hook-limit-compact-while-working-abc75d38.json",
+      "hash": "d2e1aacdc82c0aed574e416b49a49360048859f6",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-engine-cache-hook-limit-compact-while-working.md",
+      "hash": "cab0146c5b6f5d73eedaf910b28d208d157145a9",
+      "stagedHash": "cab0146c5b6f5d73eedaf910b28d208d157145a9"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 215
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 284
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 880
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 8,
+        "deleted": 3,
+        "baseBlob": "de5224f90b36d517e8040fd7684636c07f4b6aa5",
+        "stagedBlob": "f1724ba25b742fd1556da34e2663d05643480156"
+      },
+      {
+        "path": "src/monitoring/ContextCompactionControl.ts",
+        "added": 123,
+        "deleted": 8,
+        "baseBlob": "f588598befa44b54b5460a2f63fa1b629be543ec",
+        "stagedBlob": "0ff0a4fc343adbab21cf2b487062ee10b16e2b37"
+      },
+      {
+        "path": "src/monitoring/SessionRecovery.ts",
+        "added": 91,
+        "deleted": 28,
+        "baseBlob": "beccb66f602d29e7b07c0b62332e3cf6abe24316",
+        "stagedBlob": "9b9f376068c8632c079e61393292be2befe4bd00"
+      }
+    ]
+  }
+}
