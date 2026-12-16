@@ -61,6 +61,9 @@ import { DegradationReporter } from './DegradationReporter.js';
 const beaconNotifyGov = governor.for('promise-beacon-notify');
 const livenessHeartbeatGov = governor.for('liveness-heartbeat');
 
+/** Longest a machine that may not speak for a topic waits before asking the speaker election again. */
+export const STANDBY_RECHECK_CAP_MS = 60_000;
+
 /** Canonical target derivation for BOTH beacon controllers: the conversation
  *  (topic) is the recurrence identity — stable across sessions/respawns. */
 export function deriveTargetKey(ctx: { topicId: number | null | undefined }): DerivedTarget {
@@ -791,12 +794,12 @@ export class PromiseBeacon extends EventEmitter {
       // never silences the pool. Silent and defer verdicts both re-arm.
       const verdict = this.config.speakerElection.decide(c.topicId, c.ownerMachineId ?? null);
       if (!verdict.speak) {
-        this.schedule(c);
+        this.schedule(c, this.standbyRecheckMs(c));
         return;
       }
     } else if (this.config.currentMachineId && c.ownerMachineId && c.ownerMachineId !== this.config.currentMachineId) {
       // Legacy static gate (no election wired): not ours; skip + re-arm.
-      this.schedule(c);
+      this.schedule(c, this.standbyRecheckMs(c));
       return;
     }
 
@@ -1860,6 +1863,18 @@ export class PromiseBeacon extends EventEmitter {
     return cadences.length > 0
       ? Math.min(...cadences)
       : this.clampCadence(20 * 60_000) * this.timerMult;
+  }
+
+  /**
+   * How long a machine that may not speak for a commitment's topic waits before asking again.
+   * A non-speaker never sends a heartbeat, so lastHeartbeatAt never advances and schedule()'s due time stays
+   * in the past: re-arming with the default 1 s floor re-checked (and logged) every such commitment every
+   * second, forever (a standby machine, 15 Dec 2026: about 14 silent decisions a second for one topic). The standby wait is
+   * the commitment's cadence, capped at STANDBY_RECHECK_CAP_MS: it bounds how soon a standby asks the election
+   * again, not when it will speak (the election may need several dark checks before it hands over).
+   */
+  private standbyRecheckMs(c: Commitment): number {
+    return Math.min(this.effectiveCadenceMs(c), STANDBY_RECHECK_CAP_MS * this.timerMult);
   }
 
   private effectiveCadenceMs(c: Commitment): number {

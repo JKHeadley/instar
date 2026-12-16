@@ -80,7 +80,7 @@ function production() {
   const a = express();
   a.use(express.json());
   a.use(createRoutes(ctx));
-  return { svc, a, bases, kills, exits, setMain: (m: string) => { main = m; } };
+  return { svc, a, seams, bases, kills, exits, setMain: (m: string) => { main = m; } };
 }
 
 describe('local-verify stale-run retirement and owner cancel (production wiring)', () => {
@@ -117,4 +117,26 @@ describe('local-verify stale-run retirement and owner cancel (production wiring)
     expect(p.svc.snapshot().queue).toEqual([]);
     expect(p.bases).toHaveLength(1); // not run again by itself
   });
+});
+
+it('the production service keeps a release-only move but retires on the next code change', async () => {
+  const p = production();
+  await p.svc.boot();
+  p.seams.commitInfo = async c => c === C ? { tree: C, subject: 'chore: release v1.2.3 [skip ci]',
+    parents: [B], releaseDelta: '1'.repeat(64), files: [{ filename: 'package-lock.json' }] }
+    : { tree: c, subject: 'ordinary', parents: [] };
+  expect((await request(p.a).post('/local-verify').send({ pr: 1 })).status).toBe(202);
+  await waitFor(() => p.bases.length === 1);
+  p.setMain(C);
+  p.svc.noteMainHead(C, false);
+  await p.svc.settle();
+  expect(p.kills).toHaveLength(0);
+  const next = 'd'.repeat(40);
+  p.setMain(next);
+  p.svc.noteMainHead(next, false);
+  await p.svc.settle();
+  expect(p.kills.filter(k => k.signal === 'SIGTERM')).toHaveLength(1);
+  p.exits[0]();
+  await waitFor(() => p.bases.length === 2);
+  expect(p.bases).toEqual([B, next]);
 });

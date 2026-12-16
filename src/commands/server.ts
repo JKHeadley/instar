@@ -1,4 +1,7 @@
 import { unixSocketPath } from '../core/unixSocketPath.js';
+import { createPoolRouteGetHandler } from '../core/poolRouteGet.js';
+import { installPoolRouteGet, signedPoolRouteGet } from '../server/poolPeerFetch.js';
+import { meteredKeyTmuxArgs } from '../core/meteredAnthropicKey.js';
 import { publishRestartRequestFileAsync } from '../core/restartRequestFile.js';
 import { configuredMaxSessions } from '../core/configuredMaxSessions.js';
 import { creationPlacementSourceVersion } from '../core/CreationPlacementSnapshot.js';
@@ -2633,7 +2636,7 @@ function wireTelegramCallbacks(
         ? `${cliPath} auth login --email "${email}"`
         : `${cliPath} auth login`;
 
-      execFileSync(tmuxPath, ['new-session', '-d', '-s', loginSession, loginCmd], {
+      execFileSync(tmuxPath, ['new-session', '-d', '-s', loginSession, ...meteredKeyTmuxArgs(), loginCmd], {
         timeout: 10000,
       });
 
@@ -16889,8 +16892,10 @@ export async function startServer(options: StartOptions): Promise<void> {
     const evolutionArchiveSync = new EvolutionArchiveSync(evolution.archive, {
       fetchPage: async (_peerId, url, offset, signal) => {
         const extra = (config.multiMachine as {peerUrlAllowlist?: string[]} | undefined)?.peerUrlAllowlist;
-        if (!isPeerUrlAllowedForCredentials({url, kind: 'last-known-url'}, extra).ok) throw new Error('archive peer URL rejected');
-        const response = await fetch(`${url}/evolution/archive?offset=${offset}&limit=50`, {
+        // pool-route-get: signed when the mesh is wired (machine tokens are not shared); no token, so no URL guard.
+        const signedPage = await signedPoolRouteGet(_peerId, `/evolution/archive?offset=${offset}&limit=50`, signal);
+        if (!signedPage && !isPeerUrlAllowedForCredentials({url, kind: 'last-known-url'}, extra).ok) throw new Error('archive peer URL rejected');
+        const response = signedPage ?? await fetch(`${url}/evolution/archive?offset=${offset}&limit=50`, {
           headers: {Authorization: `Bearer ${config.authToken}`}, signal, redirect: 'error',
         });
         if (!response.ok) throw new Error(`archive peer HTTP ${response.status}`);
@@ -19460,7 +19465,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           try {
             execFileSync(tmuxPath, ['kill-session', '-t', `=${session}`], { stdio: 'ignore' });
           } catch { /* @silent-fallback-ok: no prior enroll session for this slot */ }
-          execFileSync(tmuxPath, ['new-session', '-d', '-s', session, cmd], { timeout: 10000 });
+          execFileSync(tmuxPath, ['new-session', '-d', '-s', session, ...meteredKeyTmuxArgs(), cmd], { timeout: 10000 });
           return { session };
         },
         logger: { log: (m) => console.log(m), warn: (m) => console.warn(m) },
@@ -23742,6 +23747,45 @@ export async function startServer(options: StartOptions): Promise<void> {
         await withNotificationEnvelope(stampResponse(), async () => tg.sendToTopic(topicId, `Reply from ${senderLabel}, posted here only. It was not passed to this conversation's session:\n\n${body}`));
       },
     });
+    // A peer message that memory privacy refuses is never silent (refusedPeerNotice.ts): the
+    // session that last wrote to that peer is told, else the attention hub. The notice carries
+    // the authenticated fingerprint, receipt time and subject, never the body or the message id.
+    // A relay probe sends none, and notices are limited per sender and overall.
+    {
+      const { RefusedPeerNotifier, localWriterSession, makeAttentionHubPoster } = await import('../threadline/refusedPeerNotice.js');
+      const refusedPeerNotifier = new RefusedPeerNotifier({
+        // Only a writer on THIS machine; a forwarded or unresolved writer goes to the hub.
+        lastWriterSession: (fp) => localWriterSession(threadMessageRecorder.lastOutboundWriter(fp), _meshSelfId),
+        sessionRunning: (name) => sessionManager.listRunningSessions().some((s) => s.tmuxSession === name),
+        sendToSession: async (name, text) => {
+          const r = await messageRouter.send(
+            { agent: config.projectName, session: 'server', machine: 'local' },
+            { agent: config.projectName, session: name, machine: 'local' },
+            'alert', 'medium', 'A peer message was refused by memory privacy', text,
+          );
+          return r.phase !== 'failed';
+        },
+        postToHub: makeAttentionHubPoster({
+          batcher: notificationBatcher,
+          hubTopicId: () => _notifyState?.get<number>('agent-attention-topic') ?? null,
+          // Read live: the Slack adapter may start after this wiring.
+          slack: {
+            channel: () => (_slackAdapter ? _notifyState?.get<string>('slack-attention-channel') ?? null : null),
+            send: (ch, text) => (_slackAdapter ? _slackAdapter.sendToChannel(ch, text) : Promise.reject(new Error('no Slack adapter'))),
+          },
+          log: (line) => console.warn(line),
+        }),
+        log: (line) => console.warn(line),
+        onUndelivered: (meta) => DegradationReporter.getInstance().report({
+          feature: 'Threadline.refusedPeerNotice',
+          primary: 'Tell a session or the attention hub that memory privacy refused a peer message',
+          fallback: 'Logged on the server only',
+          reason: `No route accepted the notice for a message from ${meta.peerFingerprint ?? 'an unverified sender'} received ${meta.receivedAt}`,
+          impact: 'A refused peer message may go unnoticed; its text is in the message store.',
+        }),
+      });
+      threadlineRouter.setPeerRefusedNotice((info) => { void refusedPeerNotifier.notify(info); });
+    }
     // The peer-place reply relay must be on disk before any place session spawns (§5, §7).
     try {
       const { ensureThreadlineReplyRelay, packagedThreadlineReplyRelayTemplate } = await import('../core/ThreadlineReplyRelayInstaller.js');
@@ -25033,6 +25077,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           let result = await threadlineRouter.handleInboundMessage(envelope, relayContext, {
             resentNotice: ledgerNotice,
             ...(memoryPeerFingerprint ? { memoryPeerFingerprint } : {}),
+            ...(decision.reason === 'probe' ? { probe: true } : {}),
           });
 
           // Fallback only when a threadless message could not be associated
@@ -25044,6 +25089,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             result = await threadlineRouter.handleInboundMessage(envelope, relayContext, {
               resentNotice: ledgerNotice,
               ...(memoryPeerFingerprint ? { memoryPeerFingerprint } : {}),
+              ...(decision.reason === 'probe' ? { probe: true } : {}),
             });
           }
           // Inbound-id ledger: the outcome of the LAST path tried, through the allowlist.
@@ -32349,7 +32395,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         // conversations the session served so the machine answering a person applies the audience.
         // signed-helper-placement: the receive side, built on first use (signedPlacementBootWiring.ts).
         const _helperPlacement = signedPlacementReceiverOnFirstUse({ config, meshSelfId, meshIdMgr, state });
-        let _poolReadServers: { history: ReturnType<typeof createTopicHistoryPoolHandler>; transcript: ReturnType<typeof createSessionTranscriptPullHandler>; subscriptionPool: () => Promise<{ ok: true; pool: unknown } | { ok: false; reason: string }> } | null = null;
+        let _poolReadServers: { history: ReturnType<typeof createTopicHistoryPoolHandler>; transcript: ReturnType<typeof createSessionTranscriptPullHandler>; subscriptionPool: () => Promise<{ ok: true; pool: unknown } | { ok: false; reason: string }>; routeGet: (target: unknown) => Promise<import('../core/poolRouteGet.js').PoolRouteGetAnswer> } | null = null;
         const _servePoolReads = () => {
           if (_poolReadServers) return _poolReadServers;
           const clean = (t: string) => redactForDevice(t, [config.authToken, config.dashboardPin]);
@@ -32397,6 +32443,10 @@ export async function startServer(options: StartOptions): Promise<void> {
             }),
             // pool-account-view-signed-read: this machine's own plain account list, the same
             // body the bearer hop returned, so the signed answer carries exactly what it did.
+            // pool-route-get (src/core/poolRouteGet.ts): one allowlisted read-only GET route of this
+            // machine, read with its own token on 127.0.0.1 like ownRead, never following a redirect,
+            // and redacted the same way.
+            routeGet: createPoolRouteGetHandler({ baseUrl: `http://127.0.0.1:${config.port}`, token: config.authToken ?? '', clean }),
             subscriptionPool: async () => {
               const body = await ownRead('/subscription-pool') as { accounts?: unknown } | null;
               return body && typeof body === 'object' && Array.isArray(body.accounts)
@@ -32797,6 +32847,8 @@ export async function startServer(options: StartOptions): Promise<void> {
             // test-machine-version-self-heal A3: the lead's skew rows and out-of-line episodes for a takeover or a pool view.
             // pool-account-view-signed-read: this machine's account list for a peer's pool view.
             'subscription-pool-pull': () => _servePoolReads().subscriptionPool(),
+            // pool-route-get: one of this machine's allowlisted read-only routes for a peer's pool view.
+            'pool-route-get': (cmd) => _servePoolReads().routeGet((cmd as { path?: unknown }).path),
             'line-episodes-pull': (cmd) => _lineSteward ? _lineSteward.pullHandler(cmd as import('../localVerify/lineSteward/lineEpisodesPull.js').LineEpisodesPullCommand) : Promise.resolve({ ok: false as const, reason: 'line-steward-off' as const }),
             'session-live-probe': async (cmd) => {
               const { platform, platformId } = cmd as { platform?: unknown; platformId?: unknown };
@@ -34161,6 +34213,8 @@ export async function startServer(options: StartOptions): Promise<void> {
             if (!url) return Promise.reject(new Error(NO_MESH_ADDRESS));
             return meshClient.send({ machineId, url }, command, 0, { timeoutMs });
           };
+          // pool-route-get: pool fan-outs that sent this machine's token now read allowlisted routes signed.
+          installPoolRouteGet((machineId, path, timeoutMs) => _meshSignedRead!(machineId, { type: 'pool-route-get', path }, timeoutMs));
           // Pool-scope readers must use the same validated multi-rope resolver as
           // routing and lease traffic. A freshly enrolled peer can have live
           // LAN/Tailscale endpoints without the legacy lastKnownUrl field; the
@@ -41023,7 +41077,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       .join(' ');
 
     try {
-      execFileSync(tmuxPath, ['new-session', '-d', '-s', serverSessionName, '-c', projectDir, nodeCmd], { stdio: 'ignore' });
+      execFileSync(tmuxPath, ['new-session', '-d', '-s', serverSessionName, '-c', projectDir, ...meteredKeyTmuxArgs(), nodeCmd], { stdio: 'ignore' });
       console.log(pc.green(`Server started in tmux session: ${pc.bold(serverSessionName)}`));
       console.log(`  Port: ${config.port}`);
       console.log(`  Attach: tmux attach -t '=${serverSessionName}'`);

@@ -245,6 +245,8 @@ export function decideMainHeadEnqueue(
 
 /** A `main` commit as GitHub describes it (subject, parents, files changed against its parent). */
 export interface CommitInfo {
+  /** Digest of the complete workflow bot release delta, never inferred from a capped list. */
+  releaseDelta?: string | null;
   subject: string;
   tree?: string;
   parents: readonly string[];
@@ -273,8 +275,6 @@ function isReleaseOnlyFile(f: { filename: string; patch?: string | null }): bool
   if (PACKAGE_JSON.test(f.filename)) return patchChangesOnlyVersion(f.patch);
   return RELEASE_FILES.some((re) => re.test(f.filename));
 }
-/** GitHub's commit API lists at most 300 files: a list that long may be truncated ⇒ verify. */
-const COMMIT_FILES_LIMIT = 300;
 
 /**
  * A release commit (`chore: release v… [skip ci]`) whose ONLY parent this machine already
@@ -283,7 +283,7 @@ const COMMIT_FILES_LIMIT = 300;
  * root or workspace package.json whose patch changes only its "version" line — a missing
  * patch is not release-only), changes nothing a verify checks beyond the parent's verify, so it never
  * triggers a `main` verify on its own. Anything else — another file, an unknown or
- * possibly-truncated file list, a parent with no record here (a force-pushed main) — is
+ * missing bot or tree proof, a parent with no record here (a force-pushed main) — is
  * verified as usual. Returns the covered parent, or null. Pure.
  */
 export function releaseCollapsesInto(info: CommitInfo | null, covered: ReadonlySet<string>): string | null {
@@ -291,7 +291,7 @@ export function releaseCollapsesInto(info: CommitInfo | null, covered: ReadonlyS
   if (!RELEASE_SUBJECT.test(info.subject.trim())) return null;
   if (!covered.has(info.parents[0])) return null;
   const files = info.files;
-  if (!files || files.length === 0 || files.length >= COMMIT_FILES_LIMIT) return null;
+  if (!files?.length || !/^[a-f0-9]{64}$/.test(info.releaseDelta ?? '')) return null;
   if (!files.every(isReleaseOnlyFile)) return null;
   return info.parents[0];
 }

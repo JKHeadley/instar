@@ -1,0 +1,182 @@
+/**
+ * pool-route-get between two real HTTP servers whose API tokens differ (15 Dec 2026: every pool read
+ * sent the asking machine's own token and got 403 from every other machine). Through poolPeerFetch,
+ * the shared helper the pool fan-outs call, and a real MeshRpcDispatcher / MeshRpcClient pair.
+ *
+ * Both ways: an allowed read succeeds signed where the bearer read is refused, and sends no token; a
+ * path off the allowlist, a machine without the verb and a stranger's signature all fail with no token
+ * sent and no route run.
+ */
+import { describe, it, expect, afterEach } from 'vitest';
+import express from 'express';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { AddressInfo } from 'node:net';
+import { createRoutes } from '../../src/server/routes.js';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { MeshRpcDispatcher, type MeshCommand } from '../../src/core/MeshRpc.js';
+import { MeshRpcClient } from '../../src/core/MeshRpcClient.js';
+import { generateSigningKeyPair, sign, verify } from '../../src/core/MachineIdentity.js';
+import { createPoolRouteGetHandler } from '../../src/core/poolRouteGet.js';
+import { installPoolRouteGet, poolPeerFetch } from '../../src/server/poolPeerFetch.js';
+import { redactForDevice } from '../../src/server/mobileSessionTerminalRoutes.js';
+
+const ASKER = 'm_asker';
+const SERVER = 'm_server';
+const STRANGER = 'm_stranger';
+const SERVER_TOKEN = 'server-token-secret-value';
+const keys = Object.fromEntries([ASKER, SERVER, STRANGER].map((id) => {
+  const kp = generateSigningKeyPair();
+  return [id, { priv: kp.privateKey, pub: kp.publicKey }];
+}));
+const base = () => (process.env.TMPDIR && !process.env.TMPDIR.includes('/.') ? process.env.TMPDIR : os.tmpdir());
+
+type Srv = { url: string; close: () => Promise<void> };
+const open: Srv[] = [];
+afterEach(async () => {
+  installPoolRouteGet(null);
+  while (open.length) await open.pop()!.close();
+});
+
+/** The serving machine: only its own token opens its routes; /mesh/rpc is signed instead. */
+async function servingMachine(opts: { verb: boolean }) {
+  const dir = fs.mkdtempSync(path.join(base(), 'prg-s-'));
+  const hits: string[] = [];
+  let selfUrl = '';
+  const handlers: Partial<Record<MeshCommand['type'], (c: MeshCommand) => unknown>> = {};
+  if (opts.verb) {
+    const routeGet = (target: unknown) => createPoolRouteGetHandler({
+      baseUrl: selfUrl, token: SERVER_TOKEN, clean: (t) => redactForDevice(t, [SERVER_TOKEN]),
+    })(target);
+    handlers['pool-route-get'] = (c) => routeGet((c as { path?: unknown }).path);
+  }
+  const seen = new Set<string>();
+  const dispatcher = new MeshRpcDispatcher({
+    verify: {
+      selfMachineId: SERVER,
+      verify: (c, s, sender) => !!keys[sender] && verify(c, s, keys[sender].pub),
+      isRegisteredPeer: (s) => s === ASKER,
+      seenNonce: (s, n) => seen.has(`${s}:${n}`),
+      now: () => Date.now(),
+    },
+    rbac: { routerHolder: () => SERVER, ownerOf: () => null, placementTargetOf: () => null },
+    recordNonce: (s, n) => seen.add(`${s}:${n}`),
+    handlers,
+  });
+  const app = express();
+  app.use(express.json({ limit: '12mb' }));
+  app.use((req, res, next) => {
+    if (req.path === '/mesh/rpc') { next(); return; }
+    hits.push(`${req.method} ${req.originalUrl}`);
+    if (req.headers.authorization !== `Bearer ${SERVER_TOKEN}`) { res.status(403).json({ error: 'token refused' }); return; }
+    next();
+  });
+  app.get('/jobs', (_req, res) => { res.json({ jobs: [{ slug: 'nightly', note: `carries ${SERVER_TOKEN}` }] }); });
+  app.get('/repos', (_req, res) => { res.redirect(302, '/jobs'); });
+  app.get('/config', (_req, res) => { res.json({ secret: true }); });
+  app.post('/jobs', (_req, res) => { res.json({ wrote: true }); });
+  app.use(createRoutes({ config: { authToken: SERVER_TOKEN, stateDir: dir, port: 0, projectDir: dir }, stateDir: dir, meshRpcDispatcher: dispatcher, meshSelfId: SERVER } as never));
+  const srv = await new Promise<Srv>((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => {
+      selfUrl = `http://127.0.0.1:${(s.address() as AddressInfo).port}`;
+      const out = { url: selfUrl, close: () => new Promise<void>((r) => s.close(() => { SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/integration/pool-route-get-signed.test.ts:close' }); r(); })) };
+      open.push(out);
+      resolve(out);
+    });
+  });
+  return { srv, hits };
+}
+
+let nonce = 0;
+function asker(server: Srv, signer = ASKER) {
+  const client = new MeshRpcClient({ selfMachineId: signer, sign: (c) => sign(c, keys[signer].priv), nonce: () => `n${++nonce}`, now: () => Date.now() });
+  installPoolRouteGet((machineId, p, timeoutMs) => client.send({ machineId, url: server.url }, { type: 'pool-route-get', path: p }, 0, { timeoutMs }));
+  const bearerCalls: string[] = [];
+  const fetchImpl = (async (url: string, init?: RequestInit) => { bearerCalls.push(url); return fetch(url, init); }) as unknown as typeof fetch;
+  const read = (p: string) => poolPeerFetch(undefined, { machineId: SERVER, url: server.url }, p, { headers: { Authorization: 'Bearer asker-token' } }, fetchImpl);
+  return { client, bearerCalls, read };
+}
+
+describe('pool-route-get between machines with different tokens', () => {
+  it('CONTROL: the bearer read with the asking machine\'s token is refused', async () => {
+    const { srv } = await servingMachine({ verb: true });
+    const r = await fetch(`${srv.url}/jobs`, { headers: { Authorization: 'Bearer asker-token' } });
+    expect(r.status).toBe(403);
+  });
+
+  it('an allowed read succeeds signed, redacted, and no token is sent', async () => {
+    const { srv, hits } = await servingMachine({ verb: true });
+    const a = asker(srv);
+    const r = await a.read('/jobs');
+    expect(r.status).toBe(200);
+    const text = await r.text();
+    expect(JSON.parse(text).jobs[0].slug).toBe('nightly');
+    expect(text).not.toContain(SERVER_TOKEN);
+    expect(a.bearerCalls).toEqual([]);
+    // The serving machine read its own route once, with its own token, as a GET.
+    expect(hits).toEqual(['GET /jobs']);
+  });
+
+  it('a path off the allowlist keeps the old bearer read, which the serving machine refuses', async () => {
+    const { srv } = await servingMachine({ verb: true });
+    const a = asker(srv);
+    const r = await a.read('/config');
+    expect(r.status).toBe(403);
+    expect(a.bearerCalls).toEqual([`${srv.url}/config`]);
+  });
+
+  it('a managed route with a query no caller sends fails with no bearer read (the full profile listing)', async () => {
+    const { srv, hits } = await servingMachine({ verb: true });
+    const a = asker(srv);
+    for (const p of ['/playwright-profiles', '/maturation/board', '/jobs?scope=pool', '/subscription-relogin/./events', '/subscription-relogin/../events', '/jobs/../config', '/subscription-relogin/a%20b/events', `/subscription-relogin/${'a'.repeat(129)}/events`]) {
+      await expect(a.read(p)).rejects.toThrow(/query shape not allowed/);
+    }
+    expect(a.bearerCalls).toEqual([]);
+    expect(hits).toEqual([]);
+  });
+
+  it('the serving machine refuses an off-list path sent signed, without reading anything', async () => {
+    const { srv, hits } = await servingMachine({ verb: true });
+    const a = asker(srv);
+    for (const p of ['/config', '/jobs?scope=pool', '/jobs/../config', '/playwright-profiles', '/maturation/board', '/playwright-profiles?view=']) {
+      const res = await a.client.send({ machineId: SERVER, url: srv.url }, { type: 'pool-route-get', path: p }, 0, { timeoutMs: 5000 });
+      expect(res.ok).toBe(true);
+      expect(res.result).toEqual({ ok: false, reason: 'path-not-allowed' });
+    }
+    expect(hits).toEqual([]);
+  });
+
+  it('a redirect on the serving machine is not followed', async () => {
+    const { srv, hits } = await servingMachine({ verb: true });
+    const a = asker(srv);
+    await expect(a.read('/repos')).rejects.toThrow(/local-read-failed/);
+    expect(hits).toEqual(['GET /repos']);
+    expect(a.bearerCalls).toEqual([]);
+  });
+
+  it('a machine without the verb is that machine\'s failure: no bearer fallback, no token sent', async () => {
+    const { srv, hits } = await servingMachine({ verb: false });
+    const a = asker(srv);
+    await expect(a.read('/jobs')).rejects.toThrow(/signed pool read refused/);
+    expect(a.bearerCalls).toEqual([]);
+    expect(hits).toEqual([]);
+  });
+
+  it('a signature from a machine that is not a registered peer is refused', async () => {
+    const { srv, hits } = await servingMachine({ verb: true });
+    const a = asker(srv, STRANGER);
+    await expect(a.read('/jobs')).rejects.toThrow(/signed pool read refused/);
+    expect(a.bearerCalls).toEqual([]);
+    expect(hits).toEqual([]);
+  });
+
+  it('with no signed mesh installed the read is the bearer read it always was', async () => {
+    const { srv } = await servingMachine({ verb: true });
+    const bearerCalls: string[] = [];
+    const fetchImpl = (async (url: string, init?: RequestInit) => { bearerCalls.push(url); return fetch(url, init); }) as unknown as typeof fetch;
+    const r = await poolPeerFetch(undefined, { machineId: SERVER, url: srv.url }, '/jobs', { headers: { Authorization: `Bearer ${SERVER_TOKEN}` } }, fetchImpl);
+    expect(r.status).toBe(200);
+    expect(bearerCalls).toEqual([`${srv.url}/jobs`]);
+  });
+});

@@ -7,6 +7,7 @@
 
 import { SQUASH_AUDIT_INPUTS } from '../../scripts/local-verify-floor.mjs';
 import { execFile, spawn } from 'node:child_process';
+import { releaseDelta, releaseVersion } from './releaseDelta.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -65,6 +66,7 @@ export function buildDefaultServiceSeams(opts: DefaultServiceSeamOpts): Omit<Loc
     const sha = out?.trim() ?? '';
     return /^[0-9a-f]{40}$/.test(sha) ? sha : null;
   };
+  const readObject = (resource: string) => gh(['api', `repos/${opts.repo}/git/${resource}`]);
   const readCommitTreeSha = async (commitSha: string): Promise<string | null> => {
     if (!/^[0-9a-f]{40}$/.test(commitSha)) return null;
     const out = await gh(['api', `repos/${opts.repo}/git/commits/${commitSha}`, '--jq', '{sha, tree: .tree.sha}']);
@@ -155,17 +157,22 @@ export function buildDefaultServiceSeams(opts: DefaultServiceSeamOpts): Omit<Loc
       if (!out) return null;
       return out.trim() === `${previous}\t${previous}\tahead`;
     },
+    releasePreviewDelta: (before, after) => releaseDelta(readObject, before, after),
     async commitInfo(sha) {
       if (!/^[0-9a-f]{40}$/.test(sha)) return null;
-      const out = await gh(['api', `repos/${opts.repo}/commits/${sha}`, '--jq', '{subject: (.commit.message | split("\n")[0]), parents: [.parents[].sha], tree: .commit.tree.sha, files: [(.files // [])[] | {filename, patch}]}']);
+      const out = await gh(['api', `repos/${opts.repo}/commits/${sha}`, '--jq', '{sha, author: .commit.author, committer: .commit.committer, subject: (.commit.message | split("\n")[0]), parents: [.parents[].sha], tree: .commit.tree.sha, files: [(.files // [])[] | {filename, patch}]}']);
       if (!out) return null;
       try {
-        const o = JSON.parse(out) as { subject?: unknown; parents?: unknown; tree?: unknown; files?: unknown };
+        const o = JSON.parse(out) as { sha?: string; author?: { name: string; email: string }; committer?: { name: string; email: string }; subject?: unknown; parents?: unknown; tree?: unknown; files?: unknown };
         if (typeof o.subject !== 'string' || !Array.isArray(o.parents) || !o.parents.every((x) => typeof x === 'string')) return null;
         const files = Array.isArray(o.files) && o.files.every((x) => !!x && typeof (x as { filename?: unknown }).filename === 'string')
           ? (o.files as Array<{ filename: string; patch?: unknown }>).map((x) => ({ filename: x.filename, patch: typeof x.patch === 'string' ? x.patch : null }))
           : null;
-        return { subject: o.subject, parents: o.parents as string[], tree: typeof o.tree === 'string' ? o.tree : undefined, files };
+        const identity = (who: typeof o.author) => `${who?.name} <${who?.email}>`;
+        const version = releaseVersion(o.subject, identity(o.author), identity(o.committer));
+        const parent = version && o.sha === sha && o.parents.length === 1 ? await readCommitTreeSha(o.parents[0]) : null;
+        const proof = parent && version && typeof o.tree === 'string' ? await releaseDelta(readObject, parent, o.tree, version) : null;
+        return { ...(proof ? { releaseDelta: proof } : {}), subject: o.subject, parents: o.parents as string[], tree: typeof o.tree === 'string' ? o.tree : undefined, files };
       } catch { return null; } // @silent-fallback-ok: unreadable ⇒ verify as usual
     },
     async squashLanding(sha) {

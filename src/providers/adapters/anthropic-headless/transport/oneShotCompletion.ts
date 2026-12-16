@@ -8,6 +8,7 @@
  * Instar's source.
  */
 
+import { METERED_ANTHROPIC_KEY, ambientOauthToken } from '../../../../core/meteredAnthropicKey.js';
 import { applyClaudeChildAuth, configuredClaudeOauthKey } from '../../../../core/claudeChildAuth.js';
 import { execFile, type ExecFileException } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -60,6 +61,11 @@ class AnthropicHeadlessOneShotCompletion implements OneShotCompletion {
     const childEnv: NodeJS.ProcessEnv = { ...process.env };
     delete childEnv['CLAUDECODE'];
     delete childEnv['CLAUDE_SESSION_ID'];
+    // No paid API use: never pass on a paid key from the server's own environment. The configured
+    // credential below sets it again only when the agent's config names one explicitly.
+    delete childEnv[METERED_ANTHROPIC_KEY];
+    // A paid key put in the subscription-token variable by mistake is not passed on either.
+    if (!ambientOauthToken(childEnv['CLAUDE_CODE_OAUTH_TOKEN'])) delete childEnv['CLAUDE_CODE_OAUTH_TOKEN'];
 
     // Inject auth credential if configured. The agent's configured key wins over one read from the
     // server's env, matching session launch (spec cloud-key-internal-calls).

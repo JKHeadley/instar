@@ -9,6 +9,7 @@
  * into the application layer.
  */
 
+import { METERED_ANTHROPIC_KEY } from '../../../../core/meteredAnthropicKey.js';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import type {
@@ -54,6 +55,9 @@ class AnthropicHeadlessAgenticSession implements AgenticSessionHeadless {
         sessionEnv.push(['ANTHROPIC_API_KEY', this.config.credential]);
         sessionEnv.push(['CLAUDE_CODE_OAUTH_TOKEN', '']);
       }
+    } else {
+      // No configured credential: never let the tmux server's global environment supply a paid key.
+      sessionEnv.push(['ANTHROPIC_API_KEY', '']);
     }
 
     if (this.config.apiBaseUrl) {
@@ -62,6 +66,8 @@ class AnthropicHeadlessAgenticSession implements AgenticSessionHeadless {
 
     if (options.env) {
       for (const [k, v] of Object.entries(options.env)) {
+        // Reserved: the paid key is set from config above or blanked; a caller's env never re-adds it.
+        if (k === METERED_ANTHROPIC_KEY) continue;
         sessionEnv.push([k, v]);
       }
     }

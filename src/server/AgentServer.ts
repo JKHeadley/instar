@@ -315,7 +315,7 @@ import { mobileOwnerDeviceAdmission } from './mobileOwnerDeviceAdmission.js';
 import { createMobileMediaRouter } from './mobileMediaRoutes.js';
 import { findRemoteSession, createMobileSessionRouter } from './mobileSessionRoutes.js';
 import { createMobileSessionTerminalRouter, peerRowsMatch, PEER_LOOKUP_MAX, PEER_LOOKUP_TIMEOUT_MS, type PeerLookup } from './mobileSessionTerminalRoutes.js';
-import { poolPeerFetch } from './poolPeerFetch.js';
+import { poolPeerFetch, signedPoolRouteGet } from './poolPeerFetch.js';
 import { AttributionRuntime, type AttributionConfig } from '../core/attribution/attributionRuntime.js';
 import { AppConversationService, VOICE_TRANSCRIBE_PROVIDER_TIMEOUT_MS } from '../core/AppConversationService.js';
 import { transcribeAudioFileDetailed, configuredVoiceProvider, describeVoiceTranscription } from '../core/VoiceTranscription.js';
@@ -5265,7 +5265,8 @@ export class AgentServer {
         sourceCheckout = pkg.name === 'instar' && fs.existsSync(path.join(options.config.projectDir, '.git'));
       } catch { /* @silent-fallback-ok: package discovery is posture-only; an unreadable/non-source install must remain fleet-dark */ }
       this.feedbackDrainPosture = resolveFeedbackDrainPosture({ drainEnabled, developmentAgent: options.config.developmentAgent === true,
-        sourceCheckout, hasCanonicalDataDir: Boolean(dataDir), dependenciesReady: Boolean(this.feedbackProcessing && options.initiativeTracker), initialized: false });
+        sourceCheckout, hasCanonicalDataDir: Boolean(dataDir), dependenciesReady: Boolean(this.feedbackProcessing && options.initiativeTracker), initialized: false,
+        processingDeliberatelyOff: options.config.feedbackFactory?.processing?.enabled === false });
       if (drainEnabled && dataDir && this.feedbackProcessing && options.initiativeTracker) {
         const dbPath = options.config.feedbackFactory?.drain?.dbPath ?? path.join(dataDir, 'feedback-drain.db');
         const tokenKey = createHash('sha256').update(options.config.authToken ?? `feedback-drain:${options.config.projectName}`).digest();
@@ -5683,7 +5684,8 @@ export class AgentServer {
         const peers = options.resolvePeerUrls?.() ?? [];
         const p = peers.find((x) => x.machineId === sibling.machineId);
         if (!p) return null;
-        const r = await fetch(`${p.url.replace(/\/+$/, '')}/provenance`, {
+        // pool-route-get: signed when the mesh is wired (machine tokens are not shared).
+        const r = (await signedPoolRouteGet(p.machineId, '/provenance')) ?? await fetch(`${p.url.replace(/\/+$/, '')}/provenance`, {
           headers: { Authorization: `Bearer ${options.config.authToken ?? ''}`, 'X-Instar-AgentId': agentName },
           signal: AbortSignal.timeout(8000),
         });

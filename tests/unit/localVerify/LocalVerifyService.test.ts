@@ -6563,7 +6563,7 @@ describe('the age of an unverified main survives a restart (2026-11-18: 12 boots
 
   it('a release collapse clears the stored value and unknownSince', async () => {
     const RELEASE = sha('4');
-    const commitInfo = async (h: string) => (h === RELEASE ? { subject: 'chore: release v1.2.3 [skip ci]', parents: [GREEN], files: [{ filename: 'CHANGELOG.md' }] } : null);
+    const commitInfo = async (h: string) => (h === RELEASE ? { releaseDelta: 'a'.repeat(64), subject: 'chore: release v1.2.3 [skip ci]', parents: [GREEN], files: [{ filename: 'CHANGELOG.md' }] } : null);
     const withCommitInfo = (s: S) => { (s.svc as unknown as { seams: LocalVerifyServiceSeams }).seams.commitInfo = commitInfo; };
     // A known age: head 9 is verified green, its release commit lands and is seen as unverified, then collapses.
     const dir = stateDirWith();
@@ -6579,9 +6579,11 @@ describe('the age of an unverified main survives a restart (2026-11-18: 12 boots
     s.svc.noteMainHead(RELEASE);
     expect(stored(dir)).toMatchObject({ oldestUnverifiedAt: T0 + MIN });
     s.advance(10 * MIN);
+    (s.svc as unknown as { seams: LocalVerifyServiceSeams }).seams.baseHead = async () => RELEASE;
     s.svc.noteMainHead(RELEASE); // debounce over: the release commit collapses into its verified parent
     await s.svc.settle();
     expect(audits(dir).map((a) => a.event)).toContain('main-release-collapsed');
+    expect(s.svc.mainHealth().lastGreenHead).toBe(RELEASE);
     expect(s.svc.mainUnverifiedAge()).toEqual({ since: null, atLeast: false });
     expect(stored(dir)).not.toHaveProperty('oldestUnverifiedAt');
     expect(s.spawned).toHaveLength(1);
@@ -6602,6 +6604,15 @@ describe('the age of an unverified main survives a restart (2026-11-18: 12 boots
     expect(u.svc.mainUnverifiedAge()).toEqual({ since: null, atLeast: false });
     expect(stored(dir2)).not.toHaveProperty('unknownSince');
     expect(stored(dir2)).not.toHaveProperty('oldestUnverifiedAt');
+    // The release settled before its local parent. A later protected read
+    // advances time but must not give the release a newer baseline.
+    (u.svc as unknown as { seams: LocalVerifyServiceSeams }).seams.baseHead = async () => {
+      u.advance(MIN);
+      return RELEASE;
+    };
+    await finishAndSettle(u, 0, mainRecord(GREEN, 'success', { lanes }));
+    expect(u.svc.mainHealth()).toMatchObject({ lastGreenHead: RELEASE, localBaseline: { completedAt: T0 + 10 * MIN, credits: 0 } });
+    expect(u.spawned).toHaveLength(1);
     u.svc.shutdown();
   });
 

@@ -499,7 +499,7 @@ describe('LocalVerifyService — the main verify', () => {
 
   it('a verified head that was replaced only by its own release commit covers up to the release commit being replaced', async () => {
     const info: Record<string, CommitInfo> = {
-      [sha('b')]: { subject: 'chore: release v1.3.1800 [skip ci]', parents: [sha('a')], files: [{ filename: 'package.json', patch: '@@ -1 +1 @@\n-  "version": "1.3.1799",\n+  "version": "1.3.1800",' }] },
+      [sha('b')]: { releaseDelta: 'a'.repeat(64), subject: 'chore: release v1.3.1800 [skip ci]', parents: [sha('a')], files: [{ filename: 'package.json', patch: '@@ -1 +1 @@\n-  "version": "1.3.1799",\n+  "version": "1.3.1800",' }] },
     };
     const s = svcSetup({ commitInfo: async (x) => info[x] ?? { subject: 'feat: x', parents: [sha('0')], files: [{ filename: 'src/x.ts' }] } });
     const t0 = Date.parse('2026-10-21T12:00:00.000Z'); // the harness clock
@@ -639,7 +639,7 @@ describe('a pending main verify starts on the head current at its start (2026-11
 
   describe('release commits', () => {
     const R = sha('e');
-    const rel = (parent: string): CommitInfo => ({ subject: 'chore: release v1.3.1800 [skip ci]', parents: [parent], files: [{ filename: 'package.json', patch: '@@ -1 +1 @@\n-  "version": "1.3.1799",\n+  "version": "1.3.1800",' }] });
+    const rel = (parent: string): CommitInfo => ({ releaseDelta: 'a'.repeat(64), subject: 'chore: release v1.3.1800 [skip ci]', parents: [parent], files: [{ filename: 'package.json', patch: '@@ -1 +1 @@\n-  "version": "1.3.1799",\n+  "version": "1.3.1800",' }] });
     const feat: CommitInfo = { subject: 'feat: x', parents: [sha('0')], files: [{ filename: 'src/x.ts' }] };
 
     it('the current head is the release commit of the queued head A: the alias target is A, nothing changes', async () => {
@@ -775,7 +775,7 @@ describe('fair share between main and PR verifies', () => {
 describe('release commits collapse into the verify of their parent', () => {
   const VERSION_PATCH = '@@ -1,6 +1,6 @@\n {\n   "name": "instar",\n-  "version": "1.3.1398",\n+  "version": "1.3.1399",\n   "type": "module",';
   const REL = (parent: string, files: string[] = ['package.json', 'package-lock.json', 'CHANGELOG.md', 'upgrades/1.3.1399.md']): CommitInfo =>
-    ({ subject: 'chore: release v1.3.1399 [skip ci]', parents: [parent], files: files.map((f) => ({ filename: f, patch: f.endsWith('package.json') ? VERSION_PATCH : '+x' })) });
+    ({ releaseDelta: 'a'.repeat(64), subject: 'chore: release v1.3.1399 [skip ci]', parents: [parent], files: files.map((f) => ({ filename: f, patch: f.endsWith('package.json') ? VERSION_PATCH : '+x' })) });
   it('releaseCollapsesInto: both sides', () => {
     const covered = new Set([sha('1')]);
     expect(releaseCollapsesInto(REL(sha('1')), covered)).toBe(sha('1'));
@@ -786,12 +786,15 @@ describe('release commits collapse into the verify of their parent', () => {
     expect(releaseCollapsesInto(REL(sha('1'), ['package.json', 'src/core/x.ts']), covered)).toBeNull(); // touches code
     expect(releaseCollapsesInto(REL(sha('1'), []), covered)).toBeNull(); // unknown diff
     expect(releaseCollapsesInto({ ...REL(sha('1')), files: null }, covered)).toBeNull();
-    expect(releaseCollapsesInto(REL(sha('1'), Array.from({ length: 300 }, () => 'package.json')), covered)).toBeNull(); // possibly truncated
+    const capped = REL(sha('1'), Array.from({ length: 300 }, () => 'package.json'));
+    expect(releaseCollapsesInto({ ...capped, releaseDelta: undefined }, covered)).toBeNull();
+    expect(releaseCollapsesInto(capped, covered)).toBe(sha('1')); // independent complete tree evidence
+    expect(releaseCollapsesInto({ ...REL(sha('1')), releaseDelta: undefined }, covered)).toBeNull();
     expect(releaseCollapsesInto(REL(sha('1'), ['pnpm-lock.yaml', 'CHANGELOG-2026.md']), covered)).toBe(sha('1'));
   });
   it('a package.json (root or workspace) is release-only only when its patch changes just the version line', () => {
     const covered = new Set([sha('1')]);
-    const withPkg = (filename: string, patch: string | null) => ({ subject: 'chore: release v1.3.1399 [skip ci]', parents: [sha('1')], files: [{ filename, patch }] });
+    const withPkg = (filename: string, patch: string | null) => ({ releaseDelta: 'a'.repeat(64), subject: 'chore: release v1.3.1399 [skip ci]', parents: [sha('1')], files: [{ filename, patch }] });
     expect(releaseCollapsesInto(withPkg('package.json', VERSION_PATCH), covered)).toBe(sha('1'));
     expect(releaseCollapsesInto(withPkg('packages/threadline-core/package.json', VERSION_PATCH), covered)).toBe(sha('1'));
     expect(releaseCollapsesInto(withPkg('package.json', VERSION_PATCH + '\n-    "test": "vitest run",\n+    "test": "exit 0",'), covered)).toBeNull();

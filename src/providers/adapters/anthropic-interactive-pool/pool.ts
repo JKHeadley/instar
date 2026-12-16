@@ -312,6 +312,9 @@ export class InteractivePool extends EventEmitter {
         pushEnv('ANTHROPIC_API_KEY', this.config.credential);
         pushEnv('CLAUDE_CODE_OAUTH_TOKEN', '');
       }
+    } else {
+      // No configured credential: never let the tmux server's global environment supply a paid key.
+      pushEnv('ANTHROPIC_API_KEY', '');
     }
     if (this.config.apiBaseUrl) {
       pushEnv('ANTHROPIC_BASE_URL', this.config.apiBaseUrl);
