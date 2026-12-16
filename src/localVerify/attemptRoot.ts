@@ -194,7 +194,7 @@ const MARKER_RE = /^([1-9]\d{0,6}) (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)
  * Opened without following a link and without blocking (a FIFO cannot stall the sweep); only a
  * regular file holding exactly the claim's line, with a pid in range, is accepted.
  */
-function ownerOf(attempts: string, id: string): { pid: number; dev: bigint; ino: bigint } | null {
+function ownerOf(attempts: string, id: string): { pid: number; dev: bigint; ino: bigint; ctimeNs: bigint; birthtimeNs: bigint } | null {
   let fd: number;
   try {
     fd = fs.openSync(path.join(attempts, `${id}${USED_SUFFIX}`), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
@@ -213,7 +213,7 @@ function ownerOf(attempts: string, id: string): { pid: number; dev: bigint; ino:
     if (Number.isNaN(t.getTime()) || t.toISOString() !== m[2]) return null;
     const pid = Number(m[1]);
     if (!Number.isSafeInteger(pid) || pid < 1 || pid > MAX_PID) return null;
-    return { pid, dev: st.dev, ino: st.ino };
+    return { pid, dev: st.dev, ino: st.ino, ctimeNs: st.ctimeNs, birthtimeNs: st.birthtimeNs };
   } finally { fs.closeSync(fd); }
 }
 
@@ -240,7 +240,7 @@ export async function sweepAttemptRoots(verifyRoot: string, ownId: string | null
       return { removed, kept, skipped: reason };
     }
     const realAttempts = fs.realpathSync(attempts);
-    const over: Array<{ dir: string; id: string; dev: bigint; ino: bigint; mtimeMs: number; owner: { pid: number; dev: bigint; ino: bigint } }> = [];
+    const over: Array<{ dir: string; id: string; dev: bigint; ino: bigint; ctimeNs: bigint; birthtimeNs: bigint; mtimeMs: number; owner: NonNullable<ReturnType<typeof ownerOf>> }> = [];
     for (const name of fs.readdirSync(attempts)) {
       if (!ATTEMPT_ID_RE.test(name) || name === ownId) continue;
       const dir = path.join(attempts, name);
@@ -251,7 +251,7 @@ export async function sweepAttemptRoots(verifyRoot: string, ownId: string | null
       if (deps.pidAlive(owner.pid)) { kept.push({ dir, reason: 'owner-running' }); continue; }
       const use = deps.inUse(dir);
       if (use !== false) { kept.push({ dir, reason: use === null ? 'use-unreadable' : 'in-use' }); continue; }
-      over.push({ dir, id: name, dev: st.dev, ino: st.ino, mtimeMs: Number(st.mtimeMs), owner });
+      over.push({ dir, id: name, dev: st.dev, ino: st.ino, ctimeNs: st.ctimeNs, birthtimeNs: st.birthtimeNs, mtimeMs: Number(st.mtimeMs), owner });
     }
     over.sort((a, b) => b.mtimeMs - a.mtimeMs);
     for (const [i, r] of over.entries()) {
@@ -264,11 +264,14 @@ export async function sweepAttemptRoots(verifyRoot: string, ownId: string | null
       let still = false;
       try {
         const st = realDir(r.dir, 'attempt-root');
-        still = st.dev === r.dev && st.ino === r.ino && fs.realpathSync(r.dir) === path.join(realAttempts, r.id);
+        // dev+ino alone cannot see a replacement on Linux: ext4/tmpfs hand a just-freed inode number
+        // straight back, so a folder removed and recreated under the same name keeps both. Its change
+        // and birth times do move, so they are compared too (a finished root that changed is kept).
+        still = st.dev === r.dev && st.ino === r.ino && st.ctimeNs === r.ctimeNs && st.birthtimeNs === r.birthtimeNs && fs.realpathSync(r.dir) === path.join(realAttempts, r.id);
       } catch { still = false; } // @silent-fallback-ok: a root that changed or vanished is kept, never removed
       if (!still) { kept.push({ dir: r.dir, reason: 'changed-before-removal' }); continue; }
       const owner = ownerOf(attempts, r.id);
-      if (owner === null || owner.pid !== r.owner.pid || owner.dev !== r.owner.dev || owner.ino !== r.owner.ino) { kept.push({ dir: r.dir, reason: 'owner-changed-before-removal' }); continue; }
+      if (owner === null || owner.pid !== r.owner.pid || owner.dev !== r.owner.dev || owner.ino !== r.owner.ino || owner.ctimeNs !== r.owner.ctimeNs || owner.birthtimeNs !== r.owner.birthtimeNs) { kept.push({ dir: r.dir, reason: 'owner-changed-before-removal' }); continue; }
       if (deps.pidAlive(owner.pid)) { kept.push({ dir: r.dir, reason: 'owner-running' }); continue; }
       try { await deps.removeTree(r.dir); } catch (e) {
         deps.log({ event: 'attempt-sweep-remove-failed', dir: r.dir, detail: e instanceof Error ? e.message.slice(0, 200) : String(e) });
