@@ -32,7 +32,8 @@ export const LOCAL_VERIFY_DEADLINES: Readonly<LocalVerifyDeadlines> = Object.fre
   npmCiMs: 10 * MIN,
   buildLintMs: 15 * MIN,
   // Hang limits, not speed targets: the two-worker unit lane measured about 43 minutes on 2026-12-10.
-  lanes: Object.freeze({ unit: 60 * MIN, integration: 45 * MIN, e2e: 60 * MIN }),
+  // On 2026-12-15 the 45-minute integration limit cut off a run with one file left.
+  lanes: Object.freeze({ unit: 60 * MIN, integration: 60 * MIN, e2e: 60 * MIN }),
   totalActiveMs: 120 * MIN,
   gitStepMs: 2 * MIN,
 });

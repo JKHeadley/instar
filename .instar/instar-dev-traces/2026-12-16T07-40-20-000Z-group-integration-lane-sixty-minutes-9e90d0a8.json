@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "group-integration-lane-sixty-minutes",
+  "sessionId": "7a4d8ecb-d222-4638-87a6-a24ea896db53",
+  "timestamp": "2026-12-16T07:40:20.000Z",
+  "artifactPath": "upgrades/side-effects/group-integration-lane-sixty-minutes.md",
+  "sideEffectsPath": "upgrades/side-effects/group-integration-lane-sixty-minutes.md",
+  "artifactSha256": "0c6721a507ddc297e4fc0f2ddb085a3680401c352aee2bd8c31d1b49111fd548",
+  "coveredFiles": [
+    "src/localVerify/policy.ts",
+    "tests/unit/localVerify/orchestrator.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "One reviewed correction to a single limit constant, with a boundary test and an independent second-pass review.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop added: a constant changes value."
+  }
+}

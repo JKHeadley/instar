@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "local-verify-integration-lane-deadline",
+  "sessionId": "74fdbe92-7a6b-4816-a208-9c3cb55449a1",
+  "timestamp": "2026-12-16T05:31:15.608Z",
+  "artifactPath": "upgrades/side-effects/local-verify-integration-lane-deadline.md",
+  "artifactSha256": "58183b0656a3de49e195d6b0ac4ffc1c0bfdbe84f2ec1725ea5ba86d6092eb58",
+  "coveredFiles": [
+    "docs/specs/local-verify-integration-lane-deadline.eli16.md",
+    "src/localVerify/policy.ts",
+    "tests/unit/localVerify/orchestrator.test.ts",
+    "upgrades/next/local-verify-integration-lane-deadline.md",
+    "upgrades/side-effects/local-verify-integration-lane-deadline.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Only the fixed integration timeout increases. The total active work cap and all test requirements stay unchanged.",
+  "eli16Path": "docs/specs/local-verify-integration-lane-deadline.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/local-verify-integration-lane-deadline.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
