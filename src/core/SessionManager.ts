@@ -2346,6 +2346,12 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * topic/job, so killing later could hit a session someone has since adopted.
    */
   runBoundedNewSession(args: string[], tmuxSession: string, attemptId: string): void {
+    // Every tmux session is created here, and a name can come back under another engine (the
+    // Chief of Staff went from Claude to Codex under one name on 15 Dec 2026). Forget the engine
+    // remembered for this name, so the first lookup reads the new session's own INSTAR_FRAMEWORK.
+    // A stale entry made a Codex session get Claude's paste-and-submit steps and no stuck-draft
+    // recovery, and made the never-silent watcher check the wrong engine's sign-in.
+    this.sessionFrameworkCache?.delete(tmuxSession);
     try {
       withSyncOp(() => execFileSync(this.config.tmuxPath, args, { encoding: 'utf-8', timeout: SessionManager.NEW_SESSION_TIMEOUT_MS, killSignal: 'SIGKILL' }), 'tmux.new-session');
       return;
@@ -8857,9 +8863,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * the env isn't present (legacy sessions, non-instar tmux sessions).
    */
   private readonly sessionFrameworkCache = new Map<string, IntelligenceFramework | null>();
-  /** Invalidate cached framework for a tmux name. Call after killing or
-   *  respawning a session whose name may be reused under a different
-   *  framework — e.g., after a /route switch. */
+  /** Invalidate cached framework for a tmux name. runBoundedNewSession does this for every
+   *  new tmux session; this stays for callers that kill a session by hand (the /route switch). */
   clearSessionFrameworkCache(tmuxSession: string): void {
     this.sessionFrameworkCache.delete(tmuxSession);
   }

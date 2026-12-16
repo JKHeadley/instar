@@ -74,6 +74,23 @@ describe('test lane configs', () => {
     expect(e2e).toMatch(/fileParallelism:\s*false/);
   });
 
+  it('give e2e setup hooks a bounded 60 s limit, inside the test limit, instead of the 10 s default', () => {
+    const hook = Number(e2e.match(/hookTimeout:\s*([\d_]+)/)?.[1].replace(/_/g, ''));
+    const test = Number(e2e.match(/testTimeout:\s*([\d_]+)/)?.[1].replace(/_/g, ''));
+    expect(hook).toBe(60_000);
+    expect(hook).toBeLessThan(test);
+  });
+
+  it('let a setup hook reach its own inner deadline before the hook limit (feedback-triage inversion)', () => {
+    // Regression for #4735: its beforeAll waits to a 30 s deadline and names what it last saw, but the
+    // 10 s default hook limit killed it first. The lane hook limit must leave room for that wait.
+    const hook = Number(e2e.match(/hookTimeout:\s*([\d_]+)/)?.[1].replace(/_/g, ''));
+    const triage = read('tests/e2e/feedback-triage-lifecycle.test.ts');
+    const inner = Number(triage.match(/BACKGROUND_TICK_DEADLINE_MS\s*=\s*([\d_]+)/)?.[1].replace(/_/g, ''));
+    expect(inner).toBe(30_000);
+    expect(hook).toBeGreaterThanOrEqual(inner * 2);
+  });
+
   it('build dist before the e2e lane, now that the unit lane no longer runs e2e files', () => {
     expect(e2e).toMatch(/globalSetup:\s*\[[^\]]*'tests\/setup\/build-dist\.globalSetup\.ts'/);
   });

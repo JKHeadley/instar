@@ -747,6 +747,228 @@ describe('SessionRecovery — /compact escalation before fresh respawn', () => {
     expect(deps.killSession).not.toHaveBeenCalled();
   });
 
+  it('a latched topic past the 30-minute ceiling whose screen shows a turn in progress is deferred: no /compact, no kill, no attempt spent (15 Dec 2026)', async () => {
+    let now = 1_000;
+    const unresolved = { resolved: false, path: '', size: 0, mtime: 0 };
+    const attemptCompaction = vi.fn(async () => ({ cleared: true }));
+    let pane = 'agent message: the context window is full of old notes';
+    deps = createMockDeps({
+      isSessionAlive: vi.fn(() => true),
+      captureSessionOutput: vi.fn(() => pane),
+      hasActiveProcesses: vi.fn(() => false),
+      probeTranscript: vi.fn(() => unresolved),
+      attemptCompaction,
+      respawnSessionFresh: vi.fn(async () => {}),
+      now: () => now,
+    });
+    recovery = new SessionRecovery({ enabled: true, projectDir: tmpDir, cooldownMs: 0, maxAttempts: 1, contextExhaustionDeferralCeilingMs: 30 * 60_000 }, deps);
+
+    expect((await recovery.checkAndRecover(4412, 'busy-codex-session')).deferred).toBe(true);
+    now += 30 * 60_000 + 1;
+    pane = '• Working (78m 12s • esc to interrupt)';
+    const result = await runWithTimers(() => recovery.checkAndRecover(4412, 'busy-codex-session'));
+
+    expect(result).toMatchObject({ recovered: false, deferred: true, failureType: 'context_exhaustion' });
+    expect(result.message).toMatch(/turn in progress/);
+    expect(attemptCompaction).not.toHaveBeenCalled();
+    expect(deps.killSession).not.toHaveBeenCalled();
+    // No attempt was spent: with maxAttempts 1, the session can still be recovered once it is idle.
+    pane = 'agent message: the context window is full of old notes';
+    const later = await runWithTimers(() => recovery.checkAndRecover(4412, 'busy-codex-session'));
+    expect(attemptCompaction).toHaveBeenCalledTimes(1);
+    expect(later.recovered).toBe(true);
+  });
+
+  it('/compact not taken because a turn started meanwhile: deferred, never falls through to the kill', async () => {
+    const attemptCompaction = vi.fn(async () => ({ cleared: false, reason: 'session-working' }));
+    const respawnSessionFresh = vi.fn(async () => {});
+    deps = createMockDeps({
+      isSessionAlive: vi.fn(() => true),
+      captureSessionOutput: vi.fn(() => WALL),
+      hasActiveProcesses: vi.fn(() => false),
+      attemptCompaction,
+      respawnSessionFresh,
+    });
+    recovery = new SessionRecovery({ enabled: true, projectDir: tmpDir }, deps);
+
+    const result = await runWithTimers(() => recovery.checkAndRecover(1, 'stuck-session'));
+
+    expect(attemptCompaction).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({ recovered: false, deferred: true });
+    expect(deps.killSession).not.toHaveBeenCalled();
+    expect(respawnSessionFresh).not.toHaveBeenCalled();
+  });
+
+  it('a turn that starts between a failed /compact and the restart defers the restart (fresh screen check before the kill)', async () => {
+    let calls = 0;
+    const attemptCompaction = vi.fn(async () => ({ cleared: false, reason: 'timeout' }));
+    deps = createMockDeps({
+      isSessionAlive: vi.fn(() => true),
+      captureSessionOutput: vi.fn(() => (calls++ < 2 ? WALL : `${WALL}\n• Working (3s • esc to interrupt)`)),
+      hasActiveProcesses: vi.fn(() => false),
+      attemptCompaction,
+      respawnSessionFresh: vi.fn(async () => {}),
+    });
+    recovery = new SessionRecovery({ enabled: true, projectDir: tmpDir }, deps);
+
+    const result = await runWithTimers(() => recovery.checkAndRecover(1, 'stuck-session'));
+
+    expect(attemptCompaction).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({ recovered: false, deferred: true });
+    expect(deps.killSession).not.toHaveBeenCalled();
+  });
+
+  it('a thrown /compact still gets the fresh screen check before the restart', async () => {
+    let calls = 0;
+    deps = createMockDeps({
+      isSessionAlive: vi.fn(() => true),
+      captureSessionOutput: vi.fn(() => (calls++ < 2 ? WALL : '✻ Thinking… (1s · esc to interrupt)')),
+      hasActiveProcesses: vi.fn(() => false),
+      attemptCompaction: vi.fn(async () => { throw new Error('tmux gone'); }),
+      respawnSessionFresh: vi.fn(async () => {}),
+    });
+    recovery = new SessionRecovery({ enabled: true, projectDir: tmpDir }, deps);
+
+    const result = await runWithTimers(() => recovery.checkAndRecover(1, 'stuck-session'));
+    expect(result.deferred).toBe(true);
+    expect(deps.killSession).not.toHaveBeenCalled();
+  });
+
+  it('/compact withheld before sending spends no attempt and emits no action; with maxAttempts 1 a later idle check still recovers', async () => {
+    const attemptCompaction = vi.fn()
+      .mockResolvedValueOnce({ cleared: false, reason: 'withheld-working' })
+      .mockResolvedValueOnce({ cleared: true });
+    deps = createMockDeps({
+      isSessionAlive: vi.fn(() => true),
+      captureSessionOutput: vi.fn(() => WALL),
+      hasActiveProcesses: vi.fn(() => false),
+      attemptCompaction,
+      respawnSessionFresh: vi.fn(async () => {}),
+    });
+    recovery = new SessionRecovery({ enabled: true, projectDir: tmpDir, cooldownMs: 0, maxAttempts: 1 }, deps);
+    const actions: unknown[] = [];
+    recovery.on('recovery:context_exhaustion', (e) => actions.push(e));
+
+    const first = await runWithTimers(() => recovery.checkAndRecover(1, 'stuck-session'));
+    expect(first).toMatchObject({ recovered: false, deferred: true });
+    expect(actions).toHaveLength(0);
+
+    const second = await runWithTimers(() => recovery.checkAndRecover(1, 'stuck-session'));
+    expect(second.recovered).toBe(true);
+    expect(attemptCompaction).toHaveBeenCalledTimes(2);
+    expect(actions).toHaveLength(1);
+    expect(deps.killSession).not.toHaveBeenCalled();
+  });
+
+  it('an unreadable screen (null, whitespace, or a capture that throws) at the restart check defers and spends no attempt when nothing was sent', async () => {
+    for (const late of [() => null, () => '  \n ', () => { throw new Error('tmux gone'); }]) {
+      let calls = 0;
+      deps = createMockDeps({
+        isSessionAlive: vi.fn(() => true),
+        captureSessionOutput: vi.fn(() => (calls++ < 2 ? WALL : late())) as SessionRecoveryDeps['captureSessionOutput'],
+        hasActiveProcesses: vi.fn(() => false),
+        respawnSessionFresh: vi.fn(async () => {}),
+      });
+      recovery = new SessionRecovery({ enabled: true, projectDir: makeTmpDir(), cooldownMs: 0, maxAttempts: 1 }, deps);
+      const actions: unknown[] = [];
+      recovery.on('recovery:context_exhaustion', (e) => actions.push(e));
+
+      const first = await runWithTimers(() => recovery.checkAndRecover(1, 'stuck-session'));
+      expect(first).toMatchObject({ recovered: false, deferred: true });
+      expect(first.message).toMatch(/could not be read/);
+      expect(deps.killSession).not.toHaveBeenCalled();
+      expect(actions).toHaveLength(0);
+      // The sole attempt was given back: once the screen reads idle, recovery proceeds.
+      (deps.captureSessionOutput as ReturnType<typeof vi.fn>).mockImplementation(() => WALL);
+      const second = await runWithTimers(() => recovery.checkAndRecover(1, 'stuck-session'));
+      expect(second.recovered).toBe(true);
+      expect(deps.killSession).toHaveBeenCalledTimes(1);
+      expect(actions).toHaveLength(1);
+    }
+  });
+
+  it('no /compact available, idle at first and busy before the restart: defers, no event, the sole attempt is kept for later', async () => {
+    let calls = 0;
+    let pane = () => (calls++ < 2 ? WALL : `${WALL}\n• Working (3s • esc to interrupt)`);
+    deps = createMockDeps({
+      isSessionAlive: vi.fn(() => true),
+      captureSessionOutput: vi.fn(() => pane()),
+      hasActiveProcesses: vi.fn(() => false),
+      respawnSessionFresh: vi.fn(async () => {}),
+    });
+    recovery = new SessionRecovery({ enabled: true, projectDir: tmpDir, cooldownMs: 0, maxAttempts: 1 }, deps);
+    const actions: unknown[] = [];
+    recovery.on('recovery:context_exhaustion', (e) => actions.push(e));
+
+    expect((await runWithTimers(() => recovery.checkAndRecover(1, 'stuck-session'))).deferred).toBe(true);
+    expect(actions).toHaveLength(0);
+    pane = () => WALL;
+    expect((await runWithTimers(() => recovery.checkAndRecover(1, 'stuck-session'))).recovered).toBe(true);
+    expect(actions).toHaveLength(1);
+  });
+
+  it('an unreadable screen at the start defers before anything is reserved or sent', async () => {
+    let calls = 0;
+    const attemptCompaction = vi.fn(async () => ({ cleared: true, sent: 'yes' as const }));
+    deps = createMockDeps({
+      isSessionAlive: vi.fn(() => true),
+      // The wall is detected on the first capture; the start check reads blank.
+      captureSessionOutput: vi.fn(() => (calls++ < 1 ? WALL : '   ')),
+      hasActiveProcesses: vi.fn(() => false),
+      attemptCompaction,
+    });
+    recovery = new SessionRecovery({ enabled: true, projectDir: tmpDir }, deps);
+
+    const result = await runWithTimers(() => recovery.checkAndRecover(1, 'stuck-session'));
+    expect(result.deferred).toBe(true);
+    expect(attemptCompaction).not.toHaveBeenCalled();
+    expect(deps.killSession).not.toHaveBeenCalled();
+  });
+
+  it('a send that may have happened (refused or thrown) keeps the attempt and emits no action; a busy screen then defers the restart', async () => {
+    for (const compactionImpl of [
+      async () => ({ cleared: false, reason: 'inject-failed', sent: 'maybe' as const }),
+      async () => { throw new Error('pane write failed'); },
+    ]) {
+      let calls = 0;
+      deps = createMockDeps({
+        isSessionAlive: vi.fn(() => true),
+        captureSessionOutput: vi.fn(() => (calls++ < 2 ? WALL : '✻ Thinking… (1s · esc to interrupt)')),
+        hasActiveProcesses: vi.fn(() => false),
+        attemptCompaction: vi.fn(compactionImpl),
+        respawnSessionFresh: vi.fn(async () => {}),
+      });
+      recovery = new SessionRecovery({ enabled: true, projectDir: makeTmpDir(), cooldownMs: 0, maxAttempts: 1 }, deps);
+      const actions: unknown[] = [];
+      recovery.on('recovery:context_exhaustion', (e) => actions.push(e));
+
+      const first = await runWithTimers(() => recovery.checkAndRecover(1, 'stuck-session'));
+      expect(first.deferred).toBe(true);
+      expect(actions).toHaveLength(0);
+      expect(deps.killSession).not.toHaveBeenCalled();
+      // The attempt stays spent: with maxAttempts 1 the next check does not act again.
+      (deps.captureSessionOutput as ReturnType<typeof vi.fn>).mockImplementation(() => WALL);
+      await runWithTimers(() => recovery.checkAndRecover(1, 'stuck-session'));
+      expect(deps.killSession).not.toHaveBeenCalled();
+    }
+  });
+
+  it('a quote of "esc to interrupt" in older text above an idle wall does not block recovery', async () => {
+    const quoted = ['agent: the footer reads "esc to interrupt" while a turn runs', ...Array.from({ length: 12 }, (_, n) => `line ${n}`), WALL].join('\n');
+    const attemptCompaction = vi.fn(async () => ({ cleared: true }));
+    deps = createMockDeps({
+      isSessionAlive: vi.fn(() => true),
+      captureSessionOutput: vi.fn(() => quoted),
+      hasActiveProcesses: vi.fn(() => false),
+      attemptCompaction,
+    });
+    recovery = new SessionRecovery({ enabled: true, projectDir: tmpDir }, deps);
+
+    const result = await runWithTimers(() => recovery.checkAndRecover(1, 'stuck-session'));
+    expect(result.recovered).toBe(true);
+    expect(attemptCompaction).toHaveBeenCalledTimes(1);
+  });
+
   it('back-compat: no attemptCompaction dep → straight to fresh respawn (unchanged)', async () => {
     const respawnSessionFresh = vi.fn(async () => {});
     deps = createMockDeps({

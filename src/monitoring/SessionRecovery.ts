@@ -29,6 +29,7 @@ import { detectToolCallStall, type StallInfo } from './stall-detector.js';
 import { detectCrashedSession, detectErrorLoop, type CrashInfo, type ErrorLoopInfo } from './crash-detector.js';
 import { truncateJsonlToSafePoint, type TruncationStrategy } from './jsonl-truncator.js';
 import { detectContextExhaustion } from './QuotaExhaustionDetector.js';
+import { readTurnScreen, TURN_SCREEN_LINES, type CompactionOutcome } from './ContextCompactionControl.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import {
   transcriptDelta,
@@ -132,7 +133,7 @@ export interface SessionRecoveryDeps {
    * which case recovery falls through to the fresh respawn. Undefined ⇒ the
    * rung is skipped (pre-escalation behavior: straight to fresh respawn).
    */
-  attemptCompaction?: (sessionName: string, topicId: number) => Promise<{ cleared: boolean; reason?: string }>;
+  attemptCompaction?: (sessionName: string, topicId: number) => Promise<CompactionOutcome>;
   /**
    * Get recent messages for a topic (used by context-exhaustion recovery to
    * capture any in-flight agent reply that lands between detection and respawn,
@@ -625,6 +626,20 @@ export class SessionRecovery extends EventEmitter {
       };
     }
 
+    // A screen that shows a turn in flight, or cannot be read, is never compacted or killed,
+    // whatever the latch age, and no attempt is spent. The latch ceiling below exists for a session
+    // that shows NO activity; without this check it typed /compact into three busy sessions on
+    // 16 Dec 2026.
+    const screenAtStart = readTurnScreen(() => this.deps.captureSessionOutput?.(sessionName, TURN_SCREEN_LINES));
+    if (screenAtStart !== 'idle') {
+      return {
+        recovered: false,
+        failureType: 'context_exhaustion',
+        deferred: true,
+        message: `Context-exhaustion recovery deferred for ${sessionName} — ${screenAtStart === 'busy' ? 'its screen shows a turn in progress' : 'its screen could not be read'}`,
+      };
+    }
+
     // Context-wall work is measured from the session's transcript, not from
     // helper-process existence. MCP/browser/SSH children can remain alive at a
     // hard wall while the model produces nothing.
@@ -668,29 +683,56 @@ export class SessionRecovery extends EventEmitter {
 
     // A deferral is not an attempt. Count only after the evidence gate has
     // authorized an actual compaction/kill recovery action.
+    // The attempt is reserved before any action, so a concurrent check cannot act twice. It is
+    // given back on every deferral where nothing was sent or killed; it is kept when /compact was
+    // sent or may have been. The action event fires only for an actual send or kill.
+    const priorAttempt = this.recoveryAttempts.get(key);
     const attemptNumber = this.recordAttempt(key);
-
-    this.emit('recovery:context_exhaustion', {
-      topicId,
-      sessionName,
-      matchedPattern,
-      attemptNumber,
-      latchAgeMs,
-      ceilingReached,
-      transcriptGrowth: growth,
-    });
+    let sent: 'no' | 'yes' | 'maybe' = 'no';
+    let actionEmitted = false;
+    const emitAction = (): void => {
+      if (actionEmitted) return;
+      actionEmitted = true;
+      this.emit('recovery:context_exhaustion', {
+        topicId,
+        sessionName,
+        matchedPattern,
+        attemptNumber,
+        latchAgeMs,
+        ceilingReached,
+        transcriptGrowth: growth,
+      });
+    };
+    const defer = (why: string): RecoveryResult => {
+      if (sent === 'no') this.restoreAttempt(key, priorAttempt);
+      return {
+        recovered: false,
+        failureType: 'context_exhaustion',
+        attemptNumber,
+        deferred: true,
+        message: `Context-exhaustion recovery deferred for ${sessionName} — ${why}`,
+      };
+    };
 
     // ── Rung 1: non-destructive /compact (preserves the conversation) ──
     // Before killing the session and losing the conversation, try the escalation
-    // the wall itself asks for: press `/compact`. This is gated to a GENUINELY
-    // stuck session (no active child processes — a working session at 100%
-    // context is handled by the kill-defer below, never compacted out from under
-    // its work). If /compact clears the wall the conversation survives; if it
-    // fails (too long to even compact) or times out, we fall through to the
-    // destructive fresh respawn — never worse than the prior behavior.
+    // the wall itself asks for: press `/compact`. A screen that shows a turn in
+    // flight or cannot be read is never compacted or killed (checked above, by the
+    // helper before it types, and again before the kill below). If /compact clears
+    // the wall the conversation survives; if it fails (too long to even compact) or
+    // times out on an idle screen, we fall through to the destructive fresh respawn.
     if (this.deps.attemptCompaction) {
+      let compaction: CompactionOutcome | null = null;
       try {
-        const compaction = await this.deps.attemptCompaction(sessionName, topicId);
+        compaction = await this.deps.attemptCompaction(sessionName, topicId);
+      } catch {
+        // @silent-fallback-ok — a thrown compaction may have typed; the fresh screen check below still guards the respawn.
+        sent = 'maybe';
+      }
+      if (compaction) {
+        // An older helper that does not say treats every non-withheld result as sent.
+        sent = compaction.sent ?? (compaction.reason?.startsWith('withheld-') ? 'no' : 'yes');
+        if (sent === 'yes') emitAction();
         if (compaction.cleared) {
           this.emit('recovery:context_compacted', { topicId, sessionName, attemptNumber });
           return {
@@ -700,10 +742,27 @@ export class SessionRecovery extends EventEmitter {
             message: `Recovered via /compact — conversation preserved${matchedPattern ? ` (pattern: "${matchedPattern}", attempt ${attemptNumber})` : ` (attempt ${attemptNumber})`}`,
           };
         }
-        // compaction.cleared === false → fall through to the destructive respawn.
-      } catch {
-        // @silent-fallback-ok — compaction is best-effort; fall through to respawn.
+        if (sent === 'no') {
+          return defer(compaction.reason === 'withheld-unreadable'
+            ? '/compact was withheld because the screen could not be read'
+            : '/compact was withheld because a turn is in progress');
+        }
+        // /compact was sent but refused, or polling ended on a busy or unreadable screen:
+        // the outcome is unknown, so never treat it as a failed compaction that justifies a kill.
+        if (compaction.reason === 'session-working') {
+          return defer('/compact was sent but a turn is in progress, so its outcome is not known yet');
+        }
+        // A timeout or compaction error on an idle screen → fall through to the destructive respawn.
       }
+    }
+
+    // A fresh look right before the destructive rung, on every path that reaches it (no
+    // compaction dep, a failed, timed-out or thrown compaction): only a readable, idle screen
+    // may be killed. killForRecovery may bypass the child-process veto, so this is the
+    // working-session guard in front of the kill.
+    const screenBeforeKill = readTurnScreen(() => this.deps.captureSessionOutput?.(sessionName, TURN_SCREEN_LINES));
+    if (screenBeforeKill !== 'idle') {
+      return defer(screenBeforeKill === 'busy' ? 'its screen shows a turn in progress' : 'its screen could not be read');
     }
 
     // Record detection moment so we can identify any in-flight agent reply that
@@ -712,19 +771,17 @@ export class SessionRecovery extends EventEmitter {
     const detectedAt = Date.now();
 
     // ── Rung 2: kill + fresh respawn (conversation lost) ──
-    // Reached only when /compact was unavailable, declined (active children), or
-    // could not clear the wall. The session is stuck at the "conversation too
-    // long" prompt and a fresh start is the only remaining recovery.
+    // Reached only when /compact was unavailable or could not clear the wall on an
+    // idle screen. The session is stuck at the "conversation too long" prompt and a
+    // fresh start is the only remaining recovery.
     if ((await this.killForRecovery(sessionName, {
       // Transcript evidence already made the context-wall decision. A helper
       // process must not re-veto it here.
       bypassChildProcessVeto: this.deps.probeTranscript !== undefined || ceilingReached,
     })) === 'deferred-still-working') {
-      return {
-        recovered: false, failureType: 'context_exhaustion', attemptNumber, deferred: true,
-        message: `Context-exhaustion recovery deferred for ${sessionName} — work-check found active children`,
-      };
+      return defer('work-check found active children');
     }
+    emitAction();
 
     // Grace period: poll topic history for any in-flight agent reply from the
     // dying session. If one lands, capture its text so the fresh session can
@@ -996,6 +1053,12 @@ export class SessionRecovery extends EventEmitter {
     if (this.now() - prior.lastAttempt < this.config.cooldownMs) return false;
     if (prior.count >= this.config.maxAttempts) return false;
     return true;
+  }
+
+  /** Give back an attempt reserved for an action that was never taken. */
+  private restoreAttempt(key: string, prior: RecoveryAttempt | undefined): void {
+    if (prior) this.recoveryAttempts.set(key, prior); else this.recoveryAttempts.delete(key);
+    this.saveState();
   }
 
   private recordAttempt(key: string): number {

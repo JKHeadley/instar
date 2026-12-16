@@ -20,6 +20,11 @@ export default defineConfig(withTestRunnerBound('e2e', {
     // Includes the bounded Supertest connect-retry window used under aggregate
     // macOS loopback pressure. Individual long waits still declare their own cap.
     testTimeout: 120000,
+    // Setup and teardown hooks start full servers and real sessions. Under vitest's 10 s default a
+    // loaded host killed them mid-setup (#4734, #4735 on 2026-12-16), and a hook's own longer wait
+    // (feedback-triage's 30 s drain deadline) could never report what it last saw. 60 s still fails a
+    // stuck hook, well inside testTimeout; a hook that passes its own shorter timeout keeps it.
+    hookTimeout: 60_000,
     // Builds dist first (idempotent: a no-op when dist is newer than src), then
     // ensures the gitignored registry asset. The dist-gated e2e files used to
     // run only under vitest.config.ts, which included tests/e2e/**; that config

@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "e2e-setup-hook-limit",
+  "sessionId": "6b6d82a4-b033-4b36-b22f-36c9dba18db4",
+  "timestamp": "2026-12-16T09:49:54.173Z",
+  "artifactPath": "upgrades/side-effects/e2e-setup-hook-limit.md",
+  "artifactSha256": "401f553de4b288020b3a68bd5459d3a1d77f9dabf59be97a6f1bb2d3f8ca0414",
+  "coveredFiles": [
+    "tests/fixtures/e2e-hook-timeout/tests/inner-deadline.fixture.ts",
+    "tests/fixtures/e2e-hook-timeout/tests/stuck-default.fixture.ts",
+    "tests/fixtures/e2e-hook-timeout/tests/stuck-explicit.fixture.ts",
+    "tests/fixtures/e2e-hook-timeout/vitest.fixture.config.ts",
+    "tests/unit/test-lanes-config.test.ts",
+    "upgrades/side-effects/e2e-setup-hook-limit.eli16.md",
+    "upgrades/side-effects/e2e-setup-hook-limit.md",
+    "vitest.e2e.config.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test-lane config only: e2e hookTimeout 10 s default -> 60 s, with config assertions and expected-failure fixtures; no product code",
+  "eli16Path": "upgrades/side-effects/e2e-setup-hook-limit.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/e2e-setup-hook-limit.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
