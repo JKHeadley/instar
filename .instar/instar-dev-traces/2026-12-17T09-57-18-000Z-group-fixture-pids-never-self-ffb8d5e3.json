@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "slug": "group-fixture-pids-never-self",
+  "sessionId": "7a4d8ecb-d222-4638-87a6-a24ea896db53",
+  "timestamp": "2026-12-17T09:57:18.000Z",
+  "artifactPath": "upgrades/side-effects/group-fixture-pids-never-self.md",
+  "sideEffectsPath": "upgrades/side-effects/group-fixture-pids-never-self.md",
+  "artifactSha256": "f5034efd07a0c49b743e0862cbcf66ea865eb8dce1bcd7a6753dcdca66188cdc",
+  "coveredFiles": [
+    "tests/helpers/fixturePid.ts",
+    "tests/unit/host-test-runner-semaphore.test.ts",
+    "tests/unit/reaper-open-work-revival-d2.test.ts",
+    "tests/unit/reaper-open-work-revival-d3.test.ts",
+    "tests/unit/resume-queue.test.ts",
+    "tests/unit/single-instance-lock.test.ts",
+    "tests/unit/telegram-origin/browser-enrollment.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Two reviewed test-only corrections, each retaining its own record and non-author review; the second builds on the first and shares no file with it, and they were screened together as one squash.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop added: fixturePid adds 100 000 only while the id equals the test's own or parent pid, which ends after at most two steps"
+  }
+}
