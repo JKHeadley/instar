@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "slug": "group-self-violation-teardown-recovery-part-timing",
+  "sessionId": "7a4d8ecb-d222-4638-87a6-a24ea896db53",
+  "timestamp": "2026-12-17T05:27:18.000Z",
+  "artifactPath": "upgrades/side-effects/group-self-violation-teardown-recovery-part-timing.md",
+  "sideEffectsPath": "upgrades/side-effects/group-self-violation-teardown-recovery-part-timing.md",
+  "artifactSha256": "bb4e776cd8785f36376f446c807c8139d41299faeb301ce130167c1756c793d9",
+  "coveredFiles": [
+    "tests/helpers/phaseTiming.ts",
+    "tests/integration/recovery-installation-control-lifecycle.test.ts",
+    "tests/integration/recovery-installation-lifecycle.test.ts",
+    "tests/integration/recovery-installation-refusal-lifecycle.test.ts",
+    "tests/integration/recovery-installation-update-lifecycle.test.ts",
+    "tests/integration/self-violation-signal.test.ts",
+    "tests/unit/phaseTiming.test.ts",
+    "tests/unit/route-start-record.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Two reviewed test-only corrections, each retaining its own record and non-author review; they share no file with each other or with the base's changes and apply together cleanly.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop added: the teardown awaits one idle() once per test, and each timed part runs its function exactly once"
+  }
+}

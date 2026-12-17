@@ -43,7 +43,7 @@ function build(opts: { enabled: boolean; selfViolationSignal?: boolean }): Built
   fs.mkdirSync(path.join(dir, '.instar', 'state', 'jobs'), { recursive: true });
   const delivered: Array<{ topicId: number; text: string }> = [];
   const config: InstarConfig = {
-    projectName: 'sv-int', agentName: 'Int', projectDir: dir,
+    projectName: 'sv-int', projectDir: dir,
     stateDir: path.join(dir, '.instar'), port: 0, authToken: AUTH,
     ...(opts.enabled
       ? { monitoring: { correctionLearning: { enabled: true, selfViolationSignal: opts.selfViolationSignal ?? false } } }
@@ -77,8 +77,22 @@ async function waitForRecords(server: AgentServer, minRecords: number): Promise<
 
 describe('Self-Violation Signal — recording path (integration)', () => {
   let built: Built | null = null;
-  afterEach(() => {
-    if (built) { SafeFsExecutor.safeRmSync(built.dir, { recursive: true, force: true, operation: 'sv-int' }); built = null; }
+  afterEach(async () => {
+    if (!built) return;
+    const { dir, server } = built;
+    built = null;
+    // The server's route-start record opens state/route-starts.log in the background at boot, and
+    // stop() does not wait for it, so a removal right after stop() can race that open (a likely cause
+    // of rmdir ENOTEMPTY in run 933deec0). Both fixture configs turn the record on: require it, wait
+    // for it to settle, and remove the folder only when nothing is outstanding.
+    const record = server['routeStartRecord'];
+    await server.stop();
+    expect(record, 'route-start record missing from the fixture server').not.toBeNull();
+    await record!.idle();
+    // idle() also resolves when a failed write turns the record off while another write is still
+    // out; check that nothing is outstanding.
+    expect(record!.stats, 'route-start record unsettled at teardown').toMatchObject({ state: 'off', inFlight: 0, queued: 0 });
+    SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'sv-int' });
   });
 
   it('records a self-violation as a user-preference correction when enabled + flag on', async () => {
