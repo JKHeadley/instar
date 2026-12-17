@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-steer-list-busy-soft-wall-paired-telegram-polling-status",
+  "sessionId": "7a4d8ecb-d222-4638-87a6-a24ea896db53",
+  "timestamp": "2026-12-17T02:44:56.000Z",
+  "artifactPath": "upgrades/side-effects/group-steer-list-busy-soft-wall-paired-telegram-polling-status.md",
+  "sideEffectsPath": "upgrades/side-effects/group-steer-list-busy-soft-wall-paired-telegram-polling-status.md",
+  "artifactSha256": "63317d85fd74d7c8b350952a6249a3976fd13261e41692061ef857c9e03823ac",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/lifeline/TelegramLifeline.ts",
+    "src/lifeline/currentPolling.ts",
+    "src/messaging/TelegramAdapter.ts",
+    "src/monitoring/ContextCompactionControl.ts",
+    "src/monitoring/QuotaExhaustionDetector.ts",
+    "src/server/AgentServer.ts",
+    "src/server/routes.ts",
+    "tests/e2e/current-polling.test.ts",
+    "tests/integration/context-compaction-control.test.ts",
+    "tests/integration/current-polling.test.ts",
+    "tests/unit/context-exhaustion-recovery.test.ts",
+    "tests/unit/current-polling.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Two reviewed corrections with no shared files, each retaining its own record and non-author review.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no unbounded loop: the turn check skips at most three stacked blocks, the detector reads one pane text, and the polling sample is written at the existing 15-second check and read with a 1 KiB limit"
+  }
+}

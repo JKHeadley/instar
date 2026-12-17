@@ -79,6 +79,7 @@ import {
 } from './forwardErrors.js';
 import { decideReplay, type ForwardOutcome } from './replayPolicy.js';
 import { writeStartupMarker } from './startupMarker.js';
+import { sampleWriter } from './currentPolling.js';
 import { acquireLockFile, startLockHeartbeat } from './lifelineLock.js';
 import { shouldOwnTelegramPoll } from './telegramPollOwnership.js';
 import { bootHoldStep, decidePollAction, hasRecent409, holdPollAtBoot, resolvePollOverride, supportsLeasePollIntent } from './pollDecision.js';
@@ -260,6 +261,17 @@ export class TelegramLifeline {
   private queue: MessageQueue;
   private supervisor: ServerSupervisor;
   private polling = false;
+  private reportSample?: (polling: boolean | null) => void;
+  private pollBootComplete = false;
+  private flushCount = 0;
+  private observedTicks?: Set<{ loopId: number }>;
+
+  private publishPollSample(): void {
+    if (!this.reportSample) return;
+    const retiring = this.observedTicks && [...this.observedTicks].some(t => !this.polling || t.loopId !== this.pollLoopId);
+    this.reportSample(!this.pollBootComplete || this.bootPollHeldSinceMs > 0 || this.pollStartPending
+      || this.flushCount > 0 || retiring ? null : this.polling);
+  }
   private lastUpdateId = 0;
   private pollTimeout: ReturnType<typeof setTimeout> | null = null;
   private offsetPath: string;
@@ -516,6 +528,10 @@ export class TelegramLifeline {
       process.exit(0); // Clean exit — launchd will restart after ThrottleInterval, acting as a watchdog
     }
     this.stopLockHeartbeat = startLockHeartbeat(this.lockPath);
+    if (new MachineIdentityManager(this.projectConfig.stateDir).hasIdentity()) {
+      this.reportSample = sampleWriter(this.projectConfig.stateDir, this.lifelineVersion);
+      this.publishPollSample();
+    }
 
     // Register in agent registry (lifeline entry — uses project dir + "-lifeline" suffix).
     // Registry operations are NON-CRITICAL — the lifeline must survive ELOCKED errors
@@ -605,6 +621,7 @@ export class TelegramLifeline {
     }
 
     await this.startPollingAtBoot();
+    this.pollBootComplete = true;
 
     // Start periodic queue replay (in case server comes back between health checks)
     this.replayInterval = setInterval(() => {
@@ -617,10 +634,12 @@ export class TelegramLifeline {
       // B1 — reconcile poll-ownership to the lease intent (no-op unless
       // pollFollowsLease is on; DRY-RUN by default — see reconcilePolling).
       this.reconcilePolling();
+      this.publishPollSample();
     }, 15_000);
     // B1 — one immediate reconcile so the poll-active truth file + the would-action
     // log appear at boot, not only after the first 15s tick.
     this.reconcilePolling();
+    this.publishPollSample();
 
     // Coordinated restart channel: every 30s, check for a lifeline-restart
     // signal written by the AutoUpdater (major.minor crossing), the server
@@ -756,6 +775,9 @@ export class TelegramLifeline {
     // Synchronous teardown FIRST: the orchestrator bounds this whole function (quiesce
     // budget), so anything after an await may never run. Timers, the registry entry,
     // the lock and the supervisor's grip on the server are settled before the first await.
+    this.pollBootComplete = false;
+    this.publishPollSample();
+    this.reportSample = undefined;
     this.polling = false;
     this.cancelPollStart();
     if (this.pollTimeout) clearTimeout(this.pollTimeout);
@@ -1318,6 +1340,7 @@ export class TelegramLifeline {
     if (action === 'stop') {
       this.polling = false;
       this.cancelPollStart();
+      this.publishPollSample();
       // A standby is not stuck in a 409 fight, so the watchdog stops timing one. The count
       // and its time stay: a lease that flaps back inside the window still sees the conflict,
       // and hasRecent409 lets the evidence lapse so the next start is never blocked forever.
@@ -1353,6 +1376,9 @@ export class TelegramLifeline {
     if (this.pollStartPending || this.polling) return;
     this.pollStartPending = true;
     const gen = ++this.pollStartGen;
+    // Cancellation retires the intent, not the outstanding flush or its retries.
+    this.flushCount = (this.flushCount ?? 0) + 1;
+    this.publishPollSample();
     void this.flushStaleConnection().then(() => {
       if (gen !== this.pollStartGen) return; // stopped or lost the lease meanwhile
       this.pollStartPending = false;
@@ -1374,11 +1400,16 @@ export class TelegramLifeline {
       // @silent-fallback-ok: logged, and the next reconcile tries again.
       if (gen === this.pollStartGen) this.pollStartPending = false;
       console.warn(`[Lifeline] [poll-follows-lease] poll start failed: ${err instanceof Error ? err.message : String(err)}`);
+    }).finally(() => {
+      this.flushCount--;
+      this.publishPollSample();
     });
   }
 
   private async poll(loopId: number = this.pollLoopId): Promise<void> {
     if (!this.polling || loopId !== this.pollLoopId) return;
+    const tick = { loopId };
+    (this.observedTicks ??= new Set()).add(tick);
 
     try {
       const updates = await this.getUpdates();
@@ -1408,6 +1439,7 @@ export class TelegramLifeline {
       const errMsg = err instanceof Error ? err.message : String(err);
       if (errMsg.includes('401') || errMsg.includes('Unauthorized')) {
         console.error('[Lifeline] FATAL: Bot token invalid. Stopping.');
+        this.pollBootComplete = false; // A failed poller is not a confirmed standby.
         this.polling = false;
         this.cancelPollStart();
         return;
@@ -1460,6 +1492,9 @@ export class TelegramLifeline {
         // Non-fatal error — continue polling
         console.error(`[Lifeline] Poll error: ${errMsg}`);
       }
+    } finally {
+      this.observedTicks.delete(tick);
+      if (!this.polling || loopId !== this.pollLoopId) this.publishPollSample();
     }
 
     if (loopId !== this.pollLoopId) return;

@@ -693,6 +693,11 @@ export class TelegramAdapter implements MessagingAdapter {
 
   /** True when this adapter is actively polling for messages (false in send-only mode). */
   get isPolling(): boolean { return this.polling; }
+  private pollGeneration = 0;
+  private pendingPollTicks?: Set<{ generation: number }>;
+  get pollRetiring(): boolean {
+    return !!this.pendingPollTicks && [...this.pendingPollTicks].some(t => !this.polling || t.generation !== this.pollGeneration);
+  }
   private pollTimeout: ReturnType<typeof setTimeout> | null = null;
   private lastUpdateId = 0;
   private startedAt: Date | null = null;
@@ -1831,6 +1836,7 @@ export class TelegramAdapter implements MessagingAdapter {
       );
       return;
     }
+    this.pollGeneration++;
     this.polling = true;
     this.startedAt = new Date();
     this.consecutivePollErrors = 0;
@@ -6909,6 +6915,8 @@ export class TelegramAdapter implements MessagingAdapter {
   private async poll(): Promise<void> {
     if (!this.polling) return;
 
+    const tick = { generation: this.pollGeneration };
+    (this.pendingPollTicks ??= new Set()).add(tick);
     try {
       const updates = await this.getUpdates();
       // The poll-error-to-zero edge (docs/specs/backup-email-sending.md): one reconnect signal, so parked work that
@@ -6981,6 +6989,8 @@ export class TelegramAdapter implements MessagingAdapter {
       } else {
         console.error(`[telegram] Poll error: ${errMsg}`);
       }
+    } finally {
+      this.pendingPollTicks.delete(tick);
     }
 
     // Successful loop iteration (or non-fatal error): if we were in 401 retry and got here

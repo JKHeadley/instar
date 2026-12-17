@@ -176,6 +176,17 @@ describe('context exhaustion recovery → internal control composition', () => {
     expect(classifyTurnScreen(codex(['▸ Worked for 36m 54s • 1:58 AM', '', '• Working (4m 21s • esc to interrupt) · 1 background terminal running · /ps to view', ''], ['› versus known parent, then requires real suite contention']))).toBe('busy');
     // Codex working with a queued-input block between the busy line and the box.
     expect(classifyTurnScreen(codex(['• Working (2m 03s • esc to interrupt)', '', '• Queued follow-up inputs', '  ↳ [AGENT MESSAGE] from: x', '    …', '    ⇧← edit last queued message'], ['› Ask Codex to do anything']))).toBe('busy');
+    // Codex 0.177.3 working with its steer list (a message typed mid-turn) between the busy line and the box:
+    // busy. Taken from a real screen; before the fix this read idle and /compact was typed mid-task (16 Dec).
+    expect(classifyTurnScreen(codex(['• step done', '• Working (23s • esc to interrupt) · Running hook', '• Messages to be submitted after next tool call (press esc to interrupt and send immediately)', '  ↳ Code word: LEMON. Reply with it now.'], ['› Ask Codex to do anything']))).toBe('busy');
+    // Both pending-input blocks stacked (steer list above the queue): still busy.
+    expect(classifyTurnScreen(codex(['• Working (1m 02s • esc to interrupt)', '• Messages to be submitted after next tool call (press esc to interrupt and send immediately)', '  ↳ steer one', '', '• Queued follow-up inputs', '  ↳ queued one', '    ⇧← edit last queued message'], ['› Ask Codex to do anything']))).toBe('busy');
+    // A steer header wrapped on a narrow screen (its tail indented like the body): still busy (non-author review).
+    expect(classifyTurnScreen(codex(['• Working (23s • esc to interrupt)', '• Messages to be submitted after next', '  tool call (press esc to interrupt and send immediately)', '  ↳ hi'], ['› Ask Codex to do anything']))).toBe('busy');
+    // The at-end-of-turn variant of the steer list: busy.
+    expect(classifyTurnScreen(codex(['• Working (40s • esc to interrupt)', '• Messages to be submitted at end of turn', '  ↳ later one'], ['› Ask Codex to do anything']))).toBe('busy');
+    // A steer list header with no activity line above it (the turn ended): idle, as before.
+    expect(classifyTurnScreen(codex(['• done', '', '• Messages to be submitted after next tool call (press esc to interrupt and send immediately)', '  ↳ steer one'], ['› Ask Codex to do anything']))).toBe('idle');
     // Codex idle, with a prose quote of the phrase right above the box: idle.
     expect(classifyTurnScreen(codex(['  The footer reads "esc to interrupt" while a turn runs.'], ['› Ask Codex to do anything']))).toBe('idle');
     // Codex idle, with a full footer line quoted inside a long draft in the box: idle.

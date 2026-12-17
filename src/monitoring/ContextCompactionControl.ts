@@ -13,6 +13,12 @@ const RULE = /^\s*─{12,}/;
 const PROMPT = /^\s*[❯›>]/;
 /** Codex/Claude activity line: a glyph, a verb, then "(<elapsed> …" — e.g. "• Working (4m 21s • esc to interrupt) · 1 background terminal running". */
 const ACTIVITY_LINE = /^\s*\S\s+\S[^()]*\(\s*(\d+h\s*)?(\d+m\s*)?\d+s\b[^()]*(\)|$)/;
+/** Header of a Codex pending-input block shown under a running turn: the queue or the steer list. Matched on
+ * its first words only, so a header wrapped on a narrow screen ("• Messages to be submitted after next" /
+ * "  tool call (…)") is still recognised; its wrapped tail is indented like the block's body. */
+const PENDING_INPUT_HEADER = /^\s*•\s+(Queued\s+follow-up|Messages\s+to\s+be)\b/;
+/** At most this many stacked pending-input blocks are skipped between the activity line and the box. */
+const PENDING_INPUT_BLOCKS_MAX = 3;
 
 /**
  * Whether a captured screen shows a turn in flight, read by position relative to the input box,
@@ -21,8 +27,8 @@ const ACTIVITY_LINE = /^\s*\S\s+\S[^()]*\(\s*(\d+h\s*)?(\d+m\s*)?\d+s\b[^()]*(\)
  *   - The input box is the last prompt line (❯ › >) directly under a horizontal rule; it ends at the
  *     next rule. Draft text inside it is ignored.
  *   - Busy if the status lines under the box carry a working hint (Claude: "esc to interrupt" in the
- *     bottom bar; message text never renders there), or if the line just above the box, skipping a
- *     Codex "Queued follow-up inputs" block, is an activity line with an elapsed time.
+ *     bottom bar; message text never renders there), or if the line just above the box, skipping
+ *     Codex's pending-input blocks (the queue and the steer list), is an activity line with an elapsed time.
  *   - A readable screen without a recognisable box falls back to a working hint in its last 8
  *     non-empty lines; if those show a box edge (a rule) but no prompt line, a draft taller than
  *     the capture is hiding the box, and the answer is 'unknown'.
@@ -49,16 +55,24 @@ export function classifyTurnScreen(pane: string | null | undefined): TurnScreenS
     if (RULE.test(lines[i])) { lowerRule = i; break; }
   }
   if (lines.slice(lowerRule + 1).some(hasHint)) return 'busy';
-  // Walk up from the box's upper rule to the nearest output line, skipping a queued-input block.
+  // Walk up from the box's upper rule to the nearest output line, skipping Codex's pending-input
+  // blocks: the queue ("Queued follow-up inputs") and the steer list ("Messages to be submitted
+  // after next tool call"). Both sit between a running turn's activity line and the box, and may
+  // be stacked; without skipping the steer list a turn with pending steers read as idle and
+  // /compact was typed mid-task (16 Dec 2026).
   let i = prompt - 2;
   const nextNonEmptyUp = (): void => { while (i >= 0 && !lines[i].trim()) i -= 1; };
   nextNonEmptyUp();
-  let queued = -1;
-  for (let j = i; j >= 0 && j >= i - 400; j -= 1) {
-    if (/^\s*•\s+Queued follow-up inputs/.test(lines[j])) { queued = j; break; }
-    if (!/^\s{2,}\S/.test(lines[j]) && lines[j].trim()) break;
+  for (let blocks = 0; blocks < PENDING_INPUT_BLOCKS_MAX && i >= 0; blocks += 1) {
+    let header = -1;
+    for (let j = i; j >= 0 && j >= i - 400; j -= 1) {
+      if (PENDING_INPUT_HEADER.test(lines[j])) { header = j; break; }
+      if (!/^\s{2,}\S/.test(lines[j]) && lines[j].trim()) break;
+    }
+    if (header < 0) break;
+    i = header - 1;
+    nextNonEmptyUp();
   }
-  if (queued >= 0) { i = queued - 1; nextNonEmptyUp(); }
   return i >= 0 && ACTIVITY_LINE.test(lines[i]) ? 'busy' : 'idle';
 }
 

@@ -121,9 +121,22 @@ describe('QuotaExhaustionDetector — context exhaustion patterns', () => {
     expect(result.confidence).toBe('medium');
   });
 
-  it('detects context limit patterns', () => {
-    const result = detectContextExhaustion('context limit exceeded');
-    expect(result.matched).toBe(true);
+  it('does not latch on a soft wording that is only text (CMT-5047, 16 Dec 2026)', () => {
+    // A bare sentence, an indented pasted agent message and a draft line in the input box are content.
+    expect(detectContextExhaustion('context limit exceeded').matched).toBe(false);
+    expect(detectContextExhaustion('  Since 13:13 Justin has been told the Chief is at its context limit and cannot reply.').matched).toBe(false);
+    expect(detectContextExhaustion('› the session is latched at its context limit, please check').matched).toBe(false);
+    expect(detectContextExhaustion('  my context window is getting full').matched).toBe(false);
+    // Prose that merely starts with "error", and ordinary tool output under the tool-output mark (non-author review).
+    expect(detectContextExhaustion('Error handling for context limits is covered by tests').matched).toBe(false);
+    expect(detectContextExhaustion('  ⎿  The context limit check passed').matched).toBe(false);
+  });
+
+  it('still detects a soft wording on a line the CLI renders as an error', () => {
+    expect(detectContextExhaustion('■ Codex ran out of room in the model context window; maximum context reached.').matched).toBe(true);
+    expect(detectContextExhaustion('  ⎿  Context limit reached · /compact or /clear to continue').matched).toBe(true);
+    expect(detectContextExhaustion('Context limit reached · /compact or /clear to continue').matched).toBe(true);
+    expect(detectContextExhaustion('Error: context limit exceeded').matched).toBe(true);
   });
 
   it('returns false for normal output', () => {
@@ -751,7 +764,9 @@ describe('SessionRecovery — /compact escalation before fresh respawn', () => {
     let now = 1_000;
     const unresolved = { resolved: false, path: '', size: 0, mtime: 0 };
     const attemptCompaction = vi.fn(async () => ({ cleared: true }));
-    let pane = 'agent message: the context window is full of old notes';
+    // The latch is set by the real CLI error shape. The plain-text pane this case used before no longer
+    // latches (proved by the next case); the later idle pane stays plain so recovery rests on the saved latch.
+    let pane = WALL;
     deps = createMockDeps({
       isSessionAlive: vi.fn(() => true),
       captureSessionOutput: vi.fn(() => pane),
@@ -777,6 +792,28 @@ describe('SessionRecovery — /compact escalation before fresh respawn', () => {
     const later = await runWithTimers(() => recovery.checkAndRecover(4412, 'busy-codex-session'));
     expect(attemptCompaction).toHaveBeenCalledTimes(1);
     expect(later.recovered).toBe(true);
+  });
+
+  it('a plain-text pane that only names a full window never latches: no deferral, no /compact, no kill (16 Dec 2026)', async () => {
+    const attemptCompaction = vi.fn(async () => ({ cleared: true }));
+    const respawnSessionFresh = vi.fn(async () => {});
+    deps = createMockDeps({
+      isSessionAlive: vi.fn(() => true),
+      captureSessionOutput: vi.fn(() => 'agent message: the context window is full of old notes'),
+      hasActiveProcesses: vi.fn(() => false),
+      probeTranscript: vi.fn(() => ({ resolved: false, path: '', size: 0, mtime: 0 })),
+      attemptCompaction,
+      respawnSessionFresh,
+    });
+    recovery = new SessionRecovery({ enabled: true, projectDir: tmpDir, cooldownMs: 0, maxAttempts: 1, contextExhaustionDeferralCeilingMs: 30 * 60_000 }, deps);
+
+    const result = await runWithTimers(() => recovery.checkAndRecover(4413, 'plain-text-session'));
+
+    expect(result.failureType).not.toBe('context_exhaustion');
+    expect(result.deferred).not.toBe(true);
+    expect(attemptCompaction).not.toHaveBeenCalled();
+    expect(deps.killSession).not.toHaveBeenCalled();
+    expect(respawnSessionFresh).not.toHaveBeenCalled();
   });
 
   it('/compact not taken because a turn started meanwhile: deferred, never falls through to the kill', async () => {

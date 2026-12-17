@@ -1399,6 +1399,7 @@ export interface RouteContext {
   /** Standing owner-approved Threadline sends (StandingPeerSend). Absent = every standing request is refused. */
   standingPeerSend?: import('../threadline/StandingPeerSend.js').StandingPeerSendContext | null;
   needsChiefOfStaffHeaders?: (origin: import('./needsRoutes.js').NeedsReadOrigin) => Record<string, string>;
+  currentPolling?: () => ReturnType<typeof import('../lifeline/currentPolling.js').currentPolling>;
   requestStartSnapshot?: () => {
     timeOriginMs: number;
     entries: Array<{
@@ -7313,6 +7314,10 @@ export function createRoutes(ctx: RouteContext): Router {
     if (isAuthed) {
       if (llmReliability) base.llmReliability = llmReliability;
       if (degradations.length > 0) base.degradationSummary = degradations.map(e => DegradationReporter.narrativeFor(e));
+      if (ctx.config.authToken && req.query?.currentPolling === '1') {
+        try { base.currentPolling = ctx.currentPolling?.() ?? null; }
+        catch { /* @silent-fallback-ok — Null reports unknown polling status without exposing the provider error or failing unrelated health checks. */ base.currentPolling = null; }
+      }
       if (ctx.config.authToken && ctx.requestStartSnapshot && req.query?.requestStarts === '1') {
         base.requestStarts = ctx.requestStartSnapshot();
       }
