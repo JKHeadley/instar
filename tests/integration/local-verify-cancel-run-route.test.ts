@@ -5,6 +5,7 @@
  * verified console session is required: the Bearer-trusted `by` label alone is refused.
  */
 
+import { failedMainLookup } from '../helpers/mainCommitFixture.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -22,7 +23,7 @@ const SESSION = 'owner-session-value';
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'local-verify-cancel-run-route.test.ts' }); });
 
-function setup(opts: { controls?: boolean; session?: boolean } = {}) {
+function setup(opts: { controls?: boolean; session?: boolean; lookup?: ReturnType<typeof failedMainLookup> } = {}) {
   const stateDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lvcancel-')));
   dirs.push(stateDir);
   const lvDir = path.join(stateDir, 'state', 'local-verify');
@@ -37,8 +38,8 @@ function setup(opts: { controls?: boolean; session?: boolean } = {}) {
     protectedList: ['.github/'], baseEnv: { PATH: '/usr/bin' }, nice: false,
   }, {
     prView: async () => ({ author: { login: 'EchoOfDawn' }, isCrossRepository: false, headRefName: 'echo/x', headRefOid: sha('a'), baseRefName: 'main', baseRefOid: sha('b') }),
-    commitInfo: async (c) => ({ subject: 'chore: release v1.2.3 [skip ci]', parents: [sha('b')], tree: c,
-      files: [{ filename: 'package-lock.json' }], releaseDelta: '1'.repeat(64) }),
+    commitInfo: opts.lookup?.commitInfo ?? (async (c) => ({ subject: 'chore: release v1.2.3 [skip ci]', parents: [sha('b')], tree: c,
+      files: [{ filename: 'package-lock.json' }], releaseDelta: '1'.repeat(64) })),
     isPrOpen: async () => true, baseHead: async () => sha('b'),
     spawnRun: () => {
       let resolve!: (x: { status: number | null; signal: string | null }) => void;
@@ -132,4 +133,24 @@ it('keeps the exact running attempt visible across a proven release', async () =
   expect((await request(s.a).get('/local-verify')).body.inFlight.attemptRef).toBe(ref);
   expect(s.audits().some(row => row.event === 'stale-base-kept' && row.reason === 'release-only')).toBe(true);
   expect(s.kills).toEqual([]);
+});
+
+it.each([true, false])('retains the full check and only categorical audit rows (persistent gateway=%s)', async persistent => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'main-read-'));
+  dirs.push(dir);
+  const lookup = failedMainLookup(dir, persistent);
+  const s = setup({ lookup });
+  await s.svc.boot();
+  s.svc.noteMainHead(sha('b'));
+  await s.svc.settle();
+  const status = await request(s.a).get('/local-verify');
+  expect(status.status).toBe(200);
+  expect(lookup.calls()).toBe(persistent ? 2 : 1);
+  const rows = s.audits();
+  expect(rows.filter(r => r.event === 'main-commit-read').map(r => r.category))
+    .toEqual(persistent ? ['gateway', 'gateway'] : ['cli']);
+  expect(rows.some(r => r.event === 'main-queued' && r.headSha === sha('b'))).toBe(true);
+  expect(JSON.stringify([status.body, rows])).not.toContain('PRIVATE_');
+  expect(s.kills).toEqual([]);
+  s.svc.shutdown();
 });

@@ -1,4 +1,4 @@
-import { FailureEvidence } from '../../../src/localVerify/failureEvidence.js';
+import { CAUSES_FILE_MAX_BYTES, FailureEvidence, FALLBACK_CAUSE_WITHHELD } from '../../../src/localVerify/failureEvidence.js';
 // safe-git-allow: test fixture setup — builds a throwaway repo for the directory-rename regression.
 // safe-fs-allow: test file — SafeFsExecutor used for tmpdir cleanup.
 import { execFileSync } from 'node:child_process';
@@ -1276,6 +1276,143 @@ describe('runVerify — retention of failed worktrees', () => {
     expect(kept.length).toBeGreaterThan(0);
     expect(kept.some((k) => k.endsWith('.json') && f.files.get(k)!.includes('tests/integration/b.test.ts'))).toBe(true);
     expect(f.logs).toContainEqual(expect.objectContaining({ event: 'raw-reports-kept', path: rawDir, files: kept.length }));
+  });
+  describe('lane reporter causes files on a red run (CMT-5043)', () => {
+    const B = 'tests/integration/b.test.ts';
+    // B fails in its lane and in its solo re-run; withCauses turns the lane report into a message-less file failure.
+    const scenario = () => fake({ laneStatuses: { integration: ['failed'] }, rerun: { [B]: ['failed'] } });
+    /**
+     * For the lane shard that reports B: rewrites its report to a file-level failure with no message and no
+     * assertions (the parser's fallback), exits 1, and writes a causes file beside its errors file. For B's solo
+     * re-run: writes a causes file only.
+     */
+    function withCauses(f: ReturnType<typeof fake>, opts: { lane?: string | null; solo?: string | null } = {}) {
+      const paths: { lane?: string; solo?: string } = {};
+      const exec = f.seams.exec;
+      f.seams.exec = async (command, args, options) => {
+        const result = await exec(command, args, options);
+        const errFile = options.env?.LOCAL_VERIFY_UNHANDLED_ERRORS_FILE;
+        const out = args.find((a) => a.startsWith('--outputFile='))?.slice('--outputFile='.length);
+        if (!errFile || !out || !(f.files.get(out) ?? '').includes(B)) return result;
+        const solo = out.includes('-rerun-');
+        let answer = result;
+        if (!solo) {
+          f.files.set(out, JSON.stringify({ testResults: [{ name: path.join(P.runDir, B), status: 'failed', message: '', startTime: 0, endTime: 1, assertionResults: [] }] }));
+          answer = { ...result, status: 1 };
+        }
+        const text = solo ? opts.solo : opts.lane;
+        if (text === undefined || text === null) return answer;
+        f.files.set(`${errFile}.causes.json`, text);
+        if (solo) paths.solo = `${errFile}.causes.json`; else paths.lane = `${errFile}.causes.json`;
+        return answer;
+      };
+      return paths;
+    }
+    const causes = (marker: string) => JSON.stringify({ v: 1, complete: true, fileCauses: [{ file: path.join(P.runDir, B), cause: `hook or suite error: Error: ${marker}` }] });
+    const rawDir = path.join(P.runDir, '.local-verify-reports');
+    const evidenceOf = (f: ReturnType<typeof fake>) => f.files.get(path.join(P.runDir, '.local-verify-failures.json'))!;
+
+    it('keeps the exact lane causes file and the solo one; the evidence carries the pointer and never the cause', async () => {
+      const base = scenario();
+      withCauses(base, { lane: null, solo: null }); // the same message-less failure, no causes files
+      const plain = await runVerify(input(), base.seams);
+      const f = scenario();
+      const paths = withCauses(f, { lane: causes('LANE-CAUSE-MARKER'), solo: causes('SOLO-CAUSE-MARKER') });
+      const r = await runVerify(input(), f.seams);
+      expect(r.kind === 'record' && r.record.outcome).toBe('failure');
+      expect(plain.kind === 'record' && plain.record.outcome).toBe('failure');
+      expect(paths.lane).toBeDefined();
+      expect(paths.solo).toBeDefined();
+      const laneKept = path.join(rawDir, path.basename(paths.lane!));
+      const soloKept = path.join(rawDir, path.basename(paths.solo!));
+      expect(f.files.get(laneKept)).toContain('LANE-CAUSE-MARKER');
+      expect(f.files.get(soloKept)).toContain('SOLO-CAUSE-MARKER');
+      const evidence = evidenceOf(f);
+      // The lane's message-less failure is recorded with the pointer, the withheld marker, and never the cause.
+      const laneFailure = (JSON.parse(evidence).failures as Array<{ file: string; message: string }>).find((x) => x.file === B && x.message.startsWith('file-level failure'));
+      expect(laneFailure?.message).toBe('file-level failure (status failed, no message from the reporter): no test results' + FALLBACK_CAUSE_WITHHELD);
+      expect(evidence).toContain(JSON.stringify(FALLBACK_CAUSE_WITHHELD).slice(1, -1));
+      expect(evidence).not.toContain('LANE-CAUSE-MARKER');
+      expect(evidence).not.toContain('SOLO-CAUSE-MARKER');
+      expect(f.logs).toContainEqual(expect.objectContaining({ event: 'raw-reports-kept', causesKept: 2 }));
+      // Ordinary evidence is the same as without causes files.
+      expect(JSON.parse(evidence).failures.map((x: { file: string }) => x.file)).toEqual(JSON.parse(evidenceOf(base)).failures.map((x: { file: string }) => x.file));
+    });
+
+    it('a missing, oversized or unwritable causes file is left out without losing the raw reports or changing the verdict', async () => {
+      for (const variant of ['missing', 'oversized', 'write-fault'] as const) {
+        const f = scenario();
+        const paths = withCauses(f, { lane: variant === 'missing' ? null : variant === 'oversized' ? 'x'.repeat(CAUSES_FILE_MAX_BYTES + 1) : causes('M'), solo: null });
+        if (variant === 'write-fault') {
+          const write = f.seams.fs.writeFile;
+          f.seams.fs.writeFile = (p, data, mode) => { if (p.endsWith('.causes.json')) throw new Error('disk full'); write(p, data, mode); };
+        }
+        const r = await runVerify(input(), f.seams);
+        expect(r.kind === 'record' && r.record.outcome).toBe('failure');
+        const kept = [...f.files.keys()].filter((k) => k.startsWith(rawDir + path.sep));
+        expect(kept.some((k) => k.endsWith('.json') && !k.endsWith('.causes.json') && f.files.get(k)!.includes(B))).toBe(true);
+        expect(kept.some((k) => k.endsWith('.causes.json'))).toBe(false);
+        if (variant !== 'missing') expect(paths.lane).toBeDefined();
+        // The cause was read before keeping failed, so the pointer stays (it says "if kept").
+        if (variant === 'write-fault') expect(evidenceOf(f)).toContain(JSON.stringify(FALLBACK_CAUSE_WITHHELD).slice(1, -1));
+      }
+    });
+  });
+  it('keeps a bounded summary in place of an oversize lane report on a red run, and the verdict is unchanged', async () => {
+    const scenario = () => fake({ laneStatuses: { integration: ['failed'] }, rerun: { 'tests/integration/b.test.ts': ['failed'] } });
+    const baseline = await runVerify(input(), scenario().seams);
+    const f = scenario();
+    const read = f.seams.fs.readRegularBounded!;
+    // Every lane report naming the failed file is too large to keep raw.
+    f.seams.fs.readRegularBounded = (p, max) => {
+      const t = f.files.get(p);
+      return t !== undefined && !p.endsWith('.errors.json') && t.includes('tests/integration/b.test.ts') ? { skipped: 'over' } : read(p, max);
+    };
+    const r = await runVerify(input(), f.seams);
+    expect(r.kind === 'record' && baseline.kind === 'record' && r.record.outcome === baseline.record.outcome && r.record.errorStep === baseline.record.errorStep).toBe(true);
+    if (r.kind === 'record' && baseline.kind === 'record') expect(r.reasons).toEqual(baseline.reasons);
+    const rawDir = path.join(P.runDir, '.local-verify-reports');
+    const summaries = [...f.files.keys()].filter((k) => k.startsWith(rawDir + path.sep) && k.endsWith('.summary.json'));
+    expect(summaries.length).toBeGreaterThan(0);
+    for (const k of summaries) {
+      const s = JSON.parse(f.files.get(k)!);
+      expect(s).toMatchObject({ v: 1, kind: 'oversize-report-summary' });
+      expect(s.failedFiles).toContainEqual(expect.objectContaining({ file: 'tests/integration/b.test.ts' }));
+      expect(f.files.get(k)).not.toContain('boom');
+    }
+    expect(f.logs).toContainEqual(expect.objectContaining({ event: 'raw-reports-kept', summarized: summaries.length }));
+  });
+  it('never trusts an extra failed path a lane report names outside the inventory, even when its solo re-run report repeats it', async () => {
+    const extra = 'tests/integration/zq7Kp2Xv9Lm4Rt8Wn3.test.ts';
+    const assigned = 'tests/integration/b.test.ts';
+    const scenario = () => {
+      const f = fake({
+        laneFiles: { integration: { [assigned]: ['failed'], [extra]: ['failed'] } },
+        rerun: { [assigned]: ['failed'], [extra]: ['failed'] },
+        // The tree (so the inventory) holds the assigned file only; the report names both.
+        gitOverride: (args) => args[0] === 'ls-tree' && args[2] === '--name-only'
+          ? { status: 0, stdout: ['package.json', 'src/index.ts', ...TEST_FILES, 'tests/fixtures/x.test.ts'].join('\n') + '\n', stderr: '', timedOut: false }
+          : null,
+      });
+      return f;
+    };
+    const baseline = await runVerify(input(), scenario().seams);
+    const f = scenario();
+    const read = f.seams.fs.readRegularBounded!;
+    f.seams.fs.readRegularBounded = (p, max) => (f.files.has(p) && !p.endsWith('.errors.json') ? { skipped: 'over' } : read(p, max));
+    const r = await runVerify(input(), f.seams);
+    expect(r.kind === 'record' && baseline.kind === 'record' && r.record.outcome === baseline.record.outcome && r.record.errorStep === baseline.record.errorStep).toBe(true);
+    if (r.kind === 'record' && baseline.kind === 'record') expect(r.reasons).toEqual(baseline.reasons);
+    const rawDir = path.join(P.runDir, '.local-verify-reports');
+    const summaries = [...f.files.keys()].filter((k) => k.startsWith(rawDir + path.sep) && k.endsWith('.summary.json')).map((k) => ({ k, text: f.files.get(k)!, s: JSON.parse(f.files.get(k)!) }));
+    for (const { text } of summaries) expect(text).not.toContain('zq7Kp2Xv9Lm4');
+    const solo = summaries.filter(({ k }) => k.includes('-rerun-'));
+    // The extra path's own solo summary exists, keeps nothing and counts the withheld path once.
+    expect(solo).toContainEqual(expect.objectContaining({ s: expect.objectContaining({ totals: expect.objectContaining({ files: 1, failed: 1 }), failedFiles: [], omitted: expect.objectContaining({ unsafePaths: 1 }), truncated: true }) }));
+    // The assigned file's solo summary still names it (the positive case).
+    expect(solo).toContainEqual(expect.objectContaining({ s: expect.objectContaining({ failedFiles: [expect.objectContaining({ file: assigned })], omitted: expect.objectContaining({ unsafePaths: 0 }) }) }));
+    // The lane report keeps the assigned file and counts the extra once.
+    expect(summaries.filter(({ k }) => !k.includes('-rerun-'))).toContainEqual(expect.objectContaining({ s: expect.objectContaining({ failedFiles: [expect.objectContaining({ file: assigned })], omitted: expect.objectContaining({ unsafePaths: 1 }) }) }));
   });
   it('retains unit process output when the report lists no failed tests', async () => {
     const f = fake();

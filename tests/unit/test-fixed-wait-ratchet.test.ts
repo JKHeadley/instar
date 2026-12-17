@@ -44,16 +44,25 @@
  * generated from origin/main. A file above its baseline, or a file missing from
  * the baseline with any count, fails. A file below its baseline passes; lower
  * its number in the baseline in the same change.
+ *
+ * Second count, ADVISORY (CMT-5041): fixed real-time DEADLINES (a literal child-process timeout, a literal timeout
+ * default, a literal bound on a measured elapsed time, and vi.waitFor with its 1 s default). The rules are in
+ * tests/helpers/fixedDeadlineCount.ts. The baseline is tests/unit/test-fixed-deadline.baseline.json, generated from
+ * origin/main. A file above it is REPORTED in this test's output, never failed: use waitDeadlineMs() from
+ * tests/helpers/loadScale.js, a named margin, or wait on the condition; or mark a deliberate one with
+ * // fixed-deadline-ok: <reason>.
  */
 
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
+import { countFixedDeadlines, fixedDeadlineLines } from '../helpers/fixedDeadlineCount.js';
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const TESTS = path.join(ROOT, 'tests');
 const SELF = 'tests/unit/test-fixed-wait-ratchet.test.ts';
 const BASELINE_FILE = path.join(__dirname, 'test-fixed-wait-ratchet.baseline.json');
+const DEADLINE_BASELINE_FILE = path.join(__dirname, 'test-fixed-deadline.baseline.json');
 
 const FLOOR_MS = 50;
 const SET_TIMEOUT = /setTimeout\(\s*([A-Za-z_$][\w$]*)\s*,\s*(\d[\d_]*)\s*\)/;
@@ -133,5 +142,54 @@ describe('fixed real-time waits in tests only go down', () => {
     }
     if (under.length) console.log(`Fixed waits went down; lower these in ${path.basename(BASELINE_FILE)}:\n${under.join('\n')}`);
     expect(over, 'a fixed sleep loses races on a loaded machine: wait on the condition with waitFor() from tests/helpers/setup.ts, or mark a deliberate wait with // fixed-wait-ok: <reason>').toEqual([]);
+  });
+});
+
+describe('fixed real-time deadlines in tests (advisory, CMT-5041)', () => {
+  it('counts the #4727 and #4732 originals and not their fixes', () => {
+    // #4727 claim-intercept-lifecycle (before 51718d1b): a fixed child-process limit and a fixed helper default.
+    expect(fixedDeadlineLines("      execFileSync('node', ['--check', stopHook], { timeout: 3000 });")).toEqual([{ line: 1, kind: 'D1' }]);
+    expect(countFixedDeadlines("      const stdout = execFileSync('node', [postToolUseHook], {\n        input: '',\n        encoding: 'utf-8',\n        cwd: tmpDir,\n        timeout: 3000,\n      });")).toBe(1);
+    expect(fixedDeadlineLines('  const timeout = opts?.timeout ?? 5000;')).toEqual([{ line: 1, kind: 'D2' }]);
+    // #4727 dangerous-command-guard-fail-closed: a bound equal to the limit it measures.
+    expect(fixedDeadlineLines('    expect(Date.now() - t0).toBeLessThan(5000);')).toEqual([{ line: 1, kind: 'D3' }]);
+    // #4732 security-preflight-routes (before CMT-5040): vi.waitFor on its 1 s default, one line and spread over lines.
+    expect(fixedDeadlineLines('    await vi.waitFor(() => expect(r.packets()).toHaveLength(1));')).toEqual([{ line: 1, kind: 'D4' }]);
+    expect(fixedDeadlineLines('    await vi.waitFor(() => {\n      expect(a).toBe(1);\n    });')).toEqual([{ line: 1, kind: 'D4' }]);
+    // The fixes: a load-scaled limit, a scaled default, a named margin, an explicit waitFor timeout.
+    expect(countFixedDeadlines("      execFileSync('node', ['--check', stopHook], { timeout: waitDeadlineMs(3000) });")).toBe(0);
+    expect(countFixedDeadlines('  const timeout = waitDeadlineMs(opts?.timeout ?? 5000);')).toBe(0);
+    expect(countFixedDeadlines('    expect(Date.now() - t0).toBeLessThan(ENGINE_LIMIT_MS + SCHEDULING_MARGIN_MS);')).toBe(0);
+    expect(countFixedDeadlines('    await vi.waitFor(() => {\n      expect(a).toBe(1);\n    }, { timeout: 10_000 });')).toBe(0);
+  });
+
+  it('skips what is not a fixed deadline on load-bound work', () => {
+    expect(countFixedDeadlines('    expect(HANDBACK_CONSENT_TTL_MS).toBeLessThanOrEqual(120_000);')).toBe(0); // a constant, not a measurement
+    expect(countFixedDeadlines('    expect(items.length).toBeLessThan(5000);')).toBe(0);
+    expect(countFixedDeadlines('  const cfg = { timeout: 3000 };')).toBe(0); // no child process nearby
+    expect(countFixedDeadlines("    execFileSync('node', [f], { timeout: 20 });")).toBe(0); // under the 50 ms floor
+    expect(countFixedDeadlines('    await waitFor(() => expect(a).toBe(1));')).toBe(0); // the shared load-scaled waitFor
+    expect(countFixedDeadlines('    // await vi.waitFor(() => expect(a).toBe(1));')).toBe(0);
+    expect(countFixedDeadlines('    expect(Date.now() - t0).toBeLessThan(500); // fixed-deadline-ok: measures a real cache hit')).toBe(0);
+    expect(countFixedDeadlines("    execFileSync('node', [f], { timeout: 3000 }); expect(Date.now() - t0).toBeLessThan(5000);")).toBe(1); // one per line
+  });
+
+  it('reports files above the deadline baseline (advisory: never fails)', () => {
+    const baseline = JSON.parse(fs.readFileSync(DEADLINE_BASELINE_FILE, 'utf8')) as { total: number; perFile: Record<string, number> };
+    expect(Object.values(baseline.perFile).reduce((a, b) => a + b, 0)).toBe(baseline.total);
+    const files: string[] = [];
+    walk(TESTS, files);
+    const above: string[] = [];
+    const below: string[] = [];
+    for (const file of files) {
+      const rel = path.relative(ROOT, file).split(path.sep).join('/');
+      if (rel === SELF) continue;
+      const count = countFixedDeadlines(fs.readFileSync(file, 'utf8'));
+      const base = baseline.perFile[rel] ?? 0;
+      if (count > base) above.push(`${rel}: ${count} fixed deadlines, baseline ${base}`);
+      else if (count < base) below.push(`${rel}: ${count} fixed deadlines, baseline ${base}`);
+    }
+    if (above.length) console.log(`ADVISORY: new fixed real-time deadlines (a fixed limit on load-bound work fails on a loaded machine; use waitDeadlineMs(), a named margin, or wait on the condition, or mark a deliberate one with // fixed-deadline-ok: <reason>):\n${above.join('\n')}`);
+    if (below.length) console.log(`Fixed deadlines went down; lower these in ${path.basename(DEADLINE_BASELINE_FILE)}:\n${below.join('\n')}`);
   });
 });

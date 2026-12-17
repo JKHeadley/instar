@@ -5,6 +5,7 @@
  * machine is signed in and online, and its words never carry an address, device or account name.
  */
 import { describe, expect, it } from 'vitest';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -18,6 +19,7 @@ import {
   type TailscaleStatusRead,
 } from '../../src/recommended/recipes.js';
 import { loadCapturedFixture } from '../helpers/loadCapturedFixture.js';
+import { currentTestTimeoutMs, WAIT_SHARE_OF_TEST_TIMEOUT } from '../helpers/loadScale.js';
 
 const recipe = SETUP_RECIPES.find((r) => r.id === 'tailscale-v1')!;
 const signedIn = loadCapturedFixture('tailscale-status', 'status-full');
@@ -75,9 +77,37 @@ describe('Tailscale recipe: reading the program', () => {
     expect(await readTailscaleStatus([path.join(dir, 'absent-1'), path.join(dir, 'absent-2')])).toEqual({ kind: 'missing' });
   });
 
+  /** Optional warming runs only when the test timeout is finite and at least the 120 s unit default.
+   *  Its shared cap is that default's wait share less room for the product read (up to two candidates at its own 10 s each). */
+  const WARM_TEST_TIMEOUT_MS = 120_000;
+  const WARM_BUDGET_MS = WARM_TEST_TIMEOUT_MS * WAIT_SHARE_OF_TEST_TIMEOUT - 2 * 10_000; // 76 000
+  /** Runs a fixture program once, killed with SIGKILL when the shared setup budget ends, and returns
+   *  its exit and output so the warm-up is checked. */
+  const warm = (file: string, budgetMs: number) => new Promise<{ error: (Error & { killed?: boolean }) | null; stdout: string }>((resolve) => {
+    execFile(file, ['status', '--json'], { timeout: budgetMs, killSignal: 'SIGKILL' }, (error, stdout) => resolve({ error, stdout: String(stdout) }));
+  });
+
   it('the first program that answers wins, so the one on PATH beats the app', async () => {
     const first = program('first', `echo '{"BackendState":"NeedsLogin"}'`);
     const second = program('second', `echo '{"BackendState":"Running"}'`);
+    // Only when the test timeout is finite and at least 120 s (the unit default), each fixture program runs once before the product's
+    // timed read, and must answer as written: a newly written program can pay a host first-run cost
+    // on its first exec, while the product's real tailscale has run before. Both warm-ups share one
+    // 76 s cap. Under any other timeout (shorter, such as the 10 s push config, or missing or not
+    // finite) no warm-up runs and the case reads the programs exactly as on main. The product read,
+    // its own 10 s limit and both assertions always run unchanged. (72e8179e, 16 Dec: this read
+    // returned 'timeout' under the 120 s default, meaning one candidate exec was killed at 10 s;
+    // which one and how long it ran were not recorded. A first-run cost is the likely, unproven cause.)
+    const testTimeout = currentTestTimeoutMs();
+    const warmUp = typeof testTimeout === 'number' && Number.isFinite(testTimeout) && testTimeout >= WARM_TEST_TIMEOUT_MS;
+    const setupEnd = performance.now() + WARM_BUDGET_MS;
+    for (const [file, state] of warmUp ? [[first, 'NeedsLogin'], [second, 'Running']] as const : []) {
+      const remaining = Math.floor(setupEnd - performance.now());
+      expect(remaining, 'fixture warm-up cap exhausted').toBeGreaterThan(0);
+      const w = await warm(file, remaining);
+      expect(w.error).toBeNull();
+      expect(JSON.parse(w.stdout).BackendState).toBe(state);
+    }
     const out = await readTailscaleStatus([path.join(dir, 'absent'), first, second]);
     expect(out.kind).toBe('ok');
     expect(out.kind === 'ok' && JSON.parse(out.stdout).BackendState).toBe('NeedsLogin');

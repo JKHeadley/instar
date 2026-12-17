@@ -6561,6 +6561,51 @@ describe('the age of an unverified main survives a restart (2026-11-18: 12 boots
     s.svc.shutdown();
   });
 
+  it.each(['head', 'epoch', 'holder', 'loss', 'generation', 'stop', 'moved', 'current'] as const)(
+    'the initial main read checks observation freshness and authoritative main (%s)', async change => {
+      const dir = stateDirWith();
+      const s = setup({ stateDir: dir });
+      const control = s.svc as unknown as {
+        seams: LocalVerifyServiceSeams; mainCreditGeneration: number; mainObs: { head: string | null };
+        leaseView?: { holdsLease(): boolean; leaseEpoch(): number; holderMachineId(): string };
+      };
+      const release = sha('4');
+      await s.svc.boot();
+      s.svc.noteMainHead(GREEN);
+      await s.svc.settle(); await s.flush();
+      const lanes = (['unit', 'integration', 'e2e'] as const).map(name => ({ ...record().lanes[0], name }));
+      await finishAndSettle(s, 0, mainRecord(GREEN, 'success', { lanes }));
+      let epoch = 3, holder = 'm1', held = true;
+      control.leaseView = { holdsLease: () => held, leaseEpoch: () => epoch, holderMachineId: () => holder };
+      let observed = false, fresh = false, checks = 0;
+      control.seams.baseHead = async () => { checks++; return change === 'moved' ? GREEN : release; };
+      control.seams.commitInfo = async (head, observation) => {
+        if (head !== release || !observation) return null;
+        observed = observation.current();
+        if (change === 'head') control.mainObs.head = sha('6');
+        if (change === 'generation') control.mainCreditGeneration++;
+        if (change === 'epoch') epoch++;
+        if (change === 'holder') holder = 'm2';
+        if (change === 'loss') held = false;
+        if (change === 'stop') s.svc.shutdown();
+        fresh = observation.current();
+        return { subject: 'chore: release v1.2.3 [skip ci]', parents: [GREEN],
+          files: [{ filename: 'package-lock.json' }], releaseDelta: 'a'.repeat(64) };
+      };
+      s.advance(MIN);
+      s.svc.noteMainHead(release);
+      s.advance(10 * MIN);
+      s.svc.noteMainHead(release);
+      await s.svc.settle();
+      expect(observed).toBe(true);
+      expect(fresh).toBe(change === 'current' || change === 'moved');
+      if (fresh) expect(checks).toBeGreaterThan(0);
+      expect(s.svc.mainHealth().lastGreenHead).toBe(change === 'current' ? release : GREEN);
+      expect(audits(dir).some(a => a.event === 'main-release-credit')).toBe(change === 'current');
+      if (change === 'moved') expect(audits(dir).some(a => a.event === 'main-queued' && a.headSha === release)).toBe(true);
+      s.svc.shutdown();
+    });
+
   it('a release collapse clears the stored value and unknownSince', async () => {
     const RELEASE = sha('4');
     const commitInfo = async (h: string) => (h === RELEASE ? { releaseDelta: 'a'.repeat(64), subject: 'chore: release v1.2.3 [skip ci]', parents: [GREEN], files: [{ filename: 'CHANGELOG.md' }] } : null);

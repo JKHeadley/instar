@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "slug": "group-main-commit-read-report-summary-deadlines-preflight-waits-release-red-tests",
+  "sessionId": "7a4d8ecb-d222-4638-87a6-a24ea896db53",
+  "timestamp": "2026-12-16T23:35:04.000Z",
+  "artifactPath": "upgrades/side-effects/group-main-commit-read-report-summary-deadlines-preflight-waits-release-red-tests.md",
+  "sideEffectsPath": "upgrades/side-effects/group-main-commit-read-report-summary-deadlines-preflight-waits-release-red-tests.md",
+  "artifactSha256": "04a55396cfea666c191298a9cddb849d400a07c1372bc1e32754e424407f6139",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/failureEvidence.ts",
+    "src/localVerify/mainCommitRead.ts",
+    "src/localVerify/orchestrator.ts",
+    "src/localVerify/serviceSeams.ts",
+    "tests/e2e/local-verify-stale-run-retire-lifecycle.test.ts",
+    "tests/helpers/fixedDeadlineCount.ts",
+    "tests/helpers/mainCommitFixture.ts",
+    "tests/helpers/security-preflight.ts",
+    "tests/integration/local-verify-cancel-run-route.test.ts",
+    "tests/integration/resume-heartbeat-health-concurrency.test.ts",
+    "tests/integration/security-preflight-routes.test.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "tests/unit/localVerify/failureEvidence.test.ts",
+    "tests/unit/localVerify/mainCommitRead.test.ts",
+    "tests/unit/localVerify/orchestrator.test.ts",
+    "tests/unit/localVerify/oversizeReportSummary.test.ts",
+    "tests/unit/recommended-services-tailscale-recipe.test.ts",
+    "tests/unit/security-preflight-scheduler.test.ts",
+    "tests/unit/test-fixed-deadline.baseline.json",
+    "tests/unit/test-fixed-wait-ratchet.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Five reviewed corrections, each retaining its own record and non-author review.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no unbounded loop: the commit read retries at most once within its original budget, a summary is written once per oversize report, the deadline count runs once per test run, and the preflight waits end on their events or the test limit"
+  }
+}
