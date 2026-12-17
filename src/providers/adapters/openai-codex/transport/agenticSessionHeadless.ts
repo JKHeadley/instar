@@ -54,6 +54,7 @@ import { sessionHandle } from '../../../types.js';
 import { CapabilityFlag } from '../../../capabilities.js';
 import { UnexpectedError } from '../../../errors.js';
 import { redactSpawnError } from '../../../../core/redactSpawnError.js';
+import { prepareTmuxPrivateLaunch } from '../../../../core/tmuxPrivateLaunch.js';
 import { OPENAI_CODEX_ID } from '../errors.js';
 import { resolveCliModelFlag } from '../models.js';
 import { codexModelForCliAsync } from '../../../../core/codexCapabilities.js';
@@ -110,10 +111,18 @@ class OpenAiCodexAgenticSession implements AgenticSessionHeadless {
     const tmuxParentEnv = buildCodexChildEnv({ codexHome: this.config.codexHome });
 
     try {
-      execFileSync(this.config.tmuxPath, tmuxArgs, {
-        encoding: 'utf-8',
-        env: tmuxParentEnv,
-      });
+      // The -e flags and the prompt would otherwise sit in the tmux client's argv: run new-session from a
+      // private file (same transport as SessionManager.runBoundedNewSession). The client keeps the scrubbed
+      // parent env above. A file that cannot be prepared throws here and is reported like any spawn failure.
+      const launch = prepareTmuxPrivateLaunch(tmuxArgs, { execInUse: execFileSync });
+      try {
+        execFileSync(this.config.tmuxPath, launch.argv, {
+          encoding: 'utf-8',
+          env: tmuxParentEnv,
+        });
+      } finally {
+        launch.cleanup();
+      }
       try {
         execFileSync(
           this.config.tmuxPath,

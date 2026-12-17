@@ -23,9 +23,11 @@ const savedLookup = SessionManager.NEW_SESSION_LOOKUP_TIMEOUT_MS;
 beforeAll(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bounded-new-session-'));
   fakeTmux = path.join(dir, 'tmux');
+  // runBoundedNewSession runs new-session through a private file (tmux start-server ; source-file <file>), so the
+  // fake treats that form as the create; a direct new-session is kept for completeness.
   fs.writeFileSync(fakeTmux, `#!/bin/sh
 case "$1" in
-  new-session)
+  new-session|start-server)
     case "$FAKE_NEW_SESSION" in
       ok) exit 0 ;;
       fail) echo "duplicate session" >&2; exit 1 ;;

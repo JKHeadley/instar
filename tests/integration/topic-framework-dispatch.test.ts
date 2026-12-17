@@ -39,6 +39,9 @@ beforeEach(() => {
     fakeTmux,
     [
       '#!/bin/sh',
+      // SessionManager runs new-session from a private file (`start-server ; source-file <file>`); each word in the
+      // file is single-quoted the way sh quotes it, so read the file back into $@ and log the command as if direct.
+      'if [ "$1" = "start-server" ] && [ "$3" = "source-file" ]; then eval "set -- $(cat "$4")"; fi',
       `echo "$@" >> "${fakeTmuxLog}"`,
       // Pretend the session doesn't exist on the has-session probe.
       'if [ "$1" = "has-session" ]; then exit 1; fi',
@@ -71,10 +74,11 @@ function buildManager(): SessionManager {
       'codex-cli': fakeCodex,
     },
     projectDir,
+    projectName: 'topic-framework-dispatch',
     maxSessions: 5,
     protectedSessions: [],
     completionPatterns: [],
-    framework: 'claude-code',
+    framework: 'claude-code' as const,
     authToken: 'test-token',
     port: 9999,
   };
@@ -170,6 +174,7 @@ describe('per-topic framework dispatch end-to-end', () => {
       claudePath: fakeClaude,
       frameworkBinaryPaths: { 'claude-code': fakeClaude }, // codex-cli omitted
       projectDir,
+      projectName: 'topic-framework-dispatch',
       maxSessions: 5,
       protectedSessions: [],
       completionPatterns: [],
