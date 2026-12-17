@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "group-hooks-argv-teardown",
+  "sessionId": "7a4d8ecb-d222-4638-87a6-a24ea896db53",
+  "timestamp": "2026-12-17T11:16:53.000Z",
+  "artifactPath": "upgrades/side-effects/group-hooks-argv-teardown.md",
+  "sideEffectsPath": "upgrades/side-effects/group-hooks-argv-teardown.md",
+  "artifactSha256": "d3c33d3d33a53667d874a7fbef1f1c9c069c32156150988078b1afcb7d8b32cc",
+  "coveredFiles": [
+    "tests/unit/hooks-no-secret-argv.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "One reviewed test-only correction of one unit test harness, four successive revisions of one file, with its own group record and an independent non-author review; the original fix's record is unchanged",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop added: every wait in the harness is bounded (a 20 s safety bound, the writers deadline and a 30 s teardown wait)"
+  }
+}
