@@ -135,6 +135,18 @@ function clockSem(
   return { sem, sleeps, now: () => t, advance: (ms) => (t += ms) };
 }
 
+/**
+ * A fixture holder pid that is never this test process or its parent. The semaphore treats its own pid
+ * specially (signal gate 1 refuses to signal itself and frees the slot), and a fixed number such as 40705
+ * can be the test worker's real pid on a busy host: on 2026-12-16 the gate-4 case found no row there,
+ * exactly what that refusal gives. Intentional own-process rows use process.pid directly.
+ */
+function fixturePid(n: number): number {
+  let pid = n;
+  while (pid === process.pid || pid === process.ppid) pid += 100_000;
+  return pid;
+}
+
 let idSeq = 0;
 function row(over: Partial<TestRunnerHolderRow> = {}): TestRunnerHolderRow {
   return {
@@ -242,7 +254,7 @@ describe('§2.3 cap enforcement — two symmetric lanes', () => {
     writeRows(
       paths,
       Array.from({ length: HOST_TEST_TARGETED_CAP_DEFAULT }, (_, i) =>
-        row({ lane: 'targeted', pid: 40_000 + i }),
+        row({ lane: 'targeted', pid: fixturePid(40_000 + i) }),
       ),
     );
     const { sem } = clockSem(paths);
@@ -261,7 +273,7 @@ describe('§2.3 cap enforcement — two symmetric lanes', () => {
   it('the typed capacity error carries the DISTINCT exit code, holder pids+ages, and the "NOT a test failure" message + levers (§2.6)', async () => {
     const paths = mkPaths();
     enforcing(paths);
-    writeRows(paths, [row({ lane: 'suite', pid: 41_111 })]);
+    writeRows(paths, [row({ lane: 'suite', pid: fixturePid(41_111) })]);
     const { sem } = clockSem(paths);
     let err: TestRunnerCapacityTimeoutError | null = null;
     try {
@@ -272,7 +284,7 @@ describe('§2.3 cap enforcement — two symmetric lanes', () => {
     expect(err).not.toBeNull();
     expect(err!.code).toBe('INSTAR_TEST_CAPACITY_TIMEOUT');
     expect(err!.exitCode).toBe(TEST_RUNNER_CAPACITY_EXIT_CODE);
-    expect(err!.holders).toEqual([{ pid: 41_111, ageMs: expect.any(Number) }]);
+    expect(err!.holders).toEqual([{ pid: fixturePid(41_111), ageMs: expect.any(Number) }]);
     expect(err!.message).toContain('NOT a test failure');
     expect(err!.message).toContain('INSTAR_HOST_TEST_SEMAPHORE=off');
     expect(err!.message).toContain('INSTAR_HOST_TEST_MAX');
@@ -357,7 +369,7 @@ describe('suite waiter tickets — fair aging between merge-gate and ordinary su
   function writeTicket(paths: TestRunnerPaths, name: string, over: Record<string, unknown>): void {
     fs.mkdirSync(waitersDir(paths), { recursive: true });
     fs.writeFileSync(path.join(waitersDir(paths), `${name.padEnd(24, '0')}.json`), JSON.stringify({
-      v: 1, id: `waiter:${name}`, pid: 41_000, hostname: HOST, priority: 'ordinary', ...over,
+      v: 1, id: `waiter:${name}`, pid: fixturePid(41_000), hostname: HOST, priority: 'ordinary', ...over,
     }));
   }
 
@@ -409,9 +421,9 @@ describe('suite waiter tickets — fair aging between merge-gate and ordinary su
   it('ignores expired, dead, foreign-host, future-dated and corrupt tickets', async () => {
     const paths = mkPaths();
     enforcing(paths);
-    const { sem, now } = clockSem(paths, { pidAlive: (p) => p !== 41_001 });
+    const { sem, now } = clockSem(paths, { pidAlive: (p) => p !== fixturePid(41_001) });
     writeTicket(paths, 'a1', { since: now() - 60_000, expiresAt: now() - 1 });
-    writeTicket(paths, 'a2', { pid: 41_001, since: now() - 60_000, expiresAt: now() + 30_000 });
+    writeTicket(paths, 'a2', { pid: fixturePid(41_001), since: now() - 60_000, expiresAt: now() + 30_000 });
     writeTicket(paths, 'a3', { hostname: 'other-host', since: now() - 60_000, expiresAt: now() + 30_000 });
     writeTicket(paths, 'a4', { since: now() + 3_600_000, expiresAt: now() + 30_000 });
     writeTicket(paths, 'a5', { since: now() - 60_000, expiresAt: now() + 3_600_000 });
@@ -424,7 +436,7 @@ describe('suite waiter tickets — fair aging between merge-gate and ordinary su
     const paths = mkPaths();
     enforcing(paths);
     const { sem, now } = clockSem(paths);
-    writeRows(paths, [row({ pid: 40_900, acquiredAt: now() })]);
+    writeRows(paths, [row({ pid: fixturePid(40_900), acquiredAt: now() })]);
     const seen: number[] = [];
     await expect(sem.acquire({
       lane: 'suite', runClass: 'background', budgetMs: 20_000,
@@ -450,7 +462,7 @@ describe('suite waiter tickets — fair aging between merge-gate and ordinary su
         t += Math.max(1, ms);
         // The coordinator keeps a live claim for its queued work the whole time.
         verifier.setMergeGatePriority('coordinator', true);
-        if (t - start >= 20 * 60_000 && readRows(paths).some((r) => r.pid === 40_901)) {
+        if (t - start >= 20 * 60_000 && readRows(paths).some((r) => r.pid === fixturePid(40_901))) {
           // The running verify finishes 20 minutes in; the next verify asks first.
           writeRows(paths, []);
           await verifier.acquire({ lane: 'suite', runClass: 'background', priority: 'merge-gate', budgetMs: 0 })
@@ -459,7 +471,7 @@ describe('suite waiter tickets — fair aging between merge-gate and ordinary su
       },
     });
     verifier.setMergeGatePriority('coordinator', true);
-    writeRows(paths, [row({ pid: 40_901, acquiredAt: t })]);
+    writeRows(paths, [row({ pid: fixturePid(40_901), acquiredAt: t })]);
     const out = await sem.acquire({ lane: 'suite', runClass: 'interactive', budgetMs: 45 * 60_000 });
     expect(out.kind).toBe('acquired');
     expect(verifierRefused).toBe(true);
@@ -584,7 +596,7 @@ describe('alternating suite turns — validated history and bounded offers', () 
     fs.mkdirSync(dir, { recursive: true });
     const ordinaryTicket = path.join(dir, `${'aa'.padEnd(24, '0')}.json`);
     fs.writeFileSync(ordinaryTicket, JSON.stringify({
-      v: 1, id: 'waiter:aa', pid: 41_000, hostname: HOST, priority: 'ordinary',
+      v: 1, id: 'waiter:aa', pid: fixturePid(41_000), hostname: HOST, priority: 'ordinary',
       since: t - SUITE_WAITER_AGING_MS - 1, expiresAt: t + 60_000,
     }));
     sem.setMergeGatePriority('child', true);
@@ -658,7 +670,7 @@ describe('alternating suite turns — validated history and bounded offers', () 
     fs.mkdirSync(dir, { recursive: true });
     const ticket = (name: string, priority: 'ordinary' | 'merge-gate', since: number) => {
       fs.writeFileSync(path.join(dir, `${name.padEnd(24, '0')}.json`), JSON.stringify({
-        v: 1, id: `waiter:${name}`, pid: priority === 'merge-gate' ? process.pid : 41_000,
+        v: 1, id: `waiter:${name}`, pid: priority === 'merge-gate' ? process.pid : fixturePid(41_000),
         hostname: HOST, priority, since, expiresAt: now() + 60_000,
       }));
     };
@@ -693,14 +705,14 @@ describe('§2.4 ReclaimPolicy — default capacity-reclaim-only', () => {
     const signals: Array<[number, string]> = [];
     const { sem } = clockSem(paths, { signal: (p, s) => signals.push([p, s]) });
     writeRows(paths, [
-      row({ pid: 40_500, acquiredAt: 10_000_000_000 - HOST_TEST_TTL_DEFAULT_MS - 1 }),
+      row({ pid: fixturePid(40_500), acquiredAt: 10_000_000_000 - HOST_TEST_TTL_DEFAULT_MS - 1 }),
     ]);
     const out = await sem.acquire({ lane: 'suite', runClass: 'background', budgetMs: 20_000 });
     expect(out.kind).toBe('acquired');
     expect((out as { wouldBlock: boolean }).wouldBlock).toBe(false); // the slot was freed
     const ev = eventsOf(paths, 'stale-holder-reclaimed');
     expect(ev).toHaveLength(1);
-    expect(ev[0].pid).toBe(40_500);
+    expect(ev[0].pid).toBe(fixturePid(40_500));
     expect(ev[0].pidAlive).toBe(true);
     expect(signals).toHaveLength(0);
   });
@@ -711,7 +723,7 @@ describe('§2.4 ReclaimPolicy — default capacity-reclaim-only', () => {
     const signals: Array<[number, string]> = [];
     const { sem } = clockSem(paths, { signal: (p, s) => signals.push([p, s]) });
     writeRows(paths, [
-      row({ pid: 40_501, acquiredAt: 10_000_000_000 - HOST_TEST_TTL_DEFAULT_MS - 1 }),
+      row({ pid: fixturePid(40_501), acquiredAt: 10_000_000_000 - HOST_TEST_TTL_DEFAULT_MS - 1 }),
     ]);
     const out = await sem.acquire({ lane: 'suite', runClass: 'background', budgetMs: 20_000 });
     expect(out.kind).toBe('acquired');
@@ -723,13 +735,13 @@ describe('§2.4 ReclaimPolicy — default capacity-reclaim-only', () => {
   it('immediate dead-pid reclaim — no heartbeat gate (reclaim-dead)', async () => {
     const paths = mkPaths();
     enforcing(paths);
-    const { sem } = clockSem(paths, { pidAlive: (p) => p !== 40_502 });
-    writeRows(paths, [row({ pid: 40_502, acquiredAt: 10_000_000_000 - 5000 })]);
+    const { sem } = clockSem(paths, { pidAlive: (p) => p !== fixturePid(40_502) });
+    writeRows(paths, [row({ pid: fixturePid(40_502), acquiredAt: 10_000_000_000 - 5000 })]);
     const out = await sem.acquire({ lane: 'suite', runClass: 'background', budgetMs: 0 });
     expect(out.kind).toBe('acquired'); // slot freed immediately, cap 1 honored
     const ev = eventsOf(paths, 'reclaim-dead');
     expect(ev).toHaveLength(1);
-    expect(ev[0].pid).toBe(40_502);
+    expect(ev[0].pid).toBe(fixturePid(40_502));
   });
 
   it('pid-reuse PRE-TTL reclaim via start-time corroboration on the DEFAULT path — acquire (reclaim-mismatch, NO signal)', async () => {
@@ -741,9 +753,9 @@ describe('§2.4 ReclaimPolicy — default capacity-reclaim-only', () => {
       signal: (p, s) => signals.push([p, s]),
       // The live pid's start time POSTDATES the row's acquiredAt (+skew):
       // provably NOT the recorded holder (a reused pid).
-      gatherEvidence: () => evidenceOf({ 40_503: { start: acquiredAt + 300_000 } }),
+      gatherEvidence: () => evidenceOf({ [fixturePid(40_503)]: { start: acquiredAt + 300_000 } }),
     });
-    writeRows(paths, [row({ pid: 40_503, acquiredAt })]);
+    writeRows(paths, [row({ pid: fixturePid(40_503), acquiredAt })]);
     const out = await sem.acquire({ lane: 'suite', runClass: 'background', budgetMs: 0 });
     expect(out.kind).toBe('acquired'); // no hour-long false-BLOCK at cap 1
     const ev = eventsOf(paths, 'reclaim-mismatch');
@@ -758,11 +770,11 @@ describe('§2.4 ReclaimPolicy — default capacity-reclaim-only', () => {
     const signals: Array<[number, string]> = [];
     const { sem } = clockSem(paths, {
       signal: (p, s) => signals.push([p, s]),
-      gatherEvidence: () => evidenceOf({ 40_504: { start: acquiredAt + 300_000 } }),
+      gatherEvidence: () => evidenceOf({ [fixturePid(40_504)]: { start: acquiredAt + 300_000 } }),
     });
-    writeRows(paths, [row({ pid: 40_504, acquiredAt })]);
+    writeRows(paths, [row({ pid: fixturePid(40_504), acquiredAt })]);
     const report = sem.prune({ source: 'test', force: true });
-    expect(report.reclaimed).toEqual([{ pid: 40_504, lane: 'suite', reason: 'pid-reuse' }]);
+    expect(report.reclaimed).toEqual([{ pid: fixturePid(40_504), lane: 'suite', reason: 'pid-reuse' }]);
     expect(readRows(paths)).toHaveLength(0);
     expect(signals).toHaveLength(0);
   });
@@ -778,28 +790,28 @@ describe('§2.4 ReclaimPolicy — default capacity-reclaim-only', () => {
       signal: (p, s) => signals.push([p, s]),
       gatherEvidence: () =>
         evidenceOf({
-          40_601: { start: 1, pgid: 40_601 },
-          40_602: { start: 1, pgid: 40_602 },
-          40_603: { start: 1, pgid: 40_603 },
-          40_604: { start: 1, pgid: 40_604 },
+          [fixturePid(40_601)]: { start: 1, pgid: fixturePid(40_601) },
+          [fixturePid(40_602)]: { start: 1, pgid: fixturePid(40_602) },
+          [fixturePid(40_603)]: { start: 1, pgid: fixturePid(40_603) },
+          [fixturePid(40_604)]: { start: 1, pgid: fixturePid(40_604) },
         }),
     });
     writeRows(paths, [
       // (a) legitimately raised to 2h, age 1.5h: a peer at the 1h default must
       // NOT reclaim it (honors the ROW's ttlMs).
-      row({ pid: 40_601, ttlMs: 7_200_000, acquiredAt: nowMs - 5_400_000 }),
+      row({ pid: fixturePid(40_601), ttlMs: 7_200_000, acquiredAt: nowMs - 5_400_000 }),
       // (b) absurd ttlMs — reclaimed AT the 4h pinned ceiling: age 5h ≥ 4h.
-      row({ pid: 40_602, ttlMs: 999_999_999_999, acquiredAt: nowMs - 5 * 3_600_000 }),
+      row({ pid: fixturePid(40_602), ttlMs: 999_999_999_999, acquiredAt: nowMs - 5 * 3_600_000 }),
       // (c) ttlMs=1 (instant-expiry abuse): resolves to the code-default TTL +
       // WARN; the YOUNG holder (10 min) is NOT reclaimed and NOT signaled.
-      row({ pid: 40_603, ttlMs: 1, acquiredAt: nowMs - 600_000 }),
+      row({ pid: fixturePid(40_603), ttlMs: 1, acquiredAt: nowMs - 600_000 }),
       // (c′) NaN-shaped ttlMs: same resolution.
-      row({ pid: 40_604, ttlMs: 'NaN-garbage' as unknown as number, acquiredAt: nowMs - 600_000 }),
+      row({ pid: fixturePid(40_604), ttlMs: 'NaN-garbage' as unknown as number, acquiredAt: nowMs - 600_000 }),
     ]);
     const report = sem.prune({ source: 'test', force: true });
     const kept = readRows(paths).map((r) => r.pid).sort();
-    expect(kept).toEqual([40_601, 40_603, 40_604]);
-    expect(report.reclaimed.map((r) => r.pid)).toEqual([40_602]);
+    expect(kept).toEqual([fixturePid(40_601), fixturePid(40_603), fixturePid(40_604)]);
+    expect(report.reclaimed.map((r) => r.pid)).toEqual([fixturePid(40_602)]);
     // The absurd row was reclaimed AT the ceiling constant, not its own value.
     const stale = eventsOf(paths, 'stale-holder-reclaimed');
     expect(stale).toHaveLength(1);
@@ -816,9 +828,9 @@ describe('§2.4 ReclaimPolicy — default capacity-reclaim-only', () => {
     const signals: Array<[number, string]> = [];
     const { sem } = clockSem(paths, {
       signal: (p, s) => signals.push([p, s]),
-      gatherEvidence: () => evidenceOf({ 40_605: { start: 1, pgid: 40_605 } }),
+      gatherEvidence: () => evidenceOf({ [fixturePid(40_605)]: { start: 1, pgid: fixturePid(40_605) } }),
     });
-    writeRows(paths, [row({ pid: 40_605, ttlMs: 1, acquiredAt: nowMs - 600_000 })]);
+    writeRows(paths, [row({ pid: fixturePid(40_605), ttlMs: 1, acquiredAt: nowMs - 600_000 })]);
     sem.prune({ source: 'test', force: true });
     expect(signals).toHaveLength(0);
     expect(readRows(paths)).toHaveLength(1); // young holder kept
@@ -871,12 +883,12 @@ describe('§2.4 ReclaimPolicy — default capacity-reclaim-only', () => {
     const nowMs = 10_000_000_000;
     const { sem } = clockSem(paths);
     writeRows(paths, [
-      row({ pid: 40_610, acquiredAt: nowMs - Math.floor(HOST_TEST_TTL_DEFAULT_MS * 0.9) }),
+      row({ pid: fixturePid(40_610), acquiredAt: nowMs - Math.floor(HOST_TEST_TTL_DEFAULT_MS * 0.9) }),
     ]);
     sem.prune({ source: 'test', force: true });
     const ev = eventsOf(paths, 'approaching-ttl');
     expect(ev).toHaveLength(1);
-    expect(ev[0].pid).toBe(40_610);
+    expect(ev[0].pid).toBe(fixturePid(40_610));
     expect(readRows(paths)).toHaveLength(1); // kept, not reclaimed
   });
 
@@ -891,7 +903,7 @@ describe('§2.4 ReclaimPolicy — default capacity-reclaim-only', () => {
       return { startMs: new Map(), pgid: new Map() };
     };
     const { sem } = clockSem(paths, { gatherEvidence });
-    writeRows(paths, [row({ pid: 40_620 })]);
+    writeRows(paths, [row({ pid: fixturePid(40_620) })]);
     await sem.acquire({ lane: 'targeted', runClass: 'background', budgetMs: 20_000 });
     sem.prune({ source: 'test', force: true });
     expect(lockHeldAtGather.length).toBeGreaterThanOrEqual(2);
@@ -902,7 +914,7 @@ describe('§2.4 ReclaimPolicy — default capacity-reclaim-only', () => {
     const none = gatherPidEvidence([0, 1, -5], () => true);
     expect(none.startMs.size).toBe(0);
     expect(none.pgid.size).toBe(0);
-    const dead = gatherPidEvidence([40_630], () => false);
+    const dead = gatherPidEvidence([fixturePid(40_630)], () => false);
     expect(dead.startMs.size).toBe(0);
     const self = gatherPidEvidence([process.pid], (p) => p === process.pid);
     expect(self.startMs.has(process.pid)).toBe(true);
@@ -932,15 +944,28 @@ describe('§2.4 opt-in signal arm (TTL_SIGNAL) — gates 1-5 + durable escalatio
     return { sem, signals };
   }
 
+  /** Failure-only context for a gate assertion, from the fixture's own events: counts and fixed reason names, no ids or paths. */
+  const RECLAIM_REASONS = new Set(['malformed-row', 'unknown-state-expired', 'foreign-hostname', 'pid-dead', 'pid-reuse', 'ttl-mismatch', 'ttl-capacity-reclaim']);
+  function gateDiagnostics(paths: TestRunnerPaths, pruned: { reclaimed: Array<{ reason: string }> }, signals: Array<[number, string]>, rowPid: number): string {
+    return JSON.stringify({
+      selfPid: rowPid === process.pid,
+      fakeSignals: signals.length,
+      reclaimReasons: pruned.reclaimed.map((r) => (RECLAIM_REASONS.has(r.reason) ? r.reason : 'other')),
+      sanityRefused: warnsOf(paths, 'signal-pid-sanity-refused').length,
+      mismatch: eventsOf(paths, 'reclaim-mismatch').length,
+      capacityOnly: eventsOf(paths, 'stale-holder-reclaimed').length,
+    });
+  }
+
   it('the arm requires BOTH enforcing posture AND the tuning-file arm: armed + dry-run stays capacity-only', () => {
     const paths = mkPaths();
     writeTuningFile(paths, { v: 1, ttlSignal: true }); // armed but NOT enforcing
     const signals: Array<[number, string]> = [];
     const { sem } = clockSem(paths, {
       signal: (p, s) => signals.push([p, s]),
-      gatherEvidence: () => evidenceOf({ 40_700: { start: 1, pgid: 40_700 } }),
+      gatherEvidence: () => evidenceOf({ [fixturePid(40_700)]: { start: 1, pgid: fixturePid(40_700) } }),
     });
-    writeRows(paths, [row({ pid: 40_700, acquiredAt: nowMs - HOST_TEST_TTL_DEFAULT_MS - 1 })]);
+    writeRows(paths, [row({ pid: fixturePid(40_700), acquiredAt: nowMs - HOST_TEST_TTL_DEFAULT_MS - 1 })]);
     sem.prune({ source: 'test', force: true });
     expect(signals).toHaveLength(0);
     expect(eventsOf(paths, 'stale-holder-reclaimed')).toHaveLength(1);
@@ -977,7 +1002,7 @@ describe('§2.4 opt-in signal arm (TTL_SIGNAL) — gates 1-5 + durable escalatio
   it('gate 2 — identity corroboration failure (no ps evidence) ⇒ slot freed, NO signal, reclaim-mismatch ledgered', () => {
     const paths = mkPaths();
     const { sem, signals } = armedSem(paths, evidenceOf({})); // no start-time evidence
-    writeRows(paths, [row({ pid: 40_701, acquiredAt: nowMs - HOST_TEST_TTL_DEFAULT_MS - 1 })]);
+    writeRows(paths, [row({ pid: fixturePid(40_701), acquiredAt: nowMs - HOST_TEST_TTL_DEFAULT_MS - 1 })]);
     sem.prune({ source: 'test', force: true });
     expect(signals).toHaveLength(0);
     const ev = eventsOf(paths, 'reclaim-mismatch');
@@ -988,9 +1013,9 @@ describe('§2.4 opt-in signal arm (TTL_SIGNAL) — gates 1-5 + durable escalatio
 
   it('gate 2 — a non-test-runner command line fails corroboration ⇒ freed, NO signal', () => {
     const paths = mkPaths();
-    const { sem, signals } = armedSem(paths, evidenceOf({ 40_702: { start: 1, pgid: 40_702 } }));
+    const { sem, signals } = armedSem(paths, evidenceOf({ [fixturePid(40_702)]: { start: 1, pgid: fixturePid(40_702) } }));
     writeRows(paths, [
-      row({ pid: 40_702, cmd: 'totally-unrelated-daemon', acquiredAt: nowMs - HOST_TEST_TTL_DEFAULT_MS - 1 }),
+      row({ pid: fixturePid(40_702), cmd: 'totally-unrelated-daemon', acquiredAt: nowMs - HOST_TEST_TTL_DEFAULT_MS - 1 }),
     ]);
     sem.prune({ source: 'test', force: true });
     expect(signals).toHaveLength(0);
@@ -999,10 +1024,10 @@ describe('§2.4 opt-in signal arm (TTL_SIGNAL) — gates 1-5 + durable escalatio
 
   it('gate 3 — getpgid(pid)!==pid ⇒ SIGTERM the single corroborated pid only + ledger the downgrade', () => {
     const paths = mkPaths();
-    const { sem, signals } = armedSem(paths, evidenceOf({ 40_703: { start: 1, pgid: 99 } }));
-    writeRows(paths, [row({ pid: 40_703, acquiredAt: nowMs - HOST_TEST_TTL_DEFAULT_MS - 1 })]);
+    const { sem, signals } = armedSem(paths, evidenceOf({ [fixturePid(40_703)]: { start: 1, pgid: 99 } }));
+    writeRows(paths, [row({ pid: fixturePid(40_703), acquiredAt: nowMs - HOST_TEST_TTL_DEFAULT_MS - 1 })]);
     sem.prune({ source: 'test', force: true });
-    expect(signals).toEqual([[40_703, 'SIGTERM']]); // POSITIVE pid — never the group
+    expect(signals).toEqual([[fixturePid(40_703), 'SIGTERM']]); // POSITIVE pid — never the group
     const ev = eventsOf(paths, 'signal-term');
     expect(ev).toHaveLength(1);
     expect(ev[0].groupSignal).toBe(false);
@@ -1011,26 +1036,40 @@ describe('§2.4 opt-in signal arm (TTL_SIGNAL) — gates 1-5 + durable escalatio
 
   it('gate 3 — a corroborated group LEADER gets the group SIGTERM (kill(-pid))', () => {
     const paths = mkPaths();
-    const { sem, signals } = armedSem(paths, evidenceOf({ 40_704: { start: 1, pgid: 40_704 } }));
-    writeRows(paths, [row({ pid: 40_704, acquiredAt: nowMs - HOST_TEST_TTL_DEFAULT_MS - 1 })]);
+    const { sem, signals } = armedSem(paths, evidenceOf({ [fixturePid(40_704)]: { start: 1, pgid: fixturePid(40_704) } }));
+    writeRows(paths, [row({ pid: fixturePid(40_704), acquiredAt: nowMs - HOST_TEST_TTL_DEFAULT_MS - 1 })]);
     sem.prune({ source: 'test', force: true });
-    expect(signals).toEqual([[-40_704, 'SIGTERM']]);
+    expect(signals).toEqual([[-fixturePid(40_704), 'SIGTERM']]);
     expect(eventsOf(paths, 'signal-term')[0].groupSignal).toBe(true);
   });
 
   it('gate 4 — SIGTERM writes a `terminating` tombstone (NOT a delete); capacity is freed while the obligation persists', async () => {
     const paths = mkPaths();
-    const { sem, signals } = armedSem(paths, evidenceOf({ 40_705: { start: 1, pgid: 40_705 } }));
-    writeRows(paths, [row({ pid: 40_705, acquiredAt: nowMs - HOST_TEST_TTL_DEFAULT_MS - 1 })]);
-    sem.prune({ source: 'test', force: true });
+    const { sem, signals } = armedSem(paths, evidenceOf({ [fixturePid(40_705)]: { start: 1, pgid: fixturePid(40_705) } }));
+    writeRows(paths, [row({ pid: fixturePid(40_705), acquiredAt: nowMs - HOST_TEST_TTL_DEFAULT_MS - 1 })]);
+    const pruned = sem.prune({ source: 'test', force: true });
     const rows = readRows(paths);
-    expect(rows).toHaveLength(1);
+    expect(rows, gateDiagnostics(paths, pruned, signals, fixturePid(40_705))).toHaveLength(1);
     expect(rows[0].state).toBe('terminating');
     expect(typeof rows[0].signaledAt).toBe('number');
-    expect(signals).toEqual([[-40_705, 'SIGTERM']]);
+    expect(signals).toEqual([[-fixturePid(40_705), 'SIGTERM']]);
     // Capacity freed: a suite acquire admits at cap 1 despite the tombstone row.
     const out = await sem.acquire({ lane: 'suite', runClass: 'background', budgetMs: 0 });
     expect(out.kind).toBe('acquired');
+  });
+
+  it('gate 4 control — the same expired holder with the reclaimer\'s OWN pid is refused at gate 1: no row, no signal', () => {
+    // The 2026-12-16 red (rows [] at the gate-4 length check) is exactly this outcome. Same inputs as gate 4,
+    // only the pid differs; fake signals only.
+    const paths = mkPaths();
+    const { sem, signals } = armedSem(paths, evidenceOf({ [process.pid]: { start: 1, pgid: process.pid } }));
+    writeRows(paths, [row({ pid: process.pid, acquiredAt: nowMs - HOST_TEST_TTL_DEFAULT_MS - 1 })]);
+    const pruned = sem.prune({ source: 'test', force: true });
+    expect(readRows(paths)).toHaveLength(0);
+    expect(signals).toHaveLength(0);
+    expect(JSON.parse(gateDiagnostics(paths, pruned, signals, process.pid))).toEqual({
+      selfPid: true, fakeSignals: 0, reclaimReasons: ['ttl-mismatch'], sanityRefused: 1, mismatch: 0, capacityOnly: 0,
+    });
   });
 
   it("gate 4 completer (a) — the reclaiming process's own unref'd grace timer fires the SIGKILL", () => {
@@ -1042,17 +1081,17 @@ describe('§2.4 opt-in signal arm (TTL_SIGNAL) — gates 1-5 + durable escalatio
     const sem = makeSem(paths, {
       now: () => t,
       signal: (p, s) => signals.push([p, s]),
-      gatherEvidence: () => evidenceOf({ 40_706: { start: 1, pgid: 40_706 } }),
+      gatherEvidence: () => evidenceOf({ [fixturePid(40_706)]: { start: 1, pgid: fixturePid(40_706) } }),
     });
-    writeRows(paths, [row({ pid: 40_706, acquiredAt: nowMs - HOST_TEST_TTL_DEFAULT_MS - 1 })]);
+    writeRows(paths, [row({ pid: fixturePid(40_706), acquiredAt: nowMs - HOST_TEST_TTL_DEFAULT_MS - 1 })]);
     sem.prune({ source: 'test', force: true });
-    expect(signals).toEqual([[-40_706, 'SIGTERM']]);
+    expect(signals).toEqual([[-fixturePid(40_706), 'SIGTERM']]);
     // Advance both the module clock and the timer wheel past the grace window.
     t += 31_000;
     vi.advanceTimersByTime(31_000);
     expect(signals).toEqual([
-      [-40_706, 'SIGTERM'],
-      [-40_706, 'SIGKILL'],
+      [-fixturePid(40_706), 'SIGTERM'],
+      [-fixturePid(40_706), 'SIGKILL'],
     ]);
     expect(readRows(paths)).toHaveLength(0); // tombstone dropped after the kill
     expect(eventsOf(paths, 'signal-kill')).toHaveLength(1);
@@ -1064,7 +1103,7 @@ describe('§2.4 opt-in signal arm (TTL_SIGNAL) — gates 1-5 + durable escalatio
     // The durable tombstone is on disk; the process that SIGTERMed is gone.
     writeRows(paths, [
       row({
-        pid: 40_707,
+        pid: fixturePid(40_707),
         state: 'terminating',
         acquiredAt: nowMs - HOST_TEST_TTL_DEFAULT_MS - 60_000,
         signaledAt: nowMs - 31_000, // grace (30s) elapsed
@@ -1073,10 +1112,10 @@ describe('§2.4 opt-in signal arm (TTL_SIGNAL) — gates 1-5 + durable escalatio
     const signals: Array<[number, string]> = [];
     const { sem } = clockSem(paths, {
       signal: (p, s) => signals.push([p, s]),
-      gatherEvidence: () => evidenceOf({ 40_707: { start: 1, pgid: 40_707 } }),
+      gatherEvidence: () => evidenceOf({ [fixturePid(40_707)]: { start: 1, pgid: fixturePid(40_707) } }),
     });
     sem.prune({ source: 'test', force: true });
-    expect(signals).toEqual([[-40_707, 'SIGKILL']]);
+    expect(signals).toEqual([[-fixturePid(40_707), 'SIGKILL']]);
     expect(readRows(paths)).toHaveLength(0);
   });
 
@@ -1084,12 +1123,12 @@ describe('§2.4 opt-in signal arm (TTL_SIGNAL) — gates 1-5 + durable escalatio
     const paths = mkPaths();
     writeTuningFile(paths, { v: 1, enforcing: true, ttlSignal: true });
     writeRows(paths, [
-      row({ pid: 40_708, state: 'terminating', acquiredAt: nowMs - 3_700_000, signaledAt: nowMs - 5_000 }),
+      row({ pid: fixturePid(40_708), state: 'terminating', acquiredAt: nowMs - 3_700_000, signaledAt: nowMs - 5_000 }),
     ]);
     const signals: Array<[number, string]> = [];
     const { sem } = clockSem(paths, {
       signal: (p, s) => signals.push([p, s]),
-      gatherEvidence: () => evidenceOf({ 40_708: { start: 1, pgid: 40_708 } }),
+      gatherEvidence: () => evidenceOf({ [fixturePid(40_708)]: { start: 1, pgid: fixturePid(40_708) } }),
     });
     sem.prune({ source: 'test', force: true });
     expect(signals).toHaveLength(0);
@@ -1101,13 +1140,13 @@ describe('§2.4 opt-in signal arm (TTL_SIGNAL) — gates 1-5 + durable escalatio
     writeTuningFile(paths, { v: 1, enforcing: true, ttlSignal: true });
     const acquiredAt = nowMs - 3_700_000;
     writeRows(paths, [
-      row({ pid: 40_709, state: 'terminating', acquiredAt, signaledAt: nowMs - 31_000 }),
+      row({ pid: fixturePid(40_709), state: 'terminating', acquiredAt, signaledAt: nowMs - 31_000 }),
     ]);
     const signals: Array<[number, string]> = [];
     const { sem } = clockSem(paths, {
       signal: (p, s) => signals.push([p, s]),
       // Reused pid: the live process started AFTER the row's acquire.
-      gatherEvidence: () => evidenceOf({ 40_709: { start: acquiredAt + 300_000, pgid: 40_709 } }),
+      gatherEvidence: () => evidenceOf({ [fixturePid(40_709)]: { start: acquiredAt + 300_000, pgid: fixturePid(40_709) } }),
     });
     sem.prune({ source: 'test', force: true });
     expect(signals).toHaveLength(0);
@@ -1121,12 +1160,12 @@ describe('§2.4 opt-in signal arm (TTL_SIGNAL) — gates 1-5 + durable escalatio
     const paths = mkPaths();
     writeTuningFile(paths, { v: 1, enforcing: true }); // arm no longer set
     writeRows(paths, [
-      row({ pid: 40_710, state: 'terminating', acquiredAt: nowMs - 3_700_000, signaledAt: nowMs - 31_000 }),
+      row({ pid: fixturePid(40_710), state: 'terminating', acquiredAt: nowMs - 3_700_000, signaledAt: nowMs - 31_000 }),
     ]);
     const signals: Array<[number, string]> = [];
     const { sem } = clockSem(paths, {
       signal: (p, s) => signals.push([p, s]),
-      gatherEvidence: () => evidenceOf({ 40_710: { start: 1, pgid: 40_710 } }),
+      gatherEvidence: () => evidenceOf({ [fixturePid(40_710)]: { start: 1, pgid: fixturePid(40_710) } }),
     });
     sem.prune({ source: 'test', force: true });
     expect(signals).toHaveLength(0);
@@ -1138,11 +1177,11 @@ describe('§2.4 opt-in signal arm (TTL_SIGNAL) — gates 1-5 + durable escalatio
     const paths = mkPaths();
     writeTuningFile(paths, { v: 1, enforcing: true, ttlSignal: true });
     writeRows(paths, [
-      row({ pid: 40_711, state: 'terminating', acquiredAt: nowMs - 3_700_000, signaledAt: nowMs - 31_000 }),
+      row({ pid: fixturePid(40_711), state: 'terminating', acquiredAt: nowMs - 3_700_000, signaledAt: nowMs - 31_000 }),
     ]);
     const signals: Array<[number, string]> = [];
     const { sem } = clockSem(paths, {
-      pidAlive: (p) => p !== 40_711,
+      pidAlive: (p) => p !== fixturePid(40_711),
       signal: (p, s) => signals.push([p, s]),
       gatherEvidence: () => evidenceOf({}),
     });
@@ -1154,10 +1193,10 @@ describe('§2.4 opt-in signal arm (TTL_SIGNAL) — gates 1-5 + durable escalatio
   it('gate 5 — sleep-wake honesty: a boot gap overlapping the hold RE-ARMS the TTL window once instead of signaling; the SECOND expiry signals', () => {
     const paths = mkPaths();
     const acquiredAt = nowMs - HOST_TEST_TTL_DEFAULT_MS - 1;
-    const { sem, signals } = armedSem(paths, evidenceOf({ 40_712: { start: 1, pgid: 40_712 } }), {
+    const { sem, signals } = armedSem(paths, evidenceOf({ [fixturePid(40_712)]: { start: 1, pgid: fixturePid(40_712) } }), {
       bootTimeMs: () => acquiredAt + 60_000, // the machine BOOTED mid-hold
     });
-    writeRows(paths, [row({ pid: 40_712, acquiredAt })]);
+    writeRows(paths, [row({ pid: fixturePid(40_712), acquiredAt })]);
     sem.prune({ source: 'test', force: true });
     expect(signals).toHaveLength(0);
     const kept = readRows(paths);
@@ -1169,7 +1208,7 @@ describe('§2.4 opt-in signal arm (TTL_SIGNAL) — gates 1-5 + durable escalatio
     rearmed.reArmedAt = nowMs - HOST_TEST_TTL_DEFAULT_MS - 1;
     writeRows(paths, [rearmed]);
     sem.prune({ source: 'test', force: true });
-    expect(signals).toEqual([[-40_712, 'SIGTERM']]);
+    expect(signals).toEqual([[-fixturePid(40_712), 'SIGTERM']]);
   });
 
   it('readMacBootTimeMs returns an ms-epoch number on darwin (best-effort seam for gate 5)', () => {
@@ -1243,7 +1282,7 @@ describe('§2.4 fail-OPEN: corrupt holders file / df-unknown', () => {
     const paths = mkPaths();
     const { sem } = clockSem(paths, { dfProbe: () => ({ status: 'unknown' }) });
     writeRows(paths, [
-      row({ pid: 40_800, acquiredAt: 10_000_000_000 - HOST_TEST_TTL_DEFAULT_MS - 1 }),
+      row({ pid: fixturePid(40_800), acquiredAt: 10_000_000_000 - HOST_TEST_TTL_DEFAULT_MS - 1 }),
     ]);
     const report = sem.prune({ source: 'test', force: true });
     expect(report.reclaimed).toHaveLength(0);
@@ -1258,7 +1297,7 @@ describe('§2.4 fail-OPEN: corrupt holders file / df-unknown', () => {
 describe('§2.4 race-safe wedged-lock age-reclaim', () => {
   function plantWedgedLock(paths: TestRunnerPaths, ageMs = 15_000): void {
     fs.mkdirSync(paths.baseDir, { recursive: true });
-    fs.writeFileSync(paths.lock, JSON.stringify({ pid: 40_900, hostname: HOST, at: 1 }));
+    fs.writeFileSync(paths.lock, JSON.stringify({ pid: fixturePid(40_900), hostname: HOST, at: 1 }));
     const past = new Date(Date.now() - ageMs);
     fs.utimesSync(paths.lock, past, past);
   }
@@ -1306,7 +1345,7 @@ describe('§2.4 race-safe wedged-lock age-reclaim', () => {
       SafeFsExecutor.safeUnlinkSync(paths.lock, {
         operation: 'host-test-runner-semaphore.test:race-fixture-peer-reclaim',
       });
-      fs.writeFileSync(paths.lock, JSON.stringify({ pid: 40_901, hostname: HOST, at: 2 }));
+      fs.writeFileSync(paths.lock, JSON.stringify({ pid: fixturePid(40_901), hostname: HOST, at: 2 }));
       realRename(from as string, to as string);
     });
     const won = (
@@ -1322,13 +1361,13 @@ describe('§2.4 race-safe wedged-lock age-reclaim', () => {
     const asideBody = JSON.parse(
       fs.readFileSync(path.join(paths.baseDir, asides[0]), 'utf-8'),
     );
-    expect(asideBody.pid).toBe(40_901);
+    expect(asideBody.pid).toBe(fixturePid(40_901));
   });
 
   it('a FRESH lock is never age-reclaimed (fail-open granularity: a missed poll is "retry", not "admit")', () => {
     const paths = mkPaths();
     fs.mkdirSync(paths.baseDir, { recursive: true });
-    fs.writeFileSync(paths.lock, JSON.stringify({ pid: 40_902, hostname: HOST, at: Date.now() }));
+    fs.writeFileSync(paths.lock, JSON.stringify({ pid: fixturePid(40_902), hostname: HOST, at: Date.now() }));
     const sem = makeSem(paths);
     const won = (
       sem as unknown as { ageReclaimWedgedLock(): boolean }
@@ -1340,7 +1379,7 @@ describe('§2.4 race-safe wedged-lock age-reclaim', () => {
   it('a per-poll lock miss retries and never admits: a lock freed mid-budget yields a NORMAL acquire, not a fail-open admit', async () => {
     const paths = mkPaths();
     fs.mkdirSync(paths.baseDir, { recursive: true });
-    fs.writeFileSync(paths.lock, JSON.stringify({ pid: 40_903, hostname: HOST, at: Date.now() }));
+    fs.writeFileSync(paths.lock, JSON.stringify({ pid: fixturePid(40_903), hostname: HOST, at: Date.now() }));
     // A REAL (macrotask-yielding) sleep so the lock-release timer below can fire.
     const sem = makeSem(paths, {
       pollIntervalMs: 20,
@@ -1372,7 +1411,7 @@ describe('§2.4 race-safe wedged-lock age-reclaim', () => {
 describe('§2.4 wedge storm ceiling — numbered O_EXCL witness slots', () => {
   function plantHeldFreshLock(paths: TestRunnerPaths): void {
     fs.mkdirSync(paths.baseDir, { recursive: true });
-    fs.writeFileSync(paths.lock, JSON.stringify({ pid: 41_000, hostname: HOST, at: Date.now() }));
+    fs.writeFileSync(paths.lock, JSON.stringify({ pid: fixturePid(41_000), hostname: HOST, at: Date.now() }));
   }
 
   function plantSlots(paths: TestRunnerPaths, pids: number[]): void {
@@ -1454,7 +1493,7 @@ describe('§2.4 foreign-hostname drop + §2.2 df-marker revalidation', () => {
     const paths = mkPaths();
     enforcing(paths);
     const { sem } = clockSem(paths);
-    writeRows(paths, [row({ pid: 41_200, hostname: 'some-other-machine' })]);
+    writeRows(paths, [row({ pid: fixturePid(41_200), hostname: 'some-other-machine' })]);
     const out = await sem.acquire({ lane: 'suite', runClass: 'background', budgetMs: 0 });
     expect(out.kind).toBe('acquired'); // the bogus row did not consume cap 1
     const ev = eventsOf(paths, 'quarantine').filter((e) => e.cause === 'foreign-hostname-holder');
@@ -1513,7 +1552,7 @@ describe('§2.2 jitter, write-only-on-change, async yielding wait', () => {
     const paths = mkPaths();
     enforcing(paths);
     const { sem, sleeps } = clockSem(paths);
-    writeRows(paths, [row({ pid: 41_300, acquiredAt: 10_000_000_000 - 1000 })]);
+    writeRows(paths, [row({ pid: fixturePid(41_300), acquiredAt: 10_000_000_000 - 1000 })]);
     const inoBefore = fs.statSync(paths.holders).ino;
     await expect(
       sem.acquire({ lane: 'suite', runClass: 'background', budgetMs: 12_000 }),
@@ -1552,7 +1591,7 @@ describe('§2.2 jitter, write-only-on-change, async yielding wait', () => {
     const paths = mkPaths();
     enforcing(paths);
     const { sem } = clockSem(paths);
-    writeRows(paths, [row({ pid: 41_301 })]);
+    writeRows(paths, [row({ pid: fixturePid(41_301) })]);
     const ticks: Array<{ elapsedMs: number; holders: Array<{ pid: number }> }> = [];
     await expect(
       sem.acquire({
@@ -1563,7 +1602,7 @@ describe('§2.2 jitter, write-only-on-change, async yielding wait', () => {
       }),
     ).rejects.toBeInstanceOf(TestRunnerCapacityTimeoutError);
     expect(ticks.length).toBeGreaterThanOrEqual(1);
-    expect(ticks[0].holders.map((h) => h.pid)).toEqual([41_301]);
+    expect(ticks[0].holders.map((h) => h.pid)).toEqual([fixturePid(41_301)]);
   });
 });
 
@@ -1869,14 +1908,14 @@ describe('§2.11 dry-run semantics — full bookkeeping, zero enforcement side-e
   it('a run that WOULD block logs `would-block` with the live holder set and ADMITS (full bookkeeping)', async () => {
     const paths = mkPaths(); // no tuning file → dry-run authority
     const { sem } = clockSem(paths);
-    writeRows(paths, [row({ pid: 41_400 })]);
+    writeRows(paths, [row({ pid: fixturePid(41_400) })]);
     const out = await sem.acquire({ lane: 'suite', runClass: 'background', budgetMs: 0 });
     expect(out.kind).toBe('acquired');
     expect((out as { wouldBlock: boolean }).wouldBlock).toBe(true);
     const wb = eventsOf(paths, 'would-block');
     expect(wb).toHaveLength(1);
     expect(wb[0].cap).toBe(1);
-    expect((wb[0].holders as Array<{ pid: number }>).map((h) => h.pid)).toEqual([41_400]);
+    expect((wb[0].holders as Array<{ pid: number }>).map((h) => h.pid)).toEqual([fixturePid(41_400)]);
     // Bookkeeping is REAL: the admitted run's row is in the holders file.
     expect(readRows(paths)).toHaveLength(2);
   });
@@ -1884,7 +1923,7 @@ describe('§2.11 dry-run semantics — full bookkeeping, zero enforcement side-e
   it('release removes exactly the released holder row and ledgers `release`', async () => {
     const paths = mkPaths();
     const { sem } = clockSem(paths);
-    writeRows(paths, [row({ pid: 41_401, id: 'other-holder' })]);
+    writeRows(paths, [row({ pid: fixturePid(41_401), id: 'other-holder' })]);
     const out = await sem.acquire({ lane: 'suite', runClass: 'background', budgetMs: 0 });
     const id = (out as { id: string }).id;
     sem.release(id);
