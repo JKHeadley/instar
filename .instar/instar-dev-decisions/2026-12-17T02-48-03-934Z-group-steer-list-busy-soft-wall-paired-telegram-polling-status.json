@@ -1,0 +1,133 @@
+{
+  "ts": "2026-12-17T02:48:03.934Z",
+  "slug": "group-steer-list-busy-soft-wall-paired-telegram-polling-status",
+  "headCommit": "df7ec1bcedfd149a9fe6cc72e9bb4f4e99fbb0ec",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter"
+  ],
+  "belowFloor": false,
+  "files": 8,
+  "loc": 195,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/lifeline/TelegramLifeline.ts",
+      "src/lifeline/currentPolling.ts",
+      "src/messaging/TelegramAdapter.ts",
+      "src/monitoring/ContextCompactionControl.ts",
+      "src/monitoring/QuotaExhaustionDetector.ts",
+      "src/server/AgentServer.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 186,
+    "deletedLines": 9
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no unbounded loop: the turn check skips at most three stacked blocks, the detector reads one pane text, and the polling sample is written at the existing 15-second check and read with a 1 KiB limit"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two reviewed corrections with no shared files, each retaining its own record and non-author review.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-17T02-44-56-000Z-group-steer-list-busy-soft-wall-paired-telegram-polling-status-43a488ab.json",
+      "hash": "82711869b99201086df43a24a6661c6e51bef2b2",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-steer-list-busy-soft-wall-paired-telegram-polling-status.md",
+      "hash": "8b315b9d85e0fd83c02e8a248a3e0712f605b781",
+      "stagedHash": "8b315b9d85e0fd83c02e8a248a3e0712f605b781"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 191
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 229
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 342
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "c55ae8b794c1218fe0a9a16461292c0eff082d92",
+        "stagedBlob": "625521b5cdba03ed71e71121b9c8f80c7f0154ef"
+      },
+      {
+        "path": "src/lifeline/TelegramLifeline.ts",
+        "added": 35,
+        "deleted": 0,
+        "baseBlob": "30fd4aea2a6156c33581e95474c04b8c78e11bc2",
+        "stagedBlob": "eb217df514456be9e7a1a2db517f0a8c1349b5a0"
+      },
+      {
+        "path": "src/lifeline/currentPolling.ts",
+        "added": 88,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "6f2df18341f6ac235d4f9fd5b8d75442f231e3c5"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 10,
+        "deleted": 0,
+        "baseBlob": "4972ee99dcb401b8a7031927c2922adf8d48ed58",
+        "stagedBlob": "4109c21053c1fe946de2ad8bd220dda4ecff8f5f"
+      },
+      {
+        "path": "src/monitoring/ContextCompactionControl.ts",
+        "added": 22,
+        "deleted": 8,
+        "baseBlob": "0ff0a4fc343adbab21cf2b487062ee10b16e2b37",
+        "stagedBlob": "d7aacb061f81ed604545e735e24e8dc7116dec45"
+      },
+      {
+        "path": "src/monitoring/QuotaExhaustionDetector.ts",
+        "added": 20,
+        "deleted": 0,
+        "baseBlob": "63c00694cee20ba3fa362969c7250b2c4f595799",
+        "stagedBlob": "41c0ceff1514265f8fbbcf3ddb01a192faea8311"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "c8494850884f1674c466e67933e1dd8d4eb38a13",
+        "stagedBlob": "e6978a57941d321d471f72930241b2457f3aa64d"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "183090c93b6b02835dd2096520429753f03353e8",
+        "stagedBlob": "83200b4f138267d62768d10f3f80b06414c91ed1"
+      }
+    ]
+  }
+}

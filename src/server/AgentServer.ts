@@ -1473,6 +1473,7 @@ export class AgentServer {
     apprenticeshipPeerCycleReader?: (instanceId: string) => Promise<import('../monitoring/ApprenticeshipPeerCycleReader.js').ApprenticeshipPeerCycleRead>;
     state: StateManager;
     scheduler?: JobScheduler;
+    currentPolling?: import('./routes.js').RouteContext['currentPolling'];
     telegram?: TelegramAdapter;
     telegramOrigin?: import('../messaging/telegram-origin/TelegramOriginRuntime.js').TelegramOriginRuntime;
     relationships?: RelationshipManager;
@@ -7187,6 +7188,7 @@ export class AgentServer {
       ) : null);
     const routeCtx: import('./routes.js').RouteContext = {
       needsChiefOfStaffHeaders: (origin) => ({ [needsOriginHeader]: needsOriginTokens[origin] }),
+      currentPolling: options.currentPolling,
       requestStartSnapshot: () => ({ timeOriginMs: performance.timeOrigin, entries: requestStarts.toArray() }),
       plannedRestartLeaseAdmission: options.plannedRestartLeaseAdmission,
       windowLifecycleNow: options.windowLifecycleNow,

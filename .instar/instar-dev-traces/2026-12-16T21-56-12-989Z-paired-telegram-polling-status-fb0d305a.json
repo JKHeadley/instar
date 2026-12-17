@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "paired-telegram-polling-status",
+  "sessionId": "0e8139d6-48cb-4e50-b381-410b3794143a",
+  "timestamp": "2026-12-16T21:56:12.989Z",
+  "artifactPath": "upgrades/side-effects/paired-telegram-polling-status.md",
+  "artifactSha256": "d05dcdf3865d6814b8b3c5a81da8c35236ef03b9159852705cc73813f7ab3cfb",
+  "specPath": "docs/specs/multimachine-lease-poll-robustness.md",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/lifeline/TelegramLifeline.ts",
+    "src/lifeline/currentPolling.ts",
+    "src/messaging/TelegramAdapter.ts",
+    "src/server/AgentServer.ts",
+    "src/server/routes.ts",
+    "tests/e2e/current-polling.test.ts",
+    "tests/integration/current-polling.test.ts",
+    "tests/unit/current-polling.test.ts"
+  ],
+  "phase": "complete",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

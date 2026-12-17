@@ -42,6 +42,13 @@ const CONTEXT_PATTERNS = [
   'press esc twice to go up a few messages',
 ];
 
+/** The CONTEXT_PATTERNS wordings that also occur in ordinary text; they need a CLI-rendered line (CMT-5047). */
+const SOFT_CONTEXT_PATTERNS = ['context.*exhaust', 'context.*limit', 'context.*full', 'token.*limit.*reached', 'maximum.*context'];
+/** A line the CLI renders as an error: an error mark (■ ✗ ⚠) or "error:" at its start. Prose that merely starts with "error" does not count. */
+const SOFT_CONTEXT_FRAME = /^(?:■|✗|⚠|error:)/i;
+/** The CLI's own banner offering /compact or /clear, optionally under a tool-output mark (⎿); other ⎿ output is ordinary tool output. */
+const SOFT_CONTEXT_BANNER = /^context limit reached\b.*\/(compact|clear)\b/i;
+
 const NORMAL_COMPACTION_LIFECYCLE_PATTERNS = [
   'conversation compacted',
   'paused for context compaction',
@@ -195,6 +202,19 @@ export function detectContextExhaustion(tmuxOutput: string): { matched: boolean;
     // non-phrase soft signal like "context limit" is unaffected: hasBarePhrase
     // is false, so this guard does not apply and existing behavior is preserved.)
     return { matched: false, pattern: null, confidence: 'medium' };
+  }
+  // FALSE-POSITIVE GUARD for the soft patterns (16 Dec 2026, CMT-5047). The soft wordings below match
+  // ordinary text: a pasted agent message or a reply that names the problem set a saved latch on four
+  // topics in one afternoon, and each report about it carried the wording to the next screen. Without
+  // the CLI frame above, a soft match counts only on a line the CLI itself renders as an error: one
+  // that starts with an error mark or "error:", or the CLI's own banner offering /compact or /clear.
+  if (!hasCliFrame && SOFT_CONTEXT_PATTERNS.includes(match)) {
+    const framed = output.split('\n').some((line) => {
+      const t = line.trim();
+      return SOFT_CONTEXT_PATTERNS.some((p) => new RegExp(p, 'i').test(t))
+        && (SOFT_CONTEXT_FRAME.test(t) || SOFT_CONTEXT_BANNER.test(t.replace(/^⎿\s*/, '')));
+    });
+    if (!framed) return { matched: false, pattern: null, confidence: 'medium' };
   }
   const isStrong = hasBarePhrase || output.includes('error during compaction');
   return { matched: true, pattern: match, confidence: isStrong ? 'high' : 'medium' };
