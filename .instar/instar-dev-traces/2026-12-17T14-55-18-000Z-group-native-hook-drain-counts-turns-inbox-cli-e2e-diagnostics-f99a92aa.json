@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "slug": "group-native-hook-drain-counts-turns-inbox-cli-e2e-diagnostics",
+  "sessionId": "7a4d8ecb-d222-4638-87a6-a24ea896db53",
+  "timestamp": "2026-12-17T14:55:18.000Z",
+  "artifactPath": "upgrades/side-effects/group-native-hook-drain-counts-turns-inbox-cli-e2e-diagnostics.md",
+  "sideEffectsPath": "upgrades/side-effects/group-native-hook-drain-counts-turns-inbox-cli-e2e-diagnostics.md",
+  "artifactSha256": "01619324b3683c633ace81bcfa1b550479859ffe60ad5d263f1c3340131333c5",
+  "coveredFiles": [
+    "tests/e2e/cli-unknown-command.test.ts",
+    "tests/e2e/feedback-factory-drain-lifecycle.test.ts",
+    "tests/e2e/feedback-triage-lifecycle.test.ts",
+    "tests/helpers/inboxDrainDiagnostics.ts",
+    "tests/helpers/parkedDrain.ts",
+    "tests/integration/native-hook-events-routes.test.ts",
+    "tests/unit/inbox-drain-diagnostics.test.ts",
+    "tests/unit/parked-drain.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Two reviewed test-only corrections, each retaining its own record and non-author review; they share no file with each other, with the base group or with the next group, and apply together cleanly. Screened as nxG2c-fcw1-20261214 on 153b9d1b (tree bf1aaebd). Re-cut unchanged onto main 269c9315 (release v1.3.2227 over 4fbc2577); the current-base review is Jobs and Projects, independent non-author, CONCUR on tree bdc5da44 with this record (agent message 0140a7f2); earlier verdicts on older bases stay historical.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no unbounded loop: the drain helper throws after 100 idle callbacks in a row and productive callbacks lower the pending count; the diagnostics add one summary line per assertion"
+  }
+}
