@@ -27,6 +27,7 @@ import {
   PID_START_MISMATCH_MS,
 } from '../../src/core/SingleInstanceLock.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { fixturePid } from '../helpers/fixturePid.js';
 
 function makeStateDir(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'single-inst-'));
@@ -98,9 +99,9 @@ describe('SingleInstanceLock', () => {
 
   it('reclaims a lock whose pid is ALIVE but is a REUSED pid (start time far from the record)', async () => {
     const holderStart = 1_000_000_000_000;
-    seedLock(dir, { pid: 12345, hostname: HOST, startedAt: holderStart });
+    seedLock(dir, { pid: fixturePid(12345), hostname: HOST, startedAt: holderStart });
     const lock = makeLock(dir, {
-      alivePids: new Set([process.pid, 12345]),
+      alivePids: new Set([process.pid, fixturePid(12345)]),
       handoffGraceMs: 50,
       // The live pid 12345 is some OTHER process, started 10 minutes later —
       // well past the skew, which is the shape pid reuse always has.
@@ -115,9 +116,9 @@ describe('SingleInstanceLock', () => {
 
   it('still refuses when the live pid start time MATCHES the record (the genuine holder)', async () => {
     const holderStart = 1_000_000_000_000;
-    seedLock(dir, { pid: 12345, hostname: HOST, startedAt: holderStart });
+    seedLock(dir, { pid: fixturePid(12345), hostname: HOST, startedAt: holderStart });
     const lock = makeLock(dir, {
-      alivePids: new Set([process.pid, 12345]),
+      alivePids: new Set([process.pid, fixturePid(12345)]),
       handoffGraceMs: 50,
       pidStartedAt: () => holderStart + 500, // within tolerance
       selfStartedAt: () => holderStart + 900_000,
@@ -132,9 +133,9 @@ describe('SingleInstanceLock', () => {
     // started "before" its own record. That direction has no detection value
     // (a reused pid is always newer) and must never reclaim.
     const holderStart = 1_000_000_000_000;
-    seedLock(dir, { pid: 12345, hostname: HOST, startedAt: holderStart });
+    seedLock(dir, { pid: fixturePid(12345), hostname: HOST, startedAt: holderStart });
     const lock = makeLock(dir, {
-      alivePids: new Set([process.pid, 12345]),
+      alivePids: new Set([process.pid, fixturePid(12345)]),
       handoffGraceMs: 50,
       pidStartedAt: () => holderStart - 3_600_000, // an hour "earlier"
     });
@@ -145,9 +146,9 @@ describe('SingleInstanceLock', () => {
 
   it('treats a start inside the skew window as the genuine holder', async () => {
     const holderStart = 1_000_000_000_000;
-    seedLock(dir, { pid: 12345, hostname: HOST, startedAt: holderStart });
+    seedLock(dir, { pid: fixturePid(12345), hostname: HOST, startedAt: holderStart });
     const lock = makeLock(dir, {
-      alivePids: new Set([process.pid, 12345]),
+      alivePids: new Set([process.pid, fixturePid(12345)]),
       handoffGraceMs: 50,
       pidStartedAt: () => holderStart + PID_START_MISMATCH_MS - 1,
     });
@@ -157,10 +158,10 @@ describe('SingleInstanceLock', () => {
 
   it('probes a pid\'s start time at most once per acquire(), not once per poll', async () => {
     const holderStart = 1_000_000_000_000;
-    seedLock(dir, { pid: 12345, hostname: HOST, startedAt: holderStart });
+    seedLock(dir, { pid: fixturePid(12345), hostname: HOST, startedAt: holderStart });
     let probes = 0;
     const lock = makeLock(dir, {
-      alivePids: new Set([process.pid, 12345]),
+      alivePids: new Set([process.pid, fixturePid(12345)]),
       handoffGraceMs: 200, // ~20 polls at pollIntervalMs 10
       pidStartedAt: () => { probes++; return holderStart; },
     });
@@ -176,9 +177,9 @@ describe('SingleInstanceLock', () => {
   });
 
   it('keeps the pid-only verdict when the candidate start time cannot be read (conservative)', async () => {
-    seedLock(dir, { pid: 12345, hostname: HOST, startedAt: 1_000_000_000_000 });
+    seedLock(dir, { pid: fixturePid(12345), hostname: HOST, startedAt: 1_000_000_000_000 });
     const lock = makeLock(dir, {
-      alivePids: new Set([process.pid, 12345]),
+      alivePids: new Set([process.pid, fixturePid(12345)]),
       handoffGraceMs: 50,
       pidStartedAt: () => null, // ps failed / process vanished mid-probe
     });
@@ -188,10 +189,10 @@ describe('SingleInstanceLock', () => {
   });
 
   it('keeps the pid-only verdict for a legacy record with no startedAt (backward compatible)', async () => {
-    seedLock(dir, { pid: 12345, hostname: HOST }); // written by an older build
+    seedLock(dir, { pid: fixturePid(12345), hostname: HOST }); // written by an older build
     let probed = false;
     const lock = makeLock(dir, {
-      alivePids: new Set([process.pid, 12345]),
+      alivePids: new Set([process.pid, fixturePid(12345)]),
       handoffGraceMs: 50,
       pidStartedAt: () => { probed = true; return 1; },
     });
@@ -219,9 +220,9 @@ describe('SingleInstanceLock', () => {
   it('a reused pid is also treated as dead by the single-host-rename auto-heal', async () => {
     const holderStart = 1_000_000_000_000;
     const now = holderStart + 10_000_000;
-    seedLock(dir, { pid: 12345, hostname: 'old-host-name', heartbeat: holderStart, startedAt: holderStart });
+    seedLock(dir, { pid: fixturePid(12345), hostname: 'old-host-name', heartbeat: holderStart, startedAt: holderStart });
     const lock = makeLock(dir, {
-      alivePids: new Set([process.pid, 12345]),
+      alivePids: new Set([process.pid, fixturePid(12345)]),
       handoffGraceMs: 50,
       autoHealStaleHostRename: true,
       staleHostRenameMs: 1000,
@@ -283,8 +284,8 @@ describe('SingleInstanceLock', () => {
 
   it('refuses a LIVE same-host duplicate after the handoff grace', async () => {
     // A live holder pid (12345) that is NOT this process and never releases.
-    seedLock(dir, { pid: 12345, hostname: HOST });
-    const lock = makeLock(dir, { alivePids: new Set([process.pid, 12345]), handoffGraceMs: 50 });
+    seedLock(dir, { pid: fixturePid(12345), hostname: HOST });
+    const lock = makeLock(dir, { alivePids: new Set([process.pid, fixturePid(12345)]), handoffGraceMs: 50 });
     const r = await lock.acquire();
     expect(r.acquired).toBe(false);
     expect(r.reason).toBe('duplicate-live-instance');
@@ -292,12 +293,12 @@ describe('SingleInstanceLock', () => {
 
   it('HANDS OFF on a clean restart: a holder that releases during the grace lets us in', async () => {
     const lockFile = path.join(dir, 'local', 'server-instance.lock');
-    seedLock(dir, { pid: 12345, hostname: HOST });
+    seedLock(dir, { pid: fixturePid(12345), hostname: HOST });
     let pollCount = 0;
     const lock = new SingleInstanceLock({
       stateDir: dir,
       hostname: () => HOST,
-      pidAlive: (pid) => pid === process.pid || pid === 12345,
+      pidAlive: (pid) => pid === process.pid || pid === fixturePid(12345),
       isStateDirHostLocal: () => true,
       handoffGraceMs: 1000,
       pollIntervalMs: 10,
@@ -319,14 +320,14 @@ describe('SingleInstanceLock', () => {
   });
 
   it('reclaims a DEAD same-host holder when the FS is host-local', async () => {
-    seedLock(dir, { pid: 4040, hostname: HOST }); // 4040 not in alive set → dead
+    seedLock(dir, { pid: fixturePid(4040), hostname: HOST }); // 4040 not in alive set → dead
     const lock = makeLock(dir, { alivePids: new Set([process.pid]), hostLocal: true });
     const r = await lock.acquire();
     expect(r.acquired).toBe(true);
   });
 
   it('refuses to reclaim a DEAD same-host holder when the FS is NOT confirmed local (fail-closed)', async () => {
-    seedLock(dir, { pid: 4040, hostname: HOST });
+    seedLock(dir, { pid: fixturePid(4040), hostname: HOST });
     const lock = makeLock(dir, { alivePids: new Set([process.pid]), hostLocal: false });
     const r = await lock.acquire();
     expect(r.acquired).toBe(false);
@@ -334,9 +335,9 @@ describe('SingleInstanceLock', () => {
   });
 
   it('INSTAR_ALLOW_SECOND_INSTANCE=1 bypasses the lock', async () => {
-    seedLock(dir, { pid: 12345, hostname: HOST });
+    seedLock(dir, { pid: fixturePid(12345), hostname: HOST });
     const lock = makeLock(dir, {
-      alivePids: new Set([process.pid, 12345]),
+      alivePids: new Set([process.pid, fixturePid(12345)]),
       env: { INSTAR_ALLOW_SECOND_INSTANCE: '1' },
     });
     const r = await lock.acquire();
@@ -349,11 +350,11 @@ describe('SingleInstanceLock', () => {
     await lock.acquire();
     const lockFile = path.join(dir, 'local', 'server-instance.lock');
     // A successor overwrites the lock with its own pid+host.
-    fs.writeFileSync(lockFile, JSON.stringify({ pid: 777777, hostname: HOST, heartbeat: Date.now() }));
+    fs.writeFileSync(lockFile, JSON.stringify({ pid: fixturePid(777777), hostname: HOST, heartbeat: Date.now() }));
     lock.release();
     // Our release must NOT have deleted the successor's lock.
     expect(fs.existsSync(lockFile)).toBe(true);
-    expect(JSON.parse(fs.readFileSync(lockFile, 'utf-8')).pid).toBe(777777);
+    expect(JSON.parse(fs.readFileSync(lockFile, 'utf-8')).pid).toBe(fixturePid(777777));
   });
 
   // ── Single-host RENAME auto-heal (2026-07-08 os.hostname() flap wedge) ──
@@ -366,7 +367,7 @@ describe('SingleInstanceLock', () => {
     const staleHb = (): number => Date.now() - (STALE_MS + 60_000);
 
     it('(a) reclaims a FOREIGN-name lock that is a single-host rename (dead + host-local + stale hb + flag on)', async () => {
-      seedLock(dir, { pid: 987654, hostname: 'Justins-MacBook-Pro-99.local', heartbeat: staleHb() });
+      seedLock(dir, { pid: fixturePid(987654), hostname: 'Justins-MacBook-Pro-99.local', heartbeat: staleHb() });
       const lock = makeLock(dir, {
         hostname: 'mac.lan', alivePids: new Set([process.pid]), hostLocal: true,
         autoHealStaleHostRename: true, staleHostRenameMs: STALE_MS,
@@ -376,9 +377,9 @@ describe('SingleInstanceLock', () => {
     });
 
     it('(b) refuses when the FOREIGN holder pid is still ALIVE', async () => {
-      seedLock(dir, { pid: 987654, hostname: 'old-name', heartbeat: staleHb() });
+      seedLock(dir, { pid: fixturePid(987654), hostname: 'old-name', heartbeat: staleHb() });
       const lock = makeLock(dir, {
-        hostname: 'mac.lan', alivePids: new Set([process.pid, 987654]), hostLocal: true,
+        hostname: 'mac.lan', alivePids: new Set([process.pid, fixturePid(987654)]), hostLocal: true,
         autoHealStaleHostRename: true, staleHostRenameMs: STALE_MS,
       });
       const r = await lock.acquire();
@@ -387,7 +388,7 @@ describe('SingleInstanceLock', () => {
     });
 
     it('(c) refuses (fail-closed) when the FS is NOT host-local — a possible shared volume', async () => {
-      seedLock(dir, { pid: 987654, hostname: 'old-name', heartbeat: staleHb() });
+      seedLock(dir, { pid: fixturePid(987654), hostname: 'old-name', heartbeat: staleHb() });
       const lock = makeLock(dir, {
         hostname: 'mac.lan', alivePids: new Set([process.pid]), hostLocal: false,
         autoHealStaleHostRename: true, staleHostRenameMs: STALE_MS,
@@ -398,7 +399,7 @@ describe('SingleInstanceLock', () => {
     });
 
     it('(d) refuses when the FOREIGN holder heartbeat is FRESH (not provably stale)', async () => {
-      seedLock(dir, { pid: 987654, hostname: 'old-name', heartbeat: Date.now() });
+      seedLock(dir, { pid: fixturePid(987654), hostname: 'old-name', heartbeat: Date.now() });
       const lock = makeLock(dir, {
         hostname: 'mac.lan', alivePids: new Set([process.pid]), hostLocal: true,
         autoHealStaleHostRename: true, staleHostRenameMs: STALE_MS,
@@ -409,7 +410,7 @@ describe('SingleInstanceLock', () => {
     });
 
     it('(e) refuses when the heartbeat is 0/absent (cannot confirm staleness)', async () => {
-      seedLock(dir, { pid: 987654, hostname: 'old-name', heartbeat: 0 });
+      seedLock(dir, { pid: fixturePid(987654), hostname: 'old-name', heartbeat: 0 });
       const lock = makeLock(dir, {
         hostname: 'mac.lan', alivePids: new Set([process.pid]), hostLocal: true,
         autoHealStaleHostRename: true, staleHostRenameMs: STALE_MS,
@@ -420,7 +421,7 @@ describe('SingleInstanceLock', () => {
     });
 
     it('(f) refuses when the flag is OFF, even if dead + host-local + stale (gate respected)', async () => {
-      seedLock(dir, { pid: 987654, hostname: 'old-name', heartbeat: staleHb() });
+      seedLock(dir, { pid: fixturePid(987654), hostname: 'old-name', heartbeat: staleHb() });
       const lock = makeLock(dir, {
         hostname: 'mac.lan', alivePids: new Set([process.pid]), hostLocal: true,
         autoHealStaleHostRename: false, staleHostRenameMs: STALE_MS,
@@ -431,9 +432,9 @@ describe('SingleInstanceLock', () => {
     });
 
     it('(g) still refuses a genuine FOREIGN-host live lock (shared-volume hazard unchanged)', async () => {
-      seedLock(dir, { pid: 987654, hostname: 'OTHER-REAL-HOST', heartbeat: Date.now() });
+      seedLock(dir, { pid: fixturePid(987654), hostname: 'OTHER-REAL-HOST', heartbeat: Date.now() });
       const lock = makeLock(dir, {
-        hostname: 'mac.lan', alivePids: new Set([process.pid, 987654]), hostLocal: false,
+        hostname: 'mac.lan', alivePids: new Set([process.pid, fixturePid(987654)]), hostLocal: false,
         autoHealStaleHostRename: true, staleHostRenameMs: STALE_MS,
       });
       const r = await lock.acquire();
@@ -453,7 +454,7 @@ describe('SingleInstanceLock', () => {
     const OTHER_KEY = 'b'.repeat(64);
 
     it('reclaims a dead lock with our key under an old hostname, with the auto-heal OFF', async () => {
-      seedLock(dir, { pid: 987654, hostname: 'Justins-MacBook-Pro-99.local', heartbeat: Date.now(), hostKey: KEY });
+      seedLock(dir, { pid: fixturePid(987654), hostname: 'Justins-MacBook-Pro-99.local', heartbeat: Date.now(), hostKey: KEY });
       const lock = makeLock(dir, { hostname: 'mac.lan', hostKey: KEY, hostLocal: true, autoHealStaleHostRename: false });
       const r = await lock.acquire();
       expect(r.acquired).toBe(true);
@@ -462,15 +463,15 @@ describe('SingleInstanceLock', () => {
     });
 
     it('never takes a LIVE holder that carries our key: same-host duplicate guard after the grace', async () => {
-      seedLock(dir, { pid: 987654, hostname: 'old-name', heartbeat: Date.now(), hostKey: KEY });
-      const lock = makeLock(dir, { hostname: 'mac.lan', hostKey: KEY, alivePids: new Set([process.pid, 987654]) });
+      seedLock(dir, { pid: fixturePid(987654), hostname: 'old-name', heartbeat: Date.now(), hostKey: KEY });
+      const lock = makeLock(dir, { hostname: 'mac.lan', hostKey: KEY, alivePids: new Set([process.pid, fixturePid(987654)]) });
       const r = await lock.acquire();
       expect(r.acquired).toBe(false);
       expect(r.reason).toBe('duplicate-live-instance');
     });
 
     it('still refuses to reclaim a dead holder with our key when the disk is not confirmed local', async () => {
-      seedLock(dir, { pid: 987654, hostname: 'old-name', heartbeat: Date.now(), hostKey: KEY });
+      seedLock(dir, { pid: fixturePid(987654), hostname: 'old-name', heartbeat: Date.now(), hostKey: KEY });
       const lock = makeLock(dir, { hostname: 'mac.lan', hostKey: KEY, hostLocal: false });
       const r = await lock.acquire();
       expect(r.acquired).toBe(false);
@@ -478,7 +479,7 @@ describe('SingleInstanceLock', () => {
     });
 
     it('a lock with ANOTHER machine key under another name is still foreign', async () => {
-      seedLock(dir, { pid: 987654, hostname: 'other-mac', heartbeat: Date.now(), hostKey: OTHER_KEY });
+      seedLock(dir, { pid: fixturePid(987654), hostname: 'other-mac', heartbeat: Date.now(), hostKey: OTHER_KEY });
       const lock = makeLock(dir, { hostname: 'mac.lan', hostKey: KEY, autoHealStaleHostRename: false });
       const r = await lock.acquire();
       expect(r.acquired).toBe(false);
@@ -486,16 +487,16 @@ describe('SingleInstanceLock', () => {
     });
 
     it('a lock with no key (older build) or our own key unreadable keeps the hostname rules', async () => {
-      seedLock(dir, { pid: 987654, hostname: 'old-name', heartbeat: Date.now() });
+      seedLock(dir, { pid: fixturePid(987654), hostname: 'old-name', heartbeat: Date.now() });
       const noRecKey = await makeLock(dir, { hostname: 'mac.lan', hostKey: KEY, autoHealStaleHostRename: false }).acquire();
       expect(noRecKey.reason).toBe('foreign-host-conflict');
-      seedLock(dir, { pid: 987654, hostname: 'old-name', heartbeat: Date.now(), hostKey: KEY });
+      seedLock(dir, { pid: fixturePid(987654), hostname: 'old-name', heartbeat: Date.now(), hostKey: KEY });
       const noOwnKey = await makeLock(dir, { hostname: 'mac.lan', autoHealStaleHostRename: false }).acquire();
       expect(noOwnKey.reason).toBe('foreign-host-conflict');
     });
 
     it('a malformed key in the record reads as no key', async () => {
-      seedLock(dir, { pid: 987654, hostname: 'old-name', heartbeat: Date.now(), hostKey: 'not-a-key' });
+      seedLock(dir, { pid: fixturePid(987654), hostname: 'old-name', heartbeat: Date.now(), hostKey: 'not-a-key' });
       const r = await makeLock(dir, { hostname: 'mac.lan', hostKey: 'not-a-key', autoHealStaleHostRename: false }).acquire();
       expect(r.reason).toBe('foreign-host-conflict');
     });

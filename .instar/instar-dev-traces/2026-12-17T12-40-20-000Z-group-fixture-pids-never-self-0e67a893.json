@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "slug": "group-fixture-pids-never-self",
+  "sessionId": "7a4d8ecb-d222-4638-87a6-a24ea896db53",
+  "timestamp": "2026-12-17T12:40:20.000Z",
+  "artifactPath": "upgrades/side-effects/group-fixture-pids-never-self.md",
+  "sideEffectsPath": "upgrades/side-effects/group-fixture-pids-never-self.md",
+  "artifactSha256": "20b89ea40208914eaa67b94a1c3051e89057bbd4200e2d5fc970eabdde7f1a6e",
+  "coveredFiles": [
+    "tests/helpers/fixturePid.ts",
+    "tests/unit/host-test-runner-semaphore.test.ts",
+    "tests/unit/reaper-open-work-revival-d2.test.ts",
+    "tests/unit/reaper-open-work-revival-d3.test.ts",
+    "tests/unit/resume-queue.test.ts",
+    "tests/unit/single-instance-lock.test.ts",
+    "tests/unit/telegram-origin/browser-enrollment.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Two reviewed test-only corrections, each retaining its own record and non-author review; the second builds on the first and shares no file with it, and they were screened together as one squash on 238e13b2 (nxFPs-fcw1-20261214). Re-cut unchanged onto main 271ffa7b (release v1.3.2226 over a6729491); the current-base review is Jobs and Projects, independent non-author, CONCUR on tree 8c76f371 with this record (agent message 44ce7e49); the earlier verdicts on 1af84d0e and a6729491 stay historical.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop added: fixturePid adds 100 000 only while the id equals the test's own or parent pid, which ends after at most two steps"
+  }
+}

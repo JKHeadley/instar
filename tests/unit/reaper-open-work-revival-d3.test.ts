@@ -23,6 +23,7 @@ import {
 import { ResumeQueueDrainer, type ResumeQueueDrainerDeps } from '../../src/monitoring/ResumeQueueDrainer.js';
 import { ResumeQueueLateInit } from '../../src/monitoring/resumeQueueLateInit.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { fixturePid } from '../helpers/fixturePid.js';
 
 let tmpDir: string;
 beforeEach(() => {
@@ -162,14 +163,14 @@ describe('disabled branch: retry by itself (D3)', () => {
   });
 
   it('a live holder never triggers an immediate attempt; the backoff doubles to a 15-minute cap', () => {
-    writeLock({ pid: 4242, hostname: 'this-host' });
-    const { q, clock } = makeQueue({ deps: { pidAlive: (p) => p === 4242 } });
+    writeLock({ pid: fixturePid(4242), hostname: 'this-host' });
+    const { q, clock } = makeQueue({ deps: { pidAlive: (p) => p === fixturePid(4242) } });
     q.start();
     const attempts = () => (q as unknown as { acquireBackoff: { attempts: number } }).acquireBackoff.attempts;
     // Heartbeats from the live holder change the signature but never make it takeable.
     for (let i = 0; i < 3; i++) {
       const before = attempts();
-      writeLock({ pid: 4242, hostname: 'this-host' });
+      writeLock({ pid: fixturePid(4242), hostname: 'this-host' });
       clock.ms += 1000;
       expect(q.retryInitialize()).toBe(false);
       expect(attempts()).toBe(before);
@@ -190,7 +191,7 @@ describe('disabled branch: retry by itself (D3)', () => {
   it('a present-record takeover by signature runs at most once per 5 minutes (alternating signatures)', () => {
     const start = Date.now();
     const { q, clock, audits } = makeQueue({ start });
-    writeLock({ pid: 4242, hostname: 'this-host' });
+    writeLock({ pid: fixturePid(4242), hostname: 'this-host' });
     const alive = { v: true };
     (q as unknown as { deps: ResumeQueueDeps }).deps.pidAlive = () => alive.v;
     q.start();
@@ -199,7 +200,7 @@ describe('disabled branch: retry by itself (D3)', () => {
     alive.v = false; // the holder died: its record is takeable
     for (let i = 0; i < 4; i++) {
       // Two alternating records (a flapping writer).
-      writeLock({ pid: i % 2 === 0 ? 5001 : 5002, hostname: 'this-host' });
+      writeLock({ pid: i % 2 === 0 ? fixturePid(5001) : fixturePid(5002), hostname: 'this-host' });
       clock.ms += 1000;
       q.retryInitialize();
     }
@@ -209,7 +210,7 @@ describe('disabled branch: retry by itself (D3)', () => {
 
   it('the stale bit is inclusive at exactly 5 minutes (one predicate for classification and signature)', () => {
     const start = Math.floor(Date.now() / 1000) * 1000; // whole seconds: an exact mtime
-    writeLock({ pid: 4242, hostname: 'other-host' }, start - 5 * 60_000);
+    writeLock({ pid: fixturePid(4242), hostname: 'other-host' }, start - 5 * 60_000);
     const { q } = makeQueue({ start, cfg: { autoHealStaleHostLock: true } });
     // Foreign, dead, local, stale at exactly 5 minutes → healed at boot.
     expect(q.start()).toBe(true);
@@ -217,7 +218,7 @@ describe('disabled branch: retry by itself (D3)', () => {
   });
 
   it('INSTAR_ALLOW_SECOND_INSTANCE limits runtime retries to an absent lock', () => {
-    writeLock({ pid: 99999, hostname: 'this-host' });
+    writeLock({ pid: fixturePid(99999), hostname: 'this-host' });
     const { q, clock } = makeQueue({ deps: { allowSecondInstance: () => true, pidAlive: () => true } });
     expect(q.start()).toBe(false);
     (q as unknown as { deps: ResumeQueueDeps }).deps.pidAlive = () => false; // holder died
@@ -229,7 +230,7 @@ describe('disabled branch: retry by itself (D3)', () => {
   });
 
   it('retries are quiet: no aggregated notice from a runtime attempt', () => {
-    writeLock({ pid: 4242, hostname: 'this-host' });
+    writeLock({ pid: fixturePid(4242), hostname: 'this-host' });
     const { q, clock, aggregated } = makeQueue({ deps: { pidAlive: () => true } });
     q.start();
     const atBoot = aggregated.length;
@@ -522,7 +523,7 @@ describe('drainer disabled branch (D3)', () => {
   });
 
   it('a disabled drainer tick runs no df and no child process', async () => {
-    writeLock({ pid: 4242, hostname: 'this-host' });
+    writeLock({ pid: fixturePid(4242), hostname: 'this-host' });
     let syncDf = 0;
     const { q, clock } = makeQueue({ deps: { pidAlive: () => true, isStateDirHostLocal: () => { syncDf++; return true; } } });
     q.start();
