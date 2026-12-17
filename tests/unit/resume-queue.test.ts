@@ -16,6 +16,7 @@ import {
   classifyEligibility,
   type ResumeCandidateInput,
 } from '../../src/monitoring/ResumeQueue.js';
+import { fixturePid } from '../helpers/fixturePid.js';
 
 let tmpDir: string;
 
@@ -434,7 +435,7 @@ describe('ResumeQueue — single-writer lockfile (R2.3)', () => {
     fs.mkdirSync(path.join(tmpDir, 'state'), { recursive: true });
     fs.writeFileSync(
       path.join(tmpDir, 'state', 'resume-queue.lock'),
-      JSON.stringify({ pid: 999999, hostname: os.hostname() }),
+      JSON.stringify({ pid: fixturePid(999999), hostname: os.hostname() }),
     );
     const { q } = makeQueue({ pidAlive: () => false });
     expect(q.start()).toBe(true);
@@ -445,7 +446,7 @@ describe('ResumeQueue — single-writer lockfile (R2.3)', () => {
   it('reclaims a stale-heartbeat lock even when the pid is alive', () => {
     fs.mkdirSync(path.join(tmpDir, 'state'), { recursive: true });
     const lockPath = path.join(tmpDir, 'state', 'resume-queue.lock');
-    fs.writeFileSync(lockPath, JSON.stringify({ pid: 12345, hostname: os.hostname() }));
+    fs.writeFileSync(lockPath, JSON.stringify({ pid: fixturePid(12345), hostname: os.hostname() }));
     const old = new Date(Date.now() - 10 * 60_000);
     fs.utimesSync(lockPath, old, old);
     const { q } = makeQueue({ pidAlive: () => true, now: () => Date.now() });
@@ -457,7 +458,7 @@ describe('ResumeQueue — single-writer lockfile (R2.3)', () => {
     fs.mkdirSync(path.join(tmpDir, 'state'), { recursive: true });
     fs.writeFileSync(
       path.join(tmpDir, 'state', 'resume-queue.lock'),
-      JSON.stringify({ pid: 12345, hostname: os.hostname() }),
+      JSON.stringify({ pid: fixturePid(12345), hostname: os.hostname() }),
     );
     const { q, aggregated } = makeQueue({ pidAlive: () => true, now: () => Date.now() });
     expect(q.start()).toBe(false);

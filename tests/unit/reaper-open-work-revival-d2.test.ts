@@ -29,6 +29,7 @@ import {
 } from '../../src/core/readHostKey.js';
 import { recordedHolderIsLive } from '../../src/core/processIdentity.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { fixturePid } from '../helpers/fixturePid.js';
 
 let tmpDir: string;
 beforeEach(() => {
@@ -203,7 +204,7 @@ describe('lock record fields and parsing (D2)', () => {
 
   it('a valid record with a 255-character hostname classifies normally (same host, dead pid → reclaimed)', () => {
     const long = 'h'.repeat(255);
-    writeLock({ pid: 99999, hostname: long });
+    writeLock({ pid: fixturePid(99999), hostname: long });
     const { q } = makeQueue({ deps: { hostname: () => long } });
     expect(q.start()).toBe(true);
     q.stop();
@@ -245,15 +246,15 @@ describe('lock record fields and parsing (D2)', () => {
 
 describe('lock classification (D2)', () => {
   it('equal key + same hostname: today\'s same-host path (live pid, fresh heartbeat → refused)', () => {
-    writeLock({ pid: 4242, hostname: 'this-host', hostKey: KEY_A });
-    const { q, aggregated } = makeQueue({ deps: { hostKey: KEY_A, pidAlive: (p) => p === 4242 } });
+    writeLock({ pid: fixturePid(4242), hostname: 'this-host', hostKey: KEY_A });
+    const { q, aggregated } = makeQueue({ deps: { hostKey: KEY_A, pidAlive: (p) => p === fixturePid(4242) } });
     expect(q.start()).toBe(false);
     expect(q.isDisabled()).toBe(DISABLED_REASON_TEXT.liveLocalHolder);
     expect(aggregated.some((a) => a.kind === 'lock-live-other')).toBe(true);
   });
 
   it('equal key + different hostname (a rename): a dead pid on local storage is reclaimed even with the fleet gate off', () => {
-    writeLock({ pid: 99999, hostname: 'old-name', hostKey: KEY_A });
+    writeLock({ pid: fixturePid(99999), hostname: 'old-name', hostKey: KEY_A });
     const { q, audits } = makeQueue({ deps: { hostKey: KEY_A }, cfg: { autoHealStaleHostLock: false } });
     expect(q.start()).toBe(true);
     expect(readLock().hostname).toBe('this-host');
@@ -262,28 +263,28 @@ describe('lock classification (D2)', () => {
   });
 
   it('a rename never reclaims a live pid, even with a stale heartbeat', () => {
-    writeLock({ pid: 4242, hostname: 'old-name', hostKey: KEY_A }, STALE);
-    const { q } = makeQueue({ deps: { hostKey: KEY_A, pidAlive: (p) => p === 4242 } });
+    writeLock({ pid: fixturePid(4242), hostname: 'old-name', hostKey: KEY_A }, STALE);
+    const { q } = makeQueue({ deps: { hostKey: KEY_A, pidAlive: (p) => p === fixturePid(4242) } });
     expect(q.start()).toBe(false);
     expect(q.isDisabled()).toBe(DISABLED_REASON_TEXT.liveLocalHolder);
   });
 
   it('a rename on storage that does not read as local is not reclaimed', () => {
-    writeLock({ pid: 99999, hostname: 'old-name', hostKey: KEY_A });
+    writeLock({ pid: fixturePid(99999), hostname: 'old-name', hostKey: KEY_A });
     const { q } = makeQueue({ deps: { hostKey: KEY_A, isStateDirHostLocal: () => false } });
     expect(q.start()).toBe(false);
     expect(q.isDisabled()).toBe(DISABLED_REASON_TEXT.notLocal);
   });
 
   it('different keys + same hostname on local storage: the same-host path', () => {
-    writeLock({ pid: 99999, hostname: 'this-host', hostKey: KEY_B });
+    writeLock({ pid: fixturePid(99999), hostname: 'this-host', hostKey: KEY_B });
     const { q } = makeQueue({ deps: { hostKey: KEY_A } });
     expect(q.start()).toBe(true);
     q.stop();
   });
 
   it('different keys + same hostname on shared storage: foreign, and the pid is never probed with the gate off', () => {
-    writeLock({ pid: 99999, hostname: 'this-host', hostKey: KEY_B });
+    writeLock({ pid: fixturePid(99999), hostname: 'this-host', hostKey: KEY_B });
     let probed = false;
     const { q } = makeQueue({
       deps: { hostKey: KEY_A, isStateDirHostLocal: () => false, pidAlive: () => { probed = true; return false; } },
@@ -295,7 +296,7 @@ describe('lock classification (D2)', () => {
   });
 
   it('a copied lock (a different key from another machine) is never more trusted than today', () => {
-    writeLock({ pid: 99999, hostname: 'other-mac', hostKey: KEY_B }, STALE);
+    writeLock({ pid: fixturePid(99999), hostname: 'other-mac', hostKey: KEY_B }, STALE);
     const off = makeQueue({ deps: { hostKey: KEY_A }, cfg: { autoHealStaleHostLock: false } });
     expect(off.q.start()).toBe(false);
     expect(off.q.isDisabled()).toBe(DISABLED_REASON_TEXT.notHealable);
@@ -306,16 +307,16 @@ describe('lock classification (D2)', () => {
   });
 
   it('a keyless lock with a different hostname keeps today\'s rule (foreign; gate decides)', () => {
-    writeLock({ pid: 99999, hostname: 'other-host' }, STALE);
+    writeLock({ pid: fixturePid(99999), hostname: 'other-host' }, STALE);
     const { q } = makeQueue({ deps: { hostKey: KEY_A }, cfg: { autoHealStaleHostLock: false } });
     expect(q.start()).toBe(false);
     expect(q.isDisabled()).toBe(DISABLED_REASON_TEXT.notHealable);
   });
 
   it('EPERM from the pid probe counts as alive', () => {
-    writeLock({ pid: 4242, hostname: 'this-host' });
+    writeLock({ pid: fixturePid(4242), hostname: 'this-host' });
     const kill = vi.spyOn(process, 'kill').mockImplementation(((pid: number) => {
-      if (pid === 4242) { const e = new Error('EPERM') as NodeJS.ErrnoException; e.code = 'EPERM'; throw e; }
+      if (pid === fixturePid(4242)) { const e = new Error('EPERM') as NodeJS.ErrnoException; e.code = 'EPERM'; throw e; }
       return true;
     }) as typeof process.kill);
     const { q } = makeQueue({ deps: { pidAlive: undefined } });
@@ -326,9 +327,9 @@ describe('lock classification (D2)', () => {
 
   it('boot recognises a reused pid on a key-matched lock (live pid started >120 s after the record)', () => {
     const recorded = Date.now() - 3600_000;
-    writeLock({ pid: 4242, hostname: 'this-host', hostKey: KEY_A, procStart: recorded });
+    writeLock({ pid: fixturePid(4242), hostname: 'this-host', hostKey: KEY_A, procStart: recorded });
     const { q, audits } = makeQueue({
-      deps: { hostKey: KEY_A, pidAlive: (p) => p === 4242, processStartOf: () => recorded + 10 * 60_000 },
+      deps: { hostKey: KEY_A, pidAlive: (p) => p === fixturePid(4242), processStartOf: () => recorded + 10 * 60_000 },
     });
     expect(q.start()).toBe(true);
     expect(audits.some((a) => a.event === 'lock-pid-reused')).toBe(true);
@@ -338,21 +339,21 @@ describe('lock classification (D2)', () => {
   it('the reused-pid check is key-matched only, and pid 1 or a future procStart counts as alive', () => {
     const recorded = Date.now() - 3600_000;
     // Keyless: no reused-pid check.
-    writeLock({ pid: 4242, hostname: 'this-host', procStart: recorded });
-    const keyless = makeQueue({ deps: { pidAlive: (p) => p === 4242, processStartOf: () => Date.now() } });
+    writeLock({ pid: fixturePid(4242), hostname: 'this-host', procStart: recorded });
+    const keyless = makeQueue({ deps: { pidAlive: (p) => p === fixturePid(4242), processStartOf: () => Date.now() } });
     expect(keyless.q.start()).toBe(false);
     // pid 1.
     writeLock({ pid: 1, hostname: 'this-host', hostKey: KEY_A, procStart: recorded });
     const init = makeQueue({ deps: { hostKey: KEY_A, pidAlive: (p) => p === 1, processStartOf: () => Date.now() } });
     expect(init.q.start()).toBe(false);
     // A procStart in the far future.
-    writeLock({ pid: 4242, hostname: 'this-host', hostKey: KEY_A, procStart: Date.now() + 3600_000 });
-    const future = makeQueue({ deps: { hostKey: KEY_A, pidAlive: (p) => p === 4242, processStartOf: () => Date.now() } });
+    writeLock({ pid: fixturePid(4242), hostname: 'this-host', hostKey: KEY_A, procStart: Date.now() + 3600_000 });
+    const future = makeQueue({ deps: { hostKey: KEY_A, pidAlive: (p) => p === fixturePid(4242), processStartOf: () => Date.now() } });
     expect(future.q.start()).toBe(false);
   });
 
   it('audit rows and GET never carry the hostKey value', () => {
-    writeLock({ pid: 99999, hostname: 'other-mac', hostKey: KEY_B }, STALE);
+    writeLock({ pid: fixturePid(99999), hostname: 'other-mac', hostKey: KEY_B }, STALE);
     const { q, audits } = makeQueue({ deps: { hostKey: KEY_A }, cfg: { autoHealStaleHostLock: false } });
     q.start();
     const text = JSON.stringify(audits) + JSON.stringify(q.snapshot());
@@ -377,13 +378,13 @@ describe('atomic lock publish and takeover (D2)', () => {
     const { q } = makeQueue();
     // Simulate a racer creating the lock between classification and publish.
     const link = vi.spyOn(fs, 'linkSync').mockImplementationOnce((src, dst) => {
-      fs.writeFileSync(dst as string, JSON.stringify({ pid: 4242, hostname: 'this-host', token: 'f'.repeat(32) }));
+      fs.writeFileSync(dst as string, JSON.stringify({ pid: fixturePid(4242), hostname: 'this-host', token: 'f'.repeat(32) }));
       const e = new Error('EEXIST') as NodeJS.ErrnoException; e.code = 'EEXIST'; throw e;
     });
     expect(q.start()).toBe(false);
     link.mockRestore();
     expect(q.isDisabled()).toBe(DISABLED_REASON_TEXT.lostRace);
-    expect(readLock().pid).toBe(4242);
+    expect(readLock().pid).toBe(fixturePid(4242));
     expect(fs.readdirSync(path.dirname(lockPath())).filter((n) => n.includes('.tmp-'))).toEqual([]);
   });
 
@@ -420,14 +421,14 @@ describe('atomic lock publish and takeover (D2)', () => {
   });
 
   it('a takeover aborts when the lock changed between classification and unlink', () => {
-    writeLock({ pid: 99999, hostname: 'this-host', token: 'a'.repeat(32) });
+    writeLock({ pid: fixturePid(99999), hostname: 'this-host', token: 'a'.repeat(32) });
     const realLstat = fs.lstatSync.bind(fs) as typeof fs.lstatSync;
     let lockReads = 0;
     vi.spyOn(fs, 'lstatSync').mockImplementation(((p: fs.PathLike, o?: fs.StatSyncOptions) => {
       if (String(p) === lockPath()) {
         lockReads += 1;
         // The takeover's re-read: a new holder wrote the lock after classification.
-        if (lockReads === 2) fs.writeFileSync(lockPath(), JSON.stringify({ pid: 4242, hostname: 'this-host', token: 'b'.repeat(32) }));
+        if (lockReads === 2) fs.writeFileSync(lockPath(), JSON.stringify({ pid: fixturePid(4242), hostname: 'this-host', token: 'b'.repeat(32) }));
       }
       return realLstat(p, o as never);
     }) as typeof fs.lstatSync);
@@ -437,7 +438,7 @@ describe('atomic lock publish and takeover (D2)', () => {
     expect(unlink.mock.calls.filter((c) => String(c[0]) === lockPath())).toHaveLength(0);
     expect(audits.some((a) => a.event === 'lock-takeover-aborted-changed')).toBe(true);
     vi.restoreAllMocks();
-    expect(readLock().pid).toBe(4242);
+    expect(readLock().pid).toBe(fixturePid(4242));
   });
 });
 

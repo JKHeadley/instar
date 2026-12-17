@@ -5,6 +5,7 @@ import { PlaywrightProfileRegistry } from '../../../src/core/PlaywrightProfileRe
 import { commandUsesTelegramProfile, enrollOriginBrowser, type BrowserProfileProcess } from '../../../src/messaging/telegram-origin/OriginBrowserEnrollment.js';
 import { temporaryState } from '../../helpers/telegramOriginStore.js';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
+import { fixturePid } from '../../helpers/fixturePid.js';
 
 const roots: string[] = [];
 afterEach(async () => { for (const root of roots.splice(0)) await SafeFsExecutor.safeRm(root, { recursive: true, force: true, operation: 'test:origin-browser-enrollment:cleanup' }); });
@@ -32,12 +33,12 @@ describe('exclusive Telegram browser enrollment', () => {
   });
   it('withdraws generic activation, retires verified process incarnations, and records the empty final census', async () => {
     const input = await fixture();
-    let processes: BrowserProfileProcess[] = [{ pid: 912345, started: 'first', commandDigest: 'a'.repeat(64) }];
+    let processes: BrowserProfileProcess[] = [{ pid: fixturePid(912345), started: 'first', commandDigest: 'a'.repeat(64) }];
     const stop = vi.fn(async () => { processes = []; });
     const result = await enrollOriginBrowser({ ...input, inspectProcesses: async () => processes, stopProcess: stop });
     expect(stop).toHaveBeenCalledOnce();
     expect(input.registry.resolvePlaywrightMcpConfig()?.userDataDir).toBeNull();
-    expect(result.telegramBroker?.exclusiveEnrollment).toMatchObject({ version: 1, retiredPids: [912345], proofDigest: expect.stringMatching(/^[0-9a-f]{64}$/) });
+    expect(result.telegramBroker?.exclusiveEnrollment).toMatchObject({ version: 1, retiredPids: [fixturePid(912345)], proofDigest: expect.stringMatching(/^[0-9a-f]{64}$/) });
     expect(() => input.registry.computeActivation('telegram')).toThrow(/typed broker/);
   });
   it('refuses direct and symlink profile aliases after exclusive enrollment', async () => {
@@ -68,7 +69,7 @@ describe('exclusive Telegram browser enrollment', () => {
   });
   it('does not signal a reused PID or certify its new process', async () => {
     const input = await fixture(), stop = vi.fn(async () => undefined); let count = 0;
-    await expect(enrollOriginBrowser({ ...input, inspectProcesses: async () => [{ pid: 912345, started: count++ ? 'replacement' : 'first', commandDigest: 'a'.repeat(64) }],
+    await expect(enrollOriginBrowser({ ...input, inspectProcesses: async () => [{ pid: fixturePid(912345), started: count++ ? 'replacement' : 'first', commandDigest: 'a'.repeat(64) }],
       stopProcess: stop })).rejects.toThrow('incarnation-changed');
     expect(stop).not.toHaveBeenCalled();
     expect(input.registry.requireTelegramBrokerProfile('telegram').telegramBroker?.exclusiveEnrollment).toBeUndefined();
