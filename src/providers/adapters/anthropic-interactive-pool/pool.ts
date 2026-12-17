@@ -21,6 +21,7 @@ import { UnexpectedError } from '../../errors.js';
 import type { InteractivePoolConfig } from './config.js';
 import { ANTHROPIC_INTERACTIVE_POOL_ID } from './errors.js';
 import { classifyTmuxFailure, describeTmuxFailure, formatExitValues, safeErrorDetail } from '../../../core/safeErrorDetail.js';
+import { prepareTmuxPrivateLaunch } from '../../../core/tmuxPrivateLaunch.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -337,7 +338,15 @@ export class InteractivePool extends EventEmitter {
     args.push(...buildPoolReplArgs(this.config));
 
     try {
-      execFileSync(this.config.tmuxPath, args, { encoding: 'utf-8' });
+      // The env flags carry CLAUDE_CODE_OAUTH_TOKEN / ANTHROPIC_API_KEY: run new-session from a private file so
+      // they never sit in the tmux client's argv (same transport as SessionManager.runBoundedNewSession). A file
+      // that cannot be prepared throws here and is handled like any spawn failure below.
+      const launch = prepareTmuxPrivateLaunch(args, { execInUse: execFileSync });
+      try {
+        execFileSync(this.config.tmuxPath, launch.argv, { encoding: 'utf-8' });
+      } finally {
+        launch.cleanup();
+      }
       try {
         execFileSync(
           this.config.tmuxPath,

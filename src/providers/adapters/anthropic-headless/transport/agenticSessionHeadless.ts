@@ -23,6 +23,7 @@ import { sessionHandle } from '../../../types.js';
 import { CapabilityFlag } from '../../../capabilities.js';
 import { UnexpectedError } from '../../../errors.js';
 import { redactSpawnError } from '../../../../core/redactSpawnError.js';
+import { prepareTmuxPrivateLaunch } from '../../../../core/tmuxPrivateLaunch.js';
 import { ANTHROPIC_HEADLESS_ID } from '../errors.js';
 import { resolveCliModelFlag } from '../models.js';
 import type { AnthropicHeadlessConfig } from '../config.js';
@@ -86,7 +87,15 @@ class AnthropicHeadlessAgenticSession implements AgenticSessionHeadless {
     tmuxArgs.push(this.config.claudePath, ...claudeArgs);
 
     try {
-      execFileSync(this.config.tmuxPath, tmuxArgs, { encoding: 'utf-8' });
+      // The -e flags carry credentials: run new-session from a private file so they never sit in the tmux
+      // client's argv (same transport as SessionManager.runBoundedNewSession). A file that cannot be prepared
+      // throws here and is reported like any spawn failure below.
+      const launch = prepareTmuxPrivateLaunch(tmuxArgs, { execInUse: execFileSync });
+      try {
+        execFileSync(this.config.tmuxPath, launch.argv, { encoding: 'utf-8' });
+      } finally {
+        launch.cleanup();
+      }
       // Increase scrollback for dashboard / monitoring history
       try {
         execFileSync(

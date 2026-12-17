@@ -76,6 +76,7 @@ import { ensureClaudeFirstRunAnswered } from './ensureInteractiveReady.js';
 import { PROJECT_TRUST_SEEDERS } from '../providers/adapters/engineSessionHooks.js';
 import { withSyncOp } from './InFlightSyncOpMarker.js';
 import { runCleanTmuxServerCheck } from './tmuxCleanServer.js';
+import { prepareTmuxPrivateLaunch } from './tmuxPrivateLaunch.js';
 import type { DegradedTmuxGuard } from '../monitoring/DegradedTmuxGuard.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -2352,11 +2353,16 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // A stale entry made a Codex session get Claude's paste-and-submit steps and no stuck-draft
     // recovery, and made the never-silent watcher check the wrong engine's sign-in.
     this.sessionFrameworkCache?.delete(tmuxSession);
+    // The `-e` credentials go through a private file, never this client's argv (src/core/tmuxPrivateLaunch.ts).
+    // A file that cannot be prepared throws before tmux runs, and the caller refuses the spawn.
+    const launch = prepareTmuxPrivateLaunch(args, { execInUse: execFileSync });
     try {
-      withSyncOp(() => execFileSync(this.config.tmuxPath, args, { encoding: 'utf-8', timeout: SessionManager.NEW_SESSION_TIMEOUT_MS, killSignal: 'SIGKILL' }), 'tmux.new-session');
+      withSyncOp(() => execFileSync(this.config.tmuxPath, launch.argv, { encoding: 'utf-8', timeout: SessionManager.NEW_SESSION_TIMEOUT_MS, killSignal: 'SIGKILL' }), 'tmux.new-session');
       return;
     } catch (err) {
       if (!isExecTimeout(err)) throw err; // any other tmux error keeps today's path
+    } finally {
+      launch.cleanup();
     }
     let observed: string | null = null;
     try {

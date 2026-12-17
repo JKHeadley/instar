@@ -1,6 +1,6 @@
 // Global vitest setup. Runs once before any test file loads.
 
-import { afterAll, afterEach } from 'vitest';
+import { afterAll, afterEach, expect } from 'vitest';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -9,6 +9,11 @@ import { setOriginStageDeadlineProcessDefaults, setOriginStoreRequestTimeoutProc
 import { setMacDesktopHelperBudgetScale } from '../src/core/MacDesktopHelperBudget.js';
 import { setPerItemRoutingClockForTests } from '../src/messaging/attentionRoutingMode.js';
 import { setCleanTmuxServerCheckForTests } from '../src/core/tmuxCleanServer.js';
+// The import-free opt-in module, never tmuxPrivateLaunch itself: a module the setup file loads keeps the real
+// child_process for every test file, and tmuxPrivateLaunch pulls in SafeFsExecutor and SafeGitExecutor (see
+// src/core/tmuxPrivateLaunchOptIn.ts).
+import { setTmuxPrivateLaunchDirectOptInForTests } from '../src/core/tmuxPrivateLaunchOptIn.js';
+import { TMUX_DIRECT_ARGV_FAKES } from './helpers/tmuxDirectArgvFakes.js';
 
 // CMT-169: SessionManager proves a persistent tmux server (exit-empty reads back `off`) before every
 // new-session and refuses the spawn otherwise. Test files fake child_process and answer '' to tmux
@@ -17,6 +22,16 @@ import { setCleanTmuxServerCheckForTests } from '../src/core/tmuxCleanServer.js'
 // tests/unit/headless-prompt-off-argv.test.ts against a fake tmux binary, which also restores it
 // (setCleanTmuxServerCheckForTests(null)) to prove a spawn is refused before new-session.
 setCleanTmuxServerCheckForTests(() => {});
+// Spawn-path credentials (15 Dec 2026): SessionManager writes each new-session command to a private file and runs
+// `tmux start-server ; source-file <file>`. Test files listed in tests/helpers/tmuxDirectArgvFakes.ts read the
+// new-session argv from a fake that never forwards tmux to the real child_process, so for those files alone (and only
+// while execFileSync is not node's own) the command stays in argv; every other file keeps the private file. The test
+// path is read at each launch, so the opt-in follows the running file. tests/unit/tmux-private-launch.test.ts proves it.
+const REPO_ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+setTmuxPrivateLaunchDirectOptInForTests(() => {
+  const testPath = expect.getState().testPath;
+  return typeof testPath === 'string' && TMUX_DIRECT_ARGV_FAKES.has(path.relative(REPO_ROOT, testPath).split(path.sep).join('/'));
+});
 
 // git 2.56 runs auto-maintenance DETACHED after a commit: a background child keeps working in
 // .git/objects (holding objects/maintenance.lock) after `git commit` returns. A test that copies or
