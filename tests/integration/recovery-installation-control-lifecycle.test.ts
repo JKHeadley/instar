@@ -70,7 +70,7 @@ import {installRecoveryServices,stopRecoveryServices,recoveryServiceId,recoveryR
 import {loadRecoveryConfig,LaunchdRecoveryControl,RecoveryEngine,type RecoveryHostConfig} from '../../src/recovery/RecoveryEngine.js';
 import {recoveryKeyPair,signRecovery,OFFLINE_LEASE_MS,type RecoveryCertificate,type RecoveryCheckpoint,type RecoveryEnvelope} from '../../src/recovery/RecoveryProtocol.js';
 import {SafeFsExecutor} from '../../src/core/SafeFsExecutor.js';
-import {endBodyTiming,startSetupTiming} from '../helpers/phaseTiming.js';
+import {endBodyTiming,startSetupTiming,timePart,timePartAsync} from '../helpers/phaseTiming.js';
 import {noteSlotTiming,recoverySlotReuse} from '../helpers/recoverySlotReuse.js';
 import {installBootWrapper} from '../../src/commands/setup.js';
 
@@ -83,7 +83,8 @@ describe('production recovery enrollment and persistent installation lifecycle',
  const platformDescriptor=Object.getOwnPropertyDescriptor(process,'platform')!;
  const root=recoveryKeyPair(),foreignRoot=recoveryKeyPair(),signer=recoveryKeyPair(),machine=recoveryKeyPair(),peerMachine=recoveryKeyPair(),peerSsh=recoveryKeyPair(),peerRelay=recoveryKeyPair();
  const agentId='installation-fixture',machineId='target',serviceId=recoveryServiceId(agentId,machineId),sidecar=`com.instar.recovery-sidecar.${serviceId}`,restorer=`com.instar.recovery-restore.${serviceId}`;
- const stageRuntime=(name:string)=>{
+ let task:{meta:object}={meta:{}};
+ const stageRuntimeFiles=(name:string)=>{
   const root=path.join(directory,name),file=path.join(root,'scripts','recovery-entrypoint.mjs');
   fs.mkdirSync(path.dirname(file),{recursive:true,mode:0o700});
   fs.copyFileSync(path.resolve('scripts/recovery-entrypoint.mjs'),file);
@@ -94,7 +95,9 @@ describe('production recovery enrollment and persistent installation lifecycle',
   fs.symlinkSync(fs.realpathSync('node_modules'),path.join(root,'node_modules'),'dir');
   return file;
  };
- beforeEach(async(ctx)=>{const setupDone=startSetupTiming(ctx.task);
+ // Timing only (meta.partTiming): the installed copy in setup, every other copy in a body.
+ const stageRuntime=(name:string)=>timePart(task,name==='installed'?'stageInstalled':'stageUpdate',()=>stageRuntimeFiles(name));
+ beforeEach(async(ctx)=>{const setupDone=startSetupTiming(ctx.task);task=ctx.task;
   directory=fs.mkdtempSync(path.join(os.tmpdir(),'recovery-install-lifecycle-'));host.home=path.join(directory,'home');fs.mkdirSync(host.home,{mode:0o700});host.loaded.clear();host.calls=[];host.failBootstrap='';host.eioBootstrap='';host.failPrint='';host.holdFile='';
   host.ownedNode=path.join(directory,'owned-node');fs.copyFileSync(fs.realpathSync(process.execPath),host.ownedNode,fs.constants.COPYFILE_FICLONE);fs.chmodSync(host.ownedNode,0o500);
   expect(fs.statSync(host.ownedNode).mode&0o777).toBe(0o500);
@@ -107,14 +110,14 @@ describe('production recovery enrollment and persistent installation lifecycle',
   const policy=path.join(directory,'sshd_config');fs.writeFileSync(policy,'AcceptEnv LANG LC_*\nPermitUserEnvironment no\n',{mode:0o600});
   const stateDir=path.join(directory,'agent','.instar');fs.mkdirSync(stateDir,{recursive:true,mode:0o700});installBootWrapper(path.dirname(stateDir));fs.mkdirSync(path.join(stateDir,'bin'),{recursive:true,mode:0o700});fs.symlinkSync(host.ownedNode,path.join(stateDir,'bin','node'));entrypoint=stageRuntime('installed');
   enrollment=new RecoveryEnrollment({stateDir,agentId,machineId,certificationRoot:root.publicKey,machineSigningKey:machine.privateKey,paired:()=>[{machineId:'peer',pairingEpoch:42,publicKey:peerMachine.publicKey}],relayUrl:'https://recovery.invalid',directHost:'192.0.2.10',sshPort:22,sshHostPublicKey:sshPublicKey(),username:'fixture',agentHome:host.home,mainServicePlist:mainPlist,mainHealthPort:4040,mainAuthToken:'disposable-token',entrypoint,inspectSshEnvironment:hostKeyFile=>{qualifyRecoverySshEnvironment({hostKeyFile,configFile:policy,run:()=> 'acceptenv LANG\nacceptenv LC_*\npermituserenvironment no\nforcecommand none\n'});}});
-  const prepared=await enrollment.prepare(),now=Date.now();configFile=path.join(enrollment.directory,'host.json');config=loadRecoveryConfig(configFile);host.holdFile=config.watchdog!.holdFile!;
+  const prepared=await timePartAsync(task,'enrollmentPrepare',()=>enrollment.prepare()),now=Date.now();configFile=path.join(enrollment.directory,'host.json');config=loadRecoveryConfig(configFile);host.holdFile=config.watchdog!.holdFile!;
   certificate=signRecovery<RecoveryCertificate>({domain:'instar-recovery-certificate-v1',agentId,publicKey:signer.publicKey,generation:1,issuedAt:now-1000,expiresAt:now+30*OFFLINE_LEASE_MS},root.privateKey);
   checkpoint=signRecovery<RecoveryCheckpoint>({domain:'instar-recovery-checkpoint-v1',agentId,targetMachineId:machineId,challenge:prepared.challenge,version:1,issuedAt:now,expiresAt:now+OFFLINE_LEASE_MS,principals:[{machineId:'peer',pairingEpoch:42,generation:1,sshPublicKey:peerSsh.publicKey,relayPublicKey:peerRelay.publicKey}],revoked:[]},signer.privateKey);
   advert=signRecovery<RecoveryEnrollmentAdvert>({domain:'instar-recovery-enrollment-v1',agentId,machineId:'peer',generation:1,sshPublicKey:peerSsh.publicKey,relayPublicKey:peerRelay.publicKey,sshClientPublicKey:sshPublicKey(),ssh:{host:'192.0.2.11',port:22,username:'fixture-peer',hostFingerprint:'a'.repeat(64)},relayUrl:'https://recovery.invalid',issuedAt:now,expiresAt:now+300000},peerMachine.privateKey);
   setupDone();noteSlotTiming(ctx.task,'setup');
  });
  afterAll(()=>{recoverySlotReuse.dispose();});
- afterEach((ctx)=>{endBodyTiming(ctx.task);noteSlotTiming(ctx.task,'body');Object.defineProperty(process,'platform',platformDescriptor);vi.restoreAllMocks();SafeFsExecutor.safeRmSync(directory,{recursive:true,force:true,operation:'recovery-installation-lifecycle.test:cleanup'});});
+ afterEach((ctx)=>{endBodyTiming(ctx.task);noteSlotTiming(ctx.task,'body');Object.defineProperty(process,'platform',platformDescriptor);vi.restoreAllMocks();timePart(ctx.task,'cleanup',()=>SafeFsExecutor.safeRmSync(directory,{recursive:true,force:true,operation:'recovery-installation-lifecycle.test:cleanup'}));});
  const grantLines=()=>fs.readFileSync(path.join(host.home,'.ssh','authorized_keys'),'utf8');
  const planFile=(label:string)=>path.join(host.home,'Library','LaunchAgents',label+'.plist');
  const prepareNext=async(next:string)=>{const updated=new RecoveryEnrollment({...((enrollment as unknown as {o:ConstructorParameters<typeof RecoveryEnrollment>[0]}).o),entrypoint:next});await updated.prepare();config=loadRecoveryConfig(configFile);return config;};

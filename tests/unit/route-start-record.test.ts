@@ -260,6 +260,31 @@ describe('route-start record: a stalled state file can never stall the server (I
     expect(throwing.enabled).toBe(false);
   });
 
+  it('close() during the boot open: idle() waits for the open to settle, then the late file is closed unwritten', async () => {
+    // Shutdown awaits idle() before the caller removes the state folder (run 933deec0: rmdir
+    // ENOTEMPTY when the open landed inside the removal). Closing alone is not settled.
+    const ctl = controllableFs();
+    const pendingOpen: Array<() => void> = [];
+    const closed: number[] = [];
+    const fsImpl: RouteStartFs = {
+      ...ctl.fsImpl,
+      open: ((_p: unknown, _f: unknown, _m: unknown, cb: (e: null, fd: number) => void) => { pendingOpen.push(() => cb(null, 9)); }) as unknown as RouteStartFs['open'],
+      close: ((fd: number, cb: () => void) => { closed.push(fd); cb(); }) as unknown as RouteStartFs['close'],
+    };
+    const rec = new RouteStartRecord({ dir: '/nowhere', slots: 4, slotBytes: 100, fs: fsImpl });
+    expect(pendingOpen).toHaveLength(1); // mkdir and rename answered; the open is outstanding
+    rec.close();
+    let settled = false;
+    const idle = rec.idle().then(() => { settled = true; });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(settled).toBe(false);
+    pendingOpen.shift()!();
+    await idle;
+    expect(settled).toBe(true);
+    expect(closed).toEqual([9]);
+    expect(ctl.writes).toBe(0); // no pre-fill after close
+  });
+
   it('a route table that throws gives the redacted fallback, never a value', async () => {
     const dir = tmp();
     const rec = new RouteStartRecord({ dir, slots: 4, slotBytes: 100, routeIndex: () => { throw new Error('table unreadable'); } });
