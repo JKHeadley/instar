@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "slug": "group-native-hook-drain-counts-turns-inbox-cli-e2e-diagnostics",
+  "sessionId": "7a4d8ecb-d222-4638-87a6-a24ea896db53",
+  "timestamp": "2026-12-17T07:02:37.000Z",
+  "artifactPath": "upgrades/side-effects/group-native-hook-drain-counts-turns-inbox-cli-e2e-diagnostics.md",
+  "sideEffectsPath": "upgrades/side-effects/group-native-hook-drain-counts-turns-inbox-cli-e2e-diagnostics.md",
+  "artifactSha256": "01619324b3683c633ace81bcfa1b550479859ffe60ad5d263f1c3340131333c5",
+  "coveredFiles": [
+    "tests/e2e/cli-unknown-command.test.ts",
+    "tests/e2e/feedback-factory-drain-lifecycle.test.ts",
+    "tests/e2e/feedback-triage-lifecycle.test.ts",
+    "tests/helpers/inboxDrainDiagnostics.ts",
+    "tests/helpers/parkedDrain.ts",
+    "tests/integration/native-hook-events-routes.test.ts",
+    "tests/unit/inbox-drain-diagnostics.test.ts",
+    "tests/unit/parked-drain.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Two reviewed test-only corrections, each retaining its own record and non-author review; they share no file with each other, with the base group or with the next group, and apply together cleanly.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no unbounded loop: the drain helper throws after 100 idle callbacks in a row and productive callbacks lower the pending count; the diagnostics add one summary line per assertion"
+  }
+}
