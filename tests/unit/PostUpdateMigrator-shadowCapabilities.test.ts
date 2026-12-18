@@ -292,6 +292,39 @@ Check coherence.
     }
   });
 
+  it.each([true, false])('mirrors the queue and sync neighbors twice with provision present=%s', present => {
+    const generated = generateClaudeMd('instar', 'Echo', 4042, true);
+    const queue = '**Durable Inbound Message Queue';
+    const memory = '**One Memory (replicated stores)';
+    const start = generated.indexOf(queue);
+    const end = generated.indexOf('\n', generated.indexOf(memory, start));
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    const lines = generated.slice(start, end).split('\n');
+    const heading = 'Send one entry to one machine';
+    const bullet = lines.find(line => line.includes(heading))!;
+    const trigger = lines.find(line => line.startsWith('- **Proactive trigger:**'))!;
+    expect(bullet).toContain('/secrets/provision-entry');
+    expect(trigger).toBeTruthy();
+    const layout = lines.filter(line => present || line !== bullet).join('\n');
+    fs.writeFileSync(path.join(projectDir, 'CLAUDE.md'), layout);
+    const copies = ['AGENTS.md', 'GEMINI.md'].map(name => path.join(projectDir, name));
+    for (const file of copies) fs.writeFileSync(file, '# Echo\n');
+    const run = () => {
+      expect(runShadowCaps(migrator(projectDir)).errors).toEqual([]);
+      return copies.map(file => fs.readFileSync(file, 'utf8'));
+    };
+    const first = run();
+    for (const text of first) {
+      for (const phrase of [queue, '**Cross-Machine Secret Sync', trigger, memory]) {
+        expect(text.split(phrase)).toHaveLength(2);
+      }
+      expect(text.split(heading)).toHaveLength(present ? 2 : 1);
+      expect(text.split('\n').filter(line => line.includes(heading))).toEqual(present ? [bullet] : []);
+    }
+    expect(run()).toEqual(first);
+  });
+
   it('mirrors W32 nested bullets from the real generated template without malformed or unrelated over-copy', () => {
     fs.writeFileSync(path.join(projectDir, 'CLAUDE.md'), generateClaudeMd('instar', 'Echo', 4042, true));
     fs.writeFileSync(path.join(projectDir, 'AGENTS.md'), '# Echo\n\nidentity only\n');
