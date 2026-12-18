@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "slug": "group-native-hook-drain-counts-turns",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-18T16:12:05.402Z",
+  "artifactPath": "upgrades/side-effects/group-native-hook-drain-counts-turns.md",
+  "artifactSha256": "e910cb992c867b8724a460d5fe857660ab0abaae0675f37b05fe8dab167c346b",
+  "specPath": "docs/specs/native-hook-events.md",
+  "coveredFiles": [
+    "tests/helpers/parkedDrain.ts",
+    "tests/integration/native-hook-events-routes.test.ts",
+    "tests/unit/parked-drain.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "One reviewed test-only correction under docs/specs/native-hook-events.md criterion 5b: the backlog test drains its parked turns to zero pending instead of waiting 15 s; independent non-author reviews: Increasing Throughput on the member and Jobs and Projects on the composition, on main 35bcb73b. Written on the Mini for the ODC session.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

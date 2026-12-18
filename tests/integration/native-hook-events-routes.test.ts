@@ -23,7 +23,7 @@
  *      events posted faster than they can be stored leave at most 1,000
  *      pending and count the overflow.
  */
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import fs from 'node:fs';
@@ -35,6 +35,7 @@ import { StateManager } from '../../src/core/StateManager.js';
 import { HookEventReceiver } from '../../src/monitoring/HookEventReceiver.js';
 import { SubagentTracker } from '../../src/monitoring/SubagentTracker.js';
 import { createFileRoutes } from '../../src/server/fileRoutes.js';
+import { runParkedDrain } from '../helpers/parkedDrain.js';
 import type { InstarConfig, Session } from '../../src/core/types.js';
 
 const TOKEN = 'native-hooks-it-token';
@@ -271,43 +272,51 @@ describe('POST /hooks/native-events — real AgentServer pipeline', () => {
   });
 
   it('criterion 5b: 5,000 events posted faster than they can be stored leave at most 1,000 pending and count the overflow', async () => {
-    // Freeze the drain worker so storage genuinely falls behind.
+    // Freeze the drain worker so storage genuinely falls behind. Its own scheduler
+    // is kept, restored in finally, and used to run each parked turn later.
     const ingest = rig.server.nativeHookIngest as unknown as { schedule: (fn: () => void) => void; draining: boolean };
     const parked: Array<() => void> = [];
+    const originalSchedule = ingest.schedule;
     ingest.schedule = (fn) => { parked.push(fn); };
-    const srv = (rig.server as unknown as { server: http.Server }).server;
-    const port = (srv.address() as { port: number }).port;
-    const agent = new http.Agent({ keepAlive: true, maxSockets: 32 });
-    const body = JSON.stringify({ hook_event_name: 'PostToolUse', session_id: CS, tool_name: 'Read', tool_input: { file_path: '/p' } });
-    const one = () => new Promise<number>((resolve, reject) => {
-      const req = http.request({ host: '127.0.0.1', port, path: '/hooks/native-events', method: 'POST', agent, headers: { ...headers('inc-1'), 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } }, (res) => { res.resume(); res.on('end', () => resolve(res.statusCode ?? 0)); });
-      req.on('error', reject);
-      req.end(body);
-    });
-    for (let b = 0; b < 50; b++) {
-      const codes = await Promise.all(Array.from({ length: 100 }, one));
-      expect(codes.every(c => c === 204)).toBe(true);
-    }
-    agent.destroy();
-    // The bound and the accounting, not an exact split. "pending is exactly 1000"
-    // failed with 740-981 on four unrelated PRs on a saturated verifier (Local
-    // Verify, 2026-11-07..08): some events were drained despite the freeze, by a
-    // path not pinned down. What must hold under any load: the queue never
-    // exceeds its cap, overflow is counted, and every admitted event is stored,
-    // still pending, or counted as overflow.
     const ing = rig.server.nativeHookIngest;
     const c = ing.counters;
-    expect(ing.pending).toBeLessThanOrEqual(1000);
-    expect(c.admitted).toBe(5000);
-    expect(c.queueOverflow).toBeGreaterThan(0);
-    expect(c.stored + c.failedProcessing + ing.pending + c.queueOverflow).toBe(5000);
-    // Unfreeze: the backlog drains and every queued event is stored.
-    ingest.schedule = (fn) => setImmediate(fn);
-    while (parked.length) parked.shift()!();
-    await drained(rig);
-    // Draining 1000 queued events on a loaded verifier can take seconds (314 still pending after
-    // ~0.5 s on 2026-11-09 06:35Z), so wait on the condition, bounded, instead of a fixed 100 x 5 ms.
-    await vi.waitFor(() => expect(ing.pending).toBe(0), { timeout: 15_000, interval: 20 });
+    try {
+      const srv = (rig.server as unknown as { server: http.Server }).server;
+      const port = (srv.address() as { port: number }).port;
+      const agent = new http.Agent({ keepAlive: true, maxSockets: 32 });
+      const body = JSON.stringify({ hook_event_name: 'PostToolUse', session_id: CS, tool_name: 'Read', tool_input: { file_path: '/p' } });
+      const one = () => new Promise<number>((resolve, reject) => {
+        const req = http.request({ host: '127.0.0.1', port, path: '/hooks/native-events', method: 'POST', agent, headers: { ...headers('inc-1'), 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } }, (res) => { res.resume(); res.on('end', () => resolve(res.statusCode ?? 0)); });
+        req.on('error', reject);
+        req.end(body);
+      });
+      for (let b = 0; b < 50; b++) {
+        const codes = await Promise.all(Array.from({ length: 100 }, one));
+        expect(codes.every(c => c === 204)).toBe(true);
+      }
+      agent.destroy();
+      // The bound and the accounting, not an exact split. "pending is exactly 1000"
+      // failed with 740-981 on four unrelated PRs on a saturated verifier (Local
+      // Verify, 2026-11-07..08): some events were drained despite the freeze, by a
+      // path not pinned down. What must hold under any load: the queue never
+      // exceeds its cap, overflow is counted, and every admitted event is stored,
+      // still pending, or counted as overflow.
+      expect(ing.pending).toBeLessThanOrEqual(1000);
+      expect(c.admitted).toBe(5000);
+      expect(c.queueOverflow).toBeGreaterThan(0);
+      expect(c.stored + c.failedProcessing + ing.pending + c.queueOverflow).toBe(5000);
+      // Drain the backlog: each parked drain turn runs through the worker's own
+      // scheduler, one at a time, until no turn is parked. Progress is read from
+      // `pending`, not assumed per turn (a turn may take nothing when its time
+      // budget is spent first); idle turns in a row are capped, so a turn that
+      // keeps re-parking without progress fails here (a test time-out would not
+      // cancel it). No wall-clock wait: a fixed 15 s wait failed with 18 pending
+      // (main e3144a79, 2026-12-17); its cause is not proven.
+      await runParkedDrain(parked, () => ing.pending, originalSchedule);
+    } finally {
+      ingest.schedule = originalSchedule;
+    }
+    expect(ing.pending, 'events pending with no drain turn parked').toBe(0);
     expect(c.stored + c.failedProcessing).toBe(5000 - c.queueOverflow);
   }, 60_000);
 });
