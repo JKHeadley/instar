@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "group-landing-preflight-early-checks",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-18T23:57:37.334Z",
+  "artifactPath": "upgrades/side-effects/group-landing-preflight-early-checks.md",
+  "artifactSha256": "e7e442f51c8932105f157a6ac6037591ef7bc8f757438ff6bdd1f354f861ab5a",
+  "specPath": "docs/specs/landing-preflight-merged-tree-and-ownership.md",
+  "coveredFiles": [
+    "scripts/landing-preflight.mjs",
+    "scripts/lib/fixed-wait-count.mjs",
+    "scripts/lib/landing-ownership.mjs",
+    "scripts/lib/merged-tree-checks.mjs",
+    "scripts/lib/stage-b-closure.mjs",
+    "scripts/stage-b-certified-fingerprint.mjs",
+    "tests/unit/landing-ownership.test.ts",
+    "tests/unit/landing-preflight-merged-tree.test.ts",
+    "tests/unit/test-fixed-wait-ratchet.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "One member: the landing report checks the Stage-B certified code rule and the fixed-wait ratchet on the trial merge with current main before a full run is booked, refusing only a proven mismatch and reporting COULD NOT RUN for an unreadable input; the shared counting and fingerprint code moves into scripts/lib; an advisory landing-ownership row names who can land the PR and never refuses. Tier 2 under docs/specs/landing-preflight-merged-tree-and-ownership.md: new refusal logic in the landing tool, and shared libraries used by the report, the ratchet test and the certification script, so one mistake would miscount in three places. Independent non-author reviews: Scaling the Test Line on each part, the combination and the spec (CONCUR), and Ladder Operations (CONCUR on r8). Screened on main 84427c17; issued on main 00cd9076 (release v1.3.2235 on #4757, no overlap). Written on the Mini for the ODC session.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

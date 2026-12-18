@@ -1,0 +1,122 @@
+{
+  "ts": "2026-12-18T23:58:01.231Z",
+  "slug": "group-landing-preflight-early-checks",
+  "headCommit": "00cd9076d2327c063ff559b50bbf58b2c547e674",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 541,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/landing-preflight.mjs",
+      "scripts/lib/fixed-wait-count.mjs",
+      "scripts/lib/landing-ownership.mjs",
+      "scripts/lib/merged-tree-checks.mjs",
+      "scripts/lib/stage-b-closure.mjs",
+      "scripts/stage-b-certified-fingerprint.mjs"
+    ],
+    "addedLines": 480,
+    "deletedLines": 61
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One member: the landing report checks the Stage-B certified code rule and the fixed-wait ratchet on the trial merge with current main before a full run is booked, refusing only a proven mismatch and reporting COULD NOT RUN for an unreadable input; the shared counting and fingerprint code moves into scripts/lib; an advisory landing-ownership row names who can land the PR and never refuses. Tier 2 under docs/specs/landing-preflight-merged-tree-and-ownership.md: new refusal logic in the landing tool, and shared libraries used by the report, the ratchet test and the certification script, so one mistake would miscount in three places. Independent non-author reviews: Scaling the Test Line on each part, the combination and the spec (CONCUR), and Ladder Operations (CONCUR on r8). Screened on main 84427c17; issued on main 00cd9076 (release v1.3.2235 on #4757, no overlap). Written on the Mini for the ODC session.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-18T23-57-37-334Z-group-landing-preflight-early-checks-65f2427d.json",
+      "hash": "d5d2ccf238d5a3809e69ce962e6c9a404ffd9cc0",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-landing-preflight-early-checks.md",
+      "hash": "1c2b1a003e12becfe9bd5f4dfa8e46509f958d27",
+      "stagedHash": "1c2b1a003e12becfe9bd5f4dfa8e46509f958d27"
+    },
+    "spec": {
+      "path": "docs/specs/landing-preflight-merged-tree-and-ownership.md",
+      "hash": "5d264f0b27e06f0a3fb1f16097a34c4a3303743b",
+      "stagedHash": "5d264f0b27e06f0a3fb1f16097a34c4a3303743b",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/landing-preflight-merged-tree-and-ownership-convergence.md",
+        "stagedHash": "64e28c7cbd44654589acbc0508574136793df948"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 71
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 18
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 252
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/landing-preflight.mjs",
+        "added": 66,
+        "deleted": 1,
+        "baseBlob": "c7366126d4a9445f1e9e3b42178465924cc10bc4",
+        "stagedBlob": "7fc11edbbe32ce74f28f3683cd4a362b86e434da"
+      },
+      {
+        "path": "scripts/lib/fixed-wait-count.mjs",
+        "added": 72,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "277ad87e289f3c8efb2fbf174117c642605d0f5a"
+      },
+      {
+        "path": "scripts/lib/landing-ownership.mjs",
+        "added": 74,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "ff6a9d7a6c8c5eefbcb0f48c3d40e484c928d087"
+      },
+      {
+        "path": "scripts/lib/merged-tree-checks.mjs",
+        "added": 148,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "24f58d6b1b100414cb54c259f3a3bc48f6915f60"
+      },
+      {
+        "path": "scripts/lib/stage-b-closure.mjs",
+        "added": 110,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "e6aa0c15febccf1cc3d9eaf68c0efae701e9f7fd"
+      },
+      {
+        "path": "scripts/stage-b-certified-fingerprint.mjs",
+        "added": 10,
+        "deleted": 60,
+        "baseBlob": "ebf0760db375f9311bc14139ce8cdab5032d32e7",
+        "stagedBlob": "62e463784ea4781c620fca9fc6846798e309648b"
+      }
+    ]
+  }
+}
