@@ -86,6 +86,12 @@ export interface MainCreditReceipt {
   nodeVersion: string;
   /** The full-evidence anchor a signed-import credit's baseline came from; null for a local run. */
   anchor: { head: string; finishedAt: string } | null;
+  /**
+   * A release-carried credit (Operations release-proof-20261218.md): the evidence is keyed by the tested
+   * base (`proofBaseSha`) and has the tested tree; the landing's parent is the certified release. A restart
+   * re-proves the release and the prediction from these before restoring. Its baseline is always the anchor.
+   */
+  releaseCarried?: { release: string; testedBase: string; testedTree: string; releaseDelta: string; predictedTree: string };
 }
 
 const RECEIPT_SHA_RE = /^[0-9a-f]{40}$/;
@@ -101,6 +107,18 @@ export function validMainCreditReceipt(value: unknown, maxCredits: number): valu
   if (!text(r.creditedAt) || !Number.isFinite(Date.parse(r.creditedAt))) return false;
   if (!text(r.machineId) || !text(r.verifierVersion) || !text(r.policyHash) || !text(r.nodeVersion)) return false;
   if (typeof r.credits !== 'number' || !Number.isSafeInteger(r.credits)) return false;
+  const a0 = r.anchor as { head?: unknown; finishedAt?: unknown } | null | undefined;
+  const anchorOk = !!a0 && sha(a0.head) && text(a0.finishedAt) && Number.isFinite(Date.parse(a0.finishedAt));
+  if (r.releaseCarried !== undefined) {
+    // Carried: the run tested the pre-release tree, so it is never the baseline: one or more credits, an anchor.
+    const c = r.releaseCarried as Partial<NonNullable<MainCreditReceipt['releaseCarried']>> | null;
+    if (!c || !sha(c.release) || !sha(c.testedBase) || !sha(c.testedTree) || !sha(c.predictedTree)
+      || typeof c.releaseDelta !== 'string' || !/^[0-9a-f]{64}$/.test(c.releaseDelta)) return false;
+    if (c.testedBase !== r.proofBaseSha || c.predictedTree !== r.tree || c.release === c.testedBase) return false;
+    if (r.credits < 1 || r.credits > maxCredits || !anchorOk) return false;
+    if (r.evidenceSource === 'local-run') return r.attemptId === null;
+    return r.evidenceSource === 'signed-import' && text(r.attemptId);
+  }
   if (r.evidenceSource === 'local-run') {
     // A local run of the exact tree is its own baseline: it uses no credit and needs no anchor.
     return r.credits === 0 && r.attemptId === null && r.anchor === null;

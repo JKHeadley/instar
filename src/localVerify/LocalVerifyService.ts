@@ -73,6 +73,7 @@ import type { RestartHold } from '../core/UpdateGate.js';
 import { MAX_LANE_SHARDS, MAX_UNIT_PARTS, MAX_UNIT_WORKERS, PROGRESS_MAX_BYTES, verifyPaths, type FailureDetail, type FlakyOnMainFile, type FlakyOnMainTest, type IsolationInput, type IsolationRefusals, type VerifyRunInput, type VerifyRunResult, type RunDegradation } from './orchestrator.js';
 import { PREFLIGHT_LIMITS } from './preflight.js';
 import { STALE_PREVIEW_LIMITS, decideIndependentMerge, decideStalePreview, type IndependentMergeResult, type PreviewView, type StalePreviewStack } from './stalePreviewProof.js';
+import { decideReleaseProof, type ReleaseProofResult } from './releaseLocalProof.js';
 import { RULE_TESTS_LIMITS } from './ruleTestsFirst.js';
 import { readProgress } from './unhandledErrorsReporter.js';
 import { DURATIONS_MAX_BYTES } from './shardPlan.js';
@@ -476,6 +477,12 @@ export interface LocalVerifyServiceSeams {
   /** A `main` head's subject and parents (release collapse); null when unreadable (verify as usual). */
   commitInfo?(sha: string, observation?: import('./mainCommitRead.js').MainCommitObservation): Promise<CommitInfo | null>;
   releasePreviewDelta?(before: string, after: string): Promise<string | null>;
+  /**
+   * The local release proof (releaseLocalProof.computeReleaseProof): the tested merge and the
+   * prospective merge on live main, recomputed from exact commits in an isolated scratch repository,
+   * and the release delta between them. Absent ⇒ only GitHub's own preview can credit a release.
+   */
+  releaseProof?(input: { testedBase: string; mainSha: string; headSha: string }): Promise<ReleaseProofResult>;
   mergedPr?(pr: number, sha: string, headSha: string): Promise<boolean>;
   /**
    * The independent, read-only prospective merge of exact `mainSha` (first) and `headSha`
@@ -2752,7 +2759,8 @@ export class LocalVerifyService {
       record = this.retainedLocalRun(q);
     }
     if (!record) return reject('evidence-missing', { evidenceSource: credit.evidenceSource });
-    const evidenceField = record.outcome !== 'success' ? 'outcome' : record.mergeTree !== credit.tree ? 'mergeTree'
+    const carriedReceipt = credit.releaseCarried ?? null;
+    const evidenceField = record.outcome !== 'success' ? 'outcome' : record.mergeTree !== (carriedReceipt ? carriedReceipt.testedTree : credit.tree) ? 'mergeTree'
       : record.verifierVersion !== this.cfg.verifierVersion ? 'verifierVersion' : record.policyHash !== this.policyHash ? 'policyHash'
         : record.nodeVersion !== this.cfg.nodeVersion ? 'nodeVersion' : record.borrowed ? 'borrowed'
           : !hasCompleteGreenGatingLanes(record) ? 'gatingLanes' : record.flakyRetried?.length ? 'flakyRetried' : null;
@@ -2761,7 +2769,7 @@ export class LocalVerifyService {
     // The baseline is whatever the evidence says it was. For a signed import that is the full local
     // main this machine ran (the anchor), which is never newer than the baseline the credit used.
     let baselineAt: number;
-    if (credit.evidenceSource === 'signed-import') {
+    if (credit.evidenceSource === 'signed-import' || carriedReceipt) {
       const anchor = trust.anchor;
       if (!credit.anchor || anchor?.fullEvidence !== true || anchor.head !== credit.anchor.head
         || anchor.finishedAt !== credit.anchor.finishedAt || !this.startupAnchorHistoryValid(anchor.head)
@@ -2777,9 +2785,33 @@ export class LocalVerifyService {
       || this.now() - baselineAt >= MAIN_VERIFY_LIMITS.independentBaselineMs) {
       return reject('baseline-expired-or-invalid', { baselineAt: Number.isFinite(baselineAt) ? baselineAt : null });
     }
+    // A carried local run is evidence, not the baseline: its own age is checked as the live credit checks it.
+    const carriedEvidenceAt = carriedReceipt && credit.evidenceSource === 'local-run' ? Date.parse(record.finishedAt) : null;
+    const carriedEvidenceFresh = (): boolean => carriedEvidenceAt === null
+      || (Number.isFinite(carriedEvidenceAt) && carriedEvidenceAt <= creditedAt && carriedEvidenceAt <= this.now()
+        && this.now() - carriedEvidenceAt < MAIN_VERIFY_LIMITS.independentBaselineMs);
+    if (!carriedEvidenceFresh()) {
+      return reject('evidence-expired-or-invalid', { evidenceFinishedAt: record.finishedAt });
+    }
 
     const info = this.seams.commitInfo ? await this.seams.commitInfo(sha).catch(() => null) : null; // @silent-fallback-ok: missing commit info rejects startup credit with an audit row and a full check.
     if (!info || info.tree !== credit.tree) return reject('landing-tree-mismatch', { landingTree: info?.tree ?? null });
+    if (carriedReceipt) {
+      // Re-prove the release link from the exact commits: the landing's sole parent is the certified release,
+      // the release collapses into the tested base with the same digest, and the local proof reproduces the
+      // tested tree, the digest and this landing's tree. Anything else is a full check.
+      if (info.parents.length !== 1 || info.parents[0] !== carriedReceipt.release) return reject('release-carried-parent-mismatch');
+      const rel = this.seams.commitInfo ? await this.seams.commitInfo(carriedReceipt.release).catch(() => null) : null; // @silent-fallback-ok: unreadable release info rejects with a full check
+      if (!rel || rel.releaseDelta !== carriedReceipt.releaseDelta
+        || releaseCollapsesInto(rel, new Set([carriedReceipt.testedBase])) !== carriedReceipt.testedBase) return reject('release-carried-release-unproved');
+      if (!this.seams.releaseProof) return reject('release-carried-proof-unavailable');
+      const r = await this.seams.releaseProof({ testedBase: carriedReceipt.testedBase, mainSha: carriedReceipt.release, headSha: credit.prHead })
+        .catch((e): ReleaseProofResult => ({ ok: false, reason: 'merge-failed', detail: String(e).slice(0, 160), ms: 0 })); // @silent-fallback-ok: a thrown calculation rejects with a full check
+      const v = decideReleaseProof(r, { recordMergeTree: record.mergeTree, certifiedDelta: carriedReceipt.releaseDelta });
+      if (!v.credit || !r.ok || r.prospectiveTree !== credit.tree) {
+        return reject('release-carried-proof-refused', { proofReason: v.credit ? 'landing-tree-not-predicted' : v.reason });
+      }
+    }
     const protectedHead = this.seams.baseHead ? await this.seams.baseHead('main').catch(() => null) : null; // @silent-fallback-ok: an unreadable protected head rejects startup credit with an audit row and a full check.
     if (!stillCurrent()) {
       // A newer head, a stop or a lease change owns scheduling now.
@@ -2812,11 +2844,15 @@ export class LocalVerifyService {
         || liveTrust.anchor.finishedAt !== credit.anchor.finishedAt))) {
       return reject('state-changed-during-proof');
     }
+    // Both ages again after the awaits (the proof can take two minutes): an expiry during it is a full check.
+    if (this.now() - baselineAt >= MAIN_VERIFY_LIMITS.independentBaselineMs) return reject('baseline-expired-during-proof');
+    if (!carriedEvidenceFresh()) return reject('evidence-expired-during-proof', { evidenceFinishedAt: record.finishedAt });
     this.localMainBaselineAt = baselineAt;
     this.equalTreeMainCredits = credit.credits;
     this.equalTreeMainCreditedHeads.add(sha);
     this.audit({ event: 'main-startup-credit-restored', headSha: sha, pr: credit.pr, tree: credit.tree,
       evidenceSource: credit.evidenceSource, creditedAt: credit.creditedAt,
+      ...(carriedReceipt ? { releaseCarried: { release: carriedReceipt.release, testedBase: carriedReceipt.testedBase } } : {}),
       baselineAt: new Date(baselineAt).toISOString(), creditsSinceLocalBaseline: credit.credits });
   }
 
@@ -3014,8 +3050,41 @@ export class LocalVerifyService {
       }
       proofBaseSha = stackedCandidate.recordBaseSha;
     }
-    const signed = this.retainedSignedImport({ repo: this.cfg.repo, pr, headSha, baseSha: proofBaseSha, baseRefName: 'main' });
-    const localRun = this.retainedLocalRun({ repo: this.cfg.repo, pr, headSha, baseSha: proofBaseSha, baseRefName: 'main' });
+    let signed = this.retainedSignedImport({ repo: this.cfg.repo, pr, headSha, baseSha: proofBaseSha, baseRefName: 'main' });
+    let localRun = this.retainedLocalRun({ repo: this.cfg.repo, pr, headSha, baseSha: proofBaseSha, baseRefName: 'main' });
+    // Release-carried landing (Operations release-proof-20261218.md, "Carry the proof into main credit"):
+    // the change was tested on T, a certified release R (sole parent T) landed, then the change landed on R.
+    // Its evidence is stored under T, not R. Direct evidence always comes first; this path runs only
+    // when there is none, links the T evidence through exactly one certified release, and recomputes
+    // the binding from the exact commits every time (no stored binding, so a restart re-proves it).
+    let carried: { release: string; testedBase: string; certified: string; testedTree: string; predictedTree: string } | null = null;
+    if (!stackedCandidate && !signed && !localRun && info.parents.length === 1
+      && this.seams.releaseProof && this.seams.commitInfo) {
+      const rel = await this.seams.commitInfo(baseSha).catch(() => null); // @silent-fallback-ok: no release information gives no carried proof (ordinary decline below)
+      const testedBase = rel && rel.parents.length === 1 ? rel.parents[0] : null;
+      if (rel?.releaseDelta && testedBase && isValidSha(testedBase)
+        && releaseCollapsesInto(rel, new Set([testedBase])) === testedBase) {
+        const s2 = this.retainedSignedImport({ repo: this.cfg.repo, pr, headSha, baseSha: testedBase, baseRefName: 'main' });
+        const l2 = this.retainedLocalRun({ repo: this.cfg.repo, pr, headSha, baseSha: testedBase, baseRefName: 'main' });
+        const rec2 = s2?.verdict.qualifies ? s2.record : l2;
+        if (rec2) {
+          const r = await this.seams.releaseProof({ testedBase, mainSha: baseSha, headSha })
+            .catch((e): ReleaseProofResult => ({ ok: false, reason: 'merge-failed', detail: String(e).slice(0, 160), ms: 0 })); // @silent-fallback-ok: a thrown calculation gives no proof
+          const v = decideReleaseProof(r, { recordMergeTree: rec2.mergeTree, certifiedDelta: rel.releaseDelta });
+          const landsAsPredicted = r.ok && r.prospectiveTree === info.tree;
+          this.audit({ event: 'main-release-carried-proof', headSha: sha, pr, prHead: headSha, release: baseSha, testedBase,
+            evidence: s2?.verdict.qualifies ? 'signed-import' : 'local-run', evidenceAttemptId: s2?.verdict.qualifies ? s2.verdict.proof.attemptId : null,
+            certified: rel.releaseDelta, testedTree: rec2.mergeTree, landingTree: info.tree, ms: r.ms,
+            ...(r.ok ? { predictedTree: r.prospectiveTree, delta: r.delta } : { gitDetail: r.detail ?? null }),
+            credit: v.credit && landsAsPredicted, ...(v.credit ? (landsAsPredicted ? {} : { reason: 'landing-tree-not-predicted' }) : { reason: v.reason }) });
+          if (!v.credit || !r.ok) return decline('release-carried-proof-refused', pr, { field: 'releaseProof', actual: v.credit ? 'no tree' : v.reason, expected: 'exact tested tree and certified release delta' });
+          if (!landsAsPredicted) return decline('release-carried-landing-tree-differs', pr, { field: 'landingTree', actual: info.tree, expected: r.prospectiveTree });
+          if (generation !== this.mainCreditGeneration) return decline('credit-generation-changed-during-proof', pr);
+          carried = { release: baseSha, testedBase, certified: rel.releaseDelta, testedTree: rec2.mergeTree, predictedTree: r.prospectiveTree };
+          signed = s2; localRun = s2?.verdict.qualifies ? null : l2;
+        }
+      }
+    }
     const useSigned = !!signed?.verdict.qualifies;
     comparedSource = useSigned ? 'signed-import' : localRun ? 'local-run' : 'unknown';
     if (!useSigned && !localRun) {
@@ -3031,7 +3100,9 @@ export class LocalVerifyService {
     const declineRecordCheck = (field: string, reason: string, actual: unknown, expected: unknown): false =>
       decline(reason, pr, { source: sourceLabel, field, actual, expected });
     if (record.outcome !== 'success') return declineRecordCheck('outcome', 'record-outcome-mismatch', record.outcome, 'success');
-    if (record.mergeTree !== info.tree) return declineRecordCheck('mergeTree', 'record-tree-mismatch', record.mergeTree, info.tree);
+    // A carried proof compares the record with its own tested tree; the landing tree was matched to the prediction above.
+    const expectedRecordTree = carried ? carried.testedTree : info.tree;
+    if (record.mergeTree !== expectedRecordTree) return declineRecordCheck('mergeTree', 'record-tree-mismatch', record.mergeTree, expectedRecordTree);
     if (record.verifierVersion !== this.cfg.verifierVersion) return declineRecordCheck('verifierVersion', 'record-verifier-mismatch', record.verifierVersion, this.cfg.verifierVersion);
     if (record.policyHash !== this.policyHash) return declineRecordCheck('policyHash', 'record-policy-mismatch', record.policyHash, this.policyHash);
     if (record.nodeVersion !== this.cfg.nodeVersion) return declineRecordCheck('nodeVersion', 'record-node-version-mismatch', record.nodeVersion, this.cfg.nodeVersion);
@@ -3063,17 +3134,20 @@ export class LocalVerifyService {
         expected: { noRepeatWithinMs: EQUAL_TREE_REPEAT_RETRY_WINDOW_MS },
       });
     }
-    const localRunFinishedAt = localRun && !useSigned && !record.flakyRetried?.length ? Date.parse(record.finishedAt) : null;
-    const localRunStillFresh = (): boolean => localRunFinishedAt === null
-      || (Number.isFinite(localRunFinishedAt) && localRunFinishedAt <= this.now()
-        && this.now() - localRunFinishedAt < MAIN_VERIFY_LIMITS.independentBaselineMs);
+    // Evidence age and baseline eligibility are separate: a release-carried local run tested the pre-release
+    // tree, so its age is checked but it never stands in for the independent baseline (no reset, one credit charged).
+    const localEvidenceAt = localRun && !useSigned && !record.flakyRetried?.length ? Date.parse(record.finishedAt) : null;
+    const localRunFinishedAt = carried ? null : localEvidenceAt;
+    const localRunStillFresh = (): boolean => localEvidenceAt === null
+      || (Number.isFinite(localEvidenceAt) && localEvidenceAt <= this.now()
+        && this.now() - localEvidenceAt < MAIN_VERIFY_LIMITS.independentBaselineMs);
     if (!localRunStillFresh()) {
       return decline('local-run-baseline-expired', pr, {
         field: 'finishedAt', actual: record.finishedAt,
         expected: { notFuture: true, maxAgeMs: MAIN_VERIFY_LIMITS.independentBaselineMs, now: this.now() },
       });
     }
-    const baselineReason = freshParentGreen || localRunFinishedAt !== null ? null : this.mainBaselineRequiredReason();
+    const baselineReason = (freshParentGreen && !carried) || localRunFinishedAt !== null ? null : this.mainBaselineRequiredReason();
     if (baselineReason) return decline(baselineReason, pr, {
       field: 'independentBaseline', actual: { completedAt: this.localMainBaselineAt, credits: this.equalTreeMainCredits, now: this.now() },
       expected: { maxAgeMs: MAIN_VERIFY_LIMITS.independentBaselineMs, maxCredits: MAIN_VERIFY_LIMITS.maxEqualTreeCredits },
@@ -3102,7 +3176,7 @@ export class LocalVerifyService {
     if (live.holder !== lease.holder) return decline('lease-holder-changed', pr);
     if (!this.health.isHealthy()) return decline('main-not-healthy-after-proof', pr);
     if (!stackedCandidate && this.health.snapshot().lastGreenHead !== baseSha) return decline('landing-parent-no-longer-last-green', pr);
-    const finalBaselineReason = freshParentGreen || localRunFinishedAt !== null ? null : this.mainBaselineRequiredReason();
+    const finalBaselineReason = (freshParentGreen && !carried) || localRunFinishedAt !== null ? null : this.mainBaselineRequiredReason();
     if (finalBaselineReason) return decline(finalBaselineReason, pr, {
       field: 'independentBaseline', actual: { completedAt: this.localMainBaselineAt, credits: this.equalTreeMainCredits, now: this.now() },
       expected: { maxAgeMs: MAIN_VERIFY_LIMITS.independentBaselineMs, maxCredits: MAIN_VERIFY_LIMITS.maxEqualTreeCredits },
@@ -3176,7 +3250,7 @@ export class LocalVerifyService {
         this.lastMainBaselineRequestAt = null;
         this.equalTreeMainCredits = 0;
         this.equalTreeMainCreditedHeads.clear();
-      } else if (freshParentGreen) {
+      } else if (freshParentGreen && !carried) {
         // A just-completed full parent green establishes the baseline for this exact child
         // only after the signed proof and credited health record both succeed. The parent's own
         // evidence is written down here too, so a restart finds the baseline it rests on.
@@ -3202,20 +3276,26 @@ export class LocalVerifyService {
       // must not be outlived by a receipt that would restore the credit without it.
       const mustRunOwed = (entry: QueueEntry | undefined): boolean =>
         !!entry && entry.kind === 'main' && !entry.remote && entry.headSha === sha && entry.explicitRerun === true;
+      // A release-carried credit keeps a receipt bound to its own evidence key (the tested base) and tested
+      // tree, separate from the release parent and the landing tree; a restart re-proves it before restoring.
       const receiptKept = !this.retriedMainBaseline && !record.flakyRetried?.length && !!creditTrust.holding
         && !this.queue.some(mustRunOwed) && !mustRunOwed(this.starting ?? undefined) && !mustRunOwed(this.inFlight?.entry)
-        && (localRunFinishedAt !== null || (!!proofAttemptId && anchorIsBaseline));
+        && (localRunFinishedAt !== null || ((!!proofAttemptId || !!carried) && anchorIsBaseline));
       this.saveMainCreditReceipt(receiptKept ? {
-        head: sha, tree: landingTree, pr, prHead: headSha, proofBaseSha,
-        evidenceSource: localRunFinishedAt !== null ? 'local-run' : 'signed-import',
-        attemptId: localRunFinishedAt !== null ? null : proofAttemptId!,
+        head: sha, tree: landingTree, pr, prHead: headSha, proofBaseSha: carried ? carried.testedBase : proofBaseSha,
+        evidenceSource: proofAttemptId ? 'signed-import' : 'local-run',
+        attemptId: proofAttemptId ?? null,
         creditedAt: new Date(this.now()).toISOString(), credits: this.equalTreeMainCredits,
         machineId: this.cfg.machineId, verifierVersion: this.cfg.verifierVersion,
         policyHash: this.policyHash, nodeVersion: this.cfg.nodeVersion,
         anchor: localRunFinishedAt !== null || !creditAnchor ? null : { head: creditAnchor.head, finishedAt: creditAnchor.finishedAt },
+        ...(carried ? { releaseCarried: { release: carried.release, testedBase: carried.testedBase, testedTree: carried.testedTree,
+          releaseDelta: carried.certified, predictedTree: carried.predictedTree } } : {}),
       } : null);
       this.audit({ event: 'main-equal-tree-credit', headSha: sha, pr, tree: info.tree,
         ...(proofAttemptId ? { attemptId: proofAttemptId, evidenceSource: 'signed-import' } : { evidenceSource: 'local-run' }),
+        ...(carried ? { releaseCarried: { release: carried.release, testedBase: carried.testedBase, releaseDelta: carried.certified,
+          testedTree: carried.testedTree, predictedTree: carried.predictedTree } } : {}),
         ...(record.flakyRetried?.length ? { flakyRetried: record.flakyRetried.slice(0, 10).map((retry) => ({
           file: retry.file, lane: retry.lane,
           failedTests: retry.failedTests?.slice(0, 20) ?? [],
@@ -7532,16 +7612,52 @@ export class LocalVerifyService {
   }
 
   private async matchesReleasePreview(record: LocalVerifyRecord, base: string): Promise<boolean> {
-    if (!this.seams.commitInfo || !this.seams.releasePreviewDelta || !this.seams.prospectiveMergeTree
+    if (!this.seams.commitInfo || !this.seams.prospectiveMergeTree || (!this.seams.releasePreviewDelta && !this.seams.releaseProof)
       || record.borrowed || !isValidSha(record.mergeTree) || record.verifierVersion !== this.cfg.verifierVersion
       || record.policyHash !== this.policyHash || record.nodeVersion !== this.cfg.nodeVersion || !hasCompleteGreenGatingLanes(record)) return false;
     const info = await this.seams.commitInfo(base);
     if (!info?.releaseDelta || releaseCollapsesInto(info, new Set([record.baseSha])) !== record.baseSha) return false;
+    // A fresh read of the PR: open, to main, at exactly the tested head, cleanly mergeable. These are
+    // read from GitHub's live answer, never inferred from its cached merge preview.
     const preview = await this.seams.prospectiveMergeTree(record.pr);
     if (!preview || preview.state !== 'OPEN' || preview.mergeable !== 'MERGEABLE' || preview.baseRefName !== 'main'
-      || preview.headSha !== record.headSha || preview.parents.length !== 2 || preview.parents[0] !== base
-      || preview.parents[1] !== record.headSha || !isValidSha(preview.tree)) return false;
-    return await this.seams.releasePreviewDelta(record.mergeTree, preview.tree) === info.releaseDelta;
+      || preview.headSha !== record.headSha || preview.parents.length !== 2 || preview.parents[1] !== record.headSha) return false;
+    const audit = { pr: record.pr, headSha: record.headSha, testedBase: record.baseSha, release: base, certified: info.releaseDelta,
+      testedTree: record.mergeTree, previewFirstParent: preview.parents[0] };
+    // GitHub's preview on live main is authoritative: its tree is the prospective merge. Malformed live
+    // evidence refuses. A readable remote delta decides; an unreadable one (the tested tree exists only in
+    // the runner's clone) is computed locally, and the local prediction must then equal GitHub's tree exactly.
+    const authoritativeTree = preview.parents[0] === base ? preview.tree : null;
+    if (authoritativeTree !== null && !isValidSha(authoritativeTree)) return false;
+    if (authoritativeTree !== null && this.seams.releasePreviewDelta) {
+      const remote = await this.seams.releasePreviewDelta(record.mergeTree, authoritativeTree);
+      if (remote !== null) {
+        this.audit({ event: 'merge-handoff-release-proof', ...audit, source: 'remote', prospectiveTree: authoritativeTree, delta: remote, credit: remote === info.releaseDelta });
+        return remote === info.releaseDelta;
+      }
+    }
+    // GitHub's preview is stale (it does not rebuild for a release commit) or unreadable: prove the same
+    // thing locally, from the exact commits (Operations release-proof-20261218.md).
+    if (!this.seams.releaseProof) return false;
+    const r = await this.seams.releaseProof({ testedBase: record.baseSha, mainSha: base, headSha: record.headSha })
+      .catch((e): ReleaseProofResult => ({ ok: false, reason: 'merge-failed', detail: String(e).slice(0, 160), ms: 0 })); // @silent-fallback-ok: a thrown calculation gives no proof (the ordinary stale-base path)
+    const v = decideReleaseProof(r, { recordMergeTree: record.mergeTree, certifiedDelta: info.releaseDelta });
+    let reason: string | null = v.credit ? null : v.reason;
+    if (!reason && r.ok && authoritativeTree !== null && r.prospectiveTree !== authoritativeTree) reason = 'local-prediction-differs-from-live-preview';
+    if (!reason && r.ok) {
+      // The calculation can take up to two minutes: re-read the PR before returning success. It must still
+      // be open, to main, at exactly the tested head and cleanly mergeable; if its preview has meanwhile
+      // become authoritative (first parent live main), its tree must be the local prediction.
+      const again = await this.seams.prospectiveMergeTree(record.pr).catch(() => null); // @silent-fallback-ok: an unreadable re-read gives no credit
+      if (!again || again.state !== 'OPEN' || again.mergeable !== 'MERGEABLE' || again.baseRefName !== 'main'
+        || again.headSha !== record.headSha || again.parents.length !== 2 || again.parents[1] !== record.headSha) reason = 'pr-changed-during-proof';
+      else if (again.parents[0] === base && again.tree !== r.prospectiveTree) reason = 'local-prediction-differs-from-live-preview';
+    }
+    this.audit({ event: 'merge-handoff-release-proof', ...audit, source: 'local', credit: reason === null, ms: r.ms,
+      ...(authoritativeTree !== null ? { liveTree: authoritativeTree } : {}),
+      ...(r.ok ? { prospectiveTree: r.prospectiveTree, computedTestedTree: r.testedTree, delta: r.delta, fetched: r.fetched } : { gitDetail: r.detail ?? null }),
+      ...(reason === null ? {} : { reason }) });
+    return reason === null;
   }
 
   private async prepareStackedMergeCandidate(record: LocalVerifyRecord, hold: { pr: number; headSha: string; since: number }): Promise<StackedMergeCandidate | null> {

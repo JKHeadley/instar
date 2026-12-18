@@ -34,6 +34,7 @@ import { localVerifyTempRoot, realGit } from './orchestratorSeams.js';
 import { reapLeftovers, realReapDeps, type LeftoverPrefix, type ReapDeps, type ReapOptions } from './leftoverReaper.js';
 import { verifyPaths } from './orchestrator.js';
 import { computeIndependentMerge } from './stalePreviewProof.js';
+import { computeReleaseProof } from './releaseLocalProof.js';
 import { FloorGate } from './floorGate.js';
 import { StatusReconciler, type StatusReconcilerSeams } from './StatusReconciler.js';
 import { buildFloorGateGitHubSeams, buildGhRunner, buildReconcilerGitHubSeams, type GhRunner } from './reconcilerSeams.js';
@@ -320,6 +321,9 @@ export function buildLocalVerifyService(opts: LocalVerifyWiringOpts): LocalVerif
       // read-only merge under this agent's verify root. Used only while the live switch is on.
       independentMergeTree: (i) => computeIndependentMerge({ verifyRoot: verifyPaths(opts.agentHome, i.headSha).verifyRoot,
         remoteUrl: `https://github.com/${opts.repo}.git`, mainSha: i.mainSha, headSha: i.headSha, ancestorSha: i.ancestorSha }),
+      // Release proof (Operations release-proof-20261218.md): the same isolation, its own scratch folder.
+      releaseProof: (i) => computeReleaseProof({ verifyRoot: verifyPaths(opts.agentHome, i.headSha).verifyRoot,
+        remoteUrl: `https://github.com/${opts.repo}.git`, testedBase: i.testedBase, mainSha: i.mainSha, headSha: i.headSha }),
       firstPartHistory: async (green, red) => {
         const p = verifyPaths(opts.agentHome, red);
         const result = await realGit(['log', '--reverse', '--format=%H%x09%s', `${green}..${red}`], {
