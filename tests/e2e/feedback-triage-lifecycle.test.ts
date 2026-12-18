@@ -29,6 +29,7 @@ import { RateLimiter, RATE_LIMITS } from '../../src/feedback-factory/receiver/de
 import { FakeBlobServer } from '../fixtures/FakeBlobServer.js';
 import { FEEDBACK_TRIAGE_DECISION_POINT, FEEDBACK_TRIAGE_PROMPT_ID, FEEDBACK_TRIAGE_SCHEMA_ID } from '../../src/feedback-factory/triage/FeedbackTriageArbiter.js';
 import { decisionRow, packetsFrom } from '../fixtures/feedbackTriageHarness.js';
+import { summarizeInboxStatus } from '../helpers/inboxDrainDiagnostics.js';
 
 const AUTH = 'feedback-triage-e2e-auth';
 const PIN = '161803';
@@ -128,7 +129,7 @@ describe('feedback triage — production lifecycle (live on a development agent)
     // fewer reports than were submitted (main 95305b7e, 2026-11-28 19:05Z). Wait to the same deadline as
     // the background ticks, and fail here, naming the inbox status, if the drain never completes.
     await waitForBackground('inbox drain: every submitted report ingested', async () => (await request(app).get('/feedback-inbox/status').set(H)).body,
-      (inbox) => inbox?.drained >= submissions.length, (inbox) => JSON.stringify(inbox).slice(0, 600));
+      (inbox) => inbox?.drained >= submissions.length, (inbox) => summarizeInboxStatus(inbox));
   });
 
   afterAll(async () => {

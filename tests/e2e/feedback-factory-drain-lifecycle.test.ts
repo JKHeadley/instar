@@ -18,6 +18,7 @@ import { BlobInboxClient } from '../../src/feedback-factory/inbox/BlobInboxClien
 import { RateLimiter, RATE_LIMITS } from '../../src/feedback-factory/receiver/defense.js';
 import { FakeBlobServer } from '../fixtures/FakeBlobServer.js';
 import { BackupManager } from '../../src/core/BackupManager.js';
+import { summarizeInboxStatus } from '../helpers/inboxDrainDiagnostics.js';
 
 const AUTH = 'feedback-drain-e2e-auth';
 const PIN = '481516';
@@ -71,8 +72,9 @@ describe('feedback factory drain — real production-adapter lifecycle', () => {
     config = {
       projectName: 'e2e', projectDir: root, stateDir, port: 0, authToken: AUTH, dashboardPin: PIN,
       developmentAgent: true, requestTimeoutMs: 30_000, version: '0.0.0',
-      sessions: { claudePath: '/usr/bin/echo', maxSessions: 3, defaultMaxDurationMinutes: 30, protectedSessions: [], monitorIntervalMs: 5000 },
-      scheduler: { enabled: false, jobsFile: '', maxParallelJobs: 1 }, messaging: [], monitoring: {}, updates: {},
+      sessions: { projectName: 'e2e', projectDir: root, tmuxPath: 'tmux', completionPatterns: [], claudePath: '/usr/bin/echo', maxSessions: 3, defaultMaxDurationMinutes: 30, protectedSessions: [], monitorIntervalMs: 5000 },
+      scheduler: { enabled: false, jobsFile: '', maxParallelJobs: 1, quotaThresholds: { normal: 50, elevated: 70, critical: 85, shutdown: 95 } },
+      users: [], messaging: [], monitoring: { quotaTracking: false, memoryMonitoring: false, healthCheckIntervalMs: 30000 }, updates: { autoApply: false },
       feedbackFactory: {
         receiverPersistence: { enabled: true, blobTokenEnv: TOKEN_ENV, blobApiBase: blob.baseUrl, pollIntervalMs: 60_000 },
         processing: {}, drain: {}, consumer: { dryRun: false },
@@ -104,7 +106,7 @@ describe('feedback factory drain — real production-adapter lifecycle', () => {
   it('requires the operator root once, then agent approval drains without a human readiness mutation', async () => {
     const app = server.getApp();
     const inbox = await request(app).get('/feedback-inbox/status').set({ Authorization: `Bearer ${AUTH}` });
-    expect(inbox.body.drained).toBe(6);
+    expect(inbox.body.drained, summarizeInboxStatus(inbox.body, inbox.status)).toBe(6);
     expect(blob.count('inbox/')).toBe(0);
     expect((await request(app).post('/feedback-factory/readiness-authorities')
       .set({ Authorization: `Bearer ${AUTH}`, 'X-Instar-Request': '1' })
@@ -242,7 +244,7 @@ describe('feedback factory drain — real production-adapter lifecycle', () => {
     const drain = (server as unknown as { feedbackDrain: { store: { checkpointForBackup(epoch: number): { snapshotId: string; manifestChecksum: string } } } }).feedbackDrain;
     const checkpoint = drain.store.checkpointForBackup(1);
     const manager = new BackupManager(stateDir, undefined, () => false);
-    const snapshot = manager.createSnapshot('feedback-failover-e2e');
+    const snapshot = manager.createSnapshot('feedback-failover');
     await server.stop();
     const operatedDir = path.join(stateDir, 'state', 'feedback-factory', 'store');
     SafeFsExecutor.safeRmSync(operatedDir, { recursive: true, force: true, operation: 'feedback failover restored-host e2e' });
