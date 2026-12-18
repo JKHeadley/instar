@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "group-inbox-cli-e2e-diagnostics",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-18T17:20:29.186Z",
+  "artifactPath": "upgrades/side-effects/group-inbox-cli-e2e-diagnostics.md",
+  "artifactSha256": "adae9cdd5a6b01e7b63868b7cee49d81f79b1be3053505586a5bccd4a20ca3db",
+  "specPath": "docs/specs/feedback-inbox-vault-token.md",
+  "coveredFiles": [
+    "tests/e2e/cli-unknown-command.test.ts",
+    "tests/e2e/feedback-factory-drain-lifecycle.test.ts",
+    "tests/e2e/feedback-triage-lifecycle.test.ts",
+    "tests/helpers/cliOutcome.ts",
+    "tests/helpers/inboxDrainDiagnostics.ts",
+    "tests/unit/cli-outcome.test.ts",
+    "tests/unit/inbox-drain-diagnostics.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "One reviewed test-only correction. The inbox diagnostics (drainer counts, error category, status and lastError reads) are governed by docs/specs/feedback-inbox-vault-token.md. The CLI diagnostics in tests/e2e/cli-unknown-command.test.ts have no governing spec: their test contract is #3479, which added that test, and its assertions are unchanged. Independent non-author reviews on tree 0f7a9026: Increasing Throughput 4317e293 on the member and Jobs and Projects 1728f256 on the composition, on main 35bcb73b. Written on the Mini for the ODC session.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
