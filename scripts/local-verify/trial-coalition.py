@@ -5,6 +5,7 @@ import json
 import os
 import signal
 import sys
+import time
 
 lib = c.CDLL("/usr/lib/libproc.dylib", use_errno=True)
 system = c.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
@@ -49,6 +50,19 @@ def list_pids():
 
 
 def snapshot(cid, *, require_complete=True):
+    # A worker may start or exit during enumeration. Discard that entire
+    # pass. Never combine observations or retry a signal operation.
+    deadline = time.monotonic() + 0.250
+    for attempt in range(3):
+        if attempt and time.monotonic() >= deadline:
+            break
+        rows = _snapshot_once(cid, require_complete)
+        if rows is not None:
+            return rows
+    raise ValueError("coalition membership changed or contains unmeasurable tasks")
+
+
+def _snapshot_once(cid, require_complete):
     before = live_counts(cid)
     if before is None or before[0] == before[1]:
         return []
@@ -71,7 +85,7 @@ def snapshot(cid, *, require_complete=True):
             # If this was a member, the independent kernel count will reject the sample.
             continue
     if require_complete and (before != live_counts(cid) or before[0] - before[1] != len(rows)):
-        raise ValueError("coalition membership changed or contains unmeasurable tasks")
+        return None
     return rows
 
 

@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "group-mini-trial-snapshot",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-18T20:10:40.171Z",
+  "artifactPath": "upgrades/side-effects/group-mini-trial-snapshot.md",
+  "artifactSha256": "7a003fe6d0c4872562122c869b94d5835cdc2558a6539e58a623fc009551da92",
+  "coveredFiles": [
+    "scripts/local-verify/trial-coalition.py",
+    "tests/unit/localVerify/trialCoalition.test.ts",
+    "tests/unit/localVerify/trial_coalition_cases.py"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One member: the small peer trial watchdog retries a changing or incomplete Darwin process sample a bounded number of times inside the existing deadline, instead of combining partial samples; thresholds, isolation, memory limits and signal handling are unchanged (scripts/local-verify/trial-coalition.py +15 -1). The installed classifier suggests tier 1 (size 1, risk 1, no reasons); Ladder Operations concurred. Independent non-author review: Increasing Throughput on the member. Screened on main 67d70bf5; issued on main 84427c17 (#4750, no overlap). Written on the Mini for the ODC session.",
+  "eli16Path": "docs/specs/mini-trial-snapshot.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/mini-trial-snapshot.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
