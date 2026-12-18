@@ -1,0 +1,120 @@
+{
+  "ts": "2026-12-18T22:31:22.050Z",
+  "slug": "group-release-local-proof-credit",
+  "headCommit": "c4f6130891608ac6663c36fd1db0f4abb4be2d39",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 401,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/localVerifyWiring.ts",
+      "src/localVerify/peerTrust.ts",
+      "src/localVerify/releaseLocalProof.ts"
+    ],
+    "addedLines": 381,
+    "deletedLines": 20
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One member: the local verifier proves a release-only base change locally from the exact commits, so a PR whose tested base is overtaken only by a release commit keeps its credit at the merge hand-off and for main credit after the landing; anything unproven falls back to a full check. Tier 1 at the risk floor (1, no risk reasons; size suggests 2): a revert fully undoes it, with no config, migration or route, and a stored credit receipt keeps only an extra field that older code ignores.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-18T22-30-57-856Z-group-release-local-proof-credit-d7dd3c4c.json",
+      "hash": "53b99744a3f87d8bfd02524cf65bdcf3bdb60b0a",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/release-local-proof-credit.md",
+      "hash": "17d3d6edf4ce34845d1126027ca5a29417dd46e4",
+      "stagedHash": "17d3d6edf4ce34845d1126027ca5a29417dd46e4"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 245
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 332
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 142
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 132
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 16
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 350
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 68
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 138
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 306
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 20
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 326
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 136,
+        "deleted": 20,
+        "baseBlob": "0767e1e2cfe8ba7e4ca06237b3d3877e772282c4",
+        "stagedBlob": "237357ddbe6b3ed029f8e4208a4bfb0a7b591f46"
+      },
+      {
+        "path": "src/localVerify/localVerifyWiring.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "432cd0bfa66093f740ddf5788bc6cb5832653037",
+        "stagedBlob": "1ed499e1afd1e24c7ec536d7efd58efa16fb8a85"
+      },
+      {
+        "path": "src/localVerify/peerTrust.ts",
+        "added": 18,
+        "deleted": 0,
+        "baseBlob": "1d7c29e93b21cd7f2c67be53584e4a5c037fbf46",
+        "stagedBlob": "f80df0016854cde2e453bbfc897bb25f3377d1f3"
+      },
+      {
+        "path": "src/localVerify/releaseLocalProof.ts",
+        "added": 223,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "0d9ce692abbc62a93c135fee763b6116e958a3aa"
+      }
+    ]
+  }
+}

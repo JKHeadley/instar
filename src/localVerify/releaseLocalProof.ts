@@ -1,0 +1,223 @@
+/**
+ * Local release proof for a pass whose base was overtaken by a release commit
+ * (Operations release-proof-20261218.md; Chief 8a79361b).
+ *
+ * The landing step credits a pass across a release commit only when the change the PR's merge
+ * makes on live main differs from its tested merge by exactly the certified release change.
+ * Until now it read that from GitHub's cached merge preview, which GitHub does not rebuild for
+ * a release commit (both previews of 18 Dec named an older first parent), and it read the tested
+ * merge tree through GitHub's API, where a tree computed by a local run does not exist. So the
+ * credit never fired and every landing cost the runs in flight a second full run.
+ *
+ * This module computes the same evidence locally, in an isolated scratch repository under this
+ * agent's verify root (the stale preview proof's isolation, its own folder and names):
+ *   1. the tested merge again: `merge-tree --write-tree testedBase head` must equal the record's
+ *      merge tree exactly (the runner's own call, orchestrator step 1);
+ *   2. the prospective merge on live main: `merge-tree --write-tree main head`, conflict-free;
+ *   3. `releaseDelta(tested tree, prospective tree)` over the scratch repository's own trees,
+ *      which must equal the certified release digest (the caller compares).
+ * Never checks out candidate code, never runs hooks or configured merge drivers (the funnel
+ * disables global and system config), never writes outside its scratch, never passes a merge
+ * base, and removes the scratch afterwards. Never throws. Single-flight per process.
+ */
+
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
+import { bareConfigTemplate } from './orchestrator.js';
+import { releaseDelta } from './releaseDelta.js';
+import { realScratchGit, type GitStepResult, type ScratchGitRunner } from './stalePreviewProof.js';
+
+const SHA = /^[0-9a-f]{40}$/;
+
+export const RELEASE_PROOF_LIMITS = Object.freeze({
+  /** Whole calculation, including any fetch. */
+  totalMs: 120_000,
+  /** The fetch of the three exact commits (objects missing from the verifier's own clone). */
+  fetchMs: 90_000,
+  /** Each local Git step. */
+  stepMs: 20_000,
+  /** A scratch repository older than this is a crash leftover, removed at the next call. */
+  leftoverMs: 10 * 60_000,
+});
+
+export interface ReleaseProofInput {
+  /** `<agentHome>/.worktrees/.verify`. */
+  verifyRoot: string;
+  remoteUrl: string;
+  /** The base the pass was tested on. */
+  testedBase: string;
+  /** Live main, read independently (a certified release child of `testedBase`). */
+  mainSha: string;
+  /** The PR head the pass tested, unchanged. */
+  headSha: string;
+}
+
+export type ReleaseProofRefusal =
+  | 'invalid-input' | 'busy' | 'verify-root-invalid' | 'scratch-failed' | 'fetch-failed' | 'timeout'
+  | 'shallow-history' | 'objects-unavailable' | 'conflict' | 'merge-failed' | 'merge-output-unsupported' | 'delta-unavailable';
+
+export type ReleaseProofResult =
+  | { ok: true; testedTree: string; prospectiveTree: string; delta: string; usedAlternates: boolean; fetched: boolean; ms: number }
+  | { ok: false; reason: ReleaseProofRefusal; detail?: string; stage?: 'tested' | 'prospective'; ms: number };
+
+let busy = false;
+
+/** Test-only: whether a calculation is in progress. */
+export function releaseProofBusy(): boolean { return busy; }
+
+/**
+ * A `releaseDelta` reader over the scratch repository: `trees/<sha>` answers in the shape
+ * releaseDelta reads from GitHub's API (one level, complete). Blobs are never needed: the
+ * caller's comparison passes no version (as the remote path does). Anything else reads null.
+ */
+export function scratchTreeReader(step: (args: string[], op: string) => Promise<GitStepResult | 'timeout'>): (resource: string) => Promise<string | null> {
+  return async (resource) => {
+    const m = /^trees\/([0-9a-f]{40})$/.exec(resource);
+    if (!m) return null;
+    const r = await step(['ls-tree', '-z', m[1]], 'ls-tree');
+    if (r === 'timeout' || r.status !== 0) return null;
+    const tree: Array<{ path: string; mode: string; type: string; sha: string }> = [];
+    for (const rec of r.stdout.split('\0')) {
+      if (rec === '') continue;
+      const tab = rec.indexOf('\t');
+      const meta = /^([0-7]{6}) (blob|tree|commit) ([0-9a-f]{40})$/.exec(tab > 0 ? rec.slice(0, tab) : '');
+      if (!meta) return null;
+      tree.push({ path: rec.slice(tab + 1), mode: meta[1], type: meta[2], sha: meta[3] });
+    }
+    return JSON.stringify({ sha: m[1], truncated: false, tree });
+  };
+}
+
+/** Compute the local release proof. Never throws. */
+export async function computeReleaseProof(input: ReleaseProofInput, deps: {
+  git?: ScratchGitRunner; now?: () => number; randomHex?: () => string;
+  removeTree?: (target: string, verifyRoot: string) => Promise<void>;
+} = {}): Promise<ReleaseProofResult> {
+  const now = deps.now ?? Date.now;
+  const t0 = now();
+  const ms = () => now() - t0;
+  const shas = [input.testedBase, input.mainSha, input.headSha];
+  if (!shas.every((s) => typeof s === 'string' && SHA.test(s)) || new Set(shas).size !== 3
+    || typeof input.remoteUrl !== 'string' || !/^(?:https:\/\/github\.com\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\.git|file:\/\/\/\S+|\/\S+)$/.test(input.remoteUrl)) {
+    return { ok: false, reason: 'invalid-input', ms: ms() };
+  }
+  const root = path.resolve(input.verifyRoot);
+  if (path.basename(root) !== '.verify' || path.basename(path.dirname(root)) !== '.worktrees') return { ok: false, reason: 'verify-root-invalid', ms: ms() };
+  if (busy) return { ok: false, reason: 'busy', ms: ms() };
+  busy = true;
+  const git = deps.git ?? realScratchGit;
+  const removeTree = deps.removeTree ?? defaultRemoveTree;
+  const scratchParent = path.join(root, 'release-proof');
+  const scratch = path.join(scratchParent, `rp-${(deps.randomHex ?? (() => crypto.randomBytes(8).toString('hex')))()}.git`);
+  let made = false;
+  try {
+    try {
+      fs.mkdirSync(scratchParent, { recursive: true, mode: 0o700 });
+      await sweepLeftovers(scratchParent, root, now(), removeTree);
+    } catch (e) {
+      return { ok: false, reason: 'scratch-failed', detail: errText(e), ms: ms() };
+    }
+    const left = () => RELEASE_PROOF_LIMITS.totalMs - ms();
+    const step = async (args: string[], write: boolean, op: string, cap: number = RELEASE_PROOF_LIMITS.stepMs): Promise<GitStepResult | 'timeout'> => {
+      const budget = Math.min(cap, left());
+      if (budget <= 0) return 'timeout';
+      const r = await git(args, { verifyRoot: root, gitDir: scratch, timeoutMs: budget, write, operation: `local-verify:release-proof:${op}` });
+      return r.timedOut ? 'timeout' : r;
+    };
+    const init = await step(['init', '--bare', '--quiet', '--template=', scratch], true, 'init');
+    made = true;
+    if (init === 'timeout') return { ok: false, reason: 'timeout', ms: ms() };
+    if (init.status !== 0) return { ok: false, reason: 'scratch-failed', detail: init.stderr.trim().slice(0, 200), ms: ms() };
+    let usedAlternates = false;
+    try {
+      // The verifier's fixed config: no hooks, no gc, GitHub's merge behaviour.
+      fs.writeFileSync(path.join(scratch, 'config'), bareConfigTemplate(input.remoteUrl), { mode: 0o600 });
+      // Read-only input: the verifier's own clone, only when its history is complete (never shallow).
+      const source = path.join(root, 'repo.git');
+      if (fs.existsSync(path.join(source, 'objects')) && !fs.existsSync(path.join(source, 'shallow'))) {
+        fs.mkdirSync(path.join(scratch, 'objects', 'info'), { recursive: true });
+        fs.writeFileSync(path.join(scratch, 'objects', 'info', 'alternates'), path.join(source, 'objects') + '\n', { mode: 0o600 });
+        usedAlternates = true;
+      }
+    } catch (e) {
+      return { ok: false, reason: 'scratch-failed', detail: errText(e), ms: ms() };
+    }
+    let haveAll = usedAlternates;
+    for (const c of shas) {
+      if (!haveAll) break;
+      const present = await step(['cat-file', '-e', `${c}^{commit}`], false, 'presence');
+      if (present === 'timeout') return { ok: false, reason: 'timeout', ms: ms() };
+      haveAll = present.status === 0;
+    }
+    let fetched = false;
+    if (!haveAll) {
+      const f = await step(['fetch', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head', 'origin', ...shas], true, 'fetch', RELEASE_PROOF_LIMITS.fetchMs);
+      if (f === 'timeout') return { ok: false, reason: 'timeout', ms: ms() };
+      if (f.status !== 0) return { ok: false, reason: 'fetch-failed', detail: f.stderr.trim().slice(0, 200), ms: ms() };
+      fetched = true;
+    }
+    const shallow = await step(['rev-parse', '--is-shallow-repository'], false, 'shallow-check');
+    if (shallow === 'timeout') return { ok: false, reason: 'timeout', ms: ms() };
+    if (shallow.status !== 0 || shallow.stdout.trim() !== 'false') return { ok: false, reason: 'shallow-history', ms: ms() };
+    for (const c of shas) {
+      const present = await step(['cat-file', '-e', `${c}^{commit}`], false, 'presence-after');
+      if (present === 'timeout') return { ok: false, reason: 'timeout', ms: ms() };
+      if (present.status !== 0) return { ok: false, reason: 'objects-unavailable', detail: c.slice(0, 12), ms: ms() };
+    }
+    // The runner's own call for its tested tree (orchestrator step 1): first side = the base.
+    const merge = async (base: string, stage: 'tested' | 'prospective'): Promise<string | Extract<ReleaseProofResult, { ok: false }>> => {
+      const mt = await step(['merge-tree', '--write-tree', base, input.headSha], true, `merge-tree-${stage}`);
+      if (mt === 'timeout') return { ok: false, reason: 'timeout', stage, ms: ms() };
+      if (mt.status === 1) return { ok: false, reason: 'conflict', stage, ms: ms() };
+      if (mt.status !== 0) return { ok: false, reason: 'merge-failed', stage, detail: mt.stderr.trim().slice(0, 200), ms: ms() };
+      const tree = mt.stdout.split('\n')[0]?.trim() ?? '';
+      return SHA.test(tree) ? tree : { ok: false, reason: 'merge-output-unsupported', stage, ms: ms() };
+    };
+    const testedTree = await merge(input.testedBase, 'tested');
+    if (typeof testedTree !== 'string') return testedTree;
+    const prospectiveTree = await merge(input.mainSha, 'prospective');
+    if (typeof prospectiveTree !== 'string') return prospectiveTree;
+    const read = scratchTreeReader((args, op) => step(args, false, op));
+    const delta = await releaseDelta(read, testedTree, prospectiveTree);
+    if (!delta) return { ok: false, reason: 'delta-unavailable', ms: ms() };
+    return { ok: true, testedTree, prospectiveTree, delta, usedAlternates, fetched, ms: ms() };
+  } catch (e) {
+    return { ok: false, reason: 'merge-failed', detail: errText(e), ms: ms() };
+  } finally {
+    if (made || fs.existsSync(scratch)) await removeTree(scratch, root).catch(() => undefined); // @silent-fallback-ok: a leftover is swept by the next call (leftoverMs)
+    busy = false;
+  }
+}
+
+/**
+ * Pure: whether a computed proof credits the pass. The tested tree must be the record's exactly,
+ * and the delta must be the certified release digest exactly.
+ */
+export function decideReleaseProof(r: ReleaseProofResult, x: { recordMergeTree: string; certifiedDelta: string }):
+  { credit: true } | { credit: false; reason: string } {
+  if (!r.ok) return { credit: false, reason: `git-${r.reason}${r.stage ? `-${r.stage}` : ''}` };
+  if (r.testedTree !== x.recordMergeTree) return { credit: false, reason: 'tested-tree-differs' };
+  if (!/^[0-9a-f]{64}$/.test(x.certifiedDelta) || r.delta !== x.certifiedDelta) return { credit: false, reason: 'release-delta-differs' };
+  return { credit: true };
+}
+
+function errText(e: unknown): string { return (e instanceof Error ? e.message : String(e)).slice(0, 200); }
+
+async function defaultRemoveTree(target: string, verifyRoot: string): Promise<void> {
+  await SafeFsExecutor.safeRm(target, { recursive: true, force: true, operation: 'local-verify:release-proof-scratch', localVerifyScopeOk: { verifyRoot } });
+}
+
+/** Remove this feature's own crash leftovers (only `rp-*.git` in its own folder, older than leftoverMs). */
+async function sweepLeftovers(dir: string, verifyRoot: string, now: number, removeTree: (t: string, r: string) => Promise<void>): Promise<void> {
+  for (const name of fs.readdirSync(dir)) {
+    if (!/^rp-[0-9a-f]{16}\.git$/.test(name)) continue;
+    const target = path.join(dir, name);
+    try {
+      const st = fs.lstatSync(target);
+      if (!st.isDirectory() || now - st.mtimeMs < RELEASE_PROOF_LIMITS.leftoverMs) continue;
+      await removeTree(target, verifyRoot);
+    } catch { /* @silent-fallback-ok: retried at the next call */ }
+  }
+}

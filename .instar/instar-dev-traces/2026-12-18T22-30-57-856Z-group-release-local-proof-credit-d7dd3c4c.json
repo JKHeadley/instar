@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "slug": "group-release-local-proof-credit",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-18T22:30:57.856Z",
+  "artifactPath": "upgrades/side-effects/group-release-local-proof-credit.md",
+  "artifactSha256": "4cdd3c2d8db136b1ffdcc2e7970c967f604e91089036e51e59909b8c74b0bbbe",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/localVerifyWiring.ts",
+    "src/localVerify/peerTrust.ts",
+    "src/localVerify/releaseLocalProof.ts",
+    "tests/e2e/local-verify-release-proof-lifecycle.test.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "tests/unit/localVerify/releaseLocalProof.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One member: the local verifier proves a release-only base change locally from the exact commits, so a PR whose tested base is overtaken only by a release commit keeps its credit at the merge hand-off and for main credit after the landing; anything unproven falls back to a full check. Tier 1 at the risk floor (1, no risk reasons; size suggests 2): a revert fully undoes it, with no config, migration or route, and a stored credit receipt keeps only an extra field that older code ignores.",
+  "eli16Path": "docs/specs/release-local-proof-credit.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/release-local-proof-credit.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

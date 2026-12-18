@@ -23,6 +23,7 @@ import { LOCAL_VERIFY_LIMITS, computePolicyHash } from '../../../src/localVerify
 import { buildDefaultServiceSeams } from '../../../src/localVerify/serviceSeams.js';
 import { SignedImportProofStore, buildSignedImportProof } from '../../../src/localVerify/signedImportProof.js';
 import { LANES } from '../../../src/localVerify/inventory.js';
+import { MAIN_VERIFY_LIMITS } from '../../../src/localVerify/mainHealth.js';
 import { parseVerifyRequestBody } from '../../../src/localVerify/localVerifyRoutes.js';
 import { projectLocal } from '../../../src/localVerify/statusProjection.js';
 import type { QueueEntry } from '../../../src/localVerify/LocalVerifyService.js';
@@ -2010,6 +2011,478 @@ describe('protected main equal-tree verification credit', () => {
       expect(s.svc.mainHealth().localBaseline).toMatchObject({ completedAt: Date.parse('2026-10-21T11:50:00.000Z'), credits: 0 });
       expect(fs.readFileSync(s.svc.auditPath, 'utf8')).toContain('"evidenceSource":"local-run"');
     } finally { s.svc.shutdown(); }
+  });
+
+  describe('a release-carried landing is credited through exactly one certified release (#4750, Chief 95c1a916)', () => {
+    // #4750: tested on T (545cce14); the certified release R (67d70bf5, sole parent T) landed; then
+    // the change landed on R as L (84427c17, tree 82b845fa). Its evidence lives under T, not R.
+    const T = '545cce14919e27c336ac99e121a9ebf87fd6a807';
+    const R = '67d70bf5bad0680c0117cb5bdfe2b64f82c575c8';
+    const L = '84427c1740f374a122eb9e68bb434b9f14a61cc7';
+    const prHead = '70aeb2bb00000000000000000000000000000000'.slice(0, 40);
+    const testedTree = '17c65d6900000000000000000000000000000000';
+    const landedTree = '82b845fa00000000000000000000000000000000';
+    const D = '2ef32f6d981d1a18186334c2d28848956fedfc7986939d9e8036764fb25c3a37';
+
+    function carried(opts: {
+      releaseSubject?: string; proof?: 'ok' | 'other-delta' | 'other-tree' | 'throws'; landingTree?: string;
+      evidenceUnder?: 'T' | 'R' | 'none'; baseline?: 'fresh' | 'due' | 'cap';
+    } = {}) {
+      const s = setup({ watermark: { lastGreenHead: R }, views: { 4750: view({ baseRefOid: T, headRefOid: prHead }) } });
+      const seams = (s.svc as unknown as { seams: LocalVerifyServiceSeams }).seams;
+      const calls: Array<{ testedBase: string; mainSha: string; headSha: string }> = [];
+      seams.commitInfo = async (candidate) => candidate === L ? {
+        subject: 'fix(group): drain the native hook test backlog (#4750)', parents: [R], tree: opts.landingTree ?? landedTree, files: [],
+      } : candidate === R ? {
+        subject: opts.releaseSubject ?? 'chore: release v1.3.2230 [skip ci]', parents: [T], tree: sha('e'),
+        files: [{ filename: 'package-lock.json' }, { filename: 'upgrades/1.3.2230.md' }], releaseDelta: D,
+      } : null;
+      seams.squashLanding = async (candidate) => candidate === L ? { pr: 4750, headSha: prHead } : null;
+      seams.squashAuditInputsUnchanged = async (base, candidate) => base === R && candidate === L;
+      seams.baseHead = async () => L;
+      seams.releaseProof = async (i) => {
+        calls.push(i);
+        if (opts.proof === 'throws') throw new Error('scratch exploded');
+        return { ok: true, testedTree: opts.proof === 'other-tree' ? sha('9') : testedTree, prospectiveTree: landedTree,
+          delta: opts.proof === 'other-delta' ? 'c'.repeat(64) : D, usedAlternates: true, fetched: false, ms: 1200 };
+      };
+      const under = opts.evidenceUnder ?? 'T';
+      if (under !== 'none') seed(s.svc, beforeLanding({ pr: 4750, headSha: prHead, baseSha: under === 'T' ? T : R,
+        mergeTree: under === 'T' ? testedTree : landedTree, machineId: 'm1',
+        startedAt: '2026-10-21T11:00:00.000Z', finishedAt: '2026-10-21T11:50:00.000Z' }), false, 'run');
+      const rows = () => fs.readFileSync(s.svc.auditPath, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>);
+      const baselineAt = Date.parse('2026-10-21T11:58:00.000Z');
+      const internal = s.svc as unknown as { localMainBaselineAt: number | null; equalTreeMainCredits: number };
+      // Boot, then give the line the independent baseline the case needs (the carried run must never stand in for it).
+      const start = async () => {
+        await s.svc.boot();
+        internal.localMainBaselineAt = opts.baseline === 'due' ? null : baselineAt;
+        internal.equalTreeMainCredits = opts.baseline === 'cap' ? MAIN_VERIFY_LIMITS.maxEqualTreeCredits : 0;
+      };
+      return { s, calls, rows, start, internal, baselineAt };
+    }
+
+    it('credits L from the evidence stored under T when the local proof reproduces the tested tree, the certified delta and L\'s tree', async () => {
+      const { s, start, calls, rows, internal, baselineAt } = carried();
+      try {
+        await start();
+        s.svc.noteMainHead(L);
+        await s.svc.settle();
+        expect(calls).toEqual([{ testedBase: T, mainSha: R, headSha: prHead }]);
+        expect(s.svc.mainHealth()).toMatchObject({ state: 'healthy', lastGreenHead: L });
+        expect(s.spawned).toHaveLength(0);
+        expect(rows()).toContainEqual(expect.objectContaining({ event: 'main-release-carried-proof', headSha: L, pr: 4750,
+          release: R, testedBase: T, certified: D, testedTree, predictedTree: landedTree, landingTree: landedTree, credit: true }));
+        expect(rows()).toContainEqual(expect.objectContaining({ event: 'main-equal-tree-credit', headSha: L, pr: 4750, evidenceSource: 'local-run',
+          releaseCarried: { release: R, testedBase: T, releaseDelta: D, testedTree, predictedTree: landedTree } }));
+        expect(rows().filter((row) => row.event === 'main-equal-tree-credit' && row.headSha === L)).toHaveLength(1);
+        // The carried run tested the pre-release tree: it never becomes the local baseline. One credit is charged
+        // against the existing baseline, and no restart receipt is kept (a restart re-proves it).
+        expect(internal.localMainBaselineAt).toBe(baselineAt);
+        expect(internal.equalTreeMainCredits).toBe(1);
+        expect((s.svc as unknown as { trust: () => { mainCredit?: unknown } }).trust().mainCredit ?? null).toBeNull();
+      } finally { s.svc.shutdown(); }
+    });
+
+    it('a due independent baseline or an exhausted credit cap declines; the carried run does not bypass either', async () => {
+      for (const baseline of ['due', 'cap'] as const) {
+        const { s, start, rows } = carried({ baseline });
+        try {
+          await start();
+          s.svc.noteMainHead(L);
+          await s.svc.settle();
+          expect(rows().filter((row) => row.event === 'main-equal-tree-credit')).toEqual([]);
+          expect(rows()).toContainEqual(expect.objectContaining({ event: 'main-equal-tree-credit-declined', headSha: L }));
+          expect(s.svc.mainHealth().lastGreenHead).toBe(R);
+        } finally { s.svc.shutdown(); }
+      }
+    });
+
+    it('an existing non-qualifying signed record under the landing parent is direct evidence: no fallback to the release path', async () => {
+      const { s, start, calls, rows } = carried({ evidenceUnder: 'none' });
+      const internals = s.svc as unknown as { retainedSignedImport: (q: unknown) => unknown };
+      const original = internals.retainedSignedImport.bind(s.svc);
+      internals.retainedSignedImport = (q: unknown) => (q as { baseSha: string }).baseSha === R
+        ? { record: {}, verdict: { qualifies: false, reason: 'signature-epoch-mismatch' } } : original(q);
+      try {
+        await start();
+        s.svc.noteMainHead(L);
+        await s.svc.settle();
+        expect(calls).toEqual([]);
+        expect(rows()).toContainEqual(expect.objectContaining({ event: 'main-equal-tree-credit-declined', headSha: L, reason: 'signed-import-proof-unqualified' }));
+      } finally { s.svc.shutdown(); }
+    });
+
+    it('refuses when L\'s actual tree is not the predicted one', async () => {
+      const { s, start, rows } = carried({ landingTree: sha('3') });
+      try {
+        await start();
+        s.svc.noteMainHead(L);
+        await s.svc.settle();
+        expect(rows()).toContainEqual(expect.objectContaining({ event: 'main-equal-tree-credit-declined', headSha: L, reason: 'release-carried-landing-tree-differs' }));
+        expect(rows().filter((row) => row.event === 'main-equal-tree-credit')).toEqual([]);
+        expect(s.svc.mainHealth().lastGreenHead).toBe(R);
+      } finally { s.svc.shutdown(); }
+    });
+
+    it('refuses a proof whose delta is not the certified one, or whose tested tree is not the record\'s', async () => {
+      for (const proof of ['other-delta', 'other-tree'] as const) {
+        const { s, start, rows } = carried({ proof });
+        try {
+          await start();
+          s.svc.noteMainHead(L);
+          await s.svc.settle();
+          expect(rows()).toContainEqual(expect.objectContaining({ event: 'main-equal-tree-credit-declined', headSha: L, reason: 'release-carried-proof-refused' }));
+          expect(rows().filter((row) => row.event === 'main-equal-tree-credit')).toEqual([]);
+        } finally { s.svc.shutdown(); }
+      }
+    });
+
+    it('a thrown calculation is a refusal, never a crash or a credit', async () => {
+      const { s, start, rows } = carried({ proof: 'throws' });
+      try {
+        await start();
+        s.svc.noteMainHead(L);
+        await s.svc.settle();
+        expect(rows()).toContainEqual(expect.objectContaining({ event: 'main-equal-tree-credit-declined', headSha: L, reason: 'release-carried-proof-refused' }));
+        expect(s.svc.mainHealth().lastGreenHead).toBe(R);
+      } finally { s.svc.shutdown(); }
+    });
+
+    it('a parent that is not a certified release keeps the ordinary decline and never runs the proof', async () => {
+      const { s, start, calls, rows } = carried({ releaseSubject: 'feat: an ordinary change' });
+      try {
+        await start();
+        s.svc.noteMainHead(L);
+        await s.svc.settle();
+        expect(calls).toEqual([]);
+        expect(rows()).toContainEqual(expect.objectContaining({ event: 'main-equal-tree-credit-declined', headSha: L, reason: 'signed-import-proof-missing' }));
+      } finally { s.svc.shutdown(); }
+    });
+
+    it('no evidence under T either: the ordinary decline, no proof run', async () => {
+      const { s, start, calls, rows } = carried({ evidenceUnder: 'none' });
+      try {
+        await start();
+        s.svc.noteMainHead(L);
+        await s.svc.settle();
+        expect(calls).toEqual([]);
+        expect(rows()).toContainEqual(expect.objectContaining({ event: 'main-equal-tree-credit-declined', headSha: L, reason: 'signed-import-proof-missing' }));
+      } finally { s.svc.shutdown(); }
+    });
+
+    it('direct evidence under the landing parent comes first: the release path is not consulted', async () => {
+      const { s, start, calls, rows } = carried({ evidenceUnder: 'R' });
+      try {
+        await start();
+        s.svc.noteMainHead(L);
+        await s.svc.settle();
+        expect(calls).toEqual([]);
+        expect(rows()).toContainEqual(expect.objectContaining({ event: 'main-equal-tree-credit', headSha: L, pr: 4750 }));
+        expect(rows().filter((row) => row.event === 'main-release-carried-proof')).toEqual([]);
+      } finally { s.svc.shutdown(); }
+    });
+  });
+
+  describe('a release-carried credit survives a restart only by re-proving the release (Scaling dad63f55, e6049c49)', () => {
+    const T = '545cce14919e27c336ac99e121a9ebf87fd6a807';
+    const R = '67d70bf5bad0680c0117cb5bdfe2b64f82c575c8';
+    const L = '84427c1740f374a122eb9e68bb434b9f14a61cc7';
+    const prHead = '70aeb2bb11111111111111111111111111111111';
+    const testedTree = '17c65d6911111111111111111111111111111111';
+    const landedTree = '82b845fa11111111111111111111111111111111';
+    const D = '2ef32f6d981d1a18186334c2d28848956fedfc7986939d9e8036764fb25c3a37';
+    const tFinishedAt = '2026-10-21T11:50:00.000Z';
+    const lvFile = (dir: string, name: string) => path.join(dir, 'state', 'local-verify', name);
+    const wire = (svc: LocalVerifyService, proofCalls: unknown[], proof: 'ok' | 'other-tree' = 'ok', during?: () => void) => {
+      const seams = (svc as unknown as { seams: LocalVerifyServiceSeams }).seams;
+      seams.commitInfo = async (candidate) => candidate === L ? {
+        subject: 'fix(group): native hook backlog (#4750)', parents: [R], tree: landedTree, files: [],
+      } : candidate === T ? {
+        subject: 'main T verify', parents: [sha('0')], tree: sha('f'), files: [],
+      } : candidate === R ? {
+        subject: 'chore: release v1.3.2230 [skip ci]', parents: [T], tree: sha('e'),
+        files: [{ filename: 'package-lock.json' }, { filename: 'upgrades/1.3.2230.md' }], releaseDelta: D,
+      } : null;
+      seams.squashLanding = async (candidate) => candidate === L ? { pr: 4750, headSha: prHead } : null;
+      seams.squashAuditInputsUnchanged = async (base, candidate) => base === R && candidate === L;
+      seams.releaseProof = async (i) => {
+        proofCalls.push(i);
+        during?.();
+        return { ok: true, testedTree, prospectiveTree: proof === 'other-tree' ? sha('3') : landedTree, delta: D,
+          usedAlternates: true, fetched: false, ms: 800 };
+      };
+    };
+
+    /** A run that started 40 minutes before it finished (an override finish keeps start before finish; Scaling 7c9d2605). */
+    const evidenceTimes = (finishedAt: string) => ({ startedAt: new Date(Date.parse(finishedAt) - 40 * 60_000).toISOString(), finishedAt });
+
+    /** Main T runs clean (the anchor), release R collapses into it, then #4750 lands on R as L. */
+    async function carriedThenRestart(source: 'local' | 'signed', evidenceFinishedAt?: string) {
+      const s = setup({ watermark: { lastGreenHead: sha('0') }, views: { 4750: view({ baseRefOid: T, headRefOid: prHead }) } });
+      s.svc.setPeerWiring({ lease: { holdsLease: () => true, leaseEpoch: () => 7, holderMachineId: () => 'm1' } });
+      const firstCalls: unknown[] = [];
+      wire(s.svc, firstCalls);
+      const seams = (s.svc as unknown as { seams: LocalVerifyServiceSeams }).seams;
+      let mainHead = T;
+      seams.baseHead = async () => mainHead;
+      seed(s.svc, beforeLanding({ pr: 4750, headSha: prHead, baseSha: T, mergeTree: testedTree,
+        machineId: source === 'local' ? 'm1' : 'm2', ...evidenceTimes(evidenceFinishedAt ?? '2026-10-21T11:40:00.000Z') }),
+        source === 'signed', ...(source === 'local' ? ['run' as const] : []));
+      await s.svc.boot();
+      await s.svc.tick();
+      s.svc.noteMainHead(T);
+      await s.svc.settle();
+      expect(s.spawned).toHaveLength(1); // the main check of T
+      await s.finish(0, ok(record({ kind: 'main', pr: 0, headSha: T, baseSha: T, finishedAt: tFinishedAt, lanes: fixture.records[1].lanes })));
+      await s.svc.settle();
+      expect(s.svc.mainHealth().lastGreenHead).toBe(T);
+      mainHead = R;
+      s.svc.noteMainHead(R); s.advance(10 * 60_000); s.svc.noteMainHead(R);
+      await s.svc.settle();
+      expect(s.svc.mainHealth().lastGreenHead).toBe(R);
+      mainHead = L;
+      s.svc.noteMainHead(L); s.advance(2 * 60_000); s.svc.noteMainHead(L);
+      await s.svc.settle();
+      const trust = JSON.parse(fs.readFileSync(lvFile(s.stateDir, 'peer-trust.json'), 'utf8'));
+      const credits = (s.svc as unknown as { equalTreeMainCredits: number }).equalTreeMainCredits;
+      s.svc.shutdown();
+      return { s, trust, firstCalls, credits };
+    }
+
+    for (const source of ['local', 'signed'] as const) {
+      it(`${source} evidence: the receipt binds the tested base and tree apart from the release and the landing, and a restart re-proves before restoring`, async () => {
+        const { s, trust, firstCalls, credits } = await carriedThenRestart(source);
+        expect(firstCalls).toHaveLength(1);
+        expect(credits).toBe(1);
+        expect(trust.mainCredit).toMatchObject({ head: L, tree: landedTree, prHead, proofBaseSha: T, credits: 1,
+          evidenceSource: source === 'local' ? 'local-run' : 'signed-import',
+          anchor: { head: T, finishedAt: tFinishedAt },
+          releaseCarried: { release: R, testedBase: T, testedTree, releaseDelta: D, predictedTree: landedTree } });
+
+        const next = setup({ stateDir: s.stateDir });
+        next.svc.setPeerWiring({ lease: { holdsLease: () => true, leaseEpoch: () => 8, holderMachineId: () => 'm1' } });
+        next.setDiskVersion('1.0.0'); // the installed verifier matches, as in the passing restore neighbour
+        const again: unknown[] = [];
+        wire(next.svc, again);
+        (next.svc as unknown as { seams: LocalVerifyServiceSeams }).seams.baseHead = async () => L;
+        next.advance(15 * 60_000); // past the first service's credit time (it advanced 12 minutes)
+        try {
+          await next.svc.boot();
+          next.svc.noteMainHead(L);
+          next.svc.noteMainHead(L); // a concurrent observation of the same head waits on the one proof
+          await next.svc.settle();
+          await next.flush();
+          const all = fs.readFileSync(next.svc.auditPath, 'utf8');
+          expect(again).toEqual([{ testedBase: T, mainSha: R, headSha: prHead }]);
+          expect(all).toContain('"event":"main-startup-credit-restored"');
+          expect(next.spawned).toHaveLength(0);
+          // The anchor stays the baseline and the count is restored as recorded (no reset, no refund).
+          expect(next.svc.mainHealth()).toMatchObject({ lastGreenHead: L, localBaseline: { completedAt: Date.parse(tFinishedAt), credits: 1 } });
+        } finally { next.svc.shutdown(); }
+      });
+
+      it(`${source} evidence lost, or the release no longer re-proves: the restart rejects and runs the full check`, async () => {
+        for (const breakIt of ['lost', 'proof'] as const) {
+          const { s } = await carriedThenRestart(source);
+          const next = setup({ stateDir: s.stateDir });
+          next.svc.setPeerWiring({ lease: { holdsLease: () => true, leaseEpoch: () => 8, holderMachineId: () => 'm1' } });
+          next.setDiskVersion('1.0.0'); // the installed verifier matches, as in the passing restore neighbour
+          wire(next.svc, [], breakIt === 'proof' ? 'other-tree' : 'ok');
+          (next.svc as unknown as { seams: LocalVerifyServiceSeams }).seams.baseHead = async () => L;
+          if (breakIt === 'lost') {
+            const internals = next.svc as unknown as { retainedLocalRun: () => null; retainedSignedImport: () => null };
+            internals.retainedLocalRun = () => null;
+            internals.retainedSignedImport = () => null;
+          }
+          next.advance(15 * 60_000); // past the first service's credit time (it advanced 12 minutes)
+          try {
+            await next.svc.boot();
+            next.svc.noteMainHead(L);
+            await next.svc.settle();
+            await next.flush();
+            const all = fs.readFileSync(next.svc.auditPath, 'utf8');
+            const rejected = all.split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>)
+              .filter((row) => row.event === 'main-startup-credit-rejected');
+            expect(rejected).toContainEqual(expect.objectContaining(breakIt === 'lost'
+              ? { reason: 'evidence-missing' }
+              : { reason: 'release-carried-proof-refused', proofReason: 'landing-tree-not-predicted' }));
+            expect(all).not.toContain('"event":"main-startup-credit-restored"');
+            expect(next.svc.snapshot().queue.some((e) => e.kind === 'main' && e.headSha === L) || next.spawned.length === 1).toBe(true);
+          } finally { next.svc.shutdown(); }
+        }
+      });
+    }
+
+    it('a carried local run older than the fresh anchor expires before the restart: rejected on its own age', async () => {
+      // Credited 23 h after the PR run (inside the 24 h limit); the restart comes 2 h later. The anchor (T's
+      // main run, minutes old at credit) is still fresh, so only the evidence's own age can refuse.
+      const { s, trust } = await carriedThenRestart('local', '2026-10-20T13:00:00.000Z');
+      expect(trust.mainCredit).toMatchObject({ head: L, evidenceSource: 'local-run', releaseCarried: { testedBase: T } });
+      const next = setup({ stateDir: s.stateDir });
+      next.svc.setPeerWiring({ lease: { holdsLease: () => true, leaseEpoch: () => 8, holderMachineId: () => 'm1' } });
+      next.setDiskVersion('1.0.0'); // the installed verifier matches, as in the passing restore neighbour
+      const calls: unknown[] = [];
+      wire(next.svc, calls);
+      (next.svc as unknown as { seams: LocalVerifyServiceSeams }).seams.baseHead = async () => L;
+      next.advance(15 * 60_000 + 2 * 60 * 60_000);
+      try {
+        await next.svc.boot();
+        next.svc.noteMainHead(L);
+        await next.svc.settle();
+        await next.flush();
+        const all = fs.readFileSync(next.svc.auditPath, 'utf8');
+        expect(all).toContain('"reason":"evidence-expired-or-invalid"');
+        expect(all).not.toContain('"event":"main-startup-credit-restored"');
+        expect(calls).toEqual([]);
+      } finally { next.svc.shutdown(); }
+    });
+
+    it('the carried local run expires while the restart proof runs: rejected after the await', async () => {
+      const { s } = await carriedThenRestart('local', '2026-10-20T13:00:00.000Z');
+      const next = setup({ stateDir: s.stateDir });
+      next.svc.setPeerWiring({ lease: { holdsLease: () => true, leaseEpoch: () => 8, holderMachineId: () => 'm1' } });
+      next.setDiskVersion('1.0.0'); // the installed verifier matches, as in the passing restore neighbour
+      // Fresh at the start of the restore; the calculation itself crosses the 24 h line.
+      wire(next.svc, [], 'ok', () => next.advance(2 * 60 * 60_000));
+      next.advance(15 * 60_000);
+      (next.svc as unknown as { seams: LocalVerifyServiceSeams }).seams.baseHead = async () => L;
+      try {
+        await next.svc.boot();
+        next.svc.noteMainHead(L);
+        await next.svc.settle();
+        await next.flush();
+        const all = fs.readFileSync(next.svc.auditPath, 'utf8');
+        expect(all).toContain('"reason":"evidence-expired-during-proof"');
+        expect(all).not.toContain('"event":"main-startup-credit-restored"');
+      } finally { next.svc.shutdown(); }
+    });
+
+    it('late-parent caller (freshParentGreen): a carried child keeps the existing baseline and charges a credit on top of prior ones', async () => {
+      const s = setup({ watermark: { lastGreenHead: R }, views: { 4750: view({ baseRefOid: T, headRefOid: prHead }) } });
+      wire(s.svc, []);
+      (s.svc as unknown as { seams: LocalVerifyServiceSeams }).seams.baseHead = async () => L;
+      seed(s.svc, beforeLanding({ pr: 4750, headSha: prHead, baseSha: T, mergeTree: testedTree, machineId: 'm1',
+        startedAt: '2026-10-21T11:00:00.000Z', finishedAt: '2026-10-21T11:50:00.000Z' }), false, 'run');
+      const internal = s.svc as unknown as { localMainBaselineAt: number | null; equalTreeMainCredits: number; mainObs: { head: string | null };
+        maybeCreditEqualTreeMain(sha: string, info: unknown, freshParentGreen?: boolean): Promise<boolean> };
+      try {
+        await s.svc.boot();
+        const baselineAt = Date.parse('2026-10-21T11:58:00.000Z');
+        internal.localMainBaselineAt = baselineAt;
+        internal.equalTreeMainCredits = 2;
+        internal.mainObs.head = L;
+        const info = { subject: 'fix(group): native hook backlog (#4750)', parents: [R], tree: landedTree, files: [] };
+        expect(await internal.maybeCreditEqualTreeMain(L, info, true)).toBe(MAIN_VERIFY_LIMITS.maxEqualTreeCredits > 2);
+        if (MAIN_VERIFY_LIMITS.maxEqualTreeCredits > 2) {
+          expect(internal.localMainBaselineAt).toBe(baselineAt);
+          expect(internal.equalTreeMainCredits).toBe(3);
+        }
+      } finally { s.svc.shutdown(); }
+    });
+  });
+
+  describe('release credit at hand-off: GitHub preview first, local proof when stale or unreadable (Operations release-proof-20261218.md)', () => {
+    const T = sha('b'); // tested base (record.baseSha)
+    const R = sha('7'); // live main: the certified release child of T
+    const H = sha('a'); // the PR head
+    const D = '2ef32f6d981d1a18186334c2d28848956fedfc7986939d9e8036764fb25c3a37';
+    const X = sha('8'); // the prospective tree
+    type Preview = { state: string; baseRefName: string; baseSha: string; headSha: string; mergeable: string; commitSha: string; parents: string[]; tree: string };
+    const preview = (over: Partial<Preview> = {}): Preview => ({ state: 'OPEN', baseRefName: 'main', baseSha: T, headSha: H,
+      mergeable: 'MERGEABLE', commitSha: sha('f'), parents: [sha('c'), H], tree: sha('6'), ...over });
+    const gated = () => record({ pr: 1, headSha: H, baseSha: T, mergeTree: sha('d'),
+      lanes: (['unit', 'integration', 'e2e'] as const).map((name) => ({ ...record().lanes[0], name })) });
+
+    function release(opts: { previews: Array<Preview | null>; remote?: string | null; local?: 'ok' | 'other-tree' | 'none' }) {
+      const s = setup();
+      const seams = (s.svc as unknown as { seams: LocalVerifyServiceSeams }).seams;
+      const reads = [...opts.previews];
+      const localCalls: unknown[] = [];
+      const remoteCalls: unknown[] = [];
+      seams.commitInfo = async (h) => h === R ? { subject: 'chore: release v1.2.3 [skip ci]', parents: [T], tree: sha('5'),
+        files: [{ filename: 'package-lock.json' }], releaseDelta: D } : null;
+      seams.prospectiveMergeTree = async () => (reads.length > 1 ? reads.shift()! : reads[0]) as never;
+      seams.releasePreviewDelta = async (...a) => { remoteCalls.push(a); return opts.remote === undefined ? null : opts.remote; };
+      if (opts.local !== 'none') seams.releaseProof = async (i) => { localCalls.push(i);
+        return { ok: true, testedTree: sha('d'), prospectiveTree: opts.local === 'other-tree' ? sha('4') : X, delta: D,
+          usedAlternates: true, fetched: false, ms: 900 }; };
+      const check = () => (s.svc as unknown as { matchesReleasePreview(r: LocalVerifyRecord, b: string): Promise<boolean> })
+        .matchesReleasePreview(gated(), R);
+      const rows = () => fs.existsSync(s.svc.auditPath)
+        ? fs.readFileSync(s.svc.auditPath, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>) : [];
+      const last = () => rows().filter((r) => r.event === 'merge-handoff-release-proof').at(-1);
+      return { s, check, localCalls, remoteCalls, last };
+    }
+
+    it('a stale preview (first parent not live main) is proved locally, and the re-read PR is unchanged: credit', async () => {
+      const r = release({ previews: [preview({ tree: X })] });
+      try {
+        expect(await r.check()).toBe(true);
+        expect(r.localCalls).toEqual([{ testedBase: T, mainSha: R, headSha: H }]);
+        expect(r.remoteCalls).toEqual([]);
+        expect(r.last()).toMatchObject({ source: 'local', credit: true, prospectiveTree: X, delta: D });
+      } finally { r.s.svc.shutdown(); }
+    });
+
+    it('an authoritative preview with a readable remote delta decides alone; a different delta fails closed', async () => {
+      for (const [remote, want] of [[D, true], ['c'.repeat(64), false]] as const) {
+        const r = release({ previews: [preview({ parents: [R, H], tree: X })], remote });
+        try {
+          expect(await r.check()).toBe(want);
+          expect(r.localCalls).toEqual([]);
+          expect(r.last()).toMatchObject({ source: 'remote', credit: want });
+        } finally { r.s.svc.shutdown(); }
+      }
+    });
+
+    it('authoritative preview, unreadable remote delta: the local prediction must equal GitHub\'s tree exactly', async () => {
+      const agree = release({ previews: [preview({ parents: [R, H], tree: X })], remote: null });
+      try {
+        expect(await agree.check()).toBe(true);
+        expect(agree.last()).toMatchObject({ source: 'local', credit: true, liveTree: X });
+      } finally { agree.s.svc.shutdown(); }
+      const differ = release({ previews: [preview({ parents: [R, H], tree: X })], remote: null, local: 'other-tree' });
+      try {
+        expect(await differ.check()).toBe(false);
+        expect(differ.last()).toMatchObject({ source: 'local', credit: false, reason: 'local-prediction-differs-from-live-preview' });
+      } finally { differ.s.svc.shutdown(); }
+    });
+
+    it('a malformed authoritative preview refuses without any proof', async () => {
+      const r = release({ previews: [preview({ parents: [R, H], tree: 'not-a-tree' })], remote: D });
+      try {
+        expect(await r.check()).toBe(false);
+        expect(r.localCalls).toEqual([]);
+        expect(r.remoteCalls).toEqual([]);
+      } finally { r.s.svc.shutdown(); }
+    });
+
+    it('the PR changes during the calculation (closed, a new head, no longer mergeable, unreadable): no credit', async () => {
+      for (const after of [preview({ state: 'CLOSED' }), preview({ headSha: sha('9'), parents: [sha('c'), sha('9')] }),
+        preview({ mergeable: 'CONFLICTING' }), null]) {
+        const r = release({ previews: [preview(), after] });
+        try {
+          expect(await r.check()).toBe(false);
+          expect(r.last()).toMatchObject({ source: 'local', credit: false, reason: 'pr-changed-during-proof' });
+        } finally { r.s.svc.shutdown(); }
+      }
+    });
+
+    it('the preview turns authoritative during the calculation: its tree must be the prediction', async () => {
+      const same = release({ previews: [preview(), preview({ parents: [R, H], tree: X })] });
+      try { expect(await same.check()).toBe(true); } finally { same.s.svc.shutdown(); }
+      const other = release({ previews: [preview(), preview({ parents: [R, H], tree: sha('3') })] });
+      try {
+        expect(await other.check()).toBe(false);
+        expect(other.last()).toMatchObject({ credit: false, reason: 'local-prediction-differs-from-live-preview' });
+      } finally { other.s.svc.shutdown(); }
+    });
+
+    it('without the local seam a stale preview gives no credit (the ordinary fresh run)', async () => {
+      const r = release({ previews: [preview()], local: 'none' });
+      try { expect(await r.check()).toBe(false); } finally { r.s.svc.shutdown(); }
+    });
   });
 
   describe('a queued main check retargeted at start to a fresh landing (#4603)', () => {
