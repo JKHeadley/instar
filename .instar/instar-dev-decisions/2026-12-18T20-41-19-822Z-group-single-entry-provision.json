@@ -1,0 +1,125 @@
+{
+  "ts": "2026-12-18T20:41:19.822Z",
+  "slug": "group-single-entry-provision",
+  "headCommit": "84427c1740f374a122eb9e68bb434b9f14a61cc7",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new route (router.<verb>() added",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 559,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/SingleEntryProvision.ts",
+      "src/scaffold/templates.ts",
+      "src/server/AgentServer.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 555,
+    "deletedLines": 4
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One member: single-entry provision under docs/specs/single-entry-provision.md, a sender-only operation that sends one allowlisted vault entry (authToken) to one enrolled machine per explicit request id; authority is an exact pair in a machine-local allow file. Independent non-author reviews: Identity and Security Levels on the member (CONCUR on r3, after holds on r1 and r2), Jobs and Projects on the composition, and Jobs and Projects on the shadow-mirroring registry fix (CONCUR on v9 after a hold on v8). Replaces the published #4753 head, whose full run failed one key-policy wiring count; Identity's correction v10 updates that count with its reason. Screened and issued on main 84427c17. Written on the Mini for the ODC session.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-18T20-40-50-354Z-group-single-entry-provision-f48c5807.json",
+      "hash": "7db0d13d3db20df52a3ac09811a9a556d4b24eb7",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-single-entry-provision.md",
+      "hash": "8a214a5823b23e4c96760e441f5c07ae0d690302",
+      "stagedHash": "8a214a5823b23e4c96760e441f5c07ae0d690302"
+    },
+    "spec": {
+      "path": "docs/specs/single-entry-provision.md",
+      "hash": "4e74327206e17f5ce91095463c64c688f4667d17",
+      "stagedHash": "4e74327206e17f5ce91095463c64c688f4667d17",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/single-entry-provision-convergence.md",
+        "stagedHash": "deaf466b3bce355d7923e20807e8e0627057b0b7"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 400
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 207
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 362
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 58,
+        "deleted": 1,
+        "baseBlob": "625521b5cdba03ed71e71121b9c8f80c7f0154ef",
+        "stagedBlob": "414cb1a1bb7f0b7c3c81beae411fe99696e7ce98"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 27,
+        "deleted": 3,
+        "baseBlob": "8037652955bc8a821d11857835fa00a42cb30e15",
+        "stagedBlob": "dc856fb163a281c62c606280d3abf6a1307809f6"
+      },
+      {
+        "path": "src/core/SingleEntryProvision.ts",
+        "added": 429,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "8b74e42bfd73ec32f53ceaa0f59db30fdcd5b96e"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "4e0e56da7da372c59459d74d4c94b95e1365856c",
+        "stagedBlob": "6a309624d9ebdc7682830405c995f8d634ddd38d"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "e6978a57941d321d471f72930241b2457f3aa64d",
+        "stagedBlob": "f527a770d9c43c808ceb5f9ba73ba068bef33efe"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 38,
+        "deleted": 0,
+        "baseBlob": "83200b4f138267d62768d10f3f80b06414c91ed1",
+        "stagedBlob": "85ae9b108c7be5c02bec242263e57d1a3634ecca"
+      }
+    ]
+  }
+}

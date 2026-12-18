@@ -2493,6 +2493,8 @@ export interface RouteContext {
   } | null;
   /** Cross-machine secret-sync (spec Phase 4) — backs GET /secrets/sync-status + POST /secrets/sync-now. */
   secretSync?: import('../core/SecretSync.js').SecretSyncHandle | null;
+  /** Single-entry provision (docs/specs/single-entry-provision.md): one entry to one machine per request. */
+  singleEntryProvision?: import('../core/SingleEntryProvision.js').SingleEntryProvision | null;
   /** U4.5 rope-health alerts monitor (u4-5-rope-health-alerts) — backs
    *  GET /mesh/rope-health. Null/absent when the dev gate resolves dark (503). */
   ropeHealthMonitor?: import('../monitoring/RopeHealthMonitor.js').RopeHealthMonitor | null;
@@ -30903,6 +30905,42 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     } catch (err) {
       res.status(500).json({ error: `sync failed: ${operatorError(err, res.app?.locals?.stateDir)}` });
     }
+  });
+
+  // POST /secrets/provision-entry — send ONE allowlisted entry (only authToken) to ONE enrolled machine
+  // (docs/specs/single-entry-provision.md). Authority is this machine's own machine-local allow file
+  // <stateDir>/machine/single-entry-provision-allow.json (exact {entry, machineId} pairs, read fresh
+  // from disk at every check; absent or unreadable = 503).
+  // Independent of pushEnabled, which it never reads or changes, and it never falls back to the bulk
+  // push above. Body: { requestId, targetMachineId, entry? }; any other field is refused. A request id
+  // is single-use: a repeat returns the recorded state. The response never carries a value or digest.
+  const PROVISION_NOTICE = 'The service credential grants access to the whole service interface on every machine that accepts it. '
+    + 'A delivery is not proof of use: check presence on the destination, then activation, then an ordinary authenticated peer call, each separately.';
+  // @write-domain:none — machine-local: writes only this machine's own provision journal; the peer write is the peer's existing secret-share handler.
+  router.post('/secrets/provision-entry', async (req, res) => {
+    const sep = ctx.singleEntryProvision;
+    if (!sep || !sep.enabled()) {
+      res.status(503).json({ error: 'single-entry provision is off (no allowed pair in this machine\'s allow file)' });
+      return;
+    }
+    const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body as Record<string, unknown> : null;
+    if (!body) { res.status(400).json({ error: 'body must be a JSON object' }); return; }
+    try {
+      const out = await sep.provision(body);
+      res.status(out.httpStatus).json({ ...(out.error ? { error: out.error } : {}), record: out.record, notice: PROVISION_NOTICE });
+    } catch {
+      // Never echo an exception: it could name vault internals. The journal holds the state.
+      res.status(500).json({ error: 'provision-failed' });
+    }
+  });
+
+  // GET /secrets/provision-entry/:requestId — the recorded state of one request (names only, never a value).
+  router.get('/secrets/provision-entry/:requestId', (req, res) => {
+    const sep = ctx.singleEntryProvision;
+    if (!sep) { res.status(503).json({ error: 'single-entry provision not available' }); return; }
+    const rec = sep.get(String(req.params.requestId));
+    if (!rec) { res.status(404).json({ error: 'no such request' }); return; }
+    res.json({ record: rec });
   });
 
   // Read-only signal (session-pool-default-on): nothing reads this to allow or block anything.

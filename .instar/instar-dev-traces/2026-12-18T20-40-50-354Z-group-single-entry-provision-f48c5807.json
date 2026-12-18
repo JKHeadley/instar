@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "slug": "group-single-entry-provision",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-18T20:40:50.354Z",
+  "artifactPath": "upgrades/side-effects/group-single-entry-provision.md",
+  "artifactSha256": "9b20d6f3854e3b9f137b9efd3a7b035b616718bbd900343e9a8150dbe57486a7",
+  "specPath": "docs/specs/single-entry-provision.md",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/SingleEntryProvision.ts",
+    "src/scaffold/templates.ts",
+    "src/server/AgentServer.ts",
+    "src/server/routes.ts",
+    "tests/e2e/single-entry-provision-alive.test.ts",
+    "tests/integration/single-entry-provision-routes.test.ts",
+    "tests/unit/PostUpdateMigrator-shadowCapabilities.test.ts",
+    "tests/unit/feature-delivery-completeness.test.ts",
+    "tests/unit/secret-sync-key-policy-wiring.test.ts",
+    "tests/unit/single-entry-provision-wiring.test.ts",
+    "tests/unit/single-entry-provision.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "One member: single-entry provision under docs/specs/single-entry-provision.md, a sender-only operation that sends one allowlisted vault entry (authToken) to one enrolled machine per explicit request id; authority is an exact pair in a machine-local allow file. Independent non-author reviews: Identity and Security Levels on the member (CONCUR on r3, after holds on r1 and r2), Jobs and Projects on the composition, and Jobs and Projects on the shadow-mirroring registry fix (CONCUR on v9 after a hold on v8). Replaces the published #4753 head, whose full run failed one key-policy wiring count; Identity's correction v10 updates that count with its reason. Screened and issued on main 84427c17. Written on the Mini for the ODC session.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

@@ -15624,6 +15624,16 @@ A secret you give me on one machine — a Telegram token, an API key, a GitHub P
       result.upgraded.push('CLAUDE.md: added secret-sync push-opt-in safety line');
     }
 
+    // Single-entry provision (docs/specs/single-entry-provision.md): deployed agents learn the one-entry,
+    // one-machine sender, its machine-local allowlist setting and its evidence limits. Idempotent via the
+    // unique `/secrets/provision-entry` marker. Awareness only: no config default is written.
+    if (!content.includes('/secrets/provision-entry')) {
+      const provisionLine = `- **Send one entry to one machine (single-entry provision):** a POST to this server's \`/secrets/provision-entry\` route with the JSON body \`{"requestId":"<8-80 chars>","targetMachineId":"m_..."}\` (send the auth header from a file or stdin, never with the token expanded on a command line) sends ONLY \`authToken\` to that ONE enrolled machine, once per request id. It is off unless this machine's own allow file \`.instar/machine/single-entry-provision-allow.json\` lists that exact pair (\`[{"entry":"authToken","machineId":"m_..."}]\`); no API writes that file, it is read fresh at every check, and the operation never reads or changes \`pushEnabled\` or the bulk push. It needs the lead lease. A repeated request id returns its recorded state (\`GET /secrets/provision-entry/<requestId>\`). An \`unknown\` result (lost reply) is never resent: reconcile first, then use a new request id. \`acknowledged\` is the peer's unsigned reply, not proof of use: presence on the destination, activation and an ordinary authenticated peer call are separate checks. The sign-in grants the whole service interface wherever it is accepted. Known limit: deliver while nothing else writes the destination's vault. Spec: \`docs/specs/single-entry-provision.md\`.`;
+      content += '\n' + provisionLine + '\n';
+      patched = true;
+      result.upgraded.push('CLAUDE.md: added the single-entry provision line');
+    }
+
     // One Memory (replicated stores) — multi-machine-replicated-store-foundation
     // §7. Deployed agents don't know certain stores now replicate with a no-clobber
     // union + operator-resolved conflicts + origin-tagged rollback, nor the three
@@ -18460,6 +18470,7 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
     // ensured exists in CLAUDE.md. Kept in document order so appended
     // sections preserve narrative ordering in the shadow.
     const markers = [
+      '/secrets/provision-entry',
       '### Quiet by Default notifications',
       '**Memory privacy**',
       'An update never turns it on',
@@ -18859,7 +18870,13 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
     // capabilities that are appended to framework shadows.
     // The feature-notes marker prefix bounds a slice at ANY of its marker lines (a damaged block
     // cannot be removed from the source). It belongs here only, never in `markers`.
-    const boundaryMarkers = [...markers, "- What's running:", '**SessionReaper**', AWARENESS_REGISTRY_MARKER_PREFIX];
+    // A route inside a bullet cannot bound a neighboring section. Mirror the bullet
+    // separately and leave the surrounding section intact for the generic loop.
+    const provisionMarker = '/secrets/provision-entry';
+    const sourceLines = claudeMd.split('\n');
+    const provisionLine = sourceLines.find(row => row.startsWith('- **Send one entry to one machine') && row.includes(provisionMarker));
+    const sectionSource = provisionLine ? sourceLines.filter(row => row !== provisionLine).join('\n') : claudeMd;
+    const boundaryMarkers = [...markers.filter(marker => marker !== provisionMarker), "- What's running:", '**SessionReaper**', AWARENESS_REGISTRY_MARKER_PREFIX];
 
     for (const shadowName of ['AGENTS.md', 'GEMINI.md']) {
       const shadowPath = path.join(this.config.projectDir, shadowName);
@@ -18898,7 +18915,14 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       }
       for (const marker of markers) {
         if (appended.includes(marker)) continue;
-        const start = claudeMd.indexOf(marker);
+        if (marker === provisionMarker) {
+          if (provisionLine) {
+            appended = appended.trimEnd() + '\n\n' + provisionLine + '\n';
+            mirrored++;
+          }
+          continue;
+        }
+        const start = sectionSource.indexOf(marker);
         if (start < 0) continue;
         // Slice from the marker through the start of the next top-level
         // heading (##/### line) OR the next capability marker, whichever comes
@@ -18912,7 +18936,7 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
         // `**Private Viewing**` and `**Cloudflare Tunnel**`; a heading-only
         // bound would have copied Tunnel + everything after into the Secret
         // Drop slice.)
-        const after = claudeMd.slice(start);
+        const after = sectionSource.slice(start);
         // Skip past the marker's own header line, then look for the next
         // boundary. Without this, a marker that itself starts with "###"
         // would zero-length match.

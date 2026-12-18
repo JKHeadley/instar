@@ -1738,6 +1738,7 @@ export class AgentServer {
     poolStreamConnector?: import('./WebSocketManager.js').PoolStreamConnector;
     /** Cross-machine secret-sync (spec Phase 4) — backs GET /secrets/sync-status + POST /secrets/sync-now. */
     secretSync?: import('../core/SecretSync.js').SecretSyncHandle;
+    singleEntryProvision?: import('../core/SingleEntryProvision.js').SingleEntryProvision;
     /** U4.5 rope-health alerts monitor — backs GET /mesh/rope-health (null = dark → 503). */
     ropeHealthMonitor?: import('../monitoring/RopeHealthMonitor.js').RopeHealthMonitor | null;
     /** Standby-write reconciliation — ownership-scoped write admission + typed
@@ -7746,6 +7747,7 @@ export class AgentServer {
       judgmentProvenance: options.judgmentProvenance ?? null,
       leaseHandback: options.leaseHandback ?? null,
       secretSync: options.secretSync ?? null,
+      singleEntryProvision: options.singleEntryProvision ?? null,
       ropeHealthMonitor: options.ropeHealthMonitor ?? null,
       writeAdmission: options.writeAdmission ?? null,
       meshSelfId: options.meshSelfId ?? null,
