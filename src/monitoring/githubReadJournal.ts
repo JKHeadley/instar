@@ -135,14 +135,15 @@ export function journaledGhExec<R extends { code: number; stdout: string; stderr
 
 /** Wrap a `gh` runner that answers `{ ok: true, stdout } | { ok: false, status, stderr, timedOut? }`: same answer, plus the journal line. */
 export function journaledGhRunner<R extends { ok: true; stdout: string } | { ok: false; status: number | null; stderr: string; timedOut?: true }>(
-  gh: (args: string[]) => Promise<R>, journal: GitHubReadJournal, now: () => number,
-): (args: string[]) => Promise<R> {
-  return async (args) => {
+  gh: (args: string[], opts?: { timeoutMs?: number }) => Promise<R>, journal: GitHubReadJournal, now: () => number,
+): (args: string[], opts?: { timeoutMs?: number }) => Promise<R> {
+  return async (args, opts) => {
     const call = githubCallLabel(args);
     const started = now();
     let r: R;
     try {
-      r = await gh(args);
+      // The caller's options (a re-read's shorter time limit) reach the runner unchanged (2026-12-18).
+      r = await (opts === undefined ? gh(args) : gh(args, opts));
     } catch (e) {
       journal.failed(call, classifyGitHubFailure(String((e as Error)?.message ?? e)), now() - started);
       throw e;

@@ -39,6 +39,18 @@ export const MAIN_PROTECTION_RULESET_ID = 15247386;
 /** Why each of the three settings reads failed on the last refresh (absent = that read succeeded). */
 export interface FloorReadErrors { rules?: string; branch?: string; bypass?: string }
 const FLOOR_READ_LABEL: Record<keyof FloorReadErrors, string> = { rules: 'branch rules', branch: 'branch protection', bypass: 'ruleset bypass' };
+/**
+ * A transport timeout or a cut connection as Go's HTTP client reports them, with no HTTP answer: the only
+ * failures read once more. Narrow on purpose: an arbitrary "timeout" (a credential helper's) is not one.
+ */
+export const FLOOR_READ_TRANSIENT = /net\/http: TLS handshake timeout|: i\/o timeout\b|\(Client\.Timeout exceeded while awaiting headers\)|: context deadline exceeded\b|: unexpected EOF\b|^unexpected EOF$/m;
+/** Each settings read has 30 s; a re-read only uses what is left of that same budget. */
+export const FLOOR_READ_BUDGET_MS = 30_000;
+/** A re-read is not started with less than this left of the budget. */
+export const FLOOR_REREAD_MIN_MS = 2_000;
+export function markFloorReadTransient(e: Error): void { (e as Error & { transient?: true }).transient = true; }
+function isTransient(e: unknown): boolean { return e instanceof Error && (e as Error & { transient?: true }).transient === true; }
+
 /** Pure: a short, single-line reason for a failed read (first line, at most 200 characters). */
 export function floorReadErrorText(e: unknown): string {
   const raw = e instanceof Error ? e.message : typeof e === 'string' ? e : 'unknown error';
@@ -123,12 +135,16 @@ export function floorSettingsState(s: FloorSettings, configFloor: FloorMode): Fl
 
 export interface FloorGateSeams {
   /** GET /repos/{o}/{r}/rules/branches/main → parsed array; null on read failure. */
-  readRulesBranches(): Promise<unknown | null>;
+  readRulesBranches(timeoutMs?: number): Promise<unknown | null>;
   /** GET /repos/{o}/{r}/branches/main → parsed object; null on read failure. */
-  readBranch(): Promise<unknown | null>;
+  readBranch(timeoutMs?: number): Promise<unknown | null>;
   /** GET /repos/{o}/{r}/rulesets/{id} → `current_user_can_bypass`; null on read failure. */
-  readRulesetBypass(): Promise<string | null>;
+  readRulesetBypass(timeoutMs?: number): Promise<string | null>;
   now(): number;
+  /** The short pause before a re-read (default: a real timer). */
+  sleep?(ms: number): Promise<void>;
+  /** 0..1 for the re-read jitter (default Math.random). */
+  random?(): number;
   signal?(key: string, detail: Record<string, unknown>): void;
   audit(event: Record<string, unknown>): void;
 }
@@ -148,6 +164,8 @@ export class FloorGate {
   private lastState: FloorSettingsState | null = null;
   /** When the settings read last became readable again after `settings-unreadable` (record only). */
   private readableAgainAt: number | null = null;
+  /** Set while a failed read is being read once more; nothing is handed off meanwhile. */
+  private recheckingSince: number | null = null;
   private readonly raised = new Set<string>();
 
   constructor(private readonly cfg: FloorGateConfig, private readonly seams: FloorGateSeams) {}
@@ -156,17 +174,62 @@ export class FloorGate {
     // Each failed read keeps its reason, so a `settings-unreadable` hold says which GitHub read
     // failed and why (before 2026-12-11 the reasons were discarded and the hold could not say why).
     const errors: FloorReadErrors = {};
+    const transient = new Set<keyof FloorReadErrors>();
+    // From the FIRST failed read until the new evaluation is published, the last settings are not
+    // vouched for (Scaling 58dc4224): a sibling may still be pending for many seconds.
     const why = (which: keyof FloorReadErrors) => (e: unknown): null => {
+      if (this.recheckingSince === null) this.recheckingSince = this.seams.now();
       errors[which] = floorReadErrorText(e);
+      if (isTransient(e)) transient.add(which); else transient.delete(which);
       return null;
     };
-    const [rules, branch, bypass] = await Promise.all([
-      this.seams.readRulesBranches().catch(why('rules')),
-      this.seams.readBranch().catch(why('branch')),
-      this.seams.readRulesetBypass().catch(why('bypass')),
-    ]);
-    const s = evaluateFloorSettings(rules, branch, bypass);
-    this.settings = s;
+    const read = {
+      rules: (ms?: number) => this.seams.readRulesBranches(ms).catch(why('rules')),
+      branch: (ms?: number) => this.seams.readBranch(ms).catch(why('branch')),
+      bypass: (ms?: number) => this.seams.readRulesetBypass(ms).catch(why('bypass')) as Promise<string | null>,
+    };
+    let s: FloorSettings;
+    try {
+      const startedAt = this.seams.now();
+      const values: { rules: unknown | null; branch: unknown | null; bypass: string | null } = { rules: null, branch: null, bypass: null };
+      [values.rules, values.branch, values.bypass] = await Promise.all([read.rules(), read.branch(), read.bypass()]);
+      // One re-read of a read that failed on transport alone, inside what is left of the same 30 s budget
+      // (GitHub settings reads time out for a minute or two about every half hour: 28 holds on 18 Dec).
+      // Reads that succeeded are kept; settings are never reused from an earlier refresh.
+      const retry = [...transient];
+      if (retry.length > 0) {
+        const sleep = this.seams.sleep ?? ((ms: number) => new Promise<void>((r) => { setTimeout(r, ms).unref?.(); }));
+        const pause = 200 + Math.floor((this.seams.random ?? Math.random)() * 800);
+        const leftAt = () => FLOOR_READ_BUDGET_MS - (this.seams.now() - startedAt);
+        let left = leftAt() - pause;
+        if (left >= FLOOR_REREAD_MIN_MS) {
+          await sleep(pause);
+          left = leftAt(); // after the ACTUAL pause, which may have overslept
+        }
+        if (left >= FLOOR_REREAD_MIN_MS) {
+          for (const k of retry) delete errors[k];
+          transient.clear();
+          const again = await Promise.all(retry.map((k) => read[k](left)));
+          const late = leftAt() < 0; // an answer after the budget is not taken
+          retry.forEach((k, i) => {
+            if (late && errors[k] === undefined) errors[k] = 'answered after the 30 s settings read budget';
+            (values as Record<string, unknown>)[k] = late ? null : again[i];
+          });
+          this.seams.audit({ event: 'floor-settings-reread', reads: retry, pauseMs: pause, budgetLeftMs: left, ...(late ? { late: true } : {}),
+            recovered: retry.filter((k) => errors[k] === undefined), ...(Object.keys(errors).length > 0 ? { readErrors: { ...errors } } : {}) });
+        } else {
+          this.seams.audit({ event: 'floor-settings-reread-skipped', reads: retry, budgetLeftMs: left });
+        }
+      }
+      s = evaluateFloorSettings(values.rules, values.branch, values.bypass);
+      this.settings = s;
+    } catch (e) {
+      // An unexpected failure mid-refresh publishes unreadable settings: the last ones are never vouched for again.
+      this.settings = evaluateFloorSettings(null, null, null);
+      throw e;
+    } finally {
+      this.recheckingSince = null; // released only once the new evaluation is published
+    }
     this.lastReadErrors = errors;
     this.lastReadAt = this.seams.now();
     const state = this.state();
@@ -199,6 +262,8 @@ export class FloorGate {
   }
 
   state(): FloorSettingsState {
+    // While a failed read is read again the last settings are not vouched for: hold, as an unreadable read would.
+    if (this.recheckingSince !== null && this.cfg.configFloor() === 'local') return 'settings-unreadable';
     if (!this.settings) return this.cfg.configFloor() === 'local' ? 'settings-unreadable' : 'config-actions';
     return floorSettingsState(this.settings, this.cfg.configFloor());
   }
@@ -223,6 +288,7 @@ export class FloorGate {
 
   /** The two settings endpoints (rules + branch) were both read on the last refresh. */
   settingsReadable(): boolean {
+    if (this.recheckingSince !== null) return false; // a failed read is being read again: admit and land nothing yet
     return !!this.settings && this.settings.rulesetRequiresCheck !== null && this.settings.classicContexts !== null;
   }
 

@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "group-floor-settings-reread",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-18T23:56:34.543Z",
+  "artifactPath": "upgrades/side-effects/group-floor-settings-reread.md",
+  "artifactSha256": "e1fd2f6ed4f2a5cb557e4d05b8fd349f7e3be13da06d891837ee426c35476949",
+  "coveredFiles": [
+    "src/localVerify/floorGate.ts",
+    "src/localVerify/reconcilerSeams.ts",
+    "src/monitoring/githubReadJournal.ts",
+    "tests/unit/localVerify/floorGate.test.ts",
+    "tests/unit/localVerify/reconcilerSeams-floorReadErrors.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One member: the merge floor reads a GitHub settings read once more when it failed on transport alone, inside the same 30 s budget, and holds from the first failed read until the new evaluation is published; every other failure holds as before. Tier 1 at the risk floor (1, no risk reasons): a revert fully undoes it, with no config, migration, route or stored data.",
+  "eli16Path": "upgrades/side-effects/floor-settings-reread.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/floor-settings-reread.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

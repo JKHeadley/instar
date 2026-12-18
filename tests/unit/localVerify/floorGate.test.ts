@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { FloorGate, evaluateFloorSettings, floorReadErrorText, floorSettingsState, type FloorGateSeams } from '../../../src/localVerify/floorGate.js';
+import { FLOOR_READ_BUDGET_MS, FloorGate, evaluateFloorSettings, floorReadErrorText, floorSettingsState, markFloorReadTransient, type FloorGateSeams } from '../../../src/localVerify/floorGate.js';
 
 const REPO = 'JKHeadley/instar';
 
@@ -229,5 +229,120 @@ describe('FloorGate — a settings-unreadable hold says why (2026-12-11, Studio 
     expect(floorReadErrorText('plain')).toBe('plain');
     expect(floorReadErrorText(42)).toBe('unknown error');
     expect(floorReadErrorText(new Error('x'.repeat(300)))).toHaveLength(200);
+  });
+});
+
+describe('FloorGate: one re-read of a settings read that failed on transport (18 Dec: 28 holds, median 91 s)', () => {
+  const transientErr = (msg = 'net/http: TLS handshake timeout') => { const e = new Error(msg); markFloorReadTransient(e); return e; };
+  /** A step is a value, an Error to throw, or a function run at call time (it may move the clock or wait). */
+  type Step = unknown;
+  function seq(opts: { rules?: Step[]; branch?: Step[]; bypass?: Step[]; oversleepMs?: number }) {
+    const calls = { rules: [] as Array<number | undefined>, branch: [] as Array<number | undefined>, bypass: [] as Array<number | undefined> };
+    const audits: Array<Record<string, unknown>> = [];
+    const during: Array<{ readable: boolean; state: string }> = [];
+    const clock = { t: 0 };
+    const answer = (k: 'rules' | 'branch' | 'bypass', dflt: unknown) => async (ms?: number) => {
+      calls[k].push(ms);
+      const list = opts[k] ?? [];
+      let v = list.length > 0 ? list.shift() : dflt;
+      if (typeof v === 'function') v = await (v as () => unknown)();
+      if (v instanceof Error) throw v;
+      return v as never;
+    };
+    let g!: FloorGate;
+    const seams: FloorGateSeams = {
+      readRulesBranches: answer('rules', rulesWith([LV])),
+      readBranch: answer('branch', branchWith([])),
+      readRulesetBypass: answer('bypass', 'never'),
+      now: () => clock.t,
+      sleep: async (ms) => { during.push({ readable: g.settingsReadable(), state: g.state() }); clock.t += ms + (opts.oversleepMs ?? 0); },
+      random: () => 0.5, // pause 600 ms
+      audit: (row) => { audits.push(row); },
+    };
+    g = new FloorGate({ repo: REPO, configFloor: () => 'local', watcherRepo: () => REPO }, seams);
+    return { g, calls, audits, during, clock };
+  }
+
+  it('one read times out once: it is read again inside what is left of the budget, the other two are not, and the floor is effective', async () => {
+    const { g, calls, audits } = seq({ rules: [transientErr()] });
+    await g.refresh();
+    expect(g.state()).toBe('effective');
+    expect(g.status().readErrors).toEqual({});
+    expect(calls.rules).toEqual([undefined, FLOOR_READ_BUDGET_MS - 600]);
+    expect(calls.branch).toEqual([undefined]);
+    expect(calls.bypass).toEqual([undefined]);
+    expect(audits.find((a) => a.event === 'floor-settings-reread')).toMatchObject({ reads: ['rules'], recovered: ['rules'], pauseMs: 600 });
+  });
+
+  it('all three time out once (13:32 shape): all three are read again together and the floor is effective', async () => {
+    const { g, calls, audits } = seq({ rules: [transientErr()], branch: [transientErr('unexpected EOF')], bypass: [transientErr()] });
+    await g.refresh();
+    expect(g.state()).toBe('effective');
+    expect([calls.rules.length, calls.branch.length, calls.bypass.length]).toEqual([2, 2, 2]);
+    expect(audits.find((a) => a.event === 'floor-settings-reread')).toMatchObject({ reads: ['rules', 'branch', 'bypass'], recovered: ['rules', 'branch', 'bypass'] });
+  });
+
+  it('a loss that persists is read exactly once more, then held as before with the reason', async () => {
+    const { g, calls, audits } = seq({ bypass: [transientErr(), transientErr()] });
+    await g.refresh();
+    expect(g.state()).toBe('settings-unreadable');
+    expect(g.status().readErrors).toEqual({ bypass: 'net/http: TLS handshake timeout' });
+    expect(calls.bypass).toHaveLength(2);
+    expect(audits.find((a) => a.event === 'floor-settings-reread')).toMatchObject({ reads: ['bypass'], recovered: [] });
+  });
+
+  it('a real policy change is never masked: an HTTP or malformed failure is read once only, and a re-read that shows a changed setting is taken as read', async () => {
+    const http = seq({ rules: [new Error('HTTP 403')], branch: [new Error('unparseable response')] });
+    await http.g.refresh();
+    expect(http.g.state()).toBe('settings-unreadable');
+    expect([http.calls.rules.length, http.calls.branch.length]).toEqual([1, 1]);
+    expect(http.audits.some((a) => a.event === 'floor-settings-reread')).toBe(false);
+    const changed = seq({ rules: [transientErr(), rulesWith([])] });
+    await changed.g.refresh();
+    expect(changed.g.state()).toBe('awaiting-edit-a');
+  });
+
+  it('the hold starts at the FIRST failed read: after an earlier green, a sibling still pending sees no vouched settings', async () => {
+    let releaseBranch!: () => void;
+    const branchGate = new Promise<void>((r) => { releaseBranch = r; });
+    const s = seq({
+      rules: [rulesWith([LV]), transientErr(), rulesWith([LV])], // refresh 1 ok; refresh 2 fails at once, then the re-read
+      branch: [branchWith([]), async () => { await branchGate; return branchWith([]); }], // refresh 2: still pending
+    });
+    await s.g.refresh();
+    expect(s.g.state()).toBe('effective');
+    const pending = s.g.refresh();
+    await new Promise((r) => setTimeout(r, 0)); // the rules failure is handled; branch is still waiting
+    const whileSiblingPending = { readable: s.g.settingsReadable(), state: s.g.state() };
+    releaseBranch();
+    await pending;
+    expect(whileSiblingPending).toEqual({ readable: false, state: 'settings-unreadable' });
+    expect(s.during).toEqual([{ readable: false, state: 'settings-unreadable' }]);
+    expect(s.g.state()).toBe('effective');
+    expect(s.g.settingsReadable()).toBe(true);
+  });
+
+  it('no re-read once the original 30 s budget is spent: held as today, and the skip is recorded', async () => {
+    const s = seq({ rules: [async () => { s.clock.t = 28_000; return transientErr(); }] });
+    await s.g.refresh();
+    expect(s.g.state()).toBe('settings-unreadable');
+    expect(s.calls.rules).toEqual([undefined]);
+    expect(s.audits.find((a) => a.event === 'floor-settings-reread-skipped')).toMatchObject({ reads: ['rules'] });
+  });
+
+  it('an overslept pause is measured: under 2 s left after the ACTUAL pause means no re-read', async () => {
+    const s = seq({ rules: [async () => { s.clock.t = 26_000; return transientErr(); }], oversleepMs: 2_000 });
+    await s.g.refresh();
+    expect(s.g.state()).toBe('settings-unreadable');
+    expect(s.calls.rules).toEqual([undefined]);
+    expect(s.audits.find((a) => a.event === 'floor-settings-reread-skipped')).toMatchObject({ reads: ['rules'], budgetLeftMs: 30_000 - 26_000 - 2_600 });
+  });
+
+  it('a re-read that answers after the budget is not taken: held, with the reason', async () => {
+    const s = seq({ rules: [transientErr(), async () => { s.clock.t = 31_000; return rulesWith([LV]); }] });
+    await s.g.refresh();
+    expect(s.g.state()).toBe('settings-unreadable');
+    expect(s.g.status().readErrors).toEqual({ rules: 'answered after the 30 s settings read budget' });
+    expect(s.audits.find((a) => a.event === 'floor-settings-reread')).toMatchObject({ reads: ['rules'], late: true, recovered: [] });
   });
 });
