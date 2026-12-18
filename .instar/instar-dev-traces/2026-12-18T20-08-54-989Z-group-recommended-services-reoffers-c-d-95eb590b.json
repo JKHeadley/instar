@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "group-recommended-services-reoffers-c-d",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-18T20:08:54.989Z",
+  "artifactPath": "upgrades/side-effects/group-recommended-services-reoffers-c-d.md",
+  "artifactSha256": "9c0899ae13e580612ad9faf64a319e0067c2547276c663bb545b1bba2a758a20",
+  "specPath": "docs/specs/recommended-services.md",
+  "coveredFiles": [
+    "src/core/BackupManager.ts",
+    "src/core/restoreMarker.ts",
+    "src/data/awareness/recommended-services-reoffers.md",
+    "src/data/feature-ladders.json",
+    "src/recommended/reoffers.ts",
+    "src/server/CapabilityIndex.ts",
+    "src/server/recommendedServiceRoutes.ts",
+    "src/server/routes.ts",
+    "tests/e2e/recommended-services-alive.test.ts",
+    "tests/integration/recommended-services-reoffers.test.ts",
+    "tests/unit/recommended-services-reoffers.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "One-member replacement of #3536: recommended-services re-offer slices C (restore marker) and D (repeated tunnel outage) under docs/specs/recommended-services.md rollout step 4, dark behind recommendedServices.reoffers.enabled. Original work by Instar Agent (echo), 20-23 Nov (29596511, 7e0781e9, a4fb65c8, 32b05afd), with Gap Fixes' repair, and Ladder Operations' guard of the tunnel lifecycle listener in routes.ts after #4752's full run. Independent non-author reviews: Increasing Throughput on the member and Jobs and Projects on the composition. Screened and issued on main 84427c17. Written on the Mini for the ODC session.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

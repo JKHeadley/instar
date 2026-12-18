@@ -1,0 +1,136 @@
+{
+  "ts": "2026-12-18T20:09:18.610Z",
+  "slug": "group-recommended-services-reoffers-c-d",
+  "headCommit": "84427c1740f374a122eb9e68bb434b9f14a61cc7",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 8,
+  "loc": 215,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/BackupManager.ts",
+      "src/core/restoreMarker.ts",
+      "src/data/awareness/recommended-services-reoffers.md",
+      "src/data/feature-ladders.json",
+      "src/recommended/reoffers.ts",
+      "src/server/CapabilityIndex.ts",
+      "src/server/recommendedServiceRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 204,
+    "deletedLines": 11
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One-member replacement of #3536: recommended-services re-offer slices C (restore marker) and D (repeated tunnel outage) under docs/specs/recommended-services.md rollout step 4, dark behind recommendedServices.reoffers.enabled. Original work by Instar Agent (echo), 20-23 Nov (29596511, 7e0781e9, a4fb65c8, 32b05afd), with Gap Fixes' repair, and Ladder Operations' guard of the tunnel lifecycle listener in routes.ts after #4752's full run. Independent non-author reviews: Increasing Throughput on the member and Jobs and Projects on the composition. Screened and issued on main 84427c17. Written on the Mini for the ODC session.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-18T20-08-54-989Z-group-recommended-services-reoffers-c-d-95eb590b.json",
+      "hash": "d7e1ba96d0287f192841ac6ecd38de285342105e",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-recommended-services-reoffers-c-d.md",
+      "hash": "22f885bc95c5fa2b53be5edd904d5b1b3760bb68",
+      "stagedHash": "22f885bc95c5fa2b53be5edd904d5b1b3760bb68"
+    },
+    "spec": {
+      "path": "docs/specs/recommended-services.md",
+      "hash": "d61e51268ee0fe5672a6bcdd3b9edc11b3b6dedf",
+      "stagedHash": "d61e51268ee0fe5672a6bcdd3b9edc11b3b6dedf",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/recommended-services-convergence.md",
+        "stagedHash": "7ce1caa5e7f019b43091f15ddb4aa92c2a8881e8"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 181
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 591
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 290
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/BackupManager.ts",
+        "added": 9,
+        "deleted": 0,
+        "baseBlob": "5fa13a09e31f3f90a48dbfde935fd401c5e4f25a",
+        "stagedBlob": "8750ad0c6d1e7a50c9381e9f0d679d166916ab0d"
+      },
+      {
+        "path": "src/core/restoreMarker.ts",
+        "added": 42,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "821799ad887c28d93fbc5be70a66ae55afcb5ce6"
+      },
+      {
+        "path": "src/data/awareness/recommended-services-reoffers.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "eff69a2c90ddedaa8264561e45280295b031ff5d",
+        "stagedBlob": "9fb957bb44d08a8be59f20e521347e3a14c03021"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "98b8f3309793e0ce254157ab954b6c22aa0353e1",
+        "stagedBlob": "6ccb705641512849c504a067427d7d11ee67d4ec"
+      },
+      {
+        "path": "src/recommended/reoffers.ts",
+        "added": 72,
+        "deleted": 4,
+        "baseBlob": "e4ac087e6cf5315bc92bea6012aea4dc9644d17d",
+        "stagedBlob": "8afa75b57f73affe5a6228551bec364c04b8982b"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "eb7c3d10ea607e72f3adc5dea7727f2cfa93245d",
+        "stagedBlob": "b3ae14885b050e225cad3dc0fbe8b8c397127b3e"
+      },
+      {
+        "path": "src/server/recommendedServiceRoutes.ts",
+        "added": 72,
+        "deleted": 4,
+        "baseBlob": "de5572d8dc605004ba7d801c9f6c304c889ad05f",
+        "stagedBlob": "c101fc5d15f92f57c7c9ff7b150db49fdefc52ec"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "83200b4f138267d62768d10f3f80b06414c91ed1",
+        "stagedBlob": "dec91b50ba9edbdaf5d234cfb1c3f5d847808ef0"
+      }
+    ]
+  }
+}

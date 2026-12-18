@@ -490,7 +490,7 @@ import { pickPrimaryLanIp } from '../core/MeshUrlAdvertiser.js';
 import { registerStoredTranscriptionKey, registerLocalTranscriptionEnabled, registerVoiceUnreadableListener, localTranscriptionEnabledFromConfig, describeVoiceTranscription, configuredVoiceProvider, VOICE_TRANSCRIPTION_SECRET } from '../core/VoiceTranscription.js';
 import { detectDoorPath, proveDoorSignedIn } from '../install/doors.js';
 import { withDoor, withoutDoor } from '../recommended/aiDoors.js';
-import { findUnresolvedSecrets } from '../recommended/reoffers.js';
+import { findUnresolvedSecrets, outageCounter } from '../recommended/reoffers.js';
 import { probeTelegram, readTelegramEntry } from '../recommended/telegramSetup.js';
 import { namedTunnelBlock, realCloudflareApi, restoredTunnelBlock, tunnelSettingsFrom, withoutToken, type TunnelSettings } from '../recommended/cloudflareDomain.js';
 import {
@@ -20052,6 +20052,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     existingAgentsEnabled: () => !!ctx.config.recommendedServices?.offers?.existingAgents,
     reoffersEnabled: () => !!ctx.config.recommendedServices?.reoffers?.enabled,
     unresolvedSecrets: () => findUnresolvedSecrets(ctx.config),
+    // Unknown self id counts every machine, so the answer leans to "a copy exists" and no re-offer goes out.
+    otherMachineCount: () => { const all = ctx.listPoolMachines?.() ?? []; return ctx.meshSelfId ? all.filter((m) => m.machineId !== ctx.meshSelfId).length : all.length; },
     sendOfferList: async (text, buttons) => {
       const topicId = ctx.telegram?.getLifelineTopicId?.();
       if (!ctx.telegram || topicId === undefined) return null;
@@ -20222,6 +20224,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   ctx.recommendedServicesRecheck = (service) => recommendedHandle.requestRecheck(service);
   // Real-problem source `voice-unreadable` (recommended-services.md, rollout step 4): records nothing while re-offers are off.
   registerVoiceUnreadableListener((evidenceRef) => recommendedHandle.recordProblem('voice-unreadable', evidenceRef));
+  // Real-problem source `address-repeatedly-down`: each outage the tunnel's own self-heal gave up on.
+  // One outage counts once: the tunnel's own 15-minute retry loop after giving up is not a new outage.
+  if (typeof ctx.tunnel?.on === 'function') ctx.tunnel.on('lifecycle', outageCounter(() => recommendedHandle.recordAddressOutage()));
   // docs/specs/backup-email-sending.md: a one-off whose email did not go reaches the session's own topic.
   ctx.emailTopicSend = async (topicId, text) => {
     if (!ctx.telegram) throw new Error('no Telegram');

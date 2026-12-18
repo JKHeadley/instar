@@ -7,17 +7,19 @@ parent-principle: "The User Experience Is the Product — Reachability, Responsi
 eli16-overview: "recommended-services.eli16.md"
 status: "draft"
 lessons-engaged: "Migration Parity; Mobile-Complete Operator Actions; Context Before Consent; Verify the State, Not Its Symbol; a dark guard is worse than no guard; a send result is not a delivery; a kill switch needs an owner and a re-arm date"
-approved: true
-approved-by: "operator, Telegram topic 135786, 2026-11-03 19:52 PST: 'I'm saying yes to everything you're recommending and approved you to move forward here'"
-review-convergence: "2026-11-04T03:54:04.789Z"
-review-iterations: 6
-review-completed-at: "2026-11-04T03:54:04.789Z"
+review-convergence: "2026-12-18T18:09:04.961Z"
+review-iterations: 7
+review-completed-at: "2026-12-18T18:09:04.961Z"
 review-report: "docs/specs/reports/recommended-services-convergence.md"
+related-work-review-sha256: 5f3ade73221a00b1a11a10271aef78e7d4496b41f6663ebdb96b3bb8b1a59160
 cross-model-review: "codex-cli:gpt-6-astra"
 single-run-completable: true
 frontloaded-decisions: 12
 cheap-to-change-tags: 0
 contested-then-cleared: 3
+approved: true
+approved-by: "Echo (Gap Fixes, authoring agent), 2026-12-18 10:09 PST: approves this exact revision after reading the round 7 report. Basis: independent CONCUR by Jobs and Projects on body 5f3ade73 and registry entry 3f72a34b; related-work digest 5f3ade73 validated by the shipped preflight and writer; conformance read twice (r3 18 flags, final r5 22 flags, signal-only, none blocking per the reviewer); partial sources disclosed; private anchors verified by the reviewer. Not an operator approval; the November operator approval is not reused."
+approved-date: "2026-12-18"
 ---
 
 # Recommended outside services
@@ -49,6 +51,235 @@ The Consent & Discovery Framework (`FeatureRegistry`, `FeatureDefinitions`, `Dis
 - **Config binding doesn't fit.** `cloudflare-tunnel` and `git-backup` are `defaultOn`, so bootstrap marks them `enabled` and they would never be offered. A quick tunnel counts as Cloudflare. Bitwarden and a second subscription have no boolean key.
 - **Choices don't travel.** `discovery.db` is a local SQLite file outside the coherence registry and outside backup `includeFiles`.
 - **Nothing real triggers an offer.** The session-start hook posts `problemCategories: []`, and the installer and wizard never use the framework.
+
+## Related work
+
+```related-work-json
+{
+  "observedAt": "2026-12-18T18:00:10Z",
+  "paths": [
+    "src/recommended/reoffers.ts",
+    "src/server/recommendedServiceRoutes.ts",
+    "src/server/routes.ts",
+    "src/core/BackupManager.ts",
+    "src/core/restoreMarker.ts",
+    "src/tunnel/TunnelManager.ts",
+    "docs/specs/recommended-services.md",
+    "upgrades/side-effects/recommended-services-reoffers.md",
+    "upgrades/next/recommended-services-reoffers-address-repeatedly-down.md"
+  ],
+  "keywords": [
+    "recommended-services",
+    "reoffer",
+    "re-offer",
+    "restore marker",
+    "restoreMarker",
+    "address-repeatedly-down",
+    "state-loss-risk",
+    "Tailscale",
+    "tunnel exhausted",
+    "BackupManager"
+  ],
+  "semanticScope": "Rollout step 4 slices C (a restore with no off-machine copy re-offers GitHub backup) and D (repeated address outages re-offer Tailscale, then Cloudflare), including the #3536 repair that counts one outage per real outage after an observed up state.",
+  "mergedLookbackHours": 336,
+  "sources": {
+    "open-projects": {
+      "coverage": "checked",
+      "evidence": "GET /projects on the agent server at 17:53Z: 35 projects; 7 matched a keyword; each read by title and purpose. Meaning-based recall over stored knowledge at 18:00Z (three queries) found no related work.",
+      "locator": "evidence:handoffs/ladder-operations/3536-related-work-private-20261218.md",
+      "matches": [
+        {
+          "ref": "project:easy-setup-new-people",
+          "decision": "set-aside",
+          "reason": "First-run guided walkthrough of the recommended options; this change only asks again after a no on a real problem, through the same ledger."
+        },
+        {
+          "ref": "project:no-data-loss-on-machine-death",
+          "decision": "set-aside",
+          "reason": "Builds off-machine copies and restore tests; slice C only re-offers GitHub backup after a restore with no copy, and adds no copy mechanism."
+        },
+        {
+          "ref": "project:takeover-ready-pool",
+          "decision": "set-aside",
+          "reason": "Keyword match only (backup/restore); lease and takeover work with no re-offer or tunnel-lifecycle surface."
+        },
+        {
+          "ref": "project:machine-stewardship",
+          "decision": "set-aside",
+          "reason": "Keyword match only (backup); load and disk work, no shared surface."
+        },
+        {
+          "ref": "project:rebuild-machine-one-step",
+          "decision": "set-aside",
+          "reason": "Keyword match only (restore); its rebuild path is not BackupManager.restoreSnapshot, so it writes no marker."
+        },
+        {
+          "ref": "project:voice-agent",
+          "decision": "set-aside",
+          "reason": "Keyword match only; no re-offer, restore or tunnel surface."
+        },
+        {
+          "ref": "project:isolate-pr-test-workers",
+          "decision": "set-aside",
+          "reason": "Archived; keyword match only."
+        }
+      ],
+      "matchCount": 7
+    },
+    "open-specs": {
+      "coverage": "checked",
+      "evidence": "git grep over docs/specs on main 35bcb73b for restore-marker, address-repeatedly-down, state-loss-risk, recordAddressOutage and reoffers; the tunnel-exhaustion and machine-death specs read for overlap.",
+      "locator": "repo:docs/specs",
+      "matches": [
+        {
+          "ref": "repo:docs/specs/recommended-services.md",
+          "decision": "extend",
+          "reason": "The governing spec; step 4 now names the up-state outage rule and the marker-clear limits."
+        },
+        {
+          "ref": "repo:docs/specs/recommended-services-reoffers.eli16.md",
+          "decision": "extend",
+          "reason": "Plain-English companion for the re-offer slices, carried by the PR."
+        },
+        {
+          "ref": "repo:docs/specs/recommended-services.eli16.md",
+          "decision": "reuse",
+          "reason": "Parent overview, already modified by this PR against main; reuse the existing PR overview unchanged."
+        },
+        {
+          "ref": "repo:docs/specs/tunnel-retry-exhaustion-notify.md",
+          "decision": "set-aside",
+          "reason": "Startup final-retry notice in commands/server.ts; a separate path from the C/D observed-up lifecycle counter, and its spec establishes no shared listener."
+        },
+        {
+          "ref": "repo:docs/specs/no-data-loss-on-machine-death.md",
+          "decision": "set-aside",
+          "reason": "Copies and restore tests; slice C reads only a restore marker and asks again, no duplicated mechanism."
+        }
+      ],
+      "matchCount": 5
+    },
+    "open-prs": {
+      "coverage": "partial",
+      "limit": "GitHub title/body keyword search over open PRs, plus the changed-file lists of the four nearest PRs; open PRs were not all scanned by path.",
+      "evidence": "Open-PR keyword search with the ten keywords at 17:52Z; files read for #3536, #3540, #3558 and #3615.",
+      "locator": "https://github.com/JKHeadley/instar/pulls",
+      "matches": [
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/3536",
+          "decision": "reuse",
+          "reason": "The held original: its trees are carried by the one-member group replacement; it stays open and is not requeued or closed here."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/3540",
+          "decision": "set-aside",
+          "reason": "Slice E, stacked on #3536's branch, edits the same re-offer files and release note; it needs its own rebase after this lands and is not duplicated here."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/3558",
+          "decision": "set-aside",
+          "reason": "Re-offer judge, stacked on slice E. Shared path: its 66801682..7fe45cd2 increment adds pendingBlock to nextReoffer in src/recommended/reoffers.ts, which changes how C/D reservations resume; reconcile on its later rebase."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/3615",
+          "decision": "set-aside",
+          "reason": "Keyword match only; touches none of the listed paths."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/3649",
+          "decision": "set-aside",
+          "reason": "Keyword match only (re-offer wording); Secret Drop work."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/4118",
+          "decision": "set-aside",
+          "reason": "Keyword match only; account swap continuity."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/3263",
+          "decision": "set-aside",
+          "reason": "Keyword match only; message logging."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/3609",
+          "decision": "set-aside",
+          "reason": "Keyword match only; conversation list scanning."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/3141",
+          "decision": "set-aside",
+          "reason": "Keyword match only (restore); Local Verify run adoption."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/3428",
+          "decision": "set-aside",
+          "reason": "Keyword match only (Tailscale); local link from WSL."
+        }
+      ],
+      "matchCount": 10
+    },
+    "recently-merged-prs": {
+      "coverage": "partial",
+      "limit": "Title/body keyword search of PRs landed since 2026-12-04; only the tunnel and re-offer hits were opened file by file, and the other keyword-only hits are listed in the private evidence.",
+      "evidence": "Landed-PR keyword search (since 2026-12-04, six keywords) at 17:53Z, rechecked against main 339ebaaf at 17:55Z; #4251, #4268 and #4653 read; TunnelManager on main 35bcb73b read for its transitions.",
+      "locator": "evidence:handoffs/ladder-operations/3536-related-work-private-20261218.md",
+      "matches": [
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/4251",
+          "decision": "reuse",
+          "reason": "Describes the connector-exit behavior reused here (active to retrying, relay-active to exhausted); the code landed through #4268. The counter treats both as seen up, so one connector-exit outage counts once."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/4268",
+          "decision": "reuse",
+          "reason": "Carrier of the TunnelManager changes, including #4251's connector-exit transitions, checked on main; the outage counter composes with them."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/4653",
+          "decision": "set-aside",
+          "reason": "Group record whose body mentions re-offering; touches no tunnel or re-offer file."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/4481",
+          "decision": "set-aside",
+          "reason": "Landed after the first search and moved main to 339ebaaf; a husky config read, touches none of the listed paths."
+        },
+        {
+          "restrictedDispositionRef": "evidence:handoffs/ladder-operations/3536-related-work-private-20261218.md#r2-landed-keyword-only"
+        }
+      ],
+      "matchCount": 5
+    },
+    "project-registry": {
+      "coverage": "partial",
+      "limit": "Keyword scan of all 3131 initiative records by title and status; private feedback records are summarised only in the private evidence.",
+      "evidence": "GET /initiatives on the agent server at 17:53Z; matches read by title.",
+      "locator": "evidence:handoffs/ladder-operations/3536-related-work-private-20261218.md",
+      "matches": [
+        {
+          "ref": "initiative:recommended-services",
+          "decision": "reuse",
+          "reason": "The active initiative this change belongs to (rollout step 4)."
+        },
+        {
+          "ref": "initiative:tunnel-retry-exhaustion-notify",
+          "decision": "set-aside",
+          "reason": "Startup final-retry notice in commands/server.ts; a separate path from the C/D observed-up lifecycle counter, and its spec establishes no shared listener."
+        },
+        {
+          "ref": "initiative:easy-setup-new-people-2",
+          "decision": "set-aside",
+          "reason": "Guided walkthrough of first offers, not re-offers."
+        },
+        {
+          "restrictedDispositionRef": "evidence:handoffs/ladder-operations/3536-related-work-private-20261218.md#r2-registry-private"
+        }
+      ],
+      "matchCount": 4
+    }
+  }
+}
+```
 
 ## The catalog
 
@@ -218,12 +449,12 @@ An event re-offers a service only when its choice is `no` or `offered`. A re-off
 | Decision point | Class | Justification |
 |---|---|---|
 | May a declined service be offered again for a change or cool-off? | judgment-candidate | Competing signals: the saved reason, what changed, how it is being used. Floor: the code limits in Re-offering. Arbiter: `reofferJudge`. Action space: `offer` or `hold`. Conservative default: `hold`. Fallback ends at the deterministic rung of real-problem events only |
-| May a declined service be offered again for a real problem? | invariant | Numeric thresholds and the ladder |
-| Did a real issue occur? | invariant | Numeric thresholds over named sources. It only permits an offer |
-| Which service does an event offer? | invariant | Fixed order in the table |
-| Is a yes valid? | invariant | Authority check: token plus operator proof, or the owner-only button for address services until first proof |
-| Is a service in use, or has setup succeeded? | invariant | `verify` result. Unmeasurable means not proven |
-| Is a service available? | invariant | Deterministic: recipe proven and obtainable |
+| May a declined service be offered again for a real problem? | invariant | Numeric thresholds and the ladder. basis: enumerable-domain; evidence: the problem kinds are a closed list in `src/recommended/reoffers.ts`, each with one named threshold (for example three address outages in 24 h); the open-ended cases go to the judge row above |
+| Did a real issue occur? | invariant | Numeric thresholds over named sources. It only permits an offer. basis: enumerable-domain; evidence: each problem is a recorded event from one named source (voice-unreadable, secret-lost, state-loss-risk, address-repeatedly-down), never inferred from text |
+| Which service does an event offer? | invariant | Fixed order in the table. basis: enumerable-domain; evidence: the fixed problem-to-service table, with one named alternate (Tailscale, then Cloudflare) |
+| Is a yes valid? | invariant | Authority check: token plus operator proof, or the owner-only button for address services until first proof. basis: irreversible-consequence; evidence: a yes starts setup with the owner's accounts and secrets, so only the verified owner's proof may grant it |
+| Is a service in use, or has setup succeeded? | invariant | `verify` result. Unmeasurable means not proven. basis: external-constraint; evidence: the recipe's `verify` call against the real service is the only source; no local guess may stand in for it |
+| Is a service available? | invariant | Deterministic: recipe proven and obtainable. basis: enumerable-domain; evidence: the catalog rows in `src/recommended/catalog.ts` whose recipe is live-proven |
 
 ## Frontloaded Decisions
 
@@ -279,7 +510,7 @@ Re-offers are suggestions, not attention raises. Detecting components keep their
 1. The ACT-115 owner-check fix and its migration check. Store, replication, routes, sticky rules, evaluator exclusions, and legacy decline import. Offers check a per-owner migration-complete flag before reserving anything. No offers yet. Also two prerequisites: move the door steps and the Tailscale operator step out of the CLI, and add a delivered-first-result trigger, since `install-experience.md` section 8 has no such event in code.
 2. Catalog, gap stubs, commitments, dashboard. All services unavailable. Four stubs cover the five gap rows, because an off-machine copy closes both `github-state-backup` and `bitwarden` on a single machine.
 3. Recipes one at a time, each with live proof. Offers go live for new agents with what's proven. `offers.enabled` defaults to false until this step passes on a test agent, then the development agent, then the fleet. Existing agents stay out until step 5, through the migration flag. Before any offer reads the step 1 prerequisites, this step settles four things the review of that groundwork left open. **What counts as a result:** the marker takes the first ordinary reply a platform accepted, which can be a short acknowledgement or a job's status post, so the trigger moves to an explicit result signal, tied to the first tasks where they exist. **The holder's view:** a reply a standby forwards through the origin path never reaches the holder's reply route, and a note through the legacy relay loses its markers, so the holder needs a reliable reading. **Other carriers:** WhatsApp returns no message id and no client reports displaying a reply, so those agents get no first list until each carrier can prove delivery. **Replication:** both values are per machine, which fits none of the allowed machine-local reasons, so they move into the replicated ledger or get an explicit operator decision.
-4. Event sources. `reofferJudge` in shadow, and live once its bench and shadow criteria pass. Slice A shipped the deterministic real-problem core and the `voice-unreadable` source, dark behind `recommendedServices.reoffers.enabled` (`src/recommended/reoffers.ts`, `docs/specs/recommended-services-reoffers.eli16.md`). Slice B added the `secret-lost` boot check (a `{ "secret": true }` placeholder that survives the merge with the encrypted store, checked once per server start; the restore marker from the CLI joins with `state-loss-risk`). The other three sources and `reofferJudge` follow.
+4. Event sources. `reofferJudge` in shadow, and live once its bench and shadow criteria pass. Slice A shipped the deterministic real-problem core and the `voice-unreadable` source, dark behind `recommendedServices.reoffers.enabled` (`src/recommended/reoffers.ts`, `docs/specs/recommended-services-reoffers.eli16.md`). Slice B added the `secret-lost` boot check (a `{ "secret": true }` placeholder that survives the merge with the encrypted store, checked once per server start; the restore marker joins with `state-loss-risk`). Slice C added `state-loss-risk`: `BackupManager.restoreSnapshot` (CLI and route) attempts to write `state/restore-marker.json` after the copy; once a ledger and owner are available, the first eligible check per start tries to clear a readable marker even with the switch off (a retained marker can be seen on a later start), and with the switch on records the problem when the marker is fresh, no GitHub backup is verified and no other machine holds a copy. Slice D added `address-repeatedly-down`: the first give-up after an observed up state, reset on idle, is counted per machine in `state/recommended-service-setup/address-outages.json`; three within 24 h is one problem, re-offering Tailscale, or Cloudflare once Tailscale is a yes or this kind already re-offered it. The Tailscale health probe is not built. The other source and `reofferJudge` follow.
 5. Existing-agent first lists.
 6. Drills.
 
@@ -292,6 +523,7 @@ Re-offers are suggestions, not attention raises. Detecting components keep their
 - **fleet:** new agents after dev-agent graduation, with replication available on any multi-machine agent. Existing agents follow in rollout step 5.
 - **graduation criterion:** two weeks on the development agent with no offer sent against a no outside the floor, every yes reaching `verified` or an honest stated blocker, and no setup message asking the person for anything but a decision or a credential.
 - **dark-window:** `offers.enabled` stays false for at most 30 days after step 1 ships, and an attention item raises it for review at day 30.
+- **ladder:** recommendedServices.reoffers
 
 ## Left behind
 
