@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "group-lifeline-adoption-test-binds-port-zero",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T12:18:44.275Z",
+  "artifactPath": "upgrades/side-effects/group-lifeline-adoption-test-binds-port-zero.md",
+  "artifactSha256": "e84e6b7808595eb63df4bb7e62e71a6a305e9e97f8caeaba47dcf3cafc702c00",
+  "coveredFiles": [
+    "tests/e2e/lifeline-keep-server-adoption.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The lifeline adoption e2e test binds its loopback /health server to port 0 and reads the bound port back, instead of reserving a port, closing it and binding it later; every assertion is unchanged.",
+  "eli16Path": "upgrades/side-effects/lifeline-adoption-test-binds-port-zero.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/lifeline-adoption-test-binds-port-zero.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
