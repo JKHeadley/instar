@@ -72,9 +72,14 @@ describe('ChromeCdpReloginBrowser real process', () => {
     const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'relogin-chrome-profile-'));
     dirs.push(profile);
     const browser = new ChromeCdpReloginBrowser({ userDataDir: profile, headless: true, launchTimeoutMs: 30_000, extraChromeArgs: TEST_CHROME_ARGS });
-    await browser.open('data:text/html,<title>x</title>');
-    await expect(browser.warmUpPlain('https://example.com/', 5_000)).rejects.toThrow('relogin-browser-still-open');
-    await browser.close();
+    // close() in finally: a launch that times out has already spawned Chrome, and without it that
+    // Chrome outlives this file and its browser lane (#3861 run, 18 Dec: reaped 19 min later).
+    try {
+      await browser.open('data:text/html,<title>x</title>');
+      await expect(browser.warmUpPlain('https://example.com/', 5_000)).rejects.toThrow('relogin-browser-still-open');
+    } finally {
+      await browser.close();
+    }
     await expect(browser.warmUpPlain('http://example.com/', 5_000)).rejects.toThrow('relogin-warm-up-url-refused');
     SafeFsExecutor.safeRmSync(path.join(profile, 'DevToolsActivePort'), { force: true, operation: 'chrome-cdp-relogin-browser.test warm-up port cleanup' }); // left by the automated open above
     const started = Date.now();

@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "slug": "group-chrome-warmup-test-close",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T02:44:52.229Z",
+  "artifactPath": "upgrades/side-effects/group-chrome-warmup-test-close.md",
+  "artifactSha256": "b68746129e277dadf1ac90f5672c6bab6ff8671a53c00c441bae474638ade5dd",
+  "coveredFiles": [
+    "tests/integration/chrome-cdp-relogin-browser.test.ts",
+    "tests/unit/chrome-cdp-relogin-failed-launch-close.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Small and reversible: test files only, plus the release note and side-effects records; no shipped behavior changes.",
+  "eli16Path": "upgrades/side-effects/chrome-warmup-test-close.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/chrome-warmup-test-close.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
