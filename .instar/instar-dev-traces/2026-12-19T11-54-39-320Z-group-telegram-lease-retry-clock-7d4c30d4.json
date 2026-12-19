@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "group-telegram-lease-retry-clock",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T11:54:39.320Z",
+  "artifactPath": "upgrades/side-effects/group-telegram-lease-retry-clock.md",
+  "artifactSha256": "0b68b9c8c133fa8d3c812ca3ad8c30a9f7b939f8ca937e023bb056fc93eb6cf7",
+  "coveredFiles": [
+    "tests/unit/telegram-origin/lease-freshness-lapse.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two Telegram recovery tests check the exact moment a held message becomes eligible for another attempt without waiting for real time to pass.",
+  "eli16Path": "upgrades/side-effects/telegram-lease-retry-clock.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/telegram-lease-retry-clock.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
