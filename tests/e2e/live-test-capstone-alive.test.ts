@@ -21,7 +21,6 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import net from 'node:net';
 import { AgentServer, type LiveTestRunnerWiring } from '../../src/server/AgentServer.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { LiveTestArtifactStore } from '../../src/core/LiveTestArtifactStore.js';
@@ -36,17 +35,6 @@ function createMockSessionManager() {
   return { listRunningSessions: () => [], getSession: () => null };
 }
 
-/** Reserve a free TCP port so listen(port) and the route's loopback fetch agree. */
-function getFreePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.once('error', reject);
-    srv.listen(0, () => {
-      const port = (srv.address() as net.AddressInfo).port;
-      srv.close(() => resolve(port));
-    });
-  });
-}
 
 function baseConfig(stateDir: string, projectDir: string, port: number): InstarConfig {
   return {
@@ -102,28 +90,32 @@ describe('Live-User-Channel Proof capstone runner — E2E (feature is alive)', (
 
     // ENABLED: a real AgentServer via the production factory, with the wiring (the
     // seat-move + driver are injected deterministically, so no live pool/network).
-    const enabledPort = await getFreePort();
+    // Each server binds port 0 and reports the port it holds (boundPort). The route's loopback
+    // placement fetch never runs here (driverForRequest is injected) and every request goes through
+    // supertest, so nothing needs a port chosen in advance; reserving one and closing it let another
+    // process take it before listen.
     const enabledStateDir = mkStateDir(tmpDir, 'enabled');
     const wiring = buildWiring(enabledStateDir, 'mini-001');
     enabledStore = wiring.store;
     enabledServer = new AgentServer({
-      config: baseConfig(enabledStateDir, tmpDir, enabledPort),
+      config: baseConfig(enabledStateDir, tmpDir, 0),
       sessionManager: createMockSessionManager() as never,
       state: new StateManager(enabledStateDir),
       liveTestRunnerCtx: wiring,
     });
     await enabledServer.start();
+    expect(enabledServer.boundPort).toBeGreaterThan(0);
     enabledApp = enabledServer.getApp();
 
     // DARK: no liveTestRunnerCtx → strict 503 no-op.
-    const darkPort = await getFreePort();
     const darkStateDir = mkStateDir(tmpDir, 'dark');
     darkServer = new AgentServer({
-      config: baseConfig(darkStateDir, tmpDir, darkPort),
+      config: baseConfig(darkStateDir, tmpDir, 0),
       sessionManager: createMockSessionManager() as never,
       state: new StateManager(darkStateDir),
     });
     await darkServer.start();
+    expect(darkServer.boundPort).toBeGreaterThan(0);
     darkApp = darkServer.getApp();
   });
 
