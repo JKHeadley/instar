@@ -1,0 +1,136 @@
+{
+  "ts": "2026-12-19T14:02:50.013Z",
+  "slug": "group-local-verify-short-run-tests-docs",
+  "headCommit": "ec20b11a63567f9e8085e3e7a7dce695beb58da0",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 354,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/awareness/local-verify-short-run-tests-docs.md",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/localVerifyWiring.ts",
+      "src/localVerify/orchestrator.ts",
+      "src/localVerify/record.ts",
+      "src/localVerify/shortRun.ts"
+    ],
+    "addedLines": 341,
+    "deletedLines": 13
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Pull requests made only of tests and documents get a shorter test run, and main is still tested in full after they land.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-19T14-02-25-410Z-group-local-verify-short-run-tests-docs-d63c28d6.json",
+      "hash": "0098befaa2ecf41a0184ab2ba19c5f4541583d6b",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/local-verify-short-run-tests-docs.md",
+      "hash": "56fa6883af1fafc0cb43e6bf5e3efea5fa3313e4",
+      "stagedHash": "56fa6883af1fafc0cb43e6bf5e3efea5fa3313e4"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 63
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 893
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 146
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 121
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 53
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 461
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 65
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 283
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 673
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 36
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 244
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/awareness/local-verify-short-run-tests-docs.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "4ba1dd7cba4603a437d4b8991e72ddcc9d197d60"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 23,
+        "deleted": 2,
+        "baseBlob": "56b7c41ef183dd364dd305b622c4b557a6619171",
+        "stagedBlob": "3834e212e1bc4748d6f9baab10fb1a63c7d9a715"
+      },
+      {
+        "path": "src/localVerify/localVerifyWiring.ts",
+        "added": 11,
+        "deleted": 1,
+        "baseBlob": "0da949124612bf2abb88956d4b3b7e7fded3458f",
+        "stagedBlob": "88e59ecf7cbdb1192634402dbe0b34219bfebec1"
+      },
+      {
+        "path": "src/localVerify/orchestrator.ts",
+        "added": 53,
+        "deleted": 10,
+        "baseBlob": "4f2b857b5c4a6a59e17ba83e2d578343eed3a0a7",
+        "stagedBlob": "528102e60324d4e002609bedbd13e2abdf46b080"
+      },
+      {
+        "path": "src/localVerify/record.ts",
+        "added": 18,
+        "deleted": 0,
+        "baseBlob": "b49c7390c90ea29d16630bf7a1d52aecc21ef357",
+        "stagedBlob": "2c793af17d42c64f9dc3f5241bae4e6ad28ed73d"
+      },
+      {
+        "path": "src/localVerify/shortRun.ts",
+        "added": 232,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "abb216e539ee46f3b7c6e4145f9ca2a9f8e5602d"
+      }
+    ]
+  }
+}

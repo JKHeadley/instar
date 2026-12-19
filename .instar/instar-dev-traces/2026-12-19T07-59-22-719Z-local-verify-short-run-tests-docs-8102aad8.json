@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "slug": "local-verify-short-run-tests-docs",
+  "sessionId": "33f8bebc-5ed7-4e92-bee7-22a316cd0486",
+  "timestamp": "2026-12-19T07:59:22.719Z",
+  "artifactPath": "upgrades/side-effects/local-verify-short-run-tests-docs.md",
+  "artifactSha256": "0fb31892686729d91e961685d77b3da4645a5fb26f39112cb31bae7ccb4c096d",
+  "coveredFiles": [
+    "upgrades/side-effects/group-local-verify-short-run-tests-docs.md",
+    "upgrades/side-effects/local-verify-short-run-tests-docs.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Record-only follow-up: adds the non-author review verdict, the Mini screen result and the rollout condition to the change's side-effects records; no code changes.",
+  "eli16Path": "upgrades/side-effects/local-verify-short-run-tests-docs.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/local-verify-short-run-tests-docs.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

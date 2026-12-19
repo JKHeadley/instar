@@ -350,3 +350,36 @@ describe('validateRecord — the borrowed field (spec local-verify-borrowed-slic
     expect(errs(good, { kind: 'main', pr: 0, baseSha: H })).toEqual(['borrowed']);
   });
 });
+
+describe('validateRecord — the shortRun field (src/localVerify/shortRun.ts)', () => {
+  const good = { files: { unit: 3, integration: 1, e2e: 1 } };
+  const errs = (shortRun: unknown, over: Partial<LocalVerifyRecord> = {}) => {
+    const v = validateRecord({ ...rec(over), shortRun });
+    return v.ok ? [] : v.errors;
+  };
+
+  it('accepts per-lane file counts and carries them unchanged; a record without the field is unchanged', () => {
+    expect(errs(good)).toEqual([]);
+    expect(errs({ files: { unit: 0, integration: 0, e2e: 0 } })).toEqual([]);
+    const v = validateRecord({ ...rec(), shortRun: good });
+    expect(v.ok && v.record.shortRun).toEqual(good);
+    expect(validateRecord(rec())).toMatchObject({ ok: true });
+  });
+
+  it.each([
+    ['a missing lane', { files: { unit: 3, integration: 1 } }],
+    ['an extra lane', { files: { unit: 3, integration: 1, e2e: 1, browser: 1 } }],
+    ['a negative count', { files: { unit: -1, integration: 1, e2e: 1 } }],
+    ['a fractional count', { files: { unit: 1.5, integration: 1, e2e: 1 } }],
+    ['a string count', { files: { unit: '3', integration: 1, e2e: 1 } }],
+    ['an extra key', { ...good, reason: 'docs' }],
+    ['true instead of an object', true],
+    ['an array', [good]],
+  ])('refuses %s', (_label, value) => {
+    expect(errs(value)).toContain('shortRun');
+  });
+
+  it('refuses the field on a main record', () => {
+    expect(errs(good, { kind: 'main', pr: 0, headSha: B, baseSha: B })).toContain('shortRun');
+  });
+});

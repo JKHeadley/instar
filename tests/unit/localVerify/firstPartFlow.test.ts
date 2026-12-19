@@ -59,6 +59,8 @@ interface Sim {
   /** A runner that ignores `--exclude=` (to show the verdict's own safety net). */
   ignoreExclude?: boolean;
   npmCiStatus?: number;
+  /** Test-file texts in the merged tree (read by the short run); a file not listed reads as unreadable. */
+  texts?: Record<string, string>;
 }
 
 interface VitestCall { key: string; lane: Lane; ran: string[]; args: string[]; deadlineMs: number; solo: boolean; positional: string[]; excludes: string[]; shard: string | null }
@@ -76,6 +78,7 @@ function fake(sim: Sim) {
   const lanes: Record<Lane, string[]> = { unit: sim.files?.unit ?? [u(1)], integration: sim.files?.integration ?? [i(1)], e2e: sim.files?.e2e ?? [e(1)] };
   files.set(path.join(P.runDir, 'package.json'), PKG);
   if (sim.durations) files.set(P.durationsPath, JSON.stringify(sim.durations));
+  for (const [f, text] of Object.entries(sim.texts ?? {})) files.set(path.join(P.runDir, f), text);
 
   const git = (args: string[]): GitResult => {
     const ok = (stdout = ''): GitResult => ({ status: 0, stdout, stderr: '', timedOut: false });
@@ -865,3 +868,86 @@ describe('amended observations beside the unchanged no-early-pass property', () 
     expect(h.r.observation?.completedLanes).toEqual(['unit', 'integration', 'e2e']);
   });
 });
+
+// ── The short run for changes that touch only tests and documents (src/localVerify/shortRun.ts) ──
+describe('short run: a change whose files are all tests and documents', () => {
+  const SCANNER = 'tests/unit/test-fixed-wait-ratchet.test.ts';
+  const lanes = { unit: [...range(5, u), SCANNER], integration: range(2, i), e2e: range(2, e) };
+  const texts = (over: Record<string, string> = {}) => Object.fromEntries(
+    ['src/index.ts', ...lanes.unit, ...lanes.integration, ...lanes.e2e].map((f) => [f, over[f] ?? SRC]));
+  const reads = `import fs from 'node:fs'; const t = fs.readFileSync('docs/specs/x.md', 'utf-8');`;
+  const sim = (over: Partial<Sim> = {}): Sim => ({
+    files: lanes, diff: [u(2), 'docs/specs/x.md', '.instar/instar-dev-traces/t.json'],
+    texts: texts({ [u(3)]: reads }), durations: { [i(1)]: 9000, [i(2)]: 2000 }, ...over,
+  });
+
+  it('runs only the own test, the test that names the changed document, the folder scanner, and one presence file per other lane', async () => {
+    const h = await run(sim(), { shortRun: 'on' });
+    expect(h.r.record.outcome).toBe('success');
+    expect(laneCalls(h, 'unit').flatMap((c) => c.ran).sort()).toEqual([u(2), u(3), SCANNER].sort());
+    // A lane with nothing selected keeps one file: the fastest recorded one, else the first by path.
+    expect(laneCalls(h, 'integration').flatMap((c) => c.ran)).toEqual([i(2)]);
+    expect(laneCalls(h, 'e2e').flatMap((c) => c.ran)).toEqual([e(1)]);
+    // Every lane process names its files: none runs a lane's whole configuration.
+    for (const c of laneCalls(h)) expect(c.positional.length, c.key).toBeGreaterThan(0);
+    expect(h.r.record.shortRun).toEqual({ files: { unit: 3, integration: 1, e2e: 1 } });
+    expect(h.r.observation?.completedLanes).toEqual(['unit', 'integration', 'e2e']);
+    expect(h.logs.find((l) => l.event === 'short-run')).toMatchObject({ files: { unit: 3, integration: 1, e2e: 1 } });
+  });
+
+  it('a selected file that fails still fails the verify', async () => {
+    const h = await run(sim({ behaviour: { [u(3)]: 'fail' } }), { shortRun: 'on' });
+    expect(h.r.record.outcome).toBe('failure');
+    expect(h.r.record.shortRun).toBeDefined();
+  });
+
+  it('runs in full, with no shortRun on the record, when any changed path is not a test file or a document', async () => {
+    for (const extra of ['src/index.ts', 'tests/helpers/fixturePid.ts', 'tests/setup/env.test.ts', 'package.json', 'docs/design/screens.json', 'scripts/x.mjs']) {
+      const h = await run(sim({ diff: [u(2), extra] }), { shortRun: 'on' });
+      expect(h.r.record.shortRun, extra).toBeUndefined();
+      expectEachFileOnce(h);
+      expect(h.logs.find((l) => l.event === 'short-run-refused'), extra).toMatchObject({ reason: expect.stringMatching(/^(path-not-allowed|harness-changing)$/) });
+    }
+  });
+
+  it('runs in full when a test file cannot be read', async () => {
+    const t = texts(); delete t[u(4)];
+    const h = await run(sim({ texts: t }), { shortRun: 'on' });
+    expect(h.r.record.shortRun).toBeUndefined();
+    expectEachFileOnce(h);
+    expect(h.logs.find((l) => l.event === 'short-run-refused')).toMatchObject({ reason: 'test-file-unreadable' });
+  });
+
+  it('runs in full when source code reads the changed document\'s folder, and when a source file cannot be read', async () => {
+    const walks = `fs.readdirSync(path.join(repoRoot, 'docs', 'specs'))`;
+    const h = await run(sim({ texts: texts({ 'src/index.ts': walks, [u(3)]: reads }) }), { shortRun: 'on' });
+    expect(h.r.record.shortRun).toBeUndefined();
+    expectEachFileOnce(h);
+    expect(h.logs.find((l) => l.event === 'short-run-refused')).toMatchObject({ reason: 'doc-read-by-source', path: 'docs/specs/x.md' });
+    const t = texts({ [u(3)]: reads }); delete t['src/index.ts'];
+    const g = await run(sim({ texts: t }), { shortRun: 'on' });
+    expect(g.r.record.shortRun).toBeUndefined();
+    expect(g.logs.find((l) => l.event === 'short-run-refused')).toMatchObject({ reason: 'source-unreadable', path: 'src/index.ts' });
+  });
+
+  it('runs in full when the switch is off on this machine (no shortRun in the input)', async () => {
+    const h = await run(sim());
+    expect(h.r.record.shortRun).toBeUndefined();
+    expectEachFileOnce(h);
+    expect(h.logs.some((l) => l.event === 'short-run' || l.event === 'short-run-refused')).toBe(false);
+  });
+
+  it('runs in full for a stacked review', async () => {
+    const h = await run(sim(), { shortRun: 'on', stackReviewBaseSha: '9'.repeat(40) });
+    expect(h.r.record.shortRun).toBeUndefined();
+  });
+
+  it('composes with first parts: the first part is chosen from the short selection', async () => {
+    const h = await run(sim(), { shortRun: 'on', ...on({ list: [u(5)] }) });
+    expect(h.r.record.outcome).toBe('success');
+    const unitRan = laneCalls(h, 'unit').flatMap((c) => c.ran).sort();
+    expect(unitRan).toEqual([u(2), u(3), SCANNER].sort());
+    expect(unitRan).not.toContain(u(5));
+  });
+});
+

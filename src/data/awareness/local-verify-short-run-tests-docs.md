@@ -1,0 +1,4 @@
+---
+title: Short test runs for test-and-document changes
+---
+When every file a pull request changes is a test file or a document, Local Verify runs only the change's own tests, the tests that name a changed file and the folder-scanning tests listed in `src/localVerify/shortRun.ts`. Anything else in the change, or a document that a file under src/ reads by its path or folder, means the full run. The record carries `shortRun: { files }`, and a short pass is never credited as a full run (the equal-tree log reason is `record-short-run`). Main still runs in full after landing. `logs/local-verify.jsonl` rows `short-run` (with each lane's counts) and `short-run-refused` (with the reason) say which one a verify took. Set `monitoring.localVerify.shortRunTestsDocs` to `off` on a run machine to run every PR in full there. When someone asks why a PR ran few tests, read these rows instead of guessing.
