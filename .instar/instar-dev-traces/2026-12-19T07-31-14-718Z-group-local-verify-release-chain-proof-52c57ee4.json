@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "group-local-verify-release-chain-proof",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T07:31:14.718Z",
+  "artifactPath": "upgrades/side-effects/group-local-verify-release-chain-proof.md",
+  "artifactSha256": "f8872ef930865aa9ec8b7d144261dbce1aba2b0f1404ac8bbd7522bb97de7c4f",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/localVerifyWiring.ts",
+    "src/localVerify/releaseChain.ts",
+    "src/localVerify/releaseDelta.ts",
+    "src/localVerify/releaseLocalProof.ts",
+    "tests/unit/localVerify/releaseChainProof.test.ts",
+    "tests/unit/localVerify/stackedStart.test.ts",
+    "tests/unit/release-chain.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A passing test run now keeps its credit across any number of release commits, not just one, as long as every commit in between is a certified release and the change lands exactly as tested plus those releases; the same holds for a change stacked on another whose base just landed and was released; any case it cannot prove falls back to the ordinary run.",
+  "eli16Path": "upgrades/side-effects/local-verify-release-chain-proof.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/local-verify-release-chain-proof.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

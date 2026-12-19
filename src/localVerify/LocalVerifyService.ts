@@ -73,7 +73,8 @@ import type { RestartHold } from '../core/UpdateGate.js';
 import { MAX_LANE_SHARDS, MAX_UNIT_PARTS, MAX_UNIT_WORKERS, PROGRESS_MAX_BYTES, verifyPaths, type FailureDetail, type FlakyOnMainFile, type FlakyOnMainTest, type IsolationInput, type IsolationRefusals, type VerifyRunInput, type VerifyRunResult, type RunDegradation } from './orchestrator.js';
 import { PREFLIGHT_LIMITS } from './preflight.js';
 import { STALE_PREVIEW_LIMITS, decideIndependentMerge, decideStalePreview, type IndependentMergeResult, type PreviewView, type StalePreviewStack } from './stalePreviewProof.js';
-import { decideReleaseProof, type ReleaseProofResult } from './releaseLocalProof.js';
+import { decideReleaseChainProof, decideReleaseProof, type ReleaseProofResult } from './releaseLocalProof.js';
+import { RELEASE_CHAIN_LIMITS, walkReleaseChain, type ChainCommit } from './releaseChain.js';
 import { RULE_TESTS_LIMITS } from './ruleTestsFirst.js';
 import { readProgress } from './unhandledErrorsReporter.js';
 import { DURATIONS_MAX_BYTES } from './shardPlan.js';
@@ -482,7 +483,8 @@ export interface LocalVerifyServiceSeams {
    * prospective merge on live main, recomputed from exact commits in an isolated scratch repository,
    * and the release delta between them. Absent ⇒ only GitHub's own preview can credit a release.
    */
-  releaseProof?(input: { testedBase: string; mainSha: string; headSha: string }): Promise<ReleaseProofResult>;
+  /** `releases` (oldest first) asks for the chain proof across several certified releases (releaseChain.ts). */
+  releaseProof?(input: { testedBase: string; mainSha: string; headSha: string; releases?: ReadonlyArray<{ sha: string; parent: string }> }): Promise<ReleaseProofResult>;
   mergedPr?(pr: number, sha: string, headSha: string): Promise<boolean>;
   /**
    * The independent, read-only prospective merge of exact `mainSha` (first) and `headSha`
@@ -684,6 +686,11 @@ interface StackedMergeCandidate {
   leaseHolder: string | null;
   /** Present only when GitHub's preview was stale and the independent merge proved the tree (stalePreviewProof.ts). */
   stalePreview?: StalePreviewEvidence;
+  /**
+   * Present only when certified releases followed the base's landing (the release bridge, Chief 884b32ec): the
+   * merge on live main is then this tree, which differs from `testedTree` by exactly the releases' change.
+   */
+  releaseBridge?: { landing: string; prospectiveTree: string; releases: Array<{ sha: string; delta: string }> };
 }
 
 /**
@@ -2809,13 +2816,18 @@ export class LocalVerifyService {
       // the release collapses into the tested base with the same digest, and the local proof reproduces the
       // tested tree, the digest and this landing's tree. Anything else is a full check.
       if (info.parents.length !== 1 || info.parents[0] !== carriedReceipt.release) return reject('release-carried-parent-mismatch');
-      const rel = this.seams.commitInfo ? await this.seams.commitInfo(carriedReceipt.release).catch(() => null) : null; // @silent-fallback-ok: unreadable release info rejects with a full check
-      if (!rel || rel.releaseDelta !== carriedReceipt.releaseDelta
-        || releaseCollapsesInto(rel, new Set([carriedReceipt.testedBase])) !== carriedReceipt.testedBase) return reject('release-carried-release-unproved');
+      // The release back to the tested base through certified releases only (one, or a chain): re-walked from
+      // the exact commits, never taken from the receipt. The receipt's digest is the newest release's.
+      const walk = await walkReleaseChain({ testedBase: carriedReceipt.testedBase, mainSha: carriedReceipt.release, commit: (c) => this.chainCommit(c) });
+      if (!walk.ok || walk.releases[walk.releases.length - 1].delta !== carriedReceipt.releaseDelta) return reject('release-carried-release-unproved');
+      const single = walk.releases.length === 1;
       if (!this.seams.releaseProof) return reject('release-carried-proof-unavailable');
-      const r = await this.seams.releaseProof({ testedBase: carriedReceipt.testedBase, mainSha: carriedReceipt.release, headSha: credit.prHead })
+      const r = await this.seams.releaseProof({ testedBase: carriedReceipt.testedBase, mainSha: carriedReceipt.release, headSha: credit.prHead,
+        ...(single ? {} : { releases: walk.releases.map((x) => ({ sha: x.sha, parent: x.parent })) }) })
         .catch((e): ReleaseProofResult => ({ ok: false, reason: 'merge-failed', detail: String(e).slice(0, 160), ms: 0 })); // @silent-fallback-ok: a thrown calculation rejects with a full check
-      const v = decideReleaseProof(r, { recordMergeTree: record.mergeTree, certifiedDelta: carriedReceipt.releaseDelta });
+      const v = single
+        ? decideReleaseProof(r, { recordMergeTree: record.mergeTree, certifiedDelta: carriedReceipt.releaseDelta })
+        : decideReleaseChainProof(r, { recordMergeTree: record.mergeTree, certified: walk.releases.map((x) => ({ sha: x.sha, delta: x.delta })) });
       if (!v.credit || !r.ok || r.prospectiveTree !== credit.tree) {
         return reject('release-carried-proof-refused', { proofReason: v.credit ? 'landing-tree-not-predicted' : v.reason });
       }
@@ -3035,7 +3047,7 @@ export class LocalVerifyService {
     const greenAtStart = this.health.snapshot().lastGreenHead;
     const parentRelaxed = !stackedCandidate && greenAtStart !== baseSha;
     let proofBaseSha = baseSha;
-    const refuseStackedProof = (reason: 'stacked-landing-tree-differs' | 'stacked-landing-base-differs', comparison: Record<string, unknown>): false => {
+    const refuseStackedProof = (reason: 'stacked-landing-tree-differs' | 'stacked-landing-base-differs' | 'stacked-landing-release-bridged', comparison: Record<string, unknown>): false => {
       this.stackedCandidatesByLandingKey.delete(stackedKey);
       this.audit({ event: 'main-equal-tree-credit-declined', headSha: sha, pr, reason, comparison });
       this.enqueueMain(sha, 'head-changed');
@@ -3051,6 +3063,11 @@ export class LocalVerifyService {
           expectedParentTree: stackedCandidate.expectedBaseTree, testedBaseSha: stackedCandidate.recordBaseSha,
           expectedBaseSha: stackedCandidate.expectedBaseSha,
         });
+      }
+      if (stackedCandidate.releaseBridge) {
+        // Proven equal to the tested tree plus certified releases, never itself tested: the full main check decides.
+        return refuseStackedProof('stacked-landing-release-bridged', { actualLandingTree: info.tree, testedTree: stackedCandidate.testedTree,
+          prospectiveTree: stackedCandidate.releaseBridge.prospectiveTree, releases: stackedCandidate.releaseBridge.releases });
       }
       if (info.tree !== stackedCandidate.testedTree) {
         return refuseStackedProof('stacked-landing-tree-differs', {
@@ -3077,7 +3094,8 @@ export class LocalVerifyService {
     // Its evidence is stored under T, not R. Direct evidence always comes first; this path runs only
     // when there is none, links the T evidence through exactly one certified release, and recomputes
     // the binding from the exact commits every time (no stored binding, so a restart re-proves it).
-    let carried: { release: string; testedBase: string; certified: string; testedTree: string; predictedTree: string } | null = null;
+    let carried: { release: string; testedBase: string; certified: string; testedTree: string; predictedTree: string;
+      chain?: Array<{ sha: string; parent: string; delta: string }> } | null = null;
     // Rule A through a certified release (Scaling c6e92413 (1)): observation may jump from T straight to a landing over
     // the release R, so no R -> T alias exists yet. Once the carried proof has bound R to T, T's own pending local result
     // (a running full run or a queued must-run recheck) decides first too, after the lookup and through the write.
@@ -3087,27 +3105,43 @@ export class LocalVerifyService {
       && (this.parentResultPending(baseSha) || (carried !== null && this.parentResultPending(carried.testedBase)));
     if (!stackedCandidate && !signed && !localRun && info.parents.length === 1
       && this.seams.releaseProof && this.seams.commitInfo) {
-      const rel = await this.seams.commitInfo(baseSha).catch(() => null); // @silent-fallback-ok: no release information gives no carried proof (ordinary decline below)
-      const testedBase = rel && rel.parents.length === 1 ? rel.parents[0] : null;
-      if (rel?.releaseDelta && testedBase && isValidSha(testedBase)
-        && releaseCollapsesInto(rel, new Set([testedBase])) === testedBase) {
+      // Back from the landing's parent through certified releases only (Chief 884b32ec: any number), until a
+      // base holds this PR's retained evidence. One release is the proof as before; several are the chain proof.
+      const chain: Array<{ sha: string; parent: string; delta: string }> = [];
+      let found: { testedBase: string } | null = null;
+      for (let at = baseSha, step = 0; step < RELEASE_CHAIN_LIMITS.maxSteps; step++) {
+        const c = await this.chainCommit(at); // @silent-fallback-ok inside: no release information gives no carried proof (ordinary decline below)
+        if (!c?.certifiedRelease || c.parents.length !== 1 || !isValidSha(c.parents[0])) break;
+        chain.unshift({ sha: at, parent: c.parents[0], delta: c.certifiedRelease.delta });
+        const s2 = this.retainedSignedImport({ repo: this.cfg.repo, pr, headSha, baseSha: c.parents[0], baseRefName: 'main' });
+        const l2 = this.retainedLocalRun({ repo: this.cfg.repo, pr, headSha, baseSha: c.parents[0], baseRefName: 'main' });
+        if (s2?.verdict.qualifies || l2) { found = { testedBase: c.parents[0] }; break; }
+        at = c.parents[0];
+      }
+      const rel = found ? { releaseDelta: chain[chain.length - 1].delta } : null;
+      const testedBase = found?.testedBase ?? null;
+      if (found && rel && testedBase) {
+        const single = chain.length === 1;
         const s2 = this.retainedSignedImport({ repo: this.cfg.repo, pr, headSha, baseSha: testedBase, baseRefName: 'main' });
         const l2 = this.retainedLocalRun({ repo: this.cfg.repo, pr, headSha, baseSha: testedBase, baseRefName: 'main' });
         const rec2 = s2?.verdict.qualifies ? s2.record : l2;
         if (rec2) {
-          const r = await this.seams.releaseProof({ testedBase, mainSha: baseSha, headSha })
+          const r = await this.seams.releaseProof({ testedBase, mainSha: baseSha, headSha, ...(single ? {} : { releases: chain.map((x) => ({ sha: x.sha, parent: x.parent })) }) })
             .catch((e): ReleaseProofResult => ({ ok: false, reason: 'merge-failed', detail: String(e).slice(0, 160), ms: 0 })); // @silent-fallback-ok: a thrown calculation gives no proof
-          const v = decideReleaseProof(r, { recordMergeTree: rec2.mergeTree, certifiedDelta: rel.releaseDelta });
+          const v = single
+            ? decideReleaseProof(r, { recordMergeTree: rec2.mergeTree, certifiedDelta: rel.releaseDelta })
+            : decideReleaseChainProof(r, { recordMergeTree: rec2.mergeTree, certified: chain.map((x) => ({ sha: x.sha, delta: x.delta })) });
           const landsAsPredicted = r.ok && r.prospectiveTree === info.tree;
           this.audit({ event: 'main-release-carried-proof', headSha: sha, pr, prHead: headSha, release: baseSha, testedBase,
             evidence: s2?.verdict.qualifies ? 'signed-import' : 'local-run', evidenceAttemptId: s2?.verdict.qualifies ? s2.verdict.proof.attemptId : null,
-            certified: rel.releaseDelta, testedTree: rec2.mergeTree, landingTree: info.tree, ms: r.ms,
+            certified: rel.releaseDelta, testedTree: rec2.mergeTree, landingTree: info.tree, ms: r.ms, ...(single ? {} : { releases: chain }),
             ...(r.ok ? { predictedTree: r.prospectiveTree, delta: r.delta } : { gitDetail: r.detail ?? null }),
             credit: v.credit && landsAsPredicted, ...(v.credit ? (landsAsPredicted ? {} : { reason: 'landing-tree-not-predicted' }) : { reason: v.reason }) });
           if (!v.credit || !r.ok) return decline('release-carried-proof-refused', pr, { field: 'releaseProof', actual: v.credit ? 'no tree' : v.reason, expected: 'exact tested tree and certified release delta' });
           if (!landsAsPredicted) return decline('release-carried-landing-tree-differs', pr, { field: 'landingTree', actual: info.tree, expected: r.prospectiveTree });
           if (generation !== this.mainCreditGeneration) return decline('credit-generation-changed-during-proof', pr);
-          carried = { release: baseSha, testedBase, certified: rel.releaseDelta, testedTree: rec2.mergeTree, predictedTree: r.prospectiveTree };
+          carried = { release: baseSha, testedBase, certified: rel.releaseDelta, testedTree: rec2.mergeTree, predictedTree: r.prospectiveTree,
+            ...(single ? {} : { chain }) };
           signed = s2; localRun = s2?.verdict.qualifies ? null : l2;
           if (parentPending()) return decline('landing-parent-result-pending', pr, {
             field: 'releaseTestedBase', actual: testedBase, release: baseSha, localFullMainParent: this.localFullMainParent, at: 'after-release-lookup',
@@ -7577,7 +7611,7 @@ export class LocalVerifyService {
           }
           this.audit({ event: 'merge-handoff-stacked-tree-accepted', pr: record.pr, headSha: record.headSha,
             testedBaseSha: candidate.recordBaseSha, currentBaseSha: candidate.expectedBaseSha,
-            testedTree: candidate.testedTree, prospectiveTree: candidate.testedTree,
+            testedTree: candidate.testedTree, prospectiveTree: candidate.releaseBridge?.prospectiveTree ?? candidate.testedTree,
             potentialMergeCommitSha: candidate.potentialMergeCommitSha, ...(candidate.stalePreview ? { stalePreview: candidate.stalePreview } : {}) });
           this.startMergeHandoff(record, candidate, currentMainHead, hold);
         } else {
@@ -7672,21 +7706,27 @@ export class LocalVerifyService {
     if (!this.seams.commitInfo || !this.seams.prospectiveMergeTree || (!this.seams.releasePreviewDelta && !this.seams.releaseProof)
       || record.borrowed || !isValidSha(record.mergeTree) || record.verifierVersion !== this.cfg.verifierVersion
       || record.policyHash !== this.policyHash || record.nodeVersion !== this.cfg.nodeVersion || !hasCompleteGreenGatingLanes(record)) return false;
-    const info = await this.seams.commitInfo(base);
-    if (!info?.releaseDelta || releaseCollapsesInto(info, new Set([record.baseSha])) !== record.baseSha) return false;
+    // Live main back to the tested base: only certified releases on the way (Chief 884b32ec, any number).
+    // One release is the proof as before; several are proven only locally, path by path (releaseChain.ts).
+    const walk = await walkReleaseChain({ testedBase: record.baseSha, mainSha: base, commit: (sha) => this.chainCommit(sha) });
+    if (!walk.ok) return false;
+    const single = walk.releases.length === 1;
+    const info = { releaseDelta: walk.releases[walk.releases.length - 1].delta };
     // A fresh read of the PR: open, to main, at exactly the tested head, cleanly mergeable. These are
     // read from GitHub's live answer, never inferred from its cached merge preview.
     const preview = await this.seams.prospectiveMergeTree(record.pr);
     if (!preview || preview.state !== 'OPEN' || preview.mergeable !== 'MERGEABLE' || preview.baseRefName !== 'main'
       || preview.headSha !== record.headSha || preview.parents.length !== 2 || preview.parents[1] !== record.headSha) return false;
     const audit = { pr: record.pr, headSha: record.headSha, testedBase: record.baseSha, release: base, certified: info.releaseDelta,
-      testedTree: record.mergeTree, previewFirstParent: preview.parents[0] };
+      testedTree: record.mergeTree, previewFirstParent: preview.parents[0],
+      ...(single ? {} : { releases: walk.releases.map((x) => ({ sha: x.sha, delta: x.delta })) }) };
     // GitHub's preview on live main is authoritative: its tree is the prospective merge. Malformed live
     // evidence refuses. A readable remote delta decides; an unreadable one (the tested tree exists only in
     // the runner's clone) is computed locally, and the local prediction must then equal GitHub's tree exactly.
     const authoritativeTree = preview.parents[0] === base ? preview.tree : null;
     if (authoritativeTree !== null && !isValidSha(authoritativeTree)) return false;
-    if (authoritativeTree !== null && this.seams.releasePreviewDelta) {
+    // The remote digest describes one release only; a chain is decided by the local proof below.
+    if (single && authoritativeTree !== null && this.seams.releasePreviewDelta) {
       const remote = await this.seams.releasePreviewDelta(record.mergeTree, authoritativeTree);
       if (remote !== null) {
         this.audit({ event: 'merge-handoff-release-proof', ...audit, source: 'remote', prospectiveTree: authoritativeTree, delta: remote, credit: remote === info.releaseDelta });
@@ -7696,9 +7736,12 @@ export class LocalVerifyService {
     // GitHub's preview is stale (it does not rebuild for a release commit) or unreadable: prove the same
     // thing locally, from the exact commits (Operations release-proof-20261218.md).
     if (!this.seams.releaseProof) return false;
-    const r = await this.seams.releaseProof({ testedBase: record.baseSha, mainSha: base, headSha: record.headSha })
+    const r = await this.seams.releaseProof({ testedBase: record.baseSha, mainSha: base, headSha: record.headSha,
+      ...(single ? {} : { releases: walk.releases.map((x) => ({ sha: x.sha, parent: x.parent })) }) })
       .catch((e): ReleaseProofResult => ({ ok: false, reason: 'merge-failed', detail: String(e).slice(0, 160), ms: 0 })); // @silent-fallback-ok: a thrown calculation gives no proof (the ordinary stale-base path)
-    const v = decideReleaseProof(r, { recordMergeTree: record.mergeTree, certifiedDelta: info.releaseDelta });
+    const v = single
+      ? decideReleaseProof(r, { recordMergeTree: record.mergeTree, certifiedDelta: info.releaseDelta })
+      : decideReleaseChainProof(r, { recordMergeTree: record.mergeTree, certified: walk.releases.map((x) => ({ sha: x.sha, delta: x.delta })) });
     let reason: string | null = v.credit ? null : v.reason;
     if (!reason && r.ok && authoritativeTree !== null && r.prospectiveTree !== authoritativeTree) reason = 'local-prediction-differs-from-live-preview';
     if (!reason && r.ok) {
@@ -7715,6 +7758,15 @@ export class LocalVerifyService {
       ...(r.ok ? { prospectiveTree: r.prospectiveTree, computedTestedTree: r.testedTree, delta: r.delta, fetched: r.fetched } : { gitDetail: r.detail ?? null }),
       ...(reason === null ? {} : { reason }) });
     return reason === null;
+  }
+
+  /** releaseChain's view of one main commit: a certified release only through releaseCollapsesInto on its own sole parent. */
+  private async chainCommit(sha: string): Promise<ChainCommit | null> {
+    const info = this.seams.commitInfo ? await this.seams.commitInfo(sha).catch(() => null) : null; // @silent-fallback-ok: unreadable refuses the walk
+    if (!info || !Array.isArray(info.parents)) return null;
+    const parent = info.parents.length === 1 ? info.parents[0] : null;
+    const certified = parent && info.releaseDelta && releaseCollapsesInto(info, new Set([parent])) === parent;
+    return { parents: info.parents, ...(certified ? { certifiedRelease: { delta: info.releaseDelta as string } } : {}) };
   }
 
   private async prepareStackedMergeCandidate(record: LocalVerifyRecord, hold: { pr: number; headSha: string; since: number }): Promise<StackedMergeCandidate | null> {
@@ -8453,9 +8505,12 @@ export class LocalVerifyService {
     const main = await this.seams.baseHead!('main').catch(() => null); // @silent-fallback-ok: unreadable main fails the proof.
     if (!main || !isValidSha(main)) return { kind: 'fail', reason: 'main-unreadable' };
     const merged = await this.seams.mergedPr!(intent.basePr, main, intent.baseHeadSha).catch(() => false); // @silent-fallback-ok: an unconfirmed merge fails the proof.
-    if (!merged) return { kind: 'fail', reason: 'base-merge-not-confirmed-at-main' };
+    // Not merged AT live main: certified releases may have followed the base's landing (a release follows every
+    // landing about 14 minutes later). The bridge proves that from the exact commits, or the ordinary refusal.
+    const bridge = merged ? null : await this.stackReleaseBridge(intent, rec.mergeTree, baseRecord.mergeTree, main);
+    if (!merged && !bridge) return { kind: 'fail', reason: 'base-merge-not-confirmed-at-main' };
     const mainInfo = await this.seams.commitInfo!(main).catch(() => null); // @silent-fallback-ok: an unreadable main tree fails the proof.
-    if (!mainInfo?.tree || mainInfo.tree !== baseRecord.mergeTree) {
+    if (!mainInfo?.tree || (!bridge && mainInfo.tree !== baseRecord.mergeTree)) {
       this.audit({ event: 'stacked-start-main-tree-differs', pr: intent.pr, basePr: intent.basePr, main, mainTree: mainInfo?.tree ?? null, baseVerifiedTree: baseRecord.mergeTree });
       return { kind: 'fail', reason: 'main-tree-differs' };
     }
@@ -8481,6 +8536,7 @@ export class LocalVerifyService {
     let stale: StalePreviewEvidence | null = null;
     const stack: StalePreviewStack = { pr: intent.pr, headSha: intent.headSha, testedTree: rec.mergeTree, basePr: intent.basePr,
       baseHeadSha: intent.baseHeadSha, observedMainSha: intent.observedMainSha, baseVerifiedTree: baseRecord.mergeTree };
+    if (bridge && !computed) return pendingRead();
     if (!computed && p && p.parents[0] !== main) {
       const sp = await this.proveStalePreview(stack, main, mainInfo, p, true, 'stack');
       if (sp.kind === 'proven') { stale = sp.evidence; prov.lastStaleRefusal = undefined; }
@@ -8488,8 +8544,9 @@ export class LocalVerifyService {
       else if (sp.kind === 'unavailable') prov.lastStaleRefusal = sp.reason;
     }
     if (!computed && !stale) return pendingRead();
-    if (p!.tree !== rec.mergeTree) {
-      this.audit({ event: 'stacked-start-prospective-tree-differs', pr: intent.pr, testedTree: rec.mergeTree, prospectiveTree: p!.tree, potentialMergeCommitSha: p!.commitSha });
+    if (p!.tree !== (bridge ? bridge.prospectiveTree : rec.mergeTree)) {
+      this.audit({ event: 'stacked-start-prospective-tree-differs', pr: intent.pr, testedTree: rec.mergeTree, prospectiveTree: p!.tree, potentialMergeCommitSha: p!.commitSha,
+        ...(bridge ? { predictedTree: bridge.prospectiveTree, releases: bridge.releases } : {}) });
       return { kind: 'fail', reason: 'prospective-tree-differs' };
     }
     if (stale) {
@@ -8514,7 +8571,47 @@ export class LocalVerifyService {
     return { kind: 'ok', candidate: { pr: intent.pr, headSha: intent.headSha, recordBaseSha: rec.baseSha,
       testedTree: rec.mergeTree, testedBaseTree: '', expectedBaseSha: main, expectedBaseTree: mainInfo.tree,
       potentialMergeCommitSha: p!.commitSha, preparedAt: this.now(), generation: this.mainCreditGeneration,
-      leaseEpoch: lease.epoch, leaseHolder: lease.holder, ...(stale ? { stalePreview: stale } : {}) } };
+      leaseEpoch: lease.epoch, leaseHolder: lease.holder, ...(stale ? { stalePreview: stale } : {}), ...(bridge ? { releaseBridge: bridge } : {}) } };
+  }
+
+  /**
+   * The release bridge for a stacked dependent: from live main back through certified releases only to the
+   * commit whose tree is the base's verified merge (its landing), then the release proof of the dependent's
+   * tested merge against live main. null = not proven (the ordinary main-tree-differs refusal).
+   */
+  private async stackReleaseBridge(intent: StackIntent, testedTree: string, baseVerifiedTree: string, main: string): Promise<StackedMergeCandidate['releaseBridge'] | null> {
+    if (!this.seams.releaseProof || !this.seams.commitInfo) return null;
+    const releases: Array<{ sha: string; parent: string; delta: string }> = [];
+    let landing: string | null = null;
+    for (let at = main, step = 0; step < RELEASE_CHAIN_LIMITS.maxSteps; step++) {
+      const c = await this.chainCommit(at);
+      if (!c?.certifiedRelease || c.parents.length !== 1) return null;
+      releases.unshift({ sha: at, parent: c.parents[0], delta: c.certifiedRelease.delta });
+      const below = await this.seams.commitInfo(c.parents[0]).catch(() => null); // @silent-fallback-ok: unreadable refuses the bridge
+      if (!below?.tree) return null;
+      if (below.tree === baseVerifiedTree) { landing = c.parents[0]; break; }
+      at = c.parents[0];
+    }
+    if (!landing) return null;
+    // The base merged exactly at that landing (its merge commit), at the pinned base head.
+    const mergedAtLanding = await this.seams.mergedPr!(intent.basePr, landing, intent.baseHeadSha).catch(() => false); // @silent-fallback-ok: an unconfirmed merge refuses the bridge
+    if (!mergedAtLanding) {
+      this.audit({ event: 'stacked-start-release-bridge', pr: intent.pr, headSha: intent.headSha, basePr: intent.basePr, landing, main,
+        releases: releases.map((x) => x.sha), credit: false, reason: 'base-merge-not-at-landing' });
+      return null;
+    }
+    const single = releases.length === 1;
+    const r = await this.seams.releaseProof({ testedBase: landing, mainSha: main, headSha: intent.headSha,
+      ...(single ? {} : { releases: releases.map((x) => ({ sha: x.sha, parent: x.parent })) }) })
+      .catch((e): ReleaseProofResult => ({ ok: false, reason: 'merge-failed', detail: String(e).slice(0, 160), ms: 0 })); // @silent-fallback-ok: a thrown calculation gives no proof
+    const v = single
+      ? decideReleaseProof(r, { recordMergeTree: testedTree, certifiedDelta: releases[0].delta })
+      : decideReleaseChainProof(r, { recordMergeTree: testedTree, certified: releases.map((x) => ({ sha: x.sha, delta: x.delta })) });
+    this.audit({ event: 'stacked-start-release-bridge', pr: intent.pr, headSha: intent.headSha, basePr: intent.basePr, landing, main,
+      releases: releases.map((x) => x.sha), credit: v.credit, ...(v.credit ? {} : { reason: v.reason }),
+      ...(r.ok ? { prospectiveTree: r.prospectiveTree, delta: r.delta } : { gitDetail: r.detail ?? null }) });
+    if (!v.credit || !r.ok) return null;
+    return { landing, prospectiveTree: r.prospectiveTree, releases: releases.map((x) => ({ sha: x.sha, delta: x.delta })) };
   }
 
   /** The proven dependent goes to the watcher under the hold its proof took, with the stacked-tree proof. */
@@ -8527,7 +8624,7 @@ export class LocalVerifyService {
     }
     this.audit({ event: 'merge-handoff-stacked-tree-accepted', pr: record.pr, headSha: record.headSha,
       testedBaseSha: p.candidate.recordBaseSha, currentBaseSha: p.candidate.expectedBaseSha,
-      testedTree: p.candidate.testedTree, prospectiveTree: p.candidate.testedTree,
+      testedTree: p.candidate.testedTree, prospectiveTree: p.candidate.releaseBridge?.prospectiveTree ?? p.candidate.testedTree,
       potentialMergeCommitSha: p.candidate.potentialMergeCommitSha, stackedStart: true,
       ...(p.candidate.stalePreview ? { stalePreview: p.candidate.stalePreview } : {}) });
     this.startMergeHandoff(record, p.candidate, this.mainObs.head, p.hold);
@@ -8709,7 +8806,7 @@ export class LocalVerifyService {
           ...(currentBaseProof ? { expectedBaseSha: currentBaseProof.expectedBaseSha } : {}),
           ...(stackedCandidate ? { stackedTreeProof: { expectedBaseSha: stackedCandidate.expectedBaseSha,
             testedBaseSha: stackedCandidate.recordBaseSha, testedTree: stackedCandidate.testedTree,
-            prospectiveTree: stackedCandidate.testedTree, potentialMergeCommitSha: stackedCandidate.potentialMergeCommitSha } } : {}) });
+            prospectiveTree: stackedCandidate.releaseBridge?.prospectiveTree ?? stackedCandidate.testedTree, potentialMergeCommitSha: stackedCandidate.potentialMergeCommitSha } } : {}) });
       })
       .then(
         (r) => finish(r && typeof r.reason === 'string' ? r.reason : 'unknown', r?.acted === true, r?.detail),

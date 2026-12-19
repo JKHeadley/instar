@@ -24,6 +24,8 @@ import { executionKey, recordKey, type LocalVerifyRecord } from '../../../src/lo
 import type { VerifyRunResult } from '../../../src/localVerify/orchestrator.js';
 import { parseVerifyRequestBody, statusForResult } from '../../../src/localVerify/localVerifyRoutes.js';
 import { projectLocal } from '../../../src/localVerify/statusProjection.js';
+import type { CommitInfo } from '../../../src/localVerify/mainHealth.js';
+import type { ReleaseProofResult } from '../../../src/localVerify/releaseLocalProof.js';
 
 const REPO = 'JKHeadley/instar';
 const sha = (c: string) => c.repeat(40);
@@ -77,6 +79,11 @@ function setup(opts: { stateDir?: string } = {}) {
     mainTree: BASE_TREE,
     prospectiveTree: DEP_TREE,
     prospectiveReady: true,
+    /** Extra commits (the release bridge): answered before the world.main fallback. */
+    commits: {} as Record<string, CommitInfo>,
+    /** The base PR's merge commit when it is not live main (a release followed it). */
+    baseMergeCommit: null as string | null,
+    releaseProof: null as null | ((i: { testedBase: string; mainSha: string; headSha: string; releases?: ReadonlyArray<{ sha: string; parent: string }> }) => Promise<ReleaseProofResult>),
   };
   const spawned: Spawned[] = [];
   const alive = new Set<number>();
@@ -103,8 +110,9 @@ function setup(opts: { stateDir?: string } = {}) {
     foreignSuiteHolders: () => [],
     suiteCapacity: () => 1,
     onRecord: (r) => { records.push(r); },
-    mergedPr: async (pr, s, head) => world.mergedBase && pr === 1 && s === world.main && head === BASE_HEAD,
-    commitInfo: async (s) => (s === world.main ? { subject: 'squash of PR 1', parents: [M0], tree: world.mainTree, files: [] } : null),
+    mergedPr: async (pr, s, head) => world.mergedBase && pr === 1 && s === (world.baseMergeCommit ?? world.main) && head === BASE_HEAD,
+    commitInfo: async (s) => world.commits[s] ?? (s === world.main ? { subject: 'squash of PR 1', parents: [M0], tree: world.mainTree, files: [] } : null),
+    releaseProof: (i) => (world.releaseProof ? world.releaseProof(i) : Promise.resolve({ ok: false, reason: 'merge-failed', ms: 0 } as ReleaseProofResult)),
     prospectiveMergeTree: async (pr) => (pr === 2 && world.prospectiveReady ? {
       state: 'OPEN', baseRefName: 'main', baseSha: world.main, headSha: world.views[2].headRefOid,
       mergeable: 'MERGEABLE', commitSha: sha('f'), parents: [world.main, world.views[2].headRefOid], tree: world.prospectiveTree,
@@ -575,6 +583,67 @@ describe('stacked start: exact proof promotes; any failed proof falls back', () 
       await waitFor(() => s.spawned.length === 3, 2000, 5);
       expect(s.audit().some((l) => l.event === 'stacked-start-fallback' && l.reason === 'prospective-merge-unavailable')).toBe(true);
       expect(depRecords(s)).toHaveLength(0);
+    } finally { s.svc.shutdown(); }
+  });
+});
+
+describe('stacked start: the release bridge (a certified release after the base landed, Chief 884b32ec)', () => {
+  const R = sha('9'); // the release on top of the base's landing M1
+  const RELEASE_TREE = sha('a');
+  const DELTA = 'd'.repeat(64);
+  const PREDICTED = sha('8'); // the dependent's merge on the release (tested union plus the release change)
+  const withRelease = (s: S, proof: Partial<Extract<ReleaseProofResult, { ok: true }>> | null = {}) => {
+    mergeBase(s); // main M1, tree BASE_TREE, the base merged there
+    s.world.commits[M1] = { subject: 'squash of PR 1', parents: [M0], tree: BASE_TREE, files: [] };
+    s.world.commits[R] = { subject: 'chore: release v1.3.9 [skip ci]', parents: [M1], tree: RELEASE_TREE, releaseDelta: DELTA,
+      files: [{ filename: 'package.json', patch: '@@ -1,4 +1,4 @@\n {\n   "name": "instar",\n-  "version": "1.3.8",\n+  "version": "1.3.9",' },
+        { filename: 'package-lock.json' }, { filename: 'upgrades/1.3.9.md' }] };
+    s.world.main = R;
+    s.world.mainTree = RELEASE_TREE;
+    s.world.mergedBase = true;
+    s.world.baseMergeCommit = M1; // GitHub's merge_commit_sha: the landing, not the release on top
+    s.world.prospectiveTree = PREDICTED;
+    const calls: unknown[] = [];
+    s.world.releaseProof = async (i) => {
+      calls.push(i);
+      return proof === null ? { ok: false, reason: 'delta-unavailable', ms: 1 }
+        : { ok: true, testedTree: DEP_TREE, prospectiveTree: PREDICTED, delta: DELTA, usedAlternates: false, fetched: false, ms: 1, ...proof } as ReleaseProofResult;
+    };
+    return calls;
+  };
+
+  it('promotes across one certified release when the local proof gives exactly the release delta and GitHub agrees', async () => {
+    const s = setup();
+    try {
+      await toProvisional(s);
+      const calls = withRelease(s);
+      await s.tickStacked();
+      await waitFor(() => s.handoffs.some((h) => h.record.pr === 2), 2000, 5);
+      expect(calls).toEqual([{ testedBase: M1, mainSha: R, headSha: DEP_HEAD }]);
+      const h = s.handoffs.find((x) => x.record.pr === 2)!;
+      expect(h.ctx.stackedTreeProof).toMatchObject({ expectedBaseSha: R, testedTree: DEP_TREE, prospectiveTree: PREDICTED });
+      expect(s.audit().some((l) => l.event === 'stacked-start-release-bridge' && l.credit === true && l.landing === M1)).toBe(true);
+      expect(s.spawned).toHaveLength(2); // no second full run
+    } finally { s.svc.shutdown(); }
+  });
+
+  it.each([
+    { name: 'the local proof refuses', proof: null, change: (_s: S) => {}, reason: 'base-merge-not-confirmed-at-main' },
+    { name: 'the release delta is not the certified one', proof: { delta: 'e'.repeat(64) }, change: (_s: S) => {}, reason: 'base-merge-not-confirmed-at-main' },
+    { name: 'GitHub\'s preview tree is not the local prediction', proof: {}, change: (s: S) => { s.world.prospectiveTree = sha('c'); }, reason: 'prospective-tree-differs' },
+    { name: 'an ordinary commit, not a release, sits on the landing', proof: {}, change: (s: S) => { s.world.commits[R] = { ...s.world.commits[R], subject: 'fix: something' }; }, reason: 'base-merge-not-confirmed-at-main' },
+    { name: 'the commit under the release is not the base\'s verified tree', proof: {}, change: (s: S) => { s.world.commits[M1] = { ...s.world.commits[M1], tree: sha('c') }; }, reason: 'base-merge-not-confirmed-at-main' },
+    { name: 'the base\'s merge commit is not the commit under the release', proof: {}, change: (s: S) => { s.world.baseMergeCommit = sha('7'); }, reason: 'base-merge-not-confirmed-at-main' },
+  ])('falls back to an ordinary verify when $name', async ({ proof, change, reason }) => {
+    const s = setup();
+    try {
+      await toProvisional(s);
+      withRelease(s, proof);
+      change(s);
+      await s.tickStacked();
+      await waitFor(() => s.spawned.length === 3, 2000, 5);
+      expect(s.audit().some((l) => l.event === 'stacked-start-fallback' && l.reason === reason)).toBe(true);
+      expect(s.handoffs.filter((x) => x.record.pr === 2)).toHaveLength(0);
     } finally { s.svc.shutdown(); }
   });
 });
