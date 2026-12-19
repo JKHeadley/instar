@@ -62,6 +62,7 @@ import {
 } from './discovery.js';
 import { SafeGitExecutor } from '../core/SafeGitExecutor.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
+import { writeConfigJsonOwnerOnly } from '../config/LiveConfig.js';
 import { autoStartRefusalReason, setLastAutoStartRefusal, withTeardownLock } from '../core/ThrowawayAgentGuard.js';
 import { alwaysAvailableRefusal } from '../core/alwaysAvailable.js';
 
@@ -2646,7 +2647,7 @@ export async function runNonInteractiveSetup(opts: NonInteractiveOptions): Promi
   if (isBlankAgentHome(stateDir)) markNewAgent(stateDir);
 
   // Write config
-  fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify(config, null, 2));
+  writeConfigJsonOwnerOnly(path.join(stateDir, 'config.json'), JSON.stringify(config, null, 2));
 
   // Write AGENT.md
   fs.writeFileSync(path.join(stateDir, 'AGENT.md'), `# Agent Identity

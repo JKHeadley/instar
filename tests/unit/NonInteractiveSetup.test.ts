@@ -474,15 +474,4 @@ describe('Non-Interactive File Permissions', () => {
     const mode = stat.mode & 0o777;
     expect(mode).toBe(0o600);
   });
-
-  it('config without telegram does not require restricted permissions', () => {
-    const configPath = path.join(tmpDir.dir, 'config.json');
-    fs.writeFileSync(configPath, JSON.stringify({ no_secrets: true }));
-
-    // Default permissions should be more permissive
-    const stat = fs.statSync(configPath);
-    const mode = stat.mode & 0o777;
-    expect(mode).not.toBe(0o600);
-    expect(mode & 0o044).toBeGreaterThan(0); // Group/other can read
-  });
 });

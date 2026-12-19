@@ -91,6 +91,7 @@ import { ensureAppReplyRelay } from '../core/AppReplyRelayInstaller.js';
 import { ensureThreadlineReplyRelay } from '../core/ThreadlineReplyRelayInstaller.js';
 import { verifyBundledStageBReleaseEvidence } from '../core/StageBActivationGate.js';
 import { ANTIGRAVITY_CLI_FRAMEWORK, type AntigravityCliFramework } from '../core/frameworkFacts.js';
+import { writeConfigJsonOwnerOnly } from '../config/LiveConfig.js';
 
 /**
  * Find a free port in the default range (4040-4099) by checking if anything
@@ -1205,7 +1206,7 @@ async function initStandaloneAgent(agentName: string, options: InitOptions): Pro
     },
     enabledFrameworks: [...resolveEnabledFrameworks(options.framework)],
   };
-  fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify(config, null, 2));
+  writeConfigJsonOwnerOnly(path.join(stateDir, 'config.json'), JSON.stringify(config, null, 2));
   console.log(`  ${pc.green('✓')} Created config.json`);
 
   // Write empty jobs and users
@@ -1444,7 +1445,7 @@ async function setupCloudBackup(projectDir: string, stateDir: string, agentName:
   // Update config with gitBackup enabled
   const configObj = JSON.parse(fs.readFileSync(path.join(stateDir, 'config.json'), 'utf-8'));
   configObj.gitBackup = { enabled: true, autoPush: true };
-  fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify(configObj, null, 2));
+  writeConfigJsonOwnerOnly(path.join(stateDir, 'config.json'), JSON.stringify(configObj, null, 2));
   console.log(`  ${pc.green('✓')} Initialized local backup`);
 
   // Step 3: Ensure gh CLI is available
