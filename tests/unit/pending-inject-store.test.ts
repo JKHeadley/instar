@@ -105,6 +105,28 @@ describe('PendingInjectStore', () => {
     expect(fs.readFileSync(changed, 'utf8')).toEqual(original);
   });
 
+  it('does not trust a directory time read within the same clock tick as a change (racily clean)', () => {
+    // Linux advances file times once per clock tick, so a change in that tick can leave the
+    // directory's time as it was. An in-place rewrite never moves the directory's time at all,
+    // so it stands in for that case here on every platform.
+    const entries = [{ conversationId: 'telegram:1', deliveryId: 'racy', createdAt: 1000 }];
+    store.projectLifecycleCompatibility(entries);
+    store.projectLifecycleCompatibility(entries);
+    const file = path.join(tmp, 'pending-injects', '__delivery_tombstone__-racy.json');
+    const original = fs.readFileSync(file, 'utf8');
+    const dirBefore = fs.statSync(path.join(tmp, 'pending-injects'), { bigint: true });
+    const replacement = original.replace('"tombstone": true', '"tombstone": 1234');
+    expect(Buffer.byteLength(replacement)).toBe(Buffer.byteLength(original));
+    fs.writeFileSync(file, replacement);
+    // A file time distinct from the cached one, whatever the clock's granularity.
+    fs.utimesSync(file, new Date(1_000_000), new Date(1_000_000));
+    const dirAfter = fs.statSync(path.join(tmp, 'pending-injects'), { bigint: true });
+    expect(`${dirAfter.ctimeNs}:${dirAfter.mtimeNs}`).toBe(`${dirBefore.ctimeNs}:${dirBefore.mtimeNs}`);
+
+    store.projectLifecycleCompatibility(entries);
+    expect(fs.readFileSync(file, 'utf8')).toEqual(original);
+  });
+
   it('reconciles a concurrent replacement even when the same pass repaired another file', () => {
     const entries = [
       { conversationId: 'telegram:1', deliveryId: 'first', createdAt: 1000 },
