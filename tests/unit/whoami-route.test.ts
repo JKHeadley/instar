@@ -12,7 +12,7 @@
  *     noisy caller can't starve the budget for legitimate sentinel callers.
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import { createWhoamiHandler } from '../../src/server/routes.js';
@@ -65,20 +65,53 @@ describe('GET /whoami', () => {
     expect(second.body.retryAfterMs).toBeLessThanOrEqual(1000);
   });
 
-  it('rate-limit is per source agent-id, not global', async () => {
-    // Two requests with different agent-ids in quick succession should NOT
-    // share a bucket. (Each must, of course, match the server's expected
-    // id — but to test the bucket key we'd need two valid handlers.)
-    // We approximate by asserting that a 429 from one client doesn't
-    // immediately follow a *first* 200 from another (the rate limit
-    // doesn't apply globally). We use a single handler keyed on its agent-id
-    // and observe that across-time behavior.
-    const app = buildApp('echo');
-    const ok1 = await request(app).get('/whoami').set('X-Instar-AgentId', 'echo');
-    expect(ok1.status).toBe(200);
-    // Wait for the bucket to clear.
-    await new Promise((r) => setTimeout(r, 1100));
-    const ok2 = await request(app).get('/whoami').set('X-Instar-AgentId', 'echo');
-    expect(ok2.status).toBe(200);
+  it('limits each agent and client address independently for exactly one second', async () => {
+    const app = express();
+    // Only this loopback fixture acts as a proxy for two client addresses.
+    app.set('trust proxy', 'loopback');
+    const identity = { agentId: 'echo', port: 4042 };
+    app.get('/whoami', createWhoamiHandler(identity));
+    const probe = (address: string) => request(app).get('/whoami')
+      .set('X-Instar-AgentId', identity.agentId)
+      .set('X-Forwarded-For', address);
+    const first = '192.0.2.1';
+    const second = '192.0.2.2';
+    const start = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(start);
+    try {
+      expect((await probe(first)).status).toBe(200);
+      expect((await probe(first)).status).toBe(429);
+      clock.mockReturnValue(start + 200);
+      expect((await probe(second)).status).toBe(200);
+      expect((await probe(second)).status).toBe(429);
+
+      // Keep the same handler and bucket map. Change the expected identity
+      // between requests so both headers pass the real identity check.
+      identity.agentId = 'cheryl';
+      clock.mockReturnValue(start + 300);
+      const other = await probe(first);
+      expect(other.status).toBe(200);
+      expect(other.body.agentId).toBe('cheryl');
+      expect((await probe(first)).status).toBe(429);
+
+      identity.agentId = 'echo';
+      clock.mockReturnValue(start + 999);
+      const early = await probe(first);
+      expect(early.status).toBe(429);
+      expect(early.body.retryAfterMs).toBe(1);
+      clock.mockReturnValue(start + 1000);
+      expect((await probe(first)).status).toBe(200);
+      expect((await probe(first)).status).toBe(429);
+      // The two later windows must stay closed on their own schedules.
+      const laterAddress = await probe(second);
+      expect(laterAddress.status).toBe(429);
+      expect(laterAddress.body.retryAfterMs).toBe(200);
+      identity.agentId = 'cheryl';
+      const laterAgent = await probe(first);
+      expect(laterAgent.status).toBe(429);
+      expect(laterAgent.body.retryAfterMs).toBe(300);
+    } finally {
+      clock.mockRestore();
+    }
   });
 });

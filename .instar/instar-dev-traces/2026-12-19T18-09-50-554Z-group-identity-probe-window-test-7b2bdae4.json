@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "group-identity-probe-window-test",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T18:09:50.554Z",
+  "artifactPath": "upgrades/side-effects/group-identity-probe-window-test.md",
+  "artifactSha256": "26486ce4d3d202aa9c5155e62a08714f70c9f3ef3d30e3ba0f8f4625a91c160a",
+  "coveredFiles": [
+    "tests/unit/whoami-route.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The identity test checks that one caller can retry at the exact deadline while other callers keep their own limits.",
+  "eli16Path": "upgrades/side-effects/identity-probe-window-test.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/identity-probe-window-test.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
