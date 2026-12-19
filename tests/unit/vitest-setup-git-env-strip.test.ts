@@ -13,6 +13,8 @@
  * (PRs #130 and #277). The vitest-setup.ts strip is the structural
  * fix. This test pins it so it can't silently drift.
  */
+import os from 'node:os';
+import path from 'node:path';
 import { describe, it, expect } from 'vitest';
 import { GIT_ENV_OVERRIDE_KEYS, sanitizedGitEnv } from '../helpers/git-test-env.js';
 
@@ -24,12 +26,23 @@ describe('vitest-setup git env strip', () => {
   });
 
   // Discriminating when the parent exports any other GIT_* name (a git hook
-  // exports GIT_PREFIX and friends): only the test identity set by
-  // vitest-setup itself may be present.
-  it('no inherited GIT_* variable survives, only the test git identity', () => {
+  // exports GIT_PREFIX and friends): only names vitest-setup sets itself may
+  // be present, the test identity and the two maintenance settings.
+  it('no inherited GIT_* variable survives, only the names vitest-setup sets itself', () => {
     const identity = new Set(['GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL']);
-    const left = Object.keys(process.env).filter((k) => k.startsWith('GIT_') && !identity.has(k));
+    // Reason: vitest-setup sets these two after its strip, on purpose, so every test
+    // git repo starts with automatic maintenance off (guard:
+    // tests/unit/test-setup-git-template.test.ts). Each is pinned to the exact value
+    // the setup writes below, so an inherited value under either name still fails.
+    const setupOwned = new Set(['GIT_TEST_MAINT_AUTO_DETACH', 'GIT_TEMPLATE_DIR']);
+    const left = Object.keys(process.env).filter((k) => k.startsWith('GIT_') && !identity.has(k) && !setupOwned.has(k));
     expect(left).toEqual([]);
+    expect(process.env.GIT_TEST_MAINT_AUTO_DETACH).toBe('false');
+    const templateDir = process.env.GIT_TEMPLATE_DIR ?? '';
+    expect(path.dirname(templateDir)).toBe(os.tmpdir());
+    expect(path.basename(templateDir)).toMatch(/^instar-vitest-git-template-[A-Za-z0-9]{6}$/);
+    // Exactly this worker's own folder, recorded by vitest-setup when it made it.
+    expect(templateDir).toBe((globalThis as { __instarVitestGitTemplateDir?: string }).__instarVitestGitTemplateDir);
   });
 
   it('sanitizedGitEnv() drops the override keys from a polluted base', () => {
