@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "group-server-bound-port-getter",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T12:37:47.764Z",
+  "artifactPath": "upgrades/side-effects/group-server-bound-port-getter.md",
+  "artifactSha256": "b76246526150a7ec13850b0f5b8d8dfee9dc6df9351f3ccd250aa29359081594",
+  "coveredFiles": [
+    "src/server/AgentServer.ts",
+    "src/server/BootHealthBeacon.ts",
+    "tests/e2e/context-budget-delta-hook-alive.test.ts",
+    "tests/e2e/listen-early-boot-lifecycle.test.ts",
+    "tests/unit/BootHealthBeacon.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The agent server and the boot beacon report the port they actually bound, and three tests start them on any free port and read it back instead of reserving a port and binding it later.",
+  "eli16Path": "upgrades/side-effects/server-bound-port-getter.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/server-bound-port-getter.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

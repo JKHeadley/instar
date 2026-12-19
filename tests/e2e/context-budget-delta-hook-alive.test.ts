@@ -16,7 +16,6 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import request from 'supertest';
 import fs from 'node:fs';
-import net from 'node:net';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -32,13 +31,6 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 const T = 515151;
 const TOKEN = 'e2e-delta-token';
 
-async function freePort(): Promise<number> {
-  return new Promise((resolve) => {
-    const s = net.createServer();
-    s.listen(0, '127.0.0.1', () => { const p = (s.address() as net.AddressInfo).port; s.close(() => resolve(p)); });
-  });
-}
-
 describe('per-prompt delta hook — alive on the production path', () => {
   let project: TempProject | null = null;
   let server: AgentServer | null = null;
@@ -46,14 +38,15 @@ describe('per-prompt delta hook — alive on the production path', () => {
 
   async function boot(developmentAgent: boolean) {
     project = createTempProject();
-    const port = await freePort();
+    // The server binds port 0 and the test reads the port it was given: reserving a port, closing
+    // it and binding it later let another process take it.
     const config = {
-      projectName: 'e2e-delta', projectDir: project.dir, stateDir: project.stateDir, port, authToken: TOKEN, requestTimeoutMs: 5000, version: '0.0.0-e2e',
+      projectName: 'e2e-delta', projectDir: project.dir, stateDir: project.stateDir, port: 0, authToken: TOKEN, requestTimeoutMs: 5000, version: '0.0.0-e2e',
       developmentAgent,
       sessions: { claudePath: '/usr/bin/echo', maxSessions: 3, defaultMaxDurationMinutes: 30, protectedSessions: [], monitorIntervalMs: 5000 },
       scheduler: { enabled: false, jobsFile: '', maxParallelJobs: 1 }, messaging: [], monitoring: {}, updates: {}, users: [],
     } as unknown as InstarConfig;
-    fs.writeFileSync(path.join(project.stateDir, 'config.json'), JSON.stringify({ projectName: 'e2e-delta', port }));
+    fs.writeFileSync(path.join(project.stateDir, 'config.json'), JSON.stringify({ projectName: 'e2e-delta', port: 0 }));
     const topicIntentStore = new TopicIntentStore(project.stateDir);
     topicIntentStore.updateAwareness(T, {
       topic: { goal: 'prove S15', trend: 'on track', themes: ['e2e'] },
@@ -64,6 +57,10 @@ describe('per-prompt delta hook — alive on the production path', () => {
     const contextLayers = contextLayersEnabled(config as never, undefined) ? buildContextLayers({ stateDir: project.stateDir }) : undefined;
     server = new AgentServer({ config, sessionManager: createMockSessionManager() as never, state: project.state, topicIntentStore, contextLayers } as never);
     await server.start();
+    const port = server.boundPort;
+    if (port === undefined) throw new Error('a started server reports no bound port');
+    // The installed hook reads the port from config.json: it gets the port the server really holds.
+    fs.writeFileSync(path.join(project.stateDir, 'config.json'), JSON.stringify({ projectName: 'e2e-delta', port }));
     return { app: server.getApp(), port, stateDir: project.stateDir, home: project.dir };
   }
 

@@ -12708,6 +12708,16 @@ export class AgentServer {
   }
 
   /**
+   * The port the server actually holds, read from the bound socket (so a server
+   * started with port 0 reports the port the OS gave it); undefined before
+   * start() binds and after stop(). Read-only: config.port is not changed.
+   */
+  get boundPort(): number | undefined {
+    const addr = this.server?.address();
+    return addr && typeof addr === 'object' ? addr.port : undefined;
+  }
+
+  /**
    * WS5.2 R4a — TARGET-side acceptance of a cross-machine-delivered account-follow-me mandate (the
    * brains behind the `account-follow-me-mandate-deliver` mesh handler, which is wired in server.ts
    * where the peer-key resolver lives). `sender` MUST be the mesh-AUTHENTICATED envelope sender;
