@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { PostUpdateMigrator, LOCAL_VERIFY_MAIN_RED_HOLD_CLAUDEMD_LINE, LOCAL_VERIFY_MERGE_THROUGHPUT_CLAUDEMD_LINE } from '../../src/core/PostUpdateMigrator.js';
-import { generateClaudeMd, LOCAL_VERIFY_TRAIN_LINE } from '../../src/scaffold/templates.js';
+import { generateClaudeMd, LOCAL_VERIFY_RESERVATION_LINE, LOCAL_VERIFY_TRAIN_LINE } from '../../src/scaffold/templates.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 type MigrationResult = { upgraded: string[]; skipped: string[]; errors: string[] };
@@ -269,6 +269,7 @@ describe('Local Verify train guidance', () => {
 
   it('shows the opt-in and distinguishes filtering from prediction in a new guide', () => {
     const md = generateClaudeMd('fixture', 'Fixture', 4042, true);
+    expect(md.split(LOCAL_VERIFY_RESERVATION_LINE)).toHaveLength(2);
     expect(md).toContain(LOCAL_VERIFY_TRAIN_LINE);
     expect(md.split(key)).toHaveLength(2);
     for (const fact of [key, 'off by default', '{"enabled":true,"machineId":"peer-id","predict":true}',
@@ -283,8 +284,10 @@ describe('Local Verify train guidance', () => {
     const { projectDir, claudeMd } = project('# CLAUDE.md\n' + section + note + '\n');
     const m = new PostUpdateMigrator({ projectDir, stateDir: path.join(projectDir, '.instar'), port: 4042, hasTelegram: true, projectName: 'test-agent' });
     expect(runMigrateClaudeMd(m).upgraded).toContain(receipt);
+    expect(fs.readFileSync(claudeMd, 'utf-8').split(LOCAL_VERIFY_RESERVATION_LINE)).toHaveLength(2);
     expect(runMigrateClaudeMd(m).upgraded).not.toContain(receipt);
     const after = fs.readFileSync(claudeMd, 'utf-8');
+    expect(after.split(LOCAL_VERIFY_RESERVATION_LINE)).toHaveLength(2);
     expect(after.split(LOCAL_VERIFY_TRAIN_LINE)).toHaveLength(2);
     expect(after).toContain(note);
   });

@@ -5929,7 +5929,12 @@ export class LocalVerifyService {
       this.dispatchScheduled = false;
       const offer = this.preferredPeerOffer;
       void this.dispatchOnce().catch((e) => this.audit({ event: 'peer-dispatch-error', detail: e instanceof Error ? e.message : String(e) }))
-        .finally(() => { if (offer && this.preferredPeerOffer === offer) this.finishPreferredPeerOffer(offer); });
+        .finally(() => {
+          if (offer && this.preferredPeerOffer === offer) this.finishPreferredPeerOffer(offer);
+          // Read the current pass's status after polling. A 31-second tick can
+          // otherwise see only expired 30-second samples from a healthy busy peer.
+          if (!this.dispatchRunning && !this.stopped) this.observeReservation();
+        });
     };
     if (this.seams.setTimer) this.seams.setTimer(run, 0); else setImmediate(run);
   }
@@ -6108,7 +6113,10 @@ export class LocalVerifyService {
           // Planned gaps: an entry a binding gap on this peer holds back is passed over, so the next
           // eligible one (a ladder car during a drain, say) can still go to it.
           let gapHeld = false;
+          let reservedElsewhere = false;
           const eligible = (e: QueueEntry) => {
+            const reserved = this.reservedPeer(e, hold);
+            if (reserved && reserved !== peer.machineId) { reservedElsewhere = true; return false; }
             if (!this.dispatchable(e, held, peer.machineId) || !this.preferredPeerAllows(e, peer.machineId)) return false;
             if (this.plannedGapHolds(e, peer.machineId)) { gapHeld = true; return false; }
             return true;
@@ -6116,7 +6124,7 @@ export class LocalVerifyService {
           let chosen = sorted.find((e) => (!prOnly || e.kind !== 'main') && eligible(e));
           // Nothing for a pull-request-only peer ends its turn only: a later peer may still take `main`.
           // Nothing because a gap on this peer holds it ends this peer's turn only, too.
-          if (!chosen) return busyAdmitted || carrierScale(peer) > 1 || gapHeld ? 'skip-peer' : null;
+          if (!chosen) return busyAdmitted || carrierScale(peer) > 1 || gapHeld || reservedElsewhere ? 'skip-peer' : null;
           if (chosen.kind === 'main') {
             // A free peer takes `main` under the same fair share as the local slot (never by
             // priority alone, which would hand it every opening and starve the waiting PRs).
@@ -6139,6 +6147,7 @@ export class LocalVerifyService {
         }
         if (picked === 'skip-peer') continue;
         const entry: QueueEntry = picked;
+        const availableAt = this.now();
         const localParent = this.inFlight && this.localStackChild.get(this.inFlight)?.child === entry
           ? this.inFlight : null;
         // A short offer must never acquire an unbounded base-refresh reservation.
@@ -6188,6 +6197,8 @@ export class LocalVerifyService {
         const lease2 = this.leaseState();
         const hold2 = this.holdDecision();
         const held2 = new Set(hold2.active ? hold2.heldPrs.map((x) => x.pr) : []);
+        const reserved = this.reservedPeer(entry, hold2);
+        if (reserved && reserved !== peer.machineId) continue;
         if (!this.queue.includes(entry) || !this.dispatchable(entry, held2, peer.machineId) || !this.preferredPeerAllows(entry, peer.machineId)
           || !lease2.holds || lease2.epoch !== lease.epoch) continue;
         // The scheduling holds again too: a merge hand-off (or anything else that holds the queue)
@@ -6310,7 +6321,8 @@ export class LocalVerifyService {
           marker.state = 'accepted';
           if (trial) this.startTrialRenewal(peer, entry, marker, trial, req.leaseEpoch);
           this.remoteLastOkAt.set(marker.attemptId, this.now()); // the accept was a successful round trip
-          this.audit({ event: 'peer-dispatch-accepted', ...binding, pr: entry.pr, peer: peer.machineId, attemptId: marker.attemptId });
+          this.audit({ event: 'peer-dispatch-accepted', ...binding, pr: entry.pr, peer: peer.machineId, attemptId: marker.attemptId,
+            ...(reserved ? { preferredPeerPickedAt: availableAt, pickToAcceptMs: Math.max(0, this.now() - availableAt) } : {}) });
           if (isMain) {
             const raised = this.mainUnconfirmed.get(peer.machineId)?.raised;
             this.mainUnconfirmed.delete(peer.machineId);
@@ -7873,6 +7885,7 @@ export class LocalVerifyService {
       this.publishSuitePriority(!this.stopped && this.flights().some(f => !f.cancelled && !f.suiteSlotAcquired));
       return;
     } // a peer-only service never starts its own queued work
+    if (!this.peerClient) this.observeReservation();
     this.scheduleDispatch();
     this.planFollowingEntry();
     // Keep renewing the reservation through child preparation. Releasing it at
@@ -8223,6 +8236,7 @@ export class LocalVerifyService {
     let admissible: QueueEntry[] = ordered.filter((e) => !e.remote && e !== this.dispatching
       && (e.kind === 'main' || !!e.stack || !this.stackDependencyBlocks(e.pr, e.headSha))
       && !this.retiringStack(e) && e !== this.trainPlanning && !this.deferToTrainPeer(e, now)
+      && !this.reservedPeer(e, hold)
       && this.parallelChangeAllowed(e, 'local')
       && !this.manualMergeDefersMain(e)
       // Even during the health write, dispatch read or retry backoff, only the
@@ -8259,6 +8273,59 @@ export class LocalVerifyService {
   private readRoutineMainDispatch(): ReturnType<typeof parseRoutineMainDispatchPolicy> {
     try { return parseRoutineMainDispatchPolicy(this.routineMainDispatchSetting?.()); }
     catch { return null; } // @silent-fallback-ok: unreadable opt-in leaves ordinary scheduling in control
+  }
+
+  // Classify the work itself. Lack of a free peer slot never makes an ordinary change local.
+  private reservedPeer(e: QueueEntry, hold: MainRedHoldDecision): string | null {
+    if (e.kind === 'main' || e.stack || e.peerAttempt || e.preflightBypassRetry || e.ruleTestsBypassRetry
+      || (e.remoteAttempts ?? 0) >= PEER_LIMITS.maxAttemptsPerEntry
+      || (hold.active && hold.repairPrs.some(r => r.pr === e.pr))) return null;
+    const policy = this.readRoutineMainDispatch();
+    if (!policy?.reserveOrdinaryForPreferredPeer || !policy.preferredPeerMachineId) return null;
+    if (this.preflightReplays?.get(replayKey({ repo: this.cfg.repo, ...e, policyHash: this.policyHash }))) return null;
+    return policy.preferredPeerMachineId;
+  }
+
+  private reservationWait: { peer: string; since: number; alerted: boolean } | null = null;
+
+  // Use the existing coordinator tick. Never dispatch, retry or lift a hold from this observer.
+  private observeReservation(): void {
+    const policy = this.readRoutineMainDispatch();
+    const peer = policy?.reserveOrdinaryForPreferredPeer && policy.preferredPeerMachineId;
+    if (!peer && !this.reservationWait) return;
+    const now = this.now();
+    const key = 'local-verify:preferred-peer-reservation';
+    const hold = this.holdDecision();
+    const waiting = peer && !this.stopped && !this.restoring && !this.blockedBy && !this.mergeHold
+      && !this.verifierHold && this.leaseState().holds && this.queue.find(e => !e.remote && e !== this.dispatching && e !== this.starting
+      && !(e.notBefore && e.notBefore > now) && !this.operatorHeld(e.pr)
+      && !(hold.active && hold.heldPrs.some(h => h.pr === e.pr)) && this.reservedPeer(e, hold) === peer
+      && !this.plannedGapHolds(e, peer));
+    const status = peer ? this.peerHealth.get(peer) : undefined;
+    const fresh = status && now - status.statusAt < PEER_LIMITS.statusMs ? status.status : null;
+    const busy = this.queue.some(e => e.remote?.machineId === peer)
+      || fresh?.inFlight || fresh?.slotBusy || fresh?.draining;
+    if (!peer || !waiting || busy || (this.reservationWait && this.reservationWait.peer !== peer)) {
+      if (this.reservationWait?.alerted) {
+        try { this.seams.clearSignal?.(key, 'The reservation is no longer stalled.'); }
+        catch { /* @silent-fallback-ok: attention rows expire independently */ }
+      }
+      this.reservationWait = null;
+      return;
+    }
+    const wait = this.reservationWait ??= { peer, since: now, alerted: false };
+    if (wait.alerted || now - wait.since < 5 * 60_000) return;
+    wait.alerted = true;
+    const reason = !this.configuredPeers().some(p => p.machineId === peer) ? 'missing'
+      : !fresh ? 'no-current-status' : fresh.enabled === false ? 'disabled' : 'no-acceptance';
+    const note = 'Change #' + waiting.pr + ' is waiting for ' + peer + ' after five minutes without dispatch (' + reason
+      + '). Check peer health and planned holds before deciding on a takeover.';
+    this.audit({ event: 'preferred-peer-reservation-stalled', peer, pr: waiting.pr, reason, since: wait.since });
+    this.signal(key, { peer, pr: waiting.pr, note });
+    const send = this.operatorNotifier;
+    if (send) void Promise.resolve().then(() => send({ subject: 'A reserved verification is waiting', body: note }))
+      .then(result => this.audit({ event: 'preferred-peer-notice', peer, sent: result.sent }),
+        error => this.audit({ event: 'preferred-peer-notice-error', peer, detail: String(error) }));
   }
 
   private preferredPeerAllows(entry: QueueEntry, machineId: string): boolean {

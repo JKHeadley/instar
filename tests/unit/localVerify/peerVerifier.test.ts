@@ -442,6 +442,237 @@ function coordinator(opts: { epoch?: number; holds?: boolean; mainOnPeers?: bool
 
 // ── coordinator ────────────────────────────────────────────────────────
 
+describe('coordinator — reserving ordinary changes for the preferred peer', () => {
+  const policy = { enabled: true, preferredPeerMachineId: 'peer1', reserveOrdinaryForPreferredPeer: true };
+  const busy: PeerStatus = { inFlight: null, slotBusy: true, verifierVersion: '1.0.0', policyHash: POLICY, signerKeyHash: PEER_KEY_HASH };
+
+  it('waits through 94 busy seconds despite a free second peer, then dispatches once to the preferred peer', async () => {
+    const c = coordinator({ peerIds: ['peer2', 'peer1'] });
+    c.svc.setRoutineMainDispatch(() => policy);
+    let occupied = true;
+    c.peer.client.status = async (p) => ({ ...busy, slotBusy: p.machineId === 'peer1' && occupied });
+    try {
+      await c.svc.request(1);
+      await c.runTimers();
+      c.advance(3_000); // The old two-second offer would have expired.
+      await c.svc.tick();
+      await c.runTimers();
+      expect(c.spawned).toHaveLength(0);
+      expect(c.peer.runs()).toHaveLength(0);
+      expect(c.svc.snapshot().queue).toMatchObject([{ pr: 1, attempts: 0 }]);
+      occupied = false;
+      c.advance(91_000);
+      await c.svc.tick();
+      await c.runTimers();
+      await c.svc.tick();
+      await c.runTimers();
+      expect(c.svc.snapshot().peers.reserved).toMatchObject([{ peer: 'peer1', pr: 1, state: 'accepted' }]);
+      expect(c.peer.runs().map(r => r.pr)).toEqual([1]);
+      expect(c.spawned).toHaveLength(0);
+    } finally { c.svc.shutdown(); }
+  });
+
+  it('keeps main off a small trial peer and reserves the change for the designated machine', async () => {
+    const landing = 'm_' + 'b'.repeat(32);
+    const mini = 'm_' + 'a'.repeat(32);
+    const trial = smallPeerMemory.parseSmallPeerTrialPolicy({
+      version: 1, machineId: mini, collector: smallPeerMemory.SMALL_PEER_COLLECTOR,
+      floorBytes: 5500000000, startFloorBytes: 7500000000, reserveBytes: 4294967296,
+      recoveryMs: 3000, unitWorkers: 1, integration: 1, e2e: 1,
+    })!;
+    expect(trial).not.toBeNull();
+    const c = coordinator({ peerIds: [mini, landing], mainOnPeers: true,
+      watermark: { oldestUnverifiedAt: Date.parse('2026-10-21T12:00:00.000Z') } });
+    c.svc.setRoutineMainDispatch(() => ({ ...policy, preferredPeerMachineId: landing }));
+    c.svc.setPeerWiring({ smallPeerTrial: () => trial, peerFit: id => ({
+      eligible: true, reason: 'fits', score: id === mini ? 0.1 : 0.2, smallPeerHeadroom: id === mini,
+    }) });
+    let occupied = true;
+    c.peer.client.status = async p => p.machineId === mini
+      ? { ...busy, slotBusy: false, smallPeerTrial: trial }
+      : { ...busy, slotBusy: occupied };
+    try {
+      c.setForeignHolders([9001]);
+      c.svc.noteMainHead(sha('d'));
+      await c.svc.request(1);
+      await c.runTimers();
+      expect(c.peer.runs()).toEqual([]);
+      expect(c.svc.mainHealth().pendingMainHead).toBe(sha('d'));
+      occupied = false;
+      c.advance(94_000);
+      await c.svc.tick();
+      await c.runTimers();
+      expect(c.svc.snapshot().peers.reserved).toMatchObject([{ peer: landing, pr: 1, state: 'accepted' }]);
+      expect(c.peer.runs().map(r => r.pr)).toEqual([1]);
+      expect(c.peer.runs()[0].smallPeerTrial).toBeUndefined();
+    } finally { c.svc.shutdown(); }
+  });
+
+  it('does not reclaim a cancelled local change when it is requested again one second later', async () => {
+    const c = coordinator();
+    try {
+      await c.svc.request(1);
+      const { attemptRef } = c.svc.snapshot().inFlight!;
+      c.svc.setRoutineMainDispatch(() => policy);
+      c.peer.setStatus(busy);
+      expect(c.svc.operatorCancelRun({ pr: 1, attemptRef, by: 'owner', reason: 'transfer to preferred peer' })).toMatchObject({ ok: true });
+      await c.finish(0, null);
+      c.advance(1_000);
+      await c.svc.request(1);
+      await c.runTimers();
+      expect(c.spawned).toHaveLength(1);
+      expect(c.svc.snapshot().inFlight).toBeNull();
+      expect(c.svc.snapshot().queue).toMatchObject([{ pr: 1 }]);
+      expect(c.peer.runs()).toEqual([]);
+    } finally { c.svc.shutdown(); }
+  });
+
+  it('retains the waiting change across restart and refreshes its base before peer acceptance', async () => {
+    const c = coordinator();
+    c.svc.setRoutineMainDispatch(() => policy);
+    c.peer.setStatus(busy);
+    try {
+      await c.svc.request(1);
+      await c.runTimers();
+      expect(c.spawned).toHaveLength(0);
+      expect(c.queueFile().entries).toMatchObject([{ pr: 1, baseSha: sha('b') }]);
+    } finally { c.svc.shutdown(); }
+
+    const h = harness({ stateDir: c.stateDir });
+    const peer = fakePeer();
+    h.svc.setRoutineMainDispatch(() => policy);
+    h.svc.setPeerWiring({ peers: () => [{ machineId: 'peer1', url: 'http://peer1:4042' }], client: peer.client,
+      lease: { holdsLease: () => true, leaseEpoch: () => 7, holderMachineId: () => 'coord' }, keyLookupFactory: pinnedPeerKeys });
+    h.advance(5 * 60_000);
+    h.seams.baseHead = async () => sha('e');
+    try {
+      await h.svc.boot();
+      await h.svc.tick();
+      await h.runTimers();
+      expect(h.spawned).toHaveLength(0);
+      expect(peer.runs()).toMatchObject([{ pr: 1, baseSha: sha('e') }]);
+    } finally { h.svc.shutdown(); }
+  });
+
+  it('rechecks the nomination after an awaited base read before reserving the old peer', async () => {
+    const c = coordinator();
+    let target = 'peer1';
+    c.svc.setRoutineMainDispatch(() => ({ ...policy, preferredPeerMachineId: target }));
+    try {
+      await c.svc.request(1);
+      c.advance(5 * 60_000);
+      let reads = 0;
+      c.seams.baseHead = async () => {
+        reads++;
+        target = 'peer2';
+        return sha('e');
+      };
+      await c.runTimers();
+      expect(reads).toBe(1);
+      expect(c.peer.runs()).toHaveLength(0);
+      expect(c.spawned).toHaveLength(0);
+      expect(c.svc.snapshot().peers.reserved).toEqual([]);
+      expect(c.svc.snapshot().queue).toMatchObject([{ pr: 1, baseSha: sha('e') }]);
+      c.svc.setPeerWiring({ peers: () => [{ machineId: 'peer2', url: 'http://peer2:4042' }] });
+      await c.svc.tick();
+      await c.runTimers();
+      expect(c.svc.snapshot().peers.reserved).toMatchObject([{ peer: 'peer2', pr: 1, state: 'accepted' }]);
+      expect(c.peer.runs()).toMatchObject([{ pr: 1, baseSha: sha('e') }]);
+    } finally { c.svc.shutdown(); }
+  });
+
+  it('counts only continuous peer loss after a busy period and a planned gap, then notifies once', async () => {
+    const c = coordinator();
+    c.svc.setRoutineMainDispatch(() => policy);
+    const notices: string[] = [];
+    c.svc.setOperatorNotifier(async message => { notices.push(message.body); return { sent: true }; });
+    const advance = async (ms: number) => {
+      c.advance(ms);
+      await c.svc.tick();
+      await c.runTimers();
+    };
+    try {
+      c.peer.setStatus(busy);
+      await c.svc.request(1);
+      await c.runTimers();
+      // Each tick outlasts the 30-second status cache. The fresh busy observation must win.
+      for (let n = 0; n < 10; n++) await advance(31_000);
+      expect(notices).toEqual([]);
+      expect(c.signals).not.toContain('local-verify:preferred-peer-reservation');
+      c.peer.setStatus({ ...busy, slotBusy: false });
+      const start = c.now();
+      const end = start + 11 * 31_000;
+      c.seams.plannedGapAdmission = ({ machine }) => machine === 'peer1' && c.now() < end
+        ? { blocked: true, gapId: 'maintenance', phase: 'window', startAt: new Date(start).toISOString(),
+            endAt: new Date(end).toISOString(), purpose: 'maintenance' }
+        : { blocked: false };
+      for (let n = 0; n < 10; n++) await advance(31_000);
+      expect(notices).toEqual([]);
+      expect(c.signals).not.toContain('local-verify:preferred-peer-reservation');
+      c.peer.setStatus(null);
+      await advance(31_000);
+      await advance(299_999);
+      expect(notices).toEqual([]);
+      await advance(1);
+      await advance(31_000);
+      expect(notices).toEqual([expect.stringContaining('peer1')]);
+      expect(c.signals.filter(k => k === 'local-verify:preferred-peer-reservation')).toHaveLength(1);
+      expect(c.peer.runs()).toHaveLength(0);
+      expect(c.spawned).toHaveLength(0);
+      expect(c.svc.snapshot().queue).toMatchObject([{ pr: 1 }]);
+    } finally { c.svc.shutdown(); }
+  });
+
+  it('alerts once after five minutes without the nominated peer, allowing a local start only after explicit undo', async () => {
+    const c = coordinator({ peerIds: [] });
+    c.svc.setRoutineMainDispatch(() => policy);
+    const notices: string[] = [];
+    c.svc.setOperatorNotifier(async message => { notices.push(message.body); return { sent: true }; });
+    const alerts = () => fs.readFileSync(c.svc.auditPath, 'utf8').split('\n').filter(line => line.includes('"event":"preferred-peer-reservation-stalled"'));
+    try {
+      await c.svc.request(1);
+      await c.runTimers();
+      c.advance(299_999);
+      await c.svc.tick();
+      await c.runTimers();
+      expect(alerts()).toHaveLength(0);
+      expect(notices).toEqual([]);
+      c.advance(1);
+      await c.svc.tick();
+      await c.runTimers();
+      await c.svc.tick();
+      await c.runTimers();
+      expect(alerts()).toHaveLength(1);
+      expect(notices).toEqual([expect.stringContaining('peer1')]);
+      expect(c.spawned).toHaveLength(0);
+      expect(c.svc.snapshot().queue).toMatchObject([{ pr: 1 }]);
+      c.svc.setRoutineMainDispatch(() => ({ enabled: false, preferredPeerMachineId: '', reserveOrdinaryForPreferredPeer: false }));
+      await c.svc.tick();
+      await c.runTimers();
+      expect(c.spawned).toHaveLength(1);
+      expect(c.svc.snapshot().inFlight?.pr).toBe(1);
+    } finally { c.svc.shutdown(); }
+  });
+
+  it('keeps a peer drain binding while the coordinator starts main', async () => {
+    const c = coordinator();
+    c.svc.setRoutineMainDispatch(() => policy);
+    c.seams.plannedGapAdmission = ({ machine }) => machine === 'peer1'
+      ? { blocked: true, gapId: 'maintenance', phase: 'window', startAt: new Date(c.now()).toISOString(),
+          endAt: new Date(c.now() + 60_000).toISOString(), purpose: 'maintenance' }
+      : { blocked: false };
+    try {
+      await c.svc.request(1);
+      await c.runTimers();
+      c.svc.noteMainHead(sha('d'));
+      await c.runTimers();
+      expect(c.svc.snapshot().inFlight?.kind).toBe('main');
+      expect(c.svc.snapshot().queue).toMatchObject([{ pr: 1 }]);
+      expect(c.peer.runs()).toHaveLength(0);
+    } finally { c.svc.shutdown(); }
+  });
+});
+
 describe('coordinator — dispatch', () => {
   it('reserves distinct runs on three peers and leaves a fourth configured peer unused', async () => {
     const c = coordinator({ peerIds: ['peer1', 'peer2', 'peer3', 'peer4'] });
@@ -838,8 +1069,9 @@ describe('coordinator — results', () => {
     expect(c.svc.peersInfo().configured[0]).toMatchObject({ healthy: true, consecutiveFailures: 1 });
   });
 
-  it('keeps a peer preflight cleanup retry local and bypasses preflight', async () => {
+  it.each([false, true])('keeps a peer preflight cleanup retry local and bypasses preflight (reservation %s)', async (reserveOrdinaryForPreferredPeer) => {
     const { c, req } = await dispatched();
+    if (reserveOrdinaryForPreferredPeer) c.svc.setRoutineMainDispatch(() => ({ enabled: true, preferredPeerMachineId: 'peer1', reserveOrdinaryForPreferredPeer }));
     c.svc.setPreflightMode(() => 'enforce');
     c.peer.setResult(() => ({ state: 'done', record: peerRecord(req, {
       outcome: 'error', errorStep: 'preflight-dirty-tree', lanes: [],
@@ -2515,9 +2747,9 @@ describe('a main verify on whichever host is free', () => {
       } finally { c.svc.shutdown(); }
     });
 
-    it('starts only a dependent pinned to the active peer attempt on the Studio', async () => {
+    it.each([false, true])('starts only a dependent pinned to the active peer attempt on the Studio (reservation %s)', async (reserveOrdinaryForPreferredPeer) => {
       const c = coordinator({ watermark: { lastGreenHead: sha('b'), lastGreenAt: '2026-10-21T12:00:00.000Z' } });
-      c.svc.setRoutineMainDispatch(() => ({ enabled: true, preferredPeerMachineId: 'peer1' }));
+      c.svc.setRoutineMainDispatch(() => ({ enabled: true, preferredPeerMachineId: 'peer1', reserveOrdinaryForPreferredPeer }));
       try {
         // Observe the base without triggering the separate startup-main run.
         c.svc.noteMainHead(sha('b'), false);
