@@ -54,7 +54,7 @@ const sm = () => ({ listRunningSessions: () => [], getSession: () => null }) as 
 const auth = () => ({ Authorization: `Bearer ${AUTH}` });
 afterAll(() => { for (const d of tmpDirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/e2e/agent-work-cards-alive.test.ts' }); });
 
-interface Rig { runtime: WorkBoardRuntime; tracker: CommitmentTracker; noteEvents: Map<string, Array<{ eventId: string; text: string; at: string }>>; telegramRows: Map<string, TelegramRow> }
+interface Rig { runtime: WorkBoardRuntime; journal: CoherenceJournal; tracker: CommitmentTracker; noteEvents: Map<string, Array<{ eventId: string; text: string; at: string }>>; telegramRows: Map<string, TelegramRow> }
 
 function mkRig(stateDir: string, telegramRows: Map<string, TelegramRow>, noteEvents: Rig['noteEvents']): Rig {
   const reg = new ReplicatedKindRegistry(); reg.register(WORK_CARD_KIND_REGISTRATION);
@@ -98,7 +98,7 @@ function mkRig(stateDir: string, telegramRows: Map<string, TelegramRow>, noteEve
     },
     teamKey: () => 'owner',
   });
-  return { runtime, tracker, noteEvents, telegramRows };
+  return { runtime, journal, tracker, noteEvents, telegramRows };
 }
 
 describe('Agent work cards E2E (feature is alive)', () => {
@@ -109,99 +109,109 @@ describe('Agent work cards E2E (feature is alive)', () => {
     telegramRows.set('42:2002', { text: 'Sort it too please', fromUser: true, forwarded: false, telegramUserId: 888 });
     const noteEvents: Rig['noteEvents'] = new Map();
     const rig = mkRig(stateDir, telegramRows, noteEvents);
-    rig.runtime.start();
-    const late = { ledgerNote: null, ownerPersonKey: null, displayName: null };
-    let ready = true;
-    const server = new AgentServer({ config, sessionManager: sm(), state: new StateManager(stateDir), workBoard: () => ready ? rig.runtime : null, workBoardLate: late, commitmentTracker: rig.tracker });
-    await server.start();
-    const app = server.getApp();
+    // The rig is stopped and its journal closed exactly once: before the second boot, or here on an
+    // early failure. A still-open first journal would hold the lock and lock out the second boot's writer.
+    let rigClosed = false;
+    const closeRig = () => { if (rigClosed) return; rigClosed = true; try { rig.runtime.stop(); } finally { rig.journal.close(); } };
     try {
-      // The owner's request becomes a card by itself.
-      const r = await request(app).post('/commitments').set(auth()).send({ type: 'one-time-action', userRequest: 'fix the venue list', agentResponse: 'I will tidy it today', topicId: 42, source: 'agent', sourceMessageId: '1001', externalKey: 'e2e:42:1001', followThroughOptOutReason: 'tracked on the work board' });
-      expect(r.status, JSON.stringify(r.body)).toBe(201);
-      const ownerCard = requestCardId('m1', r.body.id);
-      expect(r.body.cardId).toBe(ownerCard);
-      await waitFor(() => rig.runtime.svc.cardIds().includes(ownerCard));
-      const board = await request(app).get('/work-board').set(auth());
-      expect(board.status).toBe(200);
-      const withAgent = board.body.lanes.find((l: { lane: string }) => l.lane === 'with-agent').cards.map((c: { id: string }) => c.id);
-      expect(withAgent).toContain(ownerCard);
-      expect(board.body.lanes.find((l: { lane: string }) => l.lane === 'waiting-on-you').cards).toEqual([]);
-      expect(board.body.waitingOnYou).toBe(0);
-      const card = await request(app).get(`/work-board/cards/${ownerCard}`).set(auth());
-      expect(card.body.card).toMatchObject({ status: 'with-agent', approved: true, agentWork: true, need: OWNER_TEXT });
-      expect(card.body.card.asked).toMatchObject({ needLocked: true });
-      // Under the projects read (no Chief of Staff here: the card lists apart from any project).
-      const projects = await request(app).get('/work/projects').set(auth());
-      expect(projects.status, JSON.stringify(projects.body)).toBe(200);
-      expect(projects.body.notInProject.map((c: { id: string }) => c.id)).toContain(ownerCard);
-      // A note lands in the card's conversation at once.
-      const note = await request(app).post(`/work-board/cards/${ownerCard}/notes`).set(auth()).send({ text: 'Started on the list' });
-      expect(note.status, JSON.stringify(note.body)).toBe(201);
-      const ck = rig.runtime.svc.view(ownerCard)!.card.conversationKey;
-      expect(noteEvents.get(ck)!.map((e) => e.text)).toEqual(['Work board: the agent noted: Started on the list']);
-      // A verified member request really needs owner approval; internal work never creates an aggregate.
-      const m = await request(app).post('/commitments').set(auth()).send({ type: 'one-time-action', userRequest: 'sort the venue list', agentResponse: 'I will sort it', topicId: 42, source: 'agent', sourceMessageId: '2002', followThroughOptOutReason: 'tracked on the work board' });
-      expect(m.status).toBe(201);
-      const memberCard = requestCardId('m1', m.body.id);
-      await waitFor(() => rig.runtime.svc.cardIds().includes(memberCard));
-      expect((await request(app).get(`/work-board/cards/${memberCard}`).set(auth())).body.card.status).toBe('not-started');
-      // The Needs-you list's work-board source is the console model over the board read (needsRoutes imports it); the
-      // list itself self-reads every source over HTTP, which a port-0 test server cannot serve, so the derivation is
-      // run here on the REAL board read exactly as needs-model.js does.
-      const needs = await request(app).get('/needs').set(auth());
-      expect(needs.status).toBe(200);
-      const b2 = await request(app).get('/work-board').set(auth());
-      expect(b2.body.notStartedCards).toMatchObject({ count: 1, cardIds: [memberCard] });
-      const { workBoardNeedRows } = await import(pathToFileURL(path.join(process.cwd(), 'dashboard', 'console', 'work-model.js')).href) as { workBoardNeedRows: (wb: unknown) => Array<{ key: string; main: string }> | null };
-      const rows = workBoardNeedRows({ ok: true, data: b2.body })!;
-      expect(rows.map((r) => r.key)).toEqual(['work:'+memberCard]);
-      expect(rows[0].main).toBe('sort the venue list');
-      expect(rows.some((r) => r.key === 'work:not-started' || r.key === 'work:'+ownerCard)).toBe(false);
-      // Production initialization binds the actual App store to the late-bound board runtime.
-      expect(server.appConversations).not.toBeNull();
-      const internal = rig.runtime.svc.createCard({ kind: 'agent' }, {
-        title: 'Maintain the registry', need: 'Keep the registry current', carrier: 'agent', outward: false,
-        doneWhen: [{ id: 'checked', text: 'Registry checked', certify: 'agent-may-certify' }],
-      });
-      expect(internal.ok).toBe(true);
-      if (!internal.ok) throw Error(internal.error);
-      const internalKey = rig.runtime.svc.view(internal.cardId)!.card.conversationKey;
-      rig.runtime.ensureConversation(internal.cardId);
-      expect(rig.runtime.conversationAvailable(internal.cardId)).toBe(false);
-      // Simulate a durable empty chat left by the older eager-creation path, without deleting its history.
-      const store = server.appConversations!.store;
-      store.append({ eventId: 'old-internal-created', kind: 'created', conversationKey: internalKey,
-        title: 'Maintain the registry', at: new Date().toISOString(), machineId: 'm1' });
-      expect(store.isHiddenConversation(internalKey)).toBe(true);
-      ready = false;
-      expect(() => store.listConversations({ limit: 100 })).toThrow('work-card-visibility-unavailable');
-      ready = true;
-      expect(store.isHiddenConversation(internalKey)).toBe(true);
-      expect(store.getConversation(internalKey)).not.toBeNull();
-      expect(store.listConversations({ limit: 100 }).conversations.some(c => c.conversationKey === internalKey)).toBe(false);
-      expect((await request(app).get('/work-board').set(auth())).body.lanes.flatMap((l: { cards: Array<{ id: string }> }) => l.cards).some((c: { id: string }) => c.id === internal.cardId)).toBe(false);
-      const explicit = await request(app).get('/work-board?view=agent').set(auth());
-      expect(explicit.status).toBe(200);
-      expect(explicit.body.waitingOnYou).toBe(0);
-      expect(explicit.body.lanes.flatMap((l: { cards: Array<{ id: string }> }) => l.cards).map((c: { id: string }) => c.id)).toEqual([internal.cardId]);
-      // The holder's first pass wrote the team's enabled-at once.
-      expect(rig.runtime.svc.enabledAt('owner')).not.toBeNull();
-      const enabledAt = rig.runtime.svc.enabledAt('owner')!.at;
-      await server.stop();
-      // A second boot over the same journal: the same cards, the same enabled-at, no new backfill.
-      const rig2 = mkRig(stateDir, telegramRows, noteEvents);
-      rig2.runtime.start();
-      const server2 = new AgentServer({ config, sessionManager: sm(), state: new StateManager(stateDir), workBoard: () => rig2.runtime, workBoardLate: late, commitmentTracker: rig2.tracker });
-      await server2.start();
+      rig.runtime.start();
+      const late = { ledgerNote: null, ownerPersonKey: null, displayName: null };
+      let ready = true;
+      const server = new AgentServer({ config, sessionManager: sm(), state: new StateManager(stateDir), workBoard: () => ready ? rig.runtime : null, workBoardLate: late, commitmentTracker: rig.tracker });
+      await server.start();
+      const app = server.getApp();
       try {
-        await rig2.runtime.controller.tick();
-        expect(rig2.runtime.svc.cardIds().sort()).toEqual([ownerCard, memberCard, internal.cardId].sort());
-        expect(rig2.runtime.svc.enabledAt('owner')!.at).toBe(enabledAt);
-        expect(rig2.runtime.gate!.needsCard()).toEqual([]);
-        const b2 = await request(server2.getApp()).get('/work-board').set(auth());
-        expect(b2.body.notStartedCards.count).toBe(1);
-      } finally { await server2.stop(); }
-    } finally { try { await server.stop(); } catch { /* stopped above */ } }
+        // The owner's request becomes a card by itself.
+        const r = await request(app).post('/commitments').set(auth()).send({ type: 'one-time-action', userRequest: 'fix the venue list', agentResponse: 'I will tidy it today', topicId: 42, source: 'agent', sourceMessageId: '1001', externalKey: 'e2e:42:1001', followThroughOptOutReason: 'tracked on the work board' });
+        expect(r.status, JSON.stringify(r.body)).toBe(201);
+        const ownerCard = requestCardId('m1', r.body.id);
+        expect(r.body.cardId).toBe(ownerCard);
+        await waitFor(() => rig.runtime.svc.cardIds().includes(ownerCard));
+        const board = await request(app).get('/work-board').set(auth());
+        expect(board.status).toBe(200);
+        const withAgent = board.body.lanes.find((l: { lane: string }) => l.lane === 'with-agent').cards.map((c: { id: string }) => c.id);
+        expect(withAgent).toContain(ownerCard);
+        expect(board.body.lanes.find((l: { lane: string }) => l.lane === 'waiting-on-you').cards).toEqual([]);
+        expect(board.body.waitingOnYou).toBe(0);
+        const card = await request(app).get(`/work-board/cards/${ownerCard}`).set(auth());
+        expect(card.body.card).toMatchObject({ status: 'with-agent', approved: true, agentWork: true, need: OWNER_TEXT });
+        expect(card.body.card.asked).toMatchObject({ needLocked: true });
+        // Under the projects read (no Chief of Staff here: the card lists apart from any project).
+        const projects = await request(app).get('/work/projects').set(auth());
+        expect(projects.status, JSON.stringify(projects.body)).toBe(200);
+        expect(projects.body.notInProject.map((c: { id: string }) => c.id)).toContain(ownerCard);
+        // A note lands in the card's conversation at once.
+        const note = await request(app).post(`/work-board/cards/${ownerCard}/notes`).set(auth()).send({ text: 'Started on the list' });
+        expect(note.status, JSON.stringify(note.body)).toBe(201);
+        const ck = rig.runtime.svc.view(ownerCard)!.card.conversationKey;
+        expect(noteEvents.get(ck)!.map((e) => e.text)).toEqual(['Work board: the agent noted: Started on the list']);
+        // A verified member request really needs owner approval; internal work never creates an aggregate.
+        const m = await request(app).post('/commitments').set(auth()).send({ type: 'one-time-action', userRequest: 'sort the venue list', agentResponse: 'I will sort it', topicId: 42, source: 'agent', sourceMessageId: '2002', followThroughOptOutReason: 'tracked on the work board' });
+        expect(m.status).toBe(201);
+        const memberCard = requestCardId('m1', m.body.id);
+        await waitFor(() => rig.runtime.svc.cardIds().includes(memberCard));
+        expect((await request(app).get(`/work-board/cards/${memberCard}`).set(auth())).body.card.status).toBe('not-started');
+        // The Needs-you list's work-board source is the console model over the board read (needsRoutes imports it); the
+        // list itself self-reads every source over HTTP, which a port-0 test server cannot serve, so the derivation is
+        // run here on the REAL board read exactly as needs-model.js does.
+        const needs = await request(app).get('/needs').set(auth());
+        expect(needs.status).toBe(200);
+        const b2 = await request(app).get('/work-board').set(auth());
+        expect(b2.body.notStartedCards).toMatchObject({ count: 1, cardIds: [memberCard] });
+        const { workBoardNeedRows } = await import(pathToFileURL(path.join(process.cwd(), 'dashboard', 'console', 'work-model.js')).href) as { workBoardNeedRows: (wb: unknown) => Array<{ key: string; main: string }> | null };
+        const rows = workBoardNeedRows({ ok: true, data: b2.body })!;
+        expect(rows.map((r) => r.key)).toEqual(['work:'+memberCard]);
+        expect(rows[0].main).toBe('sort the venue list');
+        expect(rows.some((r) => r.key === 'work:not-started' || r.key === 'work:'+ownerCard)).toBe(false);
+        // Production initialization binds the actual App store to the late-bound board runtime.
+        expect(server.appConversations).not.toBeNull();
+        const internal = rig.runtime.svc.createCard({ kind: 'agent' }, {
+          title: 'Maintain the registry', need: 'Keep the registry current', carrier: 'agent', outward: false,
+          doneWhen: [{ id: 'checked', text: 'Registry checked', certify: 'agent-may-certify' }],
+        });
+        expect(internal.ok).toBe(true);
+        if (!internal.ok) throw Error(internal.error);
+        const internalKey = rig.runtime.svc.view(internal.cardId)!.card.conversationKey;
+        rig.runtime.ensureConversation(internal.cardId);
+        expect(rig.runtime.conversationAvailable(internal.cardId)).toBe(false);
+        // Simulate a durable empty chat left by the older eager-creation path, without deleting its history.
+        const store = server.appConversations!.store;
+        store.append({ eventId: 'old-internal-created', kind: 'created', conversationKey: internalKey,
+          title: 'Maintain the registry', at: new Date().toISOString(), machineId: 'm1' });
+        expect(store.isHiddenConversation(internalKey)).toBe(true);
+        ready = false;
+        expect(() => store.listConversations({ limit: 100 })).toThrow('work-card-visibility-unavailable');
+        ready = true;
+        expect(store.isHiddenConversation(internalKey)).toBe(true);
+        expect(store.getConversation(internalKey)).not.toBeNull();
+        expect(store.listConversations({ limit: 100 }).conversations.some(c => c.conversationKey === internalKey)).toBe(false);
+        expect((await request(app).get('/work-board').set(auth())).body.lanes.flatMap((l: { cards: Array<{ id: string }> }) => l.cards).some((c: { id: string }) => c.id === internal.cardId)).toBe(false);
+        const explicit = await request(app).get('/work-board?view=agent').set(auth());
+        expect(explicit.status).toBe(200);
+        expect(explicit.body.waitingOnYou).toBe(0);
+        expect(explicit.body.lanes.flatMap((l: { cards: Array<{ id: string }> }) => l.cards).map((c: { id: string }) => c.id)).toEqual([internal.cardId]);
+        // The holder's first pass wrote the team's enabled-at once.
+        expect(rig.runtime.svc.enabledAt('owner')).not.toBeNull();
+        const enabledAt = rig.runtime.svc.enabledAt('owner')!.at;
+        await server.stop();
+        closeRig();
+        // A second boot over the same journal: the same cards, the same enabled-at, no new backfill.
+        const rig2 = mkRig(stateDir, telegramRows, noteEvents);
+        try {
+          expect(rig2.journal.status).toBe('active');
+          rig2.runtime.start();
+          const server2 = new AgentServer({ config, sessionManager: sm(), state: new StateManager(stateDir), workBoard: () => rig2.runtime, workBoardLate: late, commitmentTracker: rig2.tracker });
+          await server2.start();
+          try {
+            await rig2.runtime.controller.tick();
+            expect(rig2.runtime.svc.cardIds().sort()).toEqual([ownerCard, memberCard, internal.cardId].sort());
+            expect(rig2.runtime.svc.enabledAt('owner')!.at).toBe(enabledAt);
+            expect(rig2.runtime.gate!.needsCard()).toEqual([]);
+            const b2 = await request(server2.getApp()).get('/work-board').set(auth());
+            expect(b2.body.notStartedCards.count).toBe(1);
+          } finally { await server2.stop(); }
+        } finally { try { rig2.runtime.stop(); } finally { rig2.journal.close(); } }
+      } finally { try { await server.stop(); } catch { /* stopped above */ } }
+    } finally { closeRig(); }
   });
 });
