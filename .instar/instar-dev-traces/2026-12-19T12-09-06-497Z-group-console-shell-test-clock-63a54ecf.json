@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "group-console-shell-test-clock",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T12:09:06.497Z",
+  "artifactPath": "upgrades/side-effects/group-console-shell-test-clock.md",
+  "artifactSha256": "e0a6faf58dde6965049253577a59ba30dff20a9f2ce41da905238ef8e068053c",
+  "coveredFiles": [
+    "tests/unit/console-dom.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The console tests check that pages open and navigation events arrive without pausing repeatedly between checks.",
+  "eli16Path": "upgrades/side-effects/console-shell-test-clock.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/console-shell-test-clock.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
