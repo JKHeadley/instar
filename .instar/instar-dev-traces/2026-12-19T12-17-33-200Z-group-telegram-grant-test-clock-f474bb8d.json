@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "group-telegram-grant-test-clock",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T12:17:33.200Z",
+  "artifactPath": "upgrades/side-effects/group-telegram-grant-test-clock.md",
+  "artifactSha256": "21d88e3e278f895d09081d88f931e72005cdfd8f6d478d2c5decf818b402456e",
+  "coveredFiles": [
+    "tests/unit/telegram-origin/late-capacity.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Three Telegram delivery tests now check when permission to send expires without waiting for real time to pass.",
+  "eli16Path": "upgrades/side-effects/telegram-grant-test-clock.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/telegram-grant-test-clock.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
