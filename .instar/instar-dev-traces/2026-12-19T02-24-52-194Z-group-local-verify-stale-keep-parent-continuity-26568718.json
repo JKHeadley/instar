@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "group-local-verify-stale-keep-parent-continuity",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T02:24:52.194Z",
+  "artifactPath": "upgrades/side-effects/group-local-verify-stale-keep-parent-continuity.md",
+  "artifactSha256": "348a6fd1a7f850d5b1ea73f6ab425e477daacc80fa1e4bd51d687f857a299e9a",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "tests/unit/localVerify/staleRunRetire.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A correction inside the existing retire and credit decisions of the local verify service: no new route, config, migration or authority, and every credit keeps its exact-evidence, baseline and cap rules. The file is a hashed verifier root, which is handled by shipping it as a paired update, not by a spec.",
+  "eli16Path": "upgrades/side-effects/local-verify-stale-keep-parent-continuity.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/local-verify-stale-keep-parent-continuity.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

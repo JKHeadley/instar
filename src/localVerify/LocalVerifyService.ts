@@ -1323,6 +1323,14 @@ export class LocalVerifyService {
   private inFlight: InFlight | null = null;
   /** The head of the `main` run in flight, when that head was main's observed head at the run's start; else null. */
   private mainRunOnCurrentHead: string | null = null;
+  /**
+   * The head of this machine's own full `main` run, from its start until its result has been
+   * decided (health write, retry judgement, late-parent credit) or the run ends without a record.
+   * Parent continuity (Scaling rule A, 18 Dec): a landing whose parent this names is not credited
+   * past that parent, so the parent's own result, a repeat-retry refusal included, decides.
+   * Not `mainRunOnCurrentHead`, which also names peer attempts and can outlive the run.
+   */
+  private localFullMainParent: string | null = null;
   private localMainBaselineAt: number | null = null;
   private lastMainBaselineRequestAt: number | null = null;
   private retriedMainHeadRevision = 0;
@@ -2992,6 +3000,13 @@ export class LocalVerifyService {
     const generation = this.mainCreditGeneration;
     const [baseSha, mergeParentHead] = info.parents;
     if (!isValidSha(baseSha)) return decline('invalid-landing-parent');
+    // Rule A, checked here BEFORE the async landing lookup and again at the commit guard: a parent that is not
+    // green yet but whose own local result is still to come decides first. Harm prevented: a child credited
+    // past a parent whose run then fails or is refused as a repeat retry.
+    // The decline is today's, word for word: with the parent's result pending nothing about this landing has changed.
+    if (this.health.snapshot().lastGreenHead !== baseSha && this.parentResultPending(baseSha)) {
+      return decline('landing-parent-not-last-green', undefined, { field: 'landingParent', actual: baseSha, expected: this.health.snapshot().lastGreenHead });
+    }
 
     let landing: { pr: number; headSha: string } | null;
     if (info.parents.length === 1 && this.seams.squashLanding) {
@@ -3011,9 +3026,14 @@ export class LocalVerifyService {
     const { pr, headSha } = landing;
     const stackedKey = `${pr}:${headSha}`;
     const stackedCandidate = this.stackedCandidatesByLandingKey.get(stackedKey) ?? null;
-    if (!stackedCandidate && this.health.snapshot().lastGreenHead !== baseSha) return decline('landing-parent-not-last-green', pr, {
-      field: 'landingParent', actual: baseSha, expected: this.health.snapshot().lastGreenHead,
-    });
+    // Parent continuity is relaxed for an exact tested landing (Chief 034f5d29 / c8a0751d, Scaling 034f5d29, 18 Dec):
+    // one uncredited landing (a release, a peer landing past the cap) used to refuse every later landing, the Studio's
+    // own passes included, until a full main check. The evidence binding is kept: the record must be stored under the
+    // actual landing parent (or, for a release-carried landing, its tested base through exactly one certified release),
+    // and its tested tree must equal the landed tree. What replaces the parent-is-last-green check is a continuity
+    // snapshot: the last green head seen now must be unchanged after the proof and at the health write.
+    const greenAtStart = this.health.snapshot().lastGreenHead;
+    const parentRelaxed = !stackedCandidate && greenAtStart !== baseSha;
     let proofBaseSha = baseSha;
     const refuseStackedProof = (reason: 'stacked-landing-tree-differs' | 'stacked-landing-base-differs', comparison: Record<string, unknown>): false => {
       this.stackedCandidatesByLandingKey.delete(stackedKey);
@@ -3058,6 +3078,13 @@ export class LocalVerifyService {
     // when there is none, links the T evidence through exactly one certified release, and recomputes
     // the binding from the exact commits every time (no stored binding, so a restart re-proves it).
     let carried: { release: string; testedBase: string; certified: string; testedTree: string; predictedTree: string } | null = null;
+    // Rule A through a certified release (Scaling c6e92413 (1)): observation may jump from T straight to a landing over
+    // the release R, so no R -> T alias exists yet. Once the carried proof has bound R to T, T's own pending local result
+    // (a running full run or a queued must-run recheck) decides first too, after the lookup and through the write.
+    // Gated on relaxation against the ACTUAL parent R only (Scaling 90cdc829 (2)): a T that was green before but has a
+    // mandatory recheck running or queued still decides first. A decided T was already released before the late credit.
+    const parentPending = (): boolean => this.health.snapshot().lastGreenHead !== baseSha
+      && (this.parentResultPending(baseSha) || (carried !== null && this.parentResultPending(carried.testedBase)));
     if (!stackedCandidate && !signed && !localRun && info.parents.length === 1
       && this.seams.releaseProof && this.seams.commitInfo) {
       const rel = await this.seams.commitInfo(baseSha).catch(() => null); // @silent-fallback-ok: no release information gives no carried proof (ordinary decline below)
@@ -3082,6 +3109,9 @@ export class LocalVerifyService {
           if (generation !== this.mainCreditGeneration) return decline('credit-generation-changed-during-proof', pr);
           carried = { release: baseSha, testedBase, certified: rel.releaseDelta, testedTree: rec2.mergeTree, predictedTree: r.prospectiveTree };
           signed = s2; localRun = s2?.verdict.qualifies ? null : l2;
+          if (parentPending()) return decline('landing-parent-result-pending', pr, {
+            field: 'releaseTestedBase', actual: testedBase, release: baseSha, localFullMainParent: this.localFullMainParent, at: 'after-release-lookup',
+          });
         }
       }
     }
@@ -3175,7 +3205,13 @@ export class LocalVerifyService {
     if (live.epoch !== lease.epoch) return decline('lease-epoch-changed', pr);
     if (live.holder !== lease.holder) return decline('lease-holder-changed', pr);
     if (!this.health.isHealthy()) return decline('main-not-healthy-after-proof', pr);
-    if (!stackedCandidate && this.health.snapshot().lastGreenHead !== baseSha) return decline('landing-parent-no-longer-last-green', pr);
+    if (!stackedCandidate && this.health.snapshot().lastGreenHead !== greenAtStart) return decline('last-green-changed-during-proof', pr, {
+      field: 'lastGreenHead', actual: this.health.snapshot().lastGreenHead, expected: greenAtStart,
+    });
+    if (parentPending()) return decline('landing-parent-result-pending', pr, {
+      field: 'landingParent', actual: baseSha, ...(carried ? { releaseTestedBase: carried.testedBase } : {}),
+      localFullMainParent: this.localFullMainParent, at: 'after-proof',
+    });
     const finalBaselineReason = (freshParentGreen && !carried) || localRunFinishedAt !== null ? null : this.mainBaselineRequiredReason();
     if (finalBaselineReason) return decline(finalBaselineReason, pr, {
       field: 'independentBaseline', actual: { completedAt: this.localMainBaselineAt, credits: this.equalTreeMainCredits, now: this.now() },
@@ -3212,7 +3248,8 @@ export class LocalVerifyService {
         }
         return !this.stopped && (!owner || owner()) && this.mainObs.head === sha && generation === this.mainCreditGeneration
           && beforeWriteLease.holds && beforeWriteLease.epoch === lease.epoch && beforeWriteLease.holder === lease.holder
-          && this.health.isHealthy() && this.health.snapshot().lastGreenHead === baseSha;
+          && this.health.isHealthy() && this.health.snapshot().lastGreenHead === (stackedCandidate ? baseSha : greenAtStart)
+          && !parentPending();
       });
       if (healthAction === 'stale') {
         return decline(localRunExpiredAtCommit ? 'local-run-baseline-expired-before-health-commit' : 'health-write-guard-rejected', pr, {
@@ -3293,6 +3330,7 @@ export class LocalVerifyService {
           releaseDelta: carried.certified, predictedTree: carried.predictedTree } } : {}),
       } : null);
       this.audit({ event: 'main-equal-tree-credit', headSha: sha, pr, tree: info.tree,
+        ...(parentRelaxed ? { parentContinuity: { relaxed: true, landingParent: baseSha, lastGreenAtStart: greenAtStart } } : {}),
         ...(proofAttemptId ? { attemptId: proofAttemptId, evidenceSource: 'signed-import' } : { evidenceSource: 'local-run' }),
         ...(carried ? { releaseCarried: { release: carried.release, testedBase: carried.testedBase, releaseDelta: carried.certified,
           testedTree: carried.testedTree, predictedTree: carried.predictedTree } } : {}),
@@ -3389,9 +3427,28 @@ export class LocalVerifyService {
     const info = this.seams.commitInfo ? await this.seams.commitInfo(head).catch(() => null) : null;
     if (!info) { decline('child-commit-info-unavailable', head); return; }
     if (info.parents.length !== 1 && info.parents.length !== 2) { decline('child-not-squash-or-merge', head); return; }
-    if (info.parents[0] !== parentHead) { decline('child-parent-does-not-match-verified-parent', head); return; }
+    // Late green across a moved head (Scaling 108e869e part 2, review 101): the head's first parent is not the
+    // just-green parent (a release and another landing came between, 22:20:33 on 18 Dec). Only a verified PR
+    // landing is tried, through the ordinary exact-evidence proof (parent continuity, freshParentGreen=false, so
+    // the baseline and credit cap apply in full and no late-parent evidence is adopted). A release head declines as before.
+    const parentMatches = info.parents[0] === parentHead;
+    if (!parentMatches && (info.releaseDelta || info.parents.length !== 1 && info.parents.length !== 2)) {
+      decline('child-parent-does-not-match-verified-parent', head); return;
+    }
     if (this.mainObs.head !== head) { decline('main-head-changed-during-child-read', head); return; }
-    if (releaseCollapsesInto(info, new Set([parentHead])) === parentHead) {
+    const sameOwner = () => {
+      const live = this.leaseState();
+      return !this.stopped && this.mainObs.head === head && generation === this.mainCreditGeneration
+        && lease.holds && live.holds && lease.epoch === live.epoch && lease.holder === live.holder && this.health.isHealthy();
+    };
+    if (!parentMatches) {
+      if (!sameOwner()) { decline('moved-head-owner-changed-during-child-read', head); return; }
+      if (!await this.maybeCreditEqualTreeMain(head, info, false, sameOwner)) return;
+      // Scaling c6e92413 (3): the credit may have been a joined proof started under another owner; nothing below
+      // (success audit, queue removal) runs unless this owner still holds after the awaited write.
+      if (!sameOwner()) { decline('moved-head-owner-changed-after-credit', head); return; }
+      this.audit({ event: 'main-late-green-moved-head-credit', parentHead, headSha: head, landingParent: info.parents[0] });
+    } else if (releaseCollapsesInto(info, new Set([parentHead])) === parentHead) {
       const current = () => {
         const live = this.leaseState();
         return this.mainObs.head === head && !this.stopped && generation === this.mainCreditGeneration
@@ -8934,6 +8991,7 @@ export class LocalVerifyService {
     if (entry.kind === 'main') {
       const lease = this.leaseState();
       this.localMainRunLease = { generation: this.mainCreditGeneration, epoch: lease.epoch, holder: lease.holder };
+      if (!entry.mainFailureFiles && !entry.peerAttempt) this.localFullMainParent = entry.headSha;
       const cur = this.mainObs.head;
       this.mainRunOnCurrentHead = cur !== null && (entry.headSha === cur || this.releaseAlias.get(cur) === entry.headSha) ? entry.headSha : null;
     }
@@ -9012,6 +9070,9 @@ export class LocalVerifyService {
 
   /** (attempt token, main head) pairs being checked, so a repeated observation never starts a second check. */
   private staleRetireChecks = new Set<string>();
+  /** Release-only proofs already given to the in-flight attempt, keyed by attempt token, tested base and main.
+   * A later failed object read must not turn the same certified release into a code change (#4751, 18 Dec). */
+  private staleReleaseProven = new Map<string, { digest: string; mainTree: string | undefined }>();
 
   /**
    * Protected main moved while a local PR run is going. The run is retired only when its tested
@@ -9044,8 +9105,18 @@ export class LocalVerifyService {
       commitInfo(newMain).catch(() => null), // @silent-fallback-ok: an unreadable tree keeps the run (audited below)
     ]).then(([tested, main]) => {
       if (!still()) return; // a newer observation, the run's own exit, a cancel or a lease change decides instead
+      const proofKey = `${f.token}:${testedBase}:${newMain}`;
       if (main?.releaseDelta && releaseCollapsesInto(main, new Set([testedBase])) === testedBase) {
+        for (const k of this.staleReleaseProven.keys()) if (!k.startsWith(`${f.token}:`)) this.staleReleaseProven.delete(k);
+        this.staleReleaseProven.set(proofKey, { digest: main.releaseDelta, mainTree: main.tree });
         keep('release-only');
+        return;
+      }
+      // The same attempt and SHA pair was proved release-only before; this read lost the proof but the
+      // landed tree is unchanged. Keep the earlier verdict instead of retiring a run the release never touched.
+      const earlier = this.staleReleaseProven.get(proofKey);
+      if (earlier && main?.tree !== undefined && main.tree === earlier.mainTree) {
+        keep('release-only-proven-earlier', { releaseDelta: earlier.digest });
         return;
       }
       const verdict = treeVerdict(tested?.tree, main?.tree);
@@ -9276,6 +9347,9 @@ export class LocalVerifyService {
     }
     if (f.entry.kind === 'main' && (f.cancelled || result?.kind === 'requeue' || isVerifierMismatch(result))) {
       this.invalidateRetriedMainPair();
+      // A local full main run that ends with no record to decide no longer holds its parent's landings back;
+      // one that records keeps holding them until that record is decided (end of the main record's work).
+      if (this.localFullMainParent === f.entry.headSha) this.localFullMainParent = null;
     }
     if (f.cancelled) {
       this.audit({ event: 'cancelled', pr: f.entry.pr, headSha: f.entry.headSha, exit });
@@ -9878,6 +9952,9 @@ export class LocalVerifyService {
       }
       if (action === 'rerun') this.enqueueMain(head, 'rerun');
       else if (action === 'cleared') { this.recoveryLift = null; if (redBefore) await this.rerunFailures(redBefore); }
+      // The parent's health is written and its retry judged (a rerun it needs is queued must-run just above and still
+      // holds its landings back): its run no longer does, so the late child credit below may cross it.
+      if (source === 'local' && this.localFullMainParent === head) this.localFullMainParent = null;
       if (localParentFullEvidence && pendingCreditHead) {
         try { if (action !== 'stale') await this.creditCurrentLandingAfterParentGreen(head); }
         finally {
@@ -9900,8 +9977,24 @@ export class LocalVerifyService {
         this.audit({ event: 'main-equal-tree-credit-declined', parentHead: head, headSha: pendingCreditHead, reason: 'parent-health-processing-error' });
       }
       this.audit({ event: 'main-health-error', detail: e instanceof Error ? e.message : String(e) });
+    }).finally(() => {
+      // The parent's result is decided (health written, retry judged, late child credit tried): landings on it
+      // are no longer held back by the run itself. A must-run rerun it queued keeps holding them (parentResultPending).
+      if (source === 'local' && this.localFullMainParent === head) this.localFullMainParent = null;
     });
     this.pendingMainWork.push(work);
+  }
+
+  /**
+   * Parent continuity veto (Scaling rule A, 10016eb8 / c4d96e6c / 108e869e): the landing parent `baseSha`
+   * (or the head a certified release `baseSha` collapses into) has this machine's own full main run in
+   * flight or awaiting its decision, or a queued must-run recheck. Its result decides, a repeat-retry refusal
+   * included, so a landing on it is not credited past it. An ordinary replaceable queued-only parent does not veto.
+   */
+  private parentResultPending(baseSha: string): boolean {
+    const names = (h: string) => h === baseSha || this.releaseAlias.get(baseSha) === h;
+    if (this.localFullMainParent !== null && names(this.localFullMainParent)) return true;
+    return this.queue.some((entry) => entry.kind === 'main' && !entry.remote && entry.explicitRerun === true && names(entry.headSha));
   }
 
   /**
