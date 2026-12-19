@@ -35,6 +35,22 @@ import {publishDashboardPinGenerationHead,assertDashboardPinGenerationBinding} f
 import {SafeFsExecutor} from '../core/SafeFsExecutor.js';
 import { assertStageWriteAuthorized } from './stageWriteGuard.js';
 
+/**
+ * Publish config.json owner-only. config.json carries credentials, and a plain
+ * writeFileSync over an existing file keeps that file's mode (mode applies only
+ * on creation), so a rerun could write new credentials into a file others can
+ * read. A private temporary file renamed over it always lands at 0600.
+ */
+export function writeConfigJsonOwnerOnly(configPath: string, text: string): void {
+  const tmpPath = `${configPath}.${process.pid}.${crypto.randomUUID()}.tmp`;
+  try {
+    fs.writeFileSync(tmpPath, text, { mode: 0o600 });
+    fs.renameSync(tmpPath, configPath);
+  } finally {
+    if(fs.existsSync(tmpPath))SafeFsExecutor.safeUnlinkSync(tmpPath,{operation:'live-config:publication-scratch'});
+  }
+}
+
 export interface ConfigChange {
   /** Dot-separated path to the changed value (e.g., 'updates.autoApply') */
   path: string;
@@ -173,7 +189,8 @@ export class LiveConfig extends EventEmitter {
       if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
       const tmpPath = `${this.configPath}.${process.pid}.${crypto.randomUUID()}.tmp`;
       try {
-        fs.writeFileSync(tmpPath, JSON.stringify(current, null, 2) + '\n');
+        // config.json carries credentials: the replacement file is owner-only.
+        fs.writeFileSync(tmpPath, JSON.stringify(current, null, 2) + '\n', { mode: 0o600 });
         fs.renameSync(tmpPath, this.configPath);
       } finally {
         if(fs.existsSync(tmpPath))SafeFsExecutor.safeUnlinkSync(tmpPath,{operation:'live-config:publication-scratch'});
@@ -275,6 +292,12 @@ export class LiveConfig extends EventEmitter {
       const newConfig = JSON.parse(content) as Record<string, unknown>;
 
       const stat = fs.statSync(this.configPath);
+      // config.json carries credentials: remove group and other access from a
+      // file that has it (an older install, a hand edit, a copy). The owner's
+      // own bits are kept, so a read-only 0444 file becomes 0400, never 0600.
+      if (process.platform !== 'win32' && (stat.mode & 0o077) !== 0) {
+        try { fs.chmodSync(this.configPath, stat.mode & 0o700); } catch { /* @silent-fallback-ok: a read-only mount keeps its mode; the read still succeeds */ }
+      }
       this.lastMtime = stat.mtimeMs;
       this.lastReadAt = Date.now();
 
