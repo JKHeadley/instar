@@ -1,3 +1,4 @@
+import { routeStateDir } from '../helpers/routeStateDir.js';
 import { describe, expect, it } from 'vitest';
 import express from 'express';
 import request from 'supertest';
@@ -21,7 +22,7 @@ function makeApp() {
   const app = express();
   app.use(express.json());
   app.use(createRoutes({
-    config: { authToken: '', stateDir: '/tmp', port: 0 },
+    config: { authToken: '', stateDir: routeStateDir(), port: 0 },
     messagingToneGate: null,
     outboundDedupGate: null,
     topicIntentArcCheck: null,

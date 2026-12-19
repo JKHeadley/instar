@@ -10,6 +10,7 @@
  *   - `classifiedBlocker` is returned on a `stopKind:'hard-blocker'` request.
  */
 
+import { routeStateDir } from '../helpers/routeStateDir.js';
 import { describe, it, expect } from 'vitest';
 import express from 'express';
 import request from 'supertest';
@@ -21,8 +22,8 @@ function appWith(completionEvaluator: unknown): express.Express {
   app.use(express.json());
   const ctx: any = {
     completionEvaluator,
-    config: { authToken: 'test', stateDir: '/tmp', port: 0 },
-    stateDir: '/tmp',
+    config: { authToken: 'test', stateDir: routeStateDir(), port: 0 },
+    stateDir: routeStateDir(),
   };
   app.use(createRoutes(ctx));
   return app;

@@ -6,6 +6,7 @@
  * parity-pass trigger computes server-side (the body contributes nothing), a failed
  * check records nothing (409), and there is NO fire-cutover route.
  */
+import { routeStateDir } from '../helpers/routeStateDir.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import express from 'express';
 import type { AddressInfo } from 'node:net';
@@ -42,8 +43,8 @@ function buildApp(cutoverReadiness: CutoverReadiness | null): express.Express {
   app.use(express.json({ limit: '12mb' }));
   const ctx: any = {
     cutoverReadiness,
-    config: { authToken: 'test', stateDir: '/tmp', port: 0 },
-    stateDir: '/tmp',
+    config: { authToken: 'test', stateDir: routeStateDir(), port: 0 },
+    stateDir: routeStateDir(),
   };
   app.use(createRoutes(ctx));
   return app;

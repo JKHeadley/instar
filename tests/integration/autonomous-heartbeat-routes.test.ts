@@ -9,6 +9,7 @@
  *  - 503 when dark (no component wired — the fleet default).
  */
 
+import { routeStateDir } from '../helpers/routeStateDir.js';
 import { describe, it, expect, afterEach } from 'vitest';
 import express from 'express';
 import type { AddressInfo } from 'node:net';
@@ -32,7 +33,7 @@ async function listen(app: express.Express): Promise<Server> {
 function buildApp(): express.Express {
   const app = express();
   app.use(express.json());
-  const ctx: any = { config: { authToken: 'test', stateDir: '/tmp', port: 0 }, stateDir: '/tmp' };
+  const ctx: any = { config: { authToken: 'test', stateDir: routeStateDir(), port: 0 }, stateDir: routeStateDir() };
   app.use(createRoutes(ctx));
   return app;
 }

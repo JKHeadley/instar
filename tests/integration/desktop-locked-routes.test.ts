@@ -1,3 +1,4 @@
+import { routeStateDir } from '../helpers/routeStateDir.js';
 import { describe, expect, it, vi } from 'vitest';
 import express from 'express';
 import { MacDesktopHost } from '../../src/core/MacDesktopHost.js';
@@ -11,7 +12,7 @@ const headers = { Authorization: `Bearer ${AUTH}`, 'X-Instar-Request': '1', 'X-I
 
 function app(extras: Partial<RouteContext> = {}) {
   const ctx = {
-    config: { projectName: 'desktop-test', projectDir: '/tmp', stateDir: '/tmp', port: 0, authToken: AUTH },
+    config: { projectName: 'desktop-test', projectDir: '/tmp', stateDir: routeStateDir(), port: 0, authToken: AUTH },
     sessionManager: { listRunningSessions: () => [] }, state: {}, scheduler: null,
     verifyDashboardOperatorSession: (token: string) => token === 'operator-proof',
     startTime: new Date(), ...extras,

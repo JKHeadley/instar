@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "group-private-route-state-scheduling",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T18:59:58.796Z",
+  "artifactPath": "upgrades/side-effects/group-private-route-state-scheduling.md",
+  "artifactSha256": "54d0be2098f7ed9684affc66fc9f73e52135b2f50d31745fb4a91f6920a47a6a",
+  "coveredFiles": [
+    "tests/integration/approvals-routes.test.ts",
+    "tests/integration/attention-local-without-telegram.test.ts",
+    "tests/integration/attention-route-vocabulary.test.ts",
+    "tests/integration/autonomous-evaluate-stop-signals.test.ts",
+    "tests/integration/autonomous-evaluate-stop.test.ts",
+    "tests/integration/autonomous-heartbeat-routes.test.ts",
+    "tests/integration/cutover-readiness-routes.test.ts",
+    "tests/integration/desktop-locked-routes.test.ts",
+    "tests/integration/desktop-routes.test.ts",
+    "tests/unit/shared-tmp-state.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The approval and scheduling tests now keep their files in a private folder so another test account cannot block them.",
+  "eli16Path": "upgrades/side-effects/private-route-state-scheduling.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/private-route-state-scheduling.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
