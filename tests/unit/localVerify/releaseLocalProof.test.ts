@@ -19,8 +19,9 @@ import { SafeGitExecutor } from '../../../src/core/SafeGitExecutor.js';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 import { releaseDelta } from '../../../src/localVerify/releaseDelta.js';
 import {
-  RELEASE_PROOF_LIMITS, computeReleaseProof, decideReleaseProof, releaseProofBusy,
+  RELEASE_PROOF_LIMITS, computeReleaseProof, decideReleaseProof, releaseProofBusy, scratchTreeReader,
 } from '../../../src/localVerify/releaseLocalProof.js';
+import { STALE_PREVIEW_LIMITS, realScratchGit, type GitStepResult } from '../../../src/localVerify/stalePreviewProof.js';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -30,7 +31,7 @@ afterEach(() => {
 const pkg = (v: string, priv = true) => `{\n  "name": "x",\n  "version": "${v}",\n  "private": ${priv}\n}\n`;
 const lock = (v: string) => `{\n  "name": "x",\n  "version": "${v}",\n  "packages": {\n    "": {\n      "name": "x",\n      "version": "${v}"\n    }\n  }\n}\n`;
 
-function fixture(opts: { verifierClone?: boolean } = {}) {
+function fixture(opts: { verifierClone?: boolean; olderNotes?: number } = {}) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lvrp-')));
   roots.push(root);
   const work = path.join(root, 'work');
@@ -49,6 +50,8 @@ function fixture(opts: { verifierClone?: boolean } = {}) {
   git(['config', 'uploadpack.allowReachableSHA1InWant', 'true']);
   write('package.json', pkg('1.0.1')); write('package-lock.json', lock('1.0.1')); write('src/a.ts', 'a\n');
   write('upgrades/next/README.md', 'pending notes\n'); write('upgrades/next/fix-a.md', 'note a\n'); write('upgrades/1.0.1.md', 'old\n');
+  // Older release notes, as the real upgrades/ folder holds (2,728 entries, 182,433 listing characters at v1.3.2238).
+  for (let i = 0; i < (opts.olderNotes ?? 0); i++) write(`upgrades/0.${Math.floor(i / 1000)}.${i % 1000}-an-older-release-note.md`, `old ${i}\n`);
   const T = commit('T (545cce14)');
   git(['checkout', '-q', '-b', 'pr']);
   write('src/b.ts', 'b\n'); write('upgrades/next/pr-b.md', 'note b\n');
@@ -194,6 +197,72 @@ describe('computeReleaseProof on real Git', () => {
     expect(await computeReleaseProof(input)).toMatchObject({ ok: false, reason: 'busy' });
     expect((await first).ok).toBe(true);
     expect(releaseProofBusy()).toBe(false);
+  });
+
+  it('#4759 shape: an upgrades/ listing over the shared 64 Ki step bound still gets credit, and only ls-tree gets the larger bound', async () => {
+    const f = fixture({ olderNotes: 1200 });
+    const listing = (rev: string) => f.git(['ls-tree', '-z', `${rev}:upgrades`]).length;
+    expect(listing(f.ids.T)).toBeGreaterThan(STALE_PREVIEW_LIMITS.maxOutputChars); // the size that cut #4759's proof
+    const certified = (await certifiedOf(f))!;
+    expect(certified).toMatch(/^[0-9a-f]{64}$/);
+    const bounds: Array<[string, number | undefined]> = [];
+    const r = await computeReleaseProof({ verifyRoot: f.verifyRoot, remoteUrl: f.remote, testedBase: f.ids.T, mainSha: f.ids.R, headSha: f.ids.H },
+      { git: (args, o) => { bounds.push([args[0], o.maxOutputChars]); return realScratchGit(args, o); } });
+    expect(r).toMatchObject({ ok: true, delta: certified });
+    expect(decideReleaseProof(r, { recordMergeTree: f.mergeTree(f.ids.T, f.ids.H), certifiedDelta: certified })).toEqual({ credit: true });
+    expect(bounds.filter(([verb]) => verb === 'ls-tree').every(([, b]) => b === RELEASE_PROOF_LIMITS.treeListingChars)).toBe(true);
+    expect(bounds.filter(([verb]) => verb !== 'ls-tree').every(([, b]) => b === undefined)).toBe(true);
+    expect(scratchLeft(f)).toEqual([]);
+  });
+
+  it('a listing over the bound is refused and named in the result, never parsed (fail closed)', async () => {
+    const f = fixture({ olderNotes: 1200 });
+    const r = await computeReleaseProof({ verifyRoot: f.verifyRoot, remoteUrl: f.remote, testedBase: f.ids.T, mainSha: f.ids.R, headSha: f.ids.H },
+      { git: (args, o) => realScratchGit(args, args[0] === 'ls-tree' ? { ...o, maxOutputChars: STALE_PREVIEW_LIMITS.maxOutputChars } : o) });
+    expect(r).toMatchObject({ ok: false, reason: 'delta-unavailable' });
+    if (r.ok) return;
+    expect(r.detail).toMatch(/^ls-tree [0-9a-f]{12}: listing over 65536 characters$/);
+    expect(scratchLeft(f)).toEqual([]);
+  });
+
+  it('the collector at its bound: exactly the bound is complete, one character over is latched as overflow', async () => {
+    const f = fixture({ olderNotes: 1200 });
+    const gitDir = path.join(f.verifyRoot, 'repo.git');
+    const upgrades = f.git(['rev-parse', `${f.ids.T}:upgrades`]);
+    const exact = f.git(['ls-tree', '-z', upgrades]).length;
+    const run = (max: number) => realScratchGit(['ls-tree', '-z', upgrades], { verifyRoot: f.verifyRoot, gitDir, timeoutMs: 20_000, write: false, operation: 'releaseLocalProof.test:collector', maxOutputChars: max });
+    const atBound = await run(exact);
+    expect(atBound.overflow).toBeUndefined();
+    expect(atBound.status).toBe(0);
+    expect(atBound.stdout.length).toBe(exact);
+    expect(atBound.stdout.endsWith('\0')).toBe(true);
+    const over = await run(exact - 1);
+    expect(over.overflow).toBe(true);
+    expect(over.stdout.length).toBe(exact - 1);
+  });
+
+  it('the tree reader refuses an incomplete listing whatever the exit status, and names why', async () => {
+    const sha = 'a'.repeat(40);
+    const rec = (n: number) => `100644 blob ${'b'.repeat(40)}\tnote-${n}.md\0`;
+    const complete = rec(1) + rec(2);
+    const read = (res: Partial<GitStepResult> | 'timeout') => {
+      const why: string[] = [];
+      const r = scratchTreeReader(async () => (res === 'timeout' ? 'timeout' : { status: 0, stdout: complete, stderr: '', timedOut: false, ...res }), (w) => why.push(w));
+      return r('trees/' + sha).then((out) => ({ out, why }));
+    };
+    // A complete answer parses.
+    const ok = await read({});
+    expect(JSON.parse(ok.out!).tree).toHaveLength(2);
+    expect(ok.why).toEqual([]);
+    // Overflow with exit 0 and a prefix that ends exactly on a record (looks complete): refused.
+    expect(await read({ overflow: true })).toEqual({ out: null, why: [`ls-tree aaaaaaaaaaaa: listing over ${complete.length} characters`] });
+    // Exit 0, no overflow flag, cut inside a filename: refused by the missing final NUL.
+    expect(await read({ stdout: rec(1) + '100644 blob ' + 'b'.repeat(40) + '\tnote-' })).toEqual({ out: null, why: ['ls-tree aaaaaaaaaaaa: no final NUL after 121 characters'] });
+    expect(await read({ status: 128, stdout: '', stderr: 'fatal: not a tree object\n' })).toEqual({ out: null, why: ['ls-tree aaaaaaaaaaaa: exit 128: fatal: not a tree object'] });
+    expect(await read('timeout')).toEqual({ out: null, why: ['ls-tree aaaaaaaaaaaa: timeout'] });
+    expect((await read({ stdout: 'garbage\0' })).why).toEqual(['ls-tree aaaaaaaaaaaa: unparsable record "garbage"']);
+    // An empty tree is complete.
+    expect(JSON.parse((await read({ stdout: '' })).out!).tree).toEqual([]);
   });
 
   it('invalid ids or a verify root of the wrong shape are refused before any Git call', async () => {

@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "group-release-proof-full-listing",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T04:06:44.470Z",
+  "artifactPath": "upgrades/side-effects/group-release-proof-full-listing.md",
+  "artifactSha256": "1889a2308f24cda71b9ff86d4036fc26a61d5dedaa89e81825a0d4b18ce0c635",
+  "coveredFiles": [
+    "src/localVerify/releaseDelta.ts",
+    "src/localVerify/releaseLocalProof.ts",
+    "src/localVerify/stalePreviewProof.ts",
+    "tests/unit/localVerify/releaseDelta.test.ts",
+    "tests/unit/localVerify/releaseLocalProof.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A correction inside the existing release proof: it now reads a whole tree listing (its own 4 Mi-character bound), refuses a cut or overflowed listing even when git exits 0, and logs why it gave no proof, so a pass that crosses a release is credited instead of thrown away; no route, config or migration; a verifier change, installed on the Studio first and then on the peers",
+  "eli16Path": "upgrades/side-effects/release-proof-full-listing.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/release-proof-full-listing.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop added: the collector kills its one git child once, when that child's answer passes the listing bound; nothing retries or repeats, and the proof gives no credit for that answer"
+  }
+}

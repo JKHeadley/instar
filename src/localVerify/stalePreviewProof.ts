@@ -166,17 +166,26 @@ export interface IndependentMergeInput {
   ancestorSha: string;
 }
 
-export interface GitStepResult { status: number | null; stdout: string; stderr: string; timedOut: boolean }
+/**
+ * `overflow` is latched the moment stdout passes the step's output bound, before the output is cut and
+ * the child killed. A cut answer is never complete, whatever the exit status: a child can exit 0
+ * before the kill lands, and the cut can fall on a record boundary.
+ */
+export interface GitStepResult { status: number | null; stdout: string; stderr: string; timedOut: boolean; overflow?: boolean }
 
-/** One Git step in the scratch repository. `write` = init, fetch, merge-tree (they write objects into the scratch only). */
-export type ScratchGitRunner = (args: string[], o: { verifyRoot: string; gitDir: string; timeoutMs: number; write: boolean; operation: string }) => Promise<GitStepResult>;
+/**
+ * One Git step in the scratch repository. `write` = init, fetch, merge-tree (they write objects into the scratch only).
+ * `maxOutputChars` raises the stdout bound for one step (default STALE_PREVIEW_LIMITS.maxOutputChars); stderr keeps the default.
+ */
+export type ScratchGitRunner = (args: string[], o: { verifyRoot: string; gitDir: string; timeoutMs: number; write: boolean; operation: string; maxOutputChars?: number }) => Promise<GitStepResult>;
 
 /** Collect a spawned git child with a hard deadline that kills its process group. */
-function collect(child: ChildProcess, timeoutMs: number, maxChars: number): Promise<GitStepResult> {
+function collect(child: ChildProcess, timeoutMs: number, maxChars: number, maxErrChars: number = maxChars): Promise<GitStepResult> {
   return new Promise((resolve) => {
     let stdout = '';
     let stderr = '';
     let timedOut = false;
+    let overflow = false;
     let done = false;
     const kill = () => {
       try { if (child.pid) process.kill(-child.pid, 'SIGKILL'); } catch { /* @silent-fallback-ok: already gone */ }
@@ -186,13 +195,18 @@ function collect(child: ChildProcess, timeoutMs: number, maxChars: number): Prom
     timer.unref?.();
     child.stdout?.setEncoding('utf8');
     child.stderr?.setEncoding('utf8');
-    child.stdout?.on('data', (c: string) => { stdout += c; if (stdout.length > maxChars) { stdout = stdout.slice(0, maxChars); kill(); } });
-    child.stderr?.on('data', (c: string) => { stderr += c; if (stderr.length > maxChars) stderr = stderr.slice(-maxChars); });
+    child.stdout?.on('data', (c: string) => {
+      if (overflow) return;
+      stdout += c;
+      // Latch first, then cut and kill: the latch is what tells a caller the answer is incomplete.
+      if (stdout.length > maxChars) { overflow = true; stdout = stdout.slice(0, maxChars); kill(); }
+    });
+    child.stderr?.on('data', (c: string) => { stderr += c; if (stderr.length > maxErrChars) stderr = stderr.slice(-maxErrChars); });
     const finish = (status: number | null) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
-      resolve({ status, stdout, stderr, timedOut });
+      resolve({ status, stdout, stderr, timedOut, ...(overflow ? { overflow: true } : {}) });
     };
     child.once('error', () => finish(null));
     child.once('close', (code) => finish(typeof code === 'number' ? code : null));
@@ -202,14 +216,15 @@ function collect(child: ChildProcess, timeoutMs: number, maxChars: number): Prom
 /** The real runner: SafeGitExecutor with the local-verify clone carve-out (scratch must be under verifyRoot). */
 export const realScratchGit: ScratchGitRunner = async (args, o) => {
   const scope = { verifyRoot: o.verifyRoot, gitDir: o.gitDir };
-  const max = STALE_PREVIEW_LIMITS.maxOutputChars;
+  const errMax = STALE_PREVIEW_LIMITS.maxOutputChars;
+  const max = o.maxOutputChars ?? errMax;
   try {
     if (o.write) {
       const child = SafeGitExecutor.spawn(args, { cwd: o.verifyRoot, operation: o.operation, localVerifyCloneOk: scope, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
-      return await collect(child, o.timeoutMs, max);
+      return await collect(child, o.timeoutMs, max, errMax);
     }
     const child = SafeGitExecutor.readStream(args, { cwd: o.verifyRoot, operation: o.operation, localVerifyCloneOk: scope, timeout: o.timeoutMs, stdio: 'pipe' });
-    return await collect(child, o.timeoutMs + 1_000, max);
+    return await collect(child, o.timeoutMs + 1_000, max, errMax);
   } catch (e) {
     // A funnel refusal (scope, verb) is a refusal of the step, never a pass.
     return { status: null, stdout: '', stderr: e instanceof Error ? e.message.slice(0, 300) : String(e).slice(0, 300), timedOut: false };

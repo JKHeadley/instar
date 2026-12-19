@@ -60,7 +60,7 @@ async function versionOnly(read: Read, before: string, after: string, version: s
 
 /** Bind every changed path and both blob IDs. The same digest on a merge preview
  * excludes changes to the PR's own files, including locally edited fragments. */
-export async function releaseDelta(read: Read, before: string, after: string, version?: string): Promise<string | null> {
+export async function releaseDelta(read: Read, before: string, after: string, version?: string, onError?: (why: string) => void): Promise<string | null> {
   try {
     const rows = (await delta(read, before, after)).sort();
     if (version) {
@@ -78,5 +78,9 @@ export async function releaseDelta(read: Read, before: string, after: string, ve
       if (!guide || prior.length !== 2 || prior[0] !== prior[1]) return null;
     }
     return createHash('sha256').update(JSON.stringify(rows)).digest('hex');
-  } catch { return null; } // @silent-fallback-ok: incomplete Git objects force ordinary verification
+  } catch (e) {
+    // The caller may log why (the local release proof does); the answer stays null either way.
+    try { onError?.(e instanceof Error ? e.message : String(e)); } catch { /* @silent-fallback-ok: a diagnostic sink never changes the answer */ }
+    return null;
+  } // @silent-fallback-ok: incomplete Git objects force ordinary verification
 }

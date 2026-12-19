@@ -1,0 +1,116 @@
+{
+  "ts": "2026-12-19T04:07:09.289Z",
+  "slug": "group-release-proof-full-listing",
+  "headCommit": "7ebf6d9283e442754a4f8c347564bb09be77ad6b",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 84,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/releaseDelta.ts",
+      "src/localVerify/releaseLocalProof.ts",
+      "src/localVerify/stalePreviewProof.ts"
+    ],
+    "addedLines": 63,
+    "deletedLines": 21
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop added: the collector kills its one git child once, when that child's answer passes the listing bound; nothing retries or repeats, and the proof gives no credit for that answer"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A correction inside the existing release proof: it now reads a whole tree listing (its own 4 Mi-character bound), refuses a cut or overflowed listing even when git exits 0, and logs why it gave no proof, so a pass that crosses a release is credited instead of thrown away; no route, config or migration; a verifier change, installed on the Studio first and then on the peers",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-19T04-06-44-470Z-group-release-proof-full-listing-5e1bf752.json",
+      "hash": "83d587522b2247a3a0b7da2a11229f3d526f0fc8",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/release-proof-full-listing.md",
+      "hash": "1fb4a693603d5a0839782494fac346c1c81894e2",
+      "stagedHash": "1fb4a693603d5a0839782494fac346c1c81894e2"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 119
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 162
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 79
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 115
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 61
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 216
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 45
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 382
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 115
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 36
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 214
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/releaseDelta.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "b66ad06799509d06588f0e27d0fe42ccc48d708a",
+        "stagedBlob": "336f22d36a794af1ad04df18172105ae8c7c23da"
+      },
+      {
+        "path": "src/localVerify/releaseLocalProof.ts",
+        "added": 32,
+        "deleted": 9,
+        "baseBlob": "0d9ce692abbc62a93c135fee763b6116e958a3aa",
+        "stagedBlob": "0cc0e6c68227794a072aa49d9205635beeaaea1c"
+      },
+      {
+        "path": "src/localVerify/stalePreviewProof.ts",
+        "added": 25,
+        "deleted": 10,
+        "baseBlob": "69f7d0f94cf4cd5b59e2b4fee5a370d97335646d",
+        "stagedBlob": "100e9dbc688c3c5e069e734fc30410b63b1befc6"
+      }
+    ]
+  }
+}

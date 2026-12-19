@@ -40,6 +40,15 @@ export const RELEASE_PROOF_LIMITS = Object.freeze({
   stepMs: 20_000,
   /** A scratch repository older than this is a crash leftover, removed at the next call. */
   leftoverMs: 10 * 60_000,
+  /**
+   * Output bound for one tree listing (`ls-tree -z`), the only step whose answer grows with the
+   * repository. The shared Git step bound (64 Ki characters) cut the upgrades/ listing: 182,433
+   * characters for 2,728 entries at v1.3.2238 (about 67 per entry), so no release-crossing pass
+   * could get credit (#4759, 18 Dec). 4 Mi characters holds about 62,700 entries; upgrades/ gains one
+   * file per release, so at 106 releases a day it is reached in about 18 months. Over the bound the
+   * listing is refused and named, never parsed.
+   */
+  treeListingChars: 4 * 1024 * 1024,
 });
 
 export interface ReleaseProofInput {
@@ -72,18 +81,29 @@ export function releaseProofBusy(): boolean { return busy; }
  * releaseDelta reads from GitHub's API (one level, complete). Blobs are never needed: the
  * caller's comparison passes no version (as the remote path does). Anything else reads null.
  */
-export function scratchTreeReader(step: (args: string[], op: string) => Promise<GitStepResult | 'timeout'>): (resource: string) => Promise<string | null> {
+export function scratchTreeReader(
+  step: (args: string[], op: string, maxOutputChars?: number) => Promise<GitStepResult | 'timeout'>,
+  onFail: (why: string) => void = () => {},
+): (resource: string) => Promise<string | null> {
   return async (resource) => {
     const m = /^trees\/([0-9a-f]{40})$/.exec(resource);
     if (!m) return null;
-    const r = await step(['ls-tree', '-z', m[1]], 'ls-tree');
-    if (r === 'timeout' || r.status !== 0) return null;
+    const id = m[1].slice(0, 12);
+    const max = RELEASE_PROOF_LIMITS.treeListingChars;
+    const r = await step(['ls-tree', '-z', m[1]], 'ls-tree', max);
+    // Fail closed, and say why: a listing is used only when it is complete.
+    if (r === 'timeout') { onFail(`ls-tree ${id}: timeout`); return null; }
+    // The collector keeps exactly the bound it applied, so the kept length names that bound.
+    if (r.overflow) { onFail(`ls-tree ${id}: listing over ${r.stdout.length} characters`); return null; }
+    if (r.status !== 0) { onFail(`ls-tree ${id}: exit ${r.status}: ${r.stderr.trim().slice(0, 160)}`); return null; }
+    // -z ends every record with NUL: a non-empty answer without a final NUL was cut.
+    if (r.stdout !== '' && !r.stdout.endsWith('\0')) { onFail(`ls-tree ${id}: no final NUL after ${r.stdout.length} characters`); return null; }
     const tree: Array<{ path: string; mode: string; type: string; sha: string }> = [];
     for (const rec of r.stdout.split('\0')) {
       if (rec === '') continue;
       const tab = rec.indexOf('\t');
       const meta = /^([0-7]{6}) (blob|tree|commit) ([0-9a-f]{40})$/.exec(tab > 0 ? rec.slice(0, tab) : '');
-      if (!meta) return null;
+      if (!meta) { onFail(`ls-tree ${id}: unparsable record ${JSON.stringify(rec.slice(0, 80))}`); return null; }
       tree.push({ path: rec.slice(tab + 1), mode: meta[1], type: meta[2], sha: meta[3] });
     }
     return JSON.stringify({ sha: m[1], truncated: false, tree });
@@ -120,10 +140,10 @@ export async function computeReleaseProof(input: ReleaseProofInput, deps: {
       return { ok: false, reason: 'scratch-failed', detail: errText(e), ms: ms() };
     }
     const left = () => RELEASE_PROOF_LIMITS.totalMs - ms();
-    const step = async (args: string[], write: boolean, op: string, cap: number = RELEASE_PROOF_LIMITS.stepMs): Promise<GitStepResult | 'timeout'> => {
+    const step = async (args: string[], write: boolean, op: string, cap: number = RELEASE_PROOF_LIMITS.stepMs, maxOutputChars?: number): Promise<GitStepResult | 'timeout'> => {
       const budget = Math.min(cap, left());
       if (budget <= 0) return 'timeout';
-      const r = await git(args, { verifyRoot: root, gitDir: scratch, timeoutMs: budget, write, operation: `local-verify:release-proof:${op}` });
+      const r = await git(args, { verifyRoot: root, gitDir: scratch, timeoutMs: budget, write, operation: `local-verify:release-proof:${op}`, ...(maxOutputChars ? { maxOutputChars } : {}) });
       return r.timedOut ? 'timeout' : r;
     };
     const init = await step(['init', '--bare', '--quiet', '--template=', scratch], true, 'init');
@@ -179,9 +199,12 @@ export async function computeReleaseProof(input: ReleaseProofInput, deps: {
     if (typeof testedTree !== 'string') return testedTree;
     const prospectiveTree = await merge(input.mainSha, 'prospective');
     if (typeof prospectiveTree !== 'string') return prospectiveTree;
-    const read = scratchTreeReader((args, op) => step(args, false, op));
-    const delta = await releaseDelta(read, testedTree, prospectiveTree);
-    if (!delta) return { ok: false, reason: 'delta-unavailable', ms: ms() };
+    // The first reason wins: the reader's (the failing step) is more exact than releaseDelta's own.
+    let why: string | undefined;
+    const note = (w: string) => { why ??= w; };
+    const read = scratchTreeReader((args, op, max) => step(args, false, op, RELEASE_PROOF_LIMITS.stepMs, max), note);
+    const delta = await releaseDelta(read, testedTree, prospectiveTree, undefined, note);
+    if (!delta) return { ok: false, reason: 'delta-unavailable', ...(why ? { detail: why.slice(0, 200) } : {}), ms: ms() };
     return { ok: true, testedTree, prospectiveTree, delta, usedAlternates, fetched, ms: ms() };
   } catch (e) {
     return { ok: false, reason: 'merge-failed', detail: errText(e), ms: ms() };
