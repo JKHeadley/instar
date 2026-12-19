@@ -16,7 +16,6 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import http from 'node:http';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -26,14 +25,6 @@ import { bootReadiness, resetBootReadinessForTests, BOOT_STATE_HEADER } from '..
 import { recordRestartRequest } from '../../src/core/restartRequestAttribution.js';
 
 const TOKEN = 'listen-early-e2e-token';
-
-async function freePort(): Promise<number> {
-  const srv = http.createServer();
-  await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', () => resolve()));
-  const port = (srv.address() as { port: number }).port;
-  await new Promise<void>((resolve) => srv.close(() => resolve()));
-  return port;
-}
 
 describe('listen early: boot beacon → real server handoff (alive on the production order)', () => {
   let tmpDir: string;
@@ -54,13 +45,16 @@ describe('listen early: boot beacon → real server handoff (alive on the produc
     // Consumed 3 minutes ago: inside previousRestart's 10-minute window, outside the route's
     // 2-minute restart rate limit (the last case asks for a restart).
     recordRestartRequest(stateDir, { requestedAt: '2026-11-16T19:42:12Z', plannedRestart: true, reason: 'load operatorGhLogin' }, 'foreground-watcher', new Date(Date.now() - 3 * 60_000));
-    port = await freePort();
 
-    // Production order (commands/server.ts startServer).
+    // Production order (commands/server.ts startServer). The beacon binds port 0 and the test
+    // reads the port it was given: reserving a port, closing it and binding it later let another
+    // process take it. The beacon-to-server handoff on that same port is what this test proves.
     bootReadiness().init(stateDir);
     bootReadiness().mark('config');
-    beacon = new BootHealthBeacon(port, '127.0.0.1');
+    beacon = new BootHealthBeacon(0, '127.0.0.1');
     await beacon.start();
+    port = beacon.boundPort!;
+    expect(port).toBeGreaterThan(0);
     bootReadiness().mark('instance-lock');
   });
 
@@ -69,6 +63,8 @@ describe('listen early: boot beacon → real server handoff (alive on the produc
     await server?.stop();
     resetBootReadinessForTests();
     SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'tests/e2e/listen-early-boot-lifecycle.test.ts' });
+    // Last, so a failure here never skips the cleanup above.
+    if (server) expect(server.boundPort).toBeUndefined();
   });
 
   it('during boot the port is open: /health and a peer route both get a typed 503 "starting" with Retry-After', async () => {
@@ -92,6 +88,7 @@ describe('listen early: boot beacon → real server handoff (alive on the produc
   it('after the handoff the real server answers on the same port with bootReadiness "ready"', async () => {
     bootReadiness().mark('sessions');
     await beacon.stop();
+    expect(beacon.boundPort).toBeUndefined();
     const config = {
       projectName: 'listen-early-e2e', projectDir: tmpDir, stateDir, port, authToken: TOKEN,
       requestTimeoutMs: 10000, version: '0.0.0',
@@ -104,7 +101,10 @@ describe('listen early: boot beacon → real server handoff (alive on the produc
       sessionManager: { listRunningSessions: () => [], getSession: () => null, getCachedRunningSessions: () => ({ count: 0, sessions: [] }) } as never,
       state: new StateManager(stateDir),
     });
+    expect(server.boundPort).toBeUndefined();
     await server.start();
+    // The real server holds the exact port the beacon handed over.
+    expect(server.boundPort).toBe(port);
 
     const res = await fetch(url('/health'), { headers: { Authorization: `Bearer ${TOKEN}` } });
     expect(res.status).toBe(200);

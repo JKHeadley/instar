@@ -7,13 +7,17 @@ import http from 'node:http';
 import { BootHealthBeacon } from '../../src/server/BootHealthBeacon.js';
 import { bootReadiness, resetBootReadinessForTests, BOOT_STATE_HEADER } from '../../src/server/BootReadiness.js';
 
-// Grab a free ephemeral port, then release it for the test to reuse.
-async function freePort(): Promise<number> {
-  const srv = http.createServer();
-  await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', () => resolve()));
-  const port = (srv.address() as { port: number }).port;
-  await new Promise<void>((resolve) => srv.close(() => resolve()));
-  return port;
+// Each beacon binds port 0 and the test reads the port it was given from boundPort.
+// Reserving a port, closing it and binding it later let another process take it.
+async function startedBeacon(host?: string, marker?: string): Promise<{ b: BootHealthBeacon; port: number }> {
+  const b = new BootHealthBeacon(0, host, marker);
+  await b.start();
+  const port = b.boundPort;
+  if (port === undefined) {
+    await b.stop(); // release the bound socket before failing: the caller never got it to tear down
+    throw new Error('a started beacon reports no bound port');
+  }
+  return { b, port };
 }
 
 async function get(port: number, path: string): Promise<{ status: number; body: string }> {
@@ -30,26 +34,23 @@ afterEach(async () => {
 
 describe('BootHealthBeacon', () => {
   it('carries Instar\'s machine marker on its 503 when it knows its machine (takeover-ready-pool R1)', async () => {
-    const port = await freePort();
-    beacon = new BootHealthBeacon(port, '127.0.0.1', 'abc123def4567890');
-    await beacon.start();
+    const { b, port } = await startedBeacon('127.0.0.1', 'abc123def4567890');
+    beacon = b;
     const res = await fetch(`http://127.0.0.1:${port}/api/lease/pull`, { method: 'POST', body: '{}' });
     expect(res.status).toBe(503);
     expect(res.headers.get('x-instar-machine')).toBe('abc123def4567890');
   });
 
   it('carries no marker without a machine identity', async () => {
-    const port = await freePort();
-    beacon = new BootHealthBeacon(port);
-    await beacon.start();
+    const { b, port } = await startedBeacon();
+    beacon = b;
     const res = await fetch(`http://127.0.0.1:${port}/health`);
     expect(res.headers.get('x-instar-machine')).toBeNull();
   });
 
   it('answers /health with a typed 503 "starting" (never 200: a 200 means serving)', async () => {
-    const port = await freePort();
-    beacon = new BootHealthBeacon(port);
-    await beacon.start();
+    const { b, port } = await startedBeacon();
+    beacon = b;
     expect(beacon.active).toBe(true);
     const res = await fetch(`http://127.0.0.1:${port}/health`);
     expect(res.status).toBe(503);
@@ -64,9 +65,8 @@ describe('BootHealthBeacon', () => {
   });
 
   it('answers everything else with a typed 503 "starting, retry after N s"', async () => {
-    const port = await freePort();
-    beacon = new BootHealthBeacon(port);
-    await beacon.start();
+    const { b, port } = await startedBeacon();
+    beacon = b;
     const res = await fetch(`http://127.0.0.1:${port}/conversation-graph/message`, { method: 'POST', body: '{}' });
     expect(res.status).toBe(503);
     expect(res.headers.get(BOOT_STATE_HEADER)).toBe('starting');
@@ -80,9 +80,8 @@ describe('BootHealthBeacon', () => {
   });
 
   it('binds the host it is given, so mesh peers reach it (0.0.0.0 answers on loopback too)', async () => {
-    const port = await freePort();
-    beacon = new BootHealthBeacon(port, '0.0.0.0');
-    await beacon.start();
+    const { b, port } = await startedBeacon('0.0.0.0');
+    beacon = b;
     const r = await get(port, '/health');
     expect(r.status).toBe(503);
     expect(JSON.parse(r.body).bootReadiness.state).toBe('starting');
@@ -90,9 +89,8 @@ describe('BootHealthBeacon', () => {
   });
 
   it('stop() releases the port so the real server can bind it (the handoff)', async () => {
-    const port = await freePort();
-    beacon = new BootHealthBeacon(port);
-    await beacon.start();
+    const { b, port } = await startedBeacon();
+    beacon = b;
     await beacon.stop();
     expect(beacon.active).toBe(false);
     // The real server must be able to listen on the same port immediately.
@@ -107,12 +105,22 @@ describe('BootHealthBeacon', () => {
   });
 
   it('start() and stop() are idempotent', async () => {
-    const port = await freePort();
-    beacon = new BootHealthBeacon(port);
-    await beacon.start();
+    const { b } = await startedBeacon();
+    beacon = b;
     await beacon.start(); // no throw, still single listener
     await beacon.stop();
     await beacon.stop(); // no throw when already stopped
     expect(beacon.active).toBe(false);
+  });
+
+  it('boundPort is the port the socket holds while bound, and undefined before start() and after stop()', async () => {
+    beacon = new BootHealthBeacon(0);
+    expect(beacon.boundPort).toBeUndefined();
+    await beacon.start();
+    const port = beacon.boundPort;
+    expect(port).toBeGreaterThan(0);
+    expect((await get(port!, '/health')).status).toBe(503);
+    await beacon.stop();
+    expect(beacon.boundPort).toBeUndefined();
   });
 });

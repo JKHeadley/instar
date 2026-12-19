@@ -1,0 +1,100 @@
+{
+  "ts": "2026-12-19T12:38:12.414Z",
+  "slug": "group-server-bound-port-getter",
+  "headCommit": "ee2fe2b36141c420aa21af5d3999d4d1ba970613",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 20,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/server/AgentServer.ts",
+      "src/server/BootHealthBeacon.ts"
+    ],
+    "addedLines": 20,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The agent server and the boot beacon report the port they actually bound, and three tests start them on any free port and read it back instead of reserving a port and binding it later.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-19T12-37-47-764Z-group-server-bound-port-getter-5247414c.json",
+      "hash": "235249b1f6f6a89834a4f7afbcc5b3eea426317c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/server-bound-port-getter.md",
+      "hash": "abdc59b1d520e79f510407cab0ceadda285112cd",
+      "stagedHash": "abdc59b1d520e79f510407cab0ceadda285112cd"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 5
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 5
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 135
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 20
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 5
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 122
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 55
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 199
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 18
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 5
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 10,
+        "deleted": 0,
+        "baseBlob": "f527a770d9c43c808ceb5f9ba73ba068bef33efe",
+        "stagedBlob": "32b39690d5c3e556e2ec7d9593e06c762279650f"
+      },
+      {
+        "path": "src/server/BootHealthBeacon.ts",
+        "added": 10,
+        "deleted": 0,
+        "baseBlob": "9c8c5815b6cfd8130ea03af0946342ae2258510a",
+        "stagedBlob": "90e83e80773a276b0db5f06663d66328506d6128"
+      }
+    ]
+  }
+}

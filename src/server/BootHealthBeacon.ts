@@ -125,4 +125,14 @@ export class BootHealthBeacon {
   get active(): boolean {
     return !!this.server;
   }
+
+  /**
+   * The port the beacon actually holds, read from the bound socket (so a beacon
+   * started on port 0 reports the port the OS gave it); undefined before start()
+   * and after stop(). Read-only.
+   */
+  get boundPort(): number | undefined {
+    const addr = this.server?.address();
+    return addr && typeof addr === 'object' ? addr.port : undefined;
+  }
 }
