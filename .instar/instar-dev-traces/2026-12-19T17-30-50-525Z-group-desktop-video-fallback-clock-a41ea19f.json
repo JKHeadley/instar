@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "group-desktop-video-fallback-clock",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T17:30:50.525Z",
+  "artifactPath": "upgrades/side-effects/group-desktop-video-fallback-clock.md",
+  "artifactSha256": "306feec357bb60319d373a76be9f235168321da8095fda8283bf6728f9e9e827",
+  "coveredFiles": [
+    "tests/unit/desktop-video-viewer.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The desktop viewer test now checks exactly when the viewer switches to still images if the first video frame never arrives.",
+  "eli16Path": "upgrades/side-effects/desktop-video-fallback-clock.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/desktop-video-fallback-clock.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
