@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "local-verify-short-run-tests-docs",
+  "sessionId": "33f8bebc-5ed7-4e92-bee7-22a316cd0486",
+  "timestamp": "2026-12-19T06:45:10.103Z",
+  "artifactPath": "upgrades/side-effects/local-verify-short-run-tests-docs.md",
+  "artifactSha256": "9148696bd3f161e1faadcd629ed5d0bc3ebcd8168f9153e5f5e5282aba46206b",
+  "coveredFiles": [
+    "src/data/awareness/local-verify-short-run-tests-docs.md",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/localVerifyWiring.ts",
+    "src/localVerify/orchestrator.ts",
+    "src/localVerify/record.ts",
+    "src/localVerify/shortRun.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "tests/unit/localVerify/firstPartFlow.test.ts",
+    "tests/unit/localVerify/record.test.ts",
+    "tests/unit/localVerify/shortRun-scanners-complete.test.ts",
+    "tests/unit/localVerify/shortRun.test.ts",
+    "upgrades/next/local-verify-short-run-tests-docs.md",
+    "upgrades/side-effects/group-local-verify-short-run-tests-docs.md",
+    "upgrades/side-effects/local-verify-short-run-tests-docs.eli16.md",
+    "upgrades/side-effects/local-verify-short-run-tests-docs.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Narrows what a PR verify runs only for changes made of tests and documents; every refusal falls back to the full run, no credit rule is loosened (a short record is never counted as a full run), and a switch turns it off at the next verify start.",
+  "eli16Path": "upgrades/side-effects/local-verify-short-run-tests-docs.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/local-verify-short-run-tests-docs.md",
+  "secondPass": "true",
+  "reviewerConcurred": false
+}

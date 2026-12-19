@@ -91,6 +91,12 @@ export interface LocalVerifyConfigBlock {
    */
   likelyFailingFirst?: 'off' | 'on' | 'alternate';
   /**
+   * The short run for pull requests whose changed files are all tests and documents (own tests,
+   * tests naming a changed file, folder scanners; the full main run after landing is unchanged).
+   * Absent or `on` ⇒ on; `off` (or any other value) ⇒ every PR runs in full. Read at each verify start.
+   */
+  shortRunTestsDocs?: 'on' | 'off';
+  /**
    * Coordinator: peers it may hand verifies to (`[{ machineId, url }]`, at most 3). Default none.
    * An entry may add `takesWorkWhenBusy: true`: that one machine is still offered pull requests
    * when it reads busy or has no fresh load reading. It may add `deadlineScale` ([1, 2]): pull-request
@@ -844,7 +850,7 @@ export function wireLocalVerifyPeers(
  */
 export function wireLocalVerifySwitches(
   svc: Pick<LocalVerifyService, 'setMainRedHoldEnabled' | 'setFailFastEnabled' | 'setLaneShards' | 'setPreflightMode' | 'setImportRelatedRerunEnabled' | 'setQueueControlsEnabled' | 'setPeerWorksThroughRestart'>
-    & Partial<Pick<LocalVerifyService, 'setLikelyFailingFirst' | 'setLikelyFailingFirstOff' | 'setNamedFlakeRetryEnabled' | 'setQueueCap' | 'setRuleTestsFirst' | 'setRoutineMainDispatch' | 'setSplitPractice' | 'setStalePreviewProofEnabled'>>,
+    & Partial<Pick<LocalVerifyService, 'setLikelyFailingFirst' | 'setLikelyFailingFirstOff' | 'setNamedFlakeRetryEnabled' | 'setQueueCap' | 'setRuleTestsFirst' | 'setRoutineMainDispatch' | 'setSplitPractice' | 'setStalePreviewProofEnabled' | 'setShortRunTestsDocs'>>,
   liveConfig: { get<T>(key: string, fallback: T): T; set?(key: string, value: unknown): void },
 ): void {
   svc.setMainRedHoldEnabled(() => liveConfig.get<boolean>('monitoring.localVerify.mainRedHold', true) !== false);
@@ -870,6 +876,10 @@ export function wireLocalVerifySwitches(
   // Off unless set to `on` or `alternate` on THIS machine: each lane then runs a small first part
   // before the rest (docs/specs/local-verify-likely-failing-first.md). Read at the start of each verify.
   svc.setLikelyFailingFirst?.(() => liveConfig.get<unknown>('monitoring.localVerify.likelyFailingFirst', 'off'));
+  // On unless set to anything but `on`: a PR whose changed files are all tests and documents runs only
+  // its own tests, the tests naming a changed file and the folder scanners (src/localVerify/shortRun.ts).
+  // Set to `off` for the full run on every PR. Read at the start of each verify. No default is written.
+  svc.setShortRunTestsDocs?.(() => liveConfig.get<unknown>('monitoring.localVerify.shortRunTestsDocs', undefined));
   // A cost limit writes off to this machine's live config.
   const set = liveConfig.set?.bind(liveConfig);
   svc.setLikelyFailingFirstOff?.(set ? () => set('monitoring.localVerify.likelyFailingFirst', 'off') : null);

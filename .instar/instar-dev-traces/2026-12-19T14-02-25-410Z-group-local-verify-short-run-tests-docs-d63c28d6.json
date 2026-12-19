@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "slug": "group-local-verify-short-run-tests-docs",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T14:02:25.410Z",
+  "artifactPath": "upgrades/side-effects/group-local-verify-short-run-tests-docs.md",
+  "artifactSha256": "1e07596e52a90615f9c3c84856fe79ddd65ca2bde1c0afe6b830c03e6b008113",
+  "coveredFiles": [
+    "src/data/awareness/local-verify-short-run-tests-docs.md",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/localVerifyWiring.ts",
+    "src/localVerify/orchestrator.ts",
+    "src/localVerify/record.ts",
+    "src/localVerify/shortRun.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "tests/unit/localVerify/firstPartFlow.test.ts",
+    "tests/unit/localVerify/firstPartService.test.ts",
+    "tests/unit/localVerify/record.test.ts",
+    "tests/unit/localVerify/shortRun-scanners-complete.test.ts",
+    "tests/unit/localVerify/shortRun.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Pull requests made only of tests and documents get a shorter test run, and main is still tested in full after they land.",
+  "eli16Path": "upgrades/side-effects/local-verify-short-run-tests-docs.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/local-verify-short-run-tests-docs.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

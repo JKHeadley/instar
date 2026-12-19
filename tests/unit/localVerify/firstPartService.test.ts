@@ -562,6 +562,21 @@ it('detects a nonthrowing config writer that leaves alternate unchanged and retr
   h.svc.shutdown();
 });
 
+it('a short run (tests and documents only) is no observation for the first-parts trial; the same run without it is', () => {
+  const h = setup(); h.svc.likelyFailingFirst();
+  const observe = vi.spyOn(h.svc.firstPartReport, 'observe');
+  const run = (over: Partial<LocalVerifyRecord>) => (h.svc as any).noteFirstPart({ token: String(h.now()) }, ok(record({
+    startedAt: new Date(h.now()).toISOString(), finishedAt: new Date(h.now() + 2 * 60000).toISOString(),
+    firstPart: { setting: 'alternate', group: 'with', ran: true }, ...over,
+  })));
+  try {
+    run({ shortRun: { files: { unit: 3, integration: 1, e2e: 1 } } });
+    expect(observe).not.toHaveBeenCalled();
+    run({});
+    expect(observe).toHaveBeenCalledTimes(1);
+  } finally { observe.mockRestore(); h.svc.shutdown(); }
+});
+
 it('status counts do not read the observation log', () => {
   const h = setup(); h.svc.likelyFailingFirst();
   const read = vi.spyOn(fs, 'readFileSync');

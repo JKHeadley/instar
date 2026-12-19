@@ -169,6 +169,23 @@ export interface LocalVerifyRecord {
    * never counts a helper's results. A peer's signed record carries the field unchanged.
    */
   borrowed?: BorrowedRecordField;
+  /**
+   * Present only on a short run (src/localVerify/shortRun.ts): a pull request whose changed files
+   * are all tests and documents ran only the selected files, counted here per lane. Never on a
+   * `main` record. A short pass merges like any pass, but it never counts as a complete run where a
+   * full run is credited (hasCompleteGreenGatingLanes in LocalVerifyService.ts).
+   */
+  shortRun?: { files: { unit: number; integration: number; e2e: number } };
+}
+
+/** The record check of `shortRun`: exactly `files` with the three lanes as non-negative whole numbers. */
+export function isValidShortRunField(v: unknown): boolean {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+  const o = v as Record<string, unknown>;
+  if (Object.keys(o).length !== 1 || !o.files || typeof o.files !== 'object' || Array.isArray(o.files)) return false;
+  const f = o.files as Record<string, unknown>;
+  const lanes = ['unit', 'integration', 'e2e'];
+  return Object.keys(f).length === lanes.length && lanes.every((l) => Number.isSafeInteger(f[l]) && (f[l] as number) >= 0);
 }
 
 export interface BorrowedRecordField {
@@ -443,6 +460,7 @@ export function validateRecord(r: unknown): { ok: true; record: LocalVerifyRecor
   }
   if (x.ruleTests !== undefined && (x.kind === 'main' || !isValidRuleTestsEvidence(x.ruleTests, x.headSha, x.baseSha))) errors.push('ruleTests');
   if (x.borrowed !== undefined && (!isValidBorrowedField(x.borrowed) || x.kind === 'main')) errors.push('borrowed');
+  if (x.shortRun !== undefined && (!isValidShortRunField(x.shortRun) || x.kind === 'main')) errors.push('shortRun');
   return errors.length ? { ok: false, errors } : { ok: true, record: x as unknown as LocalVerifyRecord };
 }
 

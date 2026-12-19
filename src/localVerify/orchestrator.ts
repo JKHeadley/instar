@@ -61,6 +61,7 @@ import { DURATIONS_MAX_BYTES, filterOverlapGroups, mergeDurations, partitionFile
 import type { LeftoverPrefix, ReapOptions, ReapResult } from './leftoverReaper.js';
 import { RUN_TEMP_NAME } from './runTempName.js';
 import { firstPartActive, selectFirstPart, type FirstPartInput, type FirstPartLaneSummary, type FirstPartSelection, type FirstPartSummary } from './firstPart.js';
+import { documentsReadBySource, qualifiesForShortRun, selectShortRun } from './shortRun.js';
 import { validFirstPartEvidence, type FirstPartEvidence, type ObservationDetail, type FileFailure } from './firstPartReport.js';
 import {
   BorrowedLaneFlow, admitHelperPasses, editsCheckFixtures, filesDigest, selectVerifyBaseline, FLOW_LANES, LANE_FLOW,
@@ -334,6 +335,13 @@ export interface VerifyRunInput {
    * runs exactly as it did before first parts existed. `main` verifies ignore it.
    */
   likelyFailingFirst?: FirstPartInput;
+  /**
+   * PR verifies only (`monitoring.localVerify.shortRunTestsDocs`, src/localVerify/shortRun.ts): the
+   * setting is on for this machine. A change whose files are all tests and documents then runs only
+   * its own tests, the tests that name a changed file and the folder scanners; the record carries
+   * `shortRun`. Absent ⇒ every lane runs in full. `main` verifies and stacked reviews ignore it.
+   */
+  shortRun?: 'on';
   /** The setting and assignment read by the run machine before starting. */
   firstPartEvidence?: FirstPartEvidence;
   /**
@@ -827,6 +835,8 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams): 
   let rerunBudget = LOCAL_VERIFY_LIMITS.isolationRerunBudget;
   const reporter = seams.unhandledErrorsReporter?.() ?? null;
   let changedForIsolation: Set<string> | null = null;
+  /** Set when this verify is a short run: the files each lane ran. */
+  let shortRunFiles: Record<LaneName, number> | null = null;
   let outcome: LocalVerifyRecord['outcome'] = 'success';
   let errorStep: string | undefined;
 
@@ -1084,11 +1094,49 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams): 
     // The inventory comes first: the isolation re-run needs each lane's assigned files.
     const tree = await gitOk(['ls-tree', '-r', '--name-only', mergeCommit], 'inventory');
     const inventory = computeInventory(tree.split('\n').filter(Boolean));
+    // Per-file durations from earlier runs on this machine (balanced shards); unreadable ⇒ none.
+    // Test code runs as the same user and could write this file: it is read only when small,
+    // and it can only change which process runs a file (see shardPlan.ts), never a verdict.
+    let durations: FileDurations = {};
+    try {
+      const size = seams.fs.size ? seams.fs.size(p.durationsPath) : null;
+      if (size !== null && size <= DURATIONS_MAX_BYTES) durations = mergeDurations(JSON.parse(seams.fs.readFile(p.durationsPath) ?? '{}'), {});
+      else if (size !== null) seams.log({ event: 'durations-ignored', bytes: size });
+    } catch { durations = {}; }
+
+    // The short run (src/localVerify/shortRun.ts): a PR whose changed files are all tests and
+    // documents runs only its own tests, the tests naming a changed file and the folder scanners.
+    // Every refusal runs in full. The narrowed inventory is the one every later step uses, so the
+    // verdict (evaluateRun) judges exactly the files that were meant to run.
+    if (input.shortRun === 'on' && input.kind !== 'main' && !input.stackReviewBaseSha) {
+      const harness = changedForIsolation !== null && classifyHarness({
+        changedPaths: [...changedForIsolation], packageJson: { base: null, head: pkgText },
+        extraGlobs: input.extraHarnessGlobs,
+      }).harnessChanging;
+      const q0 = qualifiesForShortRun(changedForIsolation, harness);
+      // A document that source code reads (a folder walk in src/) can break a test that never names it: full run.
+      const q = q0.ok ? documentsReadBySource(changedForIsolation!, tree.split('\n').filter(Boolean),
+        (f) => seams.fs.readFile(path.join(p.runDir, f))) : q0;
+      const sel = q.ok ? selectShortRun({
+        inventory, changed: changedForIsolation!, durations,
+        readText: (f) => seams.fs.readFile(path.join(p.runDir, f)),
+      }) : null;
+      if (!q.ok) seams.log({ event: 'short-run-refused', reason: q.reason, ...(q.path ? { path: q.path.slice(0, 300) } : {}) });
+      else if (!sel) seams.log({ event: 'short-run-refused', reason: 'test-file-unreadable' });
+      else {
+        const kept = new Set(Object.values(sel.byLane).flat());
+        for (const lane of LANES) inventory.byLane[lane.name] = sel.byLane[lane.name] ?? [];
+        inventory.files = inventory.files.filter((f) => kept.has(f.path));
+        shortRunFiles = Object.fromEntries(LANES.map((l) => [l.name, inventory.byLane[l.name]!.length])) as Record<LaneName, number>;
+        seams.log({ event: 'short-run', files: shortRunFiles, why: sel.why });
+      }
+    }
     expectedFiles = inventory.byLane;
 
     // A borrowed helper (spec local-verify-borrowed-slices-count.md, F): only a PR verify whose input
     // carries it, whose change does not edit the check slice's fixtures, and whose server answers.
-    if (!train && input.borrowed && input.kind !== 'main' && seams.borrowedProxy && !editsCheckFixtures(changedForIsolation)) {
+    // A short run never borrows: the helper plans from the full lane.
+    if (!train && input.borrowed && input.kind !== 'main' && !shortRunFiles && seams.borrowedProxy && !editsCheckFixtures(changedForIsolation)) {
       try {
         const call = seams.borrowedProxy(input.borrowed);
         const planFacts = await BorrowedLaneFlow.open(call);
@@ -1130,15 +1178,6 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams): 
     // isolation re-run did not clear stops its siblings; their lanes are reported as stopped.
     const stopLanes = new AbortController();
     const failFast = input.failFast === true && input.kind !== 'main';
-    // Per-file durations from earlier runs on this machine (balanced shards); unreadable ⇒ none.
-    // Test code runs as the same user and could write this file: it is read only when small,
-    // and it can only change which process runs a file (see shardPlan.ts), never a verdict.
-    let durations: FileDurations = {};
-    try {
-      const size = seams.fs.size ? seams.fs.size(p.durationsPath) : null;
-      if (size !== null && size <= DURATIONS_MAX_BYTES) durations = mergeDurations(JSON.parse(seams.fs.readFile(p.durationsPath) ?? '{}'), {});
-      else if (size !== null) seams.log({ event: 'durations-ignored', bytes: size });
-    } catch { durations = {}; }
     const observed: FileDurations = {};
     // The first parts (PR verifies with the setting on for this pull request): chosen once, before
     // any lane starts, from the changed paths, the change's previous failures and the list.
@@ -1293,6 +1332,9 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams): 
       // Fewer files left than processes: one process runs them by name (a first part is closed
       // under path overlap, so a named rest file can never match a first-part file).
       if (first && shards > 1 && plan === null && restFiles.length > 0 && restFiles.length < shards) plan = [[...restFiles].sort()];
+      // A short run names every file it runs: a lane process given no file list (the one-process
+      // unit lane, or a shard without a plan) would run the lane's whole configuration.
+      if (shortRunFiles && plan === null && restFiles.length > 0) plan = [[...restFiles].sort()];
       const procs = plan ? plan.length : shards;
       // The unit lane (one process, no file list) and a sharded lane without a plan: the first
       // part's files are excluded by name.
@@ -1913,6 +1955,7 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams): 
     mergeTree, lanes, nodeVersion: input.nodeVersion, machineId: input.machineId,
     startedAt: new Date(startedAtMs).toISOString(), finishedAt: new Date(seams.now()).toISOString(),
     outcome, ...flags, verifierVersion: input.verifierVersion, policyHash: input.policyHash,
+    ...(shortRunFiles ? { shortRun: { files: shortRunFiles } } : {}),
   };
   collectEvidence(() => {
     if (input.kind === 'main') return;

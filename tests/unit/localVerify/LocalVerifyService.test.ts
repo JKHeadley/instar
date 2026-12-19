@@ -3036,6 +3036,21 @@ describe('protected main equal-tree verification credit', () => {
     });
   });
 
+  it('does not credit main from a short run (tests and documents only), though the same record without it is credited', async () => {
+    const control = await observe({});
+    try {
+      expect(control.svc.mainHealth().lastGreenHead).toBe(landed.mergeCommit);
+      expect(control.landingRuns).toHaveLength(0);
+    } finally { control.svc.shutdown(); }
+    const s = await observe({ retained: beforeLanding({ shortRun: { files: { unit: 3, integration: 1, e2e: 1 } } }) });
+    try {
+      // main runs its own full verify of the landing instead of taking the short pass as proof.
+      expect(s.landingRuns).toHaveLength(1);
+      expect(s.svc.mainHealth().lastGreenHead).toBe(landed.parents[0]);
+      expect(fs.readFileSync(s.svc.auditPath, 'utf8')).toContain('"reason":"record-short-run"');
+    } finally { s.svc.shutdown(); }
+  });
+
   it('does not treat a stopped 715-test local run with missing gating lanes as proof', async () => {
     const partial = beforeLanding({
       machineId: 'm1',

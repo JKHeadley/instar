@@ -44,6 +44,7 @@
  * `onMainHealthChange` (event-driven withdrawal), `signal` (main-red, main-unverified).
  */
 
+import { parseShortRunSetting } from './shortRun.js';
 import { parseRoutineMainDispatchPolicy, routineMainGroupLatestStart, ROUTINE_MAIN_GRACE_MS, PREFERRED_PEER_OFFER_MS } from './routineMainDispatch.js';
 import { studioTraceBegin, studioTraceEnd } from '../monitoring/StudioServingTrace.js';
 import { availablePeerSlot, pairMemoryFloor, peerAttemptExited } from './peerSlots.js';
@@ -961,7 +962,13 @@ export function decideStart(
   return { kind: 'start', index: fs.lastStartWasMain ? prIdx : mainIdx };
 }
 
+/**
+ * A record that ran every gating lane in full and passed. A short run (record.shortRun, tests and
+ * documents only) is never complete: it ran a selection, so it never stands in for a full run
+ * (equal-tree main credit, the red-hold lift, release-preview credit, stacked merges).
+ */
 function hasCompleteGreenGatingLanes(record: LocalVerifyRecord): boolean {
+  if (record.shortRun !== undefined) return false;
   const gates = record.lanes.filter((lane) => lane.gating);
   const required = LANES.filter((lane) => lane.gating);
   return gates.length === required.length
@@ -1647,6 +1654,7 @@ export class LocalVerifyService {
   readonly firstPartReport: FirstPartReport;
   /** Focused preflight is dark unless a host explicitly selects observe or enforce. */
   private preflightModeSetting: (() => unknown) | null = null;
+  private shortRunSetting: (() => unknown) | null = null;
   /** Rule tests first (`monitoring.localVerify.ruleTestsFirst`) is dark unless a host selects observe or enforce. */
   private ruleTestsFirstSetting: (() => unknown) | null = null;
   /** Null means the durable replay store could not be read; fail to observe mode. */
@@ -2037,6 +2045,14 @@ export class LocalVerifyService {
   setPreflightMode(fn: (() => unknown) | null): void { this.preflightModeSetting = fn; }
 
   setRuleTestsFirst(fn: (() => unknown) | null): void { this.ruleTestsFirstSetting = fn; }
+  /** `monitoring.localVerify.shortRunTestsDocs` (src/localVerify/shortRun.ts): absent or `on` ⇒ on. */
+  setShortRunTestsDocs(fn: (() => unknown) | null): void { this.shortRunSetting = fn; }
+
+  /** Whether PR verifies here may take the short run. No setter wired ⇒ off; an unreadable setting ⇒ off. */
+  private shortRunOn(): boolean {
+    if (!this.shortRunSetting) return false;
+    try { return parseShortRunSetting(this.shortRunSetting()) === 'on'; } catch { return false; } // @silent-fallback-ok: an unreadable switch keeps the full run
+  }
 
   /** 'observe' or 'enforce' only when set exactly; anything else (or an unreadable setting) is 'off'. */
   private ruleTestsFirstMode(): 'off' | 'observe' | 'enforce' {
@@ -2864,7 +2880,7 @@ export class LocalVerifyService {
     const carriedReceipt = credit.releaseCarried ?? null;
     const evidenceField = record.outcome !== 'success' ? 'outcome' : record.mergeTree !== (carriedReceipt ? carriedReceipt.testedTree : credit.tree) ? 'mergeTree'
       : record.verifierVersion !== this.cfg.verifierVersion ? 'verifierVersion' : record.policyHash !== this.policyHash ? 'policyHash'
-        : record.nodeVersion !== this.cfg.nodeVersion ? 'nodeVersion' : record.borrowed ? 'borrowed'
+        : record.nodeVersion !== this.cfg.nodeVersion ? 'nodeVersion' : record.borrowed ? 'borrowed' : record.shortRun ? 'shortRun'
           : !hasCompleteGreenGatingLanes(record) ? 'gatingLanes' : record.flakyRetried?.length ? 'flakyRetried' : null;
     if (evidenceField) return reject('evidence-mismatch', { field: evidenceField });
 
@@ -3258,6 +3274,8 @@ export class LocalVerifyService {
     if (record.policyHash !== this.policyHash) return declineRecordCheck('policyHash', 'record-policy-mismatch', record.policyHash, this.policyHash);
     if (record.nodeVersion !== this.cfg.nodeVersion) return declineRecordCheck('nodeVersion', 'record-node-version-mismatch', record.nodeVersion, this.cfg.nodeVersion);
     if (record.borrowed) return declineRecordCheck('borrowed', 'record-borrowed', record.borrowed, false);
+    // A short run (tests and documents only) ran a selection, never the full lanes: it never stands in for main's own run.
+    if (record.shortRun) return declineRecordCheck('shortRun', 'record-short-run', record.shortRun, false);
     if (!hasCompleteGreenGatingLanes(record)) {
       const required = LANES.filter((lane) => lane.gating).map((lane) => lane.name);
       const actual = record.lanes.map((lane) => ({ name: lane.name, gating: lane.gating, files: lane.files,
@@ -10073,6 +10091,8 @@ export class LocalVerifyService {
       // PR verifies: stop the other lanes once one lane has a failure its re-run did not clear.
       ...(entry.kind !== 'main' && this.failFastOn() ? { failFast: true } : {}),
       ...(entry.kind !== 'main' ? { preflightMode: replay || entry.preflightBypassRetry ? 'off' as const : this.preflightMode() } : {}),
+      // Tests-and-documents short run: PR verifies only; the child decides whether the change qualifies.
+      ...(entry.kind !== 'main' && this.shortRunOn() ? { shortRun: 'on' as const } : {}),
       ...(entry.kind !== 'main' ? { preflightRediscoverable: entry.preflightRediscoverable === true } : {}),
       // Rule tests first: PR verifies only, never on a replay or a bypass retry (both are the authoritative full run).
       ...(() => { const m = entry.kind === 'main' || replay || entry.ruleTestsBypassRetry ? 'off' : this.ruleTestsFirstMode(); return m !== 'off' ? { ruleTestsFirst: m } : {}; })(),
@@ -11408,7 +11428,8 @@ export class LocalVerifyService {
     const rec = r.record;
     const evidence = rec.firstPart ?? f.runInput?.firstPartEvidence ?? { setting: 'off', group: 'without', ran: false };
     try {
-      this.firstPartReport.observe(observation(rec, rec.attempt?.id ?? f.token ?? `${rec.pr}:${rec.startedAt}`, evidence, r.observation));
+      // A short run (tests and documents only) ran a selection: its minutes are no reference for the trial's comparison.
+      if (!rec.shortRun) this.firstPartReport.observe(observation(rec, rec.attempt?.id ?? f.token ?? `${rec.pr}:${rec.startedAt}`, evidence, r.observation));
       this.firstPartReport.daily(() => {
         if (!this.likelyFailingFirstOff) throw new Error('config writer unavailable');
         this.likelyFailingFirstOff();
