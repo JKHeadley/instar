@@ -52,3 +52,13 @@ it('checks all 568 changes and preserves unrelated notes in a merge preview', as
 it.each(['script', 'lock', 'code', 'mode', 'truncated'])('refuses %s even beyond the commit list', async fault => {
   expect(await fixture(fault).proof()).toBeNull();
 });
+
+it('reports why it gave no delta to an optional sink, without changing the answer', async () => {
+  const before = 'a'.repeat(40);
+  const after = 'b'.repeat(40);
+  const why: string[] = [];
+  expect(await releaseDelta(async () => null, before, after, undefined, (w) => why.push(w))).toBeNull();
+  expect(why).toEqual(['incomplete tree']);
+  // A sink that throws never turns the refusal into anything else.
+  expect(await releaseDelta(async () => null, before, after, undefined, () => { throw new Error('sink'); })).toBeNull();
+});
