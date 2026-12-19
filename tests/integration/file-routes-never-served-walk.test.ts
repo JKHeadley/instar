@@ -99,11 +99,7 @@ describe('§5.4 behavioural walk — every key-bearing file a real init + pair p
   let hits: string[] = [];
   const agentName = 'walk-' + crypto.randomBytes(3).toString('hex');
 
-  beforeAll(async () => {
-    tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'never-served-walk-'));
-    prevHome = process.env.HOME;
-    process.env.HOME = tmpHome;
-
+  async function populateFixture() {
     // 1. The REAL init path (standalone → ~/.instar/agents/<name>/ under the redirected HOME).
     await initProject({ name: agentName, standalone: true, port: 4199, skipPrereqs: true });
     agentDir = path.join(tmpHome, '.instar', 'agents', agentName);
@@ -175,6 +171,26 @@ describe('§5.4 behavioural walk — every key-bearing file a real init + pair p
     writeFileAtomicOwnerOnly(path.join(stateDir, 'threadline', 'inbox-hmac.key'), crypto.randomBytes(32).toString('hex') + '\n');
     // The operator audit surfaces that must STAY servable.
     fs.writeFileSync(path.join(stateDir, 'threadline', 'conversations.json'), '{"conversations":[]}\n');
+  }
+
+  beforeAll(async () => {
+    tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'never-served-walk-'));
+    prevHome = process.env.HOME;
+    process.env.HOME = tmpHome;
+
+    // The walk uses 0600 as an independent signal. A launcher mask of 077
+    // makes even ordinary files look secret. Keep the whole fixture private
+    // and make ordinary and owner-only writes distinguishable in this fork.
+    expect(fs.statSync(tmpHome).mode & 0o077).toBe(0);
+    const inheritedMask = process.umask(0o027);
+    try {
+      await populateFixture();
+    } finally {
+      process.umask(inheritedMask);
+    }
+    expect(process.umask()).toBe(inheritedMask);
+    expect(fs.statSync(path.join(stateDir, '.gitignore')).mode & 0o777).toBe(0o640);
+    expect(fs.statSync(path.join(stateDir, 'identity.json')).mode & 0o777).toBe(0o600);
 
     // 4. The real routes over the fixture home (default config: allowedPaths ['./']).
     const raw = JSON.parse(fs.readFileSync(path.join(stateDir, 'config.json'), 'utf8'));
