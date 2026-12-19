@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "group-app-health-cache",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T22:48:26.858Z",
+  "artifactPath": "upgrades/side-effects/group-app-health-cache.md",
+  "artifactSha256": "0ecf20d05144932e8e98b40323b0a71c9296c174d82c0fab6e15da9e4668d818",
+  "coveredFiles": [
+    "src/core/AppConversationStore.ts",
+    "src/core/AppMediaReplicator.ts",
+    "src/core/AppMediaStore.ts",
+    "src/server/appHealthCache.ts",
+    "src/server/routes.ts",
+    "tests/e2e/mobile-native-media-alive.test.ts",
+    "tests/integration/app-health-cache.test.ts",
+    "tests/unit/app-health-cache.test.ts",
+    "tests/unit/app-media-replicator.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Record belowFloor true. The classifier flags a module helper exported for testing. The existing health route now handles the shared wait directly without another registration. The correction is fully reversible. The correction only changes how the server gathers and displays authenticated storage diagnostics. It exceeds the size suggestion because the two stores, shared inventory, sampling and route must agree. It adds no new authority, persistent state or admission decision.",
+  "eli16Path": "upgrades/side-effects/app-health-cache.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/app-health-cache.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

@@ -583,6 +583,7 @@ import { observeStopCheckShadow } from '../core/JevFirstStopCheck.js';
 import { StopGateDb, dayKeyFor, type EvalMode } from '../core/StopGateDb.js';
 import { StopGateShortCircuitCoalescer } from './stopGateFailOpen.js';
 import { StopGateShadowReplay } from './stopGateShadowReplay.js';
+import { appHealthCache } from './appHealthCache.js';
 import { summarizeJobFailures, JOB_FAILURE_WINDOW_MS } from './jobFailureCurrency.js';
 import { randomUUID as cryptoRandomUUID } from 'node:crypto';
 import { execFile as execFileCb } from 'node:child_process';
@@ -7273,7 +7274,15 @@ export function createRoutes(ctx: RouteContext): Router {
     });
   }
 
+  const appHealth = appHealthCache();
   router.get('/health', (req, res) => {
+    const componentMs: Record<string, number> = {};
+    let previous = performance.now();
+    const mark = (component: string) => {
+      const now = performance.now();
+      componentMs[component] = now - previous;
+      previous = now;
+    };
     const uptimeMs = Date.now() - ctx.startTime.getTime();
     // Use cached session count to avoid blocking the event loop with synchronous
     // tmux has-session calls. The cache is updated every 5s by the monitor tick.
@@ -7290,6 +7299,7 @@ export function createRoutes(ctx: RouteContext): Router {
     // case — it can never run, so its count can never come down. Both exclusions are
     // REPORTED (see `staleJobFailures` below), never dropped. See
     // ./jobFailureCurrency.ts for the incident this was earned from.
+    mark('sessions');
     refreshHealthJobStates();
     const jobFailures = summarizeJobFailures(healthJobStates ? [...healthJobStates.rows.values()] : []);
     const totalFailures = jobFailures.current;
@@ -7299,7 +7309,9 @@ export function createRoutes(ctx: RouteContext): Router {
     // would otherwise pin the dashboard "Degraded" badge red for the whole process
     // lifetime even after recovery (a persistent problem keeps re-reporting, so it stays
     // inside the window). See DegradationReporter.getRecentEvents.
+    mark('jobs');
     const degradations = DegradationReporter.getInstance().getRecentEvents();
+    mark('degradations');
     let llmReliability:
       | import('../monitoring/FeatureMetricsLedger.js').FeatureReliabilitySummary
       | { status: 'unavailable'; components: []; reason: string }
@@ -7323,6 +7335,7 @@ export function createRoutes(ctx: RouteContext): Router {
         };
       }
     }
+    mark('reliability');
     let isDegraded =
       sessionExhausted
       || totalFailures >= 5
@@ -7352,6 +7365,7 @@ export function createRoutes(ctx: RouteContext): Router {
     // Token-only compare, shared with the pool-scope peer-health read
     // (`bearerMatches`): byte-identical to the inline check it replaced.
     const isAuthed = bearerMatches(req, ctx.config.authToken);
+    mark('status');
     if (isAuthed) {
       if (llmReliability) base.llmReliability = llmReliability;
       if (degradations.length > 0) base.degradationSummary = degradations.map(e => DegradationReporter.narrativeFor(e));
@@ -7385,14 +7399,11 @@ export function createRoutes(ctx: RouteContext): Router {
       } else {
         base.version = ctx.config.version || '0.0.0';
       }
+      mark('identity');
       base.sessions = { current: sessionCount, max: maxSessions };
       // Native hook events (docs/specs/native-hook-events.md FD11): counts are
       // "received", never "fired" — delivery failures are invisible here.
       if (ctx.nativeHookIngest) base.hookEvents = ctx.nativeHookIngest.snapshot();
-      // Native app conversations (mobile-native-conversations §4.5): store size, authed only.
-      if (ctx.appConversations) { try { base.appConversations = ctx.appConversations.store.health(); } catch { /* @silent-fallback-ok — observability */ } }
-      // Media (mobile-native-chat-media §4.7): this machine's numbers; a count the sweep has not taken reads null.
-      if (ctx.appConversations) { try { base.appMedia = ctx.appConversations.media.health(); } catch { /* @silent-fallback-ok — observability */ } }
       // Multi-route (mobile-multi-route §4.1): own names + health, never-proven candidates with
       // their last failure, and the tailscale-serve state. Bearer only; device principals keep
       // the basic health and read their routes from GET /mobile/routes.
@@ -7449,6 +7460,7 @@ export function createRoutes(ctx: RouteContext): Router {
       base.signedInboundLabel = signedInboundSnapshot();
       // Origin worker health rides the AUTHED extension: a held-sends outage is
       // visible without a status fan-out, and never inferred from silence.
+      mark('monitoring');
       if (ctx.telegramOrigin) {
         try { base.telegramOriginStorage = ctx.telegramOrigin.storageHealth(); }
         catch { base.telegramOriginStorage = { state: 'unavailable' }; }
@@ -7572,6 +7584,7 @@ export function createRoutes(ctx: RouteContext): Router {
           catch { /* @silent-fallback-ok — counters are best-effort observability */ }
         }
       }
+      mark('messaging');
       base.project = ctx.config.projectName;
       base.node = process.version;
       base.memory = {
@@ -7583,6 +7596,7 @@ export function createRoutes(ctx: RouteContext): Router {
         external: Math.round(mem.external / 1024 / 1024),
         arrayBuffers: Math.round(mem.arrayBuffers / 1024 / 1024),
       };
+      mark('process');
       if (ctx.autoUpdater) {
         const auto = ctx.autoUpdater.getStatus();
         base.autoUpdater = {
@@ -7598,6 +7612,7 @@ export function createRoutes(ctx: RouteContext): Router {
       // System-wide memory state (prefer MemoryPressureMonitor's vm_stat-based
       // calculation on macOS — os.freemem() only counts "Pages free" and ignores
       // reclaimable inactive/purgeable pages, reporting wildly pessimistic numbers)
+      mark('updates');
       if (ctx.memoryMonitor) {
         const memState = ctx.memoryMonitor.getState();
         base.systemMemory = {
@@ -7644,6 +7659,7 @@ export function createRoutes(ctx: RouteContext): Router {
       }
 
       // Job health summary
+      mark('resources');
       if (ctx.scheduler) {
         const jobs = ctx.scheduler.getJobs();
         const failing = jobs.flatMap(({ slug }) => {
@@ -7692,6 +7708,7 @@ export function createRoutes(ctx: RouteContext): Router {
       }
 
       // WhatsApp adapter status
+      mark('review');
       if (ctx.whatsapp) {
         const waStatus = ctx.whatsapp.getStatus();
         base.whatsapp = {
@@ -7714,25 +7731,40 @@ export function createRoutes(ctx: RouteContext): Router {
     base.bootReadiness = bootReadiness().snapshot({ includePreviousRestart: isAuthed });
     // Media (mobile-native-chat-media §4.7): `?scope=pool` adds every machine's appMedia,
     // proxied on read (peers are asked for their plain /health); an unreachable machine is `failed`.
-    if (req.query?.scope === 'pool' && isAuthed && ctx.appConversations) {
-      reaperPoolLimiter(req, res, () => {
-        void (async () => {
-          try {
-            const { peers, failed, peersQueried } = await readReaperPoolPeers('/health', (b) => typeof b.status === 'string');
-            const selfId = ctx.meshSelfId ?? 'local';
-            base.appMediaPool = {
-              machines: [{ machineId: selfId, appMedia: base.appMedia ?? null }, ...peers.map((p) => ({ machineId: p.machineId, nickname: p.nickname, appMedia: (p.body.appMedia && typeof p.body.appMedia === 'object') ? p.body.appMedia : null }))],
-              failed, pool: { selfMachineId: selfId, peersQueried, peersOk: peers.length },
-            };
-          } catch (err) {
-            base.appMediaPool = { error: 'pool read failed', detail: err instanceof Error ? err.message : String(err) };
-          }
-          res.json(base);
-        })();
-      });
-      return;
-    }
-    res.json(base);
+    mark('readiness');
+    const service = isAuthed ? ctx.appConversations : undefined;
+    const sendHealth = (appWait: number) => {
+      if (service) {
+        const started = performance.now();
+        Object.assign(base, appHealth.snapshot(service));
+        componentMs.app = performance.now() - started;
+      }
+      if (isAuthed) base.healthComponentMs = { ...componentMs, appWait };
+      if (req.query?.scope === 'pool' && service) {
+        reaperPoolLimiter(req, res, () => {
+          void (async () => {
+            try {
+              const { peers, failed, peersQueried } = await readReaperPoolPeers('/health', (b) => typeof b.status === 'string');
+              const selfId = ctx.meshSelfId ?? 'local';
+              base.appMediaPool = {
+                machines: [{ machineId: selfId, appMedia: base.appMedia ?? null }, ...peers.map((p) => ({ machineId: p.machineId, nickname: p.nickname, appMedia: (p.body.appMedia && typeof p.body.appMedia === 'object') ? p.body.appMedia : null }))],
+                failed, pool: { selfMachineId: selfId, peersQueried, peersOk: peers.length },
+              };
+            } catch (err) {
+              base.appMediaPool = { error: 'pool read failed', detail: err instanceof Error ? err.message : String(err) };
+            }
+            res.json(base);
+          })();
+        });
+        return;
+      }
+      res.json(base);
+    };
+    if (!service) return sendHealth(0);
+    const started = performance.now();
+    void appHealth.warm(service).then(() => sendHealth(performance.now() - started)).catch(() => {
+      if (!res.headersSent) res.sendStatus(500);
+    });
   });
 
   // GET /whoami — authenticated identity probe.

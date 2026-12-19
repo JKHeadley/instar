@@ -119,7 +119,7 @@ export class AppMediaStore {
   private readonly replyReservations = new Map<string, number>();
   private lastInventory: { orphanBlobs: number; missingBlobs: number; at: number } | null = null;
   /** The copier's numbers (§4.12); absent until it is attached, so they read null, never 0. */
-  private replicationHealth: (() => { unrecoverableBlobs: number | null; singleCopyBlobs: number | null }) | null = null;
+  private replicationHealth: ((inventory?: readonly string[]) => { unrecoverableBlobs: number | null; singleCopyBlobs: number | null }) | null = null;
   private sweepRunning = false;
 
   /** The machine's name for a refusal (never "this machine"); the host's own name when none was given. */
@@ -787,23 +787,46 @@ export class AppMediaStore {
   liveBytes(): number { return this.opts.store.mediaLiveBytes(); }
   maxBytes(): number { return this.opts.maxStoreBytes(); }
 
-  setReplicationHealth(fn: () => { unrecoverableBlobs: number | null; singleCopyBlobs: number | null }): void { this.replicationHealth = fn; }
+  setReplicationHealth(fn: (inventory?: readonly string[]) => { unrecoverableBlobs: number | null; singleCopyBlobs: number | null }): void { this.replicationHealth = fn; }
 
-  private readReplicationHealth(): { unrecoverableBlobs: number | null; singleCopyBlobs: number | null } {
-    try { return this.replicationHealth?.() ?? { unrecoverableBlobs: null, singleCopyBlobs: null }; } catch { return { unrecoverableBlobs: null, singleCopyBlobs: null }; } // @silent-fallback-ok — observability: unmeasurable reads null, never 0
+  private readReplicationHealth(inventory?: readonly string[]): { unrecoverableBlobs: number | null; singleCopyBlobs: number | null } {
+    try { return this.replicationHealth?.(inventory) ?? { unrecoverableBlobs: null, singleCopyBlobs: null }; } catch { return { unrecoverableBlobs: null, singleCopyBlobs: null }; } // @silent-fallback-ok — observability: unmeasurable reads null, never 0
+  }
+
+  async healthAsync(): Promise<Record<string, unknown>> {
+    const inventory = new Set<string>();
+    let deletedBytes = 0;
+    let blobs = 0;
+    for (const dir of [this.blobsDir, this.deletedDir]) {
+      for (const prefix of await fs.promises.readdir(dir, { withFileTypes: true })) {
+        if (!prefix.isDirectory() || !/^[0-9a-f]{2}$/.test(prefix.name)) continue;
+        const folder = path.join(dir, prefix.name);
+        for (const file of await fs.promises.readdir(folder, { withFileTypes: true })) {
+          if (!file.isFile() || !isSha256Hex(file.name)) continue;
+          inventory.add(file.name);
+          blobs++;
+          if (dir === this.deletedDir) deletedBytes += (await fs.promises.lstat(path.join(folder, file.name))).size;
+        }
+      }
+    }
+    return this.healthCounts(deletedBytes, blobs, [...inventory]);
   }
 
   health(): Record<string, unknown> {
-    const open = this.db.prepare(`SELECT COUNT(*) AS n FROM uploads WHERE state IN ('open','assembling','complete','claimed')`).get() as { n: number };
     let deletedBytes = 0;
     for (const sha of this.listBlobs(this.deletedDir)) {
       try { deletedBytes += fs.statSync(this.deletedPath(sha)).size; } catch { /* @silent-fallback-ok — observability only */ }
     }
+    return this.healthCounts(deletedBytes, this.listBlobs(this.blobsDir).length + this.listBlobs(this.deletedDir).length);
+  }
+
+  private healthCounts(deletedBytes: number, blobs: number, inventory?: readonly string[]): Record<string, unknown> {
+    const open = this.db.prepare(`SELECT COUNT(*) AS n FROM uploads WHERE state IN ('open','assembling','complete','claimed')`).get() as { n: number };
     return {
       liveBytes: this.opts.store.mediaLiveBytes(), deletedBytes, stagedBytes: this.stagedBytes(), reservedBytes: this.reservedBytes(),
-      blobs: this.listBlobs(this.blobsDir).length + this.listBlobs(this.deletedDir).length,
+      blobs,
       orphanBlobs: this.lastInventory?.orphanBlobs ?? null, missingBlobs: this.lastInventory?.missingBlobs ?? null,
-      ...this.readReplicationHealth(),
+      ...this.readReplicationHealth(inventory),
       inventoryAsOf: this.lastInventory ? new Date(this.lastInventory.at).toISOString() : null, openUploads: open.n,
     };
   }

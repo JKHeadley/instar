@@ -158,7 +158,7 @@ export class AppMediaReplicator {
   constructor(private readonly d: AppMediaReplicatorDeps) {
     this.now = d.now ?? Date.now;
     this.db = d.media.indexDb;
-    d.media.setReplicationHealth(() => ({ unrecoverableBlobs: this.unrecoverableCount(), singleCopyBlobs: this.singleCopy().count }));
+    d.media.setReplicationHealth(inventory => ({ unrecoverableBlobs: this.unrecoverableCount(), singleCopyBlobs: this.singleCopy(inventory).count }));
   }
 
   attachTransport(t: AppMediaTransport | null): void { this.transport = t; this.wantedDirty = true; }
@@ -675,13 +675,16 @@ export class AppMediaReplicator {
    * Held, unpurged blobs no peer inventory younger than 2 hours lists. `count: null` (never 0)
    * when that cannot be measured: no mesh transport, or a peer whose inventory is old or missing.
    */
-  singleCopy(): { count: number | null; hashes: string[]; reason: string | null } {
+  singleCopy(inventory?: readonly string[]): { count: number | null; hashes: string[]; reason: string | null } {
     if (!this.transport) return { count: null, hashes: [], reason: 'the agent\'s machines are not connected to each other' };
     const peers = this.transport.peers();
     const t = this.now();
     const stale = peers.filter((p) => { const inv = this.peerInventories.get(p.machineId); return !inv || t - inv.at > INVENTORY_FRESH_MS; });
     if (stale.length > 0) return { count: null, hashes: [], reason: `no recent list of files from ${stale.map((p) => p.nickname || p.machineId).join(', ')}` };
-    const held = this.ownInventory().hashes;
+    // Health already has a disk inventory. Join it to one reference query
+    // without walking the media folders again or querying once per blob.
+    const refs = inventory && new Set(this.d.store.mediaReferencedHashes().map(row => row.sha256));
+    const held = inventory && refs ? inventory.filter(h => refs.has(h)) : this.ownInventory().hashes;
     const alone = held.filter((h) => !peers.some((p) => this.peerInventories.get(p.machineId)!.set.has(h)));
     return { count: alone.length, hashes: alone, reason: null };
   }

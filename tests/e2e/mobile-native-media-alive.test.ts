@@ -227,6 +227,9 @@ describe('media in app conversations — production wiring', () => {
       expect(dl.headers['x-content-type-options']).toBe('nosniff');
     }
     const health = await auth(request(app).get('/health'));
+    expect(health.body.appHealthSamples.appMedia.elapsedMs).toBeGreaterThanOrEqual(0);
+    const repeated = await auth(request(app).get('/health'));
+    expect(repeated.body.appHealthSamples.appMedia.at).toBe(health.body.appHealthSamples.appMedia.at);
     expect(health.body.appMedia).toMatchObject({ liveBytes: photo.length + voice.length + voice2.length + fs.statSync(itinerary).size, openUploads: 0 });
   });
 

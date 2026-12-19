@@ -6,7 +6,7 @@
  * Two machines in one process: B's transport calls A's `serve` directly (the mesh envelope is
  * covered by the integration test).
  */
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -325,6 +325,29 @@ describe('pull', () => {
 });
 
 describe('copies and alarms', () => {
+  it('samples active and deleted files once and counts only referenced files as single copies', async () => {
+    const clock = { t: Date.now() };
+    const a = machine('A', clock);
+    const b = machine('B', clock);
+    await holdOn(a, png(), 'm1', clock);
+    link(a, [b]);
+    await a.rep.inventoryRound();
+    const orphan = png(60);
+    const hash = sha(orphan);
+    const dir = path.join(a.dir, 'app-media', 'deleted', hash.slice(0, 2));
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, hash), orphan);
+    const walk = vi.spyOn(a.media, 'heldHashes');
+    const query = vi.spyOn(a.store, 'mediaReferencedHashes');
+    const perFile = vi.spyOn(a.store, 'mediaBlobRefs');
+    const sample = await a.media.healthAsync();
+    expect(sample).toMatchObject({ blobs: 2, deletedBytes: orphan.length, singleCopyBlobs: 1 });
+    expect(walk).not.toHaveBeenCalled();
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(perFile).not.toHaveBeenCalled();
+    expect(await a.store.healthAsync()).toEqual(a.store.health());
+  });
+
   it('singleCopyBlobs is null without a transport or a fresh peer inventory, and counts otherwise', async () => {
     const clock = { t: Date.now() };
     const a = machine('A', clock);
