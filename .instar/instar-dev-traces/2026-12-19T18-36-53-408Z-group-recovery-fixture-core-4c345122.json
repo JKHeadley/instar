@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "group-recovery-fixture-core",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T18:36:53.408Z",
+  "artifactPath": "upgrades/side-effects/group-recovery-fixture-core.md",
+  "artifactSha256": "1ad8eea2df8b065fec9bca146caa373557fc5bc8dfa4424d2ba0248290a73583",
+  "coveredFiles": [
+    "tests/helpers/stageRecoveryDist.ts",
+    "tests/integration/recovery-installation-control-lifecycle.test.ts",
+    "tests/integration/recovery-installation-lifecycle.test.ts",
+    "tests/integration/recovery-installation-refusal-lifecycle.test.ts",
+    "tests/integration/recovery-installation-update-lifecycle.test.ts",
+    "tests/unit/stage-recovery-dist.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The recovery installation tests now copy fewer files while keeping a private folder for every case.",
+  "eli16Path": "upgrades/side-effects/recovery-fixture-core.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/recovery-fixture-core.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

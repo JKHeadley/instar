@@ -3,6 +3,7 @@
 // Each case still gets its own slot folder; tests/helpers/recoverySlotReuse.ts only spares a repeat of the
 // real build and smoke start for byte-identical inputs, and production verifies every copy in full.
 import {afterAll,afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
+import {stageRecoveryDist} from '../helpers/stageRecoveryDist.js';
 import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import crypto from 'node:crypto';import {pathToFileURL} from 'node:url';
 
 const host=vi.hoisted(()=>({loaded:new Map<string,{file:string;content:string}>(),calls:[] as Array<{args:string[];holdPresent:boolean}>,failBootstrap:'',eioBootstrap:'',failPrint:'',home:'',holdFile:'',ownedNode:''}));
@@ -90,8 +91,7 @@ describe('production recovery enrollment and persistent installation lifecycle',
   fs.copyFileSync(path.resolve('scripts/recovery-entrypoint.mjs'),file);
   fs.copyFileSync(path.resolve('scripts/recovery-update-entrypoint.mjs'),path.join(root,'scripts','recovery-update-entrypoint.mjs'));
   fs.copyFileSync(path.resolve('package.json'),path.join(root,'package.json'));if(name!=='installed')fs.appendFileSync(file,'\n// fixture installed build '+name+'\n');
-  fs.cpSync(path.resolve('dist/recovery'),path.join(root,'dist','recovery'),{recursive:true,mode:fs.constants.COPYFILE_FICLONE});
-  fs.cpSync(path.resolve('dist/core'),path.join(root,'dist','core'),{recursive:true,mode:fs.constants.COPYFILE_FICLONE});
+  stageRecoveryDist(root);
   fs.symlinkSync(fs.realpathSync('node_modules'),path.join(root,'node_modules'),'dir');
   return file;
  };
