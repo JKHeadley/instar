@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "group-local-verify-run-named-temp-folders",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T08:45:03.520Z",
+  "artifactPath": "upgrades/side-effects/group-local-verify-run-named-temp-folders.md",
+  "artifactSha256": "58288c696dc8f55079a9612cb7c1e9fa793bdee5d09005949e48e1eed4f20dfe",
+  "coveredFiles": [
+    "src/localVerify/orchestrator.ts",
+    "src/localVerify/orchestratorSeams.ts",
+    "src/localVerify/runTempName.ts",
+    "src/localVerify/runVerifyMain.ts",
+    "tests/unit/localVerify/orphanSweep.test.ts",
+    "tests/unit/localVerify/safeGitCarveOut.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Local Verify names each run's lane temp folders after the run, so the next run's cleanup removes a stopped run's folders as soon as the run is confirmed gone, instead of after four hours.",
+  "eli16Path": "upgrades/side-effects/local-verify-run-named-temp-folders.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/local-verify-run-named-temp-folders.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

@@ -29,6 +29,7 @@ import type { ExecResult, GitCallOpts, GitResult, OrchestratorSeams, RunDegradat
 import { runtimeImportGraph, testSideRuntimeReach } from './runtimeImportGraph.js';
 import { reapLeftovers, realReapDeps } from './leftoverReaper.js';
 import { registryServerPid, sampleHostNow } from './runLoadSample.js';
+import { runTempPrefix } from './runTempName.js';
 
 /** The trusted unhandled-errors reporter installed next to this module (dist), or null. */
 export function installedUnhandledErrorsReporter(): string | null {
@@ -75,6 +76,16 @@ export function markTempOwner(dir: string, verifyRoot: string): void {
   try {
     fs.writeFileSync(path.join(dir, TEMP_OWNER_FILE), path.resolve(verifyRoot), { mode: 0o600, flag: 'wx' });
   } catch { /* @silent-fallback-ok — unmarked ⇒ the sweep never removes it */ }
+}
+
+/**
+ * Whether a run child carrying `--attempt-token <token…>` is in the process view: true, false, or
+ * null when the view could not be read (the sweep then keeps the folder).
+ */
+export function runTokenAlive(tokenPrefix: string, view: ProcessView | null): boolean | null {
+  if (view === null) return null;
+  const needle = `--attempt-token ${tokenPrefix}`;
+  return view.cmds.split('\n').some((c) => c.includes(needle));
 }
 
 /** True only when the marker is a regular file (never through a symlink) naming `verifyRoot`. */
@@ -334,7 +345,8 @@ export function readRegularBounded(p: string, maxBytes: number): { data: Uint8Ar
 }
 
 /** `verifyRoot` is `<agentHome>/.worktrees/.verify` of the agent running the verify. */
-export function realSeams(log: (event: Record<string, unknown>) => void, verifyRoot: string, opts?: { onDegrade?: (event: RunDegradation) => void }): OrchestratorSeams {
+export function realSeams(log: (event: Record<string, unknown>) => void, verifyRoot: string, opts?: { onDegrade?: (event: RunDegradation) => void; attemptToken?: string }): OrchestratorSeams {
+  const lanePrefix = runTempPrefix(opts?.attemptToken);
   return {
     git: (args, opts) => realGit(args, opts, verifyRoot),
     exec: realExec,
@@ -367,7 +379,9 @@ export function realSeams(log: (event: Record<string, unknown>) => void, verifyR
       readFile: (p) => { try { return fs.readFileSync(p, 'utf-8'); } catch { return null; } },
       size: (p) => { try { const st = fs.statSync(p); return st.isFile() ? st.size : null; } catch { return null; } }, // @silent-fallback-ok: absent or unreadable ⇒ no history
       mkdtemp: (prefix) => {
-        const full = prefix.startsWith(TEMP_PREFIX) ? prefix : TEMP_PREFIX + prefix;
+        // A lane temp folder is named for this run (runTempPrefix), so the sweep can remove it once the run is gone.
+        const asked = prefix.startsWith(TEMP_PREFIX) ? prefix : TEMP_PREFIX + prefix;
+        const full = asked === 'lv-tmp-' ? lanePrefix : asked;
         const dir = fs.mkdtempSync(path.join(localVerifyTempRoot(), full));
         if (full.startsWith('lv-tmp-')) markTempOwner(dir, verifyRoot);
         return dir;
@@ -383,6 +397,7 @@ export function realSeams(log: (event: Record<string, unknown>) => void, verifyR
       // One process view for the whole sweep: the scans (lsof, ps) are taken once and reused
       // for every candidate within the next 10 s, not once per candidate.
       inUse: (dir) => runCheckoutInUse(dir, processView()),
+      runsAlive: () => { const view = readProcessView(); return (tokenPrefix) => runTokenAlive(tokenPrefix, view); },
       // Read fresh: the attempt sweep asks again just before each removal.
       inUseNow: (dir) => runCheckoutInUse(dir, readProcessView()),
       treeSize: (dir) => {

@@ -56,6 +56,7 @@ import { IMPORT_RELATED_RERUN, LOCAL_VERIFY_DEADLINES, LOCAL_VERIFY_IDENTITY, LO
 export type { FlakyOnMainFile, FlakyOnMainTest, ImportRelatedRefusal } from './laneReport.js';
 import { DURATIONS_MAX_BYTES, filterOverlapGroups, mergeDurations, partitionFiles, planShards, type FileDurations } from './shardPlan.js';
 import type { LeftoverPrefix, ReapOptions, ReapResult } from './leftoverReaper.js';
+import { RUN_TEMP_NAME } from './runTempName.js';
 import { firstPartActive, selectFirstPart, type FirstPartInput, type FirstPartLaneSummary, type FirstPartSelection, type FirstPartSummary } from './firstPart.js';
 import { validFirstPartEvidence, type FirstPartEvidence, type ObservationDetail, type FileFailure } from './firstPartReport.js';
 import {
@@ -131,6 +132,13 @@ export interface OrchestratorFs {
   dirMtimeMs?(p: string): number | null;
   /** True only when the lane temp folder's owner marker names this agent's verifier; false when absent, foreign or unreadable. */
   ownsTemp?(dir: string): boolean;
+  /**
+   * Reads the process list NOW and returns whether a run child whose attempt token starts with a given
+   * prefix is running (null when the list could not be read). The sweep calls it once, after listing
+   * the folders, so every listed folder's run started before the read. Absent seam ⇒ run-named temp
+   * folders wait for the age rule like the rest.
+   */
+  runsAlive?(): (tokenPrefix: string) => boolean | null;
   /** Bytes under `dir` (every file, recursively); null when that cannot be read. Absent seam ⇒ kept entries are listed without a size. */
   treeSize?(dir: string): number | null;
   /**
@@ -2541,8 +2549,9 @@ export const ORPHAN_TMP_MIN_AGE_MS = 2 * LOCAL_VERIFY_DEADLINES.totalActiveMs;
  * (owner marker names it; the root is shared by every agent on the machine) and no live run
  * owns: older than ORPHAN_TMP_MIN_AGE_MS by modification time and used by no running process. A run cut by a
  * server restart never reaches its own cleanup, so its lane temp stayed behind (Studio,
- * 2026-12-10: 13 folders, 1.55 GiB). Real directories only, never through a symlink; removal
- * goes through the same scoped seam as the run-end cleanup. Never throws.
+ * 2026-12-10: 13 folders, 1.55 GiB). A folder named for its run (runTempName.ts) goes, at any age,
+ * only once no process carries that run's token, read after the listing; age alone never removes it. Real directories only,
+ * never through a symlink; removal goes through the same scoped seam as the run-end cleanup. Never throws.
  */
 export async function sweepOrphanTempDirs(seams: OrchestratorSeams): Promise<{ removed: string[]; kept: string[] }> {
   const removed: string[] = [];
@@ -2552,13 +2561,23 @@ export async function sweepOrphanTempDirs(seams: OrchestratorSeams): Promise<{ r
     if (!fsx.tempRoot || !fsx.list || !fsx.dirMtimeMs || !fsx.inUse || !fsx.ownsTemp) return { removed, kept };
     const root = fsx.tempRoot();
     const now = seams.now();
-    for (const name of fsx.list(root) ?? []) {
+    const names = fsx.list(root) ?? [];
+    // Read after the list: a run that made a listed folder had started before this read.
+    const runAlive = fsx.runsAlive && names.some((n) => RUN_TEMP_NAME.test(n)) ? fsx.runsAlive() : null;
+    for (const name of names) {
       if (!/^lv-tmp-/.test(name)) continue;
       const dir = path.join(root, name);
       const mtime = fsx.dirMtimeMs(dir);
       // Another agent's folder (foreign or no marker) is not ours to judge: skipped, not counted.
       if (!fsx.ownsTemp(dir)) continue;
-      if (mtime === null || now - mtime < ORPHAN_TMP_MIN_AGE_MS || fsx.inUse(dir) !== false) { kept.push(dir); continue; }
+      // A folder named for its run goes only once that run's process is known to be gone, whatever its
+      // age (a run stopped by a signal skips its own cleanup; a live, unknown or unreadable run keeps it).
+      // Any other name waits for the age rule.
+      const token = RUN_TEMP_NAME.exec(name)?.[1];
+      const removable = token !== undefined
+        ? runAlive !== null && runAlive(token) === false
+        : mtime !== null && now - mtime >= ORPHAN_TMP_MIN_AGE_MS;
+      if (mtime === null || !removable || fsx.inUse(dir) !== false) { kept.push(dir); continue; }
       try { await fsx.removeTree(dir); } catch { /* still present: listed as kept below */ }
       if (fsx.exists(dir)) kept.push(dir);
       else removed.push(dir);
