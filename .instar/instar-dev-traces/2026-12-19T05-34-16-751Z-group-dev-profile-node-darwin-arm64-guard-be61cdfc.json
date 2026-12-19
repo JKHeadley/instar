@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "group-dev-profile-node-darwin-arm64-guard",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T05:34:16.751Z",
+  "artifactPath": "upgrades/side-effects/group-dev-profile-node-darwin-arm64-guard.md",
+  "artifactSha256": "f09f812c40036fb3addc19908e71060089d389d032cbcb27d69b3005956f6956",
+  "coveredFiles": [
+    "src/cli.ts",
+    "src/commands/devProfileNode.ts",
+    "tests/unit/devProfileNode.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The profiling command asks for --force when it runs on native Apple Silicon Node, where it could crash the server it measures.",
+  "eli16Path": "upgrades/side-effects/dev-profile-node-darwin-arm64-guard.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/dev-profile-node-darwin-arm64-guard.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
