@@ -45,7 +45,7 @@
  */
 
 import { parseShortRunSetting } from './shortRun.js';
-import { parseRoutineMainDispatchPolicy, routineMainGroupLatestStart, ROUTINE_MAIN_GRACE_MS, PREFERRED_PEER_OFFER_MS } from './routineMainDispatch.js';
+import { localMainDue, parseRoutineMainDispatchPolicy, routineMainGroupLatestStart, ROUTINE_MAIN_GRACE_MS, PREFERRED_PEER_OFFER_MS } from './routineMainDispatch.js';
 import { studioTraceBegin, studioTraceEnd } from '../monitoring/StudioServingTrace.js';
 import { availablePeerSlot, pairMemoryFloor, peerAttemptExited } from './peerSlots.js';
 import crypto from 'node:crypto';
@@ -6013,6 +6013,7 @@ export class LocalVerifyService {
     if (e.kind === 'main' && (e.mainFailureFiles || !this.mainOnPeersOn() || !this.health.isHealthy() || this.mainBaselineRequired())) return false;
     // SEC-113 D2.3: no local anchor, no measurement, or main commits only peers have checked past the
     // refresh age: `main` runs here, so a peer's green can never carry main past the 3 h bound alone.
+    if (e.kind === 'main' && this.reserveLocalMain(this.fairShareState(), this.now(), false)) return false;
     if (e.kind === 'main' && !peerMainRoutingAllowed(this.trust(), this.now(), MAIN_HEALTH_LIMITS.unverifiedSuspectMs).allowed) return false;
     if (e.kind === 'main' && (this.inFlight?.entry.kind === 'main' || this.starting?.kind === 'main' || this.remoteMain())) return false;
     // The same active grace holds a routine main on either path. Rechecked at
@@ -8163,6 +8164,17 @@ export class LocalVerifyService {
       && oldest !== null && oldest <= this.now() ? oldest + MAIN_FAIR_SHARE_MS : null;
   }
 
+  // Only the coordinator can advance its independent coverage clock. Leave
+  // unhealthy-main repair alternation, an active run and all start gates intact.
+  private reserveLocalMain(share: FairShareState, now: number, competing: boolean, graceMs = 0): boolean {
+    if (this.cfg.peerOnly || !share.mainHealthy || share.mainRed ||
+        !this.readRoutineMainDispatch()?.reserveOrdinaryForPreferredPeer) return false;
+    const lease = this.leaseState();
+    return lease.holds && lease.holder === this.cfg.machineId &&
+      localMainDue(now, share.oldestUnverifiedMainAt, share.oldestUnverifiedMainUnknown === true,
+        this.mainBaselineRequired(), competing, graceMs);
+  }
+
   private manualMergeDefersMain(entry: QueueEntry): boolean {
     const grace = this.manualMergeMainGrace;
     if (entry.kind !== 'main' || entry.explicitRerun || !grace
@@ -8238,7 +8250,6 @@ export class LocalVerifyService {
       && !this.retiringStack(e) && e !== this.trainPlanning && !this.deferToTrainPeer(e, now)
       && !this.reservedPeer(e, hold)
       && this.parallelChangeAllowed(e, 'local')
-      && !this.manualMergeDefersMain(e)
       // Even during the health write, dispatch read or retry backoff, only the
       // failed head may run. Peer routing already requires healthy main.
       && (e.kind !== 'main' || (!mainOnPeer && (!pin || e.headSha === pin)))
@@ -8264,6 +8275,17 @@ export class LocalVerifyService {
       admissible = admissible.filter((e) => !this.plannedGapHolds(e, self));
     }
     const fairShare = this.fairShareState();
+    // Decide after all safety filters and before optional waits and resumeFirst.
+    // A stale-base replacement competes on exactly the same terms as any new start.
+    const ready = (e: QueueEntry) => e.notBefore === undefined || e.notBefore <= now;
+    const main = admissible.find(e => e.kind === 'main' && ready(e));
+    if (main) {
+      const competing = admissible.some(e => e.kind !== 'main' && ready(e));
+      const grace = Math.max(0, (this.manualMergeMainGrace?.until ?? now) - now,
+        this.readRoutineMainDispatch()?.groupPr ? ROUTINE_MAIN_GRACE_MS : 0);
+      if (this.reserveLocalMain(fairShare, now, competing, grace)) return main;
+    }
+    admissible = admissible.filter(e => !this.manualMergeDefersMain(e));
     const d = decideStart({ foreignHolders: 0, queue: admissible, now, fairShare });
     return d.kind === 'start'
       ? this.applyRoutineMainDispatch(admissible[d.index], admissible, fairShare, now, allowRoutineGrace)

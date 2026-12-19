@@ -2656,6 +2656,26 @@ describe('a main verify on whichever host is free', () => {
       expect(c.svc.mainHealth()).toMatchObject({ mainInFlight: HEAD, pendingMainHead: null });
     });
 
+    it.each([44, 45])('reserves local main at the independent clock boundary (%i minutes)', async minutes => {
+      const c = coordinator({ mainOnPeers: true, watermark: KNOWN_AGE });
+      c.svc.setRoutineMainDispatch(() => ({ enabled: true, preferredPeerMachineId: 'peer1', reserveOrdinaryForPreferredPeer: true }));
+      try {
+        c.setForeignHolders([9001]);
+        c.svc.noteMainHead(HEAD);
+        c.advance(minutes * 60_000);
+        await c.runTimers();
+        expect(c.peer.runs().map(r => r.kind)).toEqual(minutes === 44 ? ['main'] : []);
+        expect(c.spawned).toHaveLength(0);
+        if (minutes === 45) {
+          c.setForeignHolders([]);
+          await c.svc.tick();
+          await c.runTimers();
+          expect(c.spawned).toHaveLength(1);
+          expect(c.peer.runs()).toHaveLength(0);
+        }
+      } finally { c.svc.shutdown(); }
+    });
+
     it('fair share holds on the peer too: a waiting PR goes first until main is due, then main goes', async () => {
       const early = coordinator({ mainOnPeers: true, watermark: KNOWN_AGE });
       early.setForeignHolders([9001]);

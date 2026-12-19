@@ -183,6 +183,58 @@ describe('routine main dispatch grace', () => {
     return { ...s, internal, fairShare: { mainHealthy: true, mainRed: false, oldestUnverifiedMainAt: now - 2 * 60_000, lastStartWasMain: false } };
   }
 
+  it('reserves local main at 45 minutes and looks ahead without changing peer fair share', () => {
+    const { svc, internal, fairShare } = dispatchFixture();
+    const policy = { ...readyPolicy, preferredPeerMachineId: 'm5', reserveOrdinaryForPreferredPeer: true };
+    const local = svc as unknown as {
+      reserveLocalMain(s: typeof fairShare & { oldestUnverifiedMainUnknown?: boolean }, t: number, other: boolean, grace?: number): boolean;
+    };
+    const due = (age: number, other = false, grace = 0) =>
+      local.reserveLocalMain({ ...fairShare, oldestUnverifiedMainAt: now - age }, now, other, grace);
+    try {
+      const limit = 45 * 60_000;
+      expect(due(limit)).toBe(false);
+      svc.setRoutineMainDispatch(() => policy);
+      expect(due(limit - 1)).toBe(false);
+      expect(due(limit)).toBe(true);
+      expect(due(limit - 60_000, false, 60_000)).toBe(true);
+      expect(due(1, true)).toBe(true);
+      expect(due(-1)).toBe(true);
+      expect(local.reserveLocalMain({ ...fairShare, oldestUnverifiedMainUnknown: true }, now, false)).toBe(true);
+      expect(local.reserveLocalMain({ ...fairShare, mainHealthy: false }, now, true)).toBe(false);
+      expect(local.reserveLocalMain({ ...fairShare, mainRed: true }, now, true)).toBe(false);
+      internal.localMainBaselineAt = null;
+      expect(due(1)).toBe(true);
+      svc.setPeerWiring({ lease: { holdsLease: () => false, leaseEpoch: () => 8, holderMachineId: () => 'other' } });
+      expect(due(limit)).toBe(false);
+    } finally { svc.shutdown(); }
+  });
+
+  it('reserves local main ahead of a resumed fallback while respecting backoff and remote main', () => {
+    const { svc, internal } = dispatchFixture();
+    const q = svc as unknown as {
+      queue: QueueEntry[]; nextRunnableQueuedEntry(): QueueEntry | null;
+      trust(): { notLocallyVerifiedAt: number | null };
+    };
+    const main = entry(0);
+    const retry: QueueEntry = { ...entry(12), resumeFirst: true, preflightBypassRetry: true };
+    try {
+      svc.setRoutineMainDispatch(() => ({ ...readyPolicy, preferredPeerMachineId: 'm5', reserveOrdinaryForPreferredPeer: true }));
+      internal.localMainBaselineAt = now;
+      q.trust().notLocallyVerifiedAt = now - 46 * 60_000;
+      q.queue.push(retry, main);
+      expect(q.nextRunnableQueuedEntry()).toBe(main);
+      main.notBefore = Number.MAX_SAFE_INTEGER;
+      expect(q.nextRunnableQueuedEntry()).toBe(retry);
+      delete main.notBefore;
+      main.remote = { machineId: 'm5' } as NonNullable<QueueEntry['remote']>;
+      expect(q.nextRunnableQueuedEntry()).toBe(retry);
+      delete main.remote;
+      svc.setRoutineMainDispatch(() => null);
+      expect(q.nextRunnableQueuedEntry()).toBe(retry);
+    } finally { svc.shutdown(); }
+  });
+
   it('holds once and yields to the nominated ready group without extending the window on a head move', () => {
     const { svc, internal, fairShare } = dispatchFixture();
     const main = entry(0);

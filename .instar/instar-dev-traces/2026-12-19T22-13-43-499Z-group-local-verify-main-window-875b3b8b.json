@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "group-local-verify-main-window",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T22:13:43.499Z",
+  "artifactPath": "upgrades/side-effects/group-local-verify-main-window.md",
+  "artifactSha256": "17d5a95863bf4f8e5fa7e27192423b2315e7dd7f754cf8da4491c3118a065d02",
+  "coveredFiles": [
+    "src/core/PostUpdateMigrator.ts",
+    "src/data/awareness/local-verify-routine-main-dispatch.md",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/routineMainDispatch.ts",
+    "src/scaffold/templates.ts",
+    "tests/e2e/local-verify-lifecycle.test.ts",
+    "tests/integration/local-verify-routes.test.ts",
+    "tests/unit/PostUpdateMigrator-localVerifyMainRedHold.test.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Record belowFloor true. The Tier 2 floor reflects the fleet migration surface in PostUpdateMigrator. The migration only appends guidance once to existing Local Verify guides and preserves saved settings. The scheduler changes start order under the existing reservation policy. It leaves running work, trust, verification evidence and merge authority unchanged. Scaling independently reviewed the scheduler and migration tests passed on repeated updates.",
+  "eli16Path": "upgrades/side-effects/local-verify-main-window.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/local-verify-main-window.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

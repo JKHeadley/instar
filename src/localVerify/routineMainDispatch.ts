@@ -6,6 +6,17 @@ export const PREFERRED_PEER_OFFER_MS = 2_000;
 // This is an admission estimate, not a deadline that cancels a running verifier.
 const FULL_RUN_BUDGET_MS = 65 * 60_000;
 
+// Local admission only. The child decides its scope after the start, so even
+// a likely short change needs the full budget until its selection is known.
+export const LOCAL_MAIN_WINDOW_MS = 45 * 60_000;
+export function localMainDue(now: number, oldest: number | null, unknown: boolean, baseline: boolean,
+  competing: boolean, graceMs = 0): boolean {
+  if (baseline || unknown) return true;
+  if (oldest === null) return false;
+  if (!Number.isSafeInteger(oldest) || oldest > now) return true;
+  return now - oldest + (competing ? FULL_RUN_BUDGET_MS : graceMs) >= LOCAL_MAIN_WINDOW_MS;
+}
+
 export interface RoutineMainDispatchPolicy {
   groupPr: number | null;
   preferredPeerMachineId: string | null;
