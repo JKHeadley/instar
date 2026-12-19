@@ -1,3 +1,4 @@
+import { routeStateDir } from '../helpers/routeStateDir.js';
 import { describe, expect, it } from 'vitest';
 import express from 'express';
 import request from 'supertest';
@@ -6,7 +7,7 @@ import { CapabilityRegistryReceiver, type CapabilityProjection } from '../../src
 
 function app(enabled: boolean) {
   const server = express();
-  server.use(createRoutes({ config: { authToken: 'test', port: 0, stateDir: '/tmp' , capabilityRegistry: enabled ? { enabled: true } : { enabled: false } } as any, capabilityRegistry: new CapabilityRegistryReceiver() } as any));
+  server.use(createRoutes({ config: { authToken: 'test', port: 0, stateDir: routeStateDir() , capabilityRegistry: enabled ? { enabled: true } : { enabled: false } } as any, capabilityRegistry: new CapabilityRegistryReceiver() } as any));
   return server;
 }
 
@@ -25,7 +26,7 @@ describe('Capability registry production route contract', () => {
 
   it('omitted flag follows the development-agent gate', async () => {
     const server = express();
-    server.use(createRoutes({ config: { authToken: 'test', port: 0, stateDir: '/tmp', developmentAgent: true } as any, capabilityRegistry: new CapabilityRegistryReceiver() } as any));
+    server.use(createRoutes({ config: { authToken: 'test', port: 0, stateDir: routeStateDir(), developmentAgent: true } as any, capabilityRegistry: new CapabilityRegistryReceiver() } as any));
     const response = await request(server).get('/capability-registry');
     expect(response.status).toBe(200);
     expect(response.body.scanState).toBe('never-observed');
@@ -36,7 +37,7 @@ describe('Capability registry production route contract', () => {
     const p = { schemaVersion: 1, machineId: 'm1', machineEpoch: 1, projectionSeq: 1, scanStampSecs: 1, scanState: 'observed', truncated: false, entries: [{ capabilityId: 'models:claude-code/a', capabilityKind: 'model', doorwayId: 'claude-code', machineId: 'm1', probeOutcome: 'positive', endpointRef: 'mesh://m1/doorways', observedAt: new Date().toISOString(), receivedAt: new Date().toISOString(), source: 'local-doorways', sourceDetail: 'doorway-scan', evidenceClass: 'probe-answered', evidence: {} }] } as CapabilityProjection;
     registry.ingestProjection('m1', p, Date.now(), true);
     const server = express();
-    server.use(createRoutes({ config: { authToken: 'test', port: 0, stateDir: '/tmp', capabilityRegistry: { enabled: true } } as any, capabilityRegistry: registry } as any));
+    server.use(createRoutes({ config: { authToken: 'test', port: 0, stateDir: routeStateDir(), capabilityRegistry: { enabled: true } } as any, capabilityRegistry: registry } as any));
     const response = await request(server).get('/capability-registry');
     expect(response.status).toBe(200);
     expect(response.body.capabilities).toHaveLength(1);

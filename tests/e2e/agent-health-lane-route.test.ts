@@ -11,6 +11,7 @@
  *      behavior preserved, no regression).
  */
 
+import { routeStateDir } from '../helpers/routeStateDir.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import express from 'express';
 import type { AddressInfo } from 'node:net';
@@ -43,7 +44,7 @@ describe('POST /attention — Agent-Health lane (E2E over HTTP)', () => {
     const app = express();
     app.use(express.json());
     const ctx: any = {
-      config: { authToken: 'test', stateDir: '/tmp', port: 0 },
+      config: { authToken: 'test', stateDir: routeStateDir(), port: 0 },
       messagingToneGate: toneGate,
       telegram: {
         createAttentionItem: async (item: Record<string, unknown>) => {
