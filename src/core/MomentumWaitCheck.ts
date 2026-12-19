@@ -25,7 +25,7 @@ export type DeterministicEvidenceType = Exclude<EvidenceType, 'message-ref'>;
 
 /** A deterministic reading of one source. `fingerprint` changes exactly when the state does. */
 export type SourceReading =
-  | { ok: true; fingerprint: string; state: string; statedRetryAt?: number | null; quotaUsable?: boolean; terminal?: boolean; headAuthor?: string }
+  | { ok: true; fingerprint: string; state: string; statedRetryAt?: number | null; quotaUsable?: boolean; terminal?: boolean; headAuthor?: string; /** s10 §7.2: the source's own event time for its current state (a commit's committed time, a PR's merge time, a run's completion time), ms; absent when the source gives none. */ eventAt?: number }
   | { ok: false; reason: string; statedRetryAt?: number | null };
 
 export interface EvidenceReaders {

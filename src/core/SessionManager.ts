@@ -61,10 +61,11 @@ import { paneShowsClaudeWorking } from './claudeActivityIndicators.js';
 // ONE definition, imported by both this probe and the stand-down drain predicate
 // (a leaf module, so no load-order cycle — see baselineProcessPatterns.ts).
 import { BASELINE_PROCESS_PATTERNS, CLAUDE_TOOL_SHELL_PATTERN, FRAMEWORK_RESIDENT_HELPER_PATTERNS, isMcpLauncherShell, isToolShellCommand } from './baselineProcessPatterns.js';
-import { chunkLiteralForTmux, buildLiteralSendArgs } from './tmuxLiteralSend.js';
+import { chunkLiteralForTmux, buildLiteralSendArgs, noteLiteralSend, withLiteralSendSource, currentLiteralSendSource } from './tmuxLiteralSend.js';
 import { classifyTmuxFailure, describeTmuxFailure, formatExitValues, safeErrorDetail } from './safeErrorDetail.js';
 import { isReadyPromptTail, classifyPaneReadiness, paneShowsDialogFooter, tailHasPromptEvidence, tailShowsComposerWithText, type PaneReadiness } from './claudeReadinessProbe.js';
 import { answerAccountOwnerDialog, paneShowsAccountOwnerDialog, MAX_OWNER_DIALOG_ATTEMPTS } from './accountOwnerDialog.js';
+import { markerCarry } from './MomentumWakeReceipt.js';
 import { RerouteRefusedError } from './rerouteRefusedError.js';
 import { SessionCapacityRefusedError } from './sessionCapacityRefusedError.js';
 export { RerouteRefusedError } from './rerouteRefusedError.js';
@@ -12049,6 +12050,24 @@ rm()  { "${shimRunner}" rm  "$@"; }
     return 'ceiling';
   }
 
+  async submitMomentumWake(tmuxSession: string, topicId: number, text: string, recheck?: () => boolean): Promise<boolean> {
+    // A reservation belongs to this attempt only. Never leave a wake waiting behind another pane write.
+    const fifo = this.injectionSequencer();
+    if (fifo.isBusy(tmuxSession)) return false;
+    let submitted = false;
+    const accepted = this.injectTelegramMessage(tmuxSession, topicId, text, undefined, undefined, undefined, undefined, {
+      onSubmitted: () => { submitted = true; },
+      momentumGate: () => {
+        try { return !recheck || recheck(); }
+        catch { return false; } // @silent-fallback-ok: changed or unreadable evidence withholds the wake.
+      },
+    });
+    if (!accepted && this.consumeRefusedBeforeTyping(tmuxSession)) return false;
+    if (accepted && !submitted) await fifo.waitForCurrentWrites(tmuxSession);
+    if (!submitted) throw new Error('Momentum pane submission unconfirmed');
+    return true;
+  }
+
   injectTelegramMessage(
     tmuxSession: string,
     topicId: number,
@@ -12076,6 +12095,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
        */
       signedByAgent?: string;
       onSubmitted?: () => void;
+      momentumGate?: () => boolean;
     },
   ): boolean {
     // Structural dedup at the delivery chokepoint: a given Telegram messageId
@@ -12150,8 +12170,15 @@ rm()  { "${shimRunner}" rm  "$@"; }
       this.emitTelegramDelivered(tmuxSession, topicId, messageId, telegramUserId);
       opts?.onSubmitted?.();
     };
+    // Project Momentum S10 (§4.1): an inbound message carries its message id and sender into the send log (a caller's
+    // own source scope, such as a reserved nudge, is kept).
+    const inboundTag = typeof messageId === 'number' && messageId > 0 ? { source: 'unreserved' as const, kind: 'inbound', messageId: String(messageId), ...(typeof telegramUserId === 'number' ? { fromUserId: telegramUserId } : {}) } : null;
+    const send = (t: string): boolean => {
+      const inject = () => this.injectMessage(tmuxSession, t, { onSubmitted, ...(opts?.momentumGate ? { momentumGate: opts.momentumGate } : {}) });
+      return (inboundTag && !currentLiteralSendSource() ? withLiteralSendSource(inboundTag, inject) : inject()) !== false;
+    };
     if (taggedText.length <= FILE_THRESHOLD) {
-      return this.injectMessage(tmuxSession, taggedText, { onSubmitted }) !== false;
+      return send(taggedText);
     }
 
     // Write full message to a project-local inbound file readable by sandboxed agents.
@@ -12167,8 +12194,13 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // messages, i.e. exactly this branch. buildInjectionTag(topicId) with a
     // falsy flag returns `[telegram:N]`, byte-identical to the previous literal.
     const refTag = buildInjectionTag(topicId, safeTopic, undefined, undefined, opts?.reDelivered, opts?.signedByAgent);
-    const ref = `${refTag} [Long message saved to ${filepath} — read it to see the full message]`;
-    return this.injectMessage(tmuxSession, ref, { onSubmitted }) !== false;
+    // Project Momentum S10 (reviewer blocker 1): the reference line carries the text's exact markers (wake id, Chief of
+    // Staff key, episode key), so a long automated nudge still lands its markers in the turn that reads it.
+    // Only a reserved Momentum send carries markers onto the reference line: an owner or peer message that merely quotes
+    // marker text, and every send with the flag off, stays byte-identical to before.
+    const carry = currentLiteralSendSource()?.source === 'reserved' ? markerCarry(text) : '';
+    const ref = `${refTag} [Long message saved to ${filepath} — read it to see the full message]${carry ? ` ${carry}` : ''}`;
+    return send(ref);
   }
 
   /**
@@ -12328,6 +12360,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
       onSubmitted?: () => void;
       /** First-party only: checked at the moment of the pane write; false types nothing. */
       writeGate?: () => boolean;
+      /** Reserved automated sends keep provenance checks and cannot enter the deferred drain. */
+      momentumGate?: () => boolean;
       /** First-party only: runs before each delayed Enter after a paste; a throw stops the keys. */
       beforeDelayedEnter?: () => void;
     },
@@ -12381,6 +12415,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         }
 
         if (provenance === 'untagged') {
+          if (opts?.momentumGate) return false;
           // Layer 1.5: Check injection patterns
           const pattern = this.inputGuard.checkInjectionPatterns(text);
           if (pattern) {
@@ -12445,7 +12480,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     }
 
     // ── Normal injection (verified provenance or no InputGuard) ──
-    return this.rawInject(tmuxSession, text, opts?.conversationId, opts?.onHandedOff, opts?.onSubmitted);
+    return this.rawInject(tmuxSession, text, opts?.conversationId, opts?.onHandedOff, opts?.onSubmitted, opts?.momentumGate, undefined, !!opts?.momentumGate);
   }
 
   /**
@@ -12619,7 +12654,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * Raw tmux send-keys injection. No validation — just sends text to the session.
    * Used by injectMessage after provenance checks pass.
    */
-  private rawInject(tmuxSession: string, text: string, authoritativeConversationId?: string, onHandedOff?: () => void, onSubmitted?: () => void, writeGate?: () => boolean, beforeDelayedEnter?: () => void): boolean {
+  private rawInject(tmuxSession: string, text: string, authoritativeConversationId?: string, onHandedOff?: () => void, onSubmitted?: () => void, writeGate?: () => boolean, beforeDelayedEnter?: () => void, immediateOnly = false): boolean {
     this.queuedNotTyped.delete(tmuxSession);
     this.refusedBeforeTyping.delete(tmuxSession);
     // Every refusal below returns before any pane effect: nothing was typed, so the
@@ -12628,6 +12663,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     if (this.confinedWriteRefused(tmuxSession, 'text')) return refuseBeforeTyping();
     // Shutting down (CMT-2537): refuse before anything is journaled, so the sender keeps sole
     // custody and a retry after restart can never race a journal row delivering the same text.
+    if (immediateOnly && this.injectionSequencer().isBusy(tmuxSession)) return refuseBeforeTyping();
     if (this.injectionSequencer().isClosed()) {
       console.error(`[SessionManager] Injection into ${tmuxSession} refused: the server is shutting down; the message stays with its sender.`);
       return refuseBeforeTyping();
@@ -12725,6 +12761,12 @@ rm()  { "${shimRunner}" rm  "$@"; }
           });
           if (this.inboundDeliveries.hasOtherActiveDispatch(conversationId, delivery.deliveryId)
             && !this.bootstrapMayPassStaleActiveRows(tmuxSession, conversationId, preRolloutBootstrap, match)) {
+            if (immediateOnly) {
+              // The deferred drain cannot replay the reservation's evidence check.
+              const closed = this.inboundDeliveries.transition(conversationId, delivery.deliveryId, 'prepared', 'dispatch-failed');
+              this.refreshLifecycleCompatibilityProjection();
+              return closed ? refuseBeforeTyping() : false;
+            }
             // FIFO: custody is already durable, but only the oldest row may own
             // an unconsumed physical dispatch. The monitor drains this prepared
             // row after the predecessor reaches a terminal response.
@@ -12737,6 +12779,12 @@ rm()  { "${shimRunner}" rm  "$@"; }
           }
           if (!preRolloutBootstrap && (this.injectionSequencer().isBusy(tmuxSession)
             || this.hasEarlierDrainablePrepared(delivery))) {
+            if (immediateOnly) {
+              // The deferred drain cannot replay the reservation's evidence check.
+              const closed = this.inboundDeliveries.transition(conversationId, delivery.deliveryId, 'prepared', 'dispatch-failed');
+              this.refreshLifecycleCompatibilityProjection();
+              return closed ? refuseBeforeTyping() : false;
+            }
             // The pane is mid-submit, or an older message of this conversation is still waiting
             // for the drain (CMT-2537). Custody is durable as a `prepared` row; the prepared-FIFO
             // drain dispatches rows in order once the pane is free and binds the rollout baseline
@@ -12831,12 +12879,10 @@ rm()  { "${shimRunner}" rm  "$@"; }
         return { value: false };
       }
       if (writeGate && !writeGate()) {
-        refusedByWriteGate = true; // reported once by the gate; the queued callback must not report it again
-        if (trackedDelivery) {
-          this.inboundDeliveries?.transition(conversationId, trackedDelivery.deliveryId, 'prepared', 'dispatch-failed');
-          this.refreshLifecycleCompatibilityProjection();
-        }
-        return { value: false };
+        refusedByWriteGate = true;
+        const closed = !trackedDelivery || this.inboundDeliveries?.transition(conversationId, trackedDelivery.deliveryId, 'prepared', 'dispatch-failed');
+        if (trackedDelivery) this.refreshLifecycleCompatibilityProjection();
+        return { value: immediateOnly && closed ? refuseBeforeTyping() : false };
       }
       if (trackedDelivery) {
         const ownerMachineId = trackedDelivery.ownerMachineId;
@@ -12943,6 +12989,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // session takes text from no Instar writer (prompt delivery, control commands, retries).
     if (this.confinedWriteRefused(tmuxSession, 'text')) return;
     text = this.guardConfinedToolsText(tmuxSession, text);
+    // Record one send after the confinement checks, before splitting the text.
+    noteLiteralSend(tmuxSession, text);
     const pasted = text.includes('\n') || text.includes('\t');
     const span = studioTraceBegin('delivery-effect', { characters: text.length, multiline: pasted });
     try {

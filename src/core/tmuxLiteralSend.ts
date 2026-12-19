@@ -52,6 +52,8 @@
  * tests/integration/tmux-literal-send-ceiling.test.ts.
  */
 
+import { AsyncLocalStorage } from 'node:async_hooks';
+
 /**
  * Bytes per `send-keys -l` payload.
  *
@@ -138,4 +140,32 @@ export function exceedsSingleSend(
   chunkBytes: number = TMUX_SEND_KEYS_CHUNK_BYTES,
 ): boolean {
   return new TextEncoder().encode(text).length > chunkBytes;
+}
+
+// ── Project Momentum S10: the send log at this funnel (docs/specs/project-momentum-s10-continuation.md §4.1) ──
+//
+// Every automated text typed into a pane is reported here once per whole send (not per chunk), with the source tag its
+// caller set for the call (`withLiteralSendSource`). A send with no tag is `unreserved`. The observer is an observation
+// seam only: it never blocks, delays or alters a send, and a throwing observer is ignored.
+export interface LiteralSendSourceTag { source: 'reserved' | 'unreserved'; deliveryId?: string; kind?: string; messageId?: string; fromUserId?: number }
+export interface LiteralSendEvent { target: string; text: string; tag: LiteralSendSourceTag; at: number }
+
+const sendSourceStore = new AsyncLocalStorage<LiteralSendSourceTag>();
+const sendObservers = new Set<(e: LiteralSendEvent) => void>();
+
+/** Run `fn` with a source tag on every literal send it makes (a reserved inject passes its delivery id). */
+export function withLiteralSendSource<T>(tag: LiteralSendSourceTag, fn: () => T): T { return sendSourceStore.run(tag, fn); }
+
+/** The source tag in scope for the current call, or null. */
+export function currentLiteralSendSource(): LiteralSendSourceTag | null { return sendSourceStore.getStore() ?? null; }
+
+/** Register an observer of whole literal sends; returns an unregister. */
+export function observeLiteralSends(fn: (e: LiteralSendEvent) => void): () => void { sendObservers.add(fn); return () => { sendObservers.delete(fn); }; }
+
+/** Report one whole literal send (called by the funnel's callers once per send, before its chunks go out). */
+export function noteLiteralSend(target: string, text: string): void {
+  if (sendObservers.size === 0 || !text) return;
+  const tag = sendSourceStore.getStore() ?? { source: 'unreserved' as const };
+  const e: LiteralSendEvent = { target, text, tag, at: Date.now() };
+  for (const o of sendObservers) { try { o(e); } catch { /* @silent-fallback-ok: an observer is a signal only and must never affect a send */ } }
 }

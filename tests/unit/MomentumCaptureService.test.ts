@@ -596,7 +596,8 @@ describe('helpers', () => {
     expect(linkedSources({ nodeId: 'n1', check: { type: 'pr-merged', spec: '4081' } }, [{ holds: ['n1'], evidence: [{ type: 'ci-run', ref: '9' }, { type: 'message-ref', ref: 'telegram:1/2' }] }, { holds: ['n2'], evidence: [{ type: 'pr', ref: '7' }] }])).toEqual(['pr:4081', 'ci-run:9']);
   });
   it('the wake brief names the steps and the episode', () => {
-    const b = wakeBrief({ episodeKey: 'e1', conversationKey: KEY, idleStartMs: 0, turnEnds: 1, lastTurnEndMs: 0, stalledNodes: ['n1'], wakeIntentId: null, closedAtMs: null }, 'w9');
+    const b = wakeBrief({ episodeKey: 'e1', conversationKey: KEY, idleStartMs: 0, turnEnds: 1, lastTurnEndMs: 0, stalledNodes: ['n1'], wakeIntentId: null, closedAtMs: null }, 'w9', { title: 'Write the Accounts regression test', result: 'Account fallback is exercised' });
+    expect(b).toContain('Recorded next step: Write the Accounts regression test. Expected result: Account fallback is exercised.');
     expect(b).toContain('[momentum-episode e1]');
     expect(b).toContain('[momentum-wake w9]');
   });
