@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "slug": "group-config-users-legacy-idless-skip",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T04:49:36.577Z",
+  "artifactPath": "upgrades/side-effects/group-config-users-legacy-idless-skip.md",
+  "artifactSha256": "0fecb20b968d56b4904b694398b39f4dc8ac14ee0919dc0c18f1b8c9b15f7d7a",
+  "coveredFiles": [
+    "src/users/UserManager.ts",
+    "tests/unit/user-manager-legacy-idless-config-user.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The server no longer fails to start when the settings list an old-style user entry with no id.",
+  "eli16Path": "upgrades/side-effects/config-users-legacy-idless-skip.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/config-users-legacy-idless-skip.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
