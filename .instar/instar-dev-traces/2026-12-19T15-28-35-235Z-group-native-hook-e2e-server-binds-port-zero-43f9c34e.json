@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "group-native-hook-e2e-server-binds-port-zero",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T15:28:35.235Z",
+  "artifactPath": "upgrades/side-effects/group-native-hook-e2e-server-binds-port-zero.md",
+  "artifactSha256": "0d74bc0c4599883a58da5677dff0358f393e471dc355bc11b10eb7b0e980ea66",
+  "coveredFiles": [
+    "tests/e2e/native-hook-events-lifecycle.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The native hook events test starts its server on any free port first and writes the agent files with the port it bound, instead of reserving a port before the server starts.",
+  "eli16Path": "upgrades/side-effects/native-hook-e2e-server-binds-port-zero.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/native-hook-e2e-server-binds-port-zero.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
