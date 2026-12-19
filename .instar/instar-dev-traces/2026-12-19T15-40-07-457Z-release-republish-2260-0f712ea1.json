@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "release-republish-2260",
+  "sessionId": "33f8bebc-5ed7-4e92-bee7-22a316cd0486",
+  "timestamp": "2026-12-19T15:40:07.457Z",
+  "artifactPath": "upgrades/side-effects/release-republish-2260.md",
+  "artifactSha256": "6ae3d318fa8a7855bbfa9cc1bdd08d4077ab91af7675290318d55140e301391d",
+  "coveredFiles": [
+    "upgrades/next/release-republish-2260.md",
+    "upgrades/side-effects/group-release-republish-2260.md",
+    "upgrades/side-effects/release-republish-2260.eli16.md",
+    "upgrades/side-effects/release-republish-2260.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Release note only: one upgrades/next fragment so the next release carries the 1.3.2260 changes from a build that can be verified; no code, test or setting changes.",
+  "eli16Path": "upgrades/side-effects/release-republish-2260.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/release-republish-2260.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}
