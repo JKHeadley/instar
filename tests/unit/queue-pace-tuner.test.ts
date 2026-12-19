@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { QueuePaceTuner, nearScheduledTick, resolveTunerConfig, localDay, COOLDOWN_MS, type TriagePort } from '../../src/monitoring/QueuePaceTuner.js';
-import { QueuePaceTickLog, type QueueEvaluation } from '../../src/monitoring/QueuePaceLedger.js';
+import { QueuePaceTickLog, WORKER_COUNT_RULE, type QueueEvaluation } from '../../src/monitoring/QueuePaceLedger.js';
 import { HOUR_MS, INITIAL_HYSTERESIS, INITIAL_NOTICE, TIME_EXHAUSTED } from '../../src/monitoring/QueuePace.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
@@ -26,7 +26,7 @@ describe('QueuePaceTuner', () => {
   let cfg: Record<string, unknown>;
 
   const worker = (at: number, n = 2): QueueEvaluation => ({ queue: 'feedback.triage', at, hysteresis: { ...INITIAL_HYSTERESIS, shown: 'falling-behind' },
-    raw: { verdict: 'falling-behind' }, bottleneck: { kind: 'worker', matched: ['worker'], detail: '', count: null, history: {} }, workerEvaluations: n, notice: INITIAL_NOTICE });
+    raw: { verdict: 'falling-behind' }, bottleneck: { kind: 'worker', matched: ['worker'], detail: '', count: null, history: {} }, workerEvaluations: n, workerRule: WORKER_COUNT_RULE, notice: INITIAL_NOTICE });
   const holding = (at: number): QueueEvaluation => ({ ...worker(at, 0), raw: { verdict: 'holding' }, bottleneck: null });
   const evidence = () => { for (const m of [1, 16, 31, 46]) ticks.append({ source: 'triage', kind: 'tick', decided: 2, calls: 1, stopReason: TIME_EXHAUSTED, queueDepthAfter: 40, at: now - m * 60_000 }); };
   const audit = () => { const f = path.join(dir, 'logs', 'queue-pace-tuner.jsonl'); return fs.existsSync(f) ? fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []; };
@@ -170,6 +170,76 @@ describe('QueuePaceTuner', () => {
   it('the counter resets on a new local day', async () => {
     const t = seeded({ day: '2026-10-29', extraRunsToday: 12 });
     expect(await t.pump()).toBe('ticked');
+  });
+
+  it('an evaluation that is not tuner-eligible (workerEvaluations 0) never steps up and steps a stepped-up tuner down (CMT-5197)', async () => {
+    ev = worker(now - 60_000, 0);
+    expect(await seeded().pump()).toBe('idle');
+    expect(triage.calls).toBe(0);
+    expect(await seeded({ steppedUp: true, lastEvalAt: 0 }).pump()).toBe('step-down');
+  });
+
+  it('upgrade boundary: a legacy count (no workerRule) never steps up and steps a stepped-up tuner down; new-rule counts need two (CMT-5197)', async () => {
+    const legacy = (n: number): QueueEvaluation => { const e = worker(now - 60_000, n); delete e.workerRule; return e; };
+    ev = legacy(5);
+    expect(await seeded().pump()).toBe('idle');
+    expect(await seeded({ steppedUp: true, lastEvalAt: 0 }).pump()).toBe('step-down');
+    ev = worker(now - 60_000, 1);
+    expect(await seeded().pump()).toBe('idle');
+    ev = worker(now - 60_000, 2);
+    expect(await seeded().pump()).toBe('ticked');
+    expect(triage.calls).toBe(1);
+  });
+
+  it('step-up stands only on qualifying evidence: a step-up from an older build on a consumed legacy evaluation (equal times) is withdrawn, budget and cooldown kept (CMT-5197)', async () => {
+    const legacy = worker(now - 60_000, 5); delete legacy.workerRule;
+    ev = legacy;
+    const cooldownUntil = now + 2 * HOUR_MS;
+    const t = seeded({ steppedUp: true, lastEvalAt: legacy.at, extraRunsToday: 3, cooldownUntil });
+    expect(await t.pump()).toBe('cooldown');
+    expect(triage.calls).toBe(0);
+    expect(JSON.parse(fs.readFileSync(stateFile(), 'utf8'))).toMatchObject({ steppedUp: false, extraRunsToday: 3, cooldownUntil, lastEvalAt: legacy.at });
+    expect(audit().some((a) => a.kind === 'step-down' && a.reason === 'unqualified-authorization')).toBe(true);
+  });
+
+  it('revert then re-apply: a step-up carrying a marker from an earlier run of this change, on a consumed legacy evaluation, is still withdrawn (CMT-5197)', async () => {
+    const legacy = worker(now - 60_000, 5); delete legacy.workerRule;
+    ev = legacy;
+    const t = seeded({ steppedUp: true, lastEvalAt: legacy.at, stepRule: WORKER_COUNT_RULE });
+    expect(await t.pump()).toBe('idle');
+    expect(triage.calls).toBe(0);
+    expect(JSON.parse(fs.readFileSync(stateFile(), 'utf8')).steppedUp).toBe(false);
+  });
+
+  it('a pending outcome is kept: no tick while it waits, and the unqualified step-up is withdrawn once it clears (CMT-5197)', async () => {
+    ev = worker(now - 60_000, 5); delete ev.workerRule;
+    const pending = { runId: 'run-0', at: now - 60_000 };
+    const t = seeded({ steppedUp: true, lastEvalAt: ev.at, pending });
+    expect(await t.pump()).toBe('pending');
+    expect(JSON.parse(fs.readFileSync(stateFile(), 'utf8'))).toMatchObject({ pending });
+    expect(triage.calls).toBe(0);
+    now += 11 * 60_000;
+    expect(await t.pump()).toBe('idle');
+    expect(JSON.parse(fs.readFileSync(stateFile(), 'utf8'))).toMatchObject({ steppedUp: false, pending: null });
+    expect(triage.calls).toBe(0);
+  });
+
+  it('ledger already at one new-rule evaluation before the first pass, consumed or not: no tick until a second (CMT-5197)', async () => {
+    ev = worker(now - 60_000, 1);
+    const t = seeded({ steppedUp: true, lastEvalAt: 0 });
+    expect(await t.pump()).toBe('idle');
+    expect(triage.calls).toBe(0);
+    expect(await seeded({ steppedUp: true, lastEvalAt: ev.at }).pump()).toBe('idle');
+    expect(triage.calls).toBe(0);
+    ev = worker(now - 30_000, 2);
+    expect(await mk().pump()).toBe('ticked');
+    expect(triage.calls).toBe(1);
+  });
+
+  it('a step-up on a qualifying new-rule evaluation that was already consumed keeps working (CMT-5197)', async () => {
+    ev = worker(now - 60_000, 3);
+    expect(await seeded({ steppedUp: true, lastEvalAt: ev.at }).pump()).toBe('ticked');
+    expect(triage.calls).toBe(1);
   });
 
   it('quota margin: 10 points under the pause threshold (below 65%) or step down', async () => {

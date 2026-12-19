@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "group-queuepace-tuner-incomplete",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T08:54:38.936Z",
+  "artifactPath": "upgrades/side-effects/group-queuepace-tuner-incomplete.md",
+  "artifactSha256": "1b99fb9957b00c57d5f45d26eb0d5555b33d2c2c800e0ad8efbb8d6b35ef445d",
+  "coveredFiles": [
+    "src/monitoring/QueuePace.ts",
+    "src/monitoring/QueuePaceLedger.ts",
+    "src/monitoring/QueuePaceTuner.ts",
+    "tests/unit/queue-pace-ledger.test.ts",
+    "tests/unit/queue-pace-tuner.test.ts",
+    "tests/unit/queue-pace.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tier 1: the change only narrows when a default-off, dry-run-by-default helper may add a bounded extra triage run, and a revert undoes it without a migration (the one optional field it saves is ignored by older code).",
+  "eli16Path": "docs/specs/queuepace-tuner-incomplete.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/queuepace-tuner-incomplete.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

@@ -21,7 +21,7 @@ import type { DerivedTarget } from './selfaction/types.js';
 import {
   HOUR_MS, TRIAGE_SCHEDULE_MINUTES, evaluateBottleneck, projectDailyCalls, workerEvidence,
 } from './QueuePace.js';
-import { isQueuePaceEnabled, queuePaceConfig, writeAtomic as writeAtomicText, type QueuePaceLedger, type QueuePaceTickLog, type TunerView } from './QueuePaceLedger.js';
+import { WORKER_COUNT_RULE, isQueuePaceEnabled, queuePaceConfig, writeAtomic as writeAtomicText, type QueueEvaluation, type QueuePaceLedger, type QueuePaceTickLog, type TunerView } from './QueuePaceLedger.js';
 
 export const TUNER_DEFAULTS = { minGapMinutes: 10, maxExtraRunsPerDay: 12 } as const;
 export const COOLDOWN_MS = 6 * HOUR_MS;
@@ -61,6 +61,13 @@ export interface TunerState {
   steppedUp: boolean;
   lastEvalAt: number;
   pending: { runId: string; at: number } | null;
+}
+
+/** A worker evaluation that may drive the tuner: falling-behind with a worker bottleneck, counted under the
+ *  complete-turnover rule (an older build's count included inferred hours) and eligible itself (count above 0). */
+function qualifiesWorker(ev: QueueEvaluation): boolean {
+  return ev.raw.verdict === 'falling-behind' && ev.bottleneck?.kind === 'worker'
+    && ev.workerRule === WORKER_COUNT_RULE && ev.workerEvaluations > 0;
 }
 
 export function localDay(t: number): string {
@@ -270,13 +277,20 @@ export class QueuePaceTuner {
     const ev = this.opts.ledger.evaluation('feedback.triage');
     if (ev && ev.at > s.lastEvalAt) {
       s.lastEvalAt = ev.at;
-      const worker = ev.raw.verdict === 'falling-behind' && ev.bottleneck?.kind === 'worker';
-      if (!worker) {
+      if (!qualifiesWorker(ev)) {
         if (s.steppedUp) return this.stepDown(s, `evaluation-${ev.raw.verdict}${ev.bottleneck ? `-${ev.bottleneck.kind}` : ''}`, now);
       } else if (!s.steppedUp && ev.workerEvaluations >= STEP_UP_EVALUATIONS && (s.cooldownUntil === null || now >= s.cooldownUntil)) {
         s.steppedUp = true;
         this.audit({ kind: 'step-up', workerEvaluations: ev.workerEvaluations, bottleneck: ev.bottleneck?.matched ?? [] });
       }
+    }
+    // A step-up stands only while the latest evaluation, new or already consumed, is itself enough to grant
+    // one: a step-up saved by an older build, or left over across a revert and re-apply, may rest on
+    // inferred hours and is withdrawn here whatever the timestamps say. The day's count, the pending
+    // outcome and any cooldown are kept; a fresh step-up needs two new-rule worker evaluations.
+    if (s.steppedUp && !(ev && qualifiesWorker(ev) && ev.workerEvaluations >= STEP_UP_EVALUATIONS)) {
+      s.steppedUp = false;
+      this.audit({ kind: 'step-down', reason: 'unqualified-authorization', wasSteppedUp: true, cooldownUntil: s.cooldownUntil });
     }
     if (!s.steppedUp) { this.writeState(s); return s.cooldownUntil !== null && now < s.cooldownUntil ? 'cooldown' : 'idle'; }
     if (now < s.nextEligibleAt) { this.writeState(s); return 'waiting'; }
