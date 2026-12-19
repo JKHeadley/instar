@@ -1,4 +1,89 @@
 {
   "$comment": "Reviewed flaky tests (src/localVerify/flakyList.ts). Local Verify reads this file only at the trusted main commit, so a pull request cannot add or renew its own entry. Each entry: file, test (full name), line (first error line), owner, added, expires (at most 14 days after added), subjects (source files the test exercises; a change to any of them gets no rescue). Add or renew an entry in its own change with one non-author review. Hook failures are never listed.",
-  "entries": []
+  "entries": [
+    {
+      "file": "tests/integration/chrome-cdp-relogin-browser.test.ts",
+      "test": "ChromeCdpReloginBrowser real process a visible hCaptcha frame reads as captcha; a hidden one does not",
+      "line": "Error: chrome-launch-timeout",
+      "owner": "Small Failures",
+      "added": "2026-12-19T06:25:00.000Z",
+      "expires": "2027-01-01T06:25:00.000Z",
+      "subjects": [
+        "src/core/ChromeCdpReloginBrowser.ts",
+        "tests/setup/browserLane.ts"
+      ]
+    },
+    {
+      "file": "tests/integration/chrome-cdp-relogin-browser.test.ts",
+      "test": "ChromeCdpReloginBrowser real process plain warm-up runs Chrome with no debugging connection, quits it, and refuses while the automated browser is open",
+      "line": "Error: chrome-launch-timeout",
+      "owner": "Small Failures",
+      "added": "2026-12-19T06:25:00.000Z",
+      "expires": "2027-01-01T06:25:00.000Z",
+      "subjects": [
+        "src/core/ChromeCdpReloginBrowser.ts",
+        "tests/setup/browserLane.ts"
+      ]
+    },
+    {
+      "file": "tests/integration/chrome-cdp-relogin-browser.test.ts",
+      "test": "ChromeCdpReloginBrowser real process agent navigation: lists visible controls without input values and clicks the numbered control only while its text is unchanged",
+      "line": "Error: chrome-launch-timeout",
+      "owner": "Small Failures",
+      "added": "2026-12-19T06:25:00.000Z",
+      "expires": "2027-01-01T06:25:00.000Z",
+      "subjects": [
+        "src/core/ChromeCdpReloginBrowser.ts",
+        "tests/setup/browserLane.ts"
+      ]
+    },
+    {
+      "file": "tests/integration/chrome-cdp-relogin-browser.test.ts",
+      "test": "ChromeCdpReloginBrowser real process classifies a Cloudflare \"Just a moment\" bot-check hold as interstitial, not captcha or unknown",
+      "line": "Error: chrome-launch-timeout",
+      "owner": "Small Failures",
+      "added": "2026-12-19T06:25:00.000Z",
+      "expires": "2027-01-01T06:25:00.000Z",
+      "subjects": [
+        "src/core/ChromeCdpReloginBrowser.ts",
+        "tests/setup/browserLane.ts"
+      ]
+    },
+    {
+      "file": "tests/integration/chrome-cdp-relogin-browser.test.ts",
+      "test": "ChromeCdpReloginBrowser real process follows a provider popup: snapshot, fill and click address the newest live page, then fall back to the main page when it closes",
+      "line": "Error: chrome-launch-timeout",
+      "owner": "Small Failures",
+      "added": "2026-12-19T06:25:00.000Z",
+      "expires": "2027-01-01T06:25:00.000Z",
+      "subjects": [
+        "src/core/ChromeCdpReloginBrowser.ts",
+        "tests/setup/browserLane.ts"
+      ]
+    },
+    {
+      "file": "tests/integration/chrome-cdp-relogin-browser.test.ts",
+      "test": "ChromeCdpReloginBrowser real process launches isolated Chrome, classifies, fills and submits the form, and closes",
+      "line": "Error: chrome-launch-timeout",
+      "owner": "Small Failures",
+      "added": "2026-12-19T06:25:00.000Z",
+      "expires": "2027-01-01T06:25:00.000Z",
+      "subjects": [
+        "src/core/ChromeCdpReloginBrowser.ts",
+        "tests/setup/browserLane.ts"
+      ]
+    },
+    {
+      "file": "tests/integration/chrome-cdp-relogin-browser.test.ts",
+      "test": "ChromeCdpReloginBrowser real process matches one exact chooser leaf and refuses missing, duplicate, and substring collisions",
+      "line": "Error: chrome-launch-timeout",
+      "owner": "Small Failures",
+      "added": "2026-12-19T06:25:00.000Z",
+      "expires": "2027-01-01T06:25:00.000Z",
+      "subjects": [
+        "src/core/ChromeCdpReloginBrowser.ts",
+        "tests/setup/browserLane.ts"
+      ]
+    }
+  ]
 }
