@@ -156,6 +156,34 @@ describe('evolution adapter', () => {
   });
 });
 
+describe('evolution adapter — archived actions (CMT-5196 classes A and C)', () => {
+  const iso = (t: number) => new Date(t).toISOString();
+  it('an action created and archived between two reads is counted on both sides; a completed archive is a completion', async () => {
+    const actions = [{ id: 'L1', status: 'pending', createdAt: iso(NOW - 5 * HOUR_MS) }];
+    const archive = [
+      // created and cancelled inside the interval (was: an exit for an id never in the set)
+      { action: { id: 'X1', status: 'cancelled', createdAt: iso(NOW - 40 * 60_000) }, archivedAt: iso(NOW - 39 * 60_000) },
+      // created and completed inside the interval
+      { action: { id: 'X2', status: 'completed', createdAt: iso(NOW - 30 * 60_000), completedAt: iso(NOW - 20 * 60_000) }, archivedAt: iso(NOW - 20 * 60_000 + 5) },
+      // open at the last read, completed and archived now (was: exitedOther 'auto-expired')
+      { action: { id: 'P1', status: 'completed', createdAt: iso(NOW - 5 * HOUR_MS), completedAt: iso(NOW - 10 * 60_000) }, archivedAt: iso(NOW - 10 * 60_000 + 5) },
+    ];
+    const r = hourly(await evolutionAdapter({ listActions: () => actions, listArchivedActions: () => archive }).read({ at: NOW - HOUR_MS }, NOW));
+    expect(r.openIds).toEqual(['L1']);
+    expect(r.events.find((e) => e.itemId === 'X1' && e.kind === 'exitedOther')).toMatchObject({ exitKind: 'cancelled' });
+    expect(r.events.some((e) => e.itemId === 'P1' && e.kind === 'exitedOther')).toBe(false);
+    const rec = reconcileInterval({ prevIds: new Set(['L1', 'P1']), events: r.events, snapshot: new Set(r.openIds), snapshotDerivedExits: true });
+    expect(rec).toMatchObject({ ok: true, drift: 0, entered: 2, completed: 2, exitedOther: 1 });
+  });
+
+  it('a completed action that is still live and also archived is counted once', async () => {
+    const done = { id: 'D1', status: 'completed', createdAt: iso(NOW - 5 * HOUR_MS), completedAt: iso(NOW - 10 * 60_000) };
+    const r = hourly(await evolutionAdapter({ listActions: () => [done], listArchivedActions: () => [{ action: done, archivedAt: iso(NOW - 10 * 60_000 + 5) }] }).read({ at: NOW - HOUR_MS }, NOW));
+    const rec = reconcileInterval({ prevIds: new Set(['D1']), events: r.events, snapshot: new Set(r.openIds), snapshotDerivedExits: true });
+    expect(rec).toMatchObject({ ok: true, drift: 0, completed: 1, exitedOther: 0 });
+  });
+});
+
 describe('maturation.fix adapter', () => {
   it('no reviews on this machine is a confirmed absence; reviews read as stepped', async () => {
     expect(await maturationAdapter(async () => null).read(null, NOW)).toMatchObject({ ok: false, absent: true });
