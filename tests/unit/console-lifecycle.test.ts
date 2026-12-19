@@ -4,7 +4,7 @@
  * a page without onQuery still rebuilding, Home's teardown through onDispose, no duplicate timers
  * after many ticks and switches, and a self-refreshing page never re-run by the 30 s cycle.
  */
-import { describe, it, expect, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { JSDOM } from 'jsdom';
 import { createLifecycle, splitHash } from '../../dashboard/console/page-lifecycle.js';
 import { AGENT_NOTE_REFRESH_MS } from '../../dashboard/console/agent-health-note.js';
@@ -128,7 +128,9 @@ let dom: JSDOM;
 const live = new Map<unknown, number>(); // interval handle → delay
 const realSetInterval = globalThis.setInterval;
 const realClearInterval = globalThis.clearInterval;
-const flush = () => new Promise((r) => setTimeout(r, 30));
+// Advance only the short timeouts used for rendering and hash changes. Keep the
+// real interval handles above so a leaked refresh remains visible in live.
+const settleVisit = () => vi.advanceTimersByTimeAsync(120);
 
 async function boot(hash: string, extra: Record<string, unknown> = {}) {
   dom = new JSDOM('<!doctype html><html><body></body></html>', { url: `http://localhost:4040/dashboard/console/${hash}` });
@@ -147,13 +149,15 @@ async function boot(hash: string, extra: Record<string, unknown> = {}) {
   };
   vi.resetModules();
   await import('../../dashboard/console/console.js');
-  for (let i = 0; i < 8; i++) await flush();
+  await vi.dynamicImportSettled();
+  await vi.advanceTimersByTimeAsync(240);
+  expect(dom.window.document.querySelector('main#main')).not.toBeNull();
   return dom.window.document;
 }
 async function go(hash: string) {
   dom.window.location.hash = hash;
   dom.window.dispatchEvent(new dom.window.HashChangeEvent('hashchange'));
-  for (let i = 0; i < 4; i++) await flush();
+  await settleVisit();
 }
 
 afterEach(() => {
@@ -165,6 +169,9 @@ afterEach(() => {
 });
 
 describe('console routing lifecycle (jsdom)', () => {
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); });
+  afterEach(() => { vi.useRealTimers(); });
+
   it('leaves at most one 30 s refresh timer after many switches', async () => {
     await boot('#/home');
     for (let i = 0; i < 6; i++) {
@@ -235,7 +242,7 @@ describe('console routing lifecycle (jsdom)', () => {
     dom.window.dispatchEvent(new dom.window.StorageEvent('storage', { key: 'instar_token', oldValue: 't', newValue: null }));
     expect(doc.body.textContent).not.toContain('old conversation plaintext');
     expect(dom.window.sessionStorage.getItem(UNFINISHED_KEY)).toBeNull();
-    for (let i = 0; i < 4; i++) await flush();
+    await settleVisit();
     expect(doc.body.textContent).toContain('signed out in another tab');
     dom.window.localStorage.setItem('instar_token', 'new-sibling-token');
     dom.window.dispatchEvent(new dom.window.StorageEvent('storage', { key: 'instar_token', oldValue: null, newValue: 'new-sibling-token' }));
@@ -250,7 +257,7 @@ describe('console routing lifecycle (jsdom)', () => {
     dom.window.localStorage.setItem('instar_token', 'different-sign-in');
     dom.window.dispatchEvent(new dom.window.PageTransitionEvent('pageshow'));
     expect(doc.body.textContent).not.toContain('resumed old conversation');
-    for (let i = 0; i < 4; i++) await flush();
+    await settleVisit();
     expect(doc.body.textContent).toContain('signed out in another tab');
     expect(dom.window.localStorage.getItem('instar_token')).toBe('different-sign-in');
   });
@@ -266,7 +273,7 @@ describe('console routing lifecycle (jsdom)', () => {
     dom.window.dispatchEvent(new dom.window.PageTransitionEvent('pageshow'));
     expect(doc.body.textContent).not.toContain('paused plaintext');
     expect(dom.window.sessionStorage.getItem(UNFINISHED_KEY)).toBeNull();
-    for (let i = 0; i < 4; i++) await flush();
+    await settleVisit();
     expect(doc.body.textContent).toContain('signed out in another tab');
   });
 
