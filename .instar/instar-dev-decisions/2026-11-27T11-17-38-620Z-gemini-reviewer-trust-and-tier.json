@@ -1,0 +1,24 @@
+{
+  "ts": "2026-11-27T11:17:38.620Z",
+  "slug": "gemini-reviewer-trust-and-tier",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 53,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/GeminiCliIntelligenceProvider.ts",
+      "src/core/crossModelReviewer.ts",
+      "src/providers/adapters/gemini-cli/transport/geminiSpawn.ts"
+    ],
+    "addedLines": 42,
+    "deletedLines": 11
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass"
+}
