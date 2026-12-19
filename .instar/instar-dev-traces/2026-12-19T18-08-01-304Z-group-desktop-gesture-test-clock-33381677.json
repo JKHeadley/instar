@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "group-desktop-gesture-test-clock",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T18:08:01.304Z",
+  "artifactPath": "upgrades/side-effects/group-desktop-gesture-test-clock.md",
+  "artifactSha256": "f1686948489488171937601c6e862e76884758231d35fdbd76dc5a353ede1aec",
+  "coveredFiles": [
+    "tests/unit/desktop-anydesk-gestures.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The desktop gesture tests check when a long press becomes a right click and catch extra clicks that arrive after a gesture ends.",
+  "eli16Path": "upgrades/side-effects/desktop-gesture-test-clock.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/desktop-gesture-test-clock.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
