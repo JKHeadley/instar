@@ -1,0 +1,131 @@
+{
+  "ts": "2026-12-19T22:14:08.007Z",
+  "slug": "group-local-verify-main-window",
+  "headCommit": "26b45cc88589d0f62b09e3a82b12cead1d62ec73",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 5,
+  "loc": 48,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/PostUpdateMigrator.ts",
+      "src/data/awareness/local-verify-routine-main-dispatch.md",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/routineMainDispatch.ts",
+      "src/scaffold/templates.ts"
+    ],
+    "addedLines": 45,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Record belowFloor true. The Tier 2 floor reflects the fleet migration surface in PostUpdateMigrator. The migration only appends guidance once to existing Local Verify guides and preserves saved settings. The scheduler changes start order under the existing reservation policy. It leaves running work, trust, verification evidence and merge authority unchanged. Scaling independently reviewed the scheduler and migration tests passed on repeated updates.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-19T22-13-43-499Z-group-local-verify-main-window-875b3b8b.json",
+      "hash": "343c541155c31d21aa00b9838dc77d28aa20cd28",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/local-verify-main-window.md",
+      "hash": "3da378f2c052867fb1c31ce56e1ff006f398ab89",
+      "stagedHash": "3da378f2c052867fb1c31ce56e1ff006f398ab89"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 184
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 194
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 382
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 139
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 86
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 247
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 49
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 247
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 202
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 184
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 451
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "1b92d7320b6e5986d4d29391e1f9dbbbbe6b488e",
+        "stagedBlob": "4f26373fd8c0ec3a15c4e3bea9a6ba5e2066a89b"
+      },
+      {
+        "path": "src/data/awareness/local-verify-routine-main-dispatch.md",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "fd60f8bdd32b412ab8149d8ce95c474cdd9c439a",
+        "stagedBlob": "dbd0472546763e876749c30feaa17f0af7a55c1a"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 24,
+        "deleted": 2,
+        "baseBlob": "a94cfcf87d32a0c81fa590ae8212aab2281c91d8",
+        "stagedBlob": "fca4bc912de322604f4ed97c4978fdd5e717ca2d"
+      },
+      {
+        "path": "src/localVerify/routineMainDispatch.ts",
+        "added": 11,
+        "deleted": 0,
+        "baseBlob": "34afa5f20b5d74c366e87585229706a4c87e3574",
+        "stagedBlob": "426225bc85817f7ee1dcd37a4b883f07e5a0b194"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "3c6d684e5466e964f16a38352c617598a7488010",
+        "stagedBlob": "8ad957435b780d36d0c11c758bfebba64874c34a"
+      }
+    ]
+  }
+}

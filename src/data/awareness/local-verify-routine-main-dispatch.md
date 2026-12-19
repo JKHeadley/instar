@@ -7,6 +7,8 @@ By default, setting `preferredPeerMachineId` gives a faster peer up to two secon
 
 When `reserveOrdinaryForPreferredPeer` is enabled, ordinary pull requests wait for the preferred peer even after those two seconds. Neither the coordinator nor another peer takes over automatically. Main checks, repairs, required local replays and exhausted peer attempts keep their existing routes. The memory restriction on small trial machines still applies.
 
+When this reservation is enabled, a ready main check takes the next free local slot by 45 minutes of uncovered changes. A competing run is budgeted at 65 minutes until its scope is known, so main can take priority sooner. Only the coordinator can advance its independent verification clock. A peer can still report a full main result for the pool. Existing repair and safety checks apply.
+
 When the policy is enabled and a peer is running a change, use stacked admission against that exact run to start its dependent on the Studio. Independent changes wait in the queue. By default, peer changes also wait while a Studio change runs.
 
 To let one dependent run on the preferred peer while its parent runs on the Studio, keep this policy enabled, configure `preferredPeerMachineId` and set `allowPeerStackOnLocal` to true before stacked admission. Group publication must support stacked review first. The result remains provisional until the parent lands and the verifier confirms the tested tree. To stop new overlaps in this direction, set only `allowPeerStackOnLocal` to false. Disabling the whole policy restores the legacy scheduler.

@@ -121,6 +121,28 @@ describe('local-verify routes (integration)', () => {
     } finally { svc.shutdown(); }
   });
 
+  it('reserves local main over HTTP ahead of a resumed local retry when the slot opens', async () => {
+    const { svc, stateDir, children, setHolders } = setup({ 7: view() });
+    const server = app(baseCtx(stateDir, { localVerify: svc }));
+    svc.setRoutineMainDispatch(() => ({ enabled: true, preferredPeerMachineId: 'm5', reserveOrdinaryForPreferredPeer: true }));
+    try {
+      setHolders([9090]);
+      await request(server).post('/local-verify').send({ pr: 7 }).expect(202);
+      const q = svc as unknown as { queue: { pr: number; resumeFirst?: true; preflightBypassRetry?: true }[] };
+      Object.assign(q.queue.find(e => e.pr === 7)!, { resumeFirst: true, preflightBypassRetry: true });
+      svc.noteMainHead(sha('b'));
+      await svc.settle();
+      expect(children).toHaveLength(0);
+      setHolders([]);
+      await svc.tick();
+      await svc.settle();
+      const status = (await request(server).get('/local-verify').expect(200)).body;
+      expect(status.inFlight).toMatchObject({ kind: 'main', pr: 0 });
+      expect(status.queue).toMatchObject([{ pr: 7 }]);
+      expect(children).toHaveLength(1);
+    } finally { svc.shutdown(); }
+  });
+
   it('keeps a reserved pull request queued over HTTP while the coordinator starts main', async () => {
     const { svc, stateDir, children } = setup({ 7: view() });
     const server = app(baseCtx(stateDir, { localVerify: svc }));
