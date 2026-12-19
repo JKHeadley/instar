@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "group-branch-manager-fixture-maintenance-off",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T16:37:20.689Z",
+  "artifactPath": "upgrades/side-effects/group-branch-manager-fixture-maintenance-off.md",
+  "artifactSha256": "5b7fe7963c894ec2a86c8bf5c10af4b91051928eef104018fac2308772caefe9",
+  "coveredFiles": [
+    "tests/unit/branch-manager.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The branch-manager test's fixture repository turns off git's automatic maintenance, so no maintenance runs while the test copies the repository.",
+  "eli16Path": "upgrades/side-effects/branch-manager-fixture-maintenance-off.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/branch-manager-fixture-maintenance-off.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
