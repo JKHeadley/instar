@@ -19,6 +19,12 @@ export const PRIOR_SHIPPED_APP_RELAY_SHA256: ReadonlySet<string> = new Set<strin
   'a61c426218ecbc4d4d2080c8a5fccdf79360cb544ca678ab8f42b5c578d9d50c',
   // Before the tone-reaction flags (attribution live test, 2026-11-06).
   '4aaa5d366db94eb2282fa1e4bce4e717c0c84618aec8f4c653d56c8c5bb39a39',
+  // Version shipped through v1.3.2230, before the vault fallback for a stale or
+  // missing session token and all credential headers on stdin (reply-vault-fallback).
+  'c12c2d464a43248b0f1ec0a877b5c56cc67f9ea102d2afc8faec0e15d63307a2',
+  // Pre-release copy hand-installed on one machine with the vault fallback,
+  // before its fix for the advisory and header tests (reply-vault-fallback r5).
+  '4cd8767666d9b084e4e56c9c8dc636c483712a2c43efda0750e1689464806244',
 ]);
 
 /** Every historical shipped app-media-path before the current one. Append-only. */

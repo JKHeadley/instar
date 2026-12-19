@@ -3,6 +3,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export const PRIOR_SHIPPED_SLACK_RELAY_SHA256 = new Set([
+  // Version shipped through v1.3.2230, before the vault fallback for a stale or
+  // missing session token and the Authorization header on stdin (reply-vault-fallback).
+  'f26a01fd079942accd3084797c3cf2690a44a2d6b62b42a65f957e3e6d169c74',
+  // Pre-release copy hand-installed on one machine with the vault fallback,
+  // before its fix for the advisory and header tests (reply-vault-fallback r5).
+  'fff0ebda14bc241ef389ca446b1fabdcc7a678d90588d8ef8b76c62ce0176358',
   // Org-policy 422 branch version (#3275), before the success line printed the
   // message timestamp and link (waiting-on-you-links).
   'f27c22a5c3cac05104c36548b8d9b5fe1c2ec67cc554bd54a4faf3930f24fa20',

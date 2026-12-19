@@ -1,4 +1,6 @@
 #!/bin/bash
+# Never trace this script: a resolved credential must not reach stderr.
+{ set +x; } 2>/dev/null
 # imessage-reply.sh — Send a reply via iMessage with validate-before-send safety.
 #
 # Usage:
@@ -19,6 +21,7 @@
 # original flow which sent first and notified second.
 
 # imessage-reply-feature: tone-reaction
+# imessage-reply-feature: vault-fallback  (stale/missing session token resolved from the vault in process)
 # Answering a 422 tone-gate-advisory. Flags go BEFORE everything else:
 #   --tone-complied <RULE>     You agreed and revised the text.
 #   --tone-ack <RULE>          You disagree and send unchanged; needs --tone-reason.
@@ -106,10 +109,66 @@ if [ -z "$ENCODED_RECIPIENT" ]; then
   ENCODED_RECIPIENT="$RECIPIENT"
 fi
 
-AUTH_HEADER=""
-if [ -n "$AUTH_TOKEN" ]; then
-  AUTH_HEADER="Authorization: Bearer ${AUTH_TOKEN}"
+# ── Current token from the vault (spec reply-vault-fallback) ──
+# The session's INSTAR_AUTH_TOKEN is a copy taken at session start and
+# config.json holds only a placeholder, so after a token rotation the copy is
+# stale. The resolver hands the current value over a private pipe (fd 3): it is
+# never in argv, on stdout/stderr or in a log. Sets VAULT_TOKEN, or returns 1.
+resolve_vault_token() {
+  VAULT_TOKEN=""
+  # A credential-stripped launch (SEC-107) carries INSTAR_ORIGIN_OMITTED and a
+  # blanked INSTAR_AUTH_TOKEN on purpose: never hand it the agent token.
+  [ -z "${INSTAR_ORIGIN_OMITTED+x}" ] || return 1
+  [ -n "${INSTAR_AUTH_TOKEN-unset}" ] || return 1
+  # A session serving a person or a shared place (memory privacy) carries a
+  # narrowed session token on purpose: never hand it the agent token.
+  # owner, system and open keep the agent's own memory (MemoryAudience); only
+  # person-*, place-* and none are guest or place sessions. An unknown value
+  # is refused (fail safe).
+  case "${INSTAR_MEMORY_SCOPE:-}" in
+    ''|owner|system|open) ;;
+    *) return 1 ;;
+  esac
+  # The vault token goes only to this agent's own server: the port in use must
+  # be the one this agent home's config names (no default, no other port).
+  # This script takes its port from INSTAR_PORT (else a default), so an
+  # unset or different INSTAR_PORT refuses the vault read.
+  # Config and resolver come from the agent home this script is installed in
+  # (<home>/.instar/scripts or <home>/.claude/scripts), never from the
+  # caller's working directory, which can be a different checkout.
+  local _sd _home _cp
+  _sd=$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P) || return 1
+  case "$_sd" in */.instar/scripts|*/.claude/scripts) ;; *) return 1 ;; esac
+  _home="${_sd%/*/scripts}"
+  [ -f "$_home/.instar/config.json" ] && [ -f "$_home/.instar/scripts/secret-get.mjs" ] || return 1
+  _cp=$(python3 -c "import json,sys; v=json.load(open(sys.argv[1])).get('port',''); print(v if isinstance(v,int) else '')" "$_home/.instar/config.json" 2>/dev/null) || return 1
+  [ -n "$_cp" ] && [ "$PORT" = "$_cp" ] || return 1
+  command -v node >/dev/null 2>&1 || return 1
+  local _vt
+  _vt=$(cd "$_home" && node .instar/scripts/secret-get.mjs authToken --pipe-fd3 3>&1 >/dev/null 2>/dev/null) || return 1
+  case "$_vt" in
+    ''|*$'\r'*|*$'\n'*|*' '*) return 1 ;;
+  esac
+  VAULT_TOKEN="$_vt"
+  return 0
+}
+# A scoped credential is refused on its own terms, never widened.
+is_scoped_token() {
+  case "$1" in
+    dst_*|pak_*|mps_*) return 0 ;;
+  esac
+  return 1
+}
+# Missing token: resolve before the first request (nothing sent yet).
+if [ -z "$AUTH_TOKEN" ] && resolve_vault_token; then
+  AUTH_TOKEN="$VAULT_TOKEN"
 fi
+VAULT_TOKEN=""
+# The Authorization header goes to curl on stdin (--header @-, written by the
+# builtin printf), never in argv.
+auth_header_stdin() {
+  if [ -n "$AUTH_TOKEN" ]; then printf 'Authorization: Bearer %s\n' "$AUTH_TOKEN"; fi
+}
 AGENT_HEADER=""
 if [ -n "$AGENT_ID" ]; then
   AGENT_HEADER="X-Instar-AgentId: ${AGENT_ID}"
@@ -120,12 +179,38 @@ fi
 VALIDATE_JSON="{\"text\":${JSON_MSG}}"
 [ -z "$TONE_META" ] || VALIDATE_JSON="{\"text\":${JSON_MSG},\"metadata\":${TONE_META}}"
 
-VALIDATE_RESPONSE=$(curl -s -w "\n%{http_code}" \
-  -X POST "http://localhost:${PORT}/imessage/validate-send/${ENCODED_RECIPIENT}" \
-  ${AUTH_HEADER:+-H "$AUTH_HEADER"} \
-  ${AGENT_HEADER:+-H "$AGENT_HEADER"} \
-  -H 'Content-Type: application/json' \
-  -d "$VALIDATE_JSON" 2>/dev/null)
+validate_once() {
+  VALIDATE_RESPONSE=$(auth_header_stdin | curl -q -s -w "\n%{http_code}" \
+    -X POST "http://localhost:${PORT}/imessage/validate-send/${ENCODED_RECIPIENT}" \
+    ${AUTH_TOKEN:+--header @-} \
+    ${AGENT_HEADER:+-H "$AGENT_HEADER"} \
+    -H 'Content-Type: application/json' \
+    -d "$VALIDATE_JSON" 2>/dev/null)
+  VALIDATE_CURL_STATUS=$?
+}
+validate_once
+
+# Stale token (spec reply-vault-fallback): retry the VALIDATE step once with the
+# vault value, only on the auth middleware's exact refusal of an unknown token
+# (HTTP 403, error "Invalid auth token"), which comes before any route handler
+# runs. Nothing has been sent at this step. The confirm call in step 3 runs
+# after the message really went out and is never retried.
+if [ "$VALIDATE_CURL_STATUS" -eq 0 ] && [ -n "$AUTH_TOKEN" ] && ! is_scoped_token "$AUTH_TOKEN" \
+   && [ "$(printf '%s\n' "$VALIDATE_RESPONSE" | tail -n 1)" = "403" ]; then
+  FIRST_ERROR=$(printf '%s\n' "$VALIDATE_RESPONSE" | sed '$d' | python3 -c 'import sys,json
+try:
+  d=json.load(sys.stdin)
+  print(d.get("error","") if isinstance(d,dict) else "")
+except Exception:
+  print("")' 2>/dev/null)
+  if [ "$FIRST_ERROR" = "Invalid auth token" ] && resolve_vault_token && [ "$VAULT_TOKEN" != "$AUTH_TOKEN" ]; then
+    AUTH_TOKEN="$VAULT_TOKEN"
+    echo "imessage-reply: the session's auth token was refused as stale; retrying validation once with the current token from the vault (value not shown)." >&2
+    validate_once
+  fi
+  FIRST_ERROR=""
+fi
+VAULT_TOKEN=""
 
 VALIDATE_BODY=$(echo "$VALIDATE_RESPONSE" | sed '$d')
 VALIDATE_CODE=$(echo "$VALIDATE_RESPONSE" | tail -n 1)
@@ -217,11 +302,16 @@ fi
 
 # ── Step 3: Confirm delivery to server (with token to bind validate→send) ──
 
-curl -s -o /dev/null -w "" -X POST "http://localhost:${PORT}/imessage/reply/${ENCODED_RECIPIENT}" \
-  ${AUTH_HEADER:+-H "$AUTH_HEADER"} \
+# The single-use send token is a credential: the body travels on a private
+# pipe (printf is a builtin), so curl's arguments carry only a /dev/fd path.
+CONFIRM_JSON="{\"text\":${JSON_MSG},\"sendToken\":\"${SEND_TOKEN}\"}"
+auth_header_stdin | curl -q -s -o /dev/null -w "" -X POST "http://localhost:${PORT}/imessage/reply/${ENCODED_RECIPIENT}" \
+  ${AUTH_TOKEN:+--header @-} \
   ${AGENT_HEADER:+-H "$AGENT_HEADER"} \
   -H 'Content-Type: application/json' \
-  -d "{\"text\":${JSON_MSG},\"sendToken\":\"${SEND_TOKEN}\"}" 2>/dev/null || \
+  --data-binary @<(printf '%s' "$CONFIRM_JSON") 2>/dev/null || \
   echo "Warning: server confirmation failed (message was sent)" >&2
+CONFIRM_JSON=""
+SEND_TOKEN=""
 
 echo "Sent $(echo "$MSG" | wc -c | tr -d ' ') chars to $RECIPIENT"

@@ -292,6 +292,68 @@ for f in fields:
   CONFIG_ADVISORY_TIMEOUT_MS=$(printf '%s\n' "$CONFIG_VALUES" | sed -n '4p')
 fi
 
+# ── Current token from the vault (spec reply-vault-fallback) ──
+# The session's INSTAR_AUTH_TOKEN is a copy taken when the session started, and
+# config.json now holds only a placeholder. After a token rotation the copy is
+# stale; on a machine whose session never got one, there is no token at all.
+# The vault always holds the current value. The resolver hands it over on a
+# private pipe (fd 3), so it is never in argv, on stdout/stderr or in a log.
+# Sets VAULT_TOKEN and returns 0, or returns 1 with nothing printed.
+resolve_vault_token() {
+  VAULT_TOKEN=""
+  # A credential-stripped launch (SEC-107: the feedback executor, job-result
+  # triage) carries INSTAR_ORIGIN_OMITTED and a blanked INSTAR_AUTH_TOKEN on
+  # purpose. It must never get the agent token back from the vault.
+  [ -z "${INSTAR_ORIGIN_OMITTED+x}" ] || return 1
+  [ -n "${INSTAR_AUTH_TOKEN-unset}" ] || return 1
+  # A session serving a person or a shared place (memory privacy) carries a
+  # narrowed session token on purpose: never hand it the agent token.
+  # owner, system and open keep the agent's own memory (MemoryAudience); only
+  # person-*, place-* and none are guest or place sessions. An unknown value
+  # is refused (fail safe).
+  case "${INSTAR_MEMORY_SCOPE:-}" in
+    ''|owner|system|open) ;;
+    *) return 1 ;;
+  esac
+  # The vault token is sent only to this agent's own server: the port must be
+  # the one in this agent home's config, and an inherited INSTAR_PORT that
+  # names another port refuses the vault read.
+  [ -n "$CONFIG_PORT" ] || return 1
+  [ -z "$INSTAR_PORT" ] || [ "$INSTAR_PORT" = "$CONFIG_PORT" ] || return 1
+  [ -n "$AGENT_HOME" ] && [ -f "$AGENT_HOME/.instar/scripts/secret-get.mjs" ] || return 1
+  # The agent home must be the one this script is installed in
+  # (<home>/.instar/scripts or <home>/.claude/scripts): a caller's working
+  # directory or launcher value naming another checkout never picks the resolver.
+  local _sd _ah
+  _sd=$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P) || return 1
+  case "$_sd" in */.instar/scripts|*/.claude/scripts) ;; *) return 1 ;; esac
+  _ah=$(cd "$AGENT_HOME" 2>/dev/null && pwd -P) || return 1
+  [ "${_sd%/*/scripts}" = "$_ah" ] || return 1
+  command -v node >/dev/null 2>&1 || return 1
+  local _vt
+  _vt=$(cd "$AGENT_HOME" 2>/dev/null && node .instar/scripts/secret-get.mjs authToken --pipe-fd3 3>&1 >/dev/null 2>/dev/null) || return 1
+  case "$_vt" in
+    ''|*$'\r'*|*$'\n'*|*' '*) return 1 ;;
+  esac
+  VAULT_TOKEN="$_vt"
+  return 0
+}
+# A scoped credential (a dashboard session, a project app's key) is refused on
+# its own terms; it is never swapped for the agent's full token.
+is_scoped_token() {
+  case "$1" in
+    dst_*|pak_*|mps_*) return 0 ;;
+  esac
+  return 1
+}
+# Missing token (no env copy, config holds only the placeholder): resolve from
+# the vault before the first request. No request has been made yet, so nothing
+# can be sent twice.
+if [ -z "$AUTH_TOKEN" ] && resolve_vault_token; then
+  AUTH_TOKEN="$VAULT_TOKEN"
+fi
+unset VAULT_TOKEN
+
 # Fail closed: no credentialed request ever goes to a default port. A port
 # guessed when the config could not be read can belong to another agent's
 # server or an unrelated listener, which would receive the message, the token
@@ -420,9 +482,43 @@ print(json.dumps({
     if [ -n "$AGENT_ID" ]; then
       PREFLIGHT_HEADERS+=("X-Instar-AgentId: ${AGENT_ID}")
     fi
-    PREFLIGHT_RESP=$(ir_curl "$PREFLIGHT_BODY" "${PREFLIGHT_HEADERS[@]}" -- \
-      -s -X POST --max-time "$ADV_SECS" "http://localhost:${PORT}/messaging/preflight" 2>/dev/null)
-    unset PREFLIGHT_HEADERS
+    # preflight_once sets PREFLIGHT_RESP (body only, as before), PF_RC (curl's
+    # exit status) and PF_CODE (the HTTP status).
+    preflight_once() {
+      local _raw
+      _raw=$(ir_curl "$PREFLIGHT_BODY" "${PREFLIGHT_HEADERS[@]}" -- \
+        -s -w "\n%{http_code}" -X POST --max-time "$ADV_SECS" "http://localhost:${PORT}/messaging/preflight" 2>/dev/null)
+      PF_RC=$?
+      PF_CODE=$(printf '%s\n' "$_raw" | tail -1)
+      # Only a three-digit last line is the status curl appended; without one
+      # the whole output is the body, so no advisory is ever stripped.
+      case "$PF_CODE" in
+        [0-9][0-9][0-9]) PREFLIGHT_RESP=$(printf '%s\n' "$_raw" | sed '$d') ;;
+        *) PF_CODE=""; PREFLIGHT_RESP="$_raw" ;;
+      esac
+    }
+    preflight_once
+    # Stale token on the preflight (spec reply-vault-fallback): the advisory
+    # check sends nothing. Only on a completed request answered HTTP 403 with
+    # the middleware's exact body "Invalid auth token" is the token refreshed
+    # from the vault and the preflight run once more. The reply below then uses
+    # the refreshed token, and no advisory is skipped.
+    if [ "$PF_RC" -eq 0 ] && [ "$PF_CODE" = "403" ] && [ -n "$AUTH_TOKEN" ] && ! is_scoped_token "$AUTH_TOKEN" \
+       && [ "$(printf '%s' "$PREFLIGHT_RESP" | python3 -c 'import sys,json
+try:
+  d=json.load(sys.stdin)
+  print(d.get("error","") if isinstance(d,dict) else "")
+except Exception:
+  print("")' 2>/dev/null)" = "Invalid auth token" ] \
+       && resolve_vault_token && [ "$VAULT_TOKEN" != "$AUTH_TOKEN" ]; then
+      AUTH_TOKEN="$VAULT_TOKEN"
+      echo "telegram-reply: the session's auth token was refused as stale; using the current token from the vault (value not shown)." >&2
+      PREFLIGHT_HEADERS=('Content-Type: application/json' "Authorization: Bearer ${AUTH_TOKEN}")
+      [ -n "$AGENT_ID" ] && PREFLIGHT_HEADERS+=("X-Instar-AgentId: ${AGENT_ID}")
+      preflight_once
+    fi
+    unset PREFLIGHT_HEADERS PF_RC PF_CODE
+    VAULT_TOKEN=""
 
     # Parse advisories — every failure mode (empty/timeout/malformed/disabled)
     # yields an empty result and the send proceeds (fail-OPEN end-to-end).
@@ -586,6 +682,9 @@ ATTEMPTED_AT=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)
 # from config — the server uses it to reject wrong-port requests before
 # evaluating the token.
 # Headers (credentials included) and the body go through ir_curl, never argv.
+# send_reply_once sets RESPONSE and CURL_STATUS; it may run twice (stale-token
+# retry below), always with the same DELIVERY_ID.
+send_reply_once() {
 REPLY_HEADERS=('Content-Type: application/json')
 if [ -n "$AUTH_TOKEN" ]; then
   REPLY_HEADERS+=("Authorization: Bearer ${AUTH_TOKEN}")
@@ -617,6 +716,35 @@ RESPONSE=$(ir_curl "$JSON_BODY" "${REPLY_HEADERS[@]}" -- \
   "http://localhost:${PORT}/telegram/reply/${TOPIC_ID}")
 CURL_STATUS=$?
 unset REPLY_HEADERS
+}
+send_reply_once
+
+# Stale token (spec reply-vault-fallback): retry ONCE with the vault value,
+# only on the auth middleware's exact refusal of an unknown token — HTTP 403
+# with error "Invalid auth token". That refusal happens before any route
+# handler runs, so the first attempt sent nothing and a retry cannot deliver
+# twice. Every other outcome (a transport failure, a timeout, any other 401 or
+# 403, a 5xx, an unreadable body) is left exactly as before. A scoped
+# credential is never widened. The retry reuses the same DELIVERY_ID.
+if [ "$CURL_STATUS" -eq 0 ] && [ -n "$AUTH_TOKEN" ] && ! is_scoped_token "$AUTH_TOKEN"; then
+  _FIRST_CODE=$(printf '%s\n' "$RESPONSE" | tail -1)
+  if [ "$_FIRST_CODE" = "403" ]; then
+    _FIRST_ERROR=$(printf '%s\n' "$RESPONSE" | sed '$d' | python3 -c 'import sys,json
+try:
+  d=json.load(sys.stdin)
+  print(d.get("error","") if isinstance(d,dict) else "")
+except Exception:
+  print("")' 2>/dev/null)
+    if [ "$_FIRST_ERROR" = "Invalid auth token" ] && resolve_vault_token && [ "$VAULT_TOKEN" != "$AUTH_TOKEN" ]; then
+      AUTH_TOKEN="$VAULT_TOKEN"
+      echo "telegram-reply: the session's auth token was refused as stale; retrying once with the current token from the vault (value not shown)." >&2
+      send_reply_once
+    fi
+    unset _FIRST_ERROR
+  fi
+  unset _FIRST_CODE
+fi
+unset VAULT_TOKEN
 
 # A transport failure after request start is inherently ambiguous: the server
 # may still finish its tone review or Telegram send after our bounded client
