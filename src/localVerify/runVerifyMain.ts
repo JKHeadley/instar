@@ -63,7 +63,7 @@ export async function main(argv: readonly string[], ownDir?: string): Promise<nu
       writeResult(args.result, { kind: 'crash', detail: v.detail });
       return 1;
     }
-    const result = await runVerify(input, realSeams(log, verifyPaths(input.agentHome, input.headSha).verifyRoot, { onDegrade: (e) => { degradations.push(e); } }));
+    const result = await runVerify(input, realSeams(log, verifyPaths(input.agentHome, input.headSha).verifyRoot, { onDegrade: (e) => { degradations.push(e); }, attemptToken: args.attemptToken }));
     writeResult(args.result, degradations.length > 0 ? { ...result, degradations } : result);
     return 0;
   } catch (e) {

@@ -6,12 +6,13 @@
 import { describe, it, expect } from 'vitest';
 import path from 'node:path';
 import { keepFailed, ORPHAN_TMP_MIN_AGE_MS, sweepOrphanVerifyRuns, verifyPaths, type OrchestratorSeams } from '../../../src/localVerify/orchestrator.js';
-import { runCheckoutInUse } from '../../../src/localVerify/orchestratorSeams.js';
+import { runCheckoutInUse, runTokenAlive } from '../../../src/localVerify/orchestratorSeams.js';
+import { runTempPrefix, RUN_TEMP_NAME } from '../../../src/localVerify/runTempName.js';
 
 const HOME = '/agent';
 const p = verifyPaths(HOME, 'aaaaaaaaaaaa0000000000000000000000000000');
 
-function fake(o: { tmp?: Record<string, number | null>; foreignTmp?: string[]; entries: string[]; kept?: string | null; refuse?: string[]; realpath?: (x: string) => string | null; noList?: boolean; unregistered?: string[]; busy?: string[]; inUseUnknown?: boolean; listFails?: boolean; sizes?: Record<string, number | null> }) {
+function fake(o: { tmp?: Record<string, number | null>; foreignTmp?: string[]; entries: string[]; kept?: string | null; refuse?: string[]; realpath?: (x: string) => string | null; noList?: boolean; unregistered?: string[]; busy?: string[]; inUseUnknown?: boolean; alive?: Record<string, boolean | null>; listFails?: boolean; sizes?: Record<string, number | null> }) {
   const present = new Set(o.entries.map((n) => path.join(p.runsDir, n)));
   const calls: string[][] = [];
   const logs: Array<Record<string, unknown>> = [];
@@ -56,6 +57,8 @@ function fake(o: { tmp?: Record<string, number | null>; foreignTmp?: string[]; e
       } : {}),
       realpath: o.realpath ?? ((x: string) => x),
       inUse: (d: string) => (o.inUseUnknown ? null : !!o.busy?.includes(path.basename(d))),
+      // token prefix → is a run child carrying it running (null: the process view is unreadable)
+      ...(o.alive ? { runsAlive: () => (t: string) => (t in o.alive! ? o.alive![t] : false) } : {}),
       ...(o.sizes ? { treeSize: (d: string) => o.sizes?.[path.basename(d)] ?? null } : {}),
     },
     log: (e: Record<string, unknown>) => { logs.push(e); },
@@ -216,6 +219,67 @@ describe('sweepOrphanVerifyRuns: leftover lane temp folders', () => {
     (f.seams.fs as unknown as { removeTree: () => Promise<never> }).removeTree = async () => { throw new Error('refused'); };
     await expect(sweepOrphanVerifyRuns(f.seams, p)).resolves.toBeTruthy();
     expect(f.logs.find((l) => l.event === 'orphan-tmp-sweep')).toMatchObject({ removed: 0, kept: 1 });
+  });
+});
+
+describe('sweepOrphanVerifyRuns: temp folders named for their run', () => {
+  const GONE = 'lv-tmp-aaaaaaaa-Ab12Cd';
+  const LIVE = 'lv-tmp-bbbbbbbb-Ef34Gh';
+  it('removes a young folder at once when its run has no process, and keeps the live run\'s', async () => {
+    const f = fake({ entries: [], kept: '[]', tmp: { [GONE]: 60_000, [LIVE]: 60_000, 'lv-tmp-young': 60_000 }, alive: { aaaaaaaa: false, bbbbbbbb: true } });
+    await sweepOrphanVerifyRuns(f.seams, p);
+    expect(f.removeTreeCalls).toEqual([path.join(f.TMP, GONE)]);
+    expect([...f.tmpLeft.keys()].sort()).toEqual([LIVE, 'lv-tmp-young'].sort());
+  });
+
+  it('keeps the young folder when the process view is unreadable, a process still uses it, or it is not ours', async () => {
+    const unknown = fake({ entries: [], kept: '[]', tmp: { [GONE]: 60_000 }, alive: { aaaaaaaa: null } });
+    await sweepOrphanVerifyRuns(unknown.seams, p);
+    expect(unknown.removeTreeCalls).toEqual([]);
+    const busy = fake({ entries: [], kept: '[]', tmp: { [GONE]: 60_000 }, alive: { aaaaaaaa: false }, busy: [GONE] });
+    await sweepOrphanVerifyRuns(busy.seams, p);
+    expect(busy.removeTreeCalls).toEqual([]);
+    const foreign = fake({ entries: [], kept: '[]', tmp: { [GONE]: 60_000 }, alive: { aaaaaaaa: false }, foreignTmp: [GONE] });
+    await sweepOrphanVerifyRuns(foreign.seams, p);
+    expect(foreign.removeTreeCalls).toEqual([]);
+  });
+
+  it('age never removes a run-named folder: an old one stays while its run is alive, unknown, unreadable or uncheckable', async () => {
+    const old = ORPHAN_TMP_MIN_AGE_MS + 60_000;
+    const DIAG = 'lv-tmp-cccccccc-Ij56Kl';
+    // cccccccc: a failed-file diagnosis child's token shares the prefix, so it counts as alive.
+    const f = fake({ entries: [], kept: '[]', tmp: { [LIVE]: old, [GONE]: old, [DIAG]: old }, alive: { bbbbbbbb: true, aaaaaaaa: null, cccccccc: true } });
+    await sweepOrphanVerifyRuns(f.seams, p);
+    expect(f.removeTreeCalls).toEqual([]);
+    const noSeam = fake({ entries: [], kept: '[]', tmp: { [GONE]: old, 'lv-tmp-plain1': old } });
+    await sweepOrphanVerifyRuns(noSeam.seams, p);
+    expect(noSeam.removeTreeCalls).toEqual([path.join(noSeam.TMP, 'lv-tmp-plain1')]);
+  });
+
+  it('an old run-named folder whose run is gone is removed, and a plain one still goes by age', async () => {
+    const old = ORPHAN_TMP_MIN_AGE_MS + 60_000;
+    const f = fake({ entries: [], kept: '[]', tmp: { [GONE]: old, 'lv-tmp-plain1': old, 'lv-tmp-plain2': 60_000 }, alive: { aaaaaaaa: false } });
+    await sweepOrphanVerifyRuns(f.seams, p);
+    expect([...f.removeTreeCalls].sort()).toEqual([path.join(f.TMP, GONE), path.join(f.TMP, 'lv-tmp-plain1')].sort());
+    expect([...f.tmpLeft.keys()]).toEqual(['lv-tmp-plain2']);
+  });
+
+});
+
+describe('run temp names', () => {
+  it('names a lane folder with the first 8 characters of a valid token, and falls back to the plain prefix', () => {
+    expect(runTempPrefix('0123456789abcdef0123')).toBe('lv-tmp-01234567-');
+    for (const bad of [undefined, '', 'short', 'ZZZZZZZZZZZZZZZZ', '0123456789abcdef/x']) expect(runTempPrefix(bad)).toBe('lv-tmp-');
+    expect(RUN_TEMP_NAME.exec('lv-tmp-01234567-Ab12Cd')?.[1]).toBe('01234567');
+    for (const other of ['lv-tmp-Ab12Cd', 'lv-tmp-01234567-Ab12Cd/x', 'lv-tmp-0123456-Ab12Cd', 'lv-tmux-01234567-Ab12Cd']) expect(RUN_TEMP_NAME.test(other)).toBe(false);
+  });
+
+  it('runTokenAlive finds a run child by its argv token, and is null when the process view is unreadable', () => {
+    const cmds = 'node /x/dist/localVerify/runVerifyMain.js --input /a --result /b --attempt-token 0123456789abcdef\nvitest run\n';
+    expect(runTokenAlive('01234567', { cwds: '', cmds })).toBe(true);
+    expect(runTokenAlive('89abcdef', { cwds: '', cmds })).toBe(false);
+    expect(runTokenAlive('01234567', { cwds: '', cmds: 'echo lv-tmp-01234567-Ab12Cd\n' })).toBe(false);
+    expect(runTokenAlive('01234567', null)).toBeNull();
   });
 });
 

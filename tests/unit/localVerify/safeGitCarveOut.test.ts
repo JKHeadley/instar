@@ -285,4 +285,15 @@ describe('lane temp owner marker', () => {
     fs.symlinkSync(path.join(own, TEMP_OWNER_FILE), path.join(linked, TEMP_OWNER_FILE));
     expect(tempOwnedBy(linked, verify)).toBe(false);
   });
+  it("the real seam names this run's lane folders with its token and marks them; lv-tmux- folders keep their plain name", () => {
+    const { verify } = agentHome();
+    const seams = realSeams(() => {}, verify, { attemptToken: 'abcdef0123456789abcd' });
+    const own = seams.fs.mkdtemp('lv-tmp-');
+    dirs.push(own);
+    expect(path.basename(own)).toMatch(/^lv-tmp-abcdef01-[A-Za-z0-9]{6}$/);
+    expect(tempOwnedBy(own, verify)).toBe(true);
+    const tmux = seams.fs.mkdtemp('lv-tmux-');
+    dirs.push(tmux);
+    expect(path.basename(tmux)).toMatch(/^lv-tmux-[A-Za-z0-9]{6}$/);
+  });
 });
