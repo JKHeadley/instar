@@ -14,8 +14,12 @@
  *
  * CONDITIONAL (NOT declared — deferred to a later step, tracked as
  * `programNeeds` need-gem-001; see the spec §3.7):
- *   - HookEventReceiver    : native `gemini hooks` return-contract UNKNOWN
- *                            until live probing.
+ *   - HookEventReceiver    : not declared. The native hook return contract is
+ *                            documented in the installed package (BeforeTool:
+ *                            exit 0 with {"decision":"deny"|"allow"}, or exit 2
+ *                            with the reason on stderr); Instar's pre-tool guards
+ *                            use it (geminiGuardHooks.ts). A general hook-event
+ *                            receiver is a separate capability.
  *   - CompactionLifecycle  : native pre-compact vs synthesis UNKNOWN.
  *   - SessionResumeIndex   : `--list-sessions`/`--resume` verbs are known, but
  *                            the FULL session-layout parsing is deferred.

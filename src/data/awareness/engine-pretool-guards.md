@@ -1,0 +1,4 @@
+---
+title: Pre-tool guards on Antigravity and Gemini CLI
+---
+Antigravity and Gemini CLI sessions and jobs run the same two pre-tool guards as Claude Code: the dangerous-command guard on every shell command and the external-operation gate on every outside-service call. Instar writes the hook into each Antigravity work home and into the project settings of each Gemini launch folder before the spawn, and refuses a spawn when it cannot make the hook run (the refusal is a degradation you fix, not an owner ask). A Gemini session asked to start in a folder outside your home and its worktrees starts in your home instead, as a fresh session. When a guard blocks a call, read its reason and change the command or ask for the approval it names. Adapter errors, unknown tool names and unproven engine versions show up as degradations; the adapter's metadata-only log is `.instar/logs/engine-pretool-adapter.jsonl`. Treat that log as a signal, never as proof the guards ran.

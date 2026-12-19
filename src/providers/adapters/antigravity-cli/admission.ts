@@ -29,6 +29,7 @@ import _os from 'node:os';
 import _path from 'node:path';
 import { agyHomeForPurpose, agySlotFolderOf, agyTokenPath, resolveAgyHome, type AgyHomePurpose } from './config.js';
 import { agyMcpEntryHash, readAgyHomeMcpServers, readAgyManagedMcp } from './workHomeMcp.js';
+import { agyHooksDrift } from './workHomeHooks.js';
 
 export type { AgyHomePurpose };
 
@@ -470,7 +471,8 @@ export function readAgyEnabledPlugins(home: string): string[] | null {
 /**
  * Config drift for a home. The toolless (review) home has NO MCP server and NO
  * enabled plugin — no recorded-default exemption (D44). The tools (work) home has
- * no MCP entry Instar did not write (D57, helper B's managed sidecar). Null = no drift.
+ * no MCP entry Instar did not write (D57, helper B's managed sidecar) and no named hook other
+ * than Instar's `instar-guards` in its hooks.json. Null = no drift.
  */
 export function agyConfigDrift(home: string, purpose: AgyHomePurpose, instarMcpServers: readonly string[]): string | null {
   const names = readAgyMcpServerNames(home);
@@ -489,6 +491,12 @@ export function agyConfigDrift(home: string, purpose: AgyHomePurpose, instarMcpS
       return !(entry && managed[n] && agyMcpEntryHash(entry) === managed[n] && instarMcpServers.includes(n));
     });
     if (foreign.length) parts.push(`MCP server(s) Instar did not write: ${foreign.join(', ')}`);
+    // Pre-tool guard hooks (docs/specs/engine-guard-hooks-agy-gemini.md §2.3): the same D57 rule.
+    // A named hook other than `instar-guards`, or a hooks.json that is not valid JSON, is drift
+    // (repaired by rewriteConfig); a missing or stale `instar-guards` entry is not, because the
+    // spawn path writes it. Read-only.
+    const hooksDrift = agyHooksDrift(home);
+    if (hooksDrift) parts.push(hooksDrift);
   }
   if (purpose === 'review') {
     const plugins = readAgyEnabledPlugins(home);

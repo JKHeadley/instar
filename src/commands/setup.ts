@@ -1243,8 +1243,12 @@ function nodeCanLoadNativeModule(nodePath: string, nativeModulePath: string): bo
   }
 }
 
+import { selectDurableNode } from '../core/durableNode.js';
+/** The pure selection rule, in core/durableNode.ts (shared with the engine pre-tool guard hooks). */
+export { selectDurableNode };
+
 /**
- * Pick the most durable node path from candidates.
+ * Pick the most durable node path from candidates (setup's IO wrapper around selectDurableNode).
  *
  * Prefers stable, non-versioned paths (e.g. /opt/homebrew/bin/node) over
  * version-specific paths (e.g. /opt/homebrew/opt/node@20/bin/node) because
@@ -1261,44 +1265,6 @@ function nodeCanLoadNativeModule(nodePath: string, nativeModulePath: string): bo
  * If NO candidate is compatible, we fall back to the durability-only choice
  * (better a present-but-degraded node than no node at all).
  */
-/**
- * Pure, testable core of durable-node selection.
- *
- * @param candidates   ordered candidate node paths
- * @param isUsable     predicate: does this path exist + run? (IO injected)
- * @param isCompatible optional predicate: can this node load the native
- *                     module? When provided and at least one candidate is
- *                     compatible, the pool is narrowed to compatible nodes
- *                     BEFORE the durability heuristic runs. When NO candidate
- *                     is compatible, the durability-only pool is used (better
- *                     a present-but-degraded node than none).
- */
-export function selectDurableNode(
-  candidates: string[],
-  isUsable: (nodePath: string) => boolean,
-  isCompatible?: (nodePath: string) => boolean,
-): string | undefined {
-  const stablePrefixes = [
-    '/opt/homebrew/bin/',        // Apple Silicon homebrew — updated by `brew upgrade`
-    '/usr/local/bin/',           // Intel homebrew / manual installs
-  ];
-  const versionSpecificPattern = /node@\d|\/Cellar\/node\/|\/\.asdf\/installs\/|\/\.nvm\/versions\//;
-
-  let pool = candidates.filter(isUsable);
-  if (isCompatible) {
-    const compatible = pool.filter(isCompatible);
-    if (compatible.length > 0) pool = compatible;
-  }
-
-  for (const prefix of stablePrefixes) {
-    const match = pool.find(c => c.startsWith(prefix) && !versionSpecificPattern.test(c));
-    if (match) return match;
-  }
-  const nonVersioned = pool.find(c => !versionSpecificPattern.test(c));
-  if (nonVersioned) return nonVersioned;
-  return pool[0];
-}
-
 function pickDurableNodePath(candidates: string[], nativeModulePath?: string): string | undefined {
   const isUsable = (p: string) => fs.existsSync(p);
   const isCompatible = nativeModulePath && fs.existsSync(nativeModulePath)
