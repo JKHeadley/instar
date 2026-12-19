@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "hosted-relay-agent-pin-custody",
+  "sessionId": "7e3d7b47-3589-4ee1-97b6-cde32ba7e2a4",
+  "timestamp": "2026-12-03T23:41:27.928Z",
+  "artifactPath": "upgrades/side-effects/hosted-relay-agent-pin-custody.md",
+  "artifactSha256": "1b6df5c1d91ec9aa6cfb4ef03043dabfda0edeb7cba4b05f2fbb774ab59126a6",
+  "coveredFiles": [
+    "docs/specs/hosted-relay.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The conflict-free main merge adds one documentation line beyond the existing relay delta.",
+  "eli16Path": "docs/specs/hosted-relay.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/hosted-relay-agent-pin-custody.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": true
+}
