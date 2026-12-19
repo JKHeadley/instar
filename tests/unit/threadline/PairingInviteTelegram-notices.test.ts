@@ -22,7 +22,7 @@ const own = createInvite({ identityPubHex: crypto.randomBytes(32).toString('hex'
 const OWN_MSG = inviteMessage(own);
 const OTHER_IID = 'cd'.repeat(16);
 
-function setup(opts: { operatorTopic?: number | undefined; failSend?: boolean; enforcing?: boolean; noTopics?: boolean } = {}) {
+function setup(opts: { operatorTopic?: number | undefined; failSend?: boolean; enforcing?: boolean; noTopics?: boolean; queuedRelayState?: 'displaced' | 'disconnected'; refuseFirstApproval?: boolean } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pit-notices-'));
   const topics = new PairingTopicStore(dir);
   const sent: Array<{ topicId: number; text: string; buttons?: Array<{ text: string; data: string }> }> = [];
@@ -35,6 +35,12 @@ function setup(opts: { operatorTopic?: number | undefined; failSend?: boolean; e
       receiveInvite: async () => { calls.push('receive'); return { ok: true, iid: OTHER_IID, claimedAgent: 'Echo', claimedOwner: 'Justin', checkCode: 'K7Q2' }; },
       approveAccept: (iid) => {
         calls.push(`approve:${iid}`);
+        if (opts.refuseFirstApproval && calls.filter(call => call === `approve:${iid}`).length === 1) {
+          return { ok: false, reason: 'could not save the approval' };
+        }
+        if (opts.queuedRelayState) {
+          return { ok: true, queued: true, iid, exp: own.exp, relayState: opts.queuedRelayState };
+        }
         // The handshake emits its 'approved' notice synchronously inside approveAccept.
         events.emit('notice', { kind: 'approved', iid, peerFp: 'ab'.repeat(16), peerName: 'PP' } satisfies PairingNotice);
         return { ok: true };
@@ -67,6 +73,47 @@ const notice = (kind: PairingNotice['kind'], iid: string, extra: Record<string, 
   ({ kind, iid, peerFp: 'ab'.repeat(16), peerName: 'PP', ...extra }) as PairingNotice;
 
 describe('PairingInviteTelegram — handshake notices', () => {
+  it.each(['displaced', 'disconnected'] as const)('explains a saved approval in the original chat when the relay is %s', async (relayState) => {
+    const { tg, sent, answers, calls } = setup({ queuedRelayState: relayState });
+    await tg.onForwardedInvite({ text: OWN_MSG, topicId: 61, fromUserId: OWNER, verified: true });
+    const approve = sent[0].buttons![0];
+    await tg.onCallback({ callbackQueryId: 'q', data: approve.data, fromUserId: OWNER, chatId: '-100', verified: true });
+
+    const messages = sent.slice(1);
+    expect(messages).toHaveLength(1);
+    expect(messages[0].topicId).toBe(61);
+    expect(messages[0].text).toContain("I've kept your approval and will finish the pairing automatically");
+    expect(messages[0].text.includes('my other machine')).toBe(relayState === 'displaced');
+    expect(answers).toEqual(['']);
+    expect(calls.filter(call => call === `approve:${OTHER_IID}`)).toHaveLength(1);
+  });
+
+  it('leaves Approve usable in the original chat when the first attempt cannot be saved', async () => {
+    const { tg, sent, answers, calls } = setup({ refuseFirstApproval: true, queuedRelayState: 'disconnected' });
+    await tg.onForwardedInvite({ text: OWN_MSG, topicId: 61, fromUserId: OWNER, verified: true });
+    const data = sent[0].buttons![0].data;
+    const tap = { callbackQueryId: 'q', data, fromUserId: OWNER, chatId: '-100', verified: true };
+    await tg.onCallback(tap);
+    await tg.onCallback({ ...tap, callbackQueryId: 'retry' });
+
+    expect(sent[1]).toMatchObject({ topicId: 61, text: "I couldn't save your approval. You can tap Approve again in this chat." });
+    expect(sent[2].text).toContain("I've kept your approval");
+    expect(sent.map(message => message.text).join(' ')).not.toContain('dashboard');
+    expect(answers).toEqual(['', '']);
+    expect(calls.filter(call => call === `approve:${OTHER_IID}`)).toHaveLength(2);
+  });
+
+  it('posts one short recovered pairing confirmation to the original chat', async () => {
+    const { tg, sent, events } = setup();
+    await tg.onForwardedInvite({ text: OWN_MSG, topicId: 61, fromUserId: OWNER, verified: true });
+    events.emit('notice', notice('paired', OTHER_IID, {
+      role: 'recipient', checked: true, recovered: true, peerName: 'Echo',
+    }));
+    await tick();
+
+    expect(sent.slice(1)).toEqual([{ topicId: 61, text: 'Paired with Echo' }]);
+  });
+
   it('a notice for a forwarded invite goes to the topic it was forwarded into, in plain words', async () => {
     const { tg, sent, events } = setup();
     await tg.onForwardedInvite({ text: `fwd ${OWN_MSG}`, topicId: 61, fromUserId: OWNER, verified: true });

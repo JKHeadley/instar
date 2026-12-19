@@ -114,9 +114,25 @@ export type PairingNotice =
   | { kind: 'accept-refused'; iid: string; peerFp: string; peerName: string; role: HandshakeRole; reason: RefusalReason; told?: boolean }
   | { kind: 'finishing'; iid: string; peerFp: string; peerName: string; auto: boolean }
   | { kind: 'finish-received'; iid: string; peerFp: string; peerName: string }
-  | { kind: 'paired'; iid: string; peerFp: string; peerName: string; role: HandshakeRole; checked: boolean }
+  | { kind: 'paired'; iid: string; peerFp: string; peerName: string; role: HandshakeRole; checked: boolean; recovered?: true }
   | { kind: 'pairing-timeout'; iid: string; peerFp: string; peerName: string; role: HandshakeRole; stage: 'no-answer' | 'not-finished' | 'no-hello' }
   | { kind: 'invite-expired'; iid: string; role: HandshakeRole; peerName: string };
+
+export interface DeferredPairingAccept {
+  iid: string;
+  inviterFp: string;
+  peerKey: string;
+  peerName: string;
+  exp: string;
+  body: Record<string, unknown>;
+}
+
+export interface PairingAcceptRecovery {
+  state(): 'connected' | 'displaced' | 'disconnected' | 'standby';
+  save(record: DeferredPairingAccept): void;
+  pending(): DeferredPairingAccept[];
+  clear(iid: string): void;
+}
 
 export type HandshakeResult = { ok: true; [k: string]: unknown } | { ok: false; reason: string };
 
@@ -143,12 +159,13 @@ interface StoredInviteView {
 }
 
 export interface HandshakeDeps {
+  acceptRecovery?: PairingAcceptRecovery;
   store: {
     getInternal(iid: string): StoredInviteView | undefined;
     getApprovedAccept(iid: string): { inviterFp: string; exp: string; finishedNonce?: string } | null;
     list(): Array<{ iid: string; exp: string; state: string }>;
   };
-  trust: { getProfileByFingerprint(fp: string): { peerIdentityPub?: string; pairingState?: string; agent?: string } | null | undefined };
+  trust: { getProfileByFingerprint(fp: string): { peerIdentityPub?: string; pairingState?: string; agent?: string; via?: string } | null | undefined };
   /** This agent's routing fingerprint and identity public key (hex), or null when it holds none. */
   identity: () => { fp: string; publicKeyHex: string } | null;
   /** Ed25519 signature by this agent's identity key, as hex. */
@@ -184,6 +201,7 @@ export interface HandshakeDeps {
 interface Session {
   iid: string;
   role: HandshakeRole;
+  recovered?: true;
   peerFp: string;
   /** Inviter: the acceptor's key. Recipient: the inviter's key (pinned at approve). */
   peerKey: string;
@@ -370,7 +388,16 @@ export class PairingHandshake {
     try { (this.deps.log ?? ((l: string) => console.log(l)))(`[pairing-handshake] ${line}`); } catch { /* logging never breaks pairing */ }
   }
 
+  private clearRecoveredAccept(iid: string): void {
+    try {
+      this.deps.acceptRecovery?.clear(iid);
+    } catch {
+      this.log('Could not clean up saved pairing approval; cleanup remains pending');
+    }
+  }
+
   private emit(n: PairingNotice): void {
+    if (n.kind === 'paired' && n.recovered) this.clearRecoveredAccept(n.iid);
     try { this.deps.notice(n); } catch (err) {
       this.log(`notice ${n.kind} could not be delivered: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -444,7 +471,6 @@ export class PairingHandshake {
       return;
     }
     const body = { ...payload, hs: 1 };
-    const id = this.deps.sendPlaintext(toFp, op, body); // a throw propagates: the engine rolls the approve back
     const iid = lower(payload.iid);
     // The invite's expiry and claimed name, which every signed handshake message for it carries.
     // From the approve in progress, or (when the engine was driven directly) from the engine's own
@@ -457,9 +483,19 @@ export class PairingHandshake {
     const key = this.deps.trust.getProfileByFingerprint(lower(toFp))?.peerIdentityPub ?? '';
     const s = this.newSession('recipient', iid, lower(toFp), lower(key), ctx ? ctx.claimedAgent : '', ctx ? ctx.exp : '', false);
     s.accept = body;
+    const recovery = this.deps.acceptRecovery;
+    const state = recovery?.state();
+    if (state === 'standby') throw new Error('this machine does not hold the serving lease');
+    const deferred = state === 'displaced' || state === 'disconnected';
+    if (deferred && recovery) {
+      if (!ctx || ctx.inviterFp !== s.peerFp || !s.peerKey) throw new Error('missing invite approval context');
+      recovery.save({ iid, inviterFp: s.peerFp, peerKey: s.peerKey, peerName: s.peerName, exp: s.exp, body });
+      s.recovered = true;
+    }
+    const id = deferred ? undefined : this.deps.sendPlaintext(toFp, op, body);
     this.asRecipient.get(iid)?.timers.forEach((cancel) => cancel());
     this.asRecipient.set(iid, s);
-    this.watchDelivery(op, toFp, id, (v) => {
+    if (id !== undefined) this.watchDelivery(op, toFp, id, (v) => {
       const delivery = !v ? 'unconfirmed' : v.status === 'delivered' || v.status === 'queued' || v.status === 'rejected' ? v.status : 'unconfirmed';
       if (!s.answered) this.emit({ kind: 'accept-sent', iid, peerFp: s.peerFp, peerName: s.peerName, delivery, ...(v?.reason ? { detail: v.reason } : {}) });
     });
@@ -546,10 +582,58 @@ export class PairingHandshake {
     this.waiting.get(id)?.();
     this.waiting.delete(id);
     if (!s.exp) s.exp = this.deps.store.getApprovedAccept(id)?.exp ?? '';
+    if (s.recovered) {
+      const state = this.deps.acceptRecovery?.state();
+      return { ok: true, queued: true, iid: id, exp: s.exp, relayState: state === 'displaced' ? state : 'disconnected' };
+    }
     this.emit({ kind: 'approved', iid: id, peerFp: s.peerFp, peerName: s.peerName });
     this.scheduleAcceptResend(s, 0);
     this.arm(s, 'answer', this.t.answerTimeoutMs, () => this.answerTimedOut(s));
     return r;
+  }
+
+  private recoveredAcceptStatus(
+    record: Pick<DeferredPairingAccept, 'iid' | 'inviterFp' | 'peerKey' | 'exp' | 'body'>,
+  ): 'valid' | 'finished' | 'invalid' {
+    const approved = this.deps.store.getApprovedAccept(record.iid);
+    const peer = this.deps.trust.getProfileByFingerprint(record.inviterFp);
+    const identity = this.deps.identity();
+    const expiresAt = Date.parse(record.exp);
+    if (!Number.isFinite(expiresAt) || expiresAt <= this.now() ||
+        !approved || approved.inviterFp !== record.inviterFp || approved.exp !== record.exp ||
+        !peer || peer.peerIdentityPub !== record.peerKey || peer.via?.startsWith('paused:') ||
+        (peer.pairingState !== 'invite-accepted' && peer.pairingState !== 'mutual-verified') ||
+        !identity || identity.fp !== record.body.fpB || identity.publicKeyHex !== record.body.idB ||
+        record.iid !== record.body.iid) return 'invalid';
+    return approved.finishedNonce ? 'finished' : 'valid';
+  }
+
+  resumeApprovedAccepts(): void {
+    const recovery = this.deps.acceptRecovery;
+    if (!recovery || recovery.state() !== 'connected') return;
+    for (const record of recovery.pending()) {
+      const status = this.recoveredAcceptStatus(record);
+      const current = this.asRecipient.get(record.iid);
+      if (status === 'invalid' || current?.pairedNotified || current?.refused) {
+        this.clearRecoveredAccept(record.iid);
+        continue;
+      }
+      if (status !== 'valid') continue;
+      if (current?.answered || current?.timers.has('answer')) continue;
+      if (recovery.state() !== 'connected') return;
+      const session = current ?? this.newSession('recipient', record.iid, record.inviterFp, record.peerKey, record.peerName, record.exp, false);
+      session.recovered = true;
+      session.accept = record.body;
+      this.asRecipient.set(record.iid, session);
+      try {
+        const id = this.deps.sendPlaintext(session.peerFp, OP_ACCEPT, record.body);
+        this.watchDelivery(OP_ACCEPT, session.peerFp, id);
+        this.scheduleAcceptResend(session, 0);
+        this.arm(session, 'answer', this.t.answerTimeoutMs, () => this.answerTimedOut(session));
+      } catch (err) {
+        this.log(`Deferred pairing approval remains queued: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
   }
 
   private scheduleAcceptResend(s: Session, index: number): void {
@@ -559,6 +643,13 @@ export class PairingHandshake {
       // and approveAccept is synchronous, so this check never decides today. It stays so a future answer
       // path that forgets to disarm, or an async approve, cannot keep resending an answered accept.
       if (s.answered || !s.accept) return;
+      if (s.recovered) {
+        const status = this.recoveredAcceptStatus({
+          iid: s.iid, inviterFp: s.peerFp, peerKey: s.peerKey, exp: s.exp, body: s.accept,
+        });
+        if (status === 'invalid') this.clearRecoveredAccept(s.iid);
+        if (status !== 'valid' || this.deps.acceptRecovery?.state() !== 'connected') return;
+      }
       try {
         const id = this.deps.sendPlaintext(s.peerFp, OP_ACCEPT, s.accept);
         this.watchDelivery(`${OP_ACCEPT} (resend ${index + 1})`, s.peerFp, id);
@@ -826,6 +917,7 @@ export class PairingHandshake {
     s.answered = true;
     if (s.refused || s.localVerified) return { ok: true, duplicate: true };
     s.refused = true;
+    if (s.recovered) this.clearRecoveredAccept(s.iid);
     this.disarm(s, 'resend', 'answer', 'not-finished');
     this.emit({ kind: 'accept-refused', iid: s.iid, peerFp: s.peerFp, peerName: s.peerName, role: 'recipient', reason: reason as RefusalReason });
     return { ok: true };
@@ -861,10 +953,18 @@ export class PairingHandshake {
     if (!approved || approved.inviterFp !== from || !prof?.peerIdentityPub) return undefined;
     const rebuilt = this.newSession('recipient', iid, from, lower(prof.peerIdentityPub), safeClaimedName(prof.agent), approved.exp, false);
     rebuilt.answered = true;
+    const deferred = this.deps.acceptRecovery?.pending().find(record =>
+      record.iid === iid && record.inviterFp === from && record.exp === approved.exp &&
+      record.peerKey === rebuilt.peerKey,
+    );
+    if (deferred) rebuilt.recovered = true;
     // Rebuilt for a hello after a restart: the pairing was completed before, so the hello is only
     // answered and changes nothing else (§11.4), and a replayed old hello cannot announce it again.
     // Rebuilt for a finish: the finish is new, so the normal path runs.
-    if (!forFinish && prof.pairingState === 'mutual-verified') { rebuilt.localVerified = true; rebuilt.pairedNotified = true; }
+    if (!forFinish && prof.pairingState === 'mutual-verified') {
+      rebuilt.localVerified = true;
+      rebuilt.pairedNotified = !rebuilt.recovered;
+    }
     this.asRecipient.set(iid, rebuilt);
     return rebuilt;
   }
@@ -893,7 +993,7 @@ export class PairingHandshake {
         if (s.peerHs || s.pairedNotified) return;
         s.peerHsKnown = true;
         s.pairedNotified = true;
-        this.emit({ kind: 'paired', iid: s.iid, peerFp: s.peerFp, peerName: s.peerName, role: s.role, checked: false });
+        this.emit({ kind: 'paired', iid: s.iid, peerFp: s.peerFp, peerName: s.peerName, role: s.role, checked: false, ...(s.recovered ? { recovered: true } : {}) });
       });
       this.checkComplete(s);
       return;
@@ -901,7 +1001,7 @@ export class PairingHandshake {
     if (!s.peerHs) {
       // An older peer sends no hello: report the pairing as it stands, without the check.
       s.pairedNotified = true;
-      this.emit({ kind: 'paired', iid: s.iid, peerFp: s.peerFp, peerName: s.peerName, role: s.role, checked: false });
+      this.emit({ kind: 'paired', iid: s.iid, peerFp: s.peerFp, peerName: s.peerName, role: s.role, checked: false, ...(s.recovered ? { recovered: true } : {}) });
       return;
     }
     this.sendHello(s, s.peerHello);
@@ -957,7 +1057,7 @@ export class PairingHandshake {
     if (!s.localVerified || !s.peerHello || s.pairedNotified) return;
     s.pairedNotified = true;
     this.disarm(s, 'hello-timeout', 'hs-wait');
-    this.emit({ kind: 'paired', iid: s.iid, peerFp: s.peerFp, peerName: s.peerName, role: s.role, checked: true });
+    this.emit({ kind: 'paired', iid: s.iid, peerFp: s.peerFp, peerName: s.peerName, role: s.role, checked: true, ...(s.recovered ? { recovered: true } : {}) });
   }
 
   /** For status pages and tests: a secret-free view of the sessions in memory. */

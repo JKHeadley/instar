@@ -377,12 +377,39 @@ export class PairingInviteTelegram {
       await this.deps.answer(c.callbackQueryId, `This button has expired or was already used. ${await this.tapLink(p?.iid, 'See where this pairing stands')}`);
       return true;
     }
-    for (const s of p.siblings) this.tokens.delete(s); // one decision per prompt
+    if (p.step !== 'approve') for (const s of p.siblings) this.tokens.delete(s);
     const r = p.step === 'approve' ? this.deps.flow.approveAccept(p.iid)
       : p.step === 'decline' ? this.deps.flow.declineAccept(p.iid)
       : p.step === 'finish' ? this.deps.flow.approveFinish(p.iid)
       : p.step === 'own-agent' ? (this.deps.flow.preauthorizeFinish?.(p.iid) ?? { ok: false as const, reason: 'finishing by myself is not available on this agent' })
       : this.deps.flow.rejectFinish(p.iid);
+    if (p.step === 'approve' && r.ok) {
+      for (const s of p.siblings) this.tokens.delete(s);
+    }
+    if (p.step === 'approve' && !r.ok) {
+      await this.deps.answer(c.callbackQueryId, '');
+      const pending = this.deps.flow.listPendingAccepts?.();
+      const canRetry = !pending || pending.some(invite => invite.iid === p.iid);
+      const text = canRetry
+        ? "I couldn't save your approval. You can tap Approve again in this chat."
+        : "I couldn't save your approval and this invite is no longer available. Ask the other agent for a new invite.";
+      await this.post(p.iid, text, 'approval refused');
+      return true;
+    }
+    if (p.step === 'approve' && r.ok && 'queued' in r && r.queued === true) {
+      const displaced = 'relayState' in r && r.relayState === 'displaced';
+      const reason = displaced
+        ? "I can't reach the agent network right now because my connection is in use on my other machine."
+        : "I can't reach the agent network right now.";
+      const timing = displaced ? ', usually within 15 minutes' : '';
+      await this.post(
+        p.iid,
+        `${reason} I've kept your approval and will finish the pairing automatically when I reconnect${timing}. Nothing for you to do.`,
+        'queued approval',
+      );
+      await this.deps.answer(c.callbackQueryId, '');
+      return true;
+    }
     // The toast is the instant answer; the handshake's notices (spec §11.7) post the fuller line in
     // the invite's topic at the same moment ("Approved — finishing the connection with …").
     const done: Record<Step, string> = {
@@ -394,7 +421,7 @@ export class PairingInviteTelegram {
     };
     await this.deps.answer(c.callbackQueryId, r.ok ? done[p.step] : `That didn't work: ${r.reason}.`);
     if (r.ok && p.step === 'own-agent') await this.post(p.iid, OWN_AGENT_DONE, 'own-agent confirmation');
-    if (!r.ok && (p.step === 'approve' || p.step === 'finish')) await this.post(p.iid, `That didn't work: ${r.reason}.`, `${p.step} failure`);
+    if (!r.ok && p.step === 'finish') await this.post(p.iid, `That didn't work: ${r.reason}.`, `${p.step} failure`);
     return true;
   }
 
@@ -461,6 +488,10 @@ export class PairingInviteTelegram {
   }
 
   private async onNotice(n: PairingNotice): Promise<void> {
+    if (n.kind === 'paired' && 'recovered' in n && n.recovered === true) {
+      await this.post(n.iid, `Paired with ${n.peerName}`, 'recovered pairing confirmation');
+      return;
+    }
     const unpairLine = n.kind === 'finishing' && n.auto ? this.dashboardLine('unpair it', PAIRING_PAGE_ROUTE) : undefined;
     await this.post(n.iid, pairingNoticeText(n, { unpairLine }), `pairing notice ${n.kind}`);
   }
