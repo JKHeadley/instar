@@ -58,9 +58,21 @@ async function versionOnly(read: Read, before: string, after: string, version: s
   return prior;
 }
 
+/** The digest of a sorted row list: what releaseDelta returns, and what a composed chain is compared by. */
+export function digestRows(rows: readonly string[]): string {
+  return createHash('sha256').update(JSON.stringify(rows)).digest('hex');
+}
+
 /** Bind every changed path and both blob IDs. The same digest on a merge preview
  * excludes changes to the PR's own files, including locally edited fragments. */
 export async function releaseDelta(read: Read, before: string, after: string, version?: string, onError?: (why: string) => void): Promise<string | null> {
+  const rows = await releaseDeltaRows(read, before, after, version, onError);
+  return rows ? digestRows(rows) : null;
+}
+
+/** releaseDelta's rows before hashing (sorted JSON `[path, oldBlob?, newBlob?]`), so several
+ * certified releases can be composed path by path (releaseChain.ts). Same checks, same nulls. */
+export async function releaseDeltaRows(read: Read, before: string, after: string, version?: string, onError?: (why: string) => void): Promise<string[] | null> {
   try {
     const rows = (await delta(read, before, after)).sort();
     if (version) {
@@ -77,7 +89,7 @@ export async function releaseDelta(read: Read, before: string, after: string, ve
       const prior = versions;
       if (!guide || prior.length !== 2 || prior[0] !== prior[1]) return null;
     }
-    return createHash('sha256').update(JSON.stringify(rows)).digest('hex');
+    return rows;
   } catch (e) {
     // The caller may log why (the local release proof does); the answer stays null either way.
     try { onError?.(e instanceof Error ? e.message : String(e)); } catch { /* @silent-fallback-ok: a diagnostic sink never changes the answer */ }

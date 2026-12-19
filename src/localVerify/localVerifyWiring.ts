@@ -323,7 +323,8 @@ export function buildLocalVerifyService(opts: LocalVerifyWiringOpts): LocalVerif
         remoteUrl: `https://github.com/${opts.repo}.git`, mainSha: i.mainSha, headSha: i.headSha, ancestorSha: i.ancestorSha }),
       // Release proof (Operations release-proof-20261218.md): the same isolation, its own scratch folder.
       releaseProof: (i) => computeReleaseProof({ verifyRoot: verifyPaths(opts.agentHome, i.headSha).verifyRoot,
-        remoteUrl: `https://github.com/${opts.repo}.git`, testedBase: i.testedBase, mainSha: i.mainSha, headSha: i.headSha }),
+        remoteUrl: `https://github.com/${opts.repo}.git`, testedBase: i.testedBase, mainSha: i.mainSha, headSha: i.headSha,
+        ...(i.releases ? { releases: i.releases } : {}) }),
       firstPartHistory: async (green, red) => {
         const p = verifyPaths(opts.agentHome, red);
         const result = await realGit(['log', '--reverse', '--format=%H%x09%s', `${green}..${red}`], {

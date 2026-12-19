@@ -1,0 +1,128 @@
+{
+  "ts": "2026-12-19T07:31:39.304Z",
+  "slug": "group-local-verify-release-chain-proof",
+  "headCommit": "5ac5911dd9bfbf489892dd36f5bb7d7711d25256",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 392,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/localVerifyWiring.ts",
+      "src/localVerify/releaseChain.ts",
+      "src/localVerify/releaseDelta.ts",
+      "src/localVerify/releaseLocalProof.ts"
+    ],
+    "addedLines": 350,
+    "deletedLines": 42
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A passing test run now keeps its credit across any number of release commits, not just one, as long as every commit in between is a certified release and the change lands exactly as tested plus those releases; the same holds for a change stacked on another whose base just landed and was released; any case it cannot prove falls back to the ordinary run.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-19T07-31-14-718Z-group-local-verify-release-chain-proof-52c57ee4.json",
+      "hash": "ad69f57c832b90b41e9617da3e97e4f6c594a926",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/local-verify-release-chain-proof.md",
+      "hash": "2a6b7905a372fa1fe76f48950fc986b0ebf0db32",
+      "stagedHash": "2a6b7905a372fa1fe76f48950fc986b0ebf0db32"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 107
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 638
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 189
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 137
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 73
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 580
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 90
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 199
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 130
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 145
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 525
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 128,
+        "deleted": 31,
+        "baseBlob": "4d4eb6bc11a834de51ac0dfbf0cf5549ff254e82",
+        "stagedBlob": "23082e166471604c23759b59a1aca4e78baa453a"
+      },
+      {
+        "path": "src/localVerify/localVerifyWiring.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "1ed499e1afd1e24c7ec536d7efd58efa16fb8a85",
+        "stagedBlob": "6aae03e6a569d299e2d76ff02788ac49f7eefebb"
+      },
+      {
+        "path": "src/localVerify/releaseChain.ts",
+        "added": 133,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "a9183076f7cb3d74d3962c14c48f92c0ef7663c1"
+      },
+      {
+        "path": "src/localVerify/releaseDelta.ts",
+        "added": 13,
+        "deleted": 1,
+        "baseBlob": "336f22d36a794af1ad04df18172105ae8c7c23da",
+        "stagedBlob": "c69a94351913f33976e272873b60a464f3efff56"
+      },
+      {
+        "path": "src/localVerify/releaseLocalProof.ts",
+        "added": 74,
+        "deleted": 9,
+        "baseBlob": "0cc0e6c68227794a072aa49d9205635beeaaea1c",
+        "stagedBlob": "956ead3c2828263613da596f603611704c7ab2e0"
+      }
+    ]
+  }
+}
