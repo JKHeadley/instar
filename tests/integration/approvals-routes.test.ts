@@ -4,6 +4,7 @@
  * route↔store round-trip — record, summary (with surface breakdown), list, the
  * operator-inconsistency 400s, and the 503 when the ledger is unavailable.
  */
+import { routeStateDir } from '../helpers/routeStateDir.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import express from 'express';
 import type { AddressInfo } from 'node:net';
@@ -33,8 +34,8 @@ function buildApp(approvalLedger: ApprovalLedger | null): express.Express {
   app.use(express.json({ limit: '12mb' }));
   const ctx: any = {
     approvalLedger,
-    config: { authToken: 'test', stateDir: '/tmp', port: 0 },
-    stateDir: '/tmp',
+    config: { authToken: 'test', stateDir: routeStateDir(), port: 0 },
+    stateDir: routeStateDir(),
   };
   app.use(createRoutes(ctx));
   return app;

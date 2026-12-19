@@ -1,3 +1,4 @@
+import { routeStateDir } from '../helpers/routeStateDir.js';
 import { describe, expect, it, vi } from 'vitest';
 import express from 'express';
 import fs from 'node:fs';
@@ -16,7 +17,7 @@ const operator = { platform: 'telegram', uid: '7812716706' };
 function app(access: DirectDesktopAccess | null, extras: Partial<RouteContext> = {}) {
   const received: unknown[] = [];
   const ctx = {
-    config: { projectName: 'desktop-test', projectDir: '/tmp', stateDir: '/tmp', port: 0, authToken: AUTH },
+    config: { projectName: 'desktop-test', projectDir: '/tmp', stateDir: routeStateDir(), port: 0, authToken: AUTH },
     sessionManager: { listRunningSessions: () => [] }, state: {}, scheduler: null,
     directDesktopAccess: access,
     desktopTargetSigningKey: (machineId: string) =>
@@ -228,7 +229,7 @@ describe('remote desktop HTTP routes', () => {
 
   it('reports an unavailable restart without claiming activation', async () => {
     const { server } = app(null, { config: { projectName: 'desktop-test', projectDir: '/tmp',
-      stateDir: '/tmp', port: 0, authToken: AUTH,
+      stateDir: routeStateDir(), port: 0, authToken: AUTH,
       remoteDesktop: { enabled: true, frontMachineId: `m_${'a'.repeat(32)}` } } as never });
     const response = await request(server).post('/desktop/activate-config')
       .set('Authorization', `Bearer ${AUTH}`).set('X-Instar-Request', '1').send({});

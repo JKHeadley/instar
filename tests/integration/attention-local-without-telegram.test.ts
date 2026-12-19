@@ -3,6 +3,7 @@
  * served by GET /attention, GET /attention/:id and PATCH /attention/:id. With no
  * Telegram and no local list the routes keep answering 503 as before.
  */
+import { routeStateDir } from '../helpers/routeStateDir.js';
 import { describe, expect, it } from 'vitest';
 import express from 'express';
 import request from 'supertest';
@@ -16,7 +17,7 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 function app(localAttention: LocalAttentionItems | null): express.Express {
   const a = express();
   a.use(express.json());
-  const ctx: any = { config: { authToken: 'test', stateDir: '/tmp', port: 0 }, telegram: null, localAttention, meshSelfId: 'm-self' };
+  const ctx: any = { config: { authToken: 'test', stateDir: routeStateDir(), port: 0 }, telegram: null, localAttention, meshSelfId: 'm-self' };
   a.use(createRoutes(ctx));
   return a;
 }

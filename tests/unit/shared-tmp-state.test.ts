@@ -4,15 +4,6 @@ import { expect, it } from 'vitest';
 
 // Each conversion deletes its entries. A new fixture must use a private state root.
 const remaining: Record<string, number> = {
-  'integration/approvals-routes.test.ts': 2,
-  'integration/attention-local-without-telegram.test.ts': 1,
-  'integration/attention-route-vocabulary.test.ts': 1,
-  'integration/autonomous-evaluate-stop-signals.test.ts': 2,
-  'integration/autonomous-evaluate-stop.test.ts': 2,
-  'integration/autonomous-heartbeat-routes.test.ts': 2,
-  'integration/cutover-readiness-routes.test.ts': 2,
-  'integration/desktop-locked-routes.test.ts': 1,
-  'integration/desktop-routes.test.ts': 2,
   'integration/desktop-setup-routes.test.ts': 1,
   'integration/growth-digest-publisher-wiring.test.ts': 1,
   'integration/growth-digest-publisher.test.ts': 3,
