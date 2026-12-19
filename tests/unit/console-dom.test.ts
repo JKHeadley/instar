@@ -6,7 +6,7 @@
  * authoritative Needs-you rows, and every legacy link being an
  * ordinary link (no iframe).
  */
-import { describe, it, expect, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { JSDOM } from 'jsdom';
 
 const NOW = new Date().toISOString();
@@ -30,7 +30,15 @@ const ROUTES: Record<string, unknown> = {
 };
 
 let dom: JSDOM;
-const flush = () => new Promise((r) => setTimeout(r, 30));
+
+// Preserve the observation windows for the shipped router and its retries.
+// All network replies in this fixture are local Response objects.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+});
+afterEach(() => {
+  try { dom?.window.close(); } finally { vi.useRealTimers(); }
+});
 
 async function boot(token: string | null, ownerNeeds: () => unknown = () => ROUTES['/needs']) {
   // Home is a page of the phone app's frame now; on the web its address lands on Conversations (work-front-doors §2.1).
@@ -48,23 +56,32 @@ async function boot(token: string | null, ownerNeeds: () => unknown = () => ROUT
   };
   vi.resetModules();
   await import('../../dashboard/console/console.js');
-  for (let i = 0; i < 10; i++) await flush();
+  await vi.dynamicImportSettled();
+  await vi.advanceTimersByTimeAsync(300);
+  expect(dom.window.document.querySelector(token ? 'main#main' : 'main.unlock')).not.toBeNull();
   return dom.window.document;
 }
 
-afterEach(() => { dom?.window.close(); });
+async function navigate(hash: string) {
+  // A missing hashchange could otherwise leave the previous workspace visible
+  // and satisfy another negative detail-page assertion.
+  const changed = vi.fn();
+  dom.window.addEventListener('hashchange', changed, { once: true });
+  dom.window.location.hash = hash;
+  await vi.advanceTimersByTimeAsync(60);
+  // jsdom may dispatch from a separate event loop outside Vitest's timer scope.
+  await vi.waitFor(() => expect(changed, hash).toHaveBeenCalledOnce(), { interval: 5, timeout: 1_000 });
+}
 
 describe('console shell (jsdom)', () => {
   it('uses detail grids for informational pages while canonical and phone-alias workspaces keep their own layout', async () => {
     const doc = await boot('t');
     for (const hash of ['#/work/schedule']) {
-      dom.window.location.hash = hash;
-      await flush(); await flush();
+      await navigate(hash);
       expect(doc.querySelector('main')?.classList.contains('detail-page'), hash).toBe(true);
     }
     for (const hash of ['#/work/chats', '#/chats?phone=1', '#/work/sessions', '#/sessions?phone=1', '#/settings/files', '#/files?phone=1']) {
-      dom.window.location.hash = hash;
-      await flush(); await flush();
+      await navigate(hash);
       expect(doc.querySelector('main')?.classList.contains('detail-page'), hash).toBe(false);
     }
   });
@@ -142,7 +159,7 @@ describe('console shell (jsdom)', () => {
     expect(retry).toBeTruthy();
     available = true;
     retry!.click();
-    await flush();
+    await vi.advanceTimersByTimeAsync(30);
     expect(doc.querySelector('#heroTitle')?.textContent).toBe('Choose a time');
   });
 
@@ -171,7 +188,7 @@ describe('console shell (jsdom)', () => {
     expect(doc.querySelector('#heroTitle')?.textContent).toBe('Choose a time');
     available = false;
     dom.window.dispatchEvent(new dom.window.HashChangeEvent('hashchange'));
-    for (let i = 0; i < 15; i++) await flush();
+    await vi.advanceTimersByTimeAsync(450);
     expect(doc.querySelector('#heroTitle')?.textContent).toContain("Couldn't check");
     expect(doc.querySelector('#homeNeedsStrip')?.textContent).not.toContain('Choose a time');
     expect(doc.querySelector('#homeNeedsStrip')?.textContent).not.toContain('Item 1');
@@ -202,7 +219,7 @@ describe('console shell (jsdom)', () => {
     const doc = await boot('t');
     dom.window.location.hash = '#/capacity';
     dom.window.dispatchEvent(new dom.window.HashChangeEvent('hashchange'));
-    await flush();
+    await vi.advanceTimersByTimeAsync(30);
     const tiles = [...doc.querySelectorAll('a.tile')].map((a) => a.getAttribute('href'));
     expect(tiles).toContain('#/capacity/health');
     expect(doc.querySelector('iframe')).toBeNull();
