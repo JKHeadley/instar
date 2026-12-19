@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "group-local-verify-flaky-list-chrome-launch-timeout",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T06:53:48.735Z",
+  "artifactPath": "upgrades/side-effects/group-local-verify-flaky-list-chrome-launch-timeout.md",
+  "artifactSha256": "dd7fed1decd969e565432c641dddae80acc79ca0789289f740afd9f4f5e7bf97",
+  "coveredFiles": [
+    "tests/flaky-list.json"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The reviewed unsteady-test list gets its first seven entries: the real-Chrome tests in chrome-cdp-relogin-browser, each only for the recorded first error line \"Error: chrome-launch-timeout\", so a change whose run hits that timeout gets three solo reruns of the file instead of a failed run; any other error, or a change to ChromeCdpReloginBrowser.ts or the browser test lane, still fails as before, and the entries expire on 1 January 2027; no code, route, config or migration.",
+  "eli16Path": "upgrades/side-effects/local-verify-flaky-list-chrome-launch-timeout.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/local-verify-flaky-list-chrome-launch-timeout.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
