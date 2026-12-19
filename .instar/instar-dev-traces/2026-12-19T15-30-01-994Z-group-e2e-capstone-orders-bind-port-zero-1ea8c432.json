@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "slug": "group-e2e-capstone-orders-bind-port-zero",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T15:30:01.994Z",
+  "artifactPath": "upgrades/side-effects/group-e2e-capstone-orders-bind-port-zero.md",
+  "artifactSha256": "fc91014889ee4e52faaa9a00f1bf314dfaa60b1e5e339929084c37513bb04e12",
+  "coveredFiles": [
+    "tests/e2e/live-test-capstone-alive.test.ts",
+    "tests/e2e/orders-come-back-alive.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two end-to-end tests start their servers on any free port and read back the port they bound, instead of reserving a port and binding it later.",
+  "eli16Path": "upgrades/side-effects/e2e-capstone-orders-bind-port-zero.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/e2e-capstone-orders-bind-port-zero.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

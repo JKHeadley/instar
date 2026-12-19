@@ -17,7 +17,6 @@ import request from 'supertest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import net from 'node:net';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { CommitmentTracker } from '../../src/monitoring/CommitmentTracker.js';
 import { StateManager } from '../../src/core/StateManager.js';
@@ -29,13 +28,6 @@ import { createOrdersBridge } from '../../src/orders/orderBridge.js';
 
 const AUTH = 'test-e2e-orders';
 const auth = () => ({ Authorization: `Bearer ${AUTH}` });
-
-async function freePort(): Promise<number> {
-  return new Promise((resolve) => {
-    const s = net.createServer();
-    s.listen(0, '127.0.0.1', () => { const p = (s.address() as net.AddressInfo).port; s.close(() => resolve(p)); });
-  });
-}
 
 const sessions = [
   { id: 'sid-cos', name: 'cos', tmuxSession: 'echo-cos', status: 'running', telegramTopicId: 11, startedAt: new Date().toISOString() },
@@ -60,6 +52,10 @@ describe('Orders come back E2E lifecycle (feature is alive)', () => {
   async function bootServer(): Promise<AgentServer> {
     const bridge = createOrdersBridge();
     bridge.startConversation = async (key, brief) => { starts.push({ key, brief }); return { started: true, reason: 'started its session' }; };
+    // Bind port 0 and then record the port the server holds in the config it was handed: the pass's
+    // own GET /sessions?scope=pool loopback call reads config.port when it runs. Reserving a port and
+    // closing it before listen let another process take it.
+    config.port = 0;
     const server = new AgentServer({
       config,
       sessionManager: {
@@ -74,6 +70,9 @@ describe('Orders come back E2E lifecycle (feature is alive)', () => {
       ordersBridge: bridge,
     } as any);
     await server.start();
+    const bound = server.boundPort;
+    if (bound === undefined) { await server.stop(); throw new Error('a started server reports no bound port'); }
+    config.port = bound;
     return server;
   }
 
@@ -84,7 +83,7 @@ describe('Orders come back E2E lifecycle (feature is alive)', () => {
     fs.mkdirSync(path.join(stateDir, 'logs'), { recursive: true });
     fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({ port: 0, projectName: 'e2e', agentName: 'E2E' }));
     config = {
-      projectName: 'e2e', projectDir: tmpDir, stateDir, port: await freePort(), authToken: AUTH,
+      projectName: 'e2e', projectDir: tmpDir, stateDir, port: 0, authToken: AUTH,
       requestTimeoutMs: 10000, version: '0.0.0',
       messaging: [{ type: 'telegram', enabled: true, config: {} }],
       sessions: { claudePath: '/usr/bin/echo', maxSessions: 3, defaultMaxDurationMinutes: 30, protectedSessions: [], monitorIntervalMs: 5000 },
