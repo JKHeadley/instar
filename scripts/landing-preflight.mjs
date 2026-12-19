@@ -52,6 +52,8 @@ import { changeClassRefusal, makeClient } from './lib/change-class-github.mjs';
 import { parseDeclaration, registryMarkerPresent } from './lib/change-class.mjs';
 import { lineRequired, filesEntriesUnion } from './lib/shipped-surface.mjs';
 import { isTracePath, independentReviewProblem, traceMissingCoverage } from './lib/instar-dev-trace.mjs';
+import { fixedWaitMergedTreeVerdict, gitTreeReader, stageBMergedTreeVerdict } from './lib/merged-tree-checks.mjs';
+import { landingOwnershipRow } from './lib/landing-ownership.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -170,7 +172,7 @@ function gather(args) {
   const ctx = {
     mode: args.pr !== null ? 'pr' : 'branch', repo: args.repo, pr: args.pr, agentHome: args.agentHome ?? null,
     view: null, files: null, head: null, baseRev: null, mergeBase: null, headLocal: false,
-    title: null, body: null, authorLogin: '', authorType: 'User',
+    title: null, body: null, authorLogin: '', authorType: 'User', viewer: null, operator: null, autoMerge: null,
     record: null, mainHealth: null, bodyChecks: null, inputProblems: [],
   };
   const attempt = (what, fn) => {
@@ -186,6 +188,21 @@ function gather(args) {
       ctx.authorType = ctx.view.author?.is_bot === true ? 'Bot' : 'User';
       ctx.baseRev = `origin/${ctx.view.baseRefName || MERGE_BASE}`;
     });
+    // Advisory ownership inputs (scripts/lib/landing-ownership.mjs). The account this machine lands as:
+    // unread stays null, and the ownership row then says unknown.
+    attempt('the signed-in GitHub account', () => {
+      const r = gh(['api', 'user', '--jq', '.login']);
+      const who = r.status === 0 ? String(r.stdout ?? '').trim() : '';
+      if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}(\[bot\])?$/.test(who)) throw new Error(`gh api user exited ${r.status} with no login`);
+      ctx.viewer = who;
+    });
+    ctx.operator = String(ctx.repo).split('/')[0] || null;
+    // Automatic merge is a SEPARATE optional read, so a GitHub that does not support the field cannot
+    // break the mandatory view above. A failed read stays null: the row says unknown, never off.
+    ctx.autoMerge = null;
+    try {
+      ctx.autoMerge = ghJson(['pr', 'view', ctx.pr, '--repo', ctx.repo, '--json', 'number,headRefOid,autoMergeRequest']);
+    } catch { /* @silent-fallback-ok: optional advisory read; the ownership row reports it as unknown */ }
     attempt('the changed-file list', () => {
       const pages = ghJson(['api', `repos/${ctx.repo}/pulls/${ctx.pr}/files?per_page=100`, '--paginate', '--slurp']);
       ctx.files = (Array.isArray(pages) ? pages : [pages]).flat().map((f) => ({ filename: String(f?.filename ?? ''), status: String(f?.status ?? '') }));
@@ -291,6 +308,51 @@ export function checkSquashAudit(ctx, cwd) {
   const trial = ctx.trialBase === base ? ctx.trial : trialMerge(base, ctx.head, cwd);
   if (trial?.error || trial?.status !== 0) return auditUnknown();
   return squashAuditRow(base, trial.stdout.split('\n')[0], cwd);
+}
+
+// ---------------------------------------------------------------------------
+// Merged-tree rules: what the full run applies to head + current base, judged on the trial merge.
+// A head cut before a rule existed passes its own pre-push and fails only after the full run.
+// ---------------------------------------------------------------------------
+
+/** The trial merge tree of head onto the base, or a row saying why there is none. */
+export function mergedTreeFor(ctx, cwd) {
+  if (ctx.view?.mergeable === 'CONFLICTING' || ctx.trial?.status === 1) return { row: na('Resolve the merge conflict first.') };
+  const base = ctx.mode === 'pr' ? ctx.view?.baseRefOid : ctx.trialBase;
+  if (!ctx.headLocal || !/^[0-9a-f]{40}$/.test(base ?? '') || !/^[0-9a-f]{40}$/.test(ctx.head ?? '')) {
+    return { row: warn('No trial merge with the current base could be made here (the head or base is not in this clone), so the merged-tree rule was not judged. The full run still applies it.') };
+  }
+  const trial = ctx.trialBase === base ? ctx.trial : trialMerge(base, ctx.head, cwd);
+  if (trial?.error || trial?.status !== 0) return { row: warn('The trial merge with the current base did not complete, so the merged-tree rule was not judged. The full run still applies it.') };
+  return { tree: trial.stdout.split('\n')[0] };
+}
+
+/** One merged-tree verdict as a row: only a proven mismatch refuses; an unreadable tree could not run. */
+export function mergedTreeRow(verdict) {
+  if (verdict.verdict === 'ok') return ok(verdict.detail);
+  if (verdict.verdict === 'refuse') return refuse(verdict.detail, verdict.fix);
+  return cnr(verdict.detail, 'fix the read named here (a missing object or path in this clone), then run again; nothing about the PR is known to be wrong');
+}
+
+function checkMergedTree(ctx, judge, cwd) {
+  const m = mergedTreeFor(ctx, cwd);
+  if (m.row) return m.row;
+  let reader;
+  try { reader = gitTreeReader(m.tree, cwd); } catch (e) { return mergedTreeRow({ verdict: 'unknown', detail: String(e?.message ?? e) }); }
+  return mergedTreeRow(judge(reader));
+}
+
+export const checkStageBMergedTree = (ctx, cwd) => checkMergedTree(ctx, stageBMergedTreeVerdict, cwd);
+export const checkFixedWaitMergedTree = (ctx, cwd) => checkMergedTree(ctx, fixedWaitMergedTreeVerdict, cwd);
+
+/** Advisory: who can land this PR after a green full run. Never a refusal; see the module. */
+export function checkLandingOwnership(ctx) {
+  // The CLI keeps the PR number as typed text; GitHub answers a number. Normalize a plain decimal here only.
+  const pr = typeof ctx.pr === 'string' && /^[1-9][0-9]{0,8}$/.test(ctx.pr) ? Number(ctx.pr) : ctx.pr;
+  return landingOwnershipRow({
+    mode: ctx.mode, pr, viewer: ctx.viewer ?? null, operator: ctx.operator ?? null,
+    view: ctx.view, autoMerge: ctx.autoMerge ?? null,
+  });
 }
 
 /** safe-merge main(): already-merged, closed, refused:draft. */
@@ -727,6 +789,9 @@ async function main() {
   const rows = await runChecks([
     ['mergeable', () => checkMergeable(ctx)],
     ['squash-audit', () => checkSquashAudit(ctx)],
+    ['stage-b-certified', () => checkStageBMergedTree(ctx)],
+    ['fixed-wait-ratchet', () => checkFixedWaitMergedTree(ctx)],
+    ['landing-ownership', () => checkLandingOwnership(ctx)],
     ['floor-and-main', () => checkFloor(ctx)],
     ['pr-state', () => checkPrState(ctx)],
     ['base-branch', () => checkBase(ctx)],

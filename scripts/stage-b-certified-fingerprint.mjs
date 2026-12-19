@@ -25,48 +25,19 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  closureOf, fingerprintOf, fsReader, parseCertifiedManifest, partitionProblemsOf, STAGE_B_MANIFEST,
+} from './lib/stage-b-closure.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const MANIFEST = path.join(root, 'src', 'data', 'stageBCertifiedSet.ts');
+const MANIFEST = path.join(root, STAGE_B_MANIFEST);
 
 function sha256(buf) { return crypto.createHash('sha256').update(buf).digest('hex'); }
 
-export function relativeImportClosure(rootDir, roots) {
-  const seen = new Set();
-  const work = [...roots];
-  while (work.length) {
-    const rel = work.pop();
-    if (seen.has(rel)) continue;
-    const abs = path.join(rootDir, rel);
-    if (!fs.existsSync(abs)) { seen.add(rel); continue; } // reported by the partition check
-    seen.add(rel);
-    const src = fs.readFileSync(abs, 'utf8');
-    // Every relative-specifier form: static import/export-from (either quote),
-    // side-effect import, dynamic import(), and require(). Fail-closed claim
-    // depends on this breadth — a form the matcher misses escapes coverage.
-    const specs = [];
-    for (const m of src.matchAll(/(?:from|import)\s*\(?\s*(['"])(\.[^'"]+)\1/g)) specs.push(m[2]);
-    for (const m of src.matchAll(/require\s*\(\s*(['"])(\.[^'"]+)\1\s*\)/g)) specs.push(m[2]);
-    for (const spec of specs) {
-      let dep = spec.replace(/\.js$/, '.ts');
-      let depAbs = path.normalize(path.join(path.dirname(abs), dep));
-      if (!fs.existsSync(depAbs) && fs.existsSync(depAbs.replace(/\.ts$/, '/index.ts'))) {
-        depAbs = depAbs.replace(/\.ts$/, '/index.ts');
-      }
-      work.push(path.relative(rootDir, depAbs).split(path.sep).join('/'));
-    }
-  }
-  return [...seen].sort();
-}
-
-export function certifiedFingerprint(rootDir, certified) {
-  const h = crypto.createHash('sha256');
-  for (const rel of [...certified].sort()) {
-    h.update(sha256(Buffer.from(rel, 'utf8')));
-    h.update(sha256(fs.readFileSync(path.join(rootDir, rel))));
-  }
-  return h.digest('hex');
-}
+// The closure and fingerprint live in scripts/lib/stage-b-closure.mjs, shared with the merged-tree
+// line of scripts/landing-preflight.mjs. These keep their earlier signatures for callers.
+export function relativeImportClosure(rootDir, roots) { return closureOf(fsReader(rootDir), roots); }
+export function certifiedFingerprint(rootDir, certified) { return fingerprintOf(fsReader(rootDir), certified); }
 
 async function loadGateFromDist() {
   const dist = path.join(root, 'dist', 'core', 'StageBActivationGate.js');
@@ -78,11 +49,7 @@ async function loadGateFromDist() {
 }
 
 function readManifest() {
-  // The manifest is a TS data module; parse its JSON payload between markers.
-  const src = fs.readFileSync(MANIFEST, 'utf8');
-  const m = src.match(/STAGE_B_CERTIFIED_SET[^=]*=\s*(\{[\s\S]*\})\s*as const/);
-  if (!m) throw new Error(`cannot parse ${MANIFEST}`);
-  return JSON.parse(m[1]);
+  return parseCertifiedManifest(fs.readFileSync(MANIFEST, 'utf8'));
 }
 
 function writeManifest(data) {
@@ -100,24 +67,7 @@ export type StageBCertifiedSet = typeof STAGE_B_CERTIFIED_SET;
 `);
 }
 
-function partitionProblems(man, closure) {
-  const problems = [];
-  const certified = new Set(man.certified);
-  const excluded = new Set(man.excluded.map((e) => e.file));
-  for (const f of closure) {
-    if (!certified.has(f) && !excluded.has(f)) problems.push(`unclassified closure member: ${f} — add it to certified, or to excluded with a reason`);
-    if (certified.has(f) && excluded.has(f)) problems.push(`${f} is both certified and excluded`);
-  }
-  for (const f of man.certified) {
-    if (!fs.existsSync(path.join(root, f))) problems.push(`certified file missing on disk: ${f}`);
-    if (!closure.includes(f)) problems.push(`certified file no longer in the closure: ${f} — remove or re-root`);
-  }
-  for (const e of man.excluded) {
-    if (!e.reason || e.reason.trim().length < 8) problems.push(`excluded entry without a real reason: ${e.file}`);
-    if (!closure.includes(e.file)) problems.push(`excluded entry no longer in the closure: ${e.file} — remove the stale exclusion`);
-  }
-  return problems;
-}
+function partitionProblems(man, closure) { return partitionProblemsOf(fsReader(root), man, closure); }
 
 const mode = process.argv[2];
 if (!['--check', '--check-code', '--write', '--init'].includes(mode ?? '')) {

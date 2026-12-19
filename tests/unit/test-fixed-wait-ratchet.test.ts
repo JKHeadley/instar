@@ -57,6 +57,7 @@ import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { countFixedDeadlines, fixedDeadlineLines } from '../helpers/fixedDeadlineCount.js';
+import { countFixedWaits } from '../../scripts/lib/fixed-wait-count.mjs';
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const TESTS = path.join(ROOT, 'tests');
@@ -64,39 +65,8 @@ const SELF = 'tests/unit/test-fixed-wait-ratchet.test.ts';
 const BASELINE_FILE = path.join(__dirname, 'test-fixed-wait-ratchet.baseline.json');
 const DEADLINE_BASELINE_FILE = path.join(__dirname, 'test-fixed-deadline.baseline.json');
 
-const FLOOR_MS = 50;
-const SET_TIMEOUT = /setTimeout\(\s*([A-Za-z_$][\w$]*)\s*,\s*(\d[\d_]*)\s*\)/;
-const RESOLVE_NAMES = new Set(['r', 'res', 'resolve', 'done']);
-const ARROW_RESOLVE = /setTimeout\(\s*\(\)\s*=>\s*(?:r|res|resolve|done)\([^,()]*\)\s*,\s*(\d[\d_]*)\s*\)/;
-const SLEEP_CALL = /(?:^|[^\w$.])(?:sleep|delay)\(\s*(\d[\d_]*)\s*\)/;
-const LOOP_HEADER = /\b(?:while|for)\s*\(|\bdo\s*\{/;
-const LOOKBACK = 3;
-
-function waitMs(line: string): number | null {
-  const st = SET_TIMEOUT.exec(line);
-  if (st && (line.includes('new Promise') || RESOLVE_NAMES.has(st[1]))) return Number(st[2].replace(/_/g, ''));
-  const ar = ARROW_RESOLVE.exec(line);
-  if (ar && line.includes('new Promise')) return Number(ar[1].replace(/_/g, ''));
-  const sl = SLEEP_CALL.exec(line);
-  if (sl) return Number(sl[1].replace(/_/g, ''));
-  return null;
-}
-
-function countFixedWaits(text: string): number {
-  const lines = text.split('\n');
-  let n = 0;
-  lines.forEach((line, i) => {
-    const t = line.trim();
-    if (t.startsWith('//') || t.startsWith('/*') || t.startsWith('*')) return;
-    if (line.includes('fixed-wait-ok:')) return;
-    const ms = waitMs(line);
-    if (ms === null || ms < FLOOR_MS) return;
-    if (lines.slice(Math.max(0, i - LOOKBACK), i + 1).some((l) => LOOP_HEADER.test(l))) return;
-    n++;
-  });
-  return n;
-}
-
+// The counter is shared with scripts/landing-preflight.mjs so the merged-tree preflight judges a head
+// exactly as this ratchet does in the full run.
 function walk(dir: string, out: string[]): void {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
