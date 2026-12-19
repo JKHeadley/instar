@@ -103,6 +103,30 @@ function app(ctx: RouteContext): express.Express {
 }
 
 describe('local-verify routes (integration)', () => {
+  it('keeps a reserved pull request queued over HTTP while the coordinator starts main', async () => {
+    const { svc, stateDir, children } = setup({ 7: view() });
+    const server = app(baseCtx(stateDir, { localVerify: svc }));
+    // The nominated peer is unavailable. An ordinary request must stay available for its return.
+    svc.setRoutineMainDispatch(() => ({
+      enabled: true, preferredPeerMachineId: 'm5', reserveOrdinaryForPreferredPeer: true,
+    }));
+    try {
+      await request(server).post('/local-verify').send({ pr: 7 }).expect(202);
+      await svc.tick();
+      const waiting = (await request(server).get('/local-verify').expect(200)).body;
+      expect(waiting.inFlight).toBeNull();
+      expect(waiting.queue).toMatchObject([{ pr: 7, headSha: sha('a') }]);
+      expect(children).toHaveLength(0);
+
+      svc.noteMainHead(sha('b'));
+      await svc.settle();
+      const running = (await request(server).get('/local-verify').expect(200)).body;
+      expect(running.inFlight).toMatchObject({ kind: 'main', pr: 0, headSha: sha('b') });
+      expect(running.queue).toMatchObject([{ pr: 7, headSha: sha('a') }]);
+      expect(children).toHaveLength(1);
+    } finally { svc.shutdown(); }
+  });
+
   it('reports split mode without reserving, signing or launching anything', async () => {
     const { svc, stateDir, children } = setup({});
     const server = app(baseCtx(stateDir, { localVerify: svc }));

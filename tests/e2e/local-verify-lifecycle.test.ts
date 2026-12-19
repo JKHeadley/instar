@@ -666,6 +666,61 @@ describe('local-verify lifecycle (production wiring)', () => {
     svc.shutdown();
   });
 
+  it('releases the same queued change after the live preferred-peer reservation is switched off', async () => {
+    const { home, stateDir } = sourceCheckout();
+    const healthDir = path.join(stateDir, 'state', 'local-verify');
+    fs.mkdirSync(healthDir, { recursive: true });
+    fs.writeFileSync(path.join(healthDir, 'main-health.json'), JSON.stringify({
+      v: 1, machineId: 'm_coord', state: 'healthy', redHead: null, lastGreenHead: null,
+      reason: 'green', updatedAt: new Date().toISOString(),
+    }));
+    const built = buildLocalVerifyService({
+      config: { enabled: true, operatorGhLogin: 'JKHeadley' }, expectedGhLogin: 'EchoOfDawn',
+      repo: 'JKHeadley/instar', repoPath: home, stateDir, agentHome: home, machineId: 'm_coord', mainEntry: DIST_ENTRY,
+    });
+    expect(built.reason).toBeNull();
+    const svc = built.service!;
+    const values: Record<string, unknown> = {};
+    const key = 'monitoring.localVerify.routineMainDispatch';
+    const policy = { enabled: true, preferredPeerMachineId: 'm5' };
+    values[key] = { ...policy, reserveOrdinaryForPreferredPeer: true };
+    wireLocalVerifySwitches(svc, { get: <T,>(k: string, fb: T): T => (k in values ? (values[k] as T) : fb) });
+    const seams = (svc as unknown as { seams: LocalVerifyServiceSeams }).seams;
+    const head = 'a'.repeat(40);
+    const base = 'b'.repeat(40);
+    seams.prView = async () => ({ author: { login: 'EchoOfDawn' }, isCrossRepository: false,
+      headRefName: 'echo/change', headRefOid: head, baseRefName: 'main', baseRefOid: base });
+    seams.baseHead = async () => base;
+    seams.isPrOpen = async () => true;
+    seams.foreignSuiteHolders = () => [];
+    seams.isGroupAlive = () => false;
+    seams.killGroup = () => {};
+    const starts: number[] = [];
+    seams.spawnRun = (a) => {
+      starts.push(JSON.parse(fs.readFileSync(a.args[a.args.indexOf('--input') + 1], 'utf8')).pr);
+      return { pid: 9350, exited: new Promise(() => {}) };
+    };
+    const server = serve(ctx(stateDir, svc));
+    try {
+      await svc.boot();
+      await request(server).post('/local-verify').send({ pr: 7 }).expect(202);
+      await svc.tick();
+      const pending = (await request(server).get('/local-verify').expect(200)).body;
+      expect(pending.queue).toMatchObject([{ pr: 7, headSha: head }]);
+      expect(pending.inFlight).toBeNull();
+      expect(starts).toEqual([]);
+
+      // No remote attempt is active. Restore the three live settings and do not submit again.
+      values[key] = { enabled: false, preferredPeerMachineId: '', reserveOrdinaryForPreferredPeer: false };
+      await svc.tick();
+      await svc.settle();
+      const resumed = (await request(server).get('/local-verify').expect(200)).body;
+      expect(resumed.queue).toEqual([]);
+      expect(resumed.inFlight).toMatchObject({ pr: 7, headSha: head });
+      expect(starts).toEqual([7]);
+    } finally { svc.shutdown(); }
+  });
+
   it('import-related re-run: through the production wiring the live key and a list computed from a real history file reach the run child\'s input, with the key off and on', async () => {
     const { home, stateDir } = sourceCheckout();
     const built = buildLocalVerifyService({

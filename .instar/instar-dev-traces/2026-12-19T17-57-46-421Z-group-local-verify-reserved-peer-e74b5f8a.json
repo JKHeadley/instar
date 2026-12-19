@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "group-local-verify-reserved-peer",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T17:57:46.421Z",
+  "artifactPath": "upgrades/side-effects/group-local-verify-reserved-peer.md",
+  "artifactSha256": "03b778fd8481cd216bf190b3f9af92af56095cc67696c8ae75b2f1a0e048b451",
+  "coveredFiles": [
+    "src/core/PostUpdateMigrator.ts",
+    "src/data/awareness/local-verify-routine-main-dispatch.md",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/routineMainDispatch.ts",
+    "src/scaffold/templates.ts",
+    "tests/e2e/local-verify-lifecycle.test.ts",
+    "tests/integration/local-verify-routes.test.ts",
+    "tests/unit/PostUpdateMigrator-localVerifyMainRedHold.test.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Operators can reserve ordinary pull requests for one verification machine so another machine cannot take the same work while it waits.",
+  "eli16Path": "upgrades/side-effects/local-verify-reserved-peer.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/local-verify-reserved-peer.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
