@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "group-audit-default-not-in-installed-package",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T19:28:51.689Z",
+  "artifactPath": "upgrades/side-effects/group-audit-default-not-in-installed-package.md",
+  "artifactSha256": "218cbcb679b84a7d8ff11bb34ff53332c359b855a43441b60b7015027f59bc00",
+  "specPath": "docs/specs/audit-log-default-not-in-installed-package.md",
+  "coveredFiles": [
+    "src/core/SafeGitExecutor.ts",
+    "tests/unit/SafeGitExecutor-audit-default-package.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "When instar runs from inside its own installed package and no audit folder is set, its git and file audit lines go to the agent's state audit folder, or to a per-user audit folder, instead of into the installed package, and it says so once.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
