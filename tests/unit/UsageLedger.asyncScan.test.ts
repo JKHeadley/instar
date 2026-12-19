@@ -201,7 +201,10 @@ describe('UsageLedger.scanTickAsync', () => {
     expect(recovered.importSnapshotIfEmpty(snapshot).outcome).toBe('imported');
     const db = (recovered as unknown as { db: import('better-sqlite3').Database }).db;
     const detailRows = () => db.prepare('SELECT status, source_pos FROM usage_events WHERE source_path = ? ORDER BY source_pos').all(transcriptPath);
-    await recovered.scanTickAsync();
+    // One tick shares a 250 ms budget with every eligible checkpoint in path order, and this fixture's
+    // s1 transcripts sort before the target, so a loaded machine may end the first tick before reaching
+    // it. Tick until the target's first row appears (bounded), then hold that row exactly.
+    for (let pass = 0; pass < 10 && detailRows().length === 0; pass++) await recovered.scanTickAsync();
     expect(detailRows()).toEqual([{ status: 'replay', source_pos: 0 }]);
     for (let pass = 0; pass < 10 && detailRows().length < 2; pass++) await recovered.scanTickAsync();
     expect(detailRows()).toEqual([
