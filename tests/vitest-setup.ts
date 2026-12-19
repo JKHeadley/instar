@@ -353,6 +353,30 @@ afterAll(() => assertNoGraphVerdictMemoDivergence('after the last test of this f
   });
 }
 
+// The destructive-ops audit log (SafeGitExecutor auditLogPath) defaults to
+// <cwd>/.instar/audit/destructive-ops.jsonl, which is ONE file for every test
+// worker on the machine, since all of them run from the repo root. The INSTAR_*
+// strip above removes INSTAR_AUDIT_LOG_DIR, so every SafeFs/SafeGit call in
+// every worker appended to that one shared file. Point it at this process's own
+// temp folder instead. The log stays ON: no test loses audit behaviour. Tests
+// that set or clear the variable themselves still win, because they run after
+// this file; a file that clears it writes to the shared file again until it ends. Set after the strip loop, which
+// would delete it.
+// Guard: tests/unit/test-setup-per-worker-audit-dir.test.ts.
+{
+  const auditDir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-vitest-audit-'));
+  process.env.INSTAR_AUDIT_LOG_DIR = auditDir;
+  // Raw fs.rmSync, as for the spawn-holders dir above: this process's own
+  // mkdtemp dir, and SafeFsExecutor must not load before a test's vi.mock.
+  process.once('exit', () => {
+    try {
+      fs.rmSync(auditDir, { recursive: true, force: true });
+    } catch {
+      // best-effort cleanup of a temp dir — never fail the run over it
+    }
+  });
+}
+
 // Pre-set git identity env vars so SafeGitExecutor's identity lookup
 // doesn't fall through to `git config --global user.name/email` reads via
 // execFileSync. Tests that mock execFileSync would otherwise have their

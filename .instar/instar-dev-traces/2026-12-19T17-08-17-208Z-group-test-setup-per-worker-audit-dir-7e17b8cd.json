@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "slug": "group-test-setup-per-worker-audit-dir",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T17:08:17.208Z",
+  "artifactPath": "upgrades/side-effects/group-test-setup-per-worker-audit-dir.md",
+  "artifactSha256": "d53d1e63011d8c2ce937d1b2c53b744efb903b0ac98316aedb4973617af6539d",
+  "coveredFiles": [
+    "tests/unit/test-setup-per-worker-audit-dir.test.ts",
+    "tests/vitest-setup.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "By default, each test worker writes to its own temporary audit folder. The log stays on.",
+  "eli16Path": "upgrades/side-effects/test-setup-per-worker-audit-dir.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/test-setup-per-worker-audit-dir.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
