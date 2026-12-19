@@ -6,6 +6,7 @@
  * back out). It now refuses ANY payload with 409 misdirected-route and raises
  * ONE deduped attention breadcrumb per boot — never re-points, never posts.
  */
+import { routeStateDir } from '../helpers/routeStateDir.js';
 import { describe, it, expect } from 'vitest';
 import express from 'express';
 import request from 'supertest';
@@ -22,7 +23,7 @@ function appWith(): { app: express.Express; attentionIds: () => string[] } {
     },
   };
   const ctx = {
-    config: { projectName: 'test', projectDir: '/tmp', stateDir: '/tmp', port: 0, users: [], sessions: {} as unknown },
+    config: { projectName: 'test', projectDir: '/tmp', stateDir: routeStateDir(), port: 0, users: [], sessions: {} as unknown },
     sessionManager: { listRunningSessions: () => [] },
     state: { getJobState: () => null, getSession: () => null },
     scheduler: null, telegram, slack, relationships: null, feedback: null, dispatches: null,

@@ -7,6 +7,7 @@
  * accepted-but-ack-lost send safe. The id is recorded ONLY after a successful
  * send, so a failed first attempt's retry still delivers.
  */
+import { routeStateDir } from '../helpers/routeStateDir.js';
 import { describe, it, expect } from 'vitest';
 import express from 'express';
 import request from 'supertest';
@@ -30,7 +31,7 @@ function appWith(sendToChannel: (ch: string, text: string) => Promise<string>): 
     getSessionForChannel: () => null,
   };
   const ctx = {
-    config: { projectName: 'test', projectDir: '/tmp', stateDir: '/tmp', port: 0, users: [], sessions: {} as unknown },
+    config: { projectName: 'test', projectDir: '/tmp', stateDir: routeStateDir(), port: 0, users: [], sessions: {} as unknown },
     sessionManager: { listRunningSessions: () => [] },
     state: { getJobState: () => null, getSession: () => null },
     scheduler: null, telegram: null, slack, relationships: null, feedback: null, dispatches: null,

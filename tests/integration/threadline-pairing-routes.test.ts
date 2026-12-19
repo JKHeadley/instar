@@ -12,6 +12,7 @@
  * words are returned ONLY with a valid PIN while pending-verification (§3.9);
  * mutualVerifiedCount on /threadline/health reflects state.
  */
+import { routeStateDir } from '../helpers/routeStateDir.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import express from 'express';
 import request from 'supertest';
@@ -50,7 +51,7 @@ function appWith(opts: {
     config: {
       projectName: 'test',
       projectDir: '/tmp',
-      stateDir: '/tmp',
+      stateDir: routeStateDir(),
       port: 0,
       sessions: {} as any,
       scheduler: {} as any,

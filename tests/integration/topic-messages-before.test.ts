@@ -2,6 +2,7 @@
  * GET /telegram/topics/:id/messages?before= — History scroll-back past the
  * current session's start reads the topic's older messages through the route.
  */
+import { routeStateDir } from '../helpers/routeStateDir.js';
 import { describe, it, expect } from 'vitest';
 import express from 'express';
 import request from 'supertest';
@@ -14,7 +15,7 @@ function app() {
     getTopicHistoryBefore: (topicId: number, before: number, limit: number) => { calls.push({ fn: 'before', topicId, before, limit }); return [{ topicId, text: 'older', timestamp: '2026-10-20T10:00:00.000Z', fromUser: true }]; },
   };
   const ctx = {
-    config: { projectName: 'echo', projectDir: '/tmp', stateDir: '/tmp', port: 0, authToken: 't', sessions: {}, scheduler: {} },
+    config: { projectName: 'echo', projectDir: '/tmp', stateDir: routeStateDir(), port: 0, authToken: 't', sessions: {}, scheduler: {} },
     startTime: new Date(), scheduler: null,
     sessionManager: { listRunningSessions: () => [] },
     state: { getJobState: () => null, getSession: () => null, queryEvents: () => [] },

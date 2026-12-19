@@ -12,7 +12,8 @@
  * handler, the stdio helper (`sendMessageViaHttp`) reaches the handler, and the
  * loopback self-mint route stays reachable without a bearer.
  */
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { routeStateDir } from '../../helpers/routeStateDir.js';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import express from 'express';
 import type { AddressInfo } from 'node:net';
 import { createRoutes } from '../../../src/server/routes.js';
@@ -26,14 +27,14 @@ let server: ReturnType<express.Express['listen']>;
 let port = 0;
 let url = '';
 
-beforeAll(async () => {
+beforeEach(async () => {
   const app = express();
   app.use(express.json());
   app.use(authMiddleware(() => TOKEN, 'studio'));
   const ctx: any = {
-    config: { projectName: 'studio', authToken: TOKEN, stateDir: '/tmp', port: 4042 },
+    config: { projectName: 'studio', authToken: TOKEN, stateDir: routeStateDir(), port: 4042 },
     tunnel: null,
-    stateDir: '/tmp',
+    stateDir: routeStateDir(),
     threadlineRelayClient: null,
     startTime: new Date(),
   };
@@ -42,7 +43,7 @@ beforeAll(async () => {
     server = app.listen(0, '127.0.0.1', () => { port = (server.address() as AddressInfo).port; url = `http://127.0.0.1:${port}`; resolve(); });
   });
 });
-afterAll(async () => { await new Promise<void>((r) => server.close(() => r())); });
+afterEach(async () => { await new Promise<void>((r) => server.close(() => r())); });
 
 async function post(path: string, body: unknown, headers: Record<string, string> = {}) {
   const res = await fetch(`${url}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
