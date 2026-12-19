@@ -3062,14 +3062,16 @@ export function canonicalRestartRequestedBody(payload: RestartRequestedPayload):
 export function defaultLocalVerifyRunInFlight(stateDir: string | null): () => boolean {
   return () => {
     if (!stateDir) return false;
-    try {
-      const raw = JSON.parse(fs.readFileSync(path.join(stateDir, 'state', 'local-verify', 'inflight.json'), 'utf-8')) as { pid?: unknown };
-      const pid = raw?.pid;
-      if (typeof pid !== 'number' || !Number.isInteger(pid) || pid <= 1) return false;
-      process.kill(pid, 0);
-      return true;
-    } catch {
-      return false; // @silent-fallback-ok: no readable live run marker means no run in flight
-    }
+    return ['inflight.json', 'inflight.json.slot1'].some(name => {
+      try {
+        const raw = JSON.parse(fs.readFileSync(path.join(stateDir, 'state', 'local-verify', name), 'utf-8')) as { pid?: unknown };
+        const pid = raw?.pid;
+        if (typeof pid !== 'number' || !Number.isInteger(pid) || pid <= 1) return false;
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false; // @silent-fallback-ok: no readable live run marker means no run in flight
+      }
+    });
   };
 }

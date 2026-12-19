@@ -46,6 +46,7 @@
 
 import { parseRoutineMainDispatchPolicy, routineMainGroupLatestStart, ROUTINE_MAIN_GRACE_MS, PREFERRED_PEER_OFFER_MS } from './routineMainDispatch.js';
 import { studioTraceBegin, studioTraceEnd } from '../monitoring/StudioServingTrace.js';
+import { availablePeerSlot, pairMemoryFloor, peerAttemptExited } from './peerSlots.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -54,6 +55,7 @@ import { exitSeenPath, MERGE_HANDOFF_RESTART_HOLD_MS, mergeHoldPath, peerEntryHo
 import { carrierScale, isValidDeadlineScale, PEER_IMPORT_GRACE_MS, peerAttemptHoldUntil, sameEffectiveLimits, scaledPeerLimits } from './peerDeadlineScale.js';
 import { LANES } from './inventory.js';
 import { FirstHeadObservations } from './firstHeadObservation.js';
+import { StackDependencies, legacyStackParents, stackSnapshotChildren, stackQueueAge, type StackQueueAge } from './stackDependency.js';
 import { executionKey, recordKey, validateRecord, isValidPr, isValidSha, MAIN_VERIFY_PR, type FlakyRetry, type LocalVerifyRecord } from './record.js';
 import { PreflightReplayStore, replayKey, type PreflightReplay } from './preflightReplay.js';
 import { FailedFileDiagnosisCoordinator } from './FailedFileDiagnosisCoordinator.js';
@@ -97,6 +99,7 @@ import { spawnSmallPeerSupervisor } from './smallPeerSupervisor.js';
 import { acknowledgeTrial, bindTrial, finalizeInterruptedTrials, finishDelivery, importTrialPacket, localTrialReceipt, pendingTrialBindings, pendingTrialPackets, receivedTrial, type TrialAck, type TrialPacket, validTrialReceipt } from './smallPeerReceipts.js';
 import { trialDirectory, type TrialReceipt } from './smallPeerWatchdog.js';
 import { reconcileTrialScopes } from './trialExecutionScope.js';
+import { LaunchdNoFallbackError } from './launchdSpawn.js';
 import { SAMPLE_DEADLINE_MS, readSmallPeerMemory, smallPeerMemoryAllows, smallPeerStartHasHeadroom, parseSmallPeerTrialPolicy, type SmallPeerTrialPolicy } from './smallPeerMemory.js';
 import { FIRST_PART_LIMITS, boundLikelyFailingWire, parseFirstPartSetting, type FirstPartGroup, type FirstPartInput, type FirstPartSetting, type FirstPartSummary, type LikelyFailingWire } from './firstPart.js';
 import { LikelyFailingStore, type LikelyFailingInfo } from './likelyFailingList.js';
@@ -407,7 +410,12 @@ export interface ChildHandle {
   exited: Promise<{ status: number | null; signal: string | null }>;
 }
 
+import { trainPeerReady, ordinaryTrainEntry, trainPolicy, validPair } from './trainDispatch.js';
+import { sendToDegradationReporter, sameTrainPlan, type TrainPlan, type TrainSnapshot } from './trainPrefix.js';
+
 export interface LocalVerifyServiceSeams {
+  proveIndependent?(parent: string, child: string): Promise<boolean>;
+  predictTrain?(snapshot: TrainSnapshot, isCurrent: () => boolean): Promise<TrainPlan | null>;
   /**
    * The CURRENT head of a base branch (`gh api repos/{repo}/branches/{b}`), or null on
    * read failure. A PR's `baseRefOid` is the base as of the PR's last update, which
@@ -432,7 +440,7 @@ export interface LocalVerifyServiceSeams {
   isGroupAlive(pgid: number): boolean;
   killGroup(pgid: number, signal: 'SIGTERM' | 'SIGKILL'): void;
   /** The live process's argv, or null if it cannot be read. */
-  readProcessArgs(pid: number): Promise<string | null>;
+  readProcessArgs(pid: number, expectedPgid?: number): Promise<string | null>;
   /** Live full-suite holders of the host test-runner bound. */
   foreignSuiteHolders(): Array<{ pid: number }>;
   /** Host suite cap; unknown capacity leaves spare-slot policy unchanged. */
@@ -467,6 +475,8 @@ export interface LocalVerifyServiceSeams {
    * sampler's memory row), else null. Absent or null ⇒ never held for memory.
    */
   selfMemoryPressure?(): string | null;
+  peerSlotCapacity?(occupied: 0 | 1): boolean;
+  peerSlotMemory?(): Promise<number | null>;
   /** End leftover test processes under the given prefixes (leftoverReaper.ts). Absent ⇒ no sweep. */
   reapLeftovers?(prefixes: LeftoverPrefix[], opts?: ReapOptions): Promise<ReapResult>;
   /** The run temp root (`/tmp` real path on POSIX). Absent ⇒ only the agent's run worktrees are swept. */
@@ -486,6 +496,8 @@ export interface LocalVerifyServiceSeams {
   /** `releases` (oldest first) asks for the chain proof across several certified releases (releaseChain.ts). */
   releaseProof?(input: { testedBase: string; mainSha: string; headSha: string; releases?: ReadonlyArray<{ sha: string; parent: string }> }): Promise<ReleaseProofResult>;
   mergedPr?(pr: number, sha: string, headSha: string): Promise<boolean>;
+  /** Dependency clearance only. The pinned PR landed at main or a proven ancestor of main. */
+  mergedPrOnMain?(pr: number, main: string, headSha: string): Promise<boolean>;
   /**
    * The independent, read-only prospective merge of exact `mainSha` (first) and `headSha`
    * (second) in an isolated scratch repository (stalePreviewProof.computeIndependentMerge).
@@ -547,6 +559,7 @@ export interface LocalVerifyServiceConfig {
    * coordinator role: no requests, no queue, no merge line, no `main` verifies.
    */
   peerOnly?: boolean;
+  peerSlots?: 2;
 }
 
 export interface QueueEntry {
@@ -612,6 +625,7 @@ export interface QueueEntry {
   /** Coordinator: this entry already had its one `lease-changed:verifier` refund (local-verify-peer-works-through-restart C.4). Persisted. */
   peerRefunded?: true;
   /** Peer: the coordinator's attempt this run answers. Never persisted in the queue (the peer keeps its own attempt file). */
+  peerSlotId?: 0 | 1;
   peerAttempt?: { id: string; coordinatorMachineId: string; leaseEpoch: number | null };
   /** Peer: the coordinator's isolation input for this run (its last green `main`, and its switch and list of main-flaky tests). */
   smallPeerTrial?: SmallPeerTrialPolicy;
@@ -634,12 +648,18 @@ export interface QueueEntry {
 }
 
 /** The pins of a stacked entry (see QueueEntry.stack). */
-export interface QueueStack { basePr: number; baseHeadSha: string; observedMainSha: string }
+export interface QueueStack { parentAttemptId?: string; train?: TrainPlan; basePr: number; baseHeadSha: string; observedMainSha: string }
+
+function validParentAttempt(value: unknown): value is string {
+  return typeof value === 'string' && /^(?:[a-f0-9]{16}|[a-f0-9]{32})$/.test(value);
+}
 
 function isQueueStack(v: unknown, headSha: string, baseSha: string, pr: number): v is QueueStack {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
   const s = v as Record<string, unknown>;
-  return Object.keys(s).length === 3 && isValidPr(s.basePr as number) && s.basePr !== pr
+  return Object.keys(s).every(k => ['basePr','baseHeadSha','observedMainSha','train','parentAttemptId'].includes(k))
+    && (s.parentAttemptId === undefined || validParentAttempt(s.parentAttemptId))
+    && (s.train === undefined || (s.parentAttemptId !== undefined && validPair(s.train, s.basePr as number, baseSha, pr, headSha, s.observedMainSha as string))) && isValidPr(s.basePr as number) && s.basePr !== pr
     && isValidSha(s.baseHeadSha) && s.baseHeadSha === baseSha && isValidSha(s.observedMainSha) && headSha !== baseSha;
 }
 
@@ -719,9 +739,9 @@ type StalePreviewOutcome =
  * is still being verified on another lane. Both heads are pinned here and never follow a push.
  * Durable (stacked-intents.json) so a restart can neither lose nor promote a provisional green.
  */
-interface StackIntent { pr: number; headSha: string; basePr: number; baseHeadSha: string; observedMainSha: string; at: number; baseGreen?: StackBaseGreen }
+interface StackIntent { retirementReason?: 'parent-failed' | 'parent-attempt-mismatch' | 'train-lease-changed'; parentAttemptId?: string; train?: TrainPlan; pr: number; headSha: string; basePr: number; baseHeadSha: string; observedMainSha: string; at: number; baseGreen?: StackBaseGreen }
 /** Stacked start: an ordinary verify still owed to a dependent whose stack ended. Durable (stacked-intents.json `owed`) and retried until it is accepted or the PR can no longer be verified. */
-interface StackFallbackOwed { pr: number; headSha: string; reason: string; since: number; tries: number; nextAt: number; busy?: boolean }
+interface StackFallbackOwed { queueAge?: StackQueueAge; pr: number; headSha: string; reason: string; since: number; tries: number; nextAt: number; busy?: boolean }
 /** Answers that end an owed fallback without a queue entry: nothing a retry could change (a hold notes the request for its release; a new push is requested by the watcher). */
 const STACK_FALLBACK_FINAL: ReadonlySet<string> = new Set(['pr-closed', 'untrusted-head', 'held', 'merge-conflict', 'invalid-pr', 'peer-only']);
 
@@ -754,6 +774,7 @@ export function stackImportProblem(entry: Pick<QueueEntry, 'headSha' | 'stack'>,
   const s = entry.stack;
   const p = m.dispatched.stackPin;
   if (!s || !p) return 'stack-pin-missing';
+  if ((p.train || s.train) && (!p.train || !s.train || !sameTrainPlan(s.train,p.train))) return 'stack-pin-mismatch';
   if (p.basePr !== s.basePr || p.baseHeadSha !== s.baseHeadSha || p.observedMainSha !== s.observedMainSha || p.headSha !== entry.headSha
     || m.dispatched.baseSha !== s.baseHeadSha || m.dispatched.headSha !== entry.headSha) return 'stack-pin-mismatch';
   if (record.headSha !== entry.headSha || record.baseSha !== s.baseHeadSha) return 'stacked-base-not-pinned';
@@ -978,6 +999,10 @@ export const MAIN_FAIR_SHARE_MS = 90 * 60_000;
 const MANUAL_MERGE_MAIN_GRACE_MS = 60_000;
 
 export interface InFlightIntent {
+  /** A leader exit or escalation consumes the right to signal this slotted group. */
+  observationOnly?: true;
+  slotId?: 0 | 1;
+  attemptId?: string;
   pr: number;
   headSha: string;
   baseSha: string;
@@ -1013,7 +1038,7 @@ export type RequestResult =
      * the dependent is already queued or running as an ordinary verify; the base head does not contain live main. */
     | 'stack-invalid' | 'stack-nested' | 'stack-base-not-active' | 'stack-base-moved' | 'stack-state-unwritable' | 'stack-dependent-active' | 'stack-base-behind-main'
     /** The dependent head does not contain the base head, so its stacked run could never be credited. */
-    | 'stack-dependent-not-on-base'
+    | 'stack-dependent-not-on-base' | 'stack-dependency-held'
     /** Recorded-failure rerun only (never on an ordinary request): see FailureRerunRefusal. */
     | 'head-moved' | 'failure-not-current' | 'rerun-spent' | 'state-unwritable' | 'lease-lost' };
 
@@ -1059,6 +1084,8 @@ export interface OperatorQueueView {
 }
 
 interface InFlight {
+  /** Latch before any observation. Delayed timers may run while descendants remain. */
+  exitObserved?: boolean;
   trialHandle?: ChildHandle;
   trialLease?: {nonce: string; issuedAt: number};
   trialExpiresAt?: number;
@@ -1092,10 +1119,12 @@ interface InFlight {
 /** Peer side: what this machine knows about the attempts coordinators handed it. */
 interface PeerAttemptState {
   /** `requestDigest`: the digest of the request body exactly as received (SEC-113 D1), signed with the answer. */
-  current: { attemptId: string; pr: number; headSha: string; state: 'running' | 'done'; acceptedAt: number; record?: LocalVerifyRecord; run?: PeerMainRun; requestDigest?: string; deadlineScale?: number } | null;
+  second?: PeerAttemptState['current'];
+  current: { slotId?: 0 | 1; attemptId: string; pr: number; headSha: string; state: 'running' | 'done'; acceptedAt: number; record?: LocalVerifyRecord; run?: PeerMainRun; requestDigest?: string; deadlineScale?: number } | null;
   /** The last few finished attempts (so a late poll still finds its result). */
-  results: Array<{ attemptId: string; record: LocalVerifyRecord; run?: PeerMainRun; requestDigest?: string }>;
-  /** attemptId → when it was cancelled or abandoned; a peer-run for one is refused. */
+  results: Array<{ slotId?: 0 | 1; attemptId: string; record: LocalVerifyRecord; run?: PeerMainRun; requestDigest?: string }>;
+  /** Plain IDs retire accepted attempts globally and preserve old records.
+   * Before acceptance, only an exact pending cancellation binds the incoming offer. */
   tombstones: Record<string, number>;
 }
 
@@ -1184,6 +1213,7 @@ function isRemoteMarker(v: unknown): v is RemoteMarker {
   const d = m.dispatched as unknown as Record<string, unknown> | undefined;
   return typeof m.machineId === 'string' && typeof m.attemptId === 'string' && /^[0-9a-f]{32}$/.test(m.attemptId)
     && (m.leaseEpoch === null || Number.isSafeInteger(m.leaseEpoch)) && Number.isFinite(m.sentAt)
+    && (m.slotId === undefined || m.slotId === 0 || m.slotId === 1)
     && (m.state === 'sending' || m.state === 'accepted') && !!d
     && (d.kind === 'main' ? d.pr === MAIN_VERIFY_PR : d.kind === undefined && isValidPr(d.pr)) && isValidSha(d.headSha) && isValidSha(d.baseSha)
     && typeof d.baseRefName === 'string' && typeof d.verifierVersion === 'string' && typeof d.policyHash === 'string'
@@ -1321,13 +1351,44 @@ export class LocalVerifyService {
    * pause is set, so nothing can be admitted between the two (the pause is not folded in here, unlike slotBusy).
    */
   drained(): boolean {
-    return !this.inFlight && !this.starting && this.peerState.current?.state !== 'running' && this.seams.foreignSuiteHolders().length === 0;
+    return !this.flights().length && !this.starting && !this.peerRecoveryBlocked && !this.blockedBy && !this.peerRuns().length && this.seams.foreignSuiteHolders().length === 0;
   }
   private stewardPause: (() => boolean) | null = null;
   private readonly now: () => number;
   private readonly policyHash: string;
   private readonly queue: QueueEntry[] = [];
   private inFlight: InFlight | null = null;
+  private secondFlight: InFlight | null = null;
+  private peerRecoveryBlocked = false;
+  private reapingSlots = false;
+
+  private flights(): InFlight[] {
+    return [this.inFlight, this.secondFlight].filter((f): f is InFlight => !!f);
+  }
+
+  private peerRuns() {
+    return [this.peerState.current, this.peerState.second].filter(
+      (r): r is NonNullable<PeerAttemptState['current']> => r?.state === 'running');
+  }
+
+  private readonly slotSamples = new WeakMap<QueueEntry, { start: number; bytes: number; first: boolean }>();
+
+  private peerSlotBusy(slotId?: 0 | 1, launching?: string): boolean {
+    if (this.peerRecoveryBlocked || this.reapingSlots || this.blockedBy || this.starting) return true;
+    const flights = this.flights();
+    if (slotId === undefined) return !!flights.length || !!this.peerRuns().length || !!this.seams.foreignSuiteHolders().length;
+    if (this.cfg.peerSlots !== 2 || flights.some(f => f.entry.peerSlotId === undefined || f.entry.peerSlotId === slotId)
+      || this.peerRuns().some(r => r.attemptId !== launching && (r.slotId === undefined || r.slotId === slotId))) return true;
+    try {
+      // Both preparations count, even before their host semaphore rows appear.
+      if (this.seams.suiteCapacity?.() !== 2 || this.seams.peerSlotCapacity?.(flights.length ? 1 : 0) !== true) return true;
+      return this.seams.foreignSuiteHolders().some(h => !flights.some(f => f.pgid === h.pid));
+    } catch (e) {
+      sendToDegradationReporter(this.seams.onDegradation, 'peer capacity', 'refuse the slot');
+      this.audit({ event: 'peer-capacity-unreadable', detail: String(e) });
+      return true;
+    }
+  }
   /** The head of the `main` run in flight, when that head was main's observed head at the run's start; else null. */
   private mainRunOnCurrentHead: string | null = null;
   /**
@@ -1408,6 +1469,7 @@ export class LocalVerifyService {
   /** Main-head debounce state. */
   private readonly mainObs: { head: string | null; since: number; firstUnverifiedAt: number | null; handled: string | null; immediate: boolean; oldestUnverifiedAt: number | null } =
     { head: null, since: 0, firstUnverifiedAt: null, handled: null, immediate: true, oldestUnverifiedAt: null };
+  private stalledConfirmation: string | null = null;
   private readonly mainErrorRetries = new Map<string, number>();
   private readonly pendingMainWork: Array<Promise<unknown>> = [];
   /** A confirmed conflict is kept out of the line until a later main observation proves it mergeable. */
@@ -1443,6 +1505,7 @@ export class LocalVerifyService {
   /** Ephemeral extra proof for a verified stacked PR. Restart loses it and falls back to a full run. */
   private readonly stackedCandidatesByLandingKey = new Map<string, StackedMergeCandidate>();
   /** Stacked start: open stacks by `${dependentPr}:${dependentHead}` (durable). */
+  private readonly stackDependencies = new StackDependencies();
   private readonly stackIntents = new Map<string, StackIntent>();
   /** Stacked start: green dependent records held out of complete() until proven (durable: stacked-provisional.json). */
   private readonly stackProvisional = new Map<string, StackProvisional>();
@@ -1612,7 +1675,7 @@ export class LocalVerifyService {
   /** Same spec, C.3: `peer-attempt-adoption-waiting` audited once per attempt and epoch. */
   private readonly adoptionWaitAudited = new Set<string>();
   /** Same spec, E (peer side): what this machine has seen of its current peer attempt's progress. */
-  private peerProgressTrack: PeerProgressTrack | null = null;
+  private readonly peerProgressTracks = new Map<string, PeerProgressTrack>();
   /** pr → the red head it was audited as held for (one `main-red-held` line per PR per episode). */
   private readonly heldAudited = new Map<number, string>();
   /** What the ONE hold item last said: the red head and the sorted repair-PR list (re-raised only when either changes). */
@@ -1738,7 +1801,7 @@ export class LocalVerifyService {
   }
 
   isDiagnosisCapacityBusy(): boolean {
-    return this.trialAdmissionPending || !!this.inFlight || !!this.starting || this.queue.length > 0 || !!this.blockedBy || !!this.verifierHold || this.notePause();
+    return this.trialAdmissionPending || this.peerRecoveryBlocked || !!this.flights().length || !!this.starting || this.queue.length > 0 || !!this.blockedBy || !!this.verifierHold || this.notePause();
   }
 
   // ---- paths ----
@@ -2074,6 +2137,7 @@ export class LocalVerifyService {
 
   getRecord(pr: number, headSha: string, baseRefName: string): LocalVerifyRecord | null {
     try {
+      if (this.stackDependencyBlocks(pr, headSha)) return null;
       const record = this.index.get(recordKey(this.cfg.repo, pr, headSha, baseRefName)) ?? null;
       if (record?.outcome === 'success') {
         const differentBase = (e: Pick<QueueEntry, 'headSha' | 'baseRefName' | 'baseSha'>) =>
@@ -2105,7 +2169,7 @@ export class LocalVerifyService {
         ? { pr: this.inFlight.entry.pr, headSha: this.inFlight.entry.headSha, ...(this.inFlight.entry.kind ? { kind: this.inFlight.entry.kind } : {}),
           attemptRef: attemptRef(this.inFlight.token), ...(this.inFlight.cancelled ? { cancelling: true as const } : {}), ...(this.inFlight.replacement ? { replacementQueued: true as const } : {}) }
         : null,
-      blocked: this.blockedBy !== null,
+      blocked: this.blockedBy !== null || this.peerRecoveryBlocked || this.reapingSlots,
       verifierHold: h ? { since: new Date(h.since).toISOString(), detail: h.detail, where: h.where } : null,
       records: this.index.size,
       flakyFiles: this.flakyFiles(),
@@ -2160,6 +2224,7 @@ export class LocalVerifyService {
   // ---- boot ----
 
   async boot(): Promise<void> {
+    if (!this.cfg.peerOnly) this.loadStackIntents(); // before replay, index, or any other ordinary admission
     this.auditBoot();
     this.resetMainCreditBudget('service-boot');
     this.health.load();
@@ -2178,9 +2243,16 @@ export class LocalVerifyService {
     if (!this.cfg.peerOnly) this.restoreStranded();
     if (!this.cfg.peerOnly) await this.reconcilePreflightReplays();
     if (!this.cfg.peerOnly) this.waiting.load();
-    if (!this.cfg.peerOnly) this.loadStackIntents(); // before the queue: a restored stacked entry keeps its binding
     if (!this.cfg.peerOnly) this.loadStackProvisional(); // the durable provisional greens: re-proved by the tick, never indexed
-    if (!this.cfg.peerOnly) await this.restoreQueue();
+    if (!this.cfg.peerOnly) {
+      await this.restoreQueue();
+      // Unreserved main work is reconstructed, never restored from the PR queue.
+      const pin = this.mainConfirmationHead();
+      if (pin) {
+        this.stalledConfirmation = pin; // a previous process may have raised the attention item
+        this.enqueueMain(pin, 'rerun', true, undefined, 'restore-confirmation', false);
+      }
+    }
     if (!this.cfg.peerOnly) this.reconcileStackIntentsAtBoot();
     if (!this.cfg.peerOnly) await this.bootOperator();
     this.scheduleReplayAdmission();
@@ -2248,7 +2320,7 @@ export class LocalVerifyService {
     const saved = this.readQueueFile();
     this.queueRestoredAt = this.now();
     let restored = 0;
-    const drops = { closed: 0, 'head-or-base-moved': 0, 'already-recorded': 0, duplicate: 0, 'queue-full': 0, 'server-restarted': 0, 'replay-managed': 0 };
+    const drops = { closed: 0, 'head-or-base-moved': 0, 'already-recorded': 0, duplicate: 0, 'queue-full': 0, 'server-restarted': 0, 'replay-managed': 0, 'stack-dependency-held': 0 };
     for (const e of saved) {
       if (e.kind === 'main') {
         // A `main` verify reserved for a peer comes back reserved, so polling resumes on the same
@@ -2283,8 +2355,23 @@ export class LocalVerifyService {
       }
       const open = await this.seams.isPrOpen(e.pr).catch(() => null);
       const view = open === false ? null : await this.readCoordinatorPr(e.pr).catch(() => null);
+      // Never convert an interrupted stack to an unguarded ordinary entry, even if its intent was lost.
+      if (e.stack && !this.stackDependencies.pins.has(e.pr)) {
+        this.stackDependencies.bind({ ...e.stack, pr: e.pr, headSha: e.headSha }, e);
+        this.persistStackIntents();
+      }
+      if (!e.stack && this.stackDependencyBlocks(e.pr, e.headSha)) {
+        drops['stack-dependency-held']++;
+        this.audit({ event: 'queue-restore-dropped', pr: e.pr, headSha: e.headSha, reason: 'stack-dependency-held' });
+        this.oweStackFallback(e.pr, e.headSha, 'stack-dependency-held');
+        continue;
+      }
       const recorded = this.getRecord(e.pr, e.headSha, e.baseRefName);
-      const why = open === false ? 'closed'
+      // A closed peer run can still be occupying its slot. Restore its reservation for reconciliation.
+      const why = e.remote && e.stack && this.retiringStack(e) ? null
+        : open === false && e.remote && !e.kind && !e.stack && !e.remote.trialReceiptExpected
+        && e.baseRefName === 'main' && !e.remote.dispatched.stackPin ? null
+        : open === false ? 'closed'
         : view && (view.headRefOid !== e.headSha || view.baseRefName !== e.baseRefName) ? 'head-or-base-moved'
           : recorded?.outcome === 'success' && recorded.baseSha === e.baseSha ? 'already-recorded' : null;
       if (why) {
@@ -2409,7 +2496,7 @@ export class LocalVerifyService {
     // A head different from the last one observed: queued PR entries resolved before now re-read their base at start.
     const headChanged = o.head !== sha;
     if (o.head !== null && headChanged) this.mainMovedAt = now;
-    if (headChanged) this.considerStaleRetire(sha);
+    if (headChanged) { this.considerStaleRetire(sha); this.checkPeerBases(); }
     if (headChanged) {
       this.mergeConflictCheckHead = sha;
       const work = this.recheckMergeConflicts(sha);
@@ -3611,7 +3698,7 @@ export class LocalVerifyService {
    * `explicitRerun`, so a later retarget to an already-proven landing cannot credit it away.
    * Harm prevented: a suspicion-driven main check cancelled by evidence older than the suspicion.
    */
-  private enqueueMain(sha: string, why: 'head-changed' | 'rerun', mustRun = why === 'rerun', focus?: string[], auditWhy: string = why): void {
+  private enqueueMain(sha: string, why: 'head-changed' | 'rerun', mustRun = why === 'rerun', focus?: string[], auditWhy: string = why, pump = true): void {
     // A deliberate full check of the credited head voids its restart receipt, also when a run of
     // that head already in flight covers the request (that run is lost with the process).
     if (mustRun) this.voidMainCreditReceiptForMustRun(sha);
@@ -3620,7 +3707,16 @@ export class LocalVerifyService {
     // cancel it), and a newer head queues behind it exactly as behind a local run.
     const remote = this.remoteMain();
     if (why !== 'rerun' && remote && remote.headSha === sha) return;
-    const i = this.queue.findIndex((e) => e.kind === 'main' && !e.remote);
+    // Coalesce only within one obligation. A newer landing cannot confirm an older failure.
+    const pin = this.mainConfirmationHead();
+    const confirming = sha === pin;
+    if (confirming) {
+      if (f?.entry.kind === 'main' && f.entry.headSha === pin && !f.cancelled && !f.entry.mainFailureFiles) return;
+      mustRun = true;
+      focus = undefined;
+    }
+    const i = this.queue.findIndex((e) => e.kind === 'main' && !e.remote
+      && (confirming ? e.headSha === pin : e.headSha !== pin));
     const d = decideMainEnqueue({
       sha, why,
       inFlightMain: f?.entry.kind === 'main' && !f.entry.mainFailureFiles ? { headSha: f.entry.headSha, cancelled: f.cancelled } : remote ? { headSha: remote.headSha, cancelled: false } : null,
@@ -3653,7 +3749,7 @@ export class LocalVerifyService {
       this.queue.splice(i, 1); // a newer head replaces a pending one; a running one is never cancelled
       this.audit({ event: 'main-replaced', oldHead: old.headSha, newHead: sha });
     }
-    this.queue.push({
+    this.queue.splice(confirming ? 0 : this.queue.length, 0, {
       id: crypto.randomBytes(6).toString('hex'), pr: MAIN_VERIFY_PR, headSha: sha, baseSha: sha, baseRefName: 'main',
       firstQueuedAt: this.now(), attempts: 0, errorRetries: 0, starvedRaised: false, priority: MAIN_VERIFY_LIMITS.priority, kind: 'main',
       ...(focus && d.action === 'push' ? { mainFailureFiles: focus } : {}),
@@ -3663,33 +3759,122 @@ export class LocalVerifyService {
     if (carried) this.voidMainCreditReceiptForMustRun(sha);
     if (this.mainBaselineRequired()) this.lastMainBaselineRequestAt = this.now();
     this.audit({ event: focus && d.action === 'push' ? 'main-focus-queued' : 'main-queued', headSha: sha, why: auditWhy });
-    this.pump();
+    if (pump) this.pump();
   }
 
   /** The two-phase in-flight protocol's boot half. */
   async reapOrphan(): Promise<'none' | 'cleared-pidless' | 'gone' | 'reaped' | 'incomplete'> {
-    const rec = this.readInFlight();
+    if (this.reapingSlots || this.flights().length) return 'incomplete';
+    this.reapingSlots = true;
+    try {
+      const primary = await this.reapSlot(0);
+      const blocked = this.blockedBy;
+      const second = await this.reapSlot(1);
+      this.blockedBy = blocked ?? this.blockedBy;
+      if (this.peerRecoveryBlocked || primary === 'incomplete' || second === 'incomplete') return 'incomplete';
+      return primary === 'none' ? second : primary;
+    } finally { this.reapingSlots = false; }
+  }
+
+  private groupGone(pgid: number): boolean {
+    try { return this.seams.isGroupAlive(pgid) === false; }
+    catch (e) {
+      sendToDegradationReporter(this.seams.onDegradation, 'worker process status', 'keep the slot occupied');
+      this.audit({ event: 'peer-group-unreadable', pgid, detail: String(e) });
+      return false;
+    }
+  }
+
+  private sameSlotIntent(rec: InFlightIntent): InFlightIntent | null {
+    const live = this.readInFlight(rec.slotId ?? 0);
+    if (live && live.slotId === rec.slotId && live.attemptToken === rec.attemptToken
+      && live.attemptId === rec.attemptId && live.pid === rec.pid && live.pgid === rec.pgid) return live;
+    this.peerRecoveryBlocked = true;
+    this.audit({ event: 'orphan-intent-mismatch', slotId: rec.slotId, attemptId: rec.attemptId });
+    return null;
+  }
+
+  /** Persist before a hard signal so a crash cannot authorize a second one. */
+  private markObservationOnly(rec: InFlightIntent): boolean {
+    const live = this.sameSlotIntent(rec);
+    if (!live || live.observationOnly) return false;
+    try {
+      this.writeInFlight({ ...live, observationOnly: true });
+      return true;
+    } catch (e) {
+      this.peerRecoveryBlocked = true;
+      sendToDegradationReporter(this.seams.onDegradation, 'recovery intent storage', 'block recovery');
+      this.audit({ event: 'orphan-intent-update-failed', slotId: rec.slotId, attemptId: rec.attemptId, detail: String(e) });
+      return false;
+    }
+  }
+
+  private async slotLeaderMatches(rec: InFlightIntent): Promise<boolean> {
+    if (rec.pid === null || rec.pid !== rec.pgid) return false;
+    const args = await this.seams.readProcessArgs(rec.pid, rec.pgid).catch(() => {
+      sendToDegradationReporter(this.seams.onDegradation, 'worker identity', 'leave the process alone');
+      return null;
+    });
+    // The token is the final argument. Reject substrings, prefixes and other commands.
+    const suffix = [this.cfg.mainEntry, '--input', path.join(this.runsDir, rec.attemptToken + '.input.json'),
+      '--result', path.join(this.runsDir, rec.attemptToken + '.result.json'), '--attempt-token', rec.attemptToken].join(' ');
+    const command = this.cfg.nodePath + ' ' + suffix;
+    return args === command || args === 'nice -n 10 ' + command || args === '/usr/bin/nice -n 10 ' + command;
+  }
+
+  private async reapSlot(slotId: 0 | 1): Promise<'none' | 'cleared-pidless' | 'gone' | 'reaped' | 'incomplete'> {
+    const rec = this.readInFlight(slotId);
     if (!rec) { this.blockedBy = null; return 'none'; }
     if (rec.pid === null || rec.pgid === null) {
+      if (rec.slotId !== undefined) {
+        // The worker may have spawned but crashed before recording its PID.
+        // Leave the intent for operator reconciliation without guessing a process identity.
+        this.blockedBy = rec;
+        this.audit({ event: 'orphan-reap-incomplete', slotId, attemptId: rec.attemptId, reason: 'pid-unconfirmed' });
+        return 'incomplete';
+      }
       // Crash between intent and pid patch (same synchronous turn as the spawn): the
       // spawn result is unknown but no group was recorded to corroborate or kill.
       this.audit({ event: 'orphan-pidless-cleared', pr: rec.pr, headSha: rec.headSha });
-      this.clearInFlight();
+      this.clearInFlight(slotId);
       this.blockedBy = null;
       return 'cleared-pidless';
     }
-    if (!this.seams.isGroupAlive(rec.pgid)) {
+    if (this.groupGone(rec.pgid)) {
       this.audit({ event: 'orphan-gone', pr: rec.pr, headSha: rec.headSha, pgid: rec.pgid });
-      this.clearInFlight();
+      this.clearInFlight(slotId);
       this.blockedBy = null;
       return 'gone';
+    }
+    if (rec.slotId !== undefined) {
+      // An unreadable or reused leader cannot establish ownership. Keep the intent
+      // even across another restart. Future ticks may only observe disappearance.
+      if (!rec.observationOnly) {
+        const matches = await this.slotLeaderMatches(rec);
+        if (this.markObservationOnly(rec) && matches) {
+          try { this.seams.killGroup(rec.pgid, 'SIGKILL'); }
+          catch (e) {
+            sendToDegradationReporter(this.seams.onDegradation, 'stopping an orphan worker', 'retain the recovery check');
+            this.audit({ event: 'orphan-signal-failed', slotId, detail: String(e) });
+          }
+          if (this.groupGone(rec.pgid)) {
+            this.audit({ event: 'orphan-reaped', slotId, attemptId: rec.attemptId, pgid: rec.pgid });
+            this.clearInFlight(slotId);
+            this.blockedBy = null;
+            return 'reaped';
+          }
+        }
+        this.audit({ event: 'orphan-reap-incomplete', slotId, attemptId: rec.attemptId, pgid: rec.pgid, matches });
+      }
+      this.blockedBy = rec;
+      return 'incomplete';
     }
     const args = await this.seams.readProcessArgs(rec.pid).catch(() => null);
     if (args && args.includes(`--attempt-token ${rec.attemptToken}`)) {
       this.seams.killGroup(rec.pgid, 'SIGKILL');
       if (!this.seams.isGroupAlive(rec.pgid)) {
         this.audit({ event: 'orphan-reaped', pr: rec.pr, headSha: rec.headSha, pgid: rec.pgid });
-        this.clearInFlight();
+        this.clearInFlight(slotId);
         this.blockedBy = null;
         return 'reaped';
       }
@@ -3911,6 +4096,8 @@ export class LocalVerifyService {
 
   async request(pr: number, opts: {
     explicit?: boolean; force?: boolean; replay?: boolean; rerunAfterGreen?: boolean;
+    /** Direct admission only. Internal retries can be explicit too, but cannot authorize a rebuild. */
+    admission?: true | string;
     /** Red-main recovery: a repair whose green record was built on an older base is verified again on the current one. */
     staleRepair?: boolean;
     /** Automatic re-offer of a durable waiter (tickWaitingList): bound to the waiter's saved revision. */
@@ -3934,6 +4121,11 @@ export class LocalVerifyService {
     // asked for, so a release admits it. A held change that has closed is dropped instead.
     if (this.operatorHeld(pr)) {
       const stillOpen = await this.seams.isPrOpen(pr).catch(() => null);
+      if (stillOpen !== null) this.notePeerPrState(pr);
+      if (stillOpen === false && this.queue.some(e => e.pr === pr && e.remote)) {
+        this.checkPeerBases();
+        return { ok: false, code: 'pr-closed' };
+      }
       if (stillOpen === false) this.operatorOnClosed(pr);
       else if (this.operatorHeld(pr)) {
         this.noteOperatorWanted(pr, explicit ? 'explicit' : 'watcher');
@@ -3948,9 +4140,21 @@ export class LocalVerifyService {
     const firstObservedAt = this.observeGithubHead(pr, view.headRefOid);
     // A merged or closed PR has nothing to verify (an unknown answer queues it: the pre-start check asks again).
     const open = await this.seams.isPrOpen(pr).catch(() => null);
+    if (open !== null) this.notePeerPrState(pr);
+    const retiring = this.queue.find(e => e.pr === pr && e.remote && this.retiringStack(e));
+    if (retiring) {
+      this.checkPeerBases(retiring.remote);
+      return { ok: false, code: open === false ? 'pr-closed' : 'stack-dependency-held' };
+    }
     if (open === false) {
       for (const marker of this.preflightReplays?.list().filter((r) => r.pr === pr) ?? []) this.preflightReplays?.cancel(marker.key);
       this.audit({ event: 'refused', pr, reason: 'pr-closed' });
+      const reserved = this.queue.find(e => e.pr === pr && e.remote && e.baseRefName === 'main'
+        && !e.kind && !e.stack && !e.remote.trialReceiptExpected && !e.remote.dispatched.stackPin);
+      if (reserved) {
+        this.checkPeerBases();
+        return { ok: false, code: 'pr-closed' };
+      }
       this.waiting.remove(pr, 'closed');
       this.operatorOnClosed(pr);
       // A queued entry for it is no better: drop it now (a run in flight carries on to its own record).
@@ -3982,10 +4186,11 @@ export class LocalVerifyService {
       return { ok: false, code: 'untrusted-head' };
     }
     // Verify against the base branch's current head, never the PR's stale baseRefOid.
+    const baseRead = this.beginBaseRead(view.baseRefName);
     let currentBase: string | null = view.baseRefOid;
     if (this.seams.baseHead) {
       currentBase = await this.seams.baseHead(view.baseRefName).catch(() => null);
-      if (!currentBase) return { ok: false, code: 'pr-unreadable' };
+      if (!currentBase || baseRead.problem()) return { ok: false, code: 'pr-unreadable' };
     }
     if (!isValidSha(view.headRefOid) || !isValidSha(currentBase)) return { ok: false, code: 'pr-invalid-shas' };
     if (waitingRetry && this.waiting.get(pr) !== waitingRetry) return { ok: false, code: 'pr-unreadable' };
@@ -3998,6 +4203,42 @@ export class LocalVerifyService {
     // Stacked start: a provisional green for this exact head is not reused and not re-run;
     // it is promoted by proof or falls back to an ordinary verify on its own.
     if (this.stackProvisional.has(`${pr}:${headSha}`)) return { ok: true, status: 'stacked-pending' };
+    const pendingFallback = this.stackFallbackOwed.get(pr);
+    const savedPin = this.stackDependencies.pins.get(pr);
+    const age = (savedPin?.headSha === headSha ? savedPin.queueAge : undefined)
+      ?? (pendingFallback?.headSha === headSha ? pendingFallback.queueAge : undefined);
+    if (this.stackDependencyBlocks(pr, headSha)) {
+      const active = this.stackIntents.has(`${pr}:${headSha}`);
+      if (active && this.inFlight?.entry.stack && this.inFlight.entry.pr === pr && this.inFlight.entry.headSha === headSha)
+        return { ok: true, status: 'in-flight' };
+      const position = this.queue.findIndex(e => e.pr === pr && e.headSha === headSha && !!e.stack);
+      if (active && position >= 0) return { ok: true, status: 'already-queued', position };
+      const pin = this.stackDependencies.pins.get(pr);
+      // The independent child may return only after the reservation ends. Check before
+      // and after I/O so a concurrent new attempt cannot lose its dependency.
+      const trainBusy = () => pin?.independent && ([...this.stackIntents.values()].some(i => i.pr === pr)
+        || this.inFlight?.entry.pr === pr || this.queue.some(e => e.pr === pr && !!e.stack));
+      const proof = baseRefName === 'main' && this.seams.baseHead && !trainBusy()
+        ? await this.stackDependencies.resolve(pr, headSha, baseSha,
+          (opts.admission === true || opts.admission === headSha) && opts.explicit === true,
+          this.seams, (parent, child) => this.proveIndependent(parent, child)) : 'blocked';
+      if (this.stopped) return { ok: false, code: 'stopping' };
+      if (this.operatorHeld(pr)) return { ok: false, code: 'held' };
+      if (waitingRetry && this.waiting.get(pr) !== waitingRetry) return { ok: false, code: 'pr-unreadable' };
+      if (baseRead.problem()) return { ok: false, code: 'pr-unreadable' };
+      if (trainBusy()) return { ok: false, code: 'stack-dependency-held' };
+      if (pin && proof === 'rebuilt') this.stackDependencies.allowRebuilt(pin, headSha, () => this.persistStackIntents());
+      if (pin && (proof === 'merged' || proof === 'independent') && pin === this.stackDependencies.pins.get(pr)
+        && ![...this.stackIntents.values()].some(i => i.pr === pr)) {
+        this.stackDependencies.pins.delete(pr);
+        if (!this.persistStackIntents()) this.stackDependencies.bind(pin);
+      }
+      if (this.stackDependencyBlocks(pr, headSha)) {
+        this.audit({ event: 'stack-dependency-held', pr, headSha, basePr: pin?.basePr, baseHeadSha: pin?.baseHeadSha });
+        return { ok: false, code: 'stack-dependency-held' };
+      }
+      this.audit({ event: 'stack-dependency-cleared', pr, headSha, proof });
+    }
     const priorConflict = this.mergeConflicts.get(pr);
     if (baseRefName === 'main' && view.baseRefOid === baseSha && view.mergeable === 'CONFLICTING') {
       this.noteMergeConflict(pr, headSha, baseSha);
@@ -4068,7 +4309,7 @@ export class LocalVerifyService {
           e.baseSha = baseSha;
           this.audit({ event: 'base-updated', pr, headSha, oldBase, newBase: baseSha, position: pendingIdx, firstQueuedAt: e.firstQueuedAt });
         }
-        if (!e.stack) e.baseResolvedAt = this.now(); // the base was just read: no pre-start re-read needed for a while
+        if (!e.stack) e.baseResolvedAt = baseRead.at; // the base was just read: no pre-start re-read needed for a while
         e.priority = requestedPriority; // replay never inherits a throughput label
         e.files = prFiles; // the title/body may have been edited to name the failing check: re-read it
         e.text = prText;
@@ -4191,20 +4432,22 @@ export class LocalVerifyService {
     }
     // Admitted: a waiter leaves the list and carries its first refusal onto the entry (a kept place carries its own).
     const waited = this.waiting.get(pr);
-    const firstRefusedAt = keptPlace ? keptPlace.firstRefusedAt : (waited?.firstRefusedAt ?? opts.carry?.firstRefusedAt);
+    const firstRefusedAt = keptPlace ? keptPlace.firstRefusedAt : age ? age.firstRefusedAt : (waited?.firstRefusedAt ?? opts.carry?.firstRefusedAt);
     // Time a change spent held is not waiting time (queue controls: a release carries it here).
-    const carriedPausedMs = keptPlace ? keptPlace.pausedMs : opts.carry?.pausedMs;
+    const carriedPausedMs = keptPlace ? keptPlace.pausedMs : (opts.carry?.pausedMs ?? age?.pausedMs);
     const entry: QueueEntry = {
       id: crypto.randomBytes(6).toString('hex'), pr, headSha, baseSha, baseRefName,
       firstObservedAt,
       ...(!explicit ? { preflightRediscoverable: true } : {}),
-      firstQueuedAt: keptPlace?.firstQueuedAt ?? this.now(), attempts: 0, errorRetries: 0,
-      starvedRaised: keptPlace?.starvedRaised ?? false, priority: requestedPriority, baseResolvedAt: this.now(),
+      firstQueuedAt: keptPlace?.firstQueuedAt ?? age?.firstQueuedAt ?? this.now(), attempts: 0, errorRetries: 0,
+      starvedRaised: keptPlace?.starvedRaised ?? false, priority: requestedPriority, baseResolvedAt: baseRead.at,
       files: prFiles, text: prText,
       ...(carriedPausedMs ? { pausedMs: carriedPausedMs } : {}),
       ...(keptPlace?.resumeFirst ? { resumeFirst: true as const } : {}),
       ...(firstRefusedAt !== undefined ? { firstRefusedAt } : {}),
     };
+    // A discarded prediction must not immediately reserve the same two heads again.
+    if (age?.parentAttemptId) this.trainTried.set(entry, age.parentAttemptId);
     if (keptPlace && keptPlace.index < this.queue.length) this.queue.splice(keptPlace.index, 0, entry);
     else this.queue.push(entry);
     if (waited && !keptPlace) {
@@ -4704,7 +4947,8 @@ export class LocalVerifyService {
     const candidates = this.configuredPeers().filter((p) => p.machineId !== forPeer && !this.smallPeerPolicy(p.machineId) && !t.quarantine[p.machineId] && carrierScale(p) === 1 && !this.optedInWithoutRoom(p));
     for (const peer of client && lease.holds ? candidates : []) {
       const st = await client!.status(peer).catch(() => null);
-      if (!st || st.inFlight || st.slotBusy || st.verifierVersion !== this.cfg.verifierVersion || st.policyHash !== this.policyHash) continue;
+      if (!st || st.inFlight || st.slotBusy || st.verifierVersion !== this.cfg.verifierVersion || st.policyHash !== this.policyHash
+        || this.queue.some(entry => entry.remote?.machineId === peer.machineId)) continue;
       if (!this.peerPinned(peer.machineId, st.signerKeyHash)) continue;
       // Again at the moment of sending: the reading may have moved while an earlier candidate or this status was awaited.
       if (this.optedInWithoutRoom(peer)) continue;
@@ -4807,28 +5051,40 @@ export class LocalVerifyService {
   private loadPeerState(): void {
     try {
       const o = JSON.parse(fs.readFileSync(this.peerStatePath, 'utf-8')) as PeerAttemptState;
+      if ((o.current && (typeof o.current.attemptId !== 'string' || !['running', 'done'].includes(o.current.state)))
+        || (o.second && (o.second.slotId !== 1 || typeof o.second.attemptId !== 'string' || !['running', 'done'].includes(o.second.state)))
+        || (o.current && o.current.slotId !== undefined && o.current.slotId !== 0)
+        || (o.second && o.current?.attemptId === o.second.attemptId)) throw new Error('invalid peer slot ownership');
       this.peerState = {
+        ...(o.second ? { second: o.second } : {}),
         current: o.current && typeof o.current.attemptId === 'string' ? o.current : null,
         results: Array.isArray(o.results) ? o.results.slice(-PEER_RESULTS_KEPT) : [],
         tombstones: o.tombstones && typeof o.tombstones === 'object' ? o.tombstones : {},
       };
       // CMT-2085 D1: a restored scale outside [1, 2] is dropped (reads as 1), never trusted.
-      const cur = this.peerState.current;
-      if (cur && cur.deadlineScale !== undefined && !isValidDeadlineScale(cur.deadlineScale)) delete cur.deadlineScale;
-    } catch {
+      for (const cur of [this.peerState.current, this.peerState.second]) {
+        if (cur && cur.deadlineScale !== undefined && !isValidDeadlineScale(cur.deadlineScale)) delete cur.deadlineScale;
+      }
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') {
+        this.peerRecoveryBlocked = true;
+        this.audit({ event: 'peer-state-unreadable', detail: String(e) });
+        return;
+      }
       this.peerState = { current: null, results: [], tombstones: {} }; // @silent-fallback-ok: no peer state yet (first boot)
     }
     // A run interrupted by the restart is gone (its child was reaped): its id is tombstoned so
     // the coordinator's `unknown` reclaim is final and a delayed peer-run for it is refused.
-    if (this.peerState.current && this.peerState.current.state === 'running') {
-      this.peerState.tombstones[this.peerState.current.attemptId] = this.now();
-      this.audit({ event: 'peer-attempt-interrupted', attemptId: this.peerState.current.attemptId, pr: this.peerState.current.pr });
-      this.peerState.current = null;
+    for (const cur of this.peerRuns()) {
+      this.peerState.tombstones[cur.attemptId] = this.now();
+      this.audit({ event: 'peer-attempt-interrupted', slotId: cur.slotId, attemptId: cur.attemptId, pr: cur.pr });
+      this.peerState[cur.slotId === 1 ? 'second' : 'current'] = null;
     }
-    this.persistPeerState();
+    if (!this.persistPeerState()) this.peerRecoveryBlocked = true;
   }
 
   private persistPeerState(): boolean {
+    if (this.peerRecoveryBlocked) return false;
     const now = this.now();
     for (const [id, at] of Object.entries(this.peerState.tombstones)) {
       if (now - at > PEER_LIMITS.tombstoneMs) delete this.peerState.tombstones[id];
@@ -4845,14 +5101,32 @@ export class LocalVerifyService {
     }
   }
 
+  private pendingCancelKey(attemptId: string, slotId?: 0 | 1): string {
+    // Wire IDs are lowercase hex. These keys cannot collide with retired IDs.
+    return `pending:${slotId ?? 'legacy'}:${attemptId}`;
+  }
+
   /** Peer side: `POST /local-verify/peer-run`. Idempotent per attemptId. */
   async peerRun(req: PeerRunRequest, ctx: { holdsLease: boolean; holderMachineId: string | null }): Promise<PeerRunAnswer> {
     const refuse = (reason: Extract<PeerRunAnswer, { ok: false }>['reason']): PeerRunAnswer => {
       this.audit({ event: 'peer-run-refused', attemptId: req.attemptId, pr: req.pr, reason });
       return { ok: false, reason };
     };
+    const pending = this.pendingCancelKey(req.attemptId, req.slotId);
+    const cancelled = () => this.peerState.tombstones[req.attemptId] !== undefined
+      || this.peerState.tombstones[pending] !== undefined;
+    const slot = req.slotId === 1 ? 'second' : 'current';
+    const binding = req.slotId === undefined ? {} : { slotId: req.slotId };
+    const accepted = { ok: true as const, attemptId: req.attemptId, ...binding };
+    const replay = (): PeerRunAnswer | null => {
+      const prev = [this.peerState.current, this.peerState.second, ...this.peerState.results].find(r => r?.attemptId === req.attemptId);
+      if (!prev) return null;
+      return prev.slotId === req.slotId && (req.slotId === undefined || prev.requestDigest === requestDigest(req))
+        ? accepted : refuse('invalid-request');
+    };
     const trial = this.smallPeerPolicy(this.cfg.machineId);
     const managedSmallPeer = this.managesSmallPeer(trial);
+    if (req.slotId !== undefined && ((req.slotId !== 0 && req.slotId !== 1) || this.cfg.peerSlots !== 2 || managedSmallPeer || req.smallPeerTrial)) return refuse('invalid-request');
     if (managedSmallPeer || req.smallPeerTrial) {
       if (!trial || !req.smallPeerTrial || req.kind || !this.trialPolicyCurrent(trial)
         || JSON.stringify(parseSmallPeerTrialPolicy(req.smallPeerTrial)) !== JSON.stringify(trial)) return refuse('peer-disabled');
@@ -4860,17 +5134,16 @@ export class LocalVerifyService {
     if (!this.peerRoleOn() || this.stopped) return refuse('peer-disabled');
     if (ctx.holdsLease) return refuse('is-lease-holder');
     if (!ctx.holderMachineId || req.coordinatorMachineId !== ctx.holderMachineId) return refuse('not-coordinator');
-    if (this.peerState.tombstones[req.attemptId] !== undefined) return refuse('attempt-cancelled');
-    if (this.peerState.current?.attemptId === req.attemptId || this.peerState.results.some((r) => r.attemptId === req.attemptId)) {
-      return { ok: true, attemptId: req.attemptId };
-    }
+    if (cancelled()) return refuse('attempt-cancelled');
+    const prior = replay();
+    if (prior) return prior;
     // docs/specs/local-verify-peer-drain.md D2: a drained machine refuses before anything else can
     // happen, in particular before the diagnosis preempt (a refused offer never kills a running diagnosis).
     if (this.peerDraining()) { this.noteDrainRefusal('peer-run', req.attemptId); return refuse('peer-busy'); }
     if (this.failedFileDiagnosisPeer?.busy() && !await this.failedFileDiagnosisPeer.preempt('peer-full-verify')) return refuse('peer-busy');
     // The drain is part of busy(), so every later re-check (after the PR read, the preempt and the
     // small-peer headroom wait) refuses a drain written while this offer was awaiting.
-    const busy = () => !!this.inFlight || !!this.starting || this.peerState.current?.state === 'running' || this.seams.foreignSuiteHolders().length > 0 || !!this.blockedBy || this.peerDraining();
+    const busy = () => this.peerSlotBusy(req.slotId) || this.peerDraining();
     if (busy()) return refuse('peer-busy');
     // Short of memory: back-pressure (the coordinator offers the PR again later or elsewhere).
     // Its own heartbeat already says so; this catches a coordinator reading an older report.
@@ -4892,6 +5165,9 @@ export class LocalVerifyService {
       if (!checkEligibility(view, this.logins()).eligible) return refuse('untrusted-head');
       if (view.headRefOid !== req.headSha || view.baseRefName !== req.baseRefName) return refuse('head-moved');
       if (req.stackPin) {
+        const plan = req.stackPin.train;
+        if (plan && (plan.leaseEpoch !== req.leaseEpoch || plan.leaseHolder !== req.coordinatorMachineId
+          || plan.verifierVersion !== req.verifierVersion || plan.policyHash !== req.policyHash)) return refuse('invalid-request');
         // Stacked start, the peer lane: the base PR head and live main must still be the pinned
         // ones before this machine starts (the coordinator checked them at its send too).
         const [baseView, main] = await Promise.all([
@@ -4908,17 +5184,31 @@ export class LocalVerifyService {
     const live = this.leaseState();
     if (this.leaseView && live.holds) return refuse('is-lease-holder');
     if (this.leaseView && (live.holder !== req.coordinatorMachineId || live.epoch !== req.leaseEpoch)) return refuse('not-coordinator');
-    if (this.peerState.tombstones[req.attemptId] !== undefined) return refuse('attempt-cancelled');
-    if (this.peerState.current?.attemptId === req.attemptId) return { ok: true, attemptId: req.attemptId };
+    if (cancelled()) return refuse('attempt-cancelled');
+    const duplicate = replay();
+    if (duplicate) return duplicate;
     // A diagnostic may have been admitted while the PR read was in flight.
     // Reclaim it before this full verify records intent or starts its child (never for a drained machine).
     if (this.peerDraining()) { this.noteDrainRefusal('peer-run', req.attemptId); return refuse('peer-busy'); }
     if (this.failedFileDiagnosisPeer?.busy() && !await this.failedFileDiagnosisPeer.preempt('peer-full-verify')) return refuse('peer-busy');
+    // Sample before the final synchronous lease, replay, drain and capacity checks.
+    // Never discount an unobserved or replaced sibling, even if its slot is the same.
+    const sibling = req.slotId === undefined ? undefined : this.flights()[0];
+    const baseline = sibling && this.slotSamples.get(sibling.entry);
+    const hasLease = !!sibling && baseline?.first && !sibling.cancelled
+      && this.seams.foreignSuiteHolders().some(h => h.pid === sibling.pgid);
+    const sampleStart = performance.now();
+    const available = req.slotId === undefined ? null : await this.seams.peerSlotMemory?.().catch(() => {
+      sendToDegradationReporter(this.seams.onDegradation, 'peer memory', 'treat available memory as unknown');
+      return null;
+    });
     if (!this.peerRoleOn() || this.stopped) return refuse('peer-disabled');
     const leaseAfterPreempt = this.leaseState();
     if (this.leaseView && leaseAfterPreempt.holds) return refuse('is-lease-holder');
     if (this.leaseView && (leaseAfterPreempt.holder !== req.coordinatorMachineId || leaseAfterPreempt.epoch !== req.leaseEpoch)) return refuse('not-coordinator');
-    if (this.peerState.tombstones[req.attemptId] !== undefined) return refuse('attempt-cancelled');
+    if (cancelled()) return refuse('attempt-cancelled');
+    const concurrent = replay();
+    if (concurrent) return concurrent;
     if (this.failedFileDiagnosisPeer?.busy()) return refuse('peer-busy');
     if (busy()) return refuse('peer-busy');
     if (this.notePause()) return refuse('peer-busy');
@@ -4935,7 +5225,7 @@ export class LocalVerifyService {
         const lease = this.leaseState();
         if (busy() || this.notePause() || this.stopped || !this.peerRoleOn() || !this.trialPolicyCurrent(trial)
           || lease.holds || lease.holder !== req.coordinatorMachineId || lease.epoch !== req.leaseEpoch
-          || this.peerState.tombstones[req.attemptId] !== undefined || this.verifierChangedOnDisk()) return refuse('peer-busy');
+          || cancelled() || this.verifierChangedOnDisk()) return refuse('peer-busy');
         if (this.trialRecoveryPending || this.failedFileDiagnosisPeer?.busy()) return refuse('peer-busy');
       } finally { this.trialAdmissionPending = false; }
     }
@@ -4943,8 +5233,9 @@ export class LocalVerifyService {
       id: crypto.randomBytes(6).toString('hex'), pr: req.pr, headSha: req.headSha, baseSha: req.baseSha, baseRefName: req.baseRefName,
       firstQueuedAt: this.now(), attempts: 0, errorRetries: 0, starvedRaised: false, priority: QUEUE_PRIORITY.ordinary,
       ...((req.kind === 'main' || req.kind === 'main-arbitration') ? { kind: 'main' as const } : {}),
+      ...(req.slotId === undefined ? {} : { peerSlotId: req.slotId }),
       peerAttempt: { id: req.attemptId, coordinatorMachineId: req.coordinatorMachineId, leaseEpoch: req.leaseEpoch },
-      ...(req.stackPin ? { stack: { basePr: req.stackPin.basePr, baseHeadSha: req.stackPin.baseHeadSha, observedMainSha: req.stackPin.observedMainSha } } : {}),
+      ...(req.stackPin ? { stack: { basePr: req.stackPin.basePr, baseHeadSha: req.stackPin.baseHeadSha, observedMainSha: req.stackPin.observedMainSha, ...(req.stackPin.train ? { train: req.stackPin.train } : {}) } } : {}),
       ...(req.preflightRediscoverable === true ? { preflightRediscoverable: true } : {}),
       ...(trial ? { smallPeerTrial: trial } : {}),
       ...(req.isolation ? { peerIsolation: req.isolation } : {}),
@@ -4954,36 +5245,50 @@ export class LocalVerifyService {
       // CMT-2085 D1: the parser already refused a scale outside [1, 2] and any scale other than 1 for main kinds.
       ...(isValidDeadlineScale(req.deadlineScale) && req.deadlineScale > 1 ? { peerDeadlineScale: req.deadlineScale } : {}),
     };
+    if (req.slotId !== undefined) {
+      if (available == null || !Number.isSafeInteger(available) || available < 0
+        || performance.now() - sampleStart > 2000) {
+        this.audit({ event: 'peer-slot-memory-unreadable', slotId: req.slotId, attemptId: req.attemptId });
+        return refuse('peer-busy');
+      }
+      const reflected = hasLease && sibling && this.flights().includes(sibling) && !sibling.cancelled
+        && this.seams.foreignSuiteHolders().some(h => h.pid === sibling.pgid);
+      const required = pairMemoryFloor(reflected ? baseline?.bytes : undefined, available);
+      this.audit({ event: 'peer-slot-memory', slotId: req.slotId, attemptId: req.attemptId,
+        available, required, reflected: !!reflected, enough: available >= required });
+      if (available < required) return refuse('peer-busy');
+      this.slotSamples.set(entry, { start: sampleStart, bytes: available, first: !sibling && !this.flights().length });
+    }
     if (trial) {
       try { bindTrial(this.cfg.stateDir, req, this.cfg.machineId); }
       catch (err) { this.audit({event:'small-peer-binding-failed', detail:String(err)}); return refuse('state-unwritable'); }
     }
-    this.peerState.current = { attemptId: req.attemptId, pr: req.pr, headSha: req.headSha, state: 'running', acceptedAt: this.now(), requestDigest: requestDigest(req),
+    this.peerState[slot] = { ...binding, attemptId: req.attemptId, pr: req.pr, headSha: req.headSha, state: 'running', acceptedAt: this.now(), requestDigest: requestDigest(req),
       ...(entry.peerDeadlineScale !== undefined ? { deadlineScale: entry.peerDeadlineScale } : {}) };
     if (!this.persistPeerState()) {
       // Without the durable record a restart could not tombstone this attempt: never start it.
-      this.peerState.current = null;
+      this.peerState[slot] = null;
       return refuse('state-unwritable');
     }
-    this.audit({ event: 'peer-run-accepted', attemptId: req.attemptId, pr: req.pr, headSha: req.headSha, baseSha: req.baseSha, coordinator: req.coordinatorMachineId });
+    this.audit({ event: 'peer-run-accepted', ...binding, attemptId: req.attemptId, pr: req.pr, headSha: req.headSha, baseSha: req.baseSha, coordinator: req.coordinatorMachineId });
     try {
       this.start(entry);
     } catch (e) {
-      if (this.inFlight?.entry === entry) {
+      const active = this.flights().find(f => f.entry === entry);
+      if (active) {
         // The child exists: keep its durable intent and exit handler until it dies.
         // Clearing either here would leave an untracked verifier running.
         this.audit({ event: 'peer-run-setup-failed-after-spawn', attemptId: req.attemptId, pr: req.pr, detail: e instanceof Error ? e.message : String(e) });
-        this.cancelInFlight('peer-run-setup-failed');
-        return { ok: true, attemptId: req.attemptId };
+        this.cancelInFlight('peer-run-setup-failed', {}, active);
+        return accepted;
       }
       // A setup failure before the child exists (runs dir, input file, in-flight intent): the
       // attempt ends now with an error record instead of looking busy until the run bound.
-      try { this.clearInFlight(); } catch { /* @silent-fallback-ok: nothing was written */ }
-      if (this.inFlight?.entry === entry) this.inFlight = null;
+      this.clearInFlight(req.slotId);
       this.audit({ event: 'peer-run-setup-failed', attemptId: req.attemptId, pr: req.pr, detail: e instanceof Error ? e.message : String(e) });
       this.finishPeerAttempt({ entry, cancelled: false }, { kind: 'crash' });
     }
-    return { ok: true, attemptId: req.attemptId };
+    return accepted;
   }
 
   /**
@@ -5009,7 +5314,7 @@ export class LocalVerifyService {
 
   // ── Peer drain (docs/specs/local-verify-peer-drain.md) ──
   /** The current drain episode, kept in memory only (never written back into the drain record). */
-  private drainEpisode: { setAt: string | null; refused: number; heldAttempt: string | null; auditedKinds: Set<string> } | null = null;
+  private drainEpisode: { setAt: string | null; refused: number; heldAttempts: string[]; auditedKinds: Set<string> } | null = null;
   /** The lapse already audited for this record (one `peer-drain-lapsed` line per record). */
   private drainLapseAudited: string | null = null;
 
@@ -5024,7 +5329,7 @@ export class LocalVerifyService {
     if (read.view && (!this.drainEpisode || this.drainEpisode.setAt !== read.view.setAt)) {
       // A drain set again over an existing one (to extend it) closes the old episode with its counters first.
       if (this.drainEpisode) this.endDrainEpisode('replaced');
-      this.drainEpisode = { setAt: read.view.setAt, refused: 0, heldAttempt: this.peerState.current?.state === 'running' ? this.peerState.current.attemptId : null, auditedKinds: new Set() };
+      this.drainEpisode = { setAt: read.view.setAt, refused: 0, heldAttempts: this.peerRuns().map(r => r.attemptId), auditedKinds: new Set() };
     }
     return read.view;
   }
@@ -5045,7 +5350,7 @@ export class LocalVerifyService {
   /** How the run held when the drain began ended up: finished, cancelled, still running, or none. */
   private heldRunOutcome(attemptId: string | null): 'none' | 'finished' | 'cancelled' | 'running' {
     if (!attemptId) return 'none';
-    if (this.peerState.current?.attemptId === attemptId && this.peerState.current.state === 'running') return 'running';
+    if (this.peerRuns().some(r => r.attemptId === attemptId)) return 'running';
     if (this.peerState.tombstones[attemptId] !== undefined) return 'cancelled';
     if (this.peerState.results.some((r) => r.attemptId === attemptId)) return 'finished';
     return 'none';
@@ -5056,7 +5361,8 @@ export class LocalVerifyService {
     if (!ep) return;
     this.drainEpisode = null;
     const durationMs = ep.setAt ? Math.max(0, this.now() - Date.parse(ep.setAt)) : null;
-    this.audit({ event: 'peer-drain-ended', how, durationMs, refusedWhileDraining: ep.refused, heldRunOutcome: this.heldRunOutcome(ep.heldAttempt) });
+    this.audit({ event: 'peer-drain-ended', how, durationMs, refusedWhileDraining: ep.refused, heldRunOutcome: this.heldRunOutcome(ep.heldAttempts[0] ?? null),
+      heldRuns: ep.heldAttempts.map(attemptId => ({ attemptId, outcome: this.heldRunOutcome(attemptId) })) });
   }
 
   /** The state directory the drain record lives under (the route writes it; the service reads it). */
@@ -5072,10 +5378,11 @@ export class LocalVerifyService {
    * else that is using the machine. The window is open when `draining` is set, `holdsRun` is null and
    * `localBusy` is false (docs/specs/local-verify-peer-drain.md D3).
    */
-  peerDrainStatus(): { draining: PeerDrainView | null; holdsRun: { attemptId: string; pr: number } | null; localBusy: boolean; busyReasons: string[]; isLeaseHolder: boolean; episode: { refusedWhileDraining: number } | null } {
-    const cur = this.peerState.current;
+  peerDrainStatus(): { slots?: PeerStatus['slots']; draining: PeerDrainView | null; holdsRun: { attemptId: string; pr: number } | null; localBusy: boolean; busyReasons: string[]; isLeaseHolder: boolean; episode: { refusedWhileDraining: number } | null } {
+    const cur = this.peerRuns()[0];
     const reasons: string[] = [];
-    if (this.inFlight) reasons.push('local-suite-run');
+    if (this.peerRecoveryBlocked || this.blockedBy) reasons.push('recovery');
+    if (this.flights().length) reasons.push('local-suite-run');
     if (this.starting) reasons.push('starting-run');
     if (this.seams.foreignSuiteHolders().length > 0) reasons.push('foreign-suite-holder');
     if (this.notePause()) reasons.push('restart-pause');
@@ -5084,6 +5391,7 @@ export class LocalVerifyService {
     const lease = this.leaseState();
     return {
       draining,
+      ...this.slotSnapshot(draining !== null),
       holdsRun: cur && cur.state === 'running' ? { attemptId: cur.attemptId, pr: cur.pr } : null,
       localBusy: reasons.length > 0,
       busyReasons: reasons,
@@ -5092,9 +5400,26 @@ export class LocalVerifyService {
     };
   }
 
+  private slotSnapshot(draining: boolean): Pick<PeerStatus, 'slots'> {
+    if (this.cfg.peerSlots !== 2 || this.managesSmallPeer(this.smallPeerPolicy(this.cfg.machineId))) return {};
+    const paused = draining || this.stopped || this.notePause() || !this.peerRoleOn() || (!!this.leaseView && this.leaseState().holds);
+    return { slots: ([0, 1] as const).map(slotId => {
+      const r = this.peerState[slotId === 1 ? 'second' : 'current'];
+      const f = slotId === 1 ? this.secondFlight : this.inFlight;
+      return {
+        slotId, busy: paused || this.peerSlotBusy(slotId),
+        // A sibling can consume spare capacity after this attempt has exited.
+        ...(!f && r?.state !== 'running' && !this.peerRecoveryBlocked && !this.blockedBy
+          && !this.reapingSlots && !this.restoring && !this.starting ? { vacant: true as const } : {}),
+        inFlight: r?.state === 'running' ? { attemptId: r.attemptId, pr: r.pr } : null,
+        ...(draining || f?.cancelled ? { draining: true as const } : {}),
+      };
+    }) };
+  }
+
   /** Peer side: `GET /local-verify/peer-status`. */
   peerStatus(): PeerStatus & { enabled: boolean } {
-    const cur = this.peerState.current;
+    const cur = this.peerRuns()[0];
     // One read of the drain record per status, so slotBusy and the draining field always agree.
     const drain = this.peerDrainView();
     const trial = this.smallPeerPolicy(this.cfg.machineId);
@@ -5104,7 +5429,8 @@ export class LocalVerifyService {
       inFlight: cur && cur.state === 'running' ? { attemptId: cur.attemptId, pr: cur.pr } : null,
       verifierVersion: this.cfg.verifierVersion,
       policyHash: this.policyHash,
-      slotBusy: !!this.inFlight || !!this.starting || this.seams.foreignSuiteHolders().length > 0 || this.notePause() || drain !== null,
+      slotBusy: this.peerSlotBusy() || this.notePause() || drain !== null,
+      ...this.slotSnapshot(drain !== null),
       ...(drain ? { draining: drain } : {}),
       ...(this.peerSignerKeyHash() ? { signerKeyHash: this.peerSignerKeyHash()! } : {}),
       // Borrowed helpers: this machine's helper events, its helpers and whether it wants the baseline results (absent with no helper).
@@ -5200,16 +5526,17 @@ export class LocalVerifyService {
   }
 
   /** Peer side: `GET /local-verify/peer-result`. */
-  peerResult(attemptId: string): PeerResult {
-    const cur = this.peerState.current;
-    if (cur && cur.attemptId === attemptId) {
-      if (cur.state === 'done' && cur.record) return this.signedPeerAnswer(cur.record, cur.run, cur.requestDigest);
+  peerResult(attemptId: string, slotId?: 0 | 1): PeerResult {
+    const cur = this.peerState[slotId === 1 ? 'second' : 'current'];
+    if (cur && cur.attemptId === attemptId && cur.slotId === slotId && this.peerState.tombstones[attemptId] === undefined) {
+      if (cur.state === 'done' && cur.record) return this.signedPeerAnswer(cur.record, cur.run, cur.requestDigest, slotId);
       // docs/specs/local-verify-peer-works-through-restart.md E: with the setting on, a running answer
       // carries the run's progress (null when unreadable) so the coordinator can tell hung from slow.
-      return this.peerWorksThroughRestartOn() ? { state: 'running', progress: this.peerProgress(cur.attemptId) } : { state: 'running' };
+      return { state: 'running', ...(slotId === undefined ? {} : { slotId }),
+        ...(this.peerWorksThroughRestartOn() ? { progress: this.peerProgress(cur.attemptId) } : {}) };
     }
     const done = this.peerState.results.find((r) => r.attemptId === attemptId);
-    return done ? this.signedPeerAnswer(done.record, done.run, done.requestDigest) : { state: 'unknown' };
+    return done && done.slotId === slotId ? this.signedPeerAnswer(done.record, done.run, done.requestDigest, slotId) : { state: 'unknown' };
   }
 
   /**
@@ -5217,11 +5544,11 @@ export class LocalVerifyService {
    * (SEC-113 D1). With no signer or no stored request digest the answer goes out unsigned, and the
    * coordinator refuses it (`unsigned`) and runs the verify itself.
    */
-  private signedPeerAnswer(record: LocalVerifyRecord, run: PeerMainRun | undefined, digest: string | undefined): PeerResult {
-    const body = { record, ...(run ? { run } : {}) };
+  private signedPeerAnswer(record: LocalVerifyRecord, run: PeerMainRun | undefined, digest: string | undefined, slotId?: 0 | 1): PeerResult {
+    const body = { record, ...(slotId === undefined ? {} : { slotId }), ...(run ? { run } : {}) };
     if (!this.peerSigner || !digest) return { state: 'done', ...body };
     try {
-      return { state: 'done', ...body, requestDigest: digest, sig: signPeerResult(this.peerSigner, { record, run, requestDigest: digest }) };
+      return { state: 'done', ...body, requestDigest: digest, sig: signPeerResult(this.peerSigner, { ...body, requestDigest: digest }) };
     } catch (e) {
       this.audit({ event: 'peer-result-sign-failed', detail: e instanceof Error ? e.message : String(e) });
       return { state: 'done', ...body }; // @silent-fallback-ok — audited above; an unsigned answer is refused by the coordinator, which then runs the verify itself
@@ -5229,13 +5556,22 @@ export class LocalVerifyService {
   }
 
   /** Peer side: `POST /local-verify/peer-cancel`. Tombstones the id; cancels it if it is running. */
-  peerCancel(attemptId: string): { cancelled: boolean } {
-    this.peerState.tombstones[attemptId] = this.now();
-    const running = this.inFlight && this.inFlight.entry.peerAttempt?.id === attemptId;
-    if (running) this.cancelInFlight('peer-cancel');
-    if (this.peerState.current?.attemptId === attemptId && this.peerState.current.state === 'running') this.peerState.current = null;
-    this.persistPeerState();
-    this.audit({ event: 'peer-attempt-cancelled', attemptId, wasRunning: !!running });
+  peerCancel(attemptId: string, slotId?: 0 | 1): { cancelled: boolean } {
+    const owner = [this.peerState.current, this.peerState.second, ...this.peerState.results].find(r => r?.attemptId === attemptId);
+    if (owner && owner.slotId !== slotId) return { cancelled: false };
+    const f = this.flights().find(x => x.entry.peerAttempt?.id === attemptId);
+    if (f && f.entry.peerSlotId !== slotId) return { cancelled: false };
+    // A cancellation can overtake dispatch or arrive during the PR read. Without
+    // a known owner it cannot retire that ID for any other slot or legacy work.
+    const key = owner || f ? attemptId : this.pendingCancelKey(attemptId, slotId);
+    this.peerState.tombstones[key] = this.now();
+    const running = !!f;
+    if (slotId === undefined && this.peerState.current?.attemptId === attemptId && this.peerState.current.state === 'running') {
+      this.peerState.current = null;
+    }
+    if (!this.persistPeerState()) this.peerRecoveryBlocked = true;
+    if (f) this.cancelInFlight('peer-cancel', {}, f);
+    this.audit({ event: 'peer-attempt-cancelled', attemptId, slotId, pending: !owner && !f, wasRunning: running });
     return { cancelled: !!running };
   }
 
@@ -5245,8 +5581,12 @@ export class LocalVerifyService {
    * lease holder (peer attempts are never promoted into a coordinator's own authority).
    */
   private checkPeerAttempt(): void {
-    const cur = this.peerState.current;
-    if (!cur || cur.state !== 'running') { this.peerProgressTrack = null; return; }
+    for (const cur of this.peerRuns()) {
+      if (this.peerState.tombstones[cur.attemptId] === undefined) this.checkRunningPeer(cur);
+    }
+  }
+
+  private checkRunningPeer(cur: NonNullable<PeerAttemptState['current']>): void {
     const lease = this.leaseState();
     const age = this.now() - cur.acceptedAt;
     // docs/specs/local-verify-peer-works-through-restart.md E: with the setting on, progress is read every
@@ -5255,7 +5595,7 @@ export class LocalVerifyService {
     const progress = on ? this.peerProgress(cur.attemptId) : null;
     const ends = () => {
       if (!on) return true;
-      const childGone = this.inFlight?.entry.peerAttempt?.id !== cur.attemptId && this.starting?.peerAttempt?.id !== cur.attemptId;
+      const childGone = !this.flights().some(f => f.entry.peerAttempt?.id === cur.attemptId) && this.starting?.peerAttempt?.id !== cur.attemptId;
       const j = judgePeerAttempt({ ageMs: age, progress, startedAt: cur.acceptedAt, now: this.now(), childGone, laneDeadlines: LOCAL_VERIFY_DEADLINES.lanes });
       if (this.judgedVerdicts.get(cur.attemptId) !== j.verdict) this.audit({ event: 'peer-attempt-judged', side: 'peer', attemptId: cur.attemptId, verdict: j.verdict, finishedFiles: j.finishedFiles, lastFinishedAgoMs: j.lastFinishedAgoMs, stallMs: j.stallMs, ...(childGone ? { childGone: true } : {}) });
       this.judgedVerdicts.set(cur.attemptId, j.verdict);
@@ -5267,7 +5607,7 @@ export class LocalVerifyService {
         : this.leaseView && lease.holds ? 'became-lease-holder' : null;
     if (!why) return;
     this.audit({ event: 'peer-attempt-self-cancelled', attemptId: cur.attemptId, pr: cur.pr, reason: why });
-    this.peerCancel(cur.attemptId);
+    this.peerCancel(cur.attemptId, cur.slotId);
   }
 
   /**
@@ -5276,12 +5616,13 @@ export class LocalVerifyService {
    * machine and this run's measured slowdown. null when the run child is not running or nothing is readable.
    */
   private peerProgress(attemptId: string): PeerProgress | null {
-    const f = this.inFlight;
-    if (!f || f.cancelled || f.entry.peerAttempt?.id !== attemptId) return null;
-    const p = verifyPaths(this.cfg.agentHome, f.entry.headSha);
-    let t = this.peerProgressTrack;
+    const f = this.flights().find(x => x.entry.peerAttempt?.id === attemptId);
+    if (!f || f.cancelled) return null;
+    const p = verifyPaths(this.cfg.agentHome, f.entry.headSha, f.entry.peerSlotId === undefined ? undefined : { attemptId });
+    let t = this.peerProgressTracks.get(attemptId);
     if (!t || t.attemptId !== attemptId) {
-      t = this.peerProgressTrack = { attemptId, finishedFiles: 0, lastFinishedAt: null, seen: new Map(), ratios: [], durations: this.readFileDurations(p.durationsPath) };
+      t = { attemptId, finishedFiles: 0, lastFinishedAt: null, seen: new Map(), ratios: [], durations: this.readFileDurations(p.durationsPath) };
+      this.peerProgressTracks.set(attemptId, t);
     }
     let names: string[];
     try { names = fs.readdirSync(p.reportsDir).filter((n) => n.endsWith('.progress.json')).sort().slice(0, 20); } catch { return null; } // @silent-fallback-ok: no reports yet reads as unmeasurable
@@ -5332,10 +5673,12 @@ export class LocalVerifyService {
   /** Peer side: a peer run ended. Its record is kept for the coordinator, never put in this machine's index. */
   private finishPeerAttempt(f: Pick<InFlight, 'entry' | 'cancelled' | 'runInput'> & { token?: string }, result: VerifyRunResult | null | { kind: 'crash' | 'invalid' } | unknown): void {
     const id = f.entry.peerAttempt!.id;
-    const cur = this.peerState.current;
+    const slot = f.entry.peerSlotId === 1 ? 'second' : 'current';
+    const cur = this.peerState[slot];
+    this.peerProgressTracks.delete(id);
     if (f.cancelled || this.peerState.tombstones[id] !== undefined || !cur || cur.attemptId !== id) {
       this.peerState.tombstones[id] = this.peerState.tombstones[id] ?? this.now();
-      if (cur && cur.attemptId === id) this.peerState.current = null;
+      if (cur && cur.attemptId === id) this.peerState[slot] = null;
       this.persistPeerState();
       this.audit({ event: 'peer-attempt-dropped', attemptId: id, pr: f.entry.pr });
       return;
@@ -5375,15 +5718,21 @@ export class LocalVerifyService {
     if (mainRun) cur.run = mainRun;
     // Per-file counts are about 1 MB: only the newest finished attempt keeps them (a late poll of an older one gets the record without them).
     const older = this.peerState.results.filter((x) => x.attemptId !== id).map((x) => {
-      if (!x.run?.fileCounts) return x;
+      if (!x.run?.fileCounts || x.slotId !== cur.slotId) return x;
       const { fileCounts: _dropped, ...rest } = x.run;
       void _dropped;
       const { run: _run, ...without } = x;
       void _run;
       return rest.reasons.length > 0 || rest.failures.length > 0 ? { ...x, run: rest } : without;
     });
-    this.peerState.results = [...older, { attemptId: id, record, ...(mainRun ? { run: mainRun } : {}), ...(cur.requestDigest ? { requestDigest: cur.requestDigest } : {}) }].slice(-PEER_RESULTS_KEPT);
+    this.peerState.results = [...older, { ...(cur.slotId === undefined ? {} : { slotId: cur.slotId }), attemptId: id, record, ...(mainRun ? { run: mainRun } : {}), ...(cur.requestDigest ? { requestDigest: cur.requestDigest } : {}) }].slice(-PEER_RESULTS_KEPT);
     if (this.persistPeerState()) this.noteNamedFlakes(record);
+    else if (cur.slotId !== undefined) {
+      this.peerRecoveryBlocked = true;
+      this.peerState[slot] = null;
+      this.peerState.results = this.peerState.results.filter(x => x.attemptId !== id);
+      return;
+    }
     this.audit({ event: 'peer-attempt-done', attemptId: id, pr: record.pr, outcome: record.outcome });
     // Why it went red, in THIS machine's audit log. The coordinator imports only the record, so
     // until now a peer failure named no file on either machine: "unit 65,816 passed / 0 failed,
@@ -5395,6 +5744,137 @@ export class LocalVerifyService {
   }
 
   /** Coordinator: after any pump, try to hand one more entry to an idle peer (never blocks the pump). */
+  private trainSetting() {
+    try { return trainPolicy(this.routineMainDispatchSetting?.()); }
+    catch { return null; } // @silent-fallback-ok: unreadable opt-in keeps normal placement
+  }
+
+  private deferToTrainPeer(entry: QueueEntry, now: number): boolean {
+    if (!ordinaryTrainEntry(entry) || !this.health.isHealthy() || !this.peerClient) return false;
+    const target = this.trainSetting()?.machineId;
+    if (!target || !this.leaseState().holds) return false;
+    const peer = this.configuredPeers().find(p => p.machineId === target);
+    const h = this.peerHealth.get(target);
+    if (!peer || !trainPeerReady(h, now, this.cfg.verifierVersion, this.policyHash)
+      || !this.peerPinned(target, h?.status?.signerKeyHash) || this.smallPeerPolicy(target)
+      || this.plannedGapHolds(entry, target)) return false;
+    const busy = this.queue.some(q => q.remote?.machineId === target && q.remote.state === 'accepted');
+    // A busy host must actually be carrying our work. An unrelated load, fence
+    // or missed heartbeat must never reserve the coordinator indefinitely.
+    if (!busy && h?.status?.inFlight) return false;
+    if (!busy && this.peerFitFn) {
+      try { if (!this.peerFitFn(target, peer).eligible) return false; }
+      catch { return false; } // @silent-fallback-ok: keep local eligibility on unknown fit
+    }
+    if (this.preflightReplays?.get(replayKey({ repo: this.cfg.repo, ...entry, policyHash: this.policyHash }))) return false;
+    return true;
+  }
+
+  private trainPlanning: QueueEntry | null = null;
+  private readonly trainTried = new WeakMap<QueueEntry, string>();
+
+  private trainLeaseMatches(plan: TrainPlan): boolean {
+    const l = this.leaseState();
+    return l.holds && l.epoch === plan.leaseEpoch && l.holder === plan.leaseHolder
+      && this.cfg.verifierVersion === plan.verifierVersion && this.policyHash === plan.policyHash;
+  }
+
+  /** Convert only waiting entries. Never rewrite either published head or steal
+   * an attempt. A failed plan leaves both queue order and ordinary admission intact. */
+  private async proveIndependent(parent: string, child: string): Promise<boolean> {
+    return this.seams.proveIndependent ? this.seams.proveIndependent(parent, child).catch(() => {
+      sendToDegradationReporter(this.seams.onDegradation, 'parent independence', 'retain the parent requirement');
+      return false;
+    })
+      : await this.ancestry(parent, child) === false;
+  }
+
+  private planFollowingEntry(): void {
+    const option = this.trainSetting();
+    const predict = this.seams.predictTrain;
+    if (!option?.predict || !predict || this.repairingBase.size || this.trainPlanning || this.stopped || this.restoring
+      || !this.health.isHealthy() || this.mergeHold || this.verifierHold || this.blockedBy
+      || this.stackIntents.size || this.stackDependencies.readOnly || this.notePause()) return;
+    const a = this.queue.find(e => e.remote?.machineId === option.machineId && e.remote.state === 'accepted'
+      && !e.stack && e.kind !== 'main' && e.baseRefName === 'main');
+    const lease = this.leaseState();
+    if (!a?.remote || a.baseSha !== this.mainObs.head || !lease.holds || lease.epoch === null
+      || lease.holder !== this.cfg.machineId || !lease.holder) return;
+    const attempt = a.remote.attemptId;
+    const now = this.now();
+    const b = this.orderQueue(this.queue, now).find(e => ordinaryTrainEntry(e) && e.pr !== a.pr
+      && e !== this.starting && e !== this.dispatching && e.headSha !== a.headSha && !this.operatorHeld(e.pr)
+      && !this.stackDependencyBlocks(e.pr, e.headSha) && !this.stackDependencies.pins.has(e.pr) && !this.stackFallbackOwed.has(e.pr)
+      && !(e.notBefore && e.notBefore > now) && this.trainTried.get(e) !== attempt
+      && !this.preflightReplays?.get(replayKey({ repo: this.cfg.repo, ...e, policyHash: this.policyHash })));
+    if (!b) return;
+    const snapshot: TrainSnapshot = { mainSha: a.baseSha, leaseEpoch: lease.epoch, leaseHolder: lease.holder,
+      policyHash: this.policyHash, verifierVersion: this.cfg.verifierVersion,
+      cars: [a,b].map(({pr,headSha}) => ({pr,headSha})) };
+    this.trainPlanning = b;
+    this.trainTried.set(b, attempt);
+    const current = () => {
+      const live = this.leaseState();
+      const policy = this.trainSetting();
+      return !this.stopped && !this.restoring && !this.repairingBase.size && !this.verifierHold && !this.mergeHold && !this.blockedBy
+        && this.health.isHealthy() && !this.notePause() && policy?.predict === true && policy.machineId === option.machineId
+        && this.now() - now < STACK_PIN_CHECK_FRESH_MS && this.now() >= now
+        && live.holds && live.epoch === snapshot.leaseEpoch && live.holder === snapshot.leaseHolder
+        && this.mainObs.head === snapshot.mainSha && a.baseSha === snapshot.mainSha
+        && this.queue.includes(a) && a.remote?.attemptId === attempt && a.remote.state === 'accepted'
+        && a.headSha === snapshot.cars[0].headSha && !this.operatorHeld(a.pr)
+        && this.queue.includes(b) && ordinaryTrainEntry(b) && b !== this.dispatching && b !== this.starting
+        && b.headSha === snapshot.cars[1].headSha && !this.operatorHeld(b.pr)
+        && !this.stackDependencyBlocks(b.pr,b.headSha) && !this.stackDependencies.pins.has(b.pr)
+        && !this.stackIntents.size && !this.stackFallbackOwed.has(b.pr);
+    };
+    const plan = async () => {
+      // Production prediction proves independence inside the same complete scratch clone.
+      if (await this.ancestry(a.headSha, b.headSha) === true || !current()) return;
+      const result = await predict(snapshot, current);
+      if (!result || !current() || !validPair(result,a.pr,a.headSha,b.pr,b.headSha,snapshot.mainSha)
+        || !this.trainLeaseMatches(result)) return;
+      const [main, parent, child, parentOpen, childOpen] = await Promise.all([
+        this.seams.baseHead?.('main'), this.readCoordinatorPr(a.pr), this.readCoordinatorPr(b.pr),
+        this.seams.isPrOpen(a.pr), this.seams.isPrOpen(b.pr),
+      ]);
+      if (!current() || main !== snapshot.mainSha || !parentOpen || !childOpen
+        || parent?.headRefOid !== a.headSha || child?.headRefOid !== b.headSha
+        || parent.baseRefName !== 'main' || child.baseRefName !== 'main'
+        || !checkEligibility(parent, this.logins()).eligible || !checkEligibility(child, this.logins()).eligible) return;
+      const stack: QueueStack = { parentAttemptId: attempt, basePr: a.pr, baseHeadSha: a.headSha, observedMainSha: snapshot.mainSha, train: result };
+      const intent: StackIntent = { ...stack, pr: b.pr, headSha: b.headSha, at: this.now() };
+      const key = b.pr + ':' + b.headSha;
+      this.stackIntents.set(key, intent);
+      this.stackDependencies.bind(intent, b);
+      if (!this.persistStackIntents()) {
+        this.stackIntents.delete(key);
+        this.stackDependencies.pins.delete(b.pr);
+        return;
+      }
+      b.stack = stack;
+      b.baseSha = a.headSha;
+      b.baseResolvedAt = 0;
+      this.parallelStackAttempts.set(b, attempt);
+      this.persistQueue();
+      this.audit({ event: 'train-reserved', pr: b.pr, headSha: b.headSha, basePr: a.pr,
+        observedMainSha: main, tree: result.prefix[1].tree });
+    };
+    void plan().catch(() => {
+      this.audit({ event: 'train-plan-refused', pr: b.pr, basePr: a.pr });
+    }).finally(() => {
+      this.trainPlanning = null;
+      if (!this.stopped) this.pump();
+    });
+  }
+
+  private isTrainPair(child: QueueEntry, base: QueueEntry): boolean {
+    const plan = child.stack?.train;
+    return !!plan && !!base.remote && base.remote.state === 'accepted'
+      && this.trainLeaseMatches(plan) && this.parallelStackMatches(child, base, base.remote.attemptId)
+      && validPair(plan, base.pr, base.headSha, child.pr, child.headSha, base.baseSha);
+  }
+
   private scheduleDispatch(): void {
     if (this.dispatchScheduled || this.cfg.peerOnly || !this.peerClient) return;
     this.dispatchScheduled = true;
@@ -5429,11 +5909,19 @@ export class LocalVerifyService {
 
   private parallelChangeAllowed(entry: QueueEntry, placement: 'local' | 'peer', peer?: string): boolean {
     if (entry.kind === 'main') return true;
+    if (entry.stack?.train && !this.trainLeaseMatches(entry.stack.train)) return false;
     const policy = this.readRoutineMainDispatch();
-    if (!policy) return true;
-
     const remote = this.queue.filter((item) => item.kind !== 'main' && item.remote);
+    const train = this.trainSetting();
+    // Even with ordinary parallelism enabled, only the exact dependent can
+    // take the second change slot on the nominated machine.
+    if (placement === 'peer' && train?.predict && peer === train.machineId
+      && remote.some(r => r.remote?.machineId === peer))
+      return remote.length === 1 && this.isTrainPair(entry,remote[0]) && !this.starting
+        && (!this.inFlight || this.inFlight.entry.kind === 'main');
+    if (!policy) return true;
     if (placement === 'peer') {
+      if (remote.length === 1 && this.isTrainPair(entry, remote[0]) && !this.starting && (!this.inFlight || this.inFlight.entry.kind === 'main')) return true;
       if (remote.length || (this.starting && this.starting.kind !== 'main')) return false;
       if (!this.inFlight || this.inFlight.entry.kind === 'main') return true;
       return !this.starting && policy.allowPeerStackOnLocal && !!peer && policy.preferredPeerMachineId === peer
@@ -5455,7 +5943,8 @@ export class LocalVerifyService {
   }
 
   private dispatchable(e: QueueEntry, heldPrs: Set<number>, peer?: string): boolean {
-    if (!this.parallelChangeAllowed(e, 'peer', peer)) return false;
+    if (!e.stack && e.kind !== 'main' && this.stackDependencyBlocks(e.pr, e.headSha)) return false;
+    if (this.repairingBase.size || this.retiringStack(e) || e === this.trainPlanning || !this.parallelChangeAllowed(e, 'peer', peer)) return false;
     if (this.manualMergeDefersMain(e)) return false;
     if (e.kind === 'main' && e.headSha === this.mainParentCreditPendingHead) return false;
     if (e.kind !== 'main' && this.mergeConflictCheckHead !== null) return false;
@@ -5528,10 +6017,11 @@ export class LocalVerifyService {
         const h = this.peerHealth.get(peer.machineId) ?? { consecutiveFailures: 0, openUntil: null, status: null, statusAt: 0 };
         this.peerHealth.set(peer.machineId, h);
         if (!peerHealthy(h, now)) continue;
-        if (this.queue.some((e) => e.remote?.machineId === peer.machineId)) continue; // one outstanding attempt per peer
+        if (peer.slots !== 2 && this.queue.some(e => e.remote?.machineId === peer.machineId)) continue;
+        if (this.trust().arbitration?.peer === peer.machineId) continue;
         // `statusReadWhileBusy`: a status read for the lead view while our attempt ran there never stands
         // in for the read that offers this peer work, so the dispatch reads exactly as it did before.
-        if (now - h.statusAt >= PEER_LIMITS.statusMs || !h.status || h.statusReadWhileBusy) {
+        if (peer.slots === 2 || now - h.statusAt >= PEER_LIMITS.statusMs || !h.status || h.statusReadWhileBusy) {
           const st = await client.status(peer).catch(() => null);
           h.statusAt = this.now();
           h.status = st;
@@ -5546,7 +6036,10 @@ export class LocalVerifyService {
         if (trial && JSON.stringify(parseSmallPeerTrialPolicy(st?.smallPeerTrial)) !== JSON.stringify(trial)) continue;
         if (st?.enabled === false) continue; // fenced: never offered work, never a skew row (the Line Steward names the fence)
         this.notePeerSkew(peer.machineId, h);
-        if (!st || st.inFlight || st.slotBusy || st.verifierVersion !== this.cfg.verifierVersion || st.policyHash !== this.policyHash) continue;
+        if (!st || st.verifierVersion !== this.cfg.verifierVersion || st.policyHash !== this.policyHash) continue;
+        const slot = availablePeerSlot(peer, st, this.queue);
+        if (slot === null || (slot !== 'legacy' && (!!trial || !this.peerFitFn))) continue;
+        const binding = slot === 'legacy' ? {} : { slotId: slot };
         if (!this.peerPinned(peer.machineId, st.signerKeyHash)) continue; // SEC-113 D1: never burn a run whose answer could not be verified
         // CMT-2085 D1 (early check): a scaled peer is offered nothing while the restart pause is on.
         if (restartPause && carrierScale(peer) > 1) continue;
@@ -5624,6 +6117,7 @@ export class LocalVerifyService {
         // Today's base first: the same conditional refresh a local start uses.
         } else if (entry.kind !== 'main' && decideBaseRefresh(entry, { now: this.now(), mainMovedAt: this.mainMovedAt })) {
           this.dispatching = entry;
+          const acceptBase = this.beginBaseRefresh(entry);
           const [fresh, open] = await Promise.all([
             this.seams.baseHead ? this.seams.baseHead(entry.baseRefName).catch(() => null) : Promise.resolve(null),
             this.seams.isPrOpen(entry.pr).catch(() => null),
@@ -5638,14 +6132,10 @@ export class LocalVerifyService {
             this.reconcileSuitePriority();
             continue;
           }
-          if (this.seams.baseHead) {
-            if (fresh && isValidSha(fresh)) {
-              if (fresh !== entry.baseSha) { this.audit({ event: 'base-refreshed', pr: entry.pr, headSha: entry.headSha, oldBase: entry.baseSha, newBase: fresh }); entry.baseSha = fresh; }
-            } else {
-              this.audit({ event: 'base-refresh-failed', pr: entry.pr, headSha: entry.headSha, baseSha: entry.baseSha });
-            }
+          if (!acceptBase(fresh)) {
+            this.reconcileSuitePriority();
+            continue;
           }
-          entry.baseResolvedAt = this.now();
         }
         // Re-check after the await: still queued, unreserved, unheld, dispatchable; peer still free; lease still ours.
         const lease2 = this.leaseState();
@@ -5663,7 +6153,9 @@ export class LocalVerifyService {
         if (pausedNow && carrierScale(peer) > 1) continue;
         if (!pauseDispatchAllowed({ enabled: true, paused: pausedNow, verifierChanged: this.verifierChangedOnDisk(),
           bypassHolds: pausedNow && plannedRestartBypassesHolds(this.cfg.stateDir), ...(entry.kind === 'main' ? { kind: 'main' as const } : {}) })) return;
-        if (this.queue.some((e) => e.remote?.machineId === peer.machineId) || this.stopped) continue;
+        if (this.stopped || this.trust().arbitration?.peer === peer.machineId
+          || h.status !== st || availablePeerSlot(peer, st, this.queue) !== slot
+          || (slot !== 'legacy' && this.now() - h.statusAt >= PEER_LIMITS.statusMs)) continue;
         // Queue controls, the moment of decision: the choice is made again here, at the point of
         // reserving, with no further wait. A change fronted during the base read now ranks first,
         // so the entry picked before it gives way and this peer is offered the new choice.
@@ -5677,6 +6169,7 @@ export class LocalVerifyService {
           let again: PeerFit;
           let unreadable = false;
           try { again = this.peerFitFn(peer.machineId, peer); } catch { unreadable = true; again = { eligible: true, reason: 'fit-unreadable', score: null }; } // @silent-fallback-ok: as fitPeers, an unreadable fit keeps the peer
+          if (slot !== 'legacy' && (unreadable || again.reason === 'fit-unreadable' || !again.reading)) continue;
           const optin = !again.eligible && peer.takesWorkWhenBusy === true && PEER_BUSY_OVERRIDABLE.has(again.reason);
           if (!again.eligible && !optin) { this.auditPeerFitDecision(peer.machineId, 'skipped-at-reserve', again, this.now()); continue; }
           // An opted-in peer whose fit cannot be read may be busy: never main (as optedInWithoutRoom treats it for an arbitration).
@@ -5687,7 +6180,7 @@ export class LocalVerifyService {
         // Per-peer load ceiling, read from live configuration at the moment of reserving (new offers only;
         // an accepted run's result still imports). A peer that left the configuration is not offered either.
         const currentPeer = this.configuredPeers().find((target) => target.machineId === peer.machineId && target.url === peer.url);
-        if (!currentPeer || !this.meetsPeerLoadCeiling(currentPeer)) continue;
+        if (!currentPeer || currentPeer.slots !== peer.slots || !this.meetsPeerLoadCeiling(currentPeer)) continue;
         // Planned gaps, again at the moment of reserving (the gap may have begun during the awaits above).
         if (this.plannedGapHolds(entry, peer.machineId)) continue;
         // A parent ending during the reads must cause a fresh pick, never turn
@@ -5706,13 +6199,15 @@ export class LocalVerifyService {
         // Computed ONCE, before the marker exists: the list that is sent is the list the marker remembers.
         const iso = entry.kind === 'main' ? null : this.isolationInput();
         const marker: RemoteMarker = {
+          ...binding,
           ...(trial ? {trialReceiptExpected: true as const} : {}),
+          endpointDigest: this.endpointDigest(peer.url),
           machineId: peer.machineId, attemptId: crypto.randomBytes(16).toString('hex'), leaseEpoch: lease.epoch,
           sentAt: this.now(), state: 'sending',
           dispatched: { pr: entry.pr, headSha: entry.headSha, baseSha: entry.baseSha, baseRefName: entry.baseRefName, verifierVersion: this.cfg.verifierVersion, policyHash: this.policyHash,
             ...(entry.kind === 'main' ? { kind: 'main' as const } : {}),
             // Stacked start: the pins go into the signed request (requestDigest) and the durable marker.
-            ...(entry.stack ? { stackPin: { basePr: entry.stack.basePr, baseHeadSha: entry.stack.baseHeadSha, headSha: entry.headSha, observedMainSha: entry.stack.observedMainSha } } : {}) },
+            ...(entry.stack ? { stackPin: { basePr: entry.stack.basePr, baseHeadSha: entry.stack.baseHeadSha, headSha: entry.headSha, observedMainSha: entry.stack.observedMainSha, ...(entry.stack.train ? { train: entry.stack.train } : {}) } } : {}) },
           // Files and test names only (no failure lines): what a returned import-related clear is checked against.
           ...(iso && iso.flakyOnMain.length > 0 ? { offeredFlakyOnMain: iso.flakyOnMain.map((f) => ({ file: f.file, tests: f.tests.map((t) => t.test) })) } : {}),
           // CMT-2085 D1: fixed at dispatch from the peer entry; a main verify is never scaled (and never offered to a scaled peer).
@@ -5725,7 +6220,7 @@ export class LocalVerifyService {
         const isMain = entry.kind === 'main';
         const req: PeerRunRequest = {
           ...(trial ? { smallPeerTrial: trial } : {}),
-          attemptId: marker.attemptId, ...marker.dispatched, coordinatorMachineId: this.cfg.machineId, leaseEpoch: marker.leaseEpoch,
+          ...binding, attemptId: marker.attemptId, ...marker.dispatched, coordinatorMachineId: this.cfg.machineId, leaseEpoch: marker.leaseEpoch,
           ...(iso ? { isolation: { allowed: iso.allowed, notCleanOnGreenMain: [...iso.notCleanOnGreenMain], importRelatedRerun: iso.importRelatedRerun, flakyOnMain: iso.flakyOnMain } } : {}),
           ...(entry.preflightRediscoverable === true ? { preflightRediscoverable: true } : {}),
           // Borrowed helpers' baseline results: asked only of a `main` verify, only when a helper is configured here or on a peer.
@@ -5750,7 +6245,7 @@ export class LocalVerifyService {
         // The reserved PR no longer needs Studio's next suite slot. Retire a
         // stale claim now, without waiting for the next coordinator tick.
         this.reconcileSuitePriority();
-        this.audit({ event: 'peer-dispatch', pr: entry.pr, headSha: entry.headSha, baseSha: entry.baseSha, peer: peer.machineId, attemptId: marker.attemptId, attempt: entry.remoteAttempts,
+        this.audit({ event: 'peer-dispatch', ...binding, pr: entry.pr, headSha: entry.headSha, baseSha: entry.baseSha, peer: peer.machineId, attemptId: marker.attemptId, attempt: entry.remoteAttempts,
           ...(entry.kind === 'main' ? { kind: 'main' } : {}), ...(marker.sentDuringPause ? { sentDuringPause: marker.sentDuringPause } : {}) });
         if (isMain) {
           // What a local start records (see start()): it covers every merge up to now only if it
@@ -5762,19 +6257,22 @@ export class LocalVerifyService {
         const ans = await client.run(peer, req).catch(() => null);
         if (trial && ans && !ans.ok) finishDelivery(this.cfg.stateDir, marker.attemptId);
         if (entry.remote !== marker) continue; // abandoned meanwhile
-        if (ans === null) {
+        if (ans === null || (ans.ok && (ans.slotId !== marker.slotId || ans.attemptId !== marker.attemptId))) {
           this.audit({ event: 'peer-dispatch-unanswered', pr: entry.pr, peer: peer.machineId, attemptId: marker.attemptId });
         } else if (ans.ok) {
           marker.state = 'accepted';
           if (trial) this.startTrialRenewal(peer, entry, marker, trial, req.leaseEpoch);
           this.remoteLastOkAt.set(marker.attemptId, this.now()); // the accept was a successful round trip
-          this.audit({ event: 'peer-dispatch-accepted', pr: entry.pr, peer: peer.machineId, attemptId: marker.attemptId });
+          this.audit({ event: 'peer-dispatch-accepted', ...binding, pr: entry.pr, peer: peer.machineId, attemptId: marker.attemptId });
           if (isMain) {
             const raised = this.mainUnconfirmed.get(peer.machineId)?.raised;
             this.mainUnconfirmed.delete(peer.machineId);
             if (raised) { try { this.seams.clearSignal?.(`local-verify:peer-main-unconfirmed:${peer.machineId}`, 'the peer accepted a main verify again'); } catch { /* @silent-fallback-ok: the attention item's own lifecycle still closes it */ } }
           }
           this.writePeerHold(); // a restart requested before the next tick must already see this attempt
+          if (!isMain) this.planFollowingEntry();
+          // A second offer goes through a fresh scheduler pass and reads the worker again.
+          if (marker.slotId !== undefined && this.queue.some(e => !e.remote)) this.scheduleDispatch();
         } else if (ans.reason === 'peer-busy') {
           // Backpressure, not a failure: the attempt does not count and the breaker is untouched.
           entry.remote = undefined;
@@ -5806,9 +6304,9 @@ export class LocalVerifyService {
    */
   private peerResultUnverified(res: Extract<PeerResult, { state: 'done' }>, m: RemoteMarker, peerMachineId: string): PeerResultRefusal | null {
     if (!this.peerKeyLookupFactory || !m.requestDigest) return 'unsigned';
-    const raw = res.raw ?? { record: res.record, run: res.run, requestDigest: res.requestDigest, sig: res.sig };
+    const raw = res.raw ?? { slotId: res.slotId, record: res.record, run: res.run, requestDigest: res.requestDigest, sig: res.sig };
     try {
-      return verifyPeerResult(raw, { peerMachineId, requestDigest: m.requestDigest }, this.peerKeyLookupFactory(), this.now());
+      return verifyPeerResult(raw, { peerMachineId, requestDigest: m.requestDigest, slotId: m.slotId }, this.peerKeyLookupFactory(), this.now());
     } catch {
       return 'signature-unknown-key'; // @silent-fallback-ok — an unreadable key history is "could not check": refused, audited by the caller
     }
@@ -5907,7 +6405,11 @@ export class LocalVerifyService {
       ...(reason.startsWith('lease-changed:') ? { refunded, refunds: entry.peerRefunded ? 1 : 0 } : {}) });
     this.writePeerHold(); // this attempt must stop holding a restart now, not on the next tick
     const peer = this.configuredPeers().find((p) => p.machineId === m.machineId);
-    if (o.cancel && peer && this.peerClient) void this.peerClient.cancel(peer, m.attemptId).catch(() => undefined);
+    if (o.cancel && peer && this.peerClient) {
+      const cancel = m.slotId === undefined ? this.peerClient.cancel(peer, m.attemptId)
+        : this.peerClient.cancel(peer, m.attemptId, m.slotId);
+      void cancel.catch(() => undefined);
+    }
     if (o.failure && peer) {
       const h = this.peerHealth.get(peer.machineId) ?? { consecutiveFailures: 0, openUntil: null, status: null, statusAt: 0 };
       this.peerHealth.set(peer.machineId, h);
@@ -5947,27 +6449,354 @@ export class LocalVerifyService {
     return this.queue.find((e) => e.kind === 'main' && !!e.remote);
   }
 
+  /** A parent failure is authoritative only for the attempt that actually admitted this child.
+   * Never infer it from a main movement, a failed lookup, or another run of the same PR. */
+  private parentFailed(record: LocalVerifyRecord, attempt: string): void {
+    if (record.outcome !== 'failure' || record.kind === 'main' || record.baseRefName !== 'main' || !validParentAttempt(attempt)) return;
+    for (const intent of this.stackIntents.values()) {
+      if (intent.basePr !== record.pr || intent.baseHeadSha !== record.headSha
+        || intent.observedMainSha !== record.baseSha || intent.parentAttemptId !== attempt) continue;
+      intent.retirementReason = 'parent-failed';
+      this.retireStackChild(intent);
+    }
+  }
+
+  private retiringStack(e: Pick<QueueEntry, 'stack' | 'kind' | 'pr' | 'headSha' | 'peerAttempt'>): StackIntent | undefined {
+    if (!e.stack || e.peerAttempt || e.kind) return undefined;
+    const i = this.stackIntents.get(e.pr + ':' + e.headSha);
+    return i?.retirementReason && i.basePr === e.stack.basePr && i.baseHeadSha === e.stack.baseHeadSha
+      && i.observedMainSha === e.stack.observedMainSha ? i : undefined;
+  }
+
+  /** Persist the failed dependency before signalling. A peer must prove exit before the
+   * queue gives up its marker. Local teardown is completed by onExit, never by a timer. */
+  private retireStackChild(intent: StackIntent): void {
+    const reason = intent.retirementReason;
+    if (!reason || this.stopped || !this.persistStackIntents()) return;
+    const lease = this.leaseState();
+    if (!lease.holds || (this.leaseView && lease.epoch === null) || lease.holder !== this.cfg.machineId) return;
+    const local = this.inFlight;
+    if (local && this.retiringStack(local.entry) === intent) {
+      if (!local.cancelled && !local.settled) this.cancelInFlight(reason);
+      return;
+    }
+    const entry = this.queue.find(e => this.retiringStack(e) === intent);
+    if (entry?.remote) {
+      this.checkPeerBases(entry.remote);
+      return;
+    }
+    if (entry) {
+      const index = this.queue.indexOf(entry);
+      this.queue.splice(index, 1);
+      if (!this.persistQueue()) { this.queue.splice(index, 0, entry); return; }
+    }
+    this.stackFallback(intent.pr, intent.headSha, reason === 'parent-failed'
+      ? (entry ? 'base-not-green' : 'base-red') : reason);
+  }
+
+  // Coordinator only. A closure or a proven base change may retire an ordinary peer reservation.
+  private readonly peerPrRevision = new WeakMap<RemoteMarker, number>();
+
+  private notePeerPrState(pr: number): void {
+    for (const e of this.queue) {
+      const m = e.remote;
+      if (!m || e.pr !== pr || e.kind || e.stack || m.trialReceiptExpected || e.baseRefName !== 'main') continue;
+      this.peerPrRevision.set(m, (this.peerPrRevision.get(m) ?? 0) + 1);
+
+    }
+  }
+
+  private readonly checkingPeer = new WeakSet<RemoteMarker>();
+  private readonly pendingPeerCheck = new WeakSet<RemoteMarker>();
+  private readonly ordinaryPeerRead = new WeakSet<RemoteMarker>();
+  private readonly peerReads = new WeakMap<RemoteMarker, Set<string>>();
+  private peerHeadRead?: Promise<string | null>;
+
+  private endpointDigest(url: string): string {
+    return crypto.createHash('sha256').update(url).digest('hex');
+  }
+
+  private samePeer(m: RemoteMarker, peer: PeerTarget): boolean {
+    return m.endpointDigest === this.endpointDigest(peer.url)
+      && this.configuredPeers().some(p => p.machineId === m.machineId && p.url === peer.url);
+  }
+
+  private peerCompletionVerified(res: Extract<PeerResult, { state: 'done' }>, m: RemoteMarker): boolean {
+    const lease = this.leaseState();
+    const why = importRefusal(res.record, m, {
+      repo: this.cfg.repo, verifierVersion: this.cfg.verifierVersion, policyHash: this.policyHash,
+      holdsLease: lease.holds, leaseEpoch: lease.epoch, coordinatorMachineId: this.cfg.machineId,
+      adoptionOn: this.peerWorksThroughRestartOn() && carrierScale(m) === 1,
+      knownHelpers: [...new Set([...(this.peerHealth.get(m.machineId)?.status?.helpers ?? []),
+        ...this.borrowedCall<string[]>('peer-helpers', b => b.peerHelpersSeen(m.machineId), [])])],
+    }) ?? this.peerResultUnverified(res, m, m.machineId);
+    if (why) this.audit({ event: 'peer-retirement-rejected', attemptId: m.attemptId, reason: why });
+    return !why;
+  }
+
+  private async onePeerRead<T>(m: RemoteMarker, phase: string, read: () => Promise<T>, until: number): Promise<T | null> {
+    const active = this.peerReads.get(m) ?? new Set<string>();
+    if (active.has(phase) || this.now() >= until) return null;
+    this.peerReads.set(m, active);
+    active.add(phase);
+    const pending = Promise.resolve().then(read).finally(() => {
+      active.delete(phase);
+      if (!this.checkingPeer.has(m) && !this.ordinaryPeerRead.has(m) && this.pendingPeerCheck.delete(m)) this.checkPeerBases(m);
+    });
+    return this.peerEvidence(pending, Math.min(6000, until - this.now()), () =>
+      this.audit({ event: 'peer-base-timeout', phase, attemptId: m.attemptId, pr: m.dispatched.pr }));
+  }
+  private readonly inspectingBase = new WeakSet<RemoteMarker>();
+  private readonly keptPeerBase = new WeakMap<RemoteMarker, string>();
+
+  private checkPeerBases(only?: RemoteMarker): void {
+    if (this.stopped || this.cfg.peerOnly || !this.peerClient) return;
+    const lease = this.leaseState();
+    if (!lease.holds || lease.epoch === null || lease.holder !== this.cfg.machineId) return;
+    // The lease is unavailable early in boot. Judge restored plans only after the
+    // coordinator holds a known epoch, before any ordinary poll can import a child.
+    for (const e of this.queue) {
+      if (!e.remote || !e.stack?.train || (only && only !== e.remote)) continue;
+      const intent = this.stackIntents.get(e.pr + ':' + e.headSha);
+      if (intent && !intent.retirementReason && !this.trainLeaseMatches(e.stack.train))
+        intent.retirementReason = 'train-lease-changed';
+    }
+    const candidates = this.queue.filter(e => e.remote && (!only || e.remote === only) && !e.kind && !e.remote.dispatched.kind
+      && ((e.remote.state === 'accepted' && !e.remote.dispatched.stackPin && !e.stack)
+        || (this.retiringStack(e) && !stackImportProblem(e, e.remote, e)))
+      && !e.remote.trialReceiptExpected && !e.peerAttempt
+      && !e.smallPeerTrial && !e.preflightReplay && e.baseRefName === 'main');
+    if (!candidates.length) return;
+    const revision = this.retriedMainHeadRevision;
+    const until = this.now() + 25_000;
+    const head = () => {
+      if (!this.seams.baseHead) return Promise.resolve(null);
+      if (!this.peerHeadRead) this.peerHeadRead = Promise.resolve().then(() => this.seams.baseHead!('main'))
+        .finally(() => { this.peerHeadRead = undefined; });
+      return this.peerEvidence(this.peerHeadRead, 6000, () => this.audit({ event: 'peer-base-timeout', phase: 'main' }));
+    };
+    candidates.forEach(async entry => {
+      const m = entry.remote!;
+      const peer = this.configuredPeers().find(p => p.machineId === m.machineId);
+      if (this.checkingPeer.has(m) || this.ordinaryPeerRead.has(m)) { this.pendingPeerCheck.add(m); return; }
+      if (!peer || !this.samePeer(m, peer)) return;
+      if (this.peerReads.get(m)?.has('cancel') || this.peerReads.get(m)?.has('result')) {
+        this.pendingPeerCheck.add(m);
+        return;
+      }
+      this.checkingPeer.add(m);
+      const d = m.dispatched;
+      const prRevision = this.peerPrRevision.get(m);
+      const retiring = this.retiringStack(entry);
+      const current = () => {
+        const l = this.leaseState();
+        return this.now() < until && !this.stopped && !this.restoring && this.retriedMainHeadRevision === revision
+          && l.holds && l.epoch === lease.epoch && l.holder === lease.holder
+          && markerCurrent(m, l, this.peerWorksThroughRestartOn() && carrierScale(m) === 1)
+          && entry.remote === m && this.queue.includes(entry) && this.peerPrRevision.get(m) === prRevision
+          && d.pr === entry.pr && d.headSha === entry.headSha && d.baseSha === entry.baseSha
+          && d.baseRefName === entry.baseRefName && d.policyHash === this.policyHash && d.verifierVersion === this.cfg.verifierVersion
+          && this.samePeer(m, peer) && this.retiringStack(entry) === retiring
+          && (!retiring || !stackImportProblem(entry, m, entry));
+      };
+      try {
+        if (retiring) {
+          if (!current() || !this.persistStackIntents()) return;
+          this.inspectingBase.add(m);
+          await this.inspectPeerBase(entry, m, peer, retiring.observedMainSha, false, current, until, retiring);
+          return;
+        }
+        const [main, open] = await Promise.all([head().catch(() => null), this.onePeerRead(m, 'open', () => this.seams.isPrOpen(entry.pr), until)]);
+        if (!current()) return;
+        if (this.ordinaryPeerRead.has(m)) { this.pendingPeerCheck.add(m); return; }
+        if (open === null || (open && !m.staleRetiring && (!main || !isValidSha(main)))) {
+          this.audit({ event: 'peer-base-check', pr: entry.pr, attemptId: m.attemptId, reason: open === null ? 'pr-state-unreadable' : 'main-unreadable' });
+          return;
+        }
+        if (open && !m.staleRetiring && main && (main === d.baseSha || this.keptPeerBase.get(m) === main)) return;
+        this.inspectingBase.add(m);
+        await this.inspectPeerBase(entry, m, peer, main ?? '', open === false, current, until);
+      } catch (err) {
+        this.audit({ event: 'peer-base-check-error', pr: entry.pr, attemptId: m.attemptId, detail: String(err).slice(0, 140) });
+      } finally {
+        this.inspectingBase.delete(m);
+        this.checkingPeer.delete(m);
+        if (this.now() >= until) this.audit({ event: 'peer-base-timeout', phase: 'pass', attemptId: m.attemptId });
+        if (this.pendingPeerCheck.delete(m)) this.checkPeerBases(m);
+      }
+    });
+  }
+
+  private async peerEvidence<T>(read: Promise<T>, ms = 6000, expired?: () => void): Promise<T | null> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([read, new Promise<null>(resolve => {
+        timer = setTimeout(() => { expired?.(); resolve(null); }, ms);
+        timer.unref?.();
+      })]);
+    } finally { clearTimeout(timer); }
+  }
+
+  private async inspectPeerBase(entry: QueueEntry, m: RemoteMarker, peer: PeerTarget, main: string, closed: boolean, current: () => boolean, until: number, retiring?: StackIntent): Promise<void> {
+    const client = this.peerClient!;
+    const id = m.attemptId;
+    const old = m.dispatched.baseSha;
+    const log = (reason: string, target = main) => this.audit({ event: 'peer-base-check', pr: entry.pr,
+      headSha: entry.headSha, peer: m.machineId, attemptId: id, testedBaseSha: old, mainSha: target, reason });
+    const blocked = () => (this.operatorHeld(entry.pr) || this.verifierHold || this.blockedBy || this.mergeHold
+      || this.holdFor(entry.pr).hold || this.notePause() || this.plannedGapHolds(entry, m.machineId)
+      || this.preflightReplays?.get(replayKey({ repo: this.cfg.repo, ...entry, policyHash: this.policyHash }))
+      || entry.preflightBypassRetry || entry.ruleTestsBypassRetry
+      || retireExclusion(entry, { trial: false, newMain: '' }) !== null);
+    const read = <T>(phase: string, fn: () => Promise<T>) => this.onePeerRead(m, phase, fn, until);
+    const cancelAttempt = () => m.slotId === undefined ? client.cancel(peer, id) : client.cancel(peer, id, m.slotId);
+    const result = () => read('result', async () => {
+      const reply = await (m.slotId === undefined ? client.result(peer, id) : client.result(peer, id, m.slotId));
+      return reply && reply.state !== 'unknown' && reply.slotId !== m.slotId ? null : reply;
+    });
+    let answer = m.staleRetiring || retiring ? await result() : null;
+    if (!current()) return;
+    const keepLive = (reason: string) => {
+      if (m.staleRetiring && answer?.state === 'running') {
+        const target = m.staleRetiring;
+        delete m.staleRetiring;
+        if (!this.persistQueue()) { m.staleRetiring = target; return log('keep-unpersisted'); }
+      }
+      this.keptPeerBase.set(m, main);
+      log(reason);
+    };
+    if (retiring) {
+      // A late acceptance may still arrive for a send in progress. Only a positive
+      // running answer permits signalling this exact child; unknown alone never does.
+      if (answer?.state === 'running') {
+        log(retiring.retirementReason + '-cancel-requested');
+        await read('cancel', async () => current() ? cancelAttempt() : null);
+        if (!current() || this.peerReads.get(m)?.has('cancel')) return;
+        answer = await result();
+      } else if (answer?.state === 'unknown' && m.state === 'sending'
+        && (this.dispatchRunning || this.now() - m.sentAt <= PEER_LIMITS.unknownGraceMs)) return log('send-unconfirmed');
+    } else if (!m.staleRetiring || answer?.state === 'running') {
+      if (!closed) {
+        if (!isValidSha(main)) return log('main-unreadable');
+        if (main === old) return keepLive('current');
+        if (blocked() || !this.seams.commitInfo) return log('ineligible');
+        const info = this.seams.commitInfo!.bind(this.seams);
+        const [a, b] = await Promise.all([read('tested-tree', () => info(old)), read('new-tree', () => info(main))]);
+        if (!current()) return;
+        if (!a?.tree || !b?.tree || !isValidSha(a.tree) || !isValidSha(b.tree)) return log('unreadable');
+        const release = releaseCollapsesInto(b, new Set([old])) === old;
+        const priorProof = m.staleReleaseProven;
+        if (priorProof?.attempt === id && priorProof.base === old && priorProof.head === main && priorProof.tree === b.tree
+            && /^[a-f0-9]{64}$/.test(priorProof.digest)) return keepLive('release-only-proven-earlier');
+        if (release && b.releaseDelta) {
+          m.staleReleaseProven = { attempt: id, base: old, head: main, tree: b.tree, digest: b.releaseDelta };
+          if (!this.persistQueue()) log('proof-unpersisted');
+        }
+        if (release || treeVerdict(a.tree, b.tree) === 'equal') {
+          return keepLive(release ? 'release-only' : 'equal');
+        }
+        if (b.parents.length === 1 && b.parents[0] === old && /^chore: release v\S+ \[skip ci\]$/.test(b.subject.trim())
+            && !b.releaseDelta) return log('release-unproved');
+        const fresh = await read('base', () => this.seams.baseHead!('main'));
+        if (!current() || fresh !== main || blocked()) return log('changed-during-proof');
+      }
+      const openNow = await read('open', () => this.seams.isPrOpen(entry.pr));
+      if (!current() || openNow !== !closed) return log('pr-state-changed');
+      const running = await result();
+      if (!current() || blocked()) return log('changed-before-cancel');
+      if (closed && running?.state === 'done') {
+        answer = running; // Confirm a free slot now, without signalling a finished child.
+      } else {
+        if (running?.state !== 'running') return log('changed-before-cancel');
+        const prior = m.staleRetiring;
+        m.staleRetiring = closed ? 'closed' : main;
+        if (!this.persistQueue()) { m.staleRetiring = prior; return log('intent-unpersisted'); }
+        log(closed ? 'closed-cancel-requested' : 'cancel-requested');
+        await read('cancel', async () => current() && !blocked() ? cancelAttempt() : null);
+        if (!current() || this.peerReads.get(m)?.has('cancel')) return;
+        answer = await result();
+      }
+    }
+    if (!current()) return;
+    if (answer?.state !== 'unknown' && !((closed || retiring) && answer?.state === 'done')) {
+      if (answer?.state === 'done') this.remotePolledAt.delete(id);
+      return log('exit-unconfirmed');
+    }
+    if (answer?.state === 'done' && !this.peerCompletionVerified(answer, m)) return;
+    // peerCancel clears current before the process group actually leaves.
+    const deadline = this.now() + LOCAL_VERIFY_LIMITS.cancelGraceMs + 2000;
+    const pause = this.seams.setTimer ?? ((fn: () => void, ms: number) => { setTimeout(fn, ms).unref?.(); });
+    for (let n = 0; n <= 12; n++) {
+      const status = await read('status', () => client.status(peer));
+      if (!current()) return;
+      if (!status || status.policyHash !== this.policyHash || status.verifierVersion !== this.cfg.verifierVersion) return log('status-unconfirmed');
+      if (peerAttemptExited(status, m)) {
+        if (retiring?.retirementReason) {
+          const index = this.queue.indexOf(entry);
+          this.queue.splice(index, 1);
+          if (!this.persistQueue()) { this.queue.splice(index, 0, entry); return log('child-exit-unpersisted'); }
+          this.abandonRemote(entry, retiring.retirementReason, { failure: false, cancel: false });
+          log('child-exit-confirmed');
+          this.stackFallback(entry.pr, entry.headSha, retiring.retirementReason);
+          this.pump();
+          return;
+        }
+        const open = await read('open', () => this.seams.isPrOpen(entry.pr));
+        if (!current() || open === null) return log('pr-state-unconfirmed');
+        if (blocked()) return log('exit-confirmed-held');
+        if (!open || (m.staleRetiring === 'closed' && answer.state !== 'done')) {
+          // A reopened PR must qualify again. Never replay a withdrawn reservation.
+          const index = this.queue.indexOf(entry);
+          this.queue.splice(index, 1);
+          if (!this.persistQueue()) { this.queue.splice(index, 0, entry); return log('closure-unpersisted'); }
+          this.abandonRemote(entry, 'pr-closed', { failure: false, cancel: false });
+          log('closed-retired');
+          this.pump();
+          return;
+        }
+        if (answer.state === 'done') { this.remotePolledAt.delete(id); return log('reopened-completed'); }
+        const fresh = this.seams.baseHead && await read('base', () => this.seams.baseHead!('main'));
+        if (!current() || !fresh || !isValidSha(fresh)) return log('base-unconfirmed');
+        if (blocked()) return log('exit-confirmed-held');
+        const saved = { baseSha: entry.baseSha, baseResolvedAt: entry.baseResolvedAt, remoteAttempts: entry.remoteAttempts, remote: m };
+        entry.baseSha = fresh;
+        entry.baseResolvedAt = 0;
+        entry.remoteAttempts = Math.max(0, (entry.remoteAttempts ?? 1) - 1);
+        entry.remote = undefined;
+        if (!this.persistQueue()) { Object.assign(entry, saved); return log('replacement-unpersisted', fresh); }
+        entry.remote = m; // synchronous cleanup only, no second cancel or refund
+        this.abandonRemote(entry, 'stale-base', { failure: false, cancel: false });
+        const h = this.peerHealth.get(peer.machineId);
+        if (h) h.statusAt = 0;
+        log('replacement-ready', fresh);
+        this.pump();
+        return;
+      }
+      if (n === 12 || this.now() >= deadline) break;
+      await new Promise<void>(resolve => pause(resolve, 1000));
+      if (!current()) return;
+    }
+    log('teardown-pending');
+  }
+
   /* @self-action-controller: local-verify-peer-poll */
   /** Coordinator: poll each reserved entry's attempt (bounded rate) and import, reclaim or abandon. */
   private async pollPeers(): Promise<void> {
     if (this.pollRunning || this.cfg.peerOnly) return;
     const reserved = this.queue.filter((e) => e.remote);
     this.pollRunning = true;
+    this.checkPeerBases();
     try {
-      // Ordinary attempts can start polling immediately. Trial attempts must
-      // look for a recovered receipt before judging a terminal peer response.
-      const ordered = [
-        ...reserved.filter(entry => !entry.remote?.trialReceiptExpected),
-        ...reserved.filter(entry => entry.remote?.trialReceiptExpected),
-      ];
-      let receiptsChecked = false;
-      for (const entry of ordered) {
-        if (entry.remote?.trialReceiptExpected && !receiptsChecked) {
-          await this.recoverTrialReceipts();
-          receiptsChecked = true;
-        }
+      // A slow completion lookup must never delay the next machine's inspection.
+      const pollOne = async (entry: QueueEntry) => {
         const m = entry.remote;
-        if (!m) continue;
+        if (!m) return;
+        const pinned = this.configuredPeers().find(p => p.machineId === m.machineId);
+        if (m.endpointDigest !== undefined && (!pinned || !this.samePeer(m, pinned))) {
+          this.audit({ event: 'peer-endpoint-mismatch', attemptId: m.attemptId });
+          return;
+        }
+        if (this.inspectingBase.has(m) || this.peerReads.get(m)?.has('result') || this.peerReads.get(m)?.has('cancel')) return;
         const now = this.now();
         const lease = this.leaseState();
         // docs/specs/local-verify-peer-works-through-restart.md C.3: current, wait, adopt or abandon. With
@@ -5977,16 +6806,31 @@ export class LocalVerifyService {
           enabled: this.peerWorksThroughRestartOn() && carrierScale(m) === 1, lease, self: this.cfg.machineId, holding: this.trust().holding,
           entry: this.queue.includes(entry) ? entry : null, verifierVersion: this.cfg.verifierVersion, policyHash: this.policyHash,
         });
-        if (decision.action === 'abandon') { this.abandonRemote(entry, decision.reason, { failure: false, cancel: true }); continue; }
+        const retiring = this.retiringStack(entry);
+        const disputed = !!retiring || !!m.staleRetiring || (m.endpointDigest === undefined && !entry.kind && !entry.stack
+          && !m.dispatched.stackPin && !m.trialReceiptExpected && entry.baseRefName === 'main');
+        if (disputed && (!pinned || decision.action === 'wait' || decision.action === 'abandon')) {
+          this.audit({ event: 'peer-reconciliation-needed', attemptId: m.attemptId, reason: pinned ? decision.action : 'missing-peer' });
+          return;
+        }
+        if (decision.action === 'abandon') { this.abandonRemote(entry, decision.reason, { failure: false, cancel: true }); return; }
         if (decision.action === 'adopt') {
           m.adoptedEpoch = decision.toEpoch;
-          this.persistQueue(); // before the next await
+          if (!this.persistQueue()) {
+            m.adoptedEpoch = decision.fromEpoch ?? undefined;
+            this.audit({ event: 'peer-reconciliation-needed', attemptId: m.attemptId, reason: 'adoption-unpersisted' });
+            return;
+          }
           this.audit({ event: 'peer-attempt-adopted', pr: entry.pr, attemptId: m.attemptId, fromEpoch: decision.fromEpoch, toEpoch: decision.toEpoch });
+        }
+        if (retiring) {
+          if (decision.action === 'adopt') this.checkPeerBases(m);
+          return;
         }
         const trialReceipt = m.trialReceiptExpected ? receivedTrial(this.cfg.stateDir, m.attemptId) : null;
         if (decision.action !== 'wait' && trialReceipt?.receipt.outcome === 'capacity') {
           this.abandonRemote(entry, 'small-peer-capacity', { failure: false, cancel: false });
-          continue;
+          return;
         }
         const waiting = decision.action === 'wait';
         if (decision.action === 'wait') {
@@ -5997,167 +6841,205 @@ export class LocalVerifyService {
             this.audit({ event: 'peer-attempt-adoption-waiting', pr: entry.pr, attemptId: m.attemptId, epoch: lease.epoch, why: decision.why });
           }
           // A waiting attempt is judged like any other from the review point on (adoption never resets sentAt).
-          if (now - m.sentAt <= remoteRunBoundMs(m)) continue;
+          if (now - m.sentAt <= remoteRunBoundMs(m)) return;
         }
         const peer = this.configuredPeers().find((p) => p.machineId === m.machineId);
-        if (!peer || !this.peerClient) { this.abandonRemote(entry, 'peer-not-configured', { failure: false, cancel: false }); continue; }
-        if (now - (this.remotePolledAt.get(m.attemptId) ?? 0) < PEER_LIMITS.pollMs) continue;
-        this.remotePolledAt.set(m.attemptId, now);
-        const res = await this.peerClient.result(peer, m.attemptId).catch(() => null);
-        if (entry.remote !== m) continue; // changed while we waited
-        if (res && res.state !== 'unknown') this.remoteLastOkAt.set(m.attemptId, this.now());
-        if (res) this.noteRemoteAnswer(m.attemptId, res);
-        if (!this.queue.includes(entry)) {
-          this.abandonRemote(entry, 'entry-no-longer-queued', { failure: false, cancel: true });
-          continue;
-        }
-        const age = this.now() - m.sentAt;
-        if (waiting) {
-          // Never imported while waiting. A finished answer stays on the peer until the backstop; a running
-          // one is kept only while it progresses (spec E).
-          const ends = res && res.state === 'done' ? this.remoteAttemptEnds(m, age, null, true)
-            : this.remoteAttemptEnds(m, age, res && res.state === 'running' ? res.progress ?? null : null);
-          if (ends) this.abandonRemote(entry, 'lease-changed:wait-run-bound', { failure: false, cancel: true });
-          continue;
-        }
-        const h = this.peerHealth.get(peer.machineId) ?? { consecutiveFailures: 0, openUntil: null, status: null, statusAt: 0 };
-        this.peerHealth.set(peer.machineId, h);
-        // Main stopped being healthy while the peer holds its verify: the verdict would not be
-        // taken (see the import below), so the run is ended now and the coordinator runs it.
-        if (entry.kind === 'main' && !this.health.isHealthy() && !(res && res.state === 'done')) {
-          this.audit({ event: 'peer-main-unjudged', peer: peer.machineId, attemptId: m.attemptId, headSha: entry.headSha, outcome: null, state: this.health.snapshot().state });
-          this.abandonRemote(entry, 'main-not-healthy', { failure: false, cancel: true });
-          continue;
-        }
-        // A `main` reservation blocks every other `main` verify: a peer that stopped answering
-        // gives it back within minutes, never at the run bound.
-        // Two unanswered polls in a row, so one miss after this machine itself was paused never ends a healthy run.
-        const misses = res === null || res.state === 'unknown' ? (this.remoteMisses.get(m.attemptId) ?? 0) + 1 : 0;
-        if (misses > 0) this.remoteMisses.set(m.attemptId, misses); else this.remoteMisses.delete(m.attemptId);
-        if (entry.kind === 'main' && misses >= 2
-          && this.now() - Math.max(this.remoteLastOkAt.get(m.attemptId) ?? m.sentAt, this.queueRestoredAt) > PEER_LIMITS.mainSilentMs) {
-          this.abandonRemote(entry, 'main-peer-silent', { failure: true, cancel: true });
-          continue;
-        }
-        if (res === null) {
-          // CMT-2085 D1: a scaled attempt is never restart-through eligible; its scaled run bound is its single deadline.
-          if (age > remoteRunBoundMs(m) && (carrierScale(m) > 1 || this.remoteAttemptEnds(m, age, null))) this.abandonRemote(entry, 'unreachable-past-run-bound', { failure: true, cancel: true });
-          else this.peerFailure(peer, h, 'result-unreachable');
-          continue;
-        }
-        if (res.state === 'unknown') {
-          if (age > PEER_LIMITS.unknownGraceMs) this.abandonRemote(entry, 'unknown-attempt', { failure: true, cancel: true });
-          continue;
-        }
-        if (res.state === 'running') {
-          // Spec E: with the setting on, the review point judges progress; off, it ends the attempt as before.
-          if (age > remoteRunBoundMs(m) && (carrierScale(m) > 1 || this.remoteAttemptEnds(m, age, res.progress ?? null))) this.abandonRemote(entry, 'run-bound', { failure: true, cancel: true });
-          else if (m.state === 'sending') { m.state = 'accepted'; this.persistQueue(); }
-          continue;
-        }
-        // The lease is read again NOW (the result fetch awaited): a lease lost or moved meanwhile imports nothing.
-        const leaseNow = this.leaseState();
-        const adoptionOn = this.peerWorksThroughRestartOn() && carrierScale(m) === 1; // CMT-2085 D1: never for a scaled attempt
-        const why = importRefusal(res.record, m, { repo: this.cfg.repo, verifierVersion: this.cfg.verifierVersion, policyHash: this.policyHash, holdsLease: leaseNow.holds, leaseEpoch: leaseNow.epoch, coordinatorMachineId: this.cfg.machineId, adoptionOn,
-          // A record's borrowed helper must be one the peer itself reported as its own.
-          knownHelpers: [...new Set([...(this.peerHealth.get(peer.machineId)?.status?.helpers ?? []), ...this.borrowedCall<string[]>('peer-helpers', (b) => b.peerHelpersSeen(peer.machineId), [])])] });
-        // Spec C.5: the lease moved during the result fetch. Not a peer failure: the next poll decides again (C.3).
-        if (adoptionOn && ((why === 'lease-epoch-changed' && !markerCurrent(m, leaseNow, true)) || why === 'not-lease-holder')) {
-          this.remotePolledAt.delete(m.attemptId);
-          continue;
-        }
-        if (why) {
-          this.audit({ event: 'peer-record-rejected', pr: entry.pr, peer: peer.machineId, attemptId: m.attemptId, reason: why });
-          // A version or policy skew (an attempt that spans an upgrade) is not the peer's fault (SEC-113 D1).
-          const skew = why === 'verifier-mismatch' || why === 'policy-mismatch';
-          this.abandonRemote(entry, `rejected:${why}`, { failure: !skew, cancel: false });
-          continue;
-        }
-        // SEC-113 D1: the signature is checked AFTER the field checks, on the raw body as received,
-        // with the coordinator's receive time and a fresh (uncached) pinned-key lookup.
-        const unverified = this.peerResultUnverified(res, m, peer.machineId);
-        if (unverified) {
-          this.audit({ event: 'peer-result-unverified', pr: entry.pr, peer: peer.machineId, attemptId: m.attemptId, reason: unverified });
-          this.peerLastRefusal.set(peer.machineId, unverified);
-          entry.remoteAttempts = PEER_LIMITS.maxAttemptsPerEntry; // the entry runs here, never on another peer
-          this.abandonRemote(entry, `unverified:${unverified}`, { failure: true, cancel: false });
-          if (unverified === 'signature-bad' || unverified === 'request-mismatch') this.notePeerResultTampered(peer, h, unverified);
-          continue;
-        }
-        // CMT-2085 D1, after the signature: the record's limits must be the ones this attempt was sent with.
-        // A mismatch is a failed attempt into the retry path; it never opens the peer's breaker.
-        const scaleWhy = peerRecordScaleRefusal(res.record, m);
-        if (scaleWhy) {
-          this.audit({ event: 'peer-record-scale-mismatch', pr: entry.pr, peer: peer.machineId, attemptId: m.attemptId, reason: scaleWhy });
-          this.abandonRemote(entry, `rejected:peer-record-scale-mismatch`, { failure: false, cancel: false });
-          continue;
-        }
-        if (m.trialReceiptExpected) {
-          if (!trialReceipt) {
-            // CMT-2085 receipt grace: missing only after max(run bound, first seen done + 5 min); persisted so a restart never resets it.
-            if (m.doneObservedAt === undefined) { m.doneObservedAt = this.now(); this.persistQueue(); }
-            if (this.now() >= receiptDeadlineMs(m)) this.abandonRemote(entry, 'missing-trial-receipt', {failure:false, cancel:true});
-            continue;
+        if (disputed && (!peer || !this.peerClient)) return;
+        if (!peer || !this.peerClient) { this.abandonRemote(entry, 'peer-not-configured', { failure: false, cancel: false }); return; }
+        if (this.inspectingBase.has(m)) return;
+        if (now - (this.remotePolledAt.get(m.attemptId) ?? 0) < PEER_LIMITS.pollMs) return;
+        this.ordinaryPeerRead.add(m);
+        try {
+          this.remotePolledAt.set(m.attemptId, now);
+          const reply = await (m.slotId === undefined ? this.peerClient.result(peer, m.attemptId)
+            : this.peerClient.result(peer, m.attemptId, m.slotId)).catch(() => null);
+          const res = reply && reply.state !== 'unknown' && reply.slotId !== m.slotId ? null : reply;
+          if (entry.remote !== m || !this.queue.includes(entry)) {
+            this.audit({ event: 'peer-late-answer', attemptId: m.attemptId });
+            return;
           }
-          if (trialReceipt.receipt.outcome !== 'completed' || !validTrialReceipt(res.record.smallPeerReceipt, m.attemptId)
-            || requestDigest(res.record.smallPeerReceipt) !== requestDigest(trialReceipt.receipt)) {
-            this.abandonRemote(entry, 'trial-verdict-receipt-mismatch', {failure:true, cancel:false});
-            continue;
+          if (this.retiringStack(entry)) { this.pendingPeerCheck.add(m); return; }
+          if (m.endpointDigest !== undefined && !this.samePeer(m, peer)) return;
+          if (res && res.state !== 'unknown') this.remoteLastOkAt.set(m.attemptId, this.now());
+          if (res) this.noteRemoteAnswer(m.attemptId, res);
+          if (!this.queue.includes(entry)) {
+            this.abandonRemote(entry, 'entry-no-longer-queued', { failure: false, cancel: true });
+            return;
           }
-        }
-        this.clearPeerResultTampered(peer.machineId);
-        // Stacked start: a stacked answer (pinned in the signed request) never takes the ordinary error retry or import.
-        const stackedAnswer = entry.kind !== 'main' && (!!entry.stack || !!m.dispatched.stackPin);
-        if (res.record.outcome === 'error' && !stackedAnswer) {
-          this.audit({ event: 'peer-record-error', pr: entry.pr, peer: peer.machineId, attemptId: m.attemptId, errorStep: res.record.errorStep });
-          if (this.preflightErrorNeedsBypass(res.record.errorStep)) entry.preflightBypassRetry = true;
-          if (this.ruleTestsErrorNeedsBypass(res.record.errorStep)) entry.ruleTestsBypassRetry = true;
-          // A merge conflict belongs to this PR/base pair. It says nothing about the
-          // peer's health, and counting it can open the breaker on a healthy host.
-          const peerFault = res.record.errorStep !== 'conflict';
-          this.abandonRemote(entry, peerFault ? 'peer-error' : 'merge-conflict', { failure: peerFault, cancel: false });
-          continue;
-        }
-        if (entry.kind === 'main' && !this.health.isHealthy()) {
-          // Main stopped being healthy while the peer ran (an unverified-too-long suspect, a lease
-          // or boot state): its verdict is not taken. The entry comes back and, not being
-          // dispatchable while unhealthy, runs here. Only the coordinator's own run judges then.
+          if (!waiting && res?.state === 'done' && !entry.kind && !entry.stack && !m.trialReceiptExpected
+              && !m.dispatched.stackPin && entry.baseRefName === 'main') {
+            const before = this.peerPrRevision.get(m);
+            const open = await this.onePeerRead(m, 'completion-open', () => this.seams.isPrOpen(entry.pr), this.now() + 6000).catch(() => null);
+            if (open !== true || entry.remote !== m || !this.queue.includes(entry) || before !== this.peerPrRevision.get(m)
+                || (m.endpointDigest !== undefined && !this.samePeer(m, peer))) {
+              this.remotePolledAt.delete(m.attemptId);
+              if (open === false) this.pendingPeerCheck.add(m);
+              return;
+            }
+          }
+          if (disputed && res?.state !== 'done') return;
+          const age = this.now() - m.sentAt;
+          if (waiting) {
+            // Never imported while waiting. A finished answer stays on the peer until the backstop; a running
+            // one is kept only while it progresses (spec E).
+            const ends = res && res.state === 'done' ? this.remoteAttemptEnds(m, age, null, true)
+              : this.remoteAttemptEnds(m, age, res && res.state === 'running' ? res.progress ?? null : null);
+            if (ends) this.abandonRemote(entry, 'lease-changed:wait-run-bound', { failure: false, cancel: true });
+            return;
+          }
+          const h = this.peerHealth.get(peer.machineId) ?? { consecutiveFailures: 0, openUntil: null, status: null, statusAt: 0 };
+          this.peerHealth.set(peer.machineId, h);
+          // Main stopped being healthy while the peer holds its verify: the verdict would not be
+          // taken (see the import below), so the run is ended now and the coordinator runs it.
+          if (entry.kind === 'main' && !this.health.isHealthy() && !(res && res.state === 'done')) {
+            this.audit({ event: 'peer-main-unjudged', peer: peer.machineId, attemptId: m.attemptId, headSha: entry.headSha, outcome: null, state: this.health.snapshot().state });
+            this.abandonRemote(entry, 'main-not-healthy', { failure: false, cancel: true });
+            return;
+          }
+          // A `main` reservation blocks every other `main` verify: a peer that stopped answering
+          // gives it back within minutes, never at the run bound.
+          // Two unanswered polls in a row, so one miss after this machine itself was paused never ends a healthy run.
+          const misses = res === null || res.state === 'unknown' ? (this.remoteMisses.get(m.attemptId) ?? 0) + 1 : 0;
+          if (misses > 0) this.remoteMisses.set(m.attemptId, misses); else this.remoteMisses.delete(m.attemptId);
+          if (entry.kind === 'main' && misses >= 2
+            && this.now() - Math.max(this.remoteLastOkAt.get(m.attemptId) ?? m.sentAt, this.queueRestoredAt) > PEER_LIMITS.mainSilentMs) {
+            this.abandonRemote(entry, 'main-peer-silent', { failure: true, cancel: true });
+            return;
+          }
+          if (res === null) {
+            // CMT-2085 D1: a scaled attempt is never restart-through eligible; its scaled run bound is its single deadline.
+            if (age > remoteRunBoundMs(m) && (carrierScale(m) > 1 || this.remoteAttemptEnds(m, age, null))) this.abandonRemote(entry, 'unreachable-past-run-bound', { failure: true, cancel: true });
+            else this.peerFailure(peer, h, 'result-unreachable');
+            return;
+          }
+          if (res.state === 'unknown') {
+            if (age > PEER_LIMITS.unknownGraceMs) this.abandonRemote(entry, 'unknown-attempt', { failure: true, cancel: true });
+            return;
+          }
+          if (res.state === 'running') {
+            // Spec E: with the setting on, the review point judges progress; off, it ends the attempt as before.
+            if (age > remoteRunBoundMs(m) && (carrierScale(m) > 1 || this.remoteAttemptEnds(m, age, res.progress ?? null))) this.abandonRemote(entry, 'run-bound', { failure: true, cancel: true });
+            else if (m.state === 'sending') { m.state = 'accepted'; this.persistQueue(); }
+            return;
+          }
+          // The lease is read again NOW (the result fetch awaited): a lease lost or moved meanwhile imports nothing.
+          const leaseNow = this.leaseState();
+          const adoptionOn = this.peerWorksThroughRestartOn() && carrierScale(m) === 1; // CMT-2085 D1: never for a scaled attempt
+          const why = importRefusal(res.record, m, { repo: this.cfg.repo, verifierVersion: this.cfg.verifierVersion, policyHash: this.policyHash, holdsLease: leaseNow.holds, leaseEpoch: leaseNow.epoch, coordinatorMachineId: this.cfg.machineId, adoptionOn,
+            // A record's borrowed helper must be one the peer itself reported as its own.
+            knownHelpers: [...new Set([...(this.peerHealth.get(peer.machineId)?.status?.helpers ?? []), ...this.borrowedCall<string[]>('peer-helpers', (b) => b.peerHelpersSeen(peer.machineId), [])])] });
+          // Spec C.5: the lease moved during the result fetch. Not a peer failure: the next poll decides again (C.3).
+          if (adoptionOn && ((why === 'lease-epoch-changed' && !markerCurrent(m, leaseNow, true)) || why === 'not-lease-holder')) {
+            this.remotePolledAt.delete(m.attemptId);
+            return;
+          }
+          if (why) {
+            this.audit({ event: 'peer-record-rejected', pr: entry.pr, peer: peer.machineId, attemptId: m.attemptId, reason: why });
+            if (disputed) return;
+            // A version or policy skew (an attempt that spans an upgrade) is not the peer's fault (SEC-113 D1).
+            const skew = why === 'verifier-mismatch' || why === 'policy-mismatch';
+            this.abandonRemote(entry, `rejected:${why}`, { failure: !skew, cancel: false });
+            return;
+          }
+          // SEC-113 D1: the signature is checked AFTER the field checks, on the raw body as received,
+          // with the coordinator's receive time and a fresh (uncached) pinned-key lookup.
+          const unverified = this.peerResultUnverified(res, m, peer.machineId);
+          if (unverified) {
+            this.audit({ event: 'peer-result-unverified', pr: entry.pr, peer: peer.machineId, attemptId: m.attemptId, reason: unverified });
+            if (disputed) return;
+            this.peerLastRefusal.set(peer.machineId, unverified);
+            entry.remoteAttempts = PEER_LIMITS.maxAttemptsPerEntry; // the entry runs here, never on another peer
+            this.abandonRemote(entry, `unverified:${unverified}`, { failure: true, cancel: false });
+            if (unverified === 'signature-bad' || unverified === 'request-mismatch') this.notePeerResultTampered(peer, h, unverified);
+            return;
+          }
+          // CMT-2085 D1, after the signature: the record's limits must be the ones this attempt was sent with.
+          // A mismatch is a failed attempt into the retry path; it never opens the peer's breaker.
+          const scaleWhy = peerRecordScaleRefusal(res.record, m);
+          if (scaleWhy) {
+            this.audit({ event: 'peer-record-scale-mismatch', pr: entry.pr, peer: peer.machineId, attemptId: m.attemptId, reason: scaleWhy });
+            if (disputed) return;
+            this.abandonRemote(entry, `rejected:peer-record-scale-mismatch`, { failure: false, cancel: false });
+            return;
+          }
+          if (m.trialReceiptExpected) {
+            if (!trialReceipt) {
+              // CMT-2085 receipt grace: missing only after max(run bound, first seen done + 5 min); persisted so a restart never resets it.
+              if (m.doneObservedAt === undefined) { m.doneObservedAt = this.now(); this.persistQueue(); }
+              if (this.now() >= receiptDeadlineMs(m)) this.abandonRemote(entry, 'missing-trial-receipt', {failure:false, cancel:true});
+              return;
+            }
+            if (trialReceipt.receipt.outcome !== 'completed' || !validTrialReceipt(res.record.smallPeerReceipt, m.attemptId)
+              || requestDigest(res.record.smallPeerReceipt) !== requestDigest(trialReceipt.receipt)) {
+              this.abandonRemote(entry, 'trial-verdict-receipt-mismatch', {failure:true, cancel:false});
+              return;
+            }
+          }
+          this.clearPeerResultTampered(peer.machineId);
+          // Stacked start: a stacked answer (pinned in the signed request) never takes the ordinary error retry or import.
+          const stackedAnswer = entry.kind !== 'main' && (!!entry.stack || !!m.dispatched.stackPin);
+          if (res.record.outcome === 'error' && !stackedAnswer) {
+            this.audit({ event: 'peer-record-error', pr: entry.pr, peer: peer.machineId, attemptId: m.attemptId, errorStep: res.record.errorStep });
+            if (this.preflightErrorNeedsBypass(res.record.errorStep)) entry.preflightBypassRetry = true;
+            if (this.ruleTestsErrorNeedsBypass(res.record.errorStep)) entry.ruleTestsBypassRetry = true;
+            // A merge conflict belongs to this PR/base pair. It says nothing about the
+            // peer's health, and counting it can open the breaker on a healthy host.
+            const peerFault = res.record.errorStep !== 'conflict';
+            this.abandonRemote(entry, peerFault ? 'peer-error' : 'merge-conflict', { failure: peerFault, cancel: false });
+            return;
+          }
+          if (entry.kind === 'main' && !this.health.isHealthy()) {
+            // Main stopped being healthy while the peer ran (an unverified-too-long suspect, a lease
+            // or boot state): its verdict is not taken. The entry comes back and, not being
+            // dispatchable while unhealthy, runs here. Only the coordinator's own run judges then.
+            noteSuccess(h);
+            this.audit({ event: 'peer-main-unjudged', peer: peer.machineId, attemptId: m.attemptId, headSha: entry.headSha, outcome: res.record.outcome, state: this.health.snapshot().state });
+            this.abandonRemote(entry, 'main-not-healthy-at-import', { failure: false, cancel: false });
+            return;
+          }
+          // Import: the one completion path, then the entry leaves the queue.
           noteSuccess(h);
-          this.audit({ event: 'peer-main-unjudged', peer: peer.machineId, attemptId: m.attemptId, headSha: entry.headSha, outcome: res.record.outcome, state: this.health.snapshot().state });
-          this.abandonRemote(entry, 'main-not-healthy-at-import', { failure: false, cancel: false });
-          continue;
+          entry.remote = undefined;
+          this.remotePolledAt.delete(m.attemptId);
+          this.remoteLastOkAt.delete(m.attemptId);
+          this.remoteMisses.delete(m.attemptId);
+          this.remoteLastAnswer.delete(m.attemptId);
+          this.endPeerHold(m.attemptId, 'imported');
+          const i = this.queue.indexOf(entry);
+          if (i >= 0) this.queue.splice(i, 1);
+          this.audit({ event: 'peer-imported', pr: entry.pr, peer: peer.machineId, attemptId: m.attemptId, outcome: res.record.outcome });
+          if (entry.kind === 'main') {
+            // A `main` verify feeds main health only (never the PR index, the journal or the merge line).
+          this.completeMain(res.record, entry, res.run, m.sentAt, 'peer');
+          } else if (entry.stack) {
+            // Stacked start: the signed answer goes to the provisional store, never into complete().
+            this.stackFinish(entry, res.record, 'peer', { res, m });
+          } else if (m.dispatched.stackPin) {
+            // A pinned answer for an entry that lost its stack is never an ordinary record (its base is the base PR head).
+            this.audit({ event: 'stacked-start-discarded', pr: entry.pr, headSha: entry.headSha, reason: 'pin-without-stack' });
+            this.stackFallback(entry.pr, entry.headSha, 'pin-without-stack');
+          } else {
+            // SEC-113 D2.1: a peer record is imported, but its flaky list is not taken into flaky history.
+            // The signed-import proof is written inside complete(), right after the journal line and
+            // before any listener or merge handoff reads the record.
+            const imported = this.complete(res.record, 'peer', null, { res, m });
+            if (imported) this.parentFailed(imported, m.attemptId);
+          }
+          this.persistQueue();
+          this.writePeerHold(); // the restart this attempt held need not wait for the next tick
+        } finally {
+          this.ordinaryPeerRead.delete(m);
+          if (this.pendingPeerCheck.delete(m)) this.checkPeerBases(m);
         }
-        // Import: the one completion path, then the entry leaves the queue.
-        noteSuccess(h);
-        entry.remote = undefined;
-        this.remotePolledAt.delete(m.attemptId);
-        this.remoteLastOkAt.delete(m.attemptId);
-        this.remoteMisses.delete(m.attemptId);
-        this.remoteLastAnswer.delete(m.attemptId);
-        this.endPeerHold(m.attemptId, 'imported');
-        const i = this.queue.indexOf(entry);
-        if (i >= 0) this.queue.splice(i, 1);
-        this.audit({ event: 'peer-imported', pr: entry.pr, peer: peer.machineId, attemptId: m.attemptId, outcome: res.record.outcome });
-        if (entry.kind === 'main') {
-          // A `main` verify feeds main health only (never the PR index, the journal or the merge line).
-        this.completeMain(res.record, entry, res.run, m.sentAt, 'peer');
-        } else if (entry.stack) {
-          // Stacked start: the signed answer goes to the provisional store, never into complete().
-          this.stackFinish(entry, res.record, 'peer', { res, m });
-        } else if (m.dispatched.stackPin) {
-          // A pinned answer for an entry that lost its stack is never an ordinary record (its base is the base PR head).
-          this.audit({ event: 'stacked-start-discarded', pr: entry.pr, headSha: entry.headSha, reason: 'pin-without-stack' });
-          this.stackFallback(entry.pr, entry.headSha, 'pin-without-stack');
-        } else {
-          // SEC-113 D2.1: a peer record is imported, but its flaky list is not taken into flaky history.
-          // The signed-import proof is written inside complete(), right after the journal line and
-          // before any listener or merge handoff reads the record.
-          this.complete(res.record, 'peer', null, { res, m });
-        }
-        this.persistQueue();
-        this.writePeerHold(); // the restart this attempt held need not wait for the next tick
+      };
+      const ordinary = reserved.filter(entry => !entry.remote?.trialReceiptExpected);
+      const trials = reserved.filter(entry => entry.remote?.trialReceiptExpected);
+      const outcomes = await Promise.allSettled(ordinary.map(pollOne));
+      for (const outcome of outcomes) {
+        if (outcome.status === 'rejected') this.audit({ event: 'peer-poll-error', detail: String(outcome.reason).slice(0, 140) });
       }
-      if (!receiptsChecked) await this.recoverTrialReceipts();
+      await this.recoverTrialReceipts();
+      for (const trial of trials) await pollOne(trial);
       if (reserved.length === 0) return;
     } finally {
       this.pollRunning = false;
@@ -6201,7 +7083,7 @@ export class LocalVerifyService {
 
   /** Coordinator view of the peers for `GET /local-verify`. */
   peersInfo(): { configured: Array<{ machineId: string; healthy: boolean; status: PeerStatus | null; statusAgeMs: number | null; outstandingAttemptId: string | null; consecutiveFailures: number; openUntil: string | null; deadlineScale: number; busyLoadPerCore: number | null }>;
-    reserved: Array<{ pr: number; peer: string; attemptId: string; state: string; sentAt: string; sentDuringPause: string | null; adoptedEpoch: number | null; deadlineScale: number;
+    reserved: Array<{ pr: number; slotId?: 0 | 1; peer: string; attemptId: string; state: string; sentAt: string; sentDuringPause: string | null; adoptedEpoch: number | null; deadlineScale: number;
       lastAnswerAt: string | null; peerState: string | null; finishedFiles: number | null; lastFinishedAt: string | null; runningLanes: string[] }>;
     trust: ReturnType<LocalVerifyService['peerTrustInfo']>;
     worksThroughRestart: boolean; restartEpisode: { id: string; startedAt: string } | null } {
@@ -6218,7 +7100,7 @@ export class LocalVerifyService {
           deadlineScale: carrierScale(p), busyLoadPerCore: p.busyLoadPerCore ?? null };
       }),
       // docs/specs/local-verify-peer-works-through-restart.md Visibility: display only (never compared with the lease here).
-      reserved: this.queue.filter((e) => e.remote).map((e) => ({ pr: e.pr, peer: e.remote!.machineId, attemptId: e.remote!.attemptId, state: e.remote!.state, sentAt: new Date(e.remote!.sentAt).toISOString(),
+      reserved: this.queue.filter((e) => e.remote).map((e) => ({ pr: e.pr, ...(e.remote!.slotId !== undefined ? { slotId: e.remote!.slotId } : {}), peer: e.remote!.machineId, attemptId: e.remote!.attemptId, state: e.remote!.state, sentAt: new Date(e.remote!.sentAt).toISOString(),
         sentDuringPause: e.remote!.sentDuringPause ?? null, adoptedEpoch: e.remote!.adoptedEpoch ?? null, deadlineScale: carrierScale(e.remote!),
         // The peer's last poll answer (at most one poll interval old): is it still running, and how far.
         ...this.remoteAnswerInfo(e.remote!.attemptId) })),
@@ -6305,7 +7187,7 @@ export class LocalVerifyService {
 
   /** Nothing of this service is running or about to run on this machine. */
   private localIdle(): boolean {
-    return !this.inFlight && !this.starting && !this.blockedBy && this.peerState.current?.state !== 'running' && !this.failedFileDiagnosisPeer?.busy();
+    return !this.flights().length && !this.starting && !this.blockedBy && !this.peerRecoveryBlocked && !this.peerRuns().length && !this.failedFileDiagnosisPeer?.busy();
   }
 
   /**
@@ -6636,6 +7518,11 @@ export class LocalVerifyService {
     this.stopped = true;
     void this.failedFileDiagnosisPeer?.preempt('shutdown');
     this.publishSuitePriority(false);
+    const second = this.secondFlight;
+    if (second && !second.cancelled) {
+      if (this.finishedResultAtShutdown(second).settle) this.onExit(second, { status: null, signal: null });
+      else this.cancelInFlight('shutdown', { armKillTimer: false }, second);
+    }
     const f = this.inFlight && !this.inFlight.cancelled ? this.inFlight : null;
     const finished = f ? this.finishedResultAtShutdown(f) : null;
     // Observability only: whatever goes wrong while building the row, the stop below still
@@ -6655,7 +7542,7 @@ export class LocalVerifyService {
         });
       }
       this.cancelInFlight('shutdown', { armKillTimer: false });
-      if (f.entry.kind !== 'main') {
+      if (f.entry.kind !== 'main' && !f.entry.peerAttempt) {
         // The stop killed a real run: it stays counted as an attempt, it is recorded as an
         // interruption (enough of them raise the starved signal), and it goes back first.
         f.entry.interruptions = (f.entry.interruptions ?? 0) + 1;
@@ -6932,18 +7819,15 @@ export class LocalVerifyService {
     this.persistQueue();
     this.scheduleReplayAdmission();
     this.reofferHealthDeclinedGreen();
-    if (this.inFlight && !this.inFlight.suiteSlotAcquired &&
-        this.seams.foreignSuiteHolders().some((h) => h.pid === this.inFlight!.pgid)) {
-      // The child's own holder is an acknowledgement that it has the suite
-      // slot. Retire the service claim so cap>1 can use spare capacity.
-      this.inFlight.suiteSlotAcquired = true;
+    for (const flight of this.flights()) {
+      if (!flight.suiteSlotAcquired && this.seams.foreignSuiteHolders().some(h => h.pid === flight.pgid)) flight.suiteSlotAcquired = true;
     }
-    if (this.cfg.peerOnly) {
-      // A peer verify also prepares before acquiring its suite slot.
-      this.publishSuitePriority(!this.stopped && !!this.inFlight && !this.inFlight.cancelled && !this.inFlight.suiteSlotAcquired);
+    if (this.cfg.peerOnly || this.secondFlight || this.peerRecoveryBlocked || this.reapingSlots) {
+      this.publishSuitePriority(!this.stopped && this.flights().some(f => !f.cancelled && !f.suiteSlotAcquired));
       return;
     } // a peer-only service never starts its own queued work
     this.scheduleDispatch();
+    this.planFollowingEntry();
     // Keep renewing the reservation through child preparation. Releasing it at
     // spawn let ad-hoc suites take the slot before the child reached its lanes.
     // At cap one, a second runnable entry also owns the next slot after this
@@ -7004,16 +7888,24 @@ export class LocalVerifyService {
     return fresh as string;
   }
 
+  private mainConfirmationHead(): string | null {
+    const h = this.health.snapshot();
+    return h.state === 'main-suspect' && h.reason === 'first-failure' && h.redHead && isValidSha(h.redHead)
+      ? h.redHead : null;
+  }
+
   private isPinnedMainSecondStrike(entry: QueueEntry, fresh: string): boolean {
-    const health = this.health.snapshot();
-    return entry.headSha !== fresh
-      && health.state === 'main-suspect'
-      && health.reason === 'first-failure'
-      && health.redHead === entry.headSha;
+    return entry.headSha !== fresh && this.mainConfirmationHead() === entry.headSha;
   }
 
   private applyQueuedMainTarget(entry: QueueEntry, fresh: string): void {
-    if (this.isPinnedMainSecondStrike(entry, fresh)) return;
+    if (this.isPinnedMainSecondStrike(entry, fresh)) {
+      // A dispatch read can be our first observation of the next landing. Do not
+      // re-enter pump between selecting the confirmation and starting it.
+      if (this.mainObs.head !== fresh) this.noteMainHead(fresh, false);
+      this.enqueueMain(fresh, 'head-changed', false, undefined, 'behind-confirmation', false);
+      return;
+    }
     if (entry.headSha !== fresh) {
       this.audit({ event: 'main-replaced', oldHead: entry.headSha, newHead: fresh, why: 'protected-read-at-start' });
       delete entry.mainFailureFiles;
@@ -7189,8 +8081,8 @@ export class LocalVerifyService {
   }
 
   private reconcileSuitePriority(): void {
-    if (this.inFlight || this.starting) {
-      const preparing = !!this.starting || (!!this.inFlight && !this.inFlight.cancelled && !this.inFlight.suiteSlotAcquired);
+    if (this.flights().length || this.starting) {
+      const preparing = !!this.starting || this.flights().some(f => !f.cancelled && !f.suiteSlotAcquired);
       let onlySlot = false;
       try { onlySlot = this.seams.suiteCapacity?.() === 1; } catch { /* @silent-fallback-ok: unknown cap never over-reserves */ }
       const nextQueued = !preparing && onlySlot && this.nextRunnableQueuedEntry() !== null;
@@ -7253,7 +8145,7 @@ export class LocalVerifyService {
 
   private nextRunnableQueuedEntry(allowRoutineGrace = false): QueueEntry | null {
     // A merge hand-off holds the queue (bounded): the next PR is verified on top of the merge, not against it.
-    if (this.stopped || this.restoring || this.blockedBy || this.mergeHold || this.verifierHold || this.queue.length === 0) {
+    if (this.stopped || this.restoring || this.blockedBy || this.mergeHold || this.repairingBase.size || this.verifierHold || this.queue.length === 0) {
       return null;
     }
     if (this.notePause()) return null; // an update is waiting only on us
@@ -7280,10 +8172,15 @@ export class LocalVerifyService {
     // An entry reserved for a peer attempt (or being prepared for one) is the peer's, never started here.
     // One `main` verify at a time: a pending one waits while a peer runs another.
     const mainOnPeer = !!this.remoteMain();
+    const pin = this.mainConfirmationHead();
     let admissible: QueueEntry[] = ordered.filter((e) => !e.remote && e !== this.dispatching
+      && (e.kind === 'main' || !!e.stack || !this.stackDependencyBlocks(e.pr, e.headSha))
+      && !this.retiringStack(e) && e !== this.trainPlanning && !this.deferToTrainPeer(e, now)
       && this.parallelChangeAllowed(e, 'local')
       && !this.manualMergeDefersMain(e)
-      && !(mainOnPeer && e.kind === 'main')
+      // Even during the health write, dispatch read or retry backoff, only the
+      // failed head may run. Peer routing already requires healthy main.
+      && (e.kind !== 'main' || (!mainOnPeer && (!pin || e.headSha === pin)))
       && !(e.kind === 'main' && e.headSha === this.mainParentCreditPendingHead));
     // Queue controls, the start check: a change the operator holds never starts (its entry is
     // normally already out of the queue; this covers one that could not be moved yet).
@@ -7343,8 +8240,13 @@ export class LocalVerifyService {
     if (this.preferredPeerOffer || this.preferredPeerOffered.has(entry)
       || decideBaseRefresh(entry, { now, mainMovedAt: this.mainMovedAt })
       || !this.dispatchable(entry, new Set())
-      || !this.configuredPeers().some((target) => target.machineId === peer)
-      || this.queue.some((other) => other.remote?.machineId === peer)) return false;
+      || !this.configuredPeers().some(target => {
+        if (target.machineId !== peer) return false;
+        if (!this.queue.some(other => other.remote?.machineId === peer)) return true;
+        const cached = this.peerHealth.get(peer);
+        return target.slots === 2 && !!cached?.status && now - cached.statusAt < PEER_LIMITS.statusMs
+          && availablePeerSlot(target, cached.status, this.queue) !== null;
+      })) return false;
     this.preferredPeerOffered.add(entry);
     const offer = { entry, peer, until: now + PREFERRED_PEER_OFFER_MS };
     this.preferredPeerOffer = offer;
@@ -7469,13 +8371,46 @@ export class LocalVerifyService {
     }
   }
 
-  /**
-   * Re-read the base branch's head for an entry about to start (the entry stays in the
-   * queue meanwhile, so a request for the same PR still finds it), and ask whether the PR
-   * is still open: a definite "closed" drops it (audited `dequeued`, reason `closed`); an
-   * unknown answer keeps it. A base read failure starts the run on the last known base (audited). Identical merge inputs already verified
-   * green under this policy derive a record instead of re-running. Then pump again.
-   */
+  /** Admission and pre-start refresh both age the answer from the beginning of the
+   * read. A main observation or handoff during the await supersedes the answer. */
+  private beginBaseRead(baseRefName: string) {
+    const at = this.now();
+    const revision = this.retriedMainHeadRevision;
+    const movedAt = this.mainMovedAt;
+    return { at, problem: (): 'superseded' | 'expired' | null => {
+      if (baseRefName === 'main' && (revision !== this.retriedMainHeadRevision || movedAt !== this.mainMovedAt)) return 'superseded';
+      const now = this.now();
+      return now < at || now - at >= MERGE_LINE.baseRefreshAfterMs ? 'expired' : null;
+    } };
+  }
+
+  /** Local starts (including derived greens) and peer reservations must pass this
+   * check when a read is due, even if a second admission refreshed the same PR. */
+  private beginBaseRefresh(entry: QueueEntry): (fresh: string | null) => boolean {
+    const read = this.beginBaseRead(entry.baseRefName);
+    const priorBase = entry.baseSha;
+    const priorResolution = entry.baseResolvedAt;
+    return (fresh) => {
+      const reason = entry.baseSha !== priorBase || entry.baseResolvedAt !== priorResolution ? 'superseded' : read.problem();
+      if (!fresh || !isValidSha(fresh) || reason) {
+        // A normal tick retries the read. Both selectors respect notBefore, so a
+        // failed local read cannot immediately spin or spill onto another machine.
+        entry.baseResolvedAt = 0;
+        entry.notBefore = Math.max(entry.notBefore ?? 0, this.now() + 60_000);
+        this.audit({ event: 'base-refresh-failed', pr: entry.pr, headSha: entry.headSha, baseSha: entry.baseSha,
+          reason: reason ?? 'unreadable', notBefore: entry.notBefore });
+        return false;
+      }
+      if (fresh !== entry.baseSha) {
+        this.audit({ event: 'base-refreshed', pr: entry.pr, headSha: entry.headSha, oldBase: entry.baseSha, newBase: fresh });
+        entry.baseSha = fresh;
+      }
+      entry.baseResolvedAt = read.at;
+      return true;
+    };
+  }
+
+  /** A definite closure drops the entry. A required base read must succeed before either starting or deriving a green. */
   private async refreshBaseThenPump(entry: QueueEntry): Promise<void> {
     if (entry.stack) {
       // Stacked: the pins and live main are re-read at the actual start; any change unstacks it.
@@ -7484,6 +8419,7 @@ export class LocalVerifyService {
       this.pump();
       return;
     }
+    const acceptBase = this.beginBaseRefresh(entry);
     const [fresh, open] = await Promise.all([
       this.seams.baseHead ? this.seams.baseHead(entry.baseRefName).catch(() => null) : Promise.resolve(null),
       this.seams.isPrOpen(entry.pr).catch(() => null),
@@ -7495,18 +8431,7 @@ export class LocalVerifyService {
       this.queue.splice(this.queue.indexOf(entry), 1);
       this.audit({ event: 'dequeued', pr: entry.pr, reason: 'closed', headSha: entry.headSha });
       this.operatorOnClosed(entry.pr);
-    } else if (this.queue.includes(entry)) {
-      if (this.seams.baseHead) { // without a base reader the base stays as resolved
-        if (fresh && isValidSha(fresh)) {
-          if (fresh !== entry.baseSha) {
-            this.audit({ event: 'base-refreshed', pr: entry.pr, headSha: entry.headSha, oldBase: entry.baseSha, newBase: fresh });
-            entry.baseSha = fresh;
-          }
-        } else {
-          this.audit({ event: 'base-refresh-failed', pr: entry.pr, headSha: entry.headSha, baseSha: entry.baseSha });
-        }
-      }
-      entry.baseResolvedAt = this.now();
+    } else if (this.queue.includes(entry) && acceptBase(fresh)) {
       const exec = this.execIndex.get(executionKey(entry.headSha, entry.baseSha));
       if (exec && exec.outcome === 'success' && !entry.stack) {
         this.queue.splice(this.queue.indexOf(entry), 1);
@@ -7515,6 +8440,10 @@ export class LocalVerifyService {
       }
     }
     this.pump();
+  }
+
+  private stackDependencyBlocks(pr: number, headSha: string): boolean {
+    return this.stackDependencies.blocks(pr, headSha);
   }
 
   /* @self-action-controller: local-verify-merge-handoff */
@@ -7526,6 +8455,10 @@ export class LocalVerifyService {
    * watcher's. One transient CI-context read refusal may be retried once through that watcher.
    */
   private offerMerge(record: LocalVerifyRecord, requireCurrentBase = false): void {
+    if (this.stackDependencyBlocks(record.pr, record.headSha)) {
+      this.audit({ event: 'merge-handoff-skipped', pr: record.pr, headSha: record.headSha, reason: 'stack-dependency-held' });
+      return;
+    }
     const currentMainHead = this.mainObs.head;
     const d = decideMergeHandoff({ outcome: record.outcome, kind: record.kind, wired: this.mergeHandoff !== null, enabled: this.mergeLineOn(), stopped: this.stopped, holdOpen: this.mergeHold !== null });
     const needsMainBaseProof = record.baseRefName === 'main';
@@ -7885,6 +8818,7 @@ export class LocalVerifyService {
       || this.queue.some((e) => e.pr === basePr && !!e.stack) || (!!this.inFlight && this.inFlight.entry.pr === basePr && !!this.inFlight.entry.stack);
     if (nested()) return refuse('stack-nested', 'nested');
     const prior = [...this.stackIntents.values()].find((i) => i.pr === pr) ?? null;
+    if (prior?.retirementReason) return refuse('stack-invalid', 'child-retiring');
     if (prior && prior.basePr !== basePr) return refuse('stack-invalid', 'second-base');
     if (prior) {
       // The same pair again: answer the one open stack, never a second entry or run. The live
@@ -7899,10 +8833,10 @@ export class LocalVerifyService {
           if (this.stackProvisional.has(key)) {
             // The held green is for a head that is gone: end that stack and owe the live head an ordinary verify.
             this.oweStackFallback(pr, prior.headSha, 'dependent-head-moved');
-            return (await this.settleStackFallback(pr)) ?? { ok: false, code: this.stopped ? 'stopping' : 'pr-unreadable' };
+            return (await this.settleStackFallback(pr, live.headRefOid)) ?? { ok: false, code: this.stopped ? 'stopping' : 'pr-unreadable' };
           }
           // Queued or running for the old head: the ordinary path replaces that entry (ending its stack) and answers for the live head.
-          return this.request(pr, { explicit: true });
+          return this.request(pr, { explicit: true, admission: live.headRefOid });
         }
         if (this.stackProvisional.has(key)) return { ok: true, status: 'stacked-pending' };
         const f = this.inFlight;
@@ -7961,14 +8895,21 @@ export class LocalVerifyService {
     if (contains === null || onBase === null) this.audit({ event: 'stacked-start-ancestry-unknown', pr, basePr, liveMain, baseHeadSha: base.headSha, mainInBase: contains, baseInDependent: onBase });
     const headSha = depView.headRefOid;
     const key = `${pr}:${headSha}`;
-    const intent: StackIntent = { pr, headSha, basePr, baseHeadSha: base.headSha, observedMainSha: liveMain, at: this.now() };
+    const parentAttemptId = base.remote?.attemptId ?? (this.inFlight?.entry === base ? attemptRef(this.inFlight.token) : undefined);
+    if (!validParentAttempt(parentAttemptId)) return refuse('stack-base-not-active', 'base-not-active');
+    const intent: StackIntent = { parentAttemptId, pr, headSha, basePr, baseHeadSha: base.headSha, observedMainSha: liveMain, at: this.now() };
     // Durable BEFORE admission, so a restart never finds a stacked entry without its stack.
     // The PR is stacked again: an ordinary verify still owed to it leaves the file in the same write.
+    const previousPin = this.stackDependencies.pins.get(pr);
+    if (this.stackDependencies.readOnly || this.stackDependencies.unknownParents.has(pr) || (previousPin && !this.stackDependencies.match(intent)))
+      return refuse('stack-dependency-held', 'unresolved-prior-stack');
+    this.stackDependencies.bind(intent);
     const owedBefore = this.stackFallbackOwed.get(pr);
     this.stackIntents.set(key, intent);
     this.stackFallbackOwed.delete(pr);
     if (!this.persistStackIntents()) {
       this.stackIntents.delete(key);
+      if (!previousPin) this.stackDependencies.pins.delete(pr);
       if (owedBefore) this.stackFallbackOwed.set(pr, owedBefore);
       return { ok: false, code: 'stack-state-unwritable' };
     }
@@ -7979,7 +8920,7 @@ export class LocalVerifyService {
       firstQueuedAt: this.now(), attempts: 0, errorRetries: 0, starvedRaised: false, priority: prPriority(depView),
       // 0: the pins and live main are re-read at the actual start (checkStackPinsAtStart).
       baseResolvedAt: 0, files: viewFiles(depView), text: prMatchText(depView.title, depView.body),
-      stack: { basePr, baseHeadSha: base.headSha, observedMainSha: liveMain },
+      stack: { parentAttemptId, basePr, baseHeadSha: base.headSha, observedMainSha: liveMain },
     };
     if (base === runningBase && runningAttempt
       && runningAttempt === base.remote?.attemptId) {
@@ -8052,7 +8993,10 @@ export class LocalVerifyService {
     const st = entry.stack!;
     const key = `${entry.pr}:${entry.headSha}`;
     const intent = this.stackIntents.get(key);
-    const why = !intent || intent.basePr !== st.basePr || intent.baseHeadSha !== st.baseHeadSha ? 'stack-intent-missing'
+    const why = !intent || intent.retirementReason || intent.parentAttemptId !== st.parentAttemptId
+      || intent.basePr !== st.basePr || intent.baseHeadSha !== st.baseHeadSha
+      || ((intent.train || st.train) && (!intent.train || !st.train || !sameTrainPlan(intent.train,st.train))) ? 'stack-intent-missing'
+      : st.train && (!this.trainLeaseMatches(st.train) || record?.mergeTree !== st.train.prefix[1].tree) ? 'train-result-mismatch'
       : !record ? 'stacked-run-no-record'
         : !validateRecord(record).ok || record.repo !== this.cfg.repo ? 'stacked-record-invalid'
           : record.pr !== entry.pr || record.headSha !== entry.headSha || record.baseSha !== st.baseHeadSha || record.baseRefName !== 'main' || record.kind !== undefined ? 'actual-base-mismatch'
@@ -8188,8 +9132,12 @@ export class LocalVerifyService {
   private oweStackFallback(pr: number, headSha: string, reason: string): void {
     const key = `${pr}:${headSha}`;
     const hadIntent = this.stackIntents.has(key);
+    const pin = this.stackDependencies.pins.get(pr);
+    const previous = this.stackFallbackOwed.get(pr);
+    const queueAge = (pin?.headSha === headSha ? pin.queueAge : undefined)
+      ?? (previous?.headSha === headSha ? previous.queueAge : undefined);
     this.stackFallbackOwed.delete(pr); // one row per PR; the newest goes last
-    this.stackFallbackOwed.set(pr, { pr, headSha, reason: reason.slice(0, 120), since: this.now(), tries: 0, nextAt: 0 });
+    this.stackFallbackOwed.set(pr, { pr, headSha, queueAge, reason: reason.slice(0, 120), since: this.now(), tries: 0, nextAt: 0 });
     while (this.stackFallbackOwed.size > STACKED_START_LIMITS.maxFallbackOwed) {
       const oldest = this.stackFallbackOwed.keys().next().value as number;
       const o = this.stackFallbackOwed.get(oldest)!;
@@ -8206,11 +9154,11 @@ export class LocalVerifyService {
    * recorded, held as a new stack) or a final refusal (STACK_FALLBACK_FINAL) settles it; anything
    * else keeps it owed with a doubling wait. null = nothing was asked (none owed, one in flight, stopping).
    */
-  private async settleStackFallback(pr: number): Promise<RequestResult | null> {
+  private async settleStackFallback(pr: number, admittedHead?: string): Promise<RequestResult | null> {
     const o = this.stackFallbackOwed.get(pr);
     if (!o || o.busy || this.stopped) return null;
     o.busy = true;
-    const r = await this.request(pr, { explicit: true }).catch(() => null); // @silent-fallback-ok: audited below as request-error; the row stays owed and the tick retries.
+    const r = await this.request(pr, { explicit: true, ...(admittedHead ? { admission: admittedHead } : {}) }).catch(() => null); // @silent-fallback-ok: audited below as request-error; the row stays owed and the tick retries.
     o.busy = false;
     this.audit({ event: 'stacked-start-fallback-requested', pr, headSha: o.headSha, result: r ? (r.ok ? r.status : r.code) : 'request-error', tries: o.tries + 1 });
     if (this.stackFallbackOwed.get(pr) !== o) return r; // replaced by a newer row, or the PR was stacked again
@@ -8228,11 +9176,12 @@ export class LocalVerifyService {
   }
 
   private persistStackIntents(): boolean {
+    if (this.stackDependencies.readOnly) return false; // preserve corrupt state for recovery
     try {
       fs.mkdirSync(this.lvStateDir, { recursive: true });
       const tmp = this.stackIntentsPath + '.tmp';
-      const owed = [...this.stackFallbackOwed.values()].map((o) => ({ pr: o.pr, headSha: o.headSha, reason: o.reason, since: o.since }));
-      fs.writeFileSync(tmp, JSON.stringify({ v: 2, intents: [...this.stackIntents.values()], owed }), { mode: 0o600 }); /* state-registry: local-verify-queue */
+      const owed = [...this.stackFallbackOwed.values()].map((o) => ({ pr: o.pr, headSha: o.headSha, reason: o.reason, since: o.since, queueAge: o.queueAge }));
+      fs.writeFileSync(tmp, JSON.stringify({ v: 3, intents: [...this.stackIntents.values()], owed, dependencies: [...this.stackDependencies.pins.values()], unknownParents: [...this.stackDependencies.unknownParents] }), { mode: 0o600 }); /* state-registry: local-verify-queue */
       fs.renameSync(tmp, this.stackIntentsPath);
       return true;
     } catch (e) { // @silent-fallback-ok: audited; the caller refuses the stack (stack-state-unwritable).
@@ -8247,6 +9196,7 @@ export class LocalVerifyService {
    * separate record copy: on load, `record` is `res.record` again, the bytes that were signed.
    */
   private persistStackProvisional(): boolean {
+    if (this.stackDependencies.readOnly) return false;
     try {
       fs.mkdirSync(this.lvStateDir, { recursive: true });
       const items = [...this.stackProvisional.entries()].map(([key, p]) => ({
@@ -8263,30 +9213,98 @@ export class LocalVerifyService {
     }
   }
 
-  /** Boot: read the open stacks. An unreadable file starts empty (restored stacked entries are then unstacked to ordinary verifies). */
-  private loadStackIntents(): void {
-    let raw: string;
-    try { raw = fs.readFileSync(this.stackIntentsPath, 'utf-8'); } catch { return; } // @silent-fallback-ok: no file = no open stacks.
+  private *stackAdmissionLogs(): Iterable<string> {
+    for (let i = 0; i < LOCAL_VERIFY_LIMITS.auditKeepFiles; i++) {
+      const file = i === 0 ? this.auditPath : this.auditPath + '.' + i;
+      try { yield fs.readFileSync(file, 'utf8'); }
+      catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+      }
+    }
+  }
+
+  private recoverLegacyStackParents(): void {
+    const guard = this.stackDependencies;
+    if (!guard.unknownParents.size) return;
+    const needed = new Map<number, string>();
+    for (const pr of guard.unknownParents) {
+      const owed = this.stackFallbackOwed.get(pr);
+      if (owed && !guard.pins.has(pr)) needed.set(pr, owed.headSha);
+    }
     try {
-      const o = JSON.parse(raw) as { v?: unknown; intents?: unknown; owed?: unknown };
-      if (o.v !== 2 || !Array.isArray(o.intents)) throw new Error('shape');
+      if (needed.size) {
+        const recovered = legacyStackParents(this.stackAdmissionLogs(), needed);
+        for (const [pr, pin] of recovered) {
+          guard.bind(pin);
+          guard.unknownParents.delete(pr);
+        }
+        if (recovered.size) {
+          if (!this.persistStackIntents()) {
+            for (const pr of recovered.keys()) { guard.pins.delete(pr); guard.unknownParents.add(pr); }
+          } else {
+            for (const pin of recovered.values()) this.audit({ event: 'stack-dependency-parent-recovered', ...pin });
+          }
+        }
+      }
+    } catch (e) {
+      this.audit({ event: 'stack-dependency-audit-unavailable', detail: e instanceof Error ? e.message : String(e) });
+    }
+    for (const pr of guard.unknownParents) {
+      const detail = { pr, headSha: needed.get(pr), note: 'The parent of this earlier stacked pull request is unknown.',
+        lift: 'Restore the unambiguous original admission audit and restart. Otherwise leave this pull request held and submit a separately reviewed clean replacement.' };
+      this.audit({ event: 'stack-dependency-parent-unknown', ...detail });
+      this.signal('local-verify:stack-parent-unknown:' + pr, detail);
+    }
+  }
+
+  /** Read open stacks before any ordinary pickup or handoff. */
+  private loadStackIntents(): void {
+    let raw = '';
+    try {
+      raw = fs.readFileSync(this.stackIntentsPath, 'utf-8');
+      const o = JSON.parse(raw) as { v?: unknown; intents?: unknown; owed?: unknown; dependencies?: unknown; unknownParents?: unknown };
+      if ((o.v !== 2 && o.v !== 3) || !Array.isArray(o.intents)
+        || ((o.v === 3 || o.owed !== undefined) && !Array.isArray(o.owed))) throw new Error('shape');
+      this.stackDependencies.restore(o.v === 2 ? o.intents : o.dependencies, o.intents, o.v === 2 ? [] : o.unknownParents);
       // Ordinary verifies still owed from before the restart (a file written before this field has none).
       for (const w of (Array.isArray(o.owed) ? o.owed : []) as Array<Partial<StackFallbackOwed>>) {
-        if (!w || !isValidPr(w.pr) || !isValidSha(w.headSha) || typeof w.reason !== 'string' || typeof w.since !== 'number') continue;
-        if (this.stackFallbackOwed.size >= STACKED_START_LIMITS.maxFallbackOwed) break;
-        this.stackFallbackOwed.set(w.pr, { pr: w.pr, headSha: w.headSha, reason: w.reason.slice(0, 120), since: w.since, tries: 0, nextAt: 0 });
+        if (!w || !isValidPr(w.pr) || !isValidSha(w.headSha) || typeof w.reason !== 'string' || typeof w.since !== 'number'
+          || this.stackFallbackOwed.has(w.pr)) throw new Error('invalid fallback row');
+        if (o.v === 2 && !this.stackDependencies.pins.has(w.pr)) {
+          this.stackDependencies.unknownParents.add(w.pr);
+        }
+        if (this.stackFallbackOwed.size >= STACKED_START_LIMITS.maxFallbackOwed) throw new Error('too many fallback rows');
+        this.stackFallbackOwed.set(w.pr, { pr: w.pr, headSha: w.headSha, queueAge: w.queueAge ? stackQueueAge(w.queueAge) : undefined, reason: w.reason.slice(0, 120), since: w.since, tries: 0, nextAt: 0 });
       }
       for (const i of o.intents as Array<Partial<StackIntent>>) {
         if (!i || !isValidPr(i.pr) || !isValidPr(i.basePr) || i.pr === i.basePr || !isValidSha(i.headSha) || !isValidSha(i.baseHeadSha)
-          || !isValidSha(i.observedMainSha) || typeof i.at !== 'number') continue;
-        if (this.stackIntents.size >= STACKED_START_LIMITS.maxIntents) break;
+          || !isValidSha(i.observedMainSha) || typeof i.at !== 'number') throw new Error('invalid stack intent');
+        if (this.stackIntents.size >= STACKED_START_LIMITS.maxIntents) throw new Error('too many stack intents');
         // A malformed base-green copy is dropped (never trusted); the proof then needs the index or falls back.
+        if ((i.parentAttemptId !== undefined && !validParentAttempt(i.parentAttemptId))
+          || (i.retirementReason !== undefined && !['parent-failed','parent-attempt-mismatch','train-lease-changed'].includes(i.retirementReason))
+          || (i.train !== undefined && (!i.parentAttemptId || !validPair(i.train,i.basePr,i.baseHeadSha,i.pr,i.headSha,i.observedMainSha))))
+          throw new Error('invalid stack pins');
         const { baseGreen, ...rest } = i;
         this.stackIntents.set(`${i.pr}:${i.headSha}`, { ...(rest as StackIntent), ...(isStackBaseGreen(baseGreen) ? { baseGreen } : {}) });
       }
-    } catch (e) { // @silent-fallback-ok: audited; restored stacked entries without an intent become ordinary verifies.
-      this.audit({ event: 'stacked-start-restore-unreadable', file: 'intents', detail: e instanceof Error ? e.message : String(e) });
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return;
+      const affected = stackSnapshotChildren(raw);
+      this.stackIntents.clear();
+      this.stackFallbackOwed.clear();
+      this.stackDependencies.pins.clear();
+      this.stackDependencies.readOnly = true;
+      this.stackDependencies.unreadable = affected === null;
+      for (const pr of affected ?? []) this.stackDependencies.unknownParents.add(pr);
+      const detail = { file: 'intents', detail: e instanceof Error ? e.message : String(e), prs: affected ?? 'all',
+        note: 'Stack dependency evidence is unreadable. Stacked admission and affected pull requests are held.',
+        lift: 'Restore the verified stacked-intents.json snapshot with its original parent pins and restart the coordinator. Keep the damaged file for diagnosis.' };
+      this.audit({ event: 'stacked-start-restore-unreadable', ...detail });
+      this.signal('local-verify:stack-dependency-restore', detail);
+      return;
     }
+    this.recoverLegacyStackParents();
   }
 
   /** Boot, after the intents: the durable provisional greens. Each must still match its open stack exactly. */
@@ -8328,9 +9346,17 @@ export class LocalVerifyService {
     for (const e of [...this.queue]) {
       if (!e.stack) continue;
       const i = this.stackIntents.get(`${e.pr}:${e.headSha}`);
-      if (!i || i.basePr !== e.stack.basePr || i.baseHeadSha !== e.stack.baseHeadSha || i.observedMainSha !== e.stack.observedMainSha) this.unstackEntry(e, 'restored-without-intent');
+      if (!i || i.basePr !== e.stack.basePr || i.baseHeadSha !== e.stack.baseHeadSha || i.observedMainSha !== e.stack.observedMainSha) {
+        this.unstackEntry(e, 'restored-without-intent');
+        continue;
+      }
+      const parent = this.queue.find(q => q.pr === i.basePr && q.headSha === i.baseHeadSha && q.remote);
+      if (((i.train || e.stack.train) && (!i.train || !e.stack.train || !sameTrainPlan(i.train,e.stack.train)))
+        || i.parentAttemptId !== e.stack.parentAttemptId || (i.parentAttemptId && parent?.remote && parent.remote.attemptId !== i.parentAttemptId))
+        i.retirementReason = 'parent-attempt-mismatch';
     }
     for (const [key, intent] of [...this.stackIntents]) {
+      if (intent.retirementReason) { this.retireStackChild(intent); continue; }
       const recorded = this.index.get(recordKey(this.cfg.repo, intent.pr, intent.headSha, 'main'));
       if (recorded && recorded.baseSha === intent.baseHeadSha) this.dropStackIntent(key, 'already-promoted');
       else if (this.stackProvisional.has(key)) this.audit({ event: 'stacked-start-provisional-restored', pr: intent.pr, headSha: intent.headSha, basePr: intent.basePr });
@@ -8350,8 +9376,13 @@ export class LocalVerifyService {
   private async tickStacked(): Promise<void> {
     for (const [key, intent] of [...this.stackIntents]) {
       if (this.stopped) return;
+      if (intent.train && this.leaseState().holds && !this.trainLeaseMatches(intent.train)) intent.retirementReason = 'train-lease-changed';
+      if (intent.retirementReason) { this.retireStackChild(intent); continue; }
       if (!this.stackProvisional.has(key)) {
-        if (!this.stackDependentPending(intent)) this.dropStackIntent(key, 'dependent-not-pending');
+        if (!this.stackDependentPending(intent)) {
+          if (intent.train) this.stackFallback(intent.pr, intent.headSha, 'dependent-not-pending');
+          else this.dropStackIntent(key, 'dependent-not-pending');
+        }
         continue;
       }
       await this.tryPromoteStacked(key);
@@ -8366,7 +9397,8 @@ export class LocalVerifyService {
   private async tryPromoteStacked(key: string): Promise<void> {
     const intent = this.stackIntents.get(key);
     const prov = this.stackProvisional.get(key);
-    if (!intent || !prov || prov.proving || this.stopped) return;
+    if (!intent || intent.retirementReason || !prov || prov.proving || this.stopped || this.stackDependencies.unreadable
+      || this.stackDependencies.unknownParents.has(intent.pr) || !this.stackDependencies.match(intent)) return;
     prov.proving = true;
     let proof: StackProof;
     let hold: { pr: number; headSha: string; since: number } | null = null;
@@ -8391,7 +9423,7 @@ export class LocalVerifyService {
       prov.proving = false;
     }
     const ownHold = hold !== null && this.mergeHold === hold;
-    if (proof.kind === 'ok' && (!ownHold || this.stopped || this.stackProvisional.get(key) !== prov)) proof = { kind: 'pending', reason: 'hold-lost' };
+    if (proof.kind === 'ok' && (!ownHold || this.stopped || intent.retirementReason || this.stackProvisional.get(key) !== prov)) proof = { kind: 'pending', reason: 'hold-lost' };
     if (proof.kind !== 'ok' && ownHold) { this.mergeHold = null; this.clearMergeHold(); }
     if (proof.kind === 'pending') {
       if (prov.prospectivePending !== pendingBefore) this.persistStackProvisional(); // the bounded wait survives a restart
@@ -8421,6 +9453,9 @@ export class LocalVerifyService {
     }
     // Only now does the record reach complete(): the journal, the index, the execution cache,
     // onRecord and the merge line. The exact provisional object (for a peer, the signed one) goes in.
+    // The promotion proof established the exact parent's landing. Drop the pin with the
+    // intent in the same write. A crash before that write keeps the dependency on disk.
+    this.stackDependencies.pins.delete(intent.pr);
     const rec = this.complete(prov.record, prov.source, null, prov.signedImport, { hold: hold!, candidate });
     // After complete(): a crash in between finds the record journaled and closes the stack at boot.
     if (rec) this.dropStackIntent(key, 'proven');
@@ -8445,7 +9480,7 @@ export class LocalVerifyService {
     const si = prov.signedImport;
     if (!si || !isRemoteMarker(si.m) || si.res?.state !== 'done' || si.res.record !== prov.record) return 'signed-evidence-missing';
     const { res, m } = si;
-    const pinWhy = stackImportProblem({ headSha: intent.headSha, stack: { basePr: intent.basePr, baseHeadSha: intent.baseHeadSha, observedMainSha: intent.observedMainSha } }, m, res.record);
+    const pinWhy = stackImportProblem({ headSha: intent.headSha, stack: { basePr: intent.basePr, baseHeadSha: intent.baseHeadSha, observedMainSha: intent.observedMainSha, ...(intent.train ? { train: intent.train } : {}) } }, m, res.record);
     if (pinWhy) return pinWhy;
     if (m.dispatched.pr !== intent.pr || m.dispatched.baseRefName !== 'main' || res.record.pr !== intent.pr) return 'stack-pin-mismatch';
     const a = res.record.attempt;
@@ -8460,6 +9495,8 @@ export class LocalVerifyService {
   /** Proof part 1, no hold: exact green record, both heads still pinned, and the base PR closed. */
   private async stackPrecheck(intent: StackIntent, prov: StackProvisional): Promise<Exclude<StackProof, { kind: 'ok' }> | { kind: 'ready' }> {
     const rec = prov.record;
+    if (intent.train && (!this.trainLeaseMatches(intent.train) || rec.mergeTree !== intent.train.prefix[1].tree))
+      return { kind: 'fail', reason: 'train-result-mismatch' };
     if (rec.baseRefName !== 'main' || rec.outcome !== 'success' || rec.borrowed || !isValidSha(rec.mergeTree)
       || rec.verifierVersion !== this.cfg.verifierVersion || rec.policyHash !== this.policyHash
       || rec.nodeVersion !== this.cfg.nodeVersion || !hasCompleteGreenGatingLanes(rec)) return { kind: 'fail', reason: 'record-not-exact-green' };
@@ -8485,6 +9522,8 @@ export class LocalVerifyService {
     // The index first, else the exact green retained on the intent (rebuildIndex skips a merged base).
     const baseGreen = this.stackBaseGreen(intent.basePr, intent.baseHeadSha);
     if (!baseGreen) return { kind: 'fail', reason: 'base-not-verified-green' };
+    if (intent.train && baseGreen.mergeTree !== intent.train.prefix[0].tree)
+      return { kind: 'fail', reason: 'train-parent-tree-mismatch' };
     if (!this.health.isHealthy() || this.health.snapshot().redHead !== null) return { kind: 'pending', reason: 'main-not-healthy' };
     if (!this.leaseState().holds) return { kind: 'pending', reason: 'lease-not-held' };
     return { kind: 'ready' };
@@ -8642,6 +9681,22 @@ export class LocalVerifyService {
       since: new Date(i.at).toISOString(), provisional: this.stackProvisional.has(key) }));
   }
 
+  // A green may still owe a run on a newer main. Preserve the operator's
+  // exact mark while the handoff decides, including the asynchronous requeue.
+  private readonly repairingBase = new Set<LocalVerifyRecord>();
+  private readonly decidingFront = new Map<LocalVerifyRecord, number>();
+
+  private settleFronts(): void {
+    for (const [record, order] of this.decidingFront) {
+      if (this.repairingBase.has(record)
+        || (this.mergeHold?.pr === record.pr && this.mergeHold.headSha === record.headSha)) continue;
+      this.decidingFront.delete(record);
+      if (this.stopped || this.operator.frontOrder(record.pr) !== order
+        || this.operatorPresent(record.pr) || this.waiting.get(record.pr)) continue;
+      this.operatorOnResult(record);
+    }
+  }
+
   private requestFreshStaleBase(record: LocalVerifyRecord, observedMainHead: string | null,
     cause: 'stale-base' | 'main-unhealthy' = 'stale-base'): void {
     if (this.strandedGreens.get(record.pr) === record) this.strandedGreens.delete(record.pr);
@@ -8649,13 +9704,28 @@ export class LocalVerifyService {
     if (this.strandedStatusKeys.delete(`${record.pr}:${record.headSha}`)) this.writeStrandedKeys();
     this.transientHandoffReady.delete(`${record.pr}:${record.headSha}`);
     const event = cause === 'main-unhealthy' ? 'merge-handoff-main-unhealthy-reverify' : 'merge-handoff-stale-base-reverify';
+    if (this.repairingBase.has(record)) return;
+    this.repairingBase.add(record);
+    const release = (expired = false) => {
+      if (!this.repairingBase.delete(record)) return;
+      if (expired) {
+        // A hung transport must not freeze all dispatch. Keep the mark until
+        // the late answer or a subsequent result establishes the outcome.
+        this.decidingFront.delete(record);
+        this.audit({ event: 'merge-handoff-requeue-timeout', pr: record.pr, headSha: record.headSha });
+      }
+      this.settleFronts();
+      if (!this.stopped) this.pump();
+    };
+    const timer = this.seams.setTimer ?? ((fn: () => void, ms: number) => { setTimeout(fn, ms).unref(); });
+    timer(() => release(true), MERGE_LINE.baseRefreshAfterMs);
     void this.request(record.pr, { explicit: true, staleRepair: true }).then((result) => {
       this.audit({ event, pr: record.pr, headSha: record.headSha,
         currentMainHead: observedMainHead, result: result.ok ? result.status : result.code });
     }, () => {
       this.audit({ event, pr: record.pr, headSha: record.headSha,
         currentMainHead: observedMainHead, result: 'request-error' });
-    });
+    }).finally(() => release());
   }
 
   private startMergeHandoff(record: LocalVerifyRecord, stackedCandidate: StackedMergeCandidate | null, currentMainHead: string | null,
@@ -8802,6 +9872,8 @@ export class LocalVerifyService {
           // Kept for the one budgeted retry, which waits for a healthy main and proves everything again.
           if (!pinsHold) return { acted: false, reason: 'current-base-pins-changed' };
         }
+        // An ordinary handoff can start before a stack is admitted and finish preparing after it.
+        if (this.stackDependencyBlocks(record.pr, record.headSha)) return { acted: false, reason: 'stack-dependency-held' };
         return fn(record, { baseIsCurrentMain, currentMainHead: stackedCandidate?.expectedBaseSha ?? currentBaseProof?.expectedBaseSha ?? currentMainHead,
           ...(currentBaseProof ? { expectedBaseSha: currentBaseProof.expectedBaseSha } : {}),
           ...(stackedCandidate ? { stackedTreeProof: { expectedBaseSha: stackedCandidate.expectedBaseSha,
@@ -8943,12 +10015,17 @@ export class LocalVerifyService {
   }
 
   private start(entry: QueueEntry): void {
+    if (!entry.stack && !entry.peerAttempt && this.stackDependencyBlocks(entry.pr, entry.headSha)) {
+      this.oweStackFallback(entry.pr, entry.headSha, 'stack-dependency-held');
+      this.persistQueue();
+      return;
+    }
     const memHeld = this.memoryHeld.get(this.cfg.machineId);
     if (memHeld && this.now() - memHeld.since >= MEMORY_CARE.selfHoldMaxMs) {
       memHeld.since = this.now(); // the one start a long memory hold allows per window
       this.audit({ event: 'memory-hold-window-start', machineId: this.cfg.machineId, pr: entry.pr, reason: memHeld.reason });
     }
-    const replay = entry.kind === 'main' ? null : this.preflightReplays?.get(replayKey({ repo: this.cfg.repo, ...entry, policyHash: this.policyHash }));
+    const replay = entry.kind === 'main' || entry.peerAttempt ? null : this.preflightReplays?.get(replayKey({ repo: this.cfg.repo, ...entry, policyHash: this.policyHash }));
     if (replay && (replay.state === 'pending' || replay.state === 'retryable-error')) {
       try {
         this.preflightReplays?.admitted(replay.key, this.now());
@@ -8983,7 +10060,7 @@ export class LocalVerifyService {
       ...(entry.mainFailureFiles ? { mainFailureFiles: entry.mainFailureFiles } : {}),
       repo: this.cfg.repo, pr: entry.pr, headSha: entry.headSha, baseSha: entry.baseSha, baseRefName: entry.baseRefName,
       // Stacked start: baseSha is the pinned base PR head; the flags and the independent review are judged on main→head.
-      ...(entry.kind !== 'main' && entry.stack ? { stackReviewBaseSha: entry.stack.observedMainSha } : {}),
+      ...(entry.kind !== 'main' && entry.stack ? { stackReviewBaseSha: entry.stack.observedMainSha, ...(entry.stack.train ? { train: entry.stack.train } : {}) } : {}),
       agentHome: this.cfg.agentHome, remoteUrl: this.cfg.remoteUrl, nodeVersion: this.cfg.nodeVersion,
       machineId: this.cfg.machineId, verifierVersion: this.cfg.verifierVersion, policyHash: this.policyHash,
       protectedList: this.cfg.protectedList, extraHarnessGlobs: this.cfg.extraHarnessGlobs, baseEnv: this.cfg.baseEnv,
@@ -9006,6 +10083,7 @@ export class LocalVerifyService {
       ...(entry.kind === 'main' && (entry.peerAttempt ? entry.peerFileCounts === true : this.borrowedCall('wants-file-counts', (b) => b.wantsMainFileCounts(), false)) ? { fileCounts: true as const } : {}),
       // A peer run answers one coordinator attempt: the record carries it (spec local-verify-capacity.md Part D).
       ...(entry.peerAttempt ? { attempt: entry.peerAttempt } : {}),
+      ...(entry.peerSlotId !== undefined && entry.peerAttempt ? { slotId: entry.peerSlotId, attemptId: entry.peerAttempt.id } : {}),
       // PR verifies with the setting on or alternate here: the first parts' inputs. Off ⇒ nothing is added.
       ...this.firstPartInput(entry),
       // A verify of a waiting change with a borrowed helper configured here: how its child reaches the helper. Absent otherwise.
@@ -9019,6 +10097,7 @@ export class LocalVerifyService {
 
     // Phase 1: durable intent BEFORE the spawn.
     const intent: InFlightIntent = {
+      ...(entry.peerSlotId !== undefined && entry.peerAttempt ? { slotId: entry.peerSlotId, attemptId: entry.peerAttempt.id } : {}),
       pr: entry.pr, headSha: entry.headSha, baseSha: entry.baseSha, baseRefName: entry.baseRefName,
       attemptToken: token, startedAt: this.now(), pid: null, pgid: null,
     };
@@ -9040,13 +10119,27 @@ export class LocalVerifyService {
         args: useNice ? ['-n', '10', this.cfg.nodePath, ...childArgs] : childArgs,
         env: this.cfg.baseEnv, logFile,
       };
+      if (entry.peerSlotId !== undefined) {
+        const lease = this.leaseState();
+        if (this.stopped || this.peerDraining() || !this.peerRoleOn() || this.notePause()
+          || (this.leaseView && (lease.holds || lease.holder !== entry.peerAttempt?.coordinatorMachineId || lease.epoch !== entry.peerAttempt?.leaseEpoch))
+          || performance.now() - (this.slotSamples.get(entry)?.start ?? -Infinity) > 2000
+          || this.peerSlotBusy(entry.peerSlotId, entry.peerAttempt?.id)) throw new Error('peer slot no longer available');
+      }
       const trial = entry.smallPeerTrial;
       handle = trial && entry.peerAttempt
         ? spawnSmallPeerSupervisor({ ...runArgs, stateDir: this.cfg.stateDir, attemptId: entry.peerAttempt.id, policy: trial },
             () => this.trialPolicyCurrent(trial) && this.peerRoleOn() && !this.stopped)
         : this.seams.spawnRun(runArgs);
     } catch (e) {
-      this.clearInFlight();
+      if (entry.peerSlotId !== undefined && e instanceof LaunchdNoFallbackError) {
+        // launchd could not confirm bootout. There may be a child with no known PID.
+        this.blockedBy = intent;
+        this.peerRecoveryBlocked = true;
+        this.audit({ event: 'peer-spawn-unconfirmed', slotId: entry.peerSlotId, attemptId: entry.peerAttempt?.id });
+        return;
+      }
+      this.clearInFlight(entry.peerSlotId);
       if (entry.preflightReplay && replay) {
         try { this.preflightReplays?.finished(replay.key, this.now(), 'error'); }
         catch (persistError) { this.audit({ event: 'preflight-replay-finish-persist-failed', pr: entry.pr, detail: String(persistError) }); }
@@ -9085,19 +10178,24 @@ export class LocalVerifyService {
     // A `main` run covers every merge up to its start only if it starts on main's head as observed
     // then. A run of an older head (it waited in the queue, an error retry, the re-run after a first
     // failure) leaves a newer merge uncovered, so its green must not move the unverified clock.
-    if (entry.kind === 'main') {
+    if (entry.kind === 'main' && !entry.peerAttempt) {
       const lease = this.leaseState();
       this.localMainRunLease = { generation: this.mainCreditGeneration, epoch: lease.epoch, holder: lease.holder };
       if (!entry.mainFailureFiles && !entry.peerAttempt) this.localFullMainParent = entry.headSha;
       const cur = this.mainObs.head;
       this.mainRunOnCurrentHead = cur !== null && (entry.headSha === cur || this.releaseAlias.get(cur) === entry.headSha) ? entry.headSha : null;
     }
-    this.inFlight = { entry, token, ...(entry.smallPeerTrial ? { trialHandle: handle, trialExpiresAt: performance.now() + 10_000 } : {}), pgid: handle.pid, inputPath, resultPath, cancelled: false, startedAt: intent.startedAt,
+    const mine: InFlight = { entry, token, ...(entry.smallPeerTrial ? { trialHandle: handle, trialExpiresAt: performance.now() + 10_000 } : {}), pgid: handle.pid, inputPath, resultPath, cancelled: false, startedAt: intent.startedAt,
       preflightAllowanceMs: (input.preflightMode && input.preflightMode !== 'off' ? PREFLIGHT_LIMITS.totalMs : 0)
         + (input.ruleTestsFirst && input.ruleTestsFirst !== 'off' ? RULE_TESTS_LIMITS.totalMs : 0),
       runInput: input };
-    this.publishSuitePriority(true);
-    const mine = this.inFlight;
+    if (entry.peerSlotId === 1) this.secondFlight = mine;
+    else this.inFlight = mine;
+    if (entry.kind === 'main' && !entry.peerAttempt && entry.headSha === this.stalledConfirmation) {
+      this.stalledConfirmation = null;
+      try { this.seams.clearSignal?.(`local-verify:main-confirmation-stalled:${entry.headSha}`, 'The confirmation started again.'); }
+      catch { /* @silent-fallback-ok: an attention sink error cannot interrupt a running check */ }
+    }
     handle.exited.then((x) => {
       mine.trialCleanupDone = !!entry.smallPeerTrial;
       this.onExit(mine, x);
@@ -9108,6 +10206,7 @@ export class LocalVerifyService {
       } else this.onExit(mine, { status: null, signal: null });
     });
     this.writeInFlight(intent);
+    this.publishSuitePriority(true);
     this.persistQueue();
     this.audit({ event: 'started', pr: entry.pr, headSha: entry.headSha, baseSha: entry.baseSha, pgid: handle.pid, attempt: entry.attempts,
       ...(entry.firstRefusedAt !== undefined ? { firstRefusedAt: entry.firstRefusedAt } : {}) });
@@ -9366,19 +10465,43 @@ export class LocalVerifyService {
     return { ok: true, pr: f.entry.pr, headSha: f.entry.headSha, attemptRef: req.attemptRef, cancelled: true };
   }
 
-  private cancelInFlight(reason: string, opts: { armKillTimer?: boolean } = {}): void {
-    const f = this.inFlight;
+  private flightIntent(f: InFlight): InFlightIntent {
+    const { pr, headSha, baseSha, baseRefName, peerSlotId, peerAttempt } = f.entry;
+    return { pr, headSha, baseSha, baseRefName, slotId: peerSlotId, attemptId: peerAttempt?.id,
+      attemptToken: f.token, startedAt: f.startedAt, pid: f.pgid, pgid: f.pgid };
+  }
+
+  private async escalateSlot(f: InFlight): Promise<void> {
+    const active = () => !this.stopped && !f.exitObserved && !f.settled && this.flights().includes(f);
+    if (!active()) return;
+    const rec = this.flightIntent(f);
+    const matches = await this.slotLeaderMatches(rec);
+    if (!active() || !this.markObservationOnly(rec)) return;
+    if (!matches) {
+      this.audit({ event: 'peer-cancel-unconfirmed', slotId: rec.slotId, attemptId: rec.attemptId });
+      return;
+    }
+    try { this.seams.killGroup(f.pgid, 'SIGKILL'); }
+    catch (e) { this.audit({ event: 'peer-cancel-failed', slotId: rec.slotId, detail: String(e) }); }
+  }
+
+  private cancelInFlight(reason: string, opts: { armKillTimer?: boolean } = {}, f = this.inFlight): void {
     if (!f || f.cancelled) return;
     f.cancelled = true;
     if (f.entry.kind === 'main') this.invalidateRetriedMainPair();
     if (f.trialHandle) { f.trialHandle.cancelTrial?.(reason); return; }
-    this.publishSuitePriority(false);
+    this.publishSuitePriority(!this.stopped && this.flights().some(x => !x.cancelled && !x.suiteSlotAcquired));
     this.audit({ event: 'cancel', pr: f.entry.pr, headSha: f.entry.headSha, reason });
+    if (f.exitObserved) return;
     try { this.seams.killGroup(f.pgid, 'SIGTERM'); } catch { /* @silent-fallback-ok: group may already be gone */ }
     if (opts.armKillTimer === false) return;
     const setTimer = this.seams.setTimer ?? ((fn: () => void, ms: number) => { const t = setTimeout(fn, ms); t.unref?.(); });
     setTimer(() => {
-      if (this.seams.isGroupAlive(f.pgid)) {
+      if (f.entry.peerSlotId !== undefined) {
+        void this.escalateSlot(f).catch(e => this.audit({ event: 'peer-cancel-failed', detail: String(e) }));
+        return;
+      }
+      if (!f.settled && this.flights().includes(f) && this.seams.isGroupAlive(f.pgid)) {
         try { this.seams.killGroup(f.pgid, 'SIGKILL'); } catch { /* @silent-fallback-ok: best-effort */ }
       }
     }, LOCAL_VERIFY_LIMITS.cancelGraceMs);
@@ -9389,11 +10512,47 @@ export class LocalVerifyService {
     // child's real exit event may still arrive afterwards. Handling it again would find the
     // result file gone and record a crash over the real verdict.
     if (f.settled || (f.trialHandle && !f.trialCleanupDone)) return;
+    if (f.entry.peerSlotId !== undefined) {
+      if (f.exitObserved || !this.flights().includes(f)) return;
+      f.exitObserved = true;
+      const rec = this.flightIntent(f);
+      if (!this.sameSlotIntent(rec)) return;
+      if (!this.groupGone(f.pgid)) {
+        // A recycled group number cannot identify descendants. Never signal on
+        // this path, including from the legacy sweep in settleExit.
+        f.cancelled = true;
+        this.markObservationOnly(rec);
+        const until = this.now() + LOCAL_VERIFY_LIMITS.cancelGraceMs;
+        const observe = (remaining: number): void => {
+          if (this.stopped || f.settled || !this.flights().includes(f)) return;
+          if (this.groupGone(f.pgid)) {
+            if (this.sameSlotIntent(rec)) this.settleExit(f, exit);
+            return;
+          }
+          if (remaining <= 1 || this.now() >= until) {
+            this.audit({ event: 'peer-group-unconfirmed', slotId: rec.slotId, attemptId: rec.attemptId, pgid: f.pgid });
+            return; // Retain flight and durable intent. Recovery may only observe.
+          }
+          schedule(remaining - 1);
+        };
+        const schedule = (remaining: number) => {
+          const check = () => observe(remaining);
+          if (this.seams.setTimer) this.seams.setTimer(check, 1000);
+          else setTimeout(check, 1000).unref();
+        };
+        if (!this.stopped) schedule(10);
+        return;
+      }
+    }
+    this.settleExit(f, exit);
+  }
+
+  private settleExit(f: InFlight, exit: { status: number | null; signal: string | null }): void {
     f.settled = true;
     // The verify is over for the borrowed-helper side whatever follows: its attempt token no longer opens the loopback proxy.
     this.borrowedCall('verify-end', (b) => b.onVerifyEnd({ token: f.token, recorded: false, outcome: null, cancelled: f.cancelled }), undefined);
     // Sweep leftovers of the group right away (step processes the child left behind).
-    if (this.seams.isGroupAlive(f.pgid)) {
+    if (f.entry.peerSlotId === undefined && this.seams.isGroupAlive(f.pgid)) {
       try { this.seams.killGroup(f.pgid, 'SIGKILL'); } catch { /* @silent-fallback-ok: best-effort */ }
     }
     // A PR run that may be handed to the merge line keeps a short restart hold across the gap
@@ -9401,7 +10560,8 @@ export class LocalVerifyService {
     // marker goes, so a waiting restart never sees neither).
     const settling = !f.cancelled && !f.entry.peerAttempt && f.entry.kind !== 'main' && this.mergeHandoff !== null && this.mergeLineOn() && !this.stopped;
     if (settling && this.mergeHoldFile !== 'handoff') this.writeMergeHold('settling'); // never replace another PR's open hand-off marker
-    this.clearInFlight();
+    this.clearInFlight(f.entry.peerSlotId);
+    if (this.secondFlight === f) this.secondFlight = null;
     if (this.inFlight === f) this.inFlight = null;
     // The restart hold this run held is gone: let a waiting update restart now, not at its next re-check.
     // (also when the settling marker could not be written: nothing would announce the end later)
@@ -9434,9 +10594,10 @@ export class LocalVerifyService {
       try { this.seams.onDegradation?.(d); } catch { /* @silent-fallback-ok: the run log still carries the event */ }
     }
     if (f.entry.peerAttempt) {
-      this.publishSuitePriority(false);
+      this.publishSuitePriority(!this.stopped && this.flights().some(x => !x.cancelled && !x.suiteSlotAcquired));
       this.finishPeerAttempt(f, result);
       tellBorrowed(result?.kind === 'record' ? result.record.outcome : 'error', result?.kind === 'record');
+      if (this.flights().length) return;
       const waiters = this.idleWaiters;
       this.idleWaiters = [];
       for (const w of waiters) w();
@@ -9451,6 +10612,8 @@ export class LocalVerifyService {
     if (f.cancelled) {
       this.audit({ event: 'cancelled', pr: f.entry.pr, headSha: f.entry.headSha, exit });
       if (f.replacement) this.placeReplacement(f);
+      const retired = this.retiringStack(f.entry);
+      if (retired?.retirementReason && !this.stopped) this.stackFallback(retired.pr, retired.headSha, retired.retirementReason);
       if (f.entry.kind === 'main' && !f.entry.peerAttempt && !this.cfg.peerOnly) this.persistEqualTreeRetryHistory(true, f.token);
     } else if (isVerifierMismatch(result)) {
       // The run child found the installed verifier differs from this server's (an update landed
@@ -9505,6 +10668,7 @@ export class LocalVerifyService {
     } else {
       for (const o of result.overlaps) this.audit({ event: 'overlap', where: `before-${o.beforeLane}`, holders: o.holders });
       const rec = this.complete(result.record, 'run', f.borrowedHelper ?? null, undefined, undefined, f.entry.firstObservedAt);
+      if (rec) this.parentFailed(rec, attemptRef(f.token));
       if (rec) borrowedOutcome = { outcome: rec.outcome, recorded: true };
       if (rec && (rec.outcome !== 'success' || rec.flakyRetried)) {
         // Why it went red (or what was flaky), bounded: reasons, each failed file's first error, the flaky re-runs.
@@ -9540,10 +10704,11 @@ export class LocalVerifyService {
   private rearmMainAfterGreen(pr: number): void {
     const head = this.mainObs.head;
     if (head === null) return;
-    const target = this.releaseAlias.get(head) ?? head;
+    const pin = this.mainConfirmationHead();
+    const target = pin ?? this.releaseAlias.get(head) ?? head;
     const rearm = decideMainRearmAfterGreen({
       priorRetries: this.mainErrorRetries.get(target) ?? 0,
-      mainPending: this.queue.some((e) => e.kind === 'main'),
+      mainPending: this.queue.some((e) => e.kind === 'main' && (!pin || e.headSha === pin)),
       mainInFlight: this.inFlight?.entry.kind === 'main' && !this.inFlight.cancelled,
       healthState: this.health.snapshot().state,
     });
@@ -9599,6 +10764,8 @@ export class LocalVerifyService {
     this.audit({ event: 'merge-handoff-stranded-restored', restored, dropped: entries.length - restored });
   }
   private clearMergeHold(): void {
+    // A stale verdict registers its repair in the same turn as the release.
+    if (this.decidingFront.size) queueMicrotask(() => this.settleFronts());
     if (this.mergeHoldFile === null) return;
     this.mergeHoldFile = null;
     try { SafeFsExecutor.safeRmSync(mergeHoldPath(this.cfg.stateDir), { force: true, operation: 'local-verify:merge-hold-clear' }); }
@@ -9721,6 +10888,26 @@ export class LocalVerifyService {
     return (await this.seams.compareMainHeads?.(previous, head).catch(() => null)) === true;
   }
 
+  private retryMainError(entry: QueueEntry): void {
+    const head = entry.headSha;
+    const confirming = head === this.mainConfirmationHead();
+    const mainPending = this.queue.some((e) => e.kind === 'main' && (!confirming || e.headSha === head));
+    const d = decideMainErrorRetry({ priorRetries: this.mainErrorRetries.get(head) ?? 0, mainPending, now: this.now() });
+    const n = d.retries;
+    this.mainErrorRetries.set(head, n);
+    if (d.requeue) {
+      this.queue.splice(confirming ? 0 : this.queue.length, 0, { ...entry, id: crypto.randomBytes(6).toString('hex'), notBefore: d.notBefore });
+      this.audit({ event: 'main-error-retry', headSha: head, attempt: n });
+    }
+    if (confirming && !mainPending && !d.requeue) {
+      const note = `The check of main at ${head} failed once. Errors prevented confirmation, and automatic retries have stopped. Newer main checks must wait. Investigate the last verification error first. A successful pull request check on this coordinator requeues the failed commit when main is known. If none can run, arrange an idle coordinator restart with the same lease holder to restore the confirmation.`;
+      this.audit({ event: 'main-confirmation-retries-exhausted', headSha: head });
+      this.stalledConfirmation = head;
+      this.signal(`local-verify:main-confirmation-stalled:${head}`, { note, headSha: head });
+      this.tellOperator({ subject: `Main confirmation stopped at ${head.slice(0, 12)}`, body: note });
+    }
+  }
+
   /** Completion of a `main` verify: feeds main health only, never the PR index or journal. */
   private completeMain(record: LocalVerifyRecord, entry: QueueEntry, run?: { reasons: string[]; failures?: FailureDetail[]; runLog?: string; flakyTestLines?: unknown; fileCounts?: unknown; retriedMainEvidence?: { coverage: string; failedFiles: string[] } }, dispatchedAt?: number, source: 'local' | 'peer' = 'local', attemptToken?: string): void {
     const previousRetriedMain = this.retriedMainCandidate;
@@ -9729,6 +10916,7 @@ export class LocalVerifyService {
     const v = validateRecord(record);
     if (!v.ok || record.kind !== 'main' || record.headSha !== entry.headSha) {
       this.audit({ event: 'record-rejected', kind: 'main', errors: v.ok ? ['kind-or-head'] : v.errors });
+      if (entry.headSha === this.mainConfirmationHead()) this.retryMainError(entry);
       return;
     }
     const head = record.headSha;
@@ -9835,13 +11023,7 @@ export class LocalVerifyService {
     if (source === 'local') this.noteFlaky(record, record.outcome === 'success' ? { mainEvidence: { runLog: run?.runLog ?? '', lines: run?.flakyTestLines } } : {});
     if (record.outcome === 'error') {
       // Only `failure` counts as red; an error re-queues with backoff, at most 3 times per head.
-      const d = decideMainErrorRetry({ priorRetries: this.mainErrorRetries.get(head) ?? 0, mainPending: this.queue.some((e) => e.kind === 'main'), now: this.now() });
-      const n = d.retries;
-      this.mainErrorRetries.set(head, n);
-      if (d.requeue) {
-        this.queue.push({ ...entry, id: crypto.randomBytes(6).toString('hex'), notBefore: d.notBefore });
-        this.audit({ event: 'main-error-retry', headSha: head, attempt: n });
-      }
+      this.retryMainError(entry);
       if (source === 'local' && !this.cfg.peerOnly) this.persistEqualTreeRetryHistory(true, attemptToken);
       return;
     }
@@ -10001,6 +11183,9 @@ export class LocalVerifyService {
     };
     const healthWrite = protectedGreen ? updateCredited(protectedGreen) : this.health.onVerify(head, record.outcome, detail, age);
     const work = healthWrite.then(async (action) => {
+      // An inconclusive ancestry check cannot clear the watermark. Keep a
+      // bounded retry available instead of stranding the newer main behind it.
+      if (action === 'stale' && head === this.mainConfirmationHead() && !this.stopped) this.retryMainError(entry);
       if (this.health.isHealthy()) {
         this.clearMainFailure();
         if (this.strandedGreens.size > 0) {
@@ -10024,7 +11209,7 @@ export class LocalVerifyService {
       const redNow = this.health.snapshot();
       if (redNow.state === 'main-red' && redNow.redHead) {
         const f = this.mainFailure ? this.holdLists(this.mainFailure) : { failingFiles: [], heldPrs: [] };
-        this.tellOperator(this.mainRedNotice.onRed(redNow.redHead, f.failingFiles, f.heldPrs.length));
+        this.tellOperator(this.mainRedNotice.onRed(redNow.redHead, f.failingFiles, f.heldPrs.length, redNow.lastGreenHead));
       }
       try {
         if (this.health.isHealthy()) this.firstPartReport.green();
@@ -10266,6 +11451,10 @@ export class LocalVerifyService {
     // here. A record of an open stack's dependent tested on its pinned base PR head reaches the
     // journal, the index, the cache, status and the merge line ONLY through a proven promotion.
     const openStack = record.kind !== 'main' ? this.stackIntents.get(`${record.pr}:${record.headSha}`) : undefined;
+    if (!stackedPromotion && this.stackDependencyBlocks(record.pr, record.headSha)) {
+      this.audit({ event: 'record-rejected', pr: record.pr, headSha: record.headSha, source, errors: ['stack-dependency-held'] });
+      return null;
+    }
     if (!stackedPromotion && openStack && record.baseSha === openStack.baseHeadSha) {
       this.audit({ event: 'record-rejected', pr: record.pr, headSha: record.headSha, source, errors: ['stacked-record-outside-proof'] });
       return null;
@@ -10319,9 +11508,14 @@ export class LocalVerifyService {
       if (shared) this.onSharedFailure(shared, counted);
     }
     this.seams.onRecord?.(record);
-    this.operatorOnResult(record);
+    const order = record.kind !== 'main' && record.outcome === 'success' && this.queueControlsOn()
+      ? this.operator.frontOrder(record.pr) : 0;
     if (stackedPromotion) this.offerStackedPromotion(record, stackedPromotion);
     else this.offerMerge(record);
+    if (order && (this.repairingBase.has(record)
+      || (this.mergeHold?.pr === record.pr && this.mergeHold.headSha === record.headSha))) {
+      this.decidingFront.set(record, order);
+    } else this.operatorOnResult(record);
     if (enforcedRed || this.preflightReplays?.get(replayKey(record))?.state === 'retryable-error') this.scheduleReplayAdmission();
     if (record.outcome !== 'error') {
       const ek = executionKey(record.headSha, record.baseSha);
@@ -11146,9 +12340,10 @@ export class LocalVerifyService {
 
   private writeInFlight(rec: InFlightIntent): void {
     fs.mkdirSync(this.lvStateDir, { recursive: true });
-    const tmp = this.inFlightPath + '.tmp';
+    const file = rec.slotId === 1 ? this.inFlightPath + '.slot1' : this.inFlightPath;
+    const tmp = file + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify(rec), { mode: 0o600 }); /* state-registry: local-verify-inflight */
-    fs.renameSync(tmp, this.inFlightPath);
+    fs.renameSync(tmp, file);
   }
 
   /**
@@ -11248,16 +12443,34 @@ export class LocalVerifyService {
     return valid;
   }
 
-  private readInFlight(): InFlightIntent | null {
+  private readInFlight(slotId: 0 | 1): InFlightIntent | null {
+    const file = slotId === 1 ? this.inFlightPath + '.slot1' : this.inFlightPath;
     try {
-      const o = JSON.parse(fs.readFileSync(this.inFlightPath, 'utf-8')) as InFlightIntent;
-      if (typeof o.pr === 'number' && typeof o.attemptToken === 'string') return o;
-    } catch { /* @silent-fallback-ok: no record */ }
-    return null;
+      const o = JSON.parse(fs.readFileSync(file, 'utf-8')) as InFlightIntent;
+      if (typeof o.pr !== 'number' || typeof o.attemptToken !== 'string' || (o.slotId ?? 0) !== slotId) throw new Error('bad intent');
+      if ((o.observationOnly !== undefined && (o.observationOnly !== true || o.slotId === undefined))
+        || (o.attemptId !== undefined && o.slotId === undefined)) throw new Error('ambiguous slot intent');
+      if (o.slotId !== undefined && ((o.slotId !== 0 && o.slotId !== 1) || !/^[0-9a-f]{32}$/.test(o.attemptToken)
+        || !o.attemptId || !/^[0-9a-f]{32}$/.test(o.attemptId)
+        || o.pid !== o.pgid || (o.pid !== null && (!Number.isSafeInteger(o.pid) || o.pid <= 1)))) throw new Error('bad slot intent');
+      return o;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') {
+        this.peerRecoveryBlocked = true;
+        this.audit({ event: 'orphan-intent-unreadable', slotId, detail: String(e) });
+      }
+      return null;
+    }
   }
 
-  private clearInFlight(): void {
-    try { SafeFsExecutor.safeRmSync(this.inFlightPath, { force: true, operation: 'local-verify:clear-in-flight' }); } catch { /* @silent-fallback-ok: best-effort */ }
+  private clearInFlight(slotId?: 0 | 1): void {
+    const file = slotId === 1 ? this.inFlightPath + '.slot1' : this.inFlightPath;
+    try { SafeFsExecutor.safeRmSync(file, { force: true, operation: 'local-verify:clear-in-flight' }); }
+    catch (e) {
+      if (slotId !== undefined) this.peerRecoveryBlocked = true;
+      this.audit({ event: 'orphan-clear-failed', slotId, detail: String(e) });
+    }
+    if (slotId === 1) return;
     // The restart guard's "pid first seen gone" note belongs to the run whose marker just went.
     try { SafeFsExecutor.safeRmSync(exitSeenPath(this.cfg.stateDir), { force: true, operation: 'local-verify:clear-exit-seen' }); } catch { /* @silent-fallback-ok: it is keyed by the attempt token, so a leftover never applies to another run */ }
   }
@@ -11871,7 +13084,7 @@ export class LocalVerifyService {
       this.audit({ event: 'main-red-held', pr: h.pr, redHead: d.redHead, reason: h.reason, failingFiles: d.failingFiles, state: d.state });
     }
     if (d.state !== 'main-red') return;
-    this.tellOperator(this.mainRedNotice.onRed(d.redHead, d.failingFiles, d.heldPrs.length));
+    this.tellOperator(this.mainRedNotice.onRed(d.redHead, d.failingFiles, d.heldPrs.length, this.health.snapshot().lastGreenHead));
     // Sorted: the same PRs in another order (one started, one was remembered, a label re-sorted
     // the queue) is the same news and must not repost the item or reopen an acknowledged row.
     const prs = d.repairPrs.map((r) => r.pr).sort((a, b) => a - b);
@@ -11885,7 +13098,7 @@ export class LocalVerifyService {
     const detail = {
       // `note` first: the attention summary reads it as the plain-words body.
       note: `main is red on ${d.failingFiles.join(', ')}. ${fixing} ${d.heldPrs.length} other PR${d.heldPrs.length === 1 ? '' : 's'} held until main is green. A fix runs first when its diff touches the failing file or its title or body names it; a revert of the breaking change also runs first.`,
-      redHead: d.redHead, failingFiles: d.failingFiles,
+      redHead: d.redHead, lastGreenHead: this.health.snapshot().lastGreenHead ?? 'unknown', failingFiles: d.failingFiles,
       repairPrs: [...d.repairPrs].sort((a, b) => a.pr - b.pr).map((r) => ({ pr: r.pr, by: r.by, file: r.file })), heldPrs: d.heldPrs.map((h) => h.pr),
     };
     this.audit({ event: 'signal', key, ...detail });

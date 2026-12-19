@@ -154,6 +154,63 @@ describe('local-verify peer works through restart (production wiring, lifecycle)
     } finally { c.svc.shutdown(); }
   });
 
+  it.each([false, true])('restores the exact slot reservations with routine main dispatch %s', async enabled => {
+    const { home, stateDir } = sourceCheckout();
+    const values = {
+      'monitoring.localVerify.peers': [{ machineId: 'm_peer', url: 'http://127.0.0.1:1', slots: 2 }],
+      'monitoring.localVerify.routineMainDispatch': { enabled, preferredPeerMachineId: 'm_peer' },
+      [SETTING]: true,
+    };
+    const lease = { holds: true, epoch: 7, holder: 'm_coord' as string | null };
+    const c = buildCoordinator({ home, stateDir, values, lease });
+    const f = fakePeer(c.verifierVersion, c.policyHash);
+    const status = f.client.status;
+    f.client.status = async peer => {
+      const slots = ([0, 1] as const).map(slotId => {
+        const req = [...f.received.values()].find(r => r.slotId === slotId);
+        return { slotId, busy: !!req, inFlight: req ? { pr: req.pr, attemptId: req.attemptId } : null };
+      });
+      return { ...(await status(peer))!, slots, slotBusy: f.received.size > 0, inFlight: slots[0].inFlight };
+    };
+    f.client.run = async (_peer, req) => {
+      f.received.set(req.attemptId, req);
+      return { ok: true, attemptId: req.attemptId, slotId: req.slotId };
+    };
+    f.client.result = async (_peer, _id, slotId) => ({ state: 'running', slotId });
+    const configure = (svc: LocalVerifyService) => {
+      const seams = (svc as unknown as { seams: LocalVerifyServiceSeams }).seams;
+      const view = seams.prView;
+      seams.prView = async pr => ({ ...(await view(pr))!, headRefOid: pr === 3 ? HEAD : 'c'.repeat(40) });
+      svc.setPeerWiring({ client: f.client, keyLookupFactory: () => PINS, peerFit: () => ({
+        eligible: true, reason: 'ok', score: 1,
+        reading: { cpuIdlePctWindow: 50, loadPerCore: 0.5, chargePts: 0, loadThreshold: 1 },
+      }) });
+    };
+    configure(c.svc);
+    const expected = enabled ? [0] : [0, 1]; // No train pins: the enabled scheduler serializes unrelated PRs.
+    try {
+      await c.svc.boot();
+      await c.svc.tick();
+      expect((await c.svc.request(3)).ok).toBe(true);
+      await waitFor(() => c.svc.peersInfo().reserved[0]?.state === 'accepted');
+      expect((await c.svc.request(4)).ok).toBe(true);
+      await c.svc.tick();
+      await waitFor(() => c.svc.peersInfo().reserved.filter(r => r.state === 'accepted').length === expected.length);
+      expect([...f.received.values()].map(r => r.slotId)).toEqual(expected);
+    } finally { c.svc.shutdown(); }
+    const restored = buildCoordinator({ home, stateDir, values, lease: { holds: false, epoch: 8, holder: null } }).svc;
+    configure(restored);
+    try {
+      await restored.boot();
+      await restored.tick();
+      const rows = restored.peersInfo().reserved;
+      expect(rows.map(r => r.slotId).sort()).toEqual(expected);
+      for (const r of rows) expect(f.received.get(r.attemptId)?.slotId).toBe(r.slotId);
+      expect(f.received.size).toBe(expected.length);
+      expect(f.cancels).toEqual([]);
+    } finally { restored.shutdown(); }
+  });
+
   it('a coordinator restart mid-attempt ends in the import of that attempt; the first tick after boot (lease not yet held) does not cancel', async () => {
     const { home, stateDir } = sourceCheckout();
     const values: Record<string, unknown> = { 'monitoring.localVerify.peers': [{ machineId: 'm_peer', url: 'http://127.0.0.1:1' }], [SETTING]: true };
@@ -221,4 +278,45 @@ describe('local-verify peer works through restart (production wiring, lifecycle)
     expect(r.body.peers).toMatchObject({ worksThroughRestart: false, restartEpisode: null, reserved: [] });
     c.svc.shutdown();
   });
+});
+
+it('the wired coordinator resumes a cancelled peer attempt after restart only after its slot is free', async () => {
+  const { home, stateDir } = sourceCheckout();
+  const values = { 'monitoring.localVerify.peers': [{ machineId: 'm_peer', url: 'http://127.0.0.1:1' }], [SETTING]: true };
+  const options = { home, stateDir, values, lease: { holds: true, epoch: 7, holder: 'm_coord' } };
+  const first = buildCoordinator(options);
+  const peer = fakePeer(first.verifierVersion, first.policyHash);
+  const newer = 'd'.repeat(40);
+  const seams = (first.svc as unknown as { seams: LocalVerifyServiceSeams }).seams;
+  first.svc.setPeerWiring({ client: peer.client, keyLookupFactory: () => PINS });
+  try {
+    await first.svc.boot();
+    await first.svc.tick();
+    expect((await first.svc.request(3)).ok).toBe(true);
+    await waitFor(() => first.svc.snapshot().peers.reserved[0]?.state === 'accepted');
+    const [req] = [...peer.received.values()];
+    seams.commitInfo = async head => ({ subject: 'landing', parents: [BASE], tree: head, files: [] });
+    seams.baseHead = async () => newer;
+    peer.answer(() => peer.cancels.length ? { state: 'unknown' } : { state: 'running' });
+    const status = peer.client.status;
+    peer.client.status = async () => null;
+    await first.svc.tick();
+    await waitFor(() => peer.cancels.length === 1);
+    expect(peer.cancels).toEqual([req.attemptId]);
+    expect(first.svc.snapshot().peers.reserved[0].attemptId).toBe(req.attemptId);
+    first.svc.shutdown();
+    const next = buildCoordinator(options);
+    try {
+      const after = (next.svc as unknown as { seams: LocalVerifyServiceSeams }).seams;
+      after.baseHead = async () => 'e'.repeat(40);
+      after.commitInfo = seams.commitInfo;
+      peer.client.status = status;
+      next.svc.setPeerWiring({ client: peer.client, keyLookupFactory: () => PINS });
+      await next.svc.boot();
+      await next.svc.tick();
+      await waitFor(() => peer.received.size === 2);
+      expect([...peer.received.values()][1]).toMatchObject({ pr: 3, headSha: HEAD, baseSha: 'e'.repeat(40) });
+      expect(peer.cancels).toEqual([req.attemptId]);
+    } finally { next.svc.shutdown(); }
+  } finally { first.svc.shutdown(); }
 });

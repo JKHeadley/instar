@@ -127,7 +127,7 @@ function setup(opts: { stateDir?: string; startAt?: string } = {}) {
     mainReads.push(...reads); // scripted only for the reads after the verify finished
     await finish(0, ok(record()));
   };
-  return { svc, stateDir, spawned, timers, mainReads, main, moveMain, input, until, lease, views, finish, auditLines, events, fireTimer, reconciled, greenOnCurrentMain, flush,
+  return { svc, seams, stateDir, spawned, timers, mainReads, main, moveMain, input, until, lease, views, finish, auditLines, events, fireTimer, reconciled, greenOnCurrentMain, flush,
     advance: (ms: number) => { t += ms; }, now: () => t, at: (iso: string) => { t = Date.parse(iso); } };
 }
 
@@ -367,6 +367,44 @@ describe('#4661 replay: a current-main hand-off that failed on a read keeps its 
     await s.reconciled();
     expect(s.spawned).toHaveLength(2);
     expect(calls).toBe(1);
+  });
+
+  it('keeps the front mark and blocks local and peer picks while stale admission is pending (#4768)', async () => {
+    const s = setup();
+    s.svc.setQueueControlsEnabled(() => true);
+    s.views[4765] = view(sha('d'));
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    let reading = false;
+    s.svc.setMergeHandoff(async () => {
+      s.moveMain(sha('c'));
+      const read = s.seams.prView;
+      s.seams.prView = async pr => {
+        if (pr === 4661) { reading = true; await pending; }
+        return read(pr);
+      };
+      return { acted: false, reason: 'current-base-moved' };
+    }, { enabled: () => true });
+    expect((await s.svc.request(4661)).ok).toBe(true);
+    expect(await s.svc.operatorFront({pr:4661, by:'test', reason:'priority retry'})).toMatchObject({ok:true});
+    expect((await s.svc.request(4765)).ok).toBe(true);
+    await s.finish(0, ok(record()));
+    expect(reading).toBe(true);
+    const state = s.svc as unknown as {
+      queue: Array<{pr:number}>;
+      dispatchable(entry:unknown, held:Set<number>, peer:string):boolean;
+    };
+    expect(s.spawned).toHaveLength(1);
+    const waiting = state.queue.find(e => e.pr === 4765);
+    expect(waiting).toBeDefined();
+    expect(state.dispatchable(waiting,new Set<number>(),'peer1')).toBe(false);
+    expect(s.svc.operatorQueue()?.fronted.map(f => f.pr)).toEqual([4661]);
+    release();
+    await s.until(() => s.spawned.length === 2, 'the priority repair starts first');
+    expect(s.input(1)).toMatchObject({headSha:HEAD,baseSha:sha('c')});
+    expect(s.events('operator-front-ended')).toEqual([]);
+    expect(s.events('merge-handoff-stale-base-reverify')).toHaveLength(1);
+    s.svc.shutdown();
   });
 
   it('a watcher-reported move on an unchanged main reuses the record: no new verify, no read retry', async () => {

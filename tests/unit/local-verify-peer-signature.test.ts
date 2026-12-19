@@ -50,6 +50,29 @@ describe('Local Verify peer result signatures', () => {
     expect(peerResultPayload(b).startsWith('instar-lv-peer-result-v1\n')).toBe(true);
   });
 
+  it('binds each explicit slot to the request and to the signed answer, even for slot zero', () => {
+    const legacy = answer();
+    const signer = signerFor(PEER, keys);
+    for (const slotId of [0, 1] as const) {
+      const otherSlot = slotId === 0 ? 1 : 0;
+      const digest = requestDigest({ ...request, slotId });
+      expect(digest).not.toBe(legacy.requestDigest);
+      expect(digest).not.toBe(requestDigest({ ...request, slotId: otherSlot }));
+      const body = { record, slotId, requestDigest: digest };
+      const signed = { ...body, sig: signPeerResult(signer, body) };
+      const expected = { peerMachineId: PEER, slotId, requestDigest: digest };
+      expect(verifyPeerResult(signed, expected, lookup(), NOW)).toBeNull();
+      expect(verifyPeerResult(signed, { ...expected, slotId: otherSlot }, lookup(), NOW)).toBe('request-mismatch');
+      expect(verifyPeerResult(signed, { ...expected, slotId: undefined }, lookup(), NOW)).toBe('request-mismatch');
+      expect(verifyPeerResult({ ...signed, slotId: String(slotId) }, expected, lookup(), NOW)).toBe('request-mismatch');
+      expect(verifyPeerResult({ ...signed, slotId: otherSlot }, { ...expected, slotId: otherSlot }, lookup(), NOW)).toBe('signature-bad');
+      expect(verifyPeerResult({ ...signed, slotId: undefined }, { ...expected, slotId: undefined }, lookup(), NOW)).toBe('signature-bad');
+      const sameDigest = { ...expected, requestDigest: legacy.requestDigest };
+      expect(verifyPeerResult(legacy, sameDigest, lookup(), NOW)).toBe('request-mismatch');
+      expect(verifyPeerResult({ ...legacy, slotId }, sameDigest, lookup(), NOW)).toBe('signature-bad');
+    }
+  });
+
   it('a missing signature is refused', () => {
     const a = answer();
     expect(verifyPeerResult({ ...a, sig: undefined }, { peerMachineId: PEER, requestDigest: requestDigest(request) }, lookup(), NOW)).toBe('unsigned');

@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { PostUpdateMigrator, LOCAL_VERIFY_MAIN_RED_HOLD_CLAUDEMD_LINE, LOCAL_VERIFY_MERGE_THROUGHPUT_CLAUDEMD_LINE } from '../../src/core/PostUpdateMigrator.js';
-import { generateClaudeMd } from '../../src/scaffold/templates.js';
+import { generateClaudeMd, LOCAL_VERIFY_TRAIN_LINE } from '../../src/scaffold/templates.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 type MigrationResult = { upgraded: string[]; skipped: string[]; errors: string[] };
@@ -90,7 +90,7 @@ describe('Local Verify peer-verifier awareness', () => {
     const md = generateClaudeMd('fixture', 'Fixture', 4042, true);
     expect(md).toContain('monitoring.localVerify.queueCap');
     for (const text of [md, LOCAL_VERIFY_PEERS_CLAUDEMD_LINE]) {
-      for (const k of ['monitoring.localVerify.peers', 'monitoring.localVerify.peer.enabled', 'peer-status', 'local-verify:peer-breaker', 'at most 3']) expect(text).toContain(k);
+      for (const k of ['monitoring.localVerify.peer.slots', 'monitoring.localVerify.peers', 'monitoring.localVerify.peer.enabled', 'peer-status', 'local-verify:peer-breaker', 'at most 3']) expect(text).toContain(k);
     }
     const { projectDir, claudeMd } = project('# CLAUDE.md\n\n### Local Verify\n- Ask: `POST /local-verify`\n- `monitoring.localVerify.mainRedHold: false`\n- `GET /local-verify/status`\n- `monitoring.localVerify.mergeLine: false`\n- merge-throughput\n');
     const m = new PostUpdateMigrator({ projectDir, stateDir: path.join(projectDir, '.instar'), port: 4042, hasTelegram: true, projectName: 'test-agent' });
@@ -108,7 +108,10 @@ describe('Local Verify peer-verifier awareness', () => {
     const notice = 'CLAUDE.md: documented the three-peer Local Verify limit';
     expect(runMigrateClaudeMd(m).upgraded).toContain(notice);
     const text = fs.readFileSync(claudeMd, 'utf-8');
-    expect(text).toContain('Up to three remote machines can each run one PR verification at a time');
+    expect(text).toContain('Up to three remote machines can each run one PR verification at a time by default');
+    expect(text).toContain('monitoring.localVerify.peer.slots');
+    expect(runMigrateClaudeMd(m).upgraded).not.toContain('CLAUDE.md: documented isolated peer slots');
+    expect(fs.readFileSync(claudeMd, 'utf-8')).toBe(text);
     expect(text).toContain('`monitoring.localVerify.peers` (at most 3). Keep the Laptop on AC power.');
     expect(runMigrateClaudeMd(m).upgraded).not.toContain(notice);
   });
@@ -257,5 +260,32 @@ describe('Local Verify failed-file diagnosis migration', () => {
     fs.writeFileSync(configPath, JSON.stringify({ monitoring: { localVerify: { enabled: true, failedFileDiagnosis: 'observe' } } }));
     migrate();
     expect(JSON.parse(fs.readFileSync(configPath, 'utf8')).monitoring.localVerify.failedFileDiagnosis).toBe('observe');
+  });
+});
+
+describe('Local Verify train guidance', () => {
+  const receipt = 'CLAUDE.md: added Local Verify train guidance';
+  const key = 'monitoring.localVerify.routineMainDispatch.train';
+
+  it('shows the opt-in and distinguishes filtering from prediction in a new guide', () => {
+    const md = generateClaudeMd('fixture', 'Fixture', 4042, true);
+    expect(md).toContain(LOCAL_VERIFY_TRAIN_LINE);
+    expect(md.split(key)).toHaveLength(2);
+    for (const fact of [key, 'off by default', '{"enabled":true,"machineId":"peer-id","predict":true}',
+      'independently of `routineMainDispatch.enabled`', 'filtering only', 'main checks and retries',
+      'own passing run', 'until the first lands']) {
+      expect(LOCAL_VERIFY_TRAIN_LINE).toContain(fact);
+    }
+  });
+
+  it.each(['', '### Local Verify\n- Ask with `POST /local-verify`.\n'])('adds the same guidance once and preserves local notes (%s)', section => {
+    const note = 'My note about ' + key + ' stays here.';
+    const { projectDir, claudeMd } = project('# CLAUDE.md\n' + section + note + '\n');
+    const m = new PostUpdateMigrator({ projectDir, stateDir: path.join(projectDir, '.instar'), port: 4042, hasTelegram: true, projectName: 'test-agent' });
+    expect(runMigrateClaudeMd(m).upgraded).toContain(receipt);
+    expect(runMigrateClaudeMd(m).upgraded).not.toContain(receipt);
+    const after = fs.readFileSync(claudeMd, 'utf-8');
+    expect(after.split(LOCAL_VERIFY_TRAIN_LINE)).toHaveLength(2);
+    expect(after).toContain(note);
   });
 });

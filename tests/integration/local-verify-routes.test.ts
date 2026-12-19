@@ -444,6 +444,27 @@ describe('local-verify routes (integration)', () => {
     expect(after.queue.map((e: { pr: number; kind?: string }) => e.kind ?? e.pr)).toEqual(['main', 8]);
   });
 
+  it('shows a restored confirmation ahead of current main over HTTP', async () => {
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lv-confirm-')));
+    dirs.push(dir);
+    fs.mkdirSync(path.join(dir, 'state', 'local-verify'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'state', 'local-verify', 'main-health.json'), JSON.stringify({
+      v: 1, machineId: 'm1', state: 'main-suspect', redHead: sha('a'), lastGreenHead: null,
+      reason: 'first-failure', updatedAt: new Date().toISOString(),
+    }));
+    const s = setup({}, dir);
+    s.setHolders([999]);
+    try {
+      await s.svc.boot();
+      s.svc.noteMainHead(sha('b'));
+      const a = app(baseCtx(dir, { localVerify: s.svc }));
+      const response = await request(a).get('/local-verify').expect(200);
+      expect(response.body.queue).toMatchObject([
+        { kind: 'main', headSha: sha('a') }, { kind: 'main', headSha: sha('b') },
+      ]);
+    } finally { s.svc.shutdown(); }
+  });
+
   it('main-red hold over HTTP (CMT-1033): GET /local-verify shows the hold and the held entry; the POST answer for a held PR carries it; a repair candidate runs', async () => {
     const FILE = 'tests/unit/no-silent-fallbacks.test.ts';
     const s = setup({

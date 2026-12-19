@@ -50,6 +50,11 @@ export interface DefaultServiceSeamOpts {
   performanceCores?: { stateDir: string; onFallback?: (reason: string) => void };
 }
 
+export function argsInExpectedGroup(row: string, expectedPgid: number): string | null {
+  const match = /^\s*(\d+)[ \t]+([^\r\n]+)$/.exec(row.trim());
+  return match && Number(match[1]) === expectedPgid ? match[2].trim() || null : null;
+}
+
 export function buildDefaultServiceSeams(opts: DefaultServiceSeamOpts): Omit<LocalVerifyServiceSeams, 'onStarved' | 'onRecord'> {
   const gh = async (args: string[]): Promise<string | null> => {
     const env = opts.resolveGitHubEnv();
@@ -61,6 +66,8 @@ export function buildDefaultServiceSeams(opts: DefaultServiceSeamOpts): Omit<Loc
       return null; // @silent-fallback-ok: an unreadable PR refuses the request (pr-unreadable)
     }
   };
+  const readRepositoryResource = (resource: string, projection: string) =>
+    gh(['api', 'repos/' + opts.repo + '/' + resource, '--jq', projection]);
   const branchHead = async (baseRefName: string): Promise<string | null> => {
     if (!/^[A-Za-z0-9._/-]{1,200}$/.test(baseRefName)) return null;
     const out = await gh(['api', `repos/${opts.repo}/branches/${baseRefName}`, '--jq', '.commit.sha']);
@@ -218,10 +225,37 @@ export function buildDefaultServiceSeams(opts: DefaultServiceSeamOpts): Omit<Loc
         return result.merged === true && result.merge === sha && result.head === headSha && result.base === 'main';
       } catch { return false; } // @silent-fallback-ok: an unreadable landing earns no verification credit
     },
+    async mergedPrOnMain(pr, main, headSha) {
+      // Only for releasing a dependency pin. Credit still uses exact mergedPr.
+      const oid = (s: unknown): s is string => typeof s === 'string' && /^[0-9a-f]{40}$/.test(s) && s !== '0'.repeat(40);
+      if (!Number.isSafeInteger(pr) || pr < 1 || !oid(main) || !oid(headSha)) return false;
+      const raw = await readRepositoryResource(`pulls/${pr}`,
+        '{number, merged, merge: .merge_commit_sha, head: .head.sha, base: .base.ref, repo: .base.repo.full_name}');
+      if (!raw) return false;
+      try {
+        const row = JSON.parse(raw);
+        if (row?.number !== pr || row.merged !== true || row.base !== 'main' || row.head !== headSha
+          || typeof row.repo !== 'string' || row.repo.toLowerCase() !== opts.repo.toLowerCase() || !oid(row.merge)) return false;
+        if (row.merge === main) return true;
+        // Query two immutable commit IDs. The merge commit itself must be
+        // the merge base. A matching tree or the PR head alone cannot prove it.
+        const comparison = await readRepositoryResource(`compare/${row.merge}...${main}?per_page=1`,
+          '{base: .base_commit.sha, ancestor: .merge_base_commit.sha, status, ahead_by, behind_by}');
+        if (!comparison) return false;
+        const proof = JSON.parse(comparison);
+        return proof?.base === row.merge && proof.ancestor === row.merge && proof.status === 'ahead'
+          && proof.behind_by === 0 && Number.isSafeInteger(proof.ahead_by) && proof.ahead_by > 0;
+      } catch { return false; } // @silent-fallback-ok: no proven landing, no dependency clearance
+    },
     async isPrOpen(pr: number): Promise<boolean | null> {
-      const out = await gh(['pr', 'view', String(pr), '--repo', opts.repo, '--json', 'state']);
+      const out = await gh(['pr', 'view', String(pr), '--repo', opts.repo, '--json', 'number,state']);
       if (!out) return null;
-      try { return (JSON.parse(out) as { state?: string }).state === 'OPEN'; } catch { return null; }
+      try {
+        const row = JSON.parse(out) as { number?: number; state?: string };
+        if (row?.number !== pr) return null;
+        if (row.state === 'OPEN') return true;
+        return row.state === 'CLOSED' || row.state === 'MERGED' ? false : null;
+      } catch { return null; } // @silent-fallback-ok: unreadable state gives no permission to cancel.
     },
     async listOpenPrs(): Promise<ReadonlySet<number> | null> {
       const out = await gh(['pr', 'list', '--repo', opts.repo, '--state', 'open', '--limit', String(OPEN_PR_LIST_LIMIT), '--json', 'number']);
@@ -259,13 +293,19 @@ export function buildDefaultServiceSeams(opts: DefaultServiceSeamOpts): Omit<Loc
       return { pid: child.pid, exited };
     },
     isGroupAlive(pgid: number): boolean {
-      try { process.kill(-pgid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM'; }
+      // A slot remains occupied until the kernel confirms the process group is absent.
+      try { process.kill(-pgid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code !== 'ESRCH'; }
     },
     killGroup(pgid: number, signal: 'SIGTERM' | 'SIGKILL'): void {
       try { process.kill(-pgid, signal); } catch { /* @silent-fallback-ok: already gone */ }
     },
-    async readProcessArgs(pid: number): Promise<string | null> {
+    async readProcessArgs(pid: number, expectedPgid?: number): Promise<string | null> {
       try {
+        if (expectedPgid !== undefined) {
+          // One row from one lookup. Never join identity and group across PID reuse.
+          const { stdout } = await execFileAsync('ps', ['-ww', '-o', 'pgid=', '-o', 'args=', '-p', String(pid)], { timeout: 5_000 });
+          return argsInExpectedGroup(stdout, expectedPgid);
+        }
         const { stdout } = await execFileAsync('ps', ['-o', 'args=', '-p', String(pid)], { timeout: 5_000 });
         return stdout.trim() || null;
       } catch {

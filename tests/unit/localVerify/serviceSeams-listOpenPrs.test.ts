@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { buildDefaultServiceSeams } from '../../../src/localVerify/serviceSeams.js';
+import { StackDependencies } from '../../../src/localVerify/stackDependency.js';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 
 describe('listOpenPrs default seam', () => {
@@ -15,6 +16,73 @@ describe('listOpenPrs default seam', () => {
     fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
     return buildDefaultServiceSeams({ repo: 'o/r', resolveGitHubEnv: () => ({ ...process.env, PATH: `${bin}:${process.env.PATH}` }) });
   };
+
+  describe('stack dependency proof on the installed service seams', () => {
+    const parent = 'a'.repeat(40), child = 'b'.repeat(40), landing = 'c'.repeat(40);
+    const release = 'd'.repeat(40), later = 'e'.repeat(40);
+    const row = { number: 41, merged: true, merge: landing, head: parent, base: 'main', repo: 'o/r' };
+    const proof = { base: landing, ancestor: landing, status: 'ahead', ahead_by: 1, behind_by: 0 };
+    const wired = (main: string, pr: unknown = row, compare: unknown = proof) =>
+      seamsWithGh(`case "$2" in
+        'repos/o/r/pulls/41') echo '${JSON.stringify(pr)}' ;;
+        'repos/o/r/compare/${landing}...${main}?per_page=1') echo '${JSON.stringify(compare)}' ;;
+        *) exit 1 ;;
+      esac`);
+    function pin() {
+      const d = new StackDependencies();
+      d.bind({ pr: 42, headSha: child, basePr: 41, baseHeadSha: parent });
+      return d;
+    }
+
+    it('clears a dependency at the exact landing or after a release or later landing, without extending credit', async () => {
+      for (const [main, ahead] of [[landing, 0], [release, 1], [later, 2]] as const) {
+        const seams = wired(main, row, { ...proof, ahead_by: ahead });
+        expect(await pin().resolve(42, child, main, false, seams, async () => false)).toBe('merged');
+        expect(await seams.mergedPr!(41, main, parent)).toBe(main === landing);
+      }
+    });
+
+    it('requires the actual merge of this pinned head into this repository and branch', async () => {
+      for (const mismatch of [{ number: 7 }, { merged: false }, { merge: null }, { merge: 'invalid' },
+        { head: child }, { base: 'release' }, { repo: 'o/fork' }]) {
+        expect(await wired(later, { ...row, ...mismatch }).mergedPrOnMain!(41, later, parent)).toBe(false);
+      }
+    });
+
+    it('holds on a different ancestor, divergence, or unreadable comparison', async () => {
+      for (const evidence of [{ ...proof, base: parent }, { ...proof, ancestor: parent }, { ...proof, status: 'diverged' },
+        { ...proof, behind_by: 1 }, { ...proof, ahead_by: 0 }, null, {}]) {
+        expect(await pin().resolve(42, child, later, false, wired(later, row, evidence), async () => false)).toBe('blocked');
+      }
+      for (const body of ['exit 1', 'echo bad-json']) {
+        expect(await pin().resolve(42, child, later, false, seamsWithGh(body), async () => false)).toBe('blocked');
+      }
+    });
+
+    it('does not clear a replaced pin or fall through from an unreadable proof to a weaker check', async () => {
+      const d = pin();
+      expect(await d.resolve(42, child, later, false, {
+        mergedPrOnMain: async () => { throw new Error('unreadable'); }, mergedPr: async () => true,
+      }, async () => false)).toBe('blocked');
+      expect(await d.resolve(42, child, later, false, {
+        mergedPrOnMain: async () => {
+          d.bind({ pr: 42, headSha: child, basePr: 40, baseHeadSha: later });
+          return true;
+        },
+      }, async () => false)).toBe('blocked');
+    });
+  });
+
+  it('accepts only an explicit state for the requested number', async () => {
+    for (const [body, expected] of [
+      [{ number: 3, state: 'CLOSED' }, false], [{ number: 3, state: 'MERGED' }, false],
+      [{ number: 3, state: 'OPEN' }, true], [{ number: 3 }, null], [{ number: 4, state: 'CLOSED' }, null],
+      [{ number: 3, state: 'UNKNOWN' }, null],
+    ] as const) {
+      const seams = seamsWithGh(`echo '${JSON.stringify(body)}'`);
+      expect(await seams.isPrOpen(3)).toBe(expected);
+    }
+  });
 
   it('returns the open PR numbers from one list call', async () => {
     const log = path.join(bin, 'args');

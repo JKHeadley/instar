@@ -28,14 +28,25 @@ export function requestDigest(request: unknown): string {
   return sha256(canonicalJson(wireJson(request)));
 }
 
+interface PeerResultBody {
+  record: unknown;
+  run?: unknown;
+  requestDigest: string;
+  slotId?: 0 | 1;
+}
+
 /** The signed payload for one peer answer. */
-export function peerResultPayload(body: { record: unknown; run?: unknown; requestDigest: string }): string {
-  const digest = sha256(canonicalJson({ record: wireJson(body.record), run: wireJson(body.run ?? null), requestDigest: body.requestDigest }));
+export function peerResultPayload(body: PeerResultBody): string {
+  // Absence preserves the original payload byte for byte. Slot zero is explicit.
+  const digest = sha256(canonicalJson({
+    record: wireJson(body.record), run: wireJson(body.run ?? null), requestDigest: body.requestDigest,
+    ...(body.slotId === undefined ? {} : { slotId: body.slotId }),
+  }));
   return `${PEER_RESULT_DOMAIN}\n${digest}`;
 }
 
 /** Peer side: sign an answer. */
-export function signPeerResult(signer: MachineSigner, body: { record: unknown; run?: unknown; requestDigest: string }): MachineSignature {
+export function signPeerResult(signer: MachineSigner, body: PeerResultBody): MachineSignature {
   const s = signer.sign(peerResultPayload(body));
   return { machineId: s.machineId, signerKeyHash: s.signerKeyHash, sig: s.sig };
 }
@@ -55,15 +66,16 @@ function isSig(v: unknown): v is MachineSignature {
  * coordinator's clock: a key revoked before receipt never verifies.
  */
 export function verifyPeerResult(
-  raw: { record?: unknown; run?: unknown; requestDigest?: unknown; sig?: unknown },
-  expected: { peerMachineId: string; requestDigest: string },
+  raw: { record?: unknown; run?: unknown; requestDigest?: unknown; slotId?: unknown; sig?: unknown },
+  expected: { peerMachineId: string; requestDigest: string; slotId?: 0 | 1 },
   keyLookup: MachineKeyLookup,
   receivedAtMs: number,
 ): PeerResultRefusal | null {
   if (!isSig(raw.sig) || typeof raw.requestDigest !== 'string') return 'unsigned';
-  if (raw.requestDigest !== expected.requestDigest) return 'request-mismatch';
+  if (raw.slotId !== undefined && raw.slotId !== 0 && raw.slotId !== 1) return 'request-mismatch';
+  if (raw.slotId !== expected.slotId || raw.requestDigest !== expected.requestDigest) return 'request-mismatch';
   if (raw.sig.machineId !== expected.peerMachineId) return 'signature-wrong-machine';
-  const payload = peerResultPayload({ record: raw.record, run: raw.run, requestDigest: raw.requestDigest });
+  const payload = peerResultPayload({ record: raw.record, run: raw.run, requestDigest: raw.requestDigest, slotId: raw.slotId });
   const v = verifyMachineSignature(keyLookup, raw.sig, payload, receivedAtMs);
   if (v === 'unknown') return 'signature-unknown-key';
   if (v === 'bad') return 'signature-bad';

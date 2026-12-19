@@ -116,7 +116,8 @@ export async function acquireBrowserLane(o: BrowserLaneOptions = {}): Promise<()
       try { fs.writeSync(fd, me); } finally { fs.closeSync(fd); }
       break;
     } catch (err) {
-      if (isDenied(err) && lockPath !== localLockPath()) { lockPath = localLockPath(); continue; }
+      // A private fallback would allow two paired test processes to run Chrome together.
+      if (isDenied(err) && process.env.LOCAL_VERIFY_SLOT === undefined && lockPath !== localLockPath()) { lockPath = localLockPath(); continue; }
       if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
     }
     const holder = readHolder(lockPath);

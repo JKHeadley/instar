@@ -388,7 +388,7 @@ describe('C.2 guard: no raw RemoteMarker epoch read outside the allowed places',
     const allowed = new Set(['markerCurrent', 'markerEpochDecision', 'importRefusal', 'dispatchOnce', 'isRemoteMarker', 'cleanMarkerExtras', 'peersInfo']);
     const dir = path.join(__dirname, '..', '..', '..', 'src', 'localVerify');
     const files = fs.readdirSync(dir).filter((f) => f.endsWith('.ts') && fs.readFileSync(path.join(dir, f), 'utf-8').includes('RemoteMarker'));
-    expect(files.sort()).toEqual(['LocalVerifyService.ts', 'peer.ts']);
+    expect(files.sort()).toEqual(['LocalVerifyService.ts', 'peer.ts', 'peerSlots.ts']);
     const offenders = files.flatMap((f) => rawMarkerEpochReads(f, fs.readFileSync(path.join(dir, f), 'utf-8'), allowed));
     expect(offenders).toEqual([]);
     // The scan itself catches a raw comparison (negative control).

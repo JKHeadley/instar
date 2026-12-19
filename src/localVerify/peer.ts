@@ -13,7 +13,7 @@
 
 import { parseSmallPeerTrialPolicy, type SmallPeerTrialPolicy } from './smallPeerMemory.js';
 import type { MachineSignature } from '../core/AppRecordSignatures.js';
-import { ATTEMPT_ID_RE, MAIN_VERIFY_PR, isValidSha, validateRecord, type LocalVerifyRecord } from './record.js';
+import { ATTEMPT_ID_RE, MAIN_VERIFY_PR, isValidPr, isValidSha, validateRecord, type LocalVerifyRecord } from './record.js';
 import type { FailureDetail, IsolationInput } from './orchestrator.js';
 import { IMPORT_RELATED_RERUN } from './policy.js';
 import { isValidDeadlineScale } from './peerDeadlineScale.js';
@@ -23,6 +23,11 @@ import { parseLikelyFailingWire, type FirstPartGroup, type LikelyFailingWire } f
 
 /** The coordinator's durable reservation of one queue entry for one peer attempt. */
 export interface RemoteMarker {
+  /** Durable intent only. A fresh check is required before any cancel. */
+  staleRetiring?: string;
+  endpointDigest?: string;
+  staleReleaseProven?: { attempt: string; base: string; head: string; tree: string; digest: string };
+  slotId?: 0 | 1;
   /** Capacity and completed receipts both bind this trial dispatch. */
   trialReceiptExpected?: true;
   machineId: string;
@@ -74,7 +79,11 @@ export function offeredFlakyOnMain(marker: { offeredFlakyOnMain?: unknown }): Ma
   return out;
 }
 
+import { validPair } from './trainDispatch.js';
+import type { TrainPlan } from './trainPrefix.js';
+
 export interface StackPin {
+  train?: TrainPlan;
   basePr: number;
   baseHeadSha: string;
   headSha: string;
@@ -96,6 +105,7 @@ export interface DispatchedInputs {
 
 /** The body of `POST /local-verify/peer-run`. */
 export interface PeerRunRequest extends DispatchedInputs {
+  slotId?: 0 | 1;
   smallPeerTrial?: SmallPeerTrialPolicy;
   attemptId: string;
   coordinatorMachineId: string;
@@ -135,13 +145,13 @@ export type PeerRefusal =
   | 'is-lease-holder' | 'peer-disabled' | 'peer-busy' | 'verifier-mismatch' | 'not-coordinator'
   | 'head-moved' | 'untrusted-head' | 'pr-unreadable' | 'attempt-cancelled' | 'invalid-request' | 'state-unwritable';
 
-export type PeerRunAnswer = { ok: true; attemptId: string } | { ok: false; reason: PeerRefusal };
+export type PeerRunAnswer = { ok: true; slotId?: 0 | 1; attemptId: string } | { ok: false; reason: PeerRefusal };
 
 /** The peer's answer to `GET /local-verify/peer-result`. */
 export type PeerResult =
   | { state: 'unknown' }
-  | { state: 'running'; progress?: PeerProgress | null }
-  | { state: 'done'; record: LocalVerifyRecord; run?: PeerMainRun; requestDigest?: string; sig?: MachineSignature; raw?: { record: unknown; run?: unknown; requestDigest?: unknown; sig?: unknown } };
+  | { state: 'running'; slotId?: 0 | 1; progress?: PeerProgress | null }
+  | { state: 'done'; slotId?: 0 | 1; record: LocalVerifyRecord; run?: PeerMainRun; requestDigest?: string; sig?: MachineSignature; raw?: { slotId?: 0 | 1; record: unknown; run?: unknown; requestDigest?: unknown; sig?: unknown } };
 
 /**
  * Why a peer-run `main` verify went red. A main record carries no failed files, and the
@@ -263,8 +273,37 @@ export function judgePeerAttempt(input: {
   return { verdict: lastFinishedAgoMs > stallMs ? 'stalled' : 'progressing', ...base };
 }
 
+export interface PeerSlotStatus {
+  /** No live flight, pending intent or unsettled recovery at this slot. */
+  vacant?: true;
+  slotId: 0 | 1;
+  busy: boolean;
+  inFlight: { attemptId: string; pr: number } | null;
+  draining?: true;
+}
+
+/** Require a complete, unambiguous snapshot. Missing evidence cannot grant a second slot. */
+export function parsePeerSlots(value: unknown): PeerSlotStatus[] | undefined {
+  if (!Array.isArray(value) || value.length !== 2) return undefined;
+  const slots: PeerSlotStatus[] = [];
+  for (const row of value) {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) return undefined;
+    const { slotId, busy, inFlight, draining, vacant } = row;
+    if (vacant !== undefined && (vacant !== true || inFlight !== null)) return undefined;
+    if ((slotId !== 0 && slotId !== 1) || typeof busy !== 'boolean' || slots.some(s => s.slotId === slotId)
+      || (draining !== undefined && (draining !== true || !busy))) return undefined;
+    if (inFlight !== null && (!busy || !inFlight || typeof inFlight.attemptId !== 'string'
+      || !ATTEMPT_ID_RE.test(inFlight.attemptId) || !Number.isSafeInteger(inFlight.pr) || inFlight.pr < 0
+      || slots.some(s => s.inFlight?.attemptId === inFlight.attemptId))) return undefined;
+    slots.push({ slotId, busy, ...(vacant ? { vacant: true as const } : {}), inFlight: inFlight && { attemptId: inFlight.attemptId, pr: inFlight.pr },
+      ...(draining ? { draining: true as const } : {}) });
+  }
+  return slots.sort((a, b) => a.slotId - b.slotId);
+}
+
 /** What the coordinator knows about one peer from `GET /local-verify/peer-status`. */
 export interface PeerStatus {
+  slots?: PeerSlotStatus[];
   /**
    * test-machine-version-self-heal "Peer-status while disabled": false when the peer's verifier role is
    * fenced off (or its service was not built). A disabled peer is reachable: it is skipped for work and
@@ -313,6 +352,7 @@ export function parsePeerBorrowedExtras(b: Record<string, unknown>): Pick<PeerSt
 
 /** One configured peer. */
 export interface PeerTarget {
+  slots?: 2;
   machineId: string;
   /** Base URL of the peer's agent server, e.g. `http://192.168.87.30:4042`. */
   url: string;
@@ -345,8 +385,8 @@ export interface PeerClient {
   acknowledgeTrial?(peer: PeerTarget, ack: import('./smallPeerReceipts.js').TrialAck): Promise<boolean>;
   status(peer: PeerTarget): Promise<PeerStatus | null>;
   run(peer: PeerTarget, req: PeerRunRequest): Promise<PeerRunAnswer | null>;
-  result(peer: PeerTarget, attemptId: string): Promise<PeerResult | null>;
-  cancel(peer: PeerTarget, attemptId: string): Promise<void>;
+  result(peer: PeerTarget, attemptId: string, slotId?: 0 | 1): Promise<PeerResult | null>;
+  cancel(peer: PeerTarget, attemptId: string, slotId?: 0 | 1): Promise<void>;
   trialLease?(peer: PeerTarget, request: { attemptId: string; coordinatorMachineId: string; leaseEpoch: number; nonce?: string }): Promise<string | null>;
 }
 
@@ -422,10 +462,12 @@ function validStackPin(value: unknown, inputs: {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const pin = value as Record<string, unknown>;
   return inputs.kind === undefined && inputs.baseRefName === 'main'
-    && onlyKeys(pin, ['basePr', 'baseHeadSha', 'headSha', 'observedMainSha'])
+    && onlyKeys(pin, ['basePr', 'baseHeadSha', 'headSha', 'observedMainSha', 'train'])
     && typeof pin.basePr === 'number' && Number.isSafeInteger(pin.basePr) && pin.basePr > 0 && pin.basePr !== inputs.pr
     && SHA_LIKE(pin.headSha) && pin.headSha === inputs.headSha
-    && SHA_LIKE(pin.baseHeadSha) && pin.baseHeadSha === inputs.baseSha && SHA_LIKE(pin.observedMainSha);
+    && SHA_LIKE(pin.baseHeadSha) && pin.baseHeadSha === inputs.baseSha && SHA_LIKE(pin.observedMainSha)
+    && (pin.train === undefined || (isValidPr(inputs.pr)
+      && validPair(pin.train, pin.basePr, pin.baseHeadSha, inputs.pr, pin.headSha, pin.observedMainSha)));
 }
 
 /** Parse and validate a peer-run body. Exactly the fields of PeerRunRequest; nothing else. */
@@ -434,7 +476,8 @@ export function parsePeerRunRequest(body: unknown): PeerRunRequest | null {
   const b = body as Record<string, unknown>;
   const keys = ['attemptId', 'pr', 'headSha', 'baseSha', 'baseRefName', 'verifierVersion', 'policyHash', 'coordinatorMachineId', 'leaseEpoch'];
   const extra = Object.keys(b).filter((k) => !keys.includes(k));
-  if (!keys.every((k) => k in b) || extra.some((k) => k !== 'isolation' && k !== 'preflightRediscoverable' && k !== 'kind' && k !== 'fileCounts' && k !== 'likelyFailing' && k !== 'firstPartGroup' && k !== 'smallPeerTrial' && k !== 'deadlineScale' && k !== 'stackPin')) return null;
+  if (!keys.every((k) => k in b) || extra.some((k) => k !== 'isolation' && k !== 'preflightRediscoverable' && k !== 'kind' && k !== 'fileCounts' && k !== 'likelyFailing' && k !== 'firstPartGroup' && k !== 'smallPeerTrial' && k !== 'deadlineScale' && k !== 'stackPin' && k !== 'slotId')) return null;
+  if ('slotId' in b && ((b.slotId !== 0 && b.slotId !== 1) || b.smallPeerTrial !== undefined)) return null;
   if (b.stackPin !== undefined && !validStackPin(b.stackPin, b)) return null;
   if (b.smallPeerTrial !== undefined && (b.kind !== undefined || !parseSmallPeerTrialPolicy(b.smallPeerTrial))) return null;
   // The likely-failing field is bounded and strict: a malformed one refuses the whole request.
@@ -524,6 +567,7 @@ export function markerEpochDecision(m: RemoteMarker, i: {
 /** The optional marker fields, validated on read: a malformed one is dropped alone, never the marker. Pure. */
 export function cleanMarkerExtras(m: RemoteMarker): RemoteMarker {
   const out: RemoteMarker = { ...m };
+  if (out.staleRetiring !== undefined && out.staleRetiring !== "closed" && !isValidSha(out.staleRetiring)) delete out.staleRetiring;
   if (out.sentDuringPause !== undefined && !(typeof out.sentDuringPause === 'string' && /^[0-9a-f]{32}$/.test(out.sentDuringPause))) delete out.sentDuringPause;
   if (out.adoptedEpoch !== undefined && !(typeof out.adoptedEpoch === 'number' && Number.isSafeInteger(out.adoptedEpoch) && out.adoptedEpoch >= 0)) delete out.adoptedEpoch;
   // CMT-2085 D1: without its scale the attempt is judged unscaled, and a record run under a scale is then refused on import (peer-record-scale-mismatch), never counted.
@@ -632,6 +676,7 @@ export function parsePeers(v: unknown, selfMachineId: string): PeerTarget[] {
     const busyOk = busyLoadPerCore === undefined || (typeof busyLoadPerCore === 'number' && Number.isFinite(busyLoadPerCore) && busyLoadPerCore >= 1 && busyLoadPerCore <= 8);
     if (!busyOk) ignored.push('busyLoadPerCore');
     out.push({
+      ...((p as { slots?: unknown }).slots === 2 ? { slots: 2 as const } : {}),
       machineId, url: url.replace(/\/$/, ''),
       // A scale of exactly 1 is the default and is not carried, so an unscaled entry stays byte-identical.
       ...(scaleOk && typeof deadlineScale === 'number' && deadlineScale > 1 ? { deadlineScale } : {}),

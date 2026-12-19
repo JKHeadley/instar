@@ -90,6 +90,8 @@ async function fixture(localParent = false) {
   const proof = {
     merged: vi.fn(async (pr: number, sha: string, head: string) =>
       !baseOpen && pr === basePr && sha === landedMain && head === baseHead),
+    onMain: vi.fn(async (pr: number, sha: string, head: string) =>
+      !baseOpen && pr === basePr && sha === landedMain && head === baseHead),
     mainTree: baseTree, prospectiveTree: unionTree,
   };
   function build(location: ReturnType<typeof sourceCheckout>, machineId: string) {
@@ -108,6 +110,7 @@ async function fixture(localParent = false) {
     seams.baseHead = async () => main;
     seams.isPrOpen = async pr => pr !== basePr || baseOpen;
     seams.mergedPr = proof.merged;
+    seams.mergedPrOnMain = proof.onMain;
     // The dependent head sits on the base head: admission asks for that as well as main-in-base.
     seams.isAncestor = async (ancestor, descendant) => ancestor === descendant || ancestor === originalMain ||
       (ancestor === baseHead && descendant === depHead);
@@ -297,14 +300,42 @@ describe('stacked verification through the production startup and HTTP routes', 
     } finally { f.stop(); }
   });
 
-  it.each(['different base PR landed', 'main tree changed', 'prospective tree changed'])(
+  it('holds the dependent across restart until the exact parent landing is confirmed', async () => {
+    const f = await fixture();
+    try {
+      await f.start();
+      await f.finishDependent();
+      await f.finishBase();
+      f.proof.merged.mockResolvedValue(false);
+      f.proof.onMain.mockResolvedValue(false);
+      f.land();
+      await f.until(() => !f.stacked().some(i => i.pr === depPr));
+      for (const restart of [false, true]) {
+        if (restart) await f.restart();
+        const refused = await f.post({ pr: depPr });
+        expect(refused.status).toBe(409);
+        expect(refused.body).toMatchObject({ ok: false, code: 'stack-dependency-held' });
+        expect(f.proof.merged).toHaveBeenCalledWith(basePr, landedMain, baseHead);
+        expect(f.proof.onMain).toHaveBeenCalledWith(basePr, landedMain, baseHead);
+        expect(f.children.filter(c => c.pr === depPr)).toHaveLength(1);
+        f.hidden();
+      }
+      // Recovery permits a fresh run only. The old provisional result was discarded.
+      f.proof.onMain.mockImplementation(async (pr, sha, head) => pr === basePr && sha === landedMain && head === baseHead);
+      expect((await f.post({ pr: depPr })).body.ok).toBe(true);
+      await f.until(() => f.children.some(c => c.pr === depPr && c.baseSha === landedMain));
+      expect(f.children.filter(c => c.pr === depPr)).toHaveLength(2);
+      f.hidden();
+    } finally { f.stop(); }
+  });
+
+  it.each(['main tree changed', 'prospective tree changed'])(
     'starts ordinary verification against fresh main when %s', async mismatch => {
       const f = await fixture();
       try {
         await f.start();
         await f.finishDependent();
         await f.finishBase();
-        if (mismatch === 'different base PR landed') f.proof.merged.mockResolvedValue(false);
         if (mismatch === 'main tree changed') f.proof.mainTree = '2'.repeat(40);
         if (mismatch === 'prospective tree changed') f.proof.prospectiveTree = '3'.repeat(40);
         f.land();

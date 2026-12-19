@@ -42,6 +42,20 @@ describe('planned restart / local verify coordination', () => {
   });
   afterEach(() => { vi.restoreAllMocks(); SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'planned-restart-verify-guard.test.ts' }); });
 
+  it('protects a second slot alone and bounds both independent exit timers', () => {
+    const now = Date.now();
+    fs.mkdirSync(path.dirname(markerPath()), { recursive: true });
+    fs.writeFileSync(markerPath() + '.slot1', JSON.stringify({ startedAt: now, attemptToken: 'second', pid: 113 }));
+    const state = (elapsed: number, alive = false) =>
+      plannedRestartVerifyState(dir, flag(now), now + elapsed, pid => alive && pid === 113);
+    expect(state(0, true).hold).toBe(true);
+    expect(state(0).hold).toBe(true);
+    marker(now, 112);
+    expect(state(100).hold).toBe(true);
+    expect(state(EXIT_SETTLE_RESTART_HOLD_MS).hold).toBe(true);
+    expect(state(EXIT_SETTLE_RESTART_HOLD_MS + 100).hold).toBe(false);
+  });
+
   it('holds only a live, bounded verification and preserves the planned request', () => {
     const now = Date.now();
     marker(now - 10_000);

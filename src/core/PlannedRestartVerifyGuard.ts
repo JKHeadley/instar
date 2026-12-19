@@ -106,7 +106,9 @@ export function plannedRestartVerifyState(
   // Both the request and the child marker must be recent. Otherwise a stale
   // request could keep deferring behind a succession of fresh children.
   if (pendingSinceMs === null || now - pendingSinceMs >= VERIFY_RESTART_HOLD_MS) return fallback;
-  const localUntil = localVerifyHoldUntil(stateDir, now, pidExists);
+  const first = localVerifyHoldUntil(stateDir, now, pidExists, '');
+  const second = localVerifyHoldUntil(stateDir, now, pidExists, '.slot1');
+  const localUntil = first === null ? second : second === null ? first : Math.max(first, second);
   const peerUntil = peerAttemptHoldUntil(stateDir, now);
   const mergeUntil = mergeHandoffHoldUntil(stateDir, now);
   const afterRunUntil = peerUntil === null ? mergeUntil : mergeUntil === null ? peerUntil : Math.max(peerUntil, mergeUntil);
@@ -124,10 +126,10 @@ export function plannedRestartVerifyState(
  * startedAt + 3 h. A child that is gone while its marker is still present holds for the settle
  * window, so the server can record the result and write the merge hold that takes over.
  */
-function localVerifyHoldUntil(stateDir: string, now: number, pidExists: (pid: number) => boolean): number | null {
+function localVerifyHoldUntil(stateDir: string, now: number, pidExists: (pid: number) => boolean, suffix: '' | '.slot1'): number | null {
   let marker: Record<string, unknown>;
   try {
-    marker = JSON.parse(fs.readFileSync(path.join(stateDir, 'state', 'local-verify', 'inflight.json'), 'utf8')) as Record<string, unknown>;
+    marker = JSON.parse(fs.readFileSync(path.join(stateDir, 'state', 'local-verify', 'inflight.json' + suffix), 'utf8')) as Record<string, unknown>;
   } catch {
     // @silent-fallback-ok — no readable in-flight marker means no live-run hold.
     return null;
@@ -142,7 +144,7 @@ function localVerifyHoldUntil(stateDir: string, now: number, pidExists: (pid: nu
   if (pid === null) return age < PRE_SPAWN_HOLD_MS ? bound : null;
   if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 0) return null;
   if (pidExists(pid)) return bound;
-  const settleUntil = exitSettleHoldUntil(stateDir, marker.attemptToken, now);
+  const settleUntil = exitSettleHoldUntil(stateDir, marker.attemptToken, now, suffix);
   return settleUntil === null ? null : Math.min(settleUntil, bound);
 }
 
@@ -151,9 +153,9 @@ function localVerifyHoldUntil(stateDir: string, now: number, pidExists: (pid: nu
  * not be bounded). The first sighting is written to a file both consumers read. A sighting that
  * cannot be written never holds: an unrecorded window would start again at every poll.
  */
-function exitSettleHoldUntil(stateDir: string, attemptToken: string, now: number): number | null {
+function exitSettleHoldUntil(stateDir: string, attemptToken: string, now: number, suffix: '' | '.slot1'): number | null {
   try {
-    const seen = JSON.parse(fs.readFileSync(exitSeenPath(stateDir), 'utf8')) as { v?: unknown; attemptToken?: unknown; seenAt?: unknown } | null;
+    const seen = JSON.parse(fs.readFileSync(exitSeenPath(stateDir) + suffix, 'utf8')) as { v?: unknown; attemptToken?: unknown; seenAt?: unknown } | null;
     if (seen && typeof seen === 'object' && seen.v === 1 && seen.attemptToken === attemptToken) {
       const seenAt = seen.seenAt;
       // A sighting for this run already exists: its clock decides, and it is never restarted.
@@ -165,7 +167,7 @@ function exitSettleHoldUntil(stateDir: string, attemptToken: string, now: number
     // @silent-fallback-ok — no readable sighting yet: this is the first one, written below.
   }
   try {
-    SafeFsExecutor.atomicWriteJsonSync(exitSeenPath(stateDir), { v: 1, attemptToken, seenAt: now },
+    SafeFsExecutor.atomicWriteJsonSync(exitSeenPath(stateDir) + suffix, { v: 1, attemptToken, seenAt: now },
       { operation: 'src/core/PlannedRestartVerifyGuard.ts:exitSettleHoldUntil', mode: 0o600 });
     return now + EXIT_SETTLE_RESTART_HOLD_MS;
   } catch {

@@ -6049,23 +6049,84 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
     expect(s.svc.snapshot().inFlight).toEqual({ pr: 2, headSha: sha('c'), attemptRef: expect.stringMatching(/^[0-9a-f]{16}$/) });
   });
 
-  it('the reconcile loop seeing a new main head makes the next PR start re-read its base; a failed read starts on the last known base (audited)', async () => {
-    // Head b is the stored last green head, so the age of head e is known (first seen by this process, just now).
-    const s = setupWithMainObservation({ views: { 1: view(), 2: view({ headRefOid: sha('c') }) }, watermark: { lastGreenHead: sha('b') } });
-    let base: string | null = sha('b');
-    withBaseHead(s, async () => base);
+  it.each(['superseded', 'expired'])('refuses a %s initial base read before queuing or starting', async (cause) => {
+    const s = setupWithMainObservation({ views: { 1: view() } });
+    withBaseHead(s, async () => {
+      if (cause === 'superseded') s.svc.noteMainHead(sha('e'), false);
+      else s.advance(MERGE_LINE.baseRefreshAfterMs);
+      return sha('b');
+    });
+    expect(await s.svc.request(1)).toEqual({ ok: false, code: 'pr-unreadable' });
+    await s.flush();
+    expect(s.spawned).toHaveLength(0);
+    expect(s.svc.snapshot().queue).toHaveLength(0);
+    withBaseHead(s, async () => sha('e'));
+    expect((await s.svc.request(1)).ok).toBe(true);
+    await s.flush();
+    expect(inputOf(s, 0)).toMatchObject({ pr: 1, baseSha: sha('e') });
+  });
+
+  it('a re-request racing a main move cannot renew the old queue entry’s base', async () => {
+    const s = setupWithMainObservation({ views: { 1: view() } });
+    s.setHolders([9001]);
+    await s.svc.request(1);
+    const firstQueuedAt = s.svc.snapshot().queue[0].firstQueuedAt;
+    s.advance(1_000);
+    withBaseHead(s, async () => {
+      s.svc.noteMainHead(sha('e'), false);
+      return sha('b');
+    });
+    expect(await s.svc.request(1)).toEqual({ ok: false, code: 'pr-unreadable' });
+    expect(s.svc.snapshot().queue[0]).toMatchObject({ pr: 1, firstQueuedAt });
+    withBaseHead(s, async () => sha('e'));
+    s.setHolders([]);
+    await s.svc.tick();
+    await s.flush();
+    expect(inputOf(s, 0)).toMatchObject({ pr: 1, baseSha: sha('e') });
+  });
+
+  it('defers a failed required read without losing age, then retries on the new main', async () => {
+    const s = setupWithMainObservation({ views: { 1: view(), 2: view({ headRefOid: sha('c') }) } });
     await s.svc.request(1);
     await s.svc.request(2);
-    s.svc.noteMainHead(sha('b'));
+    const firstQueuedAt = s.svc.snapshot().queue[0].firstQueuedAt;
     s.advance(1_000);
-    s.svc.noteMainHead(sha('e')); // main moved after PR 2's base was resolved
+    s.svc.noteMainHead(sha('e'), false);
     await s.svc.settle();
-    base = null; // and now the base cannot be read
+    withBaseHead(s, async () => null);
     await s.finish(0, ok(greenHandoffRecord()));
     await s.flush();
-    expect(s.spawned).toHaveLength(2); // PR 2 (the `main` entry the observation queued waits its fair-share turn)
-    expect(inputOf(s, 1)).toMatchObject({ pr: 2, baseSha: sha('b') });
-    expect(auditLines(s).some((l) => l.event === 'base-refresh-failed' && l.pr === 2)).toBe(true);
+    expect(s.spawned).toHaveLength(1);
+    expect(s.svc.snapshot().queue[0]).toMatchObject({ pr: 2, firstQueuedAt, attempts: 0 });
+    expect(auditLines(s).filter((l) => l.event === 'base-refresh-failed' && l.pr === 2)).toHaveLength(1);
+    withBaseHead(s, async () => sha('e'));
+    s.advance(59_999);
+    await s.svc.tick();
+    await s.flush();
+    expect(s.spawned).toHaveLength(1);
+    s.advance(1);
+    await s.svc.tick();
+    await s.flush();
+    expect(s.spawned).toHaveLength(2);
+    expect(inputOf(s, 1)).toMatchObject({ pr: 2, baseSha: sha('e') });
+  });
+
+  it('never derives a green from a superseded base read, even when the old merge inputs match', async () => {
+    const s = setupWithMainObservation({ views: { 1: view(), 2: view({ headRefOid: sha('a') }) } });
+    await s.svc.request(1);
+    withBaseHead(s, async () => sha('9'));
+    await s.svc.request(2);
+    s.advance(MERGE_LINE.baseRefreshAfterMs);
+    withBaseHead(s, async () => {
+      s.svc.noteMainHead(sha('e'), false);
+      return sha('b');
+    });
+    await s.finish(0, ok(greenHandoffRecord()));
+    await s.flush();
+    expect(s.spawned).toHaveLength(1);
+    expect(s.svc.getRecord(2, sha('a'), 'main')).toBeNull();
+    expect(s.svc.snapshot().queue[0]).toMatchObject({ pr: 2, baseSha: sha('9') });
+    expect(auditLines(s)).toContainEqual(expect.objectContaining({ event: 'base-refresh-failed', pr: 2, reason: 'superseded' }));
   });
 
   it('identical merge inputs already verified green derive a record at start instead of a second run', async () => {
@@ -6370,16 +6431,21 @@ describe('verifier changed on disk: a verifier-mismatch holds the queue for the 
       expect(audit(s.stateDir).map((l) => l.event)).toContain('base-refreshed');
     });
 
-    it('when today\'s head cannot be read, the run uses the saved base, not the PR view\'s', async () => {
+    it('keeps restored work pending when the reader is absent, then requires a new read', async () => {
       const s = await savedQueue(sha('e'));
       const s2 = setup({ stateDir: s.stateDir, views: s.views });
-      (s2.svc as unknown as Seams).seams.baseHead = async () => null;
+      delete (s2.svc as unknown as Seams).seams.baseHead;
       await s2.svc.boot();
       await s2.svc.tick();
-      await s2.flush(); // a restored entry re-reads its base before it starts
-      expect(s2.spawned).toHaveLength(1);
-      expect(inputOf(s2).baseSha).toBe(sha('e'));
+      await s2.flush();
+      expect(s2.spawned).toHaveLength(0);
+      expect(s2.svc.snapshot().queue.find((e) => e.pr === 2)).toMatchObject({ baseSha: sha('e') });
       expect(audit(s.stateDir).map((l) => l.event)).toContain('base-refresh-failed');
+      (s2.svc as unknown as Seams).seams.baseHead = async () => sha('f');
+      s2.advance(60_000);
+      await s2.svc.tick();
+      await s2.flush();
+      expect(inputOf(s2).baseSha).toBe(sha('f'));
     });
 
     it('the "never resolved" marker is not written to the durable queue, and a later request records a real resolution time', async () => {
@@ -7223,6 +7289,56 @@ describe('the age of an unverified main survives a restart (2026-11-18: 12 boots
   };
   const finishAndSettle = async (s: S, i: number, r: LocalVerifyRecord) => { await s.finish(i, ok(r)); await s.svc.settle(); await s.flush(); };
 
+  it('confirms the failed head before newer pending main, including movement during dispatch', async () => {
+    const s = setup({ stateDir: stateDirWith() });
+    const failed = sha('1'), newer = sha('2'), latest = sha('3');
+    try {
+      await s.svc.boot();
+      s.svc.noteMainHead(failed);
+      await s.flush();
+      s.svc.noteMainHead(newer);
+      s.advance(10 * MIN);
+      s.svc.noteMainHead(newer);
+      expect(s.svc.mainHealth().pendingMainHead).toBe(newer);
+      s.setHolders([999]);
+      await finishAndSettle(s, 0, mainRecord(failed, 'failure'));
+      expect(s.svc.snapshot().queue.map(q => q.headSha)).toEqual([failed, newer]);
+      pinMainDispatch(s.svc, async () => latest);
+      s.setHolders([]);
+      await s.svc.tick();
+      await s.flush();
+      expect(inputOf(s, 1)).toMatchObject({ kind: 'main', headSha: failed, baseSha: failed });
+      expect(s.svc.mainHealth().pendingMainHead).toBe(latest);
+      await finishAndSettle(s, 1, mainRecord(failed, 'failure'));
+      expect(s.signals).toContainEqual({ key: 'local-verify:main-red', detail: expect.objectContaining({
+        redHead: failed, lastGreenHead: GREEN,
+      }) });
+      expect(inputOf(s, 2)).toMatchObject({ kind: 'main', headSha: latest });
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('restores the confirmation and keeps the next landing behind its error backoff', async () => {
+    const failed = sha('1'), newer = sha('2');
+    const s = setup({ stateDir: stateDirWith({ state: 'main-suspect', reason: 'first-failure', redHead: failed }) });
+    try {
+      s.setHolders([999]);
+      await s.svc.boot();
+      s.svc.noteMainHead(newer);
+      expect(s.svc.snapshot().queue.map(q => q.headSha)).toEqual([failed, newer]);
+      s.setHolders([]);
+      await s.svc.tick();
+      await s.flush();
+      expect(inputOf(s, 0).headSha).toBe(failed);
+      await finishAndSettle(s, 0, mainRecord(failed, 'error'));
+      expect(s.spawned).toHaveLength(1);
+      expect(s.svc.snapshot().queue.map(q => q.headSha)).toEqual([failed, newer]);
+      s.advance(30 * MIN);
+      await s.svc.tick();
+      await s.flush();
+      expect(inputOf(s, 1).headSha).toBe(failed);
+    } finally { s.svc.shutdown(); }
+  });
+
   it('two boots: unverified age survives and a required startup baseline takes the next slot', async () => {
     const dir = stateDirWith();
     // First process, T: nothing unverified at boot, then a merge lands (head 1). No main verify starts yet (debounce).
@@ -7880,13 +7996,33 @@ describe('stacked start service', () => {
     expect(s.spawned).toHaveLength(1);
   });
 
-  it.each(['unconfirmed merge', 'changed main tree', 'changed prospective tree'])(
+  it('holds ordinary pickup and keeps the provisional green hidden when the parent merge is unconfirmed', async () => {
+    const { s, checked, finishBase, finishDependent, closeBase } = await pair();
+    finishBase();
+    await finishDependent();
+    closeBase();
+    await s.svc.tick();
+    await s.flush();
+    expect(checked).toContainEqual([basePr, landedMain, baseHead]);
+    expect(s.svc.stackedInfo()).toEqual([]);
+    expect(s.svc.stackedFallbacksOwed()).toContainEqual(expect.objectContaining({
+      pr: dependent, headSha: dependentHead, reason: 'base-merge-not-confirmed-at-main',
+    }));
+    for (const explicit of [false, true]) {
+      expect(await s.svc.request(dependent, { explicit })).toEqual({ ok: false, code: 'stack-dependency-held' });
+    }
+    expect(s.svc.snapshot().queue.some(e => e.pr === dependent)).toBe(false);
+    expect(s.spawned).toHaveLength(1);
+    expect(readers(s)).toEqual(hidden);
+  });
+
+  it.each(['changed main tree', 'changed prospective tree'])(
     'runs an ordinary verify against live main after %s', async failure => {
       const { s, evidence, checked, finishBase, finishDependent, closeBase } = await pair();
       finishBase();
       await finishDependent();
       closeBase();
-      evidence.merged = failure !== 'unconfirmed merge';
+      evidence.merged = true;
       if (failure === 'changed main tree') evidence.mainTree = sha('8');
       if (failure === 'changed prospective tree') evidence.prospectiveTree = sha('9');
       await s.svc.tick();
@@ -7914,6 +8050,17 @@ describe('stacked start service', () => {
     evidence.merged = false;
     await s.svc.tick();
     await s.flush();
+    expect(s.spawned).toHaveLength(1);
+    expect(readers(s)).toEqual(hidden);
+    const owed = s.svc.stackedFallbacksOwed().find(o => o.pr === dependent);
+    expect(owed).toMatchObject({ headSha: dependentHead, reason: 'base-merge-not-confirmed-at-main', nextTryAt: expect.any(String) });
+    // Only the exact parent landing clears the hold. The discarded green cannot be reused.
+    evidence.merged = true;
+    s.advance(Date.parse(owed!.nextTryAt!) - s.now());
+    await s.svc.tick();
+    await s.flush();
+    expect(s.svc.stackedFallbacksOwed()).toEqual([]);
+    expect(readers(s)).toEqual(hidden);
     expect(s.spawned[1]?.intentAtSpawn).toMatchObject({ pr: dependent, headSha: dependentHead, baseSha: landedMain });
     // The fallback finishes on the advanced clock, after the first sighting, so complete() keeps the time.
     const finishedAt = new Date(s.now()).toISOString();

@@ -157,6 +157,9 @@ export function resolveTestRunnerPaths(env: NodeJS.ProcessEnv = process.env): Te
 // ── Rendezvous schema (v1, tolerant readers — §2.9) ───────────────────────
 
 export interface TestRunnerHolderRow {
+  /** Flat for recovery of holder rows. Format is group digest, slot, attempt. */
+  verifySlot?: string;
+  escalationComplete?: boolean;
   v: 1;
   id: string;
   lane: TestLane;
@@ -893,6 +896,30 @@ export function classifyRow(row: unknown): RowKind {
   return 'unknown-state';
 }
 
+const SLOT_TAG = /^([0-9a-f]{64}):([01]):([0-9a-f]{16,64})$/;
+
+/** Complementary slots from the same installation may coexist. Ordinary suites
+ * retain their normal capacity policy except while a paired verifier is active.
+ * This is checked on the reclaimed rows under the host lock, before committing. */
+function compatibleSuiteHolders(tag: string | undefined, rows: readonly unknown[]): boolean {
+  const requested = typeof tag === 'string' ? SLOT_TAG.exec(tag) : null;
+  if (tag !== undefined && !requested) return false;
+  let siblings = 0;
+  for (const raw of rows) {
+    const row = raw as Partial<TestRunnerHolderRow> | null;
+    if (row?.lane === 'targeted') continue;
+    if (!requested) {
+      if (row?.verifySlot !== undefined) return false;
+      continue;
+    }
+    if (classifyRow(raw) !== 'held' || row?.lane !== 'suite' || typeof row.verifySlot !== 'string') return false;
+    const other = SLOT_TAG.exec(row.verifySlot);
+    if (!other || other[1] !== requested[1] || other[2] === requested[2]
+      || other[3] === requested[3] || ++siblings > 1) return false;
+  }
+  return true;
+}
+
 /** Effective TTL window start (a sleep-wake re-arm restarts the window once). */
 function ttlWindowStart(row: TestRunnerHolderRow): number {
   const reArmed = typeof row.reArmedAt === 'number' ? row.reArmedAt : 0;
@@ -907,6 +934,8 @@ export interface HostTestRunnerSemaphoreDeps {
   now?: () => number;
   hostname?: () => string;
   pidAlive?: (pid: number) => boolean;
+  /** Only false proves that the entire POSIX group has gone. */
+  groupAlive?: (pgid: number) => boolean | null;
   /** Injected df probe (tests). */
   dfProbe?: (p: string) => { status: 'local' | 'not-local' | 'unknown' };
   /** Injected process-signal seam (tests) — default process.kill. */
@@ -925,6 +954,8 @@ export interface HostTestRunnerSemaphoreDeps {
 }
 
 export interface AcquireRequest {
+  /** Local Verify only. Enables strict admission under the existing host lock. */
+  verifySlot?: string;
   lane: TestLane;
   runClass: TestRunClass;
   /** Only the Local Verify runner uses this; ordinary suites yield to its live claim. */
@@ -1016,6 +1047,7 @@ export class HostTestRunnerSemaphore {
   private readonly now: () => number;
   private readonly host: string;
   private readonly pidAlive: (pid: number) => boolean;
+  private readonly groupAlive: (pgid: number) => boolean | null;
   private readonly dfProbe: (p: string) => { status: 'local' | 'not-local' | 'unknown' };
   private readonly signal: (pid: number, sig: NodeJS.Signals) => void;
   private readonly gatherEvidence: (pids: number[]) => PidEvidence;
@@ -1039,6 +1071,10 @@ export class HostTestRunnerSemaphore {
     this.now = deps.now ?? (() => Date.now());
     this.host = (deps.hostname ?? (() => os.hostname()))();
     this.pidAlive = deps.pidAlive ?? isAlive;
+    this.groupAlive = deps.groupAlive ?? ((pgid) => {
+      try { process.kill(-pgid, 0); return true; }
+      catch (err) { return (err as NodeJS.ErrnoException).code === 'ESRCH' ? false : null; }
+    });
     this.dfProbe = deps.dfProbe ?? probeDfHostLocalDetailed;
     this.signal = deps.signal ?? ((pid, sig) => process.kill(pid, sig));
     this.gatherEvidence = deps.gatherEvidence ?? ((pids) => gatherPidEvidence(pids, this.pidAlive));
@@ -1049,6 +1085,26 @@ export class HostTestRunnerSemaphore {
     this.genId =
       deps.genId ??
       (() => `test:${process.pid}:${this.now().toString(36)}:${Math.random().toString(36).slice(2, 10)}`);
+  }
+
+  /** The receiver and the lock holder use the same host policy. A process
+   * environment override alone can never opt an installation into pairing. */
+  pairedVerifyReady(ctx = this.resolveContext()): boolean {
+    const tuning = ctx.tuning.file;
+    return ctx.posture.posture === 'enforcing' && tuning?.enforcing === true
+      && ctx.suiteCap.cap >= 2 && resolveCap('suite', {}, tuning).cap >= 2
+      && (tuning.alternatingSuiteTurns === undefined || tuning.alternatingSuiteTurns === 'off'
+        || tuning.alternatingSuiteTurns === 'observe');
+  }
+
+  /** Only a corroborated process-group leader may own a pair slot. Its exit,
+   * a release request and an expired TTL are all insufficient to prove exit
+   * of its descendants. Never use this observation as authority to signal. */
+  private pairedGroupGone(row: TestRunnerHolderRow): boolean {
+    if (row.pgidLeader !== true || row.hostname !== this.host
+      || !Number.isSafeInteger(row.pid) || row.pid < 2) return false;
+    try { return this.groupAlive(row.pid) === false; }
+    catch { return false; /* @silent-fallback-ok: uncertain observation retains capacity. */ }
   }
 
   // ── Context stamps ──────────────────────────────────────────────────
@@ -1473,6 +1529,9 @@ export class HostTestRunnerSemaphore {
     const rehomed: unknown[] = [];
     let possibleDrop = false;
     let salvaged = 0;
+    if (read.raw?.includes('"verifySlot"')) {
+      throw new Error('Corrupt host state may contain an unsettled paired suite. Keep the original holder file for reconciliation.');
+    }
     if (read.status === 'poisoned') {
       for (const row of read.rows) {
         if (classifyRow(row) === 'terminating') rehomed.push(row);
@@ -1573,9 +1632,29 @@ export class HostTestRunnerSemaphore {
         report.reclaimed.push({ pid: row.pid, lane: row.lane, reason: 'foreign-hostname' });
         continue;
       }
+      if (row.verifySlot !== undefined) {
+        if (this.pairedGroupGone(row)) {
+          report.reclaimed.push({ pid: row.pid, lane: row.lane, reason: 'paired-group-exited' });
+          events.push({ kind: 'reclaim-dead', fields: { pid: row.pid, lane: row.lane, groupGone: true } });
+          continue;
+        }
+        const started = evidence.startMs.get(row.pid);
+        if (!this.pidAlive(row.pid) || (typeof started === 'number' && started > row.acquiredAt + START_TIME_SKEW_MS)) {
+          // No leader identity, so no escalation against a potentially reused PID.
+          kept.push(rowRaw);
+          this.countLive(row, report);
+          continue;
+        }
+      }
       if (kind === 'terminating') {
-        const done = this.completeTombstone(row, evidence, ctx, events, nowMs);
-        if (done) {
+        const done = (row.verifySlot !== undefined && row.escalationComplete === true) || this.completeTombstone(row, evidence, ctx, events, nowMs);
+        if (row.verifySlot !== undefined) {
+          // Complete escalation once. Keep the reservation until a later
+          // group probe proves absence, even after a successful signal.
+          if (done && !row.escalationComplete) { row.escalationComplete = true; changed = true; }
+          kept.push(rowRaw);
+          this.countLive(row, report);
+        } else if (done) {
           report.tombstonesCompleted++;
         } else {
           kept.push(rowRaw); // obligation persists (non-cap-counting)
@@ -1583,7 +1662,7 @@ export class HostTestRunnerSemaphore {
         continue;
       }
       // kind === 'held'
-      const pidDead = !this.pidAlive(row.pid);
+      const pidDead = row.verifySlot === undefined && !this.pidAlive(row.pid);
       if (pidDead) {
         // IMMEDIATE reclaim of a provably-dead pid — no heartbeat gate (§2.4).
         events.push({ kind: 'reclaim-dead', fields: { pid: row.pid, lane: row.lane } });
@@ -1613,7 +1692,8 @@ export class HostTestRunnerSemaphore {
           const outcome = this.signalHungHolder(row, evidence, events, nowMs);
           if (outcome === 'tombstoned') {
             changed = true; // row mutated in place (state → terminating)
-            kept.push(rowRaw); // now terminating (non-counting)
+            kept.push(rowRaw);
+            if (row.verifySlot !== undefined) this.countLive(row, report);
             continue;
           }
           if (outcome === 'rearmed') {
@@ -1622,8 +1702,19 @@ export class HostTestRunnerSemaphore {
             this.countLive(row, report);
             continue;
           }
+          // Do not admit a replacement while a paired runner still has a live PID.
+          if (row.verifySlot !== undefined) {
+            kept.push(rowRaw);
+            this.countLive(row, report);
+            continue;
+          }
           // 'freed' — corroboration failed → slot freed, no signal.
           report.reclaimed.push({ pid: row.pid, lane: row.lane, reason: 'ttl-mismatch' });
+          continue;
+        }
+        if (row.verifySlot !== undefined) {
+          kept.push(rowRaw);
+          this.countLive(row, report);
           continue;
         }
         // DEFAULT: capacity-reclaim-ONLY — slot freed, loud event, NO signal.
@@ -2057,6 +2148,7 @@ export class HostTestRunnerSemaphore {
     // df determination — OUTSIDE the lock, marker-cached (§2.2 item 2).
     const df = resolveDfLocal(this.paths, this.dfProbe);
     if (!df.local) {
+      if (req.verifySlot !== undefined) throw new Error('Paired verification requires host-local storage.');
       // §6: df can't confirm host-local → admit the run; reclaim disabled.
       const witnessFile = this.writeWitness();
       this.ledger('fail-open-admit', { cause: `df-${df.status}`, lane: req.lane });
@@ -2086,6 +2178,21 @@ export class HostTestRunnerSemaphore {
         lockEverAcquired = true;
         try {
           const read = this.readHolders();
+          if (req.verifySlot !== undefined) {
+            // A process override cannot enable a pair. Reject stale, unreadable
+            // or unproved holder data before any quarantine or fail-open branch.
+            let trusted = read.status === 'ok' && read.proofValid;
+            if (read.status === 'missing') {
+              try { fs.lstatSync(this.paths.holders); }
+              catch (err) { trusted = (err as NodeJS.ErrnoException).code === 'ENOENT'; }
+            }
+            if (!trusted || req.lane !== 'suite' || req.priority !== 'merge-gate'
+              || selfPgid !== process.pid || !this.pairedVerifyReady(ctx) || this.hasVisibleBypassWitness()
+              || read.rows.some((r) => classifyRow(r) === 'malformed' || classifyRow(r) === 'unknown-state'
+                || (r as TestRunnerHolderRow).hostname !== this.host)) {
+              throw new Error('Paired verification requires a dedicated process group, trustworthy host state and capacity for two suites.');
+            }
+          }
           const events: Array<{ kind: string; fields: Record<string, unknown> }> = [];
           let rows = read.rows;
           if (read.status === 'unparseable' || read.status === 'poisoned') {
@@ -2172,7 +2279,8 @@ export class HostTestRunnerSemaphore {
               }
             }
           }
-          if (live + waitersAhead < cap && !priorityWait) {
+          const compatible = req.lane !== 'suite' || compatibleSuiteHolders(req.verifySlot, pass.kept);
+          if (compatible && live + waitersAhead < cap && !priorityWait) {
             let turnObservation: { episodeId: string; priorClass: string; selectedClass: string; actualWinner: string } | null = null;
             if (req.lane === 'suite' && turnMode === 'observe' && this.turnHistoryEligible(ctx) && read.turn) {
               const nowMs = this.now();
@@ -2237,7 +2345,7 @@ export class HostTestRunnerSemaphore {
           }
           // Lane full.
           lastHolders = this.holderAges(pass.kept, req.lane);
-          if (ctx.posture.posture !== 'enforcing') {
+          if (compatible && ctx.posture.posture !== 'enforcing') {
             // Dry-run (§2.11): full bookkeeping — the run that WOULD block
             // logs `would-block` (with the live holder set) and ADMITS.
             const row = this.buildRow(req, ctx, selfFp, selfPgid);
@@ -2275,6 +2383,7 @@ export class HostTestRunnerSemaphore {
       // unchanged; only its latency is. Distinct cause so the two are never conflated in
       // the ledger.
       if (this.rendezvousUnwritable !== null) {
+        if (req.verifySlot !== undefined) throw new Error('The paired suite lock is unwritable.');
         // The storm ceiling, the witness and the ledger ALL live in the same directory we
         // just proved unwritable, so each is best-effort here and none may prevent the
         // admit. This is not a weakening: the pre-existing path reached the SAME admit
@@ -2314,6 +2423,7 @@ export class HostTestRunnerSemaphore {
         continue; // retake immediately — a missed attempt is NEVER an admit
       }
       if (this.now() >= deadline) {
+        if (req.verifySlot !== undefined) throw new TestRunnerCapacityTimeoutError(req.lane, budgetMs, lastHolders);
         if (!lockEverAcquired) {
           // Continuously unavailable for the entire budget → fail-open admit,
           // gated by the atomic storm ceiling (§2.4).
@@ -2370,6 +2480,7 @@ export class HostTestRunnerSemaphore {
       ttlMs: ttl.ttlMs,
       state: 'held',
       runClass: req.runClass,
+      ...(req.verifySlot === undefined ? {} : { verifySlot: req.verifySlot }),
       ...(req.fileCount !== undefined ? { fileCount: req.fileCount } : {}),
       pgidLeader: typeof selfPgid === 'number' ? selfPgid === process.pid : false,
     };
@@ -2409,7 +2520,7 @@ export class HostTestRunnerSemaphore {
         process.stderr.write(
           `[test-runner-bound] WARN: this run has held its ${row.lane}-lane slot for ${Math.round(
             (row.ttlMs * TTL_WARN_FRACTION) / 60000,
-          )}m (80% of its ${Math.round(row.ttlMs / 60000)}m TTL) — the slot will be capacity-reclaimed at TTL.\n`,
+          )}m (80% of its ${Math.round(row.ttlMs / 60000)}m TTL) — ${row.verifySlot === undefined ? 'the slot will be capacity-reclaimed at TTL' : 'the paired slot remains reserved until exit'}.\n`,
         );
         this.ledger('approaching-ttl', { pid: process.pid, lane: row.lane, self: true });
       } catch {
@@ -2435,6 +2546,13 @@ export class HostTestRunnerSemaphore {
       try {
         const read = this.readHolders();
         if (read.status === 'ok' || read.status === 'poisoned') {
+          const pending = read.rows.find((r): r is TestRunnerHolderRow =>
+            !!r && typeof r === 'object' && (r as TestRunnerHolderRow).id === id
+            && (r as TestRunnerHolderRow).verifySlot !== undefined);
+          if (pending && !this.pairedGroupGone(pending)) {
+            this.ledger('release-deferred', { holderId: id, cause: 'paired-group-unsettled' });
+            return;
+          }
           const remaining = read.rows.filter(
             (r) => !(r && typeof r === 'object' && (r as TestRunnerHolderRow).id === id),
           );
@@ -2532,19 +2650,20 @@ export class HostTestRunnerSemaphore {
       targeted: [],
     };
     for (const r of read.rows) {
-      if (classifyRow(r) !== 'held') continue; // tombstones/unknown excluded from live counts
+      const kind = classifyRow(r);
       const row = r as TestRunnerHolderRow;
+      if (kind !== 'held' && !(kind === 'terminating' && row.verifySlot !== undefined && row.lane === 'suite')) continue;
       // VIRTUAL prune for display only — the file is never written and nothing
       // is ever signaled from a GET (§2.7).
-      if (!this.pidAlive(row.pid)) continue;
+      if (row.verifySlot === undefined ? !this.pidAlive(row.pid) : this.pairedGroupGone(row)) continue;
       const ttl = coerceTtlMs(row.ttlMs);
-      if (nowMs - ttlWindowStart(row) >= ttl.ttlMs) continue;
+      if (row.verifySlot === undefined && nowMs - ttlWindowStart(row) >= ttl.ttlMs) continue;
       liveByLane[row.lane].push({
         pid: row.pid,
         hostname: clampField(row.hostname),
         acquiredAt: row.acquiredAt,
         ttlMs: ttl.ttlMs,
-        state: 'held',
+        state: row.state,
       });
     }
     return liveByLane;

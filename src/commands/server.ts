@@ -28978,6 +28978,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           hooks: lvHooks,
           // Machine memory care: the load sampler is constructed later in boot; read it live.
           selfMemoryPressure: () => _machineLoadSampler?.memoryPressure() ?? null,
+          slotLoad: () => _machineLoadSampler?.read() ?? null,
           // Planned gaps: who may approve one, read live, so setting it needs no restart.
           plannedGapsConfig: () => liveConfig.get<unknown>('monitoring.localVerify.plannedGaps', null),
         });

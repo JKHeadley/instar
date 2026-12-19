@@ -24,7 +24,10 @@ import { PROTECTED_PATH_PREFIXES } from '../monitoring/greenPrAutomergeWiring.js
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import { LocalVerifyService, appendLocalVerifyAudit, type LocalVerifyServiceSeams, type UpdatePendingState } from './LocalVerifyService.js';
 import { GitHubReadJournal, journaledGhRunner } from '../monitoring/githubReadJournal.js';
-import { parsePeerBorrowedExtras, parsePeerMainRun, parsePeerProgress, type PeerClient, type PeerResult, type PeerRunAnswer, type PeerStatus } from './peer.js';
+import { getHostTestRunnerSemaphore } from '../core/hostTestRunnerSemaphore.js';
+import { sampleHostNow } from './runLoadSample.js';
+import { slotCapacity } from './peerSlots.js';
+import { parsePeerSlots, parsePeerBorrowedExtras, parsePeerMainRun, parsePeerProgress, type PeerClient, type PeerResult, type PeerRunAnswer, type PeerStatus } from './peer.js';
 import { computeVerifierVersion } from './verifierVersion.js';
 import type { RestartHold } from '../core/UpdateGate.js';
 import { buildDefaultServiceSeams, scrubbedEnv } from './serviceSeams.js';
@@ -33,6 +36,7 @@ import { localVerifyMachineId } from './localVerifyMachineId.js';
 import { localVerifyTempRoot, realGit } from './orchestratorSeams.js';
 import { reapLeftovers, realReapDeps, type LeftoverPrefix, type ReapDeps, type ReapOptions } from './leftoverReaper.js';
 import { verifyPaths } from './orchestrator.js';
+import { computeTrainPlan, independentHeads } from './trainScratch.js';
 import { computeIndependentMerge } from './stalePreviewProof.js';
 import { computeReleaseProof } from './releaseLocalProof.js';
 import { FloorGate } from './floorGate.js';
@@ -55,7 +59,7 @@ export interface LocalVerifyConfigBlock {
    * `fenceSetHash` (test-machine-version-self-heal A2) is sha256 over the sorted ids of the active fence
    * records in `state/local-verify/peer-fences.json`; written only with `enabled` by the fence route.
    */
-  peer?: { enabled?: boolean; fenceSetHash?: string };
+  peer?: { enabled?: boolean; fenceSetHash?: string; slots?: 2 };
   /** Line Steward knobs (docs/specs/test-machine-version-self-heal.md); `enabled` omitted follows the dev-agent gate. */
   selfHeal?: import('./lineSteward/config.js').SelfHealConfigBlock;
   /** Explicitly calibrated verification-only policy for one small peer. Omit to disable. */
@@ -210,6 +214,7 @@ export interface LocalVerifyWiringOpts {
   hooks?: LocalVerifyHooks;
   /** This machine's memory state in plain words, or null (machine memory care). Absent ⇒ never held. */
   selfMemoryPressure?: () => string | null;
+  slotLoad?: () => import('../core/machineLoadReport.js').MachineLoadReport | null;
   /**
    * The `monitoring.localVerify.plannedGaps` value (who may approve a planned gap), read live.
    * Absent ⇒ the startup config's block. With no booking session set, no gap binds and admission
@@ -292,6 +297,7 @@ export function buildLocalVerifyService(opts: LocalVerifyWiringOpts): LocalVerif
       protectedList: PROTECTED_PATH_PREFIXES,
       baseEnv: scrubbedEnv(),
       ...(peerOnly ? { peerOnly: true } : {}),
+      ...(opts.config.peer?.enabled === true && opts.config.peer.slots === 2 ? { peerSlots: 2 as const } : {}),
     },
     {
       ...seams,
@@ -312,6 +318,33 @@ export function buildLocalVerifyService(opts: LocalVerifyWiringOpts): LocalVerif
       // Machine memory care: this machine's own memory state (late-bound: the load sampler
       // starts after this service), and the backstop sweep of leftover test processes.
       selfMemoryPressure: () => opts.selfMemoryPressure?.() ?? null,
+      peerSlotMemory: async () => {
+        const sample = await sampleHostNow();
+        return sample.hostSwapUsedBytes === null ? null : sample.hostMemoryAvailableBytes;
+      },
+      peerSlotCapacity: (occupied) => {
+        const load = opts.slotLoad?.() ?? null;
+        if (!load || !getHostTestRunnerSemaphore().pairedVerifyReady()) return false;
+        // The checkout may be on another volume. Charge its nearest existing ancestor
+        // before first use. Errors other than a missing child block the reservation.
+        let checkout = verifyPaths(opts.agentHome, '').verifyRoot;
+        while (checkout !== opts.agentHome) {
+          try {
+            if (!fs.lstatSync(checkout).isDirectory()) return false;
+            break;
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+            const parent = path.dirname(checkout);
+            if (parent === checkout) return false;
+            checkout = parent;
+          }
+        }
+        const free = [localVerifyTempRoot(), opts.stateDir, checkout].map(dir => {
+          const st = fs.statfsSync(dir);
+          return st.bavail * st.bsize;
+        });
+        return slotCapacity(load, Math.min(...free), occupied);
+      },
       ...(reapDeps ? { reapLeftovers: (prefixes: LeftoverPrefix[], o?: ReapOptions) => reapLeftovers(reapDeps, prefixes, o) } : {}),
       tempRoot: () => localVerifyTempRoot(),
       plannedGapAdmission: (q) => plannedGaps.isAdmissionBlocked(q),
@@ -319,6 +352,14 @@ export function buildLocalVerifyService(opts: LocalVerifyWiringOpts): LocalVerif
       isAncestor: (a, d) => isAncestorInBareClone(opts.agentHome, a, d),
       // Stale merge preview proof (docs/specs/local-verify-stale-preview-proof.md): the isolated,
       // read-only merge under this agent's verify root. Used only while the live switch is on.
+      proveIndependent: (parent, child) => independentHeads({
+        verifyRoot: verifyPaths(opts.agentHome, child).verifyRoot,
+        remoteUrl: `https://github.com/${opts.repo}.git`, parent, child,
+      }),
+      predictTrain: (snapshot, isCurrent) => computeTrainPlan({
+        verifyRoot: verifyPaths(opts.agentHome, snapshot.cars[0].headSha).verifyRoot,
+        remoteUrl: `https://github.com/${opts.repo}.git`, snapshot, isCurrent,
+      }, { onDegradation: e => DegradationReporter.getInstance().report(e) }),
       independentMergeTree: (i) => computeIndependentMerge({ verifyRoot: verifyPaths(opts.agentHome, i.headSha).verifyRoot,
         remoteUrl: `https://github.com/${opts.repo}.git`, mainSha: i.mainSha, headSha: i.headSha, ancestorSha: i.ancestorSha }),
       // Release proof (Operations release-proof-20261218.md): the same isolation, its own scratch folder.
@@ -703,9 +744,12 @@ export function makePeerClient(authToken: string, agentId: string, fetchImpl: ty
         return { enabled: false, inFlight: null, verifierVersion: typeof b.verifierVersion === 'string' ? b.verifierVersion : 'disabled', policyHash: typeof b.policyHash === 'string' ? b.policyHash : '', slotBusy: true };
       }
       if (typeof b.verifierVersion !== 'string' || typeof b.policyHash !== 'string' || typeof b.slotBusy !== 'boolean') return null;
+      if (b.inFlight === undefined) return null;
       const hint = (b as { signerKeyHash?: unknown }).signerKeyHash;
       const trial = parseSmallPeerTrialPolicy(b.smallPeerTrial);
-      return { ...(trial ? { smallPeerTrial: trial } : {}), inFlight: b.inFlight ?? null, verifierVersion: b.verifierVersion, policyHash: b.policyHash, slotBusy: b.slotBusy,
+      const slots = parsePeerSlots(b.slots);
+      if (b.slots !== undefined && !slots) return null;
+      return { ...(slots ? { slots } : {}), ...(trial ? { smallPeerTrial: trial } : {}), inFlight: b.inFlight ?? null, verifierVersion: b.verifierVersion, policyHash: b.policyHash, slotBusy: b.slotBusy,
         ...(typeof hint === 'string' && /^[0-9a-f]{64}$/.test(hint) ? { signerKeyHash: hint } : {}),
         // Borrowed helpers: the peer's helper events, helpers and baseline wish, each strictly shaped or left out.
         ...parsePeerBorrowedExtras(r.body as Record<string, unknown>) };
@@ -714,27 +758,29 @@ export function makePeerClient(authToken: string, agentId: string, fetchImpl: ty
       const r = await call(`${peer.url}/local-verify/peer-run`, { method: 'POST', body: JSON.stringify(req) });
       if (!r || !r.body || typeof r.body !== 'object') return null;
       const b = r.body as PeerRunAnswer;
-      if (b.ok === true && b.attemptId === req.attemptId) return b;
+      if (b.ok === true && b.attemptId === req.attemptId && b.slotId === req.slotId) return b;
       if (b.ok === false && typeof b.reason === 'string') return b;
       return null;
     },
-    async result(peer, attemptId) {
-      const r = await call(`${peer.url}/local-verify/peer-result?attemptId=${encodeURIComponent(attemptId)}`, { method: 'GET' });
+    async result(peer, attemptId, slotId) {
+      const r = await call(`${peer.url}/local-verify/peer-result?attemptId=${encodeURIComponent(attemptId)}${slotId === undefined ? "" : "&slotId=" + slotId}`, { method: 'GET' });
       if (!r || r.status !== 200 || !r.body || typeof r.body !== 'object') return null;
       const b = r.body as PeerResult;
       if (b.state === 'unknown') return { state: 'unknown' };
       // docs/specs/local-verify-peer-works-through-restart.md E: the peer's progress rides along, bounded and shape-checked.
+      if (b.slotId !== slotId) return null;
+      const binding = slotId === undefined ? {} : { slotId };
       if (b.state === 'running') {
         const raw = (r.body as { progress?: unknown }).progress;
-        return raw === undefined ? { state: 'running' } : { state: 'running', progress: parsePeerProgress(raw) };
+        return { state: 'running', ...binding, ...(raw === undefined ? {} : { progress: parsePeerProgress(raw) }) };
       }
       if (b.state === 'done' && 'record' in b && b.record) {
         const rawBody = r.body as { record: unknown; run?: unknown; requestDigest?: unknown; sig?: unknown };
         const run = parsePeerMainRun(rawBody.run);
         // SEC-113 D1: the raw body as received rides along, so the signature is checked before any reshaping.
         return {
-          state: 'done', record: b.record, ...(run ? { run } : {}),
-          raw: { record: rawBody.record, run: rawBody.run, requestDigest: rawBody.requestDigest, sig: rawBody.sig },
+          state: 'done', ...binding, record: b.record, ...(run ? { run } : {}),
+          raw: { ...binding, record: rawBody.record, run: rawBody.run, requestDigest: rawBody.requestDigest, sig: rawBody.sig },
         };
       }
       return null;
@@ -753,8 +799,8 @@ export function makePeerClient(authToken: string, agentId: string, fetchImpl: ty
       const b = r.body as { nonce?: unknown } | null;
       return typeof b?.nonce === 'string' && /^[a-f0-9]{32}$/.test(b.nonce) ? b.nonce : null;
     },
-    async cancel(peer, attemptId) {
-      await call(`${peer.url}/local-verify/peer-cancel`, { method: 'POST', body: JSON.stringify({ attemptId }) });
+    async cancel(peer, attemptId, slotId) {
+      await call(`${peer.url}/local-verify/peer-cancel`, { method: 'POST', body: JSON.stringify({ attemptId, slotId }) });
     },
   };
 }

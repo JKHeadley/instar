@@ -31,6 +31,7 @@ import type { ChildProcess } from 'node:child_process';
 import { SafeGitExecutor } from '../core/SafeGitExecutor.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import { bareConfigTemplate } from './orchestrator.js';
+import { TRAIN_COMMIT_ENV } from './trainGit.js';
 
 const SHA = /^[0-9a-f]{40}$/;
 
@@ -177,7 +178,7 @@ export interface GitStepResult { status: number | null; stdout: string; stderr: 
  * One Git step in the scratch repository. `write` = init, fetch, merge-tree (they write objects into the scratch only).
  * `maxOutputChars` raises the stdout bound for one step (default STALE_PREVIEW_LIMITS.maxOutputChars); stderr keeps the default.
  */
-export type ScratchGitRunner = (args: string[], o: { verifyRoot: string; gitDir: string; timeoutMs: number; write: boolean; operation: string; maxOutputChars?: number }) => Promise<GitStepResult>;
+export type ScratchGitRunner = (args: string[], o: { verifyRoot: string; gitDir: string; timeoutMs: number; write: boolean; operation: string; maxOutputChars?: number; trainCommit?: boolean }) => Promise<GitStepResult>;
 
 /** Collect a spawned git child with a hard deadline that kills its process group. */
 function collect(child: ChildProcess, timeoutMs: number, maxChars: number, maxErrChars: number = maxChars): Promise<GitStepResult> {
@@ -220,7 +221,10 @@ export const realScratchGit: ScratchGitRunner = async (args, o) => {
   const max = o.maxOutputChars ?? errMax;
   try {
     if (o.write) {
-      const child = SafeGitExecutor.spawn(args, { cwd: o.verifyRoot, operation: o.operation, localVerifyCloneOk: scope, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      const child = SafeGitExecutor.spawn(args, {
+        cwd: o.verifyRoot, operation: o.operation, localVerifyCloneOk: scope, detached: true, stdio: ['ignore', 'pipe', 'pipe'],
+        ...(o.trainCommit === true && args[0] === 'commit-tree' ? { env: TRAIN_COMMIT_ENV } : {}),
+      });
       return await collect(child, o.timeoutMs, max, errMax);
     }
     const child = SafeGitExecutor.readStream(args, { cwd: o.verifyRoot, operation: o.operation, localVerifyCloneOk: scope, timeout: o.timeoutMs, stdio: 'pipe' });
