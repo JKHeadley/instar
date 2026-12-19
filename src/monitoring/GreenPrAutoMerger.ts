@@ -1052,7 +1052,7 @@ export class GreenPrAutoMerger extends EventEmitter {
       this.deps.audit({ kind: 'green-pr-automerge', event: 'handoff', pr: target.number, head: target.headRefOid });
       let r: ActResult = { acted: false, outcome: null };
       try {
-        r = await this.act(target, state, floor, h.expectedBaseSha, h.proof);
+        r = await this.act(target, state, floor, h.expectedBaseSha, h.proof, 'hand-off');
         this.deps.saveState(state);
       } finally {
         r.settle?.(); // only an attempt THIS call spawned has a settle: released after the save
@@ -1348,7 +1348,7 @@ export class GreenPrAutoMerger extends EventEmitter {
    * armed), `outcome` = the classified result or the skip reason (the hand-off's answer).
    */
   private async act(target: PrSummary, state: GreenPrState, floor: 'local' | 'actions' = 'actions', expectedBaseSha?: string,
-    proof?: HandoffTarget['proof']): Promise<ActResult> {
+    proof?: HandoffTarget['proof'], via: 'tick' | 'hand-off' = 'tick'): Promise<ActResult> {
     const skip = (outcome: string): ActResult => ({ acted: false, outcome });
     // fix-classification §2: a rate limit is the account's, so no PR is attempted until the reset.
     if (state.rateLimitedUntil && this.deps.now() < state.rateLimitedUntil) return skip('deferred:rate-limited');
@@ -1457,7 +1457,10 @@ export class GreenPrAutoMerger extends EventEmitter {
     };
     let result: MergeRunResult;
     try {
-      this.deps.audit({ kind: 'green-pr-automerge', event: 'merge-attempted', pr: target.number, head: target.headRefOid });
+      // Which path merged, on which floor, with the head's check rollup (Chief 130942a7, 2026-12-19: #4809's path had to be
+      // inferred from the absence of a hand-off line).
+      this.deps.audit({ kind: 'green-pr-automerge', event: 'merge-attempted', pr: target.number, head: target.headRefOid,
+        via, floor, rollup: target.statusRollup ?? null, ...(proof ? { proof } : {}), ...(expectedBaseSha ? { expectedBaseSha } : {}) });
       // The local floor always merges synchronously (neither --auto nor --admin),
       // whatever mergeStrategy says (local-verify-merge-authority §2/§3).
       result = await this.deps.runner.run({

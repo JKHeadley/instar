@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "slug": "group-merge-attempted-names-path",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T23:37:28.168Z",
+  "artifactPath": "upgrades/side-effects/group-merge-attempted-names-path.md",
+  "artifactSha256": "5cc5b524be2ce6f35a1e10ddffb1d6074ea22056cbba474fcde80b6554009913",
+  "coveredFiles": [
+    "src/monitoring/GreenPrAutoMerger.ts",
+    "tests/unit/green-pr-local-floor.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Audit fields only. When and whether a change merges is unchanged.",
+  "eli16Path": "upgrades/side-effects/merge-attempted-names-path.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/merge-attempted-names-path.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
