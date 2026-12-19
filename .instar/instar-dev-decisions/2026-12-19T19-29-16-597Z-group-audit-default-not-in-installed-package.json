@@ -1,0 +1,82 @@
+{
+  "ts": "2026-12-19T19:29:16.597Z",
+  "slug": "group-audit-default-not-in-installed-package",
+  "headCommit": "d7e9249a04cc20fc1cf66eeb02791258215d8aa2",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/core/SafeGitExecutor.ts matches SafeGitExecutor (destructive-git funnel)"
+  ],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 56,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/SafeGitExecutor.ts"
+    ],
+    "addedLines": 50,
+    "deletedLines": 6
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "When instar runs from inside its own installed package and no audit folder is set, its git and file audit lines go to the agent's state audit folder, or to a per-user audit folder, instead of into the installed package, and it says so once.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-19T19-28-51-689Z-group-audit-default-not-in-installed-package-bd35e398.json",
+      "hash": "65a69cbe94d1d37c3c2abb9c739c3cee3cb34f33",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-audit-default-not-in-installed-package.md",
+      "hash": "5e2d1900eb924cef184622967f25dca461048d4c",
+      "stagedHash": "5e2d1900eb924cef184622967f25dca461048d4c"
+    },
+    "spec": {
+      "path": "docs/specs/audit-log-default-not-in-installed-package.md",
+      "hash": "86d5c7cdb50320bcbba06f449a719905cddc01e8",
+      "stagedHash": "86d5c7cdb50320bcbba06f449a719905cddc01e8",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/audit-log-default-not-in-installed-package-convergence.md",
+        "stagedHash": "e50767cbf06bfce6d37821e2ec7c0d57e0af6824"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 22
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 18
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 360
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/SafeGitExecutor.ts",
+        "added": 50,
+        "deleted": 6,
+        "baseBlob": "4710181cbd195254d2955b949e8bb8c06f70ff86",
+        "stagedBlob": "ee435eb409f71ea6a1d45941429303e51e8c5808"
+      }
+    ]
+  }
+}

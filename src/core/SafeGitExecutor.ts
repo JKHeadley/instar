@@ -1015,12 +1015,54 @@ interface AuditEntry {
  */
 function auditLogPath(): string | null {
   if (process.env.INSTAR_AUDIT_LOG_DISABLED === '1') return null;
+  // An empty INSTAR_AUDIT_LOG_DIR counts as unset (both writers).
   const overrideDir = process.env.INSTAR_AUDIT_LOG_DIR;
-  if (overrideDir) {
-    return path.join(overrideDir, 'destructive-ops.jsonl');
+  return path.join(overrideDir ? overrideDir : defaultAuditDir(), 'destructive-ops.jsonl');
+}
+
+/**
+ * True when `dir` is inside an installed instar package (a path segment
+ * `node_modules` directly followed by `instar`).
+ */
+export function isInsideInstalledInstarPackage(dir: string): boolean {
+  const parts = path.resolve(dir).split(path.sep);
+  for (let i = 0; i + 1 < parts.length; i++) {
+    if (parts[i] === 'node_modules' && parts[i + 1] === 'instar') return true;
   }
-  // Default: <cwd>/.instar/audit/destructive-ops.jsonl
-  return path.join(process.cwd(), '.instar', 'audit', 'destructive-ops.jsonl');
+  return false;
+}
+
+let auditPackageFallbackNoted = false;
+function _resetAuditPackageFallbackNoteForTest(): void {
+  auditPackageFallbackNoted = false;
+}
+
+/**
+ * Default audit directory: <cwd>/.instar/audit. When the working directory is
+ * inside an installed instar package, writing there adds a file the next
+ * install's incumbent check refuses (19 Dec 2026: 172 rows written into the
+ * Studio's shadow-install blocked the 2261 stage). Then the lines go, never
+ * dropped, to the agent state directory's audit folder (INSTAR_STATE_DIR,
+ * when absolute and itself outside any installed package), otherwise to
+ * ~/.instar/audit. The redirect is noted once per process on stderr.
+ */
+function defaultAuditDir(): string {
+  const cwd = process.cwd();
+  if (!isInsideInstalledInstarPackage(cwd)) return path.join(cwd, '.instar', 'audit');
+  const stateDir = process.env.INSTAR_STATE_DIR;
+  const useState = !!stateDir && path.isAbsolute(stateDir) && !isInsideInstalledInstarPackage(stateDir);
+  const dir = useState ? path.join(stateDir, 'audit') : path.join(os.homedir(), '.instar', 'audit');
+  if (!auditPackageFallbackNoted) {
+    auditPackageFallbackNoted = true;
+    try {
+      process.stderr.write(
+        `[SafeGitExecutor] working directory is inside an installed instar package; audit lines go to the ${useState ? 'agent state' : 'per-user'} audit folder instead\n`,
+      );
+    } catch {
+      // ignore
+    }
+  }
+  return dir;
 }
 
 /**
@@ -1156,9 +1198,10 @@ export interface CredentialResolutionEntry {
 
 function credentialAuditPath(): string | null {
   if (process.env.INSTAR_AUDIT_LOG_DISABLED === '1') return null;
+  // An empty INSTAR_AUDIT_LOG_DIR counts as unset (both writers); before
+  // 19 Dec 2026 this writer wrote a relative file for an empty value.
   const overrideDir = process.env.INSTAR_AUDIT_LOG_DIR;
-  const dir = overrideDir ?? path.join(process.cwd(), '.instar', 'audit');
-  return path.join(dir, 'credential-resolution.jsonl');
+  return path.join(overrideDir ? overrideDir : defaultAuditDir(), 'credential-resolution.jsonl');
 }
 
 // Per-process dedupe so a recurring resolution (e.g. a sync loop hitting the
@@ -2147,6 +2190,7 @@ export const _internal = {
   repoHasLocalIdentity,
   _resetLocalIdentityCacheForTest,
   _resetCredentialAuditDedupeForTest,
+  _resetAuditPackageFallbackNoteForTest,
   configGet,
 };
 
