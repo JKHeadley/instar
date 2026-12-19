@@ -375,6 +375,42 @@ describe('operator cancel of one exact run', () => {
   });
 });
 
+describe('a release-only verdict survives a later failed read (#4751, 18 Dec)', () => {
+  // The first read certifies C as a release of B; main then flaps away and back, and the second read of the
+  // same pair loses the release proof (a transient object read failure) while both trees stay readable.
+  const release = (s: Awaited<ReturnType<typeof running>>, proofReads: boolean[]) => {
+    s.seams.commitInfo = async (c) => {
+      if (c !== C) return { tree: s.trees[c], subject: 'parent', parents: [] };
+      const withProof = proofReads.shift() ?? false;
+      return { tree: s.trees[C], subject: 'chore: release v1.2.3 [skip ci]', parents: [B], files: [{ filename: 'package-lock.json' }],
+        ...(withProof ? { releaseDelta: '4'.repeat(64) } : {}) };
+    };
+  };
+
+  it('the same attempt and pair, proved release-only before, is kept when the proof read fails', async () => {
+    const s = await running();
+    release(s, [true, false]);
+    s.trees[D] = s.trees[B]; // main flaps to an equal-tree head between the two reads of C
+    await s.moveMain(C);
+    await s.moveMain(D);
+    await s.moveMain(C);
+    expect(s.kills).toEqual([]);
+    expect(s.audits().filter((a) => a.event === 'stale-base-kept').map((a) => a.reason))
+      .toEqual(['release-only', 'base-tree-equal', 'release-only-proven-earlier']);
+    expect(s.audits().find((a) => a.reason === 'release-only-proven-earlier'))
+      .toMatchObject({ pr: 1, testedBaseSha: B, mainSha: C, releaseDelta: '4'.repeat(64), attemptRef: attemptRef(s.spawned[0].token) });
+    expect(s.audits().some((a) => a.event === 'stale-base-retired')).toBe(false);
+  });
+
+  it('without an earlier proof for this pair, a release read without its proof still retires the run', async () => {
+    const s = await running();
+    release(s, [false]);
+    await s.moveMain(C);
+    expect(sigterms(s)).toEqual([{ pgid: s.spawned[0].pid, signal: 'SIGTERM' }]);
+    expect(s.audits().find((a) => a.event === 'stale-base-retired')).toMatchObject({ pr: 1, testedBaseSha: B, mainSha: C });
+  });
+});
+
 describe('release during a local run', () => {
   it.each([true, false])('only an identical release on the live preview can use the result (same=%s)', async (same) => {
     const s = await running();

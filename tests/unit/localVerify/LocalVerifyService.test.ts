@@ -1589,6 +1589,28 @@ describe('protected main equal-tree verification credit', () => {
     } finally { s.svc.shutdown(); }
   });
 
+  it('parent continuity: a local full main run names its head from start until its record is decided', async () => {
+    const parent = 'ccbe7dbc541b72a3d1c46ec55c7afc4acfa2a45c';
+    const priorGreen = '9422fb051dea52b34d60809da9da5493a3cfbc71';
+    const s = setup({ watermark: { lastGreenHead: priorGreen } });
+    const seams = (s.svc as unknown as { seams: LocalVerifyServiceSeams }).seams;
+    seams.commitInfo = async (candidate) => candidate === parent ? { subject: 'parent main verify', parents: [priorGreen], tree: sha('f'), files: [] } : null;
+    seams.baseHead = async () => parent;
+    const internal = s.svc as unknown as { localFullMainParent: string | null };
+    try {
+      await s.svc.boot();
+      expect(internal.localFullMainParent).toBeNull();
+      s.svc.noteMainHead(parent);
+      await s.svc.settle();
+      expect(s.spawned).toHaveLength(1);
+      expect(internal.localFullMainParent).toBe(parent);
+      await s.finish(0, ok(record({ kind: 'main', pr: 0, headSha: parent, baseSha: parent, lanes: fixture.records[1].lanes })));
+      await s.svc.settle();
+      expect(s.svc.mainHealth()).toMatchObject({ state: 'healthy', lastGreenHead: parent });
+      expect(internal.localFullMainParent).toBeNull();
+    } finally { s.svc.shutdown(); }
+  });
+
   describe('the 12 Dec morning: a late clean parent is written down only by the exact child credit it qualified', () => {
     const parent = '96fbc182064ee01118919aacfbd82ad538fb944b';
     const priorGreen = '6c03b98f0372bf7718786ff6b410760638697456';
@@ -2026,9 +2048,9 @@ describe('protected main equal-tree verification credit', () => {
 
     function carried(opts: {
       releaseSubject?: string; proof?: 'ok' | 'other-delta' | 'other-tree' | 'throws'; landingTree?: string;
-      evidenceUnder?: 'T' | 'R' | 'none'; baseline?: 'fresh' | 'due' | 'cap';
+      evidenceUnder?: 'T' | 'R' | 'none'; baseline?: 'fresh' | 'due' | 'cap'; green?: string;
     } = {}) {
-      const s = setup({ watermark: { lastGreenHead: R }, views: { 4750: view({ baseRefOid: T, headRefOid: prHead }) } });
+      const s = setup({ watermark: { lastGreenHead: opts.green ?? R }, views: { 4750: view({ baseRefOid: T, headRefOid: prHead }) } });
       const seams = (s.svc as unknown as { seams: LocalVerifyServiceSeams }).seams;
       const calls: Array<{ testedBase: string; mainSha: string; headSha: string }> = [];
       seams.commitInfo = async (candidate) => candidate === L ? {
@@ -2082,6 +2104,274 @@ describe('protected main equal-tree verification credit', () => {
         expect(internal.equalTreeMainCredits).toBe(1);
         expect((s.svc as unknown as { trust: () => { mainCredit?: unknown } }).trust().mainCredit ?? null).toBeNull();
       } finally { s.svc.shutdown(); }
+    });
+
+    // The next ordinary landing after #4750 (Ops b22a8aad corrected by 0cd75380; Chief c8a0751d). Live,
+    // #4754 landed on L and was declined landing-parent-not-last-green because L was never credited. A missing parent
+    // credit alone no longer refuses an exact tested landing. Missing or unqualified evidence for the landed tree still does.
+    const M = sha('4');      // #4754's landing on L
+    const mHead = sha('5');  // #4754's PR head
+    const mTree = sha('6');  // M's tree = #4754's tested merge on L
+    const nextLanding = (c: ReturnType<typeof carried>, evidence: 'local' | 'none' = 'local') => {
+      const seams = (c.s.svc as unknown as { seams: LocalVerifyServiceSeams }).seams;
+      c.s.views[4754] = view({ baseRefOid: L, headRefOid: mHead });
+      const info = seams.commitInfo!; const squash = seams.squashLanding!; const unchanged = seams.squashAuditInputsUnchanged!;
+      seams.commitInfo = async (candidate) => candidate === M ? { subject: 'fix(x): the next change (#4754)', parents: [L], tree: mTree, files: [] } : info(candidate);
+      seams.squashLanding = async (candidate) => candidate === M ? { pr: 4754, headSha: mHead } : squash(candidate);
+      seams.squashAuditInputsUnchanged = async (base, candidate) => (base === L && candidate === M) || unchanged(base, candidate);
+      // #4754's own full run, tested on L, inside the test clock.
+      if (evidence !== 'none') seed(c.s.svc, beforeLanding({ pr: 4754, headSha: mHead, baseSha: L, mergeTree: mTree,
+        machineId: 'm1', startedAt: '2026-10-21T11:15:00.000Z', finishedAt: '2026-10-21T11:55:00.000Z' }), false, 'run');
+      // Observe, wait out the debounce, observe again, then settle, as the restart fixture does (Scaling 65774c6b).
+      return async (head = M) => {
+        seams.baseHead = async () => head;
+        c.s.svc.noteMainHead(head);
+        c.s.advance(MAIN_VERIFY_LIMITS.debounceMs);
+        c.s.svc.noteMainHead(head);
+        await c.s.svc.settle();
+      };
+    };
+    const landL = async (c: ReturnType<typeof carried>) => { await c.start(); c.s.svc.noteMainHead(L); await c.s.svc.settle(); };
+
+    it('after the carried credit of L, the next ordinary landing (#4754) is credited from its own run, with no second release proof', async () => {
+      const c = carried();
+      const land = nextLanding(c);
+      try {
+        await landL(c);
+        expect(c.s.svc.mainHealth().lastGreenHead).toBe(L);
+        await land();
+        expect(c.rows()).toContainEqual(expect.objectContaining({ event: 'main-equal-tree-credit', headSha: M, pr: 4754, evidenceSource: 'local-run' }));
+        const credit = c.rows().find((row) => row.event === 'main-equal-tree-credit' && row.headSha === M)!;
+        expect(credit.releaseCarried).toBeUndefined();
+        expect(credit.parentContinuity).toBeUndefined();
+        expect(c.s.svc.mainHealth().lastGreenHead).toBe(M);
+        expect(c.calls).toHaveLength(1); // only L's release proof
+      } finally { c.s.svc.shutdown(); }
+    });
+
+    it('L never credited: the exact tested landing M is still credited (parent continuity relaxed), and the audit says so', async () => {
+      const c = carried({ green: G, proof: 'other-tree' });
+      const land = nextLanding(c);
+      try {
+        await tRunning(c); // L waits queued behind T's local run; it never starts before M
+        expect(c.s.spawned).toHaveLength(1);
+        expect(c.s.svc.mainHealth().lastGreenHead).toBe(G);
+        expect(c.s.spawned).toHaveLength(1);
+        await land();
+        expect(c.rows().filter((row) => row.event === 'main-equal-tree-credit-declined' && row.headSha === M)).toEqual([]);
+        expect(c.rows()).toContainEqual(expect.objectContaining({ event: 'main-equal-tree-credit', headSha: M, pr: 4754,
+          parentContinuity: { relaxed: true, landingParent: L, lastGreenAtStart: G } }));
+        expect(c.s.svc.mainHealth().lastGreenHead).toBe(M);
+      } finally { c.s.svc.shutdown(); }
+    });
+
+    it('L never credited and no evidence for M\'s tree: M is declined and main stays at the last green', async () => {
+      const c = carried({ green: G, proof: 'other-tree' });
+      const land = nextLanding(c, 'none');
+      try {
+        await tRunning(c); // L waits queued behind T's local run; it never starts before M
+        expect(c.s.spawned).toHaveLength(1);
+        await land();
+        expect(c.rows().filter((row) => row.event === 'main-equal-tree-credit' && row.headSha === M)).toEqual([]);
+        expect(c.rows()).toContainEqual(expect.objectContaining({ event: 'main-equal-tree-credit-declined', headSha: M, reason: 'signed-import-proof-missing' }));
+        expect(c.s.svc.mainHealth().lastGreenHead).toBe(G);
+        expect(c.s.spawned).toHaveLength(1);
+      } finally { c.s.svc.shutdown(); }
+    });
+
+    it('a landed tree other than the tested one is declined even with the parent relaxed', async () => {
+      const c = carried({ green: G, proof: 'other-tree' });
+      const land = nextLanding(c);
+      const seams = (c.s.svc as unknown as { seams: LocalVerifyServiceSeams }).seams;
+      const info = seams.commitInfo!;
+      seams.commitInfo = async (candidate) => candidate === M ? { subject: 'fix(x): the next change (#4754)', parents: [L], tree: sha('8'), files: [] } : info(candidate);
+      try {
+        await tRunning(c); // L waits queued behind T's local run; it never starts before M
+        expect(c.s.spawned).toHaveLength(1);
+        await land();
+        expect(c.rows().filter((row) => row.event === 'main-equal-tree-credit' && row.headSha === M)).toEqual([]);
+        expect(c.rows()).toContainEqual(expect.objectContaining({ event: 'main-equal-tree-credit-declined', headSha: M, reason: 'record-tree-mismatch' }));
+        expect(c.s.svc.mainHealth().lastGreenHead).toBe(G);
+        expect(c.s.spawned).toHaveLength(1);
+      } finally { c.s.svc.shutdown(); }
+    });
+
+    // Parent continuity (Scaling 108e869e parts 1 and 2, HOLD c6e92413). The live 19989714 shape: this machine runs
+    // T; main moves straight to L, the landing over the certified release R (R itself is never observed, so no R -> T
+    // alias exists). L's carried proof binds R to T; T's own result decides first. When T turns green, part 2 retries L.
+    type PcInternal = { localFullMainParent: string | null; mainCreditGeneration: number; mainSupersededAt: Map<string, number>;
+      queue: Array<Record<string, unknown>>; parentResultPending(b: string): boolean };
+    const pc = (c: ReturnType<typeof carried>) => c.s.svc as unknown as PcInternal;
+    const creditsOf = (c: ReturnType<typeof carried>, h: string) => c.rows().filter((row) => row.event === 'main-equal-tree-credit' && row.headSha === h);
+    const G = sha('a'); // the last green before T
+    const observe = async (c: ReturnType<typeof carried>, head: string) => {
+      const seams = (c.s.svc as unknown as { seams: LocalVerifyServiceSeams }).seams;
+      seams.baseHead = async () => head;
+      c.s.svc.noteMainHead(head);
+      c.s.advance(MAIN_VERIFY_LIMITS.debounceMs);
+      c.s.svc.noteMainHead(head);
+      await c.s.svc.settle();
+    };
+    const tRunning = async (c: ReturnType<typeof carried>) => {
+      const seams = (c.s.svc as unknown as { seams: LocalVerifyServiceSeams }).seams;
+      const info = seams.commitInfo!;
+      seams.commitInfo = async (candidate, o) => candidate === T ? { subject: 'fix(y): T itself (#4749)', parents: [G], tree: sha('f'), files: [] } : info(candidate, o);
+      await c.start();
+      await observe(c, T);
+      expect(c.s.spawned).toHaveLength(1);
+      expect(JSON.parse(fs.readFileSync(c.s.spawned[0].args[c.s.spawned[0].args.indexOf('--input') + 1], 'utf8'))).toMatchObject({ kind: 'main', headSha: T });
+      expect(pc(c).localFullMainParent).toBe(T);
+      await observe(c, L);
+    };
+    const tFinishes = async (c: ReturnType<typeof carried>, outcome: 'success' | 'failure' = 'success') => {
+      await c.s.finish(0, ok(record({ kind: 'main', pr: 0, headSha: T, baseSha: T, outcome, lanes: fixture.records[1].lanes })));
+      await c.s.svc.settle();
+    };
+    const queuedMain = (c: ReturnType<typeof carried>, h: string) => pc(c).queue.filter((entry) => entry.kind === 'main' && entry.headSha === h);
+
+    it('rule A through the release: T running, L (over R, never observed) is refused after the release lookup; T green then credits L (part 2)', async () => {
+      const c = carried({ green: G });
+      try {
+        await tRunning(c);
+        expect(creditsOf(c, L)).toEqual([]);
+        expect(c.rows()).toContainEqual(expect.objectContaining({ event: 'main-equal-tree-credit-declined', headSha: L, reason: 'landing-parent-result-pending',
+          comparison: expect.objectContaining({ field: 'releaseTestedBase', actual: T, at: 'after-release-lookup' }) }));
+        expect(c.s.svc.mainHealth().lastGreenHead).toBe(G);
+        expect(queuedMain(c, L)).toEqual([expect.not.objectContaining({ explicitRerun: true })]); // an ordinary queued check of L
+        await tFinishes(c);
+        expect(pc(c).localFullMainParent).toBeNull();
+        expect(c.rows()).toContainEqual(expect.objectContaining({ event: 'main-late-green-moved-head-credit', parentHead: T, headSha: L, landingParent: R }));
+        expect(creditsOf(c, L)).toEqual([expect.objectContaining({ pr: 4750, evidenceSource: 'local-run',
+          releaseCarried: expect.objectContaining({ release: R, testedBase: T }),
+          parentContinuity: { relaxed: true, landingParent: R, lastGreenAtStart: T } })]);
+        expect(c.s.svc.mainHealth().lastGreenHead).toBe(L);
+        expect(queuedMain(c, L)).toEqual([]);
+        expect(c.s.spawned).toHaveLength(1);
+        expect(c.calls).toHaveLength(2); // the release proof is recomputed for the retry, never stored
+        // The carried run is evidence, not a baseline, and T's green on a moved head refreshes nothing: one charge.
+        expect(c.internal.localMainBaselineAt).toBe(c.baselineAt);
+        expect(c.internal.equalTreeMainCredits).toBe(1);
+      } finally { c.s.svc.shutdown(); }
+    });
+
+    it('rule A through the release: a previously green T under a mandatory recheck still holds back L (R never observed); its green then credits L', async () => {
+      const c = carried({ green: T });
+      const seams = (c.s.svc as unknown as { seams: LocalVerifyServiceSeams }).seams;
+      const info = seams.commitInfo!;
+      seams.commitInfo = async (candidate, o) => candidate === T ? { subject: 'fix(y): T itself (#4749)', parents: [G], tree: sha('f'), files: [] } : info(candidate, o);
+      try {
+        await c.start();
+        seams.baseHead = async () => T; // carried() points it at L; a queued rerun of T must not be retargeted before it spawns
+        // Main's head is T when its recheck starts (no schedule: only the observation), so the run counts as parent
+        // evidence: the late credit requires a run started on the observed head ('parent-run-not-started-on-observed-head').
+        c.s.svc.noteMainHead(T, false);
+        (c.s.svc as unknown as { enqueueMain(sha: string, why: 'rerun'): void }).enqueueMain(T, 'rerun');
+        await c.s.svc.settle();
+        expect(c.s.spawned).toHaveLength(1);
+        expect(c.s.spawned[0].inputAtSpawn).toMatchObject({ kind: 'main', headSha: T });
+        expect(pc(c).localFullMainParent).toBe(T);
+        await observe(c, L);
+        expect(creditsOf(c, L)).toEqual([]);
+        expect(c.rows()).toContainEqual(expect.objectContaining({ event: 'main-equal-tree-credit-declined', headSha: L, reason: 'landing-parent-result-pending',
+          comparison: expect.objectContaining({ field: 'releaseTestedBase', actual: T, at: 'after-release-lookup' }) }));
+        expect(c.s.svc.mainHealth().lastGreenHead).toBe(T);
+        await tFinishes(c);
+        expect(creditsOf(c, L)).toEqual([expect.objectContaining({ parentContinuity: { relaxed: true, landingParent: R, lastGreenAtStart: T } })]);
+        expect(c.s.svc.mainHealth().lastGreenHead).toBe(L);
+      } finally { c.s.svc.shutdown(); }
+    });
+
+    it('part 2 keeps a must-run queued check of L after the credit', async () => {
+      const c = carried({ green: G });
+      try {
+        await tRunning(c);
+        queuedMain(c, L)[0].explicitRerun = true;
+        await tFinishes(c);
+        expect(creditsOf(c, L)).toHaveLength(1);
+        // Kept, and the pump starts it once T has finished (the 3239-3253 pattern).
+        expect(c.rows()).toContainEqual(expect.objectContaining({ event: 'main-equal-tree-queued-verify-kept', headSha: L, parentHead: T, reason: 'must-run' }));
+        expect(c.rows()).not.toContainEqual(expect.objectContaining({ event: 'main-equal-tree-queued-verify-dropped', headSha: L }));
+        expect(c.s.spawned).toHaveLength(2);
+        expect(c.s.spawned[1].inputAtSpawn).toMatchObject({ kind: 'main', headSha: L });
+        expect(queuedMain(c, L)).toEqual([]);
+      } finally { c.s.svc.shutdown(); }
+    });
+
+    it('part 2 refusals: T red, a non-predicted tree, a missing signed import, a superseded head, a moved lease, a due baseline', async () => {
+      const cases: Array<[string, Parameters<typeof carried>[0], (c: ReturnType<typeof carried>) => void, string | null, 'success' | 'failure']> = [
+        ['T red', {}, () => {}, null, 'failure'],
+        ['non-predicted tree', { landingTree: sha('8') }, () => {}, 'release-carried-landing-tree-differs', 'success'],
+        ['missing signed import', { evidenceUnder: 'none' }, () => {}, 'signed-import-proof-missing', 'success'],
+        ['superseded head', {}, (c) => { pc(c).mainSupersededAt.set(L, Date.parse('2026-10-21T12:00:00.000Z')); }, 'child-head-superseded', 'success'],
+        ['moved lease', {}, (c) => {
+          const seams = (c.s.svc as unknown as { seams: LocalVerifyServiceSeams }).seams; const proof = seams.releaseProof!;
+          seams.releaseProof = async (i) => { pc(c).mainCreditGeneration++; return proof(i); };
+        }, null, 'success'],
+        ['due baseline', { baseline: 'due' }, () => {}, null, 'success'],
+      ];
+      for (const [name, opts, arm, reason, outcome] of cases) {
+        const c = carried({ green: G, ...opts });
+        try {
+          await tRunning(c);
+          arm(c);
+          await tFinishes(c, outcome);
+          expect(creditsOf(c, L), name).toEqual([]);
+          expect(c.rows().filter((row) => row.event === 'main-late-green-moved-head-credit'), name).toEqual([]);
+          if (reason) expect(c.rows(), name).toContainEqual(expect.objectContaining({ event: 'main-equal-tree-credit-declined', headSha: L, reason }));
+          expect(c.s.svc.mainHealth().lastGreenHead, name).toBe(outcome === 'success' ? T : G);
+        } finally { c.s.svc.shutdown(); }
+      }
+    });
+
+    it('rule A ordinary queue: L queued (not running) behind T does not hold back M, the exact tested landing on L', async () => {
+      const c = carried({ green: G, proof: 'other-tree' });
+      const land = nextLanding(c);
+      try {
+        await tRunning(c);
+        expect(c.s.spawned).toHaveLength(1); // T still runs; L only waits in the queue
+        expect(queuedMain(c, L)).toEqual([expect.not.objectContaining({ explicitRerun: true })]);
+        expect(pc(c).parentResultPending(L)).toBe(false);
+        await land();
+        expect(creditsOf(c, M)).toEqual([expect.objectContaining({ pr: 4754, parentContinuity: { relaxed: true, landingParent: L, lastGreenAtStart: G } })]);
+        expect(c.s.svc.mainHealth().lastGreenHead).toBe(M);
+      } finally { c.s.svc.shutdown(); }
+    });
+
+    it('rule A at commit: a local run of L starting while M\'s proof awaits declines M; nothing is written', async () => {
+      const c = carried({ green: G, proof: 'other-tree' });
+      const land = nextLanding(c);
+      const seams = (c.s.svc as unknown as { seams: LocalVerifyServiceSeams }).seams;
+      const unchanged = seams.squashAuditInputsUnchanged!;
+      seams.squashAuditInputsUnchanged = async (base, candidate) => {
+        if (base === L && candidate === M) pc(c).localFullMainParent = L; // the start() write, timed inside the proof
+        return unchanged(base, candidate);
+      };
+      try {
+        await tRunning(c);
+        expect(c.s.spawned).toHaveLength(1);
+        await land();
+        expect(creditsOf(c, M)).toEqual([]);
+        expect(c.rows()).toContainEqual(expect.objectContaining({ event: 'main-equal-tree-credit-declined', headSha: M, reason: 'landing-parent-result-pending' }));
+        expect(c.s.svc.mainHealth().lastGreenHead).toBe(G);
+      } finally { c.s.svc.shutdown(); }
+    });
+
+    it('rule A queue: a queued must-run recheck of L vetoes; an ordinary or remote queued L does not', () => {
+      const c = carried();
+      const svc = pc(c);
+      try {
+        expect(svc.parentResultPending(L)).toBe(false);
+        svc.queue.push({ kind: 'main', pr: 0, headSha: L });
+        expect(svc.parentResultPending(L)).toBe(false);
+        svc.queue[0].explicitRerun = true;
+        expect(svc.parentResultPending(L)).toBe(true);
+        svc.queue[0].remote = { machineId: 'm2' };
+        expect(svc.parentResultPending(L)).toBe(false);
+        svc.queue.length = 0;
+        svc.localFullMainParent = L;
+        expect(svc.parentResultPending(L)).toBe(true);
+        expect(svc.parentResultPending(M)).toBe(false);
+      } finally { c.s.svc.shutdown(); }
     });
 
     it('a due independent baseline or an exhausted credit cap declines; the carried run does not bypass either', async () => {
