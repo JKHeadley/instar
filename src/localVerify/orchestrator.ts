@@ -64,7 +64,7 @@ import {
 } from './borrowedLaneFlow.js';
 
 /** Upper bounds on processes per slow lane. Defaults are set separately in LOCAL_VERIFY_LIMITS. */
-export const MAX_LANE_SHARDS = { integration: 5, e2e: 4 } as const;
+export const MAX_LANE_SHARDS = { integration: 10, e2e: 8 } as const;
 /** Upper bound for the per-machine unit-lane worker setting (`laneShards.unitWorkers`). */
 export const MAX_UNIT_WORKERS = 12;
 /** Upper bound for per-machine unit-lane processes (`laneShards.unitParts`). */
@@ -301,7 +301,7 @@ export interface VerifyRunInput {
    */
   fileCounts?: true;
   /**
-   * Processes per slow lane (`monitoring.localVerify.laneShards`, 1..5 for integration and 1..4 for e2e),
+   * Processes per slow lane (`monitoring.localVerify.laneShards`, 1..10 for integration and 1..8 for e2e),
    * and the per-machine unit-lane worker count `unitWorkers` (1..MAX_UNIT_WORKERS) and part count
    * `unitParts` (1..MAX_UNIT_PARTS; absent ⇒ 1, preserving the single-process lane). With a
    * likely-failing-first part, this bounds the parallel rest processes; the serial first part is

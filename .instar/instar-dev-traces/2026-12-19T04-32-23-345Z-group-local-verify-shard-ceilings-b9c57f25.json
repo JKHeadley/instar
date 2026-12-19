@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "group-local-verify-shard-ceilings",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T04:32:23.345Z",
+  "artifactPath": "upgrades/side-effects/group-local-verify-shard-ceilings.md",
+  "artifactSha256": "ae95a09dc813811fa903ba2a59770fd0cee6adeabb743b4369ab79632607b2bd",
+  "coveredFiles": [
+    "src/localVerify/orchestrator.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "tests/unit/localVerify/orchestrator.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A test machine can now opt into up to ten integration and eight end-to-end test processes; the defaults stay at two and three, and no machine's setting changes; a verifier change, installed on the Studio first and then on the peers.",
+  "eli16Path": "upgrades/side-effects/local-verify-shard-ceilings.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/local-verify-shard-ceilings.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

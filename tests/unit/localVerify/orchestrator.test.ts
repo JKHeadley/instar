@@ -2900,9 +2900,31 @@ describe('runVerify — lane shard counts from the run input (monitoring.localVe
     expect(r.kind === 'record' && r.record.outcome).toBe('success');
     expect(vitestCalls(f).filter((c) => c.args.includes('vitest.integration.config.ts'))).toHaveLength(5);
   });
+  it.each([
+    { integration: 5, e2e: 4, expectedIntegration: 5, expectedE2e: 4 },
+    { integration: 10, e2e: 8, expectedIntegration: 10, expectedE2e: 8 },
+    { integration: 11, e2e: 9, expectedIntegration: 2, expectedE2e: 3 },
+  ])('plans every file once at the old, new and rejected limits: %o', async ({ integration, e2e, expectedIntegration, expectedE2e }) => {
+    // The fake Git inventory always includes TEST_FILES alongside the added lane files.
+    const files = (lane: string) => [
+      ...TEST_FILES.filter((file) => file.startsWith('tests/' + lane + '/')),
+      ...Array.from({ length: 23 }, (_, i) => 'tests/' + lane + '/case-' + i + '.test.ts'),
+    ];
+    const reports = (paths: string[]) => Object.fromEntries(paths.map((p) => [p, ['passed']]));
+    const f = fake({ laneFiles: { integration: reports(files('integration')), e2e: reports(files('e2e')) } });
+    const paths = [...files('integration'), ...files('e2e')];
+    f.files.set(P.durationsPath, JSON.stringify(Object.fromEntries(paths.map((p, i) => [p, (i + 1) * 1000]))));
+    const r = await runVerify(input({ laneShards: { integration, e2e } }), f.seams);
+    expect(r.kind === 'record' && r.record.outcome).toBe('success');
+    for (const [lane, count] of [['integration', expectedIntegration], ['e2e', expectedE2e]] as const) {
+      const parts = f.shardLists.filter((s) => s.lane === lane);
+      expect(parts).toHaveLength(count);
+      expect(parts.flatMap((s) => s.files).sort()).toEqual(files(lane).sort());
+    }
+  });
   it('out-of-range or non-integer counts fall back to the defaults', async () => {
     const f = fake();
-    await runVerify(input({ laneShards: { integration: 9, e2e: 1.5 } }), f.seams);
+    await runVerify(input({ laneShards: { integration: 11, e2e: 1.5 } }), f.seams);
     expect(vitestCalls(f)).toHaveLength(LANE_PROCS);
   });
 });

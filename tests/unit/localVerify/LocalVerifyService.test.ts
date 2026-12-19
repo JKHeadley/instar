@@ -6722,9 +6722,24 @@ describe('lane shard setting (monitoring.localVerify.laneShards)', () => {
     await s.svc.request(1);
     expect(inputOf(s).laneShards).toBeUndefined();
   });
+  it.each([
+    { integration: 5, e2e: 4 },
+    { integration: 10, e2e: 8 },
+  ])('passes both lane limits into the run input: %o', async (counts) => {
+    const s = setup({ views: { 1: view() } });
+    s.svc.setLaneShards(() => counts);
+    await s.svc.request(1);
+    expect(inputOf(s).laneShards).toEqual(counts);
+  });
+  it('drops both overrides one above the limits', async () => {
+    const s = setup({ views: { 1: view() } });
+    s.svc.setLaneShards(() => ({ integration: 11, e2e: 9 }));
+    await s.svc.request(1);
+    expect(inputOf(s).laneShards).toBeUndefined();
+  });
   it('valid counts pass through; invalid ones are dropped', async () => {
     const s = setup({ views: { 1: view() } });
-    s.svc.setLaneShards(() => ({ integration: 5, e2e: 5 }));
+    s.svc.setLaneShards(() => ({ integration: 5, e2e: 9 }));
     await s.svc.request(1);
     expect(inputOf(s).laneShards).toEqual({ integration: 5 });
   });
