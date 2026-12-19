@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "group-tmux-send-ceiling-own-server",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T03:14:41.366Z",
+  "artifactPath": "upgrades/side-effects/group-tmux-send-ceiling-own-server.md",
+  "artifactSha256": "4cf95a90cf436aea937f415e6c475a846eb0333ae094226a671e36c120006fae",
+  "coveredFiles": [
+    "tests/integration/tmux-literal-send-ceiling.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A tmux test now starts its own tmux server and retries once if that server exits at start, so one machine hiccup no longer fails a 45-minute verification run; no product change.",
+  "eli16Path": "upgrades/side-effects/tmux-send-ceiling-own-server.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/tmux-send-ceiling-own-server.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

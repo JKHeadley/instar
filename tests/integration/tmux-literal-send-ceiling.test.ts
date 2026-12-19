@@ -25,6 +25,7 @@ import {
   buildLiteralSendArgs,
   TMUX_SEND_KEYS_CHUNK_BYTES,
 } from '../../src/core/tmuxLiteralSend.js';
+import { shortTmuxSocketPath } from '../helpers/shortTmuxSocket.js';
 
 const tmuxPath = (() => {
   const r = spawnSync('which', ['tmux'], { encoding: 'utf-8' });
@@ -36,28 +37,58 @@ const HAVE_TMUX = tmuxPath.length > 0;
 /** The payload size that actually took production down. */
 const OUTAGE_PAYLOAD = `HEAD_7f3a${'X'.repeat(39_960)}TAIL_9c2b`;
 
-const sessions: string[] = [];
+/** Every tmux server this file started (one private socket per receiver); afterEach stops each. */
+const sockets: string[] = [];
 const dirs: string[] = [];
 
-function startReceiver(): { session: string; outFile: string } {
-  const dir = mkdtempSync(join(tmpdir(), 'tmux-ceiling-'));
-  dirs.push(dir);
-  const outFile = join(dir, 'received.txt');
-  const readyFile = join(dir, 'receiver-ready');
-  const session = `ceiling-test-${process.pid}-${sessions.length}`;
-  sessions.push(session);
+/** A new tmux server that exits as it starts: setup, not the send-keys ceiling under test. */
+const SERVER_EXITED_AT_START = /server exited unexpectedly/;
+
+/** Stop one of this file's own servers, bounded; a server already gone is fine. */
+function stopServer(socket: string): void {
+  try { execFileSync(tmuxPath, ['-S', socket, 'kill-server'], { stdio: 'ignore', timeout: 5_000 }); } catch { /* already gone */ }
+}
+
+/**
+ * Each receiver runs on its OWN tmux server (a private socket, as every other real-tmux test here
+ * does), never the lane's shared default server. On 18 Dec 2026 (#4759, Studio) the default
+ * server exited as `new-session` started it, before anything was measured, and the file failed
+ * a 45-minute run. A server that exits at start is retried ONCE on a fresh socket; any other
+ * failure, a second exit, or a receiver that never becomes ready still fails the test.
+ */
+function startReceiver(): { session: string; outFile: string; socket: string } {
+  const session = `ceiling-test-${process.pid}-${sockets.length}`;
   // `stty raw` matters: in canonical mode the tty line discipline caps a single
   // line at ~1 KB, which would truncate the payload and produce a FALSE
   // failure that looks like the bug under test.
-  execFileSync(tmuxPath, [
-    'new-session', '-d', '-s', session, '-x', '200', '-y', '50',
-    `stty raw -echo; printf 1 > ${readyFile}; cat > ${outFile}`,
-  ], { encoding: 'utf-8', timeout: 10_000 });
+  // Each start gets its own folder (ready and output files) and its own socket, so a retry never
+  // sees the first attempt's ready byte or shares its output file with a dying first receiver.
+  const start = (): { socket: string; outFile: string; readyFile: string } => {
+    const dir = mkdtempSync(join(tmpdir(), 'tmux-ceiling-'));
+    dirs.push(dir);
+    const outFile = join(dir, 'received.txt');
+    const readyFile = join(dir, 'receiver-ready');
+    const socket = shortTmuxSocketPath();
+    sockets.push(socket);
+    execFileSync(tmuxPath, [
+      '-S', socket, 'new-session', '-d', '-s', session, '-x', '200', '-y', '50',
+      `stty raw -echo; printf 1 > ${readyFile}; cat > ${outFile}`,
+    ], { encoding: 'utf-8', timeout: 10_000 });
+    return { socket, outFile, readyFile };
+  };
+  let started: { socket: string; outFile: string; readyFile: string };
+  try {
+    started = start();
+  } catch (e) {
+    if (!SERVER_EXITED_AT_START.test(String((e as { stderr?: unknown })?.stderr ?? '') + String((e as Error)?.message ?? ''))) throw e;
+    stopServer(sockets[sockets.length - 1]);
+    started = start();
+  }
   // tmux creating the pane does not mean the child shell has applied raw mode.
   // Sending before this handshake races the canonical TTY line limit (4095 B
   // on Linux), which looks exactly like a dropped tmux chunk.
-  if (drain(readyFile, 1, 10_000, 30_000) !== 1) throw new Error('tmux receiver did not become ready');
-  return { session, outFile };
+  if (drain(started.readyFile, 1, 10_000, 30_000) !== 1) throw new Error('tmux receiver did not become ready');
+  return { session, outFile: started.outFile, socket: started.socket };
 }
 
 /**
@@ -97,9 +128,7 @@ function drain(outFile: string, expectBytes: number, stallMs = 10_000, maxMs = 1
 }
 
 afterEach(() => {
-  for (const s of sessions.splice(0)) {
-    try { execFileSync(tmuxPath, ['kill-session', '-t', s], { timeout: 5_000 }); } catch { /* already gone */ }
-  }
+  for (const s of sockets.splice(0)) stopServer(s);
   // Payload files are left in the OS temp dir deliberately: they are a few tens
   // of KB and the OS reclaims them, whereas a direct rmSync here would violate
   // the destructive-containment guard (lint-no-direct-destructive) that exists
@@ -109,10 +138,10 @@ afterEach(() => {
 
 describe.skipIf(!HAVE_TMUX)('tmux send-keys -l argv ceiling', () => {
   it('a single send-keys -l REJECTS the outage payload (the ceiling is real)', () => {
-    const { session } = startReceiver();
+    const { session, socket } = startReceiver();
     const r = spawnSync(
       tmuxPath,
-      ['send-keys', '-t', `=${session}:`, '-l', '--', OUTAGE_PAYLOAD],
+      ['-S', socket, 'send-keys', '-t', `=${session}:`, '-l', '--', OUTAGE_PAYLOAD],
       { encoding: 'utf-8', timeout: 10_000 },
     );
     expect(r.status).not.toBe(0);
@@ -120,13 +149,13 @@ describe.skipIf(!HAVE_TMUX)('tmux send-keys -l argv ceiling', () => {
   });
 
   it('the chunked path delivers the same payload byte-exact', () => {
-    const { session, outFile } = startReceiver();
+    const { session, outFile, socket } = startReceiver();
     const chunks = chunkLiteralForTmux(OUTAGE_PAYLOAD);
     expect(chunks.length).toBeGreaterThan(1);
 
     let deliveredBytes = 0;
     for (const chunk of chunks) {
-      const r = spawnSync(tmuxPath, buildLiteralSendArgs(`=${session}:`, chunk), {
+      const r = spawnSync(tmuxPath, ['-S', socket, ...buildLiteralSendArgs(`=${session}:`, chunk)], {
         encoding: 'utf-8',
         timeout: 10_000,
       });
@@ -152,9 +181,9 @@ describe.skipIf(!HAVE_TMUX)('tmux send-keys -l argv ceiling', () => {
 
   it('the configured chunk size is actually under the live ceiling', () => {
     // Guards against someone "optimising" the chunk size back over the limit.
-    const { session } = startReceiver();
+    const { session, socket } = startReceiver();
     const probe = 'a'.repeat(TMUX_SEND_KEYS_CHUNK_BYTES);
-    const r = spawnSync(tmuxPath, buildLiteralSendArgs(`=${session}:`, probe), {
+    const r = spawnSync(tmuxPath, ['-S', socket, ...buildLiteralSendArgs(`=${session}:`, probe)], {
       encoding: 'utf-8',
       timeout: 10_000,
     });
