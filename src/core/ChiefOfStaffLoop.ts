@@ -27,7 +27,7 @@ import {
   foldBindingState, foldProjectCheckState, projectCheckFolds, deriveLeaseExpiry, foldIntentState, latestPerKey,
   buildOwnerNeedsCompletion, buildOwnerNeedsWithdrawal, findOwnerNeedsCompletion, findOwnerNeedsWithdrawal, ownerNeedsCompletionRecordKey, type OwnerNeedsCompletionReceipt, type CheckEventInput, buildCheckEvent, buildLastTick, buildLifecycleEvent, buildOwnerPauseEvent, buildOwnerItemCheckEvent, buildCheckRequestedEvent, doneItemCheckRef, hlcKey, compareHlc, ownerPauseEventForAsk, unknownLifecycleEvents, buildRenewal,
   type BindingState, COS_RECORD_TYPES, type OwnerPauseRecord, OWNER_PAUSE_FIELD_MAX, OWNER_PAUSE_QUOTE_MAX, type ProjectCheckState, type CosVerdict, type UnionEntry, type IntentState, foldLastTicks, foldTreeState, foldTreeRecords, type TreeNode, type TreeRecord, buildTreePut, foldNoteState, buildNoteSent, trailingUnknownChecks, noteRecordKey, buildBindingPut,
-  type CheckStateConfig, type CosWaitFacet, boundProgressEvidenceIds, buildLinkedProgressEvent, linkedProgressRecordKey, linkedProgressScope, type LinkedProgressScope, type LinkedProgressRecord } from './ChiefOfStaffStore.js';
+  type CheckStateConfig, type CosWaitFacet, boundProgressEvidenceIds, buildLinkedProgressEvent, linkedProgressRecordKey, linkedProgressScope, type LinkedProgressScope, type LinkedProgressRecord, foldLinkedProgress, buildChainLinkEvent, chainLinkRecordKey, foldChainLinks, buildBackgroundLiveEvent, backgroundLiveRecordKey } from './ChiefOfStaffStore.js';
 import type { HlcTimestamp } from './HybridLogicalClock.js';
 import { composePauseAsk, type OwnerPauseSource } from './cosOwnerPauseSource.js';
 import type { ChiefOfStaffActionProtocol, CosProtocolOutcome } from './ChiefOfStaffActionProtocol.js';
@@ -92,14 +92,20 @@ export function clampLoopConfig(c: Partial<ChiefOfStaffLoopConfig>): ChiefOfStaf
 export const MOMENTUM_PACING_DEFAULTS = { repeatWakeFloorHours: 1, floorWakesPerWeek: 10, fixWakesPerWeek: 14 } as const;
 
 /** The pacing keys as configured (`projectMomentum.repeatWakeFloorHours` and the two weekly caps), any of them absent. */
-export interface MomentumPacingInput { repeatWakeFloorHours?: unknown; floorWakesPerWeek?: unknown; fixWakesPerWeek?: unknown }
+export interface MomentumPacingInput {
+  repeatWakeFloorHours?: unknown; floorWakesPerWeek?: unknown; fixWakesPerWeek?: unknown;
+  /** s10 §7.2: `projectMomentum.chainedWakesPerDay` (clamped [0, 48], default 24). */
+  chainedWakesPerDay?: unknown;
+  /** s10: the S10 version gate is open (the chain rule and the `momentum-outstanding` refusal apply only then). */
+  s10GateOpen?: boolean;
+}
 export type MomentumEnrollment = MomentumPacingInput | null | 'unknown';
 
 /**
  * Each new key clamped (s12 §7): the floor to [minCadenceHours, 24 h], the weekly caps to [0, 28]. A missing or
  * non-numeric value takes its default. Nullish-safe: 0 is a real cap (no floor wakes at all), never "unset".
  */
-export function clampMomentumPacing(raw: MomentumPacingInput | null | undefined, minCadenceHours: number): { repeatWakeFloorHours: number; floorWakesPerWeek: number; fixWakesPerWeek: number } {
+export function clampMomentumPacing(raw: MomentumPacingInput | null | undefined, minCadenceHours: number): { repeatWakeFloorHours: number; floorWakesPerWeek: number; fixWakesPerWeek: number; chainedWakesPerDay: number } {
   const d = MOMENTUM_PACING_DEFAULTS;
   const num = (v: unknown, def: number, min: number, max: number) => {
     const n = typeof v === 'number' && Number.isFinite(v) ? v : def;
@@ -110,8 +116,13 @@ export function clampMomentumPacing(raw: MomentumPacingInput | null | undefined,
     repeatWakeFloorHours: num(raw?.repeatWakeFloorHours, d.repeatWakeFloorHours, floorMin, 24),
     floorWakesPerWeek: Math.floor(num(raw?.floorWakesPerWeek, d.floorWakesPerWeek, 0, 28)),
     fixWakesPerWeek: Math.floor(num(raw?.fixWakesPerWeek, d.fixWakesPerWeek, 0, 28)),
+    // s10 §7.2: contested-cheap, dark behind the flag; 0 turns the chain off.
+    chainedWakesPerDay: Math.floor(num(raw?.chainedWakesPerDay, MOMENTUM_CHAINED_WAKES_PER_DAY_DEFAULT, 0, 48)),
   };
 }
+
+/** s10 §7.2: the progress-chained continuation's daily cap default (about one an hour around the clock). */
+export const MOMENTUM_CHAINED_WAKES_PER_DAY_DEFAULT = 24;
 
 /**
  * The one builder of `CheckStateConfig` for every call site of `foldProjectCheckState` (s12 §7). Intended change:
@@ -128,7 +139,7 @@ export function checkStateConfigFor(cfg: ChiefOfStaffLoopConfig, project: { chec
     maxRestartsWithoutProgress: cfg.maxRestartsWithoutProgress,
     breakerRestartsPerWeek: cfg.breakerRestartsPerWeek,
     jitter: jitterFor(conversationKey),
-    momentum: pacing ? { floorHours: pacing.repeatWakeFloorHours, floorWakesPerWeek: pacing.floorWakesPerWeek } : null,
+    momentum: pacing ? { floorHours: pacing.repeatWakeFloorHours, floorWakesPerWeek: pacing.floorWakesPerWeek, ...(momentum?.s10GateOpen === true ? { chain: { chainedWakesPerDay: pacing.chainedWakesPerDay } } : {}) } : null,
   };
 }
 
@@ -651,6 +662,8 @@ export interface LoopHealth {
 
 export class ChiefOfStaffLoop {
   private dirty = new Set<string>();
+  /** s10 §4.2: projects whose restart was refused `momentum-outstanding`, noted once while the delivery stays held. */
+  private momentumOutstandingNoted = new Set<string>();
   private pendingNote: NoteItem[] = [];
   private unknownStreak = new Map<string, number>();
   private refuted = new Map<string, number>();
@@ -726,7 +739,7 @@ export class ChiefOfStaffLoop {
   }
 
   /** §2.4 step 2(c) input for the protocol: the derived action gate for one conversation. */
-  actionGate(conversationKey: string): { nextActionAllowedAt: string | null; newestCheckAgeMs: number | null; paused: boolean } {
+  actionGate(conversationKey: string): { nextActionAllowedAt: string | null; newestCheckAgeMs: number | null; paused: boolean; allowedBy?: import('./ChiefOfStaffStore.js').CosAdmittedBy } {
     let union: UnionEntry[] = [];
     try { union = this.d.journal.loadUnion(); } catch { /* @silent-fallback-ok: an unreadable union reads as a lagging fold ⇒ the protocol rejects (safe side) */ return { nextActionAllowedAt: null, newestCheckAgeMs: Number.POSITIVE_INFINITY, paused: false }; }
     const cfg = this.d.config();
@@ -753,7 +766,7 @@ export class ChiefOfStaffLoop {
     try { const at = this.d.momentumFreshAt?.(conversationKey) ?? null; momentumAge = at !== null && Number.isFinite(at) ? Math.max(0, this.d.now() - at) : null; } catch { momentumAge = null; } // @silent-fallback-ok: an unreadable freshness leaves the Chief of Staff's own check age, the existing behaviour
     // The newer of the two counts; with no check-event at all the gate keeps its existing null (passes).
     const newestCheckAgeMs = checkAge === null ? checkAge : momentumAge === null ? checkAge : Math.min(checkAge, momentumAge);
-    return { nextActionAllowedAt: st.nextActionAllowedAt, newestCheckAgeMs, paused };
+    return { nextActionAllowedAt: st.nextActionAllowedAt, newestCheckAgeMs, paused, ...(st.allowedBy ? { allowedBy: st.allowedBy } : {}) };
   }
 
   /** True when the owner has paused this conversation's project (reconciler / backstop stand-down, spec §3.3).
@@ -1398,7 +1411,11 @@ export class ChiefOfStaffLoop {
         try { r = await this.d.protocol.claim({ conversationKey: p.conversationKey, action, payload: { text, durationHours: cfg.maxRunHours } }); } catch (e) { /* @silent-fallback-ok: a throwing claim is recorded as a rejected intent with its reason and logged */ r = { outcome: 'rejected', reason: 'executor-failed' }; this.d.log?.(`[chief-of-staff] claim threw: ${(e as Error)?.message}`); }
         restarted = outcomeStarted(r);
         const rejection = rejectionReason(r);
+        if (rejection !== 'momentum-outstanding') this.momentumOutstandingNoted.delete(p.conversationKey);
         if (rejection === 'executor-failed') this.pendingNote.push({ kind: 'result', text: `Restart of ${this.label(p)} failed; I'll retry on the next cadence.` });
+        // s10 §4.2: a delivery is held for this project. Like next-action-not-allowed: a retry on the next cadence,
+        // recorded as can't-see only once while it stays held.
+        else if (rejection === 'momentum-outstanding') { if (!this.momentumOutstandingNoted.has(p.conversationKey)) { this.momentumOutstandingNoted.add(p.conversationKey); this.pendingNote.push({ kind: 'cant-see', text: `${this.label(p)}: a nudge is still waiting in its session, so I did not restart it; I'll retry on the next cadence.` }); } }
         else if (rejection) this.pendingNote.push({ kind: 'cant-see', text: `${this.label(p)}: could not act (${rejection}); I'll retry on the next cadence.` });
       }
     } else if (verdict === 'waiting-on-user') {
@@ -1438,6 +1455,40 @@ export class ChiefOfStaffLoop {
     if (latestPerKey(union).has(key)) return { outcome: 'emitted' };
     this.memo = null;
     const r = this.d.journal.emit(key, buildLinkedProgressEvent(conversationKey, bs.bindingHlc, change, new Date(this.d.now()).toISOString()));
+    return { outcome: r.outcome === 'accepted' ? 'emitted' : r.outcome };
+  }
+
+  /**
+   * s10 §7.2: Momentum writes a chain link (a consumed Momentum wake whose turn made an ordered linked change) into this
+   * journal, under the same writer and binding rules as `linked-progress`. Written before the turn-end trigger runs; the
+   * key is marked dirty so the next attempt is re-folded at once.
+   */
+  recordChainLink(conversationKey: string, link: { attemptKey: string; changeKey: string; turnOpenedAt: string | null; turnEndAt: string }): { outcome: string } {
+    if (!this.safe(() => this.d.enabled(), false)) return { outcome: 'disabled' };
+    let union: UnionEntry[];
+    try { union = this.d.journal.loadUnion(); } catch { return { outcome: 'union-unreadable' }; } // @silent-fallback-ok: the caller retries the turn end; nothing is written blind
+    const bs = foldBindingState(union).get(conversationKey);
+    if (!bs?.bindingHlc || !bs.confirmed || bs.closed) return { outcome: 'no-project' };
+    const attempt = foldIntentState(union).get(link.attemptKey);
+    if (!attempt || attempt.conversationKey !== conversationKey || !attempt.bindingHlc ||
+        compareHlc(attempt.bindingHlc, bs.bindingHlc) !== 0) return { outcome: 'no-project' };
+    if (foldChainLinks(union, conversationKey, bs.bindingHlc).has(link.attemptKey)) return { outcome: 'emitted' };
+    this.memo = null;
+    const r = this.d.journal.emit(chainLinkRecordKey(conversationKey, link.attemptKey), buildChainLinkEvent(conversationKey, bs.bindingHlc, link, new Date(this.d.now()).toISOString()));
+    this.dirty.add(conversationKey);
+    return { outcome: r.outcome === 'accepted' ? 'emitted' : r.outcome };
+  }
+
+  /** s10 §5: a woken turn ended with a background task live (`background-live`), or that provisional exclusion is voided. */
+  recordBackgroundLive(conversationKey: string, attemptKey: string, isVoid: boolean): { outcome: string } {
+    if (!this.safe(() => this.d.enabled(), false)) return { outcome: 'disabled' };
+    let union: UnionEntry[];
+    try { union = this.d.journal.loadUnion(); } catch { return { outcome: 'union-unreadable' }; } // @silent-fallback-ok: the caller retries; nothing is written blind
+    const bs = foldBindingState(union).get(conversationKey);
+    if (!bs?.bindingHlc || !bs.confirmed || bs.closed) return { outcome: 'no-project' };
+    this.memo = null;
+    const r = this.d.journal.emit(backgroundLiveRecordKey(conversationKey, attemptKey, isVoid), buildBackgroundLiveEvent(conversationKey, bs.bindingHlc, attemptKey, isVoid, new Date(this.d.now()).toISOString()));
+    this.dirty.add(conversationKey);
     return { outcome: r.outcome === 'accepted' ? 'emitted' : r.outcome };
   }
 

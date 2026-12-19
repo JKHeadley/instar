@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "project-momentum-s10-spec",
+  "sessionId": "8ba38e53-972b-4fe0-afcf-e8782388ec78",
+  "timestamp": "2026-11-29T19:16:33.127Z",
+  "artifactPath": "upgrades/side-effects/project-momentum-s10-spec.md",
+  "artifactSha256": "b2b338a7e142d8f3d43a88377ea77d47e50f543d0c9b959bd866bd82041adcf2",
+  "coveredFiles": [
+    "docs/specs/project-momentum-s10-continuation.eli16.md",
+    "docs/specs/project-momentum-s10-continuation.md",
+    "docs/specs/reports/project-momentum-s10-continuation-convergence.md",
+    "upgrades/side-effects/project-momentum-s10-spec.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Documentation only: the converged, approved S10 spec, its ELI16 and convergence report; no runtime surface.",
+  "eli16Path": "docs/specs/project-momentum-s10-continuation.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/project-momentum-s10-spec.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}
