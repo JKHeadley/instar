@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "group-local-verify-fallback-limit",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T17:06:44.585Z",
+  "artifactPath": "upgrades/side-effects/group-local-verify-fallback-limit.md",
+  "artifactSha256": "efb6d1a6d07e4da0701a1e6f9c3d5e64eea6b9ea21432de4e188435145df0c4c",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "src/testing/selfActionRegistry.ts",
+    "tests/e2e/local-verify-lifecycle.test.ts",
+    "tests/integration/local-verify-routes.test.ts",
+    "tests/unit/localVerify/stackedStart.test.ts",
+    "tests/unit/self-action-convergence.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "After ten attempts to request a fresh check for a dependent change, the verifier stops asking automatically and alerts the operator.",
+  "eli16Path": "upgrades/side-effects/local-verify-fallback-limit.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/local-verify-fallback-limit.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

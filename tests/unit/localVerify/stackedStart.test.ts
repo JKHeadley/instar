@@ -970,6 +970,102 @@ describe('stacked start: a refused fallback stays owed until the dependent is qu
     } finally { s.svc.shutdown(); }
   });
 
+  function fallbackControl(s: S) {
+    return s.svc as unknown as {
+      oweStackFallback(pr: number, head: string, reason: string): void;
+      settleStackFallback(pr: number): Promise<RequestResult | null>;
+      persistStackIntents(): boolean;
+      stackFallbackOwed: Map<number, { tries: number }>;
+    };
+  }
+
+  it('dispatches nothing if the reservation cannot be saved and keeps a failed settlement visible', async () => {
+    const s = setup();
+    try {
+      const c = fallbackControl(s);
+      c.oweStackFallback(2, DEP_HEAD, 'parent-failed');
+      const ask = vi.spyOn(s.svc, 'request').mockResolvedValue({ ok: true, status: 'queued' });
+      const save = c.persistStackIntents.bind(c);
+      const writes = vi.spyOn(c, 'persistStackIntents').mockReturnValueOnce(false);
+      await c.settleStackFallback(2);
+      expect(ask).not.toHaveBeenCalled();
+      expect(owedFile(s)[0]).toMatchObject({ tries: 0 });
+      c.stackFallbackOwed.get(2)!.tries = 9;
+      writes.mockImplementationOnce(save).mockReturnValueOnce(false);
+      await c.settleStackFallback(2);
+      expect(s.svc.stackedFallbacksOwed()[0]).toMatchObject({ settlementPending: true, tries: 10 });
+      expect(owedFile(s)[0]).toMatchObject({ tries: 10 });
+      await c.settleStackFallback(2);
+      expect(ask).toHaveBeenCalledTimes(1);
+      expect(c.persistStackIntents()).toBe(true);
+      expect(owedFile(s)).toEqual([]);
+      expect(s.svc.stackedFallbacksOwed()).toEqual([]);
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('keeps the interrupted tenth reservation through boot and clears the exact alert only on durable restack', async () => {
+    const s = setup();
+    try {
+      const c = fallbackControl(s);
+      c.oweStackFallback(2, DEP_HEAD, 'parent-failed');
+      c.stackFallbackOwed.get(2)!.tries = 9;
+      vi.spyOn(s.svc, 'request').mockImplementationOnce(() => new Promise<RequestResult>(() => {}));
+      void c.settleStackFallback(2);
+      expect(owedFile(s)[0]).toMatchObject({ tries: 10 });
+    } finally { s.svc.shutdown(); }
+    const r = setup({ stateDir: s.stateDir });
+    const clear = vi.fn();
+    internals(r).seams.clearSignal = clear;
+    const key = 'local-verify:stack-fallback-stopped:2:' + DEP_HEAD;
+    try {
+      await r.svc.boot();
+      expect(fallbackAsks(r)).toHaveLength(0);
+      expect(r.svc.stackedFallbacksOwed()[0]).toMatchObject({ stopped: true });
+      await r.svc.request(1);
+      await waitFor(() => r.spawned.length === 1, 2000, 5);
+      vi.spyOn(fallbackControl(r), 'persistStackIntents').mockReturnValueOnce(false);
+      expect(await r.svc.requestStacked(2, 1)).toMatchObject({ ok: false, code: 'stack-state-unwritable' });
+      expect(clear).not.toHaveBeenCalledWith(key, expect.any(String));
+      expect(await r.svc.requestStacked(2, 1)).toMatchObject({ ok: true, status: 'queued' });
+      expect(clear).toHaveBeenCalledWith(key, expect.any(String));
+      expect(owedFile(r)).toEqual([]);
+    } finally { r.svc.shutdown(); }
+  });
+
+  it('stops at ten requests across restart and keeps the debt visible without any further automatic requests', async () => {
+    const s = setup();
+    try {
+      await toProvisional(s);
+      mergeBase(s);
+      s.world.mainTree = sha('c');
+      vi.spyOn(s.svc, 'request').mockResolvedValue({ ok: false, code: 'pr-unreadable' });
+      await s.tickStacked();
+      await waitFor(() => fallbackAsks(s).length === 1, 2000, 5);
+      for (let i = 1; i < 9; i++) {
+        s.advance(STACKED_START_LIMITS.fallbackRetryMaxMs);
+        await s.tickStacked();
+      }
+      expect(owedFile(s)[0]).toMatchObject({ tries: 9 });
+    } finally { s.svc.shutdown(); }
+    const r = setup({ stateDir: s.stateDir });
+    const signal = vi.fn();
+    internals(r).seams.signal = signal;
+    const restarted = vi.spyOn(r.svc, 'request').mockResolvedValue({ ok: false, code: 'queue-full' });
+    try {
+      await r.svc.boot();
+      await waitFor(() => fallbackAsks(r).length === 10, 2000, 5);
+      for (let i = 0; i < 20; i++) {
+        r.advance(STACKED_START_LIMITS.fallbackRetryMaxMs);
+        await r.tickStacked();
+      }
+      expect(restarted).toHaveBeenCalledTimes(1);
+      expect(fallbackAsks(r)).toHaveLength(10);
+      expect(owedFile(r)[0]).toMatchObject({ tries: 10 });
+      expect(signal.mock.calls.filter(([key]) => key === 'local-verify:stack-fallback-stopped:2:' + DEP_HEAD)).toHaveLength(1);
+      expect(r.svc.stackedFallbacksOwed()[0]).toMatchObject({ stopped: true, tries: 10, nextTryAt: null });
+    } finally { r.svc.shutdown(); }
+  });
+
   it('an owed fallback survives a restart: the next boot asks for the ordinary verify', async () => {
     const s = setup();
     await toProvisional(s);

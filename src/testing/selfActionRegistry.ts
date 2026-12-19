@@ -70,7 +70,7 @@ import { RoleRestartDeferral, decideRoleRestart, ROLE_RESTART_MIN_INTERVAL_MS, t
 import { layer2RetryDecision, LAYER2_MAX_RETRIES, LAYER2_RETRY_INTERVAL_MS } from '../messaging/DeliveryRetryManager.js';
 import type { SessionPoolE2EResultStore, StageE2EResult } from '../core/SessionPoolE2EResultStore.js';
 import { decideAttentionExpiry, planAttentionSupersessions, resolveAttentionLifecycleConfig, type AttentionLifecycleItem } from '../core/AttentionLifecycle.js';
-import { MAIN_FAIR_SHARE_MS, decideMergeHandoff, decideStart, decideStarved, decideVerifyRetry } from '../localVerify/LocalVerifyService.js';
+import { matchesMainRetry, canPlanFollowingEntry, mayMarkSlotForObservation, nextStackFallbackAttempt, STACKED_START_LIMITS, MAIN_FAIR_SHARE_MS, decideMergeHandoff, decideStart, decideStarved, decideVerifyRetry } from '../localVerify/LocalVerifyService.js';
 import { decideIsolationRerun, type ParsedLaneReport } from '../localVerify/laneReport.js';
 import { selectLeftovers, type ProcRow } from '../localVerify/leftoverReaper.js';
 import { MAIN_VERIFY_LIMITS, decideMainEnqueue, decideMainErrorRetry, decideMainHeadEnqueue, type MainHeadObservation } from '../localVerify/mainHealth.js';
@@ -3414,6 +3414,99 @@ const worktreeReclaimRunSpawn: SelfActionController = {
 // throwing, which fails the ratchet.
 
 const LV_HEAD = 'a'.repeat(40);
+
+// One confirmation budget. A later successful local change or an independent restart
+// can open a new budget. A stream of newer pending heads cannot do so.
+const localVerifyPinnedConfirmation: SelfActionController = {
+  id: 'local-verify-pinned-confirmation',
+  actionVerb: 'retry-pinned-main',
+  models: 'src/localVerify/LocalVerifyService.ts (retryMainError, matchesMainRetry and decideMainErrorRetry)',
+  modelsPath: 'src/localVerify/LocalVerifyService.ts',
+  boundK: 4, perTargetBoundK: 4, ticks: 90, tickMs: 60_000,
+  restartPosture: { pressureSurvives: false, resetSafeReason: 'The retry timer and queue are in memory. Boot independently reconstructs one confirmation from the durable suspect head and starts a new bounded budget. Exhaustion never initiates a restart.' },
+  makeUnderPressure(f, sink) {
+    let priorRetries = 0;
+    let nextAt = 0;
+    return { tick() {
+      sink.considered++;
+      const now = f.clock.nowMs();
+      if (now < nextAt) return;
+      sink.emit({ verb: 'retry-pinned-main', target: LV_HEAD });
+      const mainPending = matchesMainRetry(LV_HEAD, now.toString(16).padStart(40, '0'), true);
+      const d = decideMainErrorRetry({ priorRetries, mainPending, now });
+      priorRetries = d.retries;
+      nextAt = d.requeue ? d.notBefore : Infinity;
+    } };
+  },
+};
+
+// A refusal leaves the same candidate queued beside the same accepted parent.
+const localVerifyTrainDispatch: SelfActionController = {
+  id: 'local-verify-train-dispatch',
+  actionVerb: 'retry-train-planning',
+  models: 'src/localVerify/LocalVerifyService.ts (planFollowingEntry records trainTried before awaiting prediction)',
+  modelsPath: 'src/localVerify/LocalVerifyService.ts',
+  boundK: 1, perTargetBoundK: 1, ticks: 40, tickMs: 30_000,
+  restartPosture: { pressureSurvives: false, resetSafeReason: 'The planning operation and candidate object are process-local. A reboot can consider a restored candidate once again after validating the lease and parent. Refusal does not restart the process.' },
+  makeUnderPressure(_f, sink) {
+    let tried: string | undefined;
+    return { tick() {
+      sink.considered++;
+      if (!canPlanFollowingEntry(tried, 'parent-attempt')) return;
+      tried = 'parent-attempt';
+      sink.emit({ verb: 'retry-train-planning', target: 'dependent' });
+    } };
+  },
+};
+
+// Model the hard signal for two persistently live, identity-confirmed orphan groups.
+// The observation-only intent is durable before the signal. Read probes never count as signals.
+const localVerifyPeerSlotRecovery: SelfActionController = {
+  id: 'local-verify-peer-slot-recovery',
+  actionVerb: 'kill-orphan-slot',
+  models: 'src/localVerify/LocalVerifyService.ts (markObservationOnly before escalation or orphan recovery)',
+  modelsPath: 'src/localVerify/LocalVerifyService.ts',
+  boundK: 2, perTargetBoundK: 1, ticks: 40, tickMs: 1000,
+  restartPosture: { pressureSurvives: true, restartUnderPressure(f, sink) {
+    return localVerifyPeerSlotRecovery.makeUnderPressure(f, sink);
+  } },
+  makeUnderPressure(f, sink) {
+    return { tick() {
+      sink.considered++;
+      for (const target of ['slot-0', 'slot-1']) {
+        if (!mayMarkSlotForObservation({ observationOnly: f.durableState.get(target) === true })) continue;
+        f.durableState.set(target, true);
+        sink.emit({ verb: 'kill-orphan-slot', target });
+      }
+    } };
+  },
+};
+
+// A continuously refused ordinary request remains owed after restart.
+// Each simulated tick can exhaust the longest backoff. Reconstruct from disk every tick.
+const localVerifyStackFallback: SelfActionController = {
+  id: 'local-verify-stack-fallback',
+  actionVerb: 'retry-stack-fallback',
+  models: 'src/localVerify/LocalVerifyService.ts (settleStackFallback reserves nextStackFallbackAttempt before request)',
+  modelsPath: 'src/localVerify/LocalVerifyService.ts',
+  boundK: 10,
+  perTargetBoundK: 10,
+  ticks: 40,
+  tickMs: STACKED_START_LIMITS.fallbackRetryMaxMs,
+  restartPosture: { pressureSurvives: true, restartUnderPressure(f, sink) {
+    return localVerifyStackFallback.makeUnderPressure(f, sink);
+  } },
+  makeUnderPressure(f, sink) {
+    const target = 'owed:dependent:unchanged-head';
+    return { tick() {
+      sink.considered++;
+      const attempt = nextStackFallbackAttempt(Number(f.durableState.get(target) ?? 0));
+      if (attempt === null) return;
+      f.durableState.set(target, attempt);
+      sink.emit({ verb: 'retry-stack-fallback', target });
+    } };
+  },
+};
 
 /**
  * A stale peer-idle reading must not turn one red PR into an endless stream of
@@ -7557,6 +7650,10 @@ export const SELF_ACTION_CONTROLLERS: SelfActionController[] = [
   localVerifyMainFairShare,
   localVerifyErrorRerun,
   localVerifyCapacityRequeue,
+  localVerifyPinnedConfirmation,
+  localVerifyTrainDispatch,
+  localVerifyPeerSlotRecovery,
+  localVerifyStackFallback,
   localVerifyMainSchedule,
   localVerifyMainDebounce,
   localVerifyStatusPost,
