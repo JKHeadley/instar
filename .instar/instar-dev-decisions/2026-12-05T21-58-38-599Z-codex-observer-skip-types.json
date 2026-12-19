@@ -1,0 +1,108 @@
+{
+  "ts": "2026-12-05T21:58:38.599Z",
+  "slug": "codex-observer-skip-types",
+  "headCommit": "1680e43f29810e183b8b9cd6b8876bd53cff66e5",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 68,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/CodexDeliveryObserver.ts",
+      "src/core/SessionManager.ts"
+    ],
+    "addedLines": 60,
+    "deletedLines": 8
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two skip types and a report-only stall alarm in the Codex delivery observer; a revert fully undoes it",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-05T21-55-01-262Z-codex-observer-skip-types-43e2b1aa.json",
+      "hash": "92c0797e372a316b0bfbe6df0e8b08d0c8512d47",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/codex-observer-skip-types.md",
+      "hash": "7982e7e22a0349721099a45457700273e6d27b87",
+      "stagedHash": "7982e7e22a0349721099a45457700273e6d27b87"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 278
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 509
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 254
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 292
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 151
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 640
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 765
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 278
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 222
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 37
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 95
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1134
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/CodexDeliveryObserver.ts",
+        "added": 47,
+        "deleted": 8,
+        "baseBlob": "8322cbf7e80f73f70535e059b03b429a9dcadf31",
+        "stagedBlob": "6086dd94a1d3ec9991e1cadbd774a111fb2dbe0c"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 13,
+        "deleted": 0,
+        "baseBlob": "9f462d317720957bf50184e0c440ef9c31b53ef7",
+        "stagedBlob": "6447266502d3600514beed2d1886e8ba1d64b911"
+      }
+    ]
+  }
+}
