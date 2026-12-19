@@ -29,10 +29,6 @@ function tmuxPath(): string {
 }
 const TMUX = tmuxPath();
 
-async function freePort(): Promise<number> {
-  return new Promise((r) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = (s.address() as net.AddressInfo).port; s.close(() => r(p)); }); });
-}
-
 const cleanup: Array<() => void> = [];
 afterEach(() => { for (const f of cleanup.splice(0)) { try { f(); } catch { /* best-effort */ } } });
 
@@ -51,18 +47,19 @@ function supervisor(projectName: string, port: number): ServerSupervisor {
 describe('lifeline-only restart: the server survives and the successor adopts it', () => {
   it('same pane pid across detach + a fresh supervisor start(); the busy (non-answering) case adopts too; a gone session spawns', async () => {
     const name = `keepsrv-${process.pid}-${Date.now().toString(36)}`;
-    const port = await freePort();
     // The stand-in server: a process in a tmux session, like the real `echo-server` session.
     execFileSync(TMUX, ['new-session', '-d', '-s', name, 'sleep', '600'], { stdio: 'ignore' });
     cleanup.push(() => execFileSync(TMUX, ['kill-session', '-t', `=${name}`], { stdio: 'ignore' }));
     const pidBefore = sessionPanePid(name);
     expect(pidBefore).toBeGreaterThan(0);
 
-    // A loopback /health that answers for it.
+    // A loopback /health that answers for it. It binds port 0 itself and the test reads the bound
+    // port back: reserving a port, closing it and binding it later let another process take it.
     let healthy = true;
     const srv = http.createServer((_req, res) => { res.statusCode = healthy ? 200 : 503; res.end(healthy ? 'ok' : 'busy'); });
-    await new Promise<void>((r) => srv.listen(port, '127.0.0.1', r));
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
     cleanup.push(() => srv.close());
+    const port = (srv.address() as net.AddressInfo).port;
 
     // Lifeline 1 supervises it, then restarts itself for drift: detach, not stop.
     const a = supervisor(name.replace(/-server$/, ''), port);
