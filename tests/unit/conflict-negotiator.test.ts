@@ -68,29 +68,39 @@ function makeNegotiatorPair(
     onProposalReceived: opts.responderCallback,
   });
 
-  /**
-   * Bridge: when A sends to B, deliver to B's bus processIncoming.
-   * This simulates the transport layer.
-   */
-  function deliverAtoB() {
-    const outbox = busA.readOutbox();
-    // Filter for messages to machine-b
-    const forB = outbox.filter(m => m.to === 'machine-b' || m.to === '*');
-    if (forB.length > 0) {
-      busB.processIncoming(forB);
+  // Both buses share an append-only outbox. Readiness checks may repeat, but
+  // each delivery must happen exactly once and only for the current round.
+  const wait = { timeout: opts.roundTimeoutMs ?? 2000, interval: 1 };
+  async function deliverRound(round: number) {
+    const [session] = negotiatorA.getActiveNegotiations();
+    const request = await vi.waitFor(() => {
+      const requests = busA.readOutbox().filter(m => m.type === 'negotiation-request'
+        && m.from === 'machine-a' && m.to === 'machine-b');
+      expect(requests).toHaveLength(round);
+      const current = requests[round - 1];
+      expect(current.payload).toMatchObject({ negotiationId: session.id, round });
+      // AgentBus.request installs its reply listener after awaiting send().
+      expect(busA.listenerCount('message')).toBe(1);
+      return current;
+    }, wait);
+    busB.processIncoming([request]);
+
+    const response = await vi.waitFor(() => {
+      const replies = busB.readOutbox().filter(m => m.type === 'negotiation-response'
+        && m.from === 'machine-b' && m.to === 'machine-a' && m.replyTo === request.id);
+      expect(replies).toHaveLength(1);
+      expect(replies[0].payload).toMatchObject({ negotiationId: session.id });
+      return replies[0];
+    }, wait);
+    // Fast machines can complete both writes in the same millisecond. Keep
+    // the elapsed-time assertion meaningful without changing the real clock.
+    if (round === 1) {
+      await vi.waitFor(() => expect(Date.now()).toBeGreaterThan(Date.parse(session.startedAt)), wait);
     }
+    busA.processIncoming([response]);
   }
 
-  function deliverBtoA() {
-    const outbox = busB.readOutbox();
-    // Filter for messages to machine-a
-    const forA = outbox.filter(m => m.to === 'machine-a' || m.to === '*');
-    if (forA.length > 0) {
-      busA.processIncoming(forA);
-    }
-  }
-
-  return { busA, busB, negotiatorA, negotiatorB, deliverAtoB, deliverBtoA };
+  return { negotiatorA, negotiatorB, deliverRound };
 }
 
 /**
@@ -175,7 +185,7 @@ describe('ConflictNegotiator', () => {
 
   describe('proposal acceptance', () => {
     it('resolves as agreed when responder accepts', async () => {
-      const { busA, busB, negotiatorA, negotiatorB, deliverAtoB, deliverBtoA } =
+      const { negotiatorA, deliverRound } =
         makeNegotiatorPair(tmpDir, {
           roundTimeoutMs: 2000,
           responderCallback: (proposal) => ({
@@ -194,10 +204,7 @@ describe('ConflictNegotiator', () => {
       });
 
       // Deliver proposal A -> B, then response B -> A
-      await new Promise(r => setTimeout(r, 50));
-      deliverAtoB();
-      await new Promise(r => setTimeout(r, 50));
-      deliverBtoA();
+      await deliverRound(1);
 
       const result = await negotiatePromise;
       expect(result.status).toBe('agreed');
@@ -208,7 +215,7 @@ describe('ConflictNegotiator', () => {
     });
 
     it('creates session on initiator side', async () => {
-      const { negotiatorA, deliverAtoB, deliverBtoA } =
+      const { negotiatorA, deliverRound } =
         makeNegotiatorPair(tmpDir, {
           roundTimeoutMs: 2000,
           responderCallback: (proposal) => ({
@@ -225,10 +232,7 @@ describe('ConflictNegotiator', () => {
         reasoning: 'Test',
       });
 
-      await new Promise(r => setTimeout(r, 50));
-      deliverAtoB();
-      await new Promise(r => setTimeout(r, 50));
-      deliverBtoA();
+      await deliverRound(1);
 
       const result = await negotiatePromise;
       const session = negotiatorA.getSession(result.negotiationId);
@@ -242,7 +246,7 @@ describe('ConflictNegotiator', () => {
     });
 
     it('creates session on responder side', async () => {
-      const { negotiatorA, negotiatorB, deliverAtoB, deliverBtoA } =
+      const { negotiatorA, negotiatorB, deliverRound } =
         makeNegotiatorPair(tmpDir, {
           roundTimeoutMs: 2000,
           responderCallback: (proposal) => ({
@@ -259,10 +263,7 @@ describe('ConflictNegotiator', () => {
         reasoning: 'Test',
       });
 
-      await new Promise(r => setTimeout(r, 50));
-      deliverAtoB();
-      await new Promise(r => setTimeout(r, 50));
-      deliverBtoA();
+      await deliverRound(1);
 
       const result = await negotiatePromise;
       const session = negotiatorB.getSession(result.negotiationId);
@@ -273,7 +274,7 @@ describe('ConflictNegotiator', () => {
     });
 
     it('default behavior auto-accepts when no callback configured', async () => {
-      const { busA, busB, negotiatorA, deliverAtoB, deliverBtoA } =
+      const { negotiatorA, deliverRound } =
         makeNegotiatorPair(tmpDir, {
           roundTimeoutMs: 2000,
           // No responderCallback — should auto-accept
@@ -286,10 +287,7 @@ describe('ConflictNegotiator', () => {
         reasoning: 'Auto test',
       });
 
-      await new Promise(r => setTimeout(r, 50));
-      deliverAtoB();
-      await new Promise(r => setTimeout(r, 50));
-      deliverBtoA();
+      await deliverRound(1);
 
       const result = await negotiatePromise;
       expect(result.status).toBe('agreed');
@@ -300,7 +298,7 @@ describe('ConflictNegotiator', () => {
 
   describe('proposal rejection', () => {
     it('resolves as rejected when responder rejects', async () => {
-      const { negotiatorA, deliverAtoB, deliverBtoA } =
+      const { negotiatorA, deliverRound } =
         makeNegotiatorPair(tmpDir, {
           roundTimeoutMs: 2000,
           responderCallback: (proposal) => ({
@@ -317,10 +315,7 @@ describe('ConflictNegotiator', () => {
         reasoning: 'Ours is newer',
       });
 
-      await new Promise(r => setTimeout(r, 50));
-      deliverAtoB();
-      await new Promise(r => setTimeout(r, 50));
-      deliverBtoA();
+      await deliverRound(1);
 
       const result = await negotiatePromise;
       expect(result.status).toBe('rejected');
@@ -330,7 +325,7 @@ describe('ConflictNegotiator', () => {
     });
 
     it('updates stats after rejection', async () => {
-      const { negotiatorA, deliverAtoB, deliverBtoA } =
+      const { negotiatorA, deliverRound } =
         makeNegotiatorPair(tmpDir, {
           roundTimeoutMs: 2000,
           responderCallback: (proposal) => ({
@@ -347,10 +342,7 @@ describe('ConflictNegotiator', () => {
         reasoning: 'Test',
       });
 
-      await new Promise(r => setTimeout(r, 50));
-      deliverAtoB();
-      await new Promise(r => setTimeout(r, 50));
-      deliverBtoA();
+      await deliverRound(1);
 
       await negotiatePromise;
       const stats = negotiatorA.getStats();
@@ -405,7 +397,7 @@ describe('ConflictNegotiator', () => {
   describe('counter-proposal flow', () => {
     it('handles a single counter then accept', async () => {
       let callCount = 0;
-      const { negotiatorA, deliverAtoB, deliverBtoA } =
+      const { negotiatorA, deliverRound } =
         makeNegotiatorPair(tmpDir, {
           maxRounds: 3,
           roundTimeoutMs: 2000,
@@ -445,16 +437,10 @@ describe('ConflictNegotiator', () => {
       });
 
       // Round 1: deliver proposal, get counter
-      await new Promise(r => setTimeout(r, 50));
-      deliverAtoB();
-      await new Promise(r => setTimeout(r, 50));
-      deliverBtoA();
+      await deliverRound(1);
 
       // Round 2: deliver counter-counter-proposal, get accept
-      await new Promise(r => setTimeout(r, 50));
-      deliverAtoB();
-      await new Promise(r => setTimeout(r, 50));
-      deliverBtoA();
+      await deliverRound(2);
 
       const result = await negotiatePromise;
       expect(result.status).toBe('agreed');
@@ -469,7 +455,7 @@ describe('ConflictNegotiator', () => {
 
   describe('max rounds escalation', () => {
     it('escalates when max rounds reached with all counters', async () => {
-      const { negotiatorA, deliverAtoB, deliverBtoA } =
+      const { negotiatorA, deliverRound } =
         makeNegotiatorPair(tmpDir, {
           maxRounds: 2,
           roundTimeoutMs: 2000,
@@ -493,16 +479,10 @@ describe('ConflictNegotiator', () => {
       });
 
       // Round 1
-      await new Promise(r => setTimeout(r, 50));
-      deliverAtoB();
-      await new Promise(r => setTimeout(r, 50));
-      deliverBtoA();
+      await deliverRound(1);
 
       // Round 2 — max rounds reached, should escalate after this
-      await new Promise(r => setTimeout(r, 50));
-      deliverAtoB();
-      await new Promise(r => setTimeout(r, 50));
-      deliverBtoA();
+      await deliverRound(2);
 
       const result = await negotiatePromise;
       expect(result.status).toBe('escalated');
@@ -511,7 +491,7 @@ describe('ConflictNegotiator', () => {
     });
 
     it('updates stats after escalation', async () => {
-      const { negotiatorA, deliverAtoB, deliverBtoA } =
+      const { negotiatorA, deliverRound } =
         makeNegotiatorPair(tmpDir, {
           maxRounds: 2,
           roundTimeoutMs: 2000,
@@ -536,10 +516,7 @@ describe('ConflictNegotiator', () => {
 
       // Run 2 rounds
       for (let i = 0; i < 2; i++) {
-        await new Promise(r => setTimeout(r, 50));
-        deliverAtoB();
-        await new Promise(r => setTimeout(r, 50));
-        deliverBtoA();
+        await deliverRound(i + 1);
       }
 
       await negotiatePromise;
@@ -585,7 +562,7 @@ describe('ConflictNegotiator', () => {
 
   describe('getCompletedNegotiations', () => {
     it('returns only completed negotiations', async () => {
-      const { negotiatorA, deliverAtoB, deliverBtoA } =
+      const { negotiatorA, deliverRound } =
         makeNegotiatorPair(tmpDir, {
           roundTimeoutMs: 2000,
           responderCallback: (proposal) => ({
@@ -602,10 +579,7 @@ describe('ConflictNegotiator', () => {
         reasoning: 'Test',
       });
 
-      await new Promise(r => setTimeout(r, 50));
-      deliverAtoB();
-      await new Promise(r => setTimeout(r, 50));
-      deliverBtoA();
+      await deliverRound(1);
 
       await negotiatePromise;
 
@@ -701,7 +675,7 @@ describe('ConflictNegotiator', () => {
 
     it('rejection in counter loop stops negotiation', async () => {
       let callCount = 0;
-      const { negotiatorA, deliverAtoB, deliverBtoA } =
+      const { negotiatorA, deliverRound } =
         makeNegotiatorPair(tmpDir, {
           maxRounds: 5,
           roundTimeoutMs: 2000,
@@ -736,16 +710,10 @@ describe('ConflictNegotiator', () => {
       });
 
       // Round 1: counter
-      await new Promise(r => setTimeout(r, 50));
-      deliverAtoB();
-      await new Promise(r => setTimeout(r, 50));
-      deliverBtoA();
+      await deliverRound(1);
 
       // Round 2: reject
-      await new Promise(r => setTimeout(r, 50));
-      deliverAtoB();
-      await new Promise(r => setTimeout(r, 50));
-      deliverBtoA();
+      await deliverRound(2);
 
       const result = await negotiatePromise;
       expect(result.status).toBe('rejected');
