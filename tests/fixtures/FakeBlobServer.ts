@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { closeFixtureServer, holdFixtureSocketsOpen } from '../helpers/fixtureSockets.js';
 
 /** Minimal in-process implementation of the pinned Vercel Blob REST protocol. */
 export class FakeBlobServer {
@@ -7,12 +8,14 @@ export class FakeBlobServer {
   private suffixCounter = 0;
   baseUrl = '';
 
-  constructor() { this.server = http.createServer((req, res) => this.handle(req, res)); }
+  // Long keep-alive: the drainer's first pass reuses a pooled socket that Node's 5 s idle timer could close
+  // under a loaded test process (fetch-failed on main c16aaf9f, 19 Dec 2026); see tests/helpers/fixtureSockets.ts.
+  constructor() { this.server = holdFixtureSocketsOpen(http.createServer((req, res) => this.handle(req, res))); }
   async start(): Promise<void> {
     await new Promise<void>((resolve) => this.server.listen(0, '127.0.0.1', resolve));
     this.baseUrl = `http://127.0.0.1:${(this.server.address() as { port: number }).port}`;
   }
-  async stop(): Promise<void> { await new Promise<void>((resolve) => this.server.close(() => resolve())); }
+  async stop(): Promise<void> { await closeFixtureServer(this.server); }
   count(prefix: string): number { return [...this.objects.keys()].filter((key) => key.startsWith(prefix)).length; }
   seed(pathname: string, content: string): void { this.objects.set(pathname, content); }
 

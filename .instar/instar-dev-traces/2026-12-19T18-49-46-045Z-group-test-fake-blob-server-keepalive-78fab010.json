@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "group-test-fake-blob-server-keepalive",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T18:49:46.045Z",
+  "artifactPath": "upgrades/side-effects/group-test-fake-blob-server-keepalive.md",
+  "artifactSha256": "0e851ebedb3e08a703a6a9aa258d7f8a206abe1276fb1245823ab6ef8c8657c8",
+  "coveredFiles": [
+    "tests/fixtures/FakeBlobServer.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The fake blob server used by the feedback lifecycle tests holds keep-alive sockets open with the shared fixture socket helper other test servers already use, and closes them on stop, so a reused connection no longer fails a fetch.",
+  "eli16Path": "upgrades/side-effects/test-fake-blob-server-keepalive.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/test-fake-blob-server-keepalive.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
