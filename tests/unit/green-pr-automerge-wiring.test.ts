@@ -585,6 +585,46 @@ describe('buildGreenPrDeps — codeOwnedPaths reads CODEOWNERS from the base bra
       .toEqual({ touches: false, files: [], protectedFiles: [], unverifiable: false });
   });
 
+  it('one failed read of CODEOWNERS or the file list is tried once more before unverifiable (#4759, 18 Dec)', async () => {
+    // A fake whose given path fails `failures` times, then answers as the ordinary fake does.
+    const flaky = (match: (p: string) => boolean, failures: number, o: Parameters<typeof ghFor>[0] = {}) => {
+      const inner = ghFor(o);
+      let left = failures;
+      const ghExec = async (args: string[]) => {
+        if (match(args[1] ?? '') && left > 0) { left--; inner.calls.push(args); return { stdout: '', stderr: 'HTTP 502: Bad Gateway', code: 1 }; }
+        return inner.ghExec(args);
+      };
+      return { ghExec, calls: inner.calls };
+    };
+    const isCo = (p: string) => p.includes('/contents/.github/CODEOWNERS');
+    const isFiles = (p: string) => p.endsWith('/files');
+    const count = (g: { calls: string[][] }, m: (p: string) => boolean) => g.calls.filter((a) => m(a[1] ?? '')).length;
+    const owned = { files: ['docs/STANDARDS-REGISTRY.md'] };
+
+    // One failure on either read: the second try answers, so the PR is verifiable.
+    const coOnce = flaky(isCo, 1, owned);
+    expect((await depsWith(coOnce).codeOwnedPaths(prOf as never)).unverifiable).toBe(false);
+    expect(count(coOnce, isCo)).toBe(2);
+    const filesOnce = flaky(isFiles, 1, owned);
+    const v = await depsWith(filesOnce).codeOwnedPaths(prOf as never);
+    expect(v.unverifiable).toBe(false);
+    expect(v.files).toEqual(['docs/STANDARDS-REGISTRY.md']);
+    expect(count(filesOnce, isFiles)).toBe(2);
+
+    // Two failures: still unverifiable (fail-closed), after exactly two tries, never a third.
+    const coTwice = flaky(isCo, 2, owned);
+    expect((await depsWith(coTwice).codeOwnedPaths(prOf as never)).unverifiable).toBe(true);
+    expect(count(coTwice, isCo)).toBe(2);
+    const filesTwice = flaky(isFiles, 2, owned);
+    expect((await depsWith(filesTwice).codeOwnedPaths(prOf as never)).unverifiable).toBe(true);
+    expect(count(filesTwice, isFiles)).toBe(2);
+
+    // A 404 CODEOWNERS is an answer: read once, never retried.
+    const missing = ghFor({ codeowners: { code: 1, stderr: 'gh: Not Found (HTTP 404)' }, files: ['a'] });
+    expect((await depsWith(missing).codeOwnedPaths(prOf as never)).unverifiable).toBe(false);
+    expect(count(missing, isCo)).toBe(1);
+  });
+
   it('independentReviewAtHead reads the PR\'s trace and artifact at the head ref and applies the shared judge', async () => {
     const TRACE = '.instar/instar-dev-traces/t.json';
     const ART = 'upgrades/side-effects/a.md';

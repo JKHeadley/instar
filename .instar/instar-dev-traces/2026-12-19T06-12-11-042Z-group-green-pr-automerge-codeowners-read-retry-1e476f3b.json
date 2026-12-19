@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "slug": "group-green-pr-automerge-codeowners-read-retry",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T06:12:11.042Z",
+  "artifactPath": "upgrades/side-effects/group-green-pr-automerge-codeowners-read-retry.md",
+  "artifactSha256": "1e31ef186975bf474ed3533bbcbe5194cac1363953d40dcabc03139a86f242bd",
+  "coveredFiles": [
+    "src/monitoring/greenPrAutomergeWiring.ts",
+    "tests/unit/green-pr-automerge-wiring.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A correction in the merge watcher's code-owner check: a failed GitHub read of the CODEOWNERS file or the pull request's file list is tried once more before the pull request is left waiting, so one transient read failure no longer costs a passing hand-off; two failures still wait as before, and a missing CODEOWNERS is never retried; no route, config or migration.",
+  "eli16Path": "upgrades/side-effects/green-pr-automerge-codeowners-read-retry.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/green-pr-automerge-codeowners-read-retry.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

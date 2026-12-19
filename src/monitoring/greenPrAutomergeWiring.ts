@@ -460,13 +460,21 @@ export function buildGreenPrDeps(opts: GreenPrWiringOpts, latches: GuardLatchSto
       // enforces), never the local checkout, which can sit on any branch.
       const unverifiable: CodeOwnedPathsVerdict = { touches: false, files: [], unverifiable: true };
       const base = pr.baseRefName || 'main';
-      const co = await exec(['api', `repos/${opts.repo}/contents/.github/CODEOWNERS?ref=${encodeURIComponent(base)}`, '-H', 'Accept: application/vnd.github.raw']);
+      // One failed GitHub read here used to leave a passing hand-off waiting, and the runs in
+      // flight paid for it (#4759, 18 Dec: one failed read cost a full M5 run). So each read gets
+      // ONE more try before the answer is 'cannot tell'. A 404 is an answer, not a failure: it is
+      // never retried. Still fail-closed: two failures leave the PR waiting, as before.
+      const readTwice = async (args: string[]) => {
+        const first = await exec(args);
+        return first.code === 0 || /HTTP 404/.test(first.stderr) ? first : exec(args);
+      };
+      const co = await readTwice(['api', `repos/${opts.repo}/contents/.github/CODEOWNERS?ref=${encodeURIComponent(base)}`, '-H', 'Accept: application/vnd.github.raw']);
       let rules: ReturnType<typeof parseCodeowners> = null;
       if (co.code === 0) rules = parseCodeowners(co.stdout);
       else if (/HTTP 404/.test(co.stderr)) rules = []; // no CODEOWNERS on the base: nothing is code-owned
       if (!rules) return unverifiable;
       // Enumerate changed files to exhaustion via the API (paginated).
-      const r = await exec(['api', `repos/${opts.repo}/pulls/${pr.number}/files`, '--paginate', '--jq', '.[].filename']);
+      const r = await readTwice(['api', `repos/${opts.repo}/pulls/${pr.number}/files`, '--paginate', '--jq', '.[].filename']);
       if (r.code !== 0) return unverifiable;
       const changed = r.stdout.split('\n').map((s) => s.trim()).filter(Boolean);
       const files = codeOwnedFiles(changed, rules);
