@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "slug": "group-pending-inject-racy-directory-stamp",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T08:15:27.569Z",
+  "artifactPath": "upgrades/side-effects/group-pending-inject-racy-directory-stamp.md",
+  "artifactSha256": "d31b99640bafb640e413288c89cad4e89d1e8aa3f0458a7eb5955cdd2fde690e",
+  "coveredFiles": [
+    "src/core/PendingInjectStore.ts",
+    "tests/unit/pending-inject-store.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The pending-inject store no longer trusts its folder's times when they are less than 2 seconds old, so a delivery record changed in the same clock tick as the last check is reread.",
+  "eli16Path": "upgrades/side-effects/pending-inject-racy-directory-stamp.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/pending-inject-racy-directory-stamp.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

@@ -74,6 +74,8 @@ const TOMBSTONE_PREFIX = '__delivery_tombstone__-';
 
 type CompatibilityTombstone = { conversationId: string; deliveryId: string; createdAt: number };
 type ProjectionDirectoryStamp = { identity: string; revision?: string };
+/** A directory revision younger than this is not trusted to show a change (coarse file times, small clock skew). */
+const RACY_DIRECTORY_NS = 2_000_000_000n;
 type VerifiedTombstone = { contents: string; stamp: string };
 
 function projectionFileStamp(stat: fs.BigIntStats): string | undefined {
@@ -227,6 +229,11 @@ export class PendingInjectStore {
   private directoryStamp(): ProjectionDirectoryStamp | undefined {
     try {
       const { dev, ino, ctimeNs, mtimeNs } = fs.statSync(this.dir, { bigint: true });
+      // Racily clean (as git treats its index): a directory time this close to now may not have
+      // moved yet for a change made in the same clock tick (Linux file times advance once per
+      // tick, about 4 ms), so it proves nothing. Without a revision every file's own stamp is checked.
+      const newest = ctimeNs > mtimeNs ? ctimeNs : mtimeNs;
+      if (BigInt(Date.now()) * 1_000_000n - newest < RACY_DIRECTORY_NS) return { identity: `${dev}:${ino}` };
       return { identity: `${dev}:${ino}`, revision: `${ctimeNs}:${mtimeNs}` };
     } catch {
       // @silent-fallback-ok: an unknown directory stamp invalidates the cache and forces verification.
