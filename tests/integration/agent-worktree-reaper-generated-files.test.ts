@@ -28,6 +28,8 @@ describe('AgentWorktreeReaper generated files over a real git worktree (integrat
   let home: string;
   let worktreesDir: string;
   let merged: string;
+  // Each checkout's folder name, unique to this run (see beforeEach).
+  let leaf: { merged: string; logs: string; nm: string };
   let auditOut: string;
   let archive: string;
   const savedAuditDir = process.env.INSTAR_AUDIT_LOG_DIR;
@@ -47,6 +49,12 @@ describe('AgentWorktreeReaper generated files over a real git worktree (integrat
 
   beforeEach(() => {
     root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'awr-gen-int-')));
+    // The reaper's process check also matches any command line naming `.worktrees/<folder name>`
+    // under ANY root, so fixed names like `merged` matched another process on the M5 (#4808, 19 Dec:
+    // "final re-check: a running process names the checkout") and the checkout was kept. Each name
+    // carries this run's own temp suffix; the real process check and every assertion stay as they were.
+    const tag = path.basename(root).slice('awr-gen-int-'.length);
+    leaf = { merged: `merged-${tag}`, logs: `with-logs-${tag}`, nm: `real-nm-${tag}` };
     home = path.join(root, 'agent-home');
     fs.mkdirSync(home);
     g(home, ['init', '-q', '-b', 'main']);
@@ -67,7 +75,7 @@ describe('AgentWorktreeReaper generated files over a real git worktree (integrat
     g(home, ['commit', '-qm', 'init']);
     worktreesDir = path.join(home, '.worktrees');
     fs.mkdirSync(worktreesDir);
-    merged = path.join(worktreesDir, 'merged');
+    merged = path.join(worktreesDir, leaf.merged);
     g(home, ['worktree', 'add', '-q', merged, '-b', 'feat-merged', 'HEAD']);
     // A real change, merged into main by fast-forward.
     write(merged, 'src/feature.ts', 'export const x = 1;\n');
@@ -83,10 +91,10 @@ describe('AgentWorktreeReaper generated files over a real git worktree (integrat
     delete env.HUSKY;
     execFileSync(process.execPath, ['--input-type=module', '-e', `import h from ${JSON.stringify(HUSKY_INDEX)}; const r = h(); if (r) { console.error(r); process.exit(1); }`], { cwd: merged, env, stdio: 'pipe' });
     // Siblings that must stay: an unlisted ignored file, and a real node_modules.
-    g(home, ['worktree', 'add', '-q', path.join(worktreesDir, 'with-logs'), '-b', 'feat-logs', 'HEAD']);
-    write(path.join(worktreesDir, 'with-logs'), 'logs/run.log', 'unique');
-    g(home, ['worktree', 'add', '-q', path.join(worktreesDir, 'real-nm'), '-b', 'feat-nm', 'HEAD']);
-    write(path.join(worktreesDir, 'real-nm'), 'node_modules/dep/index.js', 'maybe patched');
+    g(home, ['worktree', 'add', '-q', path.join(worktreesDir, leaf.logs), '-b', 'feat-logs', 'HEAD']);
+    write(path.join(worktreesDir, leaf.logs), 'logs/run.log', 'unique');
+    g(home, ['worktree', 'add', '-q', path.join(worktreesDir, leaf.nm), '-b', 'feat-nm', 'HEAD']);
+    write(path.join(worktreesDir, leaf.nm), 'node_modules/dep/index.js', 'maybe patched');
 
     auditOut = path.join(root, 'audit-out');
     fs.mkdirSync(auditOut);
@@ -107,10 +115,10 @@ describe('AgentWorktreeReaper generated files over a real git worktree (integrat
     const reaper = new AgentWorktreeReaper(deps(), { enabled: true, dryRun: true });
     const pass = await reaper.reap();
     const by = Object.fromEntries(pass.evaluations.map((e) => [path.basename(e.path), e]));
-    expect(by.merged.verdict).toBe('reap-eligible');
-    expect(by['with-logs'].reason).toBe('uncommitted-changes');
-    expect(by['real-nm'].reason).toBe('uncommitted-changes');
-    expect(by['real-nm'].nodeModules).toBe('real');
+    expect(by[leaf.merged].verdict).toBe('reap-eligible');
+    expect(by[leaf.logs].reason).toBe('uncommitted-changes');
+    expect(by[leaf.nm].reason).toBe('uncommitted-changes');
+    expect(by[leaf.nm].nodeModules).toBe('real');
     expect(pass.reaped).toEqual([]);
     expect(fs.existsSync(merged)).toBe(true);
     expect(fs.existsSync(archive)).toBe(false);
@@ -118,12 +126,12 @@ describe('AgentWorktreeReaper generated files over a real git worktree (integrat
     let residue = 0;
     for (const rel of Object.keys(ARCHIVED_RESIDUE_FILES)) residue += fs.statSync(path.join(merged, rel)).size;
     for (const d of ['.instar/audit', '.husky/_']) for (const [, b] of filesUnder(path.join(merged, d))) residue += b.length;
-    expect(by.merged.projection?.residueBytes).toBe(residue);
-    expect(by.merged.projection!.apparentBytes).toBeGreaterThan(residue);
+    expect(by[leaf.merged].projection?.residueBytes).toBe(residue);
+    expect(by[leaf.merged].projection!.apparentBytes).toBeGreaterThan(residue);
 
     const snap = reaper.snapshot();
     expect(snap.reclaimable).toBe(1);
-    expect(snap.projection).toEqual({ eligible: 1, measured: 1, residueBytes: residue, apparentBytes: by.merged.projection!.apparentBytes });
+    expect(snap.projection).toEqual({ eligible: 1, measured: 1, residueBytes: residue, apparentBytes: by[leaf.merged].projection!.apparentBytes });
     expect(snap.nodeModules.keptForRealNodeModules).toBe(1);
     expect(snap.archiveBytes).toBe(0);
   });
@@ -139,22 +147,25 @@ describe('AgentWorktreeReaper generated files over a real git worktree (integrat
     const errors: unknown[] = [];
     reaper.on('error', (e) => errors.push(e));
     const pass = await reaper.reap();
-    expect(errors).toEqual([]);
+    // Put each error's text in the assertion message, so the short failure line shows it instead of
+    // vitest's elided "[ …(1) ]" (4 such failures since 23 Nov, cause unreadable). Bounded to 4000 chars.
+    const errorText = errors.map((e) => (e instanceof Error ? e.stack ?? e.message : String(e))).join('\n---\n').slice(0, 4000);
+    expect(errors, `reaper emitted ${errors.length} error(s):\n${errorText}`).toEqual([]);
     expect(pass.reaped).toEqual([merged]);
     expect(fs.existsSync(merged)).toBe(false);
-    expect(fs.existsSync(path.join(worktreesDir, 'with-logs', 'logs', 'run.log'))).toBe(true);
-    expect(fs.existsSync(path.join(worktreesDir, 'real-nm', 'node_modules', 'dep', 'index.js'))).toBe(true);
+    expect(fs.existsSync(path.join(worktreesDir, leaf.logs, 'logs', 'run.log'))).toBe(true);
+    expect(fs.existsSync(path.join(worktreesDir, leaf.nm, 'node_modules', 'dep', 'index.js'))).toBe(true);
 
     // The archived audit trail is exactly the checkout's audit trail before the
     // remove path ran: same names, same bytes, nothing added. The final re-check
     // compared these hashes against the checkout right before `git worktree remove`.
-    const archivedAudit = filesUnder(path.join(archive, 'merged', '.instar', 'audit'));
+    const archivedAudit = filesUnder(path.join(archive, leaf.merged, '.instar', 'audit'));
     expect([...archivedAudit.keys()].sort()).toEqual([...auditBefore.keys()].sort());
     for (const [name, bytes] of auditBefore) expect(archivedAudit.get(name)!.equals(bytes), name).toBe(true);
-    const archivedHusky = filesUnder(path.join(archive, 'merged', '.husky', '_'));
+    const archivedHusky = filesUnder(path.join(archive, leaf.merged, '.husky', '_'));
     expect([...archivedHusky.keys()].sort()).toEqual([...huskyBefore.keys()].sort());
     for (const rel of Object.keys(ARCHIVED_RESIDUE_FILES)) {
-      expect(fs.readFileSync(path.join(archive, 'merged', rel), 'utf8')).toBe(`{"generated":"${rel}"}\n`);
+      expect(fs.readFileSync(path.join(archive, leaf.merged, rel), 'utf8')).toBe(`{"generated":"${rel}"}\n`);
     }
     // The executors logged the removal to their own audit location, not the checkout's.
     const log = fs.readFileSync(path.join(auditOut, 'destructive-ops.jsonl'), 'utf8');
