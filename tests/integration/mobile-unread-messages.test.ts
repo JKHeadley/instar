@@ -305,11 +305,13 @@ describe('unread messages — the catch-up route (§3.3)', () => {
 
   it('a peer still booting (the boot beacon\'s typed 503) is a failure to retry, never "done" (listen early)', async () => {
     const { BootHealthBeacon } = await import('../../src/server/BootHealthBeacon.js');
-    const http = await import('node:http');
-    const port = await new Promise<number>((resolve) => { const srv = http.createServer(); srv.listen(0, '127.0.0.1', () => { const p = (srv.address() as { port: number }).port; srv.close(() => resolve(p)); }); });
-    const beacon = new BootHealthBeacon(port, '127.0.0.1');
+    // The beacon binds port 0 and the test reads the port it was given (boundPort): reserving a port,
+    // closing it and binding it later let another process take it in between.
+    const beacon = new BootHealthBeacon(0, '127.0.0.1');
     await beacon.start();
     try {
+      const port = beacon.boundPort!;
+      expect(port).toBeGreaterThan(0);
       const fresh = setup({ machine: 'm2', peers: () => [{ machineId: 'm1', url: `http://127.0.0.1:${port}`, kind: 'lan' }] });
       const r = await fresh.unread.catchUp();
       expect(r.failed).toEqual(['m1']);

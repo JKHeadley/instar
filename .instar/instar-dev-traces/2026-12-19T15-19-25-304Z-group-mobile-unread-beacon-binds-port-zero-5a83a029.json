@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "group-mobile-unread-beacon-binds-port-zero",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T15:19:25.304Z",
+  "artifactPath": "upgrades/side-effects/group-mobile-unread-beacon-binds-port-zero.md",
+  "artifactSha256": "94dbffb0c3870ebb1386af66c8563bc3000c50939c60a8441400c4f2ce4a3748",
+  "coveredFiles": [
+    "tests/integration/mobile-unread-messages.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A mobile messages test starts its boot beacon on any free port and reads back the port it bound, instead of reserving a port and binding it later.",
+  "eli16Path": "upgrades/side-effects/mobile-unread-beacon-binds-port-zero.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/mobile-unread-beacon-binds-port-zero.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
