@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "group-private-route-state-messaging",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T22:10:43.055Z",
+  "artifactPath": "upgrades/side-effects/group-private-route-state-messaging.md",
+  "artifactSha256": "dc34ac1f3175f113f8e2f4d6cc8b6fea7a8a29b9cf7b2186e94401771e3ed7ef",
+  "coveredFiles": [
+    "tests/integration/slack-forward-refusal.test.ts",
+    "tests/integration/slack-reply-adapter-timeout.test.ts",
+    "tests/integration/slack-reply-delivery-id.test.ts",
+    "tests/integration/telegram-change-feed.test.ts",
+    "tests/integration/threadline-pairing-routes.test.ts",
+    "tests/integration/threadline-peer-health-route.test.ts",
+    "tests/integration/threadline/relay-send-bearer-required.test.ts",
+    "tests/integration/topic-messages-before.test.ts",
+    "tests/unit/shared-tmp-state.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The messaging and pairing tests now keep their files in a private folder so another test account cannot block them.",
+  "eli16Path": "upgrades/side-effects/private-route-state-messaging.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/private-route-state-messaging.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

@@ -5,6 +5,7 @@
  * compose real tracker data when the feature is wired, honor the staleAfterMs
  * query param, and 503 cleanly when the tracker is absent (feature-not-alive).
  */
+import { routeStateDir } from '../helpers/routeStateDir.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import express from 'express';
 import request from 'supertest';
@@ -16,7 +17,7 @@ const FP = '8c7928aa9f04fbda947172a2f9b2d81a';
 
 function appWith(tracker: A2ADeliveryTracker | null): express.Express {
   const ctx = {
-    config: { projectName: 'test', projectDir: '/tmp', stateDir: '/tmp', port: 0, sessions: {} as any, scheduler: {} as any } as any,
+    config: { projectName: 'test', projectDir: '/tmp', stateDir: routeStateDir(), port: 0, sessions: {} as any, scheduler: {} as any } as any,
     sessionManager: {} as any,
     state: {} as any,
     a2aDeliveryTracker: tracker,

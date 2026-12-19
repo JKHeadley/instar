@@ -2,6 +2,7 @@
  * Exact final-page payload differences preserve all rows from the previous full-page read,
  * independently of timestamp order, and retain device shaping and pool merge semantics.
  */
+import { routeStateDir } from '../helpers/routeStateDir.js';
 import { describe, it, expect } from 'vitest';
 import express from 'express';
 import request from 'supertest';
@@ -34,7 +35,7 @@ function app(opts: { device?: boolean; rows?: Array<Record<string, unknown>>; de
     originClient: () => null,
   };
   const ctx = {
-    config: { projectName: 'echo', projectDir: '/tmp', stateDir: '/tmp', port: 0, authToken: 't', sessions: {}, scheduler: {} },
+    config: { projectName: 'echo', projectDir: '/tmp', stateDir: routeStateDir(), port: 0, authToken: 't', sessions: {}, scheduler: {} },
     startTime: new Date(), scheduler: null,
     sessionManager: { listRunningSessions: () => [] },
     state: { getJobState: () => null, getSession: () => null, queryEvents: () => [] },
