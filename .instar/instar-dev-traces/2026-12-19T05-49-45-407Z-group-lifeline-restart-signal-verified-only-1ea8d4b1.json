@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "group-lifeline-restart-signal-verified-only",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T05:49:45.407Z",
+  "artifactPath": "upgrades/side-effects/group-lifeline-restart-signal-verified-only.md",
+  "artifactSha256": "c5108e48ae6491236f82c7b605994352807e08dd3dee46faa7a23e11265c81ec",
+  "coveredFiles": [
+    "src/server/LifelineIngressGuard.ts",
+    "src/testing/selfActionRegistry.ts",
+    "tests/e2e/telegram-internal-routes-lifeline-secret-lifecycle.test.ts",
+    "tests/integration/telegram-internal-routes-lifeline-secret.test.ts",
+    "tests/unit/lifeline-ingress-guard.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Once the guard is armed, a request without the Telegram connection's secret can no longer make that connection restart.",
+  "eli16Path": "upgrades/side-effects/lifeline-restart-signal-verified-only.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/lifeline-restart-signal-verified-only.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

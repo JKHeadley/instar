@@ -1,0 +1,100 @@
+{
+  "ts": "2026-12-19T05:50:10.239Z",
+  "slug": "group-lifeline-restart-signal-verified-only",
+  "headCommit": "5ac5911dd9bfbf489892dd36f5bb7d7711d25256",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 31,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/server/LifelineIngressGuard.ts",
+      "src/testing/selfActionRegistry.ts"
+    ],
+    "addedLines": 17,
+    "deletedLines": 14
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Once the guard is armed, a request without the Telegram connection's secret can no longer make that connection restart.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-19T05-49-45-407Z-group-lifeline-restart-signal-verified-only-1ea8d4b1.json",
+      "hash": "3d2adcbc97df33f1ba6a95f4419638c7135d4e7b",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/lifeline-restart-signal-verified-only.md",
+      "hash": "4d765e918652962d3fc46a17238a48f83d925ed7",
+      "stagedHash": "4d765e918652962d3fc46a17238a48f83d925ed7"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 1163
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 173
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 101
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 87
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 5
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 344
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 73
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 86
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 87
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 26
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/server/LifelineIngressGuard.ts",
+        "added": 13,
+        "deleted": 11,
+        "baseBlob": "c63d48f642b78ed2261fa238ec3a85489456308b",
+        "stagedBlob": "1deb43b7389d4ba6d2ab2c69abfcb767087674fd"
+      },
+      {
+        "path": "src/testing/selfActionRegistry.ts",
+        "added": 4,
+        "deleted": 3,
+        "baseBlob": "a03c908bfb53a693339d043a1815edeafbc1be4b",
+        "stagedBlob": "c25f01cbbfb5586e55477ca0c216acf1a10a7d98"
+      }
+    ]
+  }
+}
