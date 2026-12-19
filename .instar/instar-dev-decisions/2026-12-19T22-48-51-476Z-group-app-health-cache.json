@@ -1,0 +1,107 @@
+{
+  "ts": "2026-12-19T22:48:51.476Z",
+  "slug": "group-app-health-cache",
+  "headCommit": "d7e9249a04cc20fc1cf66eeb02791258215d8aa2",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 5,
+  "loc": 229,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/AppConversationStore.ts",
+      "src/core/AppMediaReplicator.ts",
+      "src/core/AppMediaStore.ts",
+      "src/server/appHealthCache.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 195,
+    "deletedLines": 34
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Record belowFloor true. The classifier flags a module helper exported for testing. The existing health route now handles the shared wait directly without another registration. The correction is fully reversible. The correction only changes how the server gathers and displays authenticated storage diagnostics. It exceeds the size suggestion because the two stores, shared inventory, sampling and route must agree. It adds no new authority, persistent state or admission decision.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-19T22-48-26-858Z-group-app-health-cache-3aee306d.json",
+      "hash": "7446b13e86cd1209fb76a8d87d56377fe2c1d2cc",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/app-health-cache.md",
+      "hash": "3e30be87122c8b8479120950cf7d1c6cca68e0ec",
+      "stagedHash": "3e30be87122c8b8479120950cf7d1c6cca68e0ec"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 252
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 172
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 145
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 102
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/AppConversationStore.ts",
+        "added": 25,
+        "deleted": 1,
+        "baseBlob": "3d97b0c097b81bc04c06cab15cfb7317ec8a84cf",
+        "stagedBlob": "a23f665162e696185725b545f0b417a4d311042d"
+      },
+      {
+        "path": "src/core/AppMediaReplicator.ts",
+        "added": 6,
+        "deleted": 3,
+        "baseBlob": "825a43ad9aa935ace1a1bb78731787593481868b",
+        "stagedBlob": "97e10e2021113dea69151d81a05ba02d7bcbd25e"
+      },
+      {
+        "path": "src/core/AppMediaStore.ts",
+        "added": 30,
+        "deleted": 7,
+        "baseBlob": "92cf4f6be0a6eec5864593206e952901ea512cc7",
+        "stagedBlob": "572f4afbf9753baeb088943acfefd24ff73f04fd"
+      },
+      {
+        "path": "src/server/appHealthCache.ts",
+        "added": 79,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "d2fee442052c24b3be7d8f290436dbcdebf69967"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 55,
+        "deleted": 23,
+        "baseBlob": "335d724fd0e7ded4da9cee7278bb0f5c5d0e503b",
+        "stagedBlob": "d52ea11ed939cdad019a87a3ca8ee9a90b186191"
+      }
+    ]
+  }
+}

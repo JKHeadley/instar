@@ -1675,7 +1675,27 @@ export class AppConversationStore {
     return row?.s ?? 0;
   }
 
-  /** Authenticated /health: total bytes and conversation count. */
+  /** Collect file metadata off the event loop, in bounded batches. */
+  async healthAsync(): Promise<{ bytes: number; count: number }> {
+    let bytes = 0;
+    for (const dir of [this.dir, this.deletedDir]) {
+      const names = (await fs.promises.readdir(dir)).filter(n => n.endsWith('.jsonl'));
+      for (let i = 0; i < names.length; i += 8) {
+        const sizes = await Promise.allSettled(names.slice(i, i + 8).map(async name => {
+          const stat = await fs.promises.lstat(path.join(dir, name));
+          return stat.isFile() ? stat.size : 0;
+        }));
+        // Drain siblings before a failed batch can become eligible for retry.
+        for (const size of sizes) {
+          if (size.status === 'rejected') throw size.reason;
+          bytes += size.value;
+        }
+      }
+    }
+    return this.healthCounts(bytes);
+  }
+
+  /** Synchronous inventory for callers outside the HTTP health path. */
   health(): { bytes: number; count: number } {
     let bytes = 0;
     for (const dir of [this.dir, this.deletedDir]) {
@@ -1683,6 +1703,10 @@ export class AppConversationStore {
         for (const n of fs.readdirSync(dir)) if (n.endsWith('.jsonl')) bytes += fs.statSync(path.join(dir, n)).size;
       } catch { /* @silent-fallback-ok — observability only */ }
     }
+    return this.healthCounts(bytes);
+  }
+
+  private healthCounts(bytes: number): { bytes: number; count: number } {
     const count = (this.db.prepare("SELECT COUNT(*) AS c FROM conversations WHERE tombstoned = 0 AND canonicalKey LIKE 'app:%'").get() as { c: number }).c;
     return { bytes, count };
   }
