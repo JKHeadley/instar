@@ -86,11 +86,14 @@ it('retains a planned request until its exact current lease window is admitted',
     const expired = new Date(Date.now() - 16 * 60_000).toISOString();
     const clock = vi.spyOn(Date, 'now');
     const now = Date.now();
-    write(expired);
-    await check();
-    expect(readPlannedRestartVerifyState(stateDir).pending).toBe(true);
-    clock.mockReturnValue(now + 15 * 60_000 + 1_000);
     try {
+      // Pin the clock before the first deferral is stamped, so the jump below is exactly
+      // 15 min + 1 s past that stamp however long write + check take on a loaded host.
+      clock.mockReturnValue(now);
+      write(expired);
+      await check();
+      expect(readPlannedRestartVerifyState(stateDir).pending).toBe(true);
+      clock.mockReturnValue(now + 15 * 60_000 + 1_000);
       await check();
     } finally {
       clock.mockRestore();

@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "group-test-planned-restart-lease-clock-pin",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T18:45:53.646Z",
+  "artifactPath": "upgrades/side-effects/group-test-planned-restart-lease-clock-pin.md",
+  "artifactSha256": "e63d8e2e144f6fda9b306437fc10c0290bb3384b8904601caf442877855aaead",
+  "coveredFiles": [
+    "tests/integration/planned-restart-lease-admission.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The planned-restart lease admission test pins its clock before the first deferral is stamped, so its fifteen-minute jump is exact however slowly the host runs.",
+  "eli16Path": "upgrades/side-effects/test-planned-restart-lease-clock-pin.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/test-planned-restart-lease-clock-pin.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
