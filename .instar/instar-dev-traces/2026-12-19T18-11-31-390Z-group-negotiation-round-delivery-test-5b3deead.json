@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "group-negotiation-round-delivery-test",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T18:11:31.390Z",
+  "artifactPath": "upgrades/side-effects/group-negotiation-round-delivery-test.md",
+  "artifactSha256": "f35021f51682fe79e95e5d90ff8635dc3d2b69a3f5904714715227894a77063e",
+  "coveredFiles": [
+    "tests/unit/conflict-negotiator.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The negotiation tests now wait for the correct proposal and reply in each round instead of pausing for a fixed time.",
+  "eli16Path": "upgrades/side-effects/negotiation-round-delivery-test.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/negotiation-round-delivery-test.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
