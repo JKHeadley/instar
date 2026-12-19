@@ -59,9 +59,15 @@ const FOOTER_RE = /^enter to confirm\b/i;
 /** The headline. Used to recognise a REWORDED dialog that the structured parse rejects. */
 const HEADLINE_RE = /belongs to another account/i;
 const STARTED_RE = /^Started as\s+/;
-const LOGGED_RE = /^Logged in as\s+(\S+)\s*$/;
-/** "Copy to <login> and continue" — the only row instar will ever select. */
-const COPY_ROW_RE = /^Copy to (\S+) and continue$/;
+/**
+ * From Claude Code 2.1.347 the login is followed by the account's display name, e.g.
+ * "Logged in as  user@example.com (Example Person)". The name is optional in every pattern below,
+ * so the bare-login shape of 2.1.337 still parses. Only the login is captured and compared between
+ * the two dialogs; the name is for people and never chooses a row.
+ */
+const LOGGED_RE = /^Logged in as\s+(\S+)(?:\s+\([^()]*\))?\s*$/;
+/** "Copy to <login> [(Name)] and continue" — the only row instar will ever select. */
+const COPY_ROW_RE = /^Copy to (\S+)(?:\s+\([^()]*\))? and continue$/;
 
 /** How far above the footer the header may sit (rows + spacing). */
 const MAX_ROWS_SPAN = 10;
@@ -153,7 +159,8 @@ export function parseAccountOwnerDialog(text: string | null | undefined): Accoun
  * recognised strictly: the headline names the SAME login as the first dialog, the footer is the
  * last non-blank line, and the rows are exactly "Continue" and "Go Back".
  */
-const COPY_CONFIRM_HEADLINE_RE = /^Copy this session to (\S+)\?$/;
+/** The display name after the login is optional here too (2.1.347). */
+const COPY_CONFIRM_HEADLINE_RE = /^Copy this session to (\S+)(?:\s+\([^()]*\))?\?$/;
 /** Loose form, for recognising a reworded second dialog as "a dialog" (never as ready). */
 const COPY_CONFIRM_LOOSE_RE = /^Copy this session to\b/;
 const CONTINUE_ROW = 'Continue';
