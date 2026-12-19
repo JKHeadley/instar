@@ -1,7 +1,6 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { setTimeout as delay } from 'node:timers/promises';
 import type { OriginBotTransport } from '../../../src/messaging/telegram-origin/TelegramOriginService.js';
-import { OriginCapacityUnavailable } from '../../../src/messaging/telegram-origin/OriginEgressCapacity.js';
+import { OriginCapacityUnavailable, ORIGIN_CAPACITY_TTL_MS } from '../../../src/messaging/telegram-origin/OriginEgressCapacity.js';
 import { consumeOriginLocalRefusal } from '../../../src/messaging/telegram-origin/OriginBotEgress.js';
 import { compileOriginWorker } from '../../helpers/telegramOriginStore.js';
 import { lateCapacityHarness } from '../../helpers/telegramLateCapacity.js';
@@ -10,11 +9,21 @@ let worker: URL;
 const closes: Array<() => Promise<void>> = [];
 beforeAll(async () => { worker = await compileOriginWorker(); });
 afterEach(async () => {
-  for (const close of closes.splice(0)) await close();
-  vi.restoreAllMocks(); vi.unstubAllGlobals();
+  try {
+    for (const close of closes.splice(0)) await close();
+  } finally {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
 });
 async function harness() {
   const h = await lateCapacityHarness(worker); closes.push(h.close); return h;
+}
+
+// Move only the caller's wall clock after a real response. Worker I/O and timers stay real.
+function advancePastGrantLifetime() {
+  const now = Date.now;
+  vi.spyOn(Date, 'now').mockImplementation(() => now() + ORIGIN_CAPACITY_TTL_MS + 1);
 }
 
 describe('ordinary capacity acquired at the network boundary', () => {
@@ -61,12 +70,16 @@ describe('ordinary capacity acquired at the network boundary', () => {
     if (method === 'claim') {
       const original = h.runtime.store.claim.bind(h.runtime.store);
       vi.spyOn(h.runtime.store, 'claim').mockImplementation(async input => {
-        const claimed = await original(input); await delay(300); return claimed; // fixed-wait-ok: slow store or capacity call deliberately outlives the grant
+        const claimed = await original(input);
+        advancePastGrantLifetime();
+        return claimed;
       });
     } else {
       const original = h.runtime.store.markDispatched.bind(h.runtime.store);
       vi.spyOn(h.runtime.store, 'markDispatched').mockImplementation(async input => {
-        const marked = await original(input); await delay(300); return marked; // fixed-wait-ok: slow store or capacity call deliberately outlives the grant
+        const marked = await original(input);
+        advancePastGrantLifetime();
+        return marked;
       });
     }
     expect((await h.send()).ok).toBe(true);
@@ -131,10 +144,13 @@ describe('ordinary capacity acquired at the network boundary', () => {
     const original = capacity.consume.bind(capacity);
     const consume = vi.spyOn(capacity, 'consume').mockImplementation(async grant => {
       if (mode === 'refused') return false;
-      const consumed = await original(grant); await delay(300); return consumed; // fixed-wait-ok: slow store or capacity call deliberately outlives the grant
+      const consumed = await original(grant);
+      if (consumed) advancePastGrantLifetime();
+      return consumed;
     });
     await expect(h.send()).rejects.toMatchObject({ reason: 'credential-capacity-unavailable' });
     expect(reserve).toHaveBeenCalledTimes(1); expect(consume).toHaveBeenCalledTimes(1);
+    if (mode === 'expired-response') await expect(consume.mock.results[0].value).resolves.toBe(true);
     expect(h.network).not.toHaveBeenCalled();
     const row = (await h.runtime.store.listOrigins()).records[0];
     expect(row.attempts).toHaveLength(1);
