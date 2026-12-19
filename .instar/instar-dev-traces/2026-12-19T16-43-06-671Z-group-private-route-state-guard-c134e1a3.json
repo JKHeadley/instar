@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "group-private-route-state-guard",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T16:43:06.671Z",
+  "artifactPath": "upgrades/side-effects/group-private-route-state-guard.md",
+  "artifactSha256": "ac30e8657acc9357639f61e4792d9fd953d46b6636352fb5670392d1b12f9150",
+  "coveredFiles": [
+    "tests/e2e/agent-health-lane-route.test.ts",
+    "tests/e2e/capability-registry-lifecycle.test.ts",
+    "tests/helpers/routeStateDir.ts",
+    "tests/unit/route-state-dir.test.ts",
+    "tests/unit/shared-tmp-state.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The health and capability tests now keep their files in a private folder so another test account cannot block them.",
+  "eli16Path": "upgrades/side-effects/private-route-state-guard.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/private-route-state-guard.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
