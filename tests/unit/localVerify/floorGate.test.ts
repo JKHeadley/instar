@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { FLOOR_READ_BUDGET_MS, FloorGate, evaluateFloorSettings, floorReadErrorText, floorSettingsState, markFloorReadTransient, type FloorGateSeams } from '../../../src/localVerify/floorGate.js';
+import { FLOOR_LAST_GOOD_MAX_MS, FLOOR_READ_BUDGET_MS, FloorGate, evaluateFloorSettings, floorReadErrorText, floorSettingsState, markFloorReadTransient, type FloorGateSeams } from '../../../src/localVerify/floorGate.js';
 
 const REPO = 'JKHeadley/instar';
 
@@ -344,5 +344,164 @@ describe('FloorGate: one re-read of a settings read that failed on transport (18
     expect(s.g.state()).toBe('settings-unreadable');
     expect(s.g.status().readErrors).toEqual({ rules: 'answered after the 30 s settings read budget' });
     expect(s.audits.find((a) => a.event === 'floor-settings-reread')).toMatchObject({ reads: ['rules'], late: true, recovered: [] });
+  });
+
+  it('each re-read is timed on its own: one answered in time is taken although a sibling was late (18:00:59 PT shape)', async () => {
+    const s = seq({
+      rules: [transientErr(), rulesWith([LV])],
+      branch: [transientErr(), async () => { await new Promise((r) => setTimeout(r, 0)); s.clock.t = 31_000; return branchWith([]); }],
+    });
+    await s.g.refresh();
+    expect(s.g.state()).toBe('settings-unreadable'); // branch is still missing and there is no earlier good read
+    expect(s.g.status().readErrors).toEqual({ branch: 'answered after the 30 s settings read budget' });
+    expect(s.audits.find((a) => a.event === 'floor-settings-reread')).toMatchObject({ reads: ['rules', 'branch'], late: true, lateReads: ['branch'], recovered: ['rules'] });
+  });
+});
+
+describe('FloorGate: the last good read covers a read lost to a slow line (Chief 312dc4da; 33 spells of 68-202 s on 18 Dec)', () => {
+  const transientErr = (msg = 'net/http: TLS handshake timeout') => { const e = new Error(msg); markFloorReadTransient(e); return e; };
+  function gate(opts: { rules?: unknown[]; branch?: unknown[]; bypass?: unknown[] }) {
+    const audits: Array<Record<string, unknown>> = [];
+    const clock = { t: 0 };
+    const answer = (k: 'rules' | 'branch' | 'bypass', dflt: unknown) => async () => {
+      const list = opts[k] ?? [];
+      let v = list.length > 0 ? list.shift() : dflt;
+      if (typeof v === 'function') v = await (v as () => unknown)(); // a step may move the clock (a late answer)
+      if (v instanceof Error) throw v;
+      return v as never;
+    };
+    const seams: FloorGateSeams = {
+      readRulesBranches: answer('rules', rulesWith([LV])),
+      readBranch: answer('branch', branchWith([])),
+      readRulesetBypass: answer('bypass', 'never'),
+      now: () => clock.t,
+      sleep: async (ms) => { clock.t += ms; },
+      random: () => 0.5,
+      audit: (row) => { audits.push(row); },
+    };
+    const g = new FloorGate({ repo: REPO, configFloor: () => 'local', watcherRepo: () => REPO }, seams);
+    return { g, audits, clock };
+  }
+  const lastGood = (a: Array<Record<string, unknown>>) => a.filter((r) => r.event === 'floor-settings-last-good');
+
+  it('a read lost to the slow line (and its re-read) uses the last effective read of a minute ago: effective, and the use is logged', async () => {
+    const s = gate({ bypass: ['never', transientErr(), transientErr()] });
+    await s.g.refresh();
+    s.clock.t = 60_000;
+    await s.g.refresh();
+    expect(s.g.state()).toBe('effective');
+    expect(s.g.settingsReadable()).toBe(true);
+    expect(lastGood(s.audits)).toEqual([expect.objectContaining({ reads: ['bypass'], ageMs: 60_600, readErrors: { bypass: 'net/http: TLS handshake timeout' } })]);
+  });
+
+  it('an earlier good read older than 5 minutes is not used: held as before', async () => {
+    const s = gate({ rules: [rulesWith([LV]), transientErr(), transientErr()] });
+    await s.g.refresh();
+    s.clock.t = FLOOR_LAST_GOOD_MAX_MS;
+    await s.g.refresh();
+    expect(s.g.state()).toBe('settings-unreadable');
+    expect(lastGood(s.audits)).toEqual([]);
+  });
+
+  it('an HTTP or malformed failure never uses the last good read: a refusal or a changed policy still holds', async () => {
+    const http = gate({ rules: [rulesWith([LV]), new Error('HTTP 403')] });
+    await http.g.refresh();
+    http.clock.t = 30_000;
+    await http.g.refresh();
+    expect(http.g.state()).toBe('settings-unreadable');
+    expect(lastGood(http.audits)).toEqual([]);
+    const mixed = gate({ rules: [rulesWith([LV]), new Error('HTTP 404')], bypass: ['never', transientErr(), transientErr()] });
+    await mixed.g.refresh();
+    mixed.clock.t = 30_000;
+    await mixed.g.refresh();
+    expect(mixed.g.state()).toBe('settings-unreadable'); // one slow read does not carry a refused one
+    expect(lastGood(mixed.audits)).toEqual([]);
+  });
+
+  it('a reuse never extends the age: the next slow spell past 5 minutes from the last FRESH read holds', async () => {
+    const s = gate({ branch: [branchWith([]), transientErr(), transientErr(), transientErr(), transientErr()] });
+    await s.g.refresh();
+    s.clock.t = 200_000;
+    await s.g.refresh();
+    expect(s.g.state()).toBe('effective');
+    s.clock.t = 400_000;
+    await s.g.refresh();
+    expect(s.g.state()).toBe('settings-unreadable');
+    expect(lastGood(s.audits)).toHaveLength(1);
+  });
+
+  it('the next fresh read replaces the last good one, and a difference from it is logged', async () => {
+    const changed = rulesWith([LV, { context: 'ci/other' }]);
+    const s = gate({ rules: [rulesWith([LV]), transientErr(), transientErr(), changed] });
+    await s.g.refresh();
+    s.clock.t = 60_000;
+    await s.g.refresh();
+    s.clock.t = 120_000;
+    await s.g.refresh();
+    expect(s.g.state()).toBe('effective');
+    expect(s.audits.filter((a) => a.event === 'floor-settings-last-good-differed')).toEqual([expect.objectContaining({ reads: ['rules'], ageMs: 120_000 })]);
+  });
+
+  it('a LATE HTTP error is never turned into a slow-line loss: held, with no fallback (Scaling 04af6063 case 1)', async () => {
+    const s = gate({ rules: [rulesWith([LV]), transientErr(), () => { s.clock.t = 60_000 + 31_000; return new Error('HTTP 403'); }] });
+    await s.g.refresh();
+    s.clock.t = 60_000;
+    await s.g.refresh();
+    expect(s.g.state()).toBe('settings-unreadable');
+    expect(lastGood(s.audits)).toEqual([]);
+  });
+
+  it('a LATE answer that shows a changed policy discards the last good read: held, never the opposite cached value', async () => {
+    const s = gate({ rules: [rulesWith([LV]), transientErr(), () => { s.clock.t = 60_000 + 31_000; return rulesWith([]); }] });
+    await s.g.refresh();
+    s.clock.t = 60_000;
+    await s.g.refresh();
+    expect(s.g.state()).toBe('settings-unreadable');
+    expect(lastGood(s.audits)).toEqual([]);
+    expect(s.audits.filter((a) => a.event === 'floor-settings-last-good-differed')).toEqual([expect.objectContaining({ reads: ['rules'] })]);
+  });
+
+  it('effective A, a reuse, then a fresh changed policy B: a later slow-line loss within 5 min never restores A (Scaling case 2)', async () => {
+    const s = gate({ rules: [rulesWith([LV]), transientErr(), transientErr(), rulesWith([]), transientErr(), transientErr()] });
+    await s.g.refresh(); // A, effective
+    s.clock.t = 30_000;
+    await s.g.refresh(); // reuse of A
+    expect(s.g.state()).toBe('effective');
+    s.clock.t = 60_000;
+    await s.g.refresh(); // fresh B: awaiting-edit-a
+    expect(s.g.state()).toBe('awaiting-edit-a');
+    s.clock.t = 90_000;
+    await s.g.refresh(); // loss: nothing to fall back on
+    expect(s.g.state()).toBe('settings-unreadable');
+    expect(lastGood(s.audits)).toHaveLength(1);
+  });
+
+  it('a fresh sibling that differs from the last good read discards it: the slow read is not filled from it', async () => {
+    const s = gate({ rules: [rulesWith([LV]), rulesWith([LV, { context: 'ci/other' }])], bypass: ['never', transientErr(), transientErr()] });
+    await s.g.refresh();
+    s.clock.t = 60_000;
+    await s.g.refresh();
+    expect(s.g.state()).toBe('settings-unreadable');
+    expect(lastGood(s.audits)).toEqual([]);
+    expect(s.audits.filter((a) => a.event === 'floor-settings-last-good-differed')).toEqual([expect.objectContaining({ reads: ['rules'] })]);
+  });
+
+  it('the 5 min limit bounds the reuse in USE: past it the floor holds until a fresh read, even with no refresh', async () => {
+    const s = gate({ bypass: ['never', transientErr(), transientErr()] });
+    await s.g.refresh();
+    s.clock.t = 299_000;
+    await s.g.refresh();
+    expect(s.g.state()).toBe('effective');
+    expect(s.g.settingsReadable()).toBe(true);
+    s.clock.t = FLOOR_LAST_GOOD_MAX_MS + 1;
+    expect(s.g.state()).toBe('settings-unreadable');
+    expect(s.g.settingsReadable()).toBe(false);
+  });
+
+  it('before any effective read there is nothing to fall back on: held as today', async () => {
+    const s = gate({ rules: [transientErr(), transientErr()] });
+    await s.g.refresh();
+    expect(s.g.state()).toBe('settings-unreadable');
+    expect(lastGood(s.audits)).toEqual([]);
   });
 });

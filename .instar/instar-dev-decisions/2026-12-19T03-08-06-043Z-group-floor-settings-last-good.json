@@ -1,0 +1,96 @@
+{
+  "ts": "2026-12-19T03:08:06.043Z",
+  "slug": "group-floor-settings-last-good",
+  "headCommit": "7ebf6d9283e442754a4f8c347564bb09be77ad6b",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 60,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/floorGate.ts"
+    ],
+    "addedLines": 54,
+    "deletedLines": 6
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A correction inside the existing merge-floor settings read: a read lost only to a slow network uses the last good read for at most five minutes, and is dropped as soon as any answer differs from it; HTTP errors still hold and GitHub still enforces its rules at merge; no route, config or migration.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-19T03-07-42-185Z-group-floor-settings-last-good-c8657d7c.json",
+      "hash": "8bb31de761fad551bb89a6eeaba06c8cfa542ce7",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/floor-settings-last-good.md",
+      "hash": "6d3827a7dec1e6af335d479d4588adb561531f18",
+      "stagedHash": "6d3827a7dec1e6af335d479d4588adb561531f18"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 96
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 262
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 58
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 143
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 73
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 87
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 45
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 207
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 78
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 36
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 181
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/floorGate.ts",
+        "added": 54,
+        "deleted": 6,
+        "baseBlob": "11a3904f5f2e1459a65416ce239f20b71fe3dbc2",
+        "stagedBlob": "060558d37a8a04fd48d00379c76d4a2cc05c11c0"
+      }
+    ]
+  }
+}

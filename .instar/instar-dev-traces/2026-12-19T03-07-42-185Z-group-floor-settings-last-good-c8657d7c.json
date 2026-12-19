@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "slug": "group-floor-settings-last-good",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T03:07:42.185Z",
+  "artifactPath": "upgrades/side-effects/group-floor-settings-last-good.md",
+  "artifactSha256": "4adf026b52130d7d85ec7d0af75e947f7e43226b661815ad624153b617817e79",
+  "coveredFiles": [
+    "src/localVerify/floorGate.ts",
+    "tests/unit/localVerify/floorGate.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A correction inside the existing merge-floor settings read: a read lost only to a slow network uses the last good read for at most five minutes, and is dropped as soon as any answer differs from it; HTTP errors still hold and GitHub still enforces its rules at merge; no route, config or migration.",
+  "eli16Path": "upgrades/side-effects/floor-settings-last-good.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/floor-settings-last-good.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

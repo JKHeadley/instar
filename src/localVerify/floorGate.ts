@@ -48,6 +48,8 @@ export const FLOOR_READ_TRANSIENT = /net\/http: TLS handshake timeout|: i\/o tim
 export const FLOOR_READ_BUDGET_MS = 30_000;
 /** A re-read is not started with less than this left of the budget. */
 export const FLOOR_REREAD_MIN_MS = 2_000;
+/** The last good read is used for a read lost to a slow line only while it is at most this old (longest spell: 202 s). */
+export const FLOOR_LAST_GOOD_MAX_MS = 5 * 60_000;
 export function markFloorReadTransient(e: Error): void { (e as Error & { transient?: true }).transient = true; }
 function isTransient(e: unknown): boolean { return e instanceof Error && (e as Error & { transient?: true }).transient === true; }
 
@@ -167,6 +169,11 @@ export class FloorGate {
   /** Set while a failed read is being read once more; nothing is handed off meanwhile. */
   private recheckingSince: number | null = null;
   private readonly raised = new Set<string>();
+  /** The last fully fresh read whose settings were effective, with when it was read (memory only). */
+  private lastEffective: { values: { rules: unknown | null; branch: unknown | null; bypass: string | null }; at: number } | null = null;
+  /** While the published settings carry a reused read: when that reuse runs out (held from then until a fresh read). */
+  private lastGoodExpiresAt: number | null = null;
+  private reuseExpired(): boolean { return this.lastGoodExpiresAt !== null && this.seams.now() > this.lastGoodExpiresAt; }
 
   constructor(private readonly cfg: FloorGateConfig, private readonly seams: FloorGateSeams) {}
 
@@ -195,8 +202,9 @@ export class FloorGate {
       [values.rules, values.branch, values.bypass] = await Promise.all([read.rules(), read.branch(), read.bypass()]);
       // One re-read of a read that failed on transport alone, inside what is left of the same 30 s budget
       // (GitHub settings reads time out for a minute or two about every half hour: 28 holds on 18 Dec).
-      // Reads that succeeded are kept; settings are never reused from an earlier refresh.
+      // Reads that succeeded are kept. A read still lost to the slow line after this may use the last good read below.
       const retry = [...transient];
+      const lateValue: Partial<Record<keyof FloorReadErrors, unknown>> = {};
       if (retry.length > 0) {
         const sleep = this.seams.sleep ?? ((ms: number) => new Promise<void>((r) => { setTimeout(r, ms).unref?.(); }));
         const pause = 200 + Math.floor((this.seams.random ?? Math.random)() * 800);
@@ -209,20 +217,58 @@ export class FloorGate {
         if (left >= FLOOR_REREAD_MIN_MS) {
           for (const k of retry) delete errors[k];
           transient.clear();
-          const again = await Promise.all(retry.map((k) => read[k](left)));
-          const late = leftAt() < 0; // an answer after the budget is not taken
+          // Each answer is timed on its own: a read that answered inside the budget is taken even when a sibling
+          // was late (18:00:59 PT on 18 Dec, rules answered in time and was dropped because bypass was slow).
+          const again = await Promise.all(retry.map((k) => read[k](left).then((v) => ({ v, late: leftAt() < 0 }))));
+          const lateReads = retry.filter((_k, i) => again[i].late);
           retry.forEach((k, i) => {
-            if (late && errors[k] === undefined) errors[k] = 'answered after the 30 s settings read budget';
-            (values as Record<string, unknown>)[k] = late ? null : again[i];
+            // A late answer is not taken. It stays eligible for the last good read only if it failed on transport
+            // (why() keeps that mark); a late HTTP error, malformed answer or late value never does (Scaling 04af6063).
+            if (again[i].late && errors[k] === undefined) errors[k] = 'answered after the 30 s settings read budget';
+            if (again[i].late && again[i].v !== null) lateValue[k] = again[i].v;
+            (values as Record<string, unknown>)[k] = again[i].late ? null : again[i].v;
           });
-          this.seams.audit({ event: 'floor-settings-reread', reads: retry, pauseMs: pause, budgetLeftMs: left, ...(late ? { late: true } : {}),
+          this.seams.audit({ event: 'floor-settings-reread', reads: retry, pauseMs: pause, budgetLeftMs: left,
+            ...(lateReads.length > 0 ? { late: true, lateReads } : {}),
             recovered: retry.filter((k) => errors[k] === undefined), ...(Object.keys(errors).length > 0 ? { readErrors: { ...errors } } : {}) });
         } else {
           this.seams.audit({ event: 'floor-settings-reread-skipped', reads: retry, budgetLeftMs: left });
         }
       }
+      // The last good read (Chief 312dc4da, 18 Dec): a read still missing ONLY because the line was slow takes its
+      // value from the last fully effective fresh read, if that is at most FLOOR_LAST_GOOD_MAX_MS old. Spells last
+      // 68-202 s (33 on 18 Dec), so no re-read inside 30 s recovers one. HTTP errors and malformed answers still
+      // hold; GitHub enforces its own rules at merge, so an older read cannot land what the current rules forbid.
+      const keys = ['rules', 'branch', 'bypass'] as const;
+      // Any answer that contradicts the last good read, fresh or late, discards it first (Scaling 04af6063): it is
+      // never used against evidence that the settings changed.
+      if (this.lastEffective) {
+        const was = this.lastEffective;
+        const seen = (k: (typeof keys)[number]) => (values[k] !== null ? values[k] : lateValue[k] ?? null);
+        const differed = keys.filter((k) => seen(k) !== null && JSON.stringify(seen(k)) !== JSON.stringify(was.values[k]));
+        if (differed.length > 0) {
+          this.seams.audit({ event: 'floor-settings-last-good-differed', reads: differed, ageMs: this.seams.now() - was.at });
+          this.lastEffective = null;
+        }
+      }
+      const missing = keys.filter((k) => values[k] === null);
+      const lastGood = this.lastEffective;
+      const ageMs = lastGood ? this.seams.now() - lastGood.at : null;
+      const usable = missing.length > 0 && missing.every((k) => transient.has(k)) && lastGood !== null
+        && ageMs !== null && ageMs >= 0 && ageMs <= FLOOR_LAST_GOOD_MAX_MS;
+      if (usable) {
+        for (const k of missing) (values as Record<string, unknown>)[k] = lastGood.values[k];
+        this.seams.audit({ event: 'floor-settings-last-good', reads: missing, ageMs, readErrors: { ...errors } });
+      }
+      // The reuse is bounded in USE too: past the last good read's age limit the floor holds until a fresh read.
+      this.lastGoodExpiresAt = usable && lastGood ? lastGood.at + FLOOR_LAST_GOOD_MAX_MS : null;
       s = evaluateFloorSettings(values.rules, values.branch, values.bypass);
       this.settings = s;
+      if (missing.length === 0) {
+        // Only a fully fresh read sets or clears the last good one, so its age is never extended by a reuse; a
+        // fully fresh read that is not effective (a changed policy) leaves nothing to fall back on.
+        this.lastEffective = floorSettingsState(s, this.cfg.configFloor()) === 'effective' ? { values: { ...values }, at: this.seams.now() } : null;
+      }
     } catch (e) {
       // An unexpected failure mid-refresh publishes unreadable settings: the last ones are never vouched for again.
       this.settings = evaluateFloorSettings(null, null, null);
@@ -264,6 +310,7 @@ export class FloorGate {
   state(): FloorSettingsState {
     // While a failed read is read again the last settings are not vouched for: hold, as an unreadable read would.
     if (this.recheckingSince !== null && this.cfg.configFloor() === 'local') return 'settings-unreadable';
+    if (this.reuseExpired() && this.cfg.configFloor() === 'local') return 'settings-unreadable';
     if (!this.settings) return this.cfg.configFloor() === 'local' ? 'settings-unreadable' : 'config-actions';
     return floorSettingsState(this.settings, this.cfg.configFloor());
   }
@@ -289,6 +336,7 @@ export class FloorGate {
   /** The two settings endpoints (rules + branch) were both read on the last refresh. */
   settingsReadable(): boolean {
     if (this.recheckingSince !== null) return false; // a failed read is being read again: admit and land nothing yet
+    if (this.reuseExpired()) return false; // a reused read past its age limit: admit and land nothing until a fresh read
     return !!this.settings && this.settings.rulesetRequiresCheck !== null && this.settings.classicContexts !== null;
   }
 
