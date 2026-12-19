@@ -15,6 +15,10 @@
  *      the migrated settings file, `${VAR}` expanded from the session env —
  *      POSTs a real Stop body; it answers 204 and the event is retrievable by
  *      name. With the flag off the same agent keeps the command entries.
+ *
+ * Order: server.ts reconciles before it listens. This fixture starts the listener
+ * FIRST (port 0) to obtain the port every later step needs, so it proves the steps
+ * and their effects, not the production ordering.
  */
 import { describe, it, expect, afterEach } from 'vitest';
 import fs from 'node:fs';
@@ -57,22 +61,31 @@ async function freePort(): Promise<number> {
 
 type HookEntry = { matcher?: string; hooks: Array<Record<string, unknown>> };
 
-function setup(flag: boolean, port: number) {
+function makeRoot() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'native-hooks-e2e-'));
   const stateDir = path.join(root, '.instar');
   fs.mkdirSync(path.join(stateDir, 'state', 'sessions'), { recursive: true });
   fs.mkdirSync(path.join(stateDir, 'logs'), { recursive: true });
   fs.mkdirSync(path.join(root, '.claude'), { recursive: true });
   const claudeBin = fakeClaude(root, '2.1.310');
+  return { root, stateDir, settingsPath: path.join(root, '.claude', 'settings.json'), claudeBin };
+}
+
+/** The agent's config.json and settings.json, written for the port the server answers on. */
+function writeAgentFiles(r: ReturnType<typeof makeRoot>, flag: boolean, port: number) {
+  const { root, stateDir, settingsPath, claudeBin } = r;
   const fileConfig = {
     projectName: 'nh-e2e', port, authToken: TOKEN,
     sessions: { claudePath: claudeBin },
     ...(flag ? { hooks: { nativeEventReporter: { enabled: true } } } : {}),
   };
   fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify(fileConfig, null, 2));
-  const settingsPath = path.join(root, '.claude', 'settings.json');
   fs.writeFileSync(settingsPath, JSON.stringify({ hooks: buildHttpHookSettings(`http://localhost:${port}`) }, null, 2));
   return { root, stateDir, settingsPath, claudeBin, fileConfig };
+}
+
+function setup(flag: boolean, port: number) {
+  return writeAgentFiles(makeRoot(), flag, port);
 }
 
 let toStop: AgentServer | null = null;
@@ -83,35 +96,17 @@ afterEach(async () => {
 
 describe('native hook events — alive through the production path', () => {
   it('flag on: the migrated settings carry native hooks, and a hook fired from them is stored by name (criterion 7)', async () => {
-    const port = await freePort();
-    const e = setup(true, port);
+    const r0 = makeRoot();
 
-    // 1. Update path.
-    const migrator = new PostUpdateMigrator({
-      projectDir: e.root, stateDir: e.stateDir, port, hasTelegram: false, projectName: 'nh-e2e', claudeCodePath: e.claudeBin,
-    });
-    const r = { upgraded: [] as string[], skipped: [] as string[], errors: [] as string[] };
-    (migrator as unknown as { migrateSettings(x: unknown): void }).migrateSettings(r);
-    expect(r.errors).toEqual([]);
-    const settings = JSON.parse(fs.readFileSync(e.settingsPath, 'utf8')) as { hooks: Record<string, HookEntry[]> };
-    for (const ev of NATIVE_REPORTER_EVENTS) {
-      const reporters = (settings.hooks[ev] ?? []).flatMap((x) => x.hooks).filter((h) => isNativeReporterHook(h) || String(h.command ?? '').includes('hook-event-reporter'));
-      expect(reporters, ev).toHaveLength(1);
-      expect(isNativeReporterHook(reporters[0]), ev).toBe(true);
-    }
-
-    // 2. Boot reconcile, same functions as server.ts.
-    const decision = decideNativeReporterFromConfig(e.fileConfig as NativeHookConfigView, { projectDir: e.root, port });
-    expect(decision.native).toBe(true);
-    const boot = bootReconcileNativeReporter({ projectDir: e.root, decision, log: () => {} });
-    expect(boot.changedAtBoot).toBe(false); // the update path already reconciled it
-    expect(boot.launchCheck()).toBe(false);
-
-    // 3. A real server on the real loopback port.
-    const state = new StateManager(e.stateDir);
+    // 1. A real server on a loopback port the OS assigns (port 0), started first so every later step
+    //    uses the port it actually holds: reserving a port, closing it and binding it later let another
+    //    process take it. Both agent files are present at boot (the server reads config.json while
+    //    starting), written with port 0 here and rewritten with the bound port once it listens.
+    writeAgentFiles(r0, true, 0);
+    const state = new StateManager(r0.stateDir);
     state.saveSession({ id: INC, name: TMUX, status: 'running', tmuxSession: TMUX, startedAt: new Date().toISOString() } as Session);
     const receiver = new HookEventReceiver({
-      stateDir: e.stateDir,
+      stateDir: r0.stateDir,
       resolveCurrentInstarSessionId: (t) => state.listSessions({ status: 'running' }).find((s) => s.tmuxSession === t)?.id ?? null,
       isLiveInstarSession: (id) => state.listSessions({ status: 'running' }).some((s) => s.id === id),
     });
@@ -123,9 +118,9 @@ describe('native hook events — alive through the production path', () => {
       setTimeoutFn: (fn) => { fn(); return 0; },
     });
     const config = {
-      projectName: 'nh-e2e', projectDir: e.root, stateDir: e.stateDir, port, authToken: TOKEN,
+      projectName: 'nh-e2e', projectDir: r0.root, stateDir: r0.stateDir, port: 0, authToken: TOKEN,
       requestTimeoutMs: 10000, version: '0.0.0',
-      sessions: { claudePath: e.claudeBin, maxSessions: 3, defaultMaxDurationMinutes: 30, protectedSessions: [], monitorIntervalMs: 5000 },
+      sessions: { claudePath: r0.claudeBin, maxSessions: 3, defaultMaxDurationMinutes: 30, protectedSessions: [], monitorIntervalMs: 5000 },
       scheduler: { enabled: false, jobsFile: '', maxParallelJobs: 1 },
       messaging: [], monitoring: {}, updates: {},
     } as unknown as InstarConfig;
@@ -140,10 +135,34 @@ describe('native hook events — alive through the production path', () => {
       },
     };
     const server = new AgentServer({
-      config, sessionManager: sessionManager as never, state, hookEventReceiver: receiver, subagentTracker: new SubagentTracker({ stateDir: e.stateDir }),
+      config, sessionManager: sessionManager as never, state, hookEventReceiver: receiver, subagentTracker: new SubagentTracker({ stateDir: r0.stateDir }),
     });
     toStop = server;
     await server.start();
+    const port = server.boundPort!;
+    expect(port).toBeGreaterThan(0);
+    const e = writeAgentFiles(r0, true, port);
+
+    // 2. Update path.
+    const migrator = new PostUpdateMigrator({
+      projectDir: e.root, stateDir: e.stateDir, port, hasTelegram: false, projectName: 'nh-e2e', claudeCodePath: e.claudeBin,
+    });
+    const r = { upgraded: [] as string[], skipped: [] as string[], errors: [] as string[] };
+    (migrator as unknown as { migrateSettings(x: unknown): void }).migrateSettings(r);
+    expect(r.errors).toEqual([]);
+    const settings = JSON.parse(fs.readFileSync(e.settingsPath, 'utf8')) as { hooks: Record<string, HookEntry[]> };
+    for (const ev of NATIVE_REPORTER_EVENTS) {
+      const reporters = (settings.hooks[ev] ?? []).flatMap((x) => x.hooks).filter((h) => isNativeReporterHook(h) || String(h.command ?? '').includes('hook-event-reporter'));
+      expect(reporters, ev).toHaveLength(1);
+      expect(isNativeReporterHook(reporters[0]), ev).toBe(true);
+    }
+
+    // 3. Boot reconcile, same functions as server.ts.
+    const decision = decideNativeReporterFromConfig(e.fileConfig as NativeHookConfigView, { projectDir: e.root, port });
+    expect(decision.native).toBe(true);
+    const boot = bootReconcileNativeReporter({ projectDir: e.root, decision, log: () => {} });
+    expect(boot.changedAtBoot).toBe(false); // the update path already reconciled it
+    expect(boot.launchCheck()).toBe(false);
 
     // 4. Fire the hook the way Claude Code does: URL + headers from the settings
     //    file, ${VAR} expanded from the session's env.
