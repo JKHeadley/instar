@@ -1,0 +1,96 @@
+{
+  "ts": "2026-12-19T04:32:47.256Z",
+  "slug": "group-local-verify-shard-ceilings",
+  "headCommit": "cbdec169fab1943bf67aaada23d075b57f4ecdcb",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 4,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/orchestrator.ts"
+    ],
+    "addedLines": 2,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A test machine can now opt into up to ten integration and eight end-to-end test processes; the defaults stay at two and three, and no machine's setting changes; a verifier change, installed on the Studio first and then on the peers.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-19T04-32-23-345Z-group-local-verify-shard-ceilings-b9c57f25.json",
+      "hash": "faec3742304b5f853bd1c904332a40b48084c412",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/local-verify-shard-ceilings.md",
+      "hash": "4510af4bdc946763414cd636239cb4d82824fc2a",
+      "stagedHash": "4510af4bdc946763414cd636239cb4d82824fc2a"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 108
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 383
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 133
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 71
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 68
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 235
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 57
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 249
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 144
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 146
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 605
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/orchestrator.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "7c1b388c865f6b08663f80cde1ee40b36d765698",
+        "stagedBlob": "20368a5b15ccbcc896a99c1eeb7e1b0964004f74"
+      }
+    ]
+  }
+}
