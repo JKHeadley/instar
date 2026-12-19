@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "group-test-agent-work-cards-teardown",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T18:42:07.163Z",
+  "artifactPath": "upgrades/side-effects/group-test-agent-work-cards-teardown.md",
+  "artifactSha256": "4b3567a32587981daf1dff369bb94a8a1588d33aea10b8b9acfca165c4bb1e55",
+  "coveredFiles": [
+    "tests/e2e/agent-work-cards-alive.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The work-cards end-to-end test stops each work-board runtime and closes its journal before the next boot and in cleanup, and checks that the second boot's journal writer is active.",
+  "eli16Path": "upgrades/side-effects/test-agent-work-cards-teardown.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/test-agent-work-cards-teardown.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
