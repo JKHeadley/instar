@@ -180,6 +180,9 @@ export class QueuePaceTickLog {
 
 interface QueueState { cursor: unknown; ids: string[] | null; lastFrom: number | null; idsDigest: string | null }
 
+/** Worker evaluations counted with inferred-turnover hours excluded (docs/specs/queue-pace.md §2, CMT-5197). */
+export const WORKER_COUNT_RULE = 'complete-turnover-1' as const;
+
 export interface QueueEvaluation {
   queue: QueueId;
   at: number;
@@ -188,6 +191,9 @@ export interface QueueEvaluation {
   bottleneck: Bottleneck | null;
   /** Consecutive evaluations reading falling-behind with a worker bottleneck (tuner step-up). */
   workerEvaluations: number;
+  /** The rule `workerEvaluations` was counted under. A count saved without it (older builds counted
+   *  inferred-turnover hours) is never carried forward and never lets the tuner act. */
+  workerRule?: typeof WORKER_COUNT_RULE;
   notice: NoticeState;
   /** Shadow notice state used while notices are in dry-run, so a dry-run "would raise" never marks
    *  the live state open (the first live raise after the flip still fires). */
@@ -408,8 +414,14 @@ export class QueuePaceLedger {
         }
         bottleneck = evaluateBottleneck({ queue, now, ticks, executor: queue === 'feedback.fix' ? executor : null, projection });
       }
-      const workerNow = raw.verdict === 'falling-behind' && bottleneck?.kind === 'worker';
-      const workerEvaluations = workerNow ? (prev?.workerEvaluations ?? 0) + 1 : 0;
+      // Tuner eligibility never counts hours whose turnover was inferred (docs/specs/queue-pace.md §2):
+      // a worker evaluation also needs falling-behind over the complete-turnover hours alone.
+      const eligible = queue === 'maturation.fix' ? raw
+        : classifyVerdict(hourlyWindow(this.rowsFor(queue, now - WINDOW_MS - DAY_MS), now, WINDOW_MS, { excludeIncomplete: true }), { ownerServing: this.ownerServing(adapter) });
+      const workerNow = raw.verdict === 'falling-behind' && eligible.verdict === 'falling-behind' && bottleneck?.kind === 'worker';
+      // A count persisted by an older build (no workerRule) included inferred hours: restart from zero.
+      const prevCount = prev?.workerRule === WORKER_COUNT_RULE ? prev.workerEvaluations : 0;
+      const workerEvaluations = workerNow ? prevCount + 1 : 0;
       const owns = this.ownerServing(adapter) !== false;
       const noticesDry = queuePaceConfig(this.opts.config()).notices?.dryRun !== false || !this.opts.attention;
       const { next, action } = decideNotice({
@@ -418,7 +430,7 @@ export class QueuePaceLedger {
         tunerAtMax: Boolean(tuner?.atMax), ownsQueue: owns,
       });
       this.evaluations.set(queue, {
-        queue, at: now, hysteresis, raw, bottleneck, workerEvaluations,
+        queue, at: now, hysteresis, raw, bottleneck, workerEvaluations, workerRule: WORKER_COUNT_RULE,
         notice: noticesDry ? (prev?.notice ?? INITIAL_NOTICE) : next,
         noticeDry: noticesDry ? next : INITIAL_NOTICE,
       });

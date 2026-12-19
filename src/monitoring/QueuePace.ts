@@ -217,7 +217,11 @@ export interface WindowSummary {
  * Hourly coverage by elapsed time. A missed hour is uncovered forever; an ok:false row is
  * uncovered. Inflow, outflow and Δopen are summed over the SAME covered hours.
  */
-export function hourlyWindow(rows: readonly IntervalRow[], now: number, windowMs = WINDOW_MS): WindowSummary {
+/**
+ * `excludeIncomplete`: treat rows whose turnover was inferred from the snapshot (`turnover: 'incomplete'`)
+ * as not covered. The display verdict counts them; tuner eligibility never does (docs/specs/queue-pace.md §2).
+ */
+export function hourlyWindow(rows: readonly IntervalRow[], now: number, windowMs = WINDOW_MS, opts: { excludeIncomplete?: boolean } = {}): WindowSummary {
   const hourly = rows.filter((r) => r.kind === 'interval' && r.to - r.from === HOUR_MS);
   const bySlot = new Map<number, IntervalRow>();
   for (const r of hourly) bySlot.set(r.from, r);
@@ -233,7 +237,7 @@ export function hourlyWindow(rows: readonly IntervalRow[], now: number, windowMs
   let open: number | null = null;
   for (let t = start; t < end; t += HOUR_MS) {
     const r = bySlot.get(t);
-    if (!r || !r.ok) continue;
+    if (!r || !r.ok || (opts.excludeIncomplete && r.turnover === 'incomplete')) continue;
     okSlots++;
     inflow += (r.entered ?? 0) + (r.reentered ?? 0);
     outflow += r.completed ?? 0;
@@ -243,7 +247,7 @@ export function hourlyWindow(rows: readonly IntervalRow[], now: number, windowMs
     open = r.open ?? open;
     if (r.turnover === 'incomplete') incomplete++;
   }
-  const last3Ok = [1, 2, 3].every((k) => bySlot.get(end - k * HOUR_MS)?.ok === true);
+  const last3Ok = [1, 2, 3].every((k) => { const r = bySlot.get(end - k * HOUR_MS); return r?.ok === true && !(opts.excludeIncomplete && r.turnover === 'incomplete'); });
   const days = slots / 24;
   return {
     windowFrom: start, windowTo: end, slots, okSlots, coverage: slots > 0 ? okSlots / slots : 0, last3Ok,

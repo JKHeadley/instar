@@ -129,6 +129,15 @@ describe('hourly coverage by elapsed time', () => {
     expect(hourlyWindow(rs, T0).last3Ok).toBe(false);
     expect(hourlyWindow(rows(end - 5 * HOUR_MS, 20), T0).last3Ok).toBe(false);
   });
+  it('excludeIncomplete: inferred-turnover hours are uncovered for tuner eligibility, covered for display (CMT-5197)', () => {
+    const rs = rows(end, 10).map((r, i) => (i % 2 ? { ...r, turnover: 'incomplete' as const } : r));
+    expect(hourlyWindow(rs, T0)).toMatchObject({ okSlots: 10, incompleteSlots: 5, last3Ok: true });
+    const strict = hourlyWindow(rs, T0, undefined, { excludeIncomplete: true });
+    expect(strict).toMatchObject({ okSlots: 5, last3Ok: false });
+    expect(strict.coverage).toBeCloseTo(0.5);
+    expect(hourlyWindow(rows(end, 10), T0, undefined, { excludeIncomplete: true })).toMatchObject({ okSlots: 10, last3Ok: true });
+  });
+
   it('one hour of grace for the tick that writes the newest hour', () => {
     const w = hourlyWindow(rows(end - HOUR_MS, 20), T0 + 30 * 60_000);
     expect(w.last3Ok).toBe(true);

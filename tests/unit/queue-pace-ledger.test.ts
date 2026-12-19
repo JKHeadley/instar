@@ -7,7 +7,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { QueuePaceLedger, QueuePaceTickLog, readUnderBoundary, type AdapterRead, type QueueAdapter } from '../../src/monitoring/QueuePaceLedger.js';
+import { QueuePaceLedger, QueuePaceTickLog, WORKER_COUNT_RULE, readUnderBoundary, type AdapterRead, type QueueAdapter } from '../../src/monitoring/QueuePaceLedger.js';
 import { HOUR_MS, DAY_MS, TIME_EXHAUSTED, type IntervalRow, type PaceEvent } from '../../src/monitoring/QueuePace.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
@@ -21,6 +21,7 @@ class FakeOwner {
   enter(id: string, at: number) { this.open.add(id); this.events.push({ itemId: id, kind: 'entered', at }); }
   complete(id: string, at: number) { this.open.delete(id); this.events.push({ itemId: id, kind: 'completed', at }); }
   silentlyDrop(id: string) { this.open.delete(id); }
+  silentlyAdd(id: string) { this.open.add(id); }
   adapter(queue: QueueAdapter['queue'] = 'commitments', ownerServing?: () => boolean): QueueAdapter {
     return {
       queue,
@@ -240,6 +241,54 @@ describe('QueuePaceLedger', () => {
     expect(raised).toHaveLength(0);
     const log = fs.readFileSync(path.join(dir, 'logs', 'queue-pace-notices.jsonl'), 'utf8');
     expect(log).toContain('"wouldAct":true');
+  });
+
+  it('tuner eligibility: falling-behind built only from inferred-turnover hours counts no worker evaluation (CMT-5197)', async () => {
+    const owner = new FakeOwner();
+    const ticks = new QueuePaceTickLog(path.join(dir, 'logs', 'queue-pace-ticks.jsonl'), () => true, () => now);
+    const base = owner.adapter('feedback.triage', () => true);
+    // Untimestamped arrivals only: every hour's turnover is inferred from the snapshot.
+    const inferred: QueueAdapter = { ...base, read: (c, n) => { const r = base.read(c, n) as AdapterRead; return r.ok && r.mode === 'hourly' ? { ...r, snapshotDerivedArrivals: true } : r; } };
+    const l = mk([inferred], { ticks, triageCalls: () => ({ callsUsedToday: 10, maxCallsPerDay: 10_000 }) });
+    for (let h = 0; h < 40; h++) {
+      for (const m of [1, 16, 31, 46]) ticks.append({ source: 'triage', kind: 'tick', decided: 2, calls: 1, stopReason: TIME_EXHAUSTED, queueDepthAfter: 30, at: now - (60 - m) * 60_000 });
+      owner.silentlyAdd(`x${h}a`); owner.silentlyAdd(`x${h}b`);
+      await l.tick();
+      now += HOUR_MS;
+    }
+    const ev = l.evaluation('feedback.triage')!;
+    expect(ev.raw.verdict).toBe('falling-behind');
+    expect(ev.bottleneck?.kind).toBe('worker');
+    expect(ev.workerEvaluations).toBe(0);
+  });
+
+  it('upgrade boundary: a restored legacy worker count restarts from zero; display and notice state are kept (CMT-5197)', async () => {
+    const owner = new FakeOwner();
+    const ticks = new QueuePaceTickLog(path.join(dir, 'logs', 'queue-pace-ticks.jsonl'), () => true, () => now);
+    const opts = { ticks, triageCalls: () => ({ callsUsedToday: 10, maxCallsPerDay: 10_000 }) };
+    const hour = async (l: QueuePaceLedger, h: number) => {
+      for (const m of [1, 16, 31, 46]) ticks.append({ source: 'triage', kind: 'tick', decided: 2, calls: 1, stopReason: TIME_EXHAUSTED, queueDepthAfter: 30, at: now - (60 - m) * 60_000 });
+      owner.enter(`x${h}a`, now - 30_000); owner.enter(`x${h}b`, now - 20_000);
+      await l.tick();
+      now += HOUR_MS;
+    };
+    const l = mk([owner.adapter('feedback.triage', () => true)], opts);
+    let h = 0;
+    while (h < 60 && (l.evaluation('feedback.triage')?.workerEvaluations ?? 0) < 1) await hour(l, h++);
+    expect(l.evaluation('feedback.triage')).toMatchObject({ workerEvaluations: 1, workerRule: WORKER_COUNT_RULE });
+    // Rewrite the saved evaluation as an older build left it: a count of 1 with no rule.
+    const file = path.join(dir, 'state', 'queue-pace', 'evaluations.json');
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    delete saved['feedback.triage'].workerRule;
+    fs.writeFileSync(file, JSON.stringify(saved));
+    const l2 = mk([owner.adapter('feedback.triage', () => true)], opts);
+    const restored = l2.evaluation('feedback.triage')!;
+    expect(restored.hysteresis).toEqual(saved['feedback.triage'].hysteresis);
+    expect(restored.noticeDry).toEqual(saved['feedback.triage'].noticeDry);
+    await hour(l2, h++);
+    expect(l2.evaluation('feedback.triage')).toMatchObject({ workerEvaluations: 1, workerRule: WORKER_COUNT_RULE });
+    await hour(l2, h++);
+    expect(l2.evaluation('feedback.triage')!.workerEvaluations).toBe(2);
   });
 
   it('notices live (notices.dryRun false): raises once with the machine-scoped conditionKey', async () => {
