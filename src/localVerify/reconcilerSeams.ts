@@ -9,22 +9,22 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
-import { MAIN_PROTECTION_RULESET_ID, type FloorGateSeams } from './floorGate.js';
+import { FLOOR_READ_TRANSIENT, MAIN_PROTECTION_RULESET_ID, markFloorReadTransient, type FloorGateSeams } from './floorGate.js';
 import { LOCAL_VERIFY_STATUS_CONTEXT, type CheckRunView, type ProjectedState } from './statusProjection.js';
 import { RECONCILER_LIMITS, type CombinedStatusRead, type OpenPr, type RollupEntry, type StatusReconcilerSeams } from './StatusReconciler.js';
 
 const execFileAsync = promisify(execFile);
 
 export interface GhRunner {
-  (args: string[]): Promise<{ ok: true; stdout: string } | { ok: false; status: number | null; stderr: string; timedOut?: true }>;
+  (args: string[], opts?: { timeoutMs?: number }): Promise<{ ok: true; stdout: string } | { ok: false; status: number | null; stderr: string; timedOut?: true }>;
 }
 
 export function buildGhRunner(resolveGitHubEnv: () => NodeJS.ProcessEnv | null): GhRunner {
-  return async (args) => {
+  return async (args, opts) => {
     const env = resolveGitHubEnv();
     if (!env) return { ok: false, status: null, stderr: 'no explicit GitHub identity' };
     try {
-      const { stdout } = await execFileAsync('gh', args, { env, timeout: 30_000, maxBuffer: 16 * 1024 * 1024 });
+      const { stdout } = await execFileAsync('gh', args, { env, timeout: opts?.timeoutMs ?? 30_000, maxBuffer: 16 * 1024 * 1024 });
       return { ok: true, stdout };
     } catch (e) {
       const err = e as { stderr?: string | Buffer; message?: string; killed?: boolean; code?: unknown };
@@ -191,26 +191,31 @@ export function buildFloorGateGitHubSeams(repo: string, gh: GhRunner): Pick<Floo
   // A failed read THROWS with its reason: FloorGate.refresh maps any throw to null (the same
   // unreadable value as before) and keeps the reason, so a settings-unreadable hold can say
   // which read failed and why. Returning null here would drop the reason (2026-12-11).
-  const fail = (r: { status: number | null; stderr: string }): never => {
-    throw new Error(r.stderr.trim() || (r.status !== null ? `HTTP ${r.status}` : 'gh api failed with no message'));
+  // A transport failure with no HTTP answer (the 30 s kill, a network timeout, a cut connection) is
+  // marked transient, so the gate may read it once more; an HTTP status or any other error is not (2026-12-18).
+  const fail = (r: { status: number | null; stderr: string; timedOut?: true }): never => {
+    const e = new Error(r.stderr.trim() || (r.status !== null ? `HTTP ${r.status}` : 'gh api failed with no message'));
+    if (r.status === null && (r.timedOut === true || FLOOR_READ_TRANSIENT.test(r.stderr))) markFloorReadTransient(e);
+    throw e;
   };
+  const t = (timeoutMs?: number) => (timeoutMs === undefined ? undefined : { timeoutMs });
   return {
-    async readRulesBranches() {
-      const r = await gh(['api', `repos/${repo}/rules/branches/main?per_page=100`, '--paginate', '--slurp']);
+    async readRulesBranches(timeoutMs?: number) {
+      const r = await gh(['api', `repos/${repo}/rules/branches/main?per_page=100`, '--paginate', '--slurp'], t(timeoutMs));
       if (!r.ok) return fail(r);
       const ps = pages<unknown>(r.stdout);
       if (!ps) throw new Error('unparseable response');
       return ps.flat();
     },
-    async readBranch() {
-      const r = await gh(['api', `repos/${repo}/branches/main`]);
+    async readBranch(timeoutMs?: number) {
+      const r = await gh(['api', `repos/${repo}/branches/main`], t(timeoutMs));
       if (!r.ok) return fail(r);
       const v = parse<unknown>(r.stdout);
       if (v === null) throw new Error('unparseable response');
       return v;
     },
-    async readRulesetBypass() {
-      const r = await gh(['api', `repos/${repo}/rulesets/${MAIN_PROTECTION_RULESET_ID}`]);
+    async readRulesetBypass(timeoutMs?: number) {
+      const r = await gh(['api', `repos/${repo}/rulesets/${MAIN_PROTECTION_RULESET_ID}`], t(timeoutMs));
       if (!r.ok) return fail(r);
       const v = parse<{ current_user_can_bypass?: string }>(r.stdout)?.current_user_can_bypass;
       if (typeof v !== 'string') throw new Error('response has no current_user_can_bypass value');
