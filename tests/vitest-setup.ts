@@ -33,16 +33,6 @@ setTmuxPrivateLaunchDirectOptInForTests(() => {
   return typeof testPath === 'string' && TMUX_DIRECT_ARGV_FAKES.has(path.relative(REPO_ROOT, testPath).split(path.sep).join('/'));
 });
 
-// git 2.56 runs auto-maintenance DETACHED after a commit: a background child keeps working in
-// .git/objects (holding objects/maintenance.lock) after `git commit` returns. A test that copies or
-// deletes a fixture repo right after its commit then races that child. branch-manager failed its first
-// pass on a Studio main check on 12 Dec 2026 with ENOENT on .git/objects inside fs.cpSync, right after
-// its beforeAll commit. Run that maintenance in the foreground for every git a test starts, so the
-// commit returns only when the repo is quiet. This is git's own switch for exactly this; it passes
-// SafeGitExecutor's env sanitizer (which drops GIT_CONFIG*, so a config setting cannot be used), and
-// git reads it whenever no maintenance.autoDetach / gc.autoDetach config is set.
-process.env.GIT_TEST_MAINT_AUTO_DETACH ||= 'false';
-
 // The legacy per-item attention routing mode stops working on its removal date (2027-03-01,
 // src/messaging/attentionRoutingMode.ts). Six test files exercise that legacy path on purpose; the
 // resolver's clock is pinned to a day well before the date so they do not turn red on a calendar
@@ -101,6 +91,57 @@ setMacDesktopHelperBudgetScale(10);
 // The test git identity is set again further down.
 for (const key of Object.keys(process.env)) {
   if (key.startsWith('GIT_')) delete process.env[key];
+}
+
+// Git auto-maintenance, off for every repo a test starts. After a commit, git 2.56 runs
+// auto-maintenance DETACHED: a background child keeps working in .git/objects (creating and deleting
+// objects/maintenance.lock) after `git commit` returns. A test that copies or deletes a repo right after
+// its commit then races that child: branch-manager's fs.cpSync failed with ENOENT on .git/objects on
+// 12, 17 and 19 Dec 2026, right after its beforeAll commit.
+//
+// Both settings are set HERE, after the GIT_* strip above, which deletes every GIT_* name. Until 19 Dec
+// the foreground switch sat above the strip (#4659 on 12 Dec; the strip is #4476 of 9 Dec), so it was
+// deleted before any test ran and never reached git.
+//
+// 1. GIT_TEST_MAINT_AUTO_DETACH=false is git's own switch to run that maintenance in the foreground, so
+//    the commit returns only when the repo is quiet. Homebrew git 2.56 reads it; Apple's git 2.50
+//    (/usr/bin/git) ignores it.
+// 2. So every new repo also gets maintenance.auto=false in its own config, which every git reads.
+//    SafeGitExecutor drops GIT_CONFIG* and nulls the global and system files, so the setting has to
+//    live in the repo: GIT_TEMPLATE_DIR points `git init` and `git clone` at this folder, which they
+//    copy into the new .git. It holds git's own default exclude and description and an empty hooks
+//    folder, so a new repo is the same as before apart from that setting and the sample hooks.
+//    SafeGitExecutor keeps GIT_TEMPLATE_DIR. Children inherit both.
+process.env.GIT_TEST_MAINT_AUTO_DETACH = 'false';
+// Guard: tests/unit/test-setup-git-template.test.ts.
+{
+  const gitTemplateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-vitest-git-template-'));
+  fs.mkdirSync(path.join(gitTemplateDir, 'hooks'));
+  fs.mkdirSync(path.join(gitTemplateDir, 'info'));
+  fs.writeFileSync(
+    path.join(gitTemplateDir, 'info', 'exclude'),
+    '# git ls-files --others --exclude-from=.git/info/exclude\n' +
+      "# Lines that start with '#' are comments.\n" +
+      '# For a project mostly in C, the following would be a good set of\n' +
+      '# exclude patterns (uncomment them if you want to use them):\n' +
+      '# *.[oa]\n' +
+      '# *~\n',
+  );
+  fs.writeFileSync(
+    path.join(gitTemplateDir, 'description'),
+    "Unnamed repository; edit this file 'description' to name the repository.\n",
+  );
+  fs.writeFileSync(path.join(gitTemplateDir, 'config'), '[maintenance]\n\tauto = false\n');
+  process.env.GIT_TEMPLATE_DIR = gitTemplateDir;
+  // Raw fs.rmSync: this process's own mkdtemp dir, and SafeFsExecutor must not load before a
+  // test's vi.mock (the same reason as the spawn-holders dir below).
+  process.once('exit', () => {
+    try {
+      fs.rmSync(gitTemplateDir, { recursive: true, force: true });
+    } catch {
+      // best-effort cleanup of a temp dir — never fail the run over it
+    }
+  });
 }
 
 // Strip INSTAR_* environment inherited from a LIVE agent session — the same

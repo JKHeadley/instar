@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "slug": "group-test-setup-git-template-maintenance-off",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T16:38:50.730Z",
+  "artifactPath": "upgrades/side-effects/group-test-setup-git-template-maintenance-off.md",
+  "artifactSha256": "7ecc95113e5bf8135f846bbd7958bf50d07f99704265105af9b6fe8f6578d350",
+  "coveredFiles": [
+    "tests/unit/test-setup-git-template.test.ts",
+    "tests/vitest-setup.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test repositories created with the default test template start with git's automatic maintenance turned off, and the setup's existing foreground-maintenance switch now comes after the step that clears inherited git settings, so it applies.",
+  "eli16Path": "upgrades/side-effects/test-setup-git-template-maintenance-off.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/test-setup-git-template-maintenance-off.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
