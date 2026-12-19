@@ -9,13 +9,14 @@ const FULL_RUN_BUDGET_MS = 65 * 60_000;
 export interface RoutineMainDispatchPolicy {
   groupPr: number | null;
   preferredPeerMachineId: string | null;
+  reserveOrdinaryForPreferredPeer?: boolean;
   allowPeerStackOnLocal: boolean;
   expectedReadyAt: number | null;
 }
 
 export function parseRoutineMainDispatchPolicy(raw: unknown): RoutineMainDispatchPolicy | null {
   if (!raw || typeof raw !== 'object') return null;
-  const value = raw as { enabled?: unknown; groupPr?: unknown; expectedReadyAt?: unknown; preferredPeerMachineId?: unknown; allowPeerStackOnLocal?: unknown };
+  const value = raw as { enabled?: unknown; groupPr?: unknown; expectedReadyAt?: unknown; preferredPeerMachineId?: unknown; reserveOrdinaryForPreferredPeer?: unknown; allowPeerStackOnLocal?: unknown };
   if (value.enabled !== true) return null;
   const groupPr = typeof value.groupPr === 'number' && Number.isSafeInteger(value.groupPr) && value.groupPr > 0
     ? value.groupPr : null;
@@ -23,7 +24,9 @@ export function parseRoutineMainDispatchPolicy(raw: unknown): RoutineMainDispatc
     && /^[a-zA-Z0-9_-]+$/.test(value.preferredPeerMachineId) ? value.preferredPeerMachineId : null;
   if (!groupPr && !preferredPeerMachineId) return null;
   const expectedReadyAt = typeof value.expectedReadyAt === 'string' ? Date.parse(value.expectedReadyAt) : NaN;
-  return { groupPr, preferredPeerMachineId, allowPeerStackOnLocal: !!preferredPeerMachineId && value.allowPeerStackOnLocal === true,
+  return { groupPr, preferredPeerMachineId,
+    ...(preferredPeerMachineId && value.reserveOrdinaryForPreferredPeer === true ? { reserveOrdinaryForPreferredPeer: true } : {}),
+    allowPeerStackOnLocal: !!preferredPeerMachineId && value.allowPeerStackOnLocal === true,
     expectedReadyAt: Number.isFinite(expectedReadyAt) ? expectedReadyAt : null };
 }
 

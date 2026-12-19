@@ -159,7 +159,7 @@ import {
   APPROVAL_NOT_CHORE_TRAP,
   APPROVAL_NOT_CHORE_TRAP_MARKER,
 } from '../scaffold/templates.js';
-import { generateClaudeMd, LOCAL_VERIFY_TRAIN_LINE, RETIRED_DOC_DELIVERY_ROWS, RETIRED_AGENT_PRINCIPLE_WORDING, PRIVATE_VIEWS_SENTENCE } from '../scaffold/templates.js';
+import { generateClaudeMd, LOCAL_VERIFY_RESERVATION_LINE, LOCAL_VERIFY_TRAIN_LINE, RETIRED_DOC_DELIVERY_ROWS, RETIRED_AGENT_PRINCIPLE_WORDING, PRIVATE_VIEWS_SENTENCE } from '../scaffold/templates.js';
 import {
   CLAUDE_MD_DIFFERING_LINES_REL,
   CLAUDE_MD_LEGACY_BACKUP_REL,
@@ -14641,6 +14641,11 @@ The server runs the full test suite on the exact code a pull request would merge
       content += '\n' + LOCAL_VERIFY_TRAIN_LINE + '\n';
       patched = true;
       result.upgraded.push('CLAUDE.md: added Local Verify train guidance');
+    }
+    if (content.includes('/local-verify') && !content.includes('- **Reserved verification.**')) {
+      content += '\n' + LOCAL_VERIFY_RESERVATION_LINE + '\n';
+      patched = true;
+      result.upgraded.push('CLAUDE.md: added Local Verify reservation guidance');
     }
     const updatedPeerCapacity = content.replace(
       /^(- (?:\*\*Peer verifiers \(a second machine\)\.\*\*|Local Verify peer verifiers:)[^\n]*?monitoring\.localVerify\.peers` \([^\n)]*?at most )2(\)[^\n]*)$/gm,
