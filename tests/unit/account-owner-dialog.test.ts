@@ -626,3 +626,106 @@ describe('account-owner dialog — the answer', () => {
     expect(keys).toEqual([]);
   });
 });
+
+/**
+ * Claude Code 2.1.347 (captured 19 Dec 2026 on a throwaway cross-login resume, login and name
+ * replaced): the login is followed by the account's display name. The patterns required the
+ * login to end the line, so both dialogs parsed as unrecognised and no key was sent.
+ */
+const NAME = '(Example Person)';
+const OWNER_DIALOG_CAPTURE_WITH_NAME = [
+  '  This session belongs to another account',
+  '  Started as    another account',
+  `  Logged in as  user@example.com ${NAME}`,
+  '  ❯ Exit Claude Code',
+  '    Change login',
+  `    Copy to user@example.com ${NAME} and continue`,
+  '  enter to confirm · esc to exit',
+].join('\n');
+const confirmWithName = (focused: 'none' | 'Go Back' | 'Continue', login = 'user@example.com') => [
+  `  Copy this session to ${login} ${NAME}?`,
+  '  Continuing this conversation in a new account shares its history, including the files that Claude read, with that account.',
+  focused === 'Continue' ? '  ❯ Continue' : '    Continue',
+  focused === 'Go Back' ? '  ❯ Go Back' : '    Go Back',
+  '  enter to confirm · esc to cancel',
+].join('\n');
+
+describe('account-owner dialog — the display name after the login (2.1.347)', () => {
+  it('parses the first dialog with the name: the login alone is read, the Copy row is found', () => {
+    expect(parseAccountOwnerDialog(OWNER_DIALOG_CAPTURE_WITH_NAME)).toEqual({
+      rows: ['Exit Claude Code', 'Change login', `Copy to user@example.com ${NAME} and continue`],
+      focusedIndex: 0, copyIndex: 2, login: 'user@example.com',
+    });
+  });
+
+  it('parses the confirmation with the name, focused on Go Back, and Continue by its label', () => {
+    expect(parseCopyConfirmDialog(confirmWithName('Go Back'))).toEqual({
+      login: 'user@example.com', rows: CONFIRM_ROWS, focusedIndex: 1, continueIndex: 0,
+    });
+  });
+
+  it('the bare-login shapes still parse (2.1.337 and the unnamed 2.1.347 capture)', () => {
+    expect(parseAccountOwnerDialog(OWNER_DIALOG_CAPTURE)?.login).toBe('user@example.com');
+    expect(parseAccountOwnerDialog(OWNER_DIALOG_CAPTURE_2_1_347)?.copyIndex).toBe(2);
+    expect(parseCopyConfirmDialog(COPY_CONFIRM_FOCUSED)?.login).toBe('user@example.com');
+  });
+
+  it('answers both named screens: Copy, then Up from Go Back to Continue, each verified', async () => {
+    const keys: string[] = [];
+    let text = OWNER_DIALOG_CAPTURE_WITH_NAME;
+    const setFocus = (row: number) => {
+      const lines = text.split('\n').map(l => l.replace('  ❯ ', '    '));
+      const rowLines = [3, 4, 5];
+      lines[rowLines[row]] = lines[rowLines[row]].replace(/^    /, '  ❯ ');
+      text = lines.join('\n');
+    };
+    let focused = 0;
+    const outcome = await answerAccountOwnerDialog({
+      capture: () => text,
+      sendKey: (key) => {
+        keys.push(key);
+        if (text.includes('belongs to another account')) {
+          if (key === 'Enter') { text = focused === 2 ? confirmWithName('Go Back') : 'EXITED'; return true; }
+          focused = key === 'Down' ? Math.min(2, focused + 1) : Math.max(0, focused - 1);
+          setFocus(focused);
+        } else if (key === 'Up') {
+          text = confirmWithName('Continue');
+        } else if (key === 'Enter') {
+          text = text.includes('❯ Continue') ? READY_CAPTURE : 'WENT BACK';
+        }
+        return true;
+      },
+      sleep: async () => {},
+    });
+    expect(outcome).toEqual({ kind: 'confirmed', moves: 2, confirmMoves: 1, login: 'user@example.com' });
+    expect(keys).toEqual(['Down', 'Down', 'Enter', 'Up', 'Enter']);
+    expect(text).toBe(READY_CAPTURE);
+  });
+
+  it('a Copy row naming another login (with a name) is still refused: no key', async () => {
+    const pane = OWNER_DIALOG_CAPTURE_WITH_NAME.replace(`Copy to user@example.com ${NAME}`, `Copy to other@example.com ${NAME}`);
+    expect(parseAccountOwnerDialog(pane)?.copyIndex).toBe(-1);
+    const keys: string[] = [];
+    const outcome = await answerAccountOwnerDialog({ capture: () => pane, sendKey: (k) => { keys.push(k); return true; }, sleep: async () => {} });
+    expect(outcome.kind).toBe('unrecognised');
+    expect(keys).toEqual([]);
+  });
+
+  it('a confirmation naming another login (with a name) gets no key after the Copy Enter', async () => {
+    const keys: string[] = [];
+    let text = OWNER_DIALOG_CAPTURE_WITH_NAME.replace('  ❯ Exit Claude Code', '    Exit Claude Code')
+      .replace(`    Copy to user@example.com ${NAME}`, `  ❯ Copy to user@example.com ${NAME}`);
+    const outcome = await answerAccountOwnerDialog({
+      capture: () => text,
+      sendKey: (k) => { keys.push(k); if (k === 'Enter') text = confirmWithName('Go Back', 'other@example.com'); return true; },
+      sleep: async () => {},
+    });
+    expect(outcome).toMatchObject({ kind: 'unverified', entersAttempted: 1, login: 'user@example.com' });
+    expect(keys).toEqual(['Enter']);
+  });
+
+  it('a name with parentheses inside, or text after the name, is not the recognised shape', () => {
+    expect(parseAccountOwnerDialog(OWNER_DIALOG_CAPTURE_WITH_NAME.replace(NAME, '(Example (Person))'))).toBeNull();
+    expect(parseAccountOwnerDialog(OWNER_DIALOG_CAPTURE_WITH_NAME.replace(`Logged in as  user@example.com ${NAME}`, `Logged in as  user@example.com ${NAME} extra`))).toBeNull();
+  });
+});

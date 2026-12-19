@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "slug": "group-account-owner-display-name",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T09:11:36.861Z",
+  "artifactPath": "upgrades/side-effects/group-account-owner-display-name.md",
+  "artifactSha256": "99280f56c29d2b2198f50d81e9a1a7c4941f09e47dbd4feee5e1d7d4a3c6b1bd",
+  "coveredFiles": [
+    "src/core/accountOwnerDialog.ts",
+    "tests/unit/account-owner-dialog.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A conversation moved to another Claude login now carries on when Claude Code 2.1.347 shows the account's name on its \"This session belongs to another account\" screen, instead of stopping there.",
+  "eli16Path": "docs/specs/account-owner-display-name.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/account-owner-display-name.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
