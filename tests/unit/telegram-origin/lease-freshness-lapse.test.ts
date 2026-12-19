@@ -3,7 +3,7 @@
 // lease is held again; nothing is sent while the lease is away.
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { generateKeyPairSync, randomUUID } from 'node:crypto';
-import { setTimeout as delay } from 'node:timers/promises';
+import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 import type { OriginSessionLifecycle } from '../../../src/messaging/telegram-origin/OriginSessionRegistry.js';
 import { TelegramOriginRuntime } from '../../../src/messaging/telegram-origin/TelegramOriginRuntime.js';
 import type { LeaseFreshness } from '../../../src/messaging/telegram-origin/OriginEgressCapacity.js';
@@ -12,10 +12,21 @@ import { compileOriginWorker, temporaryState, allowSlowOriginRecording, SLOW_DIS
 import { fixtureOriginContentDedup } from '../../helpers/originContentDedup.js';
 
 let worker: URL;
-const runtimes: TelegramOriginRuntime[] = [];
+const cleanup: Array<() => Promise<void>> = [];
 const privateKey = generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
-beforeAll(async () => { worker = await compileOriginWorker(); });
-afterEach(async () => { for (const runtime of runtimes.splice(0)) await runtime.close(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+beforeAll(async () => { worker = await compileOriginWorker('retry-clock'); });
+afterEach(async () => {
+  try {
+    const errors: unknown[] = [];
+    for (const close of cleanup.splice(0).reverse()) {
+      try { await close(); } catch (error) { errors.push(error); }
+    }
+    if (errors.length) throw new AggregateError(errors, 'Lease fixture cleanup failed');
+  } finally {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
 
 /** A fake lease: `held` is what the coordinator would answer; the reader reports the verdict from the same flag. */
 async function harness(input: { reader?: boolean; verdict?: LeaseFreshness['verdict']; schedule?: number[] } = {}) {
@@ -25,7 +36,11 @@ async function harness(input: { reader?: boolean; verdict?: LeaseFreshness['verd
   const delivered = vi.fn();
   const onSessionDeliveryHeld = vi.fn(async () => undefined);
   let lifecycle: OriginSessionLifecycle | undefined;
-  const runtime = await TelegramOriginRuntime.open({ storage: { stateDir, agentId: 'echo', requestTimeoutMs: SLOW_DISK_STORE_REQUEST_TIMEOUT_MS }, workerUrl: worker,
+  // Zero selects wall time in both real workers until a manual pass advances it.
+  const retryClock = new SharedArrayBuffer(BigInt64Array.BYTES_PER_ELEMENT);
+  const clock = new BigInt64Array(retryClock);
+  const storage = { stateDir, agentId: 'echo', requestTimeoutMs: SLOW_DISK_STORE_REQUEST_TIMEOUT_MS, retryClock };
+  const runtime = await TelegramOriginRuntime.open({ storage, workerUrl: worker,
     identity: { agentId: 'echo', agentName: 'Echo', originMachineId: 'studio', originMachineName: 'Studio' },
     signingKey: { privateKey, keyId: 'studio-1', keyEpoch: 1 }, bot: { token, accountId: '123', chatId: '-100123' },
     isSessionLive: () => true, attachSessionLifecycle: value => { lifecycle = value; },
@@ -41,7 +56,14 @@ async function harness(input: { reader?: boolean; verdict?: LeaseFreshness['verd
     sendHoldIncidents: { held: input => { held(input as never); }, delivered },
     leaseLapseRetryScheduleMs: input.schedule ?? [2_100, 400, 400, 400],
     onSessionDeliveryHeld });
-  runtimes.push(runtime);
+  const wallNow = Date.now;
+  let restoreClock: (() => void) | undefined;
+  cleanup.push(async () => {
+    Atomics.store(clock, 0, 0n);
+    restoreClock?.();
+    await runtime.close();
+    await SafeFsExecutor.safeRm(stateDir, { recursive: true, force: true, operation: 'test:lease-freshness-lapse:cleanup' });
+  });
   allowSlowOriginRecording(runtime.service);
   const sessionToken = await lifecycle!.issue({ sessionId: 'lease-session', harnessId: 'codex-cli', projectDir: process.cwd(), configuredModel: 'fixture-model' });
   runtime.attachSendPolicy({ review: async () => ({ ok: true as const }), authorizeDispatch: () => ({ ok: true }), ...fixtureOriginContentDedup(stateDir) });
@@ -54,7 +76,28 @@ async function harness(input: { reader?: boolean; verdict?: LeaseFreshness['verd
   const send = (text = 'The requested status.') => runtime.service.runWithSessionToken(sessionToken, () => telegramFetch(`https://api.telegram.org/bot${token}/sendMessage`, {
     method: 'POST', body: JSON.stringify({ chat_id: '-100123', message_thread_id: 42, text }), networkTimeoutMs: 15_000 }));
   const operationId = async () => (await runtime.store.listOrigins()).records[0].operation!.operationId;
-  return { runtime, lease, held, delivered, onSessionDeliveryHeld, network, send, token, operationId };
+  // Check the worker's durable gate, independently of the runtime's in-memory
+  // holds. Never rewrite a deadline or jump over an erroneously long retry.
+  const advanceToRetry = async (id: string, started: number, ended: number) => {
+    const row = (await runtime.store.getOperation(id))!;
+    const attempt = row.attempts.at(-1)!;
+    expect(attempt.reason).toBe('lease-freshness-lapsed');
+    const due = attempt.nextAttemptAt!;
+    expect(Number.isSafeInteger(due)).toBe(true);
+    expect(due).toBeGreaterThanOrEqual(started + 2_000);
+    expect(due).toBeLessThanOrEqual(ended + 2_000);
+    if (row.recovery) expect(row.recovery.nextAttemptAt).toBe(due);
+    if (!restoreClock) {
+      const spy = vi.spyOn(Date, 'now').mockImplementation(() => Number(Atomics.load(clock, 0)) || wallNow());
+      restoreClock = () => spy.mockRestore();
+    }
+    Atomics.store(clock, 0, BigInt(due - 1));
+    expect(await runtime.store.recoverableAdmissions()).toHaveLength(0);
+    Atomics.store(clock, 0, BigInt(due));
+    expect(await runtime.store.recoverableAdmissions()).toMatchObject([{ operationId: id }]);
+    expect(network).not.toHaveBeenCalled();
+  };
+  return { advanceToRetry, runtime, lease, held, delivered, onSessionDeliveryHeld, network, send, token, operationId };
 }
 
 describe('a send refused at the boundary for the lease', () => {
@@ -151,9 +194,11 @@ describe('a send refused at the boundary for the lease', () => {
   it('is skipped by the recovery pass while the lease is away, then sent once when it returns, with the count closed', async () => {
     const h = await harness({ schedule: [60_000, 60_000, 60_000, 60_000] }); // the timer stays out of this test
     h.lease.held = false;
+    const sendStarted = Date.now();
     await expect(h.send()).rejects.toMatchObject({ reason: 'lease-freshness-lapsed' });
+    const sendEnded = Date.now();
     const id = await h.operationId();
-    await delay(2_200); // the durable row is due
+    await h.advanceToRetry(id, sendStarted, sendEnded);
     expect(await h.runtime.recoverHeld()).toEqual({ processed: 0, recovered: 0 });
     expect(h.network).not.toHaveBeenCalled();
     expect((await h.runtime.store.getOperation(id))!.recovery ?? null).toBeNull(); // no reservation, no ladder step
@@ -194,21 +239,23 @@ describe('a send refused at the boundary for the lease', () => {
   it('moves the review-schedule row to the short next attempt when a replay is refused at the boundary', async () => {
     const h = await harness({ schedule: [60_000, 60_000, 60_000, 60_000] });
     h.lease.held = false;
+    const sendStarted = Date.now();
     await expect(h.send()).rejects.toMatchObject({ reason: 'lease-freshness-lapsed' });
+    const sendEnded = Date.now();
     const id = await h.operationId();
-    await delay(2_200);
+    await h.advanceToRetry(id, sendStarted, sendEnded);
     h.lease.held = true;
     h.lease.boundaryRefusals = 1; // the pass sees the lease held; the boundary read, one call later, sees it lapsed again
     const passStarted = Date.now();
     expect(await h.runtime.recoverHeld()).toMatchObject({ processed: 1, recovered: 0 });
-    const passEnded = Date.now(); // the refusal's 2 s step is taken inside the pass, which a loaded host stretches
+    const passEnded = Date.now(); // The runtime and both workers share this logical instant.
     expect(h.network).not.toHaveBeenCalled();
     const row = (await h.runtime.store.getOperation(id))!;
     expect(row.recovery).toMatchObject({ attempts: 1 });
     expect(row.recovery!.nextAttemptAt - passEnded).toBeLessThanOrEqual(2_500); // the 30 s rung was moved to the 2 s step
-    expect(row.recovery!.nextAttemptAt - passStarted).toBeLessThan(15_000); // a slow pass cannot hide the 30 s rung
+    expect(row.recovery!.nextAttemptAt - passStarted).toBeLessThan(15_000); // the long rung must still fail
     expect(row.attempts.filter(a => a.reason === 'lease-freshness-lapsed')).toHaveLength(2);
-    await delay(2_200);
+    await h.advanceToRetry(id, passStarted, passEnded);
     expect(await h.runtime.recoverHeld()).toMatchObject({ recovered: 1 });
     expect(h.network).toHaveBeenCalledOnce();
   }, 15_000);
