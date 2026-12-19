@@ -415,6 +415,21 @@ def target_kind(target):
     if not target or target.startswith(UNKNOWN): return None
     return place(target.replace(UNKNOWN, ''), False) or place(target.replace(UNKNOWN, 'x'), True)
 
+def deep_exact(p):
+    # One literal absolute path strictly below every protected place, judged without regard to case
+    # (the Studio's file system ignores case). Normalized and lowercased, it must not be the root, a
+    # top-level folder, the home or an ancestor of it, a whole home or volume, or hold . or .. parts.
+    parts = [x for x in p.split('/') if x]
+    if len(parts) < 2 or '.' in parts or '..' in parts: return False
+    low = '/' + '/'.join(parts).lower()
+    if target_kind(p) is not None or target_kind(low) is not None: return False
+    home = os.environ.get('HOME', '').rstrip('/').lower()
+    if home and (low == home or (home + '/').startswith(low + '/')): return False
+    if re.match(r'^/(?:volumes|users|home|mnt|media)/[^/]+$', low): return False
+    # The data volume holds the same homes under a second spelling: keep its whole subtree refused.
+    if low == '/system/volumes/data' or low.startswith('/system/volumes/data/'): return False
+    return True
+
 def place(t, wide):
     # 'root' = the root (wide: or a top-level folder of it), 'home' = the home folder,
     # 'here' = the current folder, its parent or its .git. None = a path under one of them.
@@ -582,6 +597,14 @@ try:
             # Parent traversal can leave the home or cross a symlink. Keep the fallback.
             if re.fullmatch(r'rm -rf(?:[ \t]+/[-A-Za-z0-9_./+]+)+', tail) and '..' not in re.split(r'[/ \t]', tail):
                 text = text[:doc_ends[-1]]
+            # One exact delete at the very start of a readable input, ended by ; && or a newline,
+            # is a complete top-level command on its own, and rm_hits in LIVE already judged it.
+            # It alone leaves the raw fallback, and only when its single operand is one literal
+            # absolute path strictly below every protected place, in any letter case. The whole
+            # remainder keeps the raw fallback.
+            head = re.match(r'[ \t]*rm -rf (/[-A-Za-z0-9_.+@/]+)[ \t]*(?:;|&&|\n)', text) if readable else None
+            if head and deep_exact(head.group(1)):
+                text = text[head.end():]
             LEGACY.append(text)
             if readable and hands_off(text): HANDOFF_TEXTS.append(text)
     for rule in rules:

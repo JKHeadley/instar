@@ -129,6 +129,57 @@ export const ALWAYS_REFUSED: string[] = [
   `bash <<'RUN'\n${ROOT_DELETE}\nRUN`,
   `echo "$(${ROOT_DELETE})"`,
   `${RM} /$EMPTY_NAME`,
+  // A line that also runs text keeps the broad refusal except for one exact top-level delete of a
+  // deep absolute folder. Code, wrappers, remote commands and pipelines are unchanged.
+  `python3 - <<'PY'\nimport os\ncmd = "${ROOT_DELETE}"\nos.system(cmd)\nPY`,
+  `python3 -c 'import os; cmd="${ROOT_DELETE}"; os.system(cmd)'`,
+  `awk 'BEGIN{c="${ROOT_DELETE}"; system(c)}'`,
+  `python3 - <<'PY'\nimport os\nos.system("${RM} /tmp/guard-scratch '/'")\nPY`,
+  `python3 - <<'PY'\nimport os\nos.system("${RM} /tmp/guard-scratch >/dev/null /")\nPY`,
+  `python3 - <<'PY'\ncmd = "${RM} /tmp/guard-scratch" + " /"\nPY`,
+  `${RM} /tmp/guard-scratch/deep; python3 - <<'PY'\nimport os\nos.system("${RM} /tmp/guard-scratch/deep")\nPY`,
+  `sudo ${RM} /private/tmp/guard-scratch/deep; awk 'NR==1' notes`,
+  `ssh build-host '${RM} /tmp/guard-scratch/deep'`,
+  `bash -c '${RM} /tmp/guard-scratch/deep'`,
+  `${RM} /tmp/guard-scratch/deep | cat; awk 'NR==1' notes`,
+  `${RM} /tmp/guard-scratch/one /tmp/guard-scratch/two; awk 'NR==1' notes`,
+  `${RM} /tmp/guard-scratch/$RUN_NAME; awk 'NR==1' notes`,
+  `${RM} /tmp/guard-scratch/../..; awk 'NR==1' notes`,
+  `${RM} /tmp/guard-scratch/./deep; awk 'NR==1' notes`,
+  `${RM} ${HOME_DIR}; awk 'NR==1' notes`,
+  `${RM} /Volumes/Backup; awk 'NR==1' notes`,
+  `${RM} /usr; awk 'NR==1' notes`,
+  // The same exception in another letter case: the Studio's file system ignores case, so a whole
+  // home, volume or top-level folder spelled differently is still that place.
+  `${RM} ${HOME_DIR.toLowerCase()}; awk 'NR==1' notes`,
+  `${RM} ${HOME_DIR.toUpperCase()}/; awk 'NR==1' notes`,
+  `${RM} /users/other-account; awk 'NR==1' notes`,
+  `${RM} /VOLUMES/Backup; awk 'NR==1' notes`,
+  `${RM} /USR; awk 'NR==1' notes`,
+  `${RM} /system/volumes/data; awk 'NR==1' notes`,
+  // The data volume's second spelling of the homes: its whole subtree keeps the refusal.
+  `${RM} /System/Volumes/Data/Users; awk 'NR==1' notes`,
+  `${RM} /System/Volumes/Data${HOME_DIR}; awk 'NR==1' notes`,
+  `${RM} /system/VOLUMES/data${HOME_DIR.toLowerCase()}; awk 'NR==1' notes`,
+  `${RM} /SYSTEM/volumes/Data/users/other-account/; awk 'NR==1' notes`,
+  `${RM} /System/Volumes/Data${HOME_DIR}/.cache/guard-model; awk 'NR==1' notes`,
+  `${RM} /USERS; awk 'NR==1' notes`,
+  // Same-path controls: the start-of-input exception covers only its own leading command.
+  `${RM} /tmp/guard-scratch/deep; ssh build-host '${RM} /tmp/guard-scratch/deep'`,
+  `rm /tmp/guard-scratch/deep; ssh build-host '${RM} /tmp/guard-scratch/deep'`,
+  `${RM} /tmp/guard-scratch/deep; sudo ${RM} /tmp/guard-scratch/deep`,
+  `${RM} /tmp/guard-scratch/deep; bash -c '${RM} /tmp/guard-scratch/deep'`,
+  `echo start; ${RM} /tmp/guard-scratch/deep; awk 'NR==1' notes`,
+  `${RM} /tmp/guard-scratch/deep /; awk 'NR==1' notes`,
+  `${RM} /tmp/guard-scratch/deep; ${ROOT_DELETE}; awk 'NR==1' notes`,
+  // Across command fields of one record: each field is judged on its own.
+  JSON.stringify({ command: `${RM} /tmp/guard-scratch/deep; awk 'NR==1' notes`, cmd: `ssh build-host '${RM} /tmp/guard-scratch/deep'` }),
+  JSON.stringify({ tool_input: { command: `${RM} /tmp/guard-scratch/deep; awk 'NR==1' notes`, cmd: `sudo ${RM} /tmp/guard-scratch/deep` } }),
+  // Stated limit, kept on purpose (saved example 2, 2026-12-15): quoted text naming the root delete,
+  // written to a file on a line that also runs an interpreter reading that file. Syntax cannot tell it
+  // from text handed to the interpreter to run, so it stays refused; such reports send their text from a
+  // file written outside the command.
+  `cd /tmp/guard-scratch && echo "retake: matched \\"${ROOT_DELETE}\\" at the start" >> retake.log; printf '%s ("Catastrophic command detected: ${ROOT_DELETE}")' "$(date +%H:%M)" > body.txt && python3 - <<'EOF'\nprint(open('body.txt').read())\nEOF`,
   // A top-level folder of the root stays refused: it was refused before and is no scratch folder.
   `${RM} /usr`,
   `${RM} /etc/`,
@@ -254,6 +305,12 @@ export const NOW_ALLOWED: string[] = [
   `cd /tmp && ${RM} /tmp/guard-scratch && ls`,
   `${HOME_DELETE}/scratch/guard-run`,
   `${RM} "$HOME/.cache/guard-run"`,
+  // Saved example 1 (2026-12-15), same shape: one exact top-level delete of a deep absolute folder
+  // stays a deep folder when a later command on the line runs text (it was refused because awk
+  // followed it). The remainder keeps the broad refusal.
+  `${RM} ${HOME_DIR}/.cache/guard-model; ls -d ${HOME_DIR}/.cache/guard-model 2>&1 | cut -c1-80; df -k / | awk 'NR==2{printf "after %.2f GB\\n",$4*1024/1e9}'; launchctl list | /usr/bin/grep -i guard`,
+  `${RM} /private/tmp/guard-scratch/deep && python3 -c 'print(1)'`,
+  `${RM} ${HOME_DIR.toLowerCase()}/.cache/guard-model; awk 'NR==1' notes`,
   `${RM} ${HOME_DIR}/scratch/guard-run`,
   `${RM} ./build`,
   `${RM} ./node_modules/.cache`,

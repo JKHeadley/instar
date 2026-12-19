@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "group-guard-delete-targets-in-handoff-text",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T03:06:03.320Z",
+  "artifactPath": "upgrades/side-effects/group-guard-delete-targets-in-handoff-text.md",
+  "artifactSha256": "afa19165a2b3001af04d16d31ec4ce77accec5570435095ef1c09cb5bea7d588",
+  "coveredFiles": [
+    "src/core/dangerousCommandAnchor.ts",
+    "src/templates/hooks/dangerous-command-guard.sh",
+    "tests/helpers/dangerousCommandGuardAnchorCases.ts",
+    "tests/integration/file-routes-never-served-walk.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A correction inside the existing dangerous-command guard: one exact delete of a single deep literal path leaves the raw fallback, while every protected target, home, volume and the rest of the line keep it; no new route, config, migration or authority, and one test fixture setup is corrected.",
+  "eli16Path": "upgrades/side-effects/guard-delete-targets-in-handoff-text.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/guard-delete-targets-in-handoff-text.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
