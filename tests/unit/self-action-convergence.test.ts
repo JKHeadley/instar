@@ -83,6 +83,17 @@ function driveController(
 }
 
 describe('self-action convergence ratchet — every registered controller SETTLES under sustained pressure', () => {
+  it('spends exactly ten fallback attempts and stays stopped across repeated reconstruction', () => {
+    const controller = SELF_ACTION_CONTROLLERS.find(c => c.id === 'local-verify-stack-fallback')!;
+    const fixture = makePressureFixture();
+    const sink = makeActionSink();
+    for (let i = 1; i <= 100; i++) {
+      controller.makeUnderPressure(fixture, sink).tick();
+      expect(sink.count).toBe(Math.min(10, i));
+      fixture.clock.advance(controller.tickMs);
+    }
+  });
+
   for (const controller of SELF_ACTION_CONTROLLERS) {
     describe(`controller: ${controller.id}`, () => {
       it('was genuinely pressured (considered > 0 — not inertly idle)', () => {

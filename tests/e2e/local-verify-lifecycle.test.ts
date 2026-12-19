@@ -102,6 +102,26 @@ describe('local-verify lifecycle (production wiring)', () => {
     expect(fs.existsSync(DIST_ENTRY)).toBe(true);
   });
 
+  it('restores a stopped fallback on production boot without requesting another check', async () => {
+    const { home, stateDir } = sourceCheckout();
+    const svc = buildLocalVerifyService({
+      config: { enabled: true, operatorGhLogin: 'JKHeadley' }, expectedGhLogin: 'EchoOfDawn',
+      repo: 'JKHeadley/instar', repoPath: home, stateDir, agentHome: home, machineId: 'm_e2e', mainEntry: DIST_ENTRY,
+    }).service!;
+    fs.mkdirSync(path.dirname(svc.stackIntentsPath), { recursive: true });
+    fs.writeFileSync(svc.stackIntentsPath, JSON.stringify({
+      v: 3, intents: [], dependencies: [], unknownParents: [],
+      owed: [{ pr: 7, headSha: 'a'.repeat(40), reason: 'parent-failed', since: Date.now(), tries: 10 }],
+    }));
+    const ask = vi.spyOn(svc, 'request').mockResolvedValue({ ok: false, code: 'pr-unreadable' });
+    try {
+      await svc.boot();
+      const response = await request(serve(ctx(stateDir, svc))).get('/local-verify').expect(200);
+      expect(response.body.stacked.fallbackOwed[0]).toMatchObject({ pr: 7, tries: 10, stopped: true });
+      expect(ask).not.toHaveBeenCalled();
+    } finally { svc.shutdown(); }
+  });
+
   it('enabled on a source checkout: built, booted, and alive over HTTP (200)', async () => {
     const { home, stateDir } = sourceCheckout();
     const built = buildLocalVerifyService({

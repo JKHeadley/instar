@@ -742,7 +742,7 @@ type StalePreviewOutcome =
  */
 interface StackIntent { retirementReason?: 'parent-failed' | 'parent-attempt-mismatch' | 'train-lease-changed'; parentAttemptId?: string; train?: TrainPlan; pr: number; headSha: string; basePr: number; baseHeadSha: string; observedMainSha: string; at: number; baseGreen?: StackBaseGreen }
 /** Stacked start: an ordinary verify still owed to a dependent whose stack ended. Durable (stacked-intents.json `owed`) and retried until it is accepted or the PR can no longer be verified. */
-interface StackFallbackOwed { queueAge?: StackQueueAge; pr: number; headSha: string; reason: string; since: number; tries: number; nextAt: number; busy?: boolean }
+interface StackFallbackOwed { queueAge?: StackQueueAge; pr: number; headSha: string; reason: string; since: number; tries: number; nextAt: number; busy?: boolean; settlementPending?: boolean }
 /** Answers that end an owed fallback without a queue entry: nothing a retry could change (a hold notes the request for its release; a new push is requested by the watcher). */
 const STACK_FALLBACK_FINAL: ReadonlySet<string> = new Set(['pr-closed', 'untrusted-head', 'held', 'merge-conflict', 'invalid-pr', 'peer-only']);
 
@@ -820,11 +820,27 @@ export const STACKED_START_LIMITS = Object.freeze({
   /** An owed fallback (the ordinary verify after a stack ended) that was refused is asked again after this long, doubling up to fallbackRetryMaxMs. */
   fallbackRetryMs: 30_000,
   fallbackRetryMaxMs: 10 * 60_000,
-  /** One audit line when an owed fallback has been refused this many times (it keeps being retried). */
+  /** Stop automatic requests at this bound and leave the row visible for manual recovery. */
   fallbackStuckTries: 10,
   /** At most this many owed fallbacks are kept (one per PR; the oldest is dropped with an audit line). */
   maxFallbackOwed: 50,
 });
+
+export function canPlanFollowingEntry(previous: string | undefined, attempt: string): boolean {
+  return previous !== attempt;
+}
+
+export function matchesMainRetry(headSha: string, pendingHead: string, confirming: boolean): boolean {
+  return !confirming || pendingHead === headSha;
+}
+
+export function mayMarkSlotForObservation(live: { observationOnly?: boolean } | null | undefined): boolean {
+  return !!live && !live.observationOnly;
+}
+
+export function nextStackFallbackAttempt(tries: number): number | null {
+  return Number.isSafeInteger(tries) && tries >= 0 && tries < STACKED_START_LIMITS.fallbackStuckTries ? tries + 1 : null;
+}
 
 interface CurrentMainBaseProof {
   expectedBaseSha: string;
@@ -1517,6 +1533,7 @@ export class LocalVerifyService {
   /** Stacked start: green dependent records held out of complete() until proven (durable: stacked-provisional.json). */
   private readonly stackProvisional = new Map<string, StackProvisional>();
   /** Stacked start: ordinary verifies owed to dependents whose stack ended, by PR (durable; retried by the tick). */
+  private readonly stackStopSignals = new Map<string, StackFallbackOwed>();
   private readonly stackFallbackOwed = new Map<number, StackFallbackOwed>();
   /** The live kill switch (`monitoring.localVerify.mergeLine`); absent ⇒ on. */
   private mergeLineEnabled: (() => boolean) | null = null;
@@ -3813,9 +3830,10 @@ export class LocalVerifyService {
   }
 
   /** Persist before a hard signal so a crash cannot authorize a second one. */
+  /* @self-action-controller: local-verify-peer-slot-recovery */
   private markObservationOnly(rec: InFlightIntent): boolean {
     const live = this.sameSlotIntent(rec);
-    if (!live || live.observationOnly) return false;
+    if (!live || !mayMarkSlotForObservation(live)) return false;
     try {
       this.writeInFlight({ ...live, observationOnly: true });
       return true;
@@ -4130,6 +4148,16 @@ export class LocalVerifyService {
      */
     failureRerun?: { headSha: string; failureRef: string; lease: { epoch: number | null; holder: string | null }; spend: (failure: LocalVerifyRecord) => FailureRerunRecord | null };
   } = {}): Promise<RequestResult> {
+    const owed = opts.admission === true ? this.stackFallbackOwed.get(pr) : undefined;
+    const result = await this.requestOnce(pr, opts);
+    if (owed && !owed.busy && owed.tries >= STACKED_START_LIMITS.fallbackStuckTries
+      && this.stackFallbackOwed.get(pr) === owed && (result.ok || STACK_FALLBACK_FINAL.has(result.code))) {
+      this.finishStackFallback(owed);
+    }
+    return result;
+  }
+
+  private async requestOnce(pr: number, opts: NonNullable<Parameters<LocalVerifyService['request']>[1]>): Promise<RequestResult> {
     const explicit = opts.explicit ?? true;
     if (!isValidPr(pr)) return { ok: false, code: 'invalid-pr' };
     if (this.cfg.peerOnly) return { ok: false, code: 'peer-only' };
@@ -5807,6 +5835,7 @@ export class LocalVerifyService {
       : await this.ancestry(parent, child) === false;
   }
 
+  /* @self-action-controller: local-verify-train-dispatch */
   private planFollowingEntry(): void {
     const option = this.trainSetting();
     const predict = this.seams.predictTrain;
@@ -5823,7 +5852,7 @@ export class LocalVerifyService {
     const b = this.orderQueue(this.queue, now).find(e => ordinaryTrainEntry(e) && e.pr !== a.pr
       && e !== this.starting && e !== this.dispatching && e.headSha !== a.headSha && !this.operatorHeld(e.pr)
       && !this.stackDependencyBlocks(e.pr, e.headSha) && !this.stackDependencies.pins.has(e.pr) && !this.stackFallbackOwed.has(e.pr)
-      && !(e.notBefore && e.notBefore > now) && this.trainTried.get(e) !== attempt
+      && !(e.notBefore && e.notBefore > now) && canPlanFollowingEntry(this.trainTried.get(e), attempt)
       && !this.preflightReplays?.get(replayKey({ repo: this.cfg.repo, ...e, policyHash: this.policyHash })));
     if (!b) return;
     const snapshot: TrainSnapshot = { mainSha: a.baseSha, leaseEpoch: lease.epoch, leaseHolder: lease.holder,
@@ -9139,7 +9168,7 @@ export class LocalVerifyService {
   /**
    * End the stack (discarding any provisional green) and request an ordinary verify of the dependent.
    * The request is OWED, durably, until it is answered: a refusal that a later try can change (one
-   * failed GitHub read, a full queue) is retried by the tick, so the PR always ends stacked or queued.
+   * failed GitHub read, a full queue) is retried by the tick, up to ten total attempts. Further recovery needs a direct request.
    */
   private stackFallback(pr: number, headSha: string, reason: string): void {
     this.oweStackFallback(pr, headSha, reason);
@@ -9154,6 +9183,11 @@ export class LocalVerifyService {
     const previous = this.stackFallbackOwed.get(pr);
     const queueAge = (pin?.headSha === headSha ? pin.queueAge : undefined)
       ?? (previous?.headSha === headSha ? previous.queueAge : undefined);
+    if (previous && previous.headSha === headSha) {
+      // Repeated retirement or boot recovery cannot grant another budget for this debt.
+      this.dropStackIntent(key, reason);
+      return;
+    }
     this.stackFallbackOwed.delete(pr); // one row per PR; the newest goes last
     this.stackFallbackOwed.set(pr, { pr, headSha, queueAge, reason: reason.slice(0, 120), since: this.now(), tries: 0, nextAt: 0 });
     while (this.stackFallbackOwed.size > STACKED_START_LIMITS.maxFallbackOwed) {
@@ -9170,27 +9204,70 @@ export class LocalVerifyService {
   /**
    * Ask for the owed ordinary verify once. Any accepted answer (queued, already queued, running,
    * recorded, held as a new stack) or a final refusal (STACK_FALLBACK_FINAL) settles it; anything
-   * else keeps it owed with a doubling wait. null = nothing was asked (none owed, one in flight, stopping).
+   * else keeps it owed with a doubling wait up to the attempt cap. null = nothing was asked (none owed, one in flight, stopping).
    */
+  /* @self-action-controller: local-verify-stack-fallback */
   private async settleStackFallback(pr: number, admittedHead?: string): Promise<RequestResult | null> {
     const o = this.stackFallbackOwed.get(pr);
-    if (!o || o.busy || this.stopped) return null;
+    if (!o || o.busy || o.settlementPending || this.stopped) return null;
+    const attempt = nextStackFallbackAttempt(o.tries);
+    if (attempt === null) return null;
+    // Reserve durably before I/O. Even an interrupted request consumes its slot.
+    o.tries = attempt;
+    if (!this.persistStackIntents()) {
+      o.tries--;
+      o.nextAt = this.now() + STACKED_START_LIMITS.fallbackRetryMaxMs;
+      return null;
+    }
     o.busy = true;
     const r = await this.request(pr, { explicit: true, ...(admittedHead ? { admission: admittedHead } : {}) }).catch(() => null); // @silent-fallback-ok: audited below as request-error; the row stays owed and the tick retries.
     o.busy = false;
-    this.audit({ event: 'stacked-start-fallback-requested', pr, headSha: o.headSha, result: r ? (r.ok ? r.status : r.code) : 'request-error', tries: o.tries + 1 });
+    this.audit({ event: 'stacked-start-fallback-requested', pr, headSha: o.headSha, result: r ? (r.ok ? r.status : r.code) : 'request-error', tries: o.tries });
     if (this.stackFallbackOwed.get(pr) !== o) return r; // replaced by a newer row, or the PR was stacked again
     if (r && (r.ok || STACK_FALLBACK_FINAL.has(r.code))) {
-      this.stackFallbackOwed.delete(pr);
-      this.persistStackIntents();
+      this.finishStackFallback(o);
       return r;
     }
-    o.tries++;
     o.nextAt = this.now() + Math.min(STACKED_START_LIMITS.fallbackRetryMs * 2 ** Math.min(o.tries - 1, 10), STACKED_START_LIMITS.fallbackRetryMaxMs);
     if (o.tries === STACKED_START_LIMITS.fallbackStuckTries) {
+      o.nextAt = 0;
+      this.signalStackStop(o);
       this.audit({ event: 'stacked-start-fallback-stuck', pr, headSha: o.headSha, reason: o.reason, tries: o.tries, since: new Date(o.since).toISOString() });
     }
     return r;
+  }
+
+  private finishStackFallback(o: StackFallbackOwed): void {
+    // Keep the debt visible until the next successful snapshot. Never dispatch it again
+    // just to retry a failed disk write. Any later intent save can finish the removal.
+    o.settlementPending = true;
+    o.nextAt = 0;
+    if (!this.persistStackIntents()) {
+      this.audit({ event: 'stacked-start-settlement-unwritten', pr: o.pr, headSha: o.headSha, tries: o.tries });
+      this.signalStackStop(o);
+    }
+  }
+
+  private signalStackStop(o: StackFallbackOwed): void {
+    const key = 'local-verify:stack-fallback-stopped:' + o.pr + ':' + o.headSha;
+    this.stackStopSignals.set(key, o);
+    this.signal(key, {
+      pr: o.pr, headSha: o.headSha, tries: o.tries,
+      note: o.settlementPending
+        ? 'The request settled but the verifier could not save the result for pull request #' + o.pr + '.'
+        : 'Automatic verification reserved ten attempts for pull request #' + o.pr + '. Check the last result before retrying.',
+      lift: 'Check disk access and the current queue and result. If still needed, submit a plain verification request.',
+    });
+  }
+
+  private clearRemovedStackStops(): void {
+    for (const [key, prior] of this.stackStopSignals) {
+      if (this.stackFallbackOwed.get(prior.pr) === prior) continue;
+      try {
+        this.seams.clearSignal?.(key, 'This fallback is no longer owed.');
+        this.stackStopSignals.delete(key);
+      } catch (error) { this.audit({ event: 'stacked-start-clear-failed', pr: prior.pr, detail: String(error) }); }
+    }
   }
 
   private persistStackIntents(): boolean {
@@ -9198,9 +9275,11 @@ export class LocalVerifyService {
     try {
       fs.mkdirSync(this.lvStateDir, { recursive: true });
       const tmp = this.stackIntentsPath + '.tmp';
-      const owed = [...this.stackFallbackOwed.values()].map((o) => ({ pr: o.pr, headSha: o.headSha, reason: o.reason, since: o.since, queueAge: o.queueAge }));
+      const owed = [...this.stackFallbackOwed.values()].filter(o => !o.settlementPending).map((o) => ({ pr: o.pr, headSha: o.headSha, reason: o.reason, since: o.since, tries: o.tries, queueAge: o.queueAge }));
       fs.writeFileSync(tmp, JSON.stringify({ v: 3, intents: [...this.stackIntents.values()], owed, dependencies: [...this.stackDependencies.pins.values()], unknownParents: [...this.stackDependencies.unknownParents] }), { mode: 0o600 }); /* state-registry: local-verify-queue */
       fs.renameSync(tmp, this.stackIntentsPath);
+      for (const [pr, o] of this.stackFallbackOwed) if (o.settlementPending) this.stackFallbackOwed.delete(pr);
+      this.clearRemovedStackStops();
       return true;
     } catch (e) { // @silent-fallback-ok: audited; the caller refuses the stack (stack-state-unwritable).
       this.audit({ event: 'stacked-start-persist-failed', file: 'intents', detail: e instanceof Error ? e.message : String(e) });
@@ -9287,12 +9366,13 @@ export class LocalVerifyService {
       // Ordinary verifies still owed from before the restart (a file written before this field has none).
       for (const w of (Array.isArray(o.owed) ? o.owed : []) as Array<Partial<StackFallbackOwed>>) {
         if (!w || !isValidPr(w.pr) || !isValidSha(w.headSha) || typeof w.reason !== 'string' || typeof w.since !== 'number'
+          || (w.tries !== undefined && (!Number.isInteger(w.tries) || w.tries < 0 || w.tries > STACKED_START_LIMITS.fallbackStuckTries))
           || this.stackFallbackOwed.has(w.pr)) throw new Error('invalid fallback row');
         if (o.v === 2 && !this.stackDependencies.pins.has(w.pr)) {
           this.stackDependencies.unknownParents.add(w.pr);
         }
         if (this.stackFallbackOwed.size >= STACKED_START_LIMITS.maxFallbackOwed) throw new Error('too many fallback rows');
-        this.stackFallbackOwed.set(w.pr, { pr: w.pr, headSha: w.headSha, queueAge: w.queueAge ? stackQueueAge(w.queueAge) : undefined, reason: w.reason.slice(0, 120), since: w.since, tries: 0, nextAt: 0 });
+        this.stackFallbackOwed.set(w.pr, { pr: w.pr, headSha: w.headSha, queueAge: w.queueAge ? stackQueueAge(w.queueAge) : undefined, reason: w.reason.slice(0, 120), since: w.since, tries: w.tries ?? 0, nextAt: 0 });
       }
       for (const i of o.intents as Array<Partial<StackIntent>>) {
         if (!i || !isValidPr(i.pr) || !isValidPr(i.basePr) || i.pr === i.basePr || !isValidSha(i.headSha) || !isValidSha(i.baseHeadSha)
@@ -9385,6 +9465,10 @@ export class LocalVerifyService {
     // Ordinary verifies owed from before the restart are asked for now (a row just added above is already in flight).
     for (const o of [...this.stackFallbackOwed.values()]) {
       if (o.busy) continue;
+      if (o.tries >= STACKED_START_LIMITS.fallbackStuckTries) {
+        this.signalStackStop(o); // restore the same attention key even if the last attempt was interrupted
+        continue;
+      }
       this.audit({ event: 'stacked-start-fallback-owed-restored', pr: o.pr, headSha: o.headSha, reason: o.reason });
       void this.settleStackFallback(o.pr);
     }
@@ -9688,9 +9772,9 @@ export class LocalVerifyService {
   }
 
   /** Ordinary verifies owed to dependents whose stack ended and whose request has not been accepted yet (GET /local-verify `stacked.fallbackOwed`). */
-  stackedFallbacksOwed(): Array<{ pr: number; headSha: string; reason: string; since: string; tries: number; nextTryAt: string | null }> {
+  stackedFallbacksOwed(): Array<{ pr: number; headSha: string; reason: string; since: string; tries: number; stopped: boolean; settlementPending: boolean; nextTryAt: string | null }> {
     return [...this.stackFallbackOwed.values()].map((o) => ({ pr: o.pr, headSha: o.headSha, reason: o.reason, since: new Date(o.since).toISOString(),
-      tries: o.tries, nextTryAt: o.nextAt > 0 ? new Date(o.nextAt).toISOString() : null }));
+      tries: o.tries, settlementPending: !!o.settlementPending, stopped: !!o.settlementPending || (!o.busy && o.tries >= STACKED_START_LIMITS.fallbackStuckTries), nextTryAt: o.nextAt > 0 ? new Date(o.nextAt).toISOString() : null }));
   }
 
   /** Open stacks for the read surface (GET /local-verify `stacked.open`). */
@@ -10908,10 +10992,11 @@ export class LocalVerifyService {
     return (await this.seams.compareMainHeads?.(previous, head).catch(() => null)) === true;
   }
 
+  /* @self-action-controller: local-verify-pinned-confirmation */
   private retryMainError(entry: QueueEntry): void {
     const head = entry.headSha;
     const confirming = head === this.mainConfirmationHead();
-    const mainPending = this.queue.some((e) => e.kind === 'main' && (!confirming || e.headSha === head));
+    const mainPending = this.queue.some((e) => e.kind === 'main' && matchesMainRetry(head, e.headSha, confirming));
     const d = decideMainErrorRetry({ priorRetries: this.mainErrorRetries.get(head) ?? 0, mainPending, now: this.now() });
     const n = d.retries;
     this.mainErrorRetries.set(head, n);

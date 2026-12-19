@@ -103,6 +103,24 @@ function app(ctx: RouteContext): express.Express {
 }
 
 describe('local-verify routes (integration)', () => {
+  it('shows the exhausted fallback and clears it after an accepted plain request', async () => {
+    const { svc, stateDir } = setup({ 7: view() });
+    const server = app(baseCtx(stateDir, { localVerify: svc }));
+    fs.mkdirSync(path.dirname(svc.stackIntentsPath), { recursive: true });
+    fs.writeFileSync(svc.stackIntentsPath, JSON.stringify({
+      v: 3, intents: [], dependencies: [], unknownParents: [],
+      owed: [{ pr: 7, headSha: 'a'.repeat(40), reason: 'parent-failed', since: Date.now(), tries: 10 }],
+    }));
+    try {
+      await svc.boot();
+      expect((await request(server).get('/local-verify')).body.stacked.fallbackOwed[0])
+        .toMatchObject({ pr: 7, stopped: true, tries: 10, nextTryAt: null });
+      await request(server).post('/local-verify').send({ pr: 7 }).expect(202);
+      expect((await request(server).get('/local-verify')).body.stacked.fallbackOwed).toEqual([]);
+      expect(JSON.parse(fs.readFileSync(svc.stackIntentsPath, 'utf8')).owed).toEqual([]);
+    } finally { svc.shutdown(); }
+  });
+
   it('reports split mode without reserving, signing or launching anything', async () => {
     const { svc, stateDir, children } = setup({});
     const server = app(baseCtx(stateDir, { localVerify: svc }));
