@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "group-usage-ledger-async-scan-first-replay-wait",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T11:49:53.234Z",
+  "artifactPath": "upgrades/side-effects/group-usage-ledger-async-scan-first-replay-wait.md",
+  "artifactSha256": "2abba83c0b24ad490617bd55b9fa4c19cc684cc4384568b5c7d14503b5313810",
+  "coveredFiles": [
+    "tests/unit/UsageLedger.asyncScan.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The usage-ledger snapshot-replay test waits, up to 10 scan ticks, for the target file's first replayed row instead of assuming the first 250 ms tick reaches it; the exact first-row check and every later check are unchanged.",
+  "eli16Path": "upgrades/side-effects/usage-ledger-async-scan-first-replay-wait.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/usage-ledger-async-scan-first-replay-wait.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
