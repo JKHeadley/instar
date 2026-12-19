@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "group-console-lifecycle-timeouts",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T11:52:30.463Z",
+  "artifactPath": "upgrades/side-effects/group-console-lifecycle-timeouts.md",
+  "artifactSha256": "0b3e857094d1969e78f51a975647fec338fdedd9de3dff8c74900a3ac0e4f84f",
+  "coveredFiles": [
+    "tests/unit/console-lifecycle.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Console navigation tests now advance short waits on a test clock while still checking for duplicate refresh timers.",
+  "eli16Path": "upgrades/side-effects/console-lifecycle-timeouts.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/console-lifecycle-timeouts.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
