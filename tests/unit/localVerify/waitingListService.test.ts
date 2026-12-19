@@ -65,6 +65,7 @@ function setup(opts: { views: Record<number, PrView>; stateDir?: string; startAt
   let t = opts.startAt ?? Date.parse('2026-11-07T12:00:00.000Z');
   const seams: LocalVerifyServiceSeams = {
     prView: async (pr) => opts.views[pr] ?? null,
+    baseHead: async (branch) => Object.values(opts.views).find((v) => v.baseRefName === branch)?.baseRefOid ?? null,
     isPrOpen: async (pr) => open[pr] ?? true,
     spawnRun: (a) => {
       let resolve!: (x: { status: number | null; signal: string | null }) => void;

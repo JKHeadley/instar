@@ -24,8 +24,8 @@
  *   POST /local-verify/peer-run     a coordinator hands this machine one PR verify (Part D of
  *                                   docs/specs/local-verify-capacity.md); refused on the lease holder
  *   GET  /local-verify/peer-status  this machine's peer slot (served on a non-holder)
- *   GET  /local-verify/peer-result  ?attemptId=  unknown | running | done + record
- *   POST /local-verify/peer-cancel  { attemptId }: tombstone it, cancel it if running
+ *   GET  /local-verify/peer-result  ?attemptId=...&slotId=...  unknown | running | done + record
+ *   POST /local-verify/peer-cancel  { attemptId, slotId? }: tombstone it, cancel it if running
  *   POST /local-verify/queue/hold     { pr, by, reason, until?, blockMerge? }  hold a change out of the queue
  *   POST /local-verify/queue/release  { pr, by }                               end a hold (and remove the
  *                                                                              [HOLD] marker that hold added)
@@ -130,6 +130,7 @@ export function statusForResult(r: RequestResult): number {
     case 'stack-base-moved':
     case 'stack-dependent-active':
     case 'stack-base-behind-main':
+    case 'stack-dependency-held':
     case 'stack-dependent-not-on-base': return 409;
     case 'stack-state-unwritable': return 503;
     default: return 500;
@@ -285,7 +286,7 @@ export function registerLocalVerifyRoutes(router: Router, deps: LocalVerifyRoute
       res.status(400).json({ error: 'body must be exactly {"pr": <positive integer>} or {"pr": <positive integer>, "stackOnPr": <a different positive integer>}' });
       return;
     }
-    const r = body.stackOnPr === undefined ? await svc.request(body.pr, { explicit: true }) : await svc.requestStacked(body.pr, body.stackOnPr);
+    const r = body.stackOnPr === undefined ? await svc.request(body.pr, { explicit: true, admission: true }) : await svc.requestStacked(body.pr, body.stackOnPr);
     res.status(statusForResult(r)).json(r);
   });
 
@@ -542,19 +543,23 @@ export function registerLocalVerifyRoutes(router: Router, deps: LocalVerifyRoute
   router.get('/local-verify/peer-result', (req: Request, res: Response) => {
     const svc = peerGate(res);
     if (!svc) return;
-    const id = String(req.query.attemptId ?? '');
-    if (!ATTEMPT_ID_RE.test(id)) {
+    const { attemptId: id, slotId } = req.query;
+    if (typeof id !== 'string' || !ATTEMPT_ID_RE.test(id)) {
       res.status(400).json({ error: 'need attemptId (32 lowercase hex)' });
       return;
     }
-    res.json(svc.peerResult(id));
+    if (slotId !== undefined && slotId !== '0' && slotId !== '1') {
+      res.status(400).json({ error: 'slotId must be 0 or 1' });
+      return;
+    }
+    res.json(svc.peerResult(id, slotId === '0' ? 0 : slotId === '1' ? 1 : undefined));
   });
 
   router.post('/local-verify/peer-trial-lease', (req: Request, res: Response) => {
     const svc = peerGate(res);
     if (!svc) return;
     const b = req.body;
-    if (!b || !ATTEMPT_ID_RE.test(b.attemptId) || typeof b.coordinatorMachineId !== 'string'
+    if (!b || b.slotId !== undefined || !ATTEMPT_ID_RE.test(b.attemptId) || typeof b.coordinatorMachineId !== 'string'
       || !Number.isSafeInteger(b.leaseEpoch) || (b.nonce !== undefined && !ATTEMPT_ID_RE.test(b.nonce))) {
       res.status(400).json({ reason: 'invalid-request' }); return;
     }
@@ -615,7 +620,12 @@ export function registerLocalVerifyRoutes(router: Router, deps: LocalVerifyRoute
       res.status(400).json({ error: 'body must be {"attemptId": <32 lowercase hex>}' });
       return;
     }
-    res.json(svc.peerCancel(id));
+    const slotId: unknown = req.body.slotId;
+    if (slotId !== undefined && slotId !== 0 && slotId !== 1) {
+      res.status(400).json({ error: 'slotId must be 0 or 1' });
+      return;
+    }
+    res.json(svc.peerCancel(id, slotId));
   });
 
   // ---- borrowed helpers, run-machine side (docs/specs/local-verify-borrowed-slices-count.md, F). ----

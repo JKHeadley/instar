@@ -320,7 +320,7 @@ export function decideMainEnqueue(i: {
   return { action: 'push' };
 }
 
-/** A `main` verify ended in `error`: re-queue with backoff, at most `errorRetries` times per head, never beside a pending one. */
+/** A `main` verify ended in `error`: re-queue with backoff, at most `errorRetries` times per head, unless another check already covers that obligation. */
 export function decideMainErrorRetry(
   i: { priorRetries: number; mainPending: boolean; now: number },
   limits: { errorRetries: number; errorBackoffMs: number } = MAIN_VERIFY_LIMITS,
@@ -485,7 +485,7 @@ export class MainHealth {
     }
     // The re-run failed too (or a further head failed while already red).
     this.set({ ...this.snap, state: 'main-red', redHead: head, reason: 'rerun-failed' });
-    this.raise('local-verify:main-red', { redHead: head, rollback: "monitoring.greenPrAutoMerge.floor: 'actions' if the red is environmental", ...(detail ? { runDetail: detail } : {}) });
+    this.raise('local-verify:main-red', { redHead: head, lastGreenHead: this.snap.lastGreenHead ?? 'unknown', rollback: "monitoring.greenPrAutoMerge.floor: 'actions' if the red is environmental", ...(detail ? { runDetail: detail } : {}) });
     return 'none';
   }
 

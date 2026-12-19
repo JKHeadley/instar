@@ -1,0 +1,296 @@
+{
+  "ts": "2026-12-19T11:06:06.195Z",
+  "slug": "group-local-verify-ordered-checks",
+  "headCommit": "8d3db2375cfd6186f9456d7e9c3d8b745f4e27f3",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 25,
+  "loc": 3367,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/PlannedRestartVerifyGuard.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/hostTestRunnerSemaphore.ts",
+      "src/data/feature-ladders.json",
+      "src/data/state-coherence-registry.json",
+      "src/lifeline/ServerSupervisor.ts",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/localVerifyRoutes.ts",
+      "src/localVerify/localVerifyWiring.ts",
+      "src/localVerify/mainHealth.ts",
+      "src/localVerify/mainRedNotice.ts",
+      "src/localVerify/orchestrator.ts",
+      "src/localVerify/orchestratorSeams.ts",
+      "src/localVerify/peer.ts",
+      "src/localVerify/peerResultSignature.ts",
+      "src/localVerify/peerSlots.ts",
+      "src/localVerify/serviceSeams.ts",
+      "src/localVerify/stackDependency.ts",
+      "src/localVerify/stalePreviewProof.ts",
+      "src/localVerify/trainDispatch.ts",
+      "src/localVerify/trainGit.ts",
+      "src/localVerify/trainPrefix.ts",
+      "src/localVerify/trainScratch.ts",
+      "src/scaffold/templates.ts"
+    ],
+    "addedLines": 2852,
+    "deletedLines": 515
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "gap",
+    "gapItem": "ACT-2753"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The checker can keep a passing result across verified releases and rechecks a failed version of main before moving to a newer one.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-19T11-05-43-464Z-group-local-verify-ordered-checks-dac4bd3e.json",
+      "hash": "210066913635d76bb73446217725a61b8da126f3",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/local-verify-ordered-checks.md",
+      "hash": "1f6e0b8dfb1cf4ccb71e68ca26405c8a4ff47d1c",
+      "stagedHash": "1f6e0b8dfb1cf4ccb71e68ca26405c8a4ff47d1c"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 219
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 213
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 129
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 153
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 218
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 284
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 129
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 178
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 276
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 143
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 261
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "02edb9890b1a2ff90bd02d9e8e3b4f96a0481c0c",
+        "stagedBlob": "28ee1108bfe83d0f896275bb99fb421770110bf4"
+      },
+      {
+        "path": "src/core/PlannedRestartVerifyGuard.ts",
+        "added": 9,
+        "deleted": 7,
+        "baseBlob": "92b2c4fd2b10dca92dda85b8968295fb27f66c12",
+        "stagedBlob": "e9dbfd995e622c962c5c5c2c645783dbdfcfeae9"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 18,
+        "deleted": 2,
+        "baseBlob": "dc856fb163a281c62c606280d3abf6a1307809f6",
+        "stagedBlob": "b38fda384e4da302f575c56a090c24a545c25841"
+      },
+      {
+        "path": "src/core/hostTestRunnerSemaphore.ts",
+        "added": 130,
+        "deleted": 11,
+        "baseBlob": "4f528389e7fcbee7b32318a1f429374b4206c510",
+        "stagedBlob": "c33a7db053095f9623eb2301b93669922ba40d4f"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "e4f3210dd8592db66c1d6ff14b94b2af22b6a46f",
+        "stagedBlob": "e32f3c872cad31cd9f2cb9df25906d4de3add495"
+      },
+      {
+        "path": "src/data/state-coherence-registry.json",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "ef9b0654ecb1c1f2d96925a243401fc6e2aa60a0",
+        "stagedBlob": "5b88d74ecfe3599ab48ccba9b91e4fbe9153a183"
+      },
+      {
+        "path": "src/lifeline/ServerSupervisor.ts",
+        "added": 11,
+        "deleted": 9,
+        "baseBlob": "bfa7c3806a3e5834a7c692a088e2118d99769d52",
+        "stagedBlob": "f75cf62b369ab8dd9e26681efb488c622ec94664"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 1614,
+        "deleted": 401,
+        "baseBlob": "23082e166471604c23759b59a1aca4e78baa453a",
+        "stagedBlob": "56b7c41ef183dd364dd305b622c4b557a6619171"
+      },
+      {
+        "path": "src/localVerify/localVerifyRoutes.ts",
+        "added": 18,
+        "deleted": 8,
+        "baseBlob": "b434b43775b21f0bca54aa4b030e8ce25242649c",
+        "stagedBlob": "b891c1c32c323bda7269b1146fe52c1e7bced214"
+      },
+      {
+        "path": "src/localVerify/localVerifyWiring.ts",
+        "added": 57,
+        "deleted": 11,
+        "baseBlob": "6aae03e6a569d299e2d76ff02788ac49f7eefebb",
+        "stagedBlob": "0da949124612bf2abb88956d4b3b7e7fded3458f"
+      },
+      {
+        "path": "src/localVerify/mainHealth.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "fc5e4daeca8528232d50561cb2d061c07b3a2fef",
+        "stagedBlob": "5f539575fd615b8b4500f3f49a1eda3753bbd67e"
+      },
+      {
+        "path": "src/localVerify/mainRedNotice.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "9a23d2ceac50eb9e996303dd838eb5d20c007220",
+        "stagedBlob": "4f3783e4015ea183690645847535ed23c5776945"
+      },
+      {
+        "path": "src/localVerify/orchestrator.ts",
+        "added": 162,
+        "deleted": 35,
+        "baseBlob": "20368a5b15ccbcc896a99c1eeb7e1b0964004f74",
+        "stagedBlob": "1ec164d0a1c9c25a4e56499d6ca0ddafed5c44c0"
+      },
+      {
+        "path": "src/localVerify/orchestratorSeams.ts",
+        "added": 7,
+        "deleted": 3,
+        "baseBlob": "fe80da2a63a563a74135e2df14acd7fcb07c18c6",
+        "stagedBlob": "31461fd89316796d1d57c0b81c07df6d3bcfba41"
+      },
+      {
+        "path": "src/localVerify/peer.ts",
+        "added": 54,
+        "deleted": 9,
+        "baseBlob": "046d673a74fe37e43c65a93318c9785570a79dc9",
+        "stagedBlob": "deafb908861962cde77d9da5b3f6db7eaef02df8"
+      },
+      {
+        "path": "src/localVerify/peerResultSignature.ts",
+        "added": 19,
+        "deleted": 7,
+        "baseBlob": "63237f8bffb29e69b18d6545c46e5dee93e0ba1e",
+        "stagedBlob": "6d0e30b01e8d857d8cc6b59c08964d99c1dade7f"
+      },
+      {
+        "path": "src/localVerify/peerSlots.ts",
+        "added": 65,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "6527140c0fb62912812b2cbde700df0c00708ab9"
+      },
+      {
+        "path": "src/localVerify/serviceSeams.ts",
+        "added": 44,
+        "deleted": 4,
+        "baseBlob": "e22e53a8e85efcf190b07449bf207e831392f9e2",
+        "stagedBlob": "8a840738fa70fd14a450e42e14045c981ad182a7"
+      },
+      {
+        "path": "src/localVerify/stackDependency.ts",
+        "added": 176,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "f37aa9b94898e40f79bede60b12c7f27640c551b"
+      },
+      {
+        "path": "src/localVerify/stalePreviewProof.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "100e9dbc688c3c5e069e734fc30410b63b1befc6",
+        "stagedBlob": "9780477d909e6082289cd53a2a53a828606ea8d8"
+      },
+      {
+        "path": "src/localVerify/trainDispatch.ts",
+        "added": 40,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "beeb459a02ceedef6ef071ed8c7b96d0da31f1c3"
+      },
+      {
+        "path": "src/localVerify/trainGit.ts",
+        "added": 69,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "80af5d18d9cf4814e4be2332545f2e16006b4de5"
+      },
+      {
+        "path": "src/localVerify/trainPrefix.ts",
+        "added": 150,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "1fb7c58f3b8702c26e573d25ed09f8af1d5157e5"
+      },
+      {
+        "path": "src/localVerify/trainScratch.ts",
+        "added": 190,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "6096f156fd1177eba97f705c79f98e578866b965"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "6a309624d9ebdc7682830405c995f8d634ddd38d",
+        "stagedBlob": "47491d0295d0386eacacead29bf8546a53a9ab77"
+      }
+    ]
+  }
+}

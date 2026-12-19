@@ -28,7 +28,8 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 // Opt-in: PI_TEST_BIN=<path>, or RUN_LIVE_CLI_TESTS=1 to use the installed CLI.
 const PI_BIN = process.env.PI_TEST_BIN ?? (process.env.RUN_LIVE_CLI_TESTS === '1' ? detectPiPath() : null);
 const FIXTURE_DIR = path.resolve(__dirname, '../fixtures/pi-mock-provider');
-const MOCK_PORT = 18933;
+const slot = process.env.LOCAL_VERIFY_SLOT;
+const MOCK_PORT = slot === '0' ? 19033 : slot === '1' ? 19133 : 18933;
 
 function waitFor(predicate: () => boolean, timeoutMs: number, intervalMs = 200): Promise<boolean> {
   return new Promise((resolve) => {
@@ -64,7 +65,7 @@ describe.skipIf(!PI_BIN)('pi AgenticSessionRpc + intelligence provider vs real b
       stdio: ['ignore', 'pipe', 'inherit'],
     });
     mock.stdout!.on('data', (c: Buffer) => { if (String(c).includes('listening')) ready = true; });
-    await waitFor(() => ready, 10_000);
+    if (!await waitFor(() => ready, 10_000)) throw new Error('The Pi mock failed to bind its own port.');
     // pi reads ~/.pi from HOME; the hardened child env passes HOME through.
     process.env.HOME = home;
   }, 20_000);

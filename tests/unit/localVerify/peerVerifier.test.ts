@@ -501,6 +501,34 @@ describe('coordinator — dispatch', () => {
     expect(c.priorities.at(-1)).toBe(true); // main still owns Studio's next slot
   });
 
+  it.each(['rejected', 'malformed', 'expired'])('defers a %s peer base read without spending an attempt', async (failure) => {
+    const c = coordinator();
+    c.setForeignHolders([9001]);
+    await c.svc.request(1);
+    const firstQueuedAt = c.svc.snapshot().queue[0].firstQueuedAt;
+    c.advance(5 * 60_000);
+    let reads = 0;
+    c.seams.baseHead = async () => {
+      reads++;
+      if (failure === 'rejected') throw new Error('offline');
+      if (failure === 'malformed') return 'invalid';
+      c.advance(5 * 60_000);
+      return sha('b');
+    };
+    await c.runTimers();
+    expect(reads).toBe(1);
+    expect(c.peer.runs()).toEqual([]);
+    expect(c.svc.snapshot().queue[0]).toMatchObject({ pr: 1, firstQueuedAt, attempts: 0 });
+    expect(c.svc.snapshot().queue[0].remoteAttempts ?? 0).toBe(0);
+    expect(c.svc.snapshot().peers.reserved).toEqual([]);
+    c.seams.baseHead = async () => sha('e');
+    c.advance(60_000);
+    await c.svc.tick();
+    await c.runTimers();
+    expect(c.peer.runs()).toHaveLength(1);
+    expect(c.peer.runs()[0]).toMatchObject({ pr: 1, baseSha: sha('e') });
+  });
+
   it('releases the Studio claim when base refresh finds the sole queued PR closed', async () => {
     const c = coordinator();
     c.setForeignHolders([9001]);
@@ -741,9 +769,12 @@ describe('coordinator — results', () => {
     await c.flush();
     c.setPrOpen(false);
     expect(await c.svc.request(2)).toEqual({ ok: false, code: 'pr-closed' });
-    expect(c.peer.calls.some((x) => x.kind === 'cancel' && x.arg === req.attemptId)).toBe(true);
+    // The result is still outstanding. The reservation must survive until the peer proves exit.
+    expect(c.svc.snapshot().peers.reserved[0]?.attemptId).toBe(req.attemptId);
+    c.peer.setResult(() => ({ state: 'done', record: peerRecord(req) }));
     release({ state: 'done', record: peerRecord(req) });
     await polling;
+    await c.flush();
     expect(c.svc.getRecord(2, sha('c'), 'main')).toBeNull();
     expect(c.svc.snapshot().queue.some((e) => e.pr === 2)).toBe(false);
   });
@@ -3545,6 +3576,139 @@ describe('stacked start — peer lane', () => {
     return { c };
   }
 
+  it('keeps the signed child reservation when its parent lands on main', async () => {
+    const { c, req } = await stackedDispatch();
+    try {
+      expect(req.stackPin).toEqual(PIN);
+      c.peer.setResult(() => ({ state: 'running' }));
+      const parent = record({ machineId: 'coord', lanes: GREEN_LANES });
+      await c.finish(0, ok(parent));
+      const landing = sha('e');
+      c.seams.baseHead = async () => landing;
+      c.seams.commitInfo = async head => ({
+        subject: 'parent landing', parents: [sha('b')], tree: head === landing ? parent.mergeTree : sha('f'), files: [],
+      });
+      c.seams.isPrOpen = async pr => pr !== PIN.basePr;
+      c.svc.noteMainHead(landing, false);
+      c.advance(30_000);
+      await c.svc.tick();
+      await c.flush();
+      await c.runTimers();
+      expect(c.peer.calls.filter(call => call.kind === 'cancel')).toEqual([]);
+      expect(c.svc.snapshot().peers.reserved).toContainEqual(expect.objectContaining({ pr: 2, attemptId: req.attemptId, state: 'accepted' }));
+      expect(c.svc.getRecord(2, PIN.headSha, 'main')).toBeNull();
+    } finally { c.svc.shutdown(); }
+  });
+
+  it('persists the failed parent before cancelling its peer child and waits for a free slot', async () => {
+    const { c, req } = await stackedDispatch();
+    try {
+      const calls = () => c.peer.calls.filter(x => x.kind === 'cancel').map(x => x.arg);
+      const status = { inFlight: null, verifierVersion: '1.0.0', policyHash: POLICY, signerKeyHash: PEER_KEY_HASH };
+      c.peer.setStatus({ ...status, slotBusy: true });
+      c.peer.setResult(() => calls().length ? { state: 'unknown' } : { state: 'running' });
+      const beforeCancel: unknown[] = [];
+      const cancel = c.peer.client.cancel;
+      c.peer.client.cancel = async (peer, id) => {
+        beforeCancel.push(JSON.parse(fs.readFileSync(c.svc.stackIntentsPath, 'utf8')).intents[0]);
+        await cancel(peer, id);
+      };
+      const red = record({ machineId: 'coord', outcome: 'failure', lanes: [{ ...GREEN_LANES[0], passed: 2, failed: 1 }] });
+      await c.finish(0, ok(red));
+      expect(beforeCancel).toMatchObject([{ pr: 2, basePr: 1, retirementReason: 'parent-failed', parentAttemptId: expect.stringMatching(/^[a-f0-9]{16}$/) }]);
+      expect(calls()).toEqual([req.attemptId]);
+      expect(c.svc.snapshot().peers.reserved).toMatchObject([{ pr: 2, attemptId: req.attemptId }]);
+      expect(c.queueFile().entries).toContainEqual(expect.objectContaining({ pr: 2, remote: expect.objectContaining({ attemptId: req.attemptId }) }));
+      expect(await c.svc.request(2)).toEqual({ ok: false, code: 'stack-dependency-held' });
+      c.peer.setStatus({ ...status, slotBusy: false });
+      await c.runTimers();
+      expect(calls()).toEqual([req.attemptId]);
+      expect(c.svc.snapshot().peers.reserved).toEqual([]);
+      expect(c.svc.getRecord(2, PIN.headSha, 'main')).toBeNull();
+      expect(c.spawned).toHaveLength(1);
+      expect(auditOf(c.stateDir)).toContainEqual(expect.objectContaining({ event: 'stacked-start-fallback', pr: 2, reason: 'parent-failed' }));
+    } finally { c.svc.shutdown(); }
+  });
+
+  it('reconciles an attempt mismatch on restore and retains the child if its endpoint has changed', async () => {
+    const { c, req } = await stackedDispatch();
+    try {
+      const svc = c.svc as unknown as {
+        queue: Array<{ pr: number; stack?: { parentAttemptId?: string } }>;
+        reconcileStackIntentsAtBoot(): void;
+        configuredPeers(): Array<{ machineId: string; url: string }>;
+      };
+      const child = svc.queue.find(e => e.pr === 2)!;
+      child.stack!.parentAttemptId = '2'.repeat(32);
+      const endpoints = svc.configuredPeers();
+      const alternate = vi.spyOn(svc, 'configuredPeers').mockReturnValue(endpoints.map(p => ({ ...p, url: p.url + '/different' })));
+      svc.reconcileStackIntentsAtBoot();
+      await c.svc.tick();
+      await c.flush();
+      expect(JSON.parse(fs.readFileSync(c.svc.stackIntentsPath, 'utf8')).intents[0].retirementReason).toBe('parent-attempt-mismatch');
+      expect(c.peer.calls.filter(x => x.kind === 'cancel')).toHaveLength(0);
+      expect(c.svc.snapshot().peers.reserved).toMatchObject([{ pr: 2, attemptId: req.attemptId }]);
+      alternate.mockRestore();
+      c.peer.setResult(() => c.peer.calls.some(x => x.kind === 'cancel') ? { state: 'unknown' } : { state: 'running' });
+      await c.svc.tick();
+      await c.flush();
+      expect(c.peer.calls.filter(x => x.kind === 'cancel').map(x => x.arg)).toEqual([req.attemptId]);
+      expect(c.svc.snapshot().peers.reserved).toEqual([]);
+      expect(c.svc.getRecord(2, PIN.headSha, 'main')).toBeNull();
+    } finally { c.svc.shutdown(); }
+  });
+
+  it('does not signal a peer if the failed parent cannot be written durably', async () => {
+    const { c, req } = await stackedDispatch();
+    try {
+      const writer = vi.spyOn(c.svc as unknown as { persistStackIntents(): boolean }, 'persistStackIntents').mockReturnValue(false);
+      await c.finish(0, ok(record({ machineId: 'coord', outcome: 'failure', lanes: [{ ...GREEN_LANES[0], passed: 2, failed: 1 }] })));
+      await c.svc.tick();
+      await c.runTimers();
+      expect(c.peer.calls.filter(x => x.kind === 'cancel')).toHaveLength(0);
+      expect(c.svc.snapshot().peers.reserved).toMatchObject([{ pr: 2, attemptId: req.attemptId }]);
+      writer.mockRestore();
+    } finally { c.svc.shutdown(); }
+  });
+
+  it('never signals the child for a different failed attempt of the same parent', async () => {
+    const { c, req } = await stackedDispatch();
+    try {
+      const svc = c.svc as unknown as { parentFailed(record: LocalVerifyRecord, attempt: string): void };
+      svc.parentFailed(record({ machineId: 'coord', outcome: 'failure' }), '1'.repeat(32));
+      await c.svc.tick();
+      await c.runTimers();
+      expect(c.peer.calls.filter(x => x.kind === 'cancel')).toEqual([]);
+      expect(c.svc.snapshot().peers.reserved).toMatchObject([{ pr: 2, attemptId: req.attemptId }]);
+    } finally { c.svc.shutdown(); }
+  });
+
+  it('a verified peer parent failure stops exactly the local child, with fallback only on exit', async () => {
+    const c = coordinator();
+    try {
+      c.setForeignHolders([9001]);
+      await c.svc.request(1);
+      await c.runTimers();
+      const [req] = c.peer.runs();
+      c.setForeignHolders([]);
+      expect(await c.svc.requestStacked(2, 1)).toMatchObject({ ok: true });
+      await c.runTimers();
+      expect(c.spawned).toHaveLength(1);
+      c.peer.setResult(() => ({ state: 'done', record: record({ outcome: 'failure',
+        lanes: [{ ...GREEN_LANES[0], passed: 2, failed: 1 }],
+        attempt: { id: req.attemptId, coordinatorMachineId: 'coord', leaseEpoch: 7 } }) }));
+      c.advance(60_000);
+      await c.svc.tick();
+      await c.flush();
+      expect(c.killed).toContainEqual({ pgid: c.spawned[0].pid, signal: 'SIGTERM' });
+      expect(auditOf(c.stateDir).some(row => row.event === 'stacked-start-fallback')).toBe(false);
+      await c.finish(0, null);
+      expect(auditOf(c.stateDir)).toContainEqual(expect.objectContaining({ event: 'stacked-start-fallback', pr: 2, reason: 'parent-failed' }));
+      expect(c.svc.getRecord(2, PIN.headSha, 'main')).toBeNull();
+      expect(c.spawned).toHaveLength(1);
+    } finally { c.svc.shutdown(); }
+  });
+
   it('retains the one-child limit after a signed provisional green leaves the queue', async () => {
     const c = await localParent();
     try {
@@ -3601,7 +3765,7 @@ describe('stacked start — peer lane', () => {
     expect(moved.spawned).toHaveLength(0);
   });
 
-  it('a red stacked answer is never imported as an ordinary red: discarded, and the dependent is verified ordinarily', async () => {
+  it('a red stacked answer is discarded and cannot start an ordinary verify before the parent lands', async () => {
     const { c, req } = await stackedDispatch();
     const red = record({ pr: 2, headSha: sha('c'), baseSha: sha('a'), outcome: 'failure',
       lanes: [{ name: 'unit', gating: true, files: 1, tests: 3, passed: 2, failed: 1, skipped: 0, todo: 0, seconds: 1 }],
@@ -3612,11 +3776,9 @@ describe('stacked start — peer lane', () => {
     expect(c.svc.getRecord(2, sha('c'), 'main')).toBeNull();
     expect(auditOf(c.stateDir).find((l) => l.event === 'stacked-start-discarded')).toMatchObject({ pr: 2, reason: 'stacked-run-failure' });
     expect(c.svc.stackedInfo()).toEqual([]);
-    // The ordinary verify of the dependent: current main, no pin.
-    const again = c.peer.runs().slice(1).find((r) => r.pr === 2)
-      ?? (c.svc as unknown as { queue: Array<{ pr: number; baseSha: string; stack?: unknown }> }).queue.find((e) => e.pr === 2);
-    expect(again).toMatchObject({ pr: 2, baseSha: sha('b') });
-    expect((again as { stackPin?: unknown; stack?: unknown }).stackPin ?? (again as { stack?: unknown }).stack).toBeUndefined();
+    expect(c.peer.runs().slice(1).some(r => r.pr === 2)).toBe(false);
+    expect(c.svc.snapshot().queue.some(e => e.pr === 2)).toBe(false);
+    expect(await c.svc.request(2)).toEqual({ ok: false, code: 'stack-dependency-held' });
   });
 
   it('a green stacked answer is held with its exact signed evidence, unindexed, and restores from its own file on the same bytes', async () => {
@@ -3816,5 +3978,461 @@ describe('coordinator — the lead view of a peer running its attempt stays fres
     expect(c.peer.runs().map((r) => r.pr)).toEqual([1, 2]);
     expect(c.svc.snapshot().peers.reserved).toEqual([expect.objectContaining({ pr: 2, peer: 'peer1' })]);
     expect(row(c).status?.inFlight).toBeNull();
+  });
+});
+
+describe('coordinator peer base retirement', () => {
+  async function active() {
+    const c = coordinator();
+    c.setForeignHolders([9001]);
+    await c.svc.request(1);
+    await c.runTimers();
+    const [request] = c.peer.runs();
+    expect(request.baseSha).toBe(sha('b'));
+    let main = request.baseSha;
+    c.seams.baseHead = async () => main;
+    c.seams.commitInfo = async head => ({ subject: 'landing', parents: [sha('b')], tree: head, files: [] });
+    const cancelled = () => c.peer.calls.filter(x => x.kind === 'cancel').map(x => x.arg);
+    c.peer.setResult(id => cancelled().includes(id) ? { state: 'unknown' } : { state: 'running' });
+    const tick = async () => { await c.svc.tick(); await c.flush(); await c.runTimers(); };
+    await tick();
+    return { c, request, cancelled, tick, move: (next = sha('d')) => { main = next; } };
+  }
+
+  it.each(['wrong-attempt', 'unsigned', 'wrong-signer'])('retains a closed reservation after a %s completion', async fault => {
+    const { c, request, cancelled, tick } = await active();
+    c.setPrOpen(false);
+    if (fault !== 'wrong-attempt') c.peer.signAs(fault === 'unsigned' ? null : 'peer2');
+    c.peer.setResult(() => ({ state: 'done', record: record({
+      startedAt: new Date(c.now()).toISOString(),
+      attempt: { id: fault === 'wrong-attempt' ? '9'.repeat(32) : request.attemptId, coordinatorMachineId: 'coord', leaseEpoch: 7 },
+    }) }));
+    c.advance(30_000);
+    await tick();
+    expect(cancelled()).toEqual([]);
+    expect(c.svc.snapshot().peers.reserved[0]?.attemptId).toBe(request.attemptId);
+    expect(c.svc.getRecord(1, request.headSha, 'main')).toBeNull();
+  });
+
+  it.each(['hold', 'endpoint'])('checks a changed %s after the final running answer', async fault => {
+    const { c, request, cancelled, tick } = await active();
+    c.setPrOpen(false);
+    const svc = c.svc as unknown as { operatorHeld(pr: number): boolean; configuredPeers(): Array<{ machineId: string; url: string }> };
+    const targets = svc.configuredPeers();
+    c.peer.setResult(() => {
+      if (fault === 'hold') vi.spyOn(svc, 'operatorHeld').mockReturnValue(true);
+      else vi.spyOn(svc, 'configuredPeers').mockReturnValue(targets.map(p => ({ ...p, url: p.url + '/reassigned' })));
+      return { state: 'running' };
+    });
+    await tick();
+    expect(cancelled()).toEqual([]);
+    expect(c.svc.snapshot().peers.reserved[0]?.attemptId).toBe(request.attemptId);
+  });
+
+  it('leaves a slow peer reserved while a second peer confirms closure', async () => {
+    const c = coordinator({ peerIds: ['peer1', 'peer2'] });
+    c.setForeignHolders([9001]);
+    await c.svc.request(1);
+    await c.svc.request(2);
+    await c.runTimers();
+    const [slow, fast] = c.peer.runs();
+    let release!: (open: boolean) => void;
+    let reads = 0;
+    c.seams.isPrOpen = async pr => pr === slow.pr
+      ? new Promise<boolean>(resolve => { reads++; release = resolve; }) : false;
+    c.peer.setResult(id => c.peer.calls.some(x => x.kind === 'cancel' && x.arg === id) ? { state: 'unknown' } : { state: 'running' });
+    await c.svc.tick();
+    await c.flush();
+    await c.svc.tick();
+    await c.flush();
+    expect(reads).toBe(1);
+    expect(c.peer.calls.filter(x => x.kind === 'cancel').map(x => x.arg)).toEqual([fast.attemptId]);
+    expect(c.svc.snapshot().peers.reserved.map(x => x.attemptId)).toEqual([slow.attemptId]);
+    release(true);
+    await c.flush();
+  });
+
+  it.each(['epoch', 'wrong-attempt', 'unsigned', 'legacy-unknown', 'legacy-missing'])('retains a disputed reservation after %s', async fault => {
+    const { c, request, cancelled, tick, move } = await active();
+    const svc = c.svc as unknown as { queue: Array<{ remote: RemoteMarker }>; configuredPeers(): unknown[] };
+    const marker = svc.queue[0].remote;
+    if (fault.startsWith('legacy')) {
+      delete marker.endpointDigest;
+      if (fault === 'legacy-missing') vi.spyOn(svc, 'configuredPeers').mockReturnValue([]);
+      c.peer.setResult(() => ({ state: 'unknown' }));
+    } else {
+      c.peer.setResult(() => ({ state: 'running' }));
+      move();
+      await tick();
+      expect(c.queueFile().entries[0].remote).toMatchObject({ staleRetiring: sha('d') });
+      if (fault === 'epoch') {
+        c.setEpoch(8);
+        c.peer.setResult(() => null);
+      } else {
+        if (fault === 'unsigned') c.peer.signAs(null);
+        c.peer.setResult(() => ({ state: 'done', record: record({
+          attempt: { id: fault === 'wrong-attempt' ? '9'.repeat(32) : request.attemptId, coordinatorMachineId: 'coord', leaseEpoch: 7 },
+        }) }));
+      }
+    }
+    const before = cancelled();
+    c.advance(4 * 60 * 60_000);
+    await tick();
+    expect(cancelled()).toEqual(before);
+    expect(c.svc.snapshot().peers.reserved[0]?.attemptId).toBe(request.attemptId);
+    expect(c.peer.runs()).toHaveLength(1);
+  });
+
+  it('starts slow completion checks together', async () => {
+    const c = coordinator({ peerIds: ['peer1', 'peer2'] });
+    c.setForeignHolders([9001]);
+    await c.svc.request(1);
+    await c.svc.request(2);
+    await c.runTimers();
+    c.peer.setResult(() => ({ state: 'done', record: record() }));
+    const reads = new Map<number, number>();
+    const pending: Array<() => void> = [];
+    c.seams.isPrOpen = async pr => {
+      reads.set(pr, (reads.get(pr) ?? 0) + 1);
+      if (reads.get(pr) === 1) return true;
+      return new Promise<boolean>(resolve => pending.push(() => resolve(true)));
+    };
+    const polling = c.svc.tick();
+    await c.flush();
+    expect(pending).toHaveLength(2);
+    pending.forEach(resolve => resolve());
+    await polling;
+  });
+
+  it('rechecks a landing that arrived during a result read', async () => {
+    const { c, request, move, cancelled } = await active();
+    let release!: (value: PeerResult) => void;
+    c.peer.setResult(() => new Promise<PeerResult>(resolve => { release = resolve; }));
+    c.advance(300_000);
+    const polling = c.svc.tick();
+    await c.flush();
+    move();
+    (c.svc as unknown as { checkPeerBases(): void }).checkPeerBases();
+    c.peer.setResult(id => cancelled().includes(id) ? { state: 'unknown' } : { state: 'running' });
+    release({ state: 'running' });
+    await polling;
+    await c.flush();
+    expect(cancelled()).toEqual([request.attemptId]);
+  });
+
+  it('refreshes inside the ordinary poll interval after a landing just after the last scan', async () => {
+    const { c, request, cancelled, tick, move } = await active();
+    move();
+    c.advance(30_000);
+    await tick();
+    expect(cancelled()).toEqual([request.attemptId]);
+    expect(c.peer.runs()).toHaveLength(2);
+    expect(c.peer.runs()[1]).toMatchObject({ pr: 1, headSha: request.headSha, baseSha: sha('d') });
+    expect(c.peer.runs()[1].attemptId).not.toBe(request.attemptId);
+    expect(c.queueFile().entries).toHaveLength(1);
+  });
+
+  it.each(['release', 'equal', 'unreadable', 'held', 'lease', 'finished'])('keeps %s evidence', async why => {
+    const { c, cancelled, tick, move } = await active();
+    move();
+    if (why === 'held') vi.spyOn(c.svc as unknown as { operatorHeld(pr: number): boolean }, 'operatorHeld').mockReturnValue(true);
+    if (why === 'finished') c.peer.setResult(() => ({ state: 'done', record: record() }));
+    c.seams.commitInfo = async head => {
+      if (why === 'lease') c.setEpoch(8);
+      if (why === 'unreadable') return null;
+      if (why === 'release' && head === sha('d')) return {
+        subject: 'chore: release v1.2.3 [skip ci]', parents: [sha('b')], tree: head,
+        files: [{ filename: 'package-lock.json' }], releaseDelta: '4'.repeat(64),
+      };
+      return { subject: 'landing', parents: [], tree: why === 'equal' ? sha('f') : head, files: [] };
+    };
+    await tick();
+    expect(cancelled()).toEqual([]);
+    expect(c.peer.runs()).toHaveLength(1);
+  });
+
+  it('checks completion after reading the protected head', async () => {
+    const { c, cancelled, tick, move } = await active();
+    let reads = 0;
+    move();
+    c.seams.baseHead = async () => {
+      if (++reads === 2) c.peer.setResult(() => ({ state: 'done', record: record() }));
+      return sha('d');
+    };
+    await tick();
+    expect(reads).toBeGreaterThanOrEqual(2);
+    expect(cancelled()).toEqual([]);
+  });
+
+  it('holds the original reservation if the replacement cannot be saved', async () => {
+    const { c, cancelled, tick, move, request } = await active();
+    const target = c.svc as unknown as { persistQueue(): boolean };
+    const persist = target.persistQueue.bind(target);
+    const spy = vi.spyOn(target, 'persistQueue').mockImplementation(() => cancelled().length === 0 && persist());
+    move();
+    await tick();
+    expect(c.queueFile().entries[0].remote).toMatchObject({ staleRetiring: sha('d') });
+    expect(c.svc.snapshot().peers.reserved[0]?.attemptId).toBe(request.attemptId);
+    spy.mockRestore();
+    await tick();
+    expect(cancelled()).toEqual([request.attemptId]);
+    expect(c.peer.runs()).toHaveLength(2);
+  });
+
+  it('waits through the kill grace for a fresh free slot without another tick', async () => {
+    const { c, tick, move, cancelled, request } = await active();
+    const real = c.peer.client.status;
+    const before = c.now();
+    let busy = 10;
+    c.peer.client.status = async peer => {
+      const status = await real(peer);
+      if (busy-- > 0 && status) {
+        c.advance(1000);
+        return { ...status, slotBusy: true };
+      }
+      return status;
+    };
+    move();
+    await tick();
+    expect(c.peer.runs()).toHaveLength(1);
+    await c.runTimers();
+    await c.runTimers();
+    expect(c.now() - before).toBe(10_000);
+    expect(cancelled()).toEqual([request.attemptId]);
+    expect(c.peer.runs()[1]?.baseSha).toBe(sha('d'));
+  });
+
+  it('clears unconfirmed cancellation intent when the attempt is still running on current main', async () => {
+    const { c, tick, move, request, cancelled } = await active();
+    c.peer.setResult(() => ({ state: 'running' }));
+    move();
+    await tick();
+    expect(c.queueFile().entries[0].remote).toMatchObject({ staleRetiring: sha('d') });
+    move(sha('b'));
+    await tick();
+    expect(c.queueFile().entries[0].remote).not.toHaveProperty('staleRetiring');
+    expect(cancelled()).toEqual([request.attemptId]);
+    expect(c.peer.runs()).toHaveLength(1);
+  });
+
+  it.each([false, true])('binds closure reads and cancellation to slot zero while a sibling runs (wrong=%s)', async wrong => {
+    const c = coordinator({peerExtra: {slots: 2}});
+    c.setForeignHolders([9001]);
+    c.svc.setPeerWiring({peerFit: () => ({ eligible: true, reason: 'ok', score: 1,
+      reading: { cpuIdlePctWindow: 50, loadPerCore: 0.5, chargePts: 0, loadThreshold: 1 } })});
+    const reads: unknown[][] = [], cancels: unknown[][] = [];
+    const other = {pr: 2, attemptId: '9'.repeat(32)};
+    const status = c.peer.client.status;
+    c.peer.client.status = async target => {
+      const req = c.peer.runs()[0];
+      const active = req && !cancels.length ? {attemptId: req.attemptId, pr: req.pr} : null;
+      return { ...(await status(target))!, inFlight: active ?? (req ? other : null), slotBusy: !!req,
+        slots: [{slotId: 0, busy: !!req, inFlight: active, ...(!active ? {vacant: true as const} : {})},
+          {slotId: 1, busy: !!req, inFlight: req ? other : null}] };
+    };
+    c.peer.setRun(req => ({ok: true, slotId: req.slotId, attemptId: req.attemptId}));
+    c.peer.client.result = async (_peer, id, slot) => {
+      reads.push([id, slot]);
+      return cancels.length ? {state: 'unknown'} : {state: 'running', slotId: wrong ? 1 : 0};
+    };
+    c.peer.client.cancel = async (_peer, id, slot) => { cancels.push([id, slot]); };
+    try {
+      await c.svc.request(1);
+      await c.runTimers();
+      const req = c.peer.runs()[0];
+      expect(req.slotId).toBe(0);
+      c.seams.baseHead = async () => null;
+      c.setPrOpen(false);
+      c.advance(30_000);
+      await c.svc.tick();
+      await c.flush();
+      await c.runTimers();
+      expect(reads.length).toBeGreaterThan(0);
+      for (const read of reads) expect(read).toEqual([req.attemptId, 0]);
+      expect(cancels).toEqual(wrong ? [] : [[req.attemptId, 0]]);
+      expect(c.svc.snapshot().peers.reserved).toHaveLength(wrong ? 1 : 0);
+    } finally { c.svc.shutdown(); }
+  });
+
+  it('retires a closed PR even without a main answer and never dispatches it again', async () => {
+    const { c, request, cancelled, tick } = await active();
+    c.seams.baseHead = async () => null;
+    c.setPrOpen(false);
+    c.advance(30_000);
+    await tick();
+    expect(cancelled()).toEqual([request.attemptId]);
+    expect(c.queueFile().entries).toEqual([]);
+    expect(c.peer.runs()).toHaveLength(1);
+    expect(c.svc.snapshot().peers.reserved).toEqual([]);
+  });
+
+  it('holds the reservation across concurrent closure requests until teardown', async () => {
+    const { c, request, cancelled, tick } = await active();
+    c.setPrOpen(false);
+    const real = c.peer.client.status;
+    c.peer.client.status = async () => null;
+    await Promise.all([c.svc.request(1), c.svc.request(1)]);
+    await c.flush();
+    expect(c.queueFile().entries[0].remote).toMatchObject({ staleRetiring: 'closed' });
+    expect(cancelled()).toEqual([request.attemptId]);
+    c.peer.client.status = real;
+    await tick();
+    expect(c.peer.runs()).toHaveLength(1);
+    expect(c.queueFile().entries).toEqual([]);
+  });
+
+  it('never interprets a failed lookup or reopening as permission to cancel', async () => {
+    const { c, cancelled, tick } = await active();
+    c.seams.isPrOpen = async () => null;
+    await tick();
+    let reads = 0;
+    c.seams.isPrOpen = async () => ++reads > 1;
+    await tick();
+    expect(reads).toBeGreaterThanOrEqual(2);
+    expect(cancelled()).toEqual([]);
+  });
+
+  it('keeps uncertain retirement out of the ordinary run-bound path', async () => {
+    const { c, request, move, tick } = await active();
+    c.peer.setResult(() => ({ state: 'running' }));
+    move();
+    await tick();
+    c.advance(4 * 60 * 60_000);
+    c.seams.isPrOpen = async () => null;
+    await tick();
+    expect(c.svc.snapshot().peers.reserved[0]?.attemptId).toBe(request.attemptId);
+  });
+
+  it('observing reopening while a running response is delayed invalidates the closure decision', async () => {
+    const { c, cancelled } = await active();
+    let finish!: (result: PeerResult) => void;
+    c.peer.setResult(() => new Promise<PeerResult>(resolve => { finish = resolve; }));
+    c.setPrOpen(false);
+    await c.svc.tick();
+    await c.flush();
+    c.setPrOpen(true);
+    await c.svc.request(1);
+    finish({ state: 'running' });
+    await c.flush();
+    expect(cancelled()).toEqual([]);
+    expect(c.peer.runs()).toHaveLength(1);
+  });
+
+  it('confirms a closed PR that finished during inspection without waiting another tick', async () => {
+    const { c, request, cancelled, tick } = await active();
+    c.setPrOpen(false);
+    c.peer.setResult(() => ({ state: 'done', record: record({ attempt: { id: request.attemptId, coordinatorMachineId: 'coord', leaseEpoch: 7 }, startedAt: new Date(c.now()).toISOString() }) }));
+    c.advance(30_000);
+    await tick();
+    expect(cancelled()).toEqual([]);
+    expect(c.peer.runs()).toHaveLength(1);
+    expect(c.queueFile().entries).toEqual([]);
+    expect(c.svc.getRecord(1, sha('a'), 'main')).toBeNull();
+  });
+
+  it('retains the exact marker through an unsuccessful intent write', async () => {
+    const { c, request, tick, move, cancelled } = await active();
+    vi.spyOn(c.svc as unknown as { persistQueue(): boolean }, 'persistQueue').mockReturnValue(false);
+    move();
+    await tick();
+    expect(cancelled()).toEqual([]);
+    expect(c.svc.snapshot().peers.reserved[0]?.attemptId).toBe(request.attemptId);
+  });
+
+  it.each([sha('b'), sha('e')])('recovers pending exit after another main move to %s without another cancel', async target => {
+    const { c, request, tick, move, cancelled } = await active();
+    const real = c.peer.client.status;
+    c.peer.client.status = async () => null;
+    move();
+    await tick();
+    expect(cancelled()).toEqual([request.attemptId]);
+    expect(c.queueFile().entries[0].remote).toMatchObject({ staleRetiring: sha('d') });
+    c.advance(181_000);
+    await tick();
+    expect(c.svc.snapshot().peers.reserved[0]?.attemptId).toBe(request.attemptId);
+    move(target);
+    c.peer.client.status = real;
+    await tick();
+    expect(cancelled()).toEqual([request.attemptId]);
+    expect(c.peer.runs()[1]?.baseSha).toBe(target);
+  });
+});
+
+describe('ordered train dispatch', () => {
+  it.each([[true, false], [false, false], [true, true], [false, true]])(
+    'binds ordered offers to slots with routine=%s and repair during read=%s', async (enabled, repairing) => {
+    const c = coordinator({ peerExtra: { slots: 2 }, watermark: {lastGreenHead:sha('b'),lastGreenAt:'2026-10-21T12:00:00.000Z'} });
+    c.setForeignHolders([9001]);
+    c.svc.noteMainHead(sha('b'),false);
+    c.svc.setRoutineMainDispatch(() => ({enabled,preferredPeerMachineId:'peer1',
+      train:{enabled:true,machineId:'peer1',predict:true}}));
+    c.seams.isAncestor = async () => false;
+    c.seams.predictTrain = async s => ({...s,prefix:[
+      {...s.cars[0],baseSha:s.mainSha,commit:sha('4'),tree:sha('5')},
+      {...s.cars[1],baseSha:sha('4'),commit:sha('6'),tree:sha('7')},
+    ]});
+    c.svc.setPeerWiring({ peerFit: () => ({ eligible: true, reason: 'ok', score: 1,
+      reading: { cpuIdlePctWindow: 50, loadPerCore: 0.5, chargePts: 0, loadThreshold: 1 } }) });
+    const status = c.peer.client.status;
+    c.peer.client.status = async target => {
+      const slots = ([0,1] as const).map(slotId => {
+        const run = c.peer.runs().find(r => r.slotId === slotId);
+        return { slotId, busy: !!run, inFlight: run ? { attemptId: run.attemptId, pr: run.pr } : null };
+      });
+      const reply = await status(target);
+      if (repairing && slots[0].inFlight) {
+        const state = c.svc as unknown as { repairingBase: Set<LocalVerifyRecord> };
+        state.repairingBase.add(record({}));
+      }
+      return { ...reply!, slots, inFlight: slots[0].inFlight, slotBusy: slots.some(s => s.busy) };
+    };
+    c.peer.setRun(req => ({ ok: true, slotId: req.slotId, attemptId: req.attemptId }));
+    try {
+      await c.svc.request(1);
+      await c.runTimers();
+      await c.svc.request(2);
+      await c.runTimers();
+      const [parent, child] = c.peer.runs();
+      expect(parent).toMatchObject({pr: 1, slotId: 0});
+      if (repairing) {
+        expect(c.peer.runs()).toHaveLength(1);
+        return;
+      }
+      expect(child).toMatchObject({pr: 2, slotId: 1});
+      expect(child.stackPin?.train?.prefix[1].tree).toBe(sha('7'));
+      await c.svc.request(3);
+      await c.runTimers();
+      expect(c.peer.runs()).toHaveLength(2);
+    } finally { c.svc.shutdown(); }
+  });
+  it.each([true,false])('only the pinned child can share a peer with its parent (routine=%s)', async enabled => {
+    const c = coordinator({watermark:{lastGreenHead:sha('b'),lastGreenAt:'2026-10-21T12:00:00.000Z'}});
+    c.setForeignHolders([9001]);
+    c.svc.noteMainHead(sha('b'),false);
+    c.svc.setRoutineMainDispatch(() => ({enabled,preferredPeerMachineId:'peer1',
+      train:{enabled:true,machineId:'peer1',predict:true}}));
+    c.seams.isAncestor = async () => false;
+    c.seams.predictTrain = async s => ({...s,prefix:[
+      {...s.cars[0],baseSha:s.mainSha,commit:sha('4'),tree:sha('5')},
+      {...s.cars[1],baseSha:sha('4'),commit:sha('6'),tree:sha('7')},
+    ]});
+    try {
+      await c.svc.request(1);
+      await c.runTimers();
+      expect(c.peer.runs()[0]?.pr).toBe(1);
+      await c.svc.request(2);
+      await c.runTimers();
+      const state = c.svc as unknown as {queue: import('../../../src/localVerify/LocalVerifyService.js').QueueEntry[];
+        parallelChangeAllowed(e:unknown,placement:'peer',peer:string):boolean};
+      const child = state.queue.find(e => e.pr === 2)!;
+      expect(child.stack?.train?.prefix[1].tree).toBe(sha('7'));
+      expect(child.stack?.parentAttemptId).toBe(c.peer.runs()[0].attemptId);
+      const allowed = (e:unknown) => state.parallelChangeAllowed(e,'peer','peer1');
+      expect(allowed(child)).toBe(true);
+      expect(allowed({...child,stack:undefined})).toBe(false);
+      expect(allowed({...child,pr:3})).toBe(false);
+      c.setEpoch(8);
+      expect(allowed(child)).toBe(false);
+    } finally { c.svc.shutdown(); }
   });
 });

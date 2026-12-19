@@ -17,6 +17,9 @@
  */
 
 import crypto from 'node:crypto';
+import { validPair } from './trainDispatch.js';
+import { predictTrainMerge } from './trainGit.js';
+import { recomputeTrainPlan, sameTrainPlan, type TrainPlan } from './trainPrefix.js';
 import path from 'node:path';
 import { FailureEvidence, FAILURE_EVIDENCE_FILE, keepRawReports, maskedLabel } from './failureEvidence.js';
 import type { UnitProcessOutput } from './unitProcessOutput.js';
@@ -50,7 +53,7 @@ import { effectivePreflightMode, PREFLIGHT_LIMITS } from './preflight.js';
 import { PreflightCleanupError, runFocusedPreflight } from './runFocusedPreflight.js';
 import { effectiveRuleTestsMode, RULE_TESTS_LIMITS, RULE_TESTS_LIST_PATH } from './ruleTestsFirst.js';
 import { runRuleTestsFirst } from './runRuleTestsFirst.js';
-import { attemptOwns, attemptRootPath, claimAttempt, processAlive, realPathOf, resolvesWithin, sweepAttemptRoots, type AttemptClaim } from './attemptRoot.js';
+import { ATTEMPT_ID_RE, attemptOwns, attemptRootPath, claimAttempt, processAlive, realPathOf, resolvesWithin, sweepAttemptRoots, type AttemptClaim } from './attemptRoot.js';
 import { measureSwitchedOff, parseUniverseOutput, universeScript, withOneRetry, type EvalResult, type SwitchedOff } from './switchedOffSet.js';
 import { IMPORT_RELATED_RERUN, LOCAL_VERIFY_DEADLINES, LOCAL_VERIFY_IDENTITY, LOCAL_VERIFY_LIMITS, type LocalVerifyDeadlines } from './policy.js';
 export type { FlakyOnMainFile, FlakyOnMainTest, ImportRelatedRefusal } from './laneReport.js';
@@ -94,6 +97,8 @@ export interface ExecResult {
 }
 
 export interface GitCallOpts {
+  /** Apply the fixed identity and timestamp only to a predicted commit-tree. */
+  trainCommit?: boolean;
   cwd: string;
   operation: string;
   timeoutMs: number;
@@ -172,6 +177,8 @@ export interface OrchestratorSeams {
    * null when the bound admitted without a slot (fail-open). Absent ⇒ no hold.
    */
   holdSuiteSlot?(): Promise<(() => void) | 'busy' | null>;
+  /** Atomic host admission before any paired setup. Never admits on an uncertain lock. */
+  holdPairedSlot?(tag: string): Promise<(() => void) | 'busy' | null>;
   log(event: Record<string, unknown>): void;
   /**
    * Record a degradation beyond the run log, so a problem that silently stops a safety
@@ -257,6 +264,8 @@ export interface VerifyRunInput {
    * so two attempts on one head never remove each other's files. Absent: the paths are unchanged.
    */
   attemptId?: string;
+  /** Both slots require distinct private attempt roots. Omit for single-run hosts. */
+  slotId?: 0 | 1;
   /** Fetch URL for the bare clone's `origin`. */
   remoteUrl: string;
   nodeVersion: string;
@@ -339,6 +348,8 @@ export interface VerifyRunInput {
    * classification fails closed as unreadable). Absent: classified on baseSha→head as before.
    */
   stackReviewBaseSha?: string;
+  /** Independently admitted child. Keep the real A and B heads on the record. */
+  train?: TrainPlan;
 }
 
 /** The isolation block of a run input (built by the service; sent whole to a peer). */
@@ -572,7 +583,39 @@ export function attemptScopedSeams(seams: OrchestratorSeams, verifyRoot: string,
  */
 const STOP_SIGNALS: ReadonlySet<string> = new Set(['SIGTERM', 'SIGKILL', 'SIGHUP', 'SIGINT', 'SIGQUIT']);
 
+/** The installed verifier must recognize the shared Chrome lock and the two
+ * independent mock listeners before pairing. Review any fixture change before
+ * updating its digest. An unrecognized harness is still eligible for solo runs. */
+export const PAIRED_FIXTURES = Object.freeze({
+  'tests/integration/pi-framework-real-binary.test.ts': 'b924d422b1d8ab30a70533607155a88c13d2b4219e4104ac21581c7ad2986bed',
+  'tests/integration/pi-rpc-adapter-real-binary.test.ts': '3a08c3a46a79cd392997cd402be1197b55d2bcb7b7791f41975af88ad3c94baf',
+  'tests/setup/browserLane.ts': 'bbe2bffe1225182f4ef52997263108ba50170f1acc6cffd3a12da2f385cd6751',
+});
+
 export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams): Promise<VerifyRunResult> {
+  if (input.slotId === undefined) return runInWorkspace(input, seams);
+  if ((input.slotId !== 0 && input.slotId !== 1)
+    || typeof input.attemptId !== 'string' || !ATTEMPT_ID_RE.test(input.attemptId)
+    || (input.attempt && input.attempt.id !== input.attemptId)) {
+    return { kind: 'invalid', errors: ['Paired verification requires a valid slot and a matching private attempt ID.'] };
+  }
+  // Include the verifier version so an old child cannot pair with a new installation.
+  const group = crypto.createHash('sha256').update(JSON.stringify([
+    path.resolve(input.agentHome), input.machineId, input.repo, input.verifierVersion, input.policyHash,
+  ])).digest('hex');
+  const release = await seams.holdPairedSlot?.(group + ':' + input.slotId + ':' + input.attemptId);
+  if (typeof release !== 'function') {
+    seams.log({ event: 'paired-slot-unavailable', slotId: input.slotId });
+    return { kind: 'requeue', reason: 'foreign-suite-at-start', overlaps: [] };
+  }
+  try {
+    return await runInWorkspace(input, seams);
+  } finally {
+    release();
+  }
+}
+
+async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams): Promise<VerifyRunResult> {
   const d = input.deadlines ?? LOCAL_VERIFY_DEADLINES;
   const p = verifyPaths(input.agentHome, input.headSha, input.attemptId !== undefined ? { attemptId: input.attemptId } : undefined);
   // Claimed before anything is created, sampled or cleaned: a refused claim (a reused id, an
@@ -646,6 +689,11 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
   const causeFiles: string[] = [];
   let mergeTree = '';
   let mergeCommit = '';
+  const proposed = input.train;
+  let train: TrainPlan | undefined;
+  let trainCurrent: (() => boolean) | undefined;
+  let changeBase = input.baseSha;
+  let changeHead = input.headSha;
   let worktreeCreated = false;
   let measurementWorktree: string | null = null;
   let mainMeasurement: EvalResult = { ok: false, reason: 'base measurement did not run', retryable: false };
@@ -691,6 +739,8 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
   const binDir = path.join(p.runDir, 'node_modules', '.bin');
   const runEnv: NodeJS.ProcessEnv = { ...input.baseEnv };
   delete runEnv.CI;
+  if (input.slotId === undefined) delete runEnv.LOCAL_VERIFY_SLOT;
+  else runEnv.LOCAL_VERIFY_SLOT = String(input.slotId);
   runEnv.TMPDIR = tmpDir;
   runEnv.TMUX_TMPDIR = tmuxDir;
   // A UTF-8 locale, as GitHub's runners have (LANG=C.UTF-8). Without one, tmux
@@ -799,22 +849,62 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       });
     }
 
-    await gitOk(['fetch', '--no-tags', '--no-recurse-submodules', 'origin', input.headSha, input.baseSha], 'fetch', undefined, d.fetchMs);
-    await gitOk(['update-ref', 'refs/heads/main', input.baseSha], 'update-ref');
-    await gitOk(['update-ref', 'refs/remotes/origin/main', input.baseSha], 'update-ref');
+    if (proposed !== undefined) {
+      const bound = () => input.kind === undefined && input.mainFailureFiles === undefined
+        && input.baseRefName === 'main' && !!input.stackReviewBaseSha
+        && validPair(proposed, proposed?.cars?.[0]?.pr, input.baseSha, input.pr, input.headSha, input.stackReviewBaseSha)
+        && input.verifierVersion === proposed.verifierVersion && input.policyHash === proposed.policyHash
+        && (input.attempt === undefined ? input.machineId === proposed.leaseHolder
+          : (input.attempt.leaseEpoch === proposed.leaseEpoch
+          && input.attempt.coordinatorMachineId === proposed.leaseHolder));
+      if (!bound()) throw new RunError('train-input', 'unbound train pins');
+      // The service transports this as JSON. Preserve a detached copy across Git awaits.
+      const pinned: TrainPlan = JSON.parse(JSON.stringify(proposed));
+      const current = () => bound() && sameTrainPlan(pinned, input.train);
+      await gitOk(['fetch', '--no-tags', '--no-recurse-submodules', 'origin',
+        pinned.mainSha, input.baseSha, input.headSha], 'fetch', undefined, d.fetchMs);
+      const report = (event: RunDegradation) => seams.degrade?.(event);
+      const rebuilt = await recomputeTrainPlan(pinned, pinned, {
+        onDegradation: report,
+        isCurrent: current,
+        mergeTree: (base, head) => predictTrainMerge(base, head, (args, opts) => seams.git(args, {
+          cwd: p.verifyRoot, gitDir: p.bare, operation: opts.operation, timeoutMs: budget(d.gitStepMs).ms,
+          ...(opts.trainCommit ? { trainCommit: true } : {}),
+        }), report),
+      });
+      if (!rebuilt || !current()) throw new RunError('train-recompute', 'train did not reproduce exactly');
+      trainCurrent = current;
+      train = rebuilt;
+      mergeTree = train.prefix[1].tree;
+      mergeCommit = changeHead = train.prefix[1].commit;
+      changeBase = train.mainSha;
+    } else {
+      await gitOk(['fetch', '--no-tags', '--no-recurse-submodules', 'origin', input.headSha, input.baseSha], 'fetch', undefined, d.fetchMs);
+    }
+    await gitOk(['update-ref', 'refs/heads/main', changeBase], 'update-ref');
+    await gitOk(['update-ref', 'refs/remotes/origin/main', changeBase], 'update-ref');
 
-    const mt = await git(['merge-tree', '--write-tree', input.baseSha, input.headSha], 'merge-tree');
-    if (mt.status === 1) throw new RunError('conflict', 'merge conflict');
-    if (mt.status !== 0) throw new RunError('merge-tree', mt.stderr.trim().slice(0, 300));
-    mergeTree = mt.stdout.split('\n')[0].trim();
-    mergeCommit = (await gitOk(
-      // A `main` verify has head == base: one parent (a duplicate -p is an error line in git).
-      input.headSha === input.baseSha
-        ? ['commit-tree', mergeTree, '-p', input.baseSha, '-m', VERIFY_COMMIT_MESSAGE]
-        : ['commit-tree', mergeTree, '-p', input.baseSha, '-p', input.headSha, '-m', VERIFY_COMMIT_MESSAGE],
-      'commit-tree',
-    )).trim();
+    if (train) {
+      // Capture flags before executing any code from either candidate.
+      flags = await classify();
+      if (!flags.independentReview && (flags.harnessChanging || flags.protectedPath || flags.skipsAdded || flags.testsRemoved)) {
+        throw new RunError('train-review', 'union needs ordinary verification');
+      }
+    } else {
+      const mt = await git(['merge-tree', '--write-tree', input.baseSha, input.headSha], 'merge-tree');
+      if (mt.status === 1) throw new RunError('conflict', 'merge conflict');
+      if (mt.status !== 0) throw new RunError('merge-tree', mt.stderr.trim().slice(0, 300));
+      mergeTree = mt.stdout.split('\n')[0].trim();
+      mergeCommit = (await gitOk(
+        // A `main` verify has head == base: one parent (a duplicate -p is an error line in git).
+        input.headSha === input.baseSha
+          ? ['commit-tree', mergeTree, '-p', input.baseSha, '-m', VERIFY_COMMIT_MESSAGE]
+          : ['commit-tree', mergeTree, '-p', input.baseSha, '-p', input.headSha, '-m', VERIFY_COMMIT_MESSAGE],
+        'commit-tree',
+      )).trim();
+    }
 
+    if (trainCurrent && !trainCurrent()) throw new RunError('train-input', 'pins changed before base measurement');
     // Evaluate the base while its checkout, lockfile and dependencies are still
     // outside PR command custody. Keep only the result in memory for the comparison.
     if (!input.mainFailureFiles) mainMeasurement = await measureTrustedBase();
@@ -822,9 +912,19 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
     if (seams.fs.exists(p.runDir)) await removeWorktree(seams, p, p.runDir);
     await gitOk(['worktree', 'add', '--detach', p.runDir, mergeCommit], 'worktree-add');
     worktreeCreated = true;
+    if (input.slotId !== undefined) {
+      // The harness comes from the tested tree. An older tree can only run solo.
+      for (const [file, expected] of Object.entries(PAIRED_FIXTURES)) {
+        const fixture = seams.fs.readRegularBounded?.(path.join(p.runDir, file), 128 * 1024);
+        if (!fixture || 'skipped' in fixture || crypto.createHash('sha256').update(fixture.data).digest('hex') !== expected) {
+          throw new RunError('paired-harness', 'Missing paired verification support in ' + file);
+        }
+      }
+    }
     await seams.fs.removeTree(p.reportsDir);
     seams.fs.mkdirp(p.reportsDir);
 
+    if (trainCurrent && !trainCurrent()) throw new RunError('train-input', 'pins changed before candidate install');
     // ── 2. Install ──
     // HUSKY=0 for the install only: set for the lanes it makes husky's prepare
     // script print "HUSKY=0 skip install" on stdout, which breaks every test that
@@ -876,10 +976,13 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
     };
     // Changed files (merge-base→head) for the isolation re-run's PR rule; null = unreadable.
     if (input.kind !== 'main') {
-      try {
-        const mb = (await gitOk(['merge-base', input.baseSha, input.headSha], 'merge-base', undefined, preflightGitBudget())).trim();
-        changedForIsolation = new Set(parseNameStatus(await gitOk(['diff', '--name-status', '--no-renames', mb, input.headSha], 'diff', undefined, preflightGitBudget())).map((r) => r.path));
-      } catch { changedForIsolation = null; }
+      // Trains retain the same union paths classified before either checkout.
+      if (!train) {
+        try {
+          const mb = (await gitOk(['merge-base', input.baseSha, input.headSha], 'merge-base', undefined, preflightGitBudget())).trim();
+          changedForIsolation = new Set(parseNameStatus(await gitOk(['diff', '--name-status', '--no-renames', mb, input.headSha], 'diff', undefined, preflightGitBudget())).map((r) => r.path));
+        } catch { changedForIsolation = null; }
+      }
       // The reviewed flaky list, from the trusted main commit only: the main pinned with a stacked
       // start, else the base when it is main. Never the head or the candidate tree, so a change
       // (or a lower car of a stack) cannot grant itself a rescue. No file, an unreadable one or a
@@ -918,11 +1021,13 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       } else {
         preflight = await runFocusedPreflight({
           seams, runDir: p.runDir, reportsDir: p.reportsDir, binDir, baseEnv: runEnv,
-          baseSha: input.baseSha, headSha: input.headSha, mode,
+          baseSha: changeBase, headSha: input.headSha, mode,
           startedAtMs: preflightStartedAt!,
           changedFiles: changedForIsolation.size, reporter,
           activeRemainingMs: remaining, onPid: (pid) => { ourPids.add(pid); },
         });
+        // The changed-files query runs against main. Record identity stays A/B.
+        if (train) preflight.baseSha = input.baseSha;
         const wtGitDir = worktreeGitDir(seams, p);
         if (!wtGitDir) throw new RunError('preflight-porcelain', 'run worktree admin dir unreadable');
         const clean = await git(['status', '--porcelain'], 'preflight-porcelain', { gitDir: wtGitDir, workTree: p.runDir }, preflightGitBudget(0));
@@ -975,7 +1080,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
 
     // A borrowed helper (spec local-verify-borrowed-slices-count.md, F): only a PR verify whose input
     // carries it, whose change does not edit the check slice's fixtures, and whose server answers.
-    if (input.borrowed && input.kind !== 'main' && seams.borrowedProxy && !editsCheckFixtures(changedForIsolation)) {
+    if (!train && input.borrowed && input.kind !== 'main' && seams.borrowedProxy && !editsCheckFixtures(changedForIsolation)) {
       try {
         const call = seams.borrowedProxy(input.borrowed);
         const planFacts = await BorrowedLaneFlow.open(call);
@@ -1003,8 +1108,10 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
     // queuing behind its sibling lanes. The e2e lane runs as LOCAL_VERIFY_LIMITS.e2eShards
     // vitest shards. Every lane process gets its own TMPDIR and TMUX_TMPDIR (its own
     // tmux server), which is what made a parallel e2e safe (spec "Parallel lanes").
-    await singleFlight(LANES[0].name);
-    const releaseSlot = seams.holdSuiteSlot ? await seams.holdSuiteSlot() : null;
+    // Paired runs already own a strict suite slot. The host checks for foreign
+    // suites and duplicate slots atomically with the holder write.
+    if (input.slotId === undefined) await singleFlight(LANES[0].name);
+    const releaseSlot = input.slotId === undefined && seams.holdSuiteSlot ? await seams.holdSuiteSlot() : null;
     if (releaseSlot === 'busy') {
       const o = { at: seams.now(), beforeLane: LANES[0].name, holders: seams.foreignSuiteHolders(ourPids).map((h) => h.pid) };
       overlaps.push(o);
@@ -1200,8 +1307,8 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
         laneEnv.INSTAR_HOST_TEST_OWN_SUITE_HOLDER = String(process.pid);
         seams.log({ event: 'unit-workers', workers, source: workers === uw ? 'machine-setting' : 'policy-default' });
         laneEnv.AUDIT_CHANGE_KIND = 'pull_request';
-        laneEnv.AUDIT_CHANGE_BASE_SHA = input.baseSha;
-        laneEnv.AUDIT_CHANGE_HEAD_SHA = input.headSha;
+        laneEnv.AUDIT_CHANGE_BASE_SHA = changeBase;
+        laneEnv.AUDIT_CHANGE_HEAD_SHA = changeHead;
       }
       const t = seams.now();
       const laneDeadlineAt = t + d.lanes[lane.name];
@@ -1728,7 +1835,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       outcome = 'failure';
       failureReason = evaluationReasons[0];
     }
-    flags = await classify();
+    if (!train) flags = await classify();
     if (installed && worktreeCreated) {
       switchedOff = await measureSwitchedOff({
         main: mainMeasurement,
@@ -1754,7 +1861,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       outcome = 'failure';
       failureReason = e.reason;
       evaluationReasons = [e.reason];
-      flags = await classify().catch(() => ({ ...flags, harnessChanging: true }));
+      if (!train) flags = await classify().catch(() => ({ ...flags, harnessChanging: true }));
     } else {
       outcome = 'error';
       errorStep = e instanceof RunError ? e.step
@@ -2169,7 +2276,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       const mainDir = path.join(p.runsDir, crypto.randomBytes(6).toString('hex'));
       if (seams.fs.exists(mainDir)) return failed('base worktree path already exists');
       measurementWorktree = mainDir; // Clean up even if the guarded add fails partway through.
-      const checkout = await seams.git(['worktree', 'add', '--detach', mainDir, input.baseSha], {
+      const checkout = await seams.git(['worktree', 'add', '--detach', mainDir, changeBase], {
         cwd: p.verifyRoot, operation: 'switched-off-base-worktree', timeoutMs: checkoutMs, gitDir: p.bare,
       });
       if (checkout.status !== 0) return failed('worktree checkout of main failed');
@@ -2207,14 +2314,17 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
     const out: Flags = { harnessChanging: false, protectedPath: false, skipsAdded: false, testsRemoved: false };
     let rows: Array<{ status: string; path: string }> | null = null;
     try {
-      if (input.stackReviewBaseSha) {
+      if (!train && input.stackReviewBaseSha) {
         // Stacked start: main→dependent head is the whole union only when the dependent contains the pinned base head.
         const inHead = await git(['merge-base', '--is-ancestor', input.baseSha, input.headSha], 'merge-base');
         if (inHead.status !== 0) throw new Error('stacked base head is not in the dependent head');
       }
-      const mb = (await gitOk(['merge-base', input.stackReviewBaseSha ?? input.baseSha, input.headSha], 'merge-base')).trim();
-      const diff = await gitOk(['diff', '--name-status', '--no-renames', mb, input.headSha], 'diff');
+      const mb = train ? changeBase : (await gitOk(['merge-base', input.stackReviewBaseSha ?? input.baseSha, input.headSha], 'merge-base')).trim();
+      const diff = await gitOk(['diff', '--name-status', '--no-renames', mb, changeHead], 'diff');
       rows = parseNameStatus(diff);
+      // Quoted Git paths cannot be classified by the plain path matcher.
+      if (train && (rows.some(r => r.path.startsWith('"') || r.path.includes('\uFFFD'))
+        || rows.map(r => r.status + '\t' + r.path + '\n').join('') !== diff)) throw new Error('ambiguous train path');
       const show = async (rev: string, file: string): Promise<string | null> => {
         const r = await git(['show', `${rev}:${file}`], 'show');
         if (r.status !== 0) throw new Error(`show ${rev}:${file} failed`);
@@ -2222,14 +2332,15 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       };
       const pair = async (file: string, status: string) => ({
         base: status === 'A' ? null : await show(mb, file),
-        head: status === 'D' ? null : await show(input.headSha, file),
+        head: status === 'D' ? null : await show(changeHead, file),
       });
       const changedPaths = rows.map((r) => r.path);
+      if (train) changedForIsolation = new Set(changedPaths);
       const pj = rows.find((r) => r.path === 'package.json');
       const pl = rows.find((r) => r.path === 'package-lock.json');
       const verdict = classifyHarness({
         changedPaths,
-        packageJson: pj ? await pair(pj.path, pj.status) : { base: null, head: await show(input.headSha, 'package.json').catch(() => null) },
+        packageJson: pj ? await pair(pj.path, pj.status) : { base: null, head: await show(changeHead, 'package.json').catch(() => null) },
         packageLock: pl ? await pair(pl.path, pl.status) : undefined,
         extraGlobs: input.extraHarnessGlobs,
       });
@@ -2246,7 +2357,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       // removed), and the changed test files are the paths a review must cover.
       let ratchetPaths: string[];
       try {
-        const ratchet = evaluateSkipRatchet(tests, seams.typescript ? seams.typescript() : loadTypescript([p.runDir]));
+        const ratchet = evaluateSkipRatchet(tests, seams.typescript ? seams.typescript() : loadTypescript(train ? [] : [p.runDir]));
         out.skipsAdded = ratchet.skipsAdded;
         out.testsRemoved = ratchet.testsRemoved;
         ratchetPaths = ratchet.perFile.map((f) => f.path);
@@ -2304,6 +2415,22 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       let trace: unknown = null;
       try { trace = JSON.parse((await show(input.headSha, r.path)) ?? ''); } catch { /* @silent-fallback-ok: an unreadable trace counts as no review; the absence is logged below */ trace = null; }
       const artifactPath = trace && typeof trace === 'object' ? (trace as { artifactPath?: unknown }).artifactPath : undefined;
+      if (train) {
+        // Reuse only a review attributable entirely to the child. Require that
+        // child to include main and that the parent contributes nothing to the
+        // flagged paths, trace or artifact. Compare blob identities and modes.
+        if (!flaggedPaths?.length || typeof artifactPath !== 'string' || !artifactPath) continue;
+        const paths = [...flaggedPaths, r.path, artifactPath];
+        if (paths.some(p => !/^[a-zA-Z0-9._/-]+$/.test(p) || p.startsWith('/') || p.split('/').includes('..'))
+          || !flaggedPaths.every(p => rows.some(row => row.path === p))) continue;
+        const unchanged = async (a: string, b: string) => (await git([
+          'diff', '--quiet', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none', a, b, '--',
+          ...paths.map(p => ':(literal)' + p),
+        ], 'review-binding')).status === 0;
+        if ((await git(['merge-base', '--is-ancestor', train.mainSha, input.headSha], 'review-binding')).status !== 0
+          || !await unchanged(train.mainSha, train.prefix[0].commit)
+          || !await unchanged(input.headSha, changeHead)) continue;
+      }
       const artifactText = typeof artifactPath === 'string' && artifactPath
         ? await show(input.headSha, artifactPath).catch(() => null)
         : null;

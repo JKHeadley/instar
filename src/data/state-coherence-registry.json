@@ -2347,13 +2347,15 @@
       "transport": "none",
       "paths": [
         "state/local-verify/inflight.json",
+        "state/local-verify/inflight.json.slot1",
+        "state/local-verify/inflight-exit-seen.json.slot1",
         "state/local-verify/runs/"
       ],
       "grandfathered": false,
       "retention": {
         "class": "time-window",
         "maxAgeMs": 2592000000,
-        "note": "One run at a time; the intent is cleared on exit and the run's input/result files are removed then; run logs are kept 30 days (the audit lines' pointers to a run's full failure output rest on them), then removed when a run starts."
+        "note": "One run per slot. Each intent is cleared on exit and the run's input/result files are removed then; run logs are kept 30 days (the audit lines' pointers to a run's full failure output rest on them), then removed when a run starts."
       }
     },
     {

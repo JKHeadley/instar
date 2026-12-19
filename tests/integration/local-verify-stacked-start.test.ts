@@ -167,7 +167,7 @@ describe('authenticated stacked Local Verify requests', () => {
   });
 
   it.each(['confirmed', 'different PR merged', 'different main tree', 'different prospective tree'] as const)(
-    'grants credit only after fresh proof, or starts ordinary verification: %s', async scenario => {
+    'requires a landed parent before credit or ordinary verification: %s', async scenario => {
       const f = fixture();
       const testedBase = await finishDependent(f);
       // The peer loses the base attempt. Finish its retry locally to get a real indexed base green.
@@ -204,6 +204,14 @@ describe('authenticated stacked Local Verify requests', () => {
         expect(projection(f.h, landedMain)).toBe('success');
         expect(f.completed.filter(pr => pr === dependent)).toEqual([dependent]);
         expect(f.h.startedPrs()).toEqual([dependent, base]);
+      } else if (scenario === 'different PR merged') {
+        await expectHidden(f, testedBase);
+        const held = await f.post({ pr: dependent }).expect(409);
+        expect(held.body).toMatchObject({ ok: false, code: 'stack-dependency-held' });
+        await f.h.settle();
+        expect(f.h.startedPrs()).toEqual([dependent, base]);
+        expect(f.h.queued()).not.toContain(dependent);
+        await expectHidden(f, testedBase);
       } else {
         await expectHidden(f, testedBase);
         expect(f.h.startedPrs()).toEqual([dependent, base, dependent]);

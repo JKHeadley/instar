@@ -14,6 +14,7 @@
  *   process AND its descendants, and the wait for its pipes is bounded once it has exited.
  */
 
+import { TRAIN_COMMIT_ENV } from './trainGit.js';
 import { loopbackProxy } from './borrowedLaneFlow.js';
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -104,6 +105,7 @@ export function realGit(args: string[], opts: GitCallOpts, verifyRoot: string): 
   try {
     const stdout = SafeGitExecutor.run(args, {
       cwd: opts.cwd, operation: opts.operation, timeout: opts.timeoutMs,
+      ...(opts.trainCommit === true && args[0] === 'commit-tree' ? { env: TRAIN_COMMIT_ENV } : {}),
       localVerifyCloneOk: { verifyRoot, gitDir: opts.gitDir, ...(opts.workTree ? { workTree: opts.workTree } : {}) },
       maxBuffer: 256 * 1024 * 1024,
     });
@@ -412,6 +414,7 @@ export function realSeams(log: (event: Record<string, unknown>) => void, verifyR
       }
     },
     holdSuiteSlot: () => holdSuiteSlot(log),
+    holdPairedSlot: (tag) => holdSuiteSlot(log, tag),
     log,
     importGraph: (files) => runtimeImportGraph(files),
     runtimeReach: (runDir, rel, changed) => testSideRuntimeReach(runDir, rel, changed),
@@ -439,7 +442,7 @@ const SUITE_SLOT_ACQUIRE_MS = 45 * 60_000;
  * re-queues without counting an attempt. A fail-open admit (the bound cannot confirm a
  * host-local disk) ⇒ null: the lanes run, and their own requests fail open the same way.
  */
-async function holdSuiteSlot(log: (event: Record<string, unknown>) => void): Promise<(() => void) | 'busy' | null> {
+async function holdSuiteSlot(log: (event: Record<string, unknown>) => void, verifySlot?: string): Promise<(() => void) | 'busy' | null> {
   const sem = getHostTestRunnerSemaphore();
   const priorityKey = `local-verify-child:${process.pid}`;
   let lastRenewedAt = 0;
@@ -455,12 +458,13 @@ async function holdSuiteSlot(log: (event: Record<string, unknown>) => void): Pro
   renewPriority();
   try {
     const out = await sem.acquire({
-      lane: 'suite', runClass: 'background', priority: 'merge-gate', budgetMs: SUITE_SLOT_ACQUIRE_MS,
+      lane: 'suite', runClass: 'background', priority: 'merge-gate',
+      ...(verifySlot === undefined ? { budgetMs: SUITE_SLOT_ACQUIRE_MS } : { verifySlot, budgetMs: 0 }),
       onWaitTick: renewPriority,
     });
     if (out.kind !== 'acquired') {
       log({ event: 'suite-slot', outcome: 'fail-open-admit', cause: out.cause });
-      return null;
+      return verifySlot === undefined ? null : 'busy';
     }
     log({ event: 'suite-slot', outcome: 'acquired', wouldBlock: out.wouldBlock });
     let released = false;

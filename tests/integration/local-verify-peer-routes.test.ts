@@ -17,6 +17,7 @@ import express from 'express';
 import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { requestDigest, signPeerResult, verifyPeerResult } from '../../src/localVerify/peerResultSignature.js';
 import { bindTrial, importTrialPacket, receivedTrial } from '../../src/localVerify/smallPeerReceipts.js';
 import { trialDirectory } from '../../src/localVerify/smallPeerWatchdog.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -53,7 +54,7 @@ function ctx(stateDir: string, svc: LocalVerifyService, holdsLease: boolean): Ro
   } as never;
 }
 
-function peerService(prRead?: (pr: number) => Promise<PrView | null>, machineId = 'peer1') {
+function peerService(prRead?: (pr: number) => Promise<PrView | null>, machineId = 'peer1', peerSlots?: 2) {
   const stateDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lvpeerroutes-')));
   dirs.push(stateDir);
   const views: Record<number, PrView> = { 3: { author: { login: 'EchoOfDawn' }, isCrossRepository: false, headRefName: 'echo/x', headRefOid: sha('a'), baseRefName: 'main', baseRefOid: sha('b') } };
@@ -62,8 +63,9 @@ function peerService(prRead?: (pr: number) => Promise<PrView | null>, machineId 
     repo: REPO, stateDir, agentHome: '/agents/echo', expectedGhLogin: 'EchoOfDawn', operatorGhLogin: 'JKHeadley',
     verifierVersion: '1.0.0', nodePath: '/usr/bin/node', mainEntry: '/opt/instar/dist/localVerify/runVerifyMain.js',
     remoteUrl: 'https://github.com/JKHeadley/instar.git', machineId, nodeVersion: 'v24',
-    protectedList: ['.github/'], baseEnv: { PATH: '/usr/bin' }, nice: false, peerOnly: true,
+    protectedList: ['.github/'], baseEnv: { PATH: '/usr/bin' }, nice: false, peerOnly: true, ...(peerSlots ? { peerSlots } : {}),
   }, {
+    ...(peerSlots ? { suiteCapacity: () => 2, peerSlotCapacity: () => true, peerSlotMemory: async () => 30 * 1024 ** 3, selfMemoryPressure: () => null } : {}),
     prView: (pr) => prRead ? prRead(pr) : Promise.resolve(views[pr] ?? null),
     isPrOpen: async () => true, baseHead: async () => sha('b'),
     spawnRun: (a) => { children.push(a.args[a.args.indexOf('--input') + 1]); return { pid: 91_000 + children.length, exited: new Promise(() => {}) }; },
@@ -273,7 +275,99 @@ describe('peer verifier routes (integration, real HTTP)', () => {
     expect(await client.result(peer, ATT)).toEqual({ state: 'running' });
     expect(await client.result(peer, 'd'.repeat(32))).toEqual({ state: 'unknown' });
     await client.cancel(peer, ATT);
+    // The fake child has not exited. An unknown result alone cannot release its slot.
+    expect(await client.result(peer, ATT)).toEqual({ state: 'unknown' });
+    expect(await client.status(peer)).toMatchObject({ inFlight: null, slotBusy: true });
     expect(await client.run(peer, runBody())).toEqual({ ok: false, reason: 'attempt-cancelled' });
+  });
+
+  it('never converts missing peer activity evidence to an idle slot', async () => {
+    const api = express();
+    let complete = false;
+    api.get('/local-verify/peer-status', (_req, res) => {
+      res.json({ slotBusy: false, policyHash: computePolicyHash(), verifierVersion: '1.0.0', ...(complete ? { inFlight: null } : {}) });
+    });
+    const client = makePeerClient(AUTH, 'echo');
+    const peer = { machineId: 'peer1', url: await listen(api) };
+    expect(await client.status(peer)).toBeNull();
+    complete = true;
+    expect(await client.status(peer)).toMatchObject({ inFlight: null, slotBusy: false });
+  });
+
+  it('rejects malformed slot identifiers before running a child or cancelling an attempt', async () => {
+    const p = peerService();
+    const url = await listen(appFor(ctx(p.stateDir, p.svc, false)));
+    const headers = { Authorization: `Bearer ${AUTH}`, 'X-Instar-AgentId': 'echo' };
+    for (const slotId of [null, false, '0', '1', -1, 2, 0.5, [1], {}]) {
+      expect((await request(url).post('/local-verify/peer-run').set(headers).send({ ...runBody(), slotId })).status).toBe(400);
+      expect((await request(url).post('/local-verify/peer-cancel').set(headers).send({ attemptId: ATT, slotId })).status).toBe(400);
+    }
+    for (const value of ['', '00', '1.0', '2', '0&slotId=1']) {
+      expect((await request(url).get(`/local-verify/peer-result?attemptId=${ATT}&slotId=${value}`).set(headers)).status).toBe(400);
+    }
+    for (const slotId of [0, 1]) {
+      const reply = await request(url).post('/local-verify/peer-run').set(headers).send({ ...runBody(), slotId });
+      expect(reply.body).toMatchObject({ ok: false, reason: 'invalid-request' });
+    }
+    expect(p.children).toHaveLength(0);
+    expect((await request(url).post('/local-verify/peer-run').set(headers).send(runBody())).status).toBe(202);
+    p.svc.shutdown();
+  });
+
+  it('routes a PR and main independently and cancels only the matching slot and attempt', async () => {
+    const p = peerService(undefined, 'peer1', 2);
+    p.svc.setPeerWiring({ signer: TEST_PEER_SIGNER });
+    const url = await listen(appFor(ctx(p.stateDir, p.svc, false)));
+    const client = makePeerClient(AUTH, 'echo');
+    const peer = { machineId: 'peer1', url };
+    const main = { ...runBody(), attemptId: 'd'.repeat(32), kind: 'main' as const, pr: 0, headSha: sha('b'), slotId: 1 as const };
+    expect((await client.status(peer))?.slots).toMatchObject([{ slotId: 0, busy: false }, { slotId: 1, busy: false }]);
+    expect(await client.run(peer, { ...runBody(), slotId: 0 })).toMatchObject({ ok: true, attemptId: ATT, slotId: 0 });
+    // Only a byte-equivalent request in the same slot is an idempotent retry.
+    expect(await client.run(peer, { ...runBody(), slotId: 0 })).toMatchObject({ ok: true, attemptId: ATT, slotId: 0 });
+    expect(await client.run(peer, { ...runBody(), slotId: 1 })).toMatchObject({ ok: false, reason: 'invalid-request' });
+    expect(await client.run(peer, { ...runBody(), slotId: 0, headSha: sha('e') })).toMatchObject({ ok: false, reason: 'invalid-request' });
+    expect(await client.run(peer, main)).toMatchObject({ ok: true, attemptId: main.attemptId, slotId: 1 });
+    expect(p.children).toHaveLength(2);
+    expect((await client.status(peer))?.slots).toMatchObject([
+      { slotId: 0, busy: true, inFlight: { attemptId: ATT } },
+      { slotId: 1, busy: true, inFlight: { attemptId: main.attemptId } },
+    ]);
+    await client.cancel(peer, ATT, 1);
+    await client.cancel(peer, ATT);
+    expect((await client.result(peer, ATT, 0))?.state).toBe('running');
+    expect((await client.result(peer, ATT, 1))?.state).not.toBe('running');
+    expect((await client.result(peer, ATT))?.state).not.toBe('running');
+    await client.cancel(peer, ATT, 0);
+    expect((await client.result(peer, ATT, 0))?.state).not.toBe('running');
+    expect((await client.result(peer, main.attemptId, 1))?.state).toBe('running');
+    p.svc.shutdown();
+  });
+
+  it('preserves the exact signed answer and slot through the HTTP client', async () => {
+    const peer = { machineId: 'peer1', url: 'http://peer.test' };
+    for (const slotId of [0, 1] as const) {
+      const digest = requestDigest({ ...runBody(), slotId });
+      const body = { record: { attempt: { id: ATT } }, requestDigest: digest, slotId };
+      const sig = signPeerResult(TEST_PEER_SIGNER, body);
+      const client = makePeerClient(AUTH, 'echo', async () => Response.json({ state: 'done', ...body, sig }));
+      const result = await client.result(peer, ATT, slotId);
+      if (result?.state !== 'done' || !result.raw) throw new Error('Missing raw peer answer');
+      expect(verifyPeerResult(result.raw, { peerMachineId: peer.machineId, requestDigest: digest, slotId },
+        TEST_PEER_PINS, Date.now())).toBeNull();
+    }
+  });
+
+  it('refuses an old peer or another slot echoing only the right attempt', async () => {
+    const peer = { machineId: 'peer1', url: 'http://peer.test' };
+    for (const slotId of [undefined, 1, '0']) {
+      const client = makePeerClient(AUTH, 'echo', async () => Response.json({ ok: true, attemptId: ATT, slotId }, { status: 202 }));
+      expect(await client.run(peer, { ...runBody(), slotId: 0 })).toBeNull();
+      for (const state of ['running', 'done']) {
+        const reader = makePeerClient(AUTH, 'echo', async () => Response.json({ state, record: {}, slotId }));
+        expect(await reader.result(peer, ATT, 0)).toBeNull();
+      }
+    }
   });
 
   it('a main verify travels the same routes: accepted in its exact shape, started as a main run, refused when malformed', async () => {

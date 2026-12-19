@@ -159,7 +159,7 @@ import {
   APPROVAL_NOT_CHORE_TRAP,
   APPROVAL_NOT_CHORE_TRAP_MARKER,
 } from '../scaffold/templates.js';
-import { generateClaudeMd, RETIRED_DOC_DELIVERY_ROWS, RETIRED_AGENT_PRINCIPLE_WORDING, PRIVATE_VIEWS_SENTENCE } from '../scaffold/templates.js';
+import { generateClaudeMd, LOCAL_VERIFY_TRAIN_LINE, RETIRED_DOC_DELIVERY_ROWS, RETIRED_AGENT_PRINCIPLE_WORDING, PRIVATE_VIEWS_SENTENCE } from '../scaffold/templates.js';
 import {
   CLAUDE_MD_DIFFERING_LINES_REL,
   CLAUDE_MD_LEGACY_BACKUP_REL,
@@ -780,7 +780,7 @@ export const LOCAL_VERIFY_MAIN_RED_HOLD_CLAUDEMD_LINE = '- Local Verify main-red
 /** docs/specs/local-verify-peer-works-through-restart.md Visibility: the phrase `migrateClaudeMd` rewrites in existing agents. */
 export const LOCAL_VERIFY_PEERS_OLD_EPOCH_PHRASE = '(same attempt id, PR, head, base, verifier version, policy and lease epoch).';
 export const LOCAL_VERIFY_PEERS_NEW_EPOCH_PHRASE = '(same attempt id, PR, head, base, verifier version, policy and lease epoch, or, when `monitoring.localVerify.peerWorksThroughRestart.enabled` is on, a later epoch of this machine\'s unbroken holding; that setting is also the off switch).';
-export const LOCAL_VERIFY_PEERS_CLAUDEMD_LINE = '- Local Verify peer verifiers: up to three remote machines can each run one PR verification at a time, and the holder imports the record only if it answers exactly that hand-off (same attempt id, PR, head, base, verifier version, policy and lease epoch, or, when `monitoring.localVerify.peerWorksThroughRestart.enabled` is on, a later epoch of this machine\'s unbroken holding; that setting is also the off switch). Turn a machine into a peer with `monitoring.localVerify.enabled: true` + `monitoring.localVerify.peer.enabled: true` (a peer needs no source checkout and never merges); list it on the holder in `monitoring.localVerify.peers` (`[{"machineId": "…", "url": "http://…:4042"}]`, at most 3). Before activation, confirm GET /local-verify/peer-status accepts the coordinator API token; paired machines can use different local tokens, so a 401 or 403 means this peer cannot be enabled. `GET /local-verify` → `peers` (configured peers, breaker state, reserved entries); on the peer `GET /local-verify/peer-status`. A peer that fails 3 times in a row is skipped for 30 min (one `local-verify:peer-breaker:<machineId>` item). When the user asks "why did that PR\'s verify run on the other machine?" or "is the peer verifier working?" → read `peers` and the audit (`peer-dispatch`, `peer-imported`, `peer-record-rejected`).';
+export const LOCAL_VERIFY_PEERS_CLAUDEMD_LINE = '- Local Verify peer verifiers: up to three remote machines can each run one PR verification at a time by default. For two isolated jobs, set monitoring.localVerify.peer.slots to 2 on the enrolled worker and slots to 2 on its monitoring.localVerify.peers entry at the coordinator. Check GET /local-verify/peer-status for each slot and GET /local-verify for reservations. Drain both jobs before reducing capacity. The holder imports the record only if it answers exactly that hand-off (same attempt id, PR, head, base, verifier version, policy and lease epoch, or, when `monitoring.localVerify.peerWorksThroughRestart.enabled` is on, a later epoch of this machine\'s unbroken holding; that setting is also the off switch). Turn a machine into a peer with `monitoring.localVerify.enabled: true` + `monitoring.localVerify.peer.enabled: true` (a peer needs no source checkout and never merges); list it on the holder in `monitoring.localVerify.peers` (`[{"machineId": "…", "url": "http://…:4042"}]`, at most 3). Before activation, confirm GET /local-verify/peer-status accepts the coordinator API token; paired machines can use different local tokens, so a 401 or 403 means this peer cannot be enabled. `GET /local-verify` → `peers` (configured peers, breaker state, reserved entries); on the peer `GET /local-verify/peer-status`. A peer that fails 3 times in a row is skipped for 30 min (one `local-verify:peer-breaker:<machineId>` item). When the user asks "why did that PR\'s verify run on the other machine?" or "is the peer verifier working?" → read `peers` and the audit (`peer-dispatch`, `peer-imported`, `peer-record-rejected`).';
 /**
  * Local Verify merge-throughput overflow — the awareness line appended to an existing CLAUDE.md's
  * Local Verify section (`migrateClaudeMd`, content-sniffed on its own phrase).
@@ -14636,6 +14636,12 @@ The server runs the full test suite on the exact code a pull request would merge
       patched = true;
       result.upgraded.push('CLAUDE.md: added Local Verify peer-verifier awareness');
     }
+    // Describe the opt-in without changing any saved dispatch settings.
+    if (content.includes('/local-verify') && !content.includes('- **Verification trains.**')) {
+      content += '\n' + LOCAL_VERIFY_TRAIN_LINE + '\n';
+      patched = true;
+      result.upgraded.push('CLAUDE.md: added Local Verify train guidance');
+    }
     const updatedPeerCapacity = content.replace(
       /^(- (?:\*\*Peer verifiers \(a second machine\)\.\*\*|Local Verify peer verifiers:)[^\n]*?monitoring\.localVerify\.peers` \([^\n)]*?at most )2(\)[^\n]*)$/gm,
       (_line, before: string, after: string) => (before + '3' + after)
@@ -14648,6 +14654,16 @@ The server runs the full test suite on the exact code a pull request would merge
       content = updatedPeerCapacity;
       patched = true;
       result.upgraded.push('CLAUDE.md: documented the three-peer Local Verify limit');
+    }
+    // Update only the shipped phrase. Keep operator notes and never opt a machine in.
+    if (!content.includes('monitoring.localVerify.peer.slots')) {
+      const withSlots = content.replace(/^(- (?:\*\*Peer verifiers\.\*\*|Local Verify peer verifiers:) [Uu]p )to three remote machines can each run one PR verification at a time(, and the holder imports)?/gm,
+        (_line, prefix: string, follows: string | undefined) => prefix + 'to three remote machines can each run one PR verification at a time by default. For two isolated jobs, set monitoring.localVerify.peer.slots to 2 on the enrolled worker and slots to 2 on its monitoring.localVerify.peers entry at the coordinator. Check GET /local-verify/peer-status for each slot and GET /local-verify for reservations. Drain both jobs before reducing capacity' + (follows ? '. The holder imports' : ''));
+      if (withSlots !== content) {
+        content = withSlots;
+        patched = true;
+        result.upgraded.push('CLAUDE.md: documented isolated peer slots');
+      }
     }
     // local-verify-peer-works-through-restart (Visibility): the peer line in existing agents still says a
     // record needs "the same … lease epoch". Rewrite that one phrase; content-sniffed on the setting key.

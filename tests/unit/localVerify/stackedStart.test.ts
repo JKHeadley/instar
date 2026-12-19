@@ -6,7 +6,7 @@
  * until a fresh read proves the base merged and both the current main tree and the prospective
  * dependent tree match. The dependent runs ON the pinned base head; its green never enters
  * complete() before proof and lives in its own durable store, which a restart re-proves (never
- * indexes). A red, a pin change or any failed proof falls back to an ordinary verify.
+ * indexes). A fallback remains blocked until the parent landed or the child was independently rebuilt.
  * Real fs in a temp state dir; the child process, gh and the clock are fakes.
  */
 
@@ -111,6 +111,12 @@ function setup(opts: { stateDir?: string } = {}) {
     suiteCapacity: () => 1,
     onRecord: (r) => { records.push(r); },
     mergedPr: async (pr, s, head) => world.mergedBase && pr === 1 && s === (world.baseMergeCommit ?? world.main) && head === BASE_HEAD,
+    mergedPrOnMain: async (pr, main, head) => {
+      if (!world.mergedBase || pr !== 1 || head !== BASE_HEAD || main !== world.main) return false;
+      const landing = world.baseMergeCommit ?? world.main;
+      // The release fixture has one commit above the landing. Unknown ancestry stays held.
+      return main === landing || world.commits[main]?.parents[0] === landing;
+    },
     commitInfo: async (s) => world.commits[s] ?? (s === world.main ? { subject: 'squash of PR 1', parents: [M0], tree: world.mainTree, files: [] } : null),
     releaseProof: (i) => (world.releaseProof ? world.releaseProof(i) : Promise.resolve({ ok: false, reason: 'merge-failed', ms: 0 } as ReleaseProofResult)),
     prospectiveMergeTree: async (pr) => (pr === 2 && world.prospectiveReady ? {
@@ -194,6 +200,16 @@ function hidden(s: S): void {
   expect(s.handoffs.filter((h) => h.record.pr === 2)).toHaveLength(0);
 }
 
+async function heldFallback(s: S, reason: string): Promise<void> {
+  await waitFor(() => s.audit().some(l => l.event === 'stacked-start-fallback-requested'
+    && l.pr === 2 && l.result === 'stack-dependency-held'), 2000, 5);
+  expect(s.audit()).toContainEqual(expect.objectContaining({ event: 'stacked-start-fallback', pr: 2, reason }));
+  expect(s.svc.stackedFallbacksOwed()).toContainEqual(expect.objectContaining({ pr: 2, reason }));
+  expect(s.svc.stackedInfo()).toEqual([]);
+  expect(queued(s).some(e => e.pr === 2)).toBe(false);
+  hidden(s);
+}
+
 describe('stacked start: admission', () => {
   it('parses one optional stackOnPr and refuses lists, extra keys and a self stack', () => {
     expect(parseVerifyRequestBody({ pr: 7 })).toEqual({ pr: 7 });
@@ -267,7 +283,7 @@ describe('stacked start: admission', () => {
     } finally { s.svc.shutdown(); }
   });
 
-  it('unstacks to an ordinary verify when a pin changed before the actual start', async () => {
+  it('keeps the changed parent pin after the stack ends', async () => {
     const s = setup();
     try {
       await s.svc.request(1);
@@ -275,10 +291,8 @@ describe('stacked start: admission', () => {
       expect(await s.svc.requestStacked(2, 1)).toMatchObject({ ok: true, status: 'queued' });
       s.world.views[1] = view({ headRefOid: sha('7') }); // the base was pushed while the dependent waited
       await s.finish(0, ok(record()));
-      await waitFor(() => s.spawned.length === 2, 2000, 5);
-      expect(s.audit().some((l) => l.event === 'stacked-start-fallback' && l.reason === 'base-head-moved-or-unreadable')).toBe(true);
-      expect(s.spawned[1].input).toMatchObject({ pr: 2, headSha: DEP_HEAD, baseSha: M0 }); // ordinary, on live main
-      expect(s.svc.stackedInfo()).toEqual([]);
+      await heldFallback(s, 'base-head-moved-or-unreadable');
+      expect(s.spawned).toHaveLength(1);
     } finally { s.svc.shutdown(); }
   });
 });
@@ -320,7 +334,7 @@ describe('stacked start: the binding belongs to its own entry and attempt', () =
     } finally { s.svc.shutdown(); }
   });
 
-  it('re-checks the pins at start: live main moved, so the dependent runs as an ordinary verify on live main', async () => {
+  it('a main move alone never proves the parent landed', async () => {
     const s = setup();
     try {
       await s.svc.request(1);
@@ -330,19 +344,12 @@ describe('stacked start: the binding belongs to its own entry and attempt', () =
       const M2 = sha('d');
       s.world.main = M2; // another change landed before the dependent's start
       await s.finish(0, ok(record()));
-      await waitFor(() => s.spawned.length === 2, 2000, 5);
-      expect(s.audit().some((l) => l.event === 'stacked-start-fallback' && l.reason === 'main-moved')).toBe(true);
-      expect(s.spawned[1].input).toMatchObject({ pr: 2, baseSha: M2 });
-      expect(s.spawned[1].input).not.toHaveProperty('stackReviewBaseSha');
-      expect(s.svc.stackedInfo()).toEqual([]);
-      // Its green is an ordinary record (no stack, so nothing is held).
-      await s.finish(1, ok(record({ pr: 2, headSha: DEP_HEAD, baseSha: M2, mergeTree: DEP_TREE })));
-      await waitFor(() => depRecords(s).length === 1, 2000, 5);
-      expect(s.audit().some((l) => l.event === 'stacked-start-provisional')).toBe(false);
+      await heldFallback(s, 'main-moved');
+      expect(s.spawned).toHaveLength(1);
     } finally { s.svc.shutdown(); }
   });
 
-  it('re-checks the pins at start: a base head pushed since admission runs the dependent ordinarily', async () => {
+  it('a parent push keeps the original child blocked', async () => {
     const s = setup();
     try {
       await s.svc.request(1);
@@ -350,11 +357,8 @@ describe('stacked start: the binding belongs to its own entry and attempt', () =
       await s.svc.requestStacked(2, 1);
       s.world.views[1] = view({ headRefOid: sha('9') });
       await s.finish(0, ok(record()));
-      await waitFor(() => s.spawned.length >= 2, 2000, 5);
-      expect(s.audit().some((l) => l.event === 'stacked-start-fallback' && l.reason === 'base-head-moved-or-unreadable')).toBe(true);
-      const dep = s.spawned.find((x) => x.input?.pr === 2)!;
-      expect(dep.input).toMatchObject({ baseSha: M0 });
-      expect(dep.input).not.toHaveProperty('stackReviewBaseSha');
+      await heldFallback(s, 'base-head-moved-or-unreadable');
+      expect(s.spawned).toHaveLength(1);
     } finally { s.svc.shutdown(); }
   });
 });
@@ -406,6 +410,7 @@ describe('stacked start: provisional green stays out of complete() and every nor
       await s.svc.requestStacked(2, 1);
       await s.finish(0, ok(record()));
       await waitFor(() => s.spawned.length === 2, 2000, 5);
+      mergeBase(s);
       await s.finish(1, result());
       await waitFor(() => s.spawned.length === 3, 2000, 5);
       expect(s.audit().some((l) => l.event === 'stacked-start-discarded' && l.reason === reason)).toBe(true);
@@ -413,12 +418,12 @@ describe('stacked start: provisional green stays out of complete() and every nor
       expect(depJournalLines(s)).toHaveLength(0);
       expect(s.svc.stackedInfo()).toEqual([]);
       // The ordinary verify: current main, no pin, no union classification.
-      expect(s.spawned[2].input).toMatchObject({ pr: 2, headSha: DEP_HEAD, baseSha: M0 });
+      expect(s.spawned[2].input).toMatchObject({ pr: 2, headSha: DEP_HEAD, baseSha: M1 });
       expect(s.spawned[2].input).not.toHaveProperty('stackReviewBaseSha');
-      const red = record({ pr: 2, headSha: DEP_HEAD, mergeTree: DEP_TREE, outcome: 'failure', lanes: redLanes });
+      const red = record({ pr: 2, headSha: DEP_HEAD, baseSha: M1, mergeTree: DEP_TREE, outcome: 'failure', lanes: redLanes });
       await s.finish(2, ok(red));
       await waitFor(() => depRecords(s).length === 1, 2000, 5);
-      expect(depRecords(s)[0]).toMatchObject({ outcome: 'failure', baseSha: M0 }); // the ordinary verdict
+      expect(depRecords(s)[0]).toMatchObject({ outcome: 'failure', baseSha: M1 }); // the ordinary verdict
     } finally { s.svc.shutdown(); }
   });
 
@@ -430,12 +435,13 @@ describe('stacked start: provisional green stays out of complete() and every nor
       await s.svc.requestStacked(2, 1);
       await s.finish(0, ok(record()));
       await waitFor(() => s.spawned.length === 2, 2000, 5);
+      mergeBase(s);
       await s.finish(1, ok(depGreen({ baseSha: M0 }))); // a green, but not on the pinned base
       await waitFor(() => s.spawned.length === 3, 2000, 5);
       expect(s.audit().some((l) => l.event === 'stacked-start-discarded' && l.reason === 'actual-base-mismatch')).toBe(true);
       expect(s.audit().some((l) => l.event === 'stacked-start-provisional')).toBe(false);
       expect(depRecords(s)).toHaveLength(0);
-      expect(s.spawned[2].input).toMatchObject({ pr: 2, baseSha: M0 });
+      expect(s.spawned[2].input).toMatchObject({ pr: 2, baseSha: M1 });
     } finally { s.svc.shutdown(); }
   });
 });
@@ -479,6 +485,11 @@ describe('stacked start: exact proof promotes; any failed proof falls back', () 
       mergeBase(s);
       change(s);
       await s.tickStacked();
+      if (!s.world.mergedBase) {
+        await heldFallback(s, reason);
+        expect(s.spawned).toHaveLength(2);
+        return;
+      }
       await waitFor(() => s.spawned.length === 3, 2000, 5);
       expect(s.audit().some((l) => l.event === 'stacked-start-fallback' && l.reason === reason)).toBe(true);
       expect(s.spawned[2].input).toMatchObject({ pr: 2, baseSha: M1 }); // an ordinary run on current main
@@ -513,33 +524,27 @@ describe('stacked start: exact proof promotes; any failed proof falls back', () 
     } finally { s.svc.shutdown(); }
   });
 
-  it('unstacks at the start when the base went red first: no stacked run, an ordinary verify instead', async () => {
+  it('a failed parent prevents ordinary and stacked child starts', async () => {
     const s = setup();
     try {
       await s.svc.request(1);
       await waitFor(() => s.spawned.length === 1, 2000, 5);
       await s.svc.requestStacked(2, 1);
       await s.finish(0, ok(record({ outcome: 'failure', lanes: [{ ...lanes[0], passed: 2, failed: 1 }, lanes[1], lanes[2]] })));
-      await waitFor(() => s.spawned.length === 2, 2000, 5);
-      expect(s.audit().some((l) => l.event === 'stacked-start-fallback' && l.reason === 'base-not-green')).toBe(true);
-      expect(s.spawned[1].input).toMatchObject({ pr: 2, headSha: DEP_HEAD, baseSha: M0 });
-      expect(s.spawned[1].input).not.toHaveProperty('stackReviewBaseSha');
-      expect(s.svc.stackedInfo()).toEqual([]);
-      hidden(s);
+      await heldFallback(s, 'base-not-green');
+      expect(s.spawned).toHaveLength(1);
     } finally { s.svc.shutdown(); }
   });
 
-  it('falls back with an audit line when the base record is red while the dependent green is held', async () => {
+  it('a red parent while a provisional result is held prevents fallback', async () => {
     const s = setup();
     try {
       await toProvisional(s);
       const index = (s.svc as unknown as { index: Map<string, LocalVerifyRecord> }).index;
       index.set(recordKey(REPO, 1, BASE_HEAD, 'main'), record({ outcome: 'failure', lanes: [{ ...lanes[0], passed: 2, failed: 1 }, lanes[1], lanes[2]] }));
       await s.tickStacked();
-      await waitFor(() => s.spawned.length === 3, 2000, 5);
-      expect(s.audit().some((l) => l.event === 'stacked-start-fallback' && l.reason === 'base-red')).toBe(true);
-      expect(s.spawned[2].input).toMatchObject({ pr: 2, baseSha: M0 });
-      hidden(s);
+      await heldFallback(s, 'base-red');
+      expect(s.spawned).toHaveLength(2);
     } finally { s.svc.shutdown(); }
   });
 
@@ -633,14 +638,20 @@ describe('stacked start: the release bridge (a certified release after the base 
     { name: 'GitHub\'s preview tree is not the local prediction', proof: {}, change: (s: S) => { s.world.prospectiveTree = sha('c'); }, reason: 'prospective-tree-differs' },
     { name: 'an ordinary commit, not a release, sits on the landing', proof: {}, change: (s: S) => { s.world.commits[R] = { ...s.world.commits[R], subject: 'fix: something' }; }, reason: 'base-merge-not-confirmed-at-main' },
     { name: 'the commit under the release is not the base\'s verified tree', proof: {}, change: (s: S) => { s.world.commits[M1] = { ...s.world.commits[M1], tree: sha('c') }; }, reason: 'base-merge-not-confirmed-at-main' },
-    { name: 'the base\'s merge commit is not the commit under the release', proof: {}, change: (s: S) => { s.world.baseMergeCommit = sha('7'); }, reason: 'base-merge-not-confirmed-at-main' },
-  ])('falls back to an ordinary verify when $name', async ({ proof, change, reason }) => {
+    { name: 'the base\'s merge commit is not the commit under the release', proof: {}, change: (s: S) => { s.world.baseMergeCommit = sha('7'); }, held: true, reason: 'base-merge-not-confirmed-at-main' },
+  ])('rejects release promotion when $name', async ({ proof, change, reason, held = false }) => {
     const s = setup();
     try {
       await toProvisional(s);
       withRelease(s, proof);
       change(s);
       await s.tickStacked();
+      if (held) {
+        await heldFallback(s, reason);
+        expect(s.spawned).toHaveLength(2);
+        expect(s.handoffs.filter((x) => x.record.pr === 2)).toHaveLength(0);
+        return;
+      }
       await waitFor(() => s.spawned.length === 3, 2000, 5);
       expect(s.audit().some((l) => l.event === 'stacked-start-fallback' && l.reason === reason)).toBe(true);
       expect(s.handoffs.filter((x) => x.record.pr === 2)).toHaveLength(0);
@@ -878,7 +889,8 @@ describe('stacked start: restart', () => {
       await waitFor(() => r.audit().some((l) => l.event === 'stacked-start-discarded' && l.reason === 'restart-retries-exhausted'), 2000, 5);
       expect(depJournalLines(r)).toHaveLength(0);
       expect(r.records.filter((x) => x.pr === 2)).toHaveLength(0);
-      await waitFor(() => r.spawned.some((x) => x.input?.pr === 2) || r.svc.snapshot().queue.some((e) => e.pr === 2 && !e.stack), 2000, 5);
+      await heldFallback(r, 'restart-retries-exhausted');
+      expect(r.spawned.some(x => x.input?.pr === 2)).toBe(false);
       expect(r.svc.stackedInfo()).toEqual([]);
     } finally { r.svc.shutdown(); s.svc.shutdown(); }
   });
@@ -1034,6 +1046,7 @@ describe('stacked start: review bugs 2 to 4', () => {
       await toProvisional(s);
       expect(await s.svc.requestStacked(2, 1)).toEqual({ ok: true, status: 'stacked-pending' }); // same head: the held green
       const NEW_HEAD = sha('6');
+      internals(s).seams.isAncestor = async (a, d) => !(a === BASE_HEAD && d === NEW_HEAD);
       s.world.views[2] = view({ headRefOid: NEW_HEAD }); // pushed while the green for DEP_HEAD is held
       const answer = await s.svc.requestStacked(2, 1);
       expect(answer).not.toEqual({ ok: true, status: 'stacked-pending' });
@@ -1057,6 +1070,7 @@ describe('stacked start: review bugs 2 to 4', () => {
       await waitFor(() => s.spawned.length === 1, 2000, 5);
       expect(await s.svc.requestStacked(2, 1)).toMatchObject({ ok: true, status: 'queued' });
       const NEW_HEAD = sha('6');
+      internals(s).seams.isAncestor = async (a, d) => !(a === BASE_HEAD && d === NEW_HEAD);
       s.world.views[2] = view({ headRefOid: NEW_HEAD });
       expect(await s.svc.requestStacked(2, 1)).toMatchObject({ ok: true, status: 'queued' });
       expect(queued(s).filter((e) => e.pr === 2)).toHaveLength(1);
@@ -1131,22 +1145,281 @@ describe('stacked start: review items 5 and 9', () => {
   it.each([
     { name: 'the base is closed unmerged', change: (s: S) => { s.world.open[1] = false; }, reason: 'base-merge-not-confirmed-at-main' },
     { name: 'the base head moves while the base is still open', change: (s: S) => { s.world.views[1] = view({ headRefOid: sha('7') }); }, reason: 'base-head-moved-or-unreadable' },
-  ])('dependent green held first, then $name: back to an ordinary verify, with the audit lines (item 9)', async ({ change, reason }) => {
+  ])('dependent green held first, then $name: no ordinary pickup until cleared', async ({ change, reason }) => {
     const s = setup();
     try {
       await toProvisional(s);
       change(s);
       await s.tickStacked();
-      await waitFor(() => s.spawned.length === 3, 2000, 5);
-      expect(s.audit().some((l) => l.event === 'stacked-start-dropped' && l.pr === 2 && l.reason === reason)).toBe(true);
-      expect(s.audit().some((l) => l.event === 'stacked-start-fallback' && l.pr === 2 && l.reason === reason)).toBe(true);
-      expect(fallbackAsks(s)[0]).toMatchObject({ result: 'queued' });
-      expect(s.spawned[2].input).toMatchObject({ pr: 2, headSha: DEP_HEAD, baseSha: M0 }); // main never moved
-      expect(s.spawned[2].input).not.toHaveProperty('stackReviewBaseSha');
-      expect(depRecords(s)).toHaveLength(0);
-      expect(s.handoffs.filter((h) => h.record.pr === 2)).toHaveLength(0);
-      expect(s.svc.stackedInfo()).toEqual([]);
-      expect(s.svc.stackedFallbacksOwed()).toEqual([]);
+      await heldFallback(s, reason);
+      expect(s.audit()).toContainEqual(expect.objectContaining({ event: 'stacked-start-dropped', pr: 2, reason }));
+      expect(s.spawned).toHaveLength(2);
+      expect(await s.svc.request(2, { explicit: false })).toEqual({ ok: false, code: 'stack-dependency-held' });
+      expect(await s.svc.request(2)).toEqual({ ok: false, code: 'stack-dependency-held' });
+    } finally { s.svc.shutdown(); }
+  });
+});
+
+describe('stack dependency survives a discarded run', () => {
+  async function discarded(s: S): Promise<void> {
+    await toProvisional(s);
+    s.world.open[1] = false;
+    await s.tickStacked();
+    await heldFallback(s, 'base-merge-not-confirmed-at-main');
+  }
+
+  it('rejects a delayed ordinary result and a direct handoff after the dependent lost its stack', async () => {
+    const s = setup();
+    try {
+      await discarded(s);
+      const raw = s.svc as unknown as {
+        complete(record: LocalVerifyRecord, source: 'run'): LocalVerifyRecord | null;
+        offerMerge(record: LocalVerifyRecord): void;
+      };
+      const stale = depGreen({ baseSha: M0 });
+      expect(raw.complete(stale, 'run')).toBeNull();
+      raw.offerMerge(stale);
+      await s.flush();
+      expect(s.audit()).toContainEqual(expect.objectContaining({ event: 'merge-handoff-skipped', pr: 2, reason: 'stack-dependency-held' }));
+      hidden(s);
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('restores the pin before the first fallback or automatic request, then releases only on exact parent proof', async () => {
+    const s = setup();
+    try { await discarded(s); } finally { s.svc.shutdown(); }
+    const r = setup({ stateDir: s.stateDir });
+    try {
+      await r.svc.boot();
+      await waitFor(() => fallbackAsks(r).length === 2, 2000, 5);
+      expect(fallbackAsks(r)[1]).toMatchObject({ result: 'stack-dependency-held' });
+      expect(await r.svc.request(2, { explicit: false })).toEqual({ ok: false, code: 'stack-dependency-held' });
+      expect(r.spawned.some(x => x.input?.pr === 2)).toBe(false);
+      hidden(r);
+      mergeBase(r);
+      expect(await r.svc.request(2)).toMatchObject({ ok: true, status: 'queued' });
+      await waitFor(() => r.spawned.some(x => x.input?.pr === 2), 2000, 5);
+    } finally { r.svc.shutdown(); }
+  });
+
+  it('requires negative ancestry on a rebuilt head and does not reuse that decision after rollback', async () => {
+    const s = setup();
+    try {
+      await discarded(s);
+      const rebuilt = sha('6');
+      s.world.views[2] = view({ headRefOid: rebuilt });
+      for (const result of [true, null]) {
+        internals(s).seams.isAncestor = async () => result;
+        expect(await s.svc.request(2, { explicit: true, admission: true })).toEqual({ ok: false, code: 'stack-dependency-held' });
+      }
+      internals(s).seams.isAncestor = async (a, b) => a === BASE_HEAD && b === rebuilt ? false : null;
+      expect(await s.svc.request(2, { explicit: false })).toEqual({ ok: false, code: 'stack-dependency-held' });
+      expect(await s.svc.request(2, { explicit: true })).toEqual({ ok: false, code: 'stack-dependency-held' });
+      expect(await s.svc.request(2, { explicit: true, admission: true })).toMatchObject({ ok: true, status: 'queued' });
+      s.world.views[2] = view({ headRefOid: DEP_HEAD });
+      expect(await s.svc.request(2)).toEqual({ ok: false, code: 'stack-dependency-held' });
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('keeps an old fallback with no parent identity on hold and allows unrelated requests', async () => {
+    const s = setup();
+    try {
+      fs.writeFileSync(lvFile(s, 'stacked-intents.json'), JSON.stringify({
+        v: 2, intents: [], owed: [{ pr: 2, headSha: DEP_HEAD, reason: 'interrupted', since: 1 }],
+      }));
+      await s.svc.boot();
+      expect(await s.svc.request(2)).toEqual({ ok: false, code: 'stack-dependency-held' });
+      expect(await s.svc.request(3)).toMatchObject({ ok: true, status: 'queued' });
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('preserves a corrupt dependency file and refuses ordinary pickup', async () => {
+    const s = setup();
+    try {
+      const file = lvFile(s, 'stacked-intents.json');
+      fs.writeFileSync(file, '{"v":3,"intents":[');
+      await s.svc.boot();
+      expect(await s.svc.request(2)).toEqual({ ok: false, code: 'stack-dependency-held' });
+      expect(fs.readFileSync(file, 'utf8')).toBe('{"v":3,"intents":[');
+    } finally { s.svc.shutdown(); }
+  });
+});
+
+describe('discarded prediction for two independent pull requests', () => {
+  const parentAttemptId = 'a'.repeat(16);
+  const age = { firstQueuedAt: Date.parse('2026-10-21T11:56:00Z'), firstRefusedAt: Date.parse('2026-10-21T11:55:00Z'), pausedMs: 5000 };
+  const cars = [{ pr: 1, headSha: BASE_HEAD }, { pr: 2, headSha: DEP_HEAD }];
+  const train = {
+    mainSha: M0, cars, leaseEpoch: 1, leaseHolder: 'm1', policyHash: 'c'.repeat(64), verifierVersion: '1.0.0',
+    prefix: [{ ...cars[0], baseSha: M0, tree: BASE_TREE, commit: sha('7') },
+      { ...cars[1], baseSha: sha('7'), tree: DEP_TREE, commit: sha('8') }],
+  };
+  const intent = { pr: 2, headSha: DEP_HEAD, basePr: 1, baseHeadSha: BASE_HEAD, observedMainSha: M0,
+    at: age.firstQueuedAt, train, parentAttemptId };
+  const key = '2:' + DEP_HEAD;
+  const raw = (s: S) => s.svc as unknown as {
+    stackDependencies: { bind(pin: typeof intent, age: { firstQueuedAt: number }): void };
+    stackIntents: Map<string, typeof intent>;
+    oweStackFallback(pr: number, head: string, reason: string): void;
+    trainTried: WeakMap<object, string>;
+  };
+  function reserve(s: S) {
+    raw(s).stackIntents.set(key, intent);
+    raw(s).stackDependencies.bind(intent, age);
+  }
+
+  it('never releases a live reservation, then rechecks both heads and keeps the original age and prior attempt', async () => {
+    const s = setup();
+    try {
+      await s.svc.request(1);
+      await waitFor(() => s.spawned.length === 1, 2000, 5);
+      reserve(s);
+      const proof = vi.fn(async (parent: string, child: string) => parent === BASE_HEAD && child === DEP_HEAD);
+      internals(s).seams.proveIndependent = proof;
+      expect(await s.svc.request(2)).toEqual({ ok: false, code: 'stack-dependency-held' });
+      expect(proof).not.toHaveBeenCalled();
+      raw(s).oweStackFallback(2, DEP_HEAD, 'prediction-discarded');
+      expect(await s.svc.request(2, { explicit: false })).toMatchObject({ ok: true, status: 'queued' });
+      expect(proof).toHaveBeenCalledWith(BASE_HEAD, DEP_HEAD);
+      const entry = queued(s).find(x => x.pr === 2)!;
+      expect(entry).toMatchObject({ ...age, baseSha: M0 });
+      expect(entry.stack).toBeUndefined();
+      expect(raw(s).trainTried.get(entry)).toBe(parentAttemptId);
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('refuses a stale negative ancestry proof if a reservation appears while awaiting it', async () => {
+    const s = setup();
+    try {
+      reserve(s);
+      raw(s).oweStackFallback(2, DEP_HEAD, 'prediction-discarded');
+      internals(s).seams.proveIndependent = async () => {
+        raw(s).stackIntents.set(key, intent);
+        return true;
+      };
+      expect(await s.svc.request(2)).toEqual({ ok: false, code: 'stack-dependency-held' });
+      expect(s.spawned).toHaveLength(0);
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('requires another proof after a restart and holds on failure or unavailability', async () => {
+    const s = setup();
+    try {
+      reserve(s);
+      raw(s).oweStackFallback(2, DEP_HEAD, 'prediction-discarded');
+      expect(owedFile(s)[0]).toMatchObject({ queueAge: age });
+    } finally { s.svc.shutdown(); }
+    const r = setup({ stateDir: s.stateDir });
+    try {
+      internals(r).seams.proveIndependent = async () => false;
+      await r.svc.boot();
+      await heldFallback(r, 'prediction-discarded');
+      internals(r).seams.proveIndependent = async () => { throw new Error('reader unavailable'); };
+      expect(await r.svc.request(2)).toEqual({ ok: false, code: 'stack-dependency-held' });
+      internals(r).seams.proveIndependent = async (parent, child) => parent === BASE_HEAD && child === DEP_HEAD;
+      expect(await r.svc.request(2)).toMatchObject({ ok: true, status: 'queued' });
+      await waitFor(() => r.spawned.some(x => x.input?.pr === 2), 2000, 5);
+    } finally { r.svc.shutdown(); }
+  });
+});
+
+describe('stack dependency recovery', () => {
+  const admitted = { event: 'stacked-start-admitted', pr: 2, headSha: DEP_HEAD, basePr: 1, baseHeadSha: BASE_HEAD, observedMainSha: M0 };
+  const legacy = { v: 2, intents: [], owed: [{ pr: 2, headSha: DEP_HEAD, reason: 'interrupted', since: 1 }] };
+  function legacyFile(s: S, conflict = false) {
+    fs.writeFileSync(s.svc.stackIntentsPath, JSON.stringify(legacy));
+    fs.mkdirSync(path.dirname(s.svc.auditPath), { recursive: true });
+    const other = conflict ? { ...admitted, baseHeadSha: sha('9') } : { ...admitted, headSha: sha('9') };
+    fs.writeFileSync(s.svc.auditPath + '.1', JSON.stringify(admitted) + '\n');
+    fs.writeFileSync(s.svc.auditPath, JSON.stringify(other) + '\n');
+  }
+
+  it('recovers only the exact old pair from the rotated audit and still requires fresh proof', async () => {
+    const s = setup();
+    try {
+      legacyFile(s);
+      await s.svc.boot();
+      await waitFor(() => fallbackAsks(s).length > 0, 2000, 5);
+      expect(fallbackAsks(s)[0].result).toBe('stack-dependency-held');
+      expect(s.audit()).toContainEqual(expect.objectContaining({
+        event: 'stack-dependency-parent-recovered', pr: 2, headSha: DEP_HEAD, basePr: 1, baseHeadSha: BASE_HEAD,
+      }));
+      s.world.views[2] = view({ headRefOid: sha('6') });
+      internals(s).seams.isAncestor = async () => true;
+      expect(await s.svc.request(2, { explicit: true, admission: true })).toEqual({ ok: false, code: 'stack-dependency-held' });
+      internals(s).seams.isAncestor = async (parent, child) => parent === BASE_HEAD && child === sha('6') ? false : null;
+      expect(await s.svc.request(2, { explicit: true, admission: true })).toMatchObject({ ok: true, status: 'queued' });
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('signals an ambiguous legacy parent and refuses to guess even after a new push', async () => {
+    const s = setup();
+    try {
+      legacyFile(s, true);
+      const signal = vi.fn();
+      internals(s).seams.signal = signal;
+      await s.svc.boot();
+      expect(signal).toHaveBeenCalledWith('local-verify:stack-parent-unknown:2', expect.objectContaining({ pr: 2, lift: expect.any(String) }));
+      s.world.views[2] = view({ headRefOid: sha('6') });
+      internals(s).seams.isAncestor = async () => false;
+      expect(await s.svc.request(2, { explicit: true, admission: true })).toEqual({ ok: false, code: 'stack-dependency-held' });
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('isolates a damaged pin to the named child and preserves both files for repair', async () => {
+    const s = setup();
+    try {
+      const signal = vi.fn();
+      internals(s).seams.signal = signal;
+      const broken = JSON.stringify({ v: 3, intents: [], owed: [], unknownParents: [], dependencies: [{ ...admitted, baseHeadSha: 'bad' }] });
+      const evidence = '{"v":1,"items":[]}\n';
+      fs.writeFileSync(s.svc.stackIntentsPath, broken);
+      fs.writeFileSync(lvFile(s, 'stacked-provisional.json'), evidence);
+      await s.svc.boot();
+      expect(signal).toHaveBeenCalledWith('local-verify:stack-dependency-restore', expect.objectContaining({ prs: [2], lift: expect.any(String) }));
+      expect(await s.svc.request(2)).toEqual({ ok: false, code: 'stack-dependency-held' });
+      expect(await s.svc.request(3)).toMatchObject({ ok: true, status: 'queued' });
+      expect(fs.readFileSync(s.svc.stackIntentsPath, 'utf8')).toBe(broken);
+      expect(fs.readFileSync(lvFile(s, 'stacked-provisional.json'), 'utf8')).toBe(evidence);
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('restores an explicitly verified rebuild only at its immutable head', async () => {
+    const s = setup();
+    const clean = sha('6');
+    try {
+      legacyFile(s);
+      await s.svc.boot();
+      await waitFor(() => fallbackAsks(s).length > 0, 2000, 5);
+      s.world.views[2] = view({ headRefOid: clean });
+      internals(s).seams.isAncestor = async () => false;
+      expect(await s.svc.request(2, { explicit: true, admission: true })).toMatchObject({ ok: true, status: 'queued' });
+      expect(JSON.parse(fs.readFileSync(s.svc.stackIntentsPath, 'utf8')).dependencies[0])
+        .toMatchObject({ pr: 2, headSha: DEP_HEAD, baseHeadSha: BASE_HEAD, rebuiltHeadSha: clean });
+    } finally { s.svc.shutdown(); }
+    const r = setup({ stateDir: s.stateDir });
+    try {
+      r.world.views[2] = view({ headRefOid: clean });
+      await r.svc.boot();
+      expect(await r.svc.request(2)).toMatchObject({ ok: true });
+      for (const headRefOid of [DEP_HEAD, sha('7')]) {
+        r.world.views[2] = view({ headRefOid });
+        expect(await r.svc.request(2)).toEqual({ ok: false, code: 'stack-dependency-held' });
+      }
+    } finally { r.svc.shutdown(); }
+  });
+
+  it('does not release a rebuilt revision when the atomic snapshot write fails', async () => {
+    const s = setup();
+    try {
+      legacyFile(s);
+      await s.svc.boot();
+      await waitFor(() => fallbackAsks(s).length > 0, 2000, 5);
+      s.world.views[2] = view({ headRefOid: sha('6') });
+      internals(s).seams.isAncestor = async () => false;
+      vi.spyOn(s.svc as unknown as { persistStackIntents(): boolean }, 'persistStackIntents').mockReturnValue(false);
+      expect(await s.svc.request(2, { explicit: true, admission: true })).toEqual({ ok: false, code: 'stack-dependency-held' });
+      expect(s.spawned.some(x => x.input?.pr === 2)).toBe(false);
     } finally { s.svc.shutdown(); }
   });
 });

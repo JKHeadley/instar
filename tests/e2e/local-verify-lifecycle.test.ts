@@ -540,6 +540,14 @@ describe('local-verify lifecycle (production wiring)', () => {
     expect(failure.detail.files).toEqual(['tests/unit/broken.test.ts']);
     // The peer itself judged nothing.
     expect(peer.mainHealth().lastGreenHead).toBeNull();
+    // Main advances while local confirmation is waiting. The next landing
+    // must not take the peer's place or replace the failed head.
+    liveMain = 'e'.repeat(40);
+    coordinator.noteMainHead(liveMain);
+    coordinatorTime += 2 * 60_000;
+    coordinator.noteMainHead(liveMain);
+    await coordinator.settle();
+    expect(coordinator.snapshot().queue.map(q => q.headSha)).toEqual([HEAD, liveMain]);
     // The confirming re-run is never handed out, however long the coordinator's slot stays taken.
     for (let i = 0; i < 20; i++) { await coordinator.tick(); await new Promise((r) => setTimeout(r, 10)); }
     expect(peerStarts).toHaveLength(1);
@@ -547,8 +555,14 @@ describe('local-verify lifecycle (production wiring)', () => {
     expect(coordinator.mainHealth().state).toBe('main-suspect');
 
     // The coordinator's slot frees: its own run of that head fails too, and only now is main red.
+    const confirm = child('m_coord', 'failure', coordStarts);
+    coordSeams.spawnRun = ((args: { args: string[] }) => {
+      coordSlotTaken = true;
+      return confirm(args);
+    }) as never;
     coordSlotTaken = false;
     await settle(() => coordinator.mainHealth().state === 'main-red');
+    expect(coordinator.mainHealth().pendingMainHead).toBe(liveMain);
     expect(coordStarts).toEqual([`main:${HEAD}`]);
     expect(peerStarts).toHaveLength(1);
     expect(coordinator.mainHealth()).toMatchObject({ state: 'main-red', redHead: HEAD });

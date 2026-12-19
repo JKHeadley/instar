@@ -207,6 +207,7 @@ function svcSetup(opts: { healthy?: boolean; views?: Record<number, PrView>; anc
   let t = Date.parse('2026-10-21T12:00:00.000Z');
   const seams: LocalVerifyServiceSeams = {
     prView: async (pr) => opts.views?.[pr] ?? null,
+    baseHead: async (branch) => Object.values(opts.views ?? {}).find((v) => v.baseRefName === branch)?.baseRefOid ?? null,
     isPrOpen: async () => true,
     spawnRun: (a) => {
       let resolve!: (x: { status: number | null; signal: string | null }) => void;
@@ -363,6 +364,31 @@ describe('LocalVerifyService — the main verify', () => {
     s.advance(60 * MIN); await s.svc.tick();
     expect(s.spawned).toHaveLength(MAIN_VERIFY_LIMITS.errorRetries + 1);
     expect(s.svc.mainHealth().state).toBe('healthy');
+  });
+
+  it('alerts only after confirmation retries run out and keeps the newer head waiting', async () => {
+    const s = svcSetup();
+    const notices: string[] = [];
+    s.svc.setOperatorNotifier(async m => { notices.push(m.body); return { sent: true }; });
+    const failed = sha('1'), newer = sha('2');
+    s.svc.noteMainHead(failed);
+    await s.finish(0, ok(mainRecord(failed, 'failure')));
+    s.svc.noteMainHead(newer);
+    s.advance(3 * MIN);
+    s.svc.noteMainHead(newer);
+    for (let n = 0; n <= MAIN_VERIFY_LIMITS.errorRetries; n++) {
+      expect(notices).toEqual([]);
+      expect(s.inputOf(n + 1).headSha).toBe(failed);
+      await s.finish(n + 1, ok(mainRecord(failed, 'error')));
+      s.advance(MAIN_VERIFY_LIMITS.errorBackoffMs * (n + 1));
+      await s.svc.tick();
+    }
+    expect(s.svc.mainHealth()).toMatchObject({ state: 'main-suspect', redHead: failed, pendingMainHead: newer, mainInFlight: null });
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toContain(failed);
+    expect(notices[0]).toContain('successful pull request check on this coordinator');
+    expect(notices[0]).toContain('idle coordinator restart');
+    expect(s.signalDetails).toContainEqual({ key: `local-verify:main-confirmation-stalled:${failed}`, detail: { headSha: failed, note: notices[0] } });
   });
 
   it('after the error retries run out, a green PR run re-arms one main verify (the waiting-line wedge, 2026-11-12)', async () => {

@@ -30,7 +30,8 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 const PI_BIN = process.env.PI_TEST_BIN ?? (process.env.RUN_LIVE_CLI_TESTS === '1' ? detectPiPath() : null);
 const tmuxOk = spawnSync('tmux', ['-V'], { stdio: 'ignore' }).status === 0;
 const FIXTURE_DIR = path.resolve(__dirname, '../fixtures/pi-mock-provider');
-const MOCK_PORT = 18931; // off the fixture default to avoid clashing with a dev-run mock
+const slot = process.env.LOCAL_VERIFY_SLOT;
+const MOCK_PORT = slot === '0' ? 19031 : slot === '1' ? 19131 : 18931; // off the fixture default to avoid clashing with a dev-run mock
 const SESSION = `pi-int-${process.pid}-${Math.floor(process.hrtime()[1] % 100000)}`;
 
 function waitFor(predicate: () => boolean, timeoutMs: number, intervalMs = 250): Promise<boolean> {
@@ -68,7 +69,7 @@ describe.skipIf(!PI_BIN || !tmuxOk)('pi framework vs real binary + hermetic mock
       stdio: ['ignore', 'pipe', 'inherit'],
     });
     mock.stdout!.on('data', (c: Buffer) => { if (String(c).includes('listening')) ready = true; });
-    await waitFor(() => ready, 10_000);
+    if (!await waitFor(() => ready, 10_000)) throw new Error('The Pi mock failed to bind its own port.');
   }, 20_000);
 
   afterAll(() => {
