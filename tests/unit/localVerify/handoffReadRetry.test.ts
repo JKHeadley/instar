@@ -308,7 +308,7 @@ describe('#4661 replay: a current-main hand-off that failed on a read keeps its 
   });
 
   it.each([
-    ['current-base-pr-absent'], ['current-base-pr-not-main'], ['handoff-not-eligible:held'], ['floor-actions'], ['refused:code-owner-review'], ['stacked-base-unreadable'],
+    ['current-base-pr-absent'], ['current-base-pr-not-main'], ['floor-actions'], ['refused:code-owner-review'], ['stacked-base-unreadable'],
   ])('%s is a real answer: not kept, no new test run', async (reason) => {
     const s = setup();
     const calls = scripted(s, [{ acted: false, reason }]);
@@ -318,6 +318,22 @@ describe('#4661 replay: a current-main hand-off that failed on a read keeps its 
     expect(calls).toHaveLength(1);
     expect(s.events('merge-handoff-retry-scheduled')).toHaveLength(0);
     expect(s.svc.mergeLine().readRetries).toEqual([]);
+  });
+
+  // A hold was a real answer here until 19 Dec. A hold usually ends minutes later (#4807 was held
+  // at 11:44:37 and released at 11:44:43), so it is now a merger-not-ready answer (Chief 527d9581):
+  // a timed re-offer that asks the merger again, so a hold still in force is refused again. It is
+  // not kept for the read retry and starts no new test run. strandedGreenReoffer.test.ts covers the schedule.
+  it('handoff-not-eligible:held is re-offered after 45 s against the live hold: not a read retry, no new test run', async () => {
+    const s = setup();
+    const calls = scripted(s, [{ acted: false, reason: 'handoff-not-eligible:held' }]);
+    await s.greenOnCurrentMain();
+    s.advance(SEC);
+    await s.reconciled();
+    expect(calls).toHaveLength(1);
+    expect(s.events('merge-handoff-retry-scheduled').map((l) => [l.reason, l.delayMs])).toEqual([['handoff-not-eligible:held', 45_000]]);
+    expect(s.svc.mergeLine().readRetries).toEqual([]);
+    expect(s.spawned).toHaveLength(1);
   });
 
   it.each([
