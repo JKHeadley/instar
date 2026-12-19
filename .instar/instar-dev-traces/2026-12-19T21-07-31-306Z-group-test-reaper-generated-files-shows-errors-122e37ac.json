@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "group-test-reaper-generated-files-shows-errors",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T21:07:31.306Z",
+  "artifactPath": "upgrades/side-effects/group-test-reaper-generated-files-shows-errors.md",
+  "artifactSha256": "4a43d25c8fcbaf7d899fb8ba1bc82928e89a93648d202552335f6a673ec6f0f5",
+  "coveredFiles": [
+    "tests/integration/agent-worktree-reaper-generated-files.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The reaper generated-files integration test now gives each of its three checkout folders a run-specific suffix, so concurrent fixtures no longer share the fixed names merged, with-logs and real-nm. On #4808 on the M5 the reaper kept this test's checkout with \"final re-check: a running process names the checkout\". The reaper's matcher is unchanged and still matches a same-name folder under another root. No captured command line identifies the process that matched. Its empty-errors check also carries each reaper error's stack (or message), cut at 4,000 characters, as its assertion message, so a failure shows the error instead of an elided \"[ …(1) ]\". The real process check and every assertion stay.",
+  "eli16Path": "upgrades/side-effects/test-reaper-generated-files-shows-errors.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/test-reaper-generated-files-shows-errors.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
