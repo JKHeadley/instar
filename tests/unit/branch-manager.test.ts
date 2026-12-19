@@ -61,6 +61,12 @@ describe('BranchManager', () => {
     SafeGitExecutor.execSync(['init', '-b', 'main'], { cwd: fixtureDir, operation: 'tests/unit/branch-manager.test.ts:63' });
     SafeGitExecutor.execSync(['config', 'user.email', 'test@test.com'], { cwd: fixtureDir, operation: 'tests/unit/branch-manager.test.ts:65' });
     SafeGitExecutor.execSync(['config', 'user.name', 'Test'], { cwd: fixtureDir, operation: 'tests/unit/branch-manager.test.ts:67' });
+    // No auto-maintenance in this repo or its copies. After a commit git runs it in the background,
+    // creating and deleting objects/maintenance.lock directly in .git/objects; a cpSync that lists the
+    // folder while the lock exists throws ENOENT on copy/.git/objects, the signature of the 12, 17 and 19 Dec failures.
+    // The test setup's GIT_TEST_MAINT_AUTO_DETACH does not reach every git (Apple git 2.50 ignores it);
+    // a repo-local setting is read by every git, and SafeGitExecutor's sanitized env keeps it.
+    SafeGitExecutor.execSync(['config', 'maintenance.auto', 'false'], { cwd: fixtureDir, operation: 'tests/unit/branch-manager.test.ts:maintenance-off' });
     fs.writeFileSync(path.join(fixtureDir, 'README.md'), '# Test\n');
     SafeGitExecutor.execSync(['add', '.'], { cwd: fixtureDir, operation: 'tests/unit/branch-manager.test.ts:70' });
     SafeGitExecutor.execSync(['commit', '-m', 'init'], { cwd: fixtureDir, operation: 'tests/unit/branch-manager.test.ts:72' });
