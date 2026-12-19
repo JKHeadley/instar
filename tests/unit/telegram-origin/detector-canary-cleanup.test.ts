@@ -3,7 +3,8 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { Worker } from 'node:worker_threads';
+import { BroadcastChannel, Worker } from 'node:worker_threads';
+import { randomUUID } from 'node:crypto';
 import { OriginDetectorCanary } from '../../../src/messaging/telegram-origin/OriginDetectorCanary.js';
 import { DegradationReporter } from '../../../src/monitoring/DegradationReporter.js';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
@@ -45,11 +46,17 @@ async function fixture(body: string, options: { timeoutMs?: number; cleanupTimeo
 // the worker's clock and a stalled parent thread cannot turn an on-time cleanup into a failure
 // (four identical main failures at the first case's final expect, 26 Nov to 3 Dec). Cases that
 // test the parent-side deadline keep the bare acknowledgement on purpose.
-function provenCleanupWorker(ackDelayMs = 0) {
+function provenCleanupWorker(ackDelayMs = 0, releaseChannel?: string) {
+  // Register the listener before publishing checks so the parent cannot race it.
+  const gate = releaseChannel ? `
+    const channel = new BroadcastChannel(${JSON.stringify(releaseChannel)});
+    const released = new Promise(resolve => { channel.onmessage = () => { channel.close(); resolve(); }; });` : '';
   return `const {performance}=await import('node:perf_hooks');
     const {rm}=await import('node:fs/promises');
-    const {workerData}=await import('node:worker_threads');
+    const {workerData,BroadcastChannel}=await import('node:worker_threads');
+    ${gate}
     parentPort.postMessage({type:'checks',passed:true,checks,checkedAt:performance.now()});
+    ${releaseChannel ? 'await released;' : ''}
     setTimeout(async()=>{await rm(workerData.directory,{recursive:true,force:true});parentPort.postMessage({type:'cleanup',verified:true,fixtureRemoved:true,completedAt:performance.now()})},${ackDelayMs});`;
 }
 // On failure, print the whole received state and every degradation report, so a recurrence names
@@ -59,16 +66,22 @@ function described(canary: OriginDetectorCanary) {
 }
 
 it('retains running ownership while timely contract checks wait for slower verified cleanup', async () => {
-  // 5000 ms, not 2000: the worker's own 1200 ms timer and its rm both count against the deadline on
-  // the worker's clock and stretch on a saturated machine, and the parent deadline timer still runs
-  // until the proof is observed. This case tests running ownership, not the deadline; the deadline
-  // cases below keep their tight bounds.
-  const canary = await fixture(provenCleanupWorker(1200), { timeoutMs: 1000, cleanupTimeoutMs: 5000 });
-  const first = canary.run();
-  await vi.waitFor(() => expect(canary.getHealth()).toMatchObject({ state: 'running', reason: 'canary-cleanup-running', checks: [] }));
-  expect(canary.run()).toBe(first);
-  await first;
-  expect(canary.getHealth(), described(canary)).toMatchObject({ state: 'pass', attempts: 1, checks });
+  // Only this case gates the worker. The real cleanup deadline and timing
+  // proof still apply, including time spent waiting for the ownership check.
+  const name = 'canary-cleanup-' + randomUUID();
+  const canary = await fixture(provenCleanupWorker(0, name), { timeoutMs: 1000, cleanupTimeoutMs: 5000 });
+  const channel = new BroadcastChannel(name);
+  try {
+    const first = canary.run();
+    try {
+      await vi.waitFor(() => expect(canary.getHealth()).toMatchObject({ state: 'running', reason: 'canary-cleanup-running', checks: [] }));
+      expect(canary.run()).toBe(first);
+    } finally {
+      channel.postMessage('release');
+      await first;
+    }
+    expect(canary.getHealth(), described(canary)).toMatchObject({ state: 'pass', attempts: 1, checks });
+  } finally { channel.close(); }
 });
 
 it.each([

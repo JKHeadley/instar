@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "group-detector-cleanup-worker-signal",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T12:12:34.964Z",
+  "artifactPath": "upgrades/side-effects/group-detector-cleanup-worker-signal.md",
+  "artifactSha256": "b7c74b23ed2aed39a7559ad3decf29f4ffd57c4484f0a14a5a6cb1c7d6a93ba8",
+  "coveredFiles": [
+    "tests/unit/telegram-origin/detector-canary-cleanup.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A Telegram safety test now waits for proof that cleanup is still running before it lets the worker finish.",
+  "eli16Path": "upgrades/side-effects/detector-cleanup-worker-signal.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/detector-cleanup-worker-signal.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
