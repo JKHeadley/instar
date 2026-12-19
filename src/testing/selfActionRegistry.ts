@@ -3054,9 +3054,10 @@ function makeA2aPeerDarkRaise(f: PressureFixture, sink: ActionSink): { tick(): v
  * "The restart-signal budget"). An unverified request on the internal Telegram
  * routes — which any Bearer holder can produce at any rate — makes the server
  * write the lifeline-restart signal. Convergence shape: a PERSISTED gap between
- * writes (`lastSignalAt` in the guard state: 12 h while unarmed, 24 h once
- * armed), so the write rate is floored however fast requests arrive and
- * however often the server restarts. The model drives the tighter 12 h floor.
+ * writes (`lastSignalAt` in the guard state: 12 h while unarmed; once armed,
+ * an unverified request writes nothing), so the write rate is floored however
+ * fast requests arrive and however often the server restarts. The model drives
+ * the 12 h floor.
  */
 const lifelineIngressRestartSignal: SelfActionController = {
   id: 'lifeline-ingress-restart-signal',
