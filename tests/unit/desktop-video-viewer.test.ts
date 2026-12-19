@@ -30,7 +30,7 @@ function viewer() {
   const { window } = dom;
   Object.defineProperty(window, 'matchMedia', { value: () => ({ matches: true }) });
   Object.defineProperty(window, 'TextEncoder', { value: TextEncoder });
-  const decoders: Array<{ output: (frame: object) => void; error: () => void; closed: boolean;
+  const decoders: Array<{ output: (frame: object) => void; error: () => void; closed: boolean; close(): void;
     chunks: Array<{ type: string; data: Uint8Array }> }> = [];
   const commands: string[] = [];
   class Decoder {
@@ -71,14 +71,46 @@ function viewer() {
 }
 
 describe('desktop H.264 viewer resource bounds', () => {
-  it('switches to JPEG if a supported decoder never presents its first frame', async () => {
+  it('switches to JPEG if a supported decoder never presents its first frame', () => {
     const v = viewer();
-    v.video.receiveH264(packet(1920, 1080), 0);
-    await new Promise(resolve => setTimeout(resolve, 2_600));
-    expect(v.video.getCodec()).toBe('jpeg');
-    expect(v.decoders[0].closed).toBe(true);
-    expect(v.commands).toEqual(['video-fallback']);
-    v.dom.window.close();
+    const { setTimeout, clearTimeout } = v.window;
+    try {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      // desktop.js runs in the jsdom window. Route that realm's timeout pair
+      // through the test clock before receiveH264 schedules its startup check.
+      Object.assign(v.window, { setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout });
+      v.video.receiveH264(packet(1920, 1080), 0);
+      expect(v.decoders).toHaveLength(1);
+      const decoder = v.decoders[0];
+      expect(decoder.chunks.map(chunk => chunk.type)).toEqual(['key']);
+      const close = vi.spyOn(decoder, 'close');
+      try {
+        vi.advanceTimersByTime(2_499);
+        expect(v.video.getCodec()).toBe('h264');
+        expect(decoder.closed).toBe(false);
+        expect(close).not.toHaveBeenCalled();
+        expect(v.commands).toEqual([]);
+
+        vi.advanceTimersByTime(1);
+        expect(v.video.getCodec()).toBe('jpeg');
+        expect(decoder.closed).toBe(true);
+        expect(close).toHaveBeenCalledTimes(1);
+        expect(v.commands).toEqual(['video-fallback']);
+
+        vi.advanceTimersByTime(100);
+        expect(v.video.getCodec()).toBe('jpeg');
+        expect(decoder.closed).toBe(true);
+        expect(v.decoders).toHaveLength(1);
+        expect(close).toHaveBeenCalledTimes(1);
+        expect(v.commands).toEqual(['video-fallback']);
+      } finally {
+        close.mockRestore();
+      }
+    } finally {
+      Object.assign(v.window, { setTimeout, clearTimeout });
+      vi.useRealTimers();
+      v.dom.window.close();
+    }
   });
 
   it('closes oversized decoded output and switches to JPEG compatibility once', () => {
