@@ -52,6 +52,10 @@ function setup(opts: { postStatuses?: boolean; enabled?: boolean; rulesRequire?:
     records: new Map<string, LocalVerifyRecord>([[`7:${sha('a')}`, record()]]),
     health: 'healthy' as MainHealthState,
     mainHead: sha('b') as string | null,
+    /** The fake service's own head when set; undefined = mirrors mainHead, as before. */
+    svcHead: undefined as string | null | undefined,
+    /** A deferred main read when set; undefined = answers mainHead at once, as before. */
+    mainRead: undefined as undefined | (() => Promise<string | null>),
     holds: true,
     epoch: 3 as number | null,
     holder: 'm1' as string | null,
@@ -79,7 +83,7 @@ function setup(opts: { postStatuses?: boolean; enabled?: boolean; rulesRequire?:
   const service = {
     getRecord: (p: number, h: string) => st.records.get(`${p}:${h}`) ?? null,
     isVerifying: () => st.verifying,
-    mainHealth: () => ({ state: st.health, redHead: null, reason: '', lastGreenHead: null, since: 0, currentMainHead: st.mainHead, pendingMainHead: null, mainInFlight: null }),
+    mainHealth: () => ({ state: st.health, redHead: null, reason: '', lastGreenHead: null, since: 0, currentMainHead: st.svcHead !== undefined ? st.svcHead : st.mainHead, pendingMainHead: null, mainInFlight: null }),
     noteMainHead: (h: string | null) => { notedMain.push(h); },
     onLeaseAcquired: (o: { foreignHolder: boolean }) => { acquired.push(o); },
   } as unknown as LocalVerifyService;
@@ -97,7 +101,7 @@ function setup(opts: { postStatuses?: boolean; enabled?: boolean; rulesRequire?:
 
   const seams: StatusReconcilerSeams = {
     listOpenPrs: async () => st.prs,
-    readMainHead: async () => st.mainHead,
+    readMainHead: async () => (st.mainRead ? st.mainRead() : st.mainHead),
     readCombinedStatus: async (h) => (st.combined.has(h) ? st.combined.get(h)! : { state: 'absent', creator: null, description: null }),
     readCheckRuns: async (h) => (st.checkRuns.has(h) ? st.checkRuns.get(h)! : greenRuns()),
     postStatus: async (head, state, description) => {
@@ -812,5 +816,126 @@ describe('StatusReconciler — wakes a kept hand-off retry only on a successful 
     off.st.prs = [pr({ rollup: [lvStatus('SUCCESS')] })];
     await off.rec.pass(); await off.rec.drain();
     expect(offWakes).toEqual([]);
+  });
+});
+
+// Chief e1caa5d6 / 044cf776 (2026-12-19), joint failure table with Ladder Operations 5e0d539c: one retry of a failed
+// main-head read after 5 s, written only under the same pass, a still-unknown service head and the same serving lease.
+describe('StatusReconciler — one retry of a failed main-head read', () => {
+  const RETRY = RECONCILER_LIMITS.mainHeadRetryMs;
+  const retryTimers = (s: ReturnType<typeof setup>) => s.timers.filter((x) => x.ms === RETRY);
+  const skips = (s: ReturnType<typeof setup>) => s.audits.filter((a) => a.event === 'main-head-read-retry-skipped').map((a) => a.reason);
+  const retried = (s: ReturnType<typeof setup>) => s.audits.filter((a) => a.event === 'main-head-read-retried').map((a) => a.ok);
+  /** A pass whose main read fails, with the service head then unknown. */
+  const failedPass = async () => {
+    const s = setup();
+    s.st.mainHead = null; s.st.svcHead = null;
+    await s.rec.pass();
+    expect(s.notedMain).toEqual([null]);
+    return s;
+  };
+  const deferred = (s: ReturnType<typeof setup>) => {
+    let resolve: (v: string | null) => void = () => {};
+    let reads = 0;
+    s.st.mainRead = () => { reads++; return new Promise((r) => { resolve = r; }); };
+    return { answer: (v: string | null) => resolve(v), reads: () => reads };
+  };
+
+  it('retries once after 5 s; a good answer restores the head', async () => {
+    const s = await failedPass();
+    expect(RETRY).toBe(5_000);
+    expect(retryTimers(s)).toHaveLength(1);
+    s.st.mainHead = sha('c');
+    retryTimers(s)[0].fn(); await s.flush();
+    expect(s.notedMain).toEqual([null, sha('c')]);
+    expect(retried(s)).toEqual([true]);
+  });
+
+  it('a second failure leaves the head unknown, with no further retry, however long until the next pass', async () => {
+    const s = await failedPass();
+    retryTimers(s)[0].fn(); await s.flush();
+    s.st.t += 200_000;
+    await s.flush();
+    expect(s.notedMain).toEqual([null]);
+    expect(retried(s)).toEqual([false]);
+    expect(retryTimers(s)).toHaveLength(1);
+  });
+
+  it('a newer pass read supersedes a pending retry', async () => {
+    const s = await failedPass();
+    s.st.mainHead = sha('d'); s.st.svcHead = undefined;
+    s.st.t += RECONCILER_LIMITS.intervalMs;
+    await s.rec.pass();
+    expect(s.notedMain).toEqual([null, sha('d')]);
+    s.st.mainHead = sha('c');
+    retryTimers(s)[0].fn(); await s.flush();
+    expect(s.notedMain).toEqual([null, sha('d')]);
+    expect(skips(s)).toEqual(['superseded-pass']);
+  });
+
+  it('a head the service installed before the timer survives: the retry does not read', async () => {
+    const s = await failedPass();
+    const d = deferred(s);
+    s.st.svcHead = sha('e');
+    retryTimers(s)[0].fn(); await s.flush();
+    expect(d.reads()).toBe(0);
+    expect(s.notedMain).toEqual([null]);
+    expect(skips(s)).toEqual(['service-head-set']);
+  });
+
+  it('a head the service installed while the retry read was deferred survives: the late answer is not noted', async () => {
+    const s = await failedPass();
+    const d = deferred(s);
+    retryTimers(s)[0].fn(); await s.flush();
+    expect(d.reads()).toBe(1);
+    s.st.svcHead = sha('e');
+    d.answer(sha('c')); await s.flush();
+    expect(s.notedMain).toEqual([null]);
+    expect(skips(s)).toEqual(['service-head-set']);
+    expect(retried(s)).toEqual([]);
+  });
+
+  it('a lease lost before the timer: no read, no write', async () => {
+    const s = await failedPass();
+    const d = deferred(s);
+    s.st.holds = false;
+    retryTimers(s)[0].fn(); await s.flush();
+    expect(d.reads()).toBe(0);
+    expect(skips(s)).toEqual(['lease-changed']);
+  });
+
+  it('an epoch change during the read (the same holder reacquired): the answer is not noted', async () => {
+    const s = await failedPass();
+    const d = deferred(s);
+    retryTimers(s)[0].fn(); await s.flush();
+    s.st.epoch = 4; // holder unchanged
+    d.answer(sha('c')); await s.flush();
+    expect(s.notedMain).toEqual([null]);
+    expect(skips(s)).toEqual(['lease-changed']);
+  });
+
+  it('an unknown lease at the failed read schedules no retry', async () => {
+    const s = setup();
+    s.st.mainHead = null; s.st.svcHead = null; s.st.epoch = null;
+    await s.rec.pass();
+    expect(retryTimers(s)).toEqual([]);
+    expect(skips(s)).toEqual(['lease-unknown']);
+  });
+
+  it('stop before the timer: no read; stop during the read: no write', async () => {
+    const a = await failedPass();
+    const da = deferred(a);
+    a.rec.stop();
+    retryTimers(a)[0].fn(); await a.flush();
+    expect(da.reads()).toBe(0);
+    expect(skips(a)).toEqual(['stopped']);
+
+    const b = await failedPass();
+    const db = deferred(b);
+    retryTimers(b)[0].fn(); await b.flush();
+    b.rec.stop();
+    db.answer(sha('c')); await b.flush();
+    expect(b.notedMain).toEqual([null]);
+    expect(skips(b)).toEqual(['stopped']);
   });
 });

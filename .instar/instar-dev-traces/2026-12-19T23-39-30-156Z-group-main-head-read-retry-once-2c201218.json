@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "slug": "group-main-head-read-retry-once",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T23:39:30.156Z",
+  "artifactPath": "upgrades/side-effects/group-main-head-read-retry-once.md",
+  "artifactSha256": "4109fce4ae5644f4e175c7ae17e4499f3ea3383f4b1695927f4380587d8912f1",
+  "coveredFiles": [
+    "src/localVerify/StatusReconciler.ts",
+    "tests/unit/localVerify/StatusReconciler.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One bounded retry of a read in the status reconciler, with no new authority.",
+  "eli16Path": "upgrades/side-effects/main-head-read-retry-once.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/main-head-read-retry-once.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
