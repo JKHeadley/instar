@@ -77,3 +77,5 @@ Some state subdirectories (`evolution/`, `serendipity/`, `journal/`) are created
 ## Machine Operations
 
 For the responsibilities and limits of machine evidence, ownership, connections, worktrees, backups, and maintenance components, see the [Machine Operations Reference](/reference/machine-operations/). It distinguishes observation from authority and explains what must be verified before a recovery action.
+
+For the components that guard destructive git and file operations, keep audit records and gate risky actions, see the [Safety, Git and Audit Components Reference](/reference/safety-git-audit-components/). For the components that watch sessions, recover stalls, review outbound messages and store secrets, see the [Session, Monitoring and Secrets Components Reference](/reference/session-monitoring-secrets-components/).

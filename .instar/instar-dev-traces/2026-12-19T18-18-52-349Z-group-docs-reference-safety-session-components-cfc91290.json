@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "group-docs-reference-safety-session-components",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T18:18:52.349Z",
+  "artifactPath": "upgrades/side-effects/group-docs-reference-safety-session-components.md",
+  "artifactSha256": "c853237d810bbc3c28cde90efe0f1091ffd3557b5bce63906a7c5ff94ba337a7",
+  "coveredFiles": [
+    "site/src/content/docs/reference/file-structure.md",
+    "site/src/content/docs/reference/safety-git-audit-components.md",
+    "site/src/content/docs/reference/session-monitoring-secrets-components.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The documentation gains two reference pages describing 59 safety, session and secrets components, and the documentation coverage check passes again.",
+  "eli16Path": "upgrades/side-effects/docs-reference-safety-session-components.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/docs-reference-safety-session-components.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
