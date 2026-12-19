@@ -1,0 +1,100 @@
+{
+  "ts": "2026-12-19T00:09:58.167Z",
+  "slug": "group-queuepace-adapter-drift",
+  "headCommit": "00cd9076d2327c063ff559b50bbf58b2c547e674",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 34,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/monitoring/QueuePace.ts",
+      "src/monitoring/QueuePaceAdapters.ts"
+    ],
+    "addedLines": 26,
+    "deletedLines": 8
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One member: queue pace reads three kinds of change correctly (an evolution action created and archived between two hourly reads; an untimestamped return in a queue that declares snapshotDerivedArrivals; archived evolution actions labelled by status), instead of reporting count drift or showing finished work as abandoned; no verdict rule, switch, threshold, route or message changes. Declared tier 1 at the risk floor: the installed classifier suggests 2 by size (4 files counting tests), risk floor 1, no risk reasons, and a revert fully undoes it (measurement only, no config, migration, route or stored-shape change). Independent non-author reviews: a read-only reviewer on the member and Ladder Operations on the composition (CONCUR 52712ce9). Screened on main 84427c17; issued on main 00cd9076 (release v1.3.2235 on #4757, no overlap). Written on the Mini for the ODC session.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-19T00-09-33-413Z-group-queuepace-adapter-drift-e1d469c8.json",
+      "hash": "a12679d3a94d1ec16f3f43be8f08acad4aef4eb4",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/queuepace-adapter-drift.md",
+      "hash": "a56e93a81f1a353edfe40351d5ab2d309b760276",
+      "stagedHash": "a56e93a81f1a353edfe40351d5ab2d309b760276"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 23
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 415
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 231
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 74
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 79
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 700
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 146
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 300
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 68
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 973
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/monitoring/QueuePace.ts",
+        "added": 10,
+        "deleted": 3,
+        "baseBlob": "267ad8bea345483f6bbd8203c5cdc968877f1958",
+        "stagedBlob": "155e85725f27c299af0bfded9157197060e36657"
+      },
+      {
+        "path": "src/monitoring/QueuePaceAdapters.ts",
+        "added": 16,
+        "deleted": 5,
+        "baseBlob": "2d61fc6b119befccc677b939bf1f68c8b2810513",
+        "stagedBlob": "956b55a8908556986f7befd7ed677121e36f11bf"
+      }
+    ]
+  }
+}

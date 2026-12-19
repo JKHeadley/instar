@@ -121,7 +121,8 @@ export interface ReconcileInput {
   prevIds: ReadonlySet<string>;
   events: readonly PaceEvent[];
   snapshot: ReadonlySet<string>;
-  /** The owner keeps no timestamp for some returns (e.g. triage hold→queued): an unexplained arrival is a snapshot-derived re-entry. */
+  /** The owner keeps no timestamp for some returns (e.g. triage hold→queued): an unexplained arrival is a snapshot-derived re-entry,
+   * and a completion of an item that was not open counts as an implied untimestamped return followed by the completion. */
   snapshotDerivedArrivals?: boolean;
   /** The owner keeps no timestamp for some exits (e.g. pruning, cancel): an unexplained exit is a snapshot-derived exitedOther. */
   snapshotDerivedExits?: boolean;
@@ -149,13 +150,20 @@ export interface ReconcileResult {
 export function reconcileInterval(input: ReconcileInput): ReconcileResult {
   const set = new Set(input.prevIds);
   let entered = 0, reentered = 0, completed = 0, exitedOther = 0, mismatch = 0;
+  let incomplete = false;
   for (const e of dedupeEvents(input.events)) {
     if (e.kind === 'entered' || e.kind === 'reentered') {
       if (set.has(e.itemId)) { mismatch++; continue; }
       set.add(e.itemId);
       if (e.kind === 'entered') entered++; else reentered++;
     } else {
-      if (!set.has(e.itemId)) { mismatch++; continue; }
+      if (!set.has(e.itemId)) {
+        // The owner keeps no timestamp for some returns (snapshotDerivedArrivals): a completion of
+        // an item that was not open means it came back untimestamped earlier in the interval
+        // (e.g. triage: held, returned to the queue, decided again). Count the implied return.
+        if (e.kind === 'completed' && input.snapshotDerivedArrivals) { reentered++; completed++; incomplete = true; continue; }
+        mismatch++; continue;
+      }
       set.delete(e.itemId);
       if (e.kind === 'completed') completed++; else exitedOther++;
     }
@@ -163,7 +171,6 @@ export function reconcileInterval(input: ReconcileInput): ReconcileResult {
   let arrivals = 0, exits = 0;
   for (const id of input.snapshot) if (!set.has(id)) arrivals++;
   for (const id of set) if (!input.snapshot.has(id)) exits++;
-  let incomplete = false;
   if (arrivals > 0) {
     if (input.snapshotDerivedArrivals) { reentered += arrivals; incomplete = true; } else mismatch += arrivals;
   }

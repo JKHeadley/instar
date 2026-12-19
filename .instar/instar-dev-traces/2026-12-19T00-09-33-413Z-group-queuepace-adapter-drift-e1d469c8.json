@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "group-queuepace-adapter-drift",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T00:09:33.413Z",
+  "artifactPath": "upgrades/side-effects/group-queuepace-adapter-drift.md",
+  "artifactSha256": "403e3515966aeefae383f6b42a973c6d3d76368eede4ad408036279b39f958eb",
+  "coveredFiles": [
+    "src/monitoring/QueuePace.ts",
+    "src/monitoring/QueuePaceAdapters.ts",
+    "tests/unit/queue-pace-adapters.test.ts",
+    "tests/unit/queue-pace.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One member: queue pace reads three kinds of change correctly (an evolution action created and archived between two hourly reads; an untimestamped return in a queue that declares snapshotDerivedArrivals; archived evolution actions labelled by status), instead of reporting count drift or showing finished work as abandoned; no verdict rule, switch, threshold, route or message changes. Declared tier 1 at the risk floor: the installed classifier suggests 2 by size (4 files counting tests), risk floor 1, no risk reasons, and a revert fully undoes it (measurement only, no config, migration, route or stored-shape change). Independent non-author reviews: a read-only reviewer on the member and Ladder Operations on the composition (CONCUR 52712ce9). Screened on main 84427c17; issued on main 00cd9076 (release v1.3.2235 on #4757, no overlap). Written on the Mini for the ODC session.",
+  "eli16Path": "docs/specs/queuepace-adapter-drift.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/queuepace-adapter-drift.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

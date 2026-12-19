@@ -81,6 +81,16 @@ describe('reconcileInterval', () => {
     expect(r).toMatchObject({ ok: true, reentered: 1, turnover: 'incomplete' });
   });
 
+  it('with untimestamped returns, a completion of an item that was not open is an implied return, not drift (CMT-5196 class B)', () => {
+    // Triage: held before the interval, returned to the queue with no stamp, decided (held) again.
+    const r = reconcileInterval({ prevIds: set('a'), snapshot: set('a'), events: [{ itemId: 'h', kind: 'completed', at: 5 }], snapshotDerivedArrivals: true });
+    expect(r).toMatchObject({ ok: true, reentered: 1, completed: 1, drift: 0, turnover: 'incomplete' });
+    // Without the declaration it stays a mismatch.
+    expect(reconcileInterval({ prevIds: set('a'), snapshot: set('a'), events: [{ itemId: 'h', kind: 'completed', at: 5 }] })).toMatchObject({ ok: false, reason: 'count-drift', drift: 1 });
+    // An orphan exitedOther is never an implied return.
+    expect(reconcileInterval({ prevIds: set('a'), snapshot: set('a'), events: [{ itemId: 'h', kind: 'exitedOther', at: 5 }], snapshotDerivedArrivals: true })).toMatchObject({ ok: false, drift: 1 });
+  });
+
   it('a duplicate entry or orphan exit is a mismatch, not a count', () => {
     const r = reconcileInterval({ prevIds: set('a'), snapshot: set('a'), events: Array.from({ length: 30 }, (_, i) => ({ itemId: `x${i}`, kind: 'entered' as const, at: i }))
       .concat(Array.from({ length: 30 }, (_, i) => ({ itemId: `x${i}`, kind: 'completed' as const, at: 100 + i })))

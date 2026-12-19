@@ -188,12 +188,15 @@ export function commitmentsAdapter(tracker: { getAll(): CommitmentLike[] }, self
 // ── evolution (this machine's EvolutionManager) ──────────────────────────────
 
 export interface ActionLike { id: string; status: string; createdAt: string; completedAt?: string }
-export interface ArchiveLike { action: { id: string }; archivedAt: string; restoredAt?: string }
+export interface ArchiveLike { action: { id: string; status?: string; createdAt?: string; completedAt?: string }; archivedAt: string; restoredAt?: string }
 
 /**
- * evolution — open: pending + in_progress actions. Completed: completedAt; exitedOther:
- * auto-expired (archive archivedAt); cancelled and pruned-beyond-maxActions carry no time and
- * are snapshot-derived. Re-entered: an archived action restored (restoredAt).
+ * evolution — open: pending + in_progress actions. Completed: completedAt, whether the action is
+ * still live or already archived (an archived action with status 'completed' is a completion,
+ * never an abandonment). exitedOther: any other archived action at archivedAt (auto-expired,
+ * cancelled); pruned-beyond-maxActions carries no time and is snapshot-derived. Entered: createdAt,
+ * from live AND archived actions, so an action created and archived between two reads is counted
+ * on both sides. Re-entered: an archived action restored (restoredAt).
  */
 export function evolutionAdapter(evo: { listActions(): ActionLike[]; listArchivedActions(): ArchiveLike[] }): QueueAdapter {
   return {
@@ -212,8 +215,16 @@ export function evolutionAdapter(evo: { listActions(): ActionLike[]; listArchive
         let archive: ArchiveLike[] = [];
         try { archive = evo.listArchivedActions(); } catch { archive = []; } // @silent-fallback-ok: an unreadable archive leaves those exits snapshot-derived
         for (const e of archive) {
+          const created = iso(e.action.createdAt);
+          if (created !== null && created > since && created <= now) events.push({ itemId: e.action.id, kind: 'entered', at: created });
           const at = iso(e.archivedAt);
-          if (at !== null && at > since && at <= now) events.push({ itemId: e.action.id, kind: 'exitedOther', at, exitKind: 'auto-expired' });
+          if (e.action.status === 'completed') {
+            // The completion time is the action's own; the archive stamp follows it by milliseconds.
+            const done = iso(e.action.completedAt) ?? at;
+            if (done !== null && done > since && done <= now) events.push({ itemId: e.action.id, kind: 'completed', at: done });
+          } else if (at !== null && at > since && at <= now) {
+            events.push({ itemId: e.action.id, kind: 'exitedOther', at, exitKind: e.action.status === 'cancelled' ? 'cancelled' : 'auto-expired' });
+          }
           const back = iso(e.restoredAt);
           if (back !== null && back > since && back <= now) events.push({ itemId: e.action.id, kind: 'reentered', at: back });
         }
