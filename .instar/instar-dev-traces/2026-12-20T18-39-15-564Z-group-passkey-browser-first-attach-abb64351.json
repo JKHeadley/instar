@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "slug": "group-passkey-browser-first-attach",
+  "sessionId": "82b357d4-e6f6-4749-b290-3a5168baa73f",
+  "timestamp": "2026-12-20T18:39:15.564Z",
+  "artifactPath": "upgrades/side-effects/group-passkey-browser-first-attach.md",
+  "artifactSha256": "492c89824860c5606ebb5236c624e1414131df306af2f17578ba135bcf80564a",
+  "coveredFiles": [
+    "tests/helpers/passkeyStart.ts",
+    "tests/integration/passkey-browser-fixture.test.ts",
+    "tests/unit/passkey-start.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Only test startup and its diagnostics change. The test still fails on a repeated timeout or any assertion failure. One commit reverses the change.",
+  "eli16Path": "upgrades/side-effects/passkey-browser-first-attach.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-passkey-browser-first-attach.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6ebb9d088780f4d254568cd38e663d8cf8414055ec9aae3974faa545930d37a2",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-20T18:39:15.750Z"
+  }
+}
