@@ -124,14 +124,15 @@ describe('session injection submits on awaited timers, one writer per pane (CMT-
 
     // The second paste must not reach the pane before the first message's Enter.
     expect(keys('claude-a')).toEqual(['paste([telegram:1] first message)']);
-    await vi.advanceTimersByTimeAsync(499);
+    // Claude Code gets 1000 ms after paste-end before its single Enter (#3903).
+    await vi.advanceTimersByTimeAsync(999);
     expect(keys('claude-a')).toEqual(['paste([telegram:1] first message)']);
     await vi.advanceTimersByTimeAsync(1);
     expect(keys('claude-a')).toEqual([
       'paste([telegram:1] first message)', 'Enter',
       'paste([telegram:1] second message)',
     ]);
-    await vi.advanceTimersByTimeAsync(500);
+    await vi.advanceTimersByTimeAsync(1000);
     expect(keys('claude-a')).toEqual([
       'paste([telegram:1] first message)', 'Enter',
       'paste([telegram:1] second message)', 'Enter',
@@ -203,7 +204,7 @@ describe('session injection submits on awaited timers, one writer per pane (CMT-
     manager.sendInput('claude-a', FIRST);
     expect(manager.fireStuckInputRecovery('claude-a', 0)).toEqual({ status: 'refused', reason: 'injection-in-flight' });
     expect(keys('claude-a')).toEqual(['paste([telegram:1] first message)']);
-    await vi.advanceTimersByTimeAsync(500);
+    await vi.advanceTimersByTimeAsync(1000);
     expect(manager.fireStuckInputRecovery('claude-a', 0)).toEqual({ status: 'attempted' });
   });
 
@@ -234,7 +235,7 @@ describe('session injection submits on awaited timers, one writer per pane (CMT-
     // Accepted into the pane's queue: true means accepted, not yet typed.
     expect(manager.sendInput('claude-q', SECOND)).toBe(true);
     failPasteFor.add('claude-q'); // the session dies before the second message's turn
-    await vi.advanceTimersByTimeAsync(500);
+    await vi.advanceTimersByTimeAsync(1000);
     expect(report).toHaveBeenCalledWith(expect.objectContaining({ feature: 'SessionManager.injectMessage' }));
     report.mockRestore();
   });
@@ -244,7 +245,7 @@ describe('session injection submits on awaited timers, one writer per pane (CMT-
     manager.sendInput('claude-a', FIRST);
     expect(manager.sendKey('claude-a', 'Escape')).toBe(true);
     expect(keys('claude-a')).toEqual(['paste([telegram:1] first message)']);
-    await vi.advanceTimersByTimeAsync(500);
+    await vi.advanceTimersByTimeAsync(1000);
     expect(keys('claude-a')).toEqual(['paste([telegram:1] first message)', 'Enter', 'Escape']);
   });
 
@@ -254,7 +255,7 @@ describe('session injection submits on awaited timers, one writer per pane (CMT-
     manager.sendInput('claude-a', FIRST);
     expect(ops.sendKeys('claude-a', 'peer note from another agent')).toBe(true);
     expect(keys('claude-a')).toEqual(['paste([telegram:1] first message)']);
-    await vi.advanceTimersByTimeAsync(500);
+    await vi.advanceTimersByTimeAsync(1000);
     expect(keys('claude-a')).toEqual([
       'paste([telegram:1] first message)', 'Enter',
       'paste(peer note from another agent)', 'Enter',
@@ -267,7 +268,7 @@ describe('session injection submits on awaited timers, one writer per pane (CMT-
     manager.sendInput('claude-k', FIRST);
     expect(manager.sendInput('claude-k', SECOND)).toBe(true);
     deadSessions.add('claude-k');
-    await vi.advanceTimersByTimeAsync(500);
+    await vi.advanceTimersByTimeAsync(1000);
     expect(keys('claude-k')).toEqual(['paste([telegram:1] first message)', 'Enter']);
     expect(report).toHaveBeenCalledWith(expect.objectContaining({
       feature: 'SessionManager.injectMessage',
@@ -306,7 +307,7 @@ describe('session injection submits on awaited timers, one writer per pane (CMT-
     manager.sendInput('claude-p', FIRST);
     expect(ops.sendKeys('claude-p', 'peer note that will not land')).toBe(true);
     deadSessions.add('claude-p');
-    await vi.advanceTimersByTimeAsync(500);
+    await vi.advanceTimersByTimeAsync(1000);
     expect(report).toHaveBeenCalledWith(expect.objectContaining({ feature: 'SessionManager.paneWrite' }));
     report.mockRestore();
   });
@@ -317,7 +318,7 @@ describe('session injection submits on awaited timers, one writer per pane (CMT-
     const draining = manager.drainPaneWrites(3000);
     expect(manager.sendInput('claude-s', SECOND)).toBe(false);
     expect(manager.sendInput('claude-other', SECOND)).toBe(false);
-    await vi.advanceTimersByTimeAsync(500);
+    await vi.advanceTimersByTimeAsync(1000);
     await draining;
     expect(keys('claude-s')).toEqual(['paste([telegram:1] first message)', 'Enter']);
     expect(keys('claude-other')).toEqual([]);

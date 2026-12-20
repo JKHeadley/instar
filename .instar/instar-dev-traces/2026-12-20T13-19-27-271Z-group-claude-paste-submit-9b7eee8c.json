@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "group-claude-paste-submit",
+  "sessionId": "82b357d4-e6f6-4749-b290-3a5168baa73f",
+  "timestamp": "2026-12-20T13:19:27.271Z",
+  "artifactPath": "upgrades/side-effects/group-claude-paste-submit.md",
+  "artifactSha256": "2a538116a4d2c7b8e9cf5ffce4edac70f5e8701e0c25d2869a288ae5353b2335",
+  "specPath": "docs/specs/claude-paste-submit.md",
+  "coveredFiles": [
+    "src/core/SessionManager.ts",
+    "tests/e2e/claude-paste-submit-lifecycle.test.ts",
+    "tests/helpers/claudePasteSubmit.ts",
+    "tests/integration/claude-paste-submit-http.test.ts",
+    "tests/unit/claude-paste-submit.test.ts",
+    "tests/unit/paste-stuck-detection.test.ts",
+    "tests/unit/session-inject-async-submit.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Changes runtime injection behaviour in SessionManager: a longer settle before the Claude Code submit Enter and a Claude-specific composer reading that decides whether recovery keys are sent. One source file, reversible by revert, no migration or stored state.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1c99f00fa795a8fa00606ebc4fbd80111c534bdef456db8014fa16a849a22409",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-20T13:19:27.718Z"
+  }
+}
