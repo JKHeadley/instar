@@ -22,6 +22,7 @@ import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
+import { guardWithoutLookupBudget } from '../helpers/guardWithoutLookupBudget.js';
 
 const REPO_ROOT = path.resolve(__dirname, '../..');
 
@@ -76,7 +77,9 @@ let mockGhDir: string;
 beforeEach(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-pr-merge-gate-'));
   guardPath = path.join(tmpDir, 'guard.sh');
-  fs.writeFileSync(guardPath, renderMigratorGuard(), { mode: 0o755 });
+  // These cases check decisions, not speed, so they run a copy of the rendered guard with its 4-second lookup
+  // budget out of play. runGuard's own 5-second limit still ends a guard that hangs.
+  fs.writeFileSync(guardPath, guardWithoutLookupBudget(renderMigratorGuard()), { mode: 0o755 });
   mockGhDir = path.join(tmpDir, 'bin');
   fs.mkdirSync(mockGhDir);
 });

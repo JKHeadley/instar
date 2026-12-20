@@ -22,6 +22,7 @@ import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { SQL_COMMAND_CONTEXT_CHECK } from '../../src/core/sqlCommandContext.js';
 import { DANGEROUS_COMMAND_ANCHOR_CHECK } from '../../src/core/dangerousCommandAnchor.js';
 import { PR_DESCRIPTION_GUARD } from '../../src/core/prDescriptionGuard.js';
+import { guardWithoutLookupBudget } from '../helpers/guardWithoutLookupBudget.js';
 
 const REPO_ROOT = path.resolve(__dirname, '../..');
 const BASH = fs.existsSync('/bin/bash') ? '/bin/bash' : 'bash';
@@ -56,6 +57,13 @@ const RED = '[{"name":"unit","state":"FAILURE"}]';
 
 let tmp: string;
 const guards: Record<string, string> = {};
+/**
+ * Which copy runs: the decision cases of the two inline guards run `untimed`, the shipped text with only its gh lookup
+ * budget raised out of reach. The setup template has no budget and runs as it is. The cases about the budget, the text
+ * and the installed hook use `guards`, the shipped text. A process running an untimed copy is ended after UNTIMED_LIMIT_MS.
+ */
+const untimed: Record<string, string> = {};
+const UNTIMED_LIMIT_MS = 10_000;
 
 beforeAll(() => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-dcg-fail-closed-'));
@@ -66,6 +74,10 @@ beforeAll(() => {
   };
   write('migrator', renderMigratorGuard());
   write('init', renderInitGuard());
+  for (const name of INLINE) {
+    untimed[name] = path.join(tmp, `${name}-untimed.sh`);
+    fs.writeFileSync(untimed[name], guardWithoutLookupBudget(fs.readFileSync(guards[name], 'utf-8')), { mode: 0o755 });
+  }
   write('template', fs.readFileSync(path.join(REPO_ROOT, 'src/templates/hooks/dangerous-command-guard.sh'), 'utf-8'));
   const bin = path.join(tmp, 'bin');
   fs.mkdirSync(bin);
@@ -91,7 +103,7 @@ function guardEnv(proj: string, extra?: Record<string, string>) {
   return { ...env, ...(extra ?? {}) };
 }
 
-function prepare(opts: { arg?: string; stdin?: string; level?: unknown; env?: Record<string, string> } = {}) {
+function prepare(opts: { arg?: string; stdin?: string; level?: unknown; env?: Record<string, string>; asShipped?: boolean } = {}) {
   const proj = fs.mkdtempSync(path.join(tmp, 'proj-'));
   fs.mkdirSync(path.join(proj, '.instar'));
   if (opts.level !== undefined) {
@@ -102,7 +114,9 @@ function prepare(opts: { arg?: string; stdin?: string; level?: unknown; env?: Re
 
 function run(guard: string, opts: Parameters<typeof prepare>[0] = {}) {
   const proj = prepare(opts);
-  const r = spawnSync(BASH, [guards[guard], opts.arg ?? ''], {
+  const script = opts.asShipped ? guards[guard] : (untimed[guard] ?? guards[guard]);
+  const r = spawnSync(BASH, [script, opts.arg ?? ''], {
+    timeout: opts.asShipped ? undefined : UNTIMED_LIMIT_MS,
     cwd: proj,
     input: opts.stdin ?? '',
     encoding: 'utf-8',
@@ -117,8 +131,8 @@ function run(guard: string, opts: Parameters<typeof prepare>[0] = {}) {
 function tableExit(guard: string, command: string, extra: Record<string, string>) {
   const cwd = prepare();
   return new Promise<number | null>((resolve, reject) => {
-    const child = spawn(BASH, [guards[guard], command], {
-      cwd, env: guardEnv(cwd, extra), stdio: ['ignore', 'pipe', 'pipe'], timeout: 10_000,
+    const child = spawn(BASH, [untimed[guard] ?? guards[guard], command], {
+      cwd, env: guardEnv(cwd, extra), stdio: ['ignore', 'pipe', 'pipe'], timeout: UNTIMED_LIMIT_MS,
     });
     child.stdout.resume();
     child.stderr.resume();
@@ -447,7 +461,7 @@ describe.each(INLINE)('dangerous-command-guard (%s copy): gh pr merge gate fails
     const HUNG_LOOKUP_S = 8;
     expect(ENGINE_LIMIT_MS + SCHEDULING_MARGIN_MS).toBeLessThan(HUNG_LOOKUP_S * 1000);
     const t0 = Date.now();
-    expect(run(g, { arg: 'gh pr merge 12 -R o/r', env: { ...G, GH_SLEEP: String(HUNG_LOOKUP_S) } }).rc).toBe(2);
+    expect(run(g, { arg: 'gh pr merge 12 -R o/r', env: { ...G, GH_SLEEP: String(HUNG_LOOKUP_S) }, asShipped: true }).rc).toBe(2);
     expect(Date.now() - t0).toBeLessThan(ENGINE_LIMIT_MS + SCHEDULING_MARGIN_MS);
   });
   it('each merge-gate decision leaves one metadata line, without the command text', () => {
