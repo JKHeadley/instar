@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "group-resource-admission-shadow-pilot",
+  "sessionId": "82b357d4-e6f6-4749-b290-3a5168baa73f",
+  "timestamp": "2026-12-20T05:51:25.363Z",
+  "artifactPath": "upgrades/side-effects/group-resource-admission-shadow-pilot.md",
+  "artifactSha256": "b13b656c06033e5b3dd89f8416ba36c969914ca02ffe0ae0018799deebc2e908",
+  "specPath": "docs/specs/resource-admission-shadow-pilot.md",
+  "coveredFiles": [
+    "src/core/SessionManager.ts",
+    "src/data/awareness/resource-admission-shadow.md",
+    "src/monitoring/HostPressureSampler.ts",
+    "src/monitoring/ResourceAdmissionShadow.ts",
+    "src/server/AgentServer.ts",
+    "src/server/routes.ts",
+    "tests/e2e/session-reaper-lifecycle.test.ts",
+    "tests/integration/session-reaper-routes.test.ts",
+    "tests/unit/host-pressure-sampler.test.ts",
+    "tests/unit/resource-admission-shadow.test.ts",
+    "tests/unit/session-manager-behavioral.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "This development-only instrumentation spans session launch and reporting while leaving all admission decisions with the existing limits.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
