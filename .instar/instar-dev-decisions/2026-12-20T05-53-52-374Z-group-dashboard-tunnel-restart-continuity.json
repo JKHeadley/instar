@@ -1,0 +1,73 @@
+{
+  "ts": "2026-12-20T05:53:52.374Z",
+  "slug": "group-dashboard-tunnel-restart-continuity",
+  "headCommit": "5c0486fc553e71635fb2111c6956dc7e2c166ea0",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 147,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/tunnel/DashboardRestartIngress.ts",
+      "src/tunnel/dashboardConnectorMain.ts"
+    ],
+    "addedLines": 147,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One explicitly invoked connector start and request-driven proxying. No self-triggered restart or page refresh."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Default-off independent connector, without service or host configuration changes.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-20T05-53-28-243Z-group-dashboard-tunnel-restart-continuity-39421891.json",
+      "hash": "cb2fb1aa160b64d13c408ad7f1188972828da355",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/dashboard-tunnel-restart-continuity.md",
+      "hash": "3bbbf04c7c50ec806f1529ac33c13105846efa19",
+      "stagedHash": "3bbbf04c7c50ec806f1529ac33c13105846efa19"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing"
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/tunnel/DashboardRestartIngress.ts",
+        "added": 89,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "8c960c5b0ddbd58105ca40e55f6af2c1855f1360"
+      },
+      {
+        "path": "src/tunnel/dashboardConnectorMain.ts",
+        "added": 58,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "ea517659ca91db622de042d2bdf50a5bdc18dc01"
+      }
+    ]
+  }
+}
