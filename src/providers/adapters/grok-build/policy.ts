@@ -348,6 +348,19 @@ let _cachedVersionLine: string | null | undefined;
  */
 let _versionProbeFailures = 0;
 const MAX_VERSION_PROBE_ATTEMPTS = 3;
+const VERSION_PROBE_TIMEOUT_MS = 5000;
+
+/**
+ * The reason a `--version` probe failed. A probe ended by its own timeout says so (node's
+ * execFile then reports killed with a signal and no code); any other failure keeps its message.
+ */
+export function versionProbeFailureReason(err: unknown, timeoutMs: number = VERSION_PROBE_TIMEOUT_MS): string {
+  const e = err as { killed?: unknown; signal?: unknown; code?: unknown; message?: unknown } | null;
+  if (e && e.killed === true && typeof e.signal === 'string' && e.code == null) {
+    return `timed out after ${timeoutMs} ms (killed by ${e.signal})`;
+  }
+  return String((err as Error)?.message ?? err);
+}
 
 /**
  * Read `grok --version` (cached per process; 5s bound; never throws) and
@@ -375,12 +388,12 @@ export function checkGrokVersionDrift(grokPath: string): void {
       ['--version'],
       {
         encoding: 'utf8',
-        timeout: 5000,
+        timeout: VERSION_PROBE_TIMEOUT_MS,
         env: { PATH: process.env['PATH'] ?? '', HOME: process.env['HOME'] ?? '' },
       },
       (err, stdout) => {
         if (err) {
-          onVersionProbeFailure(String((err as Error)?.message ?? err));
+          onVersionProbeFailure(versionProbeFailureReason(err));
           return;
         }
         const line = String(stdout).trim();

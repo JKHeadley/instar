@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "group-child-deadline-names-itself",
+  "sessionId": "82b357d4-e6f6-4749-b290-3a5168baa73f",
+  "timestamp": "2026-12-20T03:56:01.448Z",
+  "artifactPath": "upgrades/side-effects/group-child-deadline-names-itself.md",
+  "artifactSha256": "4cc5c83956b25184513775b9c4a2e914b592500886c910ce6e952c3030835b23",
+  "coveredFiles": [
+    "src/localVerify/orchestrator.ts",
+    "src/localVerify/orchestratorSeams.ts",
+    "src/localVerify/runFocusedPreflight.ts",
+    "src/localVerify/runRuleTestsFirst.ts",
+    "src/providers/adapters/grok-build/policy.ts",
+    "tests/unit/grok-version-probe-timeout-reason.test.ts",
+    "tests/unit/localVerify/deadline-names-itself.test.ts",
+    "tests/unit/localVerify/realExecGroupReadDeadline.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Messages and one optional result field, no decision change.",
+  "eli16Path": "upgrades/side-effects/child-deadline-names-itself.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/child-deadline-names-itself.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

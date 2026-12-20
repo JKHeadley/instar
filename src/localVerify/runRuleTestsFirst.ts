@@ -4,7 +4,7 @@
  * runFocusedPreflight: the same private temp/tmux directories, isolated process group and
  * quiescence check. It has no path to a pass: the full lanes still decide green.
  */
-import { PreflightCleanupError } from './runFocusedPreflight.js';
+import { PreflightCleanupError, groupNotQuiescentReason } from './runFocusedPreflight.js';
 import path from 'node:path';
 import type { OrchestratorSeams } from './orchestrator.js';
 import type { RuleTestsEvidence } from './record.js';
@@ -74,7 +74,7 @@ export async function runRuleTestsFirst(i: RuleTestsFirstInput): Promise<RuleTes
       try { await seams.fs.removeTree(temp); await seams.fs.removeTree(tmux); }
       catch (e) { throw new PreflightCleanupError(`rule-tests ${name}: temporary files could not be removed: ${String(e)}`); }
     }
-    if (r.quiescent !== true) throw new PreflightCleanupError(`rule-tests ${name}: process group did not exit`);
+    if (r.quiescent !== true) throw new PreflightCleanupError(`rule-tests ${name}: ${groupNotQuiescentReason(r)}`);
     return { status: r.status, signal: r.signal, aborted: r.aborted, timeout: r.deadlineKilled,
       report: seams.fs.readFile(report), errors: i.reporter ? readUnhandledErrors(seams.fs.readFile(errors)) : null };
   };
