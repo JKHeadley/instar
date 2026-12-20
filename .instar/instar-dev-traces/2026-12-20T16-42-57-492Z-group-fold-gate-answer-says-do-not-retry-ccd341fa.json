@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "group-fold-gate-answer-says-do-not-retry",
+  "sessionId": "82b357d4-e6f6-4749-b290-3a5168baa73f",
+  "timestamp": "2026-12-20T16:42:57.492Z",
+  "artifactPath": "upgrades/side-effects/group-fold-gate-answer-says-do-not-retry.md",
+  "artifactSha256": "286e7def96e51ed283e39e5a9da45160f0e6fa28ac7b511f4fae8dc52a696cf6",
+  "coveredFiles": [
+    "tests/integration/foldCallIsolationGateHarness.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One response header in one test helper; no assertion or product code changes; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/fold-gate-answer-says-do-not-retry.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-fold-gate-answer-says-do-not-retry.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "0d20bca979ad0c69224156abef6416faed60b5303b6c37eec5f0bc0f106e4b3c",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-20T16:42:57.619Z"
+  }
+}
