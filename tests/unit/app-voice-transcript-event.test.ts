@@ -420,17 +420,25 @@ describe('finding 1: a per-process limit on provider calls', () => {
 
   it('queue time counts toward the ceiling: a call still queued ends "timed out waiting"; a running one past it times out; both settle', async () => {
     const timeouts: Array<number | undefined> = [];
+    // The provider call settles only when the test says so, so the first note holds the slot for as
+    // long as the assertions need it, however slow the runner. A fixed provider delay let a slow
+    // session copy for the second note arrive after the slot was free again (a CI flake).
+    let finishProvider: (v: string) => void = () => {};
     const { svc } = service({
       concurrency: 1, ceilingMs: 60, deadlineMs: 2_000,
-      transcribe: (_p, _t, timeoutMs) => { timeouts.push(timeoutMs); return new Promise((r) => setTimeout(() => r('too slow'), 150)); },
+      transcribe: (_p, _t, timeoutMs) => { timeouts.push(timeoutMs); return new Promise((r) => { finishProvider = r; }); },
     });
     const first = await voiceMessage(svc);
     const second = await voiceMessage(svc);
     // Start the first note and wait until it holds the slot: each line awaits an async session copy
     // before queueing, so under Promise.all the second note could claim the slot first (a CI flake).
+    // Wait on the signal itself, with a generous bound, not on a count of short sleeps.
     const pa = lines(svc, first);
-    for (let i = 0; i < 200 && timeouts.length === 0; i++) await settle(1);
+    const holdBy = Date.now() + 4_000;
+    while (timeouts.length === 0 && Date.now() < holdBy) await settle(1);
+    expect(timeouts).toHaveLength(1); // the first note reached the provider before the second started
     const [[a], [b]] = await Promise.all([pa, lines(svc, second)]);
+    finishProvider('too slow');
     expect(a).toMatch(/\(transcription unavailable: the transcription service timed out; /);
     expect(b).toMatch(/\(transcription unavailable: timed out waiting; /);
     expect(timeouts).toHaveLength(1); // the queued call never reached the provider

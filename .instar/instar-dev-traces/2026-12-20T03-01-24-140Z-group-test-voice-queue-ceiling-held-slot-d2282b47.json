@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "group-test-voice-queue-ceiling-held-slot",
+  "sessionId": "82b357d4-e6f6-4749-b290-3a5168baa73f",
+  "timestamp": "2026-12-20T03:01:24.140Z",
+  "artifactPath": "upgrades/side-effects/group-test-voice-queue-ceiling-held-slot.md",
+  "artifactSha256": "6d4e477dc4fa79d6fb550d32ba57afdb456958c11110bbc2a119abba3e822cec",
+  "coveredFiles": [
+    "tests/unit/app-voice-transcript-event.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One test file and its records. No src file.",
+  "eli16Path": "upgrades/side-effects/test-voice-queue-ceiling-held-slot.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/test-voice-queue-ceiling-held-slot.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
