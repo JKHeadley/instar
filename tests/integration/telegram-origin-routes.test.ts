@@ -205,9 +205,7 @@ describe('Telegram origin through the complete reply HTTP pipeline', () => {
     expect(delivered?.record.envelopeJson).toBe(audit.body.records[0].record.envelopeJson);
   });
 
-  // Rule 37 quarantine: flips under disk load on unchanged main code (fixed evidence-sink
-  // deadlines). Tracked defect: https://github.com/JKHeadley/instar/issues/2088
-  it.skip('records the fixed AutoUpdater notice through the authenticated apply route without accepting caller author claims', async () => {
+  it('records the fixed AutoUpdater notice through the authenticated apply route without accepting caller author claims', async () => {
     let updater: AutoUpdater;
     const proxy = { applyPendingUpdate: (options: never) => updater.applyPendingUpdate(options), getStatus: () => updater.getStatus() };
     const h = await appHarness({ autoUpdater: proxy });
@@ -222,8 +220,13 @@ describe('Telegram origin through the complete reply HTTP pipeline', () => {
       { get: () => 42 } as never, h.stateDir, { notificationTopicId: 42 }, adapter as never);
     (updater as any).pendingUpdate = '1.0.1';
     expect((await request(h.app).post('/updates/apply').send({})).status).toBe(401);
-    const response = await request(h.app).post('/updates/apply').set('Authorization', 'Bearer agent-test')
+    const apply = () => request(h.app).post('/updates/apply').set('Authorization', 'Bearer agent-test');
+    // A caller's author claim is refused by name, before the updater runs or anything is sent.
+    const claimed = await apply()
       .send({ metadata: { producerId: 'pretend-author', originAuthor: { model: { value: 'pretend-model' } } } });
+    expect(claimed.status).toBe(400); expect(claimed.body.unsupportedFields).toEqual(['metadata']);
+    expect(h.network).not.toHaveBeenCalled(); expect((await h.runtime.store.listOrigins()).records).toEqual([]);
+    const response = await apply().send({});
     expect(response.status).toBe(200); expect(h.network).toHaveBeenCalledOnce();
     const row = (await h.runtime.store.listOrigins()).records[0];
     expect(JSON.parse(row.record.envelopeJson)).toMatchObject({ producerId: 'auto-updater', producerKind: 'server-automation',
@@ -231,9 +234,7 @@ describe('Telegram origin through the complete reply HTTP pipeline', () => {
     expect(row.operation?.state).toBe('accepted');
   });
 
-  // Rule 37 quarantine: flips under disk load on unchanged main code (fixed evidence-sink
-  // deadlines). Tracked defect: https://github.com/JKHeadley/instar/issues/2088
-  it.skip('holds changed reminder text for the same durable event after unknown acceptance', async () => {
+  it('holds changed reminder text for the same durable event after unknown acceptance', async () => {
     const stateDir = temporaryState(), tracker = new CommitmentTracker({ stateDir, liveConfig: new LiveConfig(stateDir) });
     const commitment = tracker.record({ type: 'one-time-action', userRequest: 'report back on the benchmark refresh',
       agentResponse: 'I will report the benchmark results.', topicId: 42, verificationMethod: 'manual' });
@@ -473,9 +474,7 @@ describe('Telegram origin through the complete reply HTTP pipeline', () => {
     expect(accepted.status).toBe(200); expect(h.invoke).toHaveBeenCalledOnce();
     expect(review.mock.calls.map(call => call[0])).toEqual(['I will handle this for you.', 'I will handle this for you.']);
   });
-  // Rule 37 quarantine: flips under disk load on unchanged main code (fixed evidence-sink
-  // deadlines). Tracked defect: https://github.com/JKHeadley/instar/issues/2088
-  it.skip('rechecks the existing stand-down authority and releases when ownership returns', async () => {
+  it('rechecks the existing stand-down authority and releases when ownership returns', async () => {
     const ownerOf = vi.fn(() => 'other-machine'), release = vi.fn();
     const h = await browserHarness({ meshSelfId: 'studio', sessionOwnershipRegistry: { ownerOf },
       standDownRegistry: { getByTopic: () => ({ sessionName: 'source', dryRun: false, ownerMachineId: 'other-machine' }),
@@ -487,9 +486,7 @@ describe('Telegram origin through the complete reply HTTP pipeline', () => {
     expect((await h.send('Ownership has returned.')).status).toBe(200);
     expect(release).toHaveBeenCalled(); expect(h.invoke).toHaveBeenCalledOnce();
   });
-  // Rule 37 quarantine: flips under disk load on unchanged main code (fixed evidence-sink
-  // deadlines). Tracked defect: https://github.com/JKHeadley/instar/issues/2088
-  it.skip('holds browser writes when the production policy attachment is absent', async () => {
+  it('holds browser writes when the production policy attachment is absent', async () => {
     const h = await browserHarness(); h.runtime.service.options.sendPolicy = undefined;
     const refused = await h.send('A legitimate reply before policy initialization.');
     expect(refused.status).toBe(409); expect(refused.body.reason).toBe('send-policy-unavailable');
@@ -583,9 +580,7 @@ describe('Telegram origin through the complete reply HTTP pipeline', () => {
     const page = await h.runtime.store.listOrigins();
     expect(JSON.parse(page.records[0].record.envelopeJson).model).toMatchObject({ status: 'not-applicable', reason: 'deterministic-automation' });
   });
-  // Rule 37 quarantine: flips under disk load on unchanged main code (fixed evidence-sink
-  // deadlines). Tracked defect: https://github.com/JKHeadley/instar/issues/2088
-  it.skip('binds the submitting session across a different destination topic, then restricts audit to the operator', async () => {
+  it('binds the submitting session across a different destination topic, then restricts audit to the operator', async () => {
     const h = await appHarness();
     const response = await request(h.app).post('/telegram/reply/77').set('Authorization', 'Bearer agent-test')
       .set('X-Instar-Origin-Session', h.sessionToken).send({ text: 'A cross-topic reply.' });
