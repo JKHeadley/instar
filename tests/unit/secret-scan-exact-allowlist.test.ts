@@ -8,6 +8,7 @@
  * secret scan. The checker here is what the Secret Scan workflow runs first.
  */
 import { describe, it, expect } from 'vitest';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -23,6 +24,8 @@ import {
   literalRegexProblem,
   regexForExactValue,
   shadowedByDefaultPaths,
+  shadowedChangedPaths,
+  secretScanRange,
   tomlLineForExactValue,
 } from '../../scripts/lint-gitleaks-allowlist-exact.mjs';
 
@@ -204,7 +207,7 @@ describe('the Secret Scan workflow', () => {
     has('github.event.pull_request.base.sha || github.event.before');
     has('--config .gitleaks.toml');
     has('--redact');
-    has('--exit-code 1');
+    has('--exit-code 42');
     has('--ignore-gitleaks-allow');
     has('--gitleaks-ignore-path');
     has('gitleaks stdin');
@@ -216,7 +219,93 @@ describe('the Secret Scan workflow', () => {
     has('persist-credentials: false');
     expect(text).toMatch(/permissions:\s*\n\s*contents: read/);
     expect(text).toMatch(/timeout-minutes: \d+/);
-    // The advice step speaks only when a scan step failed, not when the checker or the download did.
-    expect(text).toMatch(/if: failure\(\) && \(steps\.scan\.outcome == 'failure' \|\| steps\.shadow\.outcome == 'failure'\)/);
+    // Scanner crashes cannot trigger the credential rotation message.
+    expect(text).toMatch(/if: failure\(\) && \(steps\.scan\.outputs\.finding == 'true' \|\| steps\.shadow\.outputs\.finding == 'true'\)/);
   });
 });
+
+it('uses complete reachable history and the shadowed head tree for missing and divergent push bases', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'secret-scan-range-'));
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  try {
+    git('init', '-q', '-b', 'main');
+    git('config', 'user.name', 'Fixture');
+    git('config', 'user.email', 'fixture@example.invalid');
+    const commit = (name: string) => {
+      fs.writeFileSync(path.join(dir, name), 'synthetic text');
+      git('add', name);
+      git('commit', '-qm', name);
+      return git('rev-parse', 'HEAD');
+    };
+    const root = commit('package-lock.json');
+    const before = commit('old.txt');
+    git('switch', '-qc', 'rewritten', root);
+    const head = commit('new.txt');
+    expect(secretScanRange(root, head, 'push', dir)).toBe(root + '..' + head);
+    expect(secretScanRange(root, head, 'pull_request', dir)).toBe(root + '..' + head);
+    expect(secretScanRange(before, head, 'push', dir)).toBe(head);
+    expect(secretScanRange('0'.repeat(40), head, 'push', dir)).toBe(head);
+    expect(secretScanRange('f'.repeat(40), head, 'push', dir)).toBe(head);
+    expect(() => secretScanRange('f'.repeat(40), head, 'pull_request', dir)).toThrow();
+    expect(await shadowedChangedPaths(head, dir)).toContain('package-lock.json');
+    expect(await shadowedChangedPaths(root + '..' + head, dir)).not.toContain('package-lock.json');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it.skipIf(process.platform === 'win32')('sets the rotation advisory flag only for a confirmed scanner finding', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'secret-scan-finding-'));
+  try {
+    const block = fs.readFileSync(WORKFLOW, 'utf8').split('        id: scan\n')[1].split('      - name: Scan the content')[0];
+    const run = block.split('        run: |\n')[1].split('\n').map(line => line.replace(/^ {10}/, '')).join('\n');
+    const scanner = path.join(dir, 'gitleaks');
+    fs.writeFileSync(scanner, '#!/bin/sh\nexit "$FIXTURE_STATUS"\n', { mode: 0o700 });
+    const output = path.join(dir, 'output');
+    for (const status of [0, 2, 42]) {
+      fs.writeFileSync(output, '');
+      const result = spawnSync('/bin/bash', ['-c', run], {
+        cwd: dir, encoding: 'utf8',
+        env: { ...process.env, PATH: dir + path.delimiter + process.env.PATH, GITHUB_OUTPUT: output,
+          FIXTURE_STATUS: String(status), RUNNER_TEMP: dir, SCAN_RANGE: 'a'.repeat(40) },
+      });
+      expect(result.status).toBe(status);
+      expect(fs.readFileSync(output, 'utf8')).toBe(status === 42 ? 'finding=true\n' : '');
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it('enumerates complete NUL-delimited tree and range listings above 1 MiB and rejects failed reads', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'secret-scan-large-'));
+  const git = (args: string[], input = '') => execFileSync('git', args, {
+    cwd: dir, input, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'],
+  }).trim();
+  try {
+    git(['init', '-q']);
+    git(['config', 'user.name', 'Fixture']);
+    git(['config', 'user.email', 'fixture@example.invalid']);
+    const base = git(['commit-tree', git(['mktree']), '-m', 'empty']);
+    const blob = git(['hash-object', '-w', '--stdin'], 'fixture');
+    const paths = Array.from({ length: 6500 }, (_, i) =>
+      String(i).padStart(5, '0') + 'x'.repeat(160) + '.png');
+    paths.push('z space\n雪/package-lock.json');
+    expect(Buffer.byteLength(paths.join('\0'))).toBeGreaterThan(1024 * 1024);
+    git(['update-index', '-z', '--index-info'], paths.map(p => '100644 ' + blob + '\t' + p + '\0').join(''));
+    const head = git(['commit-tree', git(['write-tree']), '-p', base, '-m', 'large list']);
+    for (const range of [head, base + '..' + head]) {
+      expect(await shadowedChangedPaths(range, dir)).toEqual(paths);
+    }
+    const script = path.join(ROOT, 'scripts/lint-gitleaks-allowlist-exact.mjs');
+    const output = execFileSync(process.execPath, [script, '--shadowed-paths', head], { cwd: dir, maxBuffer: 4 * 1024 * 1024 });
+    expect(output.equals(Buffer.from(paths.join('\0') + '\0'))).toBe(true);
+    for (const bad of ['f'.repeat(head.length), base + '..' + 'f'.repeat(head.length)]) {
+      const result = spawnSync(process.execPath, [script, '--shadowed-paths', bad], { cwd: dir });
+      expect(result.status).toBe(2);
+      expect(result.stdout.length).toBe(0);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}, 30_000);
