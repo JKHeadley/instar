@@ -1,6 +1,6 @@
 {
   "generatedFrom": "origin/main fcc6c10c",
-  "total": 829,
+  "total": 826,
   "perFile": {
     "tests/e2e/claim-intercept-lifecycle.test.ts": 1,
     "tests/e2e/cli-fetch-http1-pinned.test.ts": 1,
@@ -292,7 +292,6 @@
     "tests/unit/session-migrator.test.ts": 1,
     "tests/unit/session-start-source-routing.test.ts": 2,
     "tests/unit/shadow-restore-helper.test.ts": 2,
-    "tests/unit/signin-profile-guard.test.ts": 3,
     "tests/unit/single-instance-lock.test.ts": 1,
     "tests/unit/slack-mrkdwn-wireup.test.ts": 1,
     "tests/unit/slack-reply-no-temp-files.test.ts": 1,

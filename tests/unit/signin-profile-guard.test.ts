@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { waitDeadlineMs } from '../helpers/loadScale.js';
 import { signinProfileGuardHook, noteSigninProfileUse } from '../../src/core/SigninProfileGuard.js';
 import { ChromeCdpReloginBrowser } from '../../src/core/ChromeCdpReloginBrowser.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -23,7 +24,7 @@ beforeEach(() => {
 afterEach(() => SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: 'test:signin-guard-cleanup' }));
 function run(tool_name: string, tool_input: unknown) {
   return spawnSync(process.execPath, [script], { input: JSON.stringify({ tool_name, tool_input, cwd: root }), encoding: 'utf8',
-    env: { ...process.env, INSTAR_AGENT_HOME: root, INSTAR_PROJECT_DIR: root }, timeout: 3000 });
+    env: { ...process.env, INSTAR_AGENT_HOME: root, INSTAR_PROJECT_DIR: root }, timeout: waitDeadlineMs(3000) });
 }
 const auditFile = () => path.join(root, '.instar/logs/signin-profile-automation.jsonl');
 const auditLines = () => (fs.existsSync(auditFile()) ? fs.readFileSync(auditFile(), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
@@ -119,7 +120,7 @@ describe('sign-in profile guard: full access, refusing only spending and presenc
   });
   it('passes with one line on an unparseable tool event', () => {
     for (const input of ['not json', '', 'null']) {
-      const result = spawnSync(process.execPath, [script], { input, encoding: 'utf8', env: { ...process.env, INSTAR_AGENT_HOME: root, INSTAR_PROJECT_DIR: root }, timeout: 3000 });
+      const result = spawnSync(process.execPath, [script], { input, encoding: 'utf8', env: { ...process.env, INSTAR_AGENT_HOME: root, INSTAR_PROJECT_DIR: root }, timeout: waitDeadlineMs(3000) });
       expect(result.status).toBe(0);
       expect(result.stderr.split('\n').filter(Boolean)).toHaveLength(1);
       expect(result.stderr).toContain('Sign-in profile guard could not run its check (unparseable tool event)');
@@ -132,7 +133,7 @@ describe('sign-in profile guard: full access, refusing only spending and presenc
     fs.writeFileSync(faulty, body.replace('const automated =', 'null.fault; const automated ='));
     for (const command of ['ls -la', `chrome --remote-debugging-port=9222 --user-data-dir=${profile}`]) {
       const result = spawnSync(process.execPath, [faulty], { input: JSON.stringify({ tool_name: 'Bash', tool_input: { command }, cwd: root }), encoding: 'utf8',
-        env: { ...process.env, INSTAR_AGENT_HOME: root, INSTAR_PROJECT_DIR: root }, timeout: 3000 });
+        env: { ...process.env, INSTAR_AGENT_HOME: root, INSTAR_PROJECT_DIR: root }, timeout: waitDeadlineMs(3000) });
       expect(result.status).toBe(0);
       expect(result.stderr.split('\n').filter(Boolean)).toHaveLength(1);
       expect(result.stderr).toContain('Sign-in profile guard could not run (TypeError)');
