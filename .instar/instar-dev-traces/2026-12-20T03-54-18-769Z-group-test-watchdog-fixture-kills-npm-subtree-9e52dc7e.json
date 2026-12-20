@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "group-test-watchdog-fixture-kills-npm-subtree",
+  "sessionId": "82b357d4-e6f6-4749-b290-3a5168baa73f",
+  "timestamp": "2026-12-20T03:54:18.769Z",
+  "artifactPath": "upgrades/side-effects/group-test-watchdog-fixture-kills-npm-subtree.md",
+  "artifactSha256": "8bfd88d13e5146f579d05aac949090f2e9d1558cb8e9c984013c48353eeead3f",
+  "coveredFiles": [
+    "tests/e2e/watchdog-test-runner-progress-alive.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One test file and its records. No src file.",
+  "eli16Path": "upgrades/side-effects/test-watchdog-fixture-kills-npm-subtree.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/test-watchdog-fixture-kills-npm-subtree.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

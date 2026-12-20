@@ -47,6 +47,63 @@ const POLL_GAP_MS = 21_000;
 
 interface Row { pid: number; parentPid: number; command: string; elapsedMs: number; cpuMs?: number }
 
+/**
+ * The fixture's burner. It notes its owner (the process that started it) first and refuses to
+ * run at all if it is already orphaned. Only then does it write its pid file, which is also its
+ * ready signal. It stops by itself as soon as its owner is gone, so it cannot outlive npm even
+ * when no teardown runs.
+ */
+function burnerSource(burnMs: number): string {
+  return [
+    '#!/usr/bin/env node',
+    "const fs = require('node:fs');",
+    'const owner = process.ppid;',
+    'if (owner === 1) process.exit(0);',
+    "fs.writeFileSync(process.env.BURNER_PID_FILE || 'burner.pid', String(process.pid));",
+    `const end = Date.now() + ${burnMs};`,
+    'let n = 0;',
+    'while (Date.now() < end) {',
+    '  Math.sqrt(Math.random());',
+    '  if ((++n & 0xffff) === 0 && process.ppid !== owner) process.exit(0);',
+    '}',
+    '',
+  ].join('\n');
+}
+
+/** Every live descendant of `root` in the process table (npm's shell and the burner below it). */
+function descendantsOf(root: number): number[] {
+  const rows = execFileSync('ps', ['-axo', 'pid=,ppid='], { encoding: 'utf8' }).trim().split('\n')
+    .map((line) => line.trim().split(/\s+/).map(Number));
+  const found = new Set<number>([root]);
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const [pid, ppid] of rows) if (found.has(ppid) && !found.has(pid)) { found.add(pid); changed = true; }
+  }
+  found.delete(root);
+  return [...found];
+}
+
+/** Only ESRCH means gone; any other answer (EPERM included) counts as still there. */
+function gone(pid: number): boolean {
+  try { process.kill(pid, 0); return false; } catch (error) { return (error as NodeJS.ErrnoException).code === 'ESRCH'; }
+}
+
+/**
+ * Whether `pid` is running a command that names `marker` (this file's private folder). A pid is
+ * signalled only on 'match'. 'unknown' means ps could not answer for a pid that is still present.
+ */
+function identity(pid: number, marker: string): 'match' | 'other' | 'gone' | 'unknown' {
+  try { return execFileSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' }).includes(marker) ? 'match' : 'other'; }
+  catch { return gone(pid) ? 'gone' : 'unknown'; } // ps exits non-zero for a pid that is gone
+}
+
+/** Wait (bounded) until every pid answers ESRCH; returns the ones still present. */
+async function survivorsAfter(pids: number[], ms: number): Promise<number[]> {
+  const until = performance.now() + ms;
+  while (pids.some((pid) => !gone(pid)) && performance.now() < until) await delay(50);
+  return pids.filter((pid) => !gone(pid));
+}
+
 describe('E2E: a real test run past the floor is spared while it is still working', () => {
   let dir: string;
   let child: ReturnType<typeof spawn>;
@@ -62,9 +119,7 @@ describe('E2E: a real test run past the floor is spared while it is still workin
     // recognisable runner below npm.
     const bin = path.join(dir, 'node_modules', '.bin');
     fs.mkdirSync(bin, { recursive: true });
-    fs.writeFileSync(path.join(bin, 'vitest'),
-      `#!/usr/bin/env node\nconst end=Date.now()+${BURN_MS}; while(Date.now()<end) Math.sqrt(Math.random());\n`,
-      { mode: 0o755 });
+    fs.writeFileSync(path.join(bin, 'vitest'), burnerSource(BURN_MS), { mode: 0o755 });
     fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({
       name: 'watchdog-e2e-fixture',
       version: '0.0.0',
@@ -76,12 +131,92 @@ describe('E2E: a real test run past the floor is spared while it is still workin
   });
 
   afterAll(async () => {
+    // Killing npm alone left its 150 s burner running, reparented, after the file ended. Every
+    // step below runs; errors are collected and reported at the end, after the folder is gone.
+    const errors: unknown[] = [];
+    const owned: number[] = [];
     if (!closed && child.pid !== undefined) {
-      try { process.kill(child.pid, 'SIGKILL'); }
-      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error; }
+      owned.push(child.pid);
+      try { owned.push(...descendantsOf(child.pid)); } catch (error) { errors.push(error); }
+    }
+    // The burner's own record covers the case where npm already exited and the parent link is gone.
+    try {
+      const recorded = Number(fs.readFileSync(path.join(dir, 'burner.pid'), 'utf8'));
+      if (Number.isInteger(recorded) && recorded > 0 && !owned.includes(recorded)) {
+        const who = identity(recorded, dir);
+        if (who === 'match') owned.push(recorded);
+        else if (who === 'unknown') errors.push(new Error(`burner pid ${recorded} is still present but ps could not read its command; not signalled`));
+      }
+    } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') errors.push(error); }
+    for (const pid of owned) {
+      try { process.kill(pid, 'SIGKILL'); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') errors.push(error); }
     }
     await Promise.race([joined, delay(5_000)]);
-    SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/e2e/watchdog-test-runner-progress-alive.test.ts' });
+    const survivors = await survivorsAfter(owned, 5_000);
+    try { SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/e2e/watchdog-test-runner-progress-alive.test.ts' }); }
+    catch (error) { errors.push(error); }
+    if (errors.length > 0) throw new AggregateError(errors, 'watchdog fixture teardown');
+    expect(survivors, 'no process of the npm fixture outlives the file').toEqual([]);
+  });
+
+  it('the burner stops by itself when its owner exits first, with no teardown', async () => {
+    // A shell starts the same burner in the background, waits (bounded, 10 s) for its ready
+    // signal (the pid file, written only after the burner noted the shell as its owner), then
+    // exits: the burner is reparented, as it was under npm when only npm was killed. It must
+    // notice and stop.
+    const pidFile = path.join(dir, 'early-exit-burner.pid');
+    const burner = path.join(dir, 'node_modules', '.bin', 'vitest');
+    const script = '"$NODE" "$BURNER" >/dev/null 2>&1 & i=0; '
+      + 'while [ ! -s "$BURNER_PID_FILE" ] && [ "$i" -lt 200 ]; do sleep 0.05; i=$((i+1)); done; '
+      + '[ -s "$BURNER_PID_FILE" ]';
+    execFileSync('/bin/sh', ['-c', script], {
+      env: { ...process.env, NODE: process.execPath, BURNER: burner, BURNER_PID_FILE: pidFile }, stdio: 'ignore', timeout: 15_000,
+    }); // throws if the ready signal never came
+    const pid = Number(fs.readFileSync(pidFile, 'utf8'));
+    expect(Number.isInteger(pid) && pid > 0).toBe(true);
+    const left = await survivorsAfter([pid], 5_000);
+    let who: ReturnType<typeof identity> = 'gone';
+    if (left.length > 0) {
+      who = identity(pid, dir);
+      if (who === 'match') {
+        try { process.kill(pid, 'SIGKILL'); } catch { /* @silent-fallback-ok: cleanup of a failed case */ }
+      }
+    }
+    expect(who, 'ps could read a still-present burner pid').not.toBe('unknown');
+    expect(left, 'a reparented burner stops on its own').toEqual([]);
+  });
+
+  it('a burner that starts already orphaned refuses to run', async () => {
+    // Deterministic orphan: a shell starts a subshell that blocks on a named pipe, prints the
+    // subshell's pid and exits. Once the subshell's parent (pid 1) is confirmed, the pipe is
+    // released and the subshell execs the burner, which therefore starts with owner pid 1.
+    const pidFile = path.join(dir, 'orphan-burner.pid');
+    const burner = path.join(dir, 'node_modules', '.bin', 'vitest');
+    const gate = path.join(dir, 'orphan-gate');
+    execFileSync('mkfifo', [gate]);
+    const env = { ...process.env, NODE: process.execPath, BURNER: burner, BURNER_PID_FILE: pidFile, GATE: gate };
+    const pid = Number(execFileSync('/bin/sh', ['-c', '( read _ < "$GATE"; exec "$NODE" "$BURNER" ) >/dev/null 2>&1 & echo $!'],
+      { encoding: 'utf8', env, timeout: 10_000 }).trim());
+    expect(Number.isInteger(pid) && pid > 0).toBe(true);
+    let parent = '';
+    const until = performance.now() + 5_000;
+    while (performance.now() < until) {
+      try { parent = execFileSync('ps', ['-o', 'ppid=', '-p', String(pid)], { encoding: 'utf8' }).trim(); } catch { parent = ''; }
+      if (parent === '1') break;
+      await delay(25);
+    }
+    // Non-blocking open: if the subshell is gone there is no reader, and this throws ENXIO
+    // instead of hanging the worker.
+    const fd = fs.openSync(gate, fs.constants.O_WRONLY | fs.constants.O_NONBLOCK);
+    try { fs.writeSync(fd, 'go\n'); } finally { fs.closeSync(fd); } // releases the subshell
+    const left = await survivorsAfter([pid], 5_000);
+    if (left.length > 0 && identity(pid, dir) === 'match') {
+      try { process.kill(pid, 'SIGKILL'); } catch { /* @silent-fallback-ok: cleanup of a failed case */ }
+    }
+    expect(parent, 'the subshell was orphaned before the burner started').toBe('1');
+    expect(left, 'an orphaned burner exits at once').toEqual([]);
+    expect(fs.existsSync(pidFile), 'an orphaned burner never signals ready').toBe(false);
   });
 
   function watchdog() {
