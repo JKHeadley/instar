@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "group-test-migrate-now-child-stderr",
+  "sessionId": "82b357d4-e6f6-4749-b290-3a5168baa73f",
+  "timestamp": "2026-12-20T02:58:34.726Z",
+  "artifactPath": "upgrades/side-effects/group-test-migrate-now-child-stderr.md",
+  "artifactSha256": "a5a73a9fb93ba0ff0280910132042eb7f6e654212252714f00f149cc0fa50bbc",
+  "coveredFiles": [
+    "tests/e2e/migrate-defers-child-process.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One test file and its records. No src file.",
+  "eli16Path": "upgrades/side-effects/test-migrate-now-child-stderr.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/test-migrate-now-child-stderr.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
