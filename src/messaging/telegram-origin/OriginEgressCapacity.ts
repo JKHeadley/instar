@@ -67,10 +67,12 @@ export class OriginEgressCapacity implements OriginCapacityAuthority {
   #closed = false;
   constructor(readonly options: { ownerBootId: string; accountIds: () => string[];
     ownsLease: () => boolean; now?: () => number;
+    /** Test seam: the quiet interval before the first grant (defaults to ORIGIN_CAPACITY_WINDOW_MS). */
+    quietMs?: number;
     /** lease-freshness-lapse-retry — the coordinator's one-snapshot verdict and renewal gap. When present it is
      * the lease read (permission and reason from the same sample); `ownsLease()` is read only without it. */
     leaseFreshness?: () => LeaseFreshness | null }) {
-    this.#readyAt = this.#now() + ORIGIN_CAPACITY_WINDOW_MS;
+    this.#readyAt = this.#now() + (this.options.quietMs ?? ORIGIN_CAPACITY_WINDOW_MS);
   }
   #now(): number { return this.options.now?.() ?? Date.now(); }
   /** The first failing liveness check, in the order `#live()` always used; null when live. */

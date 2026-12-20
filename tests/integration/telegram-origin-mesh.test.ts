@@ -22,7 +22,7 @@ async function boot(extra: { source?: Record<string, unknown>; owner?: Record<st
   const keys = generateKeyPairSync('ed25519');
   const privateKey = keys.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
   const publicKey = keys.publicKey.export({ type: 'spki', format: 'pem' }).toString();
-  const owner = await TelegramOriginRuntime.open({ storage: { stateDir: temporaryState(), agentId: 'echo' }, workerUrl: worker,
+  const owner = await TelegramOriginRuntime.open({ capacityQuietMs: 0, storage: { stateDir: temporaryState(), agentId: 'echo' }, workerUrl: worker,
     identity: { agentId: 'echo', agentName: 'Echo', originMachineId: 'owner', originMachineName: 'Delivery machine' },
     signingKey: { privateKey, keyId: 'owner:1', keyEpoch: 1 }, bot: { accountId: '123', token: `123:${randomUUID()}` },
     display: () => ({ agent: { enabled: true } }), authorize: request => request.destination.chatId === '-100123',

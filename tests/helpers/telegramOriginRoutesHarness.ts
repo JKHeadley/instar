@@ -37,7 +37,7 @@ export async function appHarness(extra: Record<string, unknown> = {}, configExtr
     if (nonce) return Promise.resolve(Response.json({ items: [{ id: `canary:${nonce}` }], count: 1 }));
     throw new Error(`Unexpected fixture fetch to ${target.origin}${target.pathname}`);
   });
-  const runtime = await TelegramOriginRuntime.open({ storage: { stateDir, agentId: 'echo' }, workerUrl: worker,
+  const runtime = await TelegramOriginRuntime.open({ capacityQuietMs: 0, storage: { stateDir, agentId: 'echo' }, workerUrl: worker,
     identity: { agentId: 'echo', agentName: 'Echo', originMachineId: 'studio', originMachineName: 'Mac Studio' },
     signingKey: { privateKey, keyId: 'studio-1', keyEpoch: 1 }, bot: { token: botToken, accountId: 'bot-1', chatId: '-100123' },
     isSessionLive: () => true, attachSessionLifecycle: l => { lifecycle = l; }, display: () => ({}),

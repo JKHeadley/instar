@@ -68,6 +68,42 @@ describe('JobScheduler', () => {
       expect(status.enabledJobs).toBe(2);
     });
 
+    it.each(['* * * * *', '@hourly'])('keeps simultaneous %s timers when the first admission reloads an unrelated edit', async schedule => {
+      vi.useFakeTimers();
+      try {
+        vi.setSystemTime(new Date(2026, 11, 20, 17, 59, 59, 500));
+        const jobs = JSON.parse(fs.readFileSync(jobsFile, 'utf8')) as JobDefinition[];
+        const active = jobs.filter(job => job.enabled);
+        for (const job of active) job.schedule = schedule;
+        const save = () => fs.writeFileSync(jobsFile, JSON.stringify(jobs));
+        save();
+        createScheduler();
+        const fired: string[] = [];
+        vi.spyOn(scheduler, 'triggerJob').mockImplementation(async (slug, reason) => {
+          scheduler.refreshJobs();
+          if (reason === 'scheduled') fired.push(slug);
+          return 'triggered';
+        });
+        scheduler.start();
+        jobs.find(job => !job.enabled)!.description = 'Unrelated definition changed';
+        save();
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(fired).toEqual(active.map(job => job.slug));
+        active[0].enabled = false;
+        active[1].schedule = '*/2 * * * *';
+        save();
+        scheduler.refreshJobs();
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(fired).toHaveLength(2);
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(fired).toEqual([active[0].slug, active[1].slug, active[1].slug]);
+      } finally {
+        scheduler?.stop();
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+      }
+    });
+
     it('stops cleanly', () => {
       createScheduler();
       scheduler.start();
