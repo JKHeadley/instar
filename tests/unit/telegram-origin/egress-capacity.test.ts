@@ -2,12 +2,23 @@ import { describe, expect, it } from 'vitest';
 import { OriginEgressCapacity, ORIGIN_CAPACITY_WINDOW_MS, OriginCapacityUnavailable, originLocalRefusalReason,
   type LeaseFreshness } from '../../../src/messaging/telegram-origin/OriginEgressCapacity.js';
 
-function harness(extra: { leaseFreshness?: () => LeaseFreshness | null; accountIds?: () => string[] } = {}) {
+function harness(extra: { leaseFreshness?: () => LeaseFreshness | null; accountIds?: () => string[]; quietMs?: number } = {}) {
   let now = 10_000, ownsLease = true;
   const owner = new OriginEgressCapacity({ ownerBootId: 'boot-1', accountIds: extra.accountIds ?? (() => ['123', '456']),
-    ownsLease: () => ownsLease, now: () => now, leaseFreshness: extra.leaseFreshness });
+    ownsLease: () => ownsLease, now: () => now, leaseFreshness: extra.leaseFreshness, quietMs: extra.quietMs });
   return { owner, advance: (ms: number) => { now += ms; }, revoke: () => { ownsLease = false; } };
 }
+describe('the quiet interval of a new owner', () => {
+  it('is the full window unless a test shortens it, and shortening it leaves the rate window alone', async () => {
+    const real = harness(); real.advance(ORIGIN_CAPACITY_WINDOW_MS - 1);
+    expect(await real.owner.reserve('123')).toBeNull(); real.advance(1);
+    expect(await real.owner.reserve('123')).not.toBeNull();
+    const short = harness({ quietMs: 0 });
+    for (let i = 0; i < 10; i++) expect(await short.owner.reserve('123')).not.toBeNull();
+    short.advance(ORIGIN_CAPACITY_WINDOW_MS - 1); expect(await short.owner.reserve('123')).toBeNull();
+    short.advance(1); expect(await short.owner.reserve('123')).not.toBeNull();
+  });
+});
 // lease-freshness-lapse-retry — the cause is captured in the evaluation that refused, in #live()'s own order.
 describe('a refusal names its cause from the refusing evaluation', () => {
   it('reports each cause in precedence and a grant when live', async () => {

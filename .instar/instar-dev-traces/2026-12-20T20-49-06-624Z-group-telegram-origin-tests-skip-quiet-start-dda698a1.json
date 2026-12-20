@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "slug": "group-telegram-origin-tests-skip-quiet-start",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-20T20:49:06.624Z",
+  "artifactPath": "upgrades/side-effects/group-telegram-origin-tests-skip-quiet-start.md",
+  "artifactSha256": "83318e9502827c3a141d3a8ce9b1b7b816a965aa0518cc0b67fdb6790d56b33a",
+  "coveredFiles": [
+    "src/messaging/telegram-origin/OriginEgressCapacity.ts",
+    "src/messaging/telegram-origin/TelegramOriginRuntime.ts",
+    "tests/e2e/telegram-origin-browser-outbox.test.ts",
+    "tests/e2e/telegram-origin-runtime-lifecycle.test.ts",
+    "tests/helpers/telegramLateCapacity.ts",
+    "tests/helpers/telegramOriginRoutesHarness.ts",
+    "tests/integration/telegram-origin-forward-on-standby.test.ts",
+    "tests/integration/telegram-origin-forwarded-advisory.test.ts",
+    "tests/integration/telegram-origin-held-replies.test.ts",
+    "tests/integration/telegram-origin-held-send-release.test.ts",
+    "tests/integration/telegram-origin-mesh.test.ts",
+    "tests/integration/telegram-origin-outcome-owner.test.ts",
+    "tests/unit/telegram-origin/egress-capacity.test.ts",
+    "tests/unit/telegram-origin/lease-freshness-lapse.test.ts",
+    "tests/unit/telegram-origin/transport-deadlines.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One optional test setting in two source files; production timing is unchanged and held by two tests; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/telegram-origin-tests-skip-quiet-start.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-telegram-origin-tests-skip-quiet-start.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "a516f4f3d6a1d8a991ebc12badafd7de8625f2d1b63bd4f736fd9a2cf0e64686",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-20T20:49:07.285Z"
+  }
+}

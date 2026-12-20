@@ -1,0 +1,87 @@
+{
+  "ts": "2026-12-20T20:49:33.955Z",
+  "slug": "group-telegram-origin-tests-skip-quiet-start",
+  "headCommit": "0d6ec725354370b5d7d7efa2eac132a5cb6181e3",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 11,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/messaging/telegram-origin/OriginEgressCapacity.ts",
+      "src/messaging/telegram-origin/TelegramOriginRuntime.ts"
+    ],
+    "addedLines": 8,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "a516f4f3d6a1d8a991ebc12badafd7de8625f2d1b63bd4f736fd9a2cf0e64686",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One optional test setting in two source files; production timing is unchanged and held by two tests; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-20T20-49-06-624Z-group-telegram-origin-tests-skip-quiet-start-dda698a1.json",
+      "hash": "e779f1c5d8882c6c43b1e328d6452ae888970c78",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-telegram-origin-tests-skip-quiet-start.md",
+      "hash": "1ce739bd466e634b91df1dba48a6c5ad08eabfb0",
+      "stagedHash": "1ce739bd466e634b91df1dba48a6c5ad08eabfb0"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 35
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 53
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 128
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/messaging/telegram-origin/OriginEgressCapacity.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "4ab1d7449d187c8d12dcaa36e7246ae16475792a",
+        "stagedBlob": "0d531681041278fd17319050fb7bd61e4af18a90"
+      },
+      {
+        "path": "src/messaging/telegram-origin/TelegramOriginRuntime.ts",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "c59936c8c0d5d3abfa4648646b6a2572acf44541",
+        "stagedBlob": "f24f09e064e796e3c1faa86f913d7c3532377649"
+      }
+    ]
+  }
+}

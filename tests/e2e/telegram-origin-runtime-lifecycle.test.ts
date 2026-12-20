@@ -7,6 +7,7 @@ import path from 'node:path';
 import { readFile, writeFile } from 'node:fs/promises';
 import { listenOriginNotices, callOriginNotice } from '../../src/messaging/telegram-origin/OriginNoticeIpc.js';
 import { TelegramOriginRuntime } from '../../src/messaging/telegram-origin/TelegramOriginRuntime.js';
+import { ORIGIN_CAPACITY_WINDOW_MS } from '../../src/messaging/telegram-origin/OriginEgressCapacity.js';
 import type { OriginSessionLifecycle } from '../../src/messaging/telegram-origin/OriginSessionRegistry.js';
 import type { OutagePolicyProjection } from '../../src/messaging/telegram-origin/TelegramOriginOutageNotifier.js';
 import { RECORDING_OUTAGE_TEXT } from '../../src/messaging/telegram-origin/TelegramOriginOutageNotifier.js';
@@ -43,7 +44,7 @@ async function boot(onSessionDeliveryHeld?: import('../../src/messaging/telegram
       chat: { id: Number(params.chat_id) }, message_thread_id: Number(params.message_thread_id) } }));
   });
   vi.stubGlobal('fetch', network);
-  const runtime = await TelegramOriginRuntime.open({ storage: { stateDir: temporaryState(), agentId: 'echo', requestTimeoutMs: SLOW_DISK_STORE_REQUEST_TIMEOUT_MS },
+  const runtime = await TelegramOriginRuntime.open({ capacityQuietMs: 0, storage: { stateDir: temporaryState(), agentId: 'echo', requestTimeoutMs: SLOW_DISK_STORE_REQUEST_TIMEOUT_MS },
     identity: { agentId: 'echo', agentName: 'Echo', originMachineId: 'studio', originMachineName: 'Mac Studio' },
     signingKey: { privateKey, keyId: 'studio-1', keyEpoch: 1 }, bot: { token, accountId: 'bot-1' },
     isSessionLive: () => true, attachSessionLifecycle: value => { lifecycle = value; },
@@ -438,8 +439,11 @@ describe('Telegram origin initialization and outage lifecycle', () => {
     const options = h.runtime.options;
     await h.runtime.close();
     h.policy.display.enabled = false;
-    const restarted = await TelegramOriginRuntime.open({ ...options,
+    // This restart waits out the real quiet interval: a replacement owner must not overlap old credits.
+    const reopenedAt = performance.now();
+    const restarted = await TelegramOriginRuntime.open({ ...options, capacityQuietMs: undefined,
       identity: { ...options.identity, originMachineName: 'Renamed machine' } });
+    expect(performance.now() - reopenedAt).toBeGreaterThan(ORIGIN_CAPACITY_WINDOW_MS - 50);
     allowFixtureSends(restarted);
     runtimes.push(restarted);
     expect(restarted.service.heldStatus()).toEqual([]);

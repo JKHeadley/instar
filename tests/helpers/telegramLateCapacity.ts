@@ -16,7 +16,7 @@ export async function lateCapacityHarness(workerUrl: URL, retryClock?: SharedArr
   let lifecycle: OriginSessionLifecycle | undefined;
   const storage = { stateDir, agentId: 'echo', requestTimeoutMs: SLOW_DISK_STORE_REQUEST_TIMEOUT_MS,
     ...(retryClock ? { retryClock } : {}) };
-  const runtime = await TelegramOriginRuntime.open({ storage, workerUrl,
+  const runtime = await TelegramOriginRuntime.open({ capacityQuietMs: 0, storage, workerUrl,
     identity: { agentId: 'echo', agentName: 'Echo', originMachineId: 'studio', originMachineName: 'Studio' },
     signingKey: { privateKey, keyId: 'studio-1', keyEpoch: 1 },
     bot: { token, accountId: '123', chatId: '-100123' },

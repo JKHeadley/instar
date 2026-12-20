@@ -40,7 +40,7 @@ async function harness(input: { reader?: boolean; verdict?: LeaseFreshness['verd
   const retryClock = new SharedArrayBuffer(BigInt64Array.BYTES_PER_ELEMENT);
   const clock = new BigInt64Array(retryClock);
   const storage = { stateDir, agentId: 'echo', requestTimeoutMs: SLOW_DISK_STORE_REQUEST_TIMEOUT_MS, retryClock };
-  const runtime = await TelegramOriginRuntime.open({ storage, workerUrl: worker,
+  const runtime = await TelegramOriginRuntime.open({ capacityQuietMs: 0, storage, workerUrl: worker,
     identity: { agentId: 'echo', agentName: 'Echo', originMachineId: 'studio', originMachineName: 'Studio' },
     signingKey: { privateKey, keyId: 'studio-1', keyEpoch: 1 }, bot: { token, accountId: '123', chatId: '-100123' },
     isSessionLive: () => true, attachSessionLifecycle: value => { lifecycle = value; },
