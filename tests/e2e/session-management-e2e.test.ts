@@ -88,7 +88,8 @@ echo "────────────────────────�
 echo "  ⏵⏵ bypass permissions on (shift+tab to cycle)                    ◐ medium · /effort"
 read -r INPUT
 echo "Received: $INPUT"
-sleep 10
+# Stay up like a real REPL; afterEach ends the session (see createMockClaudeInteractive).
+while true; do sleep 30; done
 `);
   fs.chmodSync(scriptPath, '755');
   return scriptPath;
@@ -119,7 +120,8 @@ echo "  ⏵⏵ bypass permissions on                                         ◐
 
 read -r INPUT
 echo "Received: $INPUT"
-sleep 1
+# Stay up like a real REPL; afterEach ends the session (see createMockClaudeInteractive).
+while true; do sleep 30; done
 `);
   fs.chmodSync(scriptPath, '755');
   return scriptPath;
@@ -145,7 +147,8 @@ echo "  ⏵⏵ bypass permissions on (shift+tab to cycle)                    ◐
 
 read -r INPUT
 echo "Received: $INPUT"
-sleep 1
+# Stay up like a real REPL; afterEach ends the session (see createMockClaudeInteractive).
+while true; do sleep 30; done
 `);
   fs.chmodSync(scriptPath, '755');
   return scriptPath;
