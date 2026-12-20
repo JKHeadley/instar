@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "group-test-lifeline-lock-identity-reaps-sleep",
+  "sessionId": "82b357d4-e6f6-4749-b290-3a5168baa73f",
+  "timestamp": "2026-12-20T03:52:51.630Z",
+  "artifactPath": "upgrades/side-effects/group-test-lifeline-lock-identity-reaps-sleep.md",
+  "artifactSha256": "237b28e7faf79b9ebc192bdbd265eaad12f37170b321f4bde58b0c2052aff7fb",
+  "coveredFiles": [
+    "tests/unit/lifeline/lifeline-lock-identity.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One test file and its records. No src file.",
+  "eli16Path": "upgrades/side-effects/test-lifeline-lock-identity-reaps-sleep.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/test-lifeline-lock-identity-reaps-sleep.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

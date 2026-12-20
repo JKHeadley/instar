@@ -21,9 +21,13 @@ import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 const children: ChildProcess[] = [];
 const dirs: string[] = [];
 
-/** A running process whose command line names the lifeline, like a builder's prompt. */
+/**
+ * A running process whose command line names the lifeline, like a builder's prompt. One process
+ * with no children: the words are arguments to a node that idles, so killing this pid ends it
+ * (a shell running `sleep 600; :` forked a sleep that outlived the test).
+ */
 function foreignLifelineShaped(): ChildProcess {
-  const child = spawn('/bin/sh', ['-c', 'sleep 600; : claude -p repair the lifeline'], { stdio: 'ignore' });
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', 'claude', '-p', 'repair the lifeline'], { stdio: 'ignore' });
   children.push(child);
   return child;
 }
@@ -89,8 +93,14 @@ function lockDir(): string {
 
 const tenMinutesAgo = () => new Date(Date.now() - 10 * 60_000).toISOString();
 
-afterEach(() => {
-  for (const c of children.splice(0)) if (alive(c)) c.kill('SIGKILL'); // exact child pids we started
+afterEach(async () => {
+  const mine = children.splice(0);
+  for (const c of mine) if (alive(c)) c.kill('SIGKILL'); // exact child pids we started
+  // No child of ours outlives its test: each one must have exited.
+  for (const c of mine) {
+    if (alive(c)) await Promise.race([once(c, 'exit'), new Promise((r) => setTimeout(r, 5_000))]); // fixed-wait-ok: upper bound on reaping only
+    expect(alive(c), `child ${c.pid} survived its test`).toBe(false);
+  }
   for (const d of dirs.splice(0)) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/unit/lifeline/lifeline-lock-identity.test.ts' });
 });
 
