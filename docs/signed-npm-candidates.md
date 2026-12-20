@@ -20,6 +20,6 @@ The job also checks that every dist-tag except `signed-candidate` is unchanged. 
 
 A recipient uses the evidence to obtain `instar@<exact-version>` and checks its integrity and SHA-512 before an attended install. The moving candidate tag provides no install authority. Stable discovery uses the unchanged latest tag, and the fleet’s numeric-only exact route rejects this prerelease. The package remains publicly downloadable by explicit version. Installation and boot require separate approval and the appropriate route rehearsal.
 
-Run `node --test tests/release/signed-candidate-release.test.mjs` for offline workflow and provenance-policy checks.
+The offline workflow and provenance-policy checks are `tests/unit/signed-candidate-release.test.ts`, which runs in the unit lane.
 
 [npm provenance requirements](https://docs.npmjs.com/generating-provenance-statements/)

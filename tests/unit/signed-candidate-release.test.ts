@@ -1,4 +1,5 @@
-import { describe, it } from 'node:test';
+// @ts-nocheck -- moved from tests/release/*.test.mjs (plain JavaScript over parsed YAML); its checks are runtime assertions.
+import { describe, it } from 'vitest';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -13,6 +14,24 @@ import {
 
 const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
 const workflow = yaml.load(read('.github/workflows/publish.yml'));
+// The one step that holds the npm token, exactly as it was reviewed. A change to that step fails here until
+// someone reads the new text and updates this file with it.
+const reviewedTokenStep = read('tests/fixtures/signed-candidate-publish-step.sh');
+const registryLookup = /npm view "instar@\$version" version .*--registry https:\/\/registry\.npmjs\.org/;
+
+function checkRetryAsksFirst(script) {
+  const lines = script.split('\n').map((line) => line.trim()).filter((line) => !line.startsWith('#'));
+  const lookup = lines.findIndex((line) => registryLookup.test(line));
+  const publish = lines.findIndex((line) => line.startsWith('npm publish '));
+  assert.ok(lookup >= 0, 'a retry asks the registry for this exact version');
+  assert.ok(publish > lookup, 'a retry asks the registry before it publishes');
+}
+
+function checkTokenStep(script) {
+  assert.equal(script, reviewedTokenStep, 'the step with the npm token differs from the reviewed text');
+  checkRetryAsksFirst(script);
+}
+
 const sha = 'abcd'.repeat(10);
 const candidate = candidateVersion('1.3.2214', sha, '12345', '1');
 
@@ -63,7 +82,8 @@ describe('candidate dispatch in the official publish workflow', () => {
   it('keeps stable writes push-only and gates dispatch on canonical protected main', () => {
     assert.deepEqual(workflow.on.push.branches, ['main']);
     assert.deepEqual(Object.keys(workflow.on.workflow_dispatch.inputs), ['source-sha']);
-    assert.equal(workflow.concurrency.group, 'publish');
+    // A dispatched candidate queues in its own group so a later push run cannot cancel it; every push run stays in 'publish'.
+    assert.equal(workflow.concurrency.group, "${{ github.event_name == 'workflow_dispatch' && 'publish-candidate' || 'publish' }}");
     assert.equal(workflow.concurrency['cancel-in-progress'], false);
     assert.match(stable.if, /^github\.event_name == 'push'/);
     assert.doesNotMatch(stable.if, /workflow_dispatch/);
@@ -143,8 +163,17 @@ describe('candidate dispatch in the official publish workflow', () => {
     assert.equal(withToken.length, 1);
     assert.ok(publish.steps.includes(withToken[0]));
     assert.equal(withToken[0].env.NODE_AUTH_TOKEN, '${{ secrets.NPM_TOKEN }}');
-    assert.deepEqual(withToken[0].run.trim().split('\n').map(line => line.trim().split(' ').slice(0, 2).join(' ')),
-      ['test -n', 'npm publish']);
+    assert.deepEqual(Object.keys(withToken[0].env).sort(), ['NODE_AUTH_TOKEN', 'TARBALL']);
+    checkTokenStep(withToken[0].run);
+  });
+
+  it('refuses an extra command in the step with the npm token, and a retry that does not ask the registry first', () => {
+    const lines = reviewedTokenStep.split('\n');
+    const at = lines.findIndex((line) => registryLookup.test(line));
+    const without = lines.filter((_, i) => i !== at);
+    assert.throws(() => checkTokenStep(`${reviewedTokenStep}echo done\n`), /differs from the reviewed text/);
+    assert.throws(() => checkRetryAsksFirst(without.join('\n')), /for this exact version/);
+    assert.throws(() => checkRetryAsksFirst([...without, lines[at]].join('\n')), /before it publishes/);
   });
 
   it('parses every run block as bash without executing it', () => {

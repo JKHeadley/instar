@@ -69,6 +69,32 @@ beforeAll(() => {
   }
 }, 600_000);
 
+/**
+ * A small copy of the package that npm treats like the product for everything under dist/data.
+ * npm leaves out links, and a lifecycle script can change what is packed. The copy would hide
+ * both, so it is refused then: pack the whole product instead.
+ */
+function stageForPack(root: string, stage: string): void {
+  for (const dir of ['dist', 'dist/data']) {
+    if (!fs.lstatSync(path.join(root, dir)).isDirectory()) {
+      throw new Error(`${dir} is not a plain folder: a small copy would ship files that the product omits`);
+    }
+  }
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf-8'));
+  const { prepare, prepack, postpack } = manifest.scripts ?? {};
+  if (prepack || postpack || (prepare && prepare !== 'husky')) {
+    throw new Error('a package script runs around npm pack: a small copy would not show its effect');
+  }
+  fs.cpSync(path.join(root, 'dist', 'data'), path.join(stage, 'dist', 'data'), { recursive: true });
+  for (const dir of ['', 'dist']) for (const ignore of ['.npmignore', '.gitignore']) {
+    const source = path.join(root, dir, ignore);
+    if (fs.existsSync(source)) fs.copyFileSync(source, path.join(stage, dir, ignore));
+  }
+  // npm 10.9 runs `prepare` even with --ignore-scripts, and the copy has no husky.
+  if (prepare) delete manifest.scripts.prepare;
+  fs.writeFileSync(path.join(stage, 'package.json'), JSON.stringify(manifest));
+}
+
 describe('standards registry ships as a build artifact', () => {
   it('the authored constitution carries far more than the 22 an agent-home snapshot froze at', () => {
     // Guards the premise. If the constitution ever genuinely shrinks to ~22 this
@@ -162,6 +188,39 @@ describe('standards registry ships as a build artifact', () => {
     }
   });
 
+  it('the small copy for npm pack is refused when it could ship what the product omits', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'registry-stage-'));
+    try {
+      const product = (name: string, scripts: Record<string, string>) => {
+        const root = path.join(tmp, name);
+        fs.mkdirSync(path.join(root, 'built', 'data'), { recursive: true });
+        fs.writeFileSync(path.join(root, 'built', 'data', 'standards-registry.md'), 'text');
+        fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: 'x', version: '1.0.0', files: ['dist'], scripts }));
+        return root;
+      };
+      const stage = (root: string) => stageForPack(root, path.join(root, 'stage'));
+      // npm packs no link: with dist linked to built, the real package holds package.json alone.
+      const linked = product('linked', { prepare: 'husky' });
+      fs.symlinkSync('built', path.join(linked, 'dist'));
+      expect(() => stage(linked)).toThrow(/dist is not a plain folder/);
+      const inner = product('inner', { prepare: 'husky' });
+      fs.mkdirSync(path.join(inner, 'dist'));
+      fs.symlinkSync('../built/data', path.join(inner, 'dist', 'data'));
+      expect(() => stage(inner)).toThrow(/data is not a plain folder/);
+      for (const name of ['prepack', 'postpack', 'prepare']) {
+        const scripted = product(name, { [name]: 'x' });
+        fs.cpSync(path.join(scripted, 'built'), path.join(scripted, 'dist'), { recursive: true });
+        expect(() => stage(scripted)).toThrow(/runs around npm pack/);
+      }
+      const plain = product('plain', { prepare: 'husky', build: 'x' });
+      fs.cpSync(path.join(plain, 'built'), path.join(plain, 'dist'), { recursive: true });
+      stage(plain);
+      expect(fs.readFileSync(path.join(plain, 'stage', 'dist', 'data', 'standards-registry.md'), 'utf-8')).toBe('text');
+      expect(JSON.parse(fs.readFileSync(path.join(plain, 'stage', 'package.json'), 'utf-8')).scripts).toEqual({ build: 'x' });
+    } finally {
+      SafeFsExecutor.safeRmSync(tmp, { recursive: true, force: true, operation: 'tests/unit/standards-registry-asset.test.ts' });
+    }
+  });
   it(
     'RATCHET: a REAL tarball carries the constitution, byte-identical',
     { timeout: 300_000 },
@@ -170,17 +229,16 @@ describe('standards registry ships as a build artifact', () => {
       // --dry-run` reports a file LIST and cannot hand you bytes — an
       // inclusion-only check trusts a listing instead of the artifact, which is
       // this bug's own sin. So: pack for real, extract, compare bytes.
+      //
+      // npm decides file by file, from package.json `files` and the ignore files, so a
+      // folder with the real ones and the real dist/data answers the question. Packing
+      // the whole product (9,700+ files) gave the same answer in 13 to 49 seconds.
+      // package-completeness.test.ts still lists the whole product.
       const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'registry-pack-'));
       try {
-        // Deliberately NOT `--json`: that emits an entry per packed file (9,700+
-        // here) and overruns execFileSync's stdout buffer with ENOBUFS. We want the
-        // tarball, not a manifest of it — so pack quietly and read what landed.
-        execFileSync('npm', ['pack', '--pack-destination', tmp], {
-          cwd: ROOT, stdio: ['ignore', 'ignore', 'ignore'],
-          // Packing an already-built artifact needs no checkout hook installation.
-          // Borrowed dependency trees can copy a read-only hook launcher into a worktree.
-          env: { ...process.env, HUSKY: '0' },
-        });
+        const stage = path.join(tmp, 'stage');
+        stageForPack(ROOT, stage);
+        execFileSync('npm', ['pack', '--ignore-scripts', '--pack-destination', tmp], { cwd: stage, stdio: 'pipe' });
         const filename = fs.readdirSync(tmp).find((f) => f.endsWith('.tgz'));
         expect(filename, 'npm pack produced no tarball').toBeTruthy();
         const tarball = path.join(tmp, filename!);

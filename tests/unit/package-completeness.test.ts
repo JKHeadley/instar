@@ -45,20 +45,21 @@ function packWhileTestsRun(args: string[]): string {
 }
 
 /**
- * Get the list of files that would be included in `npm pack`.
- * This is the definitive source of truth for what ships.
+ * Get the list of files that would be included in `npm pack`, each with its mode.
+ * This is the definitive source of truth for what ships: a dry run still builds the
+ * package, in memory, and npm reads each path and mode back from it.
  */
-function getPackedFiles(): string[] {
+function getPackedEntries(): Array<{ path: string; mode?: number }> {
   // Packaging scripts do not affect the file list. Avoid running prepare/husky
   // concurrently with the full suite, where it can fail for unrelated reasons.
   // The file-list JSON is ~1.05MB, so packWhileTestsRun uses a 16MB buffer.
   const output = packWhileTestsRun(['--dry-run', '--json']);
   // npm 10.9 still runs `prepare` (husky) under --ignore-scripts and prints it
   // ahead of the JSON when HUSKY=0; read only npm's own document.
-  const parsed = extractPackJson(output) as { files: Array<{ path: string }> } | Array<{ files: Array<{ path: string }> }>;
+  const parsed = extractPackJson(output) as { files: Array<{ path: string; mode?: number }> } | Array<{ files: Array<{ path: string; mode?: number }> }>;
   // npm pack --json returns an array with one entry
   const entry = Array.isArray(parsed) ? parsed[0] : parsed;
-  return (entry.files as Array<{ path: string }>).map(f => f.path);
+  return entry.files;
 }
 
 /**
@@ -78,7 +79,8 @@ function getSourceFiles(dir: string): string[] {
 }
 
 describe('Package completeness', () => {
-  const packedFiles = getPackedFiles();
+  const packedEntries = getPackedEntries();
+  const packedFiles = packedEntries.map(f => f.path);
 
   it('npm pack --dry-run returns files', () => {
     expect(packedFiles.length).toBeGreaterThan(0);
@@ -319,12 +321,11 @@ describe('Package completeness', () => {
    * the exec bit already set, instead of relying on npm's install-time
    * chmod. This test pins that invariant.
    *
-   * Implementation: pack a real tarball and inspect tar entry modes via
-   * `tar -tvf`. `npm pack --dry-run --json` does not expose file modes.
+   * Implementation: `npm pack --dry-run --json` builds the tarball in memory and
+   * reports each entry's mode from it (checked with npm 10.9 and 11.11).
    */
   it('all package.json bin files ship with the executable bit set', async () => {
     const fsDyn = await import('node:fs');
-    const os = await import('node:os');
     const pkg = JSON.parse(fsDyn.readFileSync(path.join(ROOT, 'package.json'), 'utf-8'));
     const binField = pkg.bin;
     if (!binField) return;
@@ -342,46 +343,31 @@ describe('Package completeness', () => {
       execSync('node node_modules/typescript-native/bin/tsc && chmod 0755 dist/cli.js', { cwd: ROOT, stdio: 'pipe' });
     }
 
-    const tmpDir = fsDyn.mkdtempSync(path.join(os.tmpdir(), 'instar-pack-mode-'));
-    try {
-      // Keep npm errors visible to packWhileTestsRun so it can recognize the
-      // temporary macOS helper race. --silent suppresses even ENOENT details.
-      const packOut = packWhileTestsRun(['--loglevel=error', '--pack-destination', tmpDir]).trim();
-      const tarballName = packOut.split('\n').pop() as string;
-      const tarballPath = path.join(tmpDir, tarballName);
-      expect(fsDyn.existsSync(tarballPath), `tarball not produced: ${tarballPath}`).toBe(true);
+    // The list at the top of this file holds the modes of the built package. It is read
+    // again only after a build here, because dist/ was missing when it was taken.
+    const entries = needsBuild ? getPackedEntries() : packedEntries;
 
-      // The full-tarball listing is also near the 1MB default maxBuffer (ENOBUFS headroom).
-      const listing = execSync(`tar -tvf ${JSON.stringify(tarballPath)}`, { encoding: 'utf-8', maxBuffer: 16 * 1024 * 1024 });
-      const lines = listing.split('\n');
-
-      const missingExec: string[] = [];
-      for (const binPath of binPaths) {
-        const expectedInTar = `package/${binPath}`;
-        const entry = lines.find(l => l.endsWith(' ' + expectedInTar));
-        if (!entry) {
-          missingExec.push(`${binPath}: NOT FOUND in tarball`);
-          continue;
-        }
-        // tar -tvf output starts with a mode string like "-rwxr-xr-x"
-        const mode = entry.trim().split(/\s+/)[0];
-        if (!mode.includes('x')) {
-          missingExec.push(`${binPath}: ships at "${mode}" (no exec bit)`);
-        }
+    const missingExec: string[] = [];
+    for (const binPath of binPaths) {
+      const entry = entries.find(f => f.path === path.posix.normalize(binPath));
+      if (!entry) {
+        missingExec.push(`${binPath}: NOT FOUND in the package`);
+      } else if (typeof entry.mode !== 'number') {
+        missingExec.push(`${binPath}: npm reported no mode`);
+      } else if ((entry.mode & 0o111) === 0) {
+        missingExec.push(`${binPath}: ships at "${entry.mode.toString(8)}" (no exec bit)`);
       }
+    }
 
-      if (missingExec.length > 0) {
-        const message = [
-          'package.json bin files must ship with the executable bit set.',
-          'tsc outputs files at 0644 by default — add `&& chmod 0755 <path>`',
-          'to the build script for each bin target.',
-          '',
-          ...missingExec,
-        ].join('\n');
-        expect(missingExec, message).toEqual([]);
-      }
-    } finally {
-      fsDyn.rmSync(tmpDir, { recursive: true, force: true });
+    if (missingExec.length > 0) {
+      const message = [
+        'package.json bin files must ship with the executable bit set.',
+        'tsc outputs files at 0644 by default — add `&& chmod 0755 <path>`',
+        'to the build script for each bin target.',
+        '',
+        ...missingExec,
+      ].join('\n');
+      expect(missingExec, message).toEqual([]);
     }
   });
 });
