@@ -45,27 +45,48 @@ try {
   }
   const batchId = randomUUID();
   save({ batchId, at: new Date().toISOString(), consumed: false, admitted });
-  const response = await fetch(`${base}/corrections?scope=pool&severity=failure-callout&unresolved=true&investigable=true&limit=1000`, { headers, signal: AbortSignal.timeout(6000) });
-  if (!response.ok) throw new Error(`queue HTTP ${response.status}`);
-  const queue = await response.json();
+  const query = 'severity=failure-callout&unresolved=true&investigable=true&reservations=true&limit=1000';
+  let queue;
+  try {
+    const response = await fetch(`${base}/corrections?scope=pool&${query}`, { headers, signal: AbortSignal.timeout(5800) });
+    if (!response.ok) throw new Error(`queue HTTP ${response.status}`);
+    queue = await response.json();
+  } catch (error) {
+    // Only repeat a timed-out read against the local ledger. Never retry an
+    // uncertain claim, opt-out, authorization refusal or unavailable receipt.
+    if (error?.name !== 'TimeoutError') throw error;
+    console.error('[failure-callout-admission] pool timeout; checking local cases only');
+    const local = await fetch(`${base}/corrections?scope=local&${query}`, { headers, signal: AbortSignal.timeout(1100) });
+    if (!local.ok) throw new Error(`local queue HTTP ${local.status}`);
+    queue = await local.json();
+    if (Array.isArray(queue.records)) queue.records = queue.records.map(row => ({ ...row, machineId: null }));
+  }
+  if (queue?.investigationReservationVersion !== 1) throw new Error('server lacks investigation reservations');
   if (!Array.isArray(queue.records)) throw new Error('invalid queue');
+  const unsupported = queue.pool?.failed?.filter(item => item.error === 'reservation-unsupported').length;
+  if (unsupported) console.error(`[failure-callout-admission] incompatible holders: ${unsupported}`);
   const eligible = queue.records.filter(row => row && typeof row.id === 'string' && row.id.length <= 256).filter(row => {
     if (row.severity !== 'failure-callout' || row.failureState === 'verified' || row.replication?.readOnly || row.stale || row.readOnly) return false;
     if (row.investigationAdmission?.paused) return false;
     if (row.investigationAdmission?.nextAttemptAt && Date.parse(row.investigationAdmission.nextAttemptAt) > Date.now()) return false;
     return true;
   }).slice(0, 3);
+  if (!eligible.length) {
+    const unavailable = Array.isArray(queue.pool?.failed) ? queue.pool.failed.length : 'unknown';
+    console.error(`[failure-callout-admission] no eligible cases in responses; unavailable sources: ${unavailable}`);
+  }
   await Promise.allSettled(eligible.map(async row => {
     // No retry: a timeout may have committed its reservation at the origin.
-    const claim = await fetch(endpoint(row, 'claim'), { method: 'POST', headers, body: '{}', signal: AbortSignal.timeout(2000) });
+    const claim = await fetch(endpoint(row, 'claim'), { method: 'POST', headers, body: JSON.stringify({ reserve: true }), signal: AbortSignal.timeout(2000) });
     if (!claim.ok) return;
     const receipt = await claim.json();
-    if (receipt.admitted) {
+    if (receipt.admitted && typeof receipt.token === 'string' && receipt.token.length > 0 && receipt.token.length <= 100) {
       const a = receipt.admission;
-      admitted.push({ id: row.id, machineId: row.machineId ?? null, token: receipt.token,
+      admitted.push({ reserved: true, id: row.id, machineId: row.machineId ?? null, token: receipt.token,
         admission: { occurrenceCount: a.occurrenceCount, attempts: a.attempts, maxAttempts: a.maxAttempts, nextAttemptAt: a.nextAttemptAt, paused: a.paused } });
     }
   }));
+  if (eligible.length && !admitted.length) console.error('[failure-callout-admission] no confirmed reservation');
   save({ batchId, at: new Date().toISOString(), consumed: false, admitted });
 } catch (error) {
   console.error(`[failure-callout-admission] ${error instanceof Error ? error.message : 'admission unavailable'}`);

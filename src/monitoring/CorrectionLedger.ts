@@ -31,7 +31,7 @@
 import Database from 'better-sqlite3';
 import type { FailureReplicationEmitter, FailureReplicaReader, FailureReplica } from '../core/FailureCalloutReplicatedStore.js';
 import { newFailureCase, advanceFailureCase, archiveFailureEpisode, type CorrectionSeverity, type FailureCase, type FailureEpisode } from './FailureCallout.js';
-import { initFailureInvestigationAdmission, readFailureInvestigationAdmission, claimFailureInvestigationAdmission, resumeFailureInvestigationAdmission, failureInvestigationAdmissionSummary, FAILURE_INVESTIGATION_MAX_ATTEMPTS, type FailureInvestigationAdmission, type FailureInvestigationClaim } from './FailureInvestigationAdmission.js';
+import { initFailureInvestigationAdmission, readFailureInvestigationAdmission, claimFailureInvestigationAdmission, resumeFailureInvestigationAdmission, failureInvestigationAdmissionSummary, FAILURE_INVESTIGATION_MAX_ATTEMPTS, type FailureInvestigationAdmission, type FailureInvestigationClaim, type FailureInvestigationStep } from './FailureInvestigationAdmission.js';
 import { registerSqliteHandle } from '../core/SqliteRegistry.js';
 import type { Database as BetterSqliteDatabase } from 'better-sqlite3';
 import crypto from 'node:crypto';
@@ -489,6 +489,16 @@ export class CorrectionLedger {
     if (current.version !== ifMatch) return { ok: false, conflict: true, current };
     const failure = advanceFailureCase(current.failureCase ?? newFailureCase({}), input);
     const saved = this.db.transaction((): CorrectionUpdateResult => {
+      // While a case is exclusively reserved, require opening it before
+      // writing a diagnosis. Evidence reads and context updates remain free.
+      if (input && typeof input === 'object' && ('investigation' in input || 'verification' in input)
+          && this.db.prepare(`SELECT 1 FROM correction_failure_investigation_admission a
+            WHERE a.correction_id=? AND a.occurrence_count=? AND a.claim_token LIKE 'reserved:%'
+            AND (SELECT expires_at FROM correction_failure_launch l WHERE l.correction_id=a.correction_id
+              AND l.occurrence_count=a.occurrence_count ORDER BY version DESC LIMIT 1)>?`)
+            .get(id, current.occurrenceCount, Date.now())) {
+        return { ok: false, conflict: true, current };
+      }
       const result = this.db.prepare(`UPDATE correction_records SET failure_case_json=?, updated_at=?, version=version+1 WHERE id=? AND version=?`)
         .run(JSON.stringify(failure), failure.updatedAt, id, ifMatch);
       if (!result.changes) return { ok: false, conflict: true, current: this.get(id) ?? undefined };
@@ -508,13 +518,16 @@ export class CorrectionLedger {
     if (typeof token !== 'string' || !token || token.length > 128) return false;
     return !!this.db.prepare(`SELECT 1 FROM correction_failure_investigation_admission admission
       JOIN correction_records record ON record.id=admission.correction_id AND record.occurrence_count=admission.occurrence_count
-      WHERE record.id=? AND admission.claim_token=? AND record.failure_case_json IS NOT NULL
-      AND json_extract(record.failure_case_json, '$.state')!='verified'`).get(id, token);
+      WHERE record.id=? AND ((admission.claim_token=? AND admission.claim_token NOT LIKE 'reserved:%')
+        OR (admission.claim_token=? AND (SELECT expires_at FROM correction_failure_launch launch
+          WHERE launch.correction_id=record.id AND launch.occurrence_count=record.occurrence_count
+          ORDER BY version DESC LIMIT 1)>?)) AND record.failure_case_json IS NOT NULL
+      AND json_extract(record.failure_case_json, '$.state')!='verified'`).get(id, token, 'reserved:' + token, Date.now());
   }
 
-  claimFailureInvestigation(id: string, now = Date.now()): FailureInvestigationClaim {
+  claimFailureInvestigation(id: string, now = Date.now(), step: FailureInvestigationStep = 'immediate'): FailureInvestigationClaim {
     const result = this.db.transaction(() => {
-      const claimed = claimFailureInvestigationAdmission(this.db, id, now);
+      const claimed = claimFailureInvestigationAdmission(this.db, id, now, step);
       if (claimed.admitted) {
         const record = this.get(id)!;
         this.appendFailureEpisode(id, record.version, record.failureCase!);

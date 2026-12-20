@@ -1,0 +1,122 @@
+{
+  "ts": "2026-12-20T20:14:44.090Z",
+  "slug": "group-open-investigation",
+  "headCommit": "aa22e30876d12832bd5617ee07b10fcec8e54fbc",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 129,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/failureCalloutAwareness.ts",
+      "src/monitoring/CorrectionLedger.ts",
+      "src/monitoring/FailureInvestigationAdmission.ts",
+      "src/scaffold/templates/jobs/instar/failure-callout-investigator.md",
+      "src/scaffold/templates/jobs/instar/scripts/failure-callout-admission.mjs",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 106,
+    "deletedLines": 23
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1eceed772b589ebd11b76a2e39f2d5c623961ec06c2c3b195607a96e1268ca79",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Per-case scheduling and existing claim handling change. The launch journal is additive.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-20T20-14-17-898Z-group-open-investigation-9007a547.json",
+      "hash": "31aea766ef66497c40760053a50c7698f7a62ddf",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-open-investigation.md",
+      "hash": "499a279c292e5dd29f2809c2e2739d9430daca5e",
+      "stagedHash": "499a279c292e5dd29f2809c2e2739d9430daca5e"
+    },
+    "spec": {
+      "path": "docs/specs/failure-callout-process.md",
+      "hash": "ad147b24ef81b76ee5ce4745cbaba6ae4d554750",
+      "stagedHash": "ad147b24ef81b76ee5ce4745cbaba6ae4d554750",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/failure-callout-process-convergence.md",
+        "stagedHash": "3ff413c01f246f82eb7689d8cd28751292fd3edc"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 309
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/failureCalloutAwareness.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "a35fdd1da6d62eced05d060ecb7da4075e7b873b",
+        "stagedBlob": "2a17d8c5c82970a6da4d6e2cb25d0fa7b510da69"
+      },
+      {
+        "path": "src/monitoring/CorrectionLedger.ts",
+        "added": 18,
+        "deleted": 5,
+        "baseBlob": "efdde05f87e1522ab4754339635ea503f8c01e0b",
+        "stagedBlob": "8a0957710ff119f077dd0a4177017ba90b0da32e"
+      },
+      {
+        "path": "src/monitoring/FailureInvestigationAdmission.ts",
+        "added": 39,
+        "deleted": 5,
+        "baseBlob": "f9a4be92e25315ac6f202f40374108b41759930f",
+        "stagedBlob": "2b2df9b839e8f5e295b1b77754409af815f50971"
+      },
+      {
+        "path": "src/scaffold/templates/jobs/instar/failure-callout-investigator.md",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "d481bce4a540add2cdc400bdc272ab35e9f08d83",
+        "stagedBlob": "0af5f51f5144be45ecaaf433bdb44eb18c0dea6e"
+      },
+      {
+        "path": "src/scaffold/templates/jobs/instar/scripts/failure-callout-admission.mjs",
+        "added": 27,
+        "deleted": 6,
+        "baseBlob": "1299146b6a48aa1a7aa24a57fca0fe573bd2b57a",
+        "stagedBlob": "3affc596c1e6173efadfcd4e96fa06256c28a6bc"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 19,
+        "deleted": 4,
+        "baseBlob": "9c53b4e6ae703b8b707411e12f1727d5c604dcda",
+        "stagedBlob": "86bb63d5eb47919628f3a81874a798bd91cbc625"
+      }
+    ]
+  }
+}

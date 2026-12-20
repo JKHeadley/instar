@@ -38900,7 +38900,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       unresolvedFailures: unresolved, investigableFailures: unresolved && req.query.investigable === 'true', kind, status,
     }) ?? [];
     if (!pool) {
-      res.json({ failureCalloutVersion: 1, records: records.map(r => CorrectionLedger.toApiView(r, false)), count: records.length,
+      res.json({ investigationReservationVersion: 1, failureCalloutVersion: 1, records: records.map(r => CorrectionLedger.toApiView(r, false)), count: records.length,
         totalRecords: ctx.correctionLedger!.countRecords(),
         nextBefore: unresolved ? null : records.length === limit ? records[records.length - 1].detectedAt : null });
       return;
@@ -38931,6 +38931,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         if (req.query.severity === 'failure-callout' && body.failureCalloutVersion !== 1) {
           failed.push({ machineId: peer.machineId, error: 'failure-callouts-unsupported', state: 'unknown' }); return;
         }
+        if (unresolved && req.query.investigable === 'true' && req.query.reservations === 'true'
+            && body.investigationReservationVersion !== 1) {
+          failed.push({ machineId: peer.machineId, error: 'reservation-unsupported', state: 'unknown' }); return;
+        }
         for (const raw of body.records.slice(0, limit)) {
           if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string') continue;
           // Older peers can ignore filters. They cannot turn ordinary records or
@@ -38954,7 +38958,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }
     rows.sort((a, b) => String(unresolved ? a.updatedAt : b.detectedAt).localeCompare(String(unresolved ? b.updatedAt : a.detectedAt)));
     const selected = rows.slice(0, limit);
-    res.json({ failureCalloutVersion: 1, scope: 'pool', records: selected, count: selected.length, totalRecords: rows.length, nextBefore: null,
+    res.json({ investigationReservationVersion: 1, failureCalloutVersion: 1, scope: 'pool', records: selected, count: selected.length, totalRecords: rows.length, nextBefore: null,
       pool: { selfMachineId: ctx.meshSelfId ?? null, failed, machines: [ctx.meshSelfId ?? null, ...peers.map(p => p.machineId)] } });
   });
 
@@ -38996,10 +39000,16 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   router.post('/corrections/:id/failure-investigation/claim', async (req, res) => {
     if (ctx.config.monitoring?.failureCallouts?.enabled === false) { res.status(503).json({ error: 'failure-callouts disabled' }); return; }
     if (req.headers['x-instar-request'] !== '1') { res.status(403).json({ error: 'X-Instar-Request: 1 required' }); return; }
-    if (refuseUnsupportedFields(res, req.body ?? {}, [])) return;
+    if (refuseUnsupportedFields(res, req.body ?? {}, ['reserve', 'begin'])) return;
+    const { reserve, begin } = req.body ?? {};
+    if ((reserve !== undefined && (reserve !== true || begin !== undefined)) ||
+        (begin !== undefined && (typeof begin !== 'string' || !begin || begin.length > 100))) {
+      res.status(400).json({ error: 'Use reserve=true or a bounded begin receipt' }); return;
+    }
     if (await correctionProxy(req, res)) return;
     if (!ctx.correctionLedger) { res.status(503).json({ error: 'failure-callouts disabled' }); return; }
-    const claim = ctx.correctionLedger.claimFailureInvestigation(req.params.id);
+    const claim = ctx.correctionLedger.claimFailureInvestigation(req.params.id, Date.now(),
+      reserve ? 'reserve' : begin ? { begin } : 'immediate');
     if (claim.admitted && claim.admission.paused) {
       const record = ctx.correctionLedger.get(req.params.id)!;
       // This admission is unique for an occurrence/resume epoch. The adapter's
@@ -39013,6 +39023,11 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       try { ctx.state.appendEvent?.({ type: 'failure_investigation_paused', summary: title,
         timestamp: new Date().toISOString(), metadata: { correctionId: record.id, occurrenceCount: claim.admission.occurrenceCount } }); }
       catch { /* @silent-fallback-ok — durable admission remains visible; observation cannot undo a reserved attempt */ }
+    }
+    if (begin && claim.admitted) {
+      res.json({ admitted: true, admission: claim.admission,
+        record: CorrectionLedger.toApiView(ctx.correctionLedger.get(req.params.id)!) });
+      return;
     }
     res.status(claim.admitted ? 200 : claim.reason === 'not-found' ? 404 : 409).json(claim);
   });
