@@ -1,11 +1,10 @@
 /**
  * E2E tests — PresenceProxy session liveness (split from presence-proxy.test.ts)
  *
- * The three cases where the watched session reads dead. Each waits out the
- * proxy's real 5 s liveness re-check (src/monitoring/PresenceProxy.ts, not
- * scaled by __dev_timerMultiplier), so they hold about half of the original
- * file's wall time; a separate file lets the e2e lane run them in another part.
- * Cases and helpers are copied unchanged.
+ * The three cases where the watched session reads dead. Each goes through the
+ * proxy's liveness recheck (5 s in production), which follows
+ * __dev_timerMultiplier like the tier marks, so it takes 50 ms here.
+ * tests/unit/presence-proxy-recheck-delay.test.ts holds the production value.
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
