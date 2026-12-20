@@ -84,6 +84,13 @@ describe.skipIf(!built)('built dist/cli.js: plain migrate defers (CMT-3964)', ()
   });
 
   it('--now runs the full migration in place: status 0, full parsed result, real files written', () => {
+    // `--now` loads the full config, which stops with 'Claude CLI not found' on a host without one, as
+    // GitHub's runners are. Name a stand-in, so this checks the migration and not the host.
+    const standIn = path.join(project, 'claude-stand-in');
+    fs.writeFileSync(standIn, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    const configPath = path.join(project, '.instar', 'config.json');
+    const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    fs.writeFileSync(configPath, JSON.stringify({ ...config, sessions: { ...config.sessions, claudePath: standIn } }, null, 2));
     const before = treeHashes(project);
     const r = run(cli, ['migrate', '--now', '--dir', project], project, 120_000);
     // Carry the child's output into the failure: on CI this has exited 1 while passing on macOS,
