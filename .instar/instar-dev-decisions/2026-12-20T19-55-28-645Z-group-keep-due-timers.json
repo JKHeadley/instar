@@ -1,0 +1,73 @@
+{
+  "ts": "2026-12-20T19:55:28.645Z",
+  "slug": "group-keep-due-timers",
+  "headCommit": "0d6ec725354370b5d7d7efa2eac132a5cb6181e3",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 21,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/scheduler/JobScheduler.ts"
+    ],
+    "addedLines": 15,
+    "deletedLines": 6
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6c24b0feed295ae84d71c0e29164c9e8754582e5c876b4c67cc78a02eec0cb91",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Only the scheduler’s in-memory timers change during reload. A revert restores the old behavior without migrating data or changing any interface, permissions or job definitions.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-20T19-54-58-401Z-group-keep-due-timers-11339a93.json",
+      "hash": "b5b140139936bb1da82a3f6e84845bff6d5452ab",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-keep-due-timers.md",
+      "hash": "e94287c53e5a37d8708a1918f4eb235f42dd087f",
+      "stagedHash": "e94287c53e5a37d8708a1918f4eb235f42dd087f"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 236
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/scheduler/JobScheduler.ts",
+        "added": 15,
+        "deleted": 6,
+        "baseBlob": "864ad5ce70961fe00be67e0d4089aa2fb14b092e",
+        "stagedBlob": "3ced75317daaead205ba7394f99e6028acc0cf27"
+      }
+    ]
+  }
+}

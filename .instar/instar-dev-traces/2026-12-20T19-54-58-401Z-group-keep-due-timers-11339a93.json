@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "slug": "group-keep-due-timers",
+  "sessionId": "82b357d4-e6f6-4749-b290-3a5168baa73f",
+  "timestamp": "2026-12-20T19:54:58.401Z",
+  "artifactPath": "upgrades/side-effects/group-keep-due-timers.md",
+  "artifactSha256": "5ee6b2b441686e97ca5967991beadc83e02ab6e141fe67b7cd956c187799e97d",
+  "coveredFiles": [
+    "src/scheduler/JobScheduler.ts",
+    "tests/integration/scheduler-live-state-lifecycle.test.ts",
+    "tests/unit/JobScheduler.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Only the scheduler’s in-memory timers change during reload. A revert restores the old behavior without migrating data or changing any interface, permissions or job definitions.",
+  "eli16Path": "upgrades/side-effects/keep-due-timers.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-keep-due-timers.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6c24b0feed295ae84d71c0e29164c9e8754582e5c876b4c67cc78a02eec0cb91",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-20T19:54:58.636Z"
+  }
+}
