@@ -39,6 +39,12 @@ export const RECONCILER_LIMITS = Object.freeze({
   /** Backoff after a PR-listing failure (whole pass) or a check-run read failure (that head's mirror reads): base doubling, capped. */
   passBackoffBaseMs: 2 * MIN,
   passBackoffMaxMs: 15 * MIN,
+  /**
+   * One retry of a failed main-head read, this long after it (Chief e1caa5d6, 2026-12-19: one 10 s ref-read
+   * timeout left main unknown for a whole 60 s interval and an issue stopped before launch). The failed read
+   * is still passed on as unknown at once, so nothing acts on an old head meanwhile.
+   */
+  mainHeadRetryMs: 5_000,
   /** A rollup with this many entries may be truncated (gh reads the first 100 contexts). */
   rollupTruncationAt: 100,
 });
@@ -225,6 +231,9 @@ export class StatusReconciler {
   private nextPassAt = 0;
   private timerStarted = false;
   private stopped = false;
+  /** Main-head reads started by passes; a retry acts only while no newer pass read has started. */
+  private mainReadSeq = 0;
+  private mainRetryPending = false;
 
   constructor(
     private readonly cfg: StatusReconcilerConfig,
@@ -256,6 +265,51 @@ export class StatusReconciler {
   }
 
   stop(): void { this.stopped = true; }
+
+  /** The lease this machine serves under right now, or null when it does not hold it or any part is unknown. */
+  private servingLease(): { epoch: number; holder: string } | null {
+    if (!this.safeHolds()) return null;
+    const epoch = this.safeEpoch();
+    let holder: string | null = null;
+    try { holder = this.seams.leaseHolder(); } catch { holder = null; } // @silent-fallback-ok — unknown holder: no retry
+    return epoch !== null && holder !== null ? { epoch, holder } : null;
+  }
+
+  /** Why a main-head retry must not read or write now, or null when it may. */
+  private mainRetryBlocked(seq: number, lease: { epoch: number; holder: string }): string | null {
+    if (this.stopped || !this.service) return 'stopped';
+    if (seq !== this.mainReadSeq) return 'superseded-pass';
+    let head: string | null | undefined;
+    try { head = this.service.mainHealth().currentMainHead; } catch { head = undefined; } // @silent-fallback-ok — unreadable ⇒ no write
+    if (head !== null) return 'service-head-set';
+    const now = this.servingLease();
+    if (now === null || now.epoch !== lease.epoch || now.holder !== lease.holder) return 'lease-changed';
+    return null;
+  }
+
+  /**
+   * ONE retry of a failed main-head read (the head is already unknown). It reads and writes only while
+   * mainRetryBlocked() is null, checked when scheduled, when the timer fires and after the read; a good answer is
+   * passed on, a second failure leaves the head unknown until the next pass. A retry never schedules another.
+   */
+  private scheduleMainHeadRetry(seq: number, lease: { epoch: number; holder: string } | null): void {
+    const skip = (reason: string) => this.seams.audit({ event: 'main-head-read-retry-skipped', reason });
+    if (lease === null) { skip('lease-unknown'); return; }
+    const atSchedule = this.mainRetryBlocked(seq, lease);
+    if (atSchedule !== null) { skip(atSchedule); return; }
+    this.mainRetryPending = true;
+    this.seams.setTimer(() => {
+      const atTimer = this.mainRetryBlocked(seq, lease);
+      if (atTimer !== null) { this.mainRetryPending = false; skip(atTimer); return; }
+      void this.seams.readMainHead().catch(() => null).then((head) => {
+        this.mainRetryPending = false;
+        const afterRead = this.mainRetryBlocked(seq, lease);
+        if (afterRead !== null) { skip(afterRead); return; }
+        this.seams.audit({ event: 'main-head-read-retried', ok: head !== null });
+        if (head !== null) this.service!.noteMainHead(head);
+      });
+    }, RECONCILER_LIMITS.mainHeadRetryMs);
+  }
 
   /** Resolves when every queued per-head write has settled (tests). */
   async drain(): Promise<void> {
@@ -449,8 +503,11 @@ export class StatusReconciler {
     }
 
     if (this.service) {
+      const seq = ++this.mainReadSeq;
+      const lease = this.servingLease(); // bound BEFORE the read: a retry may write only under this same lease
       const mainHead = await this.seams.readMainHead().catch(() => null);
       this.service.noteMainHead(mainHead); // null ⇒ head unknown ⇒ no repair admission
+      if (mainHead === null && !this.mainRetryPending) this.scheduleMainHeadRetry(seq, lease);
     }
 
     const listSeq = this.postSeq; // posts completing after this point beat the listing's rollup
