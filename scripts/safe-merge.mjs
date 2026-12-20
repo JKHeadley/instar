@@ -884,6 +884,42 @@ export function readOpeningWithRetry(read, sleepFn, backoffMs = CHECKS_READ_RETR
   throw lastErr;
 }
 
+/** The rule-book check could not read GitHub. Not a refusal: nothing about the PR needs changing. */
+export const COUNTERPART_UNREADABLE = 'error:counterpart-unreadable';
+
+/**
+ * True when a Rule 119 refusal only says that GitHub could not be read just then. A definite answer
+ * (a 4xx other than 408, 425 and 429, such as a named counterpart that does not exist) stays a refusal.
+ * It goes by the code gh printed; an error without a visible code counts as a failed read.
+ */
+export function isFailedPairingRead(refusal) {
+  return (refusal?.state === 'unread' || refusal?.state === 'unknown')
+    && !/\bHTTP 4(?!08|25|29)\d\d\b/.test(String(refusal.detail));
+}
+
+/**
+ * The Rule 119 check with the opening read's backoff: no wait and no repeated read starts at or after
+ * the deadline (a read already running may cross it). A read that keeps failing comes back under its
+ * own name and its own message: on 20 Dec #4840 passed its full run, one timed-out read was reported as
+ * a missing counterpart line, and its next look was set 15 minutes later for a line nobody owed.
+ */
+export function pairingWithRetry(check, sleepFn, backoffMs = CHECKS_READ_RETRY_BACKOFF_MS, deadline = Infinity, now = Date.now) {
+  let last = null;
+  try {
+    return readOpeningWithRetry(() => {
+      last = check();
+      if (isFailedPairingRead(last)) throw new Error(String(last.detail));
+      return last;
+    }, sleepFn, backoffMs, deadline, now);
+  } catch (e) {
+    if (!isFailedPairingRead(last)) throw e;
+    return {
+      result: COUNTERPART_UNREADABLE, state: last.state, detail: last.detail,
+      message: `safe-merge: could not read GitHub for the constitution counterpart check: ${last.detail}. Not merged. Retry; nothing about the PR needs changing.`,
+    };
+  }
+}
+
 /**
  * Pure read of branch-protection data. `branchData` is `GET /branches/<b>`
  * (readable by a non-admin); `protectionData` is `GET /branches/<b>/protection`
@@ -1479,11 +1515,11 @@ async function main() {
   }
   // Rule 119: a change to the constitution names its counterpart in the other
   // book. Existence only; the review holds whether the pair means the same.
-  const pairing = pairingRefusal(repo, Number(pr));
+  const pairing = pairingWithRetry(() => pairingRefusal(repo, Number(pr)), sleep, CHECKS_READ_RETRY_BACKOFF_MS, deadline);
   if (pairing) {
     result({ result: pairing.result, pr: Number(pr), state: pairing.state, detail: pairing.detail });
     console.error(pairing.message);
-    process.exit(1);
+    process.exit(pairing.result === COUNTERPART_UNREADABLE ? 2 : 1);
   }
   const pinnedHead = args.matchHeadCommit ?? view.headRefOid;
   if (args.matchHeadCommit && view.headRefOid && args.matchHeadCommit !== view.headRefOid) {

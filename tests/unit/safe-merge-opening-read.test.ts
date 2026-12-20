@@ -4,7 +4,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { readOpeningWithRetry } from '../../scripts/safe-merge.mjs';
+import { pairingWithRetry, readOpeningWithRetry } from '../../scripts/safe-merge.mjs';
 
 describe('readOpeningWithRetry: never reads after the deadline (fake clock)', () => {
   const run = (failures: number, deadline: number, overrunMs = 0) => {
@@ -43,5 +43,45 @@ describe('readOpeningWithRetry: never reads after the deadline (fake clock)', ()
         expect(r.readAt.every((at) => at < deadline), `deadline ${deadline}, overrun ${overrun}`).toBe(true);
       }
     }
+  });
+});
+
+describe('pairingWithRetry: the rule-book check uses the same waits (fake clock)', () => {
+  type Refusal = { result: string; state: string; detail: string; message: string };
+  const refusal = (state: string, detail: string): Refusal => ({ result: 'refused:constitution-counterpart', state, detail, message: 'REFUSING. Add one line' });
+  const run = (answers: Array<Refusal | null>, deadline = 60_000) => {
+    let t = 0; let reads = 0; const waits: number[] = [];
+    const out = pairingWithRetry(() => answers[Math.min(reads++, answers.length - 1)], (ms: number) => { waits.push(ms); t += ms; }, [5_000, 10_000], deadline, () => t);
+    return { out, reads, waits };
+  };
+
+  it.each([
+    ['HTTP 408'], ['HTTP 425'], ['HTTP 429'], ['HTTP 500'], ['HTTP 502'], ['HTTP 503'], ['net/http: TLS handshake timeout'],
+  ])('%s is a failed read: three reads, then its own name and message', (detail) => {
+    for (const state of ['unread', 'unknown']) {
+      const r = run([refusal(state, `gh: ${detail}`)]);
+      expect(r).toMatchObject({ reads: 3, waits: [5_000, 10_000], out: { result: 'error:counterpart-unreadable', state, detail: `gh: ${detail}` } });
+      expect(r.out.message).toContain('nothing about the PR needs changing');
+      expect(r.out.message).not.toContain('Add one line');
+    }
+  });
+
+  it.each([
+    ['gh: Not Found (HTTP 404)'], ['gh: Forbidden (HTTP 403)'], ['gh: API rate limit exceeded (HTTP 403)'], ['gh: Bad credentials (HTTP 401)'],
+  ])('%s is a definite answer: one read, the refusal unchanged', (detail) => {
+    for (const state of ['unread', 'unknown']) {
+      const given = refusal(state, detail);
+      expect(run([given])).toEqual({ out: given, reads: 1, waits: [] });
+    }
+  });
+
+  it('a timeout followed by a missing line is the real refusal', () => {
+    const real = refusal('refuse', 'no "Constitution counterpart:" line');
+    expect(run([refusal('unread', 'timeout'), real])).toEqual({ out: real, reads: 2, waits: [5_000] });
+  });
+
+  it('a timeout followed by a pass is a pass; a wait that would reach the deadline is not started', () => {
+    expect(run([refusal('unread', 'timeout'), null])).toEqual({ out: null, reads: 2, waits: [5_000] });
+    expect(run([refusal('unread', 'timeout')], 5_000)).toMatchObject({ reads: 1, waits: [], out: { result: 'error:counterpart-unreadable' } });
   });
 });

@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "group-failed-rule-book-read-named",
+  "sessionId": "82b357d4-e6f6-4749-b290-3a5168baa73f",
+  "timestamp": "2026-12-20T12:17:42.298Z",
+  "artifactPath": "upgrades/side-effects/group-failed-rule-book-read-named.md",
+  "artifactSha256": "03dde52265e474265c065147f56bf81463cd2ed6485244d6f7206658085b9d78",
+  "coveredFiles": [
+    "scripts/safe-merge.mjs",
+    "src/localVerify/handoffReadRetry.ts",
+    "tests/integration/safe-merge-constitution-counterpart.test.ts",
+    "tests/unit/localVerify/handoffReadRetry.test.ts",
+    "tests/unit/safe-merge-opening-read.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One failed read gets its own name and the retry that its sibling reads already have, in two source files with tests; no setting, no stored format and no rule changes; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/failed-rule-book-read-named.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-failed-rule-book-read-named.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
