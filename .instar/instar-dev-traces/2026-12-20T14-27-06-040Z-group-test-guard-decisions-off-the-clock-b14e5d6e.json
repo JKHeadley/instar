@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "slug": "group-test-guard-decisions-off-the-clock",
+  "sessionId": "82b357d4-e6f6-4749-b290-3a5168baa73f",
+  "timestamp": "2026-12-20T14:27:06.040Z",
+  "artifactPath": "upgrades/side-effects/group-test-guard-decisions-off-the-clock.md",
+  "artifactSha256": "ae66a331d451f1a25d644aabd8decd28c11cf38b9a09dfda18165a8d595d51c0",
+  "coveredFiles": [
+    "tests/helpers/guardWithoutLookupBudget.ts",
+    "tests/unit/dangerous-command-guard-fail-closed.test.ts",
+    "tests/unit/dangerous-command-guard-gh-pr-merge-gate.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One test helper and two test files with their records; no src file and no expected value changes; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/test-guard-decisions-off-the-clock.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-test-guard-decisions-off-the-clock.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "689592206fd8e11d4b7b4b4e4f562c10c12393b46d48545e3cdff07f7b028c73",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-20T14:27:06.260Z"
+  }
+}
