@@ -64,6 +64,15 @@ describe('reviewImportRelatedReruns', () => {
     expect(old).toMatchObject({ mainVerifies: 0, mainLinesWithoutIdentity: 1 });
   });
 
+  it('the coordinator\'s short copy of a peer\'s red run never stands in for the peer\'s own line, whichever is read first', () => {
+    const own = { ts: iso(T0), event: 'run-detail', source: 'peer-run', pr: 12, headSha: head(12), outcome: 'failure', finishedAt: iso(T0), noMainEvidenceCount: 3, failures: [] };
+    const copy = { ts: iso(T0), event: 'run-detail', source: 'peer-import', peer: 'm_peer', pr: 12, headSha: head(12), outcome: 'failure', finishedAt: iso(T0), reasons: ['r'], failures: [{ file: F, lane: 'unit', failed: 1, message: 'x' }] };
+    const alone = reviewImportRelatedReruns([own], { nowMs: T0 + DAY });
+    expect(alone.refusals.noMainEvidence).toBe(3);
+    expect(reviewImportRelatedReruns([copy, own], { nowMs: T0 + DAY })).toEqual(alone);
+    expect(reviewImportRelatedReruns([own, copy], { nowMs: T0 + DAY })).toEqual(alone);
+  });
+
   it('an observation needs the file\'s lane to have run to its end and the file to have been reached', () => {
     const rows = [
       clearLine(11, T0 - 60_000), mergedLine(11, T0),

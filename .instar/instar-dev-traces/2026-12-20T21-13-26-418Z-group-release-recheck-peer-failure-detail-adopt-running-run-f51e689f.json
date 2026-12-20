@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "slug": "group-release-recheck-peer-failure-detail-adopt-running-run",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-20T21:13:26.418Z",
+  "artifactPath": "upgrades/side-effects/group-release-recheck-peer-failure-detail-adopt-running-run.md",
+  "artifactSha256": "9845c5eda8ee62b98e41f5a96ca7d56e2c1a6f6575cd20d68ab7a5b78d58e1ad",
+  "coveredFiles": [
+    "scripts/local-verify-import-related-review.mjs",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/localVerifyWiring.ts",
+    "src/localVerify/mainHealth.ts",
+    "src/localVerify/releaseChain.ts",
+    "src/localVerify/serviceSeams.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "tests/unit/localVerify/importRelatedReview.test.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Three small members, each Tier 1 in its own record: one bounded retry before an existing fallback, masked information that no decision reads, and keeping a live run behind a live switch. A revert undoes it.",
+  "eli16Path": "upgrades/side-effects/pass-kept-across-a-fresh-release.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-release-recheck-peer-failure-detail-adopt-running-run.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1efb87205db809b193d1af3f504c0bda690e462516146e7daea8d4d9e13da72f",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-20T21:13:27.175Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "gap",
+    "gapItem": "ACT-2754",
+    "reason": "lvar8 (#3141): after the cancel grace each tick stops a cancelled adopted run's group again until it is gone, and an unidentifiable live leader is re-read each tick; neither repeat is capped or registered, so the class stays open and ACT-2754 tracks a bounded, registered controller. The rest of lvar8 re-drives through the registered, bounded local-verify retry rule. rel1b: one bounded re-check inside a single merge hand-off (waits 3, 7, 15, 25 s under RELEASE_RECHECK.maxMs, fresh read each time, stops on lost ownership). fm1d: none, one log line per imported red answer."
+  }
+}

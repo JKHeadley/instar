@@ -412,7 +412,7 @@ function fakePeer() {
 import { generateSigningKeyPair, sign as edSign } from '../../../src/core/MachineIdentity.js';
 import { signerKeyHashOf, type MachineKeyLookup, type MachineSigner } from '../../../src/core/AppRecordSignatures.js';
 import { requestDigest, signPeerResult, verifyPeerResult } from '../../../src/localVerify/peerResultSignature.js';
-import { stackImportProblem } from '../../../src/localVerify/LocalVerifyService.js';
+import { maskedPeerPrRun, stackImportProblem } from '../../../src/localVerify/LocalVerifyService.js';
 import { registerLocalVerifyRestartHold, updatePendingFromAutoUpdater } from '../../../src/localVerify/localVerifyWiring.js';
 import { AutoUpdater } from '../../../src/core/AutoUpdater.js';
 import type { UpdateChecker } from '../../../src/core/UpdateChecker.js';
@@ -935,6 +935,26 @@ describe('coordinator — results', () => {
     await c.svc.tick();
     expect(c.svc.getRecord(2, sha('c'), 'main')).toMatchObject({ outcome: 'success', machineId: 'peer1' });
     expect(c.svc.snapshot().queue.some((e) => e.pr === 2)).toBe(false);
+  });
+
+  it('a red PR answer with failure detail writes it to the coordinator\'s audit log; an answer without it writes none', async () => {
+    const detail = (dir: string) => fs.readFileSync(path.join(dir, 'logs', 'local-verify.jsonl'), 'utf-8').split('\n').filter(Boolean)
+      .map((l) => JSON.parse(l) as { event: string; source?: string; pr?: number; peer?: string; failures?: Array<{ file: string; message: string }> })
+      .filter((l) => l.event === 'run-detail' && l.source === 'peer-import');
+    const { c, req } = await dispatched();
+    c.peer.setResult(() => ({ state: 'done', record: peerRecord(req, { outcome: 'failure' }),
+      run: { reasons: ['file-failed:tests/unit/x.test.ts'], failures: [{ file: 'tests/unit/x.test.ts', lane: 'unit', failed: 1, message: 'expected 1 to be 2' }] } }));
+    await c.svc.tick();
+    expect(c.svc.getRecord(2, sha('c'), 'main')).toMatchObject({ outcome: 'failure', machineId: 'peer1' });
+    expect(detail(c.stateDir)).toMatchObject([{ pr: 2, peer: 'peer1', attemptId: req.attemptId, outcome: 'failure',
+      reasons: ['file-failed:tests/unit/x.test.ts'], failures: [{ file: 'tests/unit/x.test.ts', message: 'expected 1 to be 2' }] }]);
+
+    // An older peer sends a red record with no run: imported as before, and no detail line.
+    const old = await dispatched();
+    old.c.peer.setResult(() => ({ state: 'done', record: peerRecord(old.req, { outcome: 'failure' }) }));
+    await old.c.svc.tick();
+    expect(old.c.svc.getRecord(2, sha('c'), 'main')).toMatchObject({ outcome: 'failure' });
+    expect(detail(old.c.stateDir)).toEqual([]);
   });
 
   describe('signed answers (SEC-113 D1)', () => {
@@ -1775,6 +1795,57 @@ describe('peer — accepting and running', () => {
     await green.svc.peerRun(runReq(), notHolder);
     await green.finish(0, ok(record({ machineId: 'peer1', attempt })));
     expect(lines(green.stateDir).some((l) => l.event === 'run-detail')).toBe(false);
+  });
+
+  it('a red PR run hands its reasons and each failed file\'s first error back in the answer, masked; a green one hands none', async () => {
+    const attempt = { id: ATT, coordinatorMachineId: 'coord', leaseEpoch: 7 };
+    const red = peerSide();
+    await red.svc.peerRun(runReq(), notHolder);
+    const rec = record({ machineId: 'peer1', attempt, outcome: 'failure' });
+    await red.finish(0, {
+      kind: 'record', record: rec, overlaps: [], keptWorktree: null, reasons: ['file-failed:tests/unit/x.test.ts'],
+      failures: [{ file: 'tests/unit/x.test.ts', lane: 'unit', failed: 1, message: 'expected 1 to be 2\n-----BEGIN RSA PRIVATE KEY-----\nTOPSECRETBODY' }],
+    } as unknown as VerifyRunResult);
+    const res = red.svc.peerResult(ATT) as { state: string; run?: { reasons: string[]; failures: Array<{ file: string; message: string }> } };
+    expect(res.state).toBe('done');
+    expect(res.run?.reasons).toEqual(['file-failed:tests/unit/x.test.ts']);
+    expect(res.run?.failures).toHaveLength(1);
+    expect(res.run?.failures[0].file).toBe('tests/unit/x.test.ts');
+    expect(res.run?.failures[0].message).toContain('expected 1 to be 2');
+    expect(res.run?.failures[0].message).not.toContain('TOPSECRETBODY');
+
+    const green = peerSide();
+    await green.svc.peerRun(runReq(), notHolder);
+    await green.finish(0, ok(record({ machineId: 'peer1', attempt })));
+    expect((green.svc.peerResult(ATT) as { run?: unknown }).run).toBeUndefined();
+  });
+
+  it('maskedPeerPrRun masks and bounds like a main run, and drops malformed entries', () => {
+    expect(maskedPeerPrRun({ reasons: [], failures: [] })).toBeUndefined();
+    const run = maskedPeerPrRun({ reasons: ['lane-failed:unit:1', 7], failures: [null, { file: '' }, { file: 'tests/unit/a.test.ts', lane: 'unit', failed: 2, message: 'm', rerunMessage: 'r -----BEGIN PRIVATE KEY-----\nKEYBODY' }] })!;
+    expect(run.reasons).toEqual(['lane-failed:unit:1']);
+    expect(run.failures).toHaveLength(1);
+    // The normal path is unchanged: plain file, lane and message pass through as they are.
+    expect(run.failures[0]).toMatchObject({ file: 'tests/unit/a.test.ts', lane: 'unit', failed: 2, message: 'm' });
+    expect(run.failures[0].rerunMessage).not.toContain('KEYBODY');
+  });
+
+  it('maskedPeerPrRun drops a file name the masking would change and masks the lane before cutting it', () => {
+    const run = maskedPeerPrRun({ reasons: ['r'], failures: [
+      { file: 'tests/unit/-----BEGIN PRIVATE KEY-----FILEBODY.test.ts', lane: 'unit', failed: 1, message: 'm' },
+      { file: 'tests/unit/b.test.ts', lane: 'unit -----BEGIN PRIVATE KEY-----LANEBODY', failed: 1, message: 'm' },
+    ] })!;
+    expect(run.failures.map((f) => f.file)).toEqual(['tests/unit/b.test.ts']);
+    expect(run.failures[0].lane).not.toContain('LANEBODY');
+    expect(JSON.stringify(run)).not.toContain('FILEBODY');
+  });
+
+  it('maskedPeerPrRun cuts an oversized list to the main-run limits before masking', () => {
+    const many = Array.from({ length: 5000 }, (_, i) => ({ file: `tests/unit/f${i}.test.ts`, lane: 'unit', failed: 1, message: 'm' }));
+    const run = maskedPeerPrRun({ reasons: Array.from({ length: 5000 }, (_, i) => `r${i}`), failures: many })!;
+    expect(run.failures).toHaveLength(30);
+    expect(run.reasons).toHaveLength(50);
+    expect(run.failures[0].file).toBe('tests/unit/f0.test.ts');
   });
 
   it('the result is kept for the coordinator and never enters this machine\'s own index or queue file', async () => {

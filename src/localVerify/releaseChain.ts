@@ -79,12 +79,14 @@ export interface ChainCommit {
   parents: string[];
   /** Set only for a certified release commit (mainHealth's releaseCollapsesInto test passed). */
   certifiedRelease?: { delta: string };
+  /** The subject claims a release. Only names the refusal when the commit is not certified; never a credit. */
+  releaseSubject?: boolean;
   tree?: string;
 }
 
 export type ChainWalk =
   | { ok: true; releases: Array<{ sha: string; parent: string; delta: string }>; landings: string[] }
-  | { ok: false; reason: 'invalid-input' | 'unreadable' | 'merge-commit' | 'unexpected-commit' | 'too-long' | 'no-release'; at?: string };
+  | { ok: false; reason: 'invalid-input' | 'unreadable' | 'merge-commit' | 'unexpected-commit' | 'uncertified-release' | 'too-long' | 'no-release'; at?: string };
 
 /**
  * Walk live main back to the tested base through sole parents. Every commit on the way must be a
@@ -121,7 +123,7 @@ export async function walkReleaseChain(input: {
     } else if (landings.has(at)) {
       passed.push(at);
     } else {
-      return { ok: false, reason: 'unexpected-commit', at };
+      return { ok: false, reason: c.releaseSubject ? 'uncertified-release' : 'unexpected-commit', at };
     }
     if (parent === testedBase) {
       if (releases.length === 0) return { ok: false, reason: 'no-release' };

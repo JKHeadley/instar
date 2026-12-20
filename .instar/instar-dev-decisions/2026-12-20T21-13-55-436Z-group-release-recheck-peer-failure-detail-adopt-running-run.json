@@ -1,0 +1,124 @@
+{
+  "ts": "2026-12-20T21:13:55.436Z",
+  "slug": "group-release-recheck-peer-failure-detail-adopt-running-run",
+  "headCommit": "d2d4a09f817ad4af14d2b7add3be2aebb3ead79e",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 433,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/local-verify-import-related-review.mjs",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/localVerifyWiring.ts",
+      "src/localVerify/mainHealth.ts",
+      "src/localVerify/releaseChain.ts",
+      "src/localVerify/serviceSeams.ts"
+    ],
+    "addedLines": 388,
+    "deletedLines": 45
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1efb87205db809b193d1af3f504c0bda690e462516146e7daea8d4d9e13da72f",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "gap",
+    "gapItem": "ACT-2754",
+    "reason": "lvar8 (#3141): after the cancel grace each tick stops a cancelled adopted run's group again until it is gone, and an unidentifiable live leader is re-read each tick; neither repeat is capped or registered, so the class stays open and ACT-2754 tracks a bounded, registered controller. The rest of lvar8 re-drives through the registered, bounded local-verify retry rule. rel1b: one bounded re-check inside a single merge hand-off (waits 3, 7, 15, 25 s under RELEASE_RECHECK.maxMs, fresh read each time, stops on lost ownership). fm1d: none, one log line per imported red answer."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Three small members, each Tier 1 in its own record: one bounded retry before an existing fallback, masked information that no decision reads, and keeping a live run behind a live switch. A revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-20T21-13-26-418Z-group-release-recheck-peer-failure-detail-adopt-running-run-f51e689f.json",
+      "hash": "cd93edf7f01bbaa13fc7125f6807af61ffb9f168",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-release-recheck-peer-failure-detail-adopt-running-run.md",
+      "hash": "08035747054de1591a96843b73980bf8c0a7a1d9",
+      "stagedHash": "08035747054de1591a96843b73980bf8c0a7a1d9"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 236
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 170
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 162
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/local-verify-import-related-review.mjs",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "cd871debdc6e4eac0a926e85782482855d2c8233",
+        "stagedBlob": "9499a5ca41f8ba6d72d875eebb62a061ec6dd4f2"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 374,
+        "deleted": 42,
+        "baseBlob": "0de7528aebfdfb70b43f4de7128a571abcaaea2a",
+        "stagedBlob": "f38cd7ced7371599f68896a30c280e21fd947a89"
+      },
+      {
+        "path": "src/localVerify/localVerifyWiring.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "88e59ecf7cbdb1192634402dbe0b34219bfebec1",
+        "stagedBlob": "95db2470e76db896149988c6bbfb347d969edec3"
+      },
+      {
+        "path": "src/localVerify/mainHealth.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "5f539575fd615b8b4500f3f49a1eda3753bbd67e",
+        "stagedBlob": "d5c247d10e26d64742f4fd2ca2eb8bcdeabdd8ca"
+      },
+      {
+        "path": "src/localVerify/releaseChain.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "a9183076f7cb3d74d3962c14c48f92c0ef7663c1",
+        "stagedBlob": "00bc45b84d664aee3f3f84ad45fcb644ff180554"
+      },
+      {
+        "path": "src/localVerify/serviceSeams.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "8a840738fa70fd14a450e42e14045c981ad182a7",
+        "stagedBlob": "9a20015ee06921052bb7786371879aebfc8540ac"
+      }
+    ]
+  }
+}
