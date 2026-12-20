@@ -47,6 +47,7 @@ export function createChatOutbox(options = {}) {
   const freshRequestId = (time) => `${Math.floor(time)}-${uuid()}`;
   const unknownMetrics = new Set();
   const readActor = (record) => outboxIdentity(record, options.host);
+  const GET_PASSES = 20; // each pass needs another write to the same message during one decrypt
   const scopeOf = (record) => identityScope(record, crypt(), options.host);
 
   function open() {
@@ -211,12 +212,20 @@ export function createChatOutbox(options = {}) {
   }
   async function get(session, record, requestId) {
     const keys = await ensureKeys(session, record);
-    const row = await transaction(['epochs', 'entries'], 'readonly', (cx) => liveState(cx, session, keys.scope, (_g, s) => {
-      cx.get('entries', entryKey(keys.scope, requestId), (r) => cx.set(r && r.epoch === session.epoch && r.scopeEpoch === s.epoch ? r : null));
-    }));
-    if (!row) return null;
-    const decoded = await decode(row, keys);
-    return await assertLive(session, record, decoded) ? decoded : null;
+    let last = null;
+    for (let pass = 0; pass < GET_PASSES; pass++) {
+      const row = await transaction(['epochs', 'entries'], 'readonly', (cx) => liveState(cx, session, keys.scope, (_g, s) => {
+        cx.get('entries', entryKey(keys.scope, requestId), (r) => cx.set(r && r.epoch === session.epoch && r.scopeEpoch === s.epoch ? r : null));
+      }));
+      // Callers take null to mean gone: only a removed or replaced admission is.
+      if (!row || (last && row.admissionId !== last.admissionId)) return null;
+      // The same revision twice means that the caller's identity changed, not the row.
+      if (last && row.revision === last.revision) throw error('outbox-identity-mismatch');
+      const decoded = await decode(row, keys);
+      if (await assertLive(session, record, decoded)) return decoded;
+      last = row;
+    }
+    throw error('outbox-entry-changed');
   }
   async function list(session, record) {
     const keys = await ensureKeys(session, record);

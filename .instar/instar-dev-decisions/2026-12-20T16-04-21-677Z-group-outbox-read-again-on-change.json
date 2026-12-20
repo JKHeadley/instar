@@ -1,0 +1,87 @@
+{
+  "ts": "2026-12-20T16:04:21.677Z",
+  "slug": "group-outbox-read-again-on-change",
+  "headCommit": "0d6ec725354370b5d7d7efa2eac132a5cb6181e3",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 21,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/chat-outbox.js"
+    ],
+    "addedLines": 15,
+    "deletedLines": 6
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "11471336c73c6e34bbf510720606be4404c9b9634df7dadc5f19b1a9290adeac",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One read function in one dashboard file; no write, claim or delete check and no stored format changes; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-20T16-03-55-818Z-group-outbox-read-again-on-change-1bd82b73.json",
+      "hash": "a221af39bb4414ef98bcba0de2908326e1672caf",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-outbox-read-again-on-change.md",
+      "hash": "627c4ebe49b7456d59692e85069a9731456c4212",
+      "stagedHash": "627c4ebe49b7456d59692e85069a9731456c4212"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 56
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 42
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 753
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 380
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 128
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/chat-outbox.js",
+        "added": 15,
+        "deleted": 6,
+        "baseBlob": "061fc9c814a4945c41ae6d68459b5ed0739785da",
+        "stagedBlob": "0d19e8c98d8c068f5a818d79661b9f912d22d6c1"
+      }
+    ]
+  }
+}
