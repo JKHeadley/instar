@@ -10,6 +10,7 @@ export const notificationCategories = [
   ['advisory-escalation', 'Messaging observations'], ['autonomous-heartbeat', 'Background progress'],
   ['update-announcement', 'Software updates'], ['selectivity-digest', 'Quiet notification digest'],
   ['presence-standby', 'Waiting for a reply'], ['cold-start-fallback', 'Conversation availability'],
+  ['telegram-inbound-status', 'Telegram message delivery status'],
   ['message-loss-notice', 'Message delivery problems'], ['command-response', 'Command responses'],
   ['disk-steward', 'Disk space'], ['never-silent-notice', 'Unanswered message notices'],
   ['pairing-outcome', 'Phone pairing results'],
@@ -81,6 +82,7 @@ export const PRODUCER_NOTIFICATION_CATEGORIES: Readonly<Record<string, Notificat
   'never-silent': 'never-silent-notice',
   'memory-limited-start': 'memory-limited-start',
   'purpose-review': 'purpose-review',
+  'telegram-inbound-status': 'telegram-inbound-status',
 };
 export function categoryForProducer(producerId: string | undefined, jobSlug?: string): NotificationCategoryId {
   return producerId && PRODUCER_NOTIFICATION_CATEGORIES[producerId] || (jobSlug ? 'job-status' : 'uncategorized');

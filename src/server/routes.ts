@@ -13,6 +13,7 @@ import { sameAgentThreadlineTarget, sameAgentThreadlineRefusal } from '../core/s
 import { previewOwnerBindingBatch } from '../core/ChiefOfStaffBindingBatch.js';
 import { buildProjectCoverage } from '../core/ChiefOfStaffProjectProgress.js';
 import { isProjectAnchorSourceMessage, isValidProjectAnchor, type ProjectAnchorSourceMessage } from '../core/ProjectAnchorRegistry.js';
+import { parseTelegramInboundStatusNotice } from '../messaging/userNotices.js';
 import { ManualQuotaBalance } from '../core/ManualQuotaBalance.js';
 import { promotionMismatchReason, unavailableConsumerPromotionProposal } from '../feedback-factory/drain/consumerPromotionProposal.js';
 import { normalizeCreationParentRef, type AppCreationContext } from '../core/AppCreationContext.js';
@@ -24426,6 +24427,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const systemHeader = req.headers['x-instar-system'];
     const systemFlag = Array.isArray(systemHeader) ? systemHeader[0] : systemHeader;
     const isSystemTemplate = systemFlag === 'true' && matchesSystemTemplate(text);
+    const inboundStatus = parseTelegramInboundStatusNotice(text);
+    const isInboundStatus = inboundStatus !== null;
 
     // Outbound gate — single authority. Skipped for proxy messages (PresenceProxy
     // etc. are system-generated). The authority receives structured signals from
@@ -24640,7 +24643,17 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       // ever return a placeholder 0 and so reported "ok" even when nothing was
       // delivered (the false-success-under-load class).
       const originProducer = ctx.telegramOrigin?.service.hasProducerContext() ? ctx.telegramOrigin.service.currentProducer() : undefined;
-      const conversationNotice = originProducer?.producerKind === 'server-automation' && originProducer.producerId === 'presence-proxy'
+      const inboundStatusMessageId = inboundStatus?.messageId;
+      if (originProducer?.producerKind === 'server-automation' && originProducer.producerId === 'telegram-inbound-status'
+          && (!inboundStatusMessageId || !ctx.telegram?.selectivity?.telegramInboundStatusEnabled())) {
+        res.status(403).json({ error: 'Telegram status requires an anchored message and explicit opt-in' });
+        return;
+      }
+      const conversationNotice = originProducer?.producerKind === 'server-automation'
+        && originProducer.producerId === 'telegram-inbound-status' && inboundStatusMessageId
+        ? { origin: 'automated' as const, category: 'telegram-inbound-status' as const,
+          sourceContext: 'telegram-inbound-status', inboundMessageId: inboundStatusMessageId }
+        : originProducer?.producerKind === 'server-automation' && originProducer.producerId === 'presence-proxy'
         && typeof metadata?.inboundMessageId === 'string'
         ? { origin: 'automated' as const, category: 'presence-standby' as const,
           sourceContext: 'presence-proxy', inboundMessageId: metadata.inboundMessageId }
@@ -24653,11 +24666,11 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
             sourceContext: PAIRING_OUTCOME_PRODUCER, inboundMessageId: metadata.inboundMessageId }
           : undefined;
       const sendOptions = {
-        envelope: conversationNotice ?? (originProducer?.producerKind !== 'server-automation' && !(originProducer?.sessionId && ctx.state.getSession(originProducer.sessionId)?.jobSlug) && !isProxy && !isSystemTemplate && !notificationJobSession && !metadataJobSlug && senderClass !== 'script'
+        envelope: conversationNotice ?? (originProducer?.producerKind !== 'server-automation' && !(originProducer?.sessionId && ctx.state.getSession(originProducer.sessionId)?.jobSlug) && !isProxy && !isSystemTemplate && !isInboundStatus && !notificationJobSession && !metadataJobSlug && senderClass !== 'script'
           && (messageKind === undefined || messageKind === 'reply')
           ? verifiedReplyEnvelope('telegram-reply-route')
           : { origin: 'automated' as const, category: categoryForProducer(originProducer?.producerId, metadataJobSlug || (notificationJobSession ? 'topic-job' : undefined)), sourceContext: metadataJobSlug || originProducer?.producerId || 'reply-route-automation' }),
-        skipStallClear: isProxy,
+        skipStallClear: isProxy || isInboundStatus,
         provenance,
         // Relay-hop forwarding (§2.5): when this standby relays through the
         // lease holder, the kind metadata must survive the hop so the
@@ -24708,7 +24721,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       if (!originOwnsContent) outboundContentDedup.record(topicId, text);
       // Clear injection tracker — but NOT for proxy messages (PresenceProxy)
       // Proxy messages should not reset stall detection timers
-      if (!isProxy) {
+      if (!isProxy && !isInboundStatus) {
         ctx.sessionManager.clearInjectionTracker(topicId);
       }
       let destinationStoreConfirmed = false;
@@ -24727,7 +24740,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       // mark that signal acted — the precision numerator that gates rung-5
       // mid-task injection. Proxy/system templates aren't the agent reasoning, so
       // they can't "use" a nudge and are excluded. Best-effort (never throws).
-      if (!isProxy && !isSystemTemplate) {
+      if (!isProxy && !isSystemTemplate && !isInboundStatus) {
         const credited = creditUsherOnOutbound(ctx.usherSignalStore, topicId, text);
         if (credited.length) {
           console.log(`[Usher] ${credited.length} signal(s) marked acted (use) on ${topicRef(topicId)}`);
@@ -24738,7 +24751,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       // is processing as answered, so a provider redelivery or handoff-window
       // replay of that same inbound is dropped by the gate above. Skipped for
       // proxy/system sends (they aren't replies to a user inbound). FAIL-OPEN.
-      if (!isProxy && ctx.messageLedger && ctx.currentInboundByTopic) {
+      if (!isProxy && !isInboundStatus && ctx.messageLedger && ctx.currentInboundByTopic) {
         try {
           const dedupeKey = ctx.currentInboundByTopic.get(String(topicId));
           if (dedupeKey) {
@@ -24800,7 +24813,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       // belongs to this topic, so its pairing notices come back here, and the owner is offered
       // "It's one of my agents" (§11.6). After the send, never blocking or changing it.
       if (pairingInviteTelegram && PairingInviteTelegram.carriesInvite(text)) void pairingInviteTelegram.noteOutboundInvite(text, topicId);
-      if (!isProxy && !isSystemTemplate) noteDeliveredFirstResult('telegram', sendResult?.messageId);
+      if (!isProxy && !isSystemTemplate && !isInboundStatus) noteDeliveredFirstResult('telegram', sendResult?.messageId);
       // waiting-on-you-links §2: the link to the message just sent, so a later reminder can carry it.
       const messageLink = askTelegramLink(topicId, sendResult?.messageId);
       // S11 §5: the server stamps purposeReplyOf on the stored record of this outgoing reply (metadata only; after the send).
