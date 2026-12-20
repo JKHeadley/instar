@@ -409,6 +409,12 @@ export const PEER_LIMITS = Object.freeze({
    * red main cannot wait out the run bound for a peer that went away.
    */
   mainSilentMs: 5 * 60_000,
+  /**
+   * An accepted ordinary PR, in confirmed travel fallback, whose peer has failed every result poll
+   * for this long without a break is taken back: retired, cancelled there and run here, instead of
+   * waiting out maxRunMs for a peer that went away (an M5 outage otherwise held one change up to an hour).
+   */
+  ordinarySilentMs: 10 * 60_000,
   /** Consecutive `main` requests a peer could not confirm before it is offered none, and for how long. */
   mainUnconfirmedLimit: 3,
   mainUnconfirmedPauseMs: 30 * 60_000,

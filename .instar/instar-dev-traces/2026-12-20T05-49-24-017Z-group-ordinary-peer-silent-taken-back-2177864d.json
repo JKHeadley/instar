@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "slug": "group-ordinary-peer-silent-taken-back",
+  "sessionId": "82b357d4-e6f6-4749-b290-3a5168baa73f",
+  "timestamp": "2026-12-20T05:49:24.017Z",
+  "artifactPath": "upgrades/side-effects/group-ordinary-peer-silent-taken-back.md",
+  "artifactSha256": "917c62dff3acc24f440aebb3b50f1f6bd116d3b85ce6fd05ce7c89ead009a2c3",
+  "specPath": "docs/specs/local-verify-ordinary-peer-silent-takeback.md",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/peer.ts",
+    "tests/unit/localVerify/peerWorksThroughRestart.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "The change lets the coordinator retire an accepted remote attempt, cancel it and take the work back under new timing and lease conditions, which changes who may execute a PR; Ladder Operations kept the declared Tier 2, and the converged design is docs/specs/local-verify-ordinary-peer-silent-takeback.md.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
