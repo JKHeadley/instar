@@ -15,6 +15,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { ContextBudgetSentinel } from '../../src/monitoring/ContextBudgetSentinel.js';
 import { productionAdapterSuite } from '../../src/monitoring/contextBudgetSentinelBoot.js';
 import { buildFoldCoordinator } from '../../src/monitoring/foldCoordinatorBoot.js';
@@ -23,9 +25,11 @@ import { InMemorySelfHealEpisodeStore } from '../../src/core/SelfHealGate.js';
 import type { AdmissionToken } from '../../src/monitoring/selfaction/types.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { configureClaudeChildAuth } from '../../src/core/claudeChildAuth.js';
+import { waitDeadlineMs } from '../helpers/loadScale.js';
 
 const OP = 'tests/e2e/adapter-suite-lifecycle.test.ts';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const TEST_MS = 180_000;
 
 describe('adapter verification suite — production trigger, real child process', () => {
   const dirs: string[] = [];
@@ -37,13 +41,18 @@ describe('adapter verification suite — production trigger, real child process'
     process.env.FAKE_CLAUDE_HOME = fakeHome;
     // A key-configured agent: every engine call of the suite must carry the configured key.
     configureClaudeChildAuth(() => 'sk-ant-oat-e2e-configured');
+    const fakeClaude = path.join(ROOT, 'tests/fixtures/fake-claude-headless.mjs');
+    // The first launch of a freshly written program is the slow one. Production stops its probe after 10 s and then
+    // keeps "no version" for an hour, so that first launch happens here, not inside the probe.
+    await promisify(execFile)(fakeClaude, ['--version'], { timeout: waitDeadlineMs(20_000, TEST_MS) });
     const suite = productionAdapterSuite({
-      stateDir, machine: 'm_e2e', claudePath: path.join(ROOT, 'tests/fixtures/fake-claude-headless.mjs'),
+      stateDir, machine: 'm_e2e', claudePath: fakeClaude,
       cli: [path.join(ROOT, 'node_modules/.bin/vite-node'), path.join(ROOT, 'src/monitoring/adapterSuiteCli.ts'), '--'],
     });
-    // The real `--version` probe against the binary, asynchronous: null until it answers.
+    // The real `--version` probe against the binary, asynchronous: null until it answers, for at most 10 s.
     expect(suite.currentVersion()).toBeNull();
-    for (let i = 0; i < 100 && suite.currentVersion() === null; i++) await new Promise((r) => setTimeout(r, 50));
+    const probeBy = Date.now() + waitDeadlineMs(5_000, TEST_MS);
+    while (suite.currentVersion() === null && Date.now() < probeBy) await new Promise((r) => setTimeout(r, 50));
     expect(suite.currentVersion()).toBe('2.1.322');
     const built = buildFoldCoordinator({ stateDir, runningTopicSessions: () => [], poolPlacementLive: () => false, inboundQueueLive: () => true, topicRowsPresent: () => false, layerKindPresent: () => true });
     let runs = 0;
@@ -74,7 +83,7 @@ describe('adapter verification suite — production trigger, real child process'
     expect(new Set(seen)).toEqual(new Set(['sk-ant-oat-e2e-configured']));
     await sentinel.tick();
     expect(runs).toBe(1); // recorded: not re-run for this version
-  }, 180_000);
+  }, TEST_MS);
 
   it('WIRED: server.ts gates the suite behind its own switch and passes the configured Claude binary', () => {
     const src = fs.readFileSync(path.join(ROOT, 'src/commands/server.ts'), 'utf-8');
