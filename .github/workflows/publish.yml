@@ -57,8 +57,11 @@ jobs:
       (github.event_name == 'workflow_dispatch' && github.repository == 'JKHeadley/instar' && github.ref == 'refs/heads/main' && github.ref_protected)
     permissions:
       contents: read
+      # Read-only: 'Pin the release source' lists this workflow's push runs.
+      actions: read
     outputs:
       source_sha: ${{ steps.source.outputs.sha }}
+      superseded: ${{ steps.source.outputs.superseded }}
       native-artifact: ${{ steps.source.outputs.native-artifact }}
     steps:
       - uses: actions/checkout@v4
@@ -85,8 +88,37 @@ jobs:
           [[ "$(node -p 'require("./package.json").version')" == "$stable_base" ]]
       - name: Pin the release source
         id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          head="$(git rev-parse HEAD)"
+          echo "sha=$head" >> "$GITHUB_OUTPUT"
+          # A push run checks out moving main, and runs queue one at a time, so main can
+          # already hold a LATER landing. Building it here would publish that landing's code
+          # under this run. This run publishes nothing ONLY when GitHub shows, at this
+          # moment, an UNFINISHED push run of this workflow (no conclusion yet; queued,
+          # waiting, pending, requested or in progress) for a later commit on main that
+          # lacks '[skip ci]'. It waits behind this run in the 'publish' group and is the one
+          # that publishes both landings. A finished run is never relied on: it may have
+          # failed, or skipped its own publish. A count of later commits is not enough
+          # either: a multi-commit push whose head carries '[skip ci]' starts no run.
+          # Only release commits in between, or none, changes nothing from before.
+          superseded=false
+          if [[ "$GITHUB_EVENT_NAME" == push && "$head" != "$GITHUB_SHA" ]]; then
+            later="$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...$head" \
+              --jq 'if .status == "ahead" then [.commits[] | select(.commit.message | contains("[skip ci]") | not) | .sha] | join(" ") else "" end')"
+            if [[ -n "$later" ]]; then
+              runs="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/publish.yml/runs?event=push&branch=main&per_page=50" \
+                --jq '[.workflow_runs[] | select(.conclusion == null and (.status == "queued" or .status == "waiting" or .status == "pending" or .status == "requested" or .status == "in_progress")) | .head_sha] | join(" ")')"
+              for sha in $later; do
+                if [[ "$sha" =~ ^[0-9a-f]{40}$ && " $runs " == *" $sha "* ]]; then
+                  superseded=true
+                fi
+              done
+            fi
+          fi
+          echo "superseded=$superseded" >> "$GITHUB_OUTPUT"
+          echo "release-source: landing=$GITHUB_SHA checkout=$head superseded=$superseded"
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             echo "native-artifact=instar-desktop-host-candidate-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
           else
@@ -137,8 +169,9 @@ jobs:
     name: Bump & Publish
     runs-on: ubuntu-latest
     needs: build-desktop-host
-    # Skip version-bump commits to prevent infinite loop
-    if: "github.event_name == 'push' && !contains(github.event.head_commit.message, '[skip ci]')"
+    # Skip version-bump commits to prevent infinite loop, and a run whose landing a later
+    # landing has already superseded on main (that later push run publishes both).
+    if: "github.event_name == 'push' && !contains(github.event.head_commit.message, '[skip ci]') && needs.build-desktop-host.outputs.superseded != 'true'"
     permissions:
       contents: write
       id-token: write
