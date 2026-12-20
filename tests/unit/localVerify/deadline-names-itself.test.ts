@@ -25,6 +25,7 @@ describe('a synchronous child call ended by its own timeout', () => {
 describe('the preflight cleanup reason', () => {
   it('names a timed-out group read, and keeps the old text for a group that did not exit', () => {
     expect(groupNotQuiescentReason({ groupReadDeadlineKilled: true })).toBe('process group unknown: its last ps read was ended by its own timeout');
+    expect(groupNotQuiescentReason({ groupReadUnknown: true })).toContain('no conclusive final read');
     expect(groupNotQuiescentReason({})).toBe('process group did not exit');
   });
 });

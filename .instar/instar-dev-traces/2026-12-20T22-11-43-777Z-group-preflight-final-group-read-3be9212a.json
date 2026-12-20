@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "group-preflight-final-group-read",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-20T22:11:43.777Z",
+  "artifactPath": "upgrades/side-effects/group-preflight-final-group-read.md",
+  "artifactSha256": "563b74db3ae20716a03593a915c47d4a94abc2b9ed4c0b246ace24168cbf8aa6",
+  "coveredFiles": [
+    "src/localVerify/orchestrator.ts",
+    "src/localVerify/orchestratorSeams.ts",
+    "src/localVerify/runFocusedPreflight.ts",
+    "tests/integration/localVerify/realExecPreflight.test.ts",
+    "tests/unit/localVerify/deadline-names-itself.test.ts",
+    "tests/unit/localVerify/realExecGroupReadDeadline.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One bounded observation correction in isolated cleanup with no change to the required evidence, scheduling or authority. Revert one commit to restore the prior behavior.",
+  "eli16Path": "upgrades/side-effects/preflight-final-group-read.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-preflight-final-group-read.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f5e0a75b4ef5425a30fd08ba085723b157937fbc9edbc1b9c8298bd9fcdc03fe",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-20T22:11:44.128Z"
+  }
+}

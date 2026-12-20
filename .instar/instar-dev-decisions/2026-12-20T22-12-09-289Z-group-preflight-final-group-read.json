@@ -1,0 +1,95 @@
+{
+  "ts": "2026-12-20T22:12:09.289Z",
+  "slug": "group-preflight-final-group-read",
+  "headCommit": "5cc8915f69b40db1c0eed9655aa43bbc6675910f",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 52,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/orchestrator.ts",
+      "src/localVerify/orchestratorSeams.ts",
+      "src/localVerify/runFocusedPreflight.ts"
+    ],
+    "addedLines": 40,
+    "deletedLines": 12
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f5e0a75b4ef5425a30fd08ba085723b157937fbc9edbc1b9c8298bd9fcdc03fe",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One bounded observation correction in isolated cleanup with no change to the required evidence, scheduling or authority. Revert one commit to restore the prior behavior.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-20T22-11-43-777Z-group-preflight-final-group-read-3be9212a.json",
+      "hash": "51eeca3dd539cad924b998b2eed8c26682206755",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-preflight-final-group-read.md",
+      "hash": "74894cc87f72b674c810439236d5d37cf90676a6",
+      "stagedHash": "74894cc87f72b674c810439236d5d37cf90676a6"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 40
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 55
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 112
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/orchestrator.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "e7c07d1aec9cd51743505e425c100e6267b6f1d2",
+        "stagedBlob": "c8bc8e4a2bdbc01b936647a6ac5ec596cd6475b4"
+      },
+      {
+        "path": "src/localVerify/orchestratorSeams.ts",
+        "added": 33,
+        "deleted": 7,
+        "baseBlob": "bae13c739020dcd54ed94db1474cf540c90b521e",
+        "stagedBlob": "19db60c5de7601e3d1c267946c33d6855964d66e"
+      },
+      {
+        "path": "src/localVerify/runFocusedPreflight.ts",
+        "added": 5,
+        "deleted": 5,
+        "baseBlob": "8343c67b9b6eac8d97990fa9cff2aea65e381aa3",
+        "stagedBlob": "99feba8ba25a3c97e1eed2b76b4bf9e1569f6acc"
+      }
+    ]
+  }
+}

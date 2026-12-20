@@ -187,6 +187,23 @@ export function killedByOwnTimeout(err: unknown): boolean {
   return (err as { code?: unknown } | null)?.code === 'ETIMEDOUT';
 }
 
+/** One final observation budget. Never recheck a worker we have actually seen. */
+export function confirmGroupEmpty(
+  read: (timeoutMs: number) => number[] | null,
+  now = () => performance.now(),
+): 'empty' | 'live' | 'unknown' {
+  const deadline = now() + GROUP_READ_PS_TIMEOUT_MS;
+  let members = read(GROUP_READ_PS_TIMEOUT_MS);
+  if (members === null) {
+    const remaining = Math.floor(deadline - now());
+    if (remaining < 1) return 'unknown'; // zero disables the subprocess timeout
+    members = read(remaining);
+  }
+  if (members === null) return 'unknown';
+  if (members.length > 0) return 'live';
+  return now() < deadline ? 'empty' : 'unknown';
+}
+
 export function realExec(
   command: string,
   args: string[],
@@ -218,15 +235,22 @@ export function realExec(
     // `ps` or a non-leader caller is unknown, never permission to start full lanes.
     // The last group read was ended by its own ps timeout: an unknown group, not a live one.
     let groupReadDeadlineKilled = false;
-    const groupMembers = (): number[] | null => {
+    let groupReadUnknown = false;
+    const groupMembers = (timeout = GROUP_READ_PS_TIMEOUT_MS, purpose: 'cleanup' | 'confirm' = 'cleanup'): number[] | null => {
       if (!opts.isolatedGroup) return [];
       groupReadDeadlineKilled = false;
       try {
-        const output = execFileSync('ps', ['-A', '-o', 'pid=,ppid=,pgid=,comm='], { encoding: 'utf-8', timeout: GROUP_READ_PS_TIMEOUT_MS });
-        const rows = output.split('\n').map((line) => line.trim().match(/^(\d+)\s+(\d+)\s+(\d+)\s+(.+)$/)).filter((m): m is RegExpMatchArray => !!m);
-        if (!rows.some((m) => Number(m[1]) === process.pid && Number(m[3]) === process.pid)) return null;
-        return rows.filter((m) => Number(m[3]) === process.pid && Number(m[1]) !== process.pid
+        const output = execFileSync('ps', ['-A', '-o', 'pid=,ppid=,pgid=,comm='], { encoding: 'utf-8', timeout });
+        const lines = output.split('\n').filter((line) => line.trim());
+        const rows = lines.map((line) => line.trim().match(/^(\d+)\s+(\d+)\s+(\d+)\s+(.+)$/)).filter((m): m is RegExpMatchArray => !!m);
+        const leader = rows.some((m) => Number(m[1]) === process.pid && Number(m[3]) === process.pid);
+        const members = rows.filter((m) => Number(m[3]) === process.pid && Number(m[1]) !== process.pid
           && !(Number(m[2]) === process.pid && path.basename(m[4]) === 'ps')).map((m) => Number(m[1]));
+        // Preserve cleanup's original leader requirement and signal targets.
+        if (purpose === 'cleanup') return leader ? members : null;
+        // A partial listing can disprove emptiness, but can never prove it.
+        if (members.length > 0) return members;
+        return leader && rows.length === lines.length ? [] : null;
       } catch (err) { groupReadDeadlineKilled = killedByOwnTimeout(err); return null; }
     };
     const groupAlive = () => { const members = groupMembers(); return members === null || members.length > 0; };
@@ -296,7 +320,7 @@ export function realExec(
       const unitOutput = unitStdout && unitStderr && (status !== 0 || signal)
         ? { stdout: unitStdout.snapshot(), stderr: unitStderr.snapshot() }
         : undefined;
-      resolve({ status, signal, stdout, stderr, deadlineKilled, ...(unitOutput ? { unitOutput } : {}), ...(aborted ? { aborted: true } : {}), pid: child.pid ?? null, ...(opts.isolatedGroup ? { quiescent } : {}), ...(opts.isolatedGroup && !quiescent && groupReadDeadlineKilled ? { groupReadDeadlineKilled: true as const } : {}) });
+      resolve({ status, signal, stdout, stderr, deadlineKilled, ...(unitOutput ? { unitOutput } : {}), ...(aborted ? { aborted: true } : {}), pid: child.pid ?? null, ...(opts.isolatedGroup ? { quiescent } : {}), ...(groupReadUnknown ? { groupReadUnknown: true as const } : {}), ...(opts.isolatedGroup && !quiescent && groupReadDeadlineKilled ? { groupReadDeadlineKilled: true as const } : {}) });
     };
     child.on('close', (status, signal) => {
       if (!opts.isolatedGroup) { done(status ?? null, signal ?? null); return; }
@@ -311,7 +335,9 @@ export function realExec(
         if (groupAlive()) signalGroup('SIGKILL');
         const killUntil = Date.now() + CLOSE_AFTER_EXIT_MS;
         while (groupAlive() && Date.now() < killUntil) await new Promise((r) => setTimeout(r, 100));
-        quiescent = !groupAlive();
+        const finalGroup = confirmGroupEmpty((timeout) => groupMembers(timeout, 'confirm'));
+        groupReadUnknown = finalGroup === 'unknown';
+        quiescent = finalGroup === 'empty';
         done(status ?? null, signal ?? null);
       })();
     });
