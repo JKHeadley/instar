@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "group-backup-request-waits-for-the-backup",
+  "sessionId": "82b357d4-e6f6-4749-b290-3a5168baa73f",
+  "timestamp": "2026-12-20T14:06:59.778Z",
+  "artifactPath": "upgrades/side-effects/group-backup-request-waits-for-the-backup.md",
+  "artifactSha256": "072b510a5b8834afb5eb1f1ac9bb59246647282b7a35cf4ea08c70a526c5c607",
+  "coveredFiles": [
+    "src/server/middleware.ts",
+    "tests/unit/AgentServer-outbound-timeout.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One entry in the existing table of request limits and one test case; the backup itself and every other limit are unchanged; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/backup-request-waits-for-the-backup.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-backup-request-waits-for-the-backup.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "35bc3a85cbbc81dcdadde62c583489796f9d4318f097ed6ff8fe61991847414d",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-20T14:06:59.981Z"
+  }
+}

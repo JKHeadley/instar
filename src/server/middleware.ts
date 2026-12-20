@@ -933,6 +933,15 @@ const EXACT_APP_ATTACHMENT_CONTENT = new RegExp(`^/mobile/chat/app/${APP_CONVERS
 export const UPDATE_APPLY_TIMEOUT_MS = 15 * 60_000;
 
 /**
+ * POST /backups answers when the whole copy is done. On the Mac Studio six backups took
+ * 24 to 104 s (2026-12-20), five of them longer than the 30 s default, after which the server
+ * answers 408 while the copy goes on. The copy itself has no limit on purpose (see
+ * backupSnapshotJob.ts); this is only the server's limit for the answer, and a longer
+ * configured default wins.
+ */
+export const BACKUP_ROUTE_TIMEOUT_MS = 15 * 60_000;
+
+/**
  * The production per-path request-timeout overrides. Exported as the single
  * source of truth so wiring-integrity tests assert against the SAME map the
  * server actually wires — never a hand-rolled copy that could pass while the
@@ -976,6 +985,7 @@ export function buildRequestTimeoutOverrides(opts?: {
     '/updates/apply-exact': UPDATE_APPLY_TIMEOUT_MS,
     '/updates/apply-development': UPDATE_APPLY_TIMEOUT_MS,
     '/topic/import': TOPIC_IMPORT_TIMEOUT_MS,
+    '/backups': Math.max(BACKUP_ROUTE_TIMEOUT_MS, opts?.defaultTimeoutMs ?? 30_000),
     '/corrections/analyze': CORRECTIONS_ANALYZE_TIMEOUT_MS,
     '/cutover-readiness/parity-pass': parityBudgetMs,
     // The import dry-run does the same full live source fetch as a parity pass
