@@ -5,12 +5,14 @@ import { OriginStore, OriginStoreUnavailableError } from '../../../src/messaging
 import type { OriginStoreOptions } from '../../../src/messaging/telegram-origin/StoreTypes.js';
 import { DegradationReporter } from '../../../src/monitoring/DegradationReporter.js';
 import { admission, compileStallableOriginWorker, temporaryState } from '../../helpers/telegramOriginStore.js';
+import { useRealCommitSync } from '../../helpers/realCommitSync.js';
 
 // 2026-09-26: one slow boot-time request tripped the 2s timeout, fail() latched
 // the store dead for the life of the process, and every Telegram send held until
 // a manual restart. These tests pin the replacement: bounded self-recovery.
 let worker: URL;
 const stores: OriginStore[] = [];
+useRealCommitSync();
 beforeAll(async () => { worker = await compileStallableOriginWorker(); });
 afterEach(async () => {
   await Promise.all(stores.splice(0).map(store => store.close()));

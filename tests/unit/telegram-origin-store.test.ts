@@ -1,5 +1,5 @@
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
-import { beforeAll, afterEach, describe, expect, it } from 'vitest';
+import { beforeAll, afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import Database from 'better-sqlite3';
 import { OriginStore, OriginStoreUnavailableError } from '../../src/messaging/telegram-origin/OriginStore.js';
@@ -10,6 +10,9 @@ let workerUrl: URL;
 const stores: OriginStore[] = [];
 const stateDirs: string[] = [];
 beforeAll(async () => { workerUrl = await compileOriginWorker(); }, 30_000);
+// Two tests below assert the production sync setting; tests/setup/light-sync.cjs lightens it for the others.
+// Registered before the closing hook, so it runs after it.
+afterEach(() => { vi.unstubAllEnvs(); });
 afterEach(async () => { await Promise.all(stores.splice(0).map(store => store.close())); for (const state of stateDirs.splice(0)) SafeFsExecutor.safeRmSync(state, { recursive: true, force: true, operation: 'test:origin-store:cleanup' }); });
 async function open(options: Partial<Parameters<typeof OriginStore.open>[0]> = {}) {
   const stateDir = options.stateDir ?? temporaryState(); if (!stateDirs.includes(stateDir)) stateDirs.push(stateDir);
@@ -78,6 +81,7 @@ describe('Telegram origin worker/outbox', () => {
   it('opens a file worker when the parent uses stdin-only module flags', async () => {
     const previous = process.execArgv;
     process.execArgv = ['--input-type=module'];
+    vi.stubEnv('INSTAR_TEST_FULL_SYNC', '1');
     try {
       const { store } = await open();
       expect((await store.diagnostics()).synchronous).toBe(2);
@@ -85,6 +89,7 @@ describe('Telegram origin worker/outbox', () => {
   });
 
   it('opens the canonical queue with WAL/FULL and preserves immutable IDs', async () => {
+    vi.stubEnv('INSTAR_TEST_FULL_SYNC', '1');
     const { store, stateDir } = await open(); const input = admission('immutable');
     expect(await store.diagnostics()).toEqual({ path: resolvePendingRelayPath(stateDir, 'echo'), synchronous: 2, journalMode: 'wal', archiveReads: { filesVerified: 0, bytesHashed: 0 } });
     expect((await store.admit(input)).inserted).toBe(true);

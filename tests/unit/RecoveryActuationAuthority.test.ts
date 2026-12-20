@@ -5,6 +5,7 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 import { RecoveryActuationAuthority, type RecoveryAuthoritySnapshot } from '../../src/core/RecoveryActuationAuthority.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { useRealCommitSync } from '../helpers/realCommitSync.js';
 
 const safe: RecoveryAuthoritySnapshot = {
   operatorStopEpoch: 1, observedOperatorStopEpoch: 1,
@@ -15,6 +16,7 @@ const safe: RecoveryAuthoritySnapshot = {
 };
 
 describe('RecoveryActuationAuthority', () => {
+  useRealCommitSync();
   it.each([
     [{ operatorStopEpoch: 2 }, 'operator-stopped'],
     [{ ownerEpoch: 8 }, 'owner-changed'],

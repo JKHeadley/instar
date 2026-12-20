@@ -2,6 +2,7 @@
 
 import { afterAll, afterEach, expect } from 'vitest';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -200,6 +201,9 @@ const INSTAR_ENV_ALLOWLIST = new Set([
   // Opt-out for the outbound-fetch guard below, for a deliberate live test. It chooses
   // which hosts a test may reach, never what the code under test does.
   'INSTAR_TEST_ALLOW_NETWORK',
+  // Turns tests/setup/light-sync.cjs (below) off for a whole run: test databases then sync on
+  // every commit, as in production. Product code never reads it.
+  'INSTAR_TEST_FULL_SYNC',
 ]);
 for (const key of Object.keys(process.env)) {
   if (key.startsWith('INSTAR_') && !INSTAR_ENV_ALLOWLIST.has(key)) {
@@ -238,6 +242,10 @@ const assertNoGraphVerdictMemoDivergence = (where: string) => {
 afterEach(() => assertNoGraphVerdictMemoDivergence('in this test'));
 // Async graph work still running after the last test of a file is checked once more here.
 afterAll(() => assertNoGraphVerdictMemoDivergence('after the last test of this file'));
+
+// Test databases skip the disk sync on every commit (the reason, the limits and the way to the
+// real setting are in the file). Guard: tests/unit/test-setup-light-sync.test.ts.
+createRequire(import.meta.url)('./setup/light-sync.cjs');
 
 // Bind every test's ephemeral server to loopback only.
 //
