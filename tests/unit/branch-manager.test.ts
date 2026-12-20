@@ -49,6 +49,11 @@ function commitFile(
   git(tmpDir, 'commit', '-m', message);
 }
 
+/** The branch records exactly as they are stored on disk. */
+function storedBranches(stateDir: string): TaskBranch[] {
+  return JSON.parse(fs.readFileSync(path.join(stateDir, 'state', 'branches', 'branches.json'), 'utf-8')).branches;
+}
+
 // ── Test Suite ──────────────────────────────────────────────────────────
 
 describe('BranchManager', () => {
@@ -130,6 +135,21 @@ describe('BranchManager', () => {
     it('returns true when both exceed thresholds', () => {
       const mgr = makeManager(tmpDir, stateDir);
       expect(mgr.shouldBranch({ fileCount: 5, lineCount: 50 })).toBe(true);
+    });
+
+    it('one count at or over its threshold is enough when the other is given and below', () => {
+      const mgr = makeManager(tmpDir, stateDir);
+      expect(mgr.shouldBranch({ fileCount: 2, lineCount: 0 })).toBe(true);
+      expect(mgr.shouldBranch({ fileCount: 3, lineCount: 5 })).toBe(true);
+      expect(mgr.shouldBranch({ fileCount: 0, lineCount: 10 })).toBe(true);
+      expect(mgr.shouldBranch({ fileCount: 1, lineCount: 15 })).toBe(true);
+    });
+
+    it('uses both custom thresholds together', () => {
+      const mgr = makeManager(tmpDir, stateDir, { fileCountThreshold: 5, lineCountThreshold: 50 });
+      expect(mgr.shouldBranch({ fileCount: 3, lineCount: 20 })).toBe(false);
+      expect(mgr.shouldBranch({ fileCount: 5 })).toBe(true);
+      expect(mgr.shouldBranch({ lineCount: 50 })).toBe(true);
     });
 
     it('returns false when only fileCount provided and below threshold', () => {
@@ -232,6 +252,16 @@ describe('BranchManager', () => {
       expect(branches).toHaveLength(1);
       expect(branches[0].name).toBe('task/test-machine/add-oauth2');
       expect(branches[0].task).toBe('Add OAuth2');
+
+      // The stored record's field names: a later version has to be able to read them.
+      const stored = storedBranches(stateDir);
+      expect(stored).toHaveLength(1);
+      expect(stored[0]).toMatchObject({
+        name: 'task/test-machine/add-oauth2', machineId: 'test-machine', sessionId: 'AUT-100', task: 'Add OAuth2', status: 'active',
+      });
+      expect(Object.keys(stored[0])).toEqual(expect.arrayContaining([
+        'name', 'machineId', 'sessionId', 'task', 'createdAt', 'updatedAt', 'status', 'baseBranch', 'baseCommit', 'commitCount',
+      ]));
     });
 
     it('baseCommit matches HEAD at creation time', () => {
@@ -283,6 +313,10 @@ describe('BranchManager', () => {
         'task/test-machine/task-1',
         'task/test-machine/task-2',
       ]);
+
+      git(tmpDir, 'checkout', 'main');
+      mgr.createBranch({ sessionId: 'AUT-102', task: 'Task 3', slug: 'task-3' });
+      expect(storedBranches(stateDir).map(b => b.task)).toEqual(['Task 1', 'Task 2', 'Task 3']);
     });
   });
 
@@ -377,6 +411,7 @@ describe('BranchManager', () => {
       // Make a commit on the task branch
       commitFile(tmpDir, 'feature.ts', 'export const x = 1;', 'add feature');
 
+      const mainCommitsBefore = Number(git(tmpDir, 'rev-list', '--count', 'main'));
       const result = mgr.completeBranch(branch.name);
 
       expect(result.success).toBe(true);
@@ -385,6 +420,8 @@ describe('BranchManager', () => {
       // Should now be on main
       const currentBranch = git(tmpDir, 'rev-parse', '--abbrev-ref', 'HEAD');
       expect(currentBranch).toBe('main');
+      expect(Number(git(tmpDir, 'rev-list', '--count', 'main'))).toBeGreaterThan(mainCommitsBefore);
+      expect(fs.existsSync(path.join(tmpDir, 'feature.ts'))).toBe(true);
     });
 
     it('returns success with merge commit hash', () => {
@@ -439,6 +476,7 @@ describe('BranchManager', () => {
       const completed = all.find(b => b.name === branch.name);
       expect(completed).toBeDefined();
       expect(completed!.status).toBe('merged');
+      expect(storedBranches(stateDir).find(b => b.name === branch.name)?.status).toBe('merged');
     });
 
     it('detects conflicts when both branches modified same file', () => {
@@ -468,6 +506,9 @@ describe('BranchManager', () => {
       expect(result.success).toBe(false);
       // Either conflicts array has entries or there's an error message
       expect(result.conflicts.length > 0 || result.error !== undefined).toBe(true);
+      // The branch is kept for the person who resolves the conflict, and is not stuck in "merging".
+      expect(git(tmpDir, 'branch', '--list')).toContain(branch.name);
+      expect(storedBranches(stateDir).find(b => b.name === branch.name)?.status).toBe('active');
     });
 
     it('returns error for nonexistent branch state', () => {
@@ -495,6 +536,8 @@ describe('BranchManager', () => {
 
       // The file should exist on main after merge
       expect(fs.existsSync(path.join(tmpDir, 'uncommitted.ts'))).toBe(true);
+      expect(fs.readFileSync(path.join(tmpDir, 'uncommitted.ts'), 'utf-8')).toBe('export const y = 2;');
+      expect(mgr.getCurrentBranch()).toBe('main');
     });
 
     it('uses custom commit message when provided', () => {
@@ -544,11 +587,13 @@ describe('BranchManager', () => {
         task: 'Abandoned work',
         slug: 'abandon-delete',
       });
+      commitFile(tmpDir, 'experiment.ts', 'export const experiment = true;\n', 'abandoned change');
 
       mgr.abandonBranch(branch.name);
 
       const branches = git(tmpDir, 'branch', '--list');
       expect(branches).not.toContain('task/test-machine/abandon-delete');
+      expect(fs.existsSync(path.join(tmpDir, 'experiment.ts'))).toBe(false);
     });
 
     it('updates state to abandoned', () => {
@@ -565,6 +610,7 @@ describe('BranchManager', () => {
       const abandoned = all.find(b => b.name === branch.name);
       expect(abandoned).toBeDefined();
       expect(abandoned!.status).toBe('abandoned');
+      expect(storedBranches(stateDir).find(b => b.name === branch.name)?.status).toBe('abandoned');
     });
 
     it('returns true on successful abandonment', () => {
@@ -669,6 +715,7 @@ describe('BranchManager', () => {
       expect(staleWarnings).toHaveLength(1);
       expect(staleWarnings[0].branch.name).toBe(branch.name);
       expect(staleWarnings[0].message).toContain('no activity');
+      expect(staleWarnings[0].ageMs).toBeGreaterThan(2 * 60 * 60 * 1000);
     });
 
     it('returns empty array for healthy branches', () => {
@@ -702,6 +749,11 @@ describe('BranchManager', () => {
       expect(orphanWarnings).toHaveLength(1);
       expect(orphanWarnings[0].branch.name).toBe('task/orphan-machine/leftover');
       expect(orphanWarnings[0].message).toContain('orphaned');
+
+      // One of this machine's own branches is reported in the same way.
+      git(tmpDir, 'branch', 'task/test-machine/orphaned-work');
+      const names = mgr.checkBranchHealth().filter(w => w.type === 'orphaned').map(w => w.branch.name);
+      expect(names.sort()).toEqual(['task/orphan-machine/leftover', 'task/test-machine/orphaned-work']);
     });
 
     it('does not report active branches as orphaned', () => {
@@ -808,6 +860,13 @@ describe('BranchManager', () => {
 
       const activeBranches = mgr.getActiveBranches();
       expect(activeBranches).toHaveLength(0);
+
+      const done = mgr.createBranch({ sessionId: 'AUT-101', task: 'Will be merged', slug: 'will-merge' });
+      commitFile(tmpDir, 'complete.ts', 'done\n', 'feat: complete');
+      expect(mgr.completeBranch(done.name).success).toBe(true);
+      mgr.createBranch({ sessionId: 'AUT-102', task: 'Still active', slug: 'still-active' });
+      expect(mgr.getActiveBranches()).toHaveLength(1);
+      expect(mgr.getActiveBranches()[0]).toMatchObject({ task: 'Still active', status: 'active' });
     });
 
     it('getActiveBranches filters by machineId', () => {
@@ -907,6 +966,10 @@ describe('BranchManager', () => {
       });
 
       expect(mgr.isOnTaskBranch()).toBe(true);
+
+      git(tmpDir, 'checkout', 'main');
+      expect(mgr.isOnTaskBranch()).toBe(false);
+      expect(mgr.getCurrentBranch()).toBe('main');
     });
 
     it('isOnTaskBranch returns false when on main', () => {
@@ -1128,6 +1191,68 @@ describe('BranchManager', () => {
       // Both files should exist on main
       expect(fs.existsSync(path.join(tmpDir, 'file1.ts'))).toBe(true);
       expect(fs.existsSync(path.join(tmpDir, 'file2.ts'))).toBe(true);
+    });
+
+    it('two branches open at once: completing one leaves the other intact', () => {
+      // Agent state stays out of git, as in a real agent home, so it cannot block the checkouts below.
+      commitFile(tmpDir, '.gitignore', '.instar/\n', 'ignore agent state');
+      const mgr = makeManager(tmpDir, stateDir);
+
+      const branchA = mgr.createBranch({ sessionId: 'AUT-400', task: 'Feature A', slug: 'feature-a' });
+      commitFile(tmpDir, 'feature-a.ts', 'export const featureA = true;\n', 'feat: add feature A');
+      git(tmpDir, 'checkout', 'main');
+      const branchB = mgr.createBranch({ sessionId: 'AUT-401', task: 'Feature B', slug: 'feature-b' });
+      commitFile(tmpDir, 'feature-b.ts', 'export const featureB = true;\n', 'feat: add feature B');
+
+      git(tmpDir, 'checkout', branchA.name);
+      expect(mgr.completeBranch(branchA.name).success).toBe(true);
+      const afterA = git(tmpDir, 'branch', '--list');
+      expect(afterA).not.toContain(branchA.name);
+      expect(afterA).toContain(branchB.name);
+      expect(mgr.getCurrentBranch()).toBe('main');
+      expect(fs.existsSync(path.join(tmpDir, 'feature-a.ts'))).toBe(true);
+
+      git(tmpDir, 'checkout', branchB.name);
+      expect(mgr.completeBranch(branchB.name).success).toBe(true);
+      const afterBoth = git(tmpDir, 'branch', '--list');
+      expect(afterBoth).not.toContain(branchA.name);
+      expect(afterBoth).not.toContain(branchB.name);
+      expect(mgr.getCurrentBranch()).toBe('main');
+      expect(fs.existsSync(path.join(tmpDir, 'feature-a.ts'))).toBe(true);
+      expect(fs.existsSync(path.join(tmpDir, 'feature-b.ts'))).toBe(true);
+      expect(mgr.getAllBranches().map(b => b.status)).toEqual(['merged', 'merged']);
+    });
+
+    it('merges back into a custom base branch', () => {
+      git(tmpDir, 'checkout', '-b', 'develop');
+      commitFile(tmpDir, 'dev.md', '# Dev\n', 'init develop');
+      const mgr = makeManager(tmpDir, stateDir, { baseBranch: 'develop' });
+
+      const branch = mgr.createBranch({ sessionId: 'AUT-700', task: 'Custom base test', slug: 'custom-base' });
+      expect(branch.baseBranch).toBe('develop');
+      commitFile(tmpDir, 'custom-base.ts', 'export const b = 1;\n', 'feat: custom base');
+
+      expect(mgr.completeBranch(branch.name).success).toBe(true);
+      expect(mgr.getCurrentBranch()).toBe('develop');
+      expect(fs.existsSync(path.join(tmpDir, 'custom-base.ts'))).toBe(true);
+    });
+
+    it('two machines share one state file: same slug, and each sees only its own active task', () => {
+      const mgrA = makeManager(tmpDir, stateDir, { machineId: 'machine-A' });
+      const mgrB = makeManager(tmpDir, stateDir, { machineId: 'machine-B' });
+      mgrA.createBranch({ sessionId: 'AUT-807', task: 'Shared slug A', slug: 'shared-slug' });
+      git(tmpDir, 'checkout', 'main');
+      mgrB.createBranch({ sessionId: 'AUT-808', task: 'Shared slug B', slug: 'shared-slug' });
+
+      const branches = git(tmpDir, 'branch', '--list');
+      expect(branches).toContain('task/machine-A/shared-slug');
+      expect(branches).toContain('task/machine-B/shared-slug');
+
+      expect(mgrA.getActiveBranches().map(b => [b.machineId, b.task])).toEqual([['machine-A', 'Shared slug A']]);
+      expect(mgrB.getActiveBranches().map(b => [b.machineId, b.task])).toEqual([['machine-B', 'Shared slug B']]);
+      for (const mgr of [mgrA, mgrB]) {
+        expect(mgr.getAllBranches().map(b => b.machineId).sort()).toEqual(['machine-A', 'machine-B']);
+      }
     });
 
     it('branch names with special characters in slug work', () => {

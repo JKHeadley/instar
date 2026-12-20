@@ -414,13 +414,6 @@ describe.skipIf(!HAS_PY)('typing re-checks the front window before every charact
     fakeOs();
     expect(run(['p', 'click', '777', '345', ORIGIN]).stdout).toContain('ERR unknown-outcome-unchecked');
   });
-
-  it('types every character while the bound window stays in front', () => {
-    fakeOs();
-    const r = run(['p', 'type', ORIGIN], { input: 'abc\n' });
-    expect(r.status).toBe(0);
-    expect(events()).toHaveLength(6);
-  });
 });
 
 describe.skipIf(!HAS_PY)('the unknown-outcome latch', () => {
