@@ -1,0 +1,79 @@
+{
+  "ts": "2026-12-20T12:54:41.731Z",
+  "slug": "group-backup-copies-written-once",
+  "headCommit": "d1c4be603c822e914c6c465ed423bed065c6b309",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 89,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/BackupManager.ts",
+      "src/core/cloneLargeFile.ts"
+    ],
+    "addedLines": 77,
+    "deletedLines": 12
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Undone by a revert, with no setting and no stored data change; the contents, manifest and restore of a backup stay the same.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-20T12-54-16-852Z-group-backup-copies-written-once-61817921.json",
+      "hash": "89461e8ea574b27d0396ef4d8d59829601eead74",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-backup-copies-written-once.md",
+      "hash": "556975389485a300bbc24ceee8917a575ea90734",
+      "stagedHash": "556975389485a300bbc24ceee8917a575ea90734"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 72
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 75
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 163
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/BackupManager.ts",
+        "added": 39,
+        "deleted": 12,
+        "baseBlob": "8750ad0c6d1e7a50c9381e9f0d679d166916ab0d",
+        "stagedBlob": "441b51e9483aff1b1577a1826d4b14130272377f"
+      },
+      {
+        "path": "src/core/cloneLargeFile.ts",
+        "added": 38,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "cb8c8adcb41f7e54e7a1b1177faf6492ecb71303"
+      }
+    ]
+  }
+}

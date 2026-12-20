@@ -18,6 +18,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import type { BackupSnapshot, BackupConfig } from './types.js';
 import { SafeFsExecutor } from './SafeFsExecutor.js';
+import { copyFileCloningLarge } from './cloneLargeFile.js';
 import { writeRestoreMarker } from './restoreMarker.js';
 import { mergeDefaults } from './mergeDefaults.js';
 import { resolveDevAgentGate } from './devAgentGate.js';
@@ -711,14 +712,22 @@ export class BackupManager {
       vanished++;
       return true;
     };
-    const copyStaged = (relative: string, stagedPath: string): void => {
+    // A staged copy exists only for this snapshot and sits in the same backups folder, so it is
+    // moved in, not copied a second time. Two include entries can name one file: it is already in.
+    const movedIn = new Set<string>();
+    const moveStagedIn = (relative: string, stagedPath: string): void => {
+      const key = stagedKey(relative);
+      if (movedIn.has(key)) return;
       if (!fs.existsSync(stagedPath)) throw new Error(`staged copy for ${relative} is gone; the snapshot would not hold one moment`);
-      const permitted = backupSource(stateRoot, stagedPath);
-      if (!permitted) return;
+      const own = this.ownStagedFile(stagedPath);
+      if (!own) throw new Error(`staged copy for ${relative} is not a plain file of its own in a staging folder`);
+      if (!backupSource(stateRoot, own)) return;
       const dest = path.join(snapshotDir, relative);
       fs.mkdirSync(path.dirname(dest), { recursive: true });
-      fs.copyFileSync(permitted, dest, fs.constants.COPYFILE_FICLONE);
-      totalBytes += fs.statSync(permitted).size;
+      const { size } = fs.lstatSync(own);
+      fs.renameSync(own, dest);
+      movedIn.add(key);
+      totalBytes += size;
       files.push(relative);
     };
     const copyOne = (relative: string, liveAbsolute: string, liveSize: number): void => {
@@ -726,7 +735,7 @@ export class BackupManager {
       const stagedPath = staged.get(key);
       if (stagedPath !== undefined) {
         copied.add(key);
-        copyStaged(relative, stagedPath);
+        moveStagedIn(relative, stagedPath);
         return;
       }
       if (stagingInForce && isPointInTimeFile(relative)) return;
@@ -735,7 +744,7 @@ export class BackupManager {
       try {
         const permitted = backupSource(stateRoot, liveAbsolute);
         if (!permitted) return;
-        fs.copyFileSync(permitted, dest);
+        copyFileCloningLarge(permitted, dest);
       } catch (error) {
         if (goneDuringCopy(error)) return;
         throw error;
@@ -825,7 +834,7 @@ export class BackupManager {
     // that was staged. Staging applied every deny layer; they are applied again here.
     for (const [relative, stagedPath] of staged) {
       if (copied.has(relative) || isDeniedForBackup(relative)) continue;
-      copyStaged(relative, stagedPath);
+      moveStagedIn(relative, stagedPath);
     }
 
     const integrityHash = this.computeIntegrityHash(files, totalBytes);
@@ -861,6 +870,22 @@ export class BackupManager {
     if (path.isAbsolute(key) || stagedKey(key) !== key || key.split('/').some((seg) => seg === '..' || seg === '.' || seg === '')) return false;
     const stagingDir = path.dirname(path.resolve(stagedPath));
     return path.dirname(stagingDir) === this.backupsDir && path.basename(stagingDir).startsWith(STAGING_DIR_PREFIX);
+  }
+
+  /**
+   * The real path of a staged copy that may be moved, or null. A move takes the file
+   * away from where it was, so it must be the staged copy itself: a plain file with no
+   * other name, directly inside a real staging folder of this manager. A link in either
+   * place could lead to a live file.
+   */
+  private ownStagedFile(stagedPath: string): string | null {
+    const file = path.resolve(stagedPath);
+    const stagingDir = path.dirname(file);
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.nlink !== 1 || !fs.lstatSync(stagingDir).isDirectory()) return null;
+    const realDir = fs.realpathSync(stagingDir);
+    if (path.dirname(realDir) !== fs.realpathSync(this.backupsDir)) return null;
+    return path.join(realDir, path.basename(file));
   }
 
   /**
@@ -906,11 +931,13 @@ export class BackupManager {
    * process can write to a database between its copy and its log's copy. That
    * is the guarantee the fully synchronous createSnapshot() gave by blocking
    * for the whole copy; this keeps it for the handful of files that need it.
-   * Copies are clones where the filesystem supports them (APFS, btrfs, XFS),
-   * so the cost is a few metadata operations rather than the data.
+   * Large files are cloned where the filesystem supports it (APFS, btrfs, XFS),
+   * so the cost is a few metadata operations rather than the data. Elsewhere the
+   * caller's thread writes them in full.
    *
    * Returns the staging directory (the caller removes it) and a map of
-   * stateDir-relative path to staged copy, for createSnapshot()'s stagedSources.
+   * stateDir-relative path to staged copy, for ONE createSnapshot() call: it moves
+   * the copies it uses into the snapshot.
    */
   stageSqliteFiles(): StagedBackupSources {
     fs.mkdirSync(this.backupsDir, { recursive: true });
@@ -925,7 +952,7 @@ export class BackupManager {
         // A directory that merely has a database-like name is not staged.
         const permitted = backupSource(stateRoot, absolute);
         if (!permitted || !fs.statSync(permitted).isFile()) return;
-        fs.copyFileSync(permitted, target, fs.constants.COPYFILE_FICLONE);
+        copyFileCloningLarge(permitted, target);
         sources[stagedKey(relative)] = target;
       } catch (error) {
         // A file that vanished between the listing and the copy is simply not staged.
