@@ -2601,6 +2601,15 @@ rm()  { "${shimRunner}" rm  "$@"; }
     return accountFrameworkMismatch(this.accountFrameworkLookup, framework, accountId, configHome);
   }
 
+  /** The previous record's account, only when that record is the conversation being resumed (same Claude session id). */
+  private previousSessionAccount(tmuxSession: string, resumeSessionId?: string): string | null {
+    if (!resumeSessionId) return null;
+    try {
+      const prev = this.state.findSessionByTmux(tmuxSession);
+      return prev?.claudeSessionId === resumeSessionId ? (prev.subscriptionAccountId ?? null) : null;
+    } catch { return null; } // @silent-fallback-ok: an unreadable record means no preference, the normal pick
+  }
+
   /**
    * The pool account a new Claude session is pinned to, or null. While Always available's code is the
    * agent's Claude sign-in it overrides the pool (create-agent-accounts-and-always-on §B.4): the session
@@ -10680,6 +10689,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
           model: launchDefaultModel ?? null,
           modelSource: options?.defaultModel ? 'explicit' : launchDefaultModel ? 'config-default' : 'unknown',
           sessionName: tmuxSession,
+          // A resumed conversation's previous account (same tmux name; the new record is saved later):
+          // the resolver keeps it only when its normal pick is at the running proactive swap's line.
+          preferAccountId: this.previousSessionAccount(tmuxSession, options?.resumeSessionId),
         }) ?? null)
         : framework === CODEX_CLI_FRAMEWORK && !options?.codexLocalProvider
           ? this.codexHeadlessPlacement()

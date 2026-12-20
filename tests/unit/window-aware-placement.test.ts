@@ -10,6 +10,7 @@ import path from 'node:path';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { UsageWallRescue } from '../../src/core/UsageWallRescue.js';
 import { decideWindowAwarePlacement, isWindowAwareChoiceEnabled, type WindowAwareDeps } from '../../src/core/windowAwarePlacement.js';
+import { selectAccountKeeping } from '../../src/core/QuotaAwareScheduler.js';
 import { readingValidity } from '../../src/core/SwapAntiThrash.js';
 import { poolHeadroom } from '../../src/core/QuotaAwareScheduler.js';
 import {
@@ -35,8 +36,9 @@ function acct(id: string, q: Partial<AccountQuotaSnapshot> | null): Subscription
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/unit/window-aware-placement.test.ts:cleanup' }); });
 
-function rescueWith(accounts: SubscriptionAccount[], wa?: WindowAwareDeps) {
+function rescueWith(accounts: SubscriptionAccount[], wa?: WindowAwareDeps, proactiveLine?: number) {
   return new UsageWallRescue({
+    proactiveSwapLinePct: () => proactiveLine,
     readConfig: () => ({ wallRescue: { enabled: true } }),
     listAccounts: () => accounts,
     getSession: () => undefined,
@@ -85,6 +87,153 @@ describe('default spawn path (UsageWallRescue.spawnAccount)', () => {
   it('an unreadable switch is off', () => {
     const C = acct('c', { sevenDay: win(5, 150) });
     expect(rescueWith([C, B], { enabled: () => { throw new Error('boom'); } }).spawnAccount()?.accountId).toBe('b');
+  });
+});
+
+describe('a resumed conversation keeps its previous account only when the normal pick is at the proactive line (preferAccountId)', () => {
+  // B is the normal pick (soonest weekly reset) but sits at 85%: over the proactive line (80), under the soft line (90).
+  // A is the conversation's previous account, with room.
+  const A = acct('a', { sevenDay: win(40, 144), windowsListed: ['sevenDay'] });
+  const B = acct('b', { sevenDay: win(85, 2), windowsListed: ['sevenDay'] });
+  const coolB = acct('b', { sevenDay: win(20, 2), windowsListed: ['sevenDay'] });
+  const both = [undefined, { enabled: () => true }] as const;
+
+  it('kept when the normal pick is at the proactive line, with the switch off and on', () => {
+    for (const wa of both) expect(rescueWith([A, B], wa, 80).spawnAccount({ preferAccountId: 'a' })?.accountId).toBe('a');
+  });
+
+  it('not kept when the normal pick is under the proactive line: soonest reset wins as before', () => {
+    for (const wa of both) expect(rescueWith([A, coolB], wa, 80).spawnAccount({ preferAccountId: 'a' })?.accountId).toBe('b');
+  });
+
+  it('never kept while the proactive swap is off (no line): soonest reset wins', () => {
+    for (const wa of both) expect(rescueWith([A, B], wa).spawnAccount({ preferAccountId: 'a' })?.accountId).toBe('b');
+    expect(selectAccountKeeping([A, B], { nowMs: NOW, framework: 'claude-code', softThresholdPct: 90 }, 'a', undefined)?.id).toBe('b');
+  });
+
+  it('a first spawn (no previous account) picks as before', () => {
+    for (const wa of both) {
+      expect(rescueWith([A, B], wa, 80).spawnAccount()?.accountId).toBe('b');
+      expect(rescueWith([A, B], wa, 80).spawnAccount({ preferAccountId: null })?.accountId).toBe('b');
+    }
+  });
+
+  it('a walled, over-threshold, pressured, stale, other-framework or unknown previous account is ignored', () => {
+    const walled = acct('a', { sevenDay: win(100, 144), windowsListed: ['sevenDay'] });
+    const hot = acct('a', { sevenDay: win(95, 144), windowsListed: ['sevenDay'] });
+    const pressured = acct('a', { sevenDay: win(82, 144), windowsListed: ['sevenDay'] });
+    const stale = acct('a', { sevenDay: win(10, 144), measuredAt: iso(NOW - 72 * H) });
+    const codex = { ...A, framework: 'codex-cli', provider: 'openai' } as SubscriptionAccount;
+    const later = acct('later', { sevenDay: win(30, 200), windowsListed: ['sevenDay'] });
+    for (const wa of both) {
+      for (const last of [walled, hot, pressured, stale, codex]) {
+        // A third Claude account keeps two usable Claude accounts when the previous one is Codex (fewer = default login).
+        expect(rescueWith([last, B, later], wa, 80).spawnAccount({ preferAccountId: 'a' })?.accountId).toBe('b');
+      }
+      expect(rescueWith([A, B], wa, 80).spawnAccount({ preferAccountId: 'gone' })?.accountId).toBe('b');
+    }
+  });
+
+  it('the shadow row: executed is the kept account, newPick the ranking, oldPick the unchanged old rule, reason kept-previous', () => {
+    const rows: PlacementShadowInput[] = [];
+    const pick = decideWindowAwarePlacement({
+      accounts: [A, B], framework: 'claude-code', softThresholdPct: 90, nowMs: NOW, proactivePct: 80,
+      ctx: { preferAccountId: 'a', sessionName: 'echo-r' }, deps: { enabled: () => true, record: (r) => rows.push(r) },
+      caller: 'spawn-pinned', oldPick: () => B,
+    });
+    expect(pick?.id).toBe('a');
+    expect(rows[0]).toMatchObject({ executed: 'a', newPick: 'b', oldPick: 'b', sessionName: 'echo-r', preferredAccountId: 'a', proactiveLinePct: 80 });
+    expect(rows[0].reasons).toContain('kept-previous');
+    const rows2: PlacementShadowInput[] = [];
+    rescueWith([A, B], { enabled: () => true, record: (r) => rows2.push(r) }, 80).spawnAccount({ preferAccountId: 'a' });
+    expect(rows2[0]).toMatchObject({ executed: 'a', newPick: 'b', oldPick: 'b' });
+    expect(rows2[0].reasons).toContain('kept-previous');
+    const rows3: PlacementShadowInput[] = [];
+    rescueWith([A, B], { enabled: () => true, record: (r) => rows3.push(r) }, 80).spawnAccount();
+    expect(rows3[0]).toMatchObject({ executed: 'b', newPick: 'b', oldPick: 'b' });
+    expect(rows3[0].reasons).not.toContain('kept-previous');
+    expect(rows3[0].preferredAccountId).toBeUndefined();
+    // A preference offered but not kept (normal pick under the line) is still recorded, so misses are countable.
+    const rows4: PlacementShadowInput[] = [];
+    rescueWith([A, coolB], { enabled: () => true, record: (r) => rows4.push(r) }, 80).spawnAccount({ preferAccountId: 'a' });
+    expect(rows4[0]).toMatchObject({ executed: 'b', newPick: 'b', preferredAccountId: 'a', proactiveLinePct: 80, preferredInTopTier: true });
+    // A preferred account the resolver filtered out (walled) is recorded as not in the top tier.
+    const rows5: PlacementShadowInput[] = [];
+    const walledA = acct('a', { sevenDay: win(100, 144), windowsListed: ['sevenDay'] });
+    rescueWith([walledA, B], { enabled: () => true, record: (r) => rows5.push(r) }, 80).spawnAccount({ preferAccountId: 'a' });
+    expect(rows5[0]).toMatchObject({ executed: 'b', preferredAccountId: 'a', preferredInTopTier: false });
+    expect(rows4[0].reasons).not.toContain('kept-previous');
+  });
+
+  it('without a proactive line the shared decision never keeps', () => {
+    const pick = decideWindowAwarePlacement({
+      accounts: [A, B], framework: 'claude-code', softThresholdPct: 90, nowMs: NOW,
+      ctx: { preferAccountId: 'a' }, deps: { enabled: () => true }, caller: 'spawn-pinned', oldPick: () => B,
+    });
+    expect(pick?.id).toBe('b');
+  });
+
+  it('an unmeasured previous account never beats a measured one (no freshness filter, as the pinned resolver)', () => {
+    const staleA = acct('a', { sevenDay: win(10, 144), measuredAt: iso(NOW - 72 * H) });
+    const pick = decideWindowAwarePlacement({
+      accounts: [staleA, B], framework: 'claude-code', softThresholdPct: 90, nowMs: NOW, proactivePct: 80,
+      ctx: { preferAccountId: 'a' }, deps: { enabled: () => true }, caller: 'spawn-pinned', oldPick: () => B,
+    });
+    expect(pick?.id).toBe('b');
+  });
+
+  it('the pinned resolver helper (selectAccountKeeping)', () => {
+    const opts = { nowMs: NOW, framework: 'claude-code' as const, softThresholdPct: 90 };
+    expect(selectAccountKeeping([A, B], opts, 'a', 80)?.id).toBe('a');
+    expect(selectAccountKeeping([A, coolB], opts, 'a', 80)?.id).toBe('b');
+    expect(selectAccountKeeping([A, B], opts, null, 80)?.id).toBe('b');
+    expect(selectAccountKeeping([A, B], opts, 'gone', 80)?.id).toBe('b');
+    const hot = acct('a', { sevenDay: win(95, 144), windowsListed: ['sevenDay'] });
+    expect(selectAccountKeeping([hot, B], opts, 'a', 80)?.id).toBe('b');
+    const pressured = acct('a', { sevenDay: win(82, 144), windowsListed: ['sevenDay'] });
+    expect(selectAccountKeeping([pressured, B], opts, 'a', 80)?.id).toBe('b');
+    const codex = { ...A, framework: 'codex-cli', provider: 'openai' } as SubscriptionAccount;
+    expect(selectAccountKeeping([codex, B], opts, 'a', 80)?.id).toBe('b');
+  });
+
+  describe('an unmeasurable previous account is never kept (needs a real binding reading)', () => {
+    const opts = { nowMs: NOW, framework: 'claude-code' as const, softThresholdPct: 90 };
+    // The ordinary pick: 82%, resetting in 1 h (at the line, under the soft threshold).
+    const B82 = acct('b', { sevenDay: win(82, 1), windowsListed: ['sevenDay'] });
+    const noSnapshot = acct('a', null);
+    const noWindows = acct('a', { windowsListed: [] });
+    const measuredZero = acct('a', { sevenDay: win(0, 144), windowsListed: ['sevenDay'] });
+
+    it('pinned helper: no snapshot or no binding window -> normal pick; a measured 0 -> kept', () => {
+      expect(selectAccountKeeping([noSnapshot, B82], opts, null, 80)?.id).toBe('b');
+      expect(selectAccountKeeping([noSnapshot, B82], opts, 'a', 80)?.id).toBe('b');
+      expect(selectAccountKeeping([noWindows, B82], opts, 'a', 80)?.id).toBe('b');
+      expect(selectAccountKeeping([measuredZero, B82], opts, 'a', 80)?.id).toBe('a');
+    });
+
+    it('default resolver (rescue path), switch off and on: same rule', () => {
+      for (const wa of both) {
+        for (const prev of [noSnapshot, noWindows]) {
+          const r = rescueWith([prev, B82], wa, 80);
+          expect(r.spawnAccount({ preferAccountId: 'a' })?.accountId).toBe(r.spawnAccount()?.accountId);
+          expect(r.spawnAccount({ preferAccountId: 'a' })?.accountId).not.toBe('a');
+        }
+        expect(rescueWith([measuredZero, B82], wa, 80).spawnAccount({ preferAccountId: 'a' })?.accountId).toBe('a');
+      }
+    });
+
+    it('both candidates in the unmeasured tier: the preference does not override the normal pick', () => {
+      // B's weekly window has rolled (window-aware: unmeasured) but its raw reading is at the line.
+      const rolledB = acct('b', { sevenDay: win(85, -0.5), fiveHour: win(85, 1), windowsListed: ['sevenDay', 'fiveHour'] });
+      for (const wa of both) {
+        const rows: PlacementShadowInput[] = [];
+        const on = wa ? { enabled: () => true, record: (x: PlacementShadowInput) => rows.push(x) } : undefined;
+        const r = rescueWith([noWindows, rolledB], on, 80);
+        const normal = r.spawnAccount()?.accountId;
+        expect(r.spawnAccount({ preferAccountId: 'a' })?.accountId).toBe(normal);
+        for (const row of rows) expect(row.reasons).not.toContain('kept-previous');
+      }
+    });
   });
 });
 

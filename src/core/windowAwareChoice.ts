@@ -421,7 +421,7 @@ export function windowAwareBindingPct(
 }
 
 /** Why a ranked pick differs from the old rule's pick (spec §5 `reasons`). */
-export type ChoiceReason = 'window-pairing' | 'fable' | 'fable-no-room' | 'rolled-window' | 'unknown-window' | 'tier';
+export type ChoiceReason = 'window-pairing' | 'fable' | 'fable-no-room' | 'rolled-window' | 'unknown-window' | 'tier' | 'kept-previous';
 
 /** Explain a differing pick from the assessments (best effort, deterministic). */
 export function explainChoice(result: RankResult, oldPickId: string | null): ChoiceReason[] {

@@ -312,6 +312,9 @@ export class ProactiveSwapMonitor {
     }
   }
 
+  /** The binding utilization at which this monitor moves a session off its account. */
+  get swapLinePct(): number { return this.thresholdPct; }
+
   /** Status for the read route (never throws). Additive `brakes`/`deferrals`
    *  blocks per swap-continuity-antithrash §6.3 (all fields LOCAL-SCOPE). */
   status(): {

@@ -33,7 +33,7 @@
 
 import type { SubscriptionAccount, SubscriptionFramework } from './SubscriptionPool.js';
 import { isLocallyExecutable } from './SubscriptionPool.js';
-import { bindingUtilization, selectAccount, type SwapResult } from './QuotaAwareScheduler.js';
+import { accountAtPressure, bindingUtilization, measuredUnderLine, selectAccount, type SwapResult } from './QuotaAwareScheduler.js';
 import {
   decideWindowAwarePlacement,
   windowAwareOn,
@@ -129,6 +129,8 @@ export interface UsageWallRescueDeps {
   getSession: (sessionName: string) => { subscriptionAccountId?: string | null; framework?: string; model?: string | null } | undefined;
   /** The session's EXPLICIT CLAUDE_CONFIG_DIR, or undefined when it rides the default login. */
   configHomeForSession: (sessionName: string) => string | undefined;
+  /** The running proactive swap's line, or undefined when it is off (a resumed conversation is then never kept). */
+  proactiveSwapLinePct?: () => number | undefined;
   /** Which pool account the default login currently holds (InUseAccountResolver). */
   resolveDefaultAccountId: () => Promise<string | null>;
   /** The existing reactive swap (QuotaAwareScheduler.onQuotaPressure). */
@@ -723,9 +725,16 @@ export class UsageWallRescue {
       if (!def || !this.isKnownWalled(def)) return null;
       exclude = def;
     }
-    const oldPick = () => usableAccounts(accounts, framework)
-      .filter((a) => a.id !== exclude && !this.isKnownWalled(a.id) && this.isFresh(a, nowMs) && bindingUtilization(a.lastQuota) < soft)
-      .sort((a, b) => compareWeeklyReset(a, b, nowMs) || bindingUtilization(a.lastQuota) - bindingUtilization(b.lastQuota) || a.id.localeCompare(b.id))[0] ?? null;
+    const proactivePct = this.deps.proactiveSwapLinePct?.();
+    const oldPick = (preferId?: string | null) => {
+      const eligible = usableAccounts(accounts, framework)
+        .filter((a) => a.id !== exclude && !this.isKnownWalled(a.id) && this.isFresh(a, nowMs) && bindingUtilization(a.lastQuota) < soft);
+      const top = eligible.sort((a, b) => compareWeeklyReset(a, b, nowMs) || bindingUtilization(a.lastQuota) - bindingUtilization(b.lastQuota) || a.id.localeCompare(b.id))[0] ?? null;
+      // A resumed conversation keeps its previous account (same filters, under the line) only when the top pick is at the proactive swap's line.
+      const kept = preferId && top && proactivePct !== undefined && accountAtPressure(top, proactivePct)
+        ? eligible.find((a) => a.id === preferId && measuredUnderLine(a, proactivePct)) : undefined;
+      return kept ?? top;
+    };
     const wa = this.deps.windowAware;
     // quota-pacing step 2 (§3 "Both pickers"): keep this resolver's own filters (usable, not
     // walled, isFresh, default-login exclusion) and rank the fresh accounts with the shared
@@ -741,9 +750,10 @@ export class UsageWallRescue {
           caller: 'spawn-default',
           excludeId: exclude,
           filter: (a) => !this.isKnownWalled(a.id) && this.isFresh(a, nowMs),
-          oldPick,
+          oldPick: () => oldPick(),
+          proactivePct,
         })
-      : oldPick();
+      : oldPick(ctx?.preferAccountId);
     return pick ? { configHome: pick.configHome, accountId: pick.id } : null;
   }
 
