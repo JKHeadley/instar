@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "group-planned-gap-booking-verdict",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-20T21:06:47.341Z",
+  "artifactPath": "upgrades/side-effects/group-planned-gap-booking-verdict.md",
+  "artifactSha256": "0b921a3e24bef1be5f315bd26daed6ae0697029e8718eab47ef68edf1c71c10b",
+  "specPath": "docs/specs/planned-gap-record.md",
+  "coveredFiles": [
+    "scripts/local-verify-book-gap.mjs",
+    "tests/integration/local-verify-book-gap-cli.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Tier 2 corrects the operator booking verdict. It leaves dispatch policy and journal semantics unchanged.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b45323a36c545ce779e208932ad1e14920352bafdcd614f2b49b694a89b5e71f",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-20T21:06:47.577Z"
+  }
+}
