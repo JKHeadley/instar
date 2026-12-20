@@ -30,7 +30,22 @@
  * and passes `extraChromeArgs: TEST_CHROME_ARGS` to every browser it constructs.
  *
  * Files that only script a fake CDP `send` (no Chrome process) do not join.
+ *
+ * WARM-UP. After taking the lane, useBrowserLane() starts and closes one throwaway
+ * Chrome (warmChrome()) before the file's own cases run. The first Chrome start in a
+ * loaded CI worker is cold (binary, frameworks and fonts not yet paged in) and took
+ * 20-41s, past the 30s launch cap, so whichever case happened to run first failed with
+ * cdp-timeout:Target.setAutoAttach while every later launch in the same file took
+ * 1-5s. passkey-browser-fixture.test.ts got its own warm-up for this on 2026-11-26
+ * (#4000) and stopped failing; on 2026-12-14 web-chat-durable-outbox-alive.test.ts,
+ * which had none, failed its first case the same way at 32.7s (run 49192203639, node
+ * 20 shard 3/4) and its five later cases passed in 1-2s. Doing it here covers every
+ * file that joins the lane, including ones written later. The warm-up fits inside the
+ * hook's existing budget and is skipped when too little is left; a warm-up browser that
+ * cannot be confirmed gone (no process left using its profile) stops the file and keeps the lane
+ * until its process exits.
  */
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -146,10 +161,204 @@ export async function acquireBrowserLane(o: BrowserLaneOptions = {}): Promise<()
  */
 export function useBrowserLane(): void {
   let teardown: (() => void) | null = null;
+  const hookMs = BROWSER_LANE_WAIT_MS + 30_000;
   beforeAll(async () => {
+    const started = Date.now();
     teardown = holdUntilTeardown(await acquireBrowserLane());
-  }, BROWSER_LANE_WAIT_MS + 30_000);
+    // The warm-up lives inside the hook's existing budget: whatever taking the lane left, less a
+    // margin. With too little left it is skipped (warmChrome decides), never given more time.
+    const left = hookMs - (Date.now() - started) - CHROME_WARMUP_HOOK_MARGIN_MS;
+    const warm = await warmChrome({ timeoutMs: Math.min(CHROME_WARMUP_MS, left) });
+    if (warm === 'uncertain') {
+      // A warm-up browser that could not be confirmed closed may still be running. Keep the lane
+      // until this process exits (holdUntilTeardown's exit listener gives it back then), so no
+      // other file starts Chrome beside it, and stop this file here.
+      teardown = null;
+      throw new Error('browser lane: the warm-up Chrome was not confirmed closed; this file stops and keeps the lane until its process exits');
+    }
+  }, hookMs);
   afterAll(() => { teardown?.(); teardown = null; });
+}
+
+/** The most a warm-up may take, its cleanup included, before the file's cases start anyway. */
+export const CHROME_WARMUP_MS = 90_000;
+/** Kept back from the warm-up budget to confirm its browser is gone (a late start, a slow close, the exit check). */
+export const CHROME_WARMUP_CLEANUP_MS = 20_000;
+/** A warm-up left with less than this for the start itself is skipped, not attempted. */
+export const CHROME_WARMUP_MIN_WORK_MS = 10_000;
+/** Left unused at the end of the lane hook's budget. */
+export const CHROME_WARMUP_HOOK_MARGIN_MS = 5_000;
+
+/** The one browser the warm-up starts. Matches ChromeCdpReloginBrowser's open/close. */
+export interface WarmableBrowser {
+  open(url: string): Promise<unknown>;
+  close(): Promise<unknown>;
+}
+
+/**
+ * warmed: started, closed, and no process using its profile is left.
+ * skipped: no system Chrome, not a POSIX system, or too little time to try.
+ * failed: the start did not complete, and nothing it may have started is left.
+ * uncertain: a browser may still be running (a creation or close did not settle in time, or a
+ * process still uses the profile, or the process table could not be read).
+ */
+export type WarmChromeResult = 'warmed' | 'skipped' | 'failed' | 'uncertain';
+
+interface BrowserModule {
+  resolveChromeExecutable: () => string | null;
+  createBrowser: (userDataDir: string) => WarmableBrowser;
+}
+
+export interface WarmChromeOptions {
+  /** Defaults to resolveChromeExecutable(); null means no system Chrome, so nothing to warm. */
+  chromePath?: () => string | null;
+  /** Defaults to a passkey-mode (pipe) ChromeCdpReloginBrowser, the transport that timed out. */
+  createBrowser?: (userDataDir: string) => Promise<WarmableBrowser>;
+  /** Loads the browser module when chromePath or createBrowser is not given. Bounded by the start budget. */
+  loadModule?: () => Promise<BrowserModule>;
+  /**
+   * Pids of processes whose command names `--user-data-dir=<dir>`, or null when the process
+   * table cannot be read. This is the exit proof: a resolved close() alone is not, because
+   * ChromeCdpReloginBrowser.close() does not report whether its child exited.
+   */
+  processesUsing?: (dir: string, timeoutMs: number) => number[] | null;
+  /** The whole warm-up, cleanup included, from the call. Defaults to CHROME_WARMUP_MS. */
+  timeoutMs?: number;
+  cleanupMs?: number;
+  minWorkMs?: number;
+  /** Defaults to a new folder under the temp folder. */
+  makeDir?: () => string;
+  /** Defaults to process.platform; the exit proof reads the POSIX process table. */
+  platform?: NodeJS.Platform;
+}
+
+type Settled<T> = { state: 'ok'; value: T } | { state: 'error' } | { state: 'pending' };
+
+/** Where a promise stands at `until` (an absolute Date.now() time); the timer is always cleared. */
+async function settleBy<T>(p: Promise<T>, until: number): Promise<Settled<T>> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      p.then((value): Settled<T> => ({ state: 'ok', value }), (): Settled<T> => ({ state: 'error' })),
+      new Promise<Settled<T>>((resolve) => { timer = setTimeout(() => resolve({ state: 'pending' }), Math.max(0, until - Date.now())); }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function loadBrowserModule(): Promise<BrowserModule> {
+  const mod = await import('../../src/core/ChromeCdpReloginBrowser.js');
+  return {
+    resolveChromeExecutable: mod.resolveChromeExecutable,
+    createBrowser: (userDataDir) => new mod.ChromeCdpReloginBrowser({
+      userDataDir, headless: true, passkeyMode: true, launchTimeoutMs: 30_000, extraChromeArgs: TEST_CHROME_ARGS,
+    }),
+  };
+}
+
+/** Every process (not this one) whose command line names `--user-data-dir=<dir>`; null if ps cannot answer. */
+function psProcessesUsing(dir: string, timeoutMs: number): number[] | null {
+  if (timeoutMs <= 0) return null;
+  let out: string;
+  try {
+    out = execFileSync('ps', ['-A', '-ww', '-o', 'pid=,args='], { encoding: 'utf8', timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024 });
+  } catch {
+    return null; // @silent-fallback-ok — reported as uncertain by the caller, never as gone
+  }
+  const flag = `--user-data-dir=${dir}`;
+  const pids: number[] = [];
+  for (const line of out.split('\n')) {
+    const m = /^\s*(\d+)\s+(.*)$/.exec(line);
+    if (!m || Number(m[1]) === process.pid) continue;
+    const cmd = m[2];
+    const at = cmd.indexOf(flag);
+    // The flag must end at a word boundary, so a folder whose name extends ours does not count.
+    if (at >= 0 && (at + flag.length === cmd.length || cmd[at + flag.length] === ' ')) pids.push(Number(m[1]));
+  }
+  return pids;
+}
+
+/**
+ * Start one throwaway headless Chrome and close it, so the cold first start is paid here and
+ * not by whichever test case runs first. Never throws. One absolute deadline, set at the call,
+ * covers everything: the start (module load, Chrome lookup, temp profile, create, open) must
+ * finish by deadline - cleanupMs, and nothing new is started after that; cleanup (waiting out a
+ * creation that resolves late, the close, the exit proof, removing the temp profile) ends at
+ * the deadline. It reports 'uncertain' instead of claiming a browser is gone when that could
+ * not be confirmed. Call it only while holding the lane.
+ */
+export async function warmChrome(o: WarmChromeOptions = {}): Promise<WarmChromeResult> {
+  const t0 = Date.now();
+  const deadline = t0 + (o.timeoutMs ?? CHROME_WARMUP_MS);
+  const workEnd = deadline - (o.cleanupMs ?? CHROME_WARMUP_CLEANUP_MS);
+  if (workEnd - t0 < (o.minWorkMs ?? CHROME_WARMUP_MIN_WORK_MS)) return 'skipped';
+  if ((o.platform ?? process.platform) === 'win32') return 'skipped';
+  const processesUsing = o.processesUsing ?? psProcessesUsing;
+  let dir: string | null = null;
+  let creating: Promise<WarmableBrowser> | null = null;
+  let browser: WarmableBrowser | null = null;
+  let opened = false;
+  let skipped = false;
+  try {
+    let chromePath = o.chromePath;
+    let createBrowser = o.createBrowser;
+    if (!chromePath || !createBrowser) {
+      // Loaded lazily so files that only test the lane lock never load the browser module.
+      const loaded = await settleBy((o.loadModule ?? loadBrowserModule)(), workEnd);
+      if (loaded.state !== 'ok') throw new Error('browser module did not load in time');
+      const mod = loaded.value;
+      chromePath ??= mod.resolveChromeExecutable;
+      createBrowser ??= async (userDataDir) => mod.createBrowser(userDataDir);
+    }
+    if (chromePath() === null) { skipped = true; throw new Error('no system Chrome'); }
+    if (Date.now() >= workEnd) throw new Error('start budget spent before the profile');
+    dir = (o.makeDir ?? (() => fs.mkdtempSync(path.join(os.tmpdir(), 'browser-lane-warm-'))))();
+    if (Date.now() >= workEnd) throw new Error('start budget spent before creation'); // never start a browser late
+    const create = createBrowser;
+    const userDataDir = dir;
+    creating = Promise.resolve().then(() => create(userDataDir)); // a synchronous throw becomes a rejection
+    const made = await settleBy(creating, workEnd);
+    if (made.state === 'ok') {
+      browser = made.value;
+      const b = browser;
+      const open = await settleBy(Promise.resolve().then(() => b.open('about:blank')), workEnd);
+      opened = open.state === 'ok';
+    }
+  } catch {
+    // @silent-fallback-ok — warm-up start only (module load, Chrome lookup, temp folder); every case still launches its own Chrome
+  }
+  // Cleanup, all of it by the one deadline: anything the warm-up may have started is either
+  // confirmed gone or reported as uncertain.
+  let confirmed = true;
+  if (!browser && creating) {
+    const late = await settleBy(creating, deadline);
+    if (late.state === 'ok') browser = late.value;
+    else if (late.state === 'pending') confirmed = false;
+  }
+  if (browser) {
+    const b = browser;
+    const closed = await settleBy(Promise.resolve().then(() => b.close()), deadline);
+    if (closed.state !== 'ok') confirmed = false;
+  }
+  if (confirmed && dir) {
+    // The exit proof: no process may still be using the warm-up's private profile.
+    for (;;) {
+      const left = processesUsing(dir, Math.min(5_000, deadline - Date.now()));
+      if (left !== null && left.length === 0) break;
+      if (left === null || Date.now() + 100 >= deadline) { confirmed = false; break; }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+  // Remove the profile only once nothing uses it; a profile left behind beside a live browser is
+  // the lesser harm, and the uncertain result says so.
+  if (confirmed && dir) {
+    const d = dir;
+    await settleBy(SafeFsExecutor.safeRm(d, { recursive: true, force: true, maxRetries: 3, operation: OP }), deadline); // @silent-fallback-ok — tmp profile
+  }
+  if (!confirmed) return 'uncertain';
+  if (skipped) return 'skipped';
+  return opened ? 'warmed' : 'failed';
 }
 
 type ExitProcess = Pick<NodeJS.Process, 'once' | 'removeListener'>;

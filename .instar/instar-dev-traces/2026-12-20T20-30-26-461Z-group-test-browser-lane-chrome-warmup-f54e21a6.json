@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "group-test-browser-lane-chrome-warmup",
+  "sessionId": "82b357d4-e6f6-4749-b290-3a5168baa73f",
+  "timestamp": "2026-12-20T20:30:26.461Z",
+  "artifactPath": "upgrades/side-effects/group-test-browser-lane-chrome-warmup.md",
+  "artifactSha256": "5876b5db3b40233cb90596c35fe36c0d10dabcb0cb1d4cf9bd9e892ef0fe7a3d",
+  "coveredFiles": [
+    "tests/setup/browserLane.ts",
+    "tests/unit/browser-lane.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Shared test setup and its unit test only; no product code, launch limit or existing assertion changes; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/test-browser-lane-chrome-warmup.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-test-browser-lane-chrome-warmup.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ad759b4af5757132552242c033ccf60c160e9caa6cfd180f8fb0c8842ec59d05",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-20T20:30:26.643Z"
+  }
+}
