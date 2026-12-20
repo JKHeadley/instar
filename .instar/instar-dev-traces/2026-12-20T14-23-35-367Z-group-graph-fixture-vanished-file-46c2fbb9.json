@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "group-graph-fixture-vanished-file",
+  "sessionId": "82b357d4-e6f6-4749-b290-3a5168baa73f",
+  "timestamp": "2026-12-20T14:23:35.367Z",
+  "artifactPath": "upgrades/side-effects/group-graph-fixture-vanished-file.md",
+  "artifactSha256": "5cb74432795c5e902720b3743daabaa8cec3bc34ebc8fa12044010556061496e",
+  "coveredFiles": [
+    "tests/helpers/conversation-graph-frozen-dist.mjs",
+    "tests/unit/conversation-graph-frozen-dist-retry.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One test helper and its test file; no src file, no time limit and no expected value changes; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/graph-fixture-vanished-file.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-graph-fixture-vanished-file.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "42159a4b4b98944ff717ef2c869b0b10f924e9c3b644bb27fb9e01ed9863c931",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-20T14:23:35.534Z"
+  }
+}
