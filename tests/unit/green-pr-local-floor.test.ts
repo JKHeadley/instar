@@ -975,3 +975,29 @@ describe('first observed GitHub head', () => {
     expect(requested).toEqual([]);
   });
 });
+
+// Chief 130942a7 (2026-12-19): the merge-attempted line names the path, so a merge's route is read, not inferred.
+describe('merge-attempted names the path that merged', () => {
+  it('a routine tick: via tick, the floor and the rollup, no proof', async () => {
+    const h = harness([pr()]);
+    const w = new GreenPrAutoMerger(h.deps, cfg);
+    w.attachLocalVerify(hook({ records: new Set(['100:sha100:main']) }).lv);
+    expect((await w.tick()).acted).toBe(true);
+    const lines = h.audits.filter((a) => a.event === 'merge-attempted');
+    expect(lines).toEqual([expect.objectContaining({ pr: 100, head: 'sha100', via: 'tick', floor: 'local', rollup: 'SUCCESS' })]);
+    expect(lines[0]).not.toHaveProperty('proof');
+    expect(lines[0]).not.toHaveProperty('expectedBaseSha');
+  });
+
+  it('a Local Verify hand-off: via hand-off', async () => {
+    const target = pr({ number: 3714, headRefOid: 'sha3714', headRefName: 'fix/busy-followup', authorLogin: 'echo-bot', isCrossRepository: false });
+    const h = harness([]);
+    Object.assign(h.deps, { refetchHandoffPr: async () => target });
+    h.deps.listOpenPrs = async () => { throw new Error('discovery must not be called for exact handoff'); };
+    h.deps.refetchPr = async () => ({ title: target.title, labels: [], isDraft: false, headRefOid: target.headRefOid, state: 'OPEN' });
+    const w = new GreenPrAutoMerger(h.deps, cfg);
+    w.attachLocalVerify(hook({ records: new Set(['3714:sha3714:main']) }).lv);
+    expect(await w.tick({ handoff: { pr: 3714, head: 'sha3714' } })).toEqual({ acted: true, reason: 'merged' });
+    expect(h.audits.filter((a) => a.event === 'merge-attempted')).toEqual([expect.objectContaining({ pr: 3714, head: 'sha3714', via: 'hand-off', floor: 'local' })]);
+  });
+});
