@@ -1,0 +1,122 @@
+{
+  "ts": "2026-12-20T05:51:49.695Z",
+  "slug": "group-resource-admission-shadow-pilot",
+  "headCommit": "dc108dfdb0ffeb9bf1a3adff2bb811ed0cb22d08",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 297,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/SessionManager.ts",
+      "src/data/awareness/resource-admission-shadow.md",
+      "src/monitoring/HostPressureSampler.ts",
+      "src/monitoring/ResourceAdmissionShadow.ts",
+      "src/server/AgentServer.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 290,
+    "deletedLines": 7
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "This development-only instrumentation spans session launch and reporting while leaving all admission decisions with the existing limits.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-20T05-51-25-363Z-group-resource-admission-shadow-pilot-86e29225.json",
+      "hash": "ef8855f1147b28a62ca16f61e0cd128a60743b15",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-resource-admission-shadow-pilot.md",
+      "hash": "17838884c93c94145794ce0d2247fab81382be73",
+      "stagedHash": "17838884c93c94145794ce0d2247fab81382be73"
+    },
+    "spec": {
+      "path": "docs/specs/resource-admission-shadow-pilot.md",
+      "hash": "643c7cb1861f9f614d927803f8cc6edbb08c08c8",
+      "stagedHash": "643c7cb1861f9f614d927803f8cc6edbb08c08c8",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/resource-admission-shadow-pilot-convergence.md",
+        "stagedHash": "dbd8e73a3a09e15c775f8cce627767cef33e3ccc"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 91
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 129
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 256
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 61,
+        "deleted": 5,
+        "baseBlob": "a3487607b248c4921574ad603d2e5fce9b76004f",
+        "stagedBlob": "d79cbfbc68898dbeadb3bd59776e29c14bbb0f24"
+      },
+      {
+        "path": "src/data/awareness/resource-admission-shadow.md",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "8c049380f78b275a48559fde79617a33f56bdca4"
+      },
+      {
+        "path": "src/monitoring/HostPressureSampler.ts",
+        "added": 12,
+        "deleted": 1,
+        "baseBlob": "f9d46c27d4fabd788e4db3d31ad8ba9011aa9143",
+        "stagedBlob": "6e92026e43a58a8cf3a238f127edd8dedd655579"
+      },
+      {
+        "path": "src/monitoring/ResourceAdmissionShadow.ts",
+        "added": 175,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "01586fe2af4ead44377ec60555ac17511e8e173b"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 29,
+        "deleted": 0,
+        "baseBlob": "32b39690d5c3e556e2ec7d9593e06c762279650f",
+        "stagedBlob": "f08a2d941358b3a9695dfd0161f33f42527f6328"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 8,
+        "deleted": 1,
+        "baseBlob": "d52ea11ed939cdad019a87a3ca8ee9a90b186191",
+        "stagedBlob": "48c4137411b0523ea05e4beca157a48ee427a9d2"
+      }
+    ]
+  }
+}
