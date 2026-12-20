@@ -24,14 +24,18 @@ import json,os,sys
 args=sys.argv[1:]
 body=json.loads(args[args.index('-d')+1])
 assert body['text']==os.environ['EXPECTED_TEXT']+'\\n',repr(body)
-assert 'Authorization: Bearer test-auth' in args
+# The bearer reaches curl on stdin (--header @-), never in argv (reply-vault-fallback).
+assert args[args.index('--header')+1]=='@-',args
+stdin=sys.stdin.read()
+assert not any('test-auth' in a or 'test-bind' in a for a in args),args
 assert 'X-Instar-AgentId: privacy-test' in args
 assert any(a.startswith('X-Instar-DeliveryId: ') for a in args)
 if os.environ['BOUND']=='yes':
  assert body['conversationId']==-123
- assert 'X-Instar-Bind-Token: test-bind' in args
+ assert stdin=='Authorization: Bearer test-auth\\nX-Instar-Bind-Token: test-bind\\n',repr(stdin)
  assert any(a.endswith('/slack/session-reply') for a in args),args
 else:
+ assert stdin=='Authorization: Bearer test-auth\\n',repr(stdin)
  assert any('/slack/reply/C1234567890' in a for a in args),args
 print('{"ok":true}\\n200',end='')
 `, { mode: 0o755 });

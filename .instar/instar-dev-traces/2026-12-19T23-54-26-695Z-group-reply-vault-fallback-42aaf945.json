@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "slug": "group-reply-vault-fallback",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T23:54:26.695Z",
+  "artifactPath": "upgrades/side-effects/group-reply-vault-fallback.md",
+  "artifactSha256": "7fdaaeefdca1050a5007dbcc273c0bb5fbfdc08dbb338d7a753b0198db99dd25",
+  "coveredFiles": [
+    "scripts/blocking-decision-surfaces-baseline.json",
+    "src/core/AppReplyRelayInstaller.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/SlackReplyRelayInstaller.ts",
+    "src/templates/scripts/app-reply.sh",
+    "src/templates/scripts/imessage-reply.sh",
+    "src/templates/scripts/slack-reply.sh",
+    "src/templates/scripts/telegram-reply.sh",
+    "src/templates/scripts/whatsapp-reply.sh",
+    "tests/unit/reply-scripts-vault-fallback.test.ts",
+    "tests/unit/secret-externalization-survivability-migrator.test.ts",
+    "tests/unit/slack-reply-no-temp-files.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Record belowFloor true: declared below the credential risk floor on purpose and recorded in the group record. It adds no new authority, only a way to succeed where a reply script already failed. Every new decision is an invariant with an evidenced basis: retry only after the refusal that proves no handler ran, never widen a scoped credential, never read the vault for a stripped launch. A revert restores the packaged templates only; installed copies need the rollback in the side-effects record.",
+  "eli16Path": "docs/specs/reply-vault-fallback.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/reply-vault-fallback.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

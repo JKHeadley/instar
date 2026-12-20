@@ -19240,6 +19240,7 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
         result.errors.push(...installed.errors);
       }
     } catch (err) {
+      // @silent-fallback-ok: migration failure is returned explicitly in result.errors; nothing falls back silently.
       result.errors.push(`Peer-place reply relay migration: ${err instanceof Error ? err.message : String(err)}`);
     }
 
@@ -19251,7 +19252,7 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       templateFilename: 'whatsapp-reply.sh',
       shippedMarker: 'whatsapp-reply.sh — Send a message back to a WhatsApp JID via instar server',
       label: 'scripts/whatsapp-reply.sh',
-      featureMarker: 'whatsapp-reply-feature: tone-reaction',
+      featureMarker: 'whatsapp-reply-feature: vault-fallback',
       result,
     });
 
@@ -19474,7 +19475,7 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
         // identifies our copies without touching custom forks.
         shippedMarker: '# imessage-reply.sh',
         label: 'scripts/imessage-reply.sh',
-        currentMarker: 'imessage-reply-feature: tone-reaction',
+        currentMarker: 'imessage-reply-feature: vault-fallback',
       },
       {
         relPath: path.join(this.config.stateDir, 'scripts', 'serendipity-capture.sh'),
@@ -27260,6 +27261,12 @@ process.stdin.on('end', async () => {
    */
   // eslint-disable-next-line @typescript-eslint/naming-convention
   public static readonly TELEGRAM_REPLY_PRIOR_SHIPPED_SHAS: ReadonlySet<string> = new Set([
+    // Version shipped through v1.3.2230, before the vault fallback for a stale or
+    // missing session token (reply-vault-fallback).
+    '72395d8e1fe26f14829f64b54989319eb2330b56b30d06f91795ce4c727d7f2b',
+    // Pre-release copy hand-installed on one machine with the vault fallback,
+    // before its fix for the advisory and header tests (reply-vault-fallback r5).
+    '91506e4e25ad4f8a31abf40387544d68043b2d1b15570cde6f4ea4c5f9933b54',
     // Org-policy 422 branch version (#3275), before the success line printed the
     // message id and link (waiting-on-you-links).
     '090634134636c179672490acdedd57697a25f94dea9470154725ec98f0dd60ef',
@@ -27565,9 +27572,11 @@ process.stdin.on('end', async () => {
         ? 'HTTP 408 ambiguous-outcome handling'
         : !hasAuthEnvHandling
           ? 'auth-env-first (secret-externalization survivability)'
-          : opts.featureMarker?.includes('tone-reaction')
-            ? 'tone-gate reaction flags'
-            : 'thread_ts reply argument (threads-as-sessions §5.3)';
+          : opts.featureMarker?.includes('vault-fallback')
+            ? 'vault fallback for a stale or missing session token'
+            : opts.featureMarker?.includes('tone-reaction')
+              ? 'tone-gate reaction flags'
+              : 'thread_ts reply argument (threads-as-sessions §5.3)';
       opts.result.upgraded.push(`${opts.label} (upgraded to ${reason})`);
     } catch (err) {
       opts.result.errors.push(`${opts.label} migration: ${err instanceof Error ? err.message : String(err)}`);

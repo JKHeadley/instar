@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Never trace this script: a resolved credential must not reach stderr.
+{ set +x; } 2>/dev/null
 # slack-reply.sh — Send a message to a Slack channel via the instar server.
 #
 # Usage:
@@ -151,6 +153,60 @@ fi
 
 PORT="${PORT:-4042}"
 
+# ── Current token from the vault (spec reply-vault-fallback) ──
+# The session's INSTAR_AUTH_TOKEN is a copy taken at session start and
+# config.json holds only a placeholder, so after a token rotation the copy is
+# stale. The resolver hands the current value over a private pipe (fd 3): it is
+# never in argv, on stdout/stderr or in a log. Sets VAULT_TOKEN, or returns 1.
+resolve_vault_token() {
+  VAULT_TOKEN=""
+  # A credential-stripped launch (SEC-107) carries INSTAR_ORIGIN_OMITTED and a
+  # blanked INSTAR_AUTH_TOKEN on purpose: never hand it the agent token.
+  [ -z "${INSTAR_ORIGIN_OMITTED+x}" ] || return 1
+  [ -n "${INSTAR_AUTH_TOKEN-unset}" ] || return 1
+  # A session serving a person or a shared place (memory privacy) carries a
+  # narrowed session token on purpose: never hand it the agent token.
+  # owner, system and open keep the agent's own memory (MemoryAudience); only
+  # person-*, place-* and none are guest or place sessions. An unknown value
+  # is refused (fail safe).
+  case "${INSTAR_MEMORY_SCOPE:-}" in
+    ''|owner|system|open) ;;
+    *) return 1 ;;
+  esac
+  # The vault token goes only to this agent's own server: the port in use must
+  # be the one this agent home's config names (no default, no other port).
+  # Config and resolver come from the agent home this script is installed in
+  # (<home>/.instar/scripts or <home>/.claude/scripts), never from the
+  # caller's working directory, which can be a different checkout.
+  local _sd _home _cp
+  _sd=$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P) || return 1
+  case "$_sd" in */.instar/scripts|*/.claude/scripts) ;; *) return 1 ;; esac
+  _home="${_sd%/*/scripts}"
+  [ -f "$_home/.instar/config.json" ] && [ -f "$_home/.instar/scripts/secret-get.mjs" ] || return 1
+  _cp=$(python3 -c "import json,sys; v=json.load(open(sys.argv[1])).get('port',''); print(v if isinstance(v,int) else '')" "$_home/.instar/config.json" 2>/dev/null) || return 1
+  [ -n "$_cp" ] && [ "$PORT" = "$_cp" ] || return 1
+  command -v node >/dev/null 2>&1 || return 1
+  local _vt
+  _vt=$(cd "$_home" && node .instar/scripts/secret-get.mjs authToken --pipe-fd3 3>&1 >/dev/null 2>/dev/null) || return 1
+  case "$_vt" in
+    ''|*$'\r'*|*$'\n'*|*' '*) return 1 ;;
+  esac
+  VAULT_TOKEN="$_vt"
+  return 0
+}
+# A scoped credential is refused on its own terms, never widened.
+is_scoped_token() {
+  case "$1" in
+    dst_*|pak_*|mps_*) return 0 ;;
+  esac
+  return 1
+}
+# Missing token: resolve before the first request (nothing sent yet).
+if [ -z "$AUTH" ] && resolve_vault_token; then
+  AUTH="$VAULT_TOKEN"
+fi
+VAULT_TOKEN=""
+
 # JSON-escape through a pipe: Bash here-strings need a temporary file that
 # private-memory sessions cannot create. Keep the same trailing newline.
 ESCAPED=$(printf '%s\n' "$MESSAGE" | python3 -c "import json,sys; print(json.dumps(sys.stdin.read()))" 2>/dev/null)
@@ -207,18 +263,62 @@ case "${INSTAR_ORIGIN_TOKEN:-}" in
   *) INSTAR_ORIGIN_TOKEN="" ;;
 esac
 
+# send_slack_once sets RESPONSE and CURL_STATUS; it may run twice (stale-token
+# retry below), always with the same DELIVERY_ID. The Authorization header goes
+# to curl on stdin (--header @-, written by the builtin printf), never in argv.
+# The bind and origin credentials ride the same stdin header list. A credential
+# carrying CR or LF is refused before any request (nothing sent).
+for _hv in "$AUTH" "${INSTAR_BIND_TOKEN:-}" "${INSTAR_ORIGIN_TOKEN:-}"; do
+  case "$_hv" in *$'\r'*|*$'\n'*)
+    echo "NOT SENT: a credential contained a line break, so nothing reached the server (value not shown)." >&2
+    exit 1 ;;
+  esac
+done
+unset _hv
+secret_headers_stdin() {
+  [ -z "$AUTH" ] || printf 'Authorization: Bearer %s\n' "$AUTH"
+  # X-Instar-AgentId and X-Instar-DeliveryId are not secret: they stay as -H
+  # arguments on the curl call that reads these lines.
+  [ -z "${INSTAR_BIND_TOKEN:-}" ] || printf 'X-Instar-Bind-Token: %s\n' "$INSTAR_BIND_TOKEN"
+  [ -z "${INSTAR_ORIGIN_TOKEN:-}" ] || printf 'X-Instar-Origin-Session: %s\n' "$INSTAR_ORIGIN_TOKEN"
+  return 0
+}
+send_slack_once() {
 set +e
-RESPONSE=$(curl -sS --connect-timeout 3 --max-time 35 -w "\n%{http_code}" -X POST \
+RESPONSE=$(secret_headers_stdin | \
+  curl -q -sS --connect-timeout 3 --max-time 35 -w "\n%{http_code}" -X POST \
   "$REPLY_URL" \
   -H "Content-Type: application/json" \
-  ${AUTH:+-H "Authorization: Bearer $AUTH"} \
+  --header @- \
   ${AGENT_ID:+-H "X-Instar-AgentId: $AGENT_ID"} \
-  ${INSTAR_BIND_TOKEN:+-H "X-Instar-Bind-Token: $INSTAR_BIND_TOKEN"} \
-  ${INSTAR_ORIGIN_TOKEN:+-H "X-Instar-Origin-Session: $INSTAR_ORIGIN_TOKEN"} \
   ${DELIVERY_ID:+-H "X-Instar-DeliveryId: $DELIVERY_ID"} \
   -d "$BODY_JSON")
 CURL_STATUS=$?
 set -e
+}
+send_slack_once
+
+# Stale token (spec reply-vault-fallback): retry ONCE with the vault value, only
+# on the auth middleware's exact refusal of an unknown token (HTTP 403, error
+# "Invalid auth token"). That refusal comes before any route handler runs, so
+# nothing was sent and the retry cannot post twice. Every other outcome is left
+# exactly as before. The retry reuses DELIVERY_ID.
+if [ "$CURL_STATUS" -eq 0 ] && [ -n "$AUTH" ] && ! is_scoped_token "$AUTH" \
+   && [ "$(printf '%s\n' "$RESPONSE" | tail -1)" = "403" ]; then
+  FIRST_ERROR=$(printf '%s\n' "$RESPONSE" | sed '$d' | python3 -c 'import sys,json
+try:
+  d=json.load(sys.stdin)
+  print(d.get("error","") if isinstance(d,dict) else "")
+except Exception:
+  print("")' 2>/dev/null || true)
+  if [ "$FIRST_ERROR" = "Invalid auth token" ] && resolve_vault_token && [ "$VAULT_TOKEN" != "$AUTH" ]; then
+    AUTH="$VAULT_TOKEN"
+    echo "slack-reply: the session's auth token was refused as stale; retrying once with the current token from the vault (value not shown)." >&2
+    send_slack_once
+  fi
+  FIRST_ERROR=""
+fi
+VAULT_TOKEN=""
 
 if [ "$CURL_STATUS" -ne 0 ]; then
   echo "AMBIGUOUS: relay transport failed after request start; outcome unknown." >&2

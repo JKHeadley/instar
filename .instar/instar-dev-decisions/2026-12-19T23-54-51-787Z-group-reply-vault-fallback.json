@@ -1,0 +1,158 @@
+{
+  "ts": "2026-12-19T23:54:51.787Z",
+  "slug": "group-reply-vault-fallback",
+  "headCommit": "1e8504edda7d2777aac29181cb2d6fa29f7b25a8",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/core/AppReplyRelayInstaller.ts matches relay / delivery path",
+    "safety-invariant proximity: src/core/SlackReplyRelayInstaller.ts matches relay / delivery path",
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new config key added"
+  ],
+  "belowFloor": true,
+  "files": 9,
+  "loc": 625,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/blocking-decision-surfaces-baseline.json",
+      "src/core/AppReplyRelayInstaller.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/SlackReplyRelayInstaller.ts",
+      "src/templates/scripts/app-reply.sh",
+      "src/templates/scripts/imessage-reply.sh",
+      "src/templates/scripts/slack-reply.sh",
+      "src/templates/scripts/telegram-reply.sh",
+      "src/templates/scripts/whatsapp-reply.sh"
+    ],
+    "addedLines": 577,
+    "deletedLines": 48
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Record belowFloor true: declared below the credential risk floor on purpose and recorded in the group record. It adds no new authority, only a way to succeed where a reply script already failed. Every new decision is an invariant with an evidenced basis: retry only after the refusal that proves no handler ran, never widen a scoped credential, never read the vault for a stripped launch. A revert restores the packaged templates only; installed copies need the rollback in the side-effects record.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-19T23-54-26-695Z-group-reply-vault-fallback-42aaf945.json",
+      "hash": "8b61c9e7860fa1c4d3f322c8cf9055e939c6e464",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/reply-vault-fallback.md",
+      "hash": "02c6fce54f79b5563277d48e2618a14b7fe63458",
+      "stagedHash": "02c6fce54f79b5563277d48e2618a14b7fe63458"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 191
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 264
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 300
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 289
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 368
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 829
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 258
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 203
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 258
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/blocking-decision-surfaces-baseline.json",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "f9aba1b5de70cef1d7f291a50d3446a6398eee05",
+        "stagedBlob": "7b3caa5fc7dd544089408e96ec95bc3cde08f129"
+      },
+      {
+        "path": "src/core/AppReplyRelayInstaller.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "5a144e63137bbd5b25bac0a3219bb8d138874f0f",
+        "stagedBlob": "1e79581c83e76de93d22ae8c77243654dda7e17b"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 14,
+        "deleted": 5,
+        "baseBlob": "4f26373fd8c0ec3a15c4e3bea9a6ba5e2066a89b",
+        "stagedBlob": "b9513d8642517d43c2dec635eda6852fb75f9315"
+      },
+      {
+        "path": "src/core/SlackReplyRelayInstaller.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "94d8f93fcb4abf34b21f87d72cd9dca07d94e1a4",
+        "stagedBlob": "726b289f88f04d87211ca26fa70e1f2f1e3deb3f"
+      },
+      {
+        "path": "src/templates/scripts/app-reply.sh",
+        "added": 112,
+        "deleted": 12,
+        "baseBlob": "789616713627e1d30dbc47b57b617df2375b3bb6",
+        "stagedBlob": "6d9b872f1005841041d170e1ebbc33ad1d6a5a12"
+      },
+      {
+        "path": "src/templates/scripts/imessage-reply.sh",
+        "added": 102,
+        "deleted": 12,
+        "baseBlob": "396688b5603af40e888df9c382f985b622e68b3b",
+        "stagedBlob": "98d9206098719dfbfea069c12f76e92dc1cce909"
+      },
+      {
+        "path": "src/templates/scripts/slack-reply.sh",
+        "added": 104,
+        "deleted": 4,
+        "baseBlob": "cf442e1904890133cb3396e9f5bc123fd133bd96",
+        "stagedBlob": "91b00ac3c71bcbb019ac5934b8cef6c9c8a3f458"
+      },
+      {
+        "path": "src/templates/scripts/telegram-reply.sh",
+        "added": 131,
+        "deleted": 3,
+        "baseBlob": "aa757acd9ea83cefcf850e3530a0d33cebb48fc4",
+        "stagedBlob": "3c767857c88fd513c01991be31bf22e0368e8f70"
+      },
+      {
+        "path": "src/templates/scripts/whatsapp-reply.sh",
+        "added": 100,
+        "deleted": 10,
+        "baseBlob": "e971bebb9bfcf14d4b146d10701b82219afd68cf",
+        "stagedBlob": "fad7e874e3ae8c380ec12c47b6e3f28a1ee250b1"
+      }
+    ]
+  }
+}
