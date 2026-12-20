@@ -135,7 +135,9 @@ describe('GET /quota-pacing', () => {
     // The down peer's port stays held by a listener that drops every connection, so no later
     // port-0 bind (the junk peer, supertest's server) can reuse it. A closed port could be handed
     // straight back, and then both peers answered as junk (Scaling f19d1047, 19 Dec 2026).
-    const holder = net.createServer((sock) => sock.destroy());
+    // It drops the connection once the request has arrived, not on accept: Node 20's fetch can miss
+    // a close that lands while it is still attaching to the socket, and then waits for its deadline.
+    const holder = net.createServer((sock) => { sock.on('error', () => {}); sock.once('data', () => sock.destroy()); });
     await new Promise<void>((r) => holder.listen(0, '127.0.0.1', () => r()));
     const down = `http://127.0.0.1:${(holder.address() as net.AddressInfo).port}`;
     try {
