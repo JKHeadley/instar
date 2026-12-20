@@ -7,6 +7,13 @@ import { parsePreflightList, preflightAssertionFailures, preflightBreadth, PREFL
 
 export class PreflightCleanupError extends Error {}
 
+/** Why an isolated command's group was not confirmed empty: its own ps read timed out, or the group did not exit. */
+export function groupNotQuiescentReason(r: { groupReadDeadlineKilled?: true }): string {
+  return r.groupReadDeadlineKilled
+    ? 'process group unknown: its last ps read was ended by its own timeout'
+    : 'process group did not exit';
+}
+
 export interface FocusedPreflightInput {
   seams: OrchestratorSeams;
   runDir: string;
@@ -64,7 +71,7 @@ export async function runFocusedPreflight(i: FocusedPreflightInput): Promise<Pre
       try { await seams.fs.removeTree(temp); await seams.fs.removeTree(tmux); }
       catch (e) { throw new PreflightCleanupError(`${name}: temporary files could not be removed: ${String(e)}`); }
     }
-    if (r.quiescent !== true) throw new PreflightCleanupError(`${name}: process group did not exit`);
+    if (r.quiescent !== true) throw new PreflightCleanupError(`${name}: ${groupNotQuiescentReason(r)}`);
     return { status: r.status, signal: r.signal, aborted: r.aborted, timeout: r.deadlineKilled,
       report: seams.fs.readFile(report), errors: withReporter && i.reporter ? readUnhandledErrors(seams.fs.readFile(errors)) : null };
   };

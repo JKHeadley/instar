@@ -179,6 +179,13 @@ export function descendantPids(pid: number, snap: Map<number, { ppid: number; st
 
 /** After the child has exited, wait at most this long for its pipes to close (a descendant may hold them). */
 const CLOSE_AFTER_EXIT_MS = 5_000;
+/** Bound on one `ps` read of the isolated group. */
+const GROUP_READ_PS_TIMEOUT_MS = 5_000;
+
+/** A synchronous child call ended by its own `timeout` option (node reports code ETIMEDOUT), not by failing. */
+export function killedByOwnTimeout(err: unknown): boolean {
+  return (err as { code?: unknown } | null)?.code === 'ETIMEDOUT';
+}
 
 export function realExec(
   command: string,
@@ -209,15 +216,18 @@ export function realExec(
     };
     // runVerifyMain is the leader of its service-created process group. A failed
     // `ps` or a non-leader caller is unknown, never permission to start full lanes.
+    // The last group read was ended by its own ps timeout: an unknown group, not a live one.
+    let groupReadDeadlineKilled = false;
     const groupMembers = (): number[] | null => {
       if (!opts.isolatedGroup) return [];
+      groupReadDeadlineKilled = false;
       try {
-        const output = execFileSync('ps', ['-A', '-o', 'pid=,ppid=,pgid=,comm='], { encoding: 'utf-8', timeout: 5_000 });
+        const output = execFileSync('ps', ['-A', '-o', 'pid=,ppid=,pgid=,comm='], { encoding: 'utf-8', timeout: GROUP_READ_PS_TIMEOUT_MS });
         const rows = output.split('\n').map((line) => line.trim().match(/^(\d+)\s+(\d+)\s+(\d+)\s+(.+)$/)).filter((m): m is RegExpMatchArray => !!m);
         if (!rows.some((m) => Number(m[1]) === process.pid && Number(m[3]) === process.pid)) return null;
         return rows.filter((m) => Number(m[3]) === process.pid && Number(m[1]) !== process.pid
           && !(Number(m[2]) === process.pid && path.basename(m[4]) === 'ps')).map((m) => Number(m[1]));
-      } catch { return null; }
+      } catch (err) { groupReadDeadlineKilled = killedByOwnTimeout(err); return null; }
     };
     const groupAlive = () => { const members = groupMembers(); return members === null || members.length > 0; };
     const signalGroup = (sig: NodeJS.Signals) => {
@@ -286,7 +296,7 @@ export function realExec(
       const unitOutput = unitStdout && unitStderr && (status !== 0 || signal)
         ? { stdout: unitStdout.snapshot(), stderr: unitStderr.snapshot() }
         : undefined;
-      resolve({ status, signal, stdout, stderr, deadlineKilled, ...(unitOutput ? { unitOutput } : {}), ...(aborted ? { aborted: true } : {}), pid: child.pid ?? null, ...(opts.isolatedGroup ? { quiescent } : {}) });
+      resolve({ status, signal, stdout, stderr, deadlineKilled, ...(unitOutput ? { unitOutput } : {}), ...(aborted ? { aborted: true } : {}), pid: child.pid ?? null, ...(opts.isolatedGroup ? { quiescent } : {}), ...(opts.isolatedGroup && !quiescent && groupReadDeadlineKilled ? { groupReadDeadlineKilled: true as const } : {}) });
     };
     child.on('close', (status, signal) => {
       if (!opts.isolatedGroup) { done(status ?? null, signal ?? null); return; }
