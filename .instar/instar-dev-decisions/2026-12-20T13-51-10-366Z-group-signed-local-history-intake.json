@@ -1,0 +1,103 @@
+{
+  "ts": "2026-12-20T13:51:10.366Z",
+  "slug": "group-signed-local-history-intake",
+  "headCommit": "7f87540e6e503f7b523f0091aae27a99997ed50e",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 156,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/server/mobilePairingRoutes.ts",
+      "src/server/signedLocalHistoryIntake.ts"
+    ],
+    "addedLines": 156,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1554411481c42dc102e7f6aec4e73c4353c26524fab0186e78df3381e7659a49",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The unmounted router accepts one request per lease and never retries or dispatches without a service."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The dormant router introduces native signed-path admission and bounded exchange custody.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-20T13-50-43-009Z-group-signed-local-history-intake-5f631ecc.json",
+      "hash": "d2c0b75544db6ddd3210ae2ed1ac0f37ddd8f2d1",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-signed-local-history-intake.md",
+      "hash": "90101ce9a39e924ab38b2a43cd586e5a033a2037",
+      "stagedHash": "90101ce9a39e924ab38b2a43cd586e5a033a2037"
+    },
+    "spec": {
+      "path": "docs/specs/local-history-native-contract.md",
+      "hash": "6221ce2c0cbef2a539494221bf14e1cb3b85055e",
+      "stagedHash": "6221ce2c0cbef2a539494221bf14e1cb3b85055e",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/local-history-native-contract-convergence.md",
+        "stagedHash": "082f106de25c00cfbd31c6625c8cc12fd471ff3c"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 181
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 196
+      },
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 293
+      },
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 226
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/server/mobilePairingRoutes.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "667e4dcad83915ad244bf783873af63b7ba5c80f",
+        "stagedBlob": "42c49f2c82bab2d31e2f854550753fe971927c74"
+      },
+      {
+        "path": "src/server/signedLocalHistoryIntake.ts",
+        "added": 151,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "5c45ec4f064bd54b5b0007e437fa00572009decd"
+      }
+    ]
+  }
+}
