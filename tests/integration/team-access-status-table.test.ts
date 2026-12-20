@@ -161,6 +161,7 @@ async function teamOff(e: Env, owner: Phone) {
 /** Patterns the generator cannot read: a lookahead, or a shape it would get wrong. */
 const NAMED: Array<[RegExp, string]> = [
   [/attention/, '/mobile/attention/item-1/choice'],
+  [/imported-history.*uploads.*chunks/, '/mobile/imported-history/local/uploads/0123456789abcdef0123456789abcdef/files/file-1/chunks/0'],
   [/chat\\\/slack.*pins/, '/mobile/chat/slack/-5/pins'],
   [/chat\\\/\[1-9\].*pins/, '/mobile/chat/50/pins'],
   [/chat\\\/slack.*messages/, '/mobile/chat/slack/-5/messages'],
