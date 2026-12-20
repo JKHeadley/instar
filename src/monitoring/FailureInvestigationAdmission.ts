@@ -26,9 +26,12 @@ export interface FailureInvestigationAdmission {
   paused: boolean;
   resumeEvidenceRef?: string;
 }
+// Legacy clients claim immediately. New schedulers reserve before launch and
+// the investigator exchanges that single-use receipt at the start of each case.
+export type FailureInvestigationStep = 'reserve' | 'immediate' | { begin: string };
 export type FailureInvestigationClaim =
   | { admitted: true; token: string; admission: FailureInvestigationAdmission }
-  | { admitted: false; reason: 'not-found' | 'not-failure' | 'verified' | 'paused' | 'not-due'; admission?: FailureInvestigationAdmission };
+  | { admitted: false; reason: 'invalid-reservation' | 'not-found' | 'not-failure' | 'verified' | 'paused' | 'not-due'; admission?: FailureInvestigationAdmission };
 
 /** Broad reads expose scheduling state, never claim tokens or evidence refs. */
 export function failureInvestigationAdmissionSummary(value: unknown): Omit<FailureInvestigationAdmission, 'resumeEvidenceRef'> | undefined {
@@ -54,6 +57,13 @@ export function initFailureInvestigationAdmission(db: Database): void {
     resume_evidence_ref TEXT,
     PRIMARY KEY (correction_id, occurrence_count)
   )`);
+  // Append-only launch evidence. A start has an expiry of zero. No receipt
+  // secrets are retained here. The admission row owns the active token.
+  db.exec(`CREATE TABLE IF NOT EXISTS correction_failure_launch (
+    correction_id TEXT NOT NULL, occurrence_count INTEGER NOT NULL,
+    version INTEGER NOT NULL, streak INTEGER NOT NULL, expires_at INTEGER NOT NULL,
+    PRIMARY KEY(correction_id, occurrence_count, version)
+  )`);
   db.exec(`CREATE TABLE IF NOT EXISTS correction_failure_investigation_resume_refs (
     correction_id TEXT NOT NULL,
     occurrence_count INTEGER NOT NULL,
@@ -78,21 +88,45 @@ export function readFailureInvestigationAdmission(db: Database, id: string): Fai
 }
 
 /** Caller holds the ledger transaction, including its snapshot and replication hook. */
-export function claimFailureInvestigationAdmission(db: Database, id: string, now: number): FailureInvestigationClaim {
+export function claimFailureInvestigationAdmission(db: Database, id: string, now: number,
+  step: FailureInvestigationStep = 'immediate'): FailureInvestigationClaim {
   if (!Number.isFinite(now)) throw new Error('finite investigation admission timestamp required');
   const record = db.prepare('SELECT failure_case_json FROM correction_records WHERE id=?').get(id) as { failure_case_json: string | null } | undefined;
   if (!record) return { admitted: false, reason: 'not-found' };
   if (!record.failure_case_json) return { admitted: false, reason: 'not-failure' };
   if (JSON.parse(record.failure_case_json).state === 'verified') return { admitted: false, reason: 'verified' };
   const current = readFailureInvestigationAdmission(db, id)!;
-  const decision = decideFailureInvestigationAttempt(current.attempts, current.nextAttemptAt ? Date.parse(current.nextAttemptAt) : null, now);
+  const launch = db.prepare(`SELECT streak, expires_at FROM correction_failure_launch
+    WHERE correction_id=? AND occurrence_count=? ORDER BY version DESC LIMIT 1`)
+    .get(id, current.occurrenceCount) as { streak: number; expires_at: number } | undefined;
+  const starting = typeof step === 'object';
+  if (starting) {
+    const reserved = db.prepare(`SELECT 1 FROM correction_failure_investigation_admission
+      WHERE correction_id=? AND occurrence_count=? AND claim_token=? AND next_attempt_at>?`)
+      .get(id, current.occurrenceCount, 'reserved:' + step.begin, now);
+    if (!reserved || !launch || launch.expires_at <= now) return { admitted: false, reason: 'invalid-reservation' };
+  }
+  // Only this reservation's holder may cross the temporary queue hold.
+  const blockedUntil = current.nextAttemptAt ? Date.parse(current.nextAttemptAt) : null;
+  const decision = decideFailureInvestigationAttempt(current.attempts, starting ? null : blockedUntil, now);
   if (!decision.admitted) return { admitted: false, reason: decision.reason, admission: current };
   const token = randomUUID();
+  const reserving = step === 'reserve';
+  // Use the existing durable eligibility deadline so older readers and peer
+  // summaries also exclude outstanding work. The launch journal grants no access.
+  const attempts = reserving ? current.attempts : decision.attempts;
+  // After three consecutive unstarted holds, leave room for other work for
+  // a day. This never resets a spent attempt or extends the receipt lifetime.
+  const streak = reserving ? ((launch?.streak ?? 0) % 3) + 1 : 0;
+  const expires = reserving ? now + 30 * 60_000 : 0;
+  const next = reserving ? (streak === 3 ? now + 86_400_000 : expires) : decision.nextAt;
+  db.prepare(`INSERT INTO correction_failure_launch (correction_id,occurrence_count,version,streak,expires_at)
+    SELECT id,occurrence_count,version+1,?,? FROM correction_records WHERE id=?`).run(streak, expires, id);
   db.prepare(`INSERT INTO correction_failure_investigation_admission (correction_id,occurrence_count,attempts,next_attempt_at,claim_token)
     VALUES (?,?,?,?,?) ON CONFLICT(correction_id,occurrence_count) DO UPDATE SET
     attempts=excluded.attempts,next_attempt_at=excluded.next_attempt_at,claim_token=excluded.claim_token`)
-    .run(id, current.occurrenceCount, decision.attempts, decision.nextAt, token);
-  db.prepare('UPDATE correction_records SET version=version+1 WHERE id=?').run(id);
+    .run(id, current.occurrenceCount, attempts, next, reserving ? `reserved:${token}` : token);
+  db.prepare('UPDATE correction_records SET version=version+1, updated_at=? WHERE id=?').run(new Date(now).toISOString(), id);
   return { admitted: true, token, admission: readFailureInvestigationAdmission(db, id)! };
 }
 

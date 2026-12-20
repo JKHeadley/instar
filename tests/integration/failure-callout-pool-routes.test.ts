@@ -51,6 +51,21 @@ afterEach(async () => {
 });
 
 describe('failure callout pool queue and origin proxies', () => {
+  it('excludes an incompatible holder before limiting the reservation queue', async () => {
+    const reader = fixture('reader');
+    const own = record(reader.ledger!);
+    const legacy = express();
+    legacy.get('/corrections', (_req, res) => res.json({ failureCalloutVersion: 1, records: [
+      { id: 'old', severity: 'failure-callout', failureState: 'captured', updatedAt: '2020-01-01T00:00:00Z' },
+    ] }));
+    const url = await serve(legacy);
+    reader.ctx.resolvePeerUrls = () => [{ machineId: 'old', url, kind: 'lan' }];
+    reader.ctx.listPoolMachines = () => [{ machineId: 'old' }];
+    const queue = await request(reader.app).get('/corrections?scope=pool&severity=failure-callout&unresolved=true&investigable=true&reservations=true&limit=1').set(headers);
+    expect(queue.body.records.map((r: { id: string }) => r.id)).toEqual([own.id]);
+    expect(queue.body.pool.failed).toContainEqual({ machineId: 'old', error: 'reservation-unsupported', state: 'unknown' });
+  });
+
   it('merges summaries, exposes dark origins, and routes detail and CAS writes to the origin', async () => {
     const origin = fixture('origin'), reader = fixture('reader');
     const first = record(origin.ledger!); record(reader.ledger!, 'local');

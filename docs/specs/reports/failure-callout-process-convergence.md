@@ -30,3 +30,15 @@ Targeted checks passed across unit capture/closure/migration, self-action conver
 ## Authorization
 
 Justin explicitly requested completing and merging this Instar fix and stated only constitution files require him. The spec approval records that delegated nonconstitution authorization; it does not claim he approved a constitution amendment or that an unavailable review passed. Original incident defects stay open until their actual repair and replay are proved.
+
+## December 20 review of scheduled case opening
+
+The five rounds above describe the original design. This follow-up changes when the scheduled investigator spends an attempt. The ledger still owns the limit. A reservation now protects a queue position for thirty minutes. The first valid opening spends an attempt and rotates the receipt. After three unused reservations the scheduler waits a day before another launch. The third receipt still expires after thirty minutes. Older clients that claim immediately retain the original behavior.
+
+A case can reach its limit before anyone reads it if the scheduler counts queue entries. I checked the reservation, expiry and opening branches against that failure. A new occurrence has its own count. The repair promise lookup remains in place after opening, so separate reports can still share a repair. The project and pull request searches were bounded as documented in the specification.
+
+In the first follow-up round an independent reviewer checked the edited body against the implementation, confirmed the limits and compatibility behavior, and checked the local history for the three paths. The reviewer found no material issue and did not independently repeat the remote or project searches. This abbreviated documentation review used no external model. It makes no claim about the outcome of the pending test runs or a live investigation.
+
+The stamp writer flagged four missing justifications for existing boundaries. In the second round the independent reviewer confirmed that capture and peer restrictions prevent irreversible disclosure. The evidence and version checks leave the meaning of a replay to the investigator. The admission count preserves the existing limit. The reviewer clarified that a duplicate charge after an uncertain write would require a fresh or legacy claim once eligible. Replaying the same opening receipt cannot spend another attempt. No material issue remained.
+
+related-work-review-sha256: 65792c94e522aa17aad34a419f2f90ec1ecfe2580d1e53bb37adbfbe6b4fda93

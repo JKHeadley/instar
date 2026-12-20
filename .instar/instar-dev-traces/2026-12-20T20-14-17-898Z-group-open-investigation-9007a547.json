@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "slug": "group-open-investigation",
+  "sessionId": "82b357d4-e6f6-4749-b290-3a5168baa73f",
+  "timestamp": "2026-12-20T20:14:17.898Z",
+  "artifactPath": "upgrades/side-effects/group-open-investigation.md",
+  "artifactSha256": "ee341d3c3f76d16fd681a2ad1195b30ef6afe0abe5d0b403c272e896d05b2eb3",
+  "specPath": "docs/specs/failure-callout-process.md",
+  "coveredFiles": [
+    "docs/specs/failure-callout-process.eli16.md",
+    "docs/specs/failure-callout-process.md",
+    "docs/specs/reports/failure-callout-process-convergence.md",
+    "src/core/failureCalloutAwareness.ts",
+    "src/monitoring/CorrectionLedger.ts",
+    "src/monitoring/FailureInvestigationAdmission.ts",
+    "src/scaffold/templates/jobs/instar/failure-callout-investigator.md",
+    "src/scaffold/templates/jobs/instar/scripts/failure-callout-admission.mjs",
+    "src/server/routes.ts",
+    "tests/e2e/failure-callout-process-lifecycle.test.ts",
+    "tests/integration/failure-callout-pool-routes.test.ts",
+    "tests/integration/failure-investigation-admission-routes.test.ts",
+    "tests/unit/failure-callout-job.test.ts",
+    "tests/unit/failure-investigation-admission.test.ts",
+    "upgrades/next/open-investigation.md",
+    "upgrades/side-effects/group-open-investigation.md",
+    "upgrades/side-effects/open-investigation.eli16.md",
+    "upgrades/side-effects/open-investigation.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Per-case scheduling and existing claim handling change. The launch journal is additive.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1eceed772b589ebd11b76a2e39f2d5c623961ec06c2c3b195607a96e1268ca79",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-20T20:14:18.567Z"
+  }
+}

@@ -30,7 +30,16 @@ describe('default failure-callout production lifecycle', () => {
         expect(created.status).toBe(201);
         const endpoint = `/corrections/${created.body.id}/failure-case`;
         const diagnosis = { classification: 'enforcement-gap', standardRefs: ['Operator approves, agent does work'], rootCause: fixture.context.decisions.join(' '), classFix: 'Repair the responsible decision boundary', fixRefs: [] };
-        const investigated = await request(app).patch(endpoint).set(auth).set('X-Instar-Request', '1').send({ version: created.body.version, investigation: diagnosis });
+        const claim = `/corrections/${created.body.id}/failure-investigation/claim`;
+        const reservation = await request(app).post(claim).set(auth).set('X-Instar-Request', '1').send({ reserve: true });
+        expect(reservation.body.admission.attempts).toBe(0);
+        const held = await request(app).get(`/corrections/${created.body.id}`).set(auth);
+        const save = (version: number) => request(app).patch(endpoint).set(auth).set('X-Instar-Request', '1')
+          .send({ version, investigation: diagnosis });
+        expect((await save(held.body.version)).status).toBe(409);
+        const opened = await request(app).post(claim).set(auth).set('X-Instar-Request', '1').send({ begin: reservation.body.token });
+        expect(opened.body.admission.attempts).toBe(1);
+        const investigated = await save(opened.body.record.version);
         expect(investigated.status).toBe(200);
         const premature = await request(app).patch(endpoint).set(auth).set('X-Instar-Request', '1').send({ version: investigated.body.version, verification: { scenario: slug, baselineRef: 'source-message', replayRef: 'not-yet-run', allowedCaseRef: 'not-yet-run', replayPassed: true, allowedCasePassed: true } });
         expect(premature.status).toBe(400);

@@ -11,6 +11,57 @@ const input = { kind: 'infra-gap' as const, severity: 'failure-callout' as const
 afterEach(() => vi.restoreAllMocks());
 
 describe('durable failure investigation admission', () => {
+  it('charges a single opening, never a launch, expiry, stale receipt or duplicate', () => {
+    const ledger = new CorrectionLedger({ dbPath: ':memory:', machineId: 'reservation' });
+    let now = Date.now();
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      const { id } = ledger.record(input)!;
+      const reserve = () => ledger.claimFailureInvestigation(id, now, 'reserve');
+      const begin = (token: string) => ledger.claimFailureInvestigation(id, now, { begin: token });
+      const stale = reserve();
+      if (!stale.admitted) throw Error('expected reservation');
+      expect(stale.admission.attempts).toBe(0);
+      expect(ledger.validateFailureInvestigationClaim(id, stale.token)).toBe(true);
+      expect(reserve().admitted).toBe(false);
+      now += 30 * 60_000;
+      expect(ledger.validateFailureInvestigationClaim(id, stale.token)).toBe(false);
+      expect(begin(stale.token).admitted).toBe(false);
+      for (const n of [1, 2, 3]) {
+        const r = reserve();
+        if (!r.admitted) throw Error('expected reservation');
+        expect(r.admission.attempts).toBe(n - 1);
+        expect(begin(stale.token).admitted).toBe(false);
+        expect(begin(r.token)).toMatchObject({ admitted: true, admission: { attempts: n } });
+        expect(begin(r.token).admitted).toBe(false);
+        expect(ledger.validateFailureInvestigationClaim(id, r.token)).toBe(false);
+        now += 60 * 60_000;
+      }
+      expect(reserve()).toMatchObject({ admitted: false, reason: 'paused' });
+    } finally { ledger.close(); }
+  });
+
+  it('limits abandoned launches independently and allows fresh work through', () => {
+    const ledger = new CorrectionLedger({ dbPath: ':memory:', machineId: 'expired' });
+    let now = Date.now();
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      const { id } = ledger.record(input)!;
+      for (let n = 0; n < 3; ++n) {
+        const hold = ledger.claimFailureInvestigation(id, now, 'reserve');
+        if (!hold.admitted) throw Error('expected reservation');
+        now += 30 * 60_000;
+        expect(ledger.claimFailureInvestigation(id, now, { begin: hold.token }).admitted).toBe(false);
+      }
+      expect(ledger.claimFailureInvestigation(id, now, 'reserve').admitted).toBe(false);
+      expect(ledger.getFailureInvestigationAdmission(id)?.attempts).toBe(0);
+      const fresh = ledger.record({ ...input, learning: 'Recheck the observed delivery', topicId: 992 })!;
+      expect(ledger.list({ investigableFailures: true, limit: 1 })[0].id).toBe(fresh.id);
+      now += 86_400_000;
+      expect(ledger.claimFailureInvestigation(id, now, 'reserve').admitted).toBe(true);
+    } finally { ledger.close(); }
+  });
+
   it('validates only the current unverified occurrence claim without mutating it', () => {
     const ledger = new CorrectionLedger({ dbPath: ':memory:', machineId: 'claim-validation' });
     const now = Date.now();

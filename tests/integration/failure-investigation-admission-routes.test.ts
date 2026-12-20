@@ -29,7 +29,16 @@ describe('failure investigation admission through authenticated HTTP', () => {
       expect((await request(app).post(claim).send({})).status).toBe(401);
       expect((await request(app).post(claim).set(auth).send({})).status).toBe(403);
       const start = Date.now(); let now = start; vi.spyOn(Date, 'now').mockImplementation(() => now);
-      for (const offset of [0, 30 * 60_000, 90 * 60_000]) {
+      const reserve = await request(app).post(claim).set(auth).set('X-Instar-Request', '1').send({ reserve: true });
+      expect(reserve.body.admission.attempts).toBe(0);
+      expect((await request(app).post(claim).set(auth).set('X-Instar-Request', '1')
+        .send({ reserve: true, begin: reserve.body.token })).status).toBe(400);
+      const open = () => request(app).post(claim).set(auth).set('X-Instar-Request', '1').send({ begin: reserve.body.token });
+      const started = await open();
+      expect(started.body.record.id).toBe(record.id);
+      expect(started.body.admission.attempts).toBe(1);
+      expect((await open()).status).toBe(409);
+      for (const offset of [30 * 60_000, 90 * 60_000]) {
         now = start + offset;
         const result = await request(app).post(claim).set(auth).set('X-Instar-Request', '1').send({});
         expect(result.status).toBe(200); expect(result.body.admitted).toBe(true);
