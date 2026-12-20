@@ -36,6 +36,7 @@ import {createGraphWitnessRoutes} from '../../src/server/graphWitnessRoutes.js';
 import {ConversationGraphReplicationRuntime,type ConversationGraphReplicationRuntimeOptions} from '../../src/server/ConversationGraphReplicationRuntime.js';
 import {replicationFixture} from '../unit/conversation-graph-replication.fixtures.js';
 import {holdFixtureSocketsOpen,closeFixtureServer} from './fixtureSockets.js';
+import {privateTestAddress} from './private-test-address.mjs';
 export const dirs:string[]=[];const servers:Server[]=[];const peerListeners=new WeakMap<express.Express,Server>();const locks:SingleInstanceLock[]=[];const journals:CoherenceJournal[]=[];export const runtimes:ConversationGraphReplicationRuntime[]=[];export const witnesses:GraphWitnessService[]=[];
 async function temp(){const dir=await fs.mkdtemp(path.join(os.tmpdir(),'graph-runtime-'));dirs.push(dir);return dir;}
 async function listen(app:express.Express){const server=holdFixtureSocketsOpen(await new Promise<Server>(resolve=>{const server=app.listen(0,'0.0.0.0',()=>resolve(server));}));servers.push(server);peerListeners.set(app,server);const address=server.address();if(!address||typeof address==='string')throw new Error('missing-address');return address.port;}
@@ -68,8 +69,7 @@ export async function setupGraphRuntimeFixture(testOptions:{backupPolicyAuditorP
  const witnessApp=express();witnessApp.use(express.json({limit:'3mb'}));witnessApp.use(createGraphWitnessRoutes(service));const port=await listen(witnessApp);
  const witness=new GraphWitnessClient({baseUrl:`http://127.0.0.1:${port}`,agentId:'echo',bearerToken:'runtime-test-token',witnessId:'independent-witness',witnessPublicKey,ownerPublicKey,expectedFailureDomain:f.membership.failureDomain,allowLoopbackHttpForTests:true,...enrollmentOptions});await witness.registerMembership(f.membership);
  const options:ConversationGraphReplicationRuntimeOptions[]=[];const leaseStores:LocalLeaseStore[]=[];const apps:express.Express[]=[];
- const privateHost=Object.values(os.networkInterfaces()).flat().find(row=>row&&row.family==='IPv4'&&!row.internal&&/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(row.address))?.address;
- if(!privateHost)throw new Error('actual-private-interface-required-for-real-resolver-test');
+ const privateHost=privateTestAddress();
  for(const manager of managers){const machineId=manager.loadIdentity().machineId;const lock=new SingleInstanceLock({stateDir:manager.baseDir});expect((await lock.acquire()).acquired).toBe(true);locks.push(lock);
   const localLease=new LocalLeaseStore({filePath:path.join(manager.baseDir,'lease.json')});localLease.casWrite(f.originalLease);leaseStores.push(localLease);
   const native=new FencedLease({selfMachineId:machineId,sign:data=>crypto.sign(null,Buffer.from(data),manager.loadSigningKey()).toString('base64'),verify:(data,signature,holder)=>{const member=f.members.find(row=>row.machineId===holder);return !!member&&crypto.verify(null,Buffer.from(data),member.signing.publicKey,Buffer.from(signature,'base64'));}}, {leaseTtlMs:30*60000,failoverThresholdMs:60*60000});

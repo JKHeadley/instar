@@ -1,5 +1,7 @@
 // Separate process: no retained module-level negative maps or source capabilities.
 import fs from 'node:fs';import path from 'node:path';import crypto from 'node:crypto';import express from 'express';
+import {privateTestAddress} from './private-test-address.mjs';
+privateTestAddress(); // the saved peer address leads to this machine in this process too
 const root=path.resolve(import.meta.dirname,'../../dist');const load=name=>import(path.join(root,name+'.js'));
 const input=JSON.parse(await new Promise(resolve=>{let text='';process.stdin.on('data',part=>text+=part);process.stdin.on('end',()=>resolve(text));}));
 const {stateDir,retryPending=false,awaitFrontierDebt=false,awaitFrontierDebtMs=30000}=input;

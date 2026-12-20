@@ -7,6 +7,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import http from 'node:http';
 import os from 'node:os';
 import type { AddressInfo } from 'node:net';
+import { privateTestAddress, PRIVATE_TEST_ADDRESS } from '../helpers/private-test-address.mjs';
 
 const open: http.Server[] = [];
 afterEach(async () => {
@@ -128,5 +129,15 @@ describe.skipIf(process.env.INSTAR_TEST_ALLOW_NETWORK === '1')('what stays on th
     await new Promise<void>((r) => s.listen(0, own, () => r()));
     const port = (s.address() as AddressInfo).port;
     expect(await (await fetch(`http://${own}:${port}/`)).text()).toBe('own');
+  });
+
+  it('the fixed private test address is refused until installed, then reaches this machine only', async () => {
+    const port = await loopbackServer();
+    const url = `http://${PRIVATE_TEST_ADDRESS}:${port}/`;
+    await expect(fetch(url)).rejects.toThrow(`test tried to reach ${PRIVATE_TEST_ADDRESS}`);
+    expect(privateTestAddress()).toBe(PRIVATE_TEST_ADDRESS);
+    expect(await (await fetch(url)).text()).toBe('here');
+    // Every other private address stays refused.
+    await expect(fetch('http://10.0.0.1/')).rejects.toThrow('test tried to reach 10.0.0.1');
   });
 });

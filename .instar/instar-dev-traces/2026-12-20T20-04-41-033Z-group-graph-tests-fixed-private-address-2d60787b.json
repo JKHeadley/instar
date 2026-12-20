@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-graph-tests-fixed-private-address",
+  "sessionId": "82b357d4-e6f6-4749-b290-3a5168baa73f",
+  "timestamp": "2026-12-20T20:04:41.033Z",
+  "artifactPath": "upgrades/side-effects/group-graph-tests-fixed-private-address.md",
+  "artifactSha256": "636ee7941ada65b90591614f0771ef1d1137d5e1919e077157df42a074000e13",
+  "coveredFiles": [
+    "tests/helpers/conversation-graph-runtime.ts",
+    "tests/helpers/graph-owned-cold-read.mjs",
+    "tests/helpers/graph-owned-defaults.ts",
+    "tests/helpers/private-test-address.mjs",
+    "tests/integration/conversation-graph-replication-contexts.test.ts",
+    "tests/unit/test-setup-network-guard.test.ts",
+    "tests/vitest-setup.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test files only; one new test helper; no assertion or product code changes; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/graph-tests-fixed-private-address.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-graph-tests-fixed-private-address.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ce61016dd9e9d85715fe05ac770c5d385a71f3160c045ef1f222d46d3506d499",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-20T20:04:41.366Z"
+  }
+}
