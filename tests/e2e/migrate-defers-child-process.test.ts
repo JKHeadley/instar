@@ -86,9 +86,12 @@ describe.skipIf(!built)('built dist/cli.js: plain migrate defers (CMT-3964)', ()
   it('--now runs the full migration in place: status 0, full parsed result, real files written', () => {
     const before = treeHashes(project);
     const r = run(cli, ['migrate', '--now', '--dir', project], project, 120_000);
-    expect(r.error).toBeUndefined();
-    expect(r.signal).toBeNull();
-    expect(r.status).toBe(0);
+    // Carry the child's output into the failure: on CI this has exited 1 while passing on macOS,
+    // and a bare `expected 1 to be +0` gives the next reader nothing to diagnose with.
+    const diag = `stderr:\n${r.stderr}\nstdout (tail):\n${(r.stdout ?? '').slice(-4000)}`;
+    expect(r.error, diag).toBeUndefined();
+    expect(r.signal, diag).toBeNull();
+    expect(r.status, diag).toBe(0);
     const parsed = JSON.parse(r.stdout.trim().split('\n').pop() as string);
     expect(parsed.deferred).toBeUndefined();
     expect(Array.isArray(parsed.upgraded)).toBe(true);
