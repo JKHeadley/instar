@@ -28,6 +28,7 @@ import {
   POOL_TRANSFER_TIMEOUT_MS,
   GEMINI_PAYG_ROUTE_TIMEOUT_MS,
   UPDATE_APPLY_TIMEOUT_MS,
+  BACKUP_ROUTE_TIMEOUT_MS,
 } from '../../src/server/middleware.js';
 import { GEMINI_API_MAX_TIMEOUT_MS } from '../../src/providers/metered/gemini-api/geminiApiTransport.js';
 import { CONFORMANCE_REVIEW_TIMEOUT_MS } from '../../src/core/reviewers/standards-conformance.js';
@@ -66,6 +67,19 @@ describe('request-timeout override map (production wiring)', () => {
     // Sibling routes keep the default: the matcher is exact-or-child, never a bare prefix.
     expect(resolveRequestTimeout('/updates/auto', DEFAULT_MS, overrides)).toBe(DEFAULT_MS);
     expect(resolveRequestTimeout('/updates/rollback', DEFAULT_MS, overrides)).toBe(DEFAULT_MS);
+  });
+
+  it('resolves /backups to the backup budget (a backup took up to 104 s on the Mac Studio, 2026-12-20)', () => {
+    expect(resolveRequestTimeout('/backups', DEFAULT_MS, overrides, 'POST')).toBe(BACKUP_ROUTE_TIMEOUT_MS);
+    expect(BACKUP_ROUTE_TIMEOUT_MS).toBe(900_000);
+    // The list shares the path.
+    expect(resolveRequestTimeout('/backups', DEFAULT_MS, overrides, 'GET')).toBe(BACKUP_ROUTE_TIMEOUT_MS);
+    // A restore copies the same files back, so it has the same budget.
+    expect(resolveRequestTimeout('/backups/2026-12-20T071053Z/restore', DEFAULT_MS, overrides, 'POST')).toBe(BACKUP_ROUTE_TIMEOUT_MS);
+    expect(resolveRequestTimeout('/backups-other', DEFAULT_MS, overrides)).toBe(DEFAULT_MS);
+    // An agent that configured more than 15 minutes for every request keeps it here.
+    const longer = buildRequestTimeoutOverrides({ defaultTimeoutMs: 1_200_000 });
+    expect(resolveRequestTimeout('/backups', 1_200_000, longer, 'POST')).toBe(1_200_000);
   });
 
   it('resolves /pool/transfer to the drain budget (WS1.2 — synchronous owner drain up to ~50s)', () => {
