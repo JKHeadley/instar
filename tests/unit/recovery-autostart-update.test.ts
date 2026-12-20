@@ -1,4 +1,5 @@
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
+import {cloneFileSync} from '../helpers/cloneFile.js';
 import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import crypto from 'node:crypto';
 import {installAutoStart} from '../../src/commands/setup.js';
 import {recoveryAutostartUpdatePhase,validateOwnedRecoveryAutostartPlan,resumeAbandonedRecoveryMainUpdate,beginRecoveryAutostartBindingUpdate} from '../../src/recovery/RecoveryAutostartUpdate.js';
@@ -71,7 +72,7 @@ describe('real Autostart writer recovery transaction',()=>{
     const mainStateDir=path.join(f.project,'.instar'),fallback=path.join(mainStateDir,'recovery','runtime-slots','test','node');fs.mkdirSync(path.dirname(fallback),{recursive:true,mode:0o700});fs.writeFileSync(fallback,'retained-node-fixture',{mode:0o500});
     // Hosted CI's shared tool-cache Node may be group-writable. Own a protected
     // fixture copy and its exact alias; never change the runner's installation.
-    const ownedNode=path.join(mainStateDir,'fixture-owned-node');fs.copyFileSync(fs.realpathSync(process.execPath),ownedNode,fs.constants.COPYFILE_FICLONE);fs.chmodSync(ownedNode,0o500);
+    const ownedNode=path.join(mainStateDir,'fixture-owned-node');cloneFileSync(fs.realpathSync(process.execPath),ownedNode);fs.chmodSync(ownedNode,0o500);
     const alias=path.join(mainStateDir,'bin','node');SafeFsExecutor.safeUnlinkSync(alias,{operation:'recovery-autostart-update.test:pin-owned-fixture-interpreter'});fs.symlinkSync(ownedNode,alias);
     const config={...f.config,mainStateDir},wrapper=path.join(mainStateDir,'instar-boot.cjs'),snapshot=saveRecoveryMainBindingCandidate(config,fs.readFileSync(wrapper,'utf8'),ownedNode,fallback),pinned={...config,mainBindings:snapshot};
     expect(fs.statSync(ownedNode).mode&0o777).toBe(0o500);expect(fs.readlinkSync(alias)).toBe(ownedNode);expect(()=>validateRecoveryMainBindings(pinned)).not.toThrow();
@@ -86,7 +87,7 @@ describe('real Autostart writer recovery transaction',()=>{
   });
   it('restores the exact previous JavaScript, shell and Node alias on a binding-stage rollback',async()=>{
     const f=fixture();await recoveryAutostartUpdatePhase('prepare',f.transactionFile);
-    const nextNode=path.join(f.project,'candidate-node');fs.copyFileSync(process.execPath,nextNode,fs.constants.COPYFILE_FICLONE);fs.chmodSync(nextNode,0o500);
+    const nextNode=path.join(f.project,'candidate-node');cloneFileSync(process.execPath,nextNode);fs.chmodSync(nextNode,0o500);
     const pending=JSON.parse(fs.readFileSync(f.transactionFile,'utf8'));pending.nextBindingsCandidate.nodeTarget=nextNode;fs.writeFileSync(f.transactionFile,JSON.stringify(pending),{mode:0o600});
     const alias=path.join(f.project,'.instar','bin','node');SafeFsExecutor.safeUnlinkSync(alias,{operation:'recovery-autostart-update.test:replace-candidate-alias'});fs.symlinkSync(nextNode,alias);
     await recoveryAutostartUpdatePhase('rollback',f.transactionFile);

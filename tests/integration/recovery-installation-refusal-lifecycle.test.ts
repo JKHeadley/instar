@@ -3,6 +3,7 @@
 // Each case still gets its own slot folder; tests/helpers/recoverySlotReuse.ts only spares a repeat of the
 // real build and smoke start for byte-identical inputs, and production verifies every copy in full.
 import {afterAll,afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
+import {cloneFileSync} from '../helpers/cloneFile.js';
 import {stageRecoveryDist} from '../helpers/stageRecoveryDist.js';
 import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import crypto from 'node:crypto';import {pathToFileURL} from 'node:url';
 
@@ -104,7 +105,7 @@ describe('production recovery enrollment and persistent installation lifecycle',
  const stageRuntime=(name:string)=>timePart(task,name==='installed'?'stageInstalled':'stageUpdate',()=>stageRuntimeFiles(name));
  beforeEach(async(ctx)=>{const setupDone=startSetupTiming(ctx.task);task=ctx.task;
   directory=fs.mkdtempSync(path.join(os.tmpdir(),'recovery-install-lifecycle-'));host.home=path.join(directory,'home');fs.mkdirSync(host.home,{mode:0o700});host.loaded.clear();host.calls=[];host.failBootstrap='';host.eioBootstrap='';host.failPrint='';host.holdFile='';
-  host.ownedNode=path.join(directory,'owned-node');fs.copyFileSync(fs.realpathSync(process.execPath),host.ownedNode,fs.constants.COPYFILE_FICLONE);fs.chmodSync(host.ownedNode,0o500);
+  host.ownedNode=path.join(directory,'owned-node');cloneFileSync(fs.realpathSync(process.execPath),host.ownedNode);fs.chmodSync(host.ownedNode,0o500);
   expect(fs.statSync(host.ownedNode).mode&0o777).toBe(0o500);
   vi.spyOn(os,'homedir').mockReturnValue(host.home);Object.defineProperty(process,'platform',{...platformDescriptor,value:'darwin'});
   vi.spyOn(globalThis,'fetch').mockImplementation(async url=>new Response(JSON.stringify(String(url).endsWith('/whoami')?{agentId}:{status:'ok'}),{status:200}));

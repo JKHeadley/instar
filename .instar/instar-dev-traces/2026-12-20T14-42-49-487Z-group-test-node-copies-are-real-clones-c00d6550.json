@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-test-node-copies-are-real-clones",
+  "sessionId": "82b357d4-e6f6-4749-b290-3a5168baa73f",
+  "timestamp": "2026-12-20T14:42:49.487Z",
+  "artifactPath": "upgrades/side-effects/group-test-node-copies-are-real-clones.md",
+  "artifactSha256": "ae9ae69bb664937ac13904f2d09e91c67ae6fdc6bf7253cdf55495ff9ed871bf",
+  "coveredFiles": [
+    "tests/helpers/cloneFile.ts",
+    "tests/helpers/recoverySlotReuse.ts",
+    "tests/integration/recovery-installation-control-lifecycle.test.ts",
+    "tests/integration/recovery-installation-lifecycle.test.ts",
+    "tests/integration/recovery-installation-refusal-lifecycle.test.ts",
+    "tests/integration/recovery-installation-update-lifecycle.test.ts",
+    "tests/integration/recovery-runtime-slot.test.ts",
+    "tests/unit/clone-file.test.ts",
+    "tests/unit/recovery-autostart-update.test.ts",
+    "tests/unit/recovery-enrollment.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One test helper with its test, and nine test files that use it for a file copy; no src file, no expected value and no time limit changes; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/test-node-copies-are-real-clones.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-test-node-copies-are-real-clones.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "959712030182ba6f6f2d67b7412be68df9d2d93f777c6a439646d4f4fcebb6a0",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-20T14:42:49.921Z"
+  }
+}
