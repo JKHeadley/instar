@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "slug": "group-web-chat-followups",
+  "sessionId": "82b357d4-e6f6-4749-b290-3a5168baa73f",
+  "timestamp": "2026-12-20T07:32:44.945Z",
+  "artifactPath": "upgrades/side-effects/group-web-chat-followups.md",
+  "artifactSha256": "ebad716f6de094c1a288af94b111fb16e0ecb2de586b9b67420cd79497b6b6e5",
+  "coveredFiles": [
+    "dashboard/console/chat-message-actions.js",
+    "dashboard/console/chats-model.js",
+    "dashboard/console/chats.js",
+    "dashboard/console/console.css",
+    "docs/design/screens.json",
+    "tests/unit/console-chats-model.test.ts",
+    "tests/unit/console-chats-page.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Browser-only dashboard change with no new route, setting or stored data; the message actions stay hidden until a server publishes the capability, and the scroll fix only changes when the chat page follows new messages.",
+  "eli16Path": "upgrades/side-effects/web-chat-followups.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-web-chat-followups.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

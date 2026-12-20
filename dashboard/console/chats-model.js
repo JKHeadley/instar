@@ -1,3 +1,5 @@
+import { chatMessageActions, exactId, ownReaction, replyPreview } from './chat-message-actions.js';
+
 // Conversations page view models (docs/specs/dashboard-conversations-browser-device.md §4.8, §4.10).
 // Pure: no DOM, no fetch, no timers. chats.js renders these; tests/unit/console-chats-model.test.ts
 // checks them.
@@ -52,6 +54,7 @@ export function listRows(body) {
       lastActivity: typeof r.lastActivity === 'string' ? r.lastActivity : null,
       preview: typeof r.lastPreview === 'string' ? r.lastPreview : '',
       machine: typeof r.machine === 'string' ? r.machine : null,
+      ...(kind === 'app' && r.messageActions ? { messageActions: chatMessageActions(r.messageActions) } : {}),
       // The unread hook (§4.10): built separately; a badge only when the server sends a count.
       unread: Number.isInteger(r.unreadCount) && r.unreadCount >= 0 ? r.unreadCount : null,
       // Chief of Staff tree (chief-of-staff-topic.md §1.4): the parent conversation key, owner-only; absent ⇒ Unfiled.
@@ -189,6 +192,10 @@ export function bubble(kind, row, opts = {}) {
   return {
     id,
     pos: positionOf(kind, row),
+    ...(kind === 'app' && exactId(row.eventId) ? { eventId: row.eventId } : {}),
+    ...(kind === 'app' && row.reply ? { reply: replyPreview(row.reply) } : {}),
+    ...(kind === 'app' && row.reaction ? { reaction: ownReaction(row.reaction.own) } : {}),
+    ...(kind === 'app' && row.forwarded === true ? { forwarded: true } : {}),
     messageId: row.messageId != null ? String(row.messageId) : null,
     side, who,
     text: typeof row.text === 'string' ? row.text : '',
@@ -341,7 +348,10 @@ export function mergeBubbles(prev, next) {
     // Reuse an earlier line only when this reading has no evidence and was built under the same display
     // switches; a row without an origin block (an event, an older server) carries no switches to compare.
     const sameSwitches = !b.originBlock || b.originDisplay === null || (b.originDisplay !== null && b.originDisplay !== 'off' && b.originDisplay === was?.originDisplay);
-    m.set(b.id, b.originKeep && !b.originLine && was && was.originLine && sameSwitches ? { ...b, originLine: was.originLine, originDisplay: was.originDisplay } : b);
+    const merged = b.originKeep && !b.originLine && was && was.originLine && sameSwitches ? { ...b, originLine: was.originLine, originDisplay: was.originDisplay } : b;
+    // An older reading never overwrites a newer reaction revision.
+    m.set(b.id, was?.reaction && (merged.reaction?.revision ?? -1) < was.reaction.revision
+      ? { ...merged, reaction: was.reaction } : merged);
   }
   return sortBubbles([...m.values()]);
 }

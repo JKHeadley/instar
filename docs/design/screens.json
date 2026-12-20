@@ -365,6 +365,7 @@
       "mainQuestion": "What needs my approval and what work is the agent doing?",
       "route": "/dashboard/console/#/work/board",
       "sources": [
+        "dashboard/console/chat-message-actions.js",
         "dashboard/console/chats-model.js",
         "dashboard/console/conversation-write-continuity.js",
         "dashboard/console/conversations-model.js",
@@ -464,6 +465,7 @@
         "dashboard/console/accounts-model.js",
         "dashboard/console/agents-model.js",
         "dashboard/console/browser-device.js",
+        "dashboard/console/chat-message-actions.js",
         "dashboard/console/chats-model.js",
         "dashboard/console/chats.js",
         "dashboard/console/context-model.js",
