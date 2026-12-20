@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "group-local-verify-retained-main",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-20T01:23:59.744Z",
+  "artifactPath": "upgrades/side-effects/group-local-verify-retained-main.md",
+  "artifactSha256": "a1db1bbeeb4372267b95c24b58c46be455ec7676eaef9dd2fb375cd30554f07a",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "tests/e2e/local-verify-lifecycle.test.ts",
+    "tests/integration/local-verify-routes.test.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "This schedules a retained pass under the existing merge gates. No change can land without live proof.",
+  "eli16Path": "upgrades/side-effects/local-verify-retained-main.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/local-verify-retained-main.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

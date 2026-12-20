@@ -1106,6 +1106,13 @@ export interface OperatorQueueView {
   limits: { fronted: number; records: number };
 }
 
+interface RetainedOffer {
+  flight: InFlight | null;
+  idleOnly?: true;
+  leaseEpoch: number | null;
+  leaseHolder: string | null;
+}
+
 interface InFlight {
   /** Latch before any observation. Delayed timers may run while descendants remain. */
   exitObserved?: boolean;
@@ -1547,6 +1554,7 @@ export class LocalVerifyService {
   private readonly strandedGreens = new Map<number, LocalVerifyRecord>();
   private strandedRetry: LocalVerifyRecord[] = [];
   private readonly healthDeclinedGreens = new Map<number, {
+    idleOnly?: true;
     record: LocalVerifyRecord; leaseEpoch: number | null; leaseHolder: string | null;
   }>();
   /**
@@ -1750,7 +1758,19 @@ export class LocalVerifyService {
       now: this.now,
       isAncestor: (a, d) => (seams.isAncestor ? seams.isAncestor(a, d) : Promise.resolve(null)),
       signal: (k, d) => seams.signal?.(k, d),
-      onChange: (snap, prev) => seams.onMainHealthChange?.(snap, prev),
+      onChange: (snap, prev) => {
+        if (snap.state === 'healthy' && snap.redHead === null && this.healthDeclinedGreens.size && !this.recoveryWake) {
+          // Let the watermark write and the synchronous status hook finish. The ordinary
+          // pump still covers a refusal inserted after this edge or a missed wake.
+          this.recoveryWake = true;
+          setImmediate(() => {
+            this.recoveryWake = false;
+            try { this.reofferHealthDeclinedGreen(); }
+            catch { this.audit({ event: 'merge-handoff-recovery-wake-error' }); }
+          });
+        }
+        seams.onMainHealthChange?.(snap, prev);
+      },
       audit: (e) => this.audit(e),
     });
     this.health.load(); // the watermark decides from the start (boot() re-reads it)
@@ -8590,7 +8610,7 @@ export class LocalVerifyService {
    * latches, breaker, holds, code owners, independent review, safe-merge) stays the
    * watcher's. One transient CI-context read refusal may be retried once through that watcher.
    */
-  private offerMerge(record: LocalVerifyRecord, requireCurrentBase = false): void {
+  private offerMerge(record: LocalVerifyRecord, requireCurrentBase = false, retained?: RetainedOffer): void {
     if (this.stackDependencyBlocks(record.pr, record.headSha)) {
       this.audit({ event: 'merge-handoff-skipped', pr: record.pr, headSha: record.headSha, reason: 'stack-dependency-held' });
       return;
@@ -8620,7 +8640,7 @@ export class LocalVerifyService {
       this.mergeHold = hold;
       const leaseAtHandoff = this.leaseState();
       this.writeMergeHold('handoff');
-      void this.prepareMainBaseHandoff(record, hold, requireCurrentBase).then((prepared) => {
+      void this.prepareMainBaseHandoff(record, hold, requireCurrentBase, !!retained?.flight).then((prepared) => {
         // Ownership is sampled here, after preparation's final await and before acting on its
         // answer: a lost hold, lease (holder or epoch) or service wins over every main answer.
         const lostNow = this.handoffOwnershipLost(hold, leaseAtHandoff.epoch, leaseAtHandoff.holder);
@@ -8686,7 +8706,7 @@ export class LocalVerifyService {
         } else {
           this.audit({ event: 'merge-handoff-main-base-accepted', pr: record.pr, headSha: record.headSha,
             testedBaseSha: record.baseSha, currentBaseSha: prepared.currentBaseProof.expectedBaseSha });
-          this.startMergeHandoff(record, null, currentMainHead, hold, prepared.currentBaseProof);
+          this.startMergeHandoff(record, null, currentMainHead, hold, prepared.currentBaseProof, retained);
         }
       }).catch((error) => {
         // @silent-fallback-ok: proof-read errors release the hold and queue a fresh full verification.
@@ -8724,7 +8744,7 @@ export class LocalVerifyService {
   }
 
   private async prepareMainBaseHandoff(record: LocalVerifyRecord, hold: { pr: number; headSha: string; since: number },
-    requireCurrentBase: boolean): Promise<
+    requireCurrentBase: boolean, exactOnly = false): Promise<
     { currentBaseProof: CurrentMainBaseProof } | { stackedCandidate: StackedMergeCandidate }
     | { unhealthyMain: MainHealthSnapshot['state'] } | { unreadableMain: 'first-read' | 'stability-read' }
     | { ownershipLost: 'stopping' | 'hold-lost' | 'lease-lost' } | null> {
@@ -8747,7 +8767,8 @@ export class LocalVerifyService {
     if (lostAfterFirst) return lostAfterFirst;
     if (!freshBase || !isValidSha(freshBase)) return { unreadableMain: 'first-read' };
     if (freshBase !== record.baseSha) {
-      if (wasUnhealthy) return null;
+      // Overlap never uses the idle path's release-preview exception.
+      if (wasUnhealthy || exactOnly) return null;
       const release = await this.matchesReleasePreview(record, freshBase);
       const lostAfterProof = lost();
       if (lostAfterProof) return lostAfterProof;
@@ -9920,7 +9941,7 @@ export class LocalVerifyService {
   }
 
   private startMergeHandoff(record: LocalVerifyRecord, stackedCandidate: StackedMergeCandidate | null, currentMainHead: string | null,
-    existingHold?: { pr: number; headSha: string; since: number }, currentBaseProof?: CurrentMainBaseProof): void {
+    existingHold?: { pr: number; headSha: string; since: number }, currentBaseProof?: CurrentMainBaseProof, retained?: RetainedOffer): void {
     const fn = this.mergeHandoff;
     const hold = existingHold ?? { pr: record.pr, headSha: record.headSha, since: this.now() };
     if (!fn || this.mergeHold !== hold) return;
@@ -10055,6 +10076,24 @@ export class LocalVerifyService {
           // Same main, but its health or credit generation changed since the proof: not a moved base.
           // Kept for the one budgeted retry, which waits for a healthy main and proves everything again.
           if (!pinsHold) return { acted: false, reason: 'current-base-pins-changed' };
+          if (retained) {
+            // An operator pause has no successor. A request saved under that pause does.
+            if (this.retainedSuperseded(record)) return { acted: false, reason: 'retained-request-superseded' };
+            const paused = this.operatorHeld(record.pr);
+            const flight = retained.flight;
+            const changed = flight ? fresh !== record.baseSha || !this.canShareMainCheck(record, flight)
+              : !!(this.inFlight || this.secondFlight || this.starting || this.dispatching
+                || this.repairingBase.size || this.queue.some(q => q.remote));
+            if (paused || changed) {
+              // No writer has been called. Restore under the original lease before
+              // finish pumps. A lost flight gets only the ordinary idle path.
+              if (!this.healthDeclinedGreens.has(record.pr) && this.healthDeclinedGreens.size < this.queueCap()) {
+                this.healthDeclinedGreens.set(record.pr, { record, leaseHolder: retained.leaseHolder,
+                  leaseEpoch: retained.leaseEpoch, ...(changed || retained.idleOnly ? { idleOnly: true as const } : {}) });
+              }
+              return { acted: false, reason: paused ? 'retained-operator-held' : 'main-check-changed' };
+            }
+          }
         }
         // An ordinary handoff can start before a stack is admitted and finish preparing after it.
         if (this.stackDependencyBlocks(record.pr, record.headSha)) return { acted: false, reason: 'stack-dependency-held' };
@@ -10070,25 +10109,62 @@ export class LocalVerifyService {
       );
   }
 
+  private recoveryWake = false;
+
+  private retainedSuperseded(record: LocalVerifyRecord): boolean {
+    const held = this.operator.get(record.pr)?.hold;
+    return !!(held?.entry || held?.waiter || held?.wanted || this.waiting.get(record.pr))
+      || this.queue.some(q => q.pr === record.pr)
+      || [...this.index.values()].some(r => r.pr === record.pr && r !== record
+        && Date.parse(r.finishedAt) > Date.parse(record.finishedAt));
+  }
+
+  /** A PR run would lose its base. A routine main check keeps verifying its own
+   * immutable head, and ordinary main observation still owes the successor. */
+  private canShareMainCheck(record: LocalVerifyRecord, flight: InFlight): boolean {
+    const e = flight.entry;
+    const start = this.localMainRunLease;
+    const lease = this.leaseState();
+    return this.inFlight === flight && !this.secondFlight && !this.starting && !this.dispatching
+      && !this.stopped && !this.restoring && !this.blockedBy && !this.verifierHold && !this.cfg.peerOnly
+      && !this.reapingSlots && !this.peerRecoveryBlocked && !this.peerRuns().length
+      && !this.repairingBase.size && !this.mainFailure
+      && !this.queue.some(q => q.remote || q.pr === record.pr || q.mainFailureFiles)
+      && !flight.cancelled && !flight.exitObserved && !flight.settled && !flight.replacement
+      && e.kind === 'main' && !e.explicitRerun && !e.mainFailureFiles && !e.peerAttempt
+      && record.baseRefName === 'main' && record.baseSha === this.mainObs.head
+      && e.headSha === record.baseSha && e.baseSha === record.baseSha
+      && !!start && start.generation === this.mainCreditGeneration && lease.holds
+      && start.epoch === lease.epoch && start.holder === lease.holder;
+  }
+
   private reofferHealthDeclinedGreen(): void {
     if (this.healthDeclinedGreens.size === 0 || this.stopped || this.restoring || this.cfg.peerOnly
       || this.blockedBy || this.verifierHold || this.mergeHold || !this.mergeHandoff || !this.mergeLineOn()
       || !this.health.isHealthy() || this.health.snapshot().redHead !== null
-      || this.inFlight || this.starting || this.dispatching || this.queue.some((entry) => entry.remote)) return;
+      || this.secondFlight || this.starting || this.dispatching || this.repairingBase.size
+      || this.queue.some((entry) => entry.remote)) return;
+    const alongside = this.inFlight;
     const lease = this.leaseState();
     if (!lease.holds) return;
     for (const [pr, waiting] of this.healthDeclinedGreens) {
       if (this.operatorHeld(pr)) continue;
+      if (this.retainedSuperseded(waiting.record)) {
+        this.healthDeclinedGreens.delete(pr);
+        continue;
+      }
+      if (alongside && (waiting.idleOnly || !this.canShareMainCheck(waiting.record, alongside)
+        || lease.epoch !== waiting.leaseEpoch || lease.holder !== waiting.leaseHolder)) continue;
       this.healthDeclinedGreens.delete(pr);
       const { record } = waiting;
-      const newer = [...this.index.values()].some((r) => r.pr === pr && r !== record && Date.parse(r.finishedAt) > Date.parse(record.finishedAt));
-      if (newer) continue;
       if ((lease.epoch ?? null) !== waiting.leaseEpoch || (lease.holder ?? null) !== waiting.leaseHolder) {
         this.requestFreshStaleBase(record, this.mainObs.head);
         return;
       }
-      this.audit({ event: 'merge-handoff-main-healthy-reoffer', pr, headSha: record.headSha, testedBase: record.baseSha });
-      this.offerMerge(record, true);
+      this.audit({ event: 'merge-handoff-main-healthy-reoffer', pr, headSha: record.headSha, testedBase: record.baseSha,
+        ...(alongside ? { alongsideMain: alongside.entry.headSha } : {}) });
+      this.offerMerge(record, true, { flight: alongside, idleOnly: waiting.idleOnly,
+        leaseEpoch: waiting.leaseEpoch, leaseHolder: waiting.leaseHolder });
       return;
     }
   }

@@ -5802,6 +5802,230 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
     } finally { s.svc.shutdown(); }
   });
 
+  function sameMainSetup() {
+    const s = setupWithMainObservation({ views: { 1: view() } });
+    const base = sha('b');
+    const state = s.svc as unknown as {
+      health: { noteUnverifiedAge(ms: number): void; onVerify(head: string, outcome: 'success' | 'failure'): Promise<unknown> };
+      healthDeclinedGreens: Map<number, { record: LocalVerifyRecord; leaseEpoch: null; leaseHolder: string }>;
+      mainObs: { oldestUnverifiedAt: number | null };
+      trust(): { notLocallyVerifiedAt: number | null };
+      enqueueMain(head: string, reason: 'head-changed'): void;
+      reofferHealthDeclinedGreen(): void;
+      inFlight: { entry: QueueEntry; cancelled: boolean; exitObserved?: boolean };
+      secondFlight: unknown;
+      queue: QueueEntry[];
+      repairingBase: Set<LocalVerifyRecord>;
+      matchesReleasePreview(): Promise<boolean>;
+    };
+    const retain = (pr = 1, baseSha = base) => state.healthDeclinedGreens.set(pr, {
+      record: greenHandoffRecord({ pr, baseSha }), leaseHolder: 'm1', leaseEpoch: null,
+    });
+    const handoff = vi.fn(async () => ({ acted: true, reason: 'merged' }));
+    s.svc.setMergeHandoff(handoff);
+    return { s, state, retain, handoff, base };
+  }
+
+  it('same-main retention wakes without a tick and leaves both clocks owing a mid-check landing', async () => {
+    const { s, state, handoff, base } = sameMainSetup();
+    let live = base;
+    withBaseHead(s, async () => live);
+    try {
+      await s.svc.request(1);
+      state.health.noteUnverifiedAge(s.now() - 4 * 3_600_000);
+      await s.finish(0, ok(greenHandoffRecord()));
+      await flushMergeProof(s);
+      expect(state.healthDeclinedGreens.has(1)).toBe(true);
+      state.enqueueMain(base, 'head-changed');
+      await s.svc.settle();
+      expect(inputOf(s, 1)).toMatchObject({ headSha: base, pr: 0 });
+      await state.health.onVerify(base, 'success');
+      await vi.waitFor(() => expect(handoff).toHaveBeenCalledTimes(1));
+      expect(handoff).toHaveBeenCalledWith(expect.objectContaining({ pr: 1 }), expect.objectContaining({ expectedBaseSha: base }));
+      expect(s.svc.mainHealth().mainInFlight).toBe(base);
+      await s.svc.tick();
+      expect(handoff).toHaveBeenCalledTimes(1);
+      s.svc.noteMainHead(base, false); // Observe the verified parent before the first uncovered landing.
+      s.advance(10_000);
+      const movedAt = s.now();
+      live = sha('e');
+      s.svc.noteMainHead(live);
+      s.advance(125_000);
+      s.svc.noteMainHead(live);
+      await s.svc.settle();
+      expect(s.svc.mainHealth()).toMatchObject({ mainInFlight: base, pendingMainHead: live });
+      expect(s.kills).toHaveLength(0);
+      await s.finish(1, ok(greenHandoffRecord({ pr: 0, kind: 'main', headSha: base, baseSha: base,
+        startedAt: new Date(movedAt - 10_000).toISOString(), finishedAt: new Date(s.now()).toISOString() })));
+      await s.svc.settle();
+      expect(s.svc.mainHealth().lastGreenHead).toBe(base);
+      expect(state.mainObs.oldestUnverifiedAt).toBe(movedAt);
+      expect(state.trust().notLocallyVerifiedAt).toBe(movedAt);
+      expect(inputOf(s, 2)).toMatchObject({ pr: 0, headSha: live });
+    } finally { s.svc.shutdown(); }
+  });
+
+  it.each(['second', 'cancelled', 'exiting', 'focused', 'explicit', 'remote', 'repair', 'wrong-base'] as const)(
+    'same-main retention stays pending for %s', async reason => {
+      const { s, state, retain, handoff, base } = sameMainSetup();
+      try {
+        state.enqueueMain(base, 'head-changed');
+        await s.svc.settle();
+        retain(1, reason === 'wrong-base' ? sha('f') : base);
+        const f = state.inFlight;
+        if (reason === 'second') state.secondFlight = f;
+        if (reason === 'cancelled') f.cancelled = true;
+        if (reason === 'exiting') f.exitObserved = true;
+        if (reason === 'focused') f.entry.mainFailureFiles = ['test.ts'];
+        if (reason === 'explicit') f.entry.explicitRerun = true;
+        if (reason === 'remote') state.queue.push({ pr: 4, remote: {} } as QueueEntry);
+        if (reason === 'repair') state.repairingBase.add(greenHandoffRecord());
+        state.reofferHealthDeclinedGreen();
+        expect(state.healthDeclinedGreens.has(1)).toBe(true);
+        expect(handoff).not.toHaveBeenCalled();
+      } finally { state.queue.length = 0; state.secondFlight = null; s.svc.shutdown(); }
+    });
+
+  it('same-main retention skips an older different base and coalesces repeated offers', async () => {
+    const { s, state, retain, handoff, base } = sameMainSetup();
+    try {
+      state.enqueueMain(base, 'head-changed');
+      await s.svc.settle();
+      retain(2, sha('c'));
+      retain();
+      state.reofferHealthDeclinedGreen();
+      state.reofferHealthDeclinedGreen();
+      await vi.waitFor(() => expect(handoff).toHaveBeenCalledTimes(1));
+      expect([...state.healthDeclinedGreens.keys()]).toEqual([2]);
+    } finally { s.svc.shutdown(); }
+  });
+
+  it.each([false, true])('same-main retention declines a queued rerun at the final read (busy=%s)', async busy => {
+    const { s, state, retain, handoff, base } = sameMainSetup();
+    try {
+      if (busy) {
+        state.enqueueMain(base, 'head-changed');
+        await s.svc.settle();
+      }
+      retain();
+      let reads = 0;
+      s.setHolders([9002]);
+      withBaseHead(s, async () => {
+        if (++reads === 3) state.queue.push({ id: 'next', pr: 1, headSha: sha('a'), baseSha: base,
+          baseRefName: 'main', firstQueuedAt: s.now(), priority: 1, attempts: 0, errorRetries: 0,
+          starvedRaised: false, explicitRerun: true, notBefore: s.now() + 10_000 });
+        return base;
+      });
+      state.reofferHealthDeclinedGreen();
+      await vi.waitFor(() => expect(auditLines(s)).toContainEqual(expect.objectContaining({
+        event: 'merge-handoff-result', outcome: 'retained-request-superseded',
+      })));
+      expect(handoff).not.toHaveBeenCalled();
+      expect(state.healthDeclinedGreens.size).toBe(0);
+      expect(state.queue.some(q => q.id === 'next')).toBe(true);
+    } finally { s.svc.shutdown(); }
+  });
+
+  it.each(['idle', 'active', 'idle-only', 'saved', 'lease', 'moved', 'newer'] as const)(
+    'same-main retention keeps a pause distinct from a successor (%s)', async mode => {
+      const { s, state, retain, handoff, base } = sameMainSetup();
+      try {
+        s.svc.setQueueControlsEnabled(() => true);
+        if (mode === 'active') {
+          state.enqueueMain(base, 'head-changed');
+          await s.svc.settle();
+        }
+        retain();
+        const original = state.healthDeclinedGreens.get(1)!;
+        if (mode === 'idle-only') Object.assign(original, { idleOnly: true });
+        let reads = 0;
+        let live = base;
+        withBaseHead(s, async () => {
+          if (++reads === 3) {
+            await s.svc.operatorHold({ pr: 1, by: 'operator', reason: 'manual review' });
+            if (mode === 'saved') await s.svc.request(1);
+          }
+          return live;
+        });
+        state.reofferHealthDeclinedGreen();
+        await vi.waitFor(() => expect(auditLines(s).some(row => row.event === 'merge-handoff-result')).toBe(true));
+        state.reofferHealthDeclinedGreen();
+        expect(handoff).not.toHaveBeenCalled();
+        expect(reads).toBe(3);
+        if (mode === 'saved') {
+          expect(state.healthDeclinedGreens.size).toBe(0);
+          return;
+        }
+        expect(state.healthDeclinedGreens.get(1)).toEqual(original);
+        if (mode === 'lease') s.svc.setPeerWiring({ lease: {
+          holdsLease: () => true, leaseEpoch: () => 8, holderMachineId: () => 'm1',
+        } });
+        if (mode === 'moved') live = sha('c');
+        if (mode === 'newer') (s.svc as unknown as { index: Map<string, LocalVerifyRecord> }).index.set('new',
+          greenHandoffRecord({ outcome: 'failure', finishedAt: '2026-10-21T11:40:00.000Z' }));
+        await s.svc.operatorRelease({ pr: 1, by: 'operator' });
+        await s.svc.tick();
+        if (mode === 'moved' || mode === 'lease' || mode === 'newer') {
+          await s.svc.settle();
+          expect(handoff).not.toHaveBeenCalled();
+          expect(state.healthDeclinedGreens.size).toBe(0);
+          return;
+        }
+        await vi.waitFor(() => expect(handoff).toHaveBeenCalledTimes(1));
+        await s.svc.tick();
+        expect(reads).toBeGreaterThanOrEqual(6);
+        expect(s.spawned).toHaveLength(mode === 'active' ? 1 : 0);
+        expect(handoff).toHaveBeenCalledTimes(1);
+      } finally { s.svc.shutdown(); }
+    });
+
+  it('same-main retention recovers once at idle when main completes during the final read', async () => {
+    const { s, state, retain, handoff, base } = sameMainSetup();
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    try {
+      state.enqueueMain(base, 'head-changed');
+      await s.svc.settle();
+      retain();
+      let reads = 0;
+      withBaseHead(s, async () => { if (++reads === 3) await gate; return base; });
+      state.reofferHealthDeclinedGreen();
+      await vi.waitFor(() => expect(reads).toBe(3));
+      await s.finish(0, ok(greenHandoffRecord({ kind: 'main', pr: 0, headSha: base, baseSha: base })));
+      await vi.waitFor(() => expect(s.svc.mainHealth().mainInFlight).toBeNull());
+      expect(handoff).not.toHaveBeenCalled();
+      release();
+      await vi.waitFor(() => expect(handoff).toHaveBeenCalledTimes(1));
+      await s.svc.tick();
+      expect(reads).toBeGreaterThanOrEqual(6);
+      expect(handoff).toHaveBeenCalledTimes(1);
+      expect(state.healthDeclinedGreens.size).toBe(0);
+      expect(s.spawned).toHaveLength(1);
+      const offered = auditLines(s).filter(r => r.event === 'merge-handoff-main-healthy-reoffer');
+      expect(offered.map(r => r.alongsideMain)).toEqual([base, undefined]);
+    } finally { release(); s.svc.shutdown(); }
+  });
+
+  it.each(['release', 'second-at-final-read'] as const)('same-main retention refuses %s during proof', async change => {
+    const { s, state, retain, handoff, base } = sameMainSetup();
+    try {
+      state.enqueueMain(base, 'head-changed');
+      await s.svc.settle();
+      retain();
+      const preview = vi.spyOn(state, 'matchesReleasePreview').mockResolvedValue(true);
+      let reads = 0;
+      withBaseHead(s, async () => {
+        if (++reads === 3 && change === 'second-at-final-read') state.secondFlight = state.inFlight;
+        return change === 'release' ? sha('c') : base;
+      });
+      state.reofferHealthDeclinedGreen();
+      await vi.waitFor(() => expect(auditLines(s).some(row => row.event === (change === 'release'
+        ? 'merge-handoff-stale-base' : 'merge-handoff-result'))).toBe(true));
+      expect(handoff).not.toHaveBeenCalled();
+      expect(preview).not.toHaveBeenCalled();
+    } finally { state.secondFlight = null; s.svc.shutdown(); }
+  });
+
   it('reads authoritative main when the cached head still matches the tested base', async () => {
     const s = await stackedCandidate({ cachedMainHead: sha('b'), remoteAfterRead: sha('e') });
     try {
