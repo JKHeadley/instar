@@ -181,6 +181,34 @@ describe('media in app conversations — production wiring', () => {
     const exactOpen = await send('GET', `/mobile/chat/app/${key}/attachments/${attachmentId}/content?${query}`);
     expect(exactOpen.status).toBe(200);
     expect(exactOpen.body).toEqual(photo);
+    // A refused open answers only after its file is closed, so the phone may ask again at once.
+    const mediaStore = server.appConversations!.media!;
+    const verify = mediaStore.openExactLocalAttachment.bind(mediaStore);
+    let release!: () => void;
+    let entered!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const closing = new Promise<void>(resolve => { entered = resolve; });
+    const opening = vi.spyOn(mediaStore, 'openExactLocalAttachment').mockImplementationOnce(async (...args) => {
+      const verified = await verify(...args);
+      if (!verified) throw new Error('the stored photo was not opened');
+      const close = verified.handle.close.bind(verified.handle);
+      vi.spyOn(verified.handle, 'close').mockImplementation(async () => { entered(); await held; await close(); });
+      return verified;
+    });
+    try {
+      const contentUrl = `/mobile/chat/app/${key}/attachments/${attachmentId}/content?${query}`;
+      let answered = false;
+      const pastTheEnd = send('GET', contentUrl).set('Range', `bytes=${photo.length}-`).then(result => { answered = true; return result; });
+      await closing;
+      expect((await send('GET', contentUrl)).body).toEqual({ error: 'attachment-open-busy' });
+      expect(answered).toBe(false);
+      release();
+      expect((await pastTheEnd).status).toBe(416);
+      expect((await send('GET', contentUrl)).status).toBe(200);
+    } finally {
+      release();
+      opening.mockRestore();
+    }
     const appEvents = `/mobile/chat/app/${key}/events`;
     const context = exactPage.body.attachmentContext;
     expect(context).toMatch(/^[A-Za-z0-9_-]{43}$/);

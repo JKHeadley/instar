@@ -896,6 +896,133 @@ describe('exact attachment content signed route', () => {
     }
   });
 
+  it('answers a refused open only after its file is closed, so an immediate repeat is not busy', async () => {
+    let refused!: express.Response;
+    const { e, content, first } = await contentFixture((req, res, next) => {
+      if (req.path.endsWith('/content')) refused ??= res;
+      next();
+    });
+    const verify = e.svc.media.openExactLocalAttachment.bind(e.svc.media);
+    let release!: () => void;
+    let entered!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const closing = new Promise<void>(resolve => { entered = resolve; });
+    const open = vi.spyOn(e.svc.media, 'openExactLocalAttachment').mockImplementationOnce(async (...args) => {
+      const verified = await verify(...args);
+      if (!verified) throw new Error('fixture descriptor unavailable');
+      const close = verified.handle.close.bind(verified.handle);
+      vi.spyOn(verified.handle, 'close').mockImplementation(async () => { entered(); await held; await close(); });
+      return { ...verified, isCurrent: async () => false };
+    });
+    try {
+      const url = content(first);
+      const answer = signed(e, 'GET', url).then(response => response);
+      await closing;
+      expect(refused.headersSent).toBe(false);
+      expect((await signed(e, 'GET', url)).body).toEqual({ error: 'attachment-open-busy' });
+      release();
+      expect((await answer).body).toEqual({ error: 'attachment-unavailable' });
+      expect((await signed(e, 'GET', url)).status).toBe(200);
+    } finally {
+      release();
+      open.mockRestore();
+    }
+  });
+
+  it.each([
+    ['a refusal', 'hangs past the deadline'],
+    ['a refusal', 'fails'],
+    ['a download', 'hangs past the deadline'],
+    ['a download', 'fails'],
+  ])('ends %s once and frees the slot after one close when the close %s', async (kind, fault) => {
+    let observed: express.Response | undefined;
+    let answers = 0;
+    let writes = 0;
+    const { e, content, first } = await contentFixture((req, res, next) => {
+      if (req.path.endsWith('/content') && !observed) {
+        observed = res;
+        const json = res.json.bind(res);
+        const write = res.write.bind(res) as (chunk: Buffer) => boolean;
+        res.json = ((body: unknown) => { answers++; return json(body); }) as typeof res.json;
+        res.write = ((chunk: Buffer) => { writes++; return write(chunk); }) as typeof res.write;
+      }
+      next();
+    });
+    let triggerDeadline!: () => void;
+    const realTimer = globalThis.setTimeout;
+    const timer = vi.spyOn(globalThis, 'setTimeout').mockImplementation((callback, delay, ...args) => {
+      if (delay === 120_000) triggerDeadline = () => callback(...args);
+      return realTimer(callback, delay, ...args);
+    });
+    let release!: () => void;
+    let entered!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const closing = new Promise<void>(resolve => { entered = resolve; });
+    let closes = 0;
+    const verify = e.svc.media.openExactLocalAttachment.bind(e.svc.media);
+    const open = vi.spyOn(e.svc.media, 'openExactLocalAttachment').mockImplementationOnce(async (...args) => {
+      const verified = await verify(...args);
+      if (!verified) throw new Error('fixture descriptor unavailable');
+      const close = verified.handle.close.bind(verified.handle);
+      vi.spyOn(verified.handle, 'close').mockImplementation(async () => {
+        closes++;
+        entered();
+        await held;
+        await close();
+        if (fault === 'fails') throw new Error('fixture close failure');
+      });
+      return kind === 'a refusal' ? { ...verified, isCurrent: async () => false } : verified;
+    });
+    try {
+      const url = content(first);
+      const outcome = signed(e, 'GET', url).then(response => response.body as unknown, (failure: Error) => failure);
+      await closing;
+      if (fault === 'fails') release();
+      else triggerDeadline();
+      const result = await outcome;
+      if (kind === 'a refusal') expect(result).toEqual({ error: 'attachment-open-retry' });
+      else expect(result).toBeInstanceOf(Error);
+      if (fault !== 'fails') {
+        expect((await signed(e, 'GET', url)).body).toEqual({ error: 'attachment-open-busy' });
+        release();
+      }
+      await vi.waitFor(async () => expect((await signed(e, 'GET', url)).status).toBe(200));
+      expect({ answers, writes, closes }).toEqual({ answers: kind === 'a refusal' ? 1 : 0, writes: 0, closes: 1 });
+    } finally {
+      release();
+      open.mockRestore();
+      timer.mockRestore();
+    }
+  });
+
+  it('closes a served file before its last bytes leave, so the next open is not busy', async () => {
+    let closes = 0;
+    const closesAtWrite: number[] = [];
+    const { e, content, first, second, bytes } = await contentFixture((req, res, next) => {
+      if (req.path.endsWith('/content')) {
+        const write = res.write.bind(res) as (chunk: Buffer) => boolean;
+        res.write = ((chunk: Buffer) => { closesAtWrite.push(closes); return write(chunk); }) as typeof res.write;
+      }
+      next();
+    });
+    const verify = e.svc.media.openExactLocalAttachment.bind(e.svc.media);
+    const open = vi.spyOn(e.svc.media, 'openExactLocalAttachment').mockImplementation(async (...args) => {
+      const verified = await verify(...args);
+      if (!verified) throw new Error('fixture descriptor unavailable');
+      const close = verified.handle.close.bind(verified.handle);
+      vi.spyOn(verified.handle, 'close').mockImplementation(async () => { await close(); closes++; });
+      return verified;
+    });
+    try {
+      expect((await signed(e, 'GET', content(first))).body).toEqual(bytes);
+      expect((await signed(e, 'GET', content(second))).body).toEqual(bytes);
+      expect(closesAtWrite).toEqual([1, 2]);
+      expect(closes).toBe(2); // once per file
+    } finally {
+      open.mockRestore();
+    }
+  });
+
   it('keeps the content slot through a late local open after its response deadline', async () => {
     const { e, content, first, sha } = await contentFixture();
     const url = content(first);

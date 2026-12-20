@@ -13,6 +13,7 @@ import { sameAgentThreadlineTarget, sameAgentThreadlineRefusal } from '../core/s
 import { previewOwnerBindingBatch } from '../core/ChiefOfStaffBindingBatch.js';
 import { buildProjectCoverage } from '../core/ChiefOfStaffProjectProgress.js';
 import { isProjectAnchorSourceMessage, isValidProjectAnchor, type ProjectAnchorSourceMessage } from '../core/ProjectAnchorRegistry.js';
+import { parseTelegramInboundStatusNotice } from '../messaging/userNotices.js';
 import { ManualQuotaBalance } from '../core/ManualQuotaBalance.js';
 import { promotionMismatchReason, unavailableConsumerPromotionProposal } from '../feedback-factory/drain/consumerPromotionProposal.js';
 import { normalizeCreationParentRef, type AppCreationContext } from '../core/AppCreationContext.js';
@@ -613,7 +614,7 @@ import { evaluateBetweenWindowAdmission } from '../core/BetweenWindowAdmissionGa
 import { signMessage as signAgentMessage, verifyMessage as verifyAgentSignature } from '../core/agentSignatureProvenance.js';
 import {
   WINDOW_LEDGER_AGENT, WINDOW_LEDGER_SCOPE, EchoWindowLedgerStore, ProductionMessageEvidenceAuthority,
-  ProductionRuntimeRegistry, compileWindowSources, createLedger, evaluateFromAuthorities, evaluateClosure,
+  ProductionRuntimeRegistry, readMessageStoreRows, type LiveMessageRow, compileWindowSources, createLedger, evaluateFromAuthorities, evaluateClosure,
   transitionLedger, runNativeAdmissionAdapter, applyWaiver, type RuntimeExecutorSnapshot, type Waiver,
   evaluateLifecycleTick,
   admissionSnapshotDigest,
@@ -4119,11 +4120,13 @@ export function createRoutes(ctx: RouteContext): Router {
   };
   const runtimeRegistry = (ledger?: import('../core/WindowLifecycleObligationLedger.js').LedgerDocument | null) => {
     // The caller already loaded the authoritative ledger for this synchronous
-    // evaluation. Re-reading it once per obligation was the dominant cost of
-    // cadence ticks; keep only duty metadata stable for this evaluation while
-    // sessions, commitments, and driver state remain live on every resolve.
+    // evaluation. Sessions, commitments and driver files are read live as well,
+    // in one snapshot per registry: build a new registry for each evaluation and
+    // never keep one. Taking the snapshot again for every obligation read every
+    // driver file that many times over.
     const duties = new Map((ledger ?? windowStore.load(WINDOW_LEDGER_AGENT, WINDOW_LEDGER_SCOPE))?.obligations.map(duty => [duty.id, duty]) ?? []);
-    return new ProductionRuntimeRegistry((): RuntimeExecutorSnapshot[] => {
+    let taken: RuntimeExecutorSnapshot[] | undefined;
+    const take = (): RuntimeExecutorSnapshot[] => {
       const running = ctx.sessionManager.listRunningSessions();
       return (ctx.commitmentTracker?.getAll() ?? []).flatMap(commitment => {
         if (!commitment.externalKey || !commitment.beaconEnabled) return [];
@@ -4143,13 +4146,14 @@ export function createRoutes(ctx: RouteContext): Router {
           triggerEnabled: commitment.status === 'pending' && !!triggerAt, durableTriggerState: !!triggerAt, eligibilityAt: triggerAt,
           assignedAt: commitment.createdAt, completedAt: completionMature ? commitment.resolvedAt : undefined, completionDigest: completionMature ? createHash('sha256').update(`${commitment.id}:${commitment.resolvedAt}:${commitment.deliveryMessageId ?? ''}`).digest('hex') : undefined, deliveryMessageId: commitment.deliveryMessageId, deliveryTopicId: commitment.topicId }];
       });
-    });
+    };
+    return new ProductionRuntimeRegistry(() => (taken ??= take()));
   };
-  const messageEvidenceAuthority = () => new ProductionMessageEvidenceAuthority(path.join(ctx.config.stateDir, 'telegram-messages.jsonl'), (topicId, messageId) => {
+  const newMessageEvidenceAuthority = (readRows?: (storePath: string) => LiveMessageRow[]) => new ProductionMessageEvidenceAuthority(path.join(ctx.config.stateDir, 'telegram-messages.jsonl'), (topicId, messageId) => {
     const row = ctx.telegram?.getTopicHistory(topicId, 1_000).find(item => item.messageId === messageId); if (!row || row.topicId === null) return null;
     const operator = ctx.topicOperatorStore?.asVerifiedOperator(topicId); const verifiedOperator = !!operator && String(row.telegramUserId) === String(operator.uid) && row.fromUser && row.forwarded === false;
     return { messageId: row.messageId, topicId: row.topicId, text: row.text, fromUser: row.fromUser, timestamp: row.timestamp, senderUid: row.telegramUserId === undefined ? undefined : String(row.telegramUserId), verifiedOperator, sessionName: row.sessionName, provenance: row.provenance, authorship: row.authorship };
-  });
+  }, readRows);
   const runtimeSemanticFacts = (obligation: import('../core/WindowLifecycleObligationLedger.js').Obligation): Record<string, unknown> => {
     if (/^start\.(?:named-worker-lanes|delegation-majority-boundary|machine-model-distribution)$/.test(obligation.id)) {
       const charterPath = obligation.sourceSpans.map(span => span.source).find(source => /CHARTER/i.test(path.basename(source))) ?? path.join(ctx.config.stateDir, obligation.windowId, `WINDOW-${obligation.windowId.replace(/^w/i, '')}-CHARTER.md`);
@@ -4365,8 +4369,17 @@ export function createRoutes(ctx: RouteContext): Router {
     if (obligation.id === 'postlive.verdict.pass-required') { if (ledger.state !== 'delivered_pending_post_live' || !ledger.obligations.filter(o => o.id !== obligation.id).every(o => ['satisfied', 'waived-for-phase-transition', 'waived-for-debt'].includes(o.status))) return null; const check = runWindowLifecyclePostLiveCheck(ledger); return check.passed ? proofPayload(obligation, { postLivePassed: true, ...check }) : null; }
     return null;
   };
-  const evidenceAuthority = () => ({ requery: (record: import('../core/WindowLifecycleObligationLedger.js').EvidenceRecord) => {
-    const ledger = windowStore.load(WINDOW_LEDGER_AGENT, WINDOW_LEDGER_SCOPE); const native = ledger?.nativeEvaluations.find(item => item.nonce === record.nonce);
+  /** One checker per evaluation: call this anew for each one. Within it the ledger and the message store are read from
+   * disk once and shared by all records. An evaluation is synchronous, so this process cannot change either in between;
+   * reading both again for every record made one evaluation cost records times file size. A failed read is not kept. */
+  const evidenceAuthority = () => {
+    let ledgerRead: { ledger: ReturnType<typeof windowStore.load> } | undefined; let rowsRead: LiveMessageRow[] | undefined;
+    const messages = newMessageEvidenceAuthority(storePath => (rowsRead ??= readMessageStoreRows(storePath)));
+    const messageEvidenceAuthority = () => messages;
+    let registry: ReturnType<typeof runtimeRegistry> | undefined;
+    const registryFor = (ledger: Parameters<typeof runtimeRegistry>[0]) => (registry ??= runtimeRegistry(ledger));
+    return { requery: (record: import('../core/WindowLifecycleObligationLedger.js').EvidenceRecord) => {
+    const { ledger } = (ledgerRead ??= { ledger: windowStore.load(WINDOW_LEDGER_AGENT, WINDOW_LEDGER_SCOPE) }); const native = ledger?.nativeEvaluations.find(item => item.nonce === record.nonce);
     const obligation = ledger?.obligations.find(o => o.id === record.obligationId);
     if (record.producer === 'server:window-run-cadence-executor' && obligation && /^cadence\.report\.3h@/.test(obligation.id)) {
       const verified = messageEvidenceAuthority().requery(record);
@@ -4384,7 +4397,7 @@ export function createRoutes(ctx: RouteContext): Router {
         || !verifyCadenceReportProducer(report, cadence!.state!, row.text)) return null;
       return { ...verified, verifierPassed: true, verifiedPayload: proofPayload(obligation, { deliveredTopicId: row.topicId, deliveryMessageId: row.messageId, reportId: report.reportId, dueAt: report.dueAt, reportBodyHash: createHash('sha256').update(row.text).digest('hex'), synthesisSectionsVerified: true }) };
     }
-    if (record.authority === 'runtime-registry-proof' && obligation) { const real = runtimeRegistry(ledger).resolve(obligation.executorBinding.executorId, obligation.id); if (!real) return null; const requiresCompletion = obligation.predicate.recurring === true || obligation.id.includes('@'); let payload: string; if (requiresCompletion) { if (!real.completedAt || !real.completionDigest || Date.parse(real.completedAt) > Date.parse(obligation.deadline.dueAt) + obligation.deadline.graceMs) return null; const completion = runtimeCompletionProof(obligation, real); if (!completion) return null; payload = proofPayload(obligation, completion); } else { const bound = bindRuntimeAuthority(obligation, runtimeRegistry(ledger)); if (evaluateExecutor(bound, windowNow()).issues.length) return null; payload = proofPayload(obligation, { runtimeSnapshot: { executorId: real.executorId, registryCoordinates: real.registryCoordinates, heartbeatAt: real.heartbeatAt, nextAttemptAt: real.nextAttemptAt, running: real.running, driverPresent: real.driverPresent, driverMatches: real.driverMatches } }); } if (createHash('sha256').update(payload).digest('hex') !== record.canonicalPayloadHash) return null; return { ...record, verifierPassed: true, verifiedPayload: payload }; }
+    if (record.authority === 'runtime-registry-proof' && obligation) { const real = registryFor(ledger).resolve(obligation.executorBinding.executorId, obligation.id); if (!real) return null; const requiresCompletion = obligation.predicate.recurring === true || obligation.id.includes('@'); let payload: string; if (requiresCompletion) { if (!real.completedAt || !real.completionDigest || Date.parse(real.completedAt) > Date.parse(obligation.deadline.dueAt) + obligation.deadline.graceMs) return null; const completion = runtimeCompletionProof(obligation, real); if (!completion) return null; payload = proofPayload(obligation, completion); } else { const bound = bindRuntimeAuthority(obligation, registryFor(ledger)); if (evaluateExecutor(bound, windowNow()).issues.length) return null; payload = proofPayload(obligation, { runtimeSnapshot: { executorId: real.executorId, registryCoordinates: real.registryCoordinates, heartbeatAt: real.heartbeatAt, nextAttemptAt: real.nextAttemptAt, running: real.running, driverPresent: real.driverPresent, driverMatches: real.driverMatches } }); } if (createHash('sha256').update(payload).digest('hex') !== record.canonicalPayloadHash) return null; return { ...record, verifierPassed: true, verifiedPayload: payload }; }
     if (record.authority === 'run-liveness-authority' && obligation) { const payload = runLivenessPayload(ledger!, obligation); if (!payload || createHash('sha256').update(payload).digest('hex') !== record.canonicalPayloadHash) return null; return { ...record, verifierPassed: true, verifiedPayload: payload }; }
     if (record.authority === 'deterministic-replay' && obligation) { const payload = deterministicPayload(ledger!, obligation); if (!payload || createHash('sha256').update(payload).digest('hex') !== record.canonicalPayloadHash) return null; return { ...record, verifierPassed: true, verifiedPayload: payload }; }
     if (record.authority === 'content-bound-store-row' && obligation && record.nativeCoordinates?.storePath) { try { const bytes = fs.readFileSync(record.nativeCoordinates.storePath); if (!obligation.sourceSpans.some(s => s.source === record.nativeCoordinates!.storePath && s.hash === createHash('sha256').update(bytes).digest('hex'))) return null; const payload = proofPayload(obligation, { charterExpiry: obligation.predicate.expected?.charterExpiry, sourceByteRange: obligation.sourceSpans.map(span => ({ source: span.source, byteStart: span.byteStart, byteEnd: span.byteEnd, hash: span.hash })) }); if (createHash('sha256').update(payload).digest('hex') !== record.canonicalPayloadHash) return null; return { ...record, verifierPassed: true, verifiedPayload: payload }; } catch { /* @silent-fallback-ok — store read uncertainty fails closed */ return null; } }
@@ -4392,7 +4405,8 @@ export function createRoutes(ctx: RouteContext): Router {
     if (!native || native.windowId !== record.windowId || native.inputHash !== record.canonicalPayloadHash || (native.output as { admitted?: boolean }).admitted !== true) return null;
     try { const current = fs.readFileSync(native.storePath); if (current.length < native.storeBytesLength || createHash('sha256').update(current.subarray(0, native.storeBytesLength)).digest('hex') !== native.storeHash) return null; } catch { /* @silent-fallback-ok — native store uncertainty fails closed */ return null; }
     return { ...record, verifierPassed: true, verifiedPayload: JSON.stringify(native.output) };
-  } });
+  } };
+  };
   const materializeMachineEvidence = (ledger: import('../core/WindowLifecycleObligationLedger.js').LedgerDocument) => {
     const registry = runtimeRegistry(ledger);
     for (const obligation of ledger.obligations.filter(o => (['pending', 'unknown', 'open-unexecuted', 'blocked', 'failed'].includes(o.status) || o.evidencePolicy.requiredAuthority === 'run-liveness-authority') && (!o.eligibleAt || Date.parse(o.eligibleAt) <= Date.parse(windowNow())))) {
@@ -24426,6 +24440,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const systemHeader = req.headers['x-instar-system'];
     const systemFlag = Array.isArray(systemHeader) ? systemHeader[0] : systemHeader;
     const isSystemTemplate = systemFlag === 'true' && matchesSystemTemplate(text);
+    const inboundStatus = parseTelegramInboundStatusNotice(text);
+    const isInboundStatus = inboundStatus !== null;
 
     // Outbound gate — single authority. Skipped for proxy messages (PresenceProxy
     // etc. are system-generated). The authority receives structured signals from
@@ -24640,7 +24656,17 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       // ever return a placeholder 0 and so reported "ok" even when nothing was
       // delivered (the false-success-under-load class).
       const originProducer = ctx.telegramOrigin?.service.hasProducerContext() ? ctx.telegramOrigin.service.currentProducer() : undefined;
-      const conversationNotice = originProducer?.producerKind === 'server-automation' && originProducer.producerId === 'presence-proxy'
+      const inboundStatusMessageId = inboundStatus?.messageId;
+      if (originProducer?.producerKind === 'server-automation' && originProducer.producerId === 'telegram-inbound-status'
+          && (!inboundStatusMessageId || !ctx.telegram?.selectivity?.telegramInboundStatusEnabled())) {
+        res.status(403).json({ error: 'Telegram status requires an anchored message and explicit opt-in' });
+        return;
+      }
+      const conversationNotice = originProducer?.producerKind === 'server-automation'
+        && originProducer.producerId === 'telegram-inbound-status' && inboundStatusMessageId
+        ? { origin: 'automated' as const, category: 'telegram-inbound-status' as const,
+          sourceContext: 'telegram-inbound-status', inboundMessageId: inboundStatusMessageId }
+        : originProducer?.producerKind === 'server-automation' && originProducer.producerId === 'presence-proxy'
         && typeof metadata?.inboundMessageId === 'string'
         ? { origin: 'automated' as const, category: 'presence-standby' as const,
           sourceContext: 'presence-proxy', inboundMessageId: metadata.inboundMessageId }
@@ -24653,11 +24679,11 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
             sourceContext: PAIRING_OUTCOME_PRODUCER, inboundMessageId: metadata.inboundMessageId }
           : undefined;
       const sendOptions = {
-        envelope: conversationNotice ?? (originProducer?.producerKind !== 'server-automation' && !(originProducer?.sessionId && ctx.state.getSession(originProducer.sessionId)?.jobSlug) && !isProxy && !isSystemTemplate && !notificationJobSession && !metadataJobSlug && senderClass !== 'script'
+        envelope: conversationNotice ?? (originProducer?.producerKind !== 'server-automation' && !(originProducer?.sessionId && ctx.state.getSession(originProducer.sessionId)?.jobSlug) && !isProxy && !isSystemTemplate && !isInboundStatus && !notificationJobSession && !metadataJobSlug && senderClass !== 'script'
           && (messageKind === undefined || messageKind === 'reply')
           ? verifiedReplyEnvelope('telegram-reply-route')
           : { origin: 'automated' as const, category: categoryForProducer(originProducer?.producerId, metadataJobSlug || (notificationJobSession ? 'topic-job' : undefined)), sourceContext: metadataJobSlug || originProducer?.producerId || 'reply-route-automation' }),
-        skipStallClear: isProxy,
+        skipStallClear: isProxy || isInboundStatus,
         provenance,
         // Relay-hop forwarding (§2.5): when this standby relays through the
         // lease holder, the kind metadata must survive the hop so the
@@ -24708,7 +24734,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       if (!originOwnsContent) outboundContentDedup.record(topicId, text);
       // Clear injection tracker — but NOT for proxy messages (PresenceProxy)
       // Proxy messages should not reset stall detection timers
-      if (!isProxy) {
+      if (!isProxy && !isInboundStatus) {
         ctx.sessionManager.clearInjectionTracker(topicId);
       }
       let destinationStoreConfirmed = false;
@@ -24727,7 +24753,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       // mark that signal acted — the precision numerator that gates rung-5
       // mid-task injection. Proxy/system templates aren't the agent reasoning, so
       // they can't "use" a nudge and are excluded. Best-effort (never throws).
-      if (!isProxy && !isSystemTemplate) {
+      if (!isProxy && !isSystemTemplate && !isInboundStatus) {
         const credited = creditUsherOnOutbound(ctx.usherSignalStore, topicId, text);
         if (credited.length) {
           console.log(`[Usher] ${credited.length} signal(s) marked acted (use) on ${topicRef(topicId)}`);
@@ -24738,7 +24764,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       // is processing as answered, so a provider redelivery or handoff-window
       // replay of that same inbound is dropped by the gate above. Skipped for
       // proxy/system sends (they aren't replies to a user inbound). FAIL-OPEN.
-      if (!isProxy && ctx.messageLedger && ctx.currentInboundByTopic) {
+      if (!isProxy && !isInboundStatus && ctx.messageLedger && ctx.currentInboundByTopic) {
         try {
           const dedupeKey = ctx.currentInboundByTopic.get(String(topicId));
           if (dedupeKey) {
@@ -24800,7 +24826,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       // belongs to this topic, so its pairing notices come back here, and the owner is offered
       // "It's one of my agents" (§11.6). After the send, never blocking or changing it.
       if (pairingInviteTelegram && PairingInviteTelegram.carriesInvite(text)) void pairingInviteTelegram.noteOutboundInvite(text, topicId);
-      if (!isProxy && !isSystemTemplate) noteDeliveredFirstResult('telegram', sendResult?.messageId);
+      if (!isProxy && !isSystemTemplate && !isInboundStatus) noteDeliveredFirstResult('telegram', sendResult?.messageId);
       // waiting-on-you-links §2: the link to the message just sent, so a later reminder can carry it.
       const messageLink = askTelegramLink(topicId, sendResult?.messageId);
       // S11 §5: the server stamps purposeReplyOf on the stored record of this outgoing reply (metadata only; after the send).

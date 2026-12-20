@@ -106,6 +106,17 @@ describe('createSnapshot with staged sources', () => {
     expect(new Set(snapshot.files).size).toBe(snapshot.files.length);
   });
 
+  it('moves the staged copies in instead of writing them a second time', () => {
+    const manager = new BackupManager(stateDir);
+    const staged = manager.stageSqliteFiles();
+    const before = Object.entries(staged.sources).map(([rel, file]) => [rel, fs.statSync(file).ino] as const);
+    const snapshot = manager.createSnapshot('feedback-hourly', { stagedSources: staged.sources });
+    const dir = manager.getSnapshotPath(snapshot.id);
+    // The same file on disk, under its new name.
+    expect(before.map(([rel]) => [rel, fs.statSync(path.join(dir, rel)).ino])).toEqual(before);
+    expect(fs.readdirSync(staged.dir)).toEqual([]);
+  });
+
   it('keeps a staged log whose live original went away before the copy', () => {
     const manager = new BackupManager(stateDir);
     const staged = manager.stageSqliteFiles();
@@ -164,6 +175,7 @@ describe('with staging in force, a point-in-time file is never read live', () =>
     write(`${STORE}/feedback-drain.db`, 'db@t1-longer');
     const snapshot = manager.createSnapshot('feedback-hourly', { stagedSources: staged.sources });
     expect(fs.readFileSync(path.join(manager.getSnapshotPath(snapshot.id), `${STORE}/feedback-drain.db`), 'utf8')).toBe('db@t0');
+    expect(snapshot.files.filter((rel) => rel === `${STORE}/feedback-drain.db`)).toHaveLength(1);
   });
 
   it('fails, and leaves no half-made snapshot, when a staged copy is gone', () => {
@@ -173,6 +185,23 @@ describe('with staging in force, a point-in-time file is never read live', () =>
     expect(() => manager.createSnapshot('feedback-hourly', { stagedSources: staged.sources })).toThrow(/staged copy/);
     expect(snapshotDirs()).toEqual([]);
     expect(manager.listSnapshots()).toEqual([]);
+  });
+
+  const DB = `${STORE}/feedback-drain.db`;
+  it.each<[string, (live: string, stagingDir: string) => string]>([
+    ['a link to a live file', (live, dir) => { fs.symlinkSync(live, path.join(dir, 'swapped')); return path.join(dir, 'swapped'); }],
+    ['a second name of a live file', (live, dir) => { fs.linkSync(live, path.join(dir, 'swapped')); return path.join(dir, 'swapped'); }],
+    ['a staging folder that is a link', (live, dir) => { fs.symlinkSync(path.dirname(live), `${dir}-link`); return path.join(`${dir}-link`, path.basename(live)); }],
+  ])('refuses %s, and the live file stays where it is', (_name, swap) => {
+    const manager = new BackupManager(stateDir);
+    const staged = manager.stageSqliteFiles();
+    const live = path.join(stateDir, DB);
+    const before = fs.statSync(live).ino;
+    const swapped = swap(live, staged.dir);
+    expect(() => manager.createSnapshot('feedback-hourly', { stagedSources: { ...staged.sources, [DB]: swapped } })).toThrow(/not a plain file of its own/);
+    expect(fs.lstatSync(live).ino).toBe(before);
+    expect(fs.readFileSync(live, 'utf8')).toBe('db@t0');
+    expect(snapshotDirs()).toEqual([]);
   });
 
   it('ignores a staged entry that staging could not have produced', () => {

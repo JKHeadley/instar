@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "slug": "group-presence-recheck-follows-test-clock",
+  "sessionId": "82b357d4-e6f6-4749-b290-3a5168baa73f",
+  "timestamp": "2026-12-20T16:29:05.682Z",
+  "artifactPath": "upgrades/side-effects/group-presence-recheck-follows-test-clock.md",
+  "artifactSha256": "8ec128927a4ca3a593ed7ba3b5f183982f3b8b49cb9743824ff4f9045b1ca103",
+  "coveredFiles": [
+    "src/monitoring/PresenceProxy.ts",
+    "tests/e2e/presence-proxy-session-liveness.test.ts",
+    "tests/unit/presence-proxy-recheck-delay.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One constant in one source file now follows an existing test-only multiplier; production timing is unchanged and held by a new test; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/presence-recheck-follows-test-clock.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-presence-recheck-follows-test-clock.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "9e6fd86aebc2a3c597ff02f028271433eb6edf893fc5d77af3e9da93318b279b",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-20T16:29:05.904Z"
+  }
+}

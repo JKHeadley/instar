@@ -1,0 +1,79 @@
+{
+  "ts": "2026-12-20T12:18:06.980Z",
+  "slug": "group-failed-rule-book-read-named",
+  "headCommit": "d1c4be603c822e914c6c465ed423bed065c6b309",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 44,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/safe-merge.mjs",
+      "src/localVerify/handoffReadRetry.ts"
+    ],
+    "addedLines": 42,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One failed read gets its own name and the retry that its sibling reads already have, in two source files with tests; no setting, no stored format and no rule changes; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-20T12-17-42-298Z-group-failed-rule-book-read-named-eca8a4d2.json",
+      "hash": "a270966b05d294495e362721648c43c43da52c82",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-failed-rule-book-read-named.md",
+      "hash": "2fb793755a8f3e9f4ad0a25be358ac6b5401bfd9",
+      "stagedHash": "2fb793755a8f3e9f4ad0a25be358ac6b5401bfd9"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 35
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 18
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 128
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/safe-merge.mjs",
+        "added": 38,
+        "deleted": 2,
+        "baseBlob": "19c62d275ea7e7f5ab7dd90b7ad45b40291a2812",
+        "stagedBlob": "582ad35904c3b13b5b8d5d37abd6100b07d4abda"
+      },
+      {
+        "path": "src/localVerify/handoffReadRetry.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "dabd4398323ca18be1ab4c720ff4eb93f309f2a0",
+        "stagedBlob": "c2b01ad3a09554016a8f2e862fd071c8d2db5f14"
+      }
+    ]
+  }
+}

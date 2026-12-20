@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "group-test-quota-pacing-down-peer-drops-on-request",
+  "sessionId": "82b357d4-e6f6-4749-b290-3a5168baa73f",
+  "timestamp": "2026-12-20T10:04:19.749Z",
+  "artifactPath": "upgrades/side-effects/group-test-quota-pacing-down-peer-drops-on-request.md",
+  "artifactSha256": "3f5f5d6dc7aafcdde626c2ee64d766a65b15d377096c6f449bca1b9155e5aa93",
+  "coveredFiles": [
+    "tests/integration/quota-pacing-routes.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One test file, its two member records and the group record; no src file, no time limit and no expected value changes; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/test-quota-pacing-down-peer-drops-on-request.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-test-quota-pacing-down-peer-drops-on-request.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

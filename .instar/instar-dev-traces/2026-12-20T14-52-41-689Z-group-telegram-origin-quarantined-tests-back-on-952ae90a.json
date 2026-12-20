@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "group-telegram-origin-quarantined-tests-back-on",
+  "sessionId": "82b357d4-e6f6-4749-b290-3a5168baa73f",
+  "timestamp": "2026-12-20T14:52:41.689Z",
+  "artifactPath": "upgrades/side-effects/group-telegram-origin-quarantined-tests-back-on.md",
+  "artifactSha256": "c855ce687671bb204116e48f64a374b259f46065e279936d2ccbf373c98b8c08",
+  "coveredFiles": [
+    "tests/integration/telegram-origin-routes.test.ts",
+    "tests/unit/telegram-origin/origin-service.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Six skip marks and their comments removed from two test files, and one test body updated to the route's present rule; no src file changes; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/telegram-origin-quarantined-tests-back-on.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-telegram-origin-quarantined-tests-back-on.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "054b24ee1d14b07f77a3bbcbd6c574ca4558fe5e5c8d9972f1999257cb7c6b79",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-20T14:52:41.867Z"
+  }
+}

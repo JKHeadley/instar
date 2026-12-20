@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "group-ladder-entry-projections-calibration",
+  "sessionId": "82b357d4-e6f6-4749-b290-3a5168baa73f",
+  "timestamp": "2026-12-20T08:36:40.126Z",
+  "artifactPath": "upgrades/side-effects/group-ladder-entry-projections-calibration.md",
+  "artifactSha256": "b7491e293be574328267b6cc904aaabce013a8068650568cffa931bec7ba5436",
+  "coveredFiles": [
+    "docs/specs/ladder-entry-projections-calibration.eli16.md",
+    "docs/specs/projection-calibration.eli16.md",
+    "docs/specs/projection-calibration.md",
+    "docs/specs/reports/projection-calibration-convergence.md",
+    "src/data/feature-ladders.json"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Reconciles the rollout registry with its specification: one data line in the ladder registry, plus the specification, its plain version and convergence report; no code changes.",
+  "eli16Path": "docs/specs/ladder-entry-projections-calibration.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-ladder-entry-projections-calibration.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

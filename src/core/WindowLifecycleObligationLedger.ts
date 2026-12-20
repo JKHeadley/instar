@@ -384,15 +384,25 @@ export function evaluateFromAuthorities(obligations: Obligation[], runtime: Wind
   return evaluateObligations(obligations.map(o => bindEvidenceAuthority(o.evidencePolicy.requiredAuthority === 'run-liveness-authority' ? o : bindRuntimeAuthority(o, runtime), evidence)), now);
 }
 
+/** Every row of the local message store, read from disk now. Throws when the store cannot be read. */
+export function readMessageStoreRows(storePath: string): LiveMessageRow[] {
+  return fs.readFileSync(storePath, 'utf8').split(/\n/).filter(Boolean).map(line => JSON.parse(line) as LiveMessageRow);
+}
+
 /** Production local-store verifier. Local rows earn only content-bound-store-row;
  * live authority requires the supplied live re-query seam and verified actor. */
 export class ProductionMessageEvidenceAuthority implements WindowEvidenceAuthority {
-  constructor(private readonly storePath: string, private readonly liveRequery?: (topicId: number, messageId: number) => LiveMessageRow | null) {}
+  constructor(
+    private readonly storePath: string,
+    private readonly liveRequery?: (topicId: number, messageId: number) => LiveMessageRow | null,
+    /** Re-reads the store for every record unless the caller shares one read across a single evaluation. */
+    private readonly readRows: (storePath: string) => LiveMessageRow[] = readMessageStoreRows,
+  ) {}
   requery(record: EvidenceRecord): EvidenceRecord | null {
     const c = record.nativeCoordinates; if (!c || typeof c.topicId !== 'number' || !Number.isInteger(c.topicId) || typeof c.messageId !== 'number' || !Number.isInteger(c.messageId)) return null;
     let storedRows: LiveMessageRow[];
     try {
-      storedRows = fs.readFileSync(this.storePath, 'utf8').split(/\n/).filter(Boolean).map(line => JSON.parse(line) as LiveMessageRow);
+      storedRows = this.readRows(this.storePath);
     } catch { /* @silent-fallback-ok — unreadable evidence store earns no authority */ return null; }
     if (c.messageIds) {
       if (record.authority !== 'live-requeried-message' || c.messageIds.length < 2 || c.messageIds.some(messageId => !Number.isInteger(messageId)) || new Set(c.messageIds).size !== c.messageIds.length || c.messageId !== c.messageIds[0]) return null;

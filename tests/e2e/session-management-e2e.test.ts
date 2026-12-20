@@ -88,7 +88,8 @@ echo "────────────────────────�
 echo "  ⏵⏵ bypass permissions on (shift+tab to cycle)                    ◐ medium · /effort"
 read -r INPUT
 echo "Received: $INPUT"
-sleep 10
+# Stay up like a real REPL; afterEach ends the session (see createMockClaudeInteractive).
+while true; do sleep 30; done
 `);
   fs.chmodSync(scriptPath, '755');
   return scriptPath;
@@ -119,7 +120,8 @@ echo "  ⏵⏵ bypass permissions on                                         ◐
 
 read -r INPUT
 echo "Received: $INPUT"
-sleep 1
+# Stay up like a real REPL; afterEach ends the session (see createMockClaudeInteractive).
+while true; do sleep 30; done
 `);
   fs.chmodSync(scriptPath, '755');
   return scriptPath;
@@ -145,7 +147,8 @@ echo "  ⏵⏵ bypass permissions on (shift+tab to cycle)                    ◐
 
 read -r INPUT
 echo "Received: $INPUT"
-sleep 1
+# Stay up like a real REPL; afterEach ends the session (see createMockClaudeInteractive).
+while true; do sleep 30; done
 `);
   fs.chmodSync(scriptPath, '755');
   return scriptPath;
@@ -473,27 +476,6 @@ describeMaybe('Session Management E2E', () => {
   // ── Feature: Prompt Detection ─────────────────────────────────────
 
   describe('Feature: Claude prompt detection', () => {
-    it('should detect the ❯ prompt character as readiness signal', async () => {
-      // Given a mock claude that shows the standard prompt
-      const claudePath = createMockClaudeInteractive(project.dir);
-      const sm = createManager(project, claudePath);
-      managers.push(sm);
-
-      const tmuxSession = await sm.spawnInteractiveSession(undefined, `${TMUX_PREFIX}detect-prompt`);
-
-      // When we wait for readiness
-      await waitFor(() => {
-        const out = sm.captureOutput(tmuxSession, 20) ?? '';
-        return out.includes('❯') || out.includes('bypass permissions');
-      }, 10_000);
-
-      // Then the prompt should be visible in capture output
-      const output = sm.captureOutput(tmuxSession, 20);
-      const lines = (output || '').split('\n').filter((l: string) => l.trim());
-      const tail = lines.slice(-6).join('\n');
-      expect(tail.includes('❯') || tail.includes('bypass permissions')).toBe(true);
-    });
-
     it('should detect "bypass permissions" as a secondary readiness signal', async () => {
       // Given a mock claude that shows the status bar with bypass permissions
       const claudePath = createMockClaudeAlternatePrompt(project.dir);
@@ -511,23 +493,6 @@ describeMaybe('Session Management E2E', () => {
       // Then "bypass permissions" should be detectable
       const output = sm.captureOutput(tmuxSession, 20);
       expect(output).toContain('bypass permissions');
-    });
-
-    it('should detect "/effort" as a tertiary readiness signal', async () => {
-      // Given a mock claude that shows the effort indicator
-      const claudePath = createMockClaudeAlternatePrompt(project.dir);
-      const sm = createManager(project, claudePath);
-      managers.push(sm);
-
-      const tmuxSession = await sm.spawnInteractiveSession(undefined, `${TMUX_PREFIX}detect-effort`);
-      await waitFor(
-        () => (sm.captureOutput(tmuxSession, 20) ?? '').includes('/effort'),
-        10_000,
-      );
-
-      // Then the effort indicator should be detectable
-      const output = sm.captureOutput(tmuxSession, 20);
-      expect(output).toContain('/effort');
     });
 
     it('should wait for slow-starting sessions within the timeout window', async () => {
@@ -589,29 +554,6 @@ describeMaybe('Session Management E2E', () => {
       const saved = project.state.getSession(target!.id);
       expect(saved!.status).toBe('killed');
       expect(saved!.endedAt).toBeTruthy();
-    });
-
-    it('should detect and reap sessions that exit on their own', async () => {
-      // Given a one-shot session that will complete
-      const claudePath = createMockClaudeOneShot(project.dir);
-      const sm = createManager(project, claudePath);
-      managers.push(sm);
-
-      const session = await sm.spawnSession({
-        name: `${TMUX_PREFIX}auto-reap`,
-        prompt: 'quick task',
-      });
-
-      // When the session finishes naturally
-      await waitFor(
-        () => !sm.isSessionAlive(session.tmuxSession),
-        10_000,
-      );
-
-      // Then reaping should mark it completed
-      sm.reapCompletedSessions();
-      const saved = project.state.getSession(session.id);
-      expect(saved!.status).toBe('completed');
     });
 
     it('should handle sessions that crash during startup', async () => {
@@ -809,27 +751,6 @@ describeMaybe('Session Management E2E', () => {
 
       const output = sm.captureOutput(tmuxSession, 30);
       expect(output).toContain('Direct inject');
-    });
-
-    it('should detect dead sessions for respawn routing', async () => {
-      // Given a one-shot session that will die
-      const claudePath = createMockClaudeOneShot(project.dir);
-      const sm = createManager(project, claudePath);
-      managers.push(sm);
-
-      const session = await sm.spawnSession({
-        name: `${TMUX_PREFIX}will-die`,
-        prompt: 'quick and done',
-      });
-
-      // When the session exits
-      await waitFor(
-        () => !sm.isSessionAlive(session.tmuxSession),
-        10_000,
-      );
-
-      // Then isSessionAlive should return false (triggering respawn path)
-      expect(sm.isSessionAlive(session.tmuxSession)).toBe(false);
     });
 
     it('should spawn a new interactive session as a respawn (Telegram respawn pattern)', async () => {

@@ -44,6 +44,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { cloneFileSync } from './cloneFile.js';
 
 export interface ReusableSlot {
   version: 1;
@@ -245,7 +246,7 @@ function copySlot(source: string, destination: string): void {
     const to = path.join(destination, item.name);
     if (item.isDirectory()) copySlot(from, to);
     else if (item.isFile()) {
-      fs.copyFileSync(from, to, fs.constants.COPYFILE_FICLONE | fs.constants.COPYFILE_EXCL);
+      cloneFileSync(from, to);
       fs.chmodSync(to, fs.statSync(from).mode & 0o777);
     } else throw new Error('recovery-slot-reuse: unexpected entry in a slot: ' + from);
   }

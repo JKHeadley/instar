@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "slug": "group-attachment-answer-after-close",
+  "sessionId": "82b357d4-e6f6-4749-b290-3a5168baa73f",
+  "timestamp": "2026-12-20T16:02:05.550Z",
+  "artifactPath": "upgrades/side-effects/group-attachment-answer-after-close.md",
+  "artifactSha256": "36efe414dec09d69193099aac5904034224e33cd6e3377431eec8d57cf93c0ca",
+  "coveredFiles": [
+    "src/server/mobileAttachmentContentRoute.ts",
+    "tests/e2e/mobile-native-media-alive.test.ts",
+    "tests/integration/mobile-native-conversations-gaps.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One route file: the order of closing, freeing and answering changes; no limit, check, code or stored data changes; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/attachment-answer-after-close.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-attachment-answer-after-close.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b6afc6bbc4cffc159e7d2a68ae9f1e135855cdec2d8b659527b43f6a61e9242b",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-20T16:02:05.779Z"
+  }
+}

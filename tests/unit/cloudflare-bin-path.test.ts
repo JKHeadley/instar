@@ -84,6 +84,7 @@ import {
   type ProbeResult,
 } from '../../src/core/externalCaches.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { waitDeadlineMs } from '../helpers/loadScale.js';
 
 const SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
 const dirs: string[] = [];
@@ -146,9 +147,23 @@ afterEach(() => {
   for (const d of dirs.splice(0)) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/unit/cloudflare-bin-path.test.ts' });
 });
 
+/**
+ * The limit of a test that really launches a freshly written program. A loaded Mac can hold such a first launch for
+ * more than 10 s; the product allows an install 60 s for it. Given to the test and to its wait, so every config agrees.
+ */
+const FIRST_LAUNCH_TEST_MS = 90_000;
+
+/** Wait until `started` has made its tunnel, or throw the reason of a start that failed first. */
+async function tunnelMade(started: Promise<unknown>): Promise<void> {
+  const failures: unknown[] = [];
+  started.catch((reason) => { failures.push(reason); });
+  await vi.waitFor(() => { if (failures.length === 0) expect(h.tunnels.length).toBeGreaterThan(0); }, { timeout: waitDeadlineMs(10_000, FIRST_LAUNCH_TEST_MS) });
+  if (failures.length > 0) throw failures[0];
+}
+
 async function startQuick(p: CloudflareQuickProvider) {
   const started = p.start(4099);
-  await vi.waitFor(() => expect(h.tunnels.length).toBeGreaterThan(0), { timeout: 10_000 });
+  await tunnelMade(started);
   h.tunnels[h.tunnels.length - 1].t.emit('url', 'https://brave-lion.trycloudflare.com');
   return started;
 }
@@ -182,7 +197,7 @@ describe('CloudflareQuickProvider uses this.binPath everywhere', () => {
     expect(h.tunnels[0].bin).toBe(expected);
     // The temp folder was cleaned up.
     expect(fs.readdirSync(path.dirname(expected)).filter((n) => n.includes('.tmp-'))).toEqual([]);
-  });
+  }, FIRST_LAUNCH_TEST_MS);
 });
 
 describe('CloudflareNamedProvider uses this.binPath everywhere', () => {
@@ -192,13 +207,14 @@ describe('CloudflareNamedProvider uses this.binPath everywhere', () => {
     const p = new CloudflareNamedProvider({ token: 'tok', hostname: 'h.example', stateDir, cloudflaredCacheDeps: baseDeps() });
     expect(p.binPath).toBe(expected);
     const started = p.start(0);
-    await vi.waitFor(() => expect(h.tunnels.length).toBe(1), { timeout: 10_000 });
+    await tunnelMade(started);
+    expect(h.tunnels.length).toBe(1);
     h.tunnels[0].t.emit('connected');
     await started;
     expect(h.installCalls).toHaveLength(1);
     expect(h.useCalls).toEqual([expected]);
     expect(h.tunnels[0].args).toEqual(['tunnel', 'run', '--token-file', path.join(stateDir, 'secrets', 'cloudflared-token')]);
-  });
+  }, FIRST_LAUNCH_TEST_MS);
 
   it('config-file mode: spawns the state path and never installs a missing binary', async () => {
     const stateDir = tmp();
@@ -433,7 +449,7 @@ describe('no automatic refresh (security review 2026-12-08)', () => {
     expect(h.installCalls).toHaveLength(1); // the install-if-missing only
     expect(request).not.toHaveBeenCalled();
     expect(fs.readdirSync(path.dirname(bin)).filter((n) => n.includes('.next'))).toEqual([]);
-  });
+  }, FIRST_LAUNCH_TEST_MS);
 });
 
 describe('once-per-version re-install (parity with the old per-update package install)', () => {

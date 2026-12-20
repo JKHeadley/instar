@@ -1,4 +1,5 @@
 import {afterAll,beforeAll,describe,expect,it,vi} from 'vitest';
+import {cloneFileSync} from '../helpers/cloneFile.js';
 import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import {pathToFileURL}from 'node:url';import {execFileSync}from 'node:child_process';
 import {verifyRecoveryRuntimeSlot,RECOVERY_RUNTIME_SLOT_CAPACITY,cleanupRecoveryRuntimeSlots,type RecoveryRuntimeSlot}from '../../src/recovery/RecoveryRuntimeSlot.js';
 import {recoveryKeyPair}from '../../src/recovery/RecoveryProtocol.js';
@@ -26,7 +27,7 @@ describe('independent copied recovery runtime with native storage',{timeout:300_
   fs.mkdirSync(path.join(source,'scripts'),{recursive:true,mode:0o700});fs.mkdirSync(path.dirname(stateDir),{recursive:true,mode:0o700});
   // Hosted tool-cache Node is not necessarily an owned, non-writable runtime.
   // Execute a private protected byte-for-byte copy; never chmod the shared tool.
-  ownedNode=path.join(root,'owned-node');fs.copyFileSync(fs.realpathSync(process.execPath),ownedNode,fs.constants.COPYFILE_FICLONE);fs.chmodSync(ownedNode,0o500);
+  ownedNode=path.join(root,'owned-node');cloneFileSync(fs.realpathSync(process.execPath),ownedNode);fs.chmodSync(ownedNode,0o500);
   expect(fs.statSync(ownedNode).mode&0o777).toBe(0o500);
   fs.copyFileSync(path.resolve('package.json'),path.join(source,'package.json'));
   fs.cpSync(path.resolve('dist'),path.join(source,'dist'),{recursive:true,mode:fs.constants.COPYFILE_FICLONE});

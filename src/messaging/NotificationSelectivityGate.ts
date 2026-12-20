@@ -79,6 +79,8 @@ export function isVerifiedJobEnvelope(value: unknown): boolean {
 export class NotificationSelectivityGate {
   public pushDestination: ((category: NotificationCategoryId) => { chatId: string; topicId: number } | null) | null = null;
   destination(envelope: OutboundEnvelope, addressedTopicId?: number): { chatId: string; topicId: number } | null {
+    // Delivery status belongs only in the topic that received the message.
+    if (envelope.category === 'telegram-inbound-status') return null;
     if (!this.isEnforcing() || isVerifiedReplyEnvelope(envelope) || PROTECTED_DELIVERY_CATEGORIES.has(envelope.category)) return null;
     // An opted-in job stays only in the topic the operator chose it in, never wherever it addressed.
     const config = this.config();
@@ -146,6 +148,9 @@ export class NotificationSelectivityGate {
       maxEntries: Math.max(100, Math.min(20000, limits?.maxEntries ?? 20000)),
     });
   }
+  telegramInboundStatusEnabled(): boolean {
+    return this.config().push?.categories?.['telegram-inbound-status'] === true;
+  }
   isEnforcing(): boolean { const config = this.config(); return config.enabled === true && config.dryRun === false; }
   categoryPushEnabled(category: NotificationCategoryId): boolean { const config = this.config(); return this.isEnforcing() && categoryPushes(config, category); }
   /** The owner explicitly quieted a default-push category (the disk post then says so, §6.2). */
@@ -193,6 +198,17 @@ export class NotificationSelectivityGate {
     const category = isNotificationCategory(envelope?.category) ? envelope.category : 'uncategorized';
     const result = (decision: NotificationDecision['decision'], reason: string, mapCold?: boolean): NotificationDecision =>
       ({ decision, reason, category, dryRun: settings.dryRun !== false, ...(mapCold ? { mapCold } : {}) });
+    // This permission applies even when general filtering is off or observing only.
+    if (category === 'telegram-inbound-status') {
+      const anchored = envelope?.origin === 'automated' && envelope.sourceContext === category
+        && /^[1-9]\d*$/.test(envelope.inboundMessageId ?? '') && Number.isSafeInteger(Number(envelope.inboundMessageId));
+      if (!anchored || settings.push?.categories?.[category] !== true) {
+        return { ...result('record', 'quiet-default'), dryRun: false };
+      }
+      return this.budget('telegram-inbound-status:' + topicId, 12)
+        ? { ...result('deliver', 'telegram-inbound-status'), dryRun: false }
+        : { ...result('record', 'telegram-inbound-status-budget'), dryRun: false };
+    }
     if (settings.enabled !== true) return result('deliver', 'disabled');
     if (isVerifiedReplyEnvelope(envelope)) {
       if (!this.latestInbound(topicId)) this.metrics.replyWithoutRecentInbound++;

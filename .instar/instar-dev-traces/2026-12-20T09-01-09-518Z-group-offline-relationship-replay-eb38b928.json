@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "slug": "group-offline-relationship-replay",
+  "sessionId": "82b357d4-e6f6-4749-b290-3a5168baa73f",
+  "timestamp": "2026-12-20T09:01:09.518Z",
+  "artifactPath": "upgrades/side-effects/group-offline-relationship-replay.md",
+  "artifactSha256": "6a2b2c9ef8b8ccc1b346c630392bbe0daab56e4b6e140819f2cc7147b5e16aac",
+  "coveredFiles": [
+    "docs/evaluation/context-budget/relationship-maintenance/README.md",
+    "docs/evaluation/context-budget/relationship-maintenance/costs.example.json",
+    "docs/evaluation/context-budget/relationship-maintenance/inputs.json",
+    "docs/evaluation/context-budget/relationship-maintenance/label-check.json",
+    "docs/evaluation/context-budget/relationship-maintenance/labels.json",
+    "docs/evaluation/context-budget/relationship-maintenance/protocol.md",
+    "docs/evaluation/context-budget/relationship-maintenance/specification.example.json",
+    "scripts/evaluation/context_replay.py",
+    "tests/context-replay/test_context_replay.py",
+    "tests/e2e/context-replay.test.ts",
+    "tests/integration/context-replay.test.ts",
+    "tests/unit/context-replay.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The offline comparison reads supplied files and has no live integration or persistent migration. A revert removes the tool and fixtures.",
+  "eli16Path": "upgrades/eli16/offline-relationship-replay.md",
+  "sideEffectsPath": "upgrades/side-effects/group-offline-relationship-replay.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

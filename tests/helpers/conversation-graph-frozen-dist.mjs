@@ -55,7 +55,16 @@ export async function retryChangedSnapshot(once,{attempts=4,waitMs=2000,budgetMs
   catch(error){if(error?.message!=='fixture-build-changed-during-snapshot'||attempt>=attempts||now()-started+waitMs*attempt>budgetMs)throw error;onPhase(`snapshot-retry-${attempt}`);log(JSON.stringify({fixtureSnapshotChanged:error.fixtureRelativeModule??'unknown',attempt})+'\n');await new Promise(resolve=>setTimeout(resolve,waitMs*attempt));if(now()-started>budgetMs)throw error;}
  }
 }
-export function freezeGraphDist(repository,critical,onPhase=()=>{},options={}){return retryChangedSnapshot(()=>freezeGraphDistOnce(repository,critical,onPhase),{...options,onPhase});}
+const confirmedGone=file=>{try{return fs.lstatSync(file,{throwIfNoEntry:false})===undefined;}catch{return false;/* cannot tell: the caller keeps the original error */}};
+/** A source file that disappears after it was listed is a changed build too: name it, so the retry above
+ * covers it. A failed copy names its source even when the destination is what is missing, so there the
+ * source must be confirmed gone. Every other error passes through unchanged. */
+export function asChangedBuild(error,repository){
+ if(error?.code!=='ENOENT'||typeof error.path!=='string'||!error.path.startsWith(repository+path.sep))return error;
+ if(error.syscall==='copyfile'&&!confirmedGone(error.path))return error;
+ const changed=new Error('fixture-build-changed-during-snapshot',{cause:error});changed.fixtureRelativeModule=path.relative(repository,error.path).split(path.sep).join('/');return changed;
+}
+export function freezeGraphDist(repository,critical,onPhase=()=>{},options={}){return retryChangedSnapshot(()=>freezeGraphDistOnce(repository,critical,onPhase).catch(error=>{throw asChangedBuild(error,repository);}),{...options,onPhase});}
 async function freezeGraphDistOnce(repository,critical,onPhase){
  onPhase('inventory-start');const sourceBefore=selected(repository,critical),names=await packageFiles(repository),before=fileMeta(repository,names);onPhase('inventory-ready');const root=fs.mkdtempSync(path.join(os.tmpdir(),'conversation-graph-code-'));fs.chmodSync(root,0o700);let SafeFsExecutor;
  const thaw=()=>makeSnapshotDirectoriesWritable(root);

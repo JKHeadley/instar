@@ -1,0 +1,79 @@
+{
+  "ts": "2026-12-20T16:29:31.167Z",
+  "slug": "group-presence-recheck-follows-test-clock",
+  "headCommit": "0d6ec725354370b5d7d7efa2eac132a5cb6181e3",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 11,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/monitoring/PresenceProxy.ts"
+    ],
+    "addedLines": 8,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "9e6fd86aebc2a3c597ff02f028271433eb6edf893fc5d77af3e9da93318b279b",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One constant in one source file now follows an existing test-only multiplier; production timing is unchanged and held by a new test; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-20T16-29-05-682Z-group-presence-recheck-follows-test-clock-2a89ab33.json",
+      "hash": "79a8954910d7d5347517ac3148fa8539b3f26ac6",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-presence-recheck-follows-test-clock.md",
+      "hash": "26a1fb347cef36baaa78e1415e40a879509122cc",
+      "stagedHash": "26a1fb347cef36baaa78e1415e40a879509122cc"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 35
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 53
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 128
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/monitoring/PresenceProxy.ts",
+        "added": 8,
+        "deleted": 3,
+        "baseBlob": "8242eee04d3d5f92277b09a0ecdbe2a585c38962",
+        "stagedBlob": "9580be4f806788c9dbc761108c2f6cc1f7e1d292"
+      }
+    ]
+  }
+}

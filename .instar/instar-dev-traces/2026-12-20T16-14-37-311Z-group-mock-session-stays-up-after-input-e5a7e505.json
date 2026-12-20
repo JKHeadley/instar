@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "group-mock-session-stays-up-after-input",
+  "sessionId": "82b357d4-e6f6-4749-b290-3a5168baa73f",
+  "timestamp": "2026-12-20T16:14:37.311Z",
+  "artifactPath": "upgrades/side-effects/group-mock-session-stays-up-after-input.md",
+  "artifactSha256": "e29512c13ecf90bb4ee073b00ba6145625e2b102f6e6ff1a9acf36940225f469",
+  "coveredFiles": [
+    "tests/e2e/session-management-e2e.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One test file; no src file, wait, assertion or expected value changes; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/mock-session-stays-up-after-input.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-mock-session-stays-up-after-input.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6697d6d57967a1cf7b6668d62412652e21b3a920a3f3095da48391ad5dbc4a83",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-20T16:14:37.449Z"
+  }
+}

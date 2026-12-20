@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "group-nine-repeated-tests-removed",
+  "sessionId": "82b357d4-e6f6-4749-b290-3a5168baa73f",
+  "timestamp": "2026-12-20T12:15:14.367Z",
+  "artifactPath": "upgrades/side-effects/group-nine-repeated-tests-removed.md",
+  "artifactSha256": "a5af4cf58e3313109ec01991cdf1958389eb53e04c3300af32d19dbfa1209e5a",
+  "coveredFiles": [
+    "tests/e2e/branch-lifecycle.test.ts",
+    "tests/e2e/dev-preflight-cli.test.ts",
+    "tests/e2e/session-management-e2e.test.ts",
+    "tests/integration/branch-wiring.test.ts",
+    "tests/unit/UpgradeNotifyManager.test.ts",
+    "tests/unit/branch-manager.test.ts",
+    "tests/unit/normal-chrome-mac-input.test.ts",
+    "tests/unit/upgrade-notify-manager.test.ts",
+    "vitest.push.config.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tests only: three repeated files merged, one made cheaper, five repeated cases removed; no src file, no expected value and no time limit changes; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/nine-repeated-tests-removed.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-nine-repeated-tests-removed.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

@@ -123,6 +123,7 @@ describe('UpgradeNotifyManager', () => {
       expect(logActivity).toHaveBeenCalledWith(
         expect.objectContaining({
           type: 'upgrade_notify_success',
+          summary: expect.stringContaining('acknowledged'),
         }),
       );
     });
@@ -194,6 +195,7 @@ describe('UpgradeNotifyManager', () => {
       expect(logActivity).toHaveBeenCalledWith(
         expect.objectContaining({
           type: 'upgrade_notify_failed',
+          summary: expect.stringContaining('failed'),
         }),
       );
     });
@@ -211,6 +213,25 @@ describe('UpgradeNotifyManager', () => {
       isSessionComplete.mockReturnValue(true);
 
       const manager = new UpgradeNotifyManager(config, spawnSession, isSessionComplete, logActivity, TEST_TIMING);
+      const result = await manager.notify();
+
+      expect(result.success).toBe(true);
+      expect(result.model).toBe('balanced');
+      expect(result.attempts).toBe(2);
+    });
+  });
+
+  describe('notify() — session timeout', () => {
+    it('escalates to the next model when the first session never completes', async () => {
+      spawnSession
+        .mockImplementationOnce(async () => makeSession('sess-stuck'))
+        .mockImplementationOnce(async () => {
+          SafeFsExecutor.safeUnlinkSync(guidePath, { operation: 'tests/unit/UpgradeNotifyManager.test.ts:timeout-ack' });
+          return makeSession('sess-second');
+        });
+      isSessionComplete.mockImplementation((id: string) => id !== 'sess-stuck');
+
+      const manager = new UpgradeNotifyManager(config, spawnSession, isSessionComplete, logActivity, { ...TEST_TIMING, sessionTimeoutMs: 100 });
       const result = await manager.notify();
 
       expect(result.success).toBe(true);

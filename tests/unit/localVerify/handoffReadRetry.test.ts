@@ -155,8 +155,10 @@ describe('HandoffReadRetryStore (bounded, coalesced, expiring)', () => {
   };
 
   it('the retryable set is exactly the transient reads before any merge call', () => {
-    expect([...RETRYABLE_HANDOFF_READ_REASONS].sort()).toEqual(['current-base-main-unreadable', 'current-base-pins-changed', 'current-base-pr-unreadable', 'error:pr-unreadable',
+    expect([...RETRYABLE_HANDOFF_READ_REASONS].sort()).toEqual(['current-base-main-unreadable', 'current-base-pins-changed', 'current-base-pr-unreadable', 'error:counterpart-unreadable', 'error:pr-unreadable',
       'handoff-held:settings-unreadable', 'handoff-read-failed', 'refused:contexts-unverifiable']);
+    // A missing counterpart line is a definite refusal: only its failed read is retried.
+    expect(RETRYABLE_HANDOFF_READ_REASONS.has('refused:constitution-counterpart')).toBe(false);
     // Never retryable: anything after a merge call was sent (unconfirmed, confirmation unreadable),
     // and anything whose position relative to the merge call cannot be told (timeout, a thrown
     // hand-off, no result line, a killed run, a post-run error).
@@ -554,6 +556,43 @@ describe('bounds: three re-offers per head, shared budget, persistent failure, e
     s.advance(SEC);
     await s.reconciled();
     expect(calls).toHaveLength(4);
+    expect(s.spawned).toHaveLength(1);
+  });
+});
+
+describe('a failed rule-book read (error:counterpart-unreadable, #4840, 20 Dec)', () => {
+  const unreadable = (): MergeHandoffResult => ({ acted: false, reason: 'error:counterpart-unreadable' }); // the runner keeps no category for it
+
+  it('is kept without a category, and its re-offer merges with no new test run', async () => {
+    const s = setup();
+    const calls = scripted(s, [unreadable(), { acted: true, reason: 'merged' }]);
+    await s.greenOnCurrentMain();
+    s.advance(SEC);
+    await s.reconciled();
+    expect(calls).toHaveLength(2);
+    expect(s.spawned).toHaveLength(1);
+  });
+
+  it('main moved before the re-offer: the merger is not called again and one fresh verify runs on the new main', async () => {
+    const s = setup();
+    const MOVED = sha('c');
+    const calls = scripted(s, [unreadable(), { acted: true, reason: 'merged' }]);
+    await s.greenOnCurrentMain();
+    s.moveMain(MOVED);
+    s.advance(SEC);
+    await s.reconciled();
+    await s.until(() => s.spawned.length === 2, 'the fresh verify spawned');
+    expect(calls).toHaveLength(1);
+    expect(s.input(1)).toMatchObject({ headSha: HEAD, baseSha: MOVED });
+  });
+
+  it('keeps failing: three re-offers, then it is left for the watcher', async () => {
+    const s = setup();
+    const calls = scripted(s, [unreadable(), unreadable(), unreadable(), unreadable(), { acted: true, reason: 'merged' }]);
+    await s.greenOnCurrentMain();
+    for (let i = 0; i < 4; i++) { s.advance(MIN); await s.reconciled(); }
+    expect(calls).toHaveLength(4);
+    expect(s.events('merge-handoff-retry-exhausted')).toEqual([expect.objectContaining({ reason: 'error:counterpart-unreadable', attempts: 3 })]);
     expect(s.spawned).toHaveLength(1);
   });
 });

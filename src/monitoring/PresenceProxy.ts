@@ -767,6 +767,9 @@ class LlmQueue {
 
 // ─── PresenceProxy ──────────────────────────────────────────────────────────
 
+/** How long a "session is not alive" reading waits for its one recheck; follows __dev_timerMultiplier. */
+const LIVENESS_RECHECK_DELAY_MS = 5_000;
+
 // @self-action-controller: presence-usage-limit-notice
 export class PresenceProxy {
   private config: Required<Pick<PresenceProxyConfig, 'stateDir' | 'intelligence' | 'agentName' | 'captureSessionOutput' | 'getSessionForTopic' | 'isSessionAlive' | 'sendMessage' | 'getAuthorizedUserIds' | 'getProcessTree'>> & PresenceProxyConfig;
@@ -783,6 +786,7 @@ export class PresenceProxy {
   /** Topics whose last check was held or deferred (dead read / spawn in progress). */
   private heldTopics = new Set<number>();
   private tier3RecheckDelayMs: number;
+  private livenessRecheckDelayMs: number;
   private silenceDurationMs: number;
   private prefix: string;
   private maxConversationHistory: number;
@@ -803,6 +807,7 @@ export class PresenceProxy {
     this.tier2DelayMs = (config.tier2DelayMs ?? 120_000) * m;
     this.tier3DelayMs = (config.tier3DelayMs ?? 300_000) * m;
     this.tier3RecheckDelayMs = (config.tier3RecheckDelayMs ?? 600_000) * m;
+    this.livenessRecheckDelayMs = LIVENESS_RECHECK_DELAY_MS * m;
     this.silenceDurationMs = config.silenceDurationMs ?? 1_800_000;
     this.prefix = config.prefix ?? '🔭';
     this.maxConversationHistory = config.conversationHistoryMax ?? 20;
@@ -1146,8 +1151,8 @@ export class PresenceProxy {
     let alive = this.config.isSessionAlive(state.sessionName);
 
     if (!alive) {
-      // Wait 5 seconds and recheck before acting on a negative result
-      await new Promise(resolve => setTimeout(resolve, 5000));
+      // Wait (5 seconds in production) and recheck before acting on a negative result
+      await new Promise(resolve => setTimeout(resolve, this.livenessRecheckDelayMs));
       if (state.cancelled) return; // Agent may have responded during the wait
       this.refreshSessionName(topicId, state);
       alive = this.config.isSessionAlive(state.sessionName);
@@ -1644,7 +1649,7 @@ export class PresenceProxy {
 
     // Retry once before declaring dead — transient false negatives are common
     if (!alive) {
-      await new Promise(resolve => setTimeout(resolve, 5000));
+      await new Promise(resolve => setTimeout(resolve, this.livenessRecheckDelayMs));
       if (state.cancelled) {
         this.config.releaseTriageMutex?.(state.sessionName, 'presence-proxy');
         return;

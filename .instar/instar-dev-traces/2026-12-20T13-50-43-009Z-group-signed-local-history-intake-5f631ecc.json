@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-signed-local-history-intake",
+  "sessionId": "82b357d4-e6f6-4749-b290-3a5168baa73f",
+  "timestamp": "2026-12-20T13:50:43.009Z",
+  "artifactPath": "upgrades/side-effects/group-signed-local-history-intake.md",
+  "artifactSha256": "568c2dd033801aca31b226573fbac840f43511ea0e87dd51a711e64d867cc042",
+  "specPath": "docs/specs/local-history-native-contract.md",
+  "coveredFiles": [
+    "docs/specs/local-history-native-contract.eli16.md",
+    "docs/specs/local-history-native-contract.md",
+    "docs/specs/reports/local-history-native-contract-convergence.md",
+    "src/server/mobilePairingRoutes.ts",
+    "src/server/signedLocalHistoryIntake.ts",
+    "tests/integration/signed-local-history-intake.test.ts",
+    "tests/integration/team-access-status-table.test.ts",
+    "tests/unit/mobile-session-terminal.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "The dormant router introduces native signed-path admission and bounded exchange custody.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1554411481c42dc102e7f6aec4e73c4353c26524fab0186e78df3381e7659a49",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-20T13:50:43.400Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The unmounted router accepts one request per lease and never retries or dispatches without a service."
+  }
+}

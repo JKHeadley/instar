@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { AGED_CLAIM_AFTER_MS, DrainConflictError, FeedbackDrainStore, isAgedClaimSlot, sameSqliteFileIdentity, type FeedbackDrainCrashPoint } from '../../src/feedback-factory/drain/FeedbackDrainStore.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { useRealCommitSync } from '../helpers/realCommitSync.js';
 
 const KEY = 'k'.repeat(32);
 const APPROVAL_BINDING = { decisionNonce: 'decision-nonce-00000001', proposalSetHash: 'a'.repeat(64) };
@@ -716,6 +717,7 @@ describe('FeedbackDrainStore', () => {
 });
 
 describe('FeedbackDrainStore crash/replay boundary matrix', () => {
+  useRealCommitSync();
   const key = 'z'.repeat(32);
   let now = 20_000;
   let armed: FeedbackDrainCrashPoint | null;

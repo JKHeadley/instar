@@ -125,6 +125,53 @@ describe.skipIf(!HAS_CHROME)('browser pending-send IndexedDB — real isolated C
     expect(result).toMatchObject({ sameAdmission: true, changed: 'outbox-request-id-reused', count: 52, metrics: { admitted: 52, failure: 1 } });
   }, 60_000);
 
+  it('reads a row again when it changes during the decrypt, and answers gone only when it is removed or replaced', async () => {
+    const { browser } = await open();
+    const result = await browser.runInPage<any>(`(async()=>{
+      const during=(change)=>{const proto=SubtleCrypto.prototype;const original=proto.decrypt;
+        proto.decrypt=async function(...args){proto.decrypt=original;const value=await original.apply(this,args);await change();return value}};
+      const admit=(requestId,text)=>o.admit(session,actor,{requestId,ref:'telegram:42',text});
+      const id=()=>Date.now()+'-'+crypto.randomUUID();
+      const sibling=mod.createChatOutbox();
+
+      const updated=await admit(id(),'Updated meanwhile');
+      during(()=>sibling.update(session,actor,updated,{phase:'ready'}));
+      const reread=await o.get(session,actor,updated.requestId);
+
+      const removed=await admit(id(),'Removed meanwhile');
+      during(()=>sibling.remove(session,actor,removed));
+      const gone=await o.get(session,actor,removed.requestId);
+
+      const first=await admit(id(),'Replaced meanwhile');let replacement;
+      during(async()=>{await sibling.remove(session,actor,first);replacement=await sibling.admit(session,actor,{requestId:first.requestId,ref:'telegram:42',text:'The replacement'})});
+      const replaced=await o.get(session,actor,first.requestId);
+      const later=await o.get(session,actor,first.requestId);
+
+      const moved={...actor};const mine=await admit(id(),'Identity changed meanwhile');
+      during(()=>{moved.keyHash='c'.repeat(64)});
+      let identity;try{identity={answer:await o.get(session,moved,mine.requestId)}}catch(e){identity={code:e.code}}
+
+      let busy=await admit(id(),'Changes on every read');let writing=false;let changes=0;
+      const proto=SubtleCrypto.prototype;const original=proto.decrypt;
+      proto.decrypt=async function(...args){const value=await original.apply(this,args);
+        if(!writing){writing=true;busy=await sibling.update(session,actor,busy,{phase:'ready'});changes++;writing=false}return value};
+      let churn;try{churn={answer:await o.get(session,actor,busy.requestId)}}catch(e){churn={code:e.code}}finally{proto.decrypt=original}
+      const afterChurn=await o.get(session,actor,busy.requestId);
+
+      const ended=await admit(id(),'Signed out meanwhile');
+      during(()=>sibling.clearAll());
+      let signedOut;try{signedOut={answer:await o.get(session,actor,ended.requestId)}}catch(e){signedOut={code:e.code}}
+      return {reread:reread&&{same:reread.admissionId===updated.admissionId,newer:reread.revision===updated.revision+1,phase:reread.phase,text:reread.text},
+        gone,replaced,newAdmission:replacement.admissionId!==first.admissionId,later:later?.text,identity,churn,changes,afterChurn:afterChurn?.text,signedOut};
+    })()`);
+    expect(result).toEqual({
+      reread: { same: true, newer: true, phase: 'ready', text: 'Updated meanwhile' },
+      gone: null, replaced: null, newAdmission: true, later: 'The replacement',
+      identity: { code: 'outbox-identity-mismatch' }, churn: { code: 'outbox-entry-changed' }, changes: 20, afterChurn: 'Changes on every read',
+      signedOut: { code: 'outbox-session-ended' },
+    });
+  }, 60_000);
+
   it('keeps the server cooldown across an explicit retry and admits the same original request only when it expires', async () => {
     const { browser } = await open();
     const result = await browser.runInPage<any>(`(async()=>{

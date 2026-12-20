@@ -1,0 +1,260 @@
+{
+  "ts": "2026-12-20T10:06:35.313Z",
+  "slug": "group-bug-fix-constitutional-review",
+  "headCommit": "167160eb23c07f49f3ae9021566ca12bc01ad60e",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new config key added"
+  ],
+  "belowFloor": false,
+  "files": 22,
+  "loc": 1262,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/check-constitution-pairing.mjs",
+      "scripts/generate-standards-registry-asset.mjs",
+      "scripts/instar-dev-precommit.js",
+      "skills/instar-dev/SKILL.md",
+      "skills/instar-dev/scripts/constitutional-review.mjs",
+      "skills/instar-dev/scripts/write-trace.mjs",
+      "skills/instar-feedback/SKILL.md",
+      "src/commands/init.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/reviewers/standards-conformance.ts",
+      "src/core/standardsRegistryPath.ts",
+      "src/data/awareness/bug-fix-constitutional-review.md",
+      "src/data/builtinSkillContent.ts",
+      "src/data/constitution/purpose.md",
+      "src/data/constitution/rules.md",
+      "src/data/constitution/sources.json",
+      "src/feedback-factory/execute/FeedbackExecutorService.ts",
+      "src/feedback-factory/execute/buildFeedbackExecutor.ts",
+      "src/feedback-factory/execute/executorSession.ts",
+      "src/feedback-factory/execute/independentReview.ts",
+      "src/feedback-factory/execute/reviewRules.ts",
+      "src/server/specReviewRoutes.ts"
+    ],
+    "addedLines": 1231,
+    "deletedLines": 31
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f3f40d70e4968bc1bfc5d61743bc90983540fcd89c127596e94886c8950a72cf",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Tier 2 because the change alters the trace writer, the pre-commit gate and the feedback executor review rules, which every tracked change passes through; the spec converged with cross-model review.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-20T10-06-08-334Z-group-bug-fix-constitutional-review-a3662e94.json",
+      "hash": "82009575d66ed0a5a6db2369d468f2ac830eb6dd",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-bug-fix-constitutional-review.md",
+      "hash": "36892daf47fc5c0524fd02f5e98ec847e9911a7b",
+      "stagedHash": "36892daf47fc5c0524fd02f5e98ec847e9911a7b"
+    },
+    "spec": {
+      "path": "docs/specs/bug-fix-constitutional-review.md",
+      "hash": "49ca2a71674c6792f584562ac5a09dcc0787149f",
+      "stagedHash": "49ca2a71674c6792f584562ac5a09dcc0787149f",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/bug-fix-constitutional-review-convergence.md",
+        "stagedHash": "6c4eab90dc290f2dcea989b38e8a2cd31b583438"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 71
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 85
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 320
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/check-constitution-pairing.mjs",
+        "added": 42,
+        "deleted": 0,
+        "baseBlob": "6c1374572734d7c30a7293b0583747ac111e6fab",
+        "stagedBlob": "2cfcfb91c5cccaacdd01ec124bad3a975918ea19"
+      },
+      {
+        "path": "scripts/generate-standards-registry-asset.mjs",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "9c4cf4d3590a59916ecbce1bcabde025733e942a",
+        "stagedBlob": "d2658798c5068d7237bdc04061269632c45b122f"
+      },
+      {
+        "path": "scripts/instar-dev-precommit.js",
+        "added": 17,
+        "deleted": 1,
+        "baseBlob": "60d6772711df71f3e7e7e14bf1f756e382955ff7",
+        "stagedBlob": "dc5b88f89dcbfbd8b1d14424870f2438f94d649c"
+      },
+      {
+        "path": "skills/instar-dev/SKILL.md",
+        "added": 33,
+        "deleted": 0,
+        "baseBlob": "51618aa8a9d876f785db23c2e64b8a37ebe9b607",
+        "stagedBlob": "264bdffbb305f6531c2cb2ed47f0702390760b4b"
+      },
+      {
+        "path": "skills/instar-dev/scripts/constitutional-review.mjs",
+        "added": 173,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "597b65a190586e6712ff09aadd110bdb68d87ff9"
+      },
+      {
+        "path": "skills/instar-dev/scripts/write-trace.mjs",
+        "added": 13,
+        "deleted": 0,
+        "baseBlob": "2f0aa7e6460a8751a7d6895feff07e1cc2087023",
+        "stagedBlob": "5b5a2d053d26e5fdaad14dd1795d22d7eb9e7908"
+      },
+      {
+        "path": "skills/instar-feedback/SKILL.md",
+        "added": 11,
+        "deleted": 0,
+        "baseBlob": "c070ecec40ff486bb369199ae8b93627bfc7a195",
+        "stagedBlob": "cb4f1d816b27b0c0c415c6354eaa39d1df24f183"
+      },
+      {
+        "path": "src/commands/init.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "39f13d608a2c91e609d8e973dec9ae58e1f92de0",
+        "stagedBlob": "fac7d1fdd520c628c02ca91bb892a3ad8eea9d67"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 81,
+        "deleted": 0,
+        "baseBlob": "b9513d8642517d43c2dec635eda6852fb75f9315",
+        "stagedBlob": "c4b9395a77159bf21ea5bc4ec74d9ad66275f96a"
+      },
+      {
+        "path": "src/core/reviewers/standards-conformance.ts",
+        "added": 73,
+        "deleted": 20,
+        "baseBlob": "798d29034446918ff743e8ea30671883a1d21f55",
+        "stagedBlob": "9251dd011a44ecf120e430302cbabe2eb7ec6772"
+      },
+      {
+        "path": "src/core/standardsRegistryPath.ts",
+        "added": 47,
+        "deleted": 0,
+        "baseBlob": "f85d3987b7e7503cc4337d9699b06a4991d81e07",
+        "stagedBlob": "f823c2130382ad93ac8e8b07325ef610bf23694c"
+      },
+      {
+        "path": "src/data/awareness/bug-fix-constitutional-review.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "9249bb1c216b87dbce51cc8ec7ae95cf45d88e81"
+      },
+      {
+        "path": "src/data/builtinSkillContent.ts",
+        "added": 11,
+        "deleted": 0,
+        "baseBlob": "d5b1f6313c2a9759ff955f122b19cbf5dbe808fb",
+        "stagedBlob": "37315b7350cce89e03946385be84f6bfccd505d0"
+      },
+      {
+        "path": "src/data/constitution/purpose.md",
+        "added": 264,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "45a27731f1c4093c335f452a5ffd6b205c9bdcf4"
+      },
+      {
+        "path": "src/data/constitution/rules.md",
+        "added": 402,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "e1cd41fb2f41f287117982cdc547eaa9e5737e5a"
+      },
+      {
+        "path": "src/data/constitution/sources.json",
+        "added": 19,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "2a47d108814f43517e702197b5335b1ad5874d72"
+      },
+      {
+        "path": "src/feedback-factory/execute/FeedbackExecutorService.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "8b9bbdba54a35d42b96f904836b814ab769a657e",
+        "stagedBlob": "0224d3080f92dd0348363de2f792405ec72e98b5"
+      },
+      {
+        "path": "src/feedback-factory/execute/buildFeedbackExecutor.ts",
+        "added": 20,
+        "deleted": 4,
+        "baseBlob": "64a92e25f5aea55b10079bc057fdb995d3e9ec0a",
+        "stagedBlob": "dc166df0c22672beb7bb192e7ac924d339c9b343"
+      },
+      {
+        "path": "src/feedback-factory/execute/executorSession.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "5e7609f2bfa5c08ed4aa1823d0b8f29ae7697409",
+        "stagedBlob": "d798a8553ff8a2f1680576f9b9818126e5d4e826"
+      },
+      {
+        "path": "src/feedback-factory/execute/independentReview.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "ef8cf9d11aea3bbde6e273bd72d97f381a705062",
+        "stagedBlob": "85de08bbeb6585b4f31d11499ecfec13a3f219db"
+      },
+      {
+        "path": "src/feedback-factory/execute/reviewRules.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "8edb7691e460c9d6913e2d8b679da82c1d87622f",
+        "stagedBlob": "ded26396ceabfa619f53c93095a3fc95fc10adee"
+      },
+      {
+        "path": "src/server/specReviewRoutes.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "588194746d24e51f8bf01e0fdc88aaed005db2aa",
+        "stagedBlob": "8b5a6bc99e4ebbbafd63eac214bbe2f984bfc060"
+      }
+    ]
+  }
+}
