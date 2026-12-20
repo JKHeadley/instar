@@ -6,8 +6,10 @@ import crypto from 'node:crypto';
 import { RecoveryAdmission } from '../../src/recovery/RecoveryAdmission.js';
 import { OFFLINE_LEASE_MS, recoveryKeyPair, signRecovery, type RecoveryCertificate, type RecoveryCheckpoint, type RecoveryEnvelope } from '../../src/recovery/RecoveryProtocol.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { useRealCommitSync } from '../helpers/realCommitSync.js';
 
 describe('independent recovery admission', () => {
+  useRealCommitSync();
   let dir: string, store: RecoveryAdmission;
   let now: number, uptime: number;
   const root = recoveryKeyPair(), signer = recoveryKeyPair(), ssh = recoveryKeyPair(), relay = recoveryKeyPair();

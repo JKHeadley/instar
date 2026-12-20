@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "group-test-databases-skip-commit-sync",
+  "sessionId": "82b357d4-e6f6-4749-b290-3a5168baa73f",
+  "timestamp": "2026-12-20T11:55:22.330Z",
+  "artifactPath": "upgrades/side-effects/group-test-databases-skip-commit-sync.md",
+  "artifactSha256": "db5d3583c4fc55e847570c05b133bef6cb71962ce1961a09cd2b386651726cc9",
+  "coveredFiles": [
+    "tests/helpers/realCommitSync.ts",
+    "tests/setup/light-sync.cjs",
+    "tests/unit/RecoveryActuationAuthority.test.ts",
+    "tests/unit/feedback-drain-store.test.ts",
+    "tests/unit/recovery-admission.test.ts",
+    "tests/unit/telegram-origin-store.test.ts",
+    "tests/unit/telegram-origin/store-worker-recovery.test.ts",
+    "tests/unit/test-setup-light-sync.test.ts",
+    "tests/vitest-setup.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One test setup file with its guard test, one line in the shared setup, a small helper, and the opt-out in five test files; no src file, no expected value and no time limit changes; undone by a revert or one environment value.",
+  "eli16Path": "upgrades/side-effects/test-databases-skip-commit-sync.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-test-databases-skip-commit-sync.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
