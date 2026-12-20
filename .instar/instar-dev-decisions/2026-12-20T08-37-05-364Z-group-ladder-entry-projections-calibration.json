@@ -1,0 +1,65 @@
+{
+  "ts": "2026-12-20T08:37:05.364Z",
+  "slug": "group-ladder-entry-projections-calibration",
+  "headCommit": "167160eb23c07f49f3ae9021566ca12bc01ad60e",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 3,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/feature-ladders.json"
+    ],
+    "addedLines": 2,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Reconciles the rollout registry with its specification: one data line in the ladder registry, plus the specification, its plain version and convergence report; no code changes.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-20T08-36-40-126Z-group-ladder-entry-projections-calibration-97187fca.json",
+      "hash": "083c5029ecab844828cfd93663dce394d5aa317c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-ladder-entry-projections-calibration.md",
+      "hash": "547f379f852a4145729b148cc4fc2d8c0b5f61c8",
+      "stagedHash": "547f379f852a4145729b148cc4fc2d8c0b5f61c8"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 205
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "e32f3c872cad31cd9f2cb9df25906d4de3add495",
+        "stagedBlob": "d29a409fe7c42cb54d15bd3bd892b726b4e64650"
+      }
+    ]
+  }
+}
