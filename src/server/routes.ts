@@ -614,7 +614,7 @@ import { evaluateBetweenWindowAdmission } from '../core/BetweenWindowAdmissionGa
 import { signMessage as signAgentMessage, verifyMessage as verifyAgentSignature } from '../core/agentSignatureProvenance.js';
 import {
   WINDOW_LEDGER_AGENT, WINDOW_LEDGER_SCOPE, EchoWindowLedgerStore, ProductionMessageEvidenceAuthority,
-  ProductionRuntimeRegistry, compileWindowSources, createLedger, evaluateFromAuthorities, evaluateClosure,
+  ProductionRuntimeRegistry, readMessageStoreRows, type LiveMessageRow, compileWindowSources, createLedger, evaluateFromAuthorities, evaluateClosure,
   transitionLedger, runNativeAdmissionAdapter, applyWaiver, type RuntimeExecutorSnapshot, type Waiver,
   evaluateLifecycleTick,
   admissionSnapshotDigest,
@@ -4120,11 +4120,13 @@ export function createRoutes(ctx: RouteContext): Router {
   };
   const runtimeRegistry = (ledger?: import('../core/WindowLifecycleObligationLedger.js').LedgerDocument | null) => {
     // The caller already loaded the authoritative ledger for this synchronous
-    // evaluation. Re-reading it once per obligation was the dominant cost of
-    // cadence ticks; keep only duty metadata stable for this evaluation while
-    // sessions, commitments, and driver state remain live on every resolve.
+    // evaluation. Sessions, commitments and driver files are read live as well,
+    // in one snapshot per registry: build a new registry for each evaluation and
+    // never keep one. Taking the snapshot again for every obligation read every
+    // driver file that many times over.
     const duties = new Map((ledger ?? windowStore.load(WINDOW_LEDGER_AGENT, WINDOW_LEDGER_SCOPE))?.obligations.map(duty => [duty.id, duty]) ?? []);
-    return new ProductionRuntimeRegistry((): RuntimeExecutorSnapshot[] => {
+    let taken: RuntimeExecutorSnapshot[] | undefined;
+    const take = (): RuntimeExecutorSnapshot[] => {
       const running = ctx.sessionManager.listRunningSessions();
       return (ctx.commitmentTracker?.getAll() ?? []).flatMap(commitment => {
         if (!commitment.externalKey || !commitment.beaconEnabled) return [];
@@ -4144,13 +4146,14 @@ export function createRoutes(ctx: RouteContext): Router {
           triggerEnabled: commitment.status === 'pending' && !!triggerAt, durableTriggerState: !!triggerAt, eligibilityAt: triggerAt,
           assignedAt: commitment.createdAt, completedAt: completionMature ? commitment.resolvedAt : undefined, completionDigest: completionMature ? createHash('sha256').update(`${commitment.id}:${commitment.resolvedAt}:${commitment.deliveryMessageId ?? ''}`).digest('hex') : undefined, deliveryMessageId: commitment.deliveryMessageId, deliveryTopicId: commitment.topicId }];
       });
-    });
+    };
+    return new ProductionRuntimeRegistry(() => (taken ??= take()));
   };
-  const messageEvidenceAuthority = () => new ProductionMessageEvidenceAuthority(path.join(ctx.config.stateDir, 'telegram-messages.jsonl'), (topicId, messageId) => {
+  const newMessageEvidenceAuthority = (readRows?: (storePath: string) => LiveMessageRow[]) => new ProductionMessageEvidenceAuthority(path.join(ctx.config.stateDir, 'telegram-messages.jsonl'), (topicId, messageId) => {
     const row = ctx.telegram?.getTopicHistory(topicId, 1_000).find(item => item.messageId === messageId); if (!row || row.topicId === null) return null;
     const operator = ctx.topicOperatorStore?.asVerifiedOperator(topicId); const verifiedOperator = !!operator && String(row.telegramUserId) === String(operator.uid) && row.fromUser && row.forwarded === false;
     return { messageId: row.messageId, topicId: row.topicId, text: row.text, fromUser: row.fromUser, timestamp: row.timestamp, senderUid: row.telegramUserId === undefined ? undefined : String(row.telegramUserId), verifiedOperator, sessionName: row.sessionName, provenance: row.provenance, authorship: row.authorship };
-  });
+  }, readRows);
   const runtimeSemanticFacts = (obligation: import('../core/WindowLifecycleObligationLedger.js').Obligation): Record<string, unknown> => {
     if (/^start\.(?:named-worker-lanes|delegation-majority-boundary|machine-model-distribution)$/.test(obligation.id)) {
       const charterPath = obligation.sourceSpans.map(span => span.source).find(source => /CHARTER/i.test(path.basename(source))) ?? path.join(ctx.config.stateDir, obligation.windowId, `WINDOW-${obligation.windowId.replace(/^w/i, '')}-CHARTER.md`);
@@ -4366,8 +4369,17 @@ export function createRoutes(ctx: RouteContext): Router {
     if (obligation.id === 'postlive.verdict.pass-required') { if (ledger.state !== 'delivered_pending_post_live' || !ledger.obligations.filter(o => o.id !== obligation.id).every(o => ['satisfied', 'waived-for-phase-transition', 'waived-for-debt'].includes(o.status))) return null; const check = runWindowLifecyclePostLiveCheck(ledger); return check.passed ? proofPayload(obligation, { postLivePassed: true, ...check }) : null; }
     return null;
   };
-  const evidenceAuthority = () => ({ requery: (record: import('../core/WindowLifecycleObligationLedger.js').EvidenceRecord) => {
-    const ledger = windowStore.load(WINDOW_LEDGER_AGENT, WINDOW_LEDGER_SCOPE); const native = ledger?.nativeEvaluations.find(item => item.nonce === record.nonce);
+  /** One checker per evaluation: call this anew for each one. Within it the ledger and the message store are read from
+   * disk once and shared by all records. An evaluation is synchronous, so this process cannot change either in between;
+   * reading both again for every record made one evaluation cost records times file size. A failed read is not kept. */
+  const evidenceAuthority = () => {
+    let ledgerRead: { ledger: ReturnType<typeof windowStore.load> } | undefined; let rowsRead: LiveMessageRow[] | undefined;
+    const messages = newMessageEvidenceAuthority(storePath => (rowsRead ??= readMessageStoreRows(storePath)));
+    const messageEvidenceAuthority = () => messages;
+    let registry: ReturnType<typeof runtimeRegistry> | undefined;
+    const registryFor = (ledger: Parameters<typeof runtimeRegistry>[0]) => (registry ??= runtimeRegistry(ledger));
+    return { requery: (record: import('../core/WindowLifecycleObligationLedger.js').EvidenceRecord) => {
+    const { ledger } = (ledgerRead ??= { ledger: windowStore.load(WINDOW_LEDGER_AGENT, WINDOW_LEDGER_SCOPE) }); const native = ledger?.nativeEvaluations.find(item => item.nonce === record.nonce);
     const obligation = ledger?.obligations.find(o => o.id === record.obligationId);
     if (record.producer === 'server:window-run-cadence-executor' && obligation && /^cadence\.report\.3h@/.test(obligation.id)) {
       const verified = messageEvidenceAuthority().requery(record);
@@ -4385,7 +4397,7 @@ export function createRoutes(ctx: RouteContext): Router {
         || !verifyCadenceReportProducer(report, cadence!.state!, row.text)) return null;
       return { ...verified, verifierPassed: true, verifiedPayload: proofPayload(obligation, { deliveredTopicId: row.topicId, deliveryMessageId: row.messageId, reportId: report.reportId, dueAt: report.dueAt, reportBodyHash: createHash('sha256').update(row.text).digest('hex'), synthesisSectionsVerified: true }) };
     }
-    if (record.authority === 'runtime-registry-proof' && obligation) { const real = runtimeRegistry(ledger).resolve(obligation.executorBinding.executorId, obligation.id); if (!real) return null; const requiresCompletion = obligation.predicate.recurring === true || obligation.id.includes('@'); let payload: string; if (requiresCompletion) { if (!real.completedAt || !real.completionDigest || Date.parse(real.completedAt) > Date.parse(obligation.deadline.dueAt) + obligation.deadline.graceMs) return null; const completion = runtimeCompletionProof(obligation, real); if (!completion) return null; payload = proofPayload(obligation, completion); } else { const bound = bindRuntimeAuthority(obligation, runtimeRegistry(ledger)); if (evaluateExecutor(bound, windowNow()).issues.length) return null; payload = proofPayload(obligation, { runtimeSnapshot: { executorId: real.executorId, registryCoordinates: real.registryCoordinates, heartbeatAt: real.heartbeatAt, nextAttemptAt: real.nextAttemptAt, running: real.running, driverPresent: real.driverPresent, driverMatches: real.driverMatches } }); } if (createHash('sha256').update(payload).digest('hex') !== record.canonicalPayloadHash) return null; return { ...record, verifierPassed: true, verifiedPayload: payload }; }
+    if (record.authority === 'runtime-registry-proof' && obligation) { const real = registryFor(ledger).resolve(obligation.executorBinding.executorId, obligation.id); if (!real) return null; const requiresCompletion = obligation.predicate.recurring === true || obligation.id.includes('@'); let payload: string; if (requiresCompletion) { if (!real.completedAt || !real.completionDigest || Date.parse(real.completedAt) > Date.parse(obligation.deadline.dueAt) + obligation.deadline.graceMs) return null; const completion = runtimeCompletionProof(obligation, real); if (!completion) return null; payload = proofPayload(obligation, completion); } else { const bound = bindRuntimeAuthority(obligation, registryFor(ledger)); if (evaluateExecutor(bound, windowNow()).issues.length) return null; payload = proofPayload(obligation, { runtimeSnapshot: { executorId: real.executorId, registryCoordinates: real.registryCoordinates, heartbeatAt: real.heartbeatAt, nextAttemptAt: real.nextAttemptAt, running: real.running, driverPresent: real.driverPresent, driverMatches: real.driverMatches } }); } if (createHash('sha256').update(payload).digest('hex') !== record.canonicalPayloadHash) return null; return { ...record, verifierPassed: true, verifiedPayload: payload }; }
     if (record.authority === 'run-liveness-authority' && obligation) { const payload = runLivenessPayload(ledger!, obligation); if (!payload || createHash('sha256').update(payload).digest('hex') !== record.canonicalPayloadHash) return null; return { ...record, verifierPassed: true, verifiedPayload: payload }; }
     if (record.authority === 'deterministic-replay' && obligation) { const payload = deterministicPayload(ledger!, obligation); if (!payload || createHash('sha256').update(payload).digest('hex') !== record.canonicalPayloadHash) return null; return { ...record, verifierPassed: true, verifiedPayload: payload }; }
     if (record.authority === 'content-bound-store-row' && obligation && record.nativeCoordinates?.storePath) { try { const bytes = fs.readFileSync(record.nativeCoordinates.storePath); if (!obligation.sourceSpans.some(s => s.source === record.nativeCoordinates!.storePath && s.hash === createHash('sha256').update(bytes).digest('hex'))) return null; const payload = proofPayload(obligation, { charterExpiry: obligation.predicate.expected?.charterExpiry, sourceByteRange: obligation.sourceSpans.map(span => ({ source: span.source, byteStart: span.byteStart, byteEnd: span.byteEnd, hash: span.hash })) }); if (createHash('sha256').update(payload).digest('hex') !== record.canonicalPayloadHash) return null; return { ...record, verifierPassed: true, verifiedPayload: payload }; } catch { /* @silent-fallback-ok — store read uncertainty fails closed */ return null; } }
@@ -4393,7 +4405,8 @@ export function createRoutes(ctx: RouteContext): Router {
     if (!native || native.windowId !== record.windowId || native.inputHash !== record.canonicalPayloadHash || (native.output as { admitted?: boolean }).admitted !== true) return null;
     try { const current = fs.readFileSync(native.storePath); if (current.length < native.storeBytesLength || createHash('sha256').update(current.subarray(0, native.storeBytesLength)).digest('hex') !== native.storeHash) return null; } catch { /* @silent-fallback-ok — native store uncertainty fails closed */ return null; }
     return { ...record, verifierPassed: true, verifiedPayload: JSON.stringify(native.output) };
-  } });
+  } };
+  };
   const materializeMachineEvidence = (ledger: import('../core/WindowLifecycleObligationLedger.js').LedgerDocument) => {
     const registry = runtimeRegistry(ledger);
     for (const obligation of ledger.obligations.filter(o => (['pending', 'unknown', 'open-unexecuted', 'blocked', 'failed'].includes(o.status) || o.evidencePolicy.requiredAuthority === 'run-liveness-authority') && (!o.eligibleAt || Date.parse(o.eligibleAt) <= Date.parse(windowNow())))) {
