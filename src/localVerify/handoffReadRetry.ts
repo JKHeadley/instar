@@ -58,6 +58,9 @@ export const HANDOFF_READ_RETRY = Object.freeze({
  *   checks or the PR. They come from the merge script after it started but BEFORE any merge call
  *   is sent: safe-merge prints them and exits, and its merge helper (mergeAndConfirm) ends the
  *   process on every path, so no read failure is ever printed after a merge call.
+ * - `error:counterpart-unreadable`: safe-merge could not read the file list or the counterpart for
+ *   the rule-book check, also before any merge call. The script keeps a definite answer (such as a
+ *   404) under `refused:constitution-counterpart`, which is NOT in this set.
  * A verified absent or ineligible PR, a moved base, a policy hold, an ambiguous result (timeout,
  * no result line, a thrown hand-off), anything after a merge call (merge unconfirmed,
  * confirmation unreadable) and every other refusal are NOT in this set.
@@ -70,6 +73,7 @@ export const RETRYABLE_HANDOFF_READ_REASONS: ReadonlySet<string> = new Set([
   'current-base-pins-changed',
   'refused:contexts-unverifiable',
   'error:pr-unreadable',
+  'error:counterpart-unreadable',
 ]);
 
 export function isRetryableHandoffReadFailure(outcome: string): boolean {
