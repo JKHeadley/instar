@@ -59,7 +59,13 @@ describe.skipIf(!built)('built dist/cli.js: plain migrate defers (CMT-3964)', ()
   beforeEach(() => {
     project = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-migrate-defer-'));
     fs.mkdirSync(path.join(project, '.instar', 'state'), { recursive: true });
-    fs.writeFileSync(path.join(project, '.instar', 'config.json'), JSON.stringify({ projectName: 'defer-test', port: 1 }, null, 2));
+    // `migrate --now` loads config, which refuses to run when no Claude CLI is found. CI runners
+    // have none (ci-monitor 2026-12-20, run 50590479763: "Claude CLI not found", exit 1), while a
+    // dev machine does — which is why this passed on macOS. Point config at a stub so the test
+    // exercises migration, not the runner's PATH.
+    const fakeClaude = path.join(project, 'fake-claude');
+    fs.writeFileSync(fakeClaude, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(project, '.instar', 'config.json'), JSON.stringify({ projectName: 'defer-test', port: 1, sessions: { claudePath: fakeClaude } }, null, 2));
     fs.writeFileSync(path.join(project, '.instar', 'state', 'last-migrated-version.json'), JSON.stringify({ version: '1.3.2215', migratedAt: '2026-12-01T00:00:00.000Z' }));
     // A user command sharing a group with an Instar command: what the legacy fallback would drop.
     fs.mkdirSync(path.join(project, '.codex'), { recursive: true });
