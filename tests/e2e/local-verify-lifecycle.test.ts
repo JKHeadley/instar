@@ -558,6 +558,9 @@ describe('local-verify lifecycle (production wiring)', () => {
     expect(coordinator.mainHealth().state).toBe('main-suspect');
     const failure = JSON.parse(fs.readFileSync(path.join(coord.stateDir, 'state', 'local-verify', 'main-failure.json'), 'utf-8')) as { detail: { files: string[] } };
     expect(failure.detail.files).toEqual(['tests/unit/broken.test.ts']);
+    // A first strike imported from a peer never issues a local spare grant.
+    expect(coordinator.mainRedHold()?.detail).toEqual(expect.stringContaining('broken.test.ts'));
+    expect(coordinator.mainRedHold()?.detail).not.toContain('peer offer remains');
     // The peer itself judged nothing.
     expect(peer.mainHealth().lastGreenHead).toBeNull();
     // Main advances while local confirmation is waiting. The next landing

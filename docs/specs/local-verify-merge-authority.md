@@ -7,6 +7,8 @@ ships-staged: true
 supervision: tier0
 lessons-engaged: [P1-structure-beats-willpower, P2-signal-vs-authority, P4-testing-integrity, P6-zero-failure, P14-distrust-temporary-success, P19-no-unbounded-loops, P20-verify-the-state, P3-migration-parity, P5-agent-awareness, P21-multi-machine-entity, P22-self-heal-before-notify, unmeasured-instruments, L14-external-pr-parity, B10-verify-landed-before-claiming, challenge-the-mechanism, bounded-blast-radius, close-the-loop, 80-20-convergence, reuse-1x-first]
 status: approved
+related-work-review-sha256: f15f4bdad15e6a97c916f15408811666d1c228dfcc3d06102e4d50b3c37c61b7
+amendment-scope: "December 20 confirmation scheduling only. October approval covers the original design only."
 review-convergence: "2026-10-21 — NOT formally converged: 10-round cap reached with design findings every round (round-10 changes not re-reviewed). Operator accepted the 80/20 path and approved as-is; residuals carried into the build. See reports/local-verify-merge-authority-convergence.md"
 approved: true
 approved-by: "Justin (Telegram topic 128243, 2026-10-21 17:36 PDT)"
@@ -298,6 +300,8 @@ Flaky tests: today's CI unit shards run the flaky-excluded `test:push` config, a
 
 **Main-red hold: no doomed PR verifies while `main` fails a known check (built 2026-10-26, CMT-1033).** A PR verify tests the PR's merge with `main`, so while `main` fails a check, every PR that does not fix it fails the same check by construction (2026-10-26: eight 18-minute runs after `main` went red on `tests/unit/no-silent-fallbacks.test.ts`, and three sessions wrote the same fix). The service keeps the failing files of the last failed `main` verify (from its run-detail; `state/local-verify/main-failure.json`, read at boot, removed on green). While the health state is unhealthy WITH a failed head (`main-suspect` after a first failure, or `main-red`) AND those files are known for that head, start admission (`decideMainRedHold`, pure) lets only a `main` verify or a **repair candidate** take the slot: a PR whose diff touches a failing file, or whose title or body names it (its path, file name, or stem such as `no-silent-fallbacks` — both real repairs on 2026-10-26 touched `src/` files and named the check in their text; a rule on the diff alone would have held them). Every other PR entry keeps its place and its `firstQueuedAt` and waits for green; a candidate runs ahead of PRs queued before it; a candidate is admitted past the queue cap while the hold is active (bounded: held entries never exceed the cap). The hold only orders and delays verifies; the §3 merge predicate and safe-merge are unchanged, and a candidate still has to pass its full verify. It is inactive — today's order — when the failure named no file, when the state is an unknown-state suspect (boot, lease move, unverified-too-long), or when the kept files are for another head; a PR whose file list could not be read is held unless its text names the check (the restrictive direction, said in the reason). `GET /local-verify` carries `mainRedHold` (`state`, `redHead`, `failingFiles`, `repairPrs` — the running candidate, then queued candidates, then candidates seen earlier in the episode such as one already verified and waiting to merge — `heldPrs`, a plain `detail`) and each held entry carries `held`; a `POST /local-verify` answer for a held PR carries the same `hold`, which safe-merge prints in its `verify-pending` line; the `already-queued` path re-reads the PR view, so renaming a held PR to name the check makes it a candidate in place. Once `main` is RED (never on the first failure, which raises no notice), ONE deduped attention item for the red episode (`local-verify:main-red-hold`) names the failing check, every PR already fixing it and the count of held PRs, so a second session does not write the same fix; it is re-raised under the same id (the attention row's body refreshes) only when the red head or the sorted list of fixing PRs changes, and closed through the new `clearSignal` seam when `main` is green (a newer red head refreshes the same row; the id is stable, so a restart cannot strand it open); `local-verify:main-red`'s detail carries the same split. Green clears the episode (files, audited holds, the hold item) and `pump()` releases the held PRs in queue order. Kill switch, read live: `monitoring.localVerify.mainRedHold: false`. Spec supervision: tier0. Machine-local like the queue it gates.
 
+**One spare start during confirmation.** When a local full check first fails, the coordinator may offer one already queued, unrelated pull request to its idle preferred single-slot peer during the pinned local repeat. Both the queued evidence and the fresh pull request must show no overlap with the failure. Missing or truncated file evidence blocks the offer. A repair revealed by the refreshed files, title or body returns to normal repair selection. The queue entry and head, lease, repeat, open pull request and current main must still match at reservation. The peer checks main again and runs the full selection. Red, unknown health, missing evidence and restart grant no exception. The coordinator records the offer before sending it and never retries it in that episode, even after refusal. A repair arriving afterward waits for the next available start. Publication, queue admission and landing predicates stay unchanged.
+
 **Merge-throughput label: work that speeds up merging verifies first (built 2026-10-26, operator request).** Queue priority had two levels, 100 for the `main` health verify and 0 for every PR. A PR carrying the GitHub label `merge-throughput` now gets priority 10 (`prPriority`, read from the PR view's `labels` at every request, so adding or removing the label and asking again re-ranks the entry in place, and a restored entry re-reads it at boot). The order is `main` verify, then labelled PRs, then ordinary PRs, FIFO within a level. While the main-red hold is active only repair candidates may start at all, so a labelled PR never runs ahead of the PR fixing a red `main` unless it is itself such a repair. Bound: the queue is sorted by `effectivePriority`, which ranks an ordinary PR at the labelled level once it has waited `THROUGHPUT_AGING_MS` (90 min, update pauses excluded; half of `starvedAfterMs`), so a labelled PR queued after it can never pass it; the 3-hour `local-verify:starved` alarm is unchanged. The label only orders verifies; it changes no merge decision. Not part of the policy hash (records stay valid).
 
 **A waiting update restarts as soon as the verify it waited for ends (built 2026-10-27, operator request: merge throughput).** While an update is pending, no new verify starts (rule (b) above), and the AutoUpdater re-checks its restart holds every 5 minutes. So the gap between a verify ending and the next re-check was dead time for both the update and the verify line: 35 such pauses over 2026-10-20..26, 3.3 hours in all, about 5.7 minutes each. Now the service calls the AutoUpdater's `recheckRestartHolds()` once each time a verify run ends (`setRunEndedListener`, wired in `registerLocalVerifyRestartHold`). When the active restart delay names a `local-verify:*` blocker, a retry is already scheduled, none is running, and no restart hold is active any more, the AutoUpdater brings that scheduled retry forward to 1 s. It only ever moves an existing retry earlier: after `stop()` (no timer) it does nothing, so it cannot arm a restart during shutdown; and if the next verify has already started by then (rule (b)'s exceptions), the retry finds its hold and defers again. The retry runs the whole restart gate again, so anything else still blocking (live sessions, the restart window, the cascade dampener, the pre-restart delay) defers or delays it exactly as before. A restart delay on any other hold (a pairing invite) is not touched. No new start while the update waits, so the 1 s retry cannot race a new verify.
@@ -333,3 +337,217 @@ Excluded on purpose:
 - A signed peer import: the journal line must be the exact signed record, so no time is added to it.
 - A stacked promotion: it publishes the exact provisional record the proof checked, so no time is added to it.
 - Main-branch verifies and historical records without a time.
+
+## Related work
+
+```related-work-json
+{
+  "observedAt": "2026-12-20T18:19:04Z",
+  "paths": [
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/peer.ts"
+  ],
+  "keywords": [
+    "main-suspect",
+    "main-red hold",
+    "first failure",
+    "preferred peer"
+  ],
+  "mergedLookbackHours": 48,
+  "sources": {
+    "open-projects": {
+      "coverage": "partial",
+      "limit": "Names and recorded descriptions cannot establish whether unpublished work overlaps.",
+      "locator": "evidence:projects-20261220-1818",
+      "evidence": "Read the 35 native project records for queue, pipeline, main health and test capacity.",
+      "matchCount": 2,
+      "matches": [
+        {
+          "ref": "Pipeline Strategy",
+          "decision": "extend",
+          "reason": "Use the idle reserved machine without changing the number of slots."
+        },
+        {
+          "ref": "Small Failures, Big Delays",
+          "decision": "reuse",
+          "reason": "The timing repairs address causes of first failures. They cannot cover every future failure."
+        }
+      ]
+    },
+    "project-registry": {
+      "coverage": "partial",
+      "limit": "Only the visible project register and current coordination records were checked.",
+      "locator": "evidence:queue-decisions-20261220",
+      "evidence": "Compared the active project register with the December 20 coordination decisions and the four known service drafts.",
+      "matchCount": 3,
+      "matches": [
+        {
+          "ref": "First failure scheduling decision, December 20 at 08:56 Pacific",
+          "decision": "extend",
+          "reason": "Allow one full test offer from the existing queue while a local repeat runs."
+        },
+        {
+          "ref": "Publication decisions, December 20 at 08:58 and 09:29 Pacific",
+          "decision": "set-aside",
+          "reason": "Publishing during confirmation and publishing repairs on red are separate wrapper decisions. Neither authorizes a start."
+        },
+        {
+          "ref": "Concurrent service edits",
+          "decision": "reuse",
+          "reason": "Recheck paths after each landing and refresh overlapping work before another screen."
+        }
+      ]
+    },
+    "open-specs": {
+      "coverage": "partial",
+      "limit": "The search covers local-verify filenames on one revision. Companion summaries are grouped with their specifications.",
+      "locator": "repo:docs/specs",
+      "evidence": "The installed claim checker searched local verification specifications and plain-language companions at 90e6abbe.",
+      "matchCount": 14,
+      "matches": [
+        {
+          "ref": "docs/specs/local-verify-main-red-hold.eli16.md",
+          "decision": "extend",
+          "reason": "Keep repair priority and exclude red and unknown states. The exception is only for an active local first-failure repeat."
+        },
+        {
+          "ref": "docs/specs/local-verify-main-on-peer.md",
+          "decision": "reuse",
+          "reason": "Use the reserved peer for a queued change. The coordinator still owns confirmation."
+        },
+        {
+          "ref": "docs/specs/local-verify-main-age-survives-restart.md",
+          "decision": "reuse",
+          "reason": "A stale baseline alone cannot grant a start."
+        },
+        {
+          "ref": "docs/specs/local-verify-main-shared-failure.md",
+          "decision": "reuse",
+          "reason": "Keep the repeated-failure diagnosis and notification independent."
+        },
+        {
+          "ref": "docs/specs/local-verify-merge-authority.md",
+          "decision": "extend",
+          "reason": "Only the scheduling restriction changes. No new credit or landing predicate."
+        },
+        {
+          "ref": "docs/specs/local-verify-peer-result-trust.md",
+          "decision": "reuse",
+          "reason": "Require the current signed result checks."
+        },
+        {
+          "ref": "docs/specs/local-verify-ordinary-peer-silent-takeback.md",
+          "decision": "reuse",
+          "reason": "A lost reply cannot replenish this allowance."
+        },
+        {
+          "ref": "docs/specs/local-verify-queue-controls.md",
+          "decision": "reuse",
+          "reason": "Existing queue eligibility and holds still apply."
+        },
+        {
+          "ref": "docs/specs/local-verify-survives-restart.md",
+          "decision": "reuse",
+          "reason": "Preserve the spent evidence without restoring a live grant."
+        },
+        {
+          "ref": "docs/specs/local-verify-capacity.md",
+          "decision": "reuse",
+          "reason": "Existing capacity checks still apply to the single reserved slot."
+        },
+        {
+          "ref": "docs/specs/local-verify-borrowed-slices-count.md",
+          "decision": "set-aside",
+          "reason": "A borrowed slice cannot stand for the required full run."
+        },
+        {
+          "ref": "docs/specs/local-verify-borrowed-unit-slices.md",
+          "decision": "set-aside",
+          "reason": "The whole change must run on one peer."
+        },
+        {
+          "ref": "docs/specs/local-verify-import-related-rerun.md",
+          "decision": "set-aside",
+          "reason": "A narrowed selection cannot satisfy this offer."
+        },
+        {
+          "ref": "docs/specs/local-verify-squash-main-credit.md",
+          "decision": "set-aside",
+          "reason": "No main credit is inferred from the peer run."
+        }
+      ]
+    },
+    "open-prs": {
+      "coverage": "partial",
+      "limit": "The open search covers up to 100 requests by changed path.",
+      "locator": "https://github.com/JKHeadley/instar/pulls",
+      "evidence": "The installed claim checker found four open requests touching the two implementation paths.",
+      "matchCount": 4,
+      "matches": [
+        {
+          "ref": "#4442",
+          "decision": "set-aside",
+          "reason": "Commit warnings do not govern peer reservations."
+        },
+        {
+          "ref": "#4379",
+          "decision": "reuse",
+          "reason": "Preserve stale admission checks on refresh."
+        },
+        {
+          "ref": "#4007",
+          "decision": "set-aside",
+          "reason": "Confirmation cadence and the definition of red remain outside this change."
+        },
+        {
+          "ref": "#3893",
+          "decision": "reuse",
+          "reason": "The offer still requires ordinary admission evidence."
+        }
+      ]
+    },
+    "recently-merged-prs": {
+      "coverage": "partial",
+      "limit": "The query used a two-day date filter and at most 50 merged results.",
+      "locator": "https://github.com/JKHeadley/instar/pulls?q=is%3Amerged",
+      "evidence": "The same path search returned five recently merged changes.",
+      "matchCount": 5,
+      "matches": [
+        {
+          "ref": "#4829",
+          "decision": "reuse",
+          "reason": "Keep the existing silent-peer policy."
+        },
+        {
+          "ref": "#4822",
+          "decision": "set-aside",
+          "reason": "Reoffering a completed pass is independent of starting a test."
+        },
+        {
+          "ref": "#4817",
+          "decision": "set-aside",
+          "reason": "Do not alter handoff of an existing pass."
+        },
+        {
+          "ref": "#4815",
+          "decision": "reuse",
+          "reason": "Keep the local slot for main."
+        },
+        {
+          "ref": "#4806",
+          "decision": "extend",
+          "reason": "Use the existing reservation for ordinary changes on the preferred peer."
+        }
+      ]
+    }
+  }
+}
+```
+
+### December 20 scope and authority
+
+The October 21 acceptance and its ten-round report retain their original scope. The December 20 amendment concerns only the one spare start during confirmation. Its separate authority is the queue operator's 08:56 Pacific decision and the 10:20 Pacific approval conditional on a clean independent review of the staged amendment. Neither approval waives any compiler, admission, full-test or landing check.
+
+The smallest useful result is one full check of an unrelated queued change while the coordinator confirms the first local failure. This is the sole exception to the older repair-only scheduling description above. The installed mainRedHold repair test still determines priority. The coordinator must have both the original and refreshed evidence and must still be running the pinned local repeat. The existing publication changes cannot start a queued check. Allowing every queued change to start would leave no bound on time spent on an actually broken base. When any condition is missing the ordinary hold remains in force and a repair can still take the next free start.
+
+The risk is one wasted run or one repair waiting for a busy peer. A failure to save the spent offer prevents dispatch. A lost reply, a lease transfer or a restart cannot mint another offer. Existing health rules continue to handle the result of the repeat. The test covers queued and refreshed evidence, repair priority, matching lease, a moving base, the signed full result, refusal and restart. Ordinary testing and work on the underlying flaky tests can proceed independently.

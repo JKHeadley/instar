@@ -1,0 +1,96 @@
+{
+  "ts": "2026-12-20T19:09:41.463Z",
+  "slug": "group-confirmation-spare",
+  "headCommit": "0d6ec725354370b5d7d7efa2eac132a5cb6181e3",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 154,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/peer.ts"
+    ],
+    "addedLines": 143,
+    "deletedLines": 11
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "bbf0e2250e08e96625fb79a5163b99449197e3a3d671629705286a73ee3d8764",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The coordinator changes a peer scheduling decision and persists evidence across restart. The existing approved merge authority specification covers both sides of the signed full check.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-20T19-09-15-419Z-group-confirmation-spare-2ad3a5f2.json",
+      "hash": "57368652403c1459e4cc60793c5e501e4860a067",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-confirmation-spare.md",
+      "hash": "1d7f27e4244952e82dc0612f18084f28f378c4f9",
+      "stagedHash": "1d7f27e4244952e82dc0612f18084f28f378c4f9"
+    },
+    "spec": {
+      "path": "docs/specs/local-verify-merge-authority.md",
+      "hash": "58cbbdbc52ef43917700261d3d90091a157eee40",
+      "stagedHash": "58cbbdbc52ef43917700261d3d90091a157eee40",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/local-verify-merge-authority-convergence.md",
+        "stagedHash": "2fd18284180300b658d30b5dbfe97e861e2bfbe6"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 230
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 159
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 341
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 137,
+        "deleted": 10,
+        "baseBlob": "c00c796e06aee132e1aac17269195bc7619e79e9",
+        "stagedBlob": "0de7528aebfdfb70b43f4de7128a571abcaaea2a"
+      },
+      {
+        "path": "src/localVerify/peer.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "269771c7707949eb6db822104eeed53a6ef6e6ed",
+        "stagedBlob": "85e244740d3c80dc2c3de3876e4a300156039aff"
+      }
+    ]
+  }
+}

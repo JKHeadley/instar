@@ -91,6 +91,8 @@ export interface StackPin {
 }
 
 export interface DispatchedInputs {
+  /** A single ordinary PR offered during local confirmation. Bound by requestDigest. */
+  confirmationFull?: true;
   stackPin?: StackPin;
   pr: number;
   headSha: string;
@@ -482,7 +484,7 @@ export function parsePeerRunRequest(body: unknown): PeerRunRequest | null {
   const b = body as Record<string, unknown>;
   const keys = ['attemptId', 'pr', 'headSha', 'baseSha', 'baseRefName', 'verifierVersion', 'policyHash', 'coordinatorMachineId', 'leaseEpoch'];
   const extra = Object.keys(b).filter((k) => !keys.includes(k));
-  if (!keys.every((k) => k in b) || extra.some((k) => k !== 'isolation' && k !== 'preflightRediscoverable' && k !== 'kind' && k !== 'fileCounts' && k !== 'likelyFailing' && k !== 'firstPartGroup' && k !== 'smallPeerTrial' && k !== 'deadlineScale' && k !== 'stackPin' && k !== 'slotId')) return null;
+  if (!keys.every((k) => k in b) || extra.some((k) => k !== 'confirmationFull' && k !== 'isolation' && k !== 'preflightRediscoverable' && k !== 'kind' && k !== 'fileCounts' && k !== 'likelyFailing' && k !== 'firstPartGroup' && k !== 'smallPeerTrial' && k !== 'deadlineScale' && k !== 'stackPin' && k !== 'slotId')) return null;
   if ('slotId' in b && ((b.slotId !== 0 && b.slotId !== 1) || b.smallPeerTrial !== undefined)) return null;
   if (b.stackPin !== undefined && !validStackPin(b.stackPin, b)) return null;
   if (b.smallPeerTrial !== undefined && (b.kind !== undefined || !parseSmallPeerTrialPolicy(b.smallPeerTrial))) return null;
@@ -494,6 +496,9 @@ export function parsePeerRunRequest(body: unknown): PeerRunRequest | null {
   if (b.deadlineScale !== undefined && (!isValidDeadlineScale(b.deadlineScale) || (b.kind !== undefined && b.deadlineScale !== 1))) return null;
   // Per-file counts are asked of a `main` verify only, and only as `true`.
   if (b.fileCounts !== undefined && (b.fileCounts !== true || b.kind !== 'main')) return null;
+  if (b.confirmationFull !== undefined && (b.confirmationFull !== true || b.kind !== undefined
+    || b.baseRefName !== 'main' || b.stackPin !== undefined || b.smallPeerTrial !== undefined
+    || b.slotId !== undefined || b.deadlineScale !== undefined)) return null;
   if (b.preflightRediscoverable !== undefined && typeof b.preflightRediscoverable !== 'boolean') return null;
   if (b.isolation !== undefined) {
     const iso = b.isolation as { allowed?: unknown; notCleanOnGreenMain?: unknown } | null;

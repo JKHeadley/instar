@@ -53,3 +53,9 @@ Merges stop waiting on GitHub, and nobody has to remember to "just run the tests
 An update can finish installing before the server has restarted into it. During that short gap, an idle helper machine previously accepted a new PR check and then lost it when the restart arrived. From installation until the restart decision, the old server now keeps new checks paused. A deferred restart releases that brief pause, and the existing hold rules govern later retries. When a retry actually decides whether to restart, the brief pause returns so a new check cannot slip into the gap. Checks already running still get the existing restart hold. A failed install releases the pause, and a newly started server begins with it clear. This also covers an update Justin asks to apply manually while automatic updates are off.
 
 The M5 exposed a separate test fixture assumption: tmux 3.7c sometimes leaves a dead pane's pid field empty, while older tmux keeps the old number. The process-ownership test now accepts either observation and still verifies that cleanup sends no process signal. That stops unrelated PRs from going red because of the helper machine's tmux version.
+
+## December 20 amendment for a first failed check
+
+A first failure can leave a second test machine idle while the coordinator repeats the check. The coordinator may now offer that machine one full test run of an unrelated change already waiting when the failure happened. A known repair goes first. If a repair arrives after the machine accepts the work, it waits for the next free start.
+
+The coordinator needs a complete list of changed files and must still own the same check. It records the offer before sending it. If the other machine refuses or its reply disappears, the coordinator cannot send a second offer. A restart gives no new permission. A second failure that turns the main branch red stops this exception. The rules for accepting or merging a change stay the same.

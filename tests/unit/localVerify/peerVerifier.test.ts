@@ -60,6 +60,16 @@ function runReq(over: Partial<PeerRunRequest> = {}): PeerRunRequest {
 // ── pure checks ────────────────────────────────────────────────────────
 
 describe('parsePeerRunRequest', () => {
+  it('binds the confirmation request to an ordinary full check of main', () => {
+    const req = runReq({ confirmationFull: true });
+    expect(parsePeerRunRequest(req)).toEqual(req);
+    expect(requestDigest(req)).not.toBe(requestDigest(runReq()));
+    for (const extra of [{ confirmationFull: false }, { slotId: 0 }, { baseRefName: 'dev' },
+      { kind: 'main', pr: 0, headSha: req.baseSha }, { deadlineScale: 2 }]) {
+      expect(parsePeerRunRequest({ ...req, ...extra })).toBeNull();
+    }
+  });
+
   it('accepts exactly the request fields (plus an optional isolation block)', () => {
     expect(parsePeerRunRequest(runReq())).toEqual(runReq());
     expect(parsePeerRunRequest({ ...runReq(), isolation: { allowed: true, notCleanOnGreenMain: ['tests/x.test.ts'] } })).toBeTruthy();
@@ -1689,6 +1699,23 @@ describe('peer — accepting and running', () => {
     expect(await h.svc.peerRun(runReq(), notHolder)).toEqual({ ok: false, reason: 'peer-disabled' });
   });
 
+  it('checks the live peer base and suppresses short selection only for a confirmation offer', async () => {
+    for (const spare of [true, false]) {
+      const h = peerSide();
+      h.svc.setShortRunTestsDocs(() => 'on');
+      const req = spare ? runReq({ confirmationFull: true }) : runReq();
+      if (spare) {
+        h.seams.baseHead = async () => sha('c');
+        expect(await h.svc.peerRun(req, notHolder)).toMatchObject({ ok: false, reason: 'head-moved' });
+        expect(h.spawned).toHaveLength(0);
+        h.seams.baseHead = async () => sha('b');
+      }
+      expect(await h.svc.peerRun(req, notHolder)).toMatchObject({ ok: true });
+      expect(JSON.parse(fs.readFileSync(h.spawned[0].inputPath, 'utf8')).shortRun).toBe(spare ? undefined : 'on');
+      h.svc.shutdown();
+    }
+  });
+
   it('accepts once (idempotent), runs against exactly the dispatched base, refuses a second attempt as busy', async () => {
     const h = peerSide();
     expect(await h.svc.peerRun(runReq({ baseSha: sha('7') }), notHolder)).toEqual({ ok: true, attemptId: ATT });
@@ -2363,6 +2390,164 @@ describe('a main verify on whichever host is free', () => {
         reasons: outcome === 'failure' ? ['lane-failed:unit:1'] : [], overlaps: [], keptWorktree: null,
         ...(outcome === 'failure' ? { failures: [{ file: 'tests/unit/broken.test.ts', lane: 'unit', failed: 1, message: 'x' }] } : {}) } as unknown as VerifyRunResult);
     };
+
+    async function localConfirmation(known = true) {
+      const c = coordinator();
+      c.svc.setRoutineMainDispatch(() => ({ enabled: true, preferredPeerMachineId: 'peer1', reserveOrdinaryForPreferredPeer: true }));
+      for (const pr of [1, 2]) {
+        Object.assign(c.views[pr], { title: 'ordinary change', body: '', files: known ? [{ path: 'src/other.ts' }] : null });
+      }
+      let busy = true;
+      c.peer.client.status = async () => ({ inFlight: null, slotBusy: busy, verifierVersion: '1.0.0', policyHash: POLICY, signerKeyHash: PEER_KEY_HASH });
+      c.svc.noteMainHead(HEAD);
+      await c.runTimers();
+      c.seams.baseHead = async () => HEAD;
+      await c.svc.request(1);
+      await c.svc.request(2);
+      await mainRun(c, 0, 'failure');
+      await c.svc.tick();
+      await c.runTimers();
+      expect(c.svc.snapshot().inFlight).toMatchObject({ kind: 'main', headSha: HEAD });
+      expect(c.svc.mainRedHold()?.heldPrs).toEqual([1, 2]);
+      expect(c.peer.runs()).toHaveLength(0);
+      busy = false;
+      c.advance(PEER_LIMITS.statusMs + 1);
+      return c;
+    }
+
+    it.each(['queued', 'fresh', 'empty', 'capped', 'malformed'] as const)('requires known file evidence (%s)', async how => {
+      const c = await localConfirmation(how !== 'queued');
+      for (const pr of [1, 2]) {
+        c.views[pr].files = how === 'queued' ? [{ path: 'src/other.ts' }] : how === 'fresh' ? null
+          : how === 'empty' ? [] : how === 'malformed' ? [{ path: '' }]
+          : Array.from({ length: 100 }, (_, i) => ({ path: `src/${i}.ts` }));
+      }
+      await c.svc.tick();
+      await c.runTimers();
+      expect(c.peer.runs()).toHaveLength(0);
+      expect(c.svc.mainRedHold()?.heldPrs).toEqual([1, 2]);
+      c.svc.shutdown();
+    });
+
+    it.each(['files', 'title', 'body'] as const)('returns a repair discovered in fresh %s to normal selection', async field => {
+      const c = await localConfirmation();
+      const file = 'tests/unit/broken.test.ts';
+      if (field === 'files') c.views[1].files = [{ path: file }];
+      else c.views[1][field] = 'Fix ' + file;
+      await c.svc.tick();
+      await c.runTimers();
+      expect(c.svc.mainRedHold()?.repairPrs).toContain(1);
+      expect(c.peer.runs().some(r => r.confirmationFull || r.pr !== 1)).toBe(false);
+      expect(JSON.parse(fs.readFileSync(path.join(c.stateDir, 'state/local-verify/main-failure.json'), 'utf8')).spent).toBeUndefined();
+      c.svc.shutdown();
+    });
+
+    it('imports the signed full result on the new live main while confirming the earlier failure', async () => {
+      const c = await localConfirmation();
+      const live = sha('f');
+      expect(c.svc.snapshot().queue.find(q => q.pr === 1)?.baseSha).toBe(HEAD);
+      c.seams.baseHead = async () => live;
+      c.svc.noteMainHead(live);
+      await c.svc.tick();
+      await c.runTimers();
+      expect(c.peer.runs()).toMatchObject([{ pr: 1, baseSha: live, confirmationFull: true }]);
+      const req = c.peer.runs()[0];
+      const lanes: LocalVerifyRecord['lanes'] = (['unit', 'integration', 'e2e'] as const)
+        .map(name => ({ ...record().lanes[0], name }));
+      const result = record({ baseSha: live, lanes, startedAt: new Date(c.now()).toISOString(),
+        attempt: { id: req.attemptId, coordinatorMachineId: 'coord', leaseEpoch: 7 } });
+      c.peer.setResult(() => ({ state: 'done', record: result }));
+      c.advance(PEER_LIMITS.pollMs + 1);
+      await c.svc.tick();
+      await c.runTimers();
+      expect(c.svc.getRecord(1, sha('a'), 'main')).toMatchObject({ outcome: 'success', machineId: 'peer1', baseSha: live, lanes });
+      expect(c.svc.snapshot().inFlight).toMatchObject({ kind: 'main', headSha: HEAD });
+      expect(c.peer.runs()).toHaveLength(1);
+      c.svc.shutdown();
+    });
+
+    it('keeps the confirming run pinned while the preferred peer holds the one full attempt', async () => {
+      const c = await localConfirmation();
+      await c.svc.tick();
+      await c.runTimers();
+      expect(c.peer.runs()).toMatchObject([{ pr: 1, confirmationFull: true, baseSha: HEAD }]);
+      expect(c.svc.mainRedHold()?.heldPrs).toEqual([2]);
+      expect(c.svc.mainRedHold()?.detail).toContain('#1 was accepted by the peer');
+      expect(c.svc.snapshot().inFlight).toMatchObject({ kind: 'main', headSha: HEAD });
+      expect(c.svc.snapshot().queue.find(q => q.pr === 1)?.held).toBeUndefined();
+      c.svc.shutdown();
+    });
+
+    it.each([true, false])('does not restore a spare on another boot (spent %s)', async spent => {
+      const c = await localConfirmation();
+      if (spent) {
+        c.peer.setRun(() => ({ ok: false, reason: 'peer-busy' }));
+        await c.svc.tick();
+        await c.runTimers();
+        expect(c.peer.runs()).toHaveLength(1);
+      }
+      c.svc.shutdown();
+      const h = harness({ stateDir: c.stateDir, views: c.views });
+      const other = fakePeer();
+      h.svc.setRoutineMainDispatch(() => ({ enabled: true, preferredPeerMachineId: 'peer1', reserveOrdinaryForPreferredPeer: true }));
+      h.svc.setPeerWiring({ peers: () => [{ machineId: 'peer1', url: 'http://peer1:4042' }], client: other.client,
+        lease: { holdsLease: () => true, leaseEpoch: () => 7, holderMachineId: () => 'coord' }, keyLookupFactory: pinnedPeerKeys });
+      h.seams.baseHead = async () => HEAD;
+      await h.svc.boot();
+      h.svc.noteMainHead(HEAD);
+      await h.svc.tick();
+      await h.runTimers();
+      expect(h.svc.mainRedHold()?.heldPrs).toEqual([1, 2]);
+      if (spent) expect(h.svc.mainRedHold()?.detail).toContain('spent on #1');
+      expect(other.runs()).toHaveLength(0);
+      h.svc.shutdown();
+    });
+
+    it.each(['refused', 'unanswered'])('spends the only offer before sending (%s)', async response => {
+      const c = await localConfirmation();
+      c.peer.setRun(() => response === 'unanswered' ? null : { ok: false, reason: 'peer-busy' });
+      await c.svc.tick();
+      await c.runTimers();
+      expect(c.svc.mainRedHold()?.detail).toContain(response === 'unanswered' ? 'unconfirmed' : 'spent on #1');
+      c.advance(PEER_LIMITS.pollMs + 1);
+      for (let i = 0; i < 3; i++) {
+        await c.svc.tick();
+        await c.runTimers();
+        c.advance(PEER_LIMITS.statusMs + 1);
+      }
+      expect(c.peer.runs()).toMatchObject([{ pr: 1, confirmationFull: true, baseSha: HEAD }]);
+      expect(c.peer.queueAtSend()).toMatchObject({ entries: expect.arrayContaining([
+        expect.objectContaining({ remote: expect.objectContaining({ dispatched: expect.objectContaining({ confirmationFull: true }) }) }),
+      ]) });
+      expect(JSON.parse(fs.readFileSync(path.join(c.stateDir, 'state/local-verify/main-failure.json'), 'utf8')).spent).toBe(1);
+      expect(c.svc.mainRedHold()?.detail).toContain(response === 'unanswered' ? 'accepted by the peer' : 'spent on #1');
+      c.svc.shutdown();
+    });
+
+    it.each(['repair', 'base', 'lease', 'closed', 'red'] as const)('refuses the spare if %s changes during refresh', async reason => {
+      const c = await localConfirmation();
+      let changed = false;
+      c.seams.isPrOpen = async () => {
+        if (!changed) {
+          changed = true;
+          if (reason === 'repair') {
+            c.views[3] = view({ headRefOid: sha('e'), files: [{ path: 'tests/unit/broken.test.ts' }] });
+            await c.svc.request(3);
+          }
+          if (reason === 'lease') c.setEpoch(8);
+          if (reason === 'base') c.svc.noteMainHead(sha('f'));
+          if (reason === 'red') await mainRun(c, 1, 'failure');
+        }
+        return reason !== 'closed';
+      };
+      await c.svc.tick();
+      await c.runTimers();
+      expect(changed).toBe(true);
+      expect(c.peer.runs().filter(r => r.pr === 1 || r.pr === 2)).toHaveLength(0);
+      if (reason === 'red') expect(c.svc.mainHealth().state).toBe('main-red');
+      if (reason === 'repair') expect(c.svc.mainRedHold()?.repairPrs).toContain(3);
+      c.svc.shutdown();
+    });
 
     it('a coordinator with no local anchor (fresh lease holder) never sends main to a peer', async () => {
       const c = coordinator({ mainOnPeers: true, noAnchor: true });
