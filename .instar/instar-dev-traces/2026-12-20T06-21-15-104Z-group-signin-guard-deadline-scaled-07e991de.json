@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "slug": "group-signin-guard-deadline-scaled",
+  "sessionId": "82b357d4-e6f6-4749-b290-3a5168baa73f",
+  "timestamp": "2026-12-20T06:21:15.104Z",
+  "artifactPath": "upgrades/side-effects/group-signin-guard-deadline-scaled.md",
+  "artifactSha256": "88a7ad554d805e8346100e7fa6cae2b87fcadd10a9270fcba456d70b769e8dcb",
+  "coveredFiles": [
+    "tests/unit/signin-profile-guard.test.ts",
+    "tests/unit/test-fixed-deadline.baseline.json"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test-only change that moves three fixed child-process limits onto the shared load-scaled deadline helper; production code, assertions and the guard itself are unchanged.",
+  "eli16Path": "upgrades/side-effects/signin-guard-deadline-scaled.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-signin-guard-deadline-scaled.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
