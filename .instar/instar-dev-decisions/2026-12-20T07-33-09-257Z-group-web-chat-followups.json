@@ -1,0 +1,103 @@
+{
+  "ts": "2026-12-20T07:33:09.257Z",
+  "slug": "group-web-chat-followups",
+  "headCommit": "1ba62c3bac06c392fe0cc049de7be0550dd7fe7c",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 345,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/chat-message-actions.js",
+      "dashboard/console/chats-model.js",
+      "dashboard/console/chats.js",
+      "dashboard/console/console.css"
+    ],
+    "addedLines": 323,
+    "deletedLines": 22
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Browser-only dashboard change with no new route, setting or stored data; the message actions stay hidden until a server publishes the capability, and the scroll fix only changes when the chat page follows new messages.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-20T07-32-44-945Z-group-web-chat-followups-7670a5a8.json",
+      "hash": "37be7b588fd0c885f4d67d164156e8a1f39f63bc",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-web-chat-followups.md",
+      "hash": "27015082ff0dc060d6cfbd975477ae28e1e1c773",
+      "stagedHash": "27015082ff0dc060d6cfbd975477ae28e1e1c773"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 43
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 18
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 1225
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1189
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1253
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/chat-message-actions.js",
+        "added": 35,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "fa1f21ead9eaf530118f1dd010b42d1c0fe42f54"
+      },
+      {
+        "path": "dashboard/console/chats-model.js",
+        "added": 11,
+        "deleted": 1,
+        "baseBlob": "aa620e63d9cb7b8f0707e757f11f208e0e79f400",
+        "stagedBlob": "4c6aa016370ec626575534dc94b52c29f16d6757"
+      },
+      {
+        "path": "dashboard/console/chats.js",
+        "added": 267,
+        "deleted": 21,
+        "baseBlob": "0627ee317c568b6f9ed06011e8cc5d63786e56a7",
+        "stagedBlob": "907d7163c746ac18c111a72b8a9935499fbc52f2"
+      },
+      {
+        "path": "dashboard/console/console.css",
+        "added": 10,
+        "deleted": 0,
+        "baseBlob": "869340e321b7e3e25fb1dd52b5d6d5f6ae23b574",
+        "stagedBlob": "3553899649c6e7c033b831330b7fc24312b62be3"
+      }
+    ]
+  }
+}
