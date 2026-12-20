@@ -13,6 +13,13 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { MobilePairingService, type MobilePairingDeps } from '../../src/server/mobilePairingRoutes.js';
 import { createSignedLocalHistoryIntake, SIGNED_LOCAL_HISTORY_PREFIX, type SignedLocalHistoryIntakeService }
   from '../../src/server/signedLocalHistoryIntake.js';
+
+// Promise.withResolvers is Node 22+; CI unit/integration still runs Node 20 (engines >=20.12).
+function deferred(): { promise: Promise<void>; resolve: () => void; reject: (e: unknown) => void } {
+  let resolve!: () => void, reject!: (e: unknown) => void;
+  const promise = new Promise<void>((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
 import { makeDevice } from '../helpers/mobileDevice.js';
 
 const host = 'synthetic-history.example.test';
@@ -80,8 +87,8 @@ it('is dark with no service and authenticates the exact signed bytes before disp
 
 it('keeps one exchange until an abandoned signed dispatch settles and clears borrowed bytes', async () => {
   const f = await fixture();
-  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
-  const cleanupEntered = Promise.withResolvers<void>(), cleanupRelease = Promise.withResolvers<void>();
+  const entered = deferred(), release = deferred();
+  const cleanupEntered = deferred(), cleanupRelease = deferred();
   let signal: AbortSignal | undefined, borrowed: Buffer | undefined;
   f.select({ async withExchange(work) { await work(); return true; }, async dispatch(input) {
     signal = input.signal; borrowed = input.body;
