@@ -1,3 +1,4 @@
+import { TelegramInboundHandoff, type TelegramInboundIdentity } from './TelegramInboundHandoff.js';
 import type { RoutineCodexPlacementContext } from './routineCodexPlacement.js';
 import { studioTraceBegin, studioTraceEnd, traceStudioSync } from '../monitoring/StudioServingTrace.js';
 import { accountFrameworkMismatch, type AccountFrameworkLookup } from './accountFrameworkMatch.js';
@@ -670,6 +671,7 @@ export interface SessionManagerEvents {
    * immediate single-nudge is deliberately skipped for this case.
    */
   rateLimitedAtIdle: [sessionName: string];
+  telegramInboundConfirmed: [identity: TelegramInboundIdentity];
   inboundDeliveryNotice: [notice: import('./InboundDeliveryStore.js').InboundDeliveryNotice];
   codexObserverSustainedFailure: [episode: { episodeId: string; nextAttemptAt: number }];
 }
@@ -1585,6 +1587,7 @@ export class SessionManager extends EventEmitter {
   /** Session ids with a pending never-started recheck (one per incarnation). */
   private readonly neverStartedRecheckArmed = new Set<string>();
   private inboundDeliveries: InboundDeliveryStore | null = null;
+  private readonly telegramInboundHandoffs = new TelegramInboundHandoff();
   private inboundDeliveryHmacKey: string | null = null;
   private trackedPhysicalEffects: TrackedPhysicalEffectDispatcher | null = null;
   private codexDeliveryObserver: CodexDeliveryObserver | null = null;
@@ -5445,6 +5448,11 @@ rm()  { "${shimRunner}" rm  "$@"; }
       if (this.codexDeliveryObserver) {
         void this.codexDeliveryObserver.sweep().then(() => {
           this.dispatchPreparedInboundDeliveries();
+          for (const identity of this.telegramInboundHandoffs.takeConfirmed(
+            (conversationId, deliveryId) => this.inboundDeliveries?.get(conversationId, deliveryId) ?? null,
+          )) {
+            this.emit('telegramInboundConfirmed', identity);
+          }
           for (const notice of this.inboundDeliveries?.pendingNotices(20) ?? []) {
             this.emit('inboundDeliveryNotice', notice);
           }
@@ -12152,6 +12160,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
       signedByAgent?: string;
       onSubmitted?: () => void;
       momentumGate?: () => boolean;
+      /** Preserve the exact platform id on forwarding paths with their own dedupe. */
+      receiptMessageId?: number | null;
     },
   ): boolean {
     // Structural dedup at the delivery chokepoint: a given Telegram messageId
@@ -12222,6 +12232,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
     const topicTag = buildInjectionTag(topicId, safeTopic, safeName, telegramUserId, opts?.reDelivered, opts?.signedByAgent);
     const taggedText = `${topicTag} ${transformed}`;
 
+    const receiptId = opts?.receiptMessageId;
+    const telegramInbound = typeof receiptId === 'number' && receiptId > 0
+      ? { topicId, messageId: receiptId } : undefined;
     const onSubmitted = () => {
       this.emitTelegramDelivered(tmuxSession, topicId, messageId, telegramUserId);
       opts?.onSubmitted?.();
@@ -12230,7 +12243,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // own source scope, such as a reserved nudge, is kept).
     const inboundTag = typeof messageId === 'number' && messageId > 0 ? { source: 'unreserved' as const, kind: 'inbound', messageId: String(messageId), ...(typeof telegramUserId === 'number' ? { fromUserId: telegramUserId } : {}) } : null;
     const send = (t: string): boolean => {
-      const inject = () => this.injectMessage(tmuxSession, t, { onSubmitted, ...(opts?.momentumGate ? { momentumGate: opts.momentumGate } : {}) });
+      const inject = () => this.injectMessage(tmuxSession, t, { onSubmitted, ...(telegramInbound ? { telegramInbound } : {}), ...(opts?.momentumGate ? { momentumGate: opts.momentumGate } : {}) });
       return (inboundTag && !currentLiteralSendSource() ? withLiteralSendSource(inboundTag, inject) : inject()) !== false;
     };
     if (taggedText.length <= FILE_THRESHOLD) {
@@ -12420,6 +12433,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       momentumGate?: () => boolean;
       /** First-party only: runs before each delayed Enter after a paste; a throw stops the keys. */
       beforeDelayedEnter?: () => void;
+      telegramInbound?: TelegramInboundIdentity;
     },
   ): boolean {
     text = this.withInboundFilesInScope(tmuxSession, text);
@@ -12438,7 +12452,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
           });
         } catch { /* logging must never block a bootstrap injection */ }
       }
-      return this.rawInject(tmuxSession, text, opts.conversationId, opts.onHandedOff, opts.onSubmitted, opts.writeGate, opts.beforeDelayedEnter);
+      return this.rawInject(tmuxSession, text, opts.conversationId, opts.onHandedOff, opts.onSubmitted, opts.writeGate, opts.beforeDelayedEnter, false, opts.telegramInbound);
     }
 
     // ── Input Guard: Layer 1 + 1.5 (deterministic, synchronous) ──
@@ -12491,7 +12505,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
             }
             if (action === 'warn') {
               // Inject the message, then inject warning afterward
-              const result = this.rawInject(tmuxSession, text, opts?.conversationId, undefined, opts?.onSubmitted);
+              const result = this.rawInject(tmuxSession, text, opts?.conversationId, undefined, opts?.onSubmitted, undefined, undefined, false, opts?.telegramInbound);
               // Small delay so warning arrives after message
               setTimeout(() => {
                 const warning = this.inputGuard!.buildWarning(binding, `Matched injection pattern: ${pattern}`);
@@ -12504,7 +12518,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
 
           // Layer 2: Async LLM topic coherence review (non-blocking)
           // Inject immediately, review in background
-          const injected = this.rawInject(tmuxSession, text, opts?.conversationId, undefined, opts?.onSubmitted);
+          const injected = this.rawInject(tmuxSession, text, opts?.conversationId, undefined, opts?.onSubmitted, undefined, undefined, false, opts?.telegramInbound);
           this.inputGuard.reviewTopicCoherence(text, binding).then(result => {
             if (result.verdict === 'suspicious') {
               const action = this.inputGuard!['config'].action ?? 'warn';
@@ -12536,7 +12550,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     }
 
     // ── Normal injection (verified provenance or no InputGuard) ──
-    return this.rawInject(tmuxSession, text, opts?.conversationId, opts?.onHandedOff, opts?.onSubmitted, opts?.momentumGate, undefined, !!opts?.momentumGate);
+    return this.rawInject(tmuxSession, text, opts?.conversationId, opts?.onHandedOff, opts?.onSubmitted, opts?.momentumGate, undefined, !!opts?.momentumGate, opts?.telegramInbound);
   }
 
   /**
@@ -12710,7 +12724,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * Raw tmux send-keys injection. No validation — just sends text to the session.
    * Used by injectMessage after provenance checks pass.
    */
-  private rawInject(tmuxSession: string, text: string, authoritativeConversationId?: string, onHandedOff?: () => void, onSubmitted?: () => void, writeGate?: () => boolean, beforeDelayedEnter?: () => void, immediateOnly = false): boolean {
+  private rawInject(tmuxSession: string, text: string, authoritativeConversationId?: string, onHandedOff?: () => void, onSubmitted?: () => void, writeGate?: () => boolean, beforeDelayedEnter?: () => void, immediateOnly = false, telegramInbound?: TelegramInboundIdentity): boolean {
     this.queuedNotTyped.delete(tmuxSession);
     this.refusedBeforeTyping.delete(tmuxSession);
     // Every refusal below returns before any pane effect: nothing was typed, so the
@@ -12815,6 +12829,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
             ownerMachineId: this.localMachineId(),
             ownerEpoch: this.ownerEpochForConversation(conversationId),
           });
+          if (telegramInbound) {
+            this.telegramInboundHandoffs.track(telegramInbound, conversationId, delivery.deliveryId);
+          }
           if (this.inboundDeliveries.hasOtherActiveDispatch(conversationId, delivery.deliveryId)
             && !this.bootstrapMayPassStaleActiveRows(tmuxSession, conversationId, preRolloutBootstrap, match)) {
             if (immediateOnly) {

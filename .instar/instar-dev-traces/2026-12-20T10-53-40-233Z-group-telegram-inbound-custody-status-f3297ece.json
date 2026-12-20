@@ -1,0 +1,46 @@
+{
+  "version": 2,
+  "slug": "group-telegram-inbound-custody-status",
+  "sessionId": "82b357d4-e6f6-4749-b290-3a5168baa73f",
+  "timestamp": "2026-12-20T10:53:40.233Z",
+  "artifactPath": "upgrades/side-effects/group-telegram-inbound-custody-status.md",
+  "artifactSha256": "1b89c7abaf9a075257e2ceae5d4f1bd474ac5fb40be0733d4e4ce133eba1cd17",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/QueueDrainLoop.ts",
+    "src/core/SessionManager.ts",
+    "src/core/TelegramInboundHandoff.ts",
+    "src/lifeline/TelegramLifeline.ts",
+    "src/lifeline/queueDeliveryNotice.ts",
+    "src/messaging/NotificationSelectivityGate.ts",
+    "src/messaging/TelegramAdapter.ts",
+    "src/messaging/notificationCategories.ts",
+    "src/messaging/shared/isSystemOrProxyMessage.ts",
+    "src/messaging/telegram-origin/OriginDeterministicSend.ts",
+    "src/messaging/userNotices.ts",
+    "src/server/routes.ts",
+    "src/testing/selfActionRegistry.ts",
+    "tests/e2e/lifeline-queue-notice-lifecycle.test.ts",
+    "tests/integration/telegram-forward-refused-inbound.test.ts",
+    "tests/unit/TelegramInboundHandoff.test.ts",
+    "tests/unit/lifeline/queueDeliveryNotice.test.ts",
+    "tests/unit/lifeline/refused-forward-no-delivered.test.ts",
+    "tests/unit/ws11-dispatch-to-owner-wiring.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tier 1 is deliberate. The Telegram adapter and new exported handoff tracker trigger the Tier 2 risk signal. This change reports existing queue transitions and confirms delivery only from the exact consumed or responded journal row. The bounded tracker can omit a notice on restart. It cannot dispatch a message, schedule a retry, change queue ownership or clear the pending reply. The existing journal remains authoritative.",
+  "eli16Path": "upgrades/eli16/telegram-inbound-custody-status.md",
+  "sideEffectsPath": "upgrades/side-effects/group-telegram-inbound-custody-status.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/self-action-convergence.test.ts",
+      "howCaught": "One notice per custody transition, retired terminal rows, bounded confirmation projection and per-topic output limits."
+    }
+  }
+}

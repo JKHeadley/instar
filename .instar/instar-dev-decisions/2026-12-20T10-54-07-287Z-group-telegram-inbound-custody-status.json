@@ -1,0 +1,180 @@
+{
+  "ts": "2026-12-20T10:54:07.287Z",
+  "slug": "group-telegram-inbound-custody-status",
+  "headCommit": "d1c4be603c822e914c6c465ed423bed065c6b309",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 14,
+  "loc": 307,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/QueueDrainLoop.ts",
+      "src/core/SessionManager.ts",
+      "src/core/TelegramInboundHandoff.ts",
+      "src/lifeline/TelegramLifeline.ts",
+      "src/lifeline/queueDeliveryNotice.ts",
+      "src/messaging/NotificationSelectivityGate.ts",
+      "src/messaging/TelegramAdapter.ts",
+      "src/messaging/notificationCategories.ts",
+      "src/messaging/shared/isSystemOrProxyMessage.ts",
+      "src/messaging/telegram-origin/OriginDeterministicSend.ts",
+      "src/messaging/userNotices.ts",
+      "src/server/routes.ts",
+      "src/testing/selfActionRegistry.ts"
+    ],
+    "addedLines": 269,
+    "deletedLines": 38
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/self-action-convergence.test.ts",
+      "howCaught": "One notice per custody transition, retired terminal rows, bounded confirmation projection and per-topic output limits."
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Tier 1 is deliberate. The Telegram adapter and new exported handoff tracker trigger the Tier 2 risk signal. This change reports existing queue transitions and confirms delivery only from the exact consumed or responded journal row. The bounded tracker can omit a notice on restart. It cannot dispatch a message, schedule a retry, change queue ownership or clear the pending reply. The existing journal remains authoritative.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-20T10-53-40-233Z-group-telegram-inbound-custody-status-f3297ece.json",
+      "hash": "d439796fccfc1e2f51455540b94d8b72b2880433",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-telegram-inbound-custody-status.md",
+      "hash": "810dd3d613c674d3d87c996dff269d1ee9484d43",
+      "stagedHash": "810dd3d613c674d3d87c996dff269d1ee9484d43"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 237
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 50,
+        "deleted": 8,
+        "baseBlob": "28ee1108bfe83d0f896275bb99fb421770110bf4",
+        "stagedBlob": "19d82ae0d505966d57b1b3e2227cfb7e4d9d0d65"
+      },
+      {
+        "path": "src/core/QueueDrainLoop.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "45901448018dc94818bd96840d6ebed36544e2f0",
+        "stagedBlob": "826cb53d058b6449692842f02cff94a449f65b03"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 23,
+        "deleted": 6,
+        "baseBlob": "d79cbfbc68898dbeadb3bd59776e29c14bbb0f24",
+        "stagedBlob": "ef9d38800e83e43ef379b853ffd33ae6ae2e371c"
+      },
+      {
+        "path": "src/core/TelegramInboundHandoff.ts",
+        "added": 48,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "465c0cef966fb6727e0bb5d492d14870c58fd790"
+      },
+      {
+        "path": "src/lifeline/TelegramLifeline.ts",
+        "added": 7,
+        "deleted": 6,
+        "baseBlob": "eb217df514456be9e7a1a2db517f0a8c1349b5a0",
+        "stagedBlob": "de38dc2903ee8c1b13d9759e15b0d3dffacc9ec0"
+      },
+      {
+        "path": "src/lifeline/queueDeliveryNotice.ts",
+        "added": 6,
+        "deleted": 6,
+        "baseBlob": "ec64f8678cdd646a4e73a685587752e9b8e1c967",
+        "stagedBlob": "c279c7ccb4508716a1a09fe81e6eed6477d69c6d"
+      },
+      {
+        "path": "src/messaging/NotificationSelectivityGate.ts",
+        "added": 16,
+        "deleted": 0,
+        "baseBlob": "338272598a611c90d1e7737bba6370a9af70da12",
+        "stagedBlob": "075d2a827fa289d4b26f45c58e84c3044aef1dfd"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "4109c21053c1fe946de2ad8bd220dda4ecff8f5f",
+        "stagedBlob": "1989fc38d78cfc060a0427160ace389a37606281"
+      },
+      {
+        "path": "src/messaging/notificationCategories.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "64bd9c393c49c54ceba88b6337a3529cd9c3fca8",
+        "stagedBlob": "cb7dffecee2d200a18d536566b49603ff958d0f9"
+      },
+      {
+        "path": "src/messaging/shared/isSystemOrProxyMessage.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "4ab77eaa9ea89f43af6e288357edbddc6dffc32d",
+        "stagedBlob": "250009aed715be6f6b64963e7222e2d61564962a"
+      },
+      {
+        "path": "src/messaging/telegram-origin/OriginDeterministicSend.ts",
+        "added": 13,
+        "deleted": 1,
+        "baseBlob": "aed53303e49136583c81d3731d4e38e2c8a1875b",
+        "stagedBlob": "68126b80056cc73f9bcc0797d389e8722274de0a"
+      },
+      {
+        "path": "src/messaging/userNotices.ts",
+        "added": 44,
+        "deleted": 0,
+        "baseBlob": "59349be084dd80d83a67ad6a9e213a8453632401",
+        "stagedBlob": "ff8de8226a70bacf6db980ec25d13d265ee4519f"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 20,
+        "deleted": 7,
+        "baseBlob": "48c4137411b0523ea05e4beca157a48ee427a9d2",
+        "stagedBlob": "06348c0729a06667869fef722739bcbf4370d2b2"
+      },
+      {
+        "path": "src/testing/selfActionRegistry.ts",
+        "added": 33,
+        "deleted": 0,
+        "baseBlob": "d7aa17bcfc92b23864a7373c7d45c5fe62448b3a",
+        "stagedBlob": "e591b75c6c2f135d3c3c4204429f9640bf65e6ae"
+      }
+    ]
+  }
+}

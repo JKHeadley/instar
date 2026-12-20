@@ -14,6 +14,7 @@
  *     established dashboard/ws3 at-rest pattern.
  */
 import { describe, it, expect } from 'vitest';
+import ts from 'typescript';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -71,11 +72,47 @@ describe('WS1.1 — server wiring seams (at-rest)', () => {
     expect(serverSrc).toMatch(/seamlessnessFlags: \{[^}]*ws11DeliverReceive: !!_inboundQueue/);
   });
 
+  // Telegram status callbacks lengthened the constructor past the old 7,000-character
+  // window. Check sibling statements instead so callback size cannot hide a missing refresh.
+  function refreshesOnQueueBoot(source: string): boolean {
+    const file = ts.createSourceFile('server.ts', source, ts.ScriptTarget.Latest, true);
+    const starts: ts.ExpressionStatement[] = [];
+    const live: ts.ExpressionStatement[] = [];
+    function visit(node: ts.Node): void {
+      if (ts.isExpressionStatement(node)) {
+        const expr = node.expression;
+        if (ts.isBinaryExpression(expr) && expr.operatorToken.kind === ts.SyntaxKind.EqualsToken
+          && expr.left.getText(file) === '_inboundQueue' && ts.isNewExpression(expr.right)
+          && expr.right.expression.getText(file) === 'qdlMod.QueueDrainLoop') starts.push(node);
+        if (ts.isCallExpression(expr) && expr.expression.getText(file) === 'console.log'
+          && expr.getText(file).includes('[inbound-queue] engine live')) live.push(node);
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(file);
+    if (starts.length !== 1 || live.length !== 1) return false;
+    const block = starts[0].parent;
+    if (!ts.isBlock(block) || live[0].parent !== block) return false;
+    const i = block.statements.indexOf(live[0]);
+    if (block.statements.indexOf(starts[0]) >= i) return false;
+    const next = block.statements[i + 1];
+    return !!next && ts.isExpressionStatement(next) && next.expression.getText(file) === '_refreshPoolHeartbeat()';
+  }
+
   it('refreshes the self heartbeat immediately after the late-bound inbound queue becomes live', () => {
-    const queueBoot = serverSrc.match(
-      /_inboundQueue = new qdlMod\.QueueDrainLoop\([\s\S]{0,7000}?\[inbound-queue\] engine live[\s\S]{0,900}?_refreshPoolHeartbeat\(\);/,
-    );
-    expect(queueBoot).not.toBeNull();
+    expect(refreshesOnQueueBoot(serverSrc)).toBe(true);
+  });
+
+  it('requires the refresh as the next statement in the same queue boot block', () => {
+    const start = '_inboundQueue = new qdlMod.QueueDrainLoop({});';
+    const live = 'console.log("[inbound-queue] engine live");';
+    const refresh = '_refreshPoolHeartbeat();';
+    expect(refreshesOnQueueBoot(`{ ${start} ${live} /* boot */ ${refresh} }`)).toBe(true);
+    expect(refreshesOnQueueBoot(`{ ${start} ${live} }`)).toBe(false);
+    expect(refreshesOnQueueBoot(`{ ${start} ${live} later(); ${refresh} }`)).toBe(false);
+    expect(refreshesOnQueueBoot(`{ ${start} } { ${live} ${refresh} }`)).toBe(false);
+    expect(refreshesOnQueueBoot(`{ ${live} ${refresh} ${start} }`)).toBe(false);
+    expect(refreshesOnQueueBoot(`{ ${start} ${live} ${refresh} ${live} ${refresh} }`)).toBe(false);
   });
 
   it('the drain spawn boundary re-checks ownership and bounces non-owner spawns to un-routable', () => {

@@ -98,9 +98,53 @@ export function jobCapacityNotice(names: string[], ageMs: number): string {
  * isSystemOrProxyMessage() reads this so a reworded notice is never mistaken
  * for a real answer. Old wordings stay listed: they are still in message history.
  */
+export const INBOUND_RECEIVED_NOTICE = 'Received by Instar.';
+
+const TELEGRAM_INBOUND_LABELS = {
+  waiting: 'Waiting for the session.',
+  delivered: 'Delivered to the session.',
+  expired: 'Message expired without delivery confirmation.',
+} as const;
+
+export function telegramInboundStatusNotice(
+  status: keyof typeof TELEGRAM_INBOUND_LABELS,
+  messageId: number,
+): string {
+  return `${TELEGRAM_INBOUND_LABELS[status]} Telegram message #${messageId}.`;
+}
+
+// Recognize complete service notices only. A receipt has no message anchor.
+// The reply route checks producer identity separately before assigning a category.
+export function parseTelegramInboundStatusNotice(text: string): { messageId?: string } | null {
+  if (text === INBOUND_RECEIVED_NOTICE) return {};
+  for (const label of Object.values(TELEGRAM_INBOUND_LABELS)) {
+    const prefix = label + ' Telegram message #';
+    if (!text.startsWith(prefix) || !text.endsWith('.')) continue;
+    const messageId = text.slice(prefix.length, -1);
+    return /^[1-9]\d*$/.test(messageId) && Number.isSafeInteger(Number(messageId))
+      ? { messageId } : null;
+  }
+
+  const recovery = 'Server recovered. ';
+  const body = text.startsWith(recovery) ? text.slice(recovery.length) : text;
+  const prefix = 'Instar received ';
+  if (!body.startsWith(prefix)) return null;
+  const fields = body.slice(prefix.length).split(' ');
+  if (fields.length !== 3) return null;
+  const [count, kind, noun] = fields;
+  if (kind !== 'queued' && kind !== 'delayed') return null;
+  if (count === 'your') return noun === 'message.' ? {} : null;
+  return /^[1-9]\d*$/.test(count) && noun === 'messages.' ? {} : null;
+}
+
+export function isTelegramInboundStatusNotice(text: string): boolean {
+  return parseTelegramInboundStatusNotice(text) !== null;
+}
+
 export const LIFECYCLE_NOTICE_EXACT: ReadonlySet<string> = new Set([
   SESSION_BACK_NOTICE,
   SESSION_LIMITED_ACCESS_NOTICE,
+  INBOUND_RECEIVED_NOTICE,
   'Session respawned.',
   'Session terminated.',
 ]);
