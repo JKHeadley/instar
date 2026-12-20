@@ -23,6 +23,7 @@ import { StateManager } from '../../src/core/StateManager.js';
 import { detectTmuxPath } from '../../src/core/Config.js';
 import type { SessionManagerConfig } from '../../src/core/types.js';
 import { cleanupTmuxSessions, waitFor } from '../helpers/setup.js';
+import { startPrivateTmuxServer, type PrivateTmuxServer } from '../helpers/privateTmuxServer.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { getTelegramInboundDir } from '../../src/messaging/shared/telegramInboundFiles.js';
 import { sessionBuildContextKeyFor } from '../../src/core/WriteDomainRegistry.js';
@@ -244,6 +245,16 @@ async function recordPaneCwd(project: TestProject, manager: SessionManager, tmux
 describeMaybe('Session Management E2E', () => {
   let project: TestProject;
   let managers: SessionManager[];
+  let tmuxServer: PrivateTmuxServer | undefined;
+
+  // Its own persistent (exit-empty off) tmux server, as production keeps: see privateTmuxServer.ts.
+  beforeAll(() => {
+    tmuxServer = startPrivateTmuxServer(tmuxPath!, 'tests/e2e/session-management-e2e.test.ts');
+  });
+
+  afterAll(() => {
+    tmuxServer?.stop();
+  });
 
   beforeEach(() => {
     project = createTestProject();

@@ -14,6 +14,7 @@ import {
   waitFor,
 } from '../helpers/setup.js';
 import type { TempProject } from '../helpers/setup.js';
+import { startPrivateTmuxServer, type PrivateTmuxServer } from '../helpers/privateTmuxServer.js';
 
 const TMUX_PREFIX = 'akit-integ-';
 
@@ -25,8 +26,11 @@ describeMaybe('Session Lifecycle (integration)', () => {
   let project: TempProject;
   let mockClaudePath: string;
   let sm: SessionManager;
+  let tmuxServer: PrivateTmuxServer | undefined;
 
   beforeAll(() => {
+    // Its own persistent (exit-empty off) tmux server, as production keeps: see privateTmuxServer.ts.
+    tmuxServer = startPrivateTmuxServer(tmuxPath!, 'tests/integration/session-lifecycle.test.ts');
     project = createTempProject();
     mockClaudePath = createMockClaude(project.dir);
 
@@ -52,8 +56,13 @@ describeMaybe('Session Lifecycle (integration)', () => {
   });
 
   afterAll(() => {
-    sm.stopMonitoring();
-    project.cleanup();
+    // A failed beforeAll can leave sm or project unset; the private server is stopped whatever happens.
+    try {
+      sm?.stopMonitoring();
+      project?.cleanup();
+    } finally {
+      tmuxServer?.stop();
+    }
   });
 
   it('spawns a session and tracks it', async () => {

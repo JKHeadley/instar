@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "group-session-tests-private-tmux-server",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-20T00:52:22.615Z",
+  "artifactPath": "upgrades/side-effects/group-session-tests-private-tmux-server.md",
+  "artifactSha256": "819803e860ff322fbaba5f94ae2d7fec283e8f47beecdd5d509d7b51bc0acdaa",
+  "coveredFiles": [
+    "tests/e2e/session-management-e2e.test.ts",
+    "tests/helpers/privateTmuxServer.ts",
+    "tests/integration/session-lifecycle.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test-only, two test files and one new test helper.",
+  "eli16Path": "upgrades/side-effects/session-tests-private-tmux-server.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/session-tests-private-tmux-server.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
