@@ -13,6 +13,7 @@ import express from 'express';
 import type {Server} from 'node:http';
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 import {setupGraphRuntimeFixture,runtimes} from '../helpers/conversation-graph-runtime.js';
+import {privateTestAddress} from '../helpers/private-test-address.mjs';
 import {SafeFsExecutor} from '../../src/core/SafeFsExecutor.js';
 import {MachineIdentityManager} from '../../src/core/MachineIdentity.js';
 import {IdentityStore} from '../../src/core/IdentityStore.js';
@@ -70,7 +71,7 @@ async function boot(identity:MachineIdentityManager,configuration:ConversationGr
 async function serve(runtime:ConversationGraphReplicationRuntime){
  const app=express();app.use('/internal/conversation-graph',runtime.admissionGuard(),express.json({limit:'4mb'}),runtime.router);
  const server=await new Promise<Server>(resolve=>{const server=app.listen(0,'0.0.0.0',()=>resolve(server));});servers.push(server);const address=server.address();if(!address||typeof address==='string')throw new Error('missing-server');
- const host=Object.values(os.networkInterfaces()).flat().find(row=>row&&row.family==='IPv4'&&!row.internal&&/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(row.address))?.address;if(!host)throw new Error('private-interface-required');
+ const host=privateTestAddress();
  return `http://${host}:${address.port}`;
 }
 /** wideIdentifiers: each row carries the longest ids production accepts (80-char op/event id per OP_ID_RE and

@@ -294,13 +294,14 @@ createRequire(import.meta.url)('./setup/light-sync.cjs');
 {
   const realFetch = globalThis.fetch;
   // This machine's own interface addresses count too: a test server bound to the machine's LAN
-  // address (the conversation-graph peers in tests/helpers/conversation-graph-runtime.ts) never
-  // leaves the machine (2026-12-09: refusing them turned 175 integration tests red).
+  // address never leaves the machine (2026-12-09: refusing them turned 175 integration tests red).
+  // So does the fixed private address of tests/helpers/private-test-address.mjs, once that helper
+  // sends it here. The conversation-graph peers use it, so a network change cannot fail them.
   const ownAddresses = new Set(Object.values(os.networkInterfaces()).flat()
     .flatMap((row) => (row ? [row.family === 'IPv6' ? `[${row.address}]` : row.address] : [])));
   const isLoopbackHost = (host: string) =>
     host === 'localhost' || host.endsWith('.localhost') || host === '[::1]' || /^127\.\d+\.\d+\.\d+$/.test(host)
-    || ownAddresses.has(host);
+    || ownAddresses.has(host) || host === (globalThis as Record<symbol, unknown>)[Symbol.for('instar.test.privateAddressInstalled')];
   const refuse = (host: string) =>
     new Error(`test tried to reach ${host}; stub fetch or use a loopback server (INSTAR_TEST_ALLOW_NETWORK=1 for a deliberate live test)`);
   const hostOf = (url: string): string | null => {
