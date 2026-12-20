@@ -86,6 +86,9 @@ export interface TelegramOriginRuntimeOptions {
   /** Test seam for the identical worker implementation, built in an isolated directory. */
   workerUrl?: URL;
   noticeProcess?: { role: 'owner' | 'client'; socketPath: string };
+  /** Test seam for the quiet interval a new capacity owner waits out before it sends (defaults to
+   * ORIGIN_CAPACITY_WINDOW_MS). The server's boot never passes it. */
+  capacityQuietMs?: number;
   /** Independently refreshed credential-owner lease, not origin-store health. */
   ownsCapacityLease?: () => boolean;
   /** lease-freshness-lapse-retry — the lease coordinator's one-snapshot verdict and renewal gap. When present it is
@@ -212,8 +215,8 @@ export class TelegramOriginRuntime {
       this.capacity = this.capacityOwner = new OriginEgressCapacity({ ownerBootId: this.ownerBootId,
         accountIds: () => [options.bot, ...(options.additionalBots ?? [])].filter(bot => bot.token).map(bot => bot.accountId),
         ownsLease: options.ownsCapacityLease ?? (() => !options.noticeProcess),
-        leaseFreshness: options.leaseFreshness });
-      this.capacityReadyAt = Date.now() + ORIGIN_CAPACITY_WINDOW_MS;
+        leaseFreshness: options.leaseFreshness, quietMs: options.capacityQuietMs });
+      this.capacityReadyAt = Date.now() + (options.capacityQuietMs ?? ORIGIN_CAPACITY_WINDOW_MS);
     }
     this.poolAudit = new OriginPoolAudit({ shardIds: () => [options.identity.originMachineId], readShard: (_, query) => this.store.listOrigins(query),
       readShardMetrics: machineId => this.store.getFederatedMetrics(machineId) });

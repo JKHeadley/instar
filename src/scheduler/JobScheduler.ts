@@ -208,6 +208,8 @@ export class JobScheduler {
    *  away so a recurrence is reported again. */
   private reportedLoadProblems = new Set<string>();
   private cronTasks: Map<string, Cron> = new Map();
+  // Croner normalizes aliases and loses the source expression for one-shot dates.
+  private readonly cronSchedules = new WeakMap<Cron, string>();
   private queue: QueuedJob[] = [];
   private running = false;
   private promotionCatchUpPending = false;
@@ -461,15 +463,10 @@ export class JobScheduler {
    * Rebuild cron tasks from the current in-memory job snapshot.
    *
    * The scheduler keeps the live admission view on the loaded job set and
-   * recreates cron tasks whenever the snapshot changes, so body/manifest
+   * retains timers with the same slug and schedule, so body/manifest
    * edits become visible without a restart.
    */
   private rebuildCronTasks(): JobDefinition[] {
-    for (const [, task] of this.cronTasks) {
-      task.stop();
-    }
-    this.cronTasks.clear();
-
     const enabledJobs = this.jobs.filter(j => j.enabled);
 
     // Machine-scoped filtering — skip jobs not targeted at this machine
@@ -482,7 +479,18 @@ export class JobScheduler {
       console.log(`[scheduler] ${skippedByScope} job(s) skipped (machine scope): ${skippedNames.join(', ')}`);
     }
 
+    // The first admission in a minute can reload the catalog while other
+    // callbacks for that minute are still pending. Stopping those timers drops
+    // their turn. Callbacks use only the slug and resolve the live job at fire.
+    const schedules = new Map(scopedJobs.map(job => [job.slug, job.schedule]));
+    for (const [slug, task] of this.cronTasks) {
+      if (schedules.has(slug) && schedules.get(slug) === this.cronSchedules.get(task) && !task.isStopped()) continue;
+      task.stop();
+      this.cronTasks.delete(slug);
+    }
+
     for (const job of scopedJobs) {
+      if (this.cronTasks.has(job.slug)) continue;
       try {
         const task = new Cron(job.schedule, async () => {
           if (this.promotionCatchUpPending) {
@@ -502,6 +510,7 @@ export class JobScheduler {
             console.error(`[scheduler] Scheduled trigger failed for "${job.slug}": ${err}`);
           }
         });
+        this.cronSchedules.set(task, job.schedule);
         this.cronTasks.set(job.slug, task);
 
         // Stamp when this job STARTED EXISTING, once. The startup missed-job

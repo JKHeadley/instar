@@ -152,6 +152,20 @@ describe('scheduler live state lifecycle', () => {
     await new Promise(resolve => setTimeout(resolve, ms));
   }
 
+  it('keeps the other hourly timer when a route disables its sibling', async () => {
+    const [job] = JSON.parse(fs.readFileSync(jobsFile, 'utf8'));
+    fs.writeFileSync(jobsFile, JSON.stringify([job, { ...job, slug: 'other-hourly' }]));
+    scheduler.refreshJobs();
+    const timers = (scheduler as unknown as { cronTasks: Map<string, unknown> }).cronTasks;
+    const other = timers.get('other-hourly');
+    expect(other).toBeDefined();
+    expect(timers.has('live-job')).toBe(true);
+    const res = await invokePatch(router, '/jobs/live-job', { enabled: false });
+    expect(res.status).toBe(200);
+    expect(timers.has('live-job')).toBe(false);
+    expect(timers.get('other-hourly')).toBe(other);
+  });
+
   it('PATCH /jobs/:slug updates the live scheduler and blocks the next tick', async () => {
     const res = await invokePatch(router, '/jobs/live-job', { enabled: false });
 

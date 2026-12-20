@@ -46,7 +46,7 @@ async function boot() {
   const publicKey = keys.publicKey.export({ type: 'spki', format: 'pem' }).toString();
   let ownerHoldsLease = true;
   const token = `123:${randomUUID()}`;
-  const owner = await TelegramOriginRuntime.open({ storage: { stateDir: temporaryState(), agentId: 'echo' }, workerUrl: worker,
+  const owner = await TelegramOriginRuntime.open({ capacityQuietMs: 0, storage: { stateDir: temporaryState(), agentId: 'echo' }, workerUrl: worker,
     identity: { agentId: 'echo', agentName: 'Echo', originMachineId: 'owner', originMachineName: 'The Mini' },
     signingKey: { privateKey, keyId: 'owner:1', keyEpoch: 1 }, bot: { accountId: '123', token },
     display: () => ({ agent: { enabled: true } }), authorize: request => ownerHoldsLease && request.destination.chatId === '-100123',
