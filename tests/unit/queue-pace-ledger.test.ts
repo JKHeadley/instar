@@ -7,7 +7,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { QueuePaceLedger, QueuePaceTickLog, WORKER_COUNT_RULE, readUnderBoundary, type AdapterRead, type QueueAdapter } from '../../src/monitoring/QueuePaceLedger.js';
+import { QueuePaceLedger, isQueuePaceEnabled, QueuePaceTickLog, WORKER_COUNT_RULE, readUnderBoundary, type AdapterRead, type QueueAdapter } from '../../src/monitoring/QueuePaceLedger.js';
 import { HOUR_MS, DAY_MS, TIME_EXHAUSTED, type IntervalRow, type PaceEvent } from '../../src/monitoring/QueuePace.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
@@ -52,11 +52,32 @@ describe('QueuePaceLedger', () => {
   });
   afterEach(() => SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/queue-pace-ledger.test.ts:cleanup' }));
 
-  it('does nothing while the dev gate resolves off', async () => {
+  it('does nothing when switched off explicitly, even on a development agent (the rollback switch)', async () => {
     const owner = new FakeOwner();
-    const l = new QueuePaceLedger({ stateDir: dir, machineId: 'm1', config: () => ({ developmentAgent: false }), adapters: [owner.adapter()], ticks: null, clock: () => now });
+    const l = new QueuePaceLedger({ stateDir: dir, machineId: 'm1', config: () => ({ developmentAgent: true, queuePace: { enabled: false } }), adapters: [owner.adapter()], ticks: null, clock: () => now });
     expect(await l.tick()).toBe(0);
     expect(rowsOnDisk()).toHaveLength(0);
+  });
+
+  it('runs on a fleet agent with no setting (on for every agent), and stops at the next tick once switched off', async () => {
+    const owner = new FakeOwner();
+    owner.open = new Set(['a']);
+    const cfg: Record<string, unknown> = { developmentAgent: false };
+    const l = new QueuePaceLedger({ stateDir: dir, machineId: 'm1', config: () => cfg, adapters: [owner.adapter()], ticks: null, clock: () => now });
+    expect(await l.tick()).toBeGreaterThan(0);
+    expect(rowsOnDisk()[0]).toMatchObject({ ok: false, reason: 'baseline', open: 1 });
+    cfg.queuePace = { enabled: false };
+    now += HOUR_MS;
+    expect(await l.tick()).toBe(0);
+    expect(rowsOnDisk()).toHaveLength(1);
+  });
+
+  it('isQueuePaceEnabled: omitted or true is on for every agent; only an explicit false is off', () => {
+    expect(isQueuePaceEnabled({})).toBe(true);
+    expect(isQueuePaceEnabled({ developmentAgent: false })).toBe(true);
+    expect(isQueuePaceEnabled({ queuePace: { enabled: true } })).toBe(true);
+    expect(isQueuePaceEnabled({ developmentAgent: true, queuePace: { enabled: false } })).toBe(false);
+    expect(isQueuePaceEnabled(null)).toBe(true);
   });
 
   it('first interval is a baseline (the open set is never counted as arrivals), then ok rows', async () => {

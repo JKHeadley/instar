@@ -99,8 +99,10 @@ export interface LadderEntry {
   /** The setting is read at boot, so a move needs a restart to take effect. */
   restartNeeded?: boolean;
   /**
-   * The shipped code switches it on for every machine and no longer reads its
-   * setting, so the setting cannot say its rung. `ref` names the change.
+   * The shipped code switches it on for every machine without a saved default, so the
+   * setting cannot say its rung. The code may ignore the setting or keep it only as an
+   * explicit off switch; a machine switched off that way still reads `fleet`, because the
+   * rung is what ships. `ref` names the change.
    */
   shippedOn?: { ref: string };
   tracking: { state: 'measured' | 'needed'; plan: string };
@@ -410,7 +412,7 @@ function readFlag(entry: LadderEntry, root: unknown, gateConfig: { developmentAg
 /**
  * The rung comes from what is shipped and what runs here, never from a label.
  * The shipped default alone decides `fleet`; a shipped dry-run is not fleet.
- * A feature the code switches on regardless of its setting (`shippedOn`) is fleet.
+ * A feature the code switches on without a saved default (`shippedOn`) is fleet.
  */
 export function deriveLadderRung(
   entry: LadderEntry,
@@ -419,7 +421,7 @@ export function deriveLadderRung(
 ): { rung: ObservedRung; flagMissing: boolean } {
   if (entry.disposition === 'finished') return { rung: 'fleet', flagMissing: false };
   if (!entry.flag) return { rung: 'dark', flagMissing: true };
-  // The code turns it on everywhere and ignores the setting, so the setting cannot say otherwise.
+  // The code turns it on everywhere by default; the rung is what ships, not one machine's off switch.
   if (entry.shippedOn) return { rung: 'fleet', flagMissing: false };
   const shippedRaw = readPath(shippedDefaults, entry.flag.path);
   const liveRaw = readPath(liveConfig, entry.flag.path);

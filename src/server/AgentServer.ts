@@ -8596,8 +8596,8 @@ export class AgentServer {
       ladder: () => this.maturationLadder,
       evidence: () => this.featureEvidenceLog,
     }));
-    // Queue pace (docs/specs/queue-pace.md): measure-only ledger + route (dev-gated, read each
-    // tick) and the bounded triage tuner (its own explicit flag, dry-run by default).
+    // Queue pace (docs/specs/queue-pace.md): measure-only ledger + route (on by default, switch
+    // read each tick) and the bounded triage tuner (its own explicit flag, dry-run by default).
     this.startQueuePace(options);
     this.app.use(createQueuePaceRoutes({ ...routeCtx, queuePace: () => this.queuePaceLedger }));
     // Skill learning (docs/specs/skill-learning-sentinel.md §3.10): reads for this machine, PIN-gated

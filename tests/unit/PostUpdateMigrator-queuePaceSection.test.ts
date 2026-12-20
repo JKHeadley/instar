@@ -6,7 +6,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { PostUpdateMigrator, QUEUE_PACE_CLAUDEMD_SECTION } from '../../src/core/PostUpdateMigrator.js';
+import { PostUpdateMigrator, QUEUE_PACE_CLAUDEMD_SECTION, QUEUE_PACE_DEV_GATED_LINE_FRAGMENT, QUEUE_PACE_FLEET_LINE_FRAGMENT } from '../../src/core/PostUpdateMigrator.js';
 import { generateClaudeMd } from '../../src/scaffold/templates.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
@@ -38,6 +38,27 @@ describe('PostUpdateMigrator — Queue Pace CLAUDE.md section', () => {
     expect(content.split(MARKER).length - 1).toBe(1);
     expect(content).toContain('http://localhost:4042/queue-pace?scope=pool');
     expect(content).toContain('queuePace.tuner.enabled');
+  });
+
+  it('refreshes the dev-gated "dark on the fleet" line in an installed section, once (fleet rung)', () => {
+    const installed = QUEUE_PACE_CLAUDEMD_SECTION(4042).replace(QUEUE_PACE_FLEET_LINE_FRAGMENT, QUEUE_PACE_DEV_GATED_LINE_FRAGMENT);
+    expect(installed).toContain(QUEUE_PACE_DEV_GATED_LINE_FRAGMENT);
+    expect(QUEUE_PACE_CLAUDEMD_SECTION(4042)).toContain(QUEUE_PACE_FLEET_LINE_FRAGMENT);
+    fs.writeFileSync(path.join(projectDir, 'CLAUDE.md'), '# CLAUDE.md\n' + installed);
+    expect(run(projectDir).upgraded).toContain('CLAUDE.md: Queue Pace section now says it is on for every agent');
+    const content = fs.readFileSync(path.join(projectDir, 'CLAUDE.md'), 'utf-8');
+    // Only queue pace's old line: other sections the migrator adds may truthfully say "dark on the fleet".
+    expect(content).not.toContain(QUEUE_PACE_DEV_GATED_LINE_FRAGMENT);
+    expect(content).toContain(QUEUE_PACE_FLEET_LINE_FRAGMENT);
+    expect(content.split(MARKER).length - 1).toBe(1);
+    expect(run(projectDir).upgraded.filter((u) => u.includes('Queue Pace'))).toEqual([]);
+  });
+
+  it('leaves an operator-edited section alone (no old line, no change)', () => {
+    const edited = QUEUE_PACE_CLAUDEMD_SECTION(4042).replace(QUEUE_PACE_FLEET_LINE_FRAGMENT, '503 = my own note.');
+    fs.writeFileSync(path.join(projectDir, 'CLAUDE.md'), '# CLAUDE.md\n' + edited);
+    expect(run(projectDir).upgraded.filter((u) => u.includes('Queue Pace'))).toEqual([]);
+    expect(fs.readFileSync(path.join(projectDir, 'CLAUDE.md'), 'utf-8')).toContain('503 = my own note.');
   });
 
   it('the template carries the same section, so a fresh agent is never double-patched', () => {
