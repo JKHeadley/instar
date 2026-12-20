@@ -11,7 +11,8 @@
  * must show the input taking effect, or the test cannot prove anything and fails. A throwaway home
  * per input; no login is spent, since every input fires before or inside the first API call, which
  * goes to a local capture endpoint (the home's `env`, or the parent env, points ANTHROPIC_BASE_URL at
- * it with a placeholder key; the endpoint answers 401 and records the request body).
+ * it with a placeholder key; the endpoint records the request body and answers 401 with
+ * `x-should-retry: false`, so the CLI ends by itself instead of retrying until the time limit).
  *
  * The five inputs the spec names and how each is observed:
  *   - hooks:        a SessionStart hook in settings.json writes a marker file.
@@ -97,10 +98,10 @@ describe.skipIf(!CLAUDE)(`fold-call isolation gate against the installed claude 
   /**
    * Inputs whose check reads only their own marker file, never the shared capture server's
    * counters or bodies. For these, today's launch (the POSITIVE control) may end as soon as the
-   * marker exists: the CLI otherwise retries the refused capture call with backoff until the 30 s
-   * timeout, which proves nothing more. env and claudeMd are judged from the capture server, where a
+   * marker exists: an apiKeyHelper launch is not pointed at the capture server and otherwise runs to
+   * the 30 s timeout, which proves nothing more. env and claudeMd are judged from the capture server, where a
    * request still in transit from a stopped launch could be counted in the next launch, so they
-   * always run their full window. No locked-down launch is ever stopped early.
+   * always run until the CLI ends by itself. No locked-down launch is ever stopped early.
    */
   const MARKER_ONLY_INPUTS: ReadonlySet<HomeSettingsInput> = new Set<HomeSettingsInput>(['hooks', 'apiKeyHelper', 'plugins']);
 
@@ -135,7 +136,7 @@ describe.skipIf(!CLAUDE)(`fold-call isolation gate against the installed claude 
       req.on('data', (c) => { body += c; });
       req.on('end', () => {
         serverHits++; bodies.push(body);
-        res.statusCode = 401; res.end('{"error":{"type":"authentication_error","message":"gate"}}');
+        res.writeHead(401, { 'content-type': 'application/json', 'x-should-retry': 'false' }); res.end('{"error":{"type":"authentication_error","message":"gate"}}');
       });
     });
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
