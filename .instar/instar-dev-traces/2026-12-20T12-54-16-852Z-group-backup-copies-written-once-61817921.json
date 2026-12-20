@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "group-backup-copies-written-once",
+  "sessionId": "82b357d4-e6f6-4749-b290-3a5168baa73f",
+  "timestamp": "2026-12-20T12:54:16.852Z",
+  "artifactPath": "upgrades/side-effects/group-backup-copies-written-once.md",
+  "artifactSha256": "c0e9e19e6725f954c2880f0250a83a9ca8c55a26315642bd98b7f15c254b1a9a",
+  "coveredFiles": [
+    "src/core/BackupManager.ts",
+    "src/core/cloneLargeFile.ts",
+    "tests/unit/BackupManager-staged-sources.test.ts",
+    "tests/unit/cloneLargeFile.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Undone by a revert, with no setting and no stored data change; the contents, manifest and restore of a backup stay the same.",
+  "eli16Path": "upgrades/side-effects/backup-copies-written-once.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-backup-copies-written-once.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
