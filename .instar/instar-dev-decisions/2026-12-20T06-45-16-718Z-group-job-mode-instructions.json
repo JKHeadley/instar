@@ -1,0 +1,207 @@
+{
+  "ts": "2026-12-20T06:45:16.718Z",
+  "slug": "group-job-mode-instructions",
+  "headCommit": "5c0486fc553e71635fb2111c6956dc7e2c166ea0",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "migration / fleet-rollout surface: src/commands/jobMigrate.ts touches migrate*() migration family",
+    "new capability: new route (router.<verb>() added",
+    "new capability: new exported class / subsystem added",
+    "new capability: new config key added"
+  ],
+  "belowFloor": false,
+  "files": 16,
+  "loc": 1350,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/jobMigrate.ts",
+      "src/core/FileClassifier.ts",
+      "src/core/SessionManager.ts",
+      "src/core/WriteDomainRegistry.ts",
+      "src/core/frameworkSessionLaunch.ts",
+      "src/core/types.ts",
+      "src/data/awareness/job-mode-instructions.md",
+      "src/data/feature-ladders.json",
+      "src/scaffold/templates.ts",
+      "src/scheduler/JobScheduler.ts",
+      "src/scheduler/jobModeCheckStore.ts",
+      "src/scheduler/jobModeInstructions.ts",
+      "src/scheduler/jobModeLaunch.ts",
+      "src/scheduler/jobModePositiveControl.ts",
+      "src/server/routes.ts",
+      "src/testing/selfActionRegistry.ts"
+    ],
+    "addedLines": 1343,
+    "deletedLines": 7
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/self-action-convergence.test.ts",
+      "howCaught": "The job-mode-positive-control controller exercises controlRerunDue under sustained errors. The persisted result bounds retries to one three-probe attempt per six hours for the same version and account, including after restart. The convergence test checks the minimum interval between attempts."
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Changes the instructions selected unattended jobs receive, adds two authenticated job routes, and checks that transcript evidence is reliable for the current tool version and account.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-20T06-44-48-995Z-group-job-mode-instructions-694384c7.json",
+      "hash": "121d6fa5fd791bfc40b3452ac1e6944facc03ff0",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-job-mode-instructions.md",
+      "hash": "4e22b8aa694acd1492bd31365a49847f13ce5218",
+      "stagedHash": "4e22b8aa694acd1492bd31365a49847f13ce5218"
+    },
+    "spec": {
+      "path": "docs/specs/job-mode-instructions.md",
+      "hash": "9ce40cdc2980f19f111e29aa096f692f857a2c25",
+      "stagedHash": "9ce40cdc2980f19f111e29aa096f692f857a2c25",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/job-mode-instructions-convergence.md",
+        "stagedHash": "b80a8b86c4351ab50cf766fb175a3420b88f5c76"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 168
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/jobMigrate.ts",
+        "added": 101,
+        "deleted": 0,
+        "baseBlob": "5b5508c48a6f03da0eff5d3d829d26f823309711",
+        "stagedBlob": "8f77a8ec68a82fe6d5bb773ffcb0d7beaca16a86"
+      },
+      {
+        "path": "src/core/FileClassifier.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "b78acb07f3c70f8788d4ef569084888aa174b562",
+        "stagedBlob": "796b6d61d4fb63eb014e3a5ee4ffcdd0b56367b4"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 58,
+        "deleted": 0,
+        "baseBlob": "a3487607b248c4921574ad603d2e5fce9b76004f",
+        "stagedBlob": "3a09af638d0cd5335bebece54e51da7333ee67fc"
+      },
+      {
+        "path": "src/core/WriteDomainRegistry.ts",
+        "added": 9,
+        "deleted": 0,
+        "baseBlob": "447831982972c7292ca685c1a9c59e8869471210",
+        "stagedBlob": "d44da724978c55ea3338cf294b7c16d9de6d1664"
+      },
+      {
+        "path": "src/core/frameworkSessionLaunch.ts",
+        "added": 13,
+        "deleted": 0,
+        "baseBlob": "0d89f5b1fbd21fac0ee010570013d2b727209cab",
+        "stagedBlob": "53aad1e139b5d2c4a6e0eeb41a3ea2b1558cc4ca"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 18,
+        "deleted": 0,
+        "baseBlob": "da9e27e1abf6fdf6b0c4eed966e290d2ea73c1e7",
+        "stagedBlob": "5074d9bcc33546aa74e1dcad114c2b753a3abe12"
+      },
+      {
+        "path": "src/data/awareness/job-mode-instructions.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "4cd311c5a22aa173d38b99e979ac3bcb509f83f3"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "e32f3c872cad31cd9f2cb9df25906d4de3add495",
+        "stagedBlob": "56082c6f2bd6eba96157b792fd040d05887b2413"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 11,
+        "deleted": 4,
+        "baseBlob": "8ad957435b780d36d0c11c758bfebba64874c34a",
+        "stagedBlob": "d5ce901110c304557538b3cd75972792fd4eacf7"
+      },
+      {
+        "path": "src/scheduler/JobScheduler.ts",
+        "added": 223,
+        "deleted": 3,
+        "baseBlob": "864ad5ce70961fe00be67e0d4089aa2fb14b092e",
+        "stagedBlob": "5eab67332697283dad8b7292a6d617319bba4e10"
+      },
+      {
+        "path": "src/scheduler/jobModeCheckStore.ts",
+        "added": 292,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "d40f81d0d22b297d30974b5d65bf92cab739b87a"
+      },
+      {
+        "path": "src/scheduler/jobModeInstructions.ts",
+        "added": 275,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "1c287ef440c90b0c8f7f0f4c24963207d8eb6293"
+      },
+      {
+        "path": "src/scheduler/jobModeLaunch.ts",
+        "added": 32,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "8cd50110f4d9fffdf11cc920a7f1426c0e62eaef"
+      },
+      {
+        "path": "src/scheduler/jobModePositiveControl.ts",
+        "added": 249,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "440ec594157e41071b21daaeb20e4191687e709c"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 24,
+        "deleted": 0,
+        "baseBlob": "d52ea11ed939cdad019a87a3ca8ee9a90b186191",
+        "stagedBlob": "ef09a4c122647e513bac7f52fda2a2d8b89df8ec"
+      },
+      {
+        "path": "src/testing/selfActionRegistry.ts",
+        "added": 31,
+        "deleted": 0,
+        "baseBlob": "d7aa17bcfc92b23864a7373c7d45c5fe62448b3a",
+        "stagedBlob": "92dd352e56b0c350cb502aa57e2bc22e79b56bf7"
+      }
+    ]
+  }
+}

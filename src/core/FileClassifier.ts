@@ -190,6 +190,8 @@ const DEFAULT_GENERATED_PATTERNS = [
   // (its disk, sessions, process slots), written directly outside guardWrite.
   // Classified MACHINE-LOCAL with git-sync-excluded as the file-level arm.
   '.instar/state/job-anomaly-episodes.json',
+  // Job-mode checks describe the local executable and login, including the positive control.
+  '.instar/state/job-mode-checks/',
   '.instar/state/job-triage-state.json',
   // Portable-job approvals, replay ledger, inbox, and import journal are local to
   // one exact agent root. Git-sync must not carry consent or staged bundles.

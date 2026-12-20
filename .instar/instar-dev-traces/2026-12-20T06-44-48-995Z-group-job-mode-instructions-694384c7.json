@@ -1,0 +1,48 @@
+{
+  "version": 2,
+  "slug": "group-job-mode-instructions",
+  "sessionId": "82b357d4-e6f6-4749-b290-3a5168baa73f",
+  "timestamp": "2026-12-20T06:44:48.995Z",
+  "artifactPath": "upgrades/side-effects/group-job-mode-instructions.md",
+  "artifactSha256": "b8798b1fbf2e39b6da28f1a3ff062fe6e199abdfa37d7655204f232a63e6b17a",
+  "specPath": "docs/specs/job-mode-instructions.md",
+  "coveredFiles": [
+    "src/commands/jobMigrate.ts",
+    "src/core/FileClassifier.ts",
+    "src/core/SessionManager.ts",
+    "src/core/WriteDomainRegistry.ts",
+    "src/core/frameworkSessionLaunch.ts",
+    "src/core/types.ts",
+    "src/data/awareness/job-mode-instructions.md",
+    "src/data/feature-ladders.json",
+    "src/scaffold/templates.ts",
+    "src/scheduler/JobScheduler.ts",
+    "src/scheduler/jobModeCheckStore.ts",
+    "src/scheduler/jobModeInstructions.ts",
+    "src/scheduler/jobModeLaunch.ts",
+    "src/scheduler/jobModePositiveControl.ts",
+    "src/server/routes.ts",
+    "src/testing/selfActionRegistry.ts",
+    "tests/e2e/job-mode-instructions-lifecycle.test.ts",
+    "tests/helpers/tmuxDirectArgvFakes.ts",
+    "tests/integration/job-mode-routes.test.ts",
+    "tests/unit/job-mode-instructions.test.ts",
+    "tests/unit/scheduler/job-mode-scheduler.test.ts",
+    "tests/unit/session-manager-job-mode-launch.test.ts",
+    "tests/unit/write-domain-registry.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Changes the instructions selected unattended jobs receive, adds two authenticated job routes, and checks that transcript evidence is reliable for the current tool version and account.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/self-action-convergence.test.ts",
+      "howCaught": "The job-mode-positive-control controller exercises controlRerunDue under sustained errors. The persisted result bounds retries to one three-probe attempt per six hours for the same version and account, including after restart. The convergence test checks the minimum interval between attempts."
+    }
+  }
+}
