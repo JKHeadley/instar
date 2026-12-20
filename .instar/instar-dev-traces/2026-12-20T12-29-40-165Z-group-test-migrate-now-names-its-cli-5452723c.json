@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "group-test-migrate-now-names-its-cli",
+  "sessionId": "82b357d4-e6f6-4749-b290-3a5168baa73f",
+  "timestamp": "2026-12-20T12:29:40.165Z",
+  "artifactPath": "upgrades/side-effects/group-test-migrate-now-names-its-cli.md",
+  "artifactSha256": "433936a9388420c4c76c89aeade8e0048a58b8cb49fb9da7f2100917954c23a9",
+  "coveredFiles": [
+    "tests/e2e/migrate-defers-child-process.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One test writes a stand-in program and names it in its own temporary project; no src file and no expected value changes; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/test-migrate-now-names-its-cli.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-test-migrate-now-names-its-cli.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
