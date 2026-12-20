@@ -1,0 +1,88 @@
+{
+  "ts": "2026-12-20T05:49:48.338Z",
+  "slug": "group-ordinary-peer-silent-taken-back",
+  "headCommit": "a238470ce25f66b43dcc052702bfaf4287a6feb4",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 68,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/peer.ts"
+    ],
+    "addedLines": 67,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The change lets the coordinator retire an accepted remote attempt, cancel it and take the work back under new timing and lease conditions, which changes who may execute a PR; Ladder Operations kept the declared Tier 2, and the converged design is docs/specs/local-verify-ordinary-peer-silent-takeback.md.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-20T05-49-24-017Z-group-ordinary-peer-silent-taken-back-2177864d.json",
+      "hash": "aeb96badf7bf360231ce65289880b0502bc2989f",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-ordinary-peer-silent-taken-back.md",
+      "hash": "a3224685317d0c120fb80b627b896507006588f6",
+      "stagedHash": "a3224685317d0c120fb80b627b896507006588f6"
+    },
+    "spec": {
+      "path": "docs/specs/local-verify-ordinary-peer-silent-takeback.md",
+      "hash": "2f5324bb5763fe400ab87e986c186c74ebadc378",
+      "stagedHash": "2f5324bb5763fe400ab87e986c186c74ebadc378",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/local-verify-ordinary-peer-silent-takeback-convergence.md",
+        "stagedHash": "9054045acadfab28105d3b66e140353e7c5d7877"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 42
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 18
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1081
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 61,
+        "deleted": 1,
+        "baseBlob": "e2501d7f4bbdba5ddd89e6fef59771823c289f9b",
+        "stagedBlob": "c00c796e06aee132e1aac17269195bc7619e79e9"
+      },
+      {
+        "path": "src/localVerify/peer.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "deafb908861962cde77d9da5b3f6db7eaef02df8",
+        "stagedBlob": "269771c7707949eb6db822104eeed53a6ef6e6ed"
+      }
+    ]
+  }
+}

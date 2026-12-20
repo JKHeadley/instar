@@ -1019,3 +1019,220 @@ describe('with queue controls: hold and front on the pause path, and a hold on a
     expect(c2.svc.snapshot().operator?.held.map((x) => x.pr)).toEqual([2]);
   });
 });
+
+// ── an accepted ordinary PR on a peer that went away ───────────────────
+
+describe('ordinary-peer-silent: an accepted PR on a silent peer is taken back only in confirmed travel fallback', () => {
+  const FALLBACK = { enabled: true, preferredPeerMachineId: 'peer1', reserveOrdinaryForPreferredPeer: false };
+  /** Poll once a minute, n times. */
+  const minutes = async (c: { advance: (ms: number) => void; svc: LocalVerifyService }, n: number) => {
+    for (let i = 0; i < n; i++) { c.advance(MIN); await c.svc.tick(); }
+  };
+  const takenBack = (c: { audits: (e?: string) => Array<Record<string, unknown>> }) =>
+    c.audits('peer-attempt-abandoned').filter((r) => r.reason === 'ordinary-peer-silent');
+
+  it('fallback confirmed: kept through 9 minutes of failed polls; taken back at 10: attempts spent and saved, cancelled there, never re-sent', async () => {
+    const { c, req } = await dispatched();
+    c.svc.setRoutineMainDispatch(() => FALLBACK);
+    c.peer.setResult(() => null);
+    await minutes(c, 10);
+    expect(reserved(c)).toBeTruthy();
+    await minutes(c, 1);
+    expect(reserved(c)).toBeUndefined();
+    expect(c.audits('peer-attempt-abandoned').at(-1)).toMatchObject({ pr: 2, attemptId: req.attemptId, reason: 'ordinary-peer-silent' });
+    expect(c.peer.cancels()).toContain(req.attemptId);
+    const saved = c.queueFile().entries.find((e) => e.pr === 2)!;
+    expect(saved.remote).toBeUndefined();
+    expect(saved.remoteAttempts).toBe(PEER_LIMITS.maxAttemptsPerEntry);
+    await minutes(c, 1);
+    await c.runTimers();
+    expect(c.peer.runs()).toHaveLength(1);
+  });
+
+  it('not confirmed: reservation true, the key missing, no policy, policy off, or another preferred peer never retires, breaker open or not', async () => {
+    const settings: unknown[] = [
+      { ...FALLBACK, reserveOrdinaryForPreferredPeer: true },
+      { enabled: true, preferredPeerMachineId: 'peer1' },
+      null,
+      { ...FALLBACK, enabled: false },
+      { ...FALLBACK, preferredPeerMachineId: 'peer9' },
+      { ...FALLBACK, reserveOrdinaryForPreferredPeer: 'false' },
+    ];
+    for (const setting of settings) {
+      const { c } = await dispatched();
+      c.svc.setRoutineMainDispatch(() => setting);
+      c.peer.setResult(() => null);
+      await minutes(c, 20);
+      expect(takenBack(c)).toEqual([]);
+    }
+  });
+
+  it('a peer that keeps answering is kept (no change for a healthy peer)', async () => {
+    const { c } = await dispatched();
+    c.svc.setRoutineMainDispatch(() => FALLBACK);
+    c.peer.setResult(() => ({ state: 'running' }));
+    await minutes(c, 30);
+    expect(reserved(c)).toBeTruthy();
+    expect(takenBack(c)).toEqual([]);
+  });
+
+  it('one answer in the run starts the count again', async () => {
+    const { c } = await dispatched();
+    c.svc.setRoutineMainDispatch(() => FALLBACK);
+    c.peer.setResult(() => null);
+    await minutes(c, 8);
+    c.peer.setResult(() => ({ state: 'running' }));
+    await minutes(c, 1);
+    c.peer.setResult(() => null);
+    await minutes(c, 10);
+    expect(takenBack(c)).toEqual([]);
+    await minutes(c, 1);
+    expect(takenBack(c)).toHaveLength(1);
+  });
+
+  it('two failed polls across a long poll gap are not ten continuous minutes: the gap starts the run again', async () => {
+    const { c } = await dispatched();
+    c.svc.setRoutineMainDispatch(() => FALLBACK);
+    c.peer.setResult(() => null);
+    await minutes(c, 1);
+    c.advance(12 * MIN); // this machine did not poll for 12 minutes
+    await c.svc.tick();
+    expect(takenBack(c)).toEqual([]);
+    await minutes(c, 9);
+    expect(takenBack(c)).toEqual([]);
+    await minutes(c, 1);
+    expect(takenBack(c)).toHaveLength(1);
+  });
+
+  it('the fallback transition: silent under reservation is kept; once the reservation is turned off explicitly it is taken back', async () => {
+    const { c } = await dispatched();
+    let setting: unknown = { ...FALLBACK, reserveOrdinaryForPreferredPeer: true };
+    c.svc.setRoutineMainDispatch(() => setting);
+    c.peer.setResult(() => null);
+    await minutes(c, 15);
+    expect(reserved(c)).toBeTruthy();
+    expect(takenBack(c)).toEqual([]);
+    setting = FALLBACK;
+    await minutes(c, 1);
+    expect(reserved(c)).toBeUndefined();
+    expect(takenBack(c)).toHaveLength(1);
+  });
+
+  it('a lease change during the poll retires nothing: another holder, or the same holder at a new epoch', async () => {
+    for (const next of [{ epoch: 9, holder: 'other' }, { epoch: 8, holder: 'coord' }]) {
+      const { c } = await dispatched();
+      c.svc.setRoutineMainDispatch(() => FALLBACK);
+      c.peer.setResult(() => null);
+      await minutes(c, 10);
+      c.peer.setResult(() => { c.lease.st.epoch = next.epoch; c.lease.st.holder = next.holder; return null; });
+      await minutes(c, 1);
+      expect(takenBack(c)).toEqual([]);
+      expect(c.queueFile().entries.find((e) => e.pr === 2)!.remoteAttempts).not.toBe(PEER_LIMITS.maxAttemptsPerEntry);
+    }
+  });
+
+  it('a late answer after the take-back is never polled or imported', async () => {
+    const { c, req } = await dispatched();
+    c.svc.setRoutineMainDispatch(() => FALLBACK);
+    c.peer.setResult(() => null);
+    await minutes(c, 11);
+    expect(reserved(c)).toBeUndefined();
+    c.peer.setResult(() => ({ state: 'done', record: peerRecord(req) }));
+    const polls = c.peer.calls.filter((k) => k.kind === 'result').length;
+    await minutes(c, 2);
+    expect(c.peer.calls.filter((k) => k.kind === 'result').length).toBe(polls);
+    expect(c.audits('peer-imported')).toEqual([]);
+  });
+
+  it('a failed save keeps the marker and attempts, sends no cancel and runs nothing here; after a restore the attempt is still the peer\'s and its late answer imports', async () => {
+    const { c, req } = await dispatched();
+    c.svc.setRoutineMainDispatch(() => FALLBACK);
+    c.peer.setResult(() => null);
+    await minutes(c, 10);
+    const before = c.queueFile().entries.find((e) => e.pr === 2)!;
+    const blocker = path.join(c.stateDir, 'state', 'local-verify', 'queue.json.tmp');
+    fs.mkdirSync(blocker); // the next queue write fails
+    const spawnedBefore = c.spawned.length;
+    await minutes(c, 1);
+    expect(c.audits('peer-take-back-unsaved')).toHaveLength(1);
+    expect(takenBack(c)).toEqual([]);
+    expect(reserved(c)).toMatchObject({ attemptId: req.attemptId, state: 'accepted' });
+    expect(c.peer.cancels()).toEqual([]);
+    await c.runTimers();
+    expect(c.spawned.length).toBe(spawnedBefore);
+    const disk = c.queueFile().entries.find((e) => e.pr === 2)!;
+    expect(disk.remote).toMatchObject({ attemptId: req.attemptId });
+    expect(disk.remoteAttempts).toBe(before.remoteAttempts);
+    // Reboot with the write still lost: the committed queue holds the unretired attempt.
+    SafeFsExecutor.safeRmSync(blocker, { recursive: true, force: true, operation: 'peerWorksThroughRestart.test.ts' });
+    const r = await restarted(c, { epoch: 7 });
+    r.svc.setRoutineMainDispatch(() => FALLBACK);
+    expect(reserved(r)).toMatchObject({ attemptId: req.attemptId });
+    r.peer.setResult(() => ({ state: 'done', record: peerRecord(req) }));
+    await minutes(r, 1);
+    expect(r.audits('peer-imported').at(-1)).toMatchObject({ pr: 2, attemptId: req.attemptId });
+    expect(takenBack(r)).toEqual([]);
+  });
+
+  it('after a saved take-back and a reboot, a late signed success is never polled or imported, and the PR is never sent to a peer again', async () => {
+    const { c, req } = await dispatched();
+    c.svc.setRoutineMainDispatch(() => FALLBACK);
+    c.peer.setResult(() => null);
+    await minutes(c, 11);
+    expect(takenBack(c)).toHaveLength(1);
+    expect(c.queueFile().entries.find((e) => e.pr === 2)!.remoteAttempts).toBe(PEER_LIMITS.maxAttemptsPerEntry);
+    const r = await restarted(c, { epoch: 7 });
+    r.svc.setRoutineMainDispatch(() => FALLBACK);
+    expect(reserved(r)).toBeUndefined();
+    r.peer.setResult(() => ({ state: 'done', record: peerRecord(req) }));
+    await minutes(r, 2);
+    await r.runTimers();
+    expect(r.peer.calls.filter((k) => k.kind === 'result' && k.arg === req.attemptId)).toEqual([]);
+    expect(r.audits('peer-imported')).toEqual([]);
+    expect(r.peer.runs()).toEqual([]);
+    expect(r.queueFile().entries.find((e) => e.pr === 2)!.remoteAttempts).toBe(PEER_LIMITS.maxAttemptsPerEntry);
+  });
+
+  it('a restart starts the run again: silence before it never counts', async () => {
+    const { c } = await dispatched();
+    c.svc.setRoutineMainDispatch(() => FALLBACK);
+    c.peer.setResult(() => null);
+    await minutes(c, 9);
+    const r = await restarted(c, { epoch: 7 });
+    r.svc.setRoutineMainDispatch(() => FALLBACK);
+    r.peer.setResult(() => null);
+    await minutes(r, 10);
+    expect(takenBack(r)).toEqual([]);
+    await minutes(r, 1);
+    expect(takenBack(r)).toHaveLength(1);
+  });
+
+  it('a finished answer whose open check cannot be read still ends the silence run, so it is never taken back as silent', async () => {
+    const { c, req } = await dispatched();
+    c.svc.setRoutineMainDispatch(() => FALLBACK);
+    c.peer.setResult(() => null);
+    await minutes(c, 9);
+    c.seams.isPrOpen = async () => { throw new Error('github unreadable'); };
+    c.peer.setResult(() => ({ state: 'done', record: peerRecord(req) }));
+    await minutes(c, 1);
+    c.peer.setResult(() => null);
+    await minutes(c, 2);
+    expect(takenBack(c)).toEqual([]);
+    expect(reserved(c)).toMatchObject({ attemptId: req.attemptId });
+  });
+
+  it('a queue that cannot be written never holds the PR past the run bound: the existing rule still ends the attempt', async () => {
+    const { c } = await dispatched();
+    c.svc.setRoutineMainDispatch(() => FALLBACK);
+    c.peer.setResult(() => null);
+    await minutes(c, 10);
+    const blocker = path.join(c.stateDir, 'state', 'local-verify', 'queue.json.tmp');
+    fs.mkdirSync(blocker); // every queue write from here fails
+    await minutes(c, 52); // 62 minutes after dispatch: past the 60-minute run bound (no progress reported)
+    expect(takenBack(c)).toEqual([]);
+    expect(c.audits('peer-take-back-unsaved')).toHaveLength(1); // once per silence run, across every failed retry
+    expect(c.audits('peer-attempt-abandoned').map((r) => r.reason)).toContain('unreachable-past-run-bound');
+    expect(reserved(c)).toBeUndefined();
+    SafeFsExecutor.safeRmSync(blocker, { recursive: true, force: true, operation: 'peerWorksThroughRestart.test.ts' });
+  });
+});

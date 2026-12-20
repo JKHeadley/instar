@@ -1635,6 +1635,8 @@ export class LocalVerifyService {
   private readonly remoteLastOkAt = new Map<string, number>();
   /** attemptId → consecutive polls the peer did not answer (a `main` reservation is given back on silence). */
   private readonly remoteMisses = new Map<string, number>();
+  /** Coordinator: an unbroken run of failed result polls per attempt (in memory, so a restart starts it again). */
+  private readonly remoteSilence = new Map<string, { since: number; lastAt: number; unsavedNoted?: boolean }>();
   /** attemptId → the peer's last answer to a result poll, for `GET /local-verify` only (display; nothing reads it to decide). */
   private readonly remoteLastAnswer = new Map<string, { at: number; state: string; finishedFiles: number | null; lastFinishedAt: number | null; runningLanes: string[] }>();
   /** Starts true so a heartbeat left by an earlier process is removed once, then idle ticks do no file I/O. */
@@ -6342,6 +6344,7 @@ export class LocalVerifyService {
           marker.state = 'accepted';
           if (trial) this.startTrialRenewal(peer, entry, marker, trial, req.leaseEpoch);
           this.remoteLastOkAt.set(marker.attemptId, this.now()); // the accept was a successful round trip
+          this.remoteSilence.delete(marker.attemptId); // silence is counted from the accept, never before it
           this.audit({ event: 'peer-dispatch-accepted', ...binding, pr: entry.pr, peer: peer.machineId, attemptId: marker.attemptId,
             ...(reserved ? { preferredPeerPickedAt: availableAt, pickToAcceptMs: Math.max(0, this.now() - availableAt) } : {}) });
           if (isMain) {
@@ -6357,12 +6360,14 @@ export class LocalVerifyService {
           // Backpressure, not a failure: the attempt does not count and the breaker is untouched.
           entry.remote = undefined;
           this.remoteLastAnswer.delete(marker.attemptId); // a poll may have answered while run() was pending
+          this.remoteSilence.delete(marker.attemptId);
           entry.remoteAttempts = Math.max(0, (entry.remoteAttempts ?? 1) - 1);
           h.statusAt = 0;
           this.audit({ event: 'peer-dispatch-busy', pr: entry.pr, peer: peer.machineId });
         } else {
           entry.remote = undefined;
           this.remoteLastAnswer.delete(marker.attemptId);
+          this.remoteSilence.delete(marker.attemptId);
           this.audit({ event: 'peer-dispatch-refused', pr: entry.pr, peer: peer.machineId, attemptId: marker.attemptId, reason: ans.reason });
           // The peer could not confirm `main` contains this head (its own read of main, a clone
           // that lacks the commit): the attempt is spent, but that says nothing about its health.
@@ -6471,6 +6476,7 @@ export class LocalVerifyService {
     this.remotePolledAt.delete(m.attemptId);
     this.remoteLastOkAt.delete(m.attemptId);
     this.remoteMisses.delete(m.attemptId);
+    this.remoteSilence.delete(m.attemptId);
     this.remoteLastAnswer.delete(m.attemptId);
     this.endPeerHold(m.attemptId, 'abandoned');
     // docs/specs/local-verify-peer-works-through-restart.md C.4: a restart that changed the verifier gives
@@ -6940,7 +6946,12 @@ export class LocalVerifyService {
           }
           if (this.retiringStack(entry)) { this.pendingPeerCheck.add(m); return; }
           if (m.endpointDigest !== undefined && !this.samePeer(m, peer)) return;
-          if (res && res.state !== 'unknown') this.remoteLastOkAt.set(m.attemptId, this.now());
+          if (res && res.state !== 'unknown') {
+            this.remoteLastOkAt.set(m.attemptId, this.now());
+            // Any real answer ends the silence run here, before the completion and waiting paths that
+            // return early, so a finished result is never taken back as silent.
+            this.remoteSilence.delete(m.attemptId);
+          }
           if (res) this.noteRemoteAnswer(m.attemptId, res);
           if (!this.queue.includes(entry)) {
             this.abandonRemote(entry, 'entry-no-longer-queued', { failure: false, cancel: true });
@@ -6981,10 +6992,47 @@ export class LocalVerifyService {
           // Two unanswered polls in a row, so one miss after this machine itself was paused never ends a healthy run.
           const misses = res === null || res.state === 'unknown' ? (this.remoteMisses.get(m.attemptId) ?? 0) + 1 : 0;
           if (misses > 0) this.remoteMisses.set(m.attemptId, misses); else this.remoteMisses.delete(m.attemptId);
+          // An unbroken run of failed polls: a gap longer than two poll intervals starts the run again,
+          // so a coordinator that stopped polling never counts its own gap as the peer's silence.
+          const run = this.remoteSilence.get(m.attemptId);
+          if (misses === 0) this.remoteSilence.delete(m.attemptId);
+          else this.remoteSilence.set(m.attemptId, run && now - run.lastAt <= 2 * PEER_LIMITS.pollMs ? { ...run, lastAt: now } : { since: now, lastAt: now });
           if (entry.kind === 'main' && misses >= 2
             && this.now() - Math.max(this.remoteLastOkAt.get(m.attemptId) ?? m.sentAt, this.queueRestoredAt) > PEER_LIMITS.mainSilentMs) {
             this.abandonRemote(entry, 'main-peer-silent', { failure: true, cancel: true });
             return;
+          }
+          // An accepted ordinary PR, in confirmed travel fallback (the routine dispatch policy is on, names
+          // this peer as preferred, and sets reserveOrdinaryForPreferredPeer to false explicitly; a missing
+          // value is not confirmation), whose peer has failed every result poll for ordinarySilentMs is taken
+          // back: remote attempts spent (it never goes to another peer), cancelled there, run here. The
+          // lease must still be held at the epoch read before the poll, by this machine.
+          const silence = this.remoteSilence.get(m.attemptId);
+          if (!entry.kind && !entry.stack && !m.dispatched.stackPin && !m.trialReceiptExpected && entry.baseRefName === 'main'
+            && m.state === 'accepted' && !this.restoring && silence && silence.lastAt - silence.since >= PEER_LIMITS.ordinarySilentMs
+            && this.ordinaryTravelFallback(m.machineId)) {
+            const leaseNow = this.leaseState();
+            if (!leaseNow.holds || leaseNow.epoch !== lease.epoch
+              || !markerCurrent(m, leaseNow, this.peerWorksThroughRestartOn() && carrierScale(m) === 1)) return;
+            // Durable first: the retirement is saved before the hold ends or the cancel is sent. If the
+            // save fails, the marker and attempts stay as they were (local dispatch stays blocked), so a
+            // reboot restores an attempt that was never retired, never one that was retired twice over.
+            const attemptsBefore = entry.remoteAttempts;
+            entry.remote = undefined;
+            entry.remoteAttempts = PEER_LIMITS.maxAttemptsPerEntry;
+            const saved = this.persistQueue();
+            entry.remote = m;
+            if (saved) {
+              this.abandonRemote(entry, 'ordinary-peer-silent', { failure: false, cancel: true });
+              return;
+            }
+            // Not saved: the attempt stays the peer's and the existing rules below still apply, so a
+            // queue that cannot be written never holds the PR past the run bound.
+            entry.remoteAttempts = attemptsBefore;
+            if (!silence.unsavedNoted) { // once per silence run; persistQueue already audits each failed write
+              silence.unsavedNoted = true;
+              this.audit({ event: 'peer-take-back-unsaved', pr: entry.pr, peer: m.machineId, attemptId: m.attemptId });
+            }
           }
           if (res === null) {
             // CMT-2085 D1: a scaled attempt is never restart-through eligible; its scaled run bound is its single deadline.
@@ -7083,6 +7131,7 @@ export class LocalVerifyService {
           this.remotePolledAt.delete(m.attemptId);
           this.remoteLastOkAt.delete(m.attemptId);
           this.remoteMisses.delete(m.attemptId);
+          this.remoteSilence.delete(m.attemptId);
           this.remoteLastAnswer.delete(m.attemptId);
           this.endPeerHold(m.attemptId, 'imported');
           const i = this.queue.indexOf(entry);
@@ -8310,6 +8359,17 @@ export class LocalVerifyService {
     return d.kind === 'start'
       ? this.applyRoutineMainDispatch(admissible[d.index], admissible, fairShare, now, allowRoutineGrace)
       : null;
+  }
+
+  // Confirmed travel fallback for one peer: the policy is on, prefers this peer, and turns the ordinary
+  // reservation off explicitly. Absent, unreadable or any other value is not confirmation.
+  private ordinaryTravelFallback(machineId: string): boolean {
+    try {
+      const raw = this.routineMainDispatchSetting?.();
+      const policy = parseRoutineMainDispatchPolicy(raw);
+      return !!policy && policy.preferredPeerMachineId === machineId
+        && (raw as { reserveOrdinaryForPreferredPeer?: unknown }).reserveOrdinaryForPreferredPeer === false;
+    } catch { return false; } // @silent-fallback-ok: an unreadable setting confirms nothing, so nothing is retired
   }
 
   private readRoutineMainDispatch(): ReturnType<typeof parseRoutineMainDispatchPolicy> {
