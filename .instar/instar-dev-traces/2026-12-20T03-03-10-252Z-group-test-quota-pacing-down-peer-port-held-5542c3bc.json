@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "group-test-quota-pacing-down-peer-port-held",
+  "sessionId": "82b357d4-e6f6-4749-b290-3a5168baa73f",
+  "timestamp": "2026-12-20T03:03:10.252Z",
+  "artifactPath": "upgrades/side-effects/group-test-quota-pacing-down-peer-port-held.md",
+  "artifactSha256": "b65723396e8143e0fc036dc02ac25819f87ed4f268fc5e507f0279d56a6fb66c",
+  "coveredFiles": [
+    "tests/integration/quota-pacing-routes.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One test file and its records. No src file.",
+  "eli16Path": "upgrades/side-effects/test-quota-pacing-down-peer-port-held.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/test-quota-pacing-down-peer-port-held.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
