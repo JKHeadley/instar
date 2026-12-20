@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "group-outbox-read-again-on-change",
+  "sessionId": "82b357d4-e6f6-4749-b290-3a5168baa73f",
+  "timestamp": "2026-12-20T16:03:55.818Z",
+  "artifactPath": "upgrades/side-effects/group-outbox-read-again-on-change.md",
+  "artifactSha256": "11f459866a52b367d930ac1464b1bf1317893ad22ab7d6b87a02b07520687475",
+  "coveredFiles": [
+    "dashboard/console/chat-outbox.js",
+    "tests/integration/console-chat-outbox-browser.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One read function in one dashboard file; no write, claim or delete check and no stored format changes; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/outbox-read-again-on-change.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-outbox-read-again-on-change.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "11471336c73c6e34bbf510720606be4404c9b9634df7dadc5f19b1a9290adeac",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-20T16:03:56.013Z"
+  }
+}
