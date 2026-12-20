@@ -75,7 +75,7 @@ function setup(opts: { views: Record<number, PrView>; stateDir?: string; holdEna
     killGroup: () => {},
     readProcessArgs: async () => null,
     foreignSuiteHolders: () => [],
-    isAncestor: async () => false,
+    isAncestor: async (a,d) => a === sha('9') && d === sha('b'),
     signal: (key, detail) => { signals.push({ key, detail }); },
     clearSignal: (key, resolution) => { cleared.push({ key, resolution }); },
     now: () => t,
@@ -279,4 +279,95 @@ describe('a green whose hand-off was refused for its status is offered again whe
     await expect(s2.svc.boot()).resolves.toBeUndefined();
     expect(s2.auditLines().filter((l) => l.event === 'merge-handoff-stranded-restored').map((l) => [l.restored, l.dropped])).toEqual([[1, 5]]);
   });
+});
+
+describe('a green the merger was not ready for is offered again after 45 s, 4 min and 6 min, without holding dispatch', () => {
+  it('warm-up: re-offered once after 45 s, then merged', async () => {
+    const s = setup({ views: { 1: view(sha('a')) } });
+    const answers = [{ acted: false, reason: 'warm-up' }, { acted: true, reason: 'merged' }];
+    const calls: number[] = [];
+    s.svc.setMergeHandoff(async (rec) => { calls.push(rec.pr); return answers.shift()!; });
+    expect((await s.svc.request(1)).ok).toBe(true);
+    await s.finish(0, ok(record({ pr: 1, headSha: sha('a') })));
+    expect(calls).toEqual([1]);
+    expect(s.auditLines().filter((l) => l.event === 'merge-handoff-retry-scheduled').map((l) => [l.reason, l.delayMs, l.attempt, l.maxAttempts]))
+      .toEqual([['warm-up', 45_000, 1, 3]]);
+    await s.fireTimer(45_000);
+    expect(calls).toEqual([1, 1]);
+    expect(s.auditLines().filter((l) => l.event === 'merge-handoff-result').map((l) => l.outcome)).toEqual(['warm-up', 'merged']);
+    await expect(s.fireTimer(45_000)).rejects.toThrow('no timer scheduled');
+  });
+
+  it.each(['warm-up', 'skipped:busy-in-act', 'handoff-not-eligible:hold-release-debounce', 'handoff-not-eligible:held'])(
+    '%s every time: three re-offers from the per-head budget, then left to the watcher', async (reason) => {
+      const s = setup({ views: { 1: view(sha('a')) } });
+      const calls: number[] = [];
+      s.svc.setMergeHandoff(async (rec) => { calls.push(rec.pr); return { acted: false, reason }; });
+      expect((await s.svc.request(1)).ok).toBe(true);
+      await s.finish(0, ok(record({ pr: 1, headSha: sha('a') })));
+      for (const ms of [45_000, 240_000, 360_000]) await s.fireTimer(ms);
+      expect(calls).toEqual([1, 1, 1, 1]);
+      expect(s.auditLines().filter((l) => l.event === 'merge-handoff-retry-scheduled').map((l) => [l.attempt, l.delayMs]))
+        .toEqual([[1, 45_000], [2, 240_000], [3, 360_000]]);
+      const exhausted = s.auditLines().filter((l) => l.event === 'merge-handoff-retry-exhausted');
+      expect(exhausted.map((l) => [l.reason, l.attempts, l.outcome])).toEqual([[reason, 3, 'left-for-watcher']]);
+      for (const ms of [45_000, 240_000, 360_000]) await expect(s.fireTimer(ms)).rejects.toThrow('no timer scheduled');
+      expect(calls).toHaveLength(4);
+    });
+
+  it('a hold still in force when re-offered is refused again, and the green merges once it is released', async () => {
+    const s = setup({ views: { 1: view(sha('a')) } });
+    const answers = [
+      { acted: false, reason: 'handoff-not-eligible:held' },
+      { acted: false, reason: 'handoff-not-eligible:held' },
+      { acted: false, reason: 'handoff-not-eligible:hold-release-debounce' },
+      { acted: true, reason: 'merged' },
+    ];
+    const calls: number[] = [];
+    s.svc.setMergeHandoff(async (rec) => { calls.push(rec.pr); return answers.shift()!; });
+    expect((await s.svc.request(1)).ok).toBe(true);
+    await s.finish(0, ok(record({ pr: 1, headSha: sha('a') })));
+    for (const ms of [45_000, 240_000, 360_000]) await s.fireTimer(ms);
+    expect(calls).toEqual([1, 1, 1, 1]);
+    expect(s.auditLines().filter((l) => l.event === 'merge-handoff-result').map((l) => l.outcome))
+      .toEqual(['handoff-not-eligible:held', 'handoff-not-eligible:held', 'handoff-not-eligible:hold-release-debounce', 'merged']);
+    expect(s.auditLines().filter((l) => l.event === 'merge-handoff-retry-exhausted')).toHaveLength(0);
+  });
+
+  it('an unmeasurable verify record stays a refusal: no re-offer', async () => {
+    const s = setup({ views: { 1: view(sha('a')) } });
+    const calls: number[] = [];
+    s.svc.setMergeHandoff(async (rec) => { calls.push(rec.pr); return { acted: false, reason: 'refused:verify-record-unmeasurable' }; });
+    expect((await s.svc.request(1)).ok).toBe(true);
+    await s.finish(0, ok(record({ pr: 1, headSha: sha('a') })));
+    expect(s.auditLines().filter((l) => l.event === 'merge-handoff-retry-scheduled')).toHaveLength(0);
+    await expect(s.fireTimer(45_000)).rejects.toThrow('no timer scheduled');
+    expect(calls).toEqual([1]);
+  });
+
+  it('dispatch is not held: the next queued PR starts while the re-offer waits', async () => {
+    const s = setup({ views: { 1: view(sha('a')), 2: view(sha('c')) } });
+    s.svc.setMergeHandoff(async () => ({ acted: false, reason: 'handoff-not-eligible:hold-release-debounce' }));
+    expect((await s.svc.request(1)).ok).toBe(true);
+    expect((await s.svc.request(2)).ok).toBe(true);
+    await s.finish(0, ok(record({ pr: 1, headSha: sha('a') })));
+    expect(s.auditLines().filter((l) => l.event === 'merge-handoff-retry-scheduled').map((l) => l.pr)).toEqual([1]);
+    expect(s.spawned).toHaveLength(2);
+    expect(s.inputOf(1)).toMatchObject({ pr: 2, headSha: sha('c') });
+  });
+});
+it('ops waits through red then reoffers',async()=>{
+ const s=setup({views:{1:view(sha('a'))}});let n=0;
+ s.svc.setMergeHandoff(async()=>++n===1?{acted:false,reason:'warm-up'}:{acted:true,reason:'merged'});
+ await s.svc.request(1);await s.finish(0,ok(record({pr:1,headSha:sha('a')})));
+ await s.goRed(sha('9'),true);await s.fireTimer(45000);expect(n).toBe(1);
+ expect(s.auditLines().some(l=>l.event==='merge-handoff-retry-waiting-main-green')).toBe(true);
+ await mainGoesGreen(s,sha('b'));expect(n).toBe(2);
+});
+it('ops exhaustion survives green recovery',async()=>{
+ const s=setup({views:{1:view(sha('a'))}});let n=0;
+ s.svc.setMergeHandoff(async()=>{n++;return {acted:false,reason:'warm-up'}});
+ await s.svc.request(1);await s.finish(0,ok(record({pr:1,headSha:sha('a')})));
+ for(const ms of [45000,240000,360000])await s.fireTimer(ms);
+ await mainGoesGreen(s,sha('b'));expect(n).toBe(4);
 });

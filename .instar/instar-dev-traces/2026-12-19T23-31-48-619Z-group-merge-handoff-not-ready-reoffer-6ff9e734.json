@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "group-merge-handoff-not-ready-reoffer",
+  "sessionId": "7112c347-4922-461f-aa0c-38634a41441f",
+  "timestamp": "2026-12-19T23:31:48.619Z",
+  "artifactPath": "upgrades/side-effects/group-merge-handoff-not-ready-reoffer.md",
+  "artifactSha256": "3f1b67f42dd05b614dbecb1d1c4d1f28451ecf2e8636c5c62e8e44c4e32e83a2",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/handoffReadRetry.ts",
+    "tests/unit/localVerify/handoffReadRetry.test.ts",
+    "tests/unit/localVerify/strandedGreenReoffer.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Retry timing only. Merge authority, the merger's gates and the checks are unchanged.",
+  "eli16Path": "upgrades/side-effects/merge-handoff-not-ready-reoffer.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/merge-handoff-not-ready-reoffer.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

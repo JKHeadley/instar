@@ -76,6 +76,50 @@ export function isRetryableHandoffReadFailure(outcome: string): boolean {
   return RETRYABLE_HANDOFF_READ_REASONS.has(outcome);
 }
 
+/**
+ * Hand-off outcomes where the merger was NOT READY to judge the green at all; the merge was not
+ * refused on its merits and no merge call was sent:
+ * - `warm-up`: the merger had not finished its first gather after a start.
+ * - `skipped:busy-in-act`: the merger was already acting on another PR.
+ * - `handoff-not-eligible:hold-release-debounce`: a hold had just cleared and the merger's
+ *   release debounce (two clear gathers and its tick interval since the hold was first seen) had
+ *   not yet passed.
+ * - `handoff-not-eligible:held`: a hold was in force when the green was handed off. Holds are
+ *   often released within seconds of a pass (19 Dec, #4807). The re-offer goes back to the merger,
+ *   which reads the live hold again, so a hold still in force is simply refused again.
+ * Without a re-offer such a green waits for the merger's own 10-minute tick, while the next
+ * verify starts on a main that the green's later landing then moves (19 Dec: four such results).
+ * The service re-offers the same PR/head after the delays in `MERGER_NOT_READY_REOFFER_MS`, from
+ * the same per-head budget (`budgetPerHead`) as the read retries, and never holds dispatch meanwhile.
+ * Every re-offer goes back through the normal hand-off and the merger's every gate, so a
+ * debounce that has not passed simply answers the same again. `refused:verify-record-unmeasurable`
+ * is a definite refusal and is NOT in this set.
+ */
+export const MERGER_NOT_READY_OUTCOMES: ReadonlySet<string> = new Set([
+  'warm-up',
+  'skipped:busy-in-act',
+  'handoff-not-eligible:hold-release-debounce',
+  'handoff-not-eligible:held',
+]);
+
+/**
+ * Back-off before each re-offer of a green the merger was not ready for, by the number of re-offers
+ * this PR/head has already spent: 45 s, then 4 minutes, then 6 minutes. The first catches a
+ * warm-up or a busy merger. The last lands 10 min 45 s after the first answer, just past the
+ * merger's hold-release debounce (600 s since it first saw the hold), so a hold released seconds
+ * after a pass is merged then instead of at the merger's next 10-minute tick.
+ */
+export const MERGER_NOT_READY_REOFFER_MS: readonly number[] = Object.freeze([45_000, 240_000, 360_000]);
+
+/** The back-off for the next re-offer, given how many re-offers this PR/head has already spent. */
+export function mergerNotReadyReofferDelay(spent: number): number {
+  return MERGER_NOT_READY_REOFFER_MS[Math.min(Math.max(spent, 0), MERGER_NOT_READY_REOFFER_MS.length - 1)];
+}
+
+export function isMergerNotReady(outcome: string): boolean {
+  return MERGER_NOT_READY_OUTCOMES.has(outcome);
+}
+
 export interface PendingHandoffReadRetry<R> {
   key: string;
   pr: number;

@@ -109,7 +109,7 @@ import { MainRedNotice, type LineNotice } from './mainRedNotice.js';
 import { FirstPartGroups } from './firstPartTrial.js';
 import { FirstPartReport, observation, redMainEpisode, type FirstPartEvidence, type ObservationDetail } from './firstPartReport.js';
 import { PLANNED_GAP_DEFERRED_EVENT, type AdmissionDecision, type AdmissionQuery } from './PlannedGapStore.js';
-import { HANDOFF_READ_RETRY, HandoffReadRetryStore, LEFT_FOR_WATCHER, isRetryableHandoffReadFailure, type PendingHandoffReadRetry } from './handoffReadRetry.js';
+import { HANDOFF_READ_RETRY, HandoffReadRetryStore, LEFT_FOR_WATCHER, isMergerNotReady, mergerNotReadyReofferDelay, isRetryableHandoffReadFailure, type PendingHandoffReadRetry } from './handoffReadRetry.js';
 
 /** A verify peer's fit for a full verify (resource-aware placement §4). */
 export interface PeerFit {
@@ -9987,26 +9987,19 @@ export class LocalVerifyService {
         // The 30 s timer is only ever the FIRST re-offer; any later one waits for a successful
         // status reconciliation (the general branch below), which proves GitHub reads work again.
         && this.handoffRetriesSpent(`${record.pr}:${record.headSha}`) === 0) {
-        const retryKey = `${record.pr}:${record.headSha}`;
-        {
-          const attempt = this.spendHandoffRetry(retryKey);
-          this.strandedGreens.set(record.pr, record);
-          this.audit({ event: 'merge-handoff-retry-scheduled', pr: record.pr, headSha: record.headSha, reason: 'contexts-unverifiable', delayMs: 30_000, attempt, maxAttempts: HANDOFF_READ_RETRY.budgetPerHead });
-          setTimer(() => {
-            if (this.strandedGreens.get(record.pr) !== record) return;
-            this.transientHandoffReady.add(retryKey);
-            if (!this.health.isHealthy()) {
-              this.audit({ event: 'merge-handoff-retry-waiting-main-green', pr: record.pr, headSha: record.headSha, reason: 'contexts-unverifiable' });
-              return;
-            }
-            this.strandedGreens.delete(record.pr);
-            this.transientHandoffReady.delete(retryKey);
-            this.strandedRetry.push(record);
-            this.audit({ event: 'merge-handoff-retry-ready', pr: record.pr, headSha: record.headSha, reason: 'contexts-unverifiable' });
-            this.reofferStranded();
-          }, 30_000);
-        }
+        this.scheduleTimedReoffer(record, 'contexts-unverifiable', 30_000, setTimer);
+      } else if (!acted && isMergerNotReady(outcome)
+        && this.handoffRetriesSpent(`${record.pr}:${record.headSha}`) < HANDOFF_READ_RETRY.budgetPerHead) {
+        // The merger was not ready to judge this green (warm-up, busy, a hold or its release
+        // debounce): offer the same PR/head again after a back-off instead of leaving it to the
+        // merger's 10-minute tick. Dispatch is not held; each re-offer passes the merger's every
+        // gate again, including the live hold.
+        this.scheduleTimedReoffer(record, outcome, mergerNotReadyReofferDelay(this.handoffRetriesSpent(`${record.pr}:${record.headSha}`)), setTimer);
       } else {
+        if (!acted && isMergerNotReady(outcome)) {
+          this.audit({ event: 'merge-handoff-retry-exhausted', pr: record.pr, headSha: record.headSha, reason: outcome,
+            attempts: this.handoffRetriesSpent(`${record.pr}:${record.headSha}`), ...LEFT_FOR_WATCHER });
+        }
         this.strandedGreens.delete(record.pr);
         if (this.strandedStatusKeys.delete(`${record.pr}:${record.headSha}`)) this.writeStrandedKeys();
         this.transientHandoffReady.delete(`${record.pr}:${record.headSha}`);
@@ -10194,6 +10187,32 @@ export class LocalVerifyService {
   }
 
   /** Re-offer the next stranded green (one hold at a time), only while main is healthy and it is still its PR's latest record. */
+  /**
+   * Keep a green whose hand-off ended without a merge or a definite refusal, and offer it again
+   * after `delayMs`, spending one slot of its per-head budget now. When the timer fires the green
+   * is re-offered only if it is still the kept one and main is healthy; otherwise it waits for a
+   * green main as a stranded green does. The re-offer runs the normal hand-off (reofferStranded).
+   */
+  private scheduleTimedReoffer(record: LocalVerifyRecord, reason: string, delayMs: number, setTimer: (f: () => void, ms: number) => void): void {
+    const retryKey = `${record.pr}:${record.headSha}`;
+    const attempt = this.spendHandoffRetry(retryKey);
+    this.strandedGreens.set(record.pr, record);
+    this.audit({ event: 'merge-handoff-retry-scheduled', pr: record.pr, headSha: record.headSha, reason, delayMs, attempt, maxAttempts: HANDOFF_READ_RETRY.budgetPerHead });
+    setTimer(() => {
+      if (this.strandedGreens.get(record.pr) !== record) return;
+      this.transientHandoffReady.add(retryKey);
+      if (!this.health.isHealthy()) {
+        this.audit({ event: 'merge-handoff-retry-waiting-main-green', pr: record.pr, headSha: record.headSha, reason });
+        return;
+      }
+      this.strandedGreens.delete(record.pr);
+      this.transientHandoffReady.delete(retryKey);
+      this.strandedRetry.push(record);
+      this.audit({ event: 'merge-handoff-retry-ready', pr: record.pr, headSha: record.headSha, reason });
+      this.reofferStranded();
+    }, delayMs);
+  }
+
   private reofferStranded(): void {
     while (this.strandedRetry.length > 0 && this.mergeHold === null && this.health.isHealthy()) {
       const rec = this.strandedRetry.shift()!;
