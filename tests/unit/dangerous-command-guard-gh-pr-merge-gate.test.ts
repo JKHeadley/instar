@@ -23,6 +23,7 @@ import { spawnSync } from 'node:child_process';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { guardWithoutLookupBudget } from '../helpers/guardWithoutLookupBudget.js';
+import { waitDeadlineMs } from '../helpers/loadScale.js';
 
 const REPO_ROOT = path.resolve(__dirname, '../..');
 
@@ -78,7 +79,7 @@ beforeEach(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-pr-merge-gate-'));
   guardPath = path.join(tmpDir, 'guard.sh');
   // These cases check decisions, not speed, so they run a copy of the rendered guard with its 4-second lookup
-  // budget out of play. runGuard's own 5-second limit still ends a guard that hangs.
+  // budget out of play. runGuard's own limit still ends a guard that hangs.
   fs.writeFileSync(guardPath, guardWithoutLookupBudget(renderMigratorGuard()), { mode: 0o755 });
   mockGhDir = path.join(tmpDir, 'bin');
   fs.mkdirSync(mockGhDir);
@@ -114,17 +115,20 @@ function installMockGh({ checks, prNum }: { checks: Array<{ name: string; state:
   fs.writeFileSync(path.join(mockGhDir, 'gh'), ghScript, { mode: 0o755 });
 }
 
+/** One case runs the guard four times, so a case may last longer than four stretched guard limits. */
+const CASE_MS = 90_000;
+
 function runGuard(command: string): { stdout: string; stderr: string; code: number | null } {
   const env = {
     ...process.env,
     PATH: `${mockGhDir}:${process.env.PATH}`,
     CLAUDE_PROJECT_DIR: tmpDir,
   };
-  const res = spawnSync('bash', [guardPath, command], { env, encoding: 'utf-8', timeout: 5000 });
+  const res = spawnSync('bash', [guardPath, command], { env, encoding: 'utf-8', timeout: waitDeadlineMs(5_000, CASE_MS) });
   return { stdout: res.stdout ?? '', stderr: res.stderr ?? '', code: res.status };
 }
 
-describe('dangerous-command-guard.sh: gh pr merge runtime behavior', () => {
+describe('dangerous-command-guard.sh: gh pr merge runtime behavior', { timeout: CASE_MS }, () => {
   it('BLOCKS when a check is in FAILURE state', () => {
     installMockGh({
       checks: [{ name: 'Unit Tests (node 20, shard 1/4)', state: 'FAILURE' }, { name: 'verify', state: 'SUCCESS' }],

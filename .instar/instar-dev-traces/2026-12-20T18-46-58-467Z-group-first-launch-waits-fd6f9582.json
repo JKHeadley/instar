@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "slug": "group-first-launch-waits",
+  "sessionId": "82b357d4-e6f6-4749-b290-3a5168baa73f",
+  "timestamp": "2026-12-20T18:46:58.467Z",
+  "artifactPath": "upgrades/side-effects/group-first-launch-waits.md",
+  "artifactSha256": "63df7b1e42e2f391c1b90af079b6d1b592f8cfccd03098a44ebe5f0b2b5dc391",
+  "coveredFiles": [
+    "tests/e2e/adapter-suite-lifecycle.test.ts",
+    "tests/unit/cloudflare-bin-path.test.ts",
+    "tests/unit/dangerous-command-guard-gh-pr-merge-gate.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Longer waits and one extra launch in three test files; no assertion or product code changes; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/first-launch-waits.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-first-launch-waits.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e7a989550c630ea3ffe5aec8f8383923a9722f1569f09193f84ddbfb12ee135a",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-20T18:46:58.715Z"
+  }
+}
