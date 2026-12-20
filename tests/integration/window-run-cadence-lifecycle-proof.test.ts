@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { EchoWindowLedgerStore, type EvidenceAuthority, type LedgerDocument, type Obligation } from '../../src/core/WindowLifecycleObligationLedger.js';
 import type { InstarConfig } from '../../src/core/types.js';
 import { AgentServer } from '../../src/server/AgentServer.js';
@@ -33,6 +33,9 @@ describe('W32 cadence receipts feed lifecycle close proofs', () => {
   let cadenceDryRun = true;
   const history: any[] = [];
   let reportRow: any;
+  let observer: any;
+  const commitments: any[] = [];
+  const observerDriverFile = () => path.join(project.stateDir, 'autonomous', `active-${observer.topicId}.json`);
   let reportBody = '';
 
   beforeAll(async () => {
@@ -60,7 +63,7 @@ describe('W32 cadence receipts feed lifecycle close proofs', () => {
     const reportText = `${reportBody}\nW32 cadence producer signature: ${reportSignature}`;
     reportRow = { messageId: 9001, topicId: 36966, text: reportText, fromUser: false, timestamp: NOW, sessionName: 'echo-observer', provenance: 'automation', authorship: 'agent-outbound', forwarded: false };
     const observerRow = { messageId: 9002, topicId: 43003, text: JSON.stringify({ obligationId: 'w32.close.independent-loss-verification', verdict: 'pass', sourceHashes: [sourceHash], visibleTopicId: 43003, independentlyVerified: true }), fromUser: false, timestamp: NOW, sessionName: 'observer-2-session', provenance: 'agent', authorship: 'agent-outbound', forwarded: false };
-    history.push(reportRow, observerRow);
+    history.push(reportRow, observerRow); observer = observerRow;
     fs.writeFileSync(path.join(project.stateDir, 'telegram-messages.jsonl'), `${JSON.stringify(reportRow)}\n${JSON.stringify(observerRow)}\n`);
     const independent = duty('w32.close.independent-loss-verification', 'satisfied', 'live-requeried-message');
     independent.responsibleRole = 'observer-2'; independent.executorBinding.owner = 'session:observer-2-session';
@@ -100,8 +103,9 @@ describe('W32 cadence receipts feed lifecycle close proofs', () => {
     };
     const sessions = createMockSessionManager();
     sessions._sessions.push({ id: 'observer-2', name: 'observer-2', status: 'running', tmuxSession: 'observer-2-session', startedAt: new Date(BASE).toISOString(), claudeSessionId: 'observer-2-epoch' } as never);
+    commitments.push({ id: 'executor:w32.close.independent-loss-verification', externalKey: 'w32.close.independent-loss-verification', beaconEnabled: true, createdAt: new Date(BASE).toISOString(), boundBy: 'session:observer-2-session', sessionEpoch: 'observer-2-epoch', status: 'pending', topicId: observer.topicId, lastHeartbeatAt: NOW, nextUpdateDueAt: NOW });
     server = new AgentServer({ config, sessionManager: sessions as never, state: project.state,
-      commitmentTracker: { getAll: () => [{ id: 'executor:w32.close.independent-loss-verification', externalKey: 'w32.close.independent-loss-verification', beaconEnabled: true, createdAt: new Date(BASE).toISOString(), boundBy: 'session:observer-2-session', sessionEpoch: 'observer-2-epoch', status: 'pending', topicId: 43003, lastHeartbeatAt: NOW, nextUpdateDueAt: NOW }], getActive: () => [] } as never,
+      commitmentTracker: { getAll: () => commitments, getActive: () => [] } as never,
       telegram: { getTopicHistory: (topicId: number) => history.filter(item => item.topicId === topicId), getStatus: () => ({ started: true, fatalReason: null, lastError: null, consecutivePollErrors: 0 }), sendToTopic: async () => ({ messageId: 9999 }) } as never,
       windowLifecycleNow: () => NOW,
       windowRunLivenessAuthority: { status: () => ({ enabled: true, dryRun: livenessDryRun, config: {}, state: liveness, states: [liveness] }), tick: async () => liveness } as never,
@@ -144,5 +148,79 @@ describe('W32 cadence receipts feed lifecycle close proofs', () => {
     ledger = (await auth(request(server.getApp()).get('/window-lifecycle')).expect(200)).body.ledger;
     expect(ledger.obligations.find((item: any) => item.id === `cadence.report.3h@${REPORT_DUTY_DUE}`).status).toBe('satisfied');
     expect(ledger.obligations.find((item: any) => item.id === 'w32.close.all-reports-delivered').status).toBe('satisfied');
+  });
+
+  it('one tick reads each state file as often with ten more duties as without them', async () => {
+    const store = new EchoWindowLedgerStore(project.stateDir);
+    const tick = () => request(server.getApp()).post('/window-lifecycle/tick').set('Authorization', `Bearer ${token}`).set('X-Instar-AgentId', 'echo').send({ agentId: 'echo', scope: 'echo-window-lifecycle' });
+    const files = ['ledger.json', 'telegram-messages.jsonl', path.basename(observerDriverFile())];
+    /** The tick ran to its end and every copy kept all its proofs. A tick answers 409 whenever a duty has an open issue,
+     * and some duties here always have one; a refused tick answers 409 too, but with issues that name no duty. */
+    const expectFullEvaluation = (response: request.Response, expectedCopies: number, proofsEach: number): void => {
+      expect([200, 409]).toContain(response.status);
+      const duties: Obligation[] = response.body.ledger.obligations;
+      expect(response.body.issues.filter((issue: string) => !duties.some(item => issue.startsWith(`${item.id}:`)))).toEqual([]);
+      expect(response.status).toBe(response.body.issues.length ? 409 : 200);
+      const copies = duties.filter(item => item.id.startsWith('w32.close.read-count-'));
+      expect(copies.map(item => item.evidence.filter(row => row.verifierPassed).length)).toEqual(Array(expectedCopies).fill(proofsEach));
+    };
+    /** Reads (tried ones too) of each file during one tick, after a first tick has settled the ledger. */
+    const readsInOneTick = async (expectedCopies: number, proofsEach: number): Promise<number[]> => {
+      expectFullEvaluation(await tick(), expectedCopies, proofsEach);
+      const spy = vi.spyOn(fs, 'readFileSync');
+      try {
+        expectFullEvaluation(await tick(), expectedCopies, proofsEach);
+        return files.map(name => spy.mock.calls.filter(([file]) => path.basename(String(file)) === name).length);
+      } finally {
+        spy.mockRestore();
+      }
+    };
+
+    const before = await readsInOneTick(0, 0);
+    const ledger = store.load('echo', 'echo-window-lifecycle')!;
+    const original = ledger.obligations.find(item => item.id === 'w32.close.independent-loss-verification')!;
+    expect(original.evidence.length).toBeGreaterThan(0);
+    for (let index = 0; index < 10; index++) {
+      const copy = structuredClone(original);
+      copy.id = `w32.close.read-count-${index}`; copy.executorBinding.executorId = `executor:${copy.id}`;
+      commitments.push({ ...commitments[0], id: copy.executorBinding.executorId, externalKey: copy.id, topicId: 50_000 + index });
+      for (const row of copy.evidence) { row.obligationId = copy.id; row.nonce = `${row.nonce}-${index}`; }
+      ledger.obligations.push(copy); ledger.compiledObligationIds.push(copy.id);
+    }
+    store.save(ledger);
+    const after = await readsInOneTick(10, original.evidence.length);
+
+    expect(before.every(count => count > 0), `the counter sees the reads: ${before}`).toBe(true);
+    expect(after).toEqual(before);
+    expect(store.load('echo', 'echo-window-lifecycle')!.obligations.filter(item => item.id.startsWith('w32.close.read-count-'))).toHaveLength(10);
+  });
+
+  it('the very next tick sees a stopped driver and a changed message', async () => {
+    const id = 'w32.close.independent-loss-verification';
+    const dutyAfterOneTick = async (): Promise<Obligation> => {
+      const response = await request(server.getApp()).post('/window-lifecycle/tick').set('Authorization', `Bearer ${token}`).set('X-Instar-AgentId', 'echo').send({ agentId: 'echo', scope: 'echo-window-lifecycle' });
+      return response.body.ledger.obligations.find((item: Obligation) => item.id === id);
+    };
+    const driverFile = observerDriverFile();
+    fs.mkdirSync(path.dirname(driverFile), { recursive: true });
+    const driver = (status: string) => fs.writeFileSync(driverFile, JSON.stringify({ topic: observer.topicId, windowId: 'w32', status }));
+
+    driver('running');
+    expect((await dutyAfterOneTick()).executorBinding).toMatchObject({ driverPresent: true, driverMatches: true });
+    driver('stopped');
+    expect((await dutyAfterOneTick()).executorBinding).toMatchObject({ driverPresent: true, driverMatches: false });
+    driver('running');
+    const before = await dutyAfterOneTick();
+    expect(before.executorBinding).toMatchObject({ driverPresent: true, driverMatches: true });
+    expect(before.status).toBe('satisfied');
+    // However many proofs an earlier case filed, each one points at the message that is changed below.
+    expect(before.evidence.length).toBeGreaterThan(0);
+    for (const row of before.evidence) expect(row.nativeCoordinates).toMatchObject({ topicId: observer.topicId, messageId: observer.messageId });
+
+    const messages = path.join(project.stateDir, 'telegram-messages.jsonl');
+    const rows = fs.readFileSync(messages, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line));
+    rows.find(row => row.messageId === observer.messageId).text += ' (edited)';
+    fs.writeFileSync(messages, rows.map(row => `${JSON.stringify(row)}\n`).join(''));
+    expect(await dutyAfterOneTick()).toMatchObject({ status: 'unknown', evidence: [] });
   });
 });

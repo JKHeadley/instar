@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "slug": "group-window-evaluation-bounded-reads",
+  "sessionId": "82b357d4-e6f6-4749-b290-3a5168baa73f",
+  "timestamp": "2026-12-20T12:33:29.242Z",
+  "artifactPath": "upgrades/side-effects/group-window-evaluation-bounded-reads.md",
+  "artifactSha256": "3f87bde81a30d3434be0b0fc98472942e5ccd3394f16f70cae2ea6f16839da75",
+  "coveredFiles": [
+    "src/core/WindowLifecycleObligationLedger.ts",
+    "src/server/routes.ts",
+    "tests/integration/window-run-cadence-lifecycle-proof.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Where an existing evaluation takes its data from, in two source files, with two new tests; no setting, no stored format and no rule changes; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/window-evaluation-bounded-reads.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-window-evaluation-bounded-reads.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c7588af32d51635a5f4137e864ba96c82b86d7d7f936937dc830d82405000fa2",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-20T12:33:29.521Z"
+  }
+}

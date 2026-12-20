@@ -1,0 +1,87 @@
+{
+  "ts": "2026-12-20T12:33:55.560Z",
+  "slug": "group-window-evaluation-bounded-reads",
+  "headCommit": "1b5e1cc835c7e1f80cda776758fc8a76dab62220",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 51,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/WindowLifecycleObligationLedger.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 37,
+    "deletedLines": 14
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c7588af32d51635a5f4137e864ba96c82b86d7d7f936937dc830d82405000fa2",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Where an existing evaluation takes its data from, in two source files, with two new tests; no setting, no stored format and no rule changes; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-20T12-33-29-242Z-group-window-evaluation-bounded-reads-9ddac895.json",
+      "hash": "da2c0e5ed2ce20681b247b990770cad27652b45a",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-window-evaluation-bounded-reads.md",
+      "hash": "b5aeb4621a266e5db8b61c9a7808a60f960f2851",
+      "stagedHash": "b5aeb4621a266e5db8b61c9a7808a60f960f2851"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 35
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 18
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 128
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/WindowLifecycleObligationLedger.ts",
+        "added": 12,
+        "deleted": 2,
+        "baseBlob": "bd0bc24362166e5c443266d5dda456708b0bc52e",
+        "stagedBlob": "25db99713c3ad16065ea2ef2f920b270a2c6a1db"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 25,
+        "deleted": 12,
+        "baseBlob": "06348c0729a06667869fef722739bcbf4370d2b2",
+        "stagedBlob": "9c53b4e6ae703b8b707411e12f1727d5c604dcda"
+      }
+    ]
+  }
+}
