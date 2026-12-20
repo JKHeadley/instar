@@ -53,7 +53,7 @@ function retryOpen(res: Response): void {
   res.status(503).json({ error: 'attachment-open-retry' });
 }
 
-async function sendAttachment(handle: FileHandle, res: Response, start: number, end: number, signal: AbortSignal): Promise<void> {
+async function sendAttachment(handle: FileHandle, res: Response, start: number, end: number, signal: AbortSignal, closeFile: () => Promise<void>): Promise<void> {
   for (let offset = start; offset <= end;) {
     signal.throwIfAborted();
     // A response may still own the prior chunk, even when write() returned true.
@@ -62,6 +62,11 @@ async function sendAttachment(handle: FileHandle, res: Response, start: number, 
     signal.throwIfAborted();
     if (bytesRead === 0) throw new Error('Attachment truncated while streaming');
     offset += bytesRead;
+    // The last bytes end the download for the caller, who may open the next file at once.
+    if (offset > end) {
+      await closeFile();
+      signal.throwIfAborted();
+    }
     if (!res.write(chunk.subarray(0, bytesRead))) await once(res, 'drain', { signal });
   }
   res.end();
@@ -92,12 +97,12 @@ export function registerMobileAttachmentContentRoute(router: Router, deps: Depen
     const conversationAvailable = () => isAppConversationKey(chat)
       && deviceMayUse(pairing, req, chat) && !!service?.liveConversation(chat);
     if (!service?.media || !conversationAvailable()) { res.status(404).json({ error: 'unknown-conversation' }); return; }
-    const requireLiveAccess = () => {
-      if (!owner.isCurrent()) { res.status(403).json({ error: 'owner-device-required' }); return false; }
-      if (!enabled()) { res.status(404).json({ error: 'attachment-browse-off' }); return false; }
-      if (!mediaOn()) { res.status(503).json(mediaOffBody()); return false; }
-      if (!conversationAvailable()) { res.status(404).json({ error: 'unknown-conversation' }); return false; }
-      return true;
+    const accessRefusal = (): (() => void) | null => {
+      if (!owner.isCurrent()) return () => { res.status(403).json({ error: 'owner-device-required' }); };
+      if (!enabled()) return () => { res.status(404).json({ error: 'attachment-browse-off' }); };
+      if (!mediaOn()) return () => { res.status(503).json(mediaOffBody()); };
+      if (!conversationAvailable()) return () => { res.status(404).json({ error: 'unknown-conversation' }); };
+      return null;
     };
     if (!isSha256Hex(attachmentId)) { unavailable(res); return; }
     const scope = {
@@ -126,6 +131,19 @@ export function registerMobileAttachmentContentRoute(router: Router, deps: Depen
     const abort = new AbortController();
     let publishing = false;
     let handle: FileHandle | null = null;
+    const closeFile = async () => {
+      const opened = handle;
+      handle = null;
+      await opened?.close();
+    };
+    // A refusal is sent after the file is closed and the slot is free: the caller may repeat at once.
+    // If the close hangs past the deadline, or fails, the caller gets attachment-open-retry instead.
+    let refusal: (() => void) | null = null;
+    const stopped = () => {
+      if (abort.signal.aborted || !canReply(res)) return true;
+      refusal = accessRefusal();
+      return refusal !== null;
+    };
     const onClose = () => abort.abort();
     const onFinish = () => { if (!publishing) abort.abort(); };
     active.add(owner.deviceId);
@@ -143,19 +161,19 @@ export function registerMobileAttachmentContentRoute(router: Router, deps: Depen
       const { store } = service;
       const revision = store.attachmentPublicationRevision(chat);
       const ready = await store.attachmentIndexReady(chat);
-      if (abort.signal.aborted || !canReply(res) || !requireLiveAccess()) return;
-      if (!ready || revision !== store.attachmentPublicationRevision(chat)) { retryOpen(res); return; }
+      if (stopped()) return;
+      if (!ready || revision !== store.attachmentPublicationRevision(chat)) { refusal = () => retryOpen(res); return; }
       const ref = store.mediaRef(attachmentId);
       const canonicalKey = canonicalConversationKey(chat);
       if (!ref || ref.canonicalKey !== canonicalKey || ref.purged || ref.tombstoned) {
-        unavailable(res); return;
+        refusal = () => unavailable(res); return;
       }
       const location = store.attachmentMessageIndex(chat, ref.messageId);
-      if (!location) { unavailable(res); return; }
+      if (!location) { refusal = () => unavailable(res); return; }
       const referenceIsCurrent = () => JSON.stringify(store.mediaRef(attachmentId)) === JSON.stringify(ref)
         && JSON.stringify(store.attachmentMessageIndex(chat, ref.messageId)) === JSON.stringify(location);
       const event = await store.readExactAttachmentEvent(chat, location, abort.signal);
-      if (abort.signal.aborted || !canReply(res) || !requireLiveAccess()) return;
+      if (stopped()) return;
       const person = devicePersonOf(req);
       const attachment = event?.kind === 'media-message'
         && event.messageId === ref.messageId && pairing.mayReadStored(person, chat, event)
@@ -163,28 +181,28 @@ export function registerMobileAttachmentContentRoute(router: Router, deps: Depen
       if (!attachment || !event || !matchesOccurrence({ eventId: event.eventId, messageId: ref.messageId, ...attachment })
         || attachment.attachmentId !== attachmentId || attachment.index !== ref.idx
         || attachment.sha256 !== ref.sha256 || attachment.size !== ref.size || !referenceIsCurrent()) {
-        unavailable(res); return;
+        refusal = () => unavailable(res); return;
       }
       const bounds = boundedRange(attachment.size, range);
       const verified = await media.openExactLocalAttachment(attachment.sha256, attachment.size, abort.signal);
       handle = verified?.handle ?? null;
-      if (abort.signal.aborted || !canReply(res) || !requireLiveAccess()) return;
-      if (!verified) { unavailable(res); return; }
+      if (stopped()) return;
+      if (!verified) { refusal = () => unavailable(res); return; }
       const confirmedEvent = await store.readExactAttachmentEvent(chat, location, abort.signal);
       abort.signal.throwIfAborted();
       const descriptorCurrent = await verified.isCurrent();
       const readyToPublish = await store.attachmentIndexReady(chat);
-      if (abort.signal.aborted || !canReply(res) || !requireLiveAccess()) return;
+      if (stopped()) return;
       if (!descriptorCurrent || confirmedEvent?.kind !== 'media-message' || confirmedEvent.messageId !== ref.messageId
         || !pairing.mayReadStored(person, chat, confirmedEvent)
         || JSON.stringify(confirmedEvent.attachments[ref.idx]) !== JSON.stringify(attachment)
         || !referenceIsCurrent()) {
-        unavailable(res); return;
+        refusal = () => unavailable(res); return;
       }
 
-      if (!readyToPublish || revision !== store.attachmentPublicationRevision(chat)) { retryOpen(res); return; }
+      if (!readyToPublish || revision !== store.attachmentPublicationRevision(chat)) { refusal = () => retryOpen(res); return; }
       if (!bounds) {
-        res.status(416).setHeader('Content-Range', `bytes */${attachment.size}`).end(); return;
+        refusal = () => { res.status(416).setHeader('Content-Range', `bytes */${attachment.size}`).end(); }; return;
       }
       const { start, end } = bounds;
       setMobileMediaResponseHeaders(res, attachment.mediaType, attachment.filename, true);
@@ -192,14 +210,15 @@ export function registerMobileAttachmentContentRoute(router: Router, deps: Depen
       res.setHeader('Content-Length', String(end - start + 1));
       publishing = true;
       res.flushHeaders();
-      await sendAttachment(verified.handle, res, start, end, abort.signal);
+      await sendAttachment(verified.handle, res, start, end, abort.signal, closeFile);
     } finally {
-      try { if (handle) await handle.close(); } finally {
+      try { await closeFile(); } finally {
         clearTimeout(timer);
         res.off('close', onClose);
         res.off('finish', onFinish);
         active.delete(owner.deviceId);
       }
+      if (refusal && canReply(res)) (refusal as () => void)();
     }
   }
 }
