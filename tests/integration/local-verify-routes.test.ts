@@ -516,6 +516,9 @@ describe('local-verify routes (integration)', () => {
       v: 1, machineId: 'm1', state: 'main-suspect', redHead: sha('a'), lastGreenHead: null,
       reason: 'first-failure', updatedAt: new Date().toISOString(),
     }));
+    fs.writeFileSync(path.join(dir, 'state', 'local-verify', 'main-failure.json'), JSON.stringify({
+      v: 1, spent: 7, detail: { headSha: sha('a'), files: ['tests/unit/broken.test.ts'], reasons: [], recordedAt: new Date().toISOString() },
+    }));
     const s = setup({}, dir);
     s.setHolders([999]);
     try {
@@ -523,6 +526,7 @@ describe('local-verify routes (integration)', () => {
       s.svc.noteMainHead(sha('b'));
       const a = app(baseCtx(dir, { localVerify: s.svc }));
       const response = await request(a).get('/local-verify').expect(200);
+      expect(response.body.mainRedHold.detail).toContain('spent on #7');
       expect(response.body.queue).toMatchObject([
         { kind: 'main', headSha: sha('a') }, { kind: 'main', headSha: sha('b') },
       ]);
