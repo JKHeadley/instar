@@ -678,3 +678,22 @@ describe('local-verify routes (integration)', () => {
     expect((await selectSafeMergeFloor({ repo: REPO, view: view({ author: { login: 'outsider' } }), agent, serverGet })).floor).toBe('actions');
   });
 });
+
+it('same-main retention reports a single continuing main check over HTTP after a handoff', async () => {
+  const { svc, stateDir, children } = setup({ 7: view() });
+  const server = app(baseCtx(stateDir, { localVerify: svc }));
+  const calls: unknown[] = [];
+  svc.setMergeHandoff(async (r, proof) => { calls.push([r.pr, proof.expectedBaseSha]); return { acted: true, reason: 'merged' }; });
+  try {
+    svc.noteMainHead(sha('b'));
+    await svc.settle();
+    const state = svc as unknown as { healthDeclinedGreens: Map<number, unknown> };
+    state.healthDeclinedGreens.set(7, { record: record(), leaseHolder: 'm1', leaseEpoch: null });
+    await svc.tick();
+    await svc.settle();
+    const result = (await request(server).get('/local-verify').expect(200)).body;
+    expect(result.inFlight).toMatchObject({ kind: 'main', headSha: sha('b') });
+    expect(calls).toEqual([[7, sha('b')]]);
+    expect(children).toHaveLength(1);
+  } finally { svc.shutdown(); }
+});

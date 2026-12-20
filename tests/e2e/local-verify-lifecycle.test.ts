@@ -981,3 +981,33 @@ describe('local-verify lifecycle (production wiring)', () => {
     expect((await request(serve(ctx(stateDir, null, null))).get('/local-verify/status')).status).toBe(503);
   });
 });
+
+it('same-main retention wakes the production queue on recovery and respects an operator hold', async () => {
+  const { home, stateDir } = sourceCheckout();
+  const svc = buildLocalVerifyService({
+    config: { enabled: true, operatorGhLogin: 'JKHeadley' }, expectedGhLogin: 'EchoOfDawn',
+    repo: 'JKHeadley/instar', repoPath: home, stateDir, agentHome: home, machineId: 'm_e2e', mainEntry: DIST_ENTRY,
+  }).service!;
+  const state = svc as unknown as {
+    health: { onVerify(head: string, outcome: 'success'): Promise<unknown> };
+    healthDeclinedGreens: Map<number, unknown>;
+    reofferHealthDeclinedGreen(): void;
+  };
+  const tick = vi.fn(async () => ({ acted: true, reason: 'merged' }));
+  try {
+    await svc.boot();
+    wireMergeLine({ service: svc, watcher: { tick }, status: null, enabled: () => true });
+    svc.setQueueControlsEnabled(() => true);
+    await svc.operatorHold({ pr: 71, by: 'operator', reason: 'manual review' });
+    const wake = vi.spyOn(state, 'reofferHealthDeclinedGreen');
+    const base = 'b'.repeat(40);
+    state.healthDeclinedGreens.set(71, { record: { pr: 71, headSha: 'a'.repeat(40), baseSha: base, baseRefName: 'main', outcome: 'success' },
+      leaseEpoch: null, leaseHolder: 'm_e2e' });
+    await state.health.onVerify(base, 'success');
+    await new Promise(resolve => setImmediate(resolve));
+    expect(wake).toHaveBeenCalled();
+    expect(state.healthDeclinedGreens.has(71)).toBe(true);
+    expect(tick).not.toHaveBeenCalled();
+    expect((await request(serve(ctx(stateDir, svc))).get('/local-verify')).body.mergeLine.wired).toBe(true);
+  } finally { svc.shutdown(); }
+});
