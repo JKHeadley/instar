@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
+import net from 'node:net';
 import express from 'express';
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -131,8 +132,13 @@ describe('GET /quota-pacing', () => {
   });
 
   it('pool fan-out: a peer that is down is named; a peer with invalid summaries is dropped and counted', async () => {
-    const down = await peer((_req, res) => { res.json({}); });
-    servers[servers.length - 1].close();
+    // The down peer's port stays held by a listener that drops every connection, so no later
+    // port-0 bind (the junk peer, supertest's server) can reuse it. A closed port could be handed
+    // straight back, and then both peers answered as junk (Scaling f19d1047, 19 Dec 2026).
+    const holder = net.createServer((sock) => sock.destroy());
+    await new Promise<void>((r) => holder.listen(0, '127.0.0.1', () => r()));
+    const down = `http://127.0.0.1:${(holder.address() as net.AddressInfo).port}`;
+    try {
     const junk = await peer((_req, res) => {
       res.json({ schema: 'quota-pacing/1', scope: 'local', logins: [
         { accountId: '../../etc/passwd', identity: null },
@@ -144,12 +150,15 @@ describe('GET /quota-pacing', () => {
       { machineId: 'm_junk', url: junk, kind: 'lan' },
     ])).get('/quota-pacing');
     expect(res.status).toBe(200);
-    expect(res.body.couldNotRead).toHaveLength(1);
+    expect(res.body.couldNotRead, JSON.stringify({ down, junk, couldNotRead: res.body.couldNotRead })).toHaveLength(1);
     expect(res.body.couldNotRead[0]).toMatchObject({ machineId: 'm_down', reason: 'unreachable' });
     expect(res.body.sources.find((s: { machineId: string }) => s.machineId === 'm_junk')).toMatchObject({ status: 'ok' });
     expect(res.body.coverage.malformedSummaries).toEqual([{ machineId: 'm_junk', count: 2 }]);
     // this machine's accounts are still forecast
     expect(res.body.providers[0].accounts[0].weekly.verdict).toBe('will-leave-unused');
+    } finally {
+      await new Promise<void>((r) => holder.close(() => r()));
+    }
   });
 
   it('a peer answering the wrong schema is invalid-body; a peer that is off says off', async () => {
