@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "group-signed-intake-test-node20",
+  "sessionId": "82b357d4-e6f6-4749-b290-3a5168baa73f",
+  "timestamp": "2026-12-20T20:17:00.328Z",
+  "artifactPath": "upgrades/side-effects/group-signed-intake-test-node20.md",
+  "artifactSha256": "9c0df7fbe37cb76acf12c9bf16991c14e28d37ce22c72c33df6bb30ac222f026",
+  "coveredFiles": [
+    "tests/integration/signed-local-history-intake.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One helper in one test file; no assertion or product code changes; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/signed-intake-test-node20.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-signed-intake-test-node20.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "17243c5baf970d8563b4b1bda6b2020b74f4113fbbc3e15feb0c78cc6d2ca883",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-20T20:17:00.465Z"
+  }
+}

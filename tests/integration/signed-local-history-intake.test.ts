@@ -78,10 +78,17 @@ it('is dark with no service and authenticates the exact signed bytes before disp
   expect((await request(f.app).get('/unrelated')).status).toBe(204);
 });
 
+/** A promise and its resolver. Promise.withResolvers needs Node 22; the package supports Node 20. */
+function deferred(): { promise: Promise<void>; resolve: () => void } {
+  let resolve!: () => void;
+  const promise = new Promise<void>((r) => { resolve = r; });
+  return { promise, resolve };
+}
+
 it('keeps one exchange until an abandoned signed dispatch settles and clears borrowed bytes', async () => {
   const f = await fixture();
-  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
-  const cleanupEntered = Promise.withResolvers<void>(), cleanupRelease = Promise.withResolvers<void>();
+  const entered = deferred(), release = deferred();
+  const cleanupEntered = deferred(), cleanupRelease = deferred();
   let signal: AbortSignal | undefined, borrowed: Buffer | undefined;
   f.select({ async withExchange(work) { await work(); return true; }, async dispatch(input) {
     signal = input.signal; borrowed = input.body;
