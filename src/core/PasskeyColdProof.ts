@@ -87,6 +87,55 @@ export interface PasskeyColdProofResult {
   steps: PasskeyColdProofStep[];
   /** Teardown honesty: whether the credential was removed and the profile signed out. */
   teardown: { credentialRemoved: boolean; signedOut: boolean; error?: string };
+  /**
+   * On a transport failure only: the browser driver's own fixed error code when the error message is
+   * EXACTLY one (TRANSPORT_CODES, CDP_METHODS, the status pattern), else a fixed category. Never the raw
+   * text: a CDP error or a wrapped error can carry a URL, an account or a key. Only the message is
+   * filtered here; `reason`'s class name is unchanged.
+   */
+  transportDetail?: string;
+  /** On a transport failure only: how far the proof got (a fixed stage name). */
+  transportStage?: PasskeyProofStage;
+}
+
+/** The fixed stages of the proof, for a transport failure's report. */
+export type PasskeyProofStage = 'open-browser' | 'blank-page' | 'clear-data' | 'sign-in-page' | 'first-read' | 'add-credential' | 'drive' | 'assertion-read';
+
+/** The fixed error codes ChromeCdpReloginBrowser throws; only these texts are ever recorded. */
+const TRANSPORT_CODES = new Set<string>([
+  'authenticator-missing', 'browser-element-not-found', 'browser-evaluation-failed', 'browser-navigation-timeout',
+  'cdp-closed', 'cdp-connect-timeout', 'cdp-not-connected', 'cdp-target-switched',
+  'chrome-launch-exited', 'chrome-launch-timeout', 'chrome-not-installed', 'chrome-pipe-unavailable', 'chrome-target-missing-websocket',
+  'passkey-mode-required', 'passkey-origin-not-allowed',
+  'relogin-browser-already-open', 'relogin-browser-closed', 'relogin-browser-not-open', 'relogin-browser-still-open', 'relogin-warm-up-url-refused',
+]);
+/**
+ * The CDP methods ChromeCdpReloginBrowser sends, so `cdp-timeout:<method>` is kept only for these. The
+ * driver also rejects with free text from CDP itself, so a method-shaped text proves nothing about where
+ * it came from: any other `cdp-timeout:` text becomes the fixed 'cdp-timeout:other-method'.
+ */
+const CDP_METHODS = new Set<string>([
+  'Browser.close', 'Fetch.continueRequest', 'Fetch.enable', 'Fetch.failRequest', 'Input.dispatchMouseEvent',
+  'Network.clearBrowserCache', 'Network.clearBrowserCookies', 'Network.enable', 'Network.setBypassServiceWorker',
+  'Page.enable', 'Page.getFrameTree', 'Page.navigate', 'Runtime.enable', 'Runtime.evaluate', 'Runtime.runIfWaitingForDebugger',
+  'Storage.clearDataForOrigin', 'Target.setAutoAttach', 'WebAuthn.addCredential', 'WebAuthn.addVirtualAuthenticator',
+  'WebAuthn.enable', 'WebAuthn.getCredentials', 'WebAuthn.removeCredential',
+]);
+/** The driver's one parameterised code with no free text in it: an HTTP status. The whole text must match. */
+const TARGET_STATUS = /^chrome-target-(?:list|create)-\d{3}$/;
+
+/**
+ * The recordable form of a transport error's message: a fixed code, 'cdp-timeout:other-method', or
+ * 'unlisted'. A message that is not a string, or whose read throws, is 'unlisted'.
+ */
+export function transportDetailOf(err: unknown): string {
+  let text: unknown;
+  try { text = err instanceof Error ? err.message : undefined; }
+  catch { return 'unlisted'; } // @silent-fallback-ok — a diagnostic read that throws records the fixed 'unlisted', never the error
+  if (typeof text !== 'string') return 'unlisted';
+  if (TRANSPORT_CODES.has(text) || TARGET_STATUS.test(text)) return text;
+  if (text.startsWith('cdp-timeout:')) return CDP_METHODS.has(text.slice('cdp-timeout:'.length)) ? text : 'cdp-timeout:other-method';
+  return 'unlisted';
 }
 
 /** Page classes that count as "signed out" (a sign-in page is showing). */
@@ -107,17 +156,23 @@ export async function runPasskeyColdProof(deps: PasskeyColdProofDeps, input: Pas
   let transportError = false;
   let reason = '';
   let credentialAdded = false;
+  let stage: PasskeyProofStage = 'open-browser';
+  let transportDetail: string | undefined;
 
   const request = { artifact: { attemptId: 'proof', kind: 'url-code-paste' as const, expiresAt: new Date(Date.now() + 60_000).toISOString(), reissueCount: 0 }, loginMethod: 'google-passkey' as const, secretRefs: {}, intent: 'sign-in' as const };
 
   try {
     browser = await deps.openBrowser();
+    stage = 'blank-page';
     // 1. Open on a blank page, clear, THEN load the sign-in page, and CONFIRM signed out before the key
     //    is anywhere near it. Opening on the sign-in URL first would present a stale cookie (a prior
     //    teardown whose sign-out failed) to Google once before the clear (second-pass finding).
     await browser.open('about:blank');
+    stage = 'clear-data';
     await browser.clearBrowsingData();
+    stage = 'sign-in-page';
     await browser.navigateTo(input.signInUrl);
+    stage = 'first-read';
     const start = await browser.snapshot(input.canonicalEmail);
     finalPageClass = start.pageClass;
     if (!SIGNED_OUT_CLASSES.has(start.pageClass)) {
@@ -125,11 +180,13 @@ export async function runPasskeyColdProof(deps: PasskeyColdProofDeps, input: Pas
       riskPage = start.pageClass === 'google-risk-challenge';
       log(`[passkey-proof] not signed out (page ${start.pageClass}) — unknown`);
     } else {
+      stage = 'add-credential';
       // 2. Add the ONE credential (the browser refuses unless the top-level frame is the holder origin).
       await browser.addCredential({ credentialId: input.record.credentialId, isResidentCredential: true, rpId: input.record.rpId, privateKey: input.record.privateKey, userHandle: input.record.userHandle, signCount: input.record.signCount });
       credentialAdded = true;
       singleCredential = (await browser.credentialCount()) === 1;
       // 3. Drive the closed classes with the parent floor; stop on a terminal class or a signed-in read.
+      stage = 'drive';
       for (let step = 0; step < maxSteps; step++) {
         // The confirmed-signed-out page IS the first page of the drive (no second read of the same page).
         const snap = step === 0 ? start : await browser.snapshot(input.canonicalEmail);
@@ -163,6 +220,7 @@ export async function runPasskeyColdProof(deps: PasskeyColdProofDeps, input: Pas
         await browser.wait(deps.settleMs ?? 500);
       }
       if (!reason) reason = 'step-budget-exhausted';
+      stage = 'assertion-read';
       observedAssertion = browser.observedAssertion(input.record.credentialId);
       // No identity read after the loop: a terminal / risk / throttled page is never a signed-in page.
     }
@@ -171,7 +229,8 @@ export async function runPasskeyColdProof(deps: PasskeyColdProofDeps, input: Pas
     // definition (§3.6) and its class is reported in `reason`; nothing about the key is inferred.
     transportError = true;
     reason = `transport:${err instanceof Error ? err.name || 'Error' : 'error'}`;
-    log(`[passkey-proof] transport error — unknown (${reason})`);
+    transportDetail = transportDetailOf(err);
+    log(`[passkey-proof] transport error — unknown (${reason}; ${transportDetail} at ${stage})`);
   } finally {
     if (browser) {
       try {
@@ -191,5 +250,6 @@ export async function runPasskeyColdProof(deps: PasskeyColdProofDeps, input: Pas
   });
   // §3.8: `ready` needs the observed assertion AND the single credential; a match without them is unknown.
   log(`[passkey-proof] outcome=${outcome} reason=${reason} page=${finalPageClass} assertion=${observedAssertion} single=${singleCredential} identity=${identity} steps=${steps.length}`);
-  return { outcome, reason, finalPageClass, signedInIdentity: identity, observedAssertion, singleCredential, riskPage, throttled, steps, teardown };
+  return { outcome, reason, finalPageClass, signedInIdentity: identity, observedAssertion, singleCredential, riskPage, throttled, steps, teardown,
+    ...(transportError ? { transportDetail, transportStage: stage } : {}) };
 }

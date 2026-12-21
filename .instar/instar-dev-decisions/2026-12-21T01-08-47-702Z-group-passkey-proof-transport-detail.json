@@ -1,0 +1,79 @@
+{
+  "ts": "2026-12-21T01:08:47.702Z",
+  "slug": "group-passkey-proof-transport-detail",
+  "headCommit": "79c3cf5c6bd3818b28a8e11e357548e06f5df192",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 64,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/PasskeyColdProof.ts"
+    ],
+    "addedLines": 62,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "671b5aa96c44c51f341dfc171c2ac2c7698411bd417837a199ad582ea397b9d1",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two report-only fields and one log line on a transport failure, built from a fixed allowlist of the driver's own codes; the outcome, reason, route response and teardown are unchanged; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-21T01-08-20-086Z-group-passkey-proof-transport-detail-b1e7580a.json",
+      "hash": "6148d69b1088eea97c0a655dd45d703d82627bd9",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-passkey-proof-transport-detail.md",
+      "hash": "e2e351802b3b12b792cbe2645f80f2692bb70a78",
+      "stagedHash": "e2e351802b3b12b792cbe2645f80f2692bb70a78"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 20
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 18
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 118
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/PasskeyColdProof.ts",
+        "added": 62,
+        "deleted": 2,
+        "baseBlob": "955903d286c81d609a7f6e0d45a260d645a14914",
+        "stagedBlob": "e8b0d0d0db80e97a20abfb429bfd758ce40d59d4"
+      }
+    ]
+  }
+}
