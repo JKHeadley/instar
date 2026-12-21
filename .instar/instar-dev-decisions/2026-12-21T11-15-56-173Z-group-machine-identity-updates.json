@@ -1,0 +1,127 @@
+{
+  "ts": "2026-12-21T11:15:56.173Z",
+  "slug": "group-machine-identity-updates",
+  "headCommit": "0d02d230d7cccdb82774fc4f7bfb8072e7f8c373",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 4,
+  "loc": 505,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/AppRecordSignatures.ts",
+      "src/core/IdentityFence.ts",
+      "src/core/IdentityStore.ts",
+      "src/data/stageBCertifiedSet.ts"
+    ],
+    "addedLines": 446,
+    "deletedLines": 59
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b92a2a2385e2dbf735065e9ed60a42c011b7811e58f78df0ef27d07cb8cd8fa8",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The change adds no action that Instar triggers itself. It orders and can refuse writes that callers already make."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A bounded correction inside one store. The classifier's risk floor is 2 for one reason, a new exported error class. Tier 1 is declared below the floor under the standing rule: a green focused screen and one non-author review, both present.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-21T11-15-30-512Z-group-machine-identity-updates-ce62207e.json",
+      "hash": "9c1190d4dd04a968e7bde48d960ef276419e5a66",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-machine-identity-updates.md",
+      "hash": "2801412f0291304ad0e78e00809b9f8f676e8956",
+      "stagedHash": "2801412f0291304ad0e78e00809b9f8f676e8956"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 97
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 118
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 63
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 79
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 79
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 122
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 52
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 103
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 233
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/AppRecordSignatures.ts",
+        "added": 7,
+        "deleted": 3,
+        "baseBlob": "b0ef0f2bdf7531a047da210e6c75381f2c8600a9",
+        "stagedBlob": "0a03298d45fe45fa02833cf32199d1d90deee47d"
+      },
+      {
+        "path": "src/core/IdentityFence.ts",
+        "added": 160,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "eb79f2c8df46765d5b8be8a3929f5e15b677b68f"
+      },
+      {
+        "path": "src/core/IdentityStore.ts",
+        "added": 266,
+        "deleted": 55,
+        "baseBlob": "a84ecc804451fc2b723cf062cc15ad76d788d610",
+        "stagedBlob": "554accbbdcb9212d6d95fb78e6377e5433b63981"
+      },
+      {
+        "path": "src/data/stageBCertifiedSet.ts",
+        "added": 13,
+        "deleted": 1,
+        "baseBlob": "83d360dd1544782e9517a5c7895a4314721bf2e4",
+        "stagedBlob": "9cd6ec09ad5fa4bdc72e5a5886350e392c47cbf9"
+      }
+    ]
+  }
+}

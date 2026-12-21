@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-machine-identity-updates",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T11:15:30.512Z",
+  "artifactPath": "upgrades/side-effects/group-machine-identity-updates.md",
+  "artifactSha256": "381f841d43e935590bba24955048c77f8900c5db2e7c8b567020b43ee7c1674c",
+  "coveredFiles": [
+    "src/core/AppRecordSignatures.ts",
+    "src/core/IdentityFence.ts",
+    "src/core/IdentityStore.ts",
+    "src/data/stageBCertifiedSet.ts",
+    "tests/unit/IdentityStore.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A bounded correction inside one store. The classifier's risk floor is 2 for one reason, a new exported error class. Tier 1 is declared below the floor under the standing rule: a green focused screen and one non-author review, both present.",
+  "eli16Path": "upgrades/side-effects/machine-identity-updates.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-machine-identity-updates.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b92a2a2385e2dbf735065e9ed60a42c011b7811e58f78df0ef27d07cb8cd8fa8",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-21T11:15:30.807Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The change adds no action that Instar triggers itself. It orders and can refuse writes that callers already make."
+  }
+}
