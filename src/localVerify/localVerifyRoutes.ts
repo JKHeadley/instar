@@ -120,6 +120,7 @@ export function statusForResult(r: RequestResult): number {
     case 'pr-invalid-shas': return 502;
     case 'main-unhealthy':
     case 'held':
+    case 'change-caused-failure':
     case 'pr-closed': return 409;
     case 'overflow-full': return 429;
     case 'stopping':
@@ -208,6 +209,44 @@ export function parseCancelRunBody(body: unknown): { ok: true; pr: number; attem
   return { ok: true, pr, attemptRef: b.attemptRef, by, reason };
 }
 
+/** Validate the failure-mark body: exactly `{ pr, headSha, classification, failureRef }`. Exported for tests. */
+export function parseFailureMarkBody(body: unknown): { ok: true; pr: number; headSha: string; classification: string; failureRef: string } | { ok: false; error: string } {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return { ok: false, error: 'body must be a JSON object' };
+  const b = body as Record<string, unknown>;
+  const allowed = ['pr', 'headSha', 'classification', 'failureRef'];
+  const extra = Object.keys(b).filter((k) => !allowed.includes(k));
+  if (extra.length > 0) return { ok: false, error: `unknown field: ${extra.slice(0, 3).join(', ')} (allowed: ${allowed.join(', ')})` };
+  if (typeof b.pr !== 'number' || !Number.isSafeInteger(b.pr) || b.pr <= 0) return { ok: false, error: 'pr must be a positive integer' };
+  if (typeof b.headSha !== 'string' || !SHA_RE.test(b.headSha)) return { ok: false, error: 'headSha must be the full 40-character head commit' };
+  if (typeof b.classification !== 'string' || b.classification.length > 40) return { ok: false, error: 'classification must be a string' };
+  if (typeof b.failureRef !== 'string' || !/^[0-9a-f]{16}$/.test(b.failureRef)) return { ok: false, error: 'failureRef must be the 16-character failureRef of the recorded failure' };
+  return { ok: true, pr: b.pr, headSha: b.headSha, classification: b.classification, failureRef: b.failureRef };
+}
+
+/** HTTP status for a refused failure-mark write. Exported for tests. */
+export function statusForFailureMarkRefusal(code: string): number {
+  switch (code) {
+    case 'disabled':
+    case 'identity-unverified': return 503;
+    case 'wrong-classification': return 400;
+    case 'not-own-change': return 403;
+    case 'not-lease-holder':
+    case 'lease-lost':
+    case 'pr-closed':
+    case 'head-moved':
+    case 'no-retained-failure': return 409;
+    case 'pr-unreadable':
+    case 'opener-unreadable':
+    case 'marks-unreadable':
+    case 'mark-unconfirmed':
+    case 'pending-unreadable':
+    case 'mark-unwritable': return 502;
+    case 'peer-only':
+    case 'stopping': return 503;
+    default: return 500;
+  }
+}
+
 /** HTTP status for a refused cancel-run. Exported for tests. */
 export function statusForCancelRunRefusal(code: string): number {
   switch (code) {
@@ -232,6 +271,7 @@ export function statusForQueueControlRefusal(code: string): number {
     case 'not-fronted':
     case 'front-limit':
     case 'held':
+    case 'change-caused-failure':
     case 'main-unhealthy':
     case 'pr-closed': return 409;
     case 'operator-file-full':
@@ -423,6 +463,17 @@ export function registerLocalVerifyRoutes(router: Router, deps: LocalVerifyRoute
     if (!body.ok) { res.status(400).json({ error: body.error }); return; }
     const r = await svc.operatorRerunRecordedFailure({ pr: body.pr, headSha: body.headSha, failureRef: body.failureRef, by: body.by, reason: body.reason, readers: body.readers });
     res.status(r.ok ? (r.status === 'recorded' ? 200 : 202) : statusForFailureRerunRefusal(r.code)).json(r);
+  });
+
+  // Change-caused failure mark (docs/specs/local-verify-change-caused-failure-mark.md): the lease holder
+  // writes one PR comment for an exact head that failed its full run on its own change. It only ever blocks.
+  router.post('/local-verify/failure-marks', async (req: Request, res: Response) => {
+    const svc = gate(res);
+    if (!svc) return;
+    const body = parseFailureMarkBody(req.body);
+    if (!body.ok) { res.status(400).json({ error: body.error }); return; }
+    const r = await svc.writeFailureMark({ pr: body.pr, headSha: body.headSha, classification: body.classification, failureRef: body.failureRef });
+    res.status(r.ok ? (r.status === 'marked' ? 201 : 200) : statusForFailureMarkRefusal(r.code)).json(r);
   });
 
   router.get('/local-verify/status', (_req: Request, res: Response) => {

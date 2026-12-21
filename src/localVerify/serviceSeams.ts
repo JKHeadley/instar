@@ -15,6 +15,7 @@ import { promisify } from 'node:util';
 import { getHostTestRunnerSemaphore, resolveCap } from '../core/hostTestRunnerSemaphore.js';
 import type { ChildHandle, LocalVerifyServiceSeams, PrView } from './LocalVerifyService.js';
 import { LaunchdNoFallbackError, launchdLabelPrefix, spawnViaLaunchd } from './launchdSpawn.js';
+import { buildFailureMarkSeams } from './changeCausedMarks.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -41,6 +42,8 @@ export interface DefaultServiceSeamOpts {
   priorityKey?: string;
   /** The explicit per-agent GitHub environment (as MergeRunner uses); null = gh unavailable. */
   resolveGitHubEnv: () => NodeJS.ProcessEnv | null;
+  /** The agent's own GitHub login (green-PR `expectedGhLogin`); change-caused marks act only as it. Empty ⇒ never. */
+  expectedGhLogin?: string;
   /**
    * macOS: start each run child as its own launchd job with `ProcessType Interactive`, so the
    * run and its lanes use the performance cores instead of the efficiency cores every
@@ -106,7 +109,30 @@ export function buildDefaultServiceSeams(opts: DefaultServiceSeamOpts): Omit<Loc
       return JSON.stringify(SQUASH_AUDIT_INPUTS.map((name) => entries.get(name)));
     } catch { return null; } // @silent-fallback-ok: unproved audit input equality requires a real main run
   };
+  // Change-caused marks: their own gh call, which keeps the HTTP status so a post that may have landed is told apart.
+  // Change-caused marks: their own gh call, which keeps the HTTP status so a post that may have landed is
+  // told apart. `pin` binds one resolved GitHub environment for the identity read and the post.
+  const ghWith = (env: NodeJS.ProcessEnv) => async (args: string[]) => {
+    try {
+      const { stdout } = await execFileAsync('gh', args, { env, timeout: 30_000, maxBuffer: 4 * 1024 * 1024 });
+      return { ok: true as const, stdout };
+    } catch (e) { // @silent-fallback-ok: the failure is returned with its HTTP status; each caller refuses or reports it
+      const err = e as { stderr?: string | Buffer; message?: string; killed?: boolean };
+      const detail = String(err.stderr ?? err.message ?? '');
+      const m = /HTTP (\d{3})/.exec(detail);
+      return { ok: false as const, status: m ? Number(m[1]) : null, timedOut: err.killed === true, detail };
+    }
+  };
+  const failureMarks = buildFailureMarkSeams(opts.repo, opts.expectedGhLogin ?? '', async (args) => {
+    const env = opts.resolveGitHubEnv();
+    if (!env) return { ok: false as const, status: null, timedOut: false, detail: 'no explicit GitHub identity' };
+    return ghWith(env)(args);
+  }, () => {
+    const env = opts.resolveGitHubEnv();
+    return env ? ghWith(env) : null;
+  });
   return {
+    failureMarks,
     setSuitePriority(active: boolean): void {
       if (!opts.priorityKey) return;
       getHostTestRunnerSemaphore().setMergeGatePriority(opts.priorityKey, active);

@@ -261,6 +261,7 @@ export function buildLocalVerifyService(opts: LocalVerifyWiringOpts): LocalVerif
   const githubRuntime = createAuthenticatedGitHubCliRuntimeResolver({ stateDir: opts.stateDir });
   const seams = buildDefaultServiceSeams({
     repo: opts.repo,
+    expectedGhLogin: expected,
     priorityKey: `${opts.stateDir}:${opts.machineId}`,
     // Default on (macOS only); `localVerify.performanceCores: false` turns it off.
     ...(opts.config.performanceCores !== false ? {
@@ -850,7 +851,7 @@ export function wireLocalVerifyPeers(
  */
 export function wireLocalVerifySwitches(
   svc: Pick<LocalVerifyService, 'setMainRedHoldEnabled' | 'setFailFastEnabled' | 'setAdoptRunningRunEnabled' | 'setLaneShards' | 'setPreflightMode' | 'setImportRelatedRerunEnabled' | 'setQueueControlsEnabled' | 'setPeerWorksThroughRestart'>
-    & Partial<Pick<LocalVerifyService, 'setLikelyFailingFirst' | 'setLikelyFailingFirstOff' | 'setNamedFlakeRetryEnabled' | 'setQueueCap' | 'setRuleTestsFirst' | 'setRoutineMainDispatch' | 'setSplitPractice' | 'setStalePreviewProofEnabled' | 'setShortRunTestsDocs'>>,
+    & Partial<Pick<LocalVerifyService, 'setLikelyFailingFirst' | 'setLikelyFailingFirstOff' | 'setNamedFlakeRetryEnabled' | 'setQueueCap' | 'setRuleTestsFirst' | 'setRoutineMainDispatch' | 'setSplitPractice' | 'setStalePreviewProofEnabled' | 'setShortRunTestsDocs' | 'setChangeCausedMarksEnabled'>>,
   liveConfig: { get<T>(key: string, fallback: T): T; set?(key: string, value: unknown): void },
 ): void {
   svc.setMainRedHoldEnabled(() => liveConfig.get<boolean>('monitoring.localVerify.mainRedHold', true) !== false);
@@ -863,6 +864,8 @@ export function wireLocalVerifySwitches(
   svc.setRuleTestsFirst?.(() => liveConfig.get<unknown>('monitoring.localVerify.ruleTestsFirst', 'off'));
   // Off unless set: an import-related failed file is refused its re-run, as before (docs/specs/local-verify-import-related-rerun.md).
   svc.setImportRelatedRerunEnabled(() => liveConfig.get<boolean>('monitoring.localVerify.importRelatedRerun', false) === true);
+  // Off unless set to `true`: no failure mark is read or written (docs/specs/local-verify-change-caused-failure-mark.md).
+  svc.setChangeCausedMarksEnabled?.(() => liveConfig.get<boolean>('monitoring.localVerify.changeCausedMarks', false) === true);
   svc.setQueueCap?.(() => liveConfig.get<unknown>('monitoring.localVerify.queueCap', undefined));
   svc.setSplitPractice?.(() => liveConfig.get<unknown>('monitoring.localVerify.splitPractice', 'off'));
   svc.setRoutineMainDispatch?.(() => liveConfig.get<unknown>('monitoring.localVerify.routineMainDispatch', null));

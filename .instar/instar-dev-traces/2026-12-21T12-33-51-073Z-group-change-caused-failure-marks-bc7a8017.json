@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-change-caused-failure-marks",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T12:33:51.073Z",
+  "artifactPath": "upgrades/side-effects/group-change-caused-failure-marks.md",
+  "artifactSha256": "97236e1bb1c1fe04f98b2fbe7454e7f57fc4b12daba94dbe195ef7baa291baf9",
+  "specPath": "docs/specs/local-verify-change-caused-failure-mark.md",
+  "coveredFiles": [
+    "src/data/awareness/local-verify-failure-marks.md",
+    "src/data/feature-ladders.json",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/changeCausedMarks.ts",
+    "src/localVerify/localVerifyRoutes.ts",
+    "src/localVerify/localVerifyWiring.ts",
+    "src/localVerify/serviceSeams.ts",
+    "src/localVerify/waitingList.ts",
+    "tests/e2e/local-verify-failure-marks-alive.test.ts",
+    "tests/integration/local-verify-failure-marks-route.test.ts",
+    "tests/unit/localVerify/changeCausedMarks.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "A new rule on what the verify line admits and a visible write on the shared code host, behind a switch that ships off.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "749106d9f51e18f3740896a2a0dd298bc67ba1eac9c59ddb210ea9c3cbcff228",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-21T12:33:51.670Z"
+  }
+}
