@@ -5460,6 +5460,8 @@ process.stdin.on('end', async () => {
       // The instar session this hook ran in, so consumers keyed on it (the
       // practice-fold runner, the subagent tracker) can find the session.
       instar_session_id: id(instarSid),
+      reporter_ppid: process.ppid,
+      codex_thread: !!input.session_id && input.session_id === process.env.CODEX_THREAD_ID,
       // The tmux session name, which Compaction Trigger 1 checks against the session id.
       instar_session: str(process.env.INSTAR_SESSION_NAME, 128),
       // Short identifying fields the native reporter also forwards (docs/specs/native-hook-events.md

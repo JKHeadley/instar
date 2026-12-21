@@ -55,7 +55,7 @@ import { resolveGhTokenFromVault } from './ghToken.js';
 import type { ReapGuard, ReapKeepReason } from './ReapGuard.js';
 import { DRAINED_CLOSE_BYPASSED_REASONS, drainProcessShape, analyseTranscriptSinceBoundary } from './standDownDrain.js';
 import { clampWorkEvidence, isMidWork } from './WorkEvidence.js';
-import { claudeSessionIdFromPidFiles, confirmSessionUsageLimit, sessionUsageWallFromTranscript } from '../monitoring/sessionUsageLimitEvidence.js';
+import { claudeSessionIdFromPidFiles, isNestedClaudeHook, confirmSessionUsageLimit, sessionUsageWallFromTranscript } from '../monitoring/sessionUsageLimitEvidence.js';
 import { resolveFrameworkTranscriptPath } from './FrameworkSessionStore.js';
 import type { OriginSessionLaunch, OriginSessionLifecycle } from '../messaging/telegram-origin/OriginSessionRegistry.js';
 import { captureOriginHookSettings } from '../messaging/telegram-origin/OriginNativeHookProof.js';
@@ -4638,18 +4638,24 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * ("no jsonl growth after 6 attempts" on a session that was actively
    * answering). 2026-06-06 echo-api-errors incident.
    *
-   * Safe because every hook event's session_id is the MAIN conversation's
-   * UUID (subagents are identified by separate agent_id/agent_transcript_path
-   * fields, never by swapping session_id), and a dead conversation emits no
-   * further events to flip the value back.
+   * Independent child CLIs inherit the Instar id. Exclude proven children
+   * only: the owner's PID file can lag /clear or compaction.
    */
-  setClaudeSessionId(instarSessionId: string, claudeSessionId: string): void {
+  setClaudeSessionId(instarSessionId: string, claudeSessionId: string, reporterParent?: number, codexThread?: boolean): void {
     if (!claudeSessionId) return;
     // A hook reports this, and a confined session can call that route itself.
     if (!isSafeSessionRef(claudeSessionId)) { console.warn(`[SessionManager] refused a session id for ${instarSessionId}`); return; }
     const sessions = this.state.listSessions({ status: 'running' });
     const session = sessions.find(s => s.id === instarSessionId);
     if (!session || session.claudeSessionId === claudeSessionId) return;
+    if ((session.framework ?? CLAUDE_CODE_FRAMEWORK) === CLAUDE_CODE_FRAMEWORK) {
+      if (codexThread) { this.logRefusedChildId(session.tmuxSession, claudeSessionId); return; }
+      const home = this.configHomeForSession(session.tmuxSession, { defaultWhenUnset: true, defaultWhenAbsent: true });
+      if (home && isNestedClaudeHook(home, session.tmuxSession, claudeSessionId, (fresh) => this.sessionProcessTree(fresh), reporterParent)) {
+        this.logRefusedChildId(session.tmuxSession, claudeSessionId);
+        return;
+      }
+    }
     // A conversation id means the session started: its never-started restart history ends (CMT-2795).
     this.codexNeverStartedFlagged.delete(session.tmuxSession);
     this.codexNeverStartedExhausted.delete(session.tmuxSession);
@@ -4665,6 +4671,27 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // Unified usage ledger: every new Claude session id opens a binding (spawn record +
     // attribution). Observational only; a sink failure never affects the session.
     try { this.claudeSessionBoundSink?.(session, claudeSessionId); } catch (err) { console.warn('[SessionManager] usage binding sink failed:', err); }
+  }
+
+  /** One line per session and refused id. It never skips a later check: a person can
+   *  open a child's conversation in the parent session, and that id must then count. */
+  private readonly refusedChildIds = new Set<string>();
+  private logRefusedChildId(tmuxSession: string, id: string): void {
+    const key = `${tmuxSession} ${id}`;
+    if (this.refusedChildIds.has(key)) return;
+    if (this.refusedChildIds.size >= 500) this.refusedChildIds.clear();
+    this.refusedChildIds.add(key);
+    console.log(`[SessionManager] kept the conversation id of "${tmuxSession}": ${id} was reported by a child process`);
+  }
+
+  /** Names and parent links only. No command arguments or environments. */
+  sessionProcessTree(fresh = false): string {
+    try {
+      return this.psTableSync('pid,ppid,comm', fresh);
+    } catch {
+      // @silent-fallback-ok — without ancestry keep the existing last-writer and newest-live rules.
+      return '';
+    }
   }
 
   /**
@@ -4683,7 +4710,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       return session.claudeSessionId;
     }
     const configHome = this.configHomeForSession(session.tmuxSession, { defaultWhenUnset: true });
-    const found = configHome ? claudeSessionIdFromPidFiles(configHome, session.tmuxSession) : null;
+    const found = configHome ? claudeSessionIdFromPidFiles(configHome, session.tmuxSession, undefined, (fresh) => this.sessionProcessTree(fresh)) : null;
     if (found) this.setClaudeSessionId(instarSessionId, found);
     return found;
   }
@@ -8338,10 +8365,10 @@ rm()  { "${shimRunner}" rm  "$@"; }
    *  its own failure answer and the next call retries. */
   private readonly psTableSyncCache = new Map<string, { atMs: number; out: string }>();
 
-  private psTableSync(columns: string): string {
+  private psTableSync(columns: string, fresh = false): string {
     const now = Date.now();
     const hit = this.psTableSyncCache.get(columns);
-    if (hit && now - hit.atMs < this.psSnapshotTtlMs) return hit.out;
+    if (!fresh && hit && now - hit.atMs < this.psSnapshotTtlMs) return hit.out;
     const out = withSyncOp(() => execFileSync(
       'ps', ['-eo', columns],
       { encoding: 'utf-8', timeout: 5000, maxBuffer: PS_TABLE_MAX_BUFFER },
@@ -14113,7 +14140,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
  * evidence methods also work when called on a narrow stand-in.
  */
 function limitEvidenceTranscript(
-  sm: Pick<SessionManager, 'listRunningSessions' | 'configHomeForSession'> & { setClaudeSessionId?: SessionManager['setClaudeSessionId'] },
+  sm: Pick<SessionManager, 'listRunningSessions' | 'configHomeForSession'> & Partial<Pick<SessionManager, 'setClaudeSessionId' | 'sessionProcessTree'>>,
   projectDir: string,
   tmuxSession: string,
 ): { path: string; claudeSessionId: string } | null {
@@ -14126,7 +14153,7 @@ function limitEvidenceTranscript(
   // Stop). Claude Code's own per-process record names it; binding it is what the next hook would do.
   let claudeSessionId = session.claudeSessionId;
   if (!claudeSessionId) {
-    claudeSessionId = claudeSessionIdFromPidFiles(configHome, tmuxSession) ?? undefined;
+    claudeSessionId = claudeSessionIdFromPidFiles(configHome, tmuxSession, undefined, sm.sessionProcessTree?.bind(sm)) ?? undefined;
     if (claudeSessionId) sm.setClaudeSessionId?.(session.id, claudeSessionId);
   }
   if (!claudeSessionId) return null;

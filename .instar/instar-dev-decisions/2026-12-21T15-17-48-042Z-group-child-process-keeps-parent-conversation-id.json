@@ -1,0 +1,136 @@
+{
+  "ts": "2026-12-21T15:17:48.042Z",
+  "slug": "group-child-process-keeps-parent-conversation-id",
+  "headCommit": "610afc1737effd31803d8281552e289e6c0c5250",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 5,
+  "loc": 164,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/init.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/SessionManager.ts",
+      "src/monitoring/sessionUsageLimitEvidence.ts",
+      "src/server/hookEventDispatch.ts"
+    ],
+    "addedLines": 132,
+    "deletedLines": 32
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "0a339425efb20b6e5992f820a1340f6667c36e1de419c4506c7046e2f4830eb4",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The change adds no action that Instar triggers itself: no restart, swap, spawn, retry or kill. It only refuses to overwrite one recorded id, and reads the process table at most twice per hook event."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A bounded correction of one assumption in the hook bridge. The classifier's floor of 2 comes only from src/core/PostUpdateMigrator.ts, where two read-only fields are added to the text of a hook script that every update overwrites; no migration step changes. Declared under the floor with a green focused screen and one non-author harm pass by Echo Bugs on this exact patch.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-21T15-17-18-152Z-group-child-process-keeps-parent-conversation-id-eee03151.json",
+      "hash": "d2425304c7cd7d42488e63518c64183604637dc5",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-child-process-keeps-parent-conversation-id.md",
+      "hash": "d50fd42f0586a999a5bf59af3fbbcec30fac9f73",
+      "stagedHash": "d50fd42f0586a999a5bf59af3fbbcec30fac9f73"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 129
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 146
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 105
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 94
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 169
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 89
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 68
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 54
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 481
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/init.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "fac7d1fdd520c628c02ca91bb892a3ad8eea9d67",
+        "stagedBlob": "f44a3554fe43bc8f7765438fb8113243d0284b37"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "e88da7c500331a2b3c5d9e6b8944cc8e948df5f3",
+        "stagedBlob": "ed3e8d4b69835752da431d818e5a021887b3c7f3"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 38,
+        "deleted": 11,
+        "baseBlob": "18ca80293b27c4a726d30aaf3b700d57d79fcde0",
+        "stagedBlob": "f6c950f4d165a423cf6ef22680220b47f87df532"
+      },
+      {
+        "path": "src/monitoring/sessionUsageLimitEvidence.ts",
+        "added": 81,
+        "deleted": 16,
+        "baseBlob": "f6032f50b7eac74aaa873a2fdc28f2f33808c12c",
+        "stagedBlob": "495203db31556d366b89fd7d5a880ab7e9f28065"
+      },
+      {
+        "path": "src/server/hookEventDispatch.ts",
+        "added": 9,
+        "deleted": 5,
+        "baseBlob": "7b82f088cbb74d2f16efc03d5ff2a8bf2b586121",
+        "stagedBlob": "e5ea7966d91b3ba773f1ef0f8aad3a5cd9865b36"
+      }
+    ]
+  }
+}

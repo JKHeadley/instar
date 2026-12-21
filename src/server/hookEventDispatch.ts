@@ -27,7 +27,7 @@ export interface HookEventDispatchDeps {
   recordAdvisoryArtifact?: (input: { filePath: string; toolName: string; sessionId: string }) => void;
   sessionManager?: {
     getSessionById(id: string): { claudeSessionId?: string } | undefined;
-    setClaudeSessionId(instarSessionId: string, claudeSessionId: string): void;
+    setClaudeSessionId(instarSessionId: string, claudeSessionId: string, reporterParent?: number, codexThread?: boolean): void;
   } | null;
   subagentTracker?: {
     onStart(agentId: string, agentType: string, sessionId: string, opts?: { instarSessionId?: string | null }): void;
@@ -105,13 +105,17 @@ export function dispatchHookEvent(deps: HookEventDispatchDeps, payload: HookEven
       break;
   }
 
-  // Bridge instar session ID ↔ Claude Code session ID (last-writer-wins —
-  // see SessionManager.setClaudeSessionId). Every hook event carries the MAIN
-  // conversation's session_id; missing/empty = malformed or custom — skip.
+  // Independent CLIs can inherit instarSid. Pass attribution hints only to
+  // the binding decision; all events still reach the consumers above.
   if (instarSid && sessionId && deps.sessionManager) {
     const session = deps.sessionManager.getSessionById(instarSid);
     if (session && session.claudeSessionId !== sessionId) {
-      deps.sessionManager.setClaudeSessionId(instarSid, sessionId);
+      const pid = payload.reporter_ppid;
+      if (typeof pid === 'number' && Number.isSafeInteger(pid) && pid > 1) {
+        deps.sessionManager.setClaudeSessionId(instarSid, sessionId, pid, payload.codex_thread === true);
+      } else {
+        deps.sessionManager.setClaudeSessionId(instarSid, sessionId);
+      }
     }
   }
 
