@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-placement-history-survives-restart",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T11:45:24.453Z",
+  "artifactPath": "upgrades/side-effects/group-placement-history-survives-restart.md",
+  "artifactSha256": "36988c98085f23e39b1f9e35edd8fba6f79ab4ee3396b9cbe42c853a86d52772",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/monitoring/AccountChoiceShadowLog.ts",
+    "tests/unit/window-aware-placement.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A small correction inside an observing log and one shutdown step. No route, setting, migration, authority or stored format.",
+  "eli16Path": "upgrades/side-effects/placement-history-survives-restart.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-placement-history-survives-restart.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "5a3e11b626ef515e6163a15ce08e3d790b54ca7739e9289335896e822ec37a9a",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-21T11:45:24.714Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The change adds no action that Instar triggers itself. It writes records that already exist and ends when none is left."
+  }
+}
