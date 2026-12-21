@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "group-store-worker-test-clock",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T11:55:52.639Z",
+  "artifactPath": "upgrades/side-effects/group-store-worker-test-clock.md",
+  "artifactSha256": "0ed3cd9ff10a7541dbf6205a53d5390f2fd1e743e559c15886c0013c9a83533e",
+  "coveredFiles": [
+    "tests/unit/telegram-origin/store-worker-recovery.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One test file runs the store's limits on its own clock; no source file changes and a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/store-worker-test-clock.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-store-worker-test-clock.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "8981383d09cc8cacd68ca0db3c4c93797a016b9305daa8c495002fc81c85f318",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-21T11:55:52.767Z"
+  }
+}
