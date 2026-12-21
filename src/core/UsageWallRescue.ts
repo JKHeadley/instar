@@ -304,6 +304,17 @@ export class UsageWallRescue {
     return cfg?.swapSoftThresholdPct ?? DEFAULT_SOFT_THRESHOLD;
   }
 
+  private hasSpawnRoom(a: SubscriptionAccount, nowMs: number, soft: number): boolean {
+    return !this.excluded(a.id) && !this.isKnownWalled(a.id) && this.isFresh(a, nowMs) && bindingUtilization(a.lastQuota) < soft;
+  }
+
+  /** Ordinary local placement filters, before choosing a ranking policy. */
+  eligibleSpawnAccounts(accounts: SubscriptionAccount[], framework: SubscriptionFramework): SubscriptionAccount[] {
+    const now = this.now();
+    const soft = this.soft(this.deps.readConfig());
+    return usableAccounts(accounts, framework).filter(a => this.hasSpawnRoom(a, now, soft));
+  }
+
   private isFresh(a: SubscriptionAccount, nowMs: number): boolean {
     const t = Date.parse(a.lastQuota?.measuredAt ?? '');
     return Number.isFinite(t) && nowMs - t <= (this.deps.freshReadingMs ?? DEFAULT_FRESH_READING_MS);
@@ -759,7 +770,7 @@ export class UsageWallRescue {
     const proactivePct = this.deps.proactiveSwapLinePct?.();
     const oldPick = (preferId?: string | null) => {
       const eligible = usableAccounts(accounts, framework)
-        .filter((a) => a.id !== exclude && !this.excluded(a.id) && !this.isKnownWalled(a.id) && this.isFresh(a, nowMs) && bindingUtilization(a.lastQuota) < soft);
+        .filter((a) => a.id !== exclude && this.hasSpawnRoom(a, nowMs, soft));
       const top = eligible.sort((a, b) => compareWeeklyReset(a, b, nowMs) || bindingUtilization(a.lastQuota) - bindingUtilization(b.lastQuota) || a.id.localeCompare(b.id))[0] ?? null;
       // A resumed conversation keeps its previous account (same filters, under the line) only when the top pick is at the proactive swap's line.
       const kept = preferId && top && proactivePct !== undefined && accountAtPressure(top, proactivePct)
@@ -854,7 +865,7 @@ export class UsageWallRescue {
     if (!tagAll && walled.length === 0) return null;
     const soft = this.soft(cfg);
     const pick = usable
-      .filter((a) => !this.excluded(a.id) && !this.isKnownWalled(a.id) && this.isFresh(a, nowMs) && bindingUtilization(a.lastQuota) < soft)
+      .filter((a) => this.hasSpawnRoom(a, nowMs, soft))
       .sort((a, b) => compareCodexWeeklyReset(a, b, nowMs) || bindingUtilization(a.lastQuota) - bindingUtilization(b.lastQuota) || a.id.localeCompare(b.id))[0];
     return pick ? { configHome: pick.configHome, accountId: pick.id } : null;
   }

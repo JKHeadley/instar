@@ -1,0 +1,206 @@
+{
+  "ts": "2026-12-21T12:49:30.802Z",
+  "slug": "group-frontier-design-review-stage-1",
+  "headCommit": "0d02d230d7cccdb82774fc4f7bfb8072e7f8c373",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 16,
+  "loc": 801,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/lint-model-registry-freshness.mjs",
+      "scripts/model-registry-freshness.manifest.json",
+      "src/core/SessionManager.ts",
+      "src/core/SubscriptionPool.ts",
+      "src/core/UsageWallRescue.ts",
+      "src/core/componentCategories.ts",
+      "src/core/crossModelReviewer.ts",
+      "src/core/designLane.ts",
+      "src/core/designReviewLedger.ts",
+      "src/core/designRouting.ts",
+      "src/core/types.ts",
+      "src/data/feature-ladders.json",
+      "src/data/llmBenchCoverage.ts",
+      "src/data/provenanceCoverage.ts",
+      "src/server/routes.ts",
+      "src/server/sessionSpawnTopicBinding.ts"
+    ],
+    "addedLines": 776,
+    "deletedLines": 25
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "dabc0ee7c9153c4f3fa9b3d38041d0e01144f8e5149a030ba83ac66ab57abc75",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "one-shot user-driven action, not a self-triggered loop: the only added spawn is a single unpinned retry inside the caller request when the session manager refuses the design-lane account pin; it runs at most once per POST /sessions/spawn and behind the existing spawnLimiter"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "New design launches select a registered frontier model and eligible account, changing session routing and the review default.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-21T12-49-04-310Z-group-frontier-design-review-stage-1-0c590396.json",
+      "hash": "c157482eff5deeca762c96cb632fb8060ba23231",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-frontier-design-review-stage-1.md",
+      "hash": "b685bb4443bf3e7cf3cc34c0acb4bb5df7bb7766",
+      "stagedHash": "b685bb4443bf3e7cf3cc34c0acb4bb5df7bb7766"
+    },
+    "spec": {
+      "path": "docs/specs/frontier-design-review-standard.md",
+      "hash": "01fd4589e6896611b6ea2ba6b729b269d775ff23",
+      "stagedHash": "01fd4589e6896611b6ea2ba6b729b269d775ff23",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/frontier-design-review-standard-convergence.md",
+        "stagedHash": "33930a76702d17579545d31cd7a9f42520a5e85d"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 239
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/lint-model-registry-freshness.mjs",
+        "added": 29,
+        "deleted": 0,
+        "baseBlob": "358d069bfe7a1345858ac30a43565159da095bb8",
+        "stagedBlob": "4c3311de0ebb02bdcd4b29ed0ace110ce6e306f8"
+      },
+      {
+        "path": "scripts/model-registry-freshness.manifest.json",
+        "added": 44,
+        "deleted": 9,
+        "baseBlob": "88aaaf9f76abca43fa17153e2b99e94d288cb2f0",
+        "stagedBlob": "89c989aafabacffd0280dc185f31c77a15887be4"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "18ca80293b27c4a726d30aaf3b700d57d79fcde0",
+        "stagedBlob": "9825d63e5d1220575d2a99b227b09dff2c194606"
+      },
+      {
+        "path": "src/core/SubscriptionPool.ts",
+        "added": 8,
+        "deleted": 1,
+        "baseBlob": "a252528f384585463064259580260718ff568d55",
+        "stagedBlob": "a780d50e68d4cfa33cafc60e5405b0cee8a43e31"
+      },
+      {
+        "path": "src/core/UsageWallRescue.ts",
+        "added": 13,
+        "deleted": 2,
+        "baseBlob": "e263e03e14ad5933ced64adb47ce6ea630324be0",
+        "stagedBlob": "2e51f531295cd14cf31fa877e59b861b914d762b"
+      },
+      {
+        "path": "src/core/componentCategories.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "a0282d2d6fadb7d0f064cf27e2914fef746696c3",
+        "stagedBlob": "5c8d87872ead933b5d7bbabf134c3ce935377588"
+      },
+      {
+        "path": "src/core/crossModelReviewer.ts",
+        "added": 12,
+        "deleted": 3,
+        "baseBlob": "d8f8524f178bdda8f7a5ef91a06ed654acabd88d",
+        "stagedBlob": "1dd6a1d81e76bdf33f3139faa44b3911b35fb74c"
+      },
+      {
+        "path": "src/core/designLane.ts",
+        "added": 47,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "efef5bfab347d299a82b0b1f024c6f34908927a7"
+      },
+      {
+        "path": "src/core/designReviewLedger.ts",
+        "added": 148,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "b5ea15a89e943c5a285a3498c62d76651e0b3747"
+      },
+      {
+        "path": "src/core/designRouting.ts",
+        "added": 269,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "1b6faddaaf2f76737e2732648cd81215a87e21f2"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 10,
+        "deleted": 0,
+        "baseBlob": "979349cecd598a5411902fea76ca42236f357459",
+        "stagedBlob": "b8b7a563dadffc99ada5d33aded8c0f2914c5b7f"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "128437a84ec3f3e3523b50e554b8b669bb465310",
+        "stagedBlob": "f01cca8a2101f624e3b92862643a6b929d9739d4"
+      },
+      {
+        "path": "src/data/llmBenchCoverage.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "45bb335ac4eb5508d66309df570311b9cd4525ec",
+        "stagedBlob": "1d1e258aa52e290483ffb9ced590a477f2ffb446"
+      },
+      {
+        "path": "src/data/provenanceCoverage.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "f1cff925c1e71c1d4f4b98cfa4c133021bf6a4a8",
+        "stagedBlob": "4f332ce9d8768caf5a7ac30b36b75f78cb35ccf9"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 136,
+        "deleted": 9,
+        "baseBlob": "2097fb6510ac82690897f203d4a1f9df30b7e191",
+        "stagedBlob": "980492b3f4d3f96cece859560f71ce0f44cd36a2"
+      },
+      {
+        "path": "src/server/sessionSpawnTopicBinding.ts",
+        "added": 37,
+        "deleted": 0,
+        "baseBlob": "f323f25e90249f59c9f9cf2ce31a20c29d2894eb",
+        "stagedBlob": "1a3f7b13f90dc446bb935bd73223cb2e490818d9"
+      }
+    ]
+  }
+}

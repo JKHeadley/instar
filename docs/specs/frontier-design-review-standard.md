@@ -19,19 +19,20 @@ lessons-engaged:
   - "Updates never restrict existing agents (Echo's generalisation of Justin's words about privacy updates; engaged because graduation turns a hold on for existing agents, and answered by the hold being cleared by the agent alone on whatever models it has)"
   - "Blockers not falling means cut (rounds 1 to 5 cut the borrowed quota governor, the new setting, the session-notes route, the reach probe, the relaunch, the first-author claim, remote-spawn routing and job routing)"
   - "Migration Parity and Agent Awareness (reaches every existing agent on update)"
-review-convergence: "2026-11-17T22:01:34.962Z"
+approval-evidence: "Justin approved the five decisions in the overview on 2026-11-17 at 15:32 PST in response to the request sent at 14:08 PST."
+review-convergence: "2026-12-20T05:21:27.777Z"
 review-iterations: 6
-review-completed-at: "2026-11-17T22:01:34.962Z"
+review-completed-at: "2026-12-20T05:21:27.777Z"
 review-report: "docs/specs/reports/frontier-design-review-standard-convergence.md"
+related-work-review-sha256: ee7cae7fb5f5b2fe4e5054b17fa7fbd5e61280c85f6bb2a78e2bf83abeb57fe6
 cross-model-review: "codex-cli:gpt-6-astra"
 single-run-completable: true
 frontloaded-decisions: 13
 cheap-to-change-tags: 0
 contested-then-cleared: 0
 approved: true
-approved-by: "Justin (JKHeadley)"
-approved-date: "2026-11-17"
-approval-evidence: "Justin, Telegram topic 144319, message 144458, 2026-11-17 15:32 PST: 'approved', replying to the approval request sent 14:08 PST (message 144392), which named the five things this yes covers (the 'What you actually need to decide' section of the overview)."
+approved-by: "Echo reviewed the six-round report and approved this refresh under Rule 82. The Chief of Staff confirmed the registry interpretation on 2026-12-19. Justin’s original approval covered the design on 2026-11-17."
+approved-date: "2026-12-19"
 ---
 
 # Design work runs on the frontier model and is reviewed before the operator is asked to approve it
@@ -89,7 +90,7 @@ Out of scope, as for B25: a session that deliberately forges records through the
 
 ## Frontloaded Decisions
 
-1. **Design lanes: `claude-fable-5-2` for the Claude door and `gemini-4-argon` for the Gemini door, on the operator's word.** The registry's rule is that a model earns a lane by benchmark, and it records both as recognized but not promoted. Justin named Fable 5.2 for design and review (topic 141133, 2026-11-09; topic 144319, 2026-11-17) and asked for Gemini 4 Argon in the review process (topic 102965, 2026-10-17). Both manifest entries move to `frontier: true` with a note citing those messages, and the manifest's free-text review note on promotion is amended to "by benchmark, or by recorded operator ratification" so a later cadence review does not demote them. The Codex lane is `gpt-6-astra`, already that door's top model. The promoted entries keep their existing `role`; the only reader of the lane is the new resolver.
+1. **Design lanes: `claude-fable-5-2` for the Claude door and `gemini-4-argon` for the Gemini door, on the operator's word.** The registry's rule is that a model earns a lane by benchmark, and it records both as recognized but not promoted. Justin named Fable 5.2 for design and review (2026-11-09; 2026-11-17) and asked for Gemini 4 Argon in the review process (2026-10-17). Both manifest entries move to `frontier: true` with a note citing those messages, and the manifest's free-text review note on promotion is amended to "by benchmark, or by recorded operator ratification" so a later cadence review does not demote them. The Codex lane is `gpt-6-astra`, already that door's top model. On 2026-12-19, the Codex design lane moved to `gpt-6.3-astra` because the approved choice was the top Codex model at the time and the registry on main now lists this as its sole frontier model (#4609). The promoted entries keep their existing `role`; the only reader of the lane is the new resolver.
 2. **Design routing outranks a topic's model pin; `escalationOverride: 'suppress'` turns it off for that topic.** The 2026-11-09 message pinned a topic to Opus 5.5 "for the actual work" and stated the design rule in the same breath, and the approved Topic Profile spec says escalation applies over a pin when the override is `inherit`. An explicit `model` in the spawn request still wins and is recorded.
 3. **A model that cannot be used never blocks work.** The session or the reviewer pass runs on the default model, the reason is recorded, and the provenance line prints it first. A session is launched on the design model only on an account where a real call has already succeeded on it, which makes a refused launch unlikely, not impossible (see Under-block).
 4. **Two things hold a request: the design as it stands has no review record, or the request does not carry that record's line.** Everything else is printed for the operator to weigh: which models are on record as writing it, which reviewers ran, what each concluded, and anything that could not be used. The design model and outside families take part by construction, because a record can only be made by the mode that attempts all of them.
@@ -106,6 +107,111 @@ Out of scope, as for B25: a session that deliberately forges records through the
 ## Open questions
 
 *(none)*
+
+## Related work
+
+```related-work-json
+{
+  "observedAt": "2026-12-20T05:15:00Z",
+  "paths": [
+    "docs/specs/frontier-design-review-standard.md",
+    "src/data/feature-ladders.json"
+  ],
+  "keywords": [
+    "frontier design",
+    "design lane",
+    "account pin",
+    "model registry"
+  ],
+  "semanticScope": "Route new design work while preserving explicit account choices and the current model registry.",
+  "mergedLookbackHours": 168,
+  "sources": {
+    "open-projects": {
+      "locator": "evidence:scaling-145097/refresh-dec19/projects-2115.json",
+      "coverage": "partial",
+      "evidence": "The Work project list returned 22 entries. No title or goal matched the design scope.",
+      "matches": [],
+      "matchCount": 0,
+      "limit": "The list covers visible projects. Private project text is omitted."
+    },
+    "open-specs": {
+      "locator": "repo:docs/specs",
+      "coverage": "partial",
+      "evidence": "Compared the current specification directory and claim-check results with this proposal. The proposal itself and its overview are omitted.",
+      "matches": [
+        {
+          "ref": "docs/specs/project-round-account-pinning.md",
+          "decision": "reuse",
+          "reason": "Honor an explicit account choice before automatic selection."
+        },
+        {
+          "ref": "docs/specs/model-registry-current-pins.eli16.md",
+          "decision": "reuse",
+          "reason": "Read the eligible model from the current registry and keep its strict drift check."
+        },
+        {
+          "ref": "docs/specs/quota-pacing-forecast.md",
+          "decision": "reuse",
+          "reason": "Use existing account readings to assess available room without adding a forecasting service."
+        }
+      ],
+      "matchCount": 3,
+      "limit": "Used titles, headers and targeted reads. This does not cover unpublished drafts."
+    },
+    "open-prs": {
+      "locator": "https://github.com/JKHeadley/instar/pulls",
+      "coverage": "partial",
+      "evidence": "Compared 182 open pull request titles and checked shared paths. Unrelated additions to the same registry do not implement this feature.",
+      "matches": [
+        {
+          "ref": "#3333",
+          "decision": "extend",
+          "reason": "Refresh the original first stage and keep its approval boundary."
+        },
+        {
+          "ref": "#3362",
+          "decision": "reuse",
+          "reason": "Keep the policy distinction between design and implementation. This change implements launch routing."
+        },
+        {
+          "ref": "#3877",
+          "decision": "set-aside",
+          "reason": "Refreshing an existing session is separate from selecting a new launch account."
+        },
+        {
+          "ref": "#4086",
+          "decision": "set-aside",
+          "reason": "Reviewer installation selection concerns the review driver, not launch account selection."
+        }
+      ],
+      "matchCount": 4,
+      "limit": "The path check is bounded. Title matches may miss work inside bundles."
+    },
+    "recently-merged-prs": {
+      "locator": "evidence:scaling-145097/refresh-dec19/merged-2115.json",
+      "coverage": "partial",
+      "evidence": "Checked 148 merged titles since December 13 and seven days of registry history. No other change implements this proposal.",
+      "matches": [
+        {
+          "ref": "#4777",
+          "decision": "set-aside",
+          "reason": "Responding to an account ownership prompt does not decide which account is eligible for a new launch."
+        }
+      ],
+      "matchCount": 1,
+      "limit": "A bundled change may have a different title from the work inside it."
+    },
+    "project-registry": {
+      "locator": "evidence:scaling-145097/refresh-dec19/projects-2115.json",
+      "coverage": "partial",
+      "evidence": "Reviewed 35 registry entries. Forecasts for machine capacity and subscription usage serve different purposes. No project description identified a competing implementation.",
+      "matches": [],
+      "matchCount": 0,
+      "limit": "Searched titles and descriptions. Private project text is omitted."
+    }
+  }
+}
+```
 
 ## Proposed design
 
@@ -292,7 +398,7 @@ A missing or stale record holds a request the agent clears by one driver run. An
 - **fleet:** delivered dark by the release; the code default turns on for every agent when the graduation criterion holds.
 - **graduation criterion:** decided by the existing maturation review over real design requests on the development agent that exercised a routed spawn, a held request and a cleared hold: every approval request for a design carried a line resolving to a record; every hold was cleared by the agent alone; false holds are counted and each is traced; the classifier's added spawn latency and its agreement with a design-model reading of sampled briefs are reported, with each disagreement traced; the design model's weekly window kept room for other work; the share of design requests not written on the design model is reported by how the session was started, and stays a standing line in the weekly maturation review after graduation so the next version routes whichever start the numbers show; one design request is read end to end as Justin received it, with the time from his request to the approval ask; zero operator-found requests without provenance. Missing evidence records `incomplete`, never a pass. No minimum duration.
 - **dark-window:** the fleet stays dark until the graduation criterion holds; the weekly maturation review then records the fleet outcome. No fixed duration.
-- **ladder:** not applicable: no flag of its own until the stage 1 change adds the frontier-design-review entry, gated by developmentAgent, and points this line at it
+- **ladder:** frontier-design-review
 - **Owner:** Echo.
 
 ## Build stages with live proof
