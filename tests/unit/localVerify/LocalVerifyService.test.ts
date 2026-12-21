@@ -2830,7 +2830,7 @@ describe('protected main equal-tree verification credit', () => {
     });
 
     // 20 Dec, #4853: the release reached main seven seconds before the pass, and the pass was dropped for a whole new run.
-    function handoff(opts: { previews?: Array<Preview | null>; infos?: Array<'good' | 'uncertified' | 'unreadable' | 'ordinary'>; mains?: Array<string | null>; onWait?: (p: Internals, advance: (ms: number) => void) => void }) {
+    function handoff(opts: { previews?: Array<Preview | null>; infos?: Array<'good' | 'uncertified' | 'unreadable' | 'ordinary'>; mains?: Array<string | null>; onWait?: (p: Internals, advance: (ms: number) => void) => void; alter?: (r: LocalVerifyRecord) => LocalVerifyRecord }) {
       const r = release({ previews: opts.previews ?? [preview({ tree: X })] });
       const p = r.s.svc as unknown as Internals;
       const infos = [...(opts.infos ?? ['good' as const])]; const mains = [...(opts.mains ?? [R])]; const waits: number[] = [];
@@ -2847,7 +2847,7 @@ describe('protected main equal-tree verification credit', () => {
       p.mergeHold = hold;
       const events = (name: string) => fs.readFileSync(r.s.svc.auditPath, 'utf8').split('\n').filter(Boolean)
         .map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l.event === name);
-      return { r, waits, events, run: () => p.prepareMainBaseHandoff(gated(), hold, true) };
+      return { r, waits, events, run: () => p.prepareMainBaseHandoff(opts.alter ? opts.alter(gated()) : gated(), hold, true) };
     }
     type Internals = { seams: LocalVerifyServiceSeams; mergeHold: unknown; prepareMainBaseHandoff(r: LocalVerifyRecord, h: unknown, current: boolean): Promise<unknown> };
 
@@ -2862,6 +2862,26 @@ describe('protected main equal-tree verification credit', () => {
         expect(h.waits).toEqual([RELEASE_RECHECK.waitsMs[0]]);
         expect(h.events('merge-handoff-release-refused')).toEqual([expect.objectContaining({ stage, reason, mayPass: true, main: R })]);
         expect(h.events('merge-handoff-release-recheck')).toHaveLength(1);
+      } finally { h.r.s.svc.shutdown(); }
+    });
+
+    // 20 Dec, #4885: a short run met a release-only move and the refusal read only 'seams-or-record'.
+    it.each([
+      ['seams', (r: LocalVerifyRecord) => r, true],
+      ['shortRun', (r: LocalVerifyRecord) => ({ ...r, shortRun: { files: { unit: 32, integration: 6, e2e: 4 } } }), false],
+      ['borrowed', (r: LocalVerifyRecord) => ({ ...r, borrowed: { helper: 'h1' } as never }), false],
+      ['mergeTree', (r: LocalVerifyRecord) => ({ ...r, mergeTree: 'not-a-tree' }), false],
+      ['verifierVersion', (r: LocalVerifyRecord) => ({ ...r, verifierVersion: 'other' }), false],
+      ['policyHash', (r: LocalVerifyRecord) => ({ ...r, policyHash: 'other' }), false],
+      ['nodeVersion', (r: LocalVerifyRecord) => ({ ...r, nodeVersion: 'v0' }), false],
+      ['gatingLanes', (r: LocalVerifyRecord) => ({ ...r, lanes: r.lanes.slice(0, 1) }), false],
+    ] as const)('names the failed precondition (%s) before any tree is compared', async (reason, alter, dropSeam) => {
+      const h = handoff({ alter });
+      if (dropSeam) (h.r.s.svc as unknown as Internals).seams.prospectiveMergeTree = undefined;
+      try {
+        expect(await h.run()).toBeNull();
+        expect(h.waits).toEqual([]);
+        expect(h.events('merge-handoff-release-refused')).toEqual([expect.objectContaining({ stage: 'precondition', reason, mayPass: false, main: R })]);
       } finally { h.r.s.svc.shutdown(); }
     });
 
