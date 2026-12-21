@@ -5,7 +5,7 @@
  *   1. resolves that account's own browser profile from the Playwright profile
  *      registry by identity (`google` service, exact email match — a service-only
  *      fallback could name another person's profile, so it is refused);
- *   2. opens Antigravity's "Models & Usage" settings page in that profile and takes
+ *   2. opens Antigravity's "Usage" settings page in that profile and takes
  *      the page's visible text;
  *   3. parses it with `usagePage.ts` (which rejects a page naming any other account)
  *      and writes the snapshot to the pool row with source `antigravity-usage-page`.
@@ -40,7 +40,7 @@
  *     differs from the account's recorded plan makes every window unknown.
  */
 /*
- * RULE 3.1 RATIONALE (JSON.parse of the browser helper's Models & Usage page text, and of the reader lock's owner file):
+ * RULE 3.1 RATIONALE (JSON.parse of the browser helper's Usage page text, and of the reader lock's owner file):
  * - Criticality: High: it feeds quota placement and the wall.
  * - Frequency: about hourly per account (45 min cadence floor).
  * - Stability: Unstable: the settings page is a private surface.
@@ -64,7 +64,7 @@ function snapshotHasValues(snap: AccountQuotaSnapshot): boolean {
   return Object.values(groups).some((g) => !!g && (typeof g.fiveHour?.utilizationPct === 'number' || typeof g.sevenDay?.utilizationPct === 'number'));
 }
 
-export const ANTIGRAVITY_USAGE_URL = 'https://antigravity.google.com/remote?settingsOpen=true&settingsScreen=Models';
+export const ANTIGRAVITY_USAGE_URL = 'https://antigravity.google.com/remote?settingsOpen=true&settingsScreen=Usage';
 export const ANTIGRAVITY_USAGE_ORIGIN = 'https://antigravity.google.com';
 /**
  * Every 45 minutes (round-6 D6). Basis: the 90-minute freshness window admission uses;
