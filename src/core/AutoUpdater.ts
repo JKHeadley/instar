@@ -23,6 +23,7 @@ import { sendDeterministicTelegramNotice } from '../messaging/telegram-origin/Or
 import fs from 'node:fs';
 import path from 'node:path';
 import type { UpdateChecker, InstallRefusal } from './UpdateChecker.js';
+import type { UpdateInfo } from './types.js';
 import { installRefusalOf, MACHINE_PAIRING_POLICY_REFUSAL } from './UpdateChecker.js';
 import { isHostRestricted } from '../threadline/MachineLocalPairingPolicy.js';
 import { policyRefusalSkip, policyRefusalAnnounceDue } from './policyRefusalBrake.js';
@@ -156,6 +157,22 @@ export interface AutoUpdaterStatus {
   /** Observability-only split of the current restart blockers: those with no
    * known clean-resume path (the complement of {@link restartSafeSessions}). */
   hardBlockingSessions: string[];
+  /**
+   * What the last POST /updates/apply call did (null until one runs). `applied: false` says plainly why nothing was
+   * installed, so a no-op never reads as success (a bare 200 after a publish).
+   */
+  lastApplyOutcome: ApplyOutcome | null;
+}
+
+/** The result of one manual or timer-driven apply call. */
+export interface ApplyOutcome {
+  at: string;
+  applied: boolean;
+  /** started: an install began. up-to-date: the running build is the latest. already-installed-awaiting-restart:
+   *  the latest is installed and waits for a restart. check-failed: the fresh check could not read the registry. */
+  reason: 'started' | 'up-to-date' | 'already-installed-awaiting-restart' | 'check-failed';
+  version: string | null;
+  detail: string | null;
 }
 
 export interface RestartDeferralState {
@@ -195,6 +212,7 @@ export class AutoUpdater {
    * item 6), so POST /updates/apply can answer 403 `machine-pairing-policy-refuses`. In memory only.
    */
   private lastInstallRefusal: InstallRefusal | null = null;
+  private lastApplyOutcome: ApplyOutcome | null = null;
   /**
    * The release this machine's pairing policy last refused (it lacks the policy capability).
    * Persisted, so the refusal is announced once and that release is not downloaded and rebuilt
@@ -423,6 +441,7 @@ export class AutoUpdater {
       restartImmediately: gateStatus.alwaysRestartImmediately,
       restartSafeSessions: gateStatus.restartSafeSessions,
       hardBlockingSessions: gateStatus.hardBlockingSessions,
+      lastApplyOutcome: this.lastApplyOutcome ? { ...this.lastApplyOutcome } : null,
     };
   }
 
@@ -789,8 +808,44 @@ export class AutoUpdater {
         await this.gatedRestart(this.restartDeferral.targetVersion, true, true);
         return;
       }
-      console.log('[AutoUpdater] No pending update to apply');
-      return;
+      // Nothing pending can just mean no tick has run since a publish: GET /updates already shows the new version
+      // while this answered a bare 200 and did nothing. Check once now, with tick's loop-breaker rule.
+      const outcome = (reason: ApplyOutcome['reason'], version: string | null, detail: string | null): void => {
+        this.lastApplyOutcome = { at: new Date().toISOString(), applied: false, reason, version, detail };
+        console.log(`[AutoUpdater] Nothing applied: ${reason}${version ? ` (v${version})` : ''}${detail ? `: ${detail}` : ''}`);
+      };
+      let info: UpdateInfo;
+      try {
+        info = await this.updateChecker.check();
+        this.lastCheck = new Date().toISOString();
+      } catch (err) {
+        outcome('check-failed', null, err instanceof Error ? err.message : String(err));
+        return;
+      }
+      // The check awaited the network: a timed apply may have started meanwhile. Two installs into the same shadow
+      // install at once is the harm, so the guard above is read again (its own outcome, 'started', stands).
+      if (this.isApplying) {
+        console.log('[AutoUpdater] Skipping apply — another install started during the check');
+        return;
+      }
+      if (!info.updateAvailable) {
+        outcome('up-to-date', info.currentVersion, null);
+        return;
+      }
+      if (this.lastAppliedVersion === info.latestVersion) {
+        // tick()'s STRAND: recorded as applied, but the shadow install on disk holds another version. Its notice
+        // names this call as the recovery, so a strand is re-applied here, never reported as awaiting a restart.
+        const shadowVersion = this.updateChecker.getShadowInstalledVersion();
+        const stranded = shadowVersion !== null && shadowVersion !== this.lastAppliedVersion;
+        if (!stranded) {
+          const deferral = this.getActiveRestartDeferral(info.latestVersion);
+          outcome('already-installed-awaiting-restart', info.latestVersion, deferral ? deferral.reason : null);
+          return;
+        }
+        console.warn(`[AutoUpdater] STRAND recovery: v${info.latestVersion} is recorded as applied but the shadow install holds v${shadowVersion}; re-applying`);
+      }
+      this.pendingUpdate = info.latestVersion;
+      if (!this.pendingUpdateDetectedAt) this.pendingUpdateDetectedAt = new Date().toISOString();
     }
 
     const targetVersion = this.pendingUpdate;
@@ -807,6 +862,7 @@ export class AutoUpdater {
     try {
       this.isApplying = true;
       this.updateActivationPendingSince = new Date().toISOString();
+      this.lastApplyOutcome = { at: this.updateActivationPendingSince, applied: true, reason: 'started', version: targetVersion, detail: null };
       console.log(`[AutoUpdater] Applying update to v${targetVersion}...`);
 
       const result = await this.updateChecker.applyUpdate();

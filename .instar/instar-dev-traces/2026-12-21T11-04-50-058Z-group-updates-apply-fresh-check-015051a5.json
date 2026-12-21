@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "group-updates-apply-fresh-check",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T11:04:50.058Z",
+  "artifactPath": "upgrades/side-effects/group-updates-apply-fresh-check.md",
+  "artifactSha256": "516314f2388cbe9779706ea49b904b1060959ce7bf8b14d8d3efdbc4cf878eff",
+  "coveredFiles": [
+    "src/core/AutoUpdater.ts",
+    "tests/unit/AutoUpdater-apply-fresh-check.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A small, additive correction in one source file. It reuses the existing check, install path and loop-breaker, stores nothing, and a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/updates-apply-fresh-check.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-updates-apply-fresh-check.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "53b6e2dc34c728db02d957d927803dee545c5eb69e079e56edcad4731b44ac4b",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-21T11:04:50.214Z"
+  }
+}

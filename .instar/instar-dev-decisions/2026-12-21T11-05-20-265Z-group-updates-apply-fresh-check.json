@@ -1,0 +1,100 @@
+{
+  "ts": "2026-12-21T11:05:20.265Z",
+  "slug": "group-updates-apply-fresh-check",
+  "headCommit": "610afc1737effd31803d8281552e289e6c0c5250",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 60,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/AutoUpdater.ts"
+    ],
+    "addedLines": 58,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "53b6e2dc34c728db02d957d927803dee545c5eb69e079e56edcad4731b44ac4b",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A small, additive correction in one source file. It reuses the existing check, install path and loop-breaker, stores nothing, and a revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-21T11-04-50-058Z-group-updates-apply-fresh-check-015051a5.json",
+      "hash": "f2f4cd6990a5f2f80dc1ce568ed9eee636d9c1b1",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-updates-apply-fresh-check.md",
+      "hash": "2b3fed5be8bcb05270a4fc121d4e4affef22ac9c",
+      "stagedHash": "2b3fed5be8bcb05270a4fc121d4e4affef22ac9c"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 158
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 296
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 275
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 216
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 62
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 744
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 322
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 320
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 157
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 432
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/AutoUpdater.ts",
+        "added": 58,
+        "deleted": 2,
+        "baseBlob": "451e54b299da6497e2f97bdefdf376f5c4d900bb",
+        "stagedBlob": "85f634c203e776adf1afe53e8e5609d33d0b20de"
+      }
+    ]
+  }
+}
