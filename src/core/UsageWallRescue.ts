@@ -155,6 +155,13 @@ export interface UsageWallRescueDeps {
    * read live per decision. Absent, or `enabled()` false = today's rule, unchanged.
    */
   windowAware?: WindowAwareDeps;
+  /**
+   * The operator's placement exclusion gate (accountPlacementExclusions.ts): true = never
+   * choose this account for a new session or a move. Absent = no exclusions; a throw counts
+   * as excluded (fail closed). The moves themselves go through `swap`, whose scheduler
+   * reads the same gate.
+   */
+  placementExcluded?: (accountId: string) => boolean;
   now?: () => number;
   /** Base back-off after an attempt for the same session. Default 10 minutes. */
   retryAfterMs?: number;
@@ -249,6 +256,13 @@ export const WALL_NOTICE_NO_ROOM =
 export const WALL_NOTICE_GAVE_UP =
   'This conversation reached the usage limit, and moving it to another account did not work after several tries. It will carry on by itself when the limit resets. I will look into why the move failed.';
 
+/**
+ * How often the "new session falls to an excluded default login" warning may repeat per login.
+ * Room probes call the spawn resolver too; ten minutes keeps one line per login per stretch of
+ * the condition without hiding a condition that persists.
+ */
+const DEFAULT_EXCLUDED_WARN_INTERVAL_MS = 10 * 60_000;
+
 export class UsageWallRescue {
   private readonly deps: UsageWallRescueDeps;
   private readonly inFlight = new Set<string>();
@@ -278,6 +292,12 @@ export class UsageWallRescue {
 
   private now(): number {
     return this.deps.now ? this.deps.now() : Date.now();
+  }
+
+  /** Is this account excluded from automatic placement? A gate that throws excludes. */
+  private excluded(accountId: string): boolean {
+    if (!this.deps.placementExcluded) return false;
+    try { return this.deps.placementExcluded(accountId) === true; } catch { return true; } // @silent-fallback-ok: fail closed, the account is not chosen
   }
 
   private soft(cfg: WallRescueConfigView | undefined): number {
@@ -690,11 +710,15 @@ export class UsageWallRescue {
   }
 
   /** Window-aware selection options for a NON-placement check (no shadow row, no read side effect beyond requests). */
-  private windowAwareSelection(): { windowAware?: boolean; requestRead?: (id: string) => void; failedReads?: (id: string) => number; pollIntervalMs?: number } {
+  private windowAwareSelection(): { windowAware?: boolean; requestRead?: (id: string) => void; failedReads?: (id: string) => number; pollIntervalMs?: number; placementExcluded?: (id: string) => boolean } {
     const wa = this.deps.windowAware;
-    if (!windowAwareOn(wa)) return {};
-    return { windowAware: true, requestRead: wa!.requestRead, failedReads: wa!.failedReads, pollIntervalMs: wa!.pollIntervalMs?.() };
+    const ex = this.deps.placementExcluded ? { placementExcluded: (id: string) => this.excluded(id) } : {};
+    if (!windowAwareOn(wa)) return ex;
+    return { ...ex, windowAware: true, requestRead: wa!.requestRead, failedReads: wa!.failedReads, pollIntervalMs: wa!.pollIntervalMs?.() };
   }
+
+  /** Per login: when the "falls to an excluded default login" warning last fired. */
+  private readonly lastDefaultExcludedWarnAt = new Map<string, number>();
 
   /**
    * The spawn-account resolver (SessionManager.setSpawnAccountResolver).
@@ -716,19 +740,26 @@ export class UsageWallRescue {
     const cfg = this.deps.readConfig();
     const accounts = this.deps.listAccounts();
     const framework: SubscriptionFramework = 'claude-code';
-    if (cfg?.autoSwapOnRateLimit === false || usableAccounts(accounts, framework).length < 2) return null;
+    const def = this.cachedDefaultAccountId;
+    // The default login is where a null answer lands. When the operator's record lists it,
+    // one other usable account is enough to steer away (the two-account rule exists to avoid
+    // tagging for nothing, not to send a session onto an excluded login).
+    const defaultExcluded = !!def && this.excluded(def);
+    // autoSwapOnRateLimit:false turns off automatic moves; it does not license a new start on a
+    // listed default login, so steering off one still runs.
+    if (cfg?.autoSwapOnRateLimit === false && !defaultExcluded) return null;
+    if (usableAccounts(accounts, framework).length < 2 && !defaultExcluded) return null;
     const nowMs = this.now();
     const soft = this.soft(cfg);
     let exclude: string | null = null;
     if (cfg?.pinSessionsToPool === false) {
-      const def = this.cachedDefaultAccountId;
-      if (!def || !this.isKnownWalled(def)) return null;
+      if (!def || !(this.isKnownWalled(def) || defaultExcluded)) return null;
       exclude = def;
     }
     const proactivePct = this.deps.proactiveSwapLinePct?.();
     const oldPick = (preferId?: string | null) => {
       const eligible = usableAccounts(accounts, framework)
-        .filter((a) => a.id !== exclude && !this.isKnownWalled(a.id) && this.isFresh(a, nowMs) && bindingUtilization(a.lastQuota) < soft);
+        .filter((a) => a.id !== exclude && !this.excluded(a.id) && !this.isKnownWalled(a.id) && this.isFresh(a, nowMs) && bindingUtilization(a.lastQuota) < soft);
       const top = eligible.sort((a, b) => compareWeeklyReset(a, b, nowMs) || bindingUtilization(a.lastQuota) - bindingUtilization(b.lastQuota) || a.id.localeCompare(b.id))[0] ?? null;
       // A resumed conversation keeps its previous account (same filters, under the line) only when the top pick is at the proactive swap's line.
       const kept = preferId && top && proactivePct !== undefined && accountAtPressure(top, proactivePct)
@@ -749,11 +780,20 @@ export class UsageWallRescue {
           deps: wa!,
           caller: 'spawn-default',
           excludeId: exclude,
-          filter: (a) => !this.isKnownWalled(a.id) && this.isFresh(a, nowMs),
+          filter: (a) => !this.excluded(a.id) && !this.isKnownWalled(a.id) && this.isFresh(a, nowMs),
           oldPick: () => oldPick(),
           proactivePct,
         })
       : oldPick(ctx?.preferAccountId);
+    if (!pick && defaultExcluded) {
+      // Observable, never silent: the start lands on an excluded login (no other account qualifies).
+      // At most once per 10 minutes per login, since room probes call this resolver too.
+      const last = this.lastDefaultExcludedWarnAt.get(def!);
+      if (last === undefined || nowMs - last >= DEFAULT_EXCLUDED_WARN_INTERVAL_MS) {
+        this.lastDefaultExcludedWarnAt.set(def!, nowMs);
+        this.deps.logger?.warn(`[UsageWallRescue] new session falls to the default login ${def}, which the placement-exclusion gate excludes (listed in the record, or the record has never read cleanly): no other account qualifies`);
+      }
+    }
     return pick ? { configHome: pick.configHome, accountId: pick.id } : null;
   }
 
@@ -782,7 +822,7 @@ export class UsageWallRescue {
    */
   routineCodexPlacement(context?: RoutineCodexPlacementContext): RoutineCodexPlacement {
     const cfg = this.deps.readConfig();
-    const decision = selectRoutineCodexAccount(this.deps.listAccounts(), cfg?.routineCodexPlacement, context,
+    const decision = selectRoutineCodexAccount(this.deps.listAccounts().filter((a) => !this.excluded(a.id)), cfg?.routineCodexPlacement, context,
       { nowMs: this.now(), softThresholdPct: this.soft(cfg) });
     if (decision.kind === 'selected' && (!wallRescueSwitchOn(cfg) || cfg?.pinSessionsToPool === false)) {
       return { kind: 'refused', reason: 'routine-codex-placement: existing placement switches prohibit account pinning' };
@@ -814,7 +854,7 @@ export class UsageWallRescue {
     if (!tagAll && walled.length === 0) return null;
     const soft = this.soft(cfg);
     const pick = usable
-      .filter((a) => !this.isKnownWalled(a.id) && this.isFresh(a, nowMs) && bindingUtilization(a.lastQuota) < soft)
+      .filter((a) => !this.excluded(a.id) && !this.isKnownWalled(a.id) && this.isFresh(a, nowMs) && bindingUtilization(a.lastQuota) < soft)
       .sort((a, b) => compareCodexWeeklyReset(a, b, nowMs) || bindingUtilization(a.lastQuota) - bindingUtilization(b.lastQuota) || a.id.localeCompare(b.id))[0];
     return pick ? { configHome: pick.configHome, accountId: pick.id } : null;
   }

@@ -45402,6 +45402,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       // The login signal behind the status (spec skill-driven-signin-repair): never silent.
       loginCheck: ctx.quotaPoller?.loginCheck?.(a.id) ?? 'unavailable',
       statusCause: a.statusCause ?? null,
+      // The operator's placement exclusion record lists this account (automatic choice skips it).
+      // null = unknown: the scheduler that holds the gate is built only with a messaging adapter.
+      placementExcluded: ctx.quotaAwareScheduler ? ctx.quotaAwareScheduler.isPlacementExcluded(a.id) : null,
     }));
     const emailGaps = subscriptionEmailGaps();
     res.json({
@@ -47416,6 +47419,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   // POST (not GET) so it never collides with GET /subscription-pool/:id.
   const manualQuotaBalance = ctx.quotaAwareScheduler && ctx.subscriptionPool && typeof ctx.config.stateDir === 'string' ? new ManualQuotaBalance({
     stateDir: ctx.config.stateDir, accounts: () => ctx.subscriptionPool!.list(),
+    // Manual balance chooses its target from forecasts: an account the operator's record excludes is no target.
+    placementExcluded: (id) => ctx.quotaAwareScheduler!.isPlacementExcluded(id),
     sessions: () => ctx.state.listSessions(),
     forecasts: () => ctx.manualBalanceForecasts?.() ?? Promise.resolve(null),
     softThreshold: () => ctx.config.subscriptionPool?.swapSoftThresholdPct ?? 90,

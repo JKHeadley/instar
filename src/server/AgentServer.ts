@@ -385,6 +385,7 @@ import { claudeTranscriptRoots } from '../monitoring/claudeTranscriptRoots.js';
 import { buildCodexLiveUsageReader } from '../providers/adapters/openai-codex/observability/codexLiveRateLimitReader.js';
 import { buildReadinessAccountAdmission, resolveReadinessAccountConfig } from '../feedback-factory/drain/readinessAccountAdmission.js';
 import { FeedbackTriageAccountSelector } from '../feedback-factory/triage/FeedbackTriageAccountSelector.js';
+import { createPlacementExclusionGate } from '../core/accountPlacementExclusions.js';
 import { BurnAlertDelivery } from '../monitoring/BurnAlertDelivery.js';
 import { FeatureMetricsLedger } from '../monitoring/FeatureMetricsLedger.js';
 import { BlockerLifecycleLedger } from '../monitoring/BlockerLifecycleLedger.js';
@@ -5300,7 +5301,8 @@ export class AgentServer {
         const readinessAccount = buildReadinessAccountAdmission({
           config: () => resolveReadinessAccountConfig(options.config.feedbackFactory),
           selector: options.subscriptionPool && readinessUsageReader
-            ? new FeedbackTriageAccountSelector(options.subscriptionPool, (opts) => readinessUsageReader(opts))
+            ? new FeedbackTriageAccountSelector(options.subscriptionPool, (opts) => readinessUsageReader(opts), Date.now,
+              createPlacementExclusionGate(options.config.stateDir, { accounts: () => options.subscriptionPool!.list() }))
             : null,
           pool: options.subscriptionPool ?? null,
         });

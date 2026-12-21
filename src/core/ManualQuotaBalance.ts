@@ -78,6 +78,8 @@ interface PendingBalance { sessionName: string; sessionId: string; sourceId: str
 export interface ManualQuotaBalanceDeps {
   stateDir: string;
   accounts: () => SubscriptionAccount[];
+  /** The operator's placement exclusion gate: an excluded account is never the chosen target. */
+  placementExcluded?: (accountId: string) => boolean;
   sessions: () => BalanceSession[];
   forecasts: () => Promise<LoginSummary[] | null>;
   execute: (intent: { sessionName: string; sourceId: string; targetId: string; sourceCurrent: () => boolean }) => Promise<SwapResult>;
@@ -139,13 +141,14 @@ export class ManualQuotaBalance {
         && !!account && account.framework === CODEX_CLI_FRAMEWORK && !account.identityDrifted && identityKey(account.provider, account.email) === sourceIdentity;
     };
     if (!sourceCurrent()) return refused('manual-balance-source-changed');
-    const pick = selectManualBalanceTarget(this.deps.accounts(), summaries, this.deps.sessions(), sourceId,
+    const pick = selectManualBalanceTarget(this.deps.accounts().filter(a => a.id === sourceId || !this.deps.placementExcluded?.(a.id)), summaries, this.deps.sessions(), sourceId,
       this.deps.now?.() ?? Date.now(), this.deps.softThreshold?.() ?? 90);
     if (!pick) return refused('manual-balance-no-measured-target');
     const selected = this.deps.accounts().find(a => a.id === pick.accountId)!;
     const targetHome = selected.configHome; const targetIdentity = identityKey(selected.provider, selected.email)!;
     const stillCurrent = (): boolean => sourceCurrent()
       && this.deps.accounts().find(a => a.id === pick.accountId)?.configHome === targetHome
+      && !this.deps.placementExcluded?.(pick.accountId)
       && selectManualBalanceTarget(this.deps.accounts().filter(a => a.id === sourceId || a.id === pick.accountId),
         summaries, this.deps.sessions(), sourceId, this.deps.now?.() ?? Date.now(), this.deps.softThreshold?.() ?? 90)?.accountId === pick.accountId;
     const pending = { sessionName, sessionId: before.id, sourceId, targetId: pick.accountId, sourceIdentity, targetIdentity, targetHome };
@@ -160,7 +163,7 @@ export class ManualQuotaBalance {
     }
     // Structured refusals precede the kill. Unclassified failures are not proof of no effect.
     const definite = ['session-busy', 'session_busy', 'rate_limited', 'refresh_in_progress', 'session-not-found', 'session_not_found',
-      'manual-target-ineligible', 'refresh_intent_changed', 'manual-balance-source-changed', 'source-framework-unknown', 'conflicting-swap-intent', 'intent-stale', 'not-topic-bound', 'not_topic_bound',
+      'manual-target-ineligible', 'target-placement-excluded', 'refresh_intent_changed', 'manual-balance-source-changed', 'source-framework-unknown', 'conflicting-swap-intent', 'intent-stale', 'not-topic-bound', 'not_topic_bound',
       'not_telegram_bound', 'no_telegram_adapter', 'slack_respawner_unwired'];
     if (!definite.includes(result.reason) || !this.save(null)) return refused('manual-balance-settlement-pending', pick.accountId);
     return result;

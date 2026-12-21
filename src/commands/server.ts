@@ -18442,6 +18442,36 @@ export async function startServer(options: StartOptions): Promise<void> {
       stateDir: config.stateDir,
       machineId: subscriptionPoolMachineId,
     });
+    // The operator's placement exclusion record (<stateDir>/state/account-placement-exclusions.json):
+    // ONE gate read by every server-side automatic account chooser (spawn placement, reactive +
+    // proactive swaps, the wall rescue, the default-slot repoint, manual balance, Antigravity
+    // placement, internal-call account picks, the credential rebalancer, the silence referee, the
+    // pool-aware throttle, the usage-limit room check). Absent = no exclusions. Unreadable = the last good
+    // read, or every account excluded when there never was one. A login twin (same email) of a
+    // listed account is excluded too.
+    const { createPlacementExclusionGate } = await import('../core/accountPlacementExclusions.js');
+    const placementExcluded = createPlacementExclusionGate(config.stateDir, {
+      accounts: () => subscriptionPool.list(),
+      onState: (r) => {
+        const counts = `${r.malformed ? `; ${r.malformed} malformed ignored` : ''}${r.unsourced ? `; ${r.unsourced} without a source not honoured` : ''}${r.badExpiry ? `; ${r.badExpiry} with an unreadable expiry honoured as standing` : ''}`;
+        if (r.state === 'unreadable') {
+          const posture = r.usingLastGood ? `using the last good read (excluded: ${[...r.excluded].join(', ') || 'none'})` : 'no automatic choice of any pool account until it reads';
+          console.warn(`[placement-exclusions] record unreadable (${r.error ?? 'unknown'}): ${posture}`);
+          DegradationReporter.getInstance().report({
+            feature: 'AccountPlacementExclusions.read',
+            primary: 'Automatic account choice reads the operator\'s placement exclusion record',
+            fallback: r.usingLastGood ? 'The last good read of the record' : 'Every pool account treated as excluded',
+            reason: `The record could not be read: ${r.error ?? 'unknown'}`,
+            impact: r.usingLastGood
+              ? 'Exclusions from the last good read still apply; an edit made since is not seen until the file reads again.'
+              : 'No session is moved and new sessions start on the default login until the record reads again.',
+          });
+        } else {
+          console.log(`[placement-exclusions] ${r.state === 'absent' ? 'no record (nothing excluded)' : `excluded: ${[...r.excluded].join(', ') || 'none'}`}${counts}`);
+        }
+      },
+    });
+    placementExcluded(''); // read once at boot, so the state is logged now rather than at the first choice
     let subscriptionLoginLedger: import('../core/SubscriptionLoginLedger.js').SubscriptionLoginLedger | null = null;
     if (subscriptionPoolMachineId && subscriptionPool.getContractCapability().version === 1) {
       try {
@@ -18472,16 +18502,20 @@ export async function startServer(options: StartOptions): Promise<void> {
           framework === 'codex-cli'
             ? process.env['CODEX_HOME'] || path.join(os.homedir(), '.codex')
             : null,
+        // Rank every sibling, drop the ones the placement exclusion record lists, then keep the
+        // usual one: a listed top sibling must not hide the next eligible one.
+        limit: Number.MAX_SAFE_INTEGER,
+      }).filter((sib) => !placementExcluded(sib.accountId)).slice(0, 1)
       // A Codex account a call just found at its usage limit is no sibling (CMT-2876), nor is
       // a login whose own breaker a rate limit opened (CMT-3286).
-      }).filter((sib) => framework !== CODEX_CLI_FRAMEWORK || (!isInternalCodexAccountHeld(sib.accountId) && !isLoginCircuitOpen(sib.accountId)));
+        .filter((sib) => framework !== CODEX_CLI_FRAMEWORK || (!isInternalCodexAccountHeld(sib.accountId) && !isLoginCircuitOpen(sib.accountId)));
     // Internal Codex calls run on the Codex account with the most room, not only the ambient
     // login (fb-feb1652a-948). intelligence.codexAccountSelection.enabled=false ⇒ ambient.
     setInternalCodexAccountSource(config.intelligence?.codexAccountSelection?.enabled === false
       // isHeld: an account a call just found at its usage limit sits out the pick (CMT-2876).
       // A login whose own breaker is open sits out too, or pooled calls would keep landing on
       // it now that its limit no longer pauses every Codex call (CMT-3286).
-      ? null : (isHeld) => pickInternalCallAccount(subscriptionPool.list().filter((a) => !isHeld(a.id) && !isLoginCircuitOpen(a.id)), CODEX_CLI_FRAMEWORK));
+      ? null : (isHeld) => pickInternalCallAccount(subscriptionPool.list().filter((a) => !isHeld(a.id) && !isLoginCircuitOpen(a.id) && !placementExcluded(a.id)), CODEX_CLI_FRAMEWORK));
     // One JSONL row per account per finished hour: which account served the internal calls
     // (/metrics/features counts them per component only). Bounded: ~accounts x 24 rows a day.
     {
@@ -18496,7 +18530,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       console.log(pc.green(`  Subscription pool: ${subscriptionPool.size()} account(s) registered`));
     }
     // antigravity-cli placement, notices and SessionManager seams (antigravityWiring.ts).
-    await agyWiring.wireAgySessionPlacement({ config, sessionManager, subscriptionPool, telegram, state, liveConfig, L: agyServerLate });
+    await agyWiring.wireAgySessionPlacement({ config, sessionManager, subscriptionPool, telegram, state, liveConfig, L: agyServerLate, placementExcluded });
 
     // WS5.2 §6.1a — wire cross-machine registry follow-me (METADATA ONLY). When the generic
     // record emitter exists AND accountFollowMe resolves enabled (the entry was injected into
@@ -18614,6 +18648,15 @@ export async function startServer(options: StartOptions): Promise<void> {
       quotaTracker.setPoolQuotaProvider(() => poolHeadroom(subscriptionPool.list(), {
         nowMs: Date.now(),
         framework: config.sessions.framework ?? 'claude-code',
+        // Same eligibility as placement: an excluded account's room never lets work through. A record
+        // that has never read cleanly does not halt every spawn here: placement then holds automatic
+        // choice and new sessions start on the default login (the documented posture), with the
+        // degradation report raised.
+        placementExcluded: (id: string) => {
+          const s = placementExcluded.current(); // one read per candidate
+          if (s.state === 'unreadable' && !s.usingLastGood) return false;
+          return s.twinsUnknown === true || s.excluded.has(id);
+        },
         // quota-pacing step 2: rolled/unknown windows report null and an unmeasured best sets degraded.
         ...windowAwareThrottleOpts(),
       }));
@@ -18824,7 +18867,9 @@ export async function startServer(options: StartOptions): Promise<void> {
             CRED_DEFAULT_SLOT,
           ),
         }),
-      listAccounts: () => credMapAccounts(subscriptionPool.list(), Date.now()),
+      // A login the placement exclusion record lists is never dealt into a slot (default-slot rescue,
+      // wall rescue or drain).
+      listAccounts: () => credMapAccounts(subscriptionPool.list(), Date.now()).map((a) => ({ ...a, placementExcluded: placementExcluded(a.accountId) })),
       resolveConfig: () =>
         credResolveBalancerConfig({
           ...(config.subscriptionPool?.credentialRepointing?.balancer ?? {}),
@@ -21672,6 +21717,8 @@ export async function startServer(options: StartOptions): Promise<void> {
         isProtected: (tmux) => config.sessions.protectedSessions.includes(tmux),
         capturePane: (tmux) => sessionManager.captureOutput(tmux, 200),
         poolAccounts: () => subscriptionPool.list().map((a) => ({ id: a.id, framework: a.framework, configHome: a.configHome, status: a.status, statusCause: a.statusCause ?? null })),
+        // The silence referee is an automatic account pick: never a listed account.
+        placementExcluded,
         loginCheck: (id) => quotaPoller.loginCheck(id),
         // Spec stale-process-login-expired D2: NeverSilent joins or starts the fresh-login probe (wait 0)
         // and never marks while it is pending; it gets the disposition to decide whether to hold off.
@@ -26765,7 +26812,8 @@ export async function startServer(options: StartOptions): Promise<void> {
           namedAccountId,
           oauthKeyInjected: () => config.sessions?.claudeChildAuth?.enabled !== false && Boolean(configuredClaudeOauthKey()),
           meteredKeyPresent: () => Boolean(process.env.ANTHROPIC_API_KEY || config.sessions?.anthropicApiKey || config.sessions?.credentials?.anthropic),
-          accounts: () => subscriptionPool.list(),
+          // A login the operator's record lists is no automatic pick; a configured named account is an explicit pick.
+          accounts: () => subscriptionPool.list().filter((a) => a.id === namedAccountId() || !placementExcluded(a.id)),
           readingValid: (acct, nowMs) => readingValidity(acct, nowMs, antiThrashKnobsGetter().quotaFreshnessMs, { windowAware: windowAwareEnabled() }).valid,
           fingerprint: (id) => quotaPoller.lastCredentialFingerprint(id),
           lockState: () => {
@@ -26817,7 +26865,8 @@ export async function startServer(options: StartOptions): Promise<void> {
         anotherAccountHasRoom: () => {
           const rescue = _usageWallRescue;
           if (!rescue?.status().effective) return false;
-          return usableAccounts(subscriptionPool.list(), 'claude-code').some((a) => !rescue.isKnownWalled(a.id));
+          // A listed account's room is not room the rescue may use.
+          return usableAccounts(subscriptionPool.list(), 'claude-code').some((a) => !rescue.isKnownWalled(a.id) && !placementExcluded(a.id));
         },
         accountKnownToHaveRoom: () => { const rescue = _usageWallRescue; return Boolean(rescue?.status().effective && rescue.spawnAccount()); },
         stillWalled: (name) => Boolean(currentUsageLimitBanner(sessionManager.captureOutput(name, 50) ?? null) && sessionManager.confirmSessionUsageLimit(name)),
@@ -27088,6 +27137,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       const { agySwapTargetAdmitted: agySwapTargetAdmittedFn } = await import('../providers/adapters/antigravity-cli/transport/agySessionPlacement.js');
       _quotaAwareScheduler = new QuotaAwareScheduler({
         listAccounts: () => subscriptionPool.list(),
+        placementExcluded,
         // The session's own model, so a swap skips an account whose window for that model is full.
         sessionModel: (tmux) => state.listSessions({ status: 'running' }).find((s) => s.tmuxSession === tmux)?.model ?? null,
         softThresholdPct: config.subscriptionPool?.swapSoftThresholdPct,
@@ -27204,6 +27254,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         // quota-pacing step 2: window-aware account choice (read live; off = today's rule).
         windowAware: windowAwareDeps,
         listAccounts: () => subscriptionPool.list(),
+        placementExcluded,
         getSession: (name) => state.listSessions({ status: 'running' }).find((s) => s.tmuxSession === name),
         configHomeForSession: (name) => sessionManager.configHomeForSession(name),
         resolveDefaultAccountId: async () =>
@@ -27280,7 +27331,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           const accounts = subscriptionPool.list();
           const framework = 'claude-code' as const;
           const softThresholdPct = config.subscriptionPool?.swapSoftThresholdPct ?? 90;
-          const oldPick = () => selectAccount(accounts, { nowMs, framework, softThresholdPct });
+          const oldPick = () => selectAccount(accounts, { nowMs, framework, softThresholdPct, placementExcluded });
           const proactivePct = _proactiveSwapMonitor?.swapLinePct; // undefined while the proactive swap is off
           // quota-pacing step 2: the shared tiered score when the switch is on (shadow row per placement).
           const acct = windowAwareOn(windowAwareDeps)
@@ -27292,10 +27343,11 @@ export async function startServer(options: StartOptions): Promise<void> {
                 ctx,
                 deps: windowAwareDeps,
                 caller: 'spawn-pinned',
+                filter: (a) => !placementExcluded(a.id),
                 oldPick,
                 proactivePct,
               })
-            : selectAccountKeeping(accounts, { nowMs, framework, softThresholdPct }, ctx?.preferAccountId, proactivePct);
+            : selectAccountKeeping(accounts, { nowMs, framework, softThresholdPct, placementExcluded }, ctx?.preferAccountId, proactivePct);
           return acct ? { configHome: acct.configHome, accountId: acct.id } : null;
         };
         sessionManager.setSpawnAccountResolver(pinnedAccount);
@@ -27340,6 +27392,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         const { ProactiveSwapMonitor } = await import('../core/ProactiveSwapMonitor.js');
         _proactiveSwapMonitor = new ProactiveSwapMonitor({
           listAccounts: () => subscriptionPool.list(),
+          placementExcluded,
           listRunningSessions: () =>
             state
               .listSessions({ status: 'running' })

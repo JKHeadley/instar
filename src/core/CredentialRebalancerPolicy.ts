@@ -67,6 +67,8 @@ export interface AccountState {
   weeklyResetsInHours: number | null;
   /** When this account's quota was last measured (for the staleness gate). */
   measuredAt: number;
+  /** The operator's placement exclusion record lists this account: it is never dealt into a slot. */
+  placementExcluded?: boolean;
 }
 
 export interface SlotState {
@@ -216,7 +218,11 @@ export function decidePass(input: RebalancePassInput): PassResult {
         !defTenant ||
         defTenant.status === 'needs-reauth' ||
         defTenant.status === 'disabled';
-      if (defaultDead) {
+      // A default slot that is "dead" only by quarantine can still hold a live listed login: the
+      // eviction would exchange it into the donor's slot, so it is not evicted. A listed tenant that
+      // is signed out or disabled cannot spend quota, so evicting it still restores the default slot.
+      const evictsLiveListed = defTenant?.placementExcluded === true && defTenant.status === 'ok';
+      if (defaultDead && !evictsLiveListed) {
         // A healthy VERIFIED tenant to deal in (identity-verified THIS pass before the move —
         // a "healthy per stale ledger" target that is actually dead would re-quarantine the
         // default; the recency gate is that pre-check in the pure policy).
@@ -224,7 +230,7 @@ export function decidePass(input: RebalancePassInput): PassResult {
           .filter((s) => s.slot !== defaultSlot.slot && !s.quarantined && s.tenantAccountId !== null)
           .filter((s) => {
             const a = accById.get(s.tenantAccountId!);
-            return a?.status === 'ok' && targetVerifiedRecent(s, now, auditCadenceMs);
+            return a?.status === 'ok' && !a.placementExcluded && targetVerifiedRecent(s, now, auditCadenceMs);
           })
           .sort((a, b) => maxUtil(accById.get(a.tenantAccountId!)!) - maxUtil(accById.get(b.tenantAccountId!)!))[0];
         if (healthy) {
@@ -276,14 +282,15 @@ export function decidePass(input: RebalancePassInput): PassResult {
   // Slots whose tenant exceeds the high-water mark, worst-first.
   const walling = participatingSlots
     .map((s) => ({ slot: s, acc: accById.get(s.tenantAccountId!)!, util: maxUtil(accById.get(s.tenantAccountId!)!) }))
-    .filter((x) => x.util >= config.highWaterPct)
+    // A listed walling tenant is not rescued: the exchange would move it into the donor's slot.
+    .filter((x) => x.util >= config.highWaterPct && !x.acc.placementExcluded)
     .sort((a, b) => b.util - a.util);
 
   // Eligible rescue targets: an account with the most headroom whose CURRENT slot is a
   // verified-recent, fresh-quota, non-walling slot we can exchange with.
   const rescueTargets = participatingSlots
     .map((s) => ({ slot: s, acc: accById.get(s.tenantAccountId!)! }))
-    .filter((x) => maxUtil(x.acc) < config.highWaterPct && isFreshQuota(x.acc) && targetVerifiedRecent(x.slot, now, auditCadenceMs))
+    .filter((x) => !x.acc.placementExcluded && maxUtil(x.acc) < config.highWaterPct && isFreshQuota(x.acc) && targetVerifiedRecent(x.slot, now, auditCadenceMs))
     .sort((a, b) => maxUtil(a.acc) - maxUtil(b.acc)); // lowest utilization (most headroom) first
 
   const decisions: SwapDecision[] = [];
@@ -386,7 +393,7 @@ export function decidePass(input: RebalancePassInput): PassResult {
   // An account whose WEEKLY window resets within the horizon with ≥ headroom-min unused,
   // dealt to the busiest eligible slot that is NOT itself a drain-in-progress destination.
   const drainable = accounts
-    .filter((a) => a.status === 'ok' && a.weeklyResetsInHours !== null && a.weeklyResetsInHours <= config.drainHorizonHours)
+    .filter((a) => a.status === 'ok' && !a.placementExcluded && a.weeklyResetsInHours !== null && a.weeklyResetsInHours <= config.drainHorizonHours)
     .filter((a) => a.weeklyPct !== null && 100 - a.weeklyPct >= config.drainHeadroomMinPct)
     .filter((a) => isFreshQuota(a))
     .sort((a, b) => (a.weeklyResetsInHours! - b.weeklyResetsInHours!)); // most-reset-proximate first
@@ -397,7 +404,8 @@ export function decidePass(input: RebalancePassInput): PassResult {
     const drainSourceSlot = participatingSlots.find((s) => s.tenantAccountId === drainAcc.accountId);
     // Busiest eligible destination: not the source, not drain-in-progress-held, verified-recent.
     const dest = participatingSlots
-      .filter((s) => s.tenantAccountId !== drainAcc.accountId && !s.drainInProgress && targetVerifiedRecent(s, now, auditCadenceMs))
+      // A listed destination tenant would be exchanged into the drain source slot: not a destination.
+      .filter((s) => s.tenantAccountId !== drainAcc.accountId && !s.drainInProgress && !accById.get(s.tenantAccountId!)?.placementExcluded && targetVerifiedRecent(s, now, auditCadenceMs))
       .sort((a, b) => b.busyness - a.busyness)[0];
     if (drainSourceSlot && dest) {
       const accDest = accById.get(dest.tenantAccountId!)!;
