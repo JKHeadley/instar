@@ -404,10 +404,6 @@ jobs:
           git tag "published/v${{ steps.bump.outputs.version }}" HEAD
           git push origin "published/v${{ steps.bump.outputs.version }}" || echo "::warning::could not push published/v${{ steps.bump.outputs.version }}"
 
-      - name: Post-publish smoke test (clean install + --version)
-        if: steps.guide-check.outputs.skip != 'true' && steps.tier-gate.outputs.skip != 'true'
-        run: node scripts/post-publish-smoke.mjs "${{ steps.bump.outputs.version }}"
-
       - name: Commit version bump & tag
         if: steps.guide-check.outputs.skip != 'true' && steps.tier-gate.outputs.skip != 'true'
         env:
@@ -444,6 +440,18 @@ jobs:
           fi
           # The tag remains on the published cut; the rebased main commit can
           # include a later PR's code and release-note fragments.
+          # Run the smoke test below from the published cut, not from the
+          # rebased main, which can hold a later landing's scripts.
+          git checkout --quiet --detach "v${{ steps.bump.outputs.version }}"
+
+      # After the release commit, on purpose: npm can take 10 minutes or more
+      # to show a new version, and main should not wait for that. npm has
+      # already accepted the version when this runs, so a failure here no
+      # longer leaves main without the release commit for a published version;
+      # the run still fails, and the next release takes the next number.
+      - name: Post-publish smoke test (clean install + --version)
+        if: steps.guide-check.outputs.skip != 'true' && steps.tier-gate.outputs.skip != 'true'
+        run: node scripts/post-publish-smoke.mjs "${{ steps.bump.outputs.version }}"
 
   prepare-candidate:
     if: github.event_name == 'workflow_dispatch' && github.repository == 'JKHeadley/instar' && github.ref == 'refs/heads/main' && github.ref_protected
