@@ -1,5 +1,5 @@
 {
-  "total": 1093,
+  "total": 1092,
   "perFile": {
     "src/cli.ts": 1,
     "src/commands/init.ts": 35,
@@ -43,7 +43,7 @@
     "src/core/PreCompactionFlush.ts": 8,
     "src/core/QuotaPoller.ts": 7,
     "src/core/ResumeValidator.ts": 6,
-    "src/core/SessionManager.ts": 103,
+    "src/core/SessionManager.ts": 102,
     "src/core/SessionRefresh.ts": 1,
     "src/core/StuckInputSentinel.ts": 2,
     "src/core/SubscriptionPool.ts": 1,

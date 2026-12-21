@@ -3,7 +3,7 @@
  *
  * Covers three fixes for stalled sessions with unsubmitted pasted text:
  * 1. PresenceProxy getProcessTree filtering — baseline/claude processes excluded
- * 2. rawInject paste delay — 500ms instead of 100ms
+ * 2. rawInject paste delay — 1000ms on Claude Code (was 500ms, originally 100ms)
  * 3. Monitoring tick paste-retry — detects "[Pasted text #N]" and resends Enter
  *
  * Also covers the PresenceProxy tier 3 process-tree assessment path.
@@ -212,13 +212,13 @@ describe('pasted text stuck pattern', () => {
 // ── rawInject paste delay ─────────────────────────────────────────────
 
 describe('rawInject paste delay', () => {
-  it('allows Claude Code 500 ms to commit a bracketed paste', () => {
+  it('allows Claude Code 1000 ms to commit a bracketed paste (Codex 1500 ms, others 500 ms)', () => {
     const source = fs.readFileSync(
       path.join(__dirname, '../../src/core/SessionManager.ts'),
       'utf-8'
     );
     expect(source).toMatch(
-      /postPasteDelayMs\s*=\s*framework\s*===\s*['"]codex-cli['"]\s*\?\s*1500\s*:\s*500\s*;/
+      /postPasteDelayMs\s*=\s*framework\s*===\s*CLAUDE_CODE_FRAMEWORK\s*\?\s*1000\s*:\s*framework\s*===\s*CODEX_CLI_FRAMEWORK\s*\?\s*1500\s*:\s*500\s*;/
     );
   });
 });

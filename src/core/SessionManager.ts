@@ -11752,7 +11752,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
    *  the stranded-draft marker StuckInputSentinel rescues, and the submit verifier (CMT-2537). */
   private afterDrainedSubmit(tmuxSession: string, text: string, framework: string, deliveryId: string, conversationId: string): void {
     this.recordStrandedDraftMarker(tmuxSession, text, framework, deliveryId, conversationId);
-    this.verifyInjection(tmuxSession, text);
+    this.verifyInjection(tmuxSession, text, framework);
   }
 
   private tracePreparedDeliveryCandidates(span: ReturnType<typeof studioTraceBegin>) {
@@ -12054,7 +12054,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       prev = t;
       if (!this.tmuxSessionExists(tmuxSession)) return { state: 'stuck' };
       lastPane = this.captureOutput(tmuxSession, 30) || '';
-      if (!this.isMarkerStuckAtPrompt(lastPane, marker)) return { state: 'submitted' };
+      if (!this.isMarkerStuckAtPrompt(lastPane, marker, this.sessionFrameworkCache?.get(tmuxSession))) return { state: 'submitted' };
     }
     if (this.paneShowsActiveWork(lastPane)) {
       let watch: Promise<InjectionSettlement> | null = null;
@@ -12113,7 +12113,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       try {
         if (!this.tmuxSessionExists(tmuxSession)) return 'session-gone';
         const pane = this.captureOutput(tmuxSession, 30) || '';
-        if (!this.isMarkerStuckAtPrompt(pane, marker)) return 'submitted';
+        if (!this.isMarkerStuckAtPrompt(pane, marker, this.sessionFrameworkCache?.get(tmuxSession))) return 'submitted';
         if (this.paneShowsActiveWork(pane)) {
           idleStuckStreak = 0;
         } else if (++idleStuckStreak >= 2) {
@@ -12927,7 +12927,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         // pane after a short delay and sends one extra Enter if the marker text
         // is still visible at the ❯ (or codex `›`) prompt. It starts after the
         // submit, so its schedule is measured from the Enter, as it always was.
-        this.verifyInjection(tmuxSession, text);
+        this.verifyInjection(tmuxSession, text, framework);
       } catch (err) {
         console.error(`[SessionManager] Post-submit bookkeeping failed for ${tmuxSession}: ${err instanceof Error ? err.message : String(err)}`);
       }
@@ -13080,7 +13080,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
     const span = studioTraceBegin('delivery-effect', { characters: text.length, multiline: pasted });
     try {
       const exactTarget = `=${tmuxSession}:`;
-      const postPasteDelayMs = framework === 'codex-cli' ? 1500 : 500;
+      // On Claude the old 500 ms Enter can precede paste commit. Send the single
+      // submit at the time its first recovery key used to land.
+      const postPasteDelayMs = framework === CLAUDE_CODE_FRAMEWORK ? 1000 : framework === CODEX_CLI_FRAMEWORK ? 1500 : 500;
       const enterPresses = framework === 'codex-cli' ? 2 : 1;
       let enterTarget = exactTarget;
       const pressEnter = (): void => {
@@ -13161,7 +13163,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
    *
    * Runs asynchronously via setTimeout. Does not block the caller.
    */
-  private verifyInjection(tmuxSession: string, injectedText: string): void {
+  private verifyInjection(tmuxSession: string, injectedText: string, framework?: string | null): void {
     // Extract a distinguishing first-40-chars marker from the injected text.
     // Strip leading whitespace/newlines so we match what's visible at the prompt.
     const marker = SessionManager.extractInjectionMarker(injectedText);
@@ -13217,7 +13219,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
           return;
         }
         const pane = this.captureOutput(tmuxSession, 30) || '';
-        if (!this.isMarkerStuckAtPrompt(pane, marker)) {
+        if (!this.isMarkerStuckAtPrompt(pane, marker, framework)) {
           // Submitted (or marker no longer at the input prompt) — stop polling
           // and release the stranded-draft marker so the sentinel doesn't keep
           // re-checking a message that already landed.
@@ -13355,9 +13357,60 @@ rm()  { "${shimRunner}" rm  "$@"; }
    *
    * Exposed as a method so StuckInputSentinel and tests can reuse it.
    */
-  isMarkerStuckAtPrompt(pane: string, marker: string): boolean {
+  isMarkerStuckAtPrompt(pane: string, marker: string, framework?: string | null): boolean {
     if (!marker || marker.length < 8) return false;
     const lines = pane.split('\n');
+    if (framework === CLAUDE_CODE_FRAMEWORK) {
+      // The marker had its leading banner/rule noise stripped (extractInjectionMarker), and
+      // capture-pane drops trailing spaces on each row, so the marker and the composer text
+      // are both compared after the same normalization. Normalize the marker once.
+      const normalize = (text: string): string =>
+        text.replace(INJECTION_MARKER_LEADING_NOISE, '').replace(/[ \t]+\n/g, '\n');
+      const want = normalize(marker);
+      // Claude echoes submitted turns with the same ❯ as its composer. Read up
+      // from the footer and stop at either the current prompt or a later answer.
+      for (let i = lines.length - 1; i >= 0; i--) {
+        // The role glyph is at the left edge. An indented glyph is pasted
+        // content and must never identify a different composer or answer.
+        const line = lines[i];
+        // A bordered composer (`│ ❯ draft`) is not this layout: the generic reader, which
+        // strips box borders, decides, but only over this composer and the lines below it,
+        // never over history above it.
+        if (/^[│┃║|]\s*❯/.test(line)) return SessionManager.isMarkerAtLivePrompt(lines.slice(i), marker);
+        if (line.startsWith('⏺')) return false;
+        if (!line.startsWith('❯')) continue;
+        let draft = line.slice(1).trimStart();
+        for (let j = i + 1; j < lines.length && normalize(draft).length < want.length; j++) {
+          const row = lines[j];
+          // capture-pane drops the two padding spaces on an empty composer row. It is part of
+          // the draft when the marker expects a newline there, or when the draft so far is only
+          // banner characters (the strip removes that newline with the banner).
+          const bannerOnly = draft.trim() !== '' && normalize(draft) === '';
+          if (row === '' && (bannerOnly || (normalize(draft) !== '' && want.startsWith(normalize(draft) + '\n')))) {
+            draft += '\n';
+            continue;
+          }
+          if (!row.startsWith('  ')) break;
+          const continuation = row.slice(2);
+          if (continuation.startsWith('⏵⏵ ') || /^─+$/.test(continuation)) break;
+          draft += (draft ? '\n' : '') + continuation;
+        }
+        // A visibly empty composer holds no draft: nothing is stranded.
+        if (draft.trim() === '') return false;
+        const visible = normalize(draft);
+        if (visible !== '') return visible.startsWith(want);
+        // Only banner/rule characters are visible: the generic reader decides, bounded to
+        // the current composer and the lines below it.
+        return SessionManager.isMarkerAtLivePrompt(lines.slice(i), marker);
+      }
+      // No left-edge Claude glyph is visible: no answer bounds the pane, so the generic
+      // reader reads all of it, as on main.
+    }
+    return SessionManager.isMarkerAtLivePrompt(lines, marker);
+  }
+
+  /** Main's framework-generic live-prompt reading over the given pane lines (CMT-2795, Gemini, pi). */
+  private static isMarkerAtLivePrompt(lines: string[], marker: string): boolean {
     const shortMarker = marker.slice(0, 30);
     // Only the LIVE input counts (CMT-2795). Codex draws every sent message in its history with
     // the same `›` it uses for the input line, so a marker matched on any `›` line read a submitted
