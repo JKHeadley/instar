@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-account-move-keeps-conversation",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T10:44:47.491Z",
+  "artifactPath": "upgrades/side-effects/group-account-move-keeps-conversation.md",
+  "artifactSha256": "807a51e2bf3a44620f65e2f287a51ab0d33346401e3c9d9f90bb1cf6420bb94b",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/ManualQuotaBalance.ts",
+    "src/core/QuotaAwareScheduler.ts",
+    "src/core/SessionManager.ts",
+    "src/core/SessionRefresh.ts",
+    "src/core/baselineProcessPatterns.ts",
+    "tests/unit/account-move-keeps-conversation.test.ts",
+    "tests/unit/mcp-children-are-baseline.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A bounded correction on the account move path: one more check before the stop, one honest result value and one more resident helper pattern. The classifier gives risk floor 1 with no reasons and suggests 2 on size only. No route, setting, migration or stored format.",
+  "eli16Path": "upgrades/side-effects/account-move-keeps-conversation.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-account-move-keeps-conversation.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d59497d502ff759590bfe92a2c8d2e5548ba622bb60c8b4449d8d01fffb20de2",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-21T10:44:47.976Z"
+  }
+}

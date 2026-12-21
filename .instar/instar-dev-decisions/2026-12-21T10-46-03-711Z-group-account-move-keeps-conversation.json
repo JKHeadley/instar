@@ -1,0 +1,137 @@
+{
+  "ts": "2026-12-21T10:46:03.711Z",
+  "slug": "group-account-move-keeps-conversation",
+  "headCommit": "610afc1737effd31803d8281552e289e6c0c5250",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 122,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/ManualQuotaBalance.ts",
+      "src/core/QuotaAwareScheduler.ts",
+      "src/core/SessionManager.ts",
+      "src/core/SessionRefresh.ts",
+      "src/core/baselineProcessPatterns.ts"
+    ],
+    "addedLines": 106,
+    "deletedLines": 16
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d59497d502ff759590bfe92a2c8d2e5548ba622bb60c8b4449d8d01fffb20de2",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A bounded correction on the account move path: one more check before the stop, one honest result value and one more resident helper pattern. The classifier gives risk floor 1 with no reasons and suggests 2 on size only. No route, setting, migration or stored format.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-21T10-44-47-491Z-group-account-move-keeps-conversation-535d55c2.json",
+      "hash": "4dd16ff8445125aa925eeb444a965b9d49f0bad9",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-account-move-keeps-conversation.md",
+      "hash": "215d159ba1c80946105ee27376562ac1b3cb5774",
+      "stagedHash": "215d159ba1c80946105ee27376562ac1b3cb5774"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 136
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 501
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 146
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 88
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 222
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 85
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 101
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 54
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 620
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "0e2d26d6429f4d13311e5586d26d282609b1830e",
+        "stagedBlob": "d0ee5017fc9a0507c5058e4c1db79a82335db0cf"
+      },
+      {
+        "path": "src/core/ManualQuotaBalance.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "52ccfbb2d5795c1597de35c768ea5f86ec6879b2",
+        "stagedBlob": "bb1f22e5688f2407a8c9f25e7a820c41482fca22"
+      },
+      {
+        "path": "src/core/QuotaAwareScheduler.ts",
+        "added": 9,
+        "deleted": 3,
+        "baseBlob": "b726d2305866f12fc303ccfb6499d0d4d17ea2bf",
+        "stagedBlob": "a03a21c7a458084ec193b0ccfe963d15499e08dd"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 9,
+        "deleted": 4,
+        "baseBlob": "18ca80293b27c4a726d30aaf3b700d57d79fcde0",
+        "stagedBlob": "f9a9b24da7e1ca63b28428c27fb4c8b0e3da653d"
+      },
+      {
+        "path": "src/core/SessionRefresh.ts",
+        "added": 63,
+        "deleted": 7,
+        "baseBlob": "b7d9eddb429bb3c1d1712da0338e27d78455cba3",
+        "stagedBlob": "2b534f58b95ee9eb288d3b482e8d533cfc0a0101"
+      },
+      {
+        "path": "src/core/baselineProcessPatterns.ts",
+        "added": 19,
+        "deleted": 0,
+        "baseBlob": "070302b508225476e9f23bbd15941666a4abe7fa",
+        "stagedBlob": "fb64d3ade93a698fd47ae61b2357695483171dbd"
+      }
+    ]
+  }
+}

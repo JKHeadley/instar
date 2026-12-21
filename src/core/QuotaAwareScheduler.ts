@@ -392,6 +392,8 @@ export type RefreshFn = (opts: {
   accountId?: string;
   /** swap-verify-resume: the tmux name the respawn runs under (checked before success is reported). */
   newSessionName?: string;
+  /** false = the session came back without its conversation. */
+  conversationCarried?: boolean;
 }>;
 
 /**
@@ -401,6 +403,8 @@ export type RefreshFn = (opts: {
  */
 export type ResumeCheckFn = (sessionName: string) => Promise<{ ok: true; evidence: string } | { ok: false; detail: string }>;
 
+/** The move happened, but the conversation could not be carried to the new account. */
+export const SWAPPED_WITHOUT_CONVERSATION = 'swapped-without-conversation';
 /** swap-verify-resume: the honest outcomes when a resumed session did not come up. */
 export const RESUME_FAILED_RESTORED_OLD_ACCOUNT = 'resume-failed-restored-old-account';
 export const RESUME_FAILED_STARTED_FRESH = 'resume-failed-started-fresh';
@@ -814,7 +818,9 @@ export class QuotaAwareScheduler {
     // Round 2: report the account the respawn actually runs on (a gated re-place may differ).
     const actualId = typeof refreshOutcome === 'object' && refreshOutcome.accountId ? refreshOutcome.accountId : next.id;
     const replaced = actualId !== next.id;
-    this.cfg.logger?.log(
+    const lostConversation = typeof refreshOutcome === 'object' && refreshOutcome.conversationCarried === false;
+    if (lostConversation) this.cfg.logger?.warn(`[QuotaAwareScheduler] ${sessionName}: restarted on ${actualId} (was ${exhaustedAccountId}) WITHOUT its earlier conversation, which could not be opened there`);
+    else this.cfg.logger?.log(
       // Unchecked frameworks keep the old wording; a checked Claude resume says
       // "respawned" until the check proves it came up.
       `[QuotaAwareScheduler] ${sessionName}: ${this.cfg.checkResumed && framework === CLAUDE_CODE_FRAMEWORK ? 'respawned' : 'resumed'} on ${actualId}${replaced ? ` (asked for ${next.id}; the gates placed it on ${actualId})` : ''} (was ${exhaustedAccountId}) ${this.cfg.checkResumed && framework === CLAUDE_CODE_FRAMEWORK ? 'with --resume, checking it comes up' : '— conversation preserved via --resume'}`,
@@ -840,7 +846,7 @@ export class QuotaAwareScheduler {
         return restored;
       }
       resumeCheck = verdict.evidence;
-      this.cfg.logger?.log(`[QuotaAwareScheduler] ${sessionName}: resumed on ${actualId} — came up (${verdict.evidence})`);
+      this.cfg.logger?.log(`[QuotaAwareScheduler] ${sessionName}: ${lostConversation ? 'started' : 'resumed'} on ${actualId} — came up (${verdict.evidence})`);
     }
     if (!isProactive && !isManual && !isRepair) {
       this.cfg.antiThrash?.onReactiveExecuted?.({
@@ -851,7 +857,7 @@ export class QuotaAwareScheduler {
       });
     }
     return {
-      swapped: true, toAccountId: actualId, reason: 'swapped-and-resumed',
+      swapped: true, toAccountId: actualId, reason: lostConversation ? SWAPPED_WITHOUT_CONVERSATION : 'swapped-and-resumed',
       ...(replaced ? { replaced: true as const, requestedAccountId: next.id } : {}),
       ...(resumeCheck ? { resumeCheck } : {}),
     };

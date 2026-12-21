@@ -32,7 +32,7 @@
  */
 
 import fs from 'node:fs';
-import { placeResumeTranscript } from './claudeResumeTranscript.js';
+import { placeResumeTranscript, type PlacementOutcome } from './claudeResumeTranscript.js';
 import path from 'node:path';
 import os from 'node:os';
 import { ensureBypassPromptSkipped, ensureInteractiveReady } from './ensureInteractiveReady.js';
@@ -79,6 +79,11 @@ function transcriptRelPath(projectsDir: string, uuid: string): string | null {
     }
   } catch { /* @silent-fallback-ok: missing/unreadable projects dir */ }
   return null;
+}
+
+/** The conversation can be opened under the target login. */
+function isPlaced(outcome: PlacementOutcome): boolean {
+  return outcome === 'present' || outcome === 'copied' || outcome === 'replaced' || outcome === 'forked';
 }
 
 /** @deprecated Use `placeResumeTranscript` (claudeResumeTranscript.ts), which picks the freshest copy and never overwrites a diverged one. Kept for existing callers and tests. */
@@ -228,6 +233,10 @@ export type RefreshResult =
        *  payload attached (reactive-after-grace or force). Lets the swap
        *  orchestration avoid double-recording (the proceeded row is written). */
       proceededOverBusy?: boolean;
+      /** Claude account moves only. true = placed in the login the session now runs on;
+       *  false = it could not be placed there; absent = not known (for example the
+       *  session was started on another account than the one asked for). */
+      conversationCarried?: boolean;
       /** Telegram topic id, or (Slack) the stable NEGATIVE synthetic id —
        *  same hash the rest of the system uses to bridge Slack channels into
        *  numeric topic space. Kept required for back-compat consumers. */
@@ -265,6 +274,9 @@ export type RefreshFailureCode =
   // and the ledger reason are BOTH the hyphenated `session-busy`.
   | 'session-busy'
   | 'refresh_intent_changed'
+  // An optional account move whose conversation cannot be opened under the target
+  // login is refused before anything is stopped.
+  | 'conversation-not-carried'
   // swap-verify-resume: a live session took over the name or conversation
   // before a restore; it was left alone and nothing was restarted.
   | 'superseded';
@@ -670,7 +682,7 @@ export class SessionRefresh {
       // conversation found") with its work gone.
       if (unbound) {
         const placed = await placeResumeTranscript(stateSession.claudeSessionId!, opts.configHome!);
-        if (placed !== 'present' && placed !== 'copied' && placed !== 'replaced' && placed !== 'forked') {
+        if (!isPlaced(placed)) {
           return {
             ok: false,
             code: 'not_telegram_bound',
@@ -701,11 +713,14 @@ export class SessionRefresh {
 
       // The work gate can await. A manual balance selection must still name the same
       // source and eligible target at the last synchronous boundary before the kill.
-      if (opts.beforeKill) {
+      const intentChanged = (): RefreshResult | null => {
+        if (!opts.beforeKill) return null;
         let current = false;
         try { current = opts.beforeKill(); } catch { /* @silent-fallback-ok: an unreadable intent refuses refresh */ }
-        if (!current) return { ok: false, code: 'refresh_intent_changed', message: 'The account move changed while it was waiting; no session was stopped.' };
-      }
+        return current ? null : { ok: false, code: 'refresh_intent_changed', message: 'The account move changed while it was waiting; no session was stopped.' };
+      };
+      const stale = intentChanged();
+      if (stale) return stale;
 
       // ── rate guard ───────────────────────────────────────────────────
       if (!this.checkRateLimit(sessionName)) {
@@ -715,6 +730,30 @@ export class SessionRefresh {
           code: 'rate_limited',
           message: `Refresh rate limit exceeded (${this.maxPerWindow} per ${Math.round(this.windowMs / 60000)} minutes) for session "${sessionName}".`,
         };
+      }
+
+      // ── conversation check — BEFORE the stop ──
+      // A move by hand, or a proactive one, is optional: if the target login could not open
+      // the conversation, refuse while the session is still running (20 Dec 2026: a topic
+      // session running headless was stopped first, its transcript was then refused as
+      // 'one-shot', and it came back empty). Placement writes to the target login, so it
+      // runs only after the intent and rate checks passed, and the intent is read again
+      // after it. A move that is not optional goes ahead.
+      const movesClaudeConversation = !!opts.configHome && !fresh && !unbound
+        && (stateSession.framework ?? CLAUDE_CODE_FRAMEWORK) === CLAUDE_CODE_FRAMEWORK && !!stateSession.claudeSessionId;
+      const callerClass = opts.callerClass ?? 'interactive-refresh';
+      if (movesClaudeConversation && (callerClass === 'interactive-refresh' || callerClass === 'proactive-swap')) {
+        const placed = await placeResumeTranscript(stateSession.claudeSessionId!, opts.configHome!);
+        if (!isPlaced(placed)) {
+          console.warn(`[SessionRefresh] account move of "${sessionName}" refused: its conversation cannot be opened in ${opts.configHome} (${placed}, uuid=${stateSession.claudeSessionId}); nothing was stopped`);
+          return {
+            ok: false,
+            code: 'conversation-not-carried',
+            message: `Session "${sessionName}" was not moved: its conversation could not be placed in the target login (${placed}). Nothing was stopped.`,
+          };
+        }
+        const changed = intentChanged();
+        if (changed) return changed;
       }
 
       // ── attempt ──────────────────────────────────────────────────────
@@ -825,13 +864,15 @@ export class SessionRefresh {
       // across or `--resume` finds nothing. Skip on `fresh` (we intentionally
       // start a new conversation then). Best-effort: a miss just means the
       // resumed session starts fresh — logged, never fatal.
+      let placedInTarget: boolean | undefined;
       if (accountSwap?.configHome && !fresh && !swapIsAgy) {
         const resumeUuid = stateSession.claudeSessionId;
         if (resumeUuid) {
           // Same freshest-copy, never-delete placement the topic spawn uses
           // (Resume Follows the Account §3.1) — the old first-found copy could be stale.
           const outcome = await placeResumeTranscript(resumeUuid, accountSwap.configHome);
-          const ok = outcome === 'present' || outcome === 'copied' || outcome === 'replaced' || outcome === 'forked';
+          const ok = isPlaced(outcome);
+          if (movesClaudeConversation) placedInTarget = ok;
           console.log(
             `[SessionRefresh] account-swap continuity: transcript ${ok ? `ensured in (${outcome})` : `NOT placed (${outcome}) for`} ${accountSwap.configHome} (uuid=${resumeUuid}, sessionName=${sessionName})`,
           );
@@ -849,6 +890,7 @@ export class SessionRefresh {
       // by the slack_respawner_unwired refusal in detect.
       if (topicId === null && slackRoutingKey !== null) {
         const newSessionName = await this.deps.slackRespawner!(sessionName, slackRoutingKey, followUpWithMitigations, accountSwap);
+        const conversationCarried = this.conversationCarried(placedInTarget, newSessionName, opts.accountId);
         this.rememberMove(newSessionName, accountSwap, fresh, stateSession.claudeSessionId);
         const conversationKey = slackConversationKey(slackRoutingKey);
         // ── verify + finalize (Slack) ──────────────────────────────────
@@ -860,6 +902,7 @@ export class SessionRefresh {
           platform: 'slack',
           conversationKey,
           ...(proceededOverBusy ? { proceededOverBusy: true } : {}),
+          ...(conversationCarried !== undefined ? { conversationCarried } : {}),
         };
       }
 
@@ -882,14 +925,27 @@ export class SessionRefresh {
       }
 
       const newSessionName = await this.deps.respawner(sessionName, topicId!, followUpWithMitigations, accountSwap);
+      const conversationCarried = this.conversationCarried(placedInTarget, newSessionName, opts.accountId);
       this.rememberMove(newSessionName, accountSwap, fresh, stateSession.claudeSessionId);
 
       // ── verify + finalize ────────────────────────────────────────────
       console.log(`[SessionRefresh] Refreshed "${sessionName}" → "${newSessionName}" (topic ${topicId})${reason ? ` reason="${reason}"` : ''}`);
-      return { ok: true, newSessionName, topicId: topicId!, ...(proceededOverBusy ? { proceededOverBusy: true } : {}) };
+      return {
+        ok: true, newSessionName, topicId: topicId!,
+        ...(proceededOverBusy ? { proceededOverBusy: true } : {}),
+        ...(conversationCarried !== undefined ? { conversationCarried } : {}),
+      };
     } finally {
       this.inFlight.delete(sessionName);
     }
+  }
+
+  /** What is known about the conversation in the login the session really started on. */
+  private conversationCarried(placedInTarget: boolean | undefined, newSessionName: string, askedAccountId: string | undefined): boolean | undefined {
+    if (placedInTarget === undefined) return undefined;
+    const landedOn = this.deps.state.listSessions({ status: 'running' }).find((s) => s.tmuxSession === newSessionName)?.subscriptionAccountId;
+    if (landedOn && landedOn === askedAccountId) return placedInTarget;
+    return landedOn || placedInTarget ? undefined : false;
   }
 
   private rememberMove(newSessionName: string, accountSwap: { configHome?: string } | undefined, fresh: boolean | undefined, conversationId: string | undefined): void {

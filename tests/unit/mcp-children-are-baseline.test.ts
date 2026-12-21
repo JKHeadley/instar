@@ -296,6 +296,44 @@ describe("Codex's resident code-mode host: idle for the swap work gate only", ()
       expect(none.ownBackgroundEnded).toBeUndefined();
     });
 
+    // Claude Code's git file watcher as `ps` showed it on 20 Dec 2026 (config flags cut):
+    // the wrapper, the git daemon and the stopper copy of the same shell.
+    const GIT = "/opt/homebrew/bin/git -c protocol.ext.allow=never -c core.alternateRefsCommand=f() { git --git-dir=\"$1\" for-each-ref --format='%(objectname)'; }; f -c core.fsmonitor= fsmonitor--daemon run";
+    const WRAPPER = `/bin/sh -c exec 3<&0; "$@" & watcher=$!; (read -r _ <&3; kill 0) & stopper=$!; wait $watcher; kill $stopper sh ${GIT}`;
+    const WATCHER = [`86001 83924 ${WRAPPER}`, `86002 86001 ${GIT}`, `86003 86001 ${WRAPPER}`];
+
+    it("Claude's git file watchers do not make an idle session busy, and are not reported as ended background work", async () => {
+      const report: { ownBackgroundEnded?: boolean } = {};
+      expect(await check(fakeManager(tree(...WATCHER), IDLE_FOOTER), { ...SWAP, report })).toBe('idle');
+      expect(report.ownBackgroundEnded).toBeUndefined();
+      expect(await check(fakeManager(tree(...WATCHER, BG_SHELL, BG_SLEEP), IDLE_FOOTER), { ...SWAP, report })).toBe('idle');
+      expect(report.ownBackgroundEnded).toBe(true);
+    });
+
+    it('every other caller, and the kill-side readers, still count the file watcher', async () => {
+      expect(await check(fakeManager(tree(...WATCHER), IDLE_FOOTER))).toBe('working');
+      expect(hasActive('83924', tree(...WATCHER))).toBe(true);
+      expect(drainProcessShape('83924', tree(...WATCHER))).toEqual({ working: true });
+    });
+
+    it.each([
+      ['a stray child beside the watcher', [...WATCHER, STRAY]],
+      ['a git command that is not the watcher', [`86001 83924 ${WRAPPER.replace('fsmonitor--daemon run', 'fetch origin')}`]],
+      ['a shell that only mentions the watcher', ['86001 83924 /bin/sh -c grep -rn x src && git fsmonitor--daemon run']],
+      ['the watcher shape with another command after it', [`86001 83924 ${WRAPPER} && npm test`]],
+      ['a command inserted before the wait', [`86001 83924 ${WRAPPER.replace('wait $watcher', 'npm test; wait $watcher')}`, WATCHER[1]]],
+      ['a command inserted before git', [`86001 83924 ${WRAPPER.replace(' sh /opt', ' sh npm test /opt')}`, WATCHER[1]]],
+      ['a command inserted among the git options', [`86001 83924 ${WRAPPER.replace('-c core.fsmonitor=', '-c core.fsmonitor=; npm test')}`, WATCHER[1]]],
+      ['a real work child under the wrapper', [...WATCHER, '86010 86001 node vitest run']],
+      ['a real work child under the git daemon', [...WATCHER, '86011 86002 node vitest run']],
+    ])('still busy: %s', async (_name, rows) => {
+      expect(await check(fakeManager(tree(...rows), IDLE_FOOTER), SWAP)).toBe('working');
+    });
+
+    it('a file watcher does not hide a running turn', async () => {
+      expect(await check(fakeManager(tree(...WATCHER), WORKING_FOOTER), SWAP)).toBe('working');
+    });
+
     it('without ownBackgroundIdle (every other caller) the same session still reads working', async () => {
       expect(await check(fakeManager(tree(BG_SHELL, BG_SLEEP), IDLE_FOOTER), { residentHelpersIdle: true })).toBe('working');
       expect(await check(fakeManager(tree(BG_SHELL, BG_SLEEP), IDLE_FOOTER))).toBe('working');

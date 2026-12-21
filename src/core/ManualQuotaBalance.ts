@@ -163,7 +163,7 @@ export class ManualQuotaBalance {
     }
     // Structured refusals precede the kill. Unclassified failures are not proof of no effect.
     const definite = ['session-busy', 'session_busy', 'rate_limited', 'refresh_in_progress', 'session-not-found', 'session_not_found',
-      'manual-target-ineligible', 'target-placement-excluded', 'refresh_intent_changed', 'manual-balance-source-changed', 'source-framework-unknown', 'conflicting-swap-intent', 'intent-stale', 'not-topic-bound', 'not_topic_bound',
+      'manual-target-ineligible', 'target-placement-excluded', 'refresh_intent_changed', 'conversation-not-carried', 'manual-balance-source-changed', 'source-framework-unknown', 'conflicting-swap-intent', 'intent-stale', 'not-topic-bound', 'not_topic_bound',
       'not_telegram_bound', 'no_telegram_adapter', 'slack_respawner_unwired'];
     if (!definite.includes(result.reason) || !this.save(null)) return refused('manual-balance-settlement-pending', pick.accountId);
     return result;
