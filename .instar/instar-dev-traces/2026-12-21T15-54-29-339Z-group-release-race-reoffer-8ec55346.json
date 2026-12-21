@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-release-race-reoffer",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T15:54:29.339Z",
+  "artifactPath": "upgrades/side-effects/group-release-race-reoffer.md",
+  "artifactSha256": "474c34284ecf2691082626023aeeffd115c68ee9c8661872350b9a87f0f86431",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "tests/unit/localVerify/handoffReadRetry.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One branch of one method in the verifier, about twenty lines, re-entering the existing release proof; bounded to one re-offer per head; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/release-race-reoffer.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-release-race-reoffer.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f1a1fed9bc5a39903d75b7d41fe69c5e5fd930ec01ed8cf7cb961ec1cd29ebd6",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-21T15:54:29.537Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "reason": "no new controller; a hand-off declined because main moved is offered again at most once per pr:head (in-memory set movedBaseReoffered, size cap 200), through the existing offerMerge proof and live checks; a second decline, a retained offer or a stopped service goes to the existing single fresh verify (tests/unit/localVerify/handoffReadRetry.test.ts: second move gives exactly one fresh verify, one re-offer)",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/localVerify/handoffReadRetry.test.ts",
+      "howCaught": "steady-state bound: at most one re-offer per pull request and head; the test drives a second move after the re-offer and expects exactly one fresh verify and no further offer"
+    }
+  }
+}

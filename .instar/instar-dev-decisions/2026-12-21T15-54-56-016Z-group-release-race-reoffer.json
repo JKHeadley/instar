@@ -1,0 +1,88 @@
+{
+  "ts": "2026-12-21T15:54:56.016Z",
+  "slug": "group-release-race-reoffer",
+  "headCommit": "0d02d230d7cccdb82774fc4f7bfb8072e7f8c373",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 26,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts"
+    ],
+    "addedLines": 25,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f1a1fed9bc5a39903d75b7d41fe69c5e5fd930ec01ed8cf7cb961ec1cd29ebd6",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "reason": "no new controller; a hand-off declined because main moved is offered again at most once per pr:head (in-memory set movedBaseReoffered, size cap 200), through the existing offerMerge proof and live checks; a second decline, a retained offer or a stopped service goes to the existing single fresh verify (tests/unit/localVerify/handoffReadRetry.test.ts: second move gives exactly one fresh verify, one re-offer)",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/localVerify/handoffReadRetry.test.ts",
+      "howCaught": "steady-state bound: at most one re-offer per pull request and head; the test drives a second move after the re-offer and expects exactly one fresh verify and no further offer"
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One branch of one method in the verifier, about twenty lines, re-entering the existing release proof; bounded to one re-offer per head; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-21T15-54-29-339Z-group-release-race-reoffer-8ec55346.json",
+      "hash": "94093dc4b2b7976df0a219cc4597dbb5e52519c4",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-release-race-reoffer.md",
+      "hash": "fd09f21ed52598cbc46973de50ec542efda35d1f",
+      "stagedHash": "fd09f21ed52598cbc46973de50ec542efda35d1f"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 113
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 18
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 128
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 25,
+        "deleted": 1,
+        "baseBlob": "885df0274b8228d1dbd5c98f541a86abbdcb7ea2",
+        "stagedBlob": "982933e3d7720a258176a4ffc6babc6b9539cf1b"
+      }
+    ]
+  }
+}

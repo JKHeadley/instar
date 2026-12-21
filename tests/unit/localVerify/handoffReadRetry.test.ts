@@ -14,7 +14,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 import { mergeHoldPath } from '../../../src/core/PlannedRestartVerifyGuard.js';
 import { LocalVerifyService, type LocalVerifyServiceSeams, type MergeHandoffResult, type PrView } from '../../../src/localVerify/LocalVerifyService.js';
@@ -407,7 +407,8 @@ describe('#4661 replay: a current-main hand-off that failed on a read keeps its 
     expect(await s.svc.operatorFront({pr:4661, by:'test', reason:'priority retry'})).toMatchObject({ok:true});
     expect((await s.svc.request(4765)).ok).toBe(true);
     await s.finish(0, ok(record()));
-    expect(reading).toBe(true);
+    // The declined hand-off's one re-offer (#4914) runs first, under its own merge hold (no pick meanwhile).
+    await s.until(() => reading, 'the stale admission reads the PR');
     const state = s.svc as unknown as {
       queue: Array<{pr:number}>;
       dispatchable(entry:unknown, held:Set<number>, peer:string):boolean;
@@ -425,11 +426,13 @@ describe('#4661 replay: a current-main hand-off that failed on a read keeps its 
     s.svc.shutdown();
   });
 
-  it('a watcher-reported move on an unchanged main reuses the record: no new verify, no read retry', async () => {
+  it('a watcher-reported move on an unchanged main reuses the record: one re-offer, then no new verify, no read retry', async () => {
     const s = setup();
-    scripted(s, [{ acted: false, reason: 'current-base-moved' }]);
+    const calls = scripted(s, [{ acted: false, reason: 'current-base-moved' }, { acted: false, reason: 'current-base-moved' }]);
     await s.greenOnCurrentMain();
     await s.until(() => s.events('merge-handoff-stale-base-reverify').length === 1, 'the stale-base request answered');
+    expect(calls).toHaveLength(2);
+    expect(s.events('merge-handoff-moved-base-reoffer')).toHaveLength(1);
     expect(s.events('merge-handoff-stale-base-reverify')).toEqual([expect.objectContaining({ pr: 4661, result: 'recorded' })]);
     expect(s.spawned).toHaveLength(1);
     expect(s.events('merge-handoff-retry-scheduled')).toHaveLength(0);
@@ -474,12 +477,27 @@ describe('each read on the service side', () => {
     expect(calls).toHaveLength(1);
   });
 
-  it('the pre-hand-off recheck: a moved main is still refused:main-base-moved with a fresh verify', async () => {
+  it('the pre-hand-off recheck: a main moved by a real change is refused:main-base-moved, re-offered once, then one fresh verify', async () => {
     const s = setup();
-    scripted(s, [{ acted: true, reason: 'merged' }]);
-    await s.greenOnCurrentMain([MAIN, MAIN, sha('c')]);
+    const MOVED = sha('c');
+    const calls = scripted(s, [{ acted: true, reason: 'merged' }]);
+    await s.greenOnCurrentMain([MAIN, MAIN, () => { s.moveMain(MOVED); return MOVED; }]);
+    await s.until(() => s.spawned.length === 2, 'the fresh verify spawned');
     expect(s.events('merge-handoff-result').map((l) => l.outcome)).toEqual(['refused:main-base-moved']);
+    expect(s.events('merge-handoff-moved-base-reoffer')).toHaveLength(1);
+    expect(s.events('merge-handoff-stale-base-reverify')).toHaveLength(1);
+    expect(s.input(1)).toMatchObject({ headSha: HEAD, baseSha: MOVED });
+    expect(calls).toHaveLength(0);
     expect(s.events('merge-handoff-retry-scheduled')).toHaveLength(0);
+  });
+
+  it('the pre-hand-off recheck: a move seen only at the final read, main then unchanged: the one re-offer merges, no new run', async () => {
+    const s = setup();
+    const calls = scripted(s, [{ acted: true, reason: 'merged' }]);
+    await s.greenOnCurrentMain([MAIN, MAIN, sha('c')]);
+    await s.until(() => calls.length === 1, 'the re-offer reached the merger');
+    expect(s.events('merge-handoff-result').map((l) => l.outcome)).toEqual(['refused:main-base-moved', 'merged']);
+    expect(s.spawned).toHaveLength(1);
   });
 });
 
@@ -876,12 +894,15 @@ describe('main reads: ownership loss is not a moved main (r1)', () => {
     expect(s.spawned).toHaveLength(1);
   });
 
-  it('pre-hand-off recheck reads a moved main: refused:main-base-moved and the stale-base repair (unchanged)', async () => {
+  it('pre-hand-off recheck reads a main moved by a real change: refused:main-base-moved, then one fresh verify and no merge', async () => {
     const s = setup();
-    scripted(s, [{ acted: true, reason: 'merged' }]);
-    await s.greenOnCurrentMain([MAIN, MAIN, sha('c')]);
+    const calls = scripted(s, [{ acted: true, reason: 'merged' }]);
+    await s.greenOnCurrentMain([MAIN, MAIN, () => { s.moveMain(sha('c')); return sha('c'); }]);
+    await s.until(() => s.spawned.length === 2, 'the fresh verify spawned');
     expect(s.events('merge-handoff-result').map((l) => l.outcome)).toEqual(['refused:main-base-moved']);
     expect(s.events('merge-handoff-current-base-declined').map((l) => l.reason)).toEqual(['refused:main-base-moved']);
+    expect(s.events('merge-handoff-stale-base-reverify')).toHaveLength(1);
+    expect(calls).toHaveLength(0);
   });
 });
 
@@ -1115,5 +1136,125 @@ describe('ownership sampled after the final await (r2)', () => {
       expect(s.events('merge-handoff-result').map((l) => l.outcome)).toEqual(['refused:stacked-base-unreadable', 'merged']);
       expect(s.spawned).toHaveLength(1);
     });
+  });
+});
+
+/**
+ * #4821 (20 Dec) and #4914 (21 Dec): a release commit landed in the seconds between the pass and the
+ * hand-off's last read of main, and the pass was thrown away for a whole new run. The declined hand-off
+ * now gets ONE re-offer through offerMerge: the full release proof and every live check on the fresh main.
+ */
+describe('a release landing between the pass and the last read of main (#4821, #4914)', () => {
+  const DELTA = '4'.repeat(64);
+  const R1 = sha('e');
+  const R2 = sha('f');
+  const lanes = () => (['unit', 'integration', 'e2e'] as const).map((name) => ({ ...record().lanes[0], name }));
+  /** Certified releases on top of MAIN; GitHub's live preview on each release head proves the same delta. */
+  function withReleases(s: ReturnType<typeof setup>, chain: Record<string, string>) {
+    s.seams.commitInfo = async (c) => chain[c]
+      ? { tree: sha('9'), subject: 'chore: release v1.3.2318 [skip ci]', parents: [chain[c]], files: [{ filename: 'package-lock.json' }], releaseDelta: DELTA }
+      : { tree: sha('8'), subject: 'fix: something', parents: [sha('7')] };
+    s.seams.prospectiveMergeTree = async () => ({ state: 'OPEN', baseRefName: 'main', baseSha: s.main.sha, headSha: HEAD,
+      mergeable: 'MERGEABLE', commitSha: sha('6'), parents: [s.main.sha, HEAD], tree: sha('5') });
+    s.seams.releasePreviewDelta = async (before, after) => (before === sha('d') && after === sha('5') ? DELTA : '0'.repeat(64));
+  }
+  async function green(s: ReturnType<typeof setup>, reads: Array<string | null | (() => string | null)>) {
+    expect((await s.svc.request(4661)).ok).toBe(true);
+    s.mainReads.push(...reads);
+    await s.finish(0, ok(record({ lanes: lanes() })));
+  }
+
+  it('#4914: one release at the final read is re-offered, proven on the release and landed, with no new run', async () => {
+    const s = setup();
+    withReleases(s, { [R1]: MAIN });
+    const calls = scripted(s, [{ acted: true, reason: 'merged' }]);
+    await green(s, [MAIN, MAIN, () => { s.moveMain(R1); return R1; }]);
+    await s.until(() => calls.length === 1, 'the re-offer reached the merger');
+    expect(s.events('merge-handoff-result').map((l) => l.outcome)).toEqual(['refused:main-base-moved', 'merged']);
+    expect(s.events('merge-handoff-moved-base-reoffer')).toEqual([expect.objectContaining({ pr: 4661, headSha: HEAD, reason: 'refused:main-base-moved', expectedBaseSha: MAIN })]);
+    expect(s.events('merge-handoff-release-preview')).toEqual([expect.objectContaining({ pr: 4661, testedBase: MAIN, release: R1 })]);
+    expect(calls[0].expectedBaseSha).toBe(R1);
+    expect(s.events('merge-handoff-stale-base-reverify')).toHaveLength(0);
+    expect(s.spawned).toHaveLength(1);
+  });
+
+  it('#4821: the hand-off reports a moved main over two releases; the re-offer proves the chain and lands, no new run', async () => {
+    const s = setup();
+    withReleases(s, { [R1]: MAIN, [R2]: R1 });
+    let n = 0;
+    s.svc.setMergeHandoff(async () => {
+      n++;
+      if (n === 1) { s.moveMain(R2); return { acted: false, reason: 'current-base-moved' }; }
+      return { acted: true, reason: 'merged' };
+    }, { enabled: () => true });
+    const COMPOSED = '3'.repeat(64);
+    s.seams.releaseProof = async () => ({ ok: true, testedTree: sha('d'), prospectiveTree: sha('5'), delta: COMPOSED, usedAlternates: false, fetched: false, ms: 1,
+      chain: { perRelease: [{ sha: R1, delta: DELTA }, { sha: R2, delta: DELTA }], composed: COMPOSED } });
+    await green(s, []);
+    await s.until(() => n === 2, 'the re-offer reached the merger');
+    expect(s.events('merge-handoff-result').map((l) => l.outcome)).toEqual(['current-base-moved', 'merged']);
+    expect(s.events('merge-handoff-moved-base-reoffer')).toHaveLength(1);
+    expect(s.events('merge-handoff-stale-base-reverify')).toHaveLength(0);
+    expect(s.spawned).toHaveLength(1);
+  });
+
+  it('a second move after the re-offer: exactly one fresh verify, never a second re-offer or a double dispatch', async () => {
+    const s = setup();
+    withReleases(s, { [R1]: MAIN, [R2]: R1 });
+    let n = 0;
+    s.svc.setMergeHandoff(async () => {
+      n++;
+      s.moveMain(n === 1 ? R1 : R2);
+      return { acted: false, reason: 'current-base-moved' };
+    }, { enabled: () => true });
+    await green(s, []);
+    await s.until(() => s.spawned.length === 2, 'the one fresh verify spawned');
+    expect(n).toBe(2);
+    expect(s.events('merge-handoff-moved-base-reoffer')).toHaveLength(1);
+    expect(s.events('merge-handoff-current-base-declined')).toHaveLength(2);
+    expect(s.events('merge-handoff-stale-base-reverify')).toHaveLength(1);
+    expect(s.input(1)).toMatchObject({ headSha: HEAD, baseSha: R2 });
+    s.advance(SEC);
+    await s.reconciled();
+    await s.flush();
+    expect(s.spawned).toHaveLength(2);
+    expect(n).toBe(2);
+  });
+
+  it('a move by a real change is not a release: the re-offer refuses at the chain, never tries a stacked candidate, and one fresh verify runs', async () => {
+    const s = setup();
+    const MOVED = sha('c');
+    withReleases(s, {});
+    const calls = scripted(s, [{ acted: true, reason: 'merged' }]);
+    // The re-offer asks for the current base: a refused release proof must not fall back to a stacked candidate.
+    const stacked = vi.spyOn(s.svc as unknown as { prepareStackedMergeCandidate: (...a: unknown[]) => Promise<unknown> }, 'prepareStackedMergeCandidate');
+    await green(s, [MAIN, MAIN, () => { s.moveMain(MOVED); return MOVED; }]);
+    await s.until(() => s.spawned.length === 2, 'the fresh verify spawned');
+    expect(calls).toHaveLength(0);
+    expect(s.events('merge-handoff-release-refused')).toEqual([expect.objectContaining({ stage: 'chain' })]);
+    expect(stacked).not.toHaveBeenCalled();
+    expect(s.events('merge-handoff-stale-base-reverify')).toHaveLength(1);
+    expect(s.input(1)).toMatchObject({ headSha: HEAD, baseSha: MOVED });
+  });
+
+  it('a retained offer (green held while main was unhealthy) with a release at the final read keeps its restrictions: no re-offer, one fresh verify', async () => {
+    const s = setup();
+    withReleases(s, { [R1]: MAIN });
+    const calls = scripted(s, [{ acted: true, reason: 'merged' }]);
+    const { health } = s.svc as unknown as { health: { onVerify(head: string, outcome: 'success' | 'failure'): Promise<unknown> } };
+    expect((await s.svc.request(4661)).ok).toBe(true);
+    await health.onVerify(MAIN, 'failure');
+    await s.finish(0, ok(record({ lanes: lanes() })));
+    await s.until(() => s.events('merge-handoff-main-unhealthy').length === 1, 'the green retained until main is healthy');
+    // The retained re-offer: first read and stability read on MAIN, then a release lands before the last read.
+    s.mainReads.push(MAIN, MAIN, () => { s.moveMain(R1); return R1; });
+    await health.onVerify(MAIN, 'success');
+    await s.until(() => s.spawned.length === 2, 'the fresh verify spawned');
+    expect(s.events('merge-handoff-main-healthy-reoffer')).toHaveLength(1);
+    expect(s.events('merge-handoff-result').map((l) => l.outcome)).toEqual(['refused:main-base-moved']);
+    expect(s.events('merge-handoff-moved-base-reoffer')).toHaveLength(0);
+    expect(s.events('merge-handoff-stale-base-reverify')).toHaveLength(1);
+    expect(calls).toHaveLength(0);
+    expect(s.input(1)).toMatchObject({ headSha: HEAD, baseSha: R1 });
   });
 });
