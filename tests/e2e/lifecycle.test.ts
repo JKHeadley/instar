@@ -279,10 +279,21 @@ describeMaybe('E2E: Instar lifecycle', () => {
 
     expect(res.status).toBe(201);
     const argvLog = path.join(projectDir, 'mock-claude-argv.log');
-    await waitFor(() => {
-      const output = fs.existsSync(argvLog) ? fs.readFileSync(argvLog, 'utf8') : '';
-      return output.includes('ultracode') && output.includes('Inspect this deeply');
-    }, 5000, 'ultracode-prefixed prompt to reach mock Claude');
+    const spawnedAt = Date.now();
+    try {
+      // waitFor's third argument is the poll interval in ms; a label there made it poll about every 1 ms.
+      await waitFor(() => {
+        const output = fs.existsSync(argvLog) ? fs.readFileSync(argvLog, 'utf8') : '';
+        return output.includes('ultracode') && output.includes('Inspect this deeply');
+      }, 5000);
+    } catch (err) {
+      // Same wait and same check; on a timeout, say how far the spawn got.
+      const output = fs.existsSync(argvLog) ? fs.readFileSync(argvLog, 'utf8') : null;
+      const row = state.listSessions().find(s => s.tmuxSession === res.body.tmuxSession);
+      const log = output === null ? 'absent'
+        : `${output.length} bytes, ultracode ${output.includes('ultracode')}, prompt ${output.includes('Inspect this deeply')}`;
+      throw new Error(`ultracode prompt not in mock Claude's log after ${Date.now() - spawnedAt} ms: log ${log}; session ${row ? row.status : 'not recorded'}. ${(err as Error).message}`);
+    }
   });
 
   // ── Phase 6: Job trigger via API ─────────────────────────

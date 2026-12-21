@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "group-lifecycle-ultracode-wait",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T02:22:18.869Z",
+  "artifactPath": "upgrades/side-effects/group-lifecycle-ultracode-wait.md",
+  "artifactSha256": "7da9f33a83ff1f68a0507f1a02013cd5945a8dd222e28f5c89553dd106f05f77",
+  "coveredFiles": [
+    "tests/e2e/lifecycle.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test-only: one test's wait uses its normal poll interval and its timeout names the stage reached; same wait, same check; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/lifecycle-ultracode-wait.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-lifecycle-ultracode-wait.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "615a5af8ece5eb7a9ef3fd3156d323158b502fc8744f82c699dd5868773e7ead",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-21T02:22:18.997Z"
+  }
+}
