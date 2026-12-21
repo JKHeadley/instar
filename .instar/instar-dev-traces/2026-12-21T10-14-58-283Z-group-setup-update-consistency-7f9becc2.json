@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "slug": "group-setup-update-consistency",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T10:14:58.283Z",
+  "artifactPath": "upgrades/side-effects/group-setup-update-consistency.md",
+  "artifactSha256": "b83c5dd564657d3ee4b2b02983a82d99cb798a3d7d4d31c3934a5c32e00b95b3",
+  "specPath": "docs/specs/setup-update-consistency.md",
+  "coveredFiles": [
+    "docs/specs/reports/setup-update-consistency-convergence.md",
+    "docs/specs/setup-update-consistency.md",
+    "scripts/blocking-decision-surfaces-baseline.json",
+    "src/commands/init.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/gitSyncGate.ts",
+    "src/scheduler/JobScheduler.ts",
+    "src/templates/scripts/browser/chrome-input.sh",
+    "src/templates/scripts/git-sync-gate.sh",
+    "tests/e2e/setup-update-consistency.test.ts",
+    "tests/fixtures/setup-update/managed.json",
+    "tests/helpers/scheduledSync.ts",
+    "tests/integration/job-launch-history.test.ts",
+    "tests/unit/git-sync-selection.test.ts",
+    "tests/unit/normal-chrome-mac-input.test.ts",
+    "upgrades/next/setup-update-consistency.md",
+    "upgrades/side-effects/group-setup-update-consistency.md",
+    "upgrades/side-effects/setup-update-consistency.eli16.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Installed copies require upgrade and rollback verification.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "8b051153bd7e956ee7175d7861342e8e826d3296990d48570f4fcf3be7b3d110",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-21T10:14:58.860Z"
+  }
+}

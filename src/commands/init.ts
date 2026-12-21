@@ -1,3 +1,5 @@
+import { DegradationReporter } from '../monitoring/DegradationReporter.js';
+import { scriptFrameworks, installGitSyncGate, syncCommand } from '../core/gitSyncGate.js';
 import { PR_DESCRIPTION_GUARD } from '../core/prDescriptionGuard.js';
 import { SQL_COMMAND_CONTEXT_CHECK } from '../core/sqlCommandContext.js';
 import { DANGEROUS_COMMAND_ANCHOR_CHECK } from '../core/dangerousCommandAnchor.js';
@@ -2882,7 +2884,7 @@ Synchronize this machine's state with the remote repository. Uses tiered model s
 
 1. Read conflict severity from gate:
    \\\`\\\`\\\`bash
-   SEVERITY=$(cat /tmp/instar-git-sync-severity 2>/dev/null || echo "clean")
+   # Use the scheduler-provided SEVERITY hint if present. Always inspect actual conflicts.
    \\\`\\\`\\\`
 2. Get current state:
    \\\`\\\`\\\`bash
@@ -3744,7 +3746,7 @@ If no overdue or stale items, exit silently (after the clear above).`,
       expectedDurationMinutes: 5,
       model: 'haiku',
       enabled: false,
-      gate: 'bash ${CLAUDE_PROJECT_DIR}/.claude/scripts/git-sync-gate.sh',
+      gate: syncCommand,
       execute: {
         type: 'skill',
         value: 'git-sync',
@@ -4199,14 +4201,7 @@ function refreshScripts(projectDir: string, stateDir: string): void {
 
   // Resolve enabled-frameworks for `.claude/scripts/` gating (PR 2 of 4).
   // Default ['claude-code'] preserves historical behavior.
-  const enabled = ((): ReadonlyArray<string> => {
-    const raw = (config as { enabledFrameworks?: unknown }).enabledFrameworks;
-    if (Array.isArray(raw) && raw.length > 0) {
-      const filtered = raw.filter(isKnownFramework);
-      if (filtered.length > 0) return filtered;
-    }
-    return ['claude-code'];
-  })();
+  const enabled = scriptFrameworks(config.enabledFrameworks, ['claude-code']);
   const claudeEnabled = enabled.includes('claude-code');
 
   // Install telegram-reply.sh if Telegram is configured (framework-neutral —
@@ -4230,7 +4225,19 @@ function refreshScripts(projectDir: string, stateDir: string): void {
   // pre-`git push` screening hook). Gate on claude-code enabled.
   if (claudeEnabled) {
     installSmartFetch(projectDir);
-    installGitSyncGate(projectDir);
+    try {
+      installGitSyncGate(projectDir);
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      console.warn('Review the sync gate before resuming sync.', reason);
+      DegradationReporter.getInstance().report({
+        feature: 'setup.git-sync-refresh',
+        primary: 'Refresh the installed sync gate during an update',
+        fallback: 'Continue updating unrelated helpers and leave the existing sync configuration intact',
+        reason,
+        impact: 'Scheduled sync may need attention. Review the installed gate before resuming sync.',
+      });
+    }
   }
 
   // Always install serendipity-capture.sh (lives in `.instar/scripts/`,
@@ -5591,80 +5598,6 @@ echo "[\$(date -Iseconds)] Server restart initiated"
 `;
 
   fs.writeFileSync(path.join(scriptsDir, 'health-watchdog.sh'), scriptContent, { mode: 0o755 });
-}
-
-/**
- * Install git-sync-gate.sh — zero-token pre-screening for the git-sync job.
- * Checks if a sync is needed before spawning a Claude session.
- * Also classifies conflict severity for tiered model selection.
- */
-function installGitSyncGate(projectDir: string): void {
-  const scriptsDir = path.join(projectDir, '.claude', 'scripts');
-  fs.mkdirSync(scriptsDir, { recursive: true });
-
-  const scriptPath = path.join(scriptsDir, 'git-sync-gate.sh');
-
-  const content = [
-    '#!/bin/bash',
-    '# Git Sync Gate — zero-token pre-screening for the git-sync job.',
-    '# Exit 0 = sync needed (proceed), exit 1 = nothing to sync (skip).',
-    '# Writes conflict severity to /tmp/instar-git-sync-severity for model tier selection.',
-    '',
-    'SEVERITY_FILE="/tmp/instar-git-sync-severity"',
-    'echo "clean" > "$SEVERITY_FILE"',
-    '',
-    '# Must be in a git repo with a remote',
-    '[ ! -d ".git" ] && exit 1',
-    'REMOTE=$(git remote | head -1)',
-    '[ -z "$REMOTE" ] && exit 1',
-    '',
-    '# Check for local changes',
-    'LOCAL_CHANGES=$(git status --porcelain 2>/dev/null | head -1)',
-    '',
-    '# Fetch remote (with timeout)',
-    'git fetch origin --quiet 2>/dev/null &',
-    'FETCH_PID=$!',
-    '( sleep 10 && kill "$FETCH_PID" 2>/dev/null ) &',
-    'wait "$FETCH_PID" 2>/dev/null',
-    '',
-    '# Check for remote changes',
-    'TRACKING=$(git rev-parse --abbrev-ref "@{u}" 2>/dev/null)',
-    'BEHIND=0',
-    'AHEAD=0',
-    'if [ -n "$TRACKING" ]; then',
-    '  AB=$(git rev-list --left-right --count "HEAD...$TRACKING" 2>/dev/null)',
-    '  BEHIND=$(echo "$AB" | awk \'{print $1}\')',
-    '  AHEAD=$(echo "$AB" | awk \'{print $2}\')',
-    'fi',
-    '',
-    '# Nothing to do — clean and in sync',
-    'if [ -z "$LOCAL_CHANGES" ] && [ "${BEHIND:-0}" -eq "0" ] && [ "${AHEAD:-0}" -eq "0" ]; then',
-    '  exit 1',
-    'fi',
-    '',
-    '# Both sides have changes — check for potential conflicts',
-    'if [ -n "$LOCAL_CHANGES" ] && [ "${BEHIND:-0}" -gt "0" ]; then',
-    '  # Try a merge-tree to detect conflicts without modifying working tree',
-    '  MERGE_BASE=$(git merge-base HEAD "$TRACKING" 2>/dev/null)',
-    '  if [ -n "$MERGE_BASE" ]; then',
-    '    MERGE_OUT=$(git merge-tree "$MERGE_BASE" HEAD "$TRACKING" 2>/dev/null)',
-    '    if echo "$MERGE_OUT" | grep -q "<<<<<<"; then',
-    '      # Classify: code vs state',
-    '      if echo "$MERGE_OUT" | grep -E "\\.(ts|tsx|js|jsx|py|rs|go|md)$" | grep -q "<<<<<<"; then',
-    '        echo "code" > "$SEVERITY_FILE"',
-    '      else',
-    '        echo "state" > "$SEVERITY_FILE"',
-    '      fi',
-    '    fi',
-    '  fi',
-    'fi',
-    '',
-    '# Sync is needed',
-    'exit 0',
-    '',
-  ].join('\n');
-
-  fs.writeFileSync(scriptPath, content, { mode: 0o755 });
 }
 
 /**

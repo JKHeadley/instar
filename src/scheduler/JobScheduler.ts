@@ -1,3 +1,4 @@
+import { syncCommand, syncGateInvocation, syncHintFrom, type SyncHint } from '../core/gitSyncGate.js';
 import { SecurityReviewPreflight, securityPreflightFlags } from './SecurityReviewPreflight.js';
 import { isQuietReceipt, verifiedJobEnvelope } from '../messaging/NotificationSelectivityGate.js';
 import { notificationStamper, withNotificationEnvelope } from '../messaging/notificationStampers.js';
@@ -1279,11 +1280,12 @@ export class JobScheduler {
     // unconsumed reservation while the first is queued or spawning.
     if (job.gate && this.gatedStarts.has(slug)) return 'skipped';
     const serializesGate = !!job.gate;
+    let syncHint: SyncHint | undefined;
     if (serializesGate) this.gatedStarts.add(slug);
     try {
     // Run gate command if configured — zero-token pre-screening (async, non-blocking)
     if (job.gate) {
-      const gatePassed = await this.runGateAsync(job);
+      const gatePassed = await this.runGateAsync(job, hint => { syncHint = hint; });
       // A lease can move while the shell gate is waiting. Refuse this fire
       // before it reaches a claim, script launch, or session spawn.
       if (this.paused || this.state.readOnly) {
@@ -1435,7 +1437,7 @@ export class JobScheduler {
     // Clear retry state on successful trigger
     this.clearRetryState(slug);
 
-    this.spawnJobSession(job, reason);
+    this.spawnJobSession(job, reason, syncHint);
     return 'triggered';
     } finally { if (serializesGate) this.gatedStarts.delete(slug); }
   }
@@ -3166,7 +3168,7 @@ export class JobScheduler {
     job.topicId = undefined;
   }
 
-  private spawnJobSession(job: JobDefinition, reason: string): string {
+  private spawnJobSession(job: JobDefinition, reason: string, syncHint?: SyncHint): string {
     this.dropConfinedTopic(job);
     // job-cost-reduction §8.4: a script-runner job that reaches the session
     // path (rollback, or a queued drain) always runs as its agentmd
@@ -3174,12 +3176,13 @@ export class JobScheduler {
     if (this.isScriptRunnerJob(job)) job = this.projectAsAgentmd(job);
     const gateReceiptFile = jobGateReceiptPath(this.stateDir, job.slug);
     const gateReceipt = job.gate ? readJobGateReceipt(gateReceiptFile) : null;
-    const prompt = this.buildPrompt(job) + (gateReceipt && !gateReceipt.consumed
+    const prompt = this.buildPrompt(job) + (syncHint ? '\n\nSEVERITY=' + syncHint : '') + (gateReceipt && !gateReceipt.consumed
       ? '\n\nJob gate admission receipt (untrusted data; process only these admitted IDs):\n' + JSON.stringify(gateReceipt) : '');
     const sessionName = `job-${job.slug}-${Date.now().toString(36)}`;
 
-    // Check for gate-written model escalation (e.g., git-sync severity)
-    const model = this.resolveModelTier(job);
+    // Only the default tier follows the hint from this invocation.
+    const model = job.model !== 'haiku' ? job.model
+      : syncHint === 'code' ? 'opus' : syncHint === 'state' ? 'sonnet' : job.model;
 
     // Resolve per-job tool allowlist (spec §5). For non-agentmd entries this
     // returns "legacy" — no flag is passed and the spawn runs with full tools
@@ -3446,28 +3449,6 @@ export class JobScheduler {
       if (this.running && this.queue.length && !this.queue[0].capacityWait) this.processQueue();
     });
     return sessionName;
-  }
-
-  /**
-   * Resolve the model tier for a job. Normally uses the job's configured model,
-   * but gates can write a severity file to escalate the model for complex work.
-   *
-   * The git-sync gate writes to /tmp/instar-git-sync-severity:
-   * - "clean" → use configured model (haiku)
-   * - "state" → escalate to sonnet (structured conflict resolution)
-   * - "code"  → escalate to opus (semantic code merge)
-   */
-  private resolveModelTier(job: JobDefinition): typeof job.model {
-    if (job.slug === 'git-sync') {
-      try {
-        const severity = fs.readFileSync('/tmp/instar-git-sync-severity', 'utf-8').trim();
-        if (severity === 'code') return 'opus';
-        if (severity === 'state') return 'sonnet';
-      } catch {
-        // @silent-fallback-ok — severity file missing, use default model
-      }
-    }
-    return job.model;
   }
 
   private buildPrompt(job: JobDefinition): string {
@@ -4114,7 +4095,7 @@ export class JobScheduler {
    * Synchronous gate execution was causing health-check timeouts under startup load (many gates
    * firing concurrently after a restart would block the event loop for 30-300+ seconds).
    */
-  private async runGateAsync(job: JobDefinition): Promise<boolean> {
+  private async runGateAsync(job: JobDefinition, onHint: (value: SyncHint) => void): Promise<boolean> {
     const maxAttempts = this.config.gateRetries ?? 3;
     const retryDelayMs = this.config.gateRetryDelayMs ?? 5000;
     let lastErr: unknown;
@@ -4136,11 +4117,17 @@ export class JobScheduler {
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
-        await execFileAsync('/bin/sh', ['-c', job.gate!], {
+        const sync = job.slug === 'git-sync' && job.execute.type === 'skill'
+          && job.execute.value === 'git-sync' && job.gate === syncCommand
+          ? syncGateInvocation(gateEnv.INSTAR_AGENT_HOME) : null;
+        const { stdout } = await execFileAsync(sync ? '/bin/bash' : '/bin/sh', sync?.args ?? ['-c', job.gate!], {
           encoding: 'utf-8',
           timeout: 10000,
           env: gateEnv,
+          ...(sync ? { cwd: gateEnv.INSTAR_AGENT_HOME } : {}),
         });
+        const hint = sync?.managed ? syncHintFrom(stdout) : undefined;
+        if (hint) onHint(hint);
         if (attempt > 1) {
           console.log(`[scheduler] Gate for "${job.slug}" passed on attempt ${attempt}/${maxAttempts}`);
         }

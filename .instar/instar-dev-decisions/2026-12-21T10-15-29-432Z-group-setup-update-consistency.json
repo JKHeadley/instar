@@ -1,0 +1,143 @@
+{
+  "ts": "2026-12-21T10:15:29.432Z",
+  "slug": "group-setup-update-consistency",
+  "headCommit": "5bb57989223ca6ace2d273f5fba8f97d8ca4dfe2",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new config key added"
+  ],
+  "belowFloor": false,
+  "files": 7,
+  "loc": 364,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/blocking-decision-surfaces-baseline.json",
+      "src/commands/init.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/gitSyncGate.ts",
+      "src/scheduler/JobScheduler.ts",
+      "src/templates/scripts/browser/chrome-input.sh",
+      "src/templates/scripts/git-sync-gate.sh"
+    ],
+    "addedLines": 198,
+    "deletedLines": 166
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "8b051153bd7e956ee7175d7861342e8e826d3296990d48570f4fcf3be7b3d110",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Installed copies require upgrade and rollback verification.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-21T10-14-58-283Z-group-setup-update-consistency-7f9becc2.json",
+      "hash": "949bffc9d1765f77995a5fcdc58985ca1c8d0d89",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-setup-update-consistency.md",
+      "hash": "0c9a15ec7b4f89028fdb13fd1a307717608ad24d",
+      "stagedHash": "0c9a15ec7b4f89028fdb13fd1a307717608ad24d"
+    },
+    "spec": {
+      "path": "docs/specs/setup-update-consistency.md",
+      "hash": "77e8d95cb0bebfe1d47156bac138afa7f004d005",
+      "stagedHash": "77e8d95cb0bebfe1d47156bac138afa7f004d005",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/setup-update-consistency-convergence.md",
+        "stagedHash": "c1154a6c04482a16c38afaac928adec1d36ec70d"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 207
+      },
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 109
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 214
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1056
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/blocking-decision-surfaces-baseline.json",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "7b3caa5fc7dd544089408e96ec95bc3cde08f129",
+        "stagedBlob": "42669c0dc642f8b9e031bc860dbecc730a35b337"
+      },
+      {
+        "path": "src/commands/init.ts",
+        "added": 18,
+        "deleted": 85,
+        "baseBlob": "fac7d1fdd520c628c02ca91bb892a3ad8eea9d67",
+        "stagedBlob": "df71981cec083dd0b404357f76bd50ced8267812"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 43,
+        "deleted": 8,
+        "baseBlob": "e88da7c500331a2b3c5d9e6b8944cc8e948df5f3",
+        "stagedBlob": "cada0f8a416af8e99620891efbccf202687c08c2"
+      },
+      {
+        "path": "src/core/gitSyncGate.ts",
+        "added": 64,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "ad2e2b5f85f815de5203b5080944d2c4eade91ad"
+      },
+      {
+        "path": "src/scheduler/JobScheduler.ts",
+        "added": 17,
+        "deleted": 30,
+        "baseBlob": "3ced75317daaead205ba7394f99e6028acc0cf27",
+        "stagedBlob": "1405eb634cb70aa340ae4410f2b563545e317476"
+      },
+      {
+        "path": "src/templates/scripts/browser/chrome-input.sh",
+        "added": 36,
+        "deleted": 3,
+        "baseBlob": "ca0664eab00f233219bc6855798de544526d02b3",
+        "stagedBlob": "00a5477380d9d3407431a6484ef61f4e91ce0efe"
+      },
+      {
+        "path": "src/templates/scripts/git-sync-gate.sh",
+        "added": 18,
+        "deleted": 38,
+        "baseBlob": "ade7146f50d7eb802b4ecfbedc77f7c12aa00344",
+        "stagedBlob": "83111da6deffadc8419a8baa022ac0db666be375"
+      }
+    ]
+  }
+}
