@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "slug": "group-work-discovery",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T13:57:14.838Z",
+  "artifactPath": "upgrades/side-effects/group-work-discovery.md",
+  "artifactSha256": "4b4ce3e082f9d1e0feae09b81ebfa82d54b9fc1be4a63f1b84411bb790567093",
+  "specPath": "docs/specs/canonical-records-and-work-discovery.md",
+  "coveredFiles": [
+    "dashboard/console/console.css",
+    "dashboard/console/work-discovery.js",
+    "dashboard/console/work.js",
+    "docs/design/screens.json",
+    "src/core/ChiefOfStaffPrSearch.ts",
+    "src/data/awareness/work-discovery-read.md",
+    "src/server/AgentServer.ts",
+    "src/server/chiefOfStaffPrSearchRoutes.ts",
+    "src/server/mobileConversationSearchRoutes.ts",
+    "src/server/routes.ts",
+    "src/server/workDiscoveryRoutes.ts",
+    "tests/e2e/work-discovery-alive.test.ts",
+    "tests/integration/work-discovery-routes.test.ts",
+    "tests/unit/console-work-discovery.test.ts",
+    "tests/unit/console-work-my-board.test.ts",
+    "tests/unit/conversation-search.test.ts",
+    "tests/unit/work-discovery-query.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "A new private read endpoint checks permissions before and after fetching public results.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c0712da7b0f0fb78bf1c4e5db9943ff6478b4b84082c0ec0201b1763094e54af",
+    "excludedPaths": [],
+    "withheldPathCount": 3,
+    "checkedAt": "2026-12-21T13:57:15.696Z"
+  }
+}

@@ -110,3 +110,17 @@ The explicit owner lookup and private Work view need to find the known work with
 ## Convergence verdict
 
 Converged at the Tier 2 cap with explicitly recorded residual proof and wording items. The security rule in the exact reviewed body already requires each page to reauthorize every returned link and serve a grouping only while both edges remain authorized. Its concrete revocation and hidden-link tests are required before provider graduation. The other final items constrain recall completeness and replay observability without enabling writes or action gates. Independent internal lenses on the exact body found no residual safety blocker.
+
+## December 21 evidence refresh
+
+## ⚠ Cross-model review: SKIPPED (abbreviated convergence)
+
+The earlier six rounds cover the original design. This abbreviated review covers only the added related work record. The design body preceding that section is unchanged.
+
+- Round 7. Standards-Conformance Gate: ran (4 flags). Internal review found missing open drafts on adjacent branches. The evidence now identifies the five dependent drafts and the warm lookup composition draft.
+- Round 8. Standards-Conformance Gate: ran (4 flags). Three reviewers covered security and adversarial cases, integration and performance, decision completeness, lessons and experience. All concurred on the corrected evidence. No change to the five decisions, access limits, or first search. The replay regression belongs to #3763 and receives no test credit here.
+
+Four earlier concerns remain open. The search window can miss older work, so coverage must remain explicit. Guest access stays restricted until access to each source can be established. This search performs no competing writes and cannot decide whether to fence writers. It introduces no change to the foundation rollout or its unresolved deadline. The evidence review does not certify these broader issues as resolved.
+
+- Round 9. Standards-Conformance Gate: ran (4 flags). Two reviewers checked the evidence wording and the overview against the Work page, including experience, access scope and the five existing decisions. The search field, Search button and coverage labels match. The replay test remains separate. The four findings above are unchanged. No runtime or design change was made.
+related-work-review-sha256: 2d2afc91d9e597a84ae1adb3c77175e4517f4a082505341eef382ae77edbc0ac
