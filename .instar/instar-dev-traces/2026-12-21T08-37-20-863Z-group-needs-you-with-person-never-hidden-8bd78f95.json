@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-needs-you-with-person-never-hidden",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T08:37:20.863Z",
+  "artifactPath": "upgrades/side-effects/group-needs-you-with-person-never-hidden.md",
+  "artifactSha256": "399b36b35e3568111ec2d79dde06f28f1c96a4fee5cc30f32431d401b70b0863",
+  "coveredFiles": [
+    "dashboard/console/needs-model.js",
+    "dashboard/console/work-model.js",
+    "src/server/needsRoutes.ts",
+    "src/server/ownerNeedsSources.ts",
+    "tests/integration/needs-owner-admission-replay-fidelity.test.ts",
+    "tests/unit/chief-of-staff-wait-cards.test.ts",
+    "tests/unit/console-work-model.test.ts",
+    "tests/unit/needs-adapter-b.test.ts",
+    "tests/unit/needs-owner-admission-replay.test.ts",
+    "tests/unit/needs-owner-source-adapters.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Row visibility and titles on one list, behind a switch that is off by default; a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/needs-you-with-person-never-hidden.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-needs-you-with-person-never-hidden.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "13275f604c8d26377566a86a7993cdc84bb21e49a8e777caf1f93339f691b6e4",
+    "excludedPaths": [],
+    "withheldPathCount": 3,
+    "checkedAt": "2026-12-21T08:37:21.409Z"
+  }
+}

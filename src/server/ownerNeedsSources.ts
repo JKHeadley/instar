@@ -43,8 +43,8 @@ export const OWNER_NEEDS_SOURCE_DISPOSITIONS: Readonly<Record<string, 'hidden' |
   'trust-requests': 'adapter', // one-off operations hidden
   approvals: 'legacy',
   plans: 'legacy',
-  'chief-of-staff': 'mixed', // lease rows and confirm waits hidden
-  workBoard: 'adapter', // adapter (b): approvals and option questions admitted; agent-internal cards and confirm wait cards hidden
+  'chief-of-staff': 'mixed', // lease rows hidden; a confirm wait is the owner's sign-off and stays
+  workBoard: 'adapter', // adapter (b): approvals and option questions admitted; agent-internal cards hidden, never a with-person card
   'document-decisions': 'legacy',
   secrets: 'legacy',
   spending: 'legacy',
@@ -62,17 +62,8 @@ const COS_LEASE_ROWS = new Set(['need:cos:paused', 'need:cos:expiring']);
 
 type Rec = Record<string, unknown>;
 const boardOf = (row: Rec | undefined): Rec | null => (row && row.board && typeof row.board === 'object' ? row.board as Rec : null);
-
-/**
- * The current wait kind of the Chief of Staff project `coverKey` names, from this read's Chief of Staff rows (its own
- * record, never a card that may lag). Null when the project's row is not in this read: unknown keeps the card as today.
- */
-function currentWaitKind(coverKey: string, context: OwnerNeedsSourceContext | undefined): string | null {
-  for (const { row, source } of context?.rows ?? []) {
-    if (source === 'chief-of-staff' && row.key === `need:${coverKey}`) return typeof row.waitKind === 'string' ? row.waitKind : null;
-  }
-  return null;
-}
+/** A Work Board row whose card the board marks with-person (work-model.js `board.withPerson`): never hidden by the gate. */
+export const isWithPersonRow = (row: Rec | undefined): boolean => boardOf(row)?.withPerson === true;
 
 /**
  * Source facts only: a known negative hides a row, an unknown fact keeps it as today, and only an adapter's
@@ -93,20 +84,14 @@ export function createOwnerNeedsSourceProvider(trust: TrustAccountPathRuntime | 
       case 'health':
       case 'context':
         return row?.ownerAction === false ? undefined : OWNER_NEEDS_LEGACY;
-      case 'chief-of-staff': {
-        if (COS_LEASE_ROWS.has(item.id)) return undefined;
-        // A "looks done" confirmation, by the Chief of Staff's current record (Chief of Staff, msg 4ef061c4).
-        return /^need:cos:waiting:/.test(item.id) && row?.waitKind === 'confirm' ? undefined : OWNER_NEEDS_LEGACY;
-      }
+      case 'chief-of-staff':
+        // A "looks done and needs your OK" wait is the owner's sign-off on a project the owner judges, so it is never hidden
+        // (needs-you-with-person-never-hidden): schema 1 combines it with its card, schema 2 shows it once through the card.
+        return COS_LEASE_ROWS.has(item.id) ? undefined : OWNER_NEEDS_LEGACY;
       case 'workBoard': {
-        if (row?.ownerAction === false) return undefined;
         const b = boardOf(row);
-        // The wait card hides only when its stored kind AND the Chief of Staff's current record both say confirm:
-        // a card that lags a new answer wait, or a project this read could not check, stays as today.
-        // A wait card that carries an open question (a project asked the owner before the wait turned into a confirm) is
-        // still an ask: never hidden here (§6, Codex review round 2).
-        if (b && b.serverOwned === true && b.waitKind === 'confirm' && b.hasQuestion !== true && Array.isArray(b.covers)
-          && b.covers.some((k) => typeof k === 'string' && /^cos:waiting:/.test(k) && currentWaitKind(k, context) === 'confirm')) return undefined;
+        // A card the board marks with-person is never hidden by this gate (needs-you-with-person-never-hidden).
+        if (row?.ownerAction === false && !isWithPersonRow(row)) return undefined;
         // Adapter (b) (§6): an approval or an option question the board's own records prove; everything else as today.
         let svc: WorkBoardService | null = null;
         try { svc = workBoard?.() ?? null; } catch { svc = null; } // @silent-fallback-ok — no board here keeps the row as today
