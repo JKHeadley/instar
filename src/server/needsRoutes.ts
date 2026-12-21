@@ -25,7 +25,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import type { Request, Response, Router } from 'express';
 import { ownerOrBearer } from './mobileCapacityRoutes.js';
 import { deviceAdmissionIdentity, devicePersonOf, principalOf, DEVICE_ALLOWLIST } from './mobilePairingRoutes.js';
@@ -242,18 +242,43 @@ export function resolveConsoleDir(): string {
   return path.resolve(here, '..', '..', 'dashboard', 'console');
 }
 
+/**
+ * The packaged console: `<package>/dashboard/console`, two folders above this file in both layouts
+ * (src/server in a checkout, dist/server in the built package: rootDir src, outDir dist).
+ */
+const PACKAGED_CONSOLE_DIR = fileURLToPath(new URL('../../dashboard/console', import.meta.url));
+
+/**
+ * The console models load through PLAIN STRING import() targets. The verifier's import scan
+ * (src/localVerify/runtimeImportGraph.ts) follows only literal targets and, by design, refuses any
+ * computed one; a computed target here made every test that builds the server lose its isolated
+ * re-run. A `consoleDir` that is not the packaged console is therefore refused with a plain reason
+ * (the read fails, as a failed load did before) rather than silently loaded from elsewhere. The
+ * comparison is lexical (path.resolve, no symlink resolution): the same folder named through a
+ * symlink or another alias is refused too.
+ */
+function packagedConsole(dir: string): void {
+  if (path.resolve(dir) !== PACKAGED_CONSOLE_DIR) {
+    // A fixed reason: the Needs handlers return operatorError(err) to the caller, so no path goes into it.
+    throw new Error('Console models load only from the packaged console.');
+  }
+}
+
 /* eslint-disable @typescript-eslint/no-explicit-any */
 interface ConsoleModels { needs: any; home: any }
-const modelCache = new Map<string, Promise<ConsoleModels>>();
+let modelLoad: Promise<ConsoleModels> | null = null;
 function loadModels(dir: string): Promise<ConsoleModels> {
-  let p = modelCache.get(dir);
+  try { packagedConsole(dir); } catch (e) { return Promise.reject(e); }
+  let p = modelLoad;
   if (!p) {
     p = Promise.all([
-      import(pathToFileURL(path.join(dir, 'needs-model.js')).href),
-      import(pathToFileURL(path.join(dir, 'home-model.js')).href),
+      // @ts-expect-error TS7016: the console models are plain JS outside rootDir, typed any by design.
+      import('../../dashboard/console/needs-model.js'),
+      // @ts-expect-error TS7016: as above.
+      import('../../dashboard/console/home-model.js'),
     ]).then(([needs, home]) => ({ needs, home }));
-    p.catch(() => modelCache.delete(dir)); // @silent-fallback-ok — a failed load is retried next read; the caller still gets the rejection
-    modelCache.set(dir, p);
+    p.catch(() => { if (modelLoad === p) modelLoad = null; }); // @silent-fallback-ok — a failed load is retried next read; the caller still gets the rejection
+    modelLoad = p;
   }
   return p;
 }
@@ -735,7 +760,9 @@ function createFullComposer(deps: ComposerDeps): NeedsComposer {
     let rows: Array<{ row: Rec; source: string }> = [];
     if (board === null) sources.push({ id: 'workBoard', label: NEED_SOURCE_LABELS.workBoard, state: 'not-for-viewer' });
     else {
-      const { workBoardNeedRows } = await import(pathToFileURL(path.join(dir, 'work-model.js')).href);
+      packagedConsole(dir);
+      // @ts-expect-error TS7016: plain JS console model, typed any by design (a literal target: see loadModels).
+      const { workBoardNeedRows } = await import('../../dashboard/console/work-model.js');
       const wb = consoleResult(board);
       const raw = workBoardNeedRows(wb) as Rec[] | null;
       const off = !wb.ok && /switched off/.test(String(wb.reason));

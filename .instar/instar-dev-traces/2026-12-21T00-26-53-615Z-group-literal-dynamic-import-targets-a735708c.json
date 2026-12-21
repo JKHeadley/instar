@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "slug": "group-literal-dynamic-import-targets",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T00:26:53.615Z",
+  "artifactPath": "upgrades/side-effects/group-literal-dynamic-import-targets.md",
+  "artifactSha256": "4024a1b07920e24ff2d227e1d4f4c3c4bb85d0db38f2382a3cba05fd8d63f0de",
+  "coveredFiles": [
+    "src/server/GraphOwnerMemberLossAction.ts",
+    "src/server/needsRoutes.ts",
+    "tests/unit/literal-dynamic-import-targets.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two dynamic imports changed from computed to plain string targets naming the same modules, one folder check on an injected test option every caller already satisfies, and one new unit test; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/literal-dynamic-import-targets.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-literal-dynamic-import-targets.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1f30b710cfa5a04765eb2c69f770772a851834f8872675571a2d57f77ae396a9",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-21T00:26:53.835Z"
+  }
+}
