@@ -79,7 +79,8 @@ describe('Project Momentum S12a wiring — SOURCE (docs/specs/project-momentum-s
     const src = read('src/core/ChiefOfStaffLoop.ts');
     const folds = (src.match(/foldProjectCheckState\(/g) ?? []).length;
     // 10: Needs-you's currentWait (#4178) is the tenth fold; it also goes through stateCfg, checked on the next line.
-    expect(folds).toBe(10);
+    // 11: syncWaitCards (cos-measured-done-items) refreshes the cards right after a restore, through the same helper.
+    expect(folds).toBe(11);
     expect((src.match(/foldProjectCheckState\([^;]*this\.stateCfg\(cfg, /g) ?? []).length).toBe(folds);
   });
   it('the config migration carries the new pacing keys (clamped in code)', () => {

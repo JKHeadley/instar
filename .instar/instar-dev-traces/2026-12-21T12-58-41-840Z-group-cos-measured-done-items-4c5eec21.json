@@ -1,0 +1,58 @@
+{
+  "version": 2,
+  "slug": "group-cos-measured-done-items",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T12:58:41.840Z",
+  "artifactPath": "upgrades/side-effects/group-cos-measured-done-items.md",
+  "artifactSha256": "5a2fb9cbe873fbc27ab7eb75037a196e000c7839567c5ba87b73b8349b2429cd",
+  "specPath": "docs/specs/cos-measured-done-items.md",
+  "coveredFiles": [
+    "dashboard/console/console.css",
+    "dashboard/console/projects-model.js",
+    "dashboard/console/projects.js",
+    "src/commands/server.ts",
+    "src/core/ChiefOfStaffLoop.ts",
+    "src/core/ChiefOfStaffMeasuredItems.ts",
+    "src/core/ChiefOfStaffStore.ts",
+    "src/core/ChiefOfStaffWaitCards.ts",
+    "src/data/awareness/chief-of-staff-measured-done-items.md",
+    "src/messaging/TelegramAdapter.ts",
+    "src/server/chiefOfStaffAgentItemRoute.ts",
+    "src/server/memorySessionGuard.ts",
+    "src/server/middleware.ts",
+    "src/server/routes.ts",
+    "src/server/workProjectsRoutes.ts",
+    "src/testing/selfActionRegistry.ts",
+    "tests/e2e/chief-of-staff-alive.test.ts",
+    "tests/integration/cos-measured-restore.test.ts",
+    "tests/unit/TelegramAdapter-searchLogTail.test.ts",
+    "tests/unit/chief-of-staff-wait-cards.test.ts",
+    "tests/unit/console-project-rows.test.ts",
+    "tests/unit/cos-measured-items.test.ts",
+    "tests/unit/cos-measured-loop.test.ts",
+    "tests/unit/html-site-ratchet.test.ts",
+    "tests/unit/project-momentum-wiring.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Adds routes, records and a self-triggered request that decide whose list a done item is on. Reviewed spec, full second-pass concurrence, protected by default; the merge moves no item.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "0c3502ea9a11fc0f2877f3ff9da686a747190b802edd2350a1787250ad4c29a9",
+    "excludedPaths": [],
+    "withheldPathCount": 4,
+    "checkedAt": "2026-12-21T12:58:42.982Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/self-action-convergence.test.ts",
+      "howCaught": "one self-triggered sender, cos-remeasure-request: five sends for one deadline with doubling gaps, each attempt saved before it is sent, so a restart does not reset the count (tests/unit/self-action-convergence.test.ts)"
+    }
+  }
+}

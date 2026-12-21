@@ -38,6 +38,7 @@ const SITES: Record<string, { count: number; cls: SiteClass; why: string }> = {
   'src/server/routes.ts /view/:id': { count: 6, cls: 'sandboxed', why: 'private views (marked passes raw HTML) and the relayed holder copy' },
   'src/server/routes.ts /view/:id/unlock': { count: 4, cls: 'sandboxed', why: 'unlocked view render' },
   'src/server/routes.ts /secrets/drop/:token': { count: 4, cls: 'first-party-template', why: 'secret drop form; values escaped' },
+  'src/server/routes.ts /chief-of-staff/projects/:key/items/:itemId/restore': { count: 1, cls: 'first-party-template', why: 'the page behind a moved-item notice; the item text and project title are escaped, and only its own nonce script runs (default-src none)' },
   'src/server/topicIntentRoutes.ts /topic-intent/:topicId/briefing': { count: 1, cls: 'not-html', why: 'empty text/plain 400' },
 };
 

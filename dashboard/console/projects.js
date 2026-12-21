@@ -187,12 +187,23 @@ function projectRow(p, ctx) {
       v.has ? appsDetail(p, ctx) : null,
       p.doneItems.length ? el('ul', { class: 'project-done', 'aria-label': 'Done when' },
         p.doneItems.map((i) => el('li', { class: `done-${i.mark}` }, el('span', { class: 'done-mark', 'aria-hidden': 'true', text: DONE_MARK[i.mark] }), el('span', { text: ` ${i.text}` }),
-          i.words ? el('span', { class: 'need-sub', text: ` · ${i.words}` }) : null))) : null,
+          i.words ? el('span', { class: 'need-sub', text: ` · ${i.words}` }) : null,
+          i.measured ? measuredDetail(i.measured) : null))) : null,
       p.cards.length ? el('ul', { class: 'project-cards', 'aria-label': 'Cards' }, p.cards.map(cardLine)) : el('p', { class: 'need-sub', text: 'No cards yet.' }),
       p.moreCards ? el('p', { class: 'need-sub', text: `${p.moreCards} more cards` }) : null,
       p.chatHref ? el('p', {}, el('a', { class: 'link-btn', href: p.chatHref, text: 'Open the project conversation' })) : null));
   details.addEventListener('toggle', () => { if (details.open) openRows.add(p.key); else openRows.delete(p.key); });
   return details;
+}
+
+/** One measured item's evidence, folded, and the owner's way to take the decision back (the notice's own link). */
+function measuredDetail(m) {
+  return el('details', { class: 'project-measured' },
+    el('summary', { class: 'link-btn', text: 'Evidence' }),
+    el('p', { class: 'project-measured-result', text: m.result }),
+    m.restore ? el('a', { class: 'btn-quiet btn-inline project-restore', href: m.restore, target: '_blank', rel: 'noopener noreferrer', text: 'This is my decision' }) : null,
+    m.lines.map((t) => el('p', { class: 'need-sub', text: t })),
+    m.reviewHref ? el('a', { class: 'link-btn', href: m.reviewHref, text: 'Open the conversation that reviewed it' }) : null);
 }
 
 /** When it was checked, when it is next checked, and Ask for an update (no PIN: it approves nothing, spec §3.2). */

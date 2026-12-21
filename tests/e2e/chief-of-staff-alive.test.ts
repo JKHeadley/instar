@@ -91,6 +91,11 @@ describe('Chief of Staff E2E (feature is alive)', () => {
       expect(d.status).toBe(503);
       const ask = await request(server.getApp()).post(`/chief-of-staff/projects/${encodeURIComponent(CK)}/pause-ask`).set(auth()).send({ action: 'pause', marker: '[source: telegram 1/2 2026-11-13]' });
       expect(ask.status).toBe(503);
+      // cos-measured-done-items: mounted, and honest without the loop.
+      const rep = await request(server.getApp()).post(`/chief-of-staff/projects/${encodeURIComponent(CK)}/items/d1/agent-report`).set(auth()).send({ state: 'not-met', evidence: 'x' });
+      expect(rep.status).toBe(503);
+      expect((await request(server.getApp()).get(`/chief-of-staff/projects/${encodeURIComponent(CK)}/items/d1/restore?t=x`)).status).toBe(503);
+      expect((await request(server.getApp()).post(`/chief-of-staff/projects/${encodeURIComponent(CK)}/items/d1/restore`).send({ t: 'x' })).status).toBe(503);
     } finally { await server.stop(); }
   });
 
@@ -162,6 +167,17 @@ describe('Chief of Staff E2E (feature is alive)', () => {
       expect(r.body.unknownLifecycleEvents).toEqual({});
       const ask = await request(server.getApp()).post(`/chief-of-staff/projects/${encodeURIComponent(CK)}/pause-ask`).set(auth()).send({ action: 'pause', marker: '[source: telegram 1/2 2026-11-13]' });
       expect(ask.status).toBe(503); expect(ask.body.error).toBe('not-callback-machine');
+      // cos-measured-done-items: the read shows nothing moved, and the route is alive: the agent's own token is not a
+      // project session, so it is refused by name (never 404, never written).
+      expect(d.body.measured.active).toBe(false);
+      expect(d.body.measured.items.every((i: { moved: boolean }) => !i.moved)).toBe(true);
+      const rep = await request(server.getApp()).post(`/chief-of-staff/projects/${encodeURIComponent(CK)}/items/d1/agent-report`).set(auth()).send({ state: 'not-met', evidence: 'streak 0 of 7' });
+      expect(rep.status).toBe(403); expect(rep.body.error).toBe('project-session-required');
+      expect(loadUnion().filter((e) => e.data.event === 'agent-item-report')).toHaveLength(0);
+      // The owner's restore needs no sign-in, only the item's own token; a wrong one is refused and writes nothing.
+      expect((await request(server.getApp()).get(`/chief-of-staff/projects/${encodeURIComponent(CK)}/items/d1/restore?t=wrong`)).status).toBe(403);
+      expect((await request(server.getApp()).post(`/chief-of-staff/projects/${encodeURIComponent(CK)}/items/d1/restore`).send({ t: 'wrong' })).status).toBe(403);
+      expect(loadUnion().filter((e) => e.data.event === 'item-owner-decision')).toHaveLength(0);
 
       const nf = await request(server.getApp()).get('/chief-of-staff/projects/telegram:1').set(auth());
       expect(nf.status).toBe(404);

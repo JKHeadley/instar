@@ -1747,6 +1747,9 @@ a.needs-row:hover { background: var(--surface-raised); }
 .projects-section .project-checks { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin: var(--s-2) 0; }
 .projects-section .project-check-status:empty { display: none; }
 .projects-section .project-done .done-waiting .done-mark { color: var(--attn); }
+.project-measured { margin: 4px 0 8px; }
+.project-measured p { margin: 6px 0; }
+.project-measured .project-restore { display: inline-flex; margin: 4px 0 8px; text-decoration: none; }
 .projects-section .project-row[open] .project-report { display: block; -webkit-line-clamp: unset; overflow: visible; }
 /* Work board card, redesigned (Justin 2026-11-18: "a delight to look at and easy to digest").
    One type scale: title 26/22, ask 18, body 15, labels 12 caps. Colour only carries meaning: amber waits on you,

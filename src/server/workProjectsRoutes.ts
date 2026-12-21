@@ -61,6 +61,8 @@ export interface CosProjectRow {
   nextCheckAt?: string | null; breakerTripped?: boolean; restartsWithoutProgress?: number;
   ownerChecks?: Record<string, { at: string; who: string }>;
   bindingRef?: string | null;
+  /** cos-measured-done-items §2.6 (absent when nothing is designated). */
+  measured?: Array<{ id: string; state: string } & NonNullable<ProjectDoneItem['measured']>>;
   lastReport?: { at: string; note: string; verdict: string } | null;
   checkRequested?: boolean;
   // ── project-state-quiet-stalled (optional: an older loop leaves them out, and the row keeps the old "Not known yet") ──
@@ -74,6 +76,8 @@ export interface ProjectDoneItem {
   id: string; text: string; state: 'pass' | 'fail' | 'unknown';
   kind: 'check' | 'owner-judged' | 'agent-may-certify'; stateWords: string; checkedByYou: { at: string } | null;
   canMark: boolean; checkRef: string | null; why?: string;
+  /** cos-measured-done-items §2.6: a designated item's measurement, with the owner's one-tap way to take it back. */
+  measured?: { condition: string; why: string; moved: boolean; deadline: string | null; report: { met: boolean; evidence: string; at: string } | null; designatedAt: string; designatedBy: string; reviewedIn: string; noticeDelivered: boolean; restore: string | null };
 }
 
 export interface ProjectCard { id: string; title: string; lane: string; needLine: string | null; conversationKey: string | null }
@@ -188,6 +192,9 @@ export function settleState(r: CosProjectRow, base: ProjectState, items: Project
   const since = [r.lastEvidenceChangeAt, r.lastProgressAt].filter((x): x is string => typeof x === 'string' && x.length > 0).sort().pop() ?? null;
   // s12 §1: a `moving` check that recorded a wait facet is rendered as the facet, never as progress.
   if (base === 'moving' && isWaitFacet(r.lastWaitFacet)) return { state: base, stateWords: WAIT_FACET_WORDS[r.lastWaitFacet], stateSince: null };
+  // cos-measured-done-items §2.5 rule 4: every judged item met by measurement, every automatic check passing.
+  const judged = items.filter((i) => i.kind !== 'check');
+  if (base === 'moving' && judged.length > 0 && judged.every((i) => measuredMet(i)) && items.every((i) => i.kind !== 'check' || i.state === 'pass')) return { state: base, stateWords: 'Complete by measurement · Open', stateSince: null };
   if (base === 'stalled') return { state: base, stateWords: since ? `Stalled since ${dayWords(since, ctx.now, ctx.timeZone)}` : PROJECT_STATE_WORDS.stalled, stateSince: since };
   if (base !== 'unknown') return { state: base, stateWords: PROJECT_STATE_WORDS[base], stateSince: null };
   // An older loop does not send what settles it: keep the old words rather than guess.
@@ -198,13 +205,16 @@ export function settleState(r: CosProjectRow, base: ProjectState, items: Project
   const lastCheck = Date.parse(r.lastCheckAt);
   if (Number.isFinite(lastCheck) && ctx.now - lastCheck >= stalledAfterMs(r.cadenceHours)) return { state: 'unknown', stateWords: `Couldn't check: no check has run since ${dayWords(r.lastCheckAt, ctx.now, ctx.timeZone)}`, stateSince: null };
   if (!since) return { state: 'unknown', stateWords: "Couldn't check: no check has been able to read the project's evidence", stateSince: null };
-  const open = items.some((i) => i.state !== 'pass' && !i.checkedByYou);
+  const open = items.some((i) => i.state !== 'pass' && !i.checkedByYou && !measuredMet(i));
   const when = dayWords(since, ctx.now, ctx.timeZone);
   if (open && ctx.now - Date.parse(since) >= stalledAfterMs(r.cadenceHours)) return { state: 'stalled', stateWords: `Stalled since ${when}`, stateSince: since };
   return { state: 'quiet', stateWords: `Quiet since ${when}`, stateSince: since };
 }
 
 const APP_REF = 'instar-app:';
+
+const measuredMet = (i: ProjectDoneItem): boolean => !!i.measured?.moved && i.measured.report?.met === true;
+const MEASURED_WORDS: Record<string, string> = { measuring: 'Agents are measuring it', overdue: 'Agents are measuring it; a report is late', 'evidence-met': 'Met, measured by agents' };
 
 function doneItemsOf(r: CosProjectRow, open: boolean): ProjectDoneItem[] {
   const ids = new Map<string, number>();
@@ -220,9 +230,11 @@ function doneItemsOf(r: CosProjectRow, open: boolean): ProjectDoneItem[] {
     const kind = k.certify === 'agent-may-certify' ? 'agent-may-certify' as const : 'owner-judged' as const;
     const c = r.ownerChecks?.[d.id];
     const dup = (ids.get(d.id) ?? 0) > 1;
-    const stateWords = c ? 'Checked by you' : kind === 'owner-judged' ? 'Waiting for you to check' : 'You let me certify this; until I can, it waits for you';
+    const mv = r.measured?.find((x) => x.id === d.id);
+    const stateWords = c ? 'Checked by you' : mv?.moved ? MEASURED_WORDS[mv.state] ?? 'Agents are measuring it' : kind === 'owner-judged' ? 'Waiting for you to check' : 'You let me certify this; until I can, it waits for you';
     return {
       id: d.id, text: d.text, state, kind, stateWords, checkedByYou: c ? { at: c.at } : null,
+      ...(mv ? { measured: (({ id: _id, state: _state, ...rest }) => rest)(mv) } : {}),
       canMark: open && !dup, checkRef: dup ? null : doneItemCheckRef(r.goal, d.id, d.text),
       ...(dup ? { why: "This item's id is used twice in the done list, so it cannot be checked on its own; Finish still confirms it." } : {}),
     };
@@ -246,7 +258,8 @@ export function rowExtras(r: CosProjectRow, state: ProjectState, ctx: ProjectsCo
   const checks = items.filter((i) => i.kind === 'check');
   const autoPass = checks.every((i) => i.state === 'pass');
   // Items still needing the owner's own check (an item with a shared id cannot be checked alone; Finish confirms it).
-  const unchecked = items.filter((i) => i.kind === 'owner-judged' && !i.checkedByYou && i.checkRef !== null);
+  const unchecked = items.filter((i) => i.kind === 'owner-judged' && !i.checkedByYou && i.checkRef !== null && !i.measured?.moved);
+  const measuring = items.filter((i) => i.measured?.moved && !i.checkedByYou && !i.measured.report?.met);
   let waitingOnYou: ProjectRow['waitingOnYou'] = null;
   if (state === 'waiting-on-you') {
     const lead = checks.length ? 'Every automatic check passes. It' : 'There are no automatic checks; it';
@@ -261,7 +274,7 @@ export function rowExtras(r: CosProjectRow, state: ProjectState, ctx: ProjectsCo
   const checkNow = paused ? { allowed: false, why: 'It is paused.', notBefore: null } : done ? { allowed: false, why: 'It is finished.', notBefore: null }
     // notBefore applies only where checks run: elsewhere every tap is queued for the machine that runs them.
     : { allowed: true, why: null, notBefore: ctx.here && eligible !== null && eligible > ctx.now ? new Date(eligible).toISOString() : null };
-  const finishWhy = done ? 'It is finished.' : unchecked.length ? `${unchecked.length} item${unchecked.length === 1 ? '' : 's'} still need${unchecked.length === 1 ? 's' : ''} your check.` : !autoPass ? 'Not every automatic check passes yet.' : !items.length ? 'It has no done list.' : null;
+  const finishWhy = done ? 'It is finished.' : unchecked.length ? `${unchecked.length} item${unchecked.length === 1 ? '' : 's'} still need${unchecked.length === 1 ? 's' : ''} your check.` : measuring.length ? `Agents are still measuring ${measuring.length} item${measuring.length === 1 ? '' : 's'}.` : !autoPass ? 'Not every automatic check passes yet.' : !items.length ? 'It has no done list.' : null;
   return {
     items,
     latestReport, waitingOnYou, stopped, bindingRef: r.bindingRef ?? null,
@@ -335,7 +348,7 @@ export function composeProjects(cos: CosProjectRow[] | null | 'failed', board: {
       paused: state === 'paused' && r.pausedBy ? { at: r.pausedBy.at, quote: r.pausedBy.quote, via: r.pausedBy.messageRef.startsWith(APP_REF) ? 'app' as const : 'telegram' as const } : null,
       why: state === 'unknown' && r.lastNote ? shortNote(r.lastNote) : null,
       // `met` stays the count of passing items: an owner's check is shown in `checkedByYou`, never as a pass.
-      done: { items, met: items.filter((i) => i.state === 'pass').length, total: items.length, checkedByYou: items.filter((i) => i.checkedByYou).length, waitingForYou: items.filter((i) => i.kind === 'owner-judged' && !i.checkedByYou).length },
+      done: { items, met: items.filter((i) => i.state === 'pass').length, total: items.length, checkedByYou: items.filter((i) => i.checkedByYou).length, waitingForYou: items.filter((i) => i.kind === 'owner-judged' && !i.checkedByYou && !i.measured?.moved).length },
       cards: cards.slice(0, PROJECTS_MAX_CARDS_PER_PROJECT), moreCards: Math.max(0, cards.length - PROJECTS_MAX_CARDS_PER_PROJECT),
       conversationKey: r.conversationKey,
       ...extras,
