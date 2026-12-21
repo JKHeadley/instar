@@ -401,6 +401,11 @@ export const QUEUE_PRIORITY = Object.freeze({ main: MAIN_VERIFY_LIMITS.priority,
  * of `starvedAfterMs` (3 h), and the starved alarm is unchanged.
  */
 export const THROUGHPUT_AGING_MS = 90 * 60_000;
+/**
+ * Change-caused marks: a key read this recently is not read again by the takeover pass (the boot
+ * restore has just read it), and the pass reads a few keys at a time.
+ */
+export const CHANGE_CAUSED_MARKS = { readsAtOnce: 4 } as const;
 
 const MAX_QUEUE_CAP = 30;
 
@@ -448,6 +453,7 @@ export interface ChildHandle {
 
 import { trainPeerReady, ordinaryTrainEntry, trainPolicy, validPair } from './trainDispatch.js';
 import { sendToDegradationReporter, sameTrainPlan, type TrainPlan, type TrainSnapshot } from './trainPrefix.js';
+import { ChangeCausedMarkCache, evidenceHash, markBody, markKey, readMark, type FailureMarkSeams, type MarkKey } from './changeCausedMarks.js';
 
 export interface LocalVerifyServiceSeams {
   proveIndependent?(parent: string, child: string): Promise<boolean>;
@@ -467,6 +473,8 @@ export interface LocalVerifyServiceSeams {
   prView(pr: number): Promise<PrView | null>;
   /** true/false, or null when it cannot be read (the entry is then kept out of the index but not deleted). */
   isPrOpen(pr: number): Promise<boolean | null>;
+  /** Change-caused failure marks on GitHub (docs/specs/local-verify-change-caused-failure-mark.md). Absent ⇒ the feature is off. */
+  failureMarks?: FailureMarkSeams;
   /**
    * Every open PR in one read, or null when a complete list cannot be read (including a list
    * that may be cut short). Lets boot avoid one network call per journal PR. Absent or null ⇒
@@ -1118,6 +1126,8 @@ export type RequestResult =
   | { ok: true; status: 'stacked-pending' }
   /** `held`: the operator holds this change (queue controls). `overflow-full`: an operator admission found the queue and its overflow full. */
   | { ok: false; waitingRecorded?: false; code: 'invalid-pr' | 'pr-unreadable' | 'pr-closed' | 'untrusted-head' | 'queue-full' | 'pr-invalid-shas' | 'main-unhealthy' | 'stopping' | 'peer-only' | 'held' | 'overflow-full' | 'merge-conflict'
+    /** This exact head failed its full run on its own change: never run again; new code is a new key. */
+    | 'change-caused-failure'
     /** Stacked start refusals (POST `stackOnPr`): bad pair or second base; a chain; base not running on a lane; base head moved; intent not durable;
      * the dependent is already queued or running as an ordinary verify; the base head does not contain live main. */
     | 'stack-invalid' | 'stack-nested' | 'stack-base-not-active' | 'stack-base-moved' | 'stack-state-unwritable' | 'stack-dependent-active' | 'stack-base-behind-main'
@@ -1125,6 +1135,17 @@ export type RequestResult =
     | 'stack-dependent-not-on-base' | 'stack-dependency-held'
     /** Recorded-failure rerun only (never on an ordinary request): see FailureRerunRefusal. */
     | 'head-moved' | 'failure-not-current' | 'rerun-spent' | 'state-unwritable' | 'lease-lost' };
+
+// ---- change-caused failure marks (docs/specs/local-verify-change-caused-failure-mark.md) ----
+
+export type FailureMarkRefusal = 'disabled' | 'peer-only' | 'stopping' | 'not-lease-holder' | 'lease-lost' | 'wrong-classification'
+  | 'pr-unreadable' | 'pr-closed' | 'head-moved' | 'not-own-change' | 'opener-unreadable' | 'no-retained-failure'
+  | 'marks-unreadable' | 'mark-unconfirmed' | 'mark-unwritable' | 'identity-unverified' | 'pending-unreadable';
+
+/** `manualHold`: no mark exists for the head; the caller holds it by hand (Turns' hold and the held-on-arrival check). */
+export type FailureMarkResult =
+  | { ok: true; status: 'marked' | 'already-marked'; pr: number; headSha: string }
+  | { ok: false; code: FailureMarkRefusal; manualHold?: true };
 
 // ---- operator queue controls (spec local-verify-queue-controls.md) ----
 
@@ -1137,7 +1158,7 @@ export type OperatorHoldResult =
 
 export type OperatorReleaseResult =
   | { ok: true; pr: number; released: boolean; placed: 'queue' | 'waiting-list' | 'already-placed' | 'none' | 'pending'; overCap?: true; detail?: string }
-  | { ok: false; code: OperatorRefusal | 'not-held' };
+  | { ok: false; code: OperatorRefusal | 'not-held' | 'change-caused-failure' };
 
 export type OperatorFrontResult =
   | { ok: true; pr: number; status: 'fronted' | 'admitted' | 'running' | 'held' | 'recorded'; order?: number; overCap?: true; /** Its place among the fronted changes: 1 = the next change to start. */ rank?: number; where?: 'here' | 'peer' }
@@ -2205,6 +2226,292 @@ export class LocalVerifyService {
     try { return this.adoptRunningRunEnabled ? this.adoptRunningRunEnabled() !== false : true; } catch { return false; } // @silent-fallback-ok: an unreadable switch reads as off (the run is stopped and re-run, the behaviour before this feature)
   }
 
+  // ── Change-caused failure marks (docs/specs/local-verify-change-caused-failure-mark.md) ──
+  /** `monitoring.localVerify.changeCausedMarks`; absent ⇒ off: nothing is checked and the write route refuses. */
+  setChangeCausedMarksEnabled(fn: (() => boolean) | null): void { this.changeCausedMarksEnabled = fn; }
+  private changeCausedMarksEnabled: (() => boolean) | null = null;
+  private marksOn(): boolean {
+    if (!this.seams.failureMarks) return false;
+    try { return this.changeCausedMarksEnabled ? this.changeCausedMarksEnabled() === true : false; } catch { return false; } // @silent-fallback-ok: an unreadable switch reads as off (today's behaviour)
+  }
+  private readonly markCache = new ChangeCausedMarkCache();
+  private markOutageSince: number | null = null;
+  /** Keys with a read queued or running (one at a time per key), and the reads waiting for a slot. */
+  private readonly markReadsPending = new Set<string>();
+  private readonly markReadQueue: Array<{ pr: number; headSha: string }> = [];
+  private markReadsRunning = 0;
+  private readonly markWrites = new Map<string, Promise<FailureMarkResult>>();
+  private markKeyOf(pr: number, headSha: string): MarkKey { return { repo: this.cfg.repo, pr, head: headSha }; }
+
+  /** Read one key from GitHub into the cache. A failed read changes nothing known and reports the outage once. */
+  private async refreshMark(pr: number, headSha: string): Promise<void> {
+    const fm = this.seams.failureMarks;
+    if (!fm || !this.marksOn()) return;
+    const key = this.markKeyOf(pr, headSha);
+    const token = this.markCache.beginRead(key, this.now(), this.leaseState().epoch);
+    try { await this.readMarkInto(fm, key, token, pr, headSha); } finally { this.markCache.noteFinished(token); }
+  }
+
+  private async readMarkInto(fm: FailureMarkSeams, key: MarkKey, token: { key: string; seq: number; at: number; epoch: number | null }, pr: number, headSha: string): Promise<void> {
+    const [listing, trusted] = await Promise.all([
+      fm.listComments(pr).catch(() => null), // @silent-fallback-ok: a failed listing is a failed read (unknown), reported once below
+      fm.trustedUserId().catch(() => null), // @silent-fallback-ok: an unreadable identity is a failed read (unknown), reported once below
+    ]);
+    const result = readMark(listing, key, trusted);
+    if (result.state === 'failed') {
+      if (this.markOutageSince === null) {
+        this.markOutageSince = this.now();
+        this.audit({ event: 'change-caused-marks-unreadable', pr, headSha, reason: result.reason });
+        sendToDegradationReporter(this.seams.onDegradation, 'change-caused marks', 'admit unknown heads as before; the held-on-arrival check covers them');
+      }
+      return;
+    }
+    if (this.markOutageSince !== null) {
+      this.audit({ event: 'change-caused-marks-readable', outageMs: this.now() - this.markOutageSince });
+      this.markOutageSince = null;
+    }
+    this.markCache.applyRead(token, result, this.leaseState().epoch);
+  }
+
+  /** The one exact-key guard. Reads only the cache, never GitHub. */
+  private changeCausedBlock(pr: number, headSha: string): boolean {
+    return this.marksOn() && this.markCache.state(this.markKeyOf(pr, headSha)) === 'marked';
+  }
+
+  /**
+   * A queued PR entry this machine must not select now (local start or peer hand-off): it is marked, or
+   * no read begun under the CURRENT lease epoch has finished for it. A stale entry is held and its read
+   * is started; when the read finishes (marked, not marked, or failed and so unknown) the pump runs again.
+   * Main is never held.
+   */
+  private markHolds(e: QueueEntry): boolean {
+    if (e.kind === 'main' || e.peerAttempt || !this.marksOn()) return false;
+    if (this.changeCausedBlock(e.pr, e.headSha)) return true;
+    if (this.markCache.readIn(this.markKeyOf(e.pr, e.headSha), this.leaseState().epoch)) return false;
+    this.queueMarkRead(e.pr, e.headSha);
+    return true;
+  }
+
+  /** Start a read for the key unless one is already queued or running; at most `readsAtOnce` run together. */
+  private queueMarkRead(pr: number, headSha: string): void {
+    const k = markKey(this.markKeyOf(pr, headSha));
+    if (this.markReadsPending.has(k)) return;
+    this.markReadsPending.add(k);
+    this.markReadQueue.push({ pr, headSha });
+    this.drainMarkReads();
+  }
+
+  private drainMarkReads(): void {
+    while (this.markReadsRunning < CHANGE_CAUSED_MARKS.readsAtOnce && this.markReadQueue.length > 0) {
+      const { pr, headSha } = this.markReadQueue.shift()!;
+      this.markReadsRunning++;
+      void this.refreshMark(pr, headSha).catch(() => undefined).finally(() => { // @silent-fallback-ok: refreshMark reports its own failures; a throw leaves the key unread in this epoch, so it is read again
+        this.markReadsRunning--;
+        this.markReadsPending.delete(markKey(this.markKeyOf(pr, headSha)));
+        if (!this.stopped) {
+          // The lease moved while this read was out: it cannot count, so a queued entry is read again now
+          // (once per lease change; a read that finishes in the current epoch, even a failed one, ends it).
+          if (this.marksOn() && !this.markCache.readIn(this.markKeyOf(pr, headSha), this.leaseState().epoch)
+            && this.queue.some((e) => e.kind !== 'main' && !e.remote && !e.peerAttempt && e.pr === pr && e.headSha === headSha)) {
+            this.queueMarkRead(pr, headSha);
+          }
+          this.sweepMarkedQueued();
+          this.pump();
+        }
+        this.drainMarkReads();
+      });
+    }
+  }
+
+  /** Remove every marked PR entry from the queue (and so from capacity). Running, reserved and peer work is left alone. */
+  private sweepMarkedQueued(): void {
+    if (!this.marksOn()) return;
+    let removed = false;
+    for (let i = this.queue.length - 1; i >= 0; i--) {
+      const e = this.queue[i];
+      if (e.kind === 'main' || e.remote || e.peerAttempt || !this.changeCausedBlock(e.pr, e.headSha)) continue;
+      this.queue.splice(i, 1);
+      this.audit({ event: 'dequeued', pr: e.pr, reason: 'change-caused-failure', headSha: e.headSha });
+      removed = true;
+    }
+    if (removed) this.persistQueue();
+  }
+
+  /**
+   * On becoming lease holder: start a read of every queued PR key, whatever its age. Selection holds each
+   * entry until a read begun in this epoch has finished (markHolds), so a pass that overlaps an earlier
+   * one, or a lease change during a pass, can never let a read from an older epoch count.
+   */
+  private async refreshQueuedMarks(): Promise<void> {
+    if (!this.marksOn()) return;
+    for (const e of this.queue) {
+      if (e.kind === 'main' || e.remote || e.peerAttempt) continue;
+      this.queueMarkRead(e.pr, e.headSha);
+    }
+  }
+
+  /**
+   * Keys whose post may have landed without a confirming read (written BEFORE each post, kept across
+   * restarts). Such a key is never posted again by this machine: a later call reads, and only a read
+   * that finds the mark clears it; otherwise it answers mark-unconfirmed with a manual hold.
+   */
+  private markPostsPendingCache: Set<string> | null = null;
+  private get markPostsPendingPath(): string { return path.join(this.lvStateDir, 'mark-posts-pending.json'); }
+  /**
+   * The pending set, or null when the record exists but cannot be read or is not the exact shape. Only a
+   * missing file (first use) starts empty. A null answer refuses every write and leaves the file alone;
+   * it is read again on the next write, so a repaired file is picked up. Admissions never read it.
+   */
+  private markPostsPending(): Set<string> | null {
+    if (this.markPostsPendingCache) return this.markPostsPendingCache;
+    let text: string;
+    try { text = fs.readFileSync(this.markPostsPendingPath, 'utf-8'); } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') return null;
+      this.markPostsPendingCache = new Set();
+      return this.markPostsPendingCache;
+    }
+    try {
+      const v = JSON.parse(text) as { v?: unknown; keys?: unknown };
+      if (!v || v.v !== 1 || !Array.isArray(v.keys) || !v.keys.every((x) => typeof x === 'string')) return null;
+      this.markPostsPendingCache = new Set(v.keys as string[]);
+      return this.markPostsPendingCache;
+    } catch { return null; } // @silent-fallback-ok: a damaged record refuses every write (pending-unreadable)
+  }
+  /** Persist the pending set; false when it could not be written (the caller then does not post). */
+  private saveMarkPostsPending(): boolean {
+    const pend = this.markPostsPending();
+    if (!pend) return false;
+    try {
+      SafeFsExecutor.atomicWriteJsonSync(this.markPostsPendingPath, { v: 1, keys: [...pend] },
+        { operation: 'local-verify:mark-posts-pending', mode: 0o600 });
+      return true;
+    } catch { return false; } // @silent-fallback-ok: an unwritable record refuses the post (mark-unwritable)
+  }
+
+  /** Only a failed full run of exactly this key, on this machine, of any verifier version, can back a mark. */
+  private retainedFailedFullRun(pr: number, headSha: string, failureRef: string): boolean {
+    return this.readJournal().some((l) => {
+      const r = l.record;
+      return r.repo === this.cfg.repo && r.pr === pr && r.headSha === headSha && r.outcome === 'failure' && r.kind !== 'main'
+        && l.source !== 'derived' && !r.shortRun && !(r.preflight?.mode === 'enforce' && r.preflight.reason === 'preflight-red')
+        && failureRefOf(r) === failureRef;
+    });
+  }
+
+  /**
+   * Write the mark for one exact head (POST /local-verify/failure-marks). Only the lease holder, only a
+   * CHANGE-TRIGGERED failure backed by a retained failed full run, only on a change our own publisher
+   * opened. One write per key at a time; a lost answer is reconciled by a read, never reposted blindly.
+   */
+  async writeFailureMark(req: { pr: number; headSha: string; classification: string; failureRef: string }): Promise<FailureMarkResult> {
+    if (!this.marksOn()) return { ok: false, code: 'disabled' };
+    if (this.cfg.peerOnly) return { ok: false, code: 'peer-only' };
+    if (this.stopped) return { ok: false, code: 'stopping' };
+    if (req.classification !== 'CHANGE-TRIGGERED') return { ok: false, code: 'wrong-classification' };
+    const k = markKey(this.markKeyOf(req.pr, req.headSha));
+    const running = this.markWrites.get(k);
+    if (running) return running;
+    const p = this.doWriteFailureMark(req).finally(() => { this.markWrites.delete(k); });
+    this.markWrites.set(k, p);
+    return p;
+  }
+
+  private async doWriteFailureMark(req: { pr: number; headSha: string; failureRef: string }): Promise<FailureMarkResult> {
+    const fm = this.seams.failureMarks!;
+    const hold = { manualHold: true as const };
+    const key = this.markKeyOf(req.pr, req.headSha);
+    const lease = this.leaseState();
+    if (!lease.holds) return { ok: false, code: 'not-lease-holder' };
+    if (!this.retainedFailedFullRun(req.pr, req.headSha, req.failureRef)) return { ok: false, code: 'no-retained-failure', ...hold };
+    // The acting account must be the configured login, read fresh (a rotated credential is seen).
+    const trusted = await fm.trustedUserId().catch(() => null); // @silent-fallback-ok: an unverified identity refuses the write with a manual hold
+    if (trusted === null) return { ok: false, code: 'identity-unverified', ...hold };
+    const target = async (): Promise<FailureMarkResult | null> => {
+      const v = await fm.readPr(req.pr).catch(() => null); // @silent-fallback-ok: an unreadable PR refuses the write with a manual hold
+      if (!v) return { ok: false, code: 'pr-unreadable', ...hold };
+      if (v.state !== 'open') return { ok: false, code: 'pr-closed' };
+      if (v.headSha !== req.headSha) return { ok: false, code: 'head-moved' };
+      if (v.openerId === null) return { ok: false, code: 'opener-unreadable', ...hold };
+      // A comment on anyone else's change is a message to a person, which is the owner's to approve.
+      if (v.openerId !== trusted) return { ok: false, code: 'not-own-change', ...hold };
+      return null;
+    };
+    const leaseMoved = (): boolean => { const l = this.leaseState(); return !l.holds || l.epoch !== lease.epoch; };
+    const marked = (status: 'marked' | 'already-marked'): FailureMarkResult => {
+      this.markCache.noteMarked(key, this.now(), this.leaseState().epoch);
+      this.audit({ event: 'change-caused-mark', status, pr: req.pr, headSha: req.headSha, failureRef: req.failureRef });
+      this.waiting.remove(req.pr, 'change-caused-failure');
+      this.sweepMarkedQueued();
+      return { ok: true, status, pr: req.pr, headSha: req.headSha };
+    };
+    const alert = (code: 'mark-unconfirmed' | 'mark-unwritable' | 'pending-unreadable', detail: string): FailureMarkResult => {
+      this.audit({ event: 'change-caused-mark-failed', code, pr: req.pr, headSha: req.headSha, detail: detail.slice(0, 200) });
+      sendToDegradationReporter(this.seams.onDegradation, 'change-caused mark write', 'hold the head by hand');
+      return { ok: false, code, ...hold };
+    };
+    const read = async () => readMark(await fm.listComments(req.pr).catch(() => null), key, trusted); // @silent-fallback-ok: a failed listing is a failed read, handled by each caller
+    const pendingKey = markKey(key);
+    const settle = (): void => {
+      if (this.markPostsPending()?.delete(pendingKey)) this.saveMarkPostsPending();
+    };
+    if (!this.markPostsPending()) return alert('pending-unreadable', 'the pending-post record exists but cannot be read; it is left as it is');
+    const before = await target();
+    if (before) return before;
+    const existing = await read();
+    if (existing.state === 'marked') { settle(); return marked('already-marked'); }
+    if (existing.state === 'failed') return { ok: false, code: 'marks-unreadable', ...hold };
+    // An earlier post of this key may still land: never post it again; a read that finds it clears this.
+    const pendNow = this.markPostsPending();
+    if (!pendNow) return alert('pending-unreadable', 'the pending-post record exists but cannot be read; it is left as it is');
+    if (pendNow.has(pendingKey)) return alert('mark-unconfirmed', 'an earlier post of this version was never confirmed');
+    // The lease and the live head again, immediately before the post.
+    if (leaseMoved()) return { ok: false, code: 'lease-lost' };
+    const again = await target();
+    if (again) return again;
+    if (leaseMoved()) return { ok: false, code: 'lease-lost' };
+    const body = markBody(key, evidenceHash(req.failureRef));
+    // Run by the seam after its last await (the identity read through the pinned GitHub environment)
+    // and immediately before the POST: the lease, the switch and stopping, then the pending record, so
+    // a crash, restart or retry can never post this key a second time.
+    let sent = false;
+    const beforePost = (): string | null => {
+      if (leaseMoved()) return 'lease-lost';
+      if (!this.marksOn()) return 'disabled';
+      if (this.stopped) return 'stopping';
+      const pend = this.markPostsPending();
+      if (!pend) return 'pending-unreadable';
+      if (pend.has(pendingKey)) return 'mark-unconfirmed';
+      pend.add(pendingKey);
+      if (!this.saveMarkPostsPending()) { pend.delete(pendingKey); return 'mark-unwritable'; }
+      sent = true;
+      return null;
+    };
+    const post = await fm.postComment(req.pr, body, { expectedUserId: trusted, beforePost })
+      .catch((e) => ({ ok: false as const, ambiguous: sent, detail: String(e), ...(sent ? {} : { notSent: true as const }) }));
+    if (!post.ok && post.notSent) {
+      switch (post.detail) {
+        case 'lease-lost': return { ok: false, code: 'lease-lost' };
+        case 'disabled': return { ok: false, code: 'disabled' };
+        case 'stopping': return { ok: false, code: 'stopping' };
+        case 'identity-unverified': return { ok: false, code: 'identity-unverified', ...hold };
+        case 'pending-unreadable': return alert('pending-unreadable', 'the pending-post record exists but cannot be read; it is left as it is');
+        case 'mark-unconfirmed': return alert('mark-unconfirmed', 'an earlier post of this version was never confirmed');
+        default: return alert('mark-unwritable', post.detail);
+      }
+    }
+    if (post.ok) {
+      settle();
+      // GitHub names the account that wrote it: a comment by any other account is not a mark.
+      if (post.authorId !== trusted) return alert('mark-unwritable', 'the comment was written by another account');
+      return marked('marked');
+    }
+    if (!post.ambiguous) { settle(); return alert('mark-unwritable', post.detail); }
+    // It may have landed, now or later: only a read decides, and this key is never posted again here.
+    const after = await read();
+    if (after.state === 'marked') { settle(); return marked('marked'); }
+    return alert('mark-unconfirmed', post.detail);
+  }
+
   setPreflightMode(fn: (() => unknown) | null): void { this.preflightModeSetting = fn; }
 
   setRuleTestsFirst(fn: (() => unknown) | null): void { this.ruleTestsFirstSetting = fn; }
@@ -2516,7 +2823,7 @@ export class LocalVerifyService {
     const saved = this.readQueueFile();
     this.queueRestoredAt = this.now();
     let restored = 0;
-    const drops = { closed: 0, 'head-or-base-moved': 0, 'already-recorded': 0, duplicate: 0, 'queue-full': 0, 'server-restarted': 0, 'replay-managed': 0, 'stack-dependency-held': 0 };
+    const drops = { closed: 0, 'head-or-base-moved': 0, 'already-recorded': 0, duplicate: 0, 'queue-full': 0, 'server-restarted': 0, 'replay-managed': 0, 'stack-dependency-held': 0, 'change-caused-failure': 0 };
     for (const e of saved) {
       if (e.kind === 'main') {
         // A `main` verify reserved for a peer comes back reserved, so polling resumes on the same
@@ -2646,6 +2953,15 @@ export class LocalVerifyService {
         entry.errorRetries = d.errorRetries;
         this.audit({ event: 'queue-restore-unclean', pr: e.pr, headSha: e.headSha, errorRetries: entry.errorRetries });
       }
+      // A head marked as failing on its own change is not restored (a reserved or adopted run is never dropped).
+      if (!entry.remote && this.marksOn()) {
+        await this.refreshMark(entry.pr, entry.headSha);
+        if (this.changeCausedBlock(entry.pr, entry.headSha)) {
+          drops['change-caused-failure']++;
+          this.audit({ event: 'queue-restore-dropped', pr: e.pr, headSha: e.headSha, reason: 'change-caused-failure' });
+          continue;
+        }
+      }
       this.queue.push(entry);
       restored++;
     }
@@ -2679,6 +2995,8 @@ export class LocalVerifyService {
     this.mainObs.handled = null;
     // Queue controls: holds in this machine's own file from an earlier period are kept, and that is written down once.
     if (opts.foreignHolder) this.noteOperatorRecordsKept();
+    // Change-caused marks: an earlier holder may have written marks this machine has not read.
+    if (this.marksOn()) void this.refreshQueuedMarks();
   }
 
   /**
@@ -4595,6 +4913,19 @@ export class LocalVerifyService {
     const headSha = view.headRefOid;
     const baseSha = currentBase;
     const baseRefName = view.baseRefName;
+    // Change-caused mark: this exact head failed its full run on its own change. Checked before any
+    // queue change, on every request path (force, a new base, a waiting retry and the recorded-failure rerun).
+    if (this.marksOn()) {
+      await this.refreshMark(pr, headSha);
+      if (this.stopped) return { ok: false, code: 'stopping' };
+      if (this.changeCausedBlock(pr, headSha)) {
+        this.waiting.remove(pr, 'change-caused-failure');
+        this.sweepMarkedQueued();
+        this.audit({ event: 'refused', pr, headSha, reason: 'change-caused-failure' });
+        return { ok: false, code: 'change-caused-failure' };
+      }
+      if (waitingRetry && this.waiting.get(pr) !== waitingRetry) return { ok: false, code: 'pr-unreadable' };
+    }
     // A recorded-failure rerun names its head: a new head goes through ordinary admission (and this
     // check comes before anything below could cancel or replace a run for the old head).
     if (opts.failureRerun && headSha !== opts.failureRerun.headSha) return { ok: false, code: 'head-moved' };
@@ -6355,6 +6686,7 @@ export class LocalVerifyService {
   }
 
   private dispatchable(e: QueueEntry, heldPrs: Set<number>, peer?: string): boolean {
+    if (this.markHolds(e)) return false;
     if (!e.stack && e.kind !== 'main' && this.stackDependencyBlocks(e.pr, e.headSha)) return false;
     if (this.repairingBase.size || this.retiringStack(e) || e === this.trainPlanning || !this.parallelChangeAllowed(e, 'peer', peer)) return false;
     if (this.manualMergeDefersMain(e)) return false;
@@ -8744,6 +9076,7 @@ export class LocalVerifyService {
     // Stable: FIFO within a level. An ordinary PR that has waited THROUGHPUT_AGING_MS ranks with
     // the merge-throughput label, so the label can never hold an old PR back indefinitely.
     // Queue controls: a fronted change goes ahead of every other change (the ONE order, also used for the hand-off to a peer).
+    this.sweepMarkedQueued();
     const ordered = this.orderQueue(this.queue, now);
     // Main-red hold (CMT-1033): while `main` fails a known check, only a repair candidate
     // (a PR that touches or names a failing file) or a `main` verify may take the slot;
@@ -8753,7 +9086,7 @@ export class LocalVerifyService {
     // One `main` verify at a time: a pending one waits while a peer runs another.
     const mainOnPeer = !!this.remoteMain();
     const pin = this.mainConfirmationHead();
-    let admissible: QueueEntry[] = ordered.filter((e) => !e.remote && e !== this.dispatching
+    let admissible: QueueEntry[] = ordered.filter((e) => !e.remote && e !== this.dispatching && !this.markHolds(e)
       && (e.kind === 'main' || !!e.stack || !this.stackDependencyBlocks(e.pr, e.headSha))
       && !this.retiringStack(e) && e !== this.trainPlanning && !this.deferToTrainPeer(e, now)
       && !this.reservedPeer(e, hold)
@@ -10840,6 +11173,11 @@ export class LocalVerifyService {
   }
 
   private start(entry: QueueEntry): void {
+    if (entry.kind !== 'main' && !entry.peerAttempt && this.changeCausedBlock(entry.pr, entry.headSha)) {
+      this.audit({ event: 'dequeued', pr: entry.pr, reason: 'change-caused-failure', headSha: entry.headSha });
+      this.persistQueue();
+      return;
+    }
     if (!entry.stack && !entry.peerAttempt && this.stackDependencyBlocks(entry.pr, entry.headSha)) {
       this.oweStackFallback(entry.pr, entry.headSha, 'stack-dependency-held');
       this.persistQueue();
@@ -12723,6 +13061,14 @@ export class LocalVerifyService {
     this.reportOperatorLoad();
     const rec = this.operator.get(a.pr);
     if (!rec?.hold) return { ok: false, code: 'not-held' };
+    const savedHead = rec.hold.entry?.headSha;
+    if (savedHead && !rec.hold.releasing && this.marksOn()) {
+      await this.refreshMark(a.pr, savedHead);
+      if (this.changeCausedBlock(a.pr, savedHead)) {
+        this.audit({ event: 'refused', pr: a.pr, headSha: savedHead, reason: 'change-caused-failure', by: a.by, control: 'release' });
+        return { ok: false, code: 'change-caused-failure' };
+      }
+    }
     if (!rec.hold.releasing) {
       const before = this.operator.copyOf(a.pr);
       rec.hold.releasing = { by: a.by, at: this.now() };
@@ -12835,6 +13181,15 @@ export class LocalVerifyService {
     };
     const over = limit();
     if (over) return over;
+    const queuedHead = this.queue.find((e) => e.kind !== 'main' && !e.remote && e.pr === a.pr)?.headSha;
+    if (queuedHead && this.marksOn()) {
+      await this.refreshMark(a.pr, queuedHead);
+      if (this.changeCausedBlock(a.pr, queuedHead)) {
+        this.sweepMarkedQueued();
+        this.audit({ event: 'refused', pr: a.pr, headSha: queuedHead, reason: 'change-caused-failure', by: a.by, control: 'front' });
+        return { ok: false, code: 'change-caused-failure' };
+      }
+    }
     if (!(await this.makeOperatorRoom(a.pr))) {
       this.audit({ event: 'operator-file-full', pr: a.pr, by: a.by, records: this.operator.size() });
       return { ok: false, code: 'operator-file-full' };

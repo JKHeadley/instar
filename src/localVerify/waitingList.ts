@@ -60,7 +60,7 @@ interface WaitingFile {
   waiters: Waiter[];
 }
 
-export type WaiterRemoval = 'admitted' | 'closed' | 'recorded' | 'untrusted-head' | 'merge-conflict' | 'revision-changed' | 'held';
+export type WaiterRemoval = 'admitted' | 'closed' | 'recorded' | 'untrusted-head' | 'merge-conflict' | 'revision-changed' | 'held' | 'change-caused-failure';
 
 /** Oldest first: by firstRefusedAt, then PR number. */
 export function waiterOrder(a: Waiter, b: Waiter): number {

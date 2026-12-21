@@ -1,0 +1,147 @@
+{
+  "ts": "2026-12-21T12:34:16.718Z",
+  "slug": "group-change-caused-failure-marks",
+  "headCommit": "0d02d230d7cccdb82774fc4f7bfb8072e7f8c373",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": false,
+  "files": 8,
+  "loc": 762,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/awareness/local-verify-failure-marks.md",
+      "src/data/feature-ladders.json",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/changeCausedMarks.ts",
+      "src/localVerify/localVerifyRoutes.ts",
+      "src/localVerify/localVerifyWiring.ts",
+      "src/localVerify/serviceSeams.ts",
+      "src/localVerify/waitingList.ts"
+    ],
+    "addedLines": 757,
+    "deletedLines": 5
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "749106d9f51e18f3740896a2a0dd298bc67ba1eac9c59ddb210ea9c3cbcff228",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A new rule on what the verify line admits and a visible write on the shared code host, behind a switch that ships off.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-21T12-33-51-073Z-group-change-caused-failure-marks-bc7a8017.json",
+      "hash": "f289e80faea8219682022c90ee28fdc6ff4a487f",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-change-caused-failure-marks.md",
+      "hash": "55edd064f6b907d576544b5084a6374c32d12ace",
+      "stagedHash": "55edd064f6b907d576544b5084a6374c32d12ace"
+    },
+    "spec": {
+      "path": "docs/specs/local-verify-change-caused-failure-mark.md",
+      "hash": "509a2efd37999644c98f0f47b740968ebd9068e7",
+      "stagedHash": "509a2efd37999644c98f0f47b740968ebd9068e7",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/local-verify-change-caused-failure-mark-convergence.md",
+        "stagedHash": "51e1493065dbfc5e797a7f15d7c24f0d63481af6"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 67
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 36
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 118
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/awareness/local-verify-failure-marks.md",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "dc7ca156e42ba2804909ae0f0b7f7565de219cbd"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "128437a84ec3f3e3523b50e554b8b669bb465310",
+        "stagedBlob": "fa895af818c323abe6c3df8977106ce9014b1f06"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 358,
+        "deleted": 3,
+        "baseBlob": "885df0274b8228d1dbd5c98f541a86abbdcb7ea2",
+        "stagedBlob": "26c73cf312375579a93af4d766657ebcfe989317"
+      },
+      {
+        "path": "src/localVerify/changeCausedMarks.ts",
+        "added": 308,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "4794ef57c19914c5d86c0914b34f88ed39b7a365"
+      },
+      {
+        "path": "src/localVerify/localVerifyRoutes.ts",
+        "added": 51,
+        "deleted": 0,
+        "baseBlob": "b891c1c32c323bda7269b1146fe52c1e7bced214",
+        "stagedBlob": "02b0dc1cd09d875c95f7207409a33dc77708d145"
+      },
+      {
+        "path": "src/localVerify/localVerifyWiring.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "95db2470e76db896149988c6bbfb347d969edec3",
+        "stagedBlob": "1bc076905b4aece2bf4ed290a0c11e8f92158c14"
+      },
+      {
+        "path": "src/localVerify/serviceSeams.ts",
+        "added": 26,
+        "deleted": 0,
+        "baseBlob": "9a20015ee06921052bb7786371879aebfc8540ac",
+        "stagedBlob": "fa9ececcadb36cbc023efc2efcd57ff4eedcca05"
+      },
+      {
+        "path": "src/localVerify/waitingList.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "e185706da68ca2e43f5a19f64e69bff4303cb35d",
+        "stagedBlob": "deeba8caadd38fda62123252dd7a0760a4c0cfaa"
+      }
+    ]
+  }
+}
