@@ -391,6 +391,7 @@ export function buildLocalVerifyService(opts: LocalVerifyWiringOpts): LocalVerif
 
 /** The watcher surface the merge line drives (GreenPrAutoMerger.tick with a hand-off). */
 export interface MergeLineWatcher {
+  setWriteObserver?(observer: import('./mergeStartObserver.js').ObserveWrite): void;
   tick(opts: { handoff: { pr: number; head: string; expectedBaseSha?: string; proof?: 'current-base' | 'stacked' } }): Promise<{ acted: boolean; reason: string; detail?: string }>;
 }
 
@@ -432,6 +433,7 @@ export function wireMergeLine(opts: MergeLineWiringOpts): { wired: boolean; reas
     return { wired: false, reason: 'no-watcher' };
   }
   const watcher = opts.watcher;
+  watcher.setWriteObserver?.(write => opts.service.observeMergeWrite(write));
   // The switch is read by the service BEFORE a hold opens (so `mergeLine()` reports it and a
   // disabled line books no hold, counter or audit); the check here is the belt.
   opts.service.setMergeHandoff(async (record, context) => {

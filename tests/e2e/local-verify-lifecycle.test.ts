@@ -362,13 +362,18 @@ describe('local-verify lifecycle (production wiring)', () => {
     expect((await request(a).get('/local-verify')).body.mergeLine).toMatchObject({ wired: false, hold: null, handoffs: 0, merged: 0 });
 
     const handoffs: Array<{ pr: number; head: string }> = [];
+    const observer = vi.spyOn(built.service!, 'observeMergeWrite');
+    const install = vi.fn();
     const wired = wireMergeLine({
       service: built.service!,
-      watcher: { tick: async ({ handoff }) => { handoffs.push(handoff); return { acted: true, reason: 'merged' }; } },
+      watcher: { setWriteObserver: install, tick: async ({ handoff }) => { handoffs.push(handoff); return { acted: true, reason: 'merged' }; } },
       status: { knowsHead: () => true, awaitPass: async () => ({}), submit: async () => {}, headState: () => 'success', postingLive: () => true },
       enabled: () => true,
     });
     expect(wired).toEqual({ wired: true, reason: null });
+    const intent = { repo: 'different/repo', mergePr: 3, writer: 'periodic', mergeHead: 'a'.repeat(40), expectedMain: 'b'.repeat(40) };
+    expect(install.mock.calls[0][0](intent)).toBeUndefined();
+    expect(observer).toHaveBeenCalledWith(intent);
     const r = await request(a).get('/local-verify');
     expect(r.status).toBe(200);
     expect(r.body.mergeLine).toMatchObject({ wired: true, hold: null, handoffs: 0 });

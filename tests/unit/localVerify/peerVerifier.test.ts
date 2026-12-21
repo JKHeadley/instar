@@ -4944,3 +4944,20 @@ describe('ordered train dispatch', () => {
     } finally { c.svc.shutdown(); }
   });
 });
+
+it('settle observation names the durable peer reservation without changing dispatch', async () => {
+  const c = coordinator();
+  c.setForeignHolders([9001]);
+  try {
+    const close = c.svc.observeMergeWrite({ repo: REPO, writer: 'periodic', mergePr: 8, mergeHead: sha('d'), expectedMain: sha('b') });
+    await c.svc.request(1);
+    await c.runTimers();
+    await c.svc.tick();
+    await c.runTimers();
+    close!('unknown');
+    expect(c.peer.runs()).toHaveLength(1);
+    const rows = fs.readFileSync(c.svc.auditPath, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    const sent = rows.find(r => r.event === 'peer-dispatch');
+    expect(rows.filter(r => r.event === 'settle-overlap')).toMatchObject([{ lane: 'peer', attemptId: sent.attemptId, epoch: 7 }]);
+  } finally { c.svc.shutdown(); }
+});

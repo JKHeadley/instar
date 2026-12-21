@@ -88,6 +88,7 @@ import { SIGNED_IMPORT_PROOF_COMPACT_AT_BYTES, SignedImportProofStore, buildSign
 import { PEER_TRUST_LIMITS, holdingDecision, matchingLocalMainReceipt, keptHolding, noteDuration, refreshAgeMs, noteLocallyVerified, olderClock, peerMainRoutingAllowed, peersGreenOn, readPeerTrust, rememberPeerGreen, resetHoldingState, validMainCreditReceipt, writePeerTrust, type MainCreditReceipt, type PeerTrustState } from './peerTrust.js';
 import type { MachineKeyLookup, MachineSignature, MachineSigner } from '../core/AppRecordSignatures.js';
 import type { MainRunEnd, MainRunObserver, MainRunStart } from './mainRunObserver.js';
+import { MergeStartObserver, type ObserveWrite } from './mergeStartObserver.js';
 import { attemptRef, ATTEMPT_REF_RE, retireExclusion, treeVerdict } from './staleRunRetire.js';
 import { FailureRerunStore, failureRefOf, type FailureRerunRecord, type FailureRerunRefusal, type FailureRerunRequest } from './recordedFailureRerun.js';
 import type { BorrowedHttpAnswer, BorrowedRunSeam } from './mainRunObserver.js';
@@ -1956,6 +1957,25 @@ export class LocalVerifyService {
   private get mainFailurePath(): string { return path.join(this.lvStateDir, 'main-failure.json'); }
   private get runsDir(): string { return path.join(this.lvStateDir, 'runs'); }
   get auditPath(): string { return path.join(this.cfg.stateDir, 'logs', 'local-verify.jsonl'); }
+
+  private mergeStarts?: MergeStartObserver;
+  readonly observeMergeWrite: ObserveWrite = write => {
+    if (this.stopped || this.cfg.peerOnly || write.repo !== this.cfg.repo || !this.health.isHealthy()
+      || !/^[a-f0-9]{40}$/i.test(write.mergeHead) || (write.expectedMain !== null && !/^[a-f0-9]{40}$/i.test(write.expectedMain))) return;
+    this.mergeStarts ??= new MergeStartObserver(this.cfg.machineId, () => this.now(), () => this.leaseState(),
+      () => crypto.randomUUID(), event => this.audit(event));
+    return this.mergeStarts.open(write);
+  };
+
+  private observeStart(e: QueueEntry, lane: 'local' | 'peer', id: string, admission: number): void {
+    try {
+      if (!this.mergeStarts || this.stopped || e.kind === 'main' || e.peerAttempt || e.stack || e.explicitRerun
+        || e.baseRefName !== 'main' || !this.health.isHealthy()) return;
+      this.mergeStarts.start({ lane, pr: e.pr, headSha: e.headSha, baseSha: e.baseSha, firstQueuedAt: e.firstQueuedAt,
+        attemptId: lane === 'local' ? attemptRef(id) : id }, admission);
+    } catch { /* @silent-fallback-ok: measurement cannot alter a reservation or spawn */ }
+  }
+
 
   /** Late-bind the merge watcher (built before this service). null detaches it: records are left to the watcher's ticks. */
   /** `opts.enabled` is the live switch; ABSENT means on (the line is on by default, off only by `monitoring.localVerify.mergeLine: false`). */
@@ -6708,6 +6728,7 @@ export class LocalVerifyService {
         this.reconcileSuitePriority();
         this.audit({ event: 'peer-dispatch', ...binding, pr: entry.pr, headSha: entry.headSha, baseSha: entry.baseSha, peer: peer.machineId, attemptId: marker.attemptId, attempt: entry.remoteAttempts,
           ...(entry.kind === 'main' ? { kind: 'main' } : {}), ...(marker.sentDuringPause ? { sentDuringPause: marker.sentDuringPause } : {}) });
+        this.observeStart(entry, 'peer', marker.attemptId, marker.sentAt);
         if (isMain) {
           // What a local start records (see start()): it covers every merge up to now only if it
           // runs main's head as observed now. (`lastStartWasMain` matters only while main is not
@@ -10907,6 +10928,7 @@ export class LocalVerifyService {
         ? spawnSmallPeerSupervisor({ ...runArgs, stateDir: this.cfg.stateDir, attemptId: entry.peerAttempt.id, policy: trial },
             () => this.trialPolicyCurrent(trial) && this.peerRoleOn() && !this.stopped)
         : this.seams.spawnRun(runArgs);
+      this.observeStart(entry, 'local', token, intent.startedAt);
     } catch (e) {
       if (entry.peerSlotId !== undefined && e instanceof LaunchdNoFallbackError) {
         // launchd could not confirm bootout. There may be a child with no known PID.

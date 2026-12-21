@@ -180,3 +180,22 @@ describe('a thrown pre-attempt PR read is a named failed read on every proof (B3
     expect(h.runCalls).toHaveLength(0);
   });
 });
+
+it.each([undefined, 'c'.repeat(40)])('settle observation retains verified main with advisory value %s', async oid => {
+  const calls = [];
+  const seen: unknown[] = [];
+  for (const enabled of [false, true]) {
+    const h = harness();
+    const refetch = h.deps.refetchPr;
+    h.deps.refetchPr = async n => ({ ...await refetch(n), baseRefOid: oid });
+    if (enabled) h.w.setWriteObserver(write => { seen.push(write); return status => { seen.push(status); }; });
+    expect(await h.w.tick(handoff('current-base'))).toEqual({ acted: true, reason: 'merged' });
+    expect(h.runCalls).toHaveLength(1);
+    expect(h.audits.filter(a => a.event === 'merge-attempted')).toEqual([expect.objectContaining({
+      via: 'hand-off', floor: 'local', proof: 'current-base', expectedBaseSha: MAIN, head: HEAD,
+    })]);
+    calls.push(h.runCalls);
+  }
+  expect(calls[0]).toEqual(calls[1]);
+  expect(seen).toEqual([expect.objectContaining({ writer: 'handoff', expectedMain: MAIN, advisoryMain: oid ?? null }), 'confirmed']);
+});

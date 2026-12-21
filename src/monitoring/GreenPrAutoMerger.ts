@@ -575,6 +575,11 @@ export function orderOldestFirst<T extends { number: number }>(prs: T[]): T[] {
 }
 
 export class GreenPrAutoMerger extends EventEmitter {
+  private observeWrite?: import('../localVerify/mergeStartObserver.js').ObserveWrite;
+  setWriteObserver(observer: import('../localVerify/mergeStartObserver.js').ObserveWrite): void {
+    this.observeWrite = observer;
+  }
+
   private readonly cfg: ResolvedConfig;
   private tickHandle: ReturnType<typeof setInterval> | null = null;
   private inFlight = false;
@@ -1456,11 +1461,22 @@ export class GreenPrAutoMerger extends EventEmitter {
       release();
     };
     let result: MergeRunResult;
+    let close: ReturnType<NonNullable<typeof this.observeWrite>>;
+    let observation: 'confirmed' | 'declined' | 'unknown' = 'unknown';
     try {
       // Which path merged, on which floor, with the head's check rollup (Chief 130942a7, 2026-12-19: #4809's path had to be
       // inferred from the absence of a hand-off line).
       this.deps.audit({ kind: 'green-pr-automerge', event: 'merge-attempted', pr: target.number, head: target.headRefOid,
         via, floor, rollup: target.statusRollup ?? null, ...(proof ? { proof } : {}), ...(expectedBaseSha ? { expectedBaseSha } : {}) });
+      try {
+        if (floor === 'local') {
+          // Only a proof-bearing handoff read protected main above. A PR field can lag.
+          const advisoryMain = live.baseRefName === 'main' && /^[a-f0-9]{40}$/i.test(live.baseRefOid ?? '')
+            ? live.baseRefOid! : null;
+          close = this.observeWrite?.({ repo: this.cfg.repo, writer: via === 'hand-off' ? 'handoff' : 'periodic',
+            mergePr: target.number, mergeHead: target.headRefOid, expectedMain: expectedBaseSha ?? null, advisoryMain });
+        }
+      } catch { /* @silent-fallback-ok: telemetry cannot veto a merge */ }
       // The local floor always merges synchronously (neither --auto nor --admin),
       // whatever mergeStrategy says (local-verify-merge-authority §2/§3).
       result = await this.deps.runner.run({
@@ -1468,10 +1484,13 @@ export class GreenPrAutoMerger extends EventEmitter {
         ...(expectedBaseSha ? { expectedBaseSha } : {}),
         ...(floor === 'local' ? { strategy: 'sync' as const } : {}),
       });
+      observation = result.confirmedMerged ? 'confirmed'
+        : /^(skipped|refused):/.test(result.outcome) ? 'declined' : 'unknown';
     } catch (e) { /* @silent-fallback-ok: green-pr-automerge fail-safe — skip/refuse, never over-merge; safe-merge is the act-time authority */
       result = { outcome: `error:runner-${String((e as Error)?.message).slice(0, 40)}`, confirmedMerged: false };
     } finally {
       this.inFlight = false;
+      try { close?.(observation); } catch { /* @silent-fallback-ok: preserve the runner result on telemetry failure */ }
     }
     try {
       const acted = this.afterRun(target, state, result);
