@@ -1,0 +1,272 @@
+{
+  "ts": "2026-12-21T20:18:40.690Z",
+  "slug": "group-local-verify-ordered-peers",
+  "headCommit": "01c0bd0bf82fa10879c3be16c426ef5e6c4364ec",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": false,
+  "files": 19,
+  "loc": 2339,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/hostTestRunnerSemaphore.ts",
+      "src/data/awareness/local-verify-ordered-peers.md",
+      "src/data/awareness/local-verify-pair-credit.md",
+      "src/data/state-coherence-registry.json",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/localVerifyWiring.ts",
+      "src/localVerify/orchestrator.ts",
+      "src/localVerify/orderedActivation.ts",
+      "src/localVerify/orderedDispatch.ts",
+      "src/localVerify/orderedLocal.ts",
+      "src/localVerify/orderedRolling.ts",
+      "src/localVerify/orderedTiming.ts",
+      "src/localVerify/pairCredit.ts",
+      "src/localVerify/pairTiming.ts",
+      "src/localVerify/peer.ts",
+      "src/localVerify/peerSlots.ts",
+      "src/localVerify/serviceSeams.ts",
+      "src/localVerify/stackDependency.ts",
+      "src/localVerify/trainDispatch.ts"
+    ],
+    "addedLines": 2272,
+    "deletedLines": 67
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1019f31759a59655343b1acb65b3f6341b8ca85aeb81721e6615680ba04bfd76",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "reason": "The coordinator persists one nonrenewing spend before helper dispatch. Expiry retires the original claim, and a crash cannot authorize a second attempt.",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/e2e/local-verify-ordered-local-lifecycle.test.ts",
+      "howCaught": "Two boots on each side of publication keep one spend and one terminal disposition without a duplicate dispatch."
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "This changes the coordinator, peer protocol and recovery of full verification results across two machines.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-21T20-17-26-464Z-group-local-verify-ordered-peers-891eb134.json",
+      "hash": "8a66777a4530e92649352a9a8bf81959d3efc9c8",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-local-verify-ordered-peers.md",
+      "hash": "1597c55dc5aa8827ed632a92d8f5f766c03ef8fa",
+      "stagedHash": "1597c55dc5aa8827ed632a92d8f5f766c03ef8fa"
+    },
+    "spec": {
+      "path": "docs/specs/local-verify-ordered-peers.md",
+      "hash": "56db04a0985a84153e0b93532ea9c5eb611863f8",
+      "stagedHash": "56db04a0985a84153e0b93532ea9c5eb611863f8",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/local-verify-ordered-peers-convergence.md",
+        "stagedHash": "cb9e32258baafd6e020958b87b2c1ecb06f8fbec"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 655
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 349
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 298
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 154
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 313
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 397
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 154
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 269
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 747
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 178
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 145
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1154
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/hostTestRunnerSemaphore.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "c33a7db053095f9623eb2301b93669922ba40d4f",
+        "stagedBlob": "de6543834c8a060f044cdc162e38268b58b39bfb"
+      },
+      {
+        "path": "src/data/awareness/local-verify-ordered-peers.md",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "d249a1cb821294e6cdee897df1945f20cf748c85"
+      },
+      {
+        "path": "src/data/awareness/local-verify-pair-credit.md",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "825294f8cb7a71dc2ffe8aa4a2a07dcfff15ffef"
+      },
+      {
+        "path": "src/data/state-coherence-registry.json",
+        "added": 43,
+        "deleted": 0,
+        "baseBlob": "5b88d74ecfe3599ab48ccba9b91e4fbe9153a183",
+        "stagedBlob": "39752cb75808970737b1c34b9f52c418bc90cf6b"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 1147,
+        "deleted": 54,
+        "baseBlob": "1df5ffa6817a1323f99492c65d9f63a12c7ab371",
+        "stagedBlob": "b6ee41e8b84651025199157cd9fc1dd368a604dd"
+      },
+      {
+        "path": "src/localVerify/localVerifyWiring.ts",
+        "added": 18,
+        "deleted": 2,
+        "baseBlob": "35009305a94a394769e31dcca4846c338c73fe0f",
+        "stagedBlob": "b016efee8a335a6e45c8b857c4be5c1be77d0989"
+      },
+      {
+        "path": "src/localVerify/orchestrator.ts",
+        "added": 6,
+        "deleted": 6,
+        "baseBlob": "0e265cfacad62c9d4a887e6fc885b66a7e6f97f2",
+        "stagedBlob": "fe7ec927320655be07d5645c3b337d709acb0584"
+      },
+      {
+        "path": "src/localVerify/orderedActivation.ts",
+        "added": 100,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "034d593135684c3fb0c7b083fbe39269f2d7809b"
+      },
+      {
+        "path": "src/localVerify/orderedDispatch.ts",
+        "added": 42,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "9271c765296b1d312b9d8d932162dcdf4b0e6b3f"
+      },
+      {
+        "path": "src/localVerify/orderedLocal.ts",
+        "added": 73,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "d9b7f5ad4980c7eb4682da7271c4eb73253f3557"
+      },
+      {
+        "path": "src/localVerify/orderedRolling.ts",
+        "added": 88,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "7c7d4600efbd5c0ea15e0aff5bb15b7a19b2b902"
+      },
+      {
+        "path": "src/localVerify/orderedTiming.ts",
+        "added": 31,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "644c720d806104ef51f0df44d810fcd2cf872ed1"
+      },
+      {
+        "path": "src/localVerify/pairCredit.ts",
+        "added": 584,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "4f75e6fd1aea11017da4f74c41ed81aa2fcfeeaf"
+      },
+      {
+        "path": "src/localVerify/pairTiming.ts",
+        "added": 37,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "26ed72b8e30e15f4bb97fd72d2d927f5d4b6851f"
+      },
+      {
+        "path": "src/localVerify/peer.ts",
+        "added": 10,
+        "deleted": 2,
+        "baseBlob": "85e244740d3c80dc2c3de3876e4a300156039aff",
+        "stagedBlob": "74afde1ef4644b9b9b0db95a4686553d06629c5c"
+      },
+      {
+        "path": "src/localVerify/peerSlots.ts",
+        "added": 40,
+        "deleted": 1,
+        "baseBlob": "6527140c0fb62912812b2cbde700df0c00708ab9",
+        "stagedBlob": "2ab9d83f98fad35bd1e93772b8389ec201d2cb58"
+      },
+      {
+        "path": "src/localVerify/serviceSeams.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "fa9ececcadb36cbc023efc2efcd57ff4eedcca05",
+        "stagedBlob": "88833a5139dc9e90c902eba34b96b1e05abf6078"
+      },
+      {
+        "path": "src/localVerify/stackDependency.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "f37aa9b94898e40f79bede60b12c7f27640c551b",
+        "stagedBlob": "f7379ed40132c8eae8c334c54105f222d5deb16f"
+      },
+      {
+        "path": "src/localVerify/trainDispatch.ts",
+        "added": 26,
+        "deleted": 0,
+        "baseBlob": "beeb459a02ceedef6ef071ed8c7b96d0da31f1c3",
+        "stagedBlob": "8fe0e6895c7caf7333ae7f8679a78888d3af99c6"
+      }
+    ]
+  }
+}

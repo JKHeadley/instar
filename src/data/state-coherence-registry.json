@@ -2430,6 +2430,49 @@
       }
     },
     {
+      "category": "local-verify-pair-credit",
+      "description": "Owner-provisioned pair permission and the coordinator's durable reservations and signed outcomes. machine-local-justification: hardware-bound-resource — these attest to specific physical worker slots under one coordinator lease. They cannot grant another host permission.",
+      "scope": "machine-local",
+      "freshness": "live",
+      "conflictShape": "single-writer",
+      "transport": "none",
+      "paths": [
+        "state/local-verify/pair-credit/permission.json",
+        "state/local-verify/pair-credit/reservation-1.json",
+        "state/local-verify/pair-credit/reservation-2.json",
+        "state/local-verify/pair-credit/reservation-3.json",
+        "state/local-verify/pair-credit/outcome-1.json",
+        "state/local-verify/pair-credit/outcome-2.json",
+        "state/local-verify/pair-credit/outcome-3.json"
+      ],
+      "grandfathered": false,
+      "retention": {
+        "class": "fixed-cardinality",
+        "maxRecords": 7,
+        "note": "Operations owns the single permission. The coordinator alone creates at most three exclusive reservations and updates one outcome per reservation. Keep the records across restarts and rollbacks."
+      }
+    },
+    {
+      "category": "local-verify-ordered-credit",
+      "description": "Private two-worker reservations, ordered heads, signed observations and linked solo repeats. machine-local-justification: hardware-bound-resource — the named physical slots and lease are valid only on their originating coordinator.",
+      "scope": "machine-local",
+      "freshness": "live",
+      "conflictShape": "single-writer",
+      "transport": "none",
+      "paths": [
+        "state/local-verify/ordered-credit/activation.json",
+        "state/local-verify/ordered-credit/permission.json",
+        "state/local-verify/ordered-credit/reservation-*.json",
+        "state/local-verify/ordered-credit/outcome-*.json"
+      ],
+      "grandfathered": false,
+      "retention": {
+        "class": "fixed-cardinality",
+        "maxRecords": 10,
+        "note": "Activation and permission are separate. One local opening has a reservation and outcome. Private remote fixtures use up to four openings. Retain evidence across restart."
+      }
+    },
+    {
       "category": "local-verify-queue",
       "description": "local-verify durable PR verify queue (pr, head, base, base branch, first-queued time, attempts, error retries; the in-flight PR entry first), rewritten atomically on every queue change and restored at boot so a server restart (an auto-update) resumes queued and interrupted verifies instead of losing them. Entries whose PR closed or whose head moved are dropped at restore. `main` verifies are not persisted (the reconcile loop re-derives them). Machine-local: it names this machine's pending runs.",
       "scope": "machine-local",

@@ -1496,6 +1496,13 @@ export class HostTestRunnerSemaphore {
     }
   }
 
+  /** Positive release evidence for the local rolling helper. No virtual pruning. */
+  confirmedSuiteVacant(): boolean {
+    const snapshot = this.readHolders();
+    return snapshot.status === 'ok' && snapshot.proofValid && snapshot.rows.every(row =>
+      classifyRow(row) === 'held' && (row as { lane: string }).lane === 'targeted');
+  }
+
   private writeHolders(rows: unknown[], turn: SuiteTurnRecord | null = null, episode: SuiteFreeEpisode | null = null): void {
     ensureBaseDir(this.paths);
     const raw = JSON.stringify({ v: 1, holders: rows, ...(turn ? { suiteTurn: turn } : {}), ...(episode ? { suiteFreeEpisode: episode } : {}) });

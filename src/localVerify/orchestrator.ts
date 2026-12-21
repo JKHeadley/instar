@@ -17,7 +17,7 @@
  */
 
 import crypto from 'node:crypto';
-import { validPair } from './trainDispatch.js';
+import { validOrdered } from './trainDispatch.js';
 import { predictTrainMerge } from './trainGit.js';
 import { recomputeTrainPlan, sameTrainPlan, type TrainPlan } from './trainPrefix.js';
 import path from 'node:path';
@@ -875,7 +875,7 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams): 
     if (proposed !== undefined) {
       const bound = () => input.kind === undefined && input.mainFailureFiles === undefined
         && input.baseRefName === 'main' && !!input.stackReviewBaseSha
-        && validPair(proposed, proposed?.cars?.[0]?.pr, input.baseSha, input.pr, input.headSha, input.stackReviewBaseSha)
+        && validOrdered(proposed, proposed?.cars?.[0]?.pr, input.baseSha, input.pr, input.headSha, input.stackReviewBaseSha)
         && input.verifierVersion === proposed.verifierVersion && input.policyHash === proposed.policyHash
         && (input.attempt === undefined ? input.machineId === proposed.leaseHolder
           : (input.attempt.leaseEpoch === proposed.leaseEpoch
@@ -885,7 +885,7 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams): 
       const pinned: TrainPlan = JSON.parse(JSON.stringify(proposed));
       const current = () => bound() && sameTrainPlan(pinned, input.train);
       await gitOk(['fetch', '--no-tags', '--no-recurse-submodules', 'origin',
-        pinned.mainSha, input.baseSha, input.headSha], 'fetch', undefined, d.fetchMs);
+        pinned.mainSha, ...pinned.cars.map(car => car.headSha)], 'fetch', undefined, d.fetchMs);
       const report = (event: RunDegradation) => seams.degrade?.(event);
       const rebuilt = await recomputeTrainPlan(pinned, pinned, {
         onDegradation: report,
@@ -898,8 +898,8 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams): 
       if (!rebuilt || !current()) throw new RunError('train-recompute', 'train did not reproduce exactly');
       trainCurrent = current;
       train = rebuilt;
-      mergeTree = train.prefix[1].tree;
-      mergeCommit = changeHead = train.prefix[1].commit;
+      mergeTree = train.prefix.at(-1)!.tree;
+      mergeCommit = changeHead = train.prefix.at(-1)!.commit;
       changeBase = train.mainSha;
     } else {
       await gitOk(['fetch', '--no-tags', '--no-recurse-submodules', 'origin', input.headSha, input.baseSha], 'fetch', undefined, d.fetchMs);
@@ -2486,7 +2486,7 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams): 
           ...paths.map(p => ':(literal)' + p),
         ], 'review-binding')).status === 0;
         if ((await git(['merge-base', '--is-ancestor', train.mainSha, input.headSha], 'review-binding')).status !== 0
-          || !await unchanged(train.mainSha, train.prefix[0].commit)
+          || !await unchanged(train.mainSha, train.prefix.at(-2)!.commit)
           || !await unchanged(input.headSha, changeHead)) continue;
       }
       const artifactText = typeof artifactPath === 'string' && artifactPath

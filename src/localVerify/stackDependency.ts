@@ -1,4 +1,4 @@
-import { validPair } from './trainDispatch.js';
+import { validOrdered } from './trainDispatch.js';
 import { sendToDegradationReporter, sameTrainPlan, type TrainPlan } from './trainPrefix.js';
 import { isValidPr, isValidSha } from './record.js';
 
@@ -43,7 +43,7 @@ export function dependencyPin(x: unknown): StackDependency {
     pair.rebuiltHeadSha = d.rebuiltHeadSha;
   }
   if (d.train !== undefined) {
-    if (!validPair(d.train, d.basePr, d.baseHeadSha, d.pr, d.headSha, d.train?.mainSha))
+    if (!validOrdered(d.train, d.basePr, d.baseHeadSha, d.pr, d.headSha, d.train?.mainSha))
       throw new Error('invalid independent child pin');
     return { ...pair, train: d.train, independent: true, ...(d.queueAge ? { queueAge: stackQueueAge(d.queueAge) } : {}) };
   }
