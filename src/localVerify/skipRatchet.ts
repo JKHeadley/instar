@@ -17,15 +17,9 @@
  * Stated limit (from the spec): tests registered through custom wrapper
  * functions are not seen.
  *
- * `typescript` is a devDependency of instar. The verify child runs from the
- * agent server's installed copy, which has no devDependencies, so a bare
- * `require('typescript')` from this file fails there (found 2026-10-23: 23 of
- * 41 runs misclassified). `loadTypescript()` therefore tries the directories it
- * is given first (the orchestrator passes the run worktree, where `npm ci` has
- * just installed the merge tree's pinned typescript; a PR that changes that pin
- * is itself harness-changing), then this module's own location. It is loaded
- * lazily so that importing this module never breaks a server that lacks it.
- * Callers may also inject the module.
+ * Ordinary runs prefer the parser installed in the run worktree. A predicted
+ * pair must classify before either install and uses trainParser.ts instead.
+ * Keep both loads lazy so that a broken parser cannot prevent server startup.
  */
 
 import { createRequire } from 'node:module';

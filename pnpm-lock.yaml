@@ -80,6 +80,9 @@ importers:
       telegram:
         specifier: ^2.26.22
         version: 2.26.22
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
       undici:
         specifier: ^6.27.0
         version: 6.27.0
@@ -129,9 +132,6 @@ importers:
       supertest:
         specifier: ^7.2.2
         version: 7.2.2
-      typescript:
-        specifier: ^5.9.3
-        version: 5.9.3
       typescript-native:
         specifier: npm:typescript@7.0.2
         version: typescript@7.0.2

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { artifactSha256 } from '../../../scripts/lib/instar-dev-trace.mjs';
 import { runVerify, type VerifyRunInput } from '../../../src/localVerify/orchestrator.js';
+import * as trainParser from '../../../src/localVerify/trainParser.js';
 import { realSeams } from '../../../src/localVerify/orchestratorSeams.js';
 import { computeTrainPlan } from '../../../src/localVerify/trainScratch.js';
 import { buildStalePreviewFixture, cleanupStalePreviewFixtures } from '../../helpers/stalePreviewGitFixture.js';
@@ -14,11 +15,15 @@ const artifactPath = 'upgrades/side-effects/fix.md';
 const artifact = '# Side-effects review\n\n' + 'A real review of what this change touches and why it is safe. '.repeat(6)
   + '\n\n## Second-pass review (if required)\n\n**Reviewer:** codey\n**Independent read of the artifact: concur**\n';
 
-async function setup(review = false) {
+async function setup(review = false, changeTest = false) {
   const f = buildStalePreviewFixture({ sourceClone: 'none' });
   // Independent heads. A changes a.txt. B branches directly from main and changes b.txt.
   f.git(['checkout', '-q', '-b', 'independent', f.ids.M0]);
   fs.writeFileSync(path.join(f.remote, 'b.txt'), 'child\n');
+  if (changeTest) {
+    fs.mkdirSync(path.join(f.remote, 'tests/unit'), { recursive: true });
+    fs.writeFileSync(path.join(f.remote, 'tests/unit/added.test.ts'), "it('added', () => {});");
+  }
   if (review) {
     for (const file of [trace, artifactPath]) fs.mkdirSync(path.dirname(path.join(f.remote, file)), { recursive: true });
     fs.writeFileSync(path.join(f.remote, artifactPath), artifact);
@@ -80,6 +85,29 @@ describe('predicted child worker', () => {
     input.train = { ...train, prefix: train.prefix.map((s, i) => i === index ? { ...s, tree: 'e'.repeat(40) } : s) };
     expect(await run()).toMatchObject({ record: { errorStep: 'train-recompute', mergeTree: '' } });
     expect(exec).not.toHaveBeenCalled();
+  });
+
+  it('classifies an added test before the first install using the verifier parser', async () => {
+    const { run, exec } = await setup(false, true);
+    const load = vi.spyOn(trainParser, 'loadTrainParser');
+    try {
+      expect(await run()).toMatchObject({ record: { errorStep: 'npm-ci', skipsAdded: false, testsRemoved: false } });
+      expect(load).toHaveBeenCalledOnce();
+      expect(load.mock.invocationCallOrder[0]).toBeLessThan(exec.mock.invocationCallOrder[0]);
+    } finally {
+      load.mockRestore();
+    }
+  });
+
+  it('requires ordinary verification before any install if the trusted parser is unavailable', async () => {
+    const { run, exec } = await setup(false, true);
+    const load = vi.spyOn(trainParser, 'loadTrainParser').mockImplementation(() => { throw new Error('missing parser'); });
+    try {
+      expect(await run()).toMatchObject({ record: { errorStep: 'train-review' } });
+      expect(exec).not.toHaveBeenCalled();
+    } finally {
+      load.mockRestore();
+    }
   });
 
   it('rejects detached main, child, policy, verifier or coordinator identity before fetch', async () => {

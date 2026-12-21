@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-train-parser",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T03:35:12.484Z",
+  "artifactPath": "upgrades/side-effects/group-train-parser.md",
+  "artifactSha256": "5af25cd99fb8aa121c02b4f6d5104685aef37ee1442cc866314c35d33ba56fc7",
+  "coveredFiles": [
+    "package-lock.json",
+    "package.json",
+    "pnpm-lock.yaml",
+    "src/localVerify/orchestrator.ts",
+    "src/localVerify/skipRatchet.ts",
+    "src/localVerify/trainParser.ts",
+    "src/localVerify/verifierVersion.ts",
+    "tests/e2e/local-verify-train-parser.test.ts",
+    "tests/integration/local-verify-train-parser.test.ts",
+    "tests/unit/localVerify/trainWorker.test.ts",
+    "upgrades/next/train-parser.md",
+    "upgrades/side-effects/group-train-parser.md",
+    "upgrades/side-effects/train-parser.eli16.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A narrow reversible dependency repair restores classification before installation without changing review authority.",
+  "eli16Path": "upgrades/side-effects/train-parser.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-train-parser.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "05e87f1d12930e703cc4984a2bffe62ce5ef0f44fe1ef4ceeb5d4a6cbcfb0fc9",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-21T03:35:12.914Z"
+  }
+}

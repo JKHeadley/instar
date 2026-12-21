@@ -18,9 +18,9 @@
  * Works on an install (`dist/**.js`) and from source (`src/**.ts`, where a `.js`
  * specifier resolves to its `.ts` file).
  *
- * NOT an input: the `typescript` version. The skip ratchet resolves its parser from the
- * run worktree `npm ci` just installed (skipRatchet.ts, PR #2326), so the parser is a
- * property of the PR's tree, not of the verifier. Until 2026-10-24 (`vh2:`) the version
+ * The paired parser pin lives in trainParser.ts, included through the import
+ * graph. Ordinary checks prefer the parser in the installed run worktree.
+ * Never hash ambient module resolution. Until 2026-10-24 (`vh2:`) the version
  * hashed `typescript/package.json` as resolved by Node's lookup from the installed
  * package — a walk UP the parent chain that, on an install under an agent home, lands in
  * the agent home's own mutable `node_modules`. `npm ci` there (an unrelated folder)
