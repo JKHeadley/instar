@@ -1,0 +1,30 @@
+{
+  "version": 2,
+  "slug": "group-publish-commit-before-smoke",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T02:56:36.916Z",
+  "artifactPath": "upgrades/side-effects/group-publish-commit-before-smoke.md",
+  "artifactSha256": "4e765c2957baee0e4f9f7780ebe4cfeb0f1af0720628385704d368df28c5dad7",
+  "coveredFiles": [
+    ".github/workflows/publish.yml",
+    "docs/specs/publish-commit-before-smoke.eli16.md",
+    "tests/unit/release-commit-before-smoke.test.ts",
+    "upgrades/next/publish-commit-before-smoke.md",
+    "upgrades/side-effects/group-publish-commit-before-smoke.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "CI workflow step order plus its test; a revert restores today's order exactly; no product code or state is touched",
+  "eli16Path": "docs/specs/publish-commit-before-smoke.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-publish-commit-before-smoke.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "33b74460cea4fdd5b1c99f367187afdae8aeb246792101c1cc9ba6f9f86e5770",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-21T02:56:37.073Z"
+  }
+}
