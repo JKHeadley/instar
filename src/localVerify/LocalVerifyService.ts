@@ -452,6 +452,8 @@ import { sendToDegradationReporter, sameTrainPlan, type TrainPlan, type TrainSna
 export interface LocalVerifyServiceSeams {
   proveIndependent?(parent: string, child: string): Promise<boolean>;
   predictTrain?(snapshot: TrainSnapshot, isCurrent: () => boolean): Promise<TrainPlan | null>;
+  /** Coordinator only. A declined local start leaves peer dispatch independent. */
+  localStartDisk?: { minimumKiB: number; availableKiB: () => number };
   /**
    * The CURRENT head of a base branch (`gh api repos/{repo}/branches/{b}`), or null on
    * read failure. A PR's `baseRefOid` is the base as of the PR's last update, which
@@ -8694,6 +8696,33 @@ export class LocalVerifyService {
   private readonly preferredPeerOffered = new WeakSet<QueueEntry>();
   private routineMainGrace: { anchorAt: string; groupPr: number; until: number } | null = null;
 
+  private lastDiskDecline: string | null = null;
+
+  private localDiskAllows(entry: QueueEntry): boolean {
+    const disk = this.seams.localStartDisk;
+    if (!disk) return true;
+    let availableKiB: number | null = null;
+    try {
+      const sample = disk.availableKiB();
+      if (Number.isSafeInteger(sample) && sample >= 0) availableKiB = sample;
+    } catch {
+      // @silent-fallback-ok: unknown space declines this start and is audited below. The next tick samples again.
+      availableKiB = null;
+    }
+    if (availableKiB !== null && availableKiB >= disk.minimumKiB) {
+      this.lastDiskDecline = null;
+      return true;
+    }
+    const reason = availableKiB === null ? 'space-unreadable' : 'below-floor';
+    const key = JSON.stringify([entry.pr, entry.headSha, reason]);
+    if (key !== this.lastDiskDecline) {
+      this.audit({ event: 'local-start-declined', reason, pr: entry.pr, headSha: entry.headSha,
+        machineId: this.cfg.machineId, availableKiB, minimumKiB: disk.minimumKiB });
+      this.lastDiskDecline = key;
+    }
+    return false;
+  }
+
   private nextRunnableQueuedEntry(allowRoutineGrace = false): QueueEntry | null {
     // A merge hand-off holds the queue (bounded): the next PR is verified on top of the merge, not against it.
     if (this.stopped || this.restoring || this.blockedBy || this.mergeHold || this.repairingBase.size || this.verifierHold || this.queue.length === 0) {
@@ -8762,13 +8791,14 @@ export class LocalVerifyService {
       const competing = admissible.some(e => e.kind !== 'main' && ready(e));
       const grace = Math.max(0, (this.manualMergeMainGrace?.until ?? now) - now,
         this.readRoutineMainDispatch()?.groupPr ? ROUTINE_MAIN_GRACE_MS : 0);
-      if (this.reserveLocalMain(fairShare, now, competing, grace)) return main;
+      if (this.reserveLocalMain(fairShare, now, competing, grace)) return this.localDiskAllows(main) ? main : null;
     }
     admissible = admissible.filter(e => !this.manualMergeDefersMain(e));
     const d = decideStart({ foreignHolders: 0, queue: admissible, now, fairShare });
-    return d.kind === 'start'
-      ? this.applyRoutineMainDispatch(admissible[d.index], admissible, fairShare, now, allowRoutineGrace)
-      : null;
+    if (d.kind !== 'start') return null;
+    const candidate = this.applyRoutineMainDispatch(admissible[d.index], admissible, fairShare, now, allowRoutineGrace);
+    // Also reached after the protected main read. Never set notBefore: it would stop a peer too.
+    return candidate && this.localDiskAllows(candidate) ? candidate : null;
   }
 
   // Confirmed travel fallback for one peer: the policy is on, prefers this peer, and turns the ordinary
@@ -12950,7 +12980,7 @@ export class LocalVerifyService {
     try { last = readLastRestartRequest(this.cfg.stateDir); } catch { last = null; } // @silent-fallback-ok: no readable request reads as unknown, which is what the row then says
     const b = bootReason(last, this.lastBootRestartAt(), this.now());
     this.bootRestartAt = b.restartAt ?? null;
-    this.audit({ event: 'boot', ...b });
+    this.audit({ event: 'boot', ...b, localStartMinFreeKiB: this.seams.localStartDisk?.minimumKiB });
   }
   /** The restart request this process's own `boot` row named: it explains this start, so it cannot also explain this process's stop. */
   private bootRestartAt: string | null = null;

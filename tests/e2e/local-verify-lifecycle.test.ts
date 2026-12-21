@@ -20,7 +20,7 @@ import { PEER_LIMITS } from '../../src/localVerify/peer.js';
 
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { _resetHostTestRunnerSemaphoreForTest, getHostTestRunnerSemaphore, resolveCap, writeTuningFile } from '../../src/core/hostTestRunnerSemaphore.js';
-import { buildLocalVerifyService, buildStatusReconciler, installedSafeMergePath, loadSafeMergeFloor, wireLocalVerifyPeers, wireLocalVerifySwitches, wireMergeLine } from '../../src/localVerify/localVerifyWiring.js';
+import { localVerifyFreeKiB, buildLocalVerifyService, buildStatusReconciler, installedSafeMergePath, loadSafeMergeFloor, wireLocalVerifyPeers, wireLocalVerifySwitches, wireMergeLine } from '../../src/localVerify/localVerifyWiring.js';
 import type { LocalVerifyServiceSeams } from '../../src/localVerify/LocalVerifyService.js';
 import { scrubbedEnv } from '../../src/localVerify/serviceSeams.js';
 import type { GhRunner } from '../../src/localVerify/reconcilerSeams.js';
@@ -125,6 +125,7 @@ describe('local-verify lifecycle (production wiring)', () => {
   it('enabled on a source checkout: built, booted, and alive over HTTP (200)', async () => {
     const { home, stateDir } = sourceCheckout();
     const built = buildLocalVerifyService({
+      localFreeKiB: localVerifyFreeKiB,
       config: { enabled: true, operatorGhLogin: 'JKHeadley' }, expectedGhLogin: 'EchoOfDawn',
       repo: 'JKHeadley/instar', repoPath: home, stateDir, agentHome: home, machineId: 'm_e2e', mainEntry: DIST_ENTRY,
     });
@@ -139,6 +140,8 @@ describe('local-verify lifecycle (production wiring)', () => {
     // Machine memory care wiring integrity: without explicit deps a test-built service never
     // signals the test host; memory reads are live; the temp root is the verifier's real one.
     expect(seams.reapLeftovers).toBeUndefined();
+    expect(seams.localStartDisk?.minimumKiB).toBe(33_386_660);
+    expect(seams.localStartDisk!.availableKiB()).toBeGreaterThanOrEqual(0);
     expect(seams.selfMemoryPressure!()).toBeNull();
     expect(seams.tempRoot!()).toBe(fs.realpathSync(fs.existsSync('/tmp') ? '/tmp' : os.tmpdir()));
     await built.service!.boot();
