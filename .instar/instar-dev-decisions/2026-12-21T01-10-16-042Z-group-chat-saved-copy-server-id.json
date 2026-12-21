@@ -1,0 +1,95 @@
+{
+  "ts": "2026-12-21T01:10:16.042Z",
+  "slug": "group-chat-saved-copy-server-id",
+  "headCommit": "79c3cf5c6bd3818b28a8e11e357548e06f5df192",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 62,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/browser-device.js",
+      "dashboard/console/chats.js"
+    ],
+    "addedLines": 60,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f2b2c861338e76665800be7fb9e5361e097f39ce894714f4e641bc97cd284b1e",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A display rule on the chat page's saved copy, matched by the server's own deterministic message id kept in a field only that rule reads; no state, no route change; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-21T01-09-47-020Z-group-chat-saved-copy-server-id-bcf7981f.json",
+      "hash": "df0396d06be548ed3892e8145301641285286a3c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-chat-saved-copy-server-id.md",
+      "hash": "2fd17c677c1ff0b16821711a5e3bd280c194d9b3",
+      "stagedHash": "2fd17c677c1ff0b16821711a5e3bd280c194d9b3"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 9
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 18
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 692
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 2322
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 349
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/browser-device.js",
+        "added": 49,
+        "deleted": 0,
+        "baseBlob": "25d4c9eff008cdd4c652dcf4c4a8a22ddda54d8f",
+        "stagedBlob": "01315d85b84e01985ec51cf356e47bdd32f428f9"
+      },
+      {
+        "path": "dashboard/console/chats.js",
+        "added": 11,
+        "deleted": 2,
+        "baseBlob": "907d7163c746ac18c111a72b8a9935499fbc52f2",
+        "stagedBlob": "b3337b2acf8c8980ec3ea17ab586f28df574d37c"
+      }
+    ]
+  }
+}

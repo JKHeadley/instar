@@ -15,7 +15,7 @@ import { el, setKids, sheet, closeSheet, askPin, forgetOperatorSession, operator
 import { conversationSession } from './conversation-session.js';
 import { beginConsoleOutbox, getConsoleOutbox, tryLiveStop, isOutboxStorageFailure, captureSignInFence, signInFenceMatches } from './outbox-runner.js';
 import {
-  createBrowserDevice, consolePathAllowed, secureContextOk, newRequestId, sha256Hex, DELETED_REASON, refusalWords, readRecord, readAllRecords, deleteRecord,
+  createBrowserDevice, consolePathAllowed, secureContextOk, newRequestId, sha256Hex, appMessageIdFor, DELETED_REASON, refusalWords, readRecord, readAllRecords, deleteRecord,
 } from './browser-device.js';
 import {
   UNNAMED_TELEGRAM_CONVERSATION, parseConversationRef, refString, refFromQuery, messageFromQuery, hashFor, listRows, listMeta, mergeListPages, validTitle,
@@ -1031,6 +1031,11 @@ class ChatsPage {
     v.list = list.filter((b) => {
       if (!b.id.startsWith('local:')) return true;
       if (b.messageId && real.has(b.messageId)) return false;
+      // An app copy knows the server's exact id for its send (appMessageIdFor), kept to this rule alone: the row
+      // with that id replaces it, and a row with the same text but another id is another send (another request,
+      // or another browser), never this copy. Its messageId stays null, so delivery events and the other readers
+      // of messageId treat it as before.
+      if (b.appCopyMessageId) return !real.has(b.appCopyMessageId);
       if (ownRows.some((o) => o.text === b.text && Date.parse(o.at || '') >= Date.parse(b.at || '') - 60_000)) return false;
       if (b.final && v.ref.kind !== 'app' && realTexts.some((k) => k.startsWith(`${b.text}|`))) return false;
       return true;
@@ -1714,7 +1719,11 @@ class ChatsPage {
       this.refreshOpen(v);
     }
     for (const e of entries) {
-      list = mergeBubbles(list, [{ id: `local:${e.requestId}`, messageId: null, side: 'right', who: null, text: e.text,
+      // An app send's server id, from the signing device and the request id: known before the first paint.
+      const deviceId = e.actor?.deviceId;
+      const exact = v.ref.kind === 'app' && typeof deviceId === 'string' && deviceId && typeof e.requestId === 'string' && e.requestId
+        ? appMessageIdFor(deviceId, e.requestId) : null;
+      list = mergeBubbles(list, [{ id: `local:${e.requestId}`, messageId: null, appCopyMessageId: exact, side: 'right', who: null, text: e.text,
         at: new Date(e.firstSentAt).toISOString(), attachments: (e.files || []).map((f) => ({ sha256: '', filename: f.filename, size: f.size, blobType: 'application/octet-stream', display: 'file' })),
         // warning-exempt: the bubble has no control of its own; a held send is acted on with the Resume and Use text buttons in this page's saved-messages panel
         delivery: { label: e.phase === 'held' ? e.reason || 'Saved here — needs review' : 'Saved here — waiting for acceptance', tone: e.phase === 'held' ? 'attn' : 'plain' },
