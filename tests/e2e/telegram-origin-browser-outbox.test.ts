@@ -22,7 +22,7 @@ afterEach(async () => { for (const close of cleanups.splice(0)) await close(); }
 async function boot() {
   const asp = generateIdentityKeyPair();
   const privateKey = generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
-  const runtime = await TelegramOriginRuntime.open({ storage: { stateDir: temporaryState(), agentId: 'echo', requestTimeoutMs: SLOW_DISK_STORE_REQUEST_TIMEOUT_MS }, workerUrl: worker,
+  const runtime = await TelegramOriginRuntime.open({ capacityQuietMs: 0, storage: { stateDir: temporaryState(), agentId: 'echo', requestTimeoutMs: SLOW_DISK_STORE_REQUEST_TIMEOUT_MS }, workerUrl: worker,
     identity: { agentId: 'echo', agentName: 'Echo', originMachineId: 'studio', originMachineName: 'Mac Studio' },
     signingKey: { privateKey, keyId: 'studio', keyEpoch: 1 }, bot: { accountId: 'bot-1', token: `bot:${Math.random()}` },
     display: () => ({ agent: { enabled: false } }), authorize: () => true,

@@ -1,0 +1,95 @@
+{
+  "ts": "2026-12-20T23:43:23.394Z",
+  "slug": "group-due-timers-node20-intake-telegram-quiet-start",
+  "headCommit": "79c3cf5c6bd3818b28a8e11e357548e06f5df192",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 32,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/messaging/telegram-origin/OriginEgressCapacity.ts",
+      "src/messaging/telegram-origin/TelegramOriginRuntime.ts",
+      "src/scheduler/JobScheduler.ts"
+    ],
+    "addedLines": 23,
+    "deletedLines": 9
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e21e134f00f027e6c53c513b61050a07355704de03fdda173afb2bccd2afffca",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Three small members, each Tier 1 in its own record: one scheduler timer kept across a reload, and two test-only setup changes; a revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-20T23-42-57-565Z-group-due-timers-node20-intake-telegram-quiet-start-353adc02.json",
+      "hash": "862f5c0d36e7c8d3177a8cba430421a891c7a47a",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-due-timers-node20-intake-telegram-quiet-start.md",
+      "hash": "96656322972e43e96f882089ed61814b311f904b",
+      "stagedHash": "96656322972e43e96f882089ed61814b311f904b"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 115
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 75
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 161
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/messaging/telegram-origin/OriginEgressCapacity.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "4ab1d7449d187c8d12dcaa36e7246ae16475792a",
+        "stagedBlob": "0d531681041278fd17319050fb7bd61e4af18a90"
+      },
+      {
+        "path": "src/messaging/telegram-origin/TelegramOriginRuntime.ts",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "c59936c8c0d5d3abfa4648646b6a2572acf44541",
+        "stagedBlob": "f24f09e064e796e3c1faa86f913d7c3532377649"
+      },
+      {
+        "path": "src/scheduler/JobScheduler.ts",
+        "added": 15,
+        "deleted": 6,
+        "baseBlob": "864ad5ce70961fe00be67e0d4089aa2fb14b092e",
+        "stagedBlob": "3ced75317daaead205ba7394f99e6028acc0cf27"
+      }
+    ]
+  }
+}

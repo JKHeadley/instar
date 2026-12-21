@@ -44,7 +44,7 @@ async function harness() {
   });
   vi.stubGlobal('fetch', network);
   const runtime = await TelegramOriginRuntime.open({
-    storage: { stateDir, agentId: 'echo', requestTimeoutMs: 5000, stallTimeoutMs: 20_000 }, workerUrl: worker,
+    capacityQuietMs: 0, storage: { stateDir, agentId: 'echo', requestTimeoutMs: 5000, stallTimeoutMs: 20_000 }, workerUrl: worker,
     identity: { agentId: 'echo', agentName: 'Echo', originMachineId: 'author', originMachineName: 'Mac Studio' },
     signingKey: { privateKey, keyId: 'author-1', keyEpoch: 1 }, bot: { token: botToken, accountId: '123', chatId: '-100123' },
     isSessionLive: () => live, display: () => ({}), authorize: () => true, diagnoseUnknown: async () => undefined,
