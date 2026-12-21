@@ -1,0 +1,88 @@
+{
+  "ts": "2026-12-20T21:07:18.128Z",
+  "slug": "group-planned-gap-booking-verdict",
+  "headCommit": "0d6ec725354370b5d7d7efa2eac132a5cb6181e3",
+  "suggestedTier": 1,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 11,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/local-verify-book-gap.mjs"
+    ],
+    "addedLines": 9,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b45323a36c545ce779e208932ad1e14920352bafdcd614f2b49b694a89b5e71f",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Tier 2 corrects the operator booking verdict. It leaves dispatch policy and journal semantics unchanged.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-20T21-06-47-341Z-group-planned-gap-booking-verdict-3532829f.json",
+      "hash": "22ceaab323e5f02853e258aae4d4132375968281",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-planned-gap-booking-verdict.md",
+      "hash": "9cf63a7f1310729779379ea0034813496e16dfbe",
+      "stagedHash": "9cf63a7f1310729779379ea0034813496e16dfbe"
+    },
+    "spec": {
+      "path": "docs/specs/planned-gap-record.md",
+      "hash": "6e62b10e4c15ebc4788d81b5861a20e5ff3d141a",
+      "stagedHash": "6e62b10e4c15ebc4788d81b5861a20e5ff3d141a",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/planned-gap-record-convergence.md",
+        "stagedHash": "ef630e56adb72b981e70642bcd3558a2817a4a95"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 39
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 41
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 645
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/local-verify-book-gap.mjs",
+        "added": 9,
+        "deleted": 2,
+        "baseBlob": "d11042b1663b17bdd2152789242a19bd3455779e",
+        "stagedBlob": "843740ebbf3d96aa437368fc754725ab69b58dd7"
+      }
+    ]
+  }
+}

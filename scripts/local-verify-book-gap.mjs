@@ -15,7 +15,7 @@
  * m_host_<hostname>; `list` prints it as selfMachineId); a peer is named by its configured machineId.
  * --state-dir DIR (default: $INSTAR_STATE_DIR, else ./.instar). The approving sessions are read from
  * that agent's config (`monitoring.localVerify.plannedGaps`); a gap written here binds only when its
- * approval checks out. Prints one JSON line; exits 1 when refused.
+ * approval checks out. Prints one JSON line; exits 1 when refused or stored without a binding verdict.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -75,7 +75,14 @@ if (cmd === 'approval-text') {
     purpose: need('purpose'), bookedBy: typeof args['booked-by'] === 'string' ? args['booked-by'] : (policy().bookerSession ?? 'line-operator'),
     approvalMessageId: need('approval'),
   });
-  out(r.ok ? { ok: true, gap: r.gap, binding: r.binding, daily: r.daily } : r);
+  if (!r.ok) out(r);
+  // The single-row approval can pass while the dispatcher ignores the gap for spacing.
+  const { gaps, ignored, recordError } = store.list();
+  const { gap, daily } = r;
+  const active = gaps.some(g => g.id === gap.id && g.createdAt === gap.createdAt && !g.releasedAt);
+  if (!recordError && active) out({ ok: true, gap, binding: { binding: true }, daily });
+  const reason = recordError ?? ignored.find(g => g.id === gap.id)?.reason ?? 'gap-not-active';
+  out({ ok: false, stored: true, gap, binding: { binding: false, reason }, reason: 'not-binding', daily });
 } else if (cmd === 'release') {
   const r = store.release(need('id'), typeof args.at === 'string' ? args.at : Date.now());
   out(r);
