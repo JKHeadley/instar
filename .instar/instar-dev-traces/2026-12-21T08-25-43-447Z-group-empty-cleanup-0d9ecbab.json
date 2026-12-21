@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-empty-cleanup",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T08:25:43.447Z",
+  "artifactPath": "upgrades/side-effects/group-empty-cleanup.md",
+  "artifactSha256": "7c1cec78557515d972ff8c56dc0defa93c084ee0a904856591f4151ff4fc903c",
+  "coveredFiles": [
+    "src/monitoring/DiskSteward.ts",
+    "src/monitoring/diskSteward/pruneRunner.ts",
+    "src/monitoring/diskStewardMain.ts",
+    "tests/unit/diskSteward-breaker-busy.test.ts",
+    "tests/unit/diskSteward.test.ts",
+    "upgrades/next/empty-cleanup.md",
+    "upgrades/side-effects/empty-cleanup.eli16.md",
+    "upgrades/side-effects/group-empty-cleanup.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One bounded attempt can clear only the npm cache under existing deletion and busy checks. Other categories remain outside that attempt.",
+  "eli16Path": "upgrades/side-effects/empty-cleanup.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-empty-cleanup.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "056e409baf79989b84ec9bf1836c27d12ba30a202466cba858671a81218c960e",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-21T08:25:43.766Z"
+  }
+}

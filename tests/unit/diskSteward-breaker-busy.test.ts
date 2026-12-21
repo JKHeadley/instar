@@ -58,6 +58,47 @@ describe('disk steward breaker: busy deferrals are not failures', () => {
     expect(s.status().prune.breaker).toBe(0);
   });
 
+  it('keeps the counter at one through the two empty Studio plans on December 12', async () => {
+    const s = steward();
+    await s.tick();
+    // Category counts and bytes from the three automatic receipts, in order.
+    const empty: Cat[] = [
+      { category: 'npm-cache', plannedBytes: 0, plannedItems: 0, removedItems: 0, bytesFreed: 0, skipped: 'under-limit' },
+      { category: 'derived-data', plannedBytes: 0, plannedItems: 0, removedItems: 0, bytesFreed: 0 },
+      archiveUnder,
+    ];
+    const receipts = [
+      run('f63d2868', [
+        { category: 'npm-cache', plannedBytes: 7_957_188_608, plannedItems: 1, removedItems: 1, bytesFreed: 7_957_188_608 },
+        { category: 'derived-data', plannedBytes: 250_572_800, plannedItems: 4, removedItems: 4, bytesFreed: 250_572_800 },
+        archiveUnder,
+      ]),
+      run('6225de16', empty),
+      run('b21ad093', empty),
+    ];
+    const counts = receipts.map(receipt => {
+      s.adoptRecoveredResult(receipt);
+      return s.status().prune.breaker;
+    });
+    expect(counts).toEqual([1, 1, 1]);
+    expect(s.status().prune.lastRun?.runId).toBe('b21ad093');
+  });
+
+  it('still counts a failed measurement even when it could not report a size', async () => {
+    const s = steward();
+    await s.tick();
+    s.adoptRecoveredResult(run('error', [{ ...archiveUnder, skipped: undefined, error: 'measurement failed' }]));
+    expect(s.status().prune.breaker).toBe(1);
+  });
+
+  it('counts unreadable cache sizes even without an explicit error', async () => {
+    const s = steward();
+    await s.tick();
+    const unread: Cat = { ...archiveUnder, category: 'npm-cache', skipped: 'size-unreadable' };
+    for (const id of ['a', 'b', 'c']) s.adoptRecoveredResult(run(id, [unread, archiveUnder]));
+    expect(s.status().prune.breaker).toBe(3);
+  });
+
   it('three genuinely ineffective automatic runs still trip it', async () => {
     const s = steward();
     await s.tick();
