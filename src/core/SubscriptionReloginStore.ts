@@ -286,7 +286,7 @@ export class SubscriptionReloginStore {
         // `suggest` is only reached for an open source, and a resolved incident is never reopened,
         // so this case is exactly a bookkeeping cancel that has since been undone.
         const lastEvent = prior.state === 'cancelled' ? (this.db.prepare(
-          'SELECT eventClass FROM repair_events WHERE episodeId=? ORDER BY id DESC LIMIT 1').get(prior.id) as { eventClass: string } | undefined) : undefined;
+          'SELECT eventClass FROM repair_events WHERE episodeId=? AND fromState IS NOT toState ORDER BY id DESC LIMIT 1').get(prior.id) as { eventClass: string } | undefined) : undefined;
         // At most once per row, so a cell that keeps dropping out cannot keep restarting helpers.
         const reopenedBefore = Number((this.db.prepare(`SELECT COUNT(*) n FROM repair_events WHERE episodeId=?
           AND eventClass='candidate-readmitted-source-reopened'`).get(prior.id) as { n: number }).n) > 0;
@@ -614,6 +614,15 @@ export class SubscriptionReloginStore {
         : this.db.prepare('SELECT * FROM repair_episodes ORDER BY createdAt DESC LIMIT ?').all(limit));
     return rows.map((row) => coerceEpisode(row as SubscriptionReloginEpisode));
   }
+  /** Keep the version check and audit insert together so a concurrent cancel cannot slip between them. */
+  recordNote(id: string, expectedVersion: number, eventClass: 'screen-state-at-failure', reason: string): void {
+    this.db.transaction(() => {
+      const ep = this.get(id);
+      if (!ep || ep.version !== expectedVersion || TERMINAL.has(ep.state)) return;
+      this.event(ep.id, this.isoNow(), ep.state, ep.state, eventClass, ep.attemptCount, reloginReasonToken(reason));
+    })();
+  }
+
   listEvents(episodeId: string, limit = 200): SubscriptionReloginEvent[] {
     return this.db.prepare('SELECT * FROM repair_events WHERE episodeId=? ORDER BY id DESC LIMIT ?')
       .all(normalizeId(episodeId, 'episode'), Math.max(1, Math.min(500, Math.floor(limit)))) as SubscriptionReloginEvent[];

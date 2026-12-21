@@ -305,6 +305,11 @@ export function createSubscriptionReloginRuntime(deps: SubscriptionReloginRuntim
   };
   const orchestrator = new SubscriptionReloginOrchestrator({
     store,
+    screenStateAtFailure: async () => {
+      const { getActiveMachineLockStateReader, screenStateToken } = await import('./MachineLockStateReader.js');
+      const reader = getActiveMachineLockStateReader();
+      return reader ? screenStateToken(await reader.read()) : null;
+    },
     driveEventClass: (episode) => lastResortDrives.has(episode.id) ? 'last-resort-drive-started'
       : helper && !backupBoundUnattended(episode) ? 'agent-session-drive-started' : agentNavigation ? 'agent-drive-started' : 'browser-drive-started',
     preAttempt: helper ? async (episode, signal) => {

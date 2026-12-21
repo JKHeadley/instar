@@ -1,0 +1,151 @@
+{
+  "ts": "2026-12-21T13:56:14.950Z",
+  "slug": "group-signin-repair-names-its-cause",
+  "headCommit": "0d02d230d7cccdb82774fc4f7bfb8072e7f8c373",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new config key added"
+  ],
+  "belowFloor": true,
+  "files": 7,
+  "loc": 127,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/blocking-decision-surfaces-baseline.json",
+      "src/core/AttentionLifecycle.ts",
+      "src/core/MachineLockStateReader.ts",
+      "src/core/SubscriptionReloginOrchestrator.ts",
+      "src/core/SubscriptionReloginRuntime.ts",
+      "src/core/SubscriptionReloginStore.ts",
+      "src/templates/scripts/browser/chrome-js.sh"
+    ],
+    "addedLines": 119,
+    "deletedLines": 8
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "87f382722880d63bfa5fe470691cda0a8fa4c209f04ca0fbe5ef4a0ab7e0e0c4",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The change adds no action that Instar triggers itself. One failed repair step takes one bounded reading and writes at most one record."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A bounded correction: a named error, one signal-only record and a wider match that keeps notices. No route, setting, migration or new power to act.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-21T13-55-47-572Z-group-signin-repair-names-its-cause-e7d52d32.json",
+      "hash": "c28324be33501d6e06e3456c64df4289cbdf50d4",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-signin-repair-names-its-cause.md",
+      "hash": "41c2bcd7a2b7c136f3a076709e6d87aa6f88a552",
+      "stagedHash": "41c2bcd7a2b7c136f3a076709e6d87aa6f88a552"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 43
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 50
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 104
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 36
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 84
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 96
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 14
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 54
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 529
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/blocking-decision-surfaces-baseline.json",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "7b3caa5fc7dd544089408e96ec95bc3cde08f129",
+        "stagedBlob": "7c89d66ec62732899031fb16fa7ed94d27641bce"
+      },
+      {
+        "path": "src/core/AttentionLifecycle.ts",
+        "added": 14,
+        "deleted": 3,
+        "baseBlob": "b8d71a975240fa8cdfcc7d43de0b1a43a82e3fc0",
+        "stagedBlob": "448c2398a110f80f3989b8d4cc13f84bd0ff7765"
+      },
+      {
+        "path": "src/core/MachineLockStateReader.ts",
+        "added": 14,
+        "deleted": 0,
+        "baseBlob": "b03a1264e2e32adc2219c4274a7008418462a007",
+        "stagedBlob": "299945c2e4c1970d91ed5e298b12b4bc1606630f"
+      },
+      {
+        "path": "src/core/SubscriptionReloginOrchestrator.ts",
+        "added": 31,
+        "deleted": 1,
+        "baseBlob": "5925f5c789b5af298640b674e81d03b554e4a5fc",
+        "stagedBlob": "e3298ea5b5fcc064304e74f9123432d1c398ad4a"
+      },
+      {
+        "path": "src/core/SubscriptionReloginRuntime.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "7f22874862a9c2ec9cbb8a4cd06a7f234ba11ccc",
+        "stagedBlob": "637afce06eb4b7ea211e87fe250236d29779617c"
+      },
+      {
+        "path": "src/core/SubscriptionReloginStore.ts",
+        "added": 10,
+        "deleted": 1,
+        "baseBlob": "d326df55199696b6a2d163a37d64b1aa63dcd904",
+        "stagedBlob": "9ef6b6f1db34f09fd74ae1bf23fdb913b39dbc31"
+      },
+      {
+        "path": "src/templates/scripts/browser/chrome-js.sh",
+        "added": 44,
+        "deleted": 2,
+        "baseBlob": "7c69b322db3681cac3360f4fdc5d425877b880da",
+        "stagedBlob": "babae24e505ada065975a2fccd902b1431318256"
+      }
+    ]
+  }
+}

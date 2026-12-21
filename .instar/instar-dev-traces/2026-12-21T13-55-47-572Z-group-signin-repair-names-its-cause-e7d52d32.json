@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "slug": "group-signin-repair-names-its-cause",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T13:55:47.572Z",
+  "artifactPath": "upgrades/side-effects/group-signin-repair-names-its-cause.md",
+  "artifactSha256": "4b9d7d9942d9466152d2f5c27722f82b2aadd795ee16d0aea744168d42293a1c",
+  "coveredFiles": [
+    "scripts/blocking-decision-surfaces-baseline.json",
+    "src/core/AttentionLifecycle.ts",
+    "src/core/MachineLockStateReader.ts",
+    "src/core/SubscriptionReloginOrchestrator.ts",
+    "src/core/SubscriptionReloginRuntime.ts",
+    "src/core/SubscriptionReloginStore.ts",
+    "src/templates/scripts/browser/chrome-js.sh",
+    "tests/unit/AttentionLifecycle.test.ts",
+    "tests/unit/chrome-js-failure.test.ts",
+    "tests/unit/relogin-reopen-cancelled-incident.test.ts",
+    "tests/unit/subscription-relogin-screen-state.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A bounded correction: a named error, one signal-only record and a wider match that keeps notices. No route, setting, migration or new power to act.",
+  "eli16Path": "upgrades/side-effects/signin-repair-names-its-cause.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-signin-repair-names-its-cause.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "87f382722880d63bfa5fe470691cda0a8fa4c209f04ca0fbe5ef4a0ab7e0e0c4",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-21T13:55:48.072Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The change adds no action that Instar triggers itself. One failed repair step takes one bounded reading and writes at most one record."
+  }
+}
