@@ -1,0 +1,105 @@
+{
+  "ts": "2026-12-21T12:32:44.776Z",
+  "slug": "group-local-verify-merge-overlap",
+  "headCommit": "0d02d230d7cccdb82774fc4f7bfb8072e7f8c373",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 4,
+  "loc": 94,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/localVerifyWiring.ts",
+      "src/localVerify/mergeStartObserver.ts",
+      "src/monitoring/GreenPrAutoMerger.ts"
+    ],
+    "addedLines": 94,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e4c9eadd1cdff4fa90115a9f3d663d87395eb7d30aeb3cf8e6859e4e68116a29",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The exported observer links existing audit events inside the coordinator. It cannot change scheduling, grant credit or start a merge.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-21T12-32-19-254Z-group-local-verify-merge-overlap-00247484.json",
+      "hash": "5b1049e6e71e3bc32f7ca117fe16e903b777eb7d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-local-verify-merge-overlap.md",
+      "hash": "fd741f8e232691bb766bc6773cd66a26742f1f0b",
+      "stagedHash": "fd741f8e232691bb766bc6773cd66a26742f1f0b"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 181
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 121
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 229
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 22,
+        "deleted": 0,
+        "baseBlob": "885df0274b8228d1dbd5c98f541a86abbdcb7ea2",
+        "stagedBlob": "531c340416404ad0bfcc02444e307b33c7934c91"
+      },
+      {
+        "path": "src/localVerify/localVerifyWiring.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "95db2470e76db896149988c6bbfb347d969edec3",
+        "stagedBlob": "10e07f8a28f8b053fbbe6cf797b7324c711e9e31"
+      },
+      {
+        "path": "src/localVerify/mergeStartObserver.ts",
+        "added": 51,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "722138ef044a008bef32d5e2c8ac4941b5dc618c"
+      },
+      {
+        "path": "src/monitoring/GreenPrAutoMerger.ts",
+        "added": 19,
+        "deleted": 0,
+        "baseBlob": "7d4ed7fd57ed7af09f2a50e8981f54cf928b6617",
+        "stagedBlob": "f699a4fff1a07b6218fd1347dc878f15b162936c"
+      }
+    ]
+  }
+}

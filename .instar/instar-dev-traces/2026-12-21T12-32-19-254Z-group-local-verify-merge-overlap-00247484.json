@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-local-verify-merge-overlap",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T12:32:19.254Z",
+  "artifactPath": "upgrades/side-effects/group-local-verify-merge-overlap.md",
+  "artifactSha256": "84ee54a0385f1006d140fe685e7ef389113066e03d91a5d6275cfe91d3136f7c",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/localVerifyWiring.ts",
+    "src/localVerify/mergeStartObserver.ts",
+    "src/monitoring/GreenPrAutoMerger.ts",
+    "tests/e2e/local-verify-lifecycle.test.ts",
+    "tests/integration/local-verify-routes.test.ts",
+    "tests/unit/green-pr-current-base-handoff-reads.test.ts",
+    "tests/unit/green-pr-local-floor.test.ts",
+    "tests/unit/localVerify/mergeStartObserver.test.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The exported observer links existing audit events inside the coordinator. It cannot change scheduling, grant credit or start a merge.",
+  "eli16Path": "upgrades/side-effects/local-verify-merge-overlap.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-local-verify-merge-overlap.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e4c9eadd1cdff4fa90115a9f3d663d87395eb7d30aeb3cf8e6859e4e68116a29",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-21T12:32:19.718Z"
+  }
+}

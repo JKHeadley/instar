@@ -1001,3 +1001,27 @@ describe('merge-attempted names the path that merged', () => {
     expect(h.audits.filter((a) => a.event === 'merge-attempted')).toEqual([expect.objectContaining({ pr: 3714, head: 'sha3714', via: 'hand-off', floor: 'local' })]);
   });
 });
+
+it.each(['normal', 'throw-open', 'throw-close', 'runner-error', 'held'])('settle observation preserves a periodic tick under %s', async mode => {
+  const h = harness([pr()]);
+  const refetch = h.deps.refetchPr;
+  h.deps.refetchPr = async n => ({ ...await refetch(n), baseRefName: 'main', baseRefOid: 'b'.repeat(40), isDraft: mode === 'held' });
+  const w = new GreenPrAutoMerger(h.deps, cfg);
+  w.attachLocalVerify(hook({ records: new Set(['100:sha100:main']) }).lv);
+  const log: string[] = [];
+  w.setWriteObserver(write => {
+    log.push(write.writer);
+    if (mode === 'throw-open') throw new Error('journal');
+    return status => { log.push(status); if (mode === 'throw-close') throw new Error('journal'); };
+  });
+  const run = h.deps.runner.run;
+  h.deps.runner.run = async a => {
+    log.push('run');
+    if (mode === 'runner-error') throw new Error('child');
+    return run(a);
+  };
+  const tick = await w.tick();
+  expect(tick.acted).toBe(!['held', 'runner-error'].includes(mode));
+  expect(log).toEqual(mode === 'held' ? [] : mode === 'throw-open' ? ['periodic', 'run']
+    : ['periodic', 'run', mode === 'runner-error' ? 'unknown' : 'confirmed']);
+});

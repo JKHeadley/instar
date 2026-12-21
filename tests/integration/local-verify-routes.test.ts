@@ -701,3 +701,25 @@ it('same-main retention reports a single continuing main check over HTTP after a
     expect(children).toHaveLength(1);
   } finally { svc.shutdown(); }
 });
+
+it('settle observation keeps a real HTTP admission running and records only its safe reference', async () => {
+  const { svc, stateDir, children } = setup({ 7: view() });
+  try {
+    await svc.boot();
+    const close = svc.observeMergeWrite({ repo: REPO, writer: 'periodic', mergePr: 8, mergeHead: sha('d'), expectedMain: sha('b') });
+    expect(close).toBeTypeOf('function');
+    const server = app(baseCtx(stateDir, { localVerify: svc }));
+    await request(server).post('/local-verify').send({ pr: 7 }).expect(202);
+    await svc.settle();
+    expect(children).toHaveLength(1);
+    close!('confirmed');
+    const running = (await request(server).get('/local-verify').expect(200)).body.inFlight;
+    expect(running.pr).toBe(7);
+    expect(running.attemptRef).toMatch(/^[0-9a-f]{16}$/);
+    const rows = fs.readFileSync(svc.auditPath, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    const overlaps = rows.filter(x => x.event === 'settle-overlap');
+    expect(overlaps).toHaveLength(1);
+    expect(overlaps[0]).toMatchObject({ pr: 7, lane: 'local', baseSha: sha('b'), attemptId: running.attemptRef });
+    expect(rows.find(x => x.event === 'settle-result').writeId).toBe(overlaps[0].writeId);
+  } finally { svc.shutdown(); }
+});
