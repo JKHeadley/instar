@@ -1658,6 +1658,13 @@ export class LocalVerifyService {
    */
   private readonly transientHandoffRetried = new Map<string, number>();
   private readonly transientHandoffReady = new Set<string>();
+  /**
+   * Heads whose hand-off was declined on a moved main and already had their one re-offer (#4821, #4914):
+   * a release commit landing in the seconds between the pass and the hand-off's last read of main moved
+   * the base after the release-aware proof ran. The single re-offer goes through offerMerge, so the full
+   * release proof and every live check run again on the fresh main; anything else asks for one fresh run.
+   */
+  private readonly movedBaseReoffered = new Set<string>();
   private readonly strandedStatusKeys = new Set<string>();
   /**
    * Current-main greens whose hand-off failed on a read before any merge attempt, waiting for
@@ -10867,7 +10874,24 @@ export class LocalVerifyService {
         && (outcome === 'refused:main-base-moved' || outcome === 'current-base-moved')) {
         this.audit({ event: 'merge-handoff-current-base-declined', pr: record.pr, headSha: record.headSha,
           reason: outcome, expectedBaseSha: currentBaseProof.expectedBaseSha });
-        this.requestFreshStaleBase(record, this.mainObs.head);
+        const reofferKey = `${record.pr}:${record.headSha}`;
+        if (!retained && !this.movedBaseReoffered.has(reofferKey) && !this.stopped) {
+          // One bounded re-offer, not a new run: offerMerge re-reads live main and accepts it only through
+          // the release proof (a difference made of certified release commits) and the live checks. It asks
+          // for the current base, so a failed proof never falls back to a stacked candidate; a real change or
+          // a failed proof takes the existing single fresh verify there, an unreadable main the budgeted read
+          // retry. A retained offer (an overlapping flight, an operator pause) keeps its own restrictions and
+          // stays on the existing fresh path.
+          this.movedBaseReoffered.add(reofferKey);
+          while (this.movedBaseReoffered.size > 200) {
+            this.movedBaseReoffered.delete(this.movedBaseReoffered.values().next().value as string);
+          }
+          this.audit({ event: 'merge-handoff-moved-base-reoffer', pr: record.pr, headSha: record.headSha,
+            reason: outcome, expectedBaseSha: currentBaseProof.expectedBaseSha });
+          this.offerMerge(record, true);
+        } else {
+          this.requestFreshStaleBase(record, this.mainObs.head);
+        }
       }
       if (!acted && outcome.startsWith('status-')) {
         this.strandedGreens.set(record.pr, record);
