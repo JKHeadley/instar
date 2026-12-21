@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "slug": "group-deployment-coherence",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T14:34:54.189Z",
+  "artifactPath": "upgrades/side-effects/group-deployment-coherence.md",
+  "artifactSha256": "bb86e1456aa5cf9f738ca030fe991e123111ac26ee42abc565055f66d457505e",
+  "specPath": "docs/specs/deployment-coherence.md",
+  "coveredFiles": [
+    "src/commands/init.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/deploymentCoherenceGuard.ts",
+    "src/monitoring/guardManifest.ts",
+    "src/templates/hooks/dangerous-command-guard.sh",
+    "tests/e2e/deployment-coherence.test.ts",
+    "tests/integration/coherence-routes.test.ts",
+    "tests/unit/dangerous-command-guard-fail-closed.test.ts",
+    "tests/unit/dangerous-command-guard-flags-between.test.ts",
+    "tests/unit/dangerous-command-guard-force-with-lease.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "The project check affects installed command safeguards during setup and updates.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "84a8ec7696597a7188ab7362eb44eed99f62443337af07677e9e1e84dd5074d7",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-21T14:34:54.693Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One invocation makes at most two local requests and shares a single wait budget. No deployment is retried or scheduled."
+  }
+}

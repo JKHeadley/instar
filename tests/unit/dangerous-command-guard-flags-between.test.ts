@@ -26,7 +26,7 @@ beforeAll(() => {
 });
 afterAll(() => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* test cleanup */ } }); // safe-fs-allow
 
-const run = (script: string, command: string) => spawnSync('bash', [script, JSON.stringify({ command })], { cwd: dir, encoding: 'utf-8', env: { ...process.env, CLAUDE_PROJECT_DIR: dir } });
+const run = (script: string, command: string) => spawnSync('bash', [script, JSON.stringify({ command })], { cwd: dir, encoding: 'utf-8', env: { ...process.env, INSTAR_AGENT_HOME: '', CLAUDE_PROJECT_DIR: dir } });
 
 const BLOCKED = [
   'git reset -q --hard origin/main',

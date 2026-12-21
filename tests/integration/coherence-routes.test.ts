@@ -131,6 +131,10 @@ describe('Coherence Gate + Project Map API routes', () => {
   // ── Coherence Check ────────────────────────────────────────────
 
   describe('POST /coherence/check', () => {
+    it('requires authentication for a deployment decision', async () => {
+      await request(app).post('/coherence/check').send({ action: 'deploy' }).expect(401);
+    });
+
     it('returns coherence check result', async () => {
       const res = await request(app)
         .post('/coherence/check')
@@ -141,6 +145,7 @@ describe('Coherence Gate + Project Map API routes', () => {
       expect(res.body.checkedAt).toBeTruthy();
       expect(Array.isArray(res.body.checks)).toBe(true);
       expect(['proceed', 'warn', 'block']).toContain(res.body.recommendation);
+      expect(res.body.passed).toBe(res.body.recommendation === 'proceed');
     });
 
     it('returns 400 for missing action', async () => {

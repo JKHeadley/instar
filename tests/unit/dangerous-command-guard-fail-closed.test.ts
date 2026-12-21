@@ -21,6 +21,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { SQL_COMMAND_CONTEXT_CHECK } from '../../src/core/sqlCommandContext.js';
 import { DANGEROUS_COMMAND_ANCHOR_CHECK } from '../../src/core/dangerousCommandAnchor.js';
+import { DEPLOYMENT_COHERENCE_GUARD } from '../../src/core/deploymentCoherenceGuard.js';
 import { PR_DESCRIPTION_GUARD } from '../../src/core/prDescriptionGuard.js';
 import { guardWithoutLookupBudget } from '../helpers/guardWithoutLookupBudget.js';
 
@@ -44,8 +45,8 @@ function renderInitGuard(): string {
   const end = src.indexOf('`, { mode: 0o755 });', start);
   // eslint-disable-next-line no-new-func
   // The init template interpolates every guard constant init.ts imports; pass the real ones.
-  return new Function('SQL_COMMAND_CONTEXT_CHECK', 'DANGEROUS_COMMAND_ANCHOR_CHECK', 'PR_DESCRIPTION_GUARD', 'return ' + src.slice(start, end + 1))(
-    SQL_COMMAND_CONTEXT_CHECK, DANGEROUS_COMMAND_ANCHOR_CHECK, PR_DESCRIPTION_GUARD,
+  return new Function('SQL_COMMAND_CONTEXT_CHECK', 'DANGEROUS_COMMAND_ANCHOR_CHECK', 'PR_DESCRIPTION_GUARD', 'DEPLOYMENT_COHERENCE_GUARD', 'return ' + src.slice(start, end + 1))(
+    SQL_COMMAND_CONTEXT_CHECK, DANGEROUS_COMMAND_ANCHOR_CHECK, PR_DESCRIPTION_GUARD, DEPLOYMENT_COHERENCE_GUARD,
   ) as string;
 }
 
@@ -97,7 +98,7 @@ beforeAll(() => {
 afterAll(() => { fs.rmSync(tmp, { recursive: true, force: true }); });
 
 function guardEnv(proj: string, extra?: Record<string, string>) {
-  const env: Record<string, string | undefined> = { ...process.env, CLAUDE_PROJECT_DIR: proj, PATH: `${path.join(tmp, 'bin')}:${process.env.PATH}` };
+  const env: Record<string, string | undefined> = { ...process.env, INSTAR_AGENT_HOME: '', CLAUDE_PROJECT_DIR: proj, PATH: `${path.join(tmp, 'bin')}:${process.env.PATH}` };
   delete env.GH_HOST;
   delete env.GH_REPO;
   return { ...env, ...(extra ?? {}) };
@@ -208,7 +209,7 @@ describe.each(ALL)('dangerous-command-guard (%s copy): unreadable input is refus
     fs.copyFileSync(guards[g], path.join(proj, '.instar', 'hooks', 'instar', 'dangerous-command-guard.sh'));
     // The exact command the shipped settings run (src/core/instarSettingsHooks.ts).
     const hookCmd = 'bash "${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/dangerous-command-guard.sh" "$TOOL_INPUT"';
-    const env = { ...process.env, CLAUDE_PROJECT_DIR: proj } as Record<string, string | undefined>;
+    const env = { ...process.env, INSTAR_AGENT_HOME: '', CLAUDE_PROJECT_DIR: proj } as Record<string, string | undefined>;
     delete env.TOOL_INPUT;
     const sh = (input: string) => spawnSync('/bin/sh', ['-c', hookCmd], { cwd: proj, input, encoding: 'utf-8', env }).status;
     expect(sh(JSON.stringify({ tool_input: { command: RF } }))).toBe(2);
@@ -478,5 +479,13 @@ describe.each(INLINE)('dangerous-command-guard (%s copy): gh pr merge gate fails
     fs.writeFileSync(log, '');
     expect(run(g, { arg: 'gh pr merge 12 -R o/r', env: { GH_CHECKS: GREEN, GH_REPO: 'x/y', GH_LOG: log } }).rc).toBe(0);
     expect(fs.readFileSync(log, 'utf-8')).toContain('GH_HOST=github.com GH_REPO=unset pr checks 12 -R o/r');
+  });
+});
+
+describe('deployment check parity', () => {
+  it('keeps the same authenticated check in every installed guard', () => {
+    for (const guard of Object.values(guards)) {
+      expect(fs.readFileSync(guard, 'utf8').split(DEPLOYMENT_COHERENCE_GUARD)).toHaveLength(2);
+    }
   });
 });

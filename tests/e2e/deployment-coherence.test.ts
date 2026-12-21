@@ -1,0 +1,246 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import { createServer } from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { refreshHooksAndSettings } from '../../src/commands/init.js';
+import { PostUpdateMigrator, type MigrationResult } from '../../src/core/PostUpdateMigrator.js';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { DEPLOYMENT_COHERENCE_GUARD } from '../../src/core/deploymentCoherenceGuard.js';
+
+const root = path.resolve(__dirname, '../..');
+const proceed = JSON.stringify({ recommendation: 'proceed', passed: true });
+const warning = JSON.stringify({ recommendation: 'warn', passed: false });
+const recorded: { url?: string; authorization?: string; method?: string; body: string }[] = [];
+let replies: [number, string, number?][] = [];
+const server = createServer((req, res) => {
+  let body = '';
+  req.on('data', chunk => { body += chunk; });
+  req.on('end', () => {
+    recorded.push({ url: req.url, authorization: req.headers.authorization, method: req.method, body });
+    const [code, content, latency] = replies.shift() ?? [500, 'unexpected request'];
+    res.writeHead(code, { 'Content-Type': 'application/json' });
+    if (latency) setTimeout(() => res.end(content), latency);
+    else res.end(content);
+  });
+});
+let home: string;
+let stateDir: string;
+let port: number;
+let hook: string;
+
+beforeAll(async () => {
+  home = fs.mkdtempSync(path.join(os.tmpdir(), 'deployment-check-'));
+  stateDir = path.join(home, '.instar');
+  hook = path.join(stateDir, 'hooks/instar/dangerous-command-guard.sh');
+  fs.mkdirSync(stateDir, { recursive: true });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('Missing fixture port');
+  port = address.port;
+  fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({ projectName: 'fixture', port, authToken: 'configured' }));
+  refreshHooksAndSettings(home, stateDir);
+  fs.mkdirSync(path.join(stateDir, 'scripts'), { recursive: true });
+  installStore();
+});
+
+function installStore() {
+  fs.writeFileSync(path.join(stateDir, 'scripts/secret-get.mjs'), [
+    "import fs from 'node:fs';",
+    "if (process.argv.slice(2).join(' ') !== 'authToken --pipe-fd3') process.exit(1);",
+    "fs.writeFileSync(3, 'rotated');",
+  ].join('\n'));
+}
+
+afterAll(() => {
+  server.close();
+  if (home) SafeFsExecutor.safeRmSync(home, { recursive: true, force: true, operation: 'deployment check fixture cleanup' });
+});
+
+// The command is an argument to the guard. No deployment tool is invoked.
+function run(rows: [number, string, number?][], token?: string, command = 'vercel deploy', script = hook, cwd = home, agentHome?: string) {
+  recorded.length = 0;
+  replies = rows;
+  const env: NodeJS.ProcessEnv = {
+    PATH: path.dirname(process.execPath) + path.delimiter + process.env.PATH,
+    HOME: home, CLAUDE_PROJECT_DIR: cwd, INSTAR_AGENT_HOME: agentHome, INSTAR_TELEGRAM_TOPIC: '73',
+  };
+  if (token !== undefined) env.INSTAR_AUTH_TOKEN = token;
+  return new Promise<{ code: number | string | null; stdout: string; stderr: string }>(resolve => {
+    execFile('bash', [script, command], { cwd, env, encoding: 'utf8', timeout: 5000 }, (err, stdout, stderr) => {
+      resolve({ code: err ? err.code ?? null : 0, stdout, stderr });
+    });
+  });
+}
+
+describe.sequential('deployment check in a disposable installation', () => {
+  it('authenticates a new installation and forwards the action and topic', async () => {
+    expect(fs.readFileSync(hook, 'utf8')).toContain(DEPLOYMENT_COHERENCE_GUARD);
+    expect((await run([[200, proceed]])).code).toBe(0);
+    expect(recorded).toEqual([{ url: '/coherence/check', method: 'POST', authorization: 'Bearer configured',
+      body: JSON.stringify({ action: 'deploy', context: { topicId: 73 } }) }]);
+  });
+
+  it('replaces an old hook on update and refuses a repeated authentication failure', async () => {
+    fs.writeFileSync(hook, '#!/bin/bash\nexit 0\n');
+    const migrator = new PostUpdateMigrator({ stateDir, projectDir: home, port, sessions: { claudePath: 'claude' } } as never);
+    const result = { upgraded: [], skipped: [], errors: [] } as unknown as MigrationResult;
+    (migrator as unknown as { migrateHooks(r: MigrationResult): void }).migrateHooks(result);
+    installStore();
+    expect(fs.readFileSync(hook, 'utf8')).toContain(DEPLOYMENT_COHERENCE_GUARD);
+    const r = await run([[401, proceed], [401, proceed]], 'outdated', 'git push origin topic');
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain('could not run');
+    expect(r.stdout + r.stderr).not.toMatch(/outdated|rotated/);
+    expect(recorded.map(row => row.authorization)).toEqual(['Bearer outdated', 'Bearer rotated']);
+    expect(JSON.parse(recorded[1].body).action).toBe('git-push');
+  });
+
+  it('refreshes a stale session once and accepts the new answer', async () => {
+    const r = await run([[403, ''], [200, proceed]], 'outdated', 'npm publish');
+    expect(r.code).toBe(0);
+    expect(recorded.map(row => row.authorization)).toEqual(['Bearer outdated', 'Bearer rotated']);
+  });
+
+  it.each([
+    [200, 'unreadable'], [200, '{}'], [200, '{"recommendation":"proceed","passed":false}'],
+    [200, '{"recommendation":"other","passed":true}'], [302, proceed], [503, proceed],
+  ] as const)('refuses status %i and body %s', async (status, body) => {
+    const r = await run([[status, body]]);
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain('could not run');
+    expect(recorded).toHaveLength(1);
+  });
+
+  it('waits for a busy server without sending a duplicate request', async () => {
+    const r = await run([[200, proceed, 2000]]);
+    expect(r.code).toBe(0);
+    expect(recorded).toHaveLength(1);
+  }, 12000);
+
+  it('checks a deployment beside a message while leaving quoted deployment examples alone', async () => {
+    const example = 'git commit --message="describe fly deploy"';
+    for (const command of [example, "printf '%s' 'fly deploy'", JSON.stringify({ command: example })]) {
+      expect((await run([], undefined, command)).code).toBe(0);
+      expect(recorded).toHaveLength(0);
+    }
+    const blocked = JSON.stringify({ recommendation: 'block', passed: false });
+    for (const command of [example + '; fly deploy', JSON.stringify({ command: example, tool_input: { cmd: 'fly deploy' } })]) {
+      const result = await run([[200, blocked]], undefined, command);
+      expect(result.code).toBe(2);
+      expect(result.stderr).toContain('project check refused');
+      expect(recorded).toHaveLength(1);
+    }
+  });
+
+  it('stops on a project refusal before a description lookup can delay it', async () => {
+    const helper = path.join(stateDir, 'shadow-install/node_modules/instar/dist/core/prDescriptionGuardCli.js');
+    const marker = path.join(home, 'lookup-started');
+    fs.mkdirSync(path.dirname(helper), { recursive: true });
+    fs.writeFileSync(helper, "require('node:fs').writeFileSync('lookup-started', 'yes')");
+    const lookup = 'curl https://example.invalid/edit';
+    const refusal = JSON.stringify({ recommendation: 'block', passed: false });
+    const denied = await run([[200, refusal]], undefined, 'fly deploy; ' + lookup);
+    expect(denied.code).toBe(2);
+    expect(denied.stderr).toContain('project check refused');
+    expect(fs.existsSync(marker)).toBe(false);
+    expect((await run([], undefined, lookup)).code).toBe(0);
+    expect(fs.existsSync(marker)).toBe(true);
+  });
+
+  it('distinguishes a project refusal from a failed request', async () => {
+    const r = await run([[200, JSON.stringify({ recommendation: 'block', passed: false })]]);
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain('project check refused');
+  });
+
+  it('returns a single model-visible warning from the setup template', async () => {
+    const template = path.join(root, 'src/templates/hooks/dangerous-command-guard.sh');
+    expect(fs.readFileSync(template, 'utf8')).toContain(DEPLOYMENT_COHERENCE_GUARD);
+    const r = await run([[200, warning]], undefined, 'fly deploy', template);
+    expect(r.code).toBe(0);
+    expect(JSON.parse(r.stdout).hookSpecificOutput).toMatchObject({
+      hookEventName: 'PreToolUse', additionalContext: expect.stringContaining('Verify the project'),
+    });
+  });
+
+  it('keeps a later refusal silent on stdout and gives combined notices one JSON envelope', async () => {
+    const fixture = path.join(home, 'notice.sh');
+    const prefix = 'INSTAR_DIR="$CLAUDE_PROJECT_DIR/.instar"\nINPUT="$1"\n' + DEPLOYMENT_COHERENCE_GUARD;
+    fs.writeFileSync(fixture, prefix + 'exit 2\n');
+    const denied = await run([[200, warning]], undefined, 'fly deploy', fixture);
+    expect(denied.code).toBe(2);
+    expect(recorded).toHaveLength(1);
+    expect(denied.stdout).toBe('');
+    fs.writeFileSync(fixture, prefix + 'echo "test identity" | coherence_self_check "fixture"\n');
+    const combined = await run([[200, warning]], undefined, 'fly deploy', fixture);
+    expect(combined.code).toBe(0);
+    const notice = JSON.parse(combined.stdout);
+    expect(notice.additionalContext).toContain('test identity');
+    expect(notice.hookSpecificOutput.additionalContext).toContain('Verify the project');
+  });
+
+  it('does not acquire agent authority when the session is deliberately restricted', async () => {
+    expect((await run([], '')).code).toBe(2);
+    expect(recorded).toHaveLength(0);
+  });
+
+  it('uses the installed agent from an unrelated checkout with or without a home hint', async () => {
+    const cwd = fs.mkdtempSync(path.join(home, 'checkout-'));
+    const template = path.join(root, 'src/templates/hooks/dangerous-command-guard.sh');
+    for (const [script, agent] of [[hook, undefined], [template, home]] as const) {
+      expect((await run([[200, proceed]], undefined, 'fly deploy', script, cwd, agent)).code).toBe(0);
+      expect(recorded.map(row => row.authorization)).toEqual(['Bearer configured']);
+      expect((await run([[503, proceed]], undefined, 'fly deploy', script, cwd, agent)).code).toBe(2);
+    }
+  }, 12000);
+
+  it('refuses an incomplete or oversized decision', async () => {
+    for (const body of [proceed.slice(0, -1), ' '.repeat(65537) + proceed]) {
+      expect((await run([[200, body]])).code).toBe(2);
+    }
+  });
+
+  it('refuses a late reply inside the hook deadline without retrying', async () => {
+    const result = await run([[200, proceed, 4000]]);
+    expect(result.code).toBe(2);
+    expect(recorded).toHaveLength(1);
+  }, 8000);
+
+  it('bounds a stalled refresh and never repeats the stale credential', async () => {
+    fs.writeFileSync(path.join(stateDir, 'scripts/secret-get.mjs'), 'setInterval(() => {}, 1000)');
+    try {
+      expect((await run([[401, proceed]], 'old')).code).toBe(2);
+      expect(recorded.map(row => row.authorization)).toEqual(['Bearer old']);
+    } finally {
+      installStore();
+    }
+  }, 8000);
+
+  it('refuses malformed configuration even without a home hint', async () => {
+    const file = path.join(stateDir, 'config.json');
+    const saved = fs.readFileSync(file);
+    fs.writeFileSync(file, '{');
+    try {
+      expect((await run([])).code).toBe(2);
+    } finally {
+      fs.writeFileSync(file, saved);
+    }
+  });
+
+  it('refuses a configured but stopped server and leaves an unconfigured installation alone', async () => {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    const r = await run([]);
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain('try again when the server answers');
+    fs.renameSync(path.join(stateDir, 'config.json'), path.join(stateDir, 'config.saved'));
+    expect((await run([], undefined, 'fly deploy', hook, home, home)).code).toBe(2);
+    const template = path.join(root, 'src/templates/hooks/dangerous-command-guard.sh');
+    for (const copy of [hook, template]) {
+      const clone = await run([], undefined, 'fly deploy', copy);
+      expect(clone.code).toBe(0);
+      expect(JSON.parse(clone.stdout).hookSpecificOutput.additionalContext).toContain('No agent is set up');
+    }
+  });
+});

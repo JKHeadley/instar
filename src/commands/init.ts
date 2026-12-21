@@ -3,6 +3,7 @@ import { scriptFrameworks, installGitSyncGate, syncCommand } from '../core/gitSy
 import { PR_DESCRIPTION_GUARD } from '../core/prDescriptionGuard.js';
 import { SQL_COMMAND_CONTEXT_CHECK } from '../core/sqlCommandContext.js';
 import { DANGEROUS_COMMAND_ANCHOR_CHECK } from '../core/dangerousCommandAnchor.js';
+import { DEPLOYMENT_COHERENCE_GUARD } from '../core/deploymentCoherenceGuard.js';
 import { ACCOUNT_PAGE_SAFETY_SCRIPT } from '../data/accountPageSafetyScript.js';
 /**
  * `instar init` — Initialize agent infrastructure.
@@ -4609,7 +4610,6 @@ if echo "\$INPUT" | grep -qE -e '(gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-
   exit 2
 fi
 
-${PR_DESCRIPTION_GUARD}
 # Safe-case carve-out: \`git push --force-with-lease\` to a NON-protected branch is the
 # legitimate way to update one's OWN amended/rebased PR branch. Still block plain --force/-f
 # and any force-push explicitly targeting a protected branch (main/master/develop/release*).
@@ -4647,6 +4647,8 @@ for pattern in "rm -rf \\." "git push --force" "git push -f" "git reset --hard" 
   fi
 done
 
+${DEPLOYMENT_COHERENCE_GUARD}
+${PR_DESCRIPTION_GUARD}
 ${SQL_COMMAND_CONTEXT_CHECK}
 # SQL must look like a statement, not prose that merely names a keyword. Match
 # at input/statement start or immediately after a SQL-bearing quote/separator,
@@ -5316,9 +5318,14 @@ if [ -n "$L2_PATTERN" ]; then
       if [ -f "\$INSTAR_DIR/AGENT.md" ]; then
         IDENTITY=\$(head -20 "\$INSTAR_DIR/AGENT.md" | tr '\\n' ' ')
       fi
+      if [ -n "$COHERENCE_NOTICE" ]; then
+        printf '%s' "$IDENTITY" | coherence_self_check "$L2_PATTERN" || exit 2
+        exit 0
+      fi
       echo "{\\"decision\\":\\"approve\\",\\"additionalContext\\":\\"=== SELF-VERIFICATION REQUIRED ===\\\\nDestructive command detected: \$L2_PATTERN\\\\n\\\\n1. Is this necessary for the current task?\\\\n2. What are the consequences if this goes wrong?\\\\n3. Is there a safer alternative?\\\\n4. Does this align with your principles?\\\\n\\\\nIdentity: \$IDENTITY\\\\n\\\\nIf ALL checks pass, proceed. If ANY fails, stop.\\\\n=== END SELF-VERIFICATION ===\\"}"
       exit 0
 fi
+if [ -n "$COHERENCE_NOTICE" ]; then printf '{%s}\\n' "$COHERENCE_NOTICE"; fi
 `, { mode: 0o755 });
 
   // Grounding before messaging — full pipeline with convergence check.
