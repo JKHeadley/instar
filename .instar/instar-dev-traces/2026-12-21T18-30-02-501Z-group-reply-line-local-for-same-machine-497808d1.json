@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-reply-line-local-for-same-machine",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T18:30:02.501Z",
+  "artifactPath": "upgrades/side-effects/group-reply-line-local-for-same-machine.md",
+  "artifactSha256": "a760646f7ed84e9d63fbd4ad348689a7f994ad31cc4886abea048704ad253f6e",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/messaging/MessageFormatter.ts",
+    "tests/unit/message-formatter.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "About fifteen lines in the message formatter and its server wiring: the reply line says local for a sender on this machine; the pre-send check is unchanged; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/reply-line-local-for-same-machine.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-reply-line-local-for-same-machine.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "8ae37030da7536faad280994886d6553a6b91677bb2242385fc5f0e4be10eb60",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-21T18:30:02.973Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no repeat added: a reply-line wording choice in the message formatter"
+  }
+}
