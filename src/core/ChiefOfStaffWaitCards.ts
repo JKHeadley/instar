@@ -44,6 +44,7 @@ export interface WaitCardProject {
   title: string;
   goal: string;
   doneDefinition: Array<{ id: string; kind: string; text: string }>;
+  measured?: WaitMeasured | null;
 }
 
 export interface WaitCardsDeps {
@@ -302,13 +303,27 @@ export type WaitKind = 'answer' | 'confirm';
  * real ask is worse than showing noise (Design Standards ruling, 2026-11-30, applying the Chief of Staff's rule).
  * Scope: the stored and served wait kind that decides Needs-you visibility. The daily note's own confirm-done offer
  * (`ChiefOfStaffLoop.derivedNeeds`) is a separate action, not a visibility rule, and is unchanged.
+ *
+ * cos-measured-done-items §2.5 rule 1: while agents measure some items and the owner still has one to decide, nothing
+ * "looks done": the wait is a real decision, so it is `answer` and never hidden.
  */
-export function waitKindOf(doneDefinition: ReadonlyArray<{ id: string; kind: string }>, lastDoneItems: Record<string, string> | null): WaitKind {
+export function waitKindOf(doneDefinition: ReadonlyArray<{ id: string; kind: string }>, lastDoneItems: Record<string, string> | null, measured?: WaitMeasured | null): WaitKind {
+  if (measured?.decide.length) return 'answer';
   const det = doneDefinition.filter((i) => i.kind === 'deterministic');
   const allPass = det.length > 0 && lastDoneItems !== null && det.every((i) => lastDoneItems[i.id] === 'pass');
   return allPass && doneDefinition.some((i) => i.kind === 'judgment') ? 'confirm' : 'answer';
 }
 export type WaitCardBrief = CardBrief;
+
+/** Where a project's judged items stand while agents measure at least one of them (absent: nothing has moved, and every text is as before). */
+export interface WaitMeasured {
+  /** Items only the owner can decide (rule 1); empty when none is left. */
+  decide: string[];
+  /** Items agents are still measuring. */
+  measuring: string[];
+  /** Items agents measured as met, with the newest evidence. */
+  met: Record<string, string>;
+}
 
 const ASK_MAX = 300;
 const BRIEF_ITEMS_MAX = 30;
@@ -336,12 +351,21 @@ export function waitAsk(kind: WaitKind, note: string | null): string {
   return 'Answer what the project needs next.';
 }
 
+/** Rule 1's ask: the first item to decide, and how many more there are. */
+export function decideAsk(own: ReadonlyArray<{ text: string }>): string {
+  const more = own.length > 1 ? ` (and ${own.length - 1} more)` : '';
+  const text = inertText(own[0].text).replace(/[.\s]+$/, ''); const room = ASK_MAX - 'Decide: .'.length - more.length;
+  return `Decide: ${text.length > room ? `${text.slice(0, room - 1)}…` : text}${more}.`;
+}
+
 /** The card's text, a pure function of the wait (no clock time beyond the wait's own start). */
 export function composeWaitCard(p: WaitCardProject, kind: WaitKind, doneItems: Record<string, 'pass' | 'fail' | 'unknown'> | null, note: string | null, waitSince: string, _waitRef: string, limits: { need: number; title: number } = { need: 4000, title: 300 }, opts: { again?: boolean } = {}): { title: string; need: string; recommendation: string; whyYou: string; brief: WaitCardBrief } {
-  const fullTitle = kind === 'confirm' ? `${p.title} looks done and needs your OK` : `${p.title} is waiting on you`;
-  const title = fullTitle.length <= limits.title ? fullTitle : (kind === 'confirm' ? 'A project looks done and needs your OK' : 'A project is waiting on you').slice(0, limits.title);
+  const m = p.measured ?? null;
+  const own = m ? p.doneDefinition.filter((d) => m.decide.includes(d.id)) : [];
+  const fullTitle = own.length ? `${p.title} needs your decision` : kind === 'confirm' ? `${p.title} looks done and needs your OK` : `${p.title} is waiting on you`;
+  const title = fullTitle.length <= limits.title ? fullTitle : (own.length ? 'A project needs your decision' : kind === 'confirm' ? 'A project looks done and needs your OK' : 'A project is waiting on you').slice(0, limits.title);
   const status = (d: { id: string; kind: string }): BriefCheckStatus => {
-    if (d.kind === 'judgment') return 'needs-you';
+    if (d.kind === 'judgment') return !m || m.decide.includes(d.id) ? 'needs-you' : m.met[d.id] !== undefined ? 'passes' : m.measuring.includes(d.id) ? 'unknown' : own.length ? 'passes' : 'needs-you';
     const v = doneItems?.[d.id];
     return v === 'pass' ? 'passes' : v === 'fail' ? 'fails' : 'unknown';
   };
@@ -349,11 +373,19 @@ export function composeWaitCard(p: WaitCardProject, kind: WaitKind, doneItems: R
   const items = p.doneDefinition.filter((d) => d && d.id && d.text);
   const ITEM_MAX = 200;
   const itemText = (d: { text: string }) => { const raw = inertText(String(d.text)); return raw.length > ITEM_MAX ? `${raw.slice(0, ITEM_MAX - 1)}…` : raw; };
-  const itemLine = (d: { id: string; kind: string; text: string }) => `- ${itemText(d)} (${STATUS_WORDS[status(d)]})`;
+  /** What agents say about an item they measure; null for every other item. */
+  const agents = (d: { id: string }): string | null => {
+    if (!m) return null;
+    if (m.met[d.id] !== undefined) { const e = inertText(m.met[d.id]); return `measured by agents: ${e.length > ITEM_MAX ? `${e.slice(0, ITEM_MAX - 1)}…` : e}`; }
+    return m.measuring.includes(d.id) ? 'being measured by agents' : null;
+  };
+  const itemLine = (d: { id: string; kind: string; text: string }) => `- ${itemText(d)} (${agents(d) ?? STATUS_WORDS[status(d)]})`;
   const goal = p.goal.trim() ? inertText(p.goal) : '';
   const said = note && note.trim() ? inertText(note) : '';
   const lines: string[] = [];
-  lines.push(kind === 'confirm'
+  lines.push(own.length
+    ? 'Agents are measuring some items of this project. The items marked as needing your judgment are yours to decide.'
+    : kind === 'confirm'
     ? 'Every automatic check of this project passes. The items below that need your judgment are yours to check.'
     : 'The Chief of Staff marks this project waiting on you.');
   if (goal) lines.push(`Goal: ${goal}`);
@@ -374,17 +406,21 @@ export function composeWaitCard(p: WaitCardProject, kind: WaitKind, doneItems: R
   }
   if (!fits() && goal) lines[1] = 'Goal: see the project conversation.';
   if (!fits()) { const i = lines.findIndex((l) => l.startsWith('The Chief of Staff\'s check said')); if (i >= 0) lines[i] = 'The Chief of Staff\'s check left a note too long to show here; the project conversation has it.'; }
-  const recommendation = kind === 'confirm'
+  const recommendation = own.length
+    ? 'Decide the items marked as needing your judgment: check them on the project\'s page, or reply in its conversation.'
+    : kind === 'confirm'
     ? 'Check the items that need your judgment. If they hold, use Confirm done on the Chief of Staff; if something is missing, say what in the project\'s conversation.'
     : 'Reply in the project\'s conversation with your decision on what the check names; its next check picks it up.';
-  const whyYou = kind === 'confirm'
+  const whyYou = own.length
+    ? 'These items are your own judgment. Agents measure the others and do not ask you about them.'
+    : kind === 'confirm'
     ? 'Finishing a project you judge is your sign-off. The Chief of Staff checks the automatic items but never closes such a project itself.'
     : 'The Chief of Staff marks a project waiting on you only when its next step needs your answer. It does not decide for you.';
   const since = Date.parse(waitSince);
   const brief: WaitCardBrief = {
-    ask: waitAsk(kind, note),
+    ask: own.length ? decideAsk(own) : waitAsk(kind, note),
     ...(goal ? { goal: goal.length > BRIEF_GOAL_MAX ? `${goal.slice(0, BRIEF_GOAL_MAX - 1)}…` : goal } : {}),
-    ...(items.length ? { checks: items.slice(0, BRIEF_ITEMS_MAX).map((d) => ({ text: itemText(d), status: status(d) })) } : {}),
+    ...(items.length ? { checks: items.slice(0, BRIEF_ITEMS_MAX).map((d) => ({ text: itemText(d), status: status(d) })).map((c, i) => { const a = agents(items[i]); return a ? { ...c, text: `${c.text} (${a})` } : c; }) } : {}),
     ...(said ? { chiefSaid: said } : {}),
     ...(Number.isFinite(since) ? { waitingSince: new Date(since).toISOString() } : {}),
   };
@@ -464,9 +500,10 @@ export class ChiefOfStaffWaitCards {
     else if (!project || !st || !st.lastVerdict || st.lastVerdict === 'unknown') return;
     else if (st.parked || st.breakerTripped) clearing = 'parked';
     else if (st.lastVerdict === 'waiting-on-user') {
-      wait = { kind: waitKindOf(project.doneDefinition, st.lastDoneItems) };
+      wait = { kind: waitKindOf(project.doneDefinition, st.lastDoneItems, project.measured) };
       // s12 §2b: a project with a Momentum owner wait gets Momentum's own card; the legacy answer card closes once.
-      if (wait.kind === 'answer' && this.momentumOwns(ck)) { wait = null; clearing = 'momentum'; }
+      // A decision beside measured items is always its own card (cos-measured-done-items §2.5).
+      if (wait.kind === 'answer' && !project.measured?.decide.length && this.momentumOwns(ck)) { wait = null; clearing = 'momentum'; }
     } else clearing = 'verdict';
     // s12 §2b: the feature turned on while a legacy answer card was open (the verdict now reads moving with the owner facet).
     if (clearing === 'verdict' && this.momentumOwns(ck)) clearing = 'momentum';

@@ -15,6 +15,7 @@ import type { Request, Response, NextFunction } from 'express';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { arrivalOf, isSameNetworkPublicRoute, mayBeLocalArrival } from '../core/requestArrival.js';
 import { RESUME_CHECK_MAX_WAIT_MS } from '../core/resumedSessionCheck.js';
+import { RESTORE_PATH } from './chiefOfStaffAgentItemRoute.js';
 
 /** Two resume checks (move, then one restore) plus respawn time. */
 export const SUBSCRIPTION_SWAP_ROUTE_MS = 2 * RESUME_CHECK_MAX_WAIT_MS + 60_000;
@@ -364,6 +365,14 @@ export function authMiddleware(
     // The same page takes the email proof's code (docs/specs/backup-email-sending.md): the PIN is the auth, checked
     // in the handler with the unlock route's limits, plus the code's own five-attempt cap. Exact path and method.
     if (req.method === 'POST' && req.path === '/recommended-services/email/code') {
+      next();
+      return;
+    }
+
+    // The owner's restore link from a move notice (docs/specs/cos-measured-done-items.md §2.3): a phone holds no token.
+    // The link's stable token, checked in the handler, is the authority; it can only return one done item to the owner.
+    // Exact path shape and methods only.
+    if ((req.method === 'GET' || req.method === 'POST') && RESTORE_PATH.test(req.path)) {
       next();
       return;
     }

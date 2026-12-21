@@ -118,6 +118,8 @@ import { verifiedEntityName } from '../messaging/shared/channelIdentity.js';
 import { compareVersions as compareInstarVersions } from '../core/threadlineMcpSpawn.js';
 import { StandDownRegistry } from '../core/StandDownRegistry.js';
 import { ensureDashboardPin, persistDashboardPin, pickDashboardPin } from '../core/dashboardPin.js';
+import { telegramNoticeReceipt as telegramNoticeReceiptFn } from '../core/ChiefOfStaffMeasuredItems.js';
+import { restorePath as restorePathFn, remeasureSender } from '../server/chiefOfStaffAgentItemRoute.js';
 import { getActiveOverloadShedPlanner, getMoveAftercare } from '../core/OverloadShedPlanner.js';
 import { QuietTopicScanner, type RunningTopicSession } from '../core/quietTopicScanner.js';
 import { RebalanceProofRunner, deliverProbeLocally, getActiveRebalanceProof, waitForSettledIdle, proofSpawnBrief, setActiveRebalanceProof, setActiveRebalanceProofStore, type ProofHistoryRow } from '../core/rebalanceProof.js';
@@ -33787,6 +33789,18 @@ export async function startServer(options: StartOptions): Promise<void> {
                 sign: (c) => idMod.sign(c, localSigningKeyPem),
                 ownerResolvable: () => telegram?.getVerifiedOwner() !== undefined,
                 rootConversationKey: () => { const t = _cosTopicId(); return t ? `telegram:${t}` : null; },
+                // cos-measured-done-items §2.3 check B: the receipt is the root topic's own outbound log row for the notice's id.
+                noticeReceipt: (ref, sinceIso) => { const t = _cosTopicId(); if (!t || !telegram || !/^[1-9]\d{0,15}$/.test(ref)) return null; return telegramNoticeReceiptFn(telegram.searchLog({ topicId: t, messageId: Number(ref), limit: 1, ...(sinceIso ? { since: new Date(sinceIso) } : {}) }), t, ref); },
+                // §2.3: every machine of the agent shares the auth token, so a link sent by one opens on another. No public
+                // address ⇒ no link ⇒ nothing moves: a localhost link would not open on the owner's phone.
+                restoreSecret: () => config.authToken || null,
+                // §2.5: an overdue item goes to the project's own running session, never to the owner. None here ⇒ not sent, tried again next tick.
+                remeasure: remeasureSender({
+                  sessionFor: (ck) => { const t = /^telegram:(\d+)$/.exec(ck); const name = t ? telegram?.getSessionForTopic(Number(t[1])) ?? null : null; return name && sessionManager.isSessionAlive(name) ? name : null; },
+                  send: (session, subject, body, threadId) => messageRouter.send({ agent: config.projectName, session: 'server', machine: meshSelfId }, { agent: config.projectName, session, machine: 'local' }, 'request', 'medium', subject, body, { threadId }),
+                  phaseOf: async (threadId) => { const id = (await messageStore.getThread(threadId))?.messageIds.at(-1); return id ? (await messageStore.get(id))?.delivery.phase ?? null : null; },
+                }),
+                restoreLink: (ck, itemId, token) => { const p = restorePathFn(ck, itemId, token); const tc = config.tunnel as { type?: string; hostname?: string } | undefined; const u = tc?.type === 'named' && tc.hostname ? `https://${tc.hostname.toLowerCase()}${p}` : tunnel?.getExternalUrl(p); if (!u) throw new Error('no public address'); return u; },
                 // The Chief of Staff's own Work Board cards (docs/specs/work-board-cards-appear.md §1). Dev-gated like the board:
                 // `workBoard.chiefOfStaffCards` omitted ⇒ on for a development agent, off on the fleet. The board is built earlier in boot.
                 waitCards: new (await import('../core/ChiefOfStaffWaitCards.js')).ChiefOfStaffWaitCards({

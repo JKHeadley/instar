@@ -63,6 +63,32 @@ describe('a row that says something', () => {
     expect(v.checkNow).toEqual({ allowed: false, why: 'It is paused.' });
     expect(v.pausedLine).toMatch(/in the Instar app: "Paused in the Instar app\."$/);
   });
+  const at = new Date(T0).toISOString();
+  const m = (over = {}) => ({ id: 'feel', state: 'measuring', moved: true, condition: 'Two green runs', why: 'A test result', deadline: at, report: null, designatedAt: at, designatedBy: 'echo-chief', reviewedIn: 'telegram:777', noticeDelivered: true, restore: 'https://studio.example/restore?t=abc', ...over });
+  it('an item agents measure is not counted as waiting for the owner, and Finish says why it is not ready', () => {
+    const r = row({ lastVerdict: 'moving', measured: [m()] });
+    expect(composeProjects([r], null, ctxNow).projects[0].done.waitingForYou).toBe(0);
+    const v = viewOf(r);
+    expect(v.doneItems[1]).toMatchObject({ mark: 'waiting', words: 'Agents are measuring it' });
+    expect(v.doneItems[1].measured.restore).toBe('https://studio.example/restore?t=abc');
+    expect(v.finishWhy).toBe('Agents are still measuring 1 item.');
+  });
+  it('a met item reads as met with its evidence and Finish opens; before the notice arrives it still waits on the owner', () => {
+    const met = viewOf(row({ lastVerdict: 'moving', measured: [m({ state: 'evidence-met', report: { met: true, evidence: 'run 12 and 13', at } })] }));
+    expect(met.doneItems[1]).toMatchObject({ mark: 'pass', words: 'Met, measured by agents' });
+    expect(met.doneItems[1].measured.result).toMatch(/^Met \(.+\): run 12 and 13$/);
+    expect(met.finishWhy).toBeNull();
+    expect(met.stateWords).toBe('Complete by measurement · Open');
+    const failing = viewOf(row({ lastVerdict: 'moving', doneItems: { pr: 'fail' }, measured: [m({ state: 'evidence-met', report: { met: true, evidence: 'x', at } })] }));
+    expect(failing.stateWords).toBe('Moving');
+    const r = row({ measured: [m({ state: 'owner-decision', moved: false, noticeDelivered: false })] });
+    expect(composeProjects([r], null, ctxNow).projects[0].done.waitingForYou).toBe(1);
+    expect(viewOf(r)).toMatchObject({ finishWhy: '1 item still needs your check.' });
+    expect(viewOf(r).doneItems[1].words).toBe('Waiting for you to check');
+  });
+  it('only an https restore link is offered', () => {
+    for (const restore of ['javascript:alert(1)', 'http://localhost:4042/x', null]) expect(viewOf(row({ measured: [m({ restore })] })).doneItems[1].measured.restore).toBeNull();
+  });
   it('a row from an older server (no actions) keeps its old shape and adds nothing', () => {
     const old = { projects: [{ key: CK, title: 'Rows', state: 'moving', stateWords: 'Moving', done: { items: [{ text: 'PR merged', state: 'pass' }], met: 1, total: 1 } }] };
     const v = projectsView(old).active[0];
@@ -133,6 +159,14 @@ describe('the section', () => {
     for (let i = 0; i < 4; i++) await tick();
     expect(posts).toEqual([{ url: '/work/projects/check', body: { key: CK } }]);
     expect(s.querySelector('.project-check-status').textContent).toMatch(/within about 30 minutes/);
+  });
+  it('a measured item folds its evidence, with the owner\'s own link to take it back', async () => {
+    const at = new Date(T0).toISOString();
+    const s = await section(row({ lastVerdict: 'moving', measured: [{ id: 'feel', state: 'measuring', moved: true, condition: 'Two green runs', why: 'A test result', deadline: at, report: null, designatedAt: at, designatedBy: 'echo-chief', reviewedIn: 'telegram:777', noticeDelivered: true, restore: 'https://studio.example/restore?t=abc' }] }));
+    expect(s.querySelector('.project-measured').open).toBe(false);
+    const a = s.querySelector('.project-restore');
+    expect([a.textContent, a.getAttribute('href'), a.getAttribute('rel')]).toEqual(['This is my decision', 'https://studio.example/restore?t=abc', 'noopener noreferrer']);
+    expect(s.querySelector('.project-measured').textContent).not.toContain('telegram:777');
   });
   it('a refusal is said in the server\'s words', async () => {
     answer = { status: 409, data: { error: 'paused', detail: 'It is paused.' } };

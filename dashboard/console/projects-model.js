@@ -23,13 +23,31 @@ function cardView(c) {
 // ── Rows that say something (docs/specs/work-door-project-rows.md §3.1). Every word is the server's;
 // a row from an older server (no `actions`) shows none of this and keeps its old shape.
 
+/** What agents measure for one designated item (cos-measured-done-items §2.6): short lines, and its restore link. */
+function measuredView(m, checked) {
+  const day = (iso) => (typeof iso === 'string' ? shortDate(iso) : null);
+  return {
+    result: m.report ? `${m.report.met ? 'Met' : 'Not met yet'} (${day(m.report.at)}): ${String(m.report.evidence || '')}` : 'No report yet.',
+    lines: [
+      `What agents measure: ${String(m.condition || '')}`,
+      m.deadline ? `Next report by ${day(m.deadline)}` : null,
+      `Why agents have it: ${String(m.why || '')}`,
+      `Moved by ${String(m.designatedBy || 'the Chief of Staff')} on ${day(m.designatedAt)}. ${m.noticeDelivered ? 'You were sent a notice.' : 'Your notice is not delivered yet, so it still waits on you.'}`,
+    ].filter(Boolean),
+    reviewHref: conversationHref(m.reviewedIn),
+    restore: !checked && typeof m.restore === 'string' && /^https:\/\//.test(m.restore) ? m.restore : null,
+  };
+}
+
 /** A done item: the evidence result as before, plus the server's words for a judged item. */
 function doneItemView(i) {
   const state = i.state === 'pass' ? 'pass' : i.state === 'fail' ? 'fail' : 'unknown';
   const judged = i.kind === 'owner-judged' || i.kind === 'agent-may-certify';
   // A judged item the owner checked reads as done; one waiting for them is marked as waiting, never as failed.
-  const mark = judged ? (i.checkedByYou ? 'pass' : 'waiting') : state;
-  return { text: String(i.text), state, mark, words: i.stateWords ? String(i.stateWords) : null, judged, canMark: i.canMark === true, checked: !!i.checkedByYou };
+  const m = i.measured && typeof i.measured === 'object' ? i.measured : null;
+  const met = !!(m && m.moved && m.report && m.report.met);
+  const mark = judged ? (i.checkedByYou || met ? 'pass' : 'waiting') : state;
+  return { text: String(i.text), state, mark, words: i.stateWords ? String(i.stateWords) : null, judged, canMark: i.canMark === true, checked: !!i.checkedByYou, measured: m ? measuredView(m, !!i.checkedByYou) : null };
 }
 
 /** "today 14:05", "Nov 3 14:05": when a check ran or will run. */

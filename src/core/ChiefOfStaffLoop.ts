@@ -1,4 +1,6 @@
 import type { ChiefOfStaffDashboardUnion } from './ChiefOfStaffDashboardJournal.js';
+import { foldMeasuredProject, MEASURE_TEXT_MAX, PROJECT_SESSION_WRITER, REVIEW_WRITER, CHIEF_SESSION_WRITER, CHIEF_LOOP_WRITER, DEFAULT_FIRST_REPORT_MS, DEFAULT_EXPECTED_MS,
+  conditionHash, classificationOf, reviewMatches, receiptMatches, restoreToken, hlcId, remeasureStep, REMEASURE_TAKEOVER_WAIT_MS, type RemeasureSender, type RemeasureState, type ItemState, type MeasuredProject, type MeasureRecordEvent, type MoveVerifier, type NoticeReceipt } from './ChiefOfStaffMeasuredItems.js';
 import { projectProgressStatus, type VerifiedProgress, type ProjectProgressStatus, type ProjectProgressEvidence } from './ChiefOfStaffProjectProgress.js';
 import { CreationPlacementSnapshot, type CreationPlacementView } from './CreationPlacementSnapshot.js';
 /**
@@ -20,12 +22,12 @@ import { CreationPlacementSnapshot, type CreationPlacementView } from './Creatio
  */
 
 import { ownerNeedsAskKey, type OwnerNeedsAskIdentity, type OwnerNeedsWithdrawal } from './OwnerNeedsWithdrawal.js';
-import { resolveOwnerNeedsWaitIdentity, waitKindOf, currentWaitRef, waitEpisodeId, type WaitKind, type ProjectQuestionInput, type ProjectQuestionResult, type CurrentWait } from './ChiefOfStaffWaitCards.js';
+import { resolveOwnerNeedsWaitIdentity, waitKindOf, decideAsk, type WaitMeasured, currentWaitRef, waitEpisodeId, type WaitKind, type ProjectQuestionInput, type ProjectQuestionResult, type CurrentWait } from './ChiefOfStaffWaitCards.js';
 import crypto from 'node:crypto';
 import { readPriorities, type PriorityRecord } from './MomentumPriorityRegister.js';
 import {
   foldBindingState, foldProjectCheckState, projectCheckFolds, deriveLeaseExpiry, foldIntentState, latestPerKey,
-  buildOwnerNeedsCompletion, buildOwnerNeedsWithdrawal, findOwnerNeedsCompletion, findOwnerNeedsWithdrawal, ownerNeedsCompletionRecordKey, type OwnerNeedsCompletionReceipt, type CheckEventInput, buildCheckEvent, buildLastTick, buildLifecycleEvent, buildOwnerPauseEvent, buildOwnerItemCheckEvent, buildCheckRequestedEvent, doneItemCheckRef, hlcKey, compareHlc, ownerPauseEventForAsk, unknownLifecycleEvents, buildRenewal,
+  buildOwnerNeedsCompletion, buildOwnerNeedsWithdrawal, findOwnerNeedsCompletion, findOwnerNeedsWithdrawal, ownerNeedsCompletionRecordKey, type OwnerNeedsCompletionReceipt, type CheckEventInput, buildCheckEvent, buildLastTick, buildLifecycleEvent, buildOwnerPauseEvent, buildOwnerItemCheckEvent, buildMeasureEvent, buildCheckRequestedEvent, doneItemCheckRef, hlcKey, compareHlc, ownerPauseEventForAsk, unknownLifecycleEvents, buildRenewal,
   type BindingState, COS_RECORD_TYPES, type OwnerPauseRecord, OWNER_PAUSE_FIELD_MAX, OWNER_PAUSE_QUOTE_MAX, type ProjectCheckState, type CosVerdict, type UnionEntry, type IntentState, foldLastTicks, foldTreeState, foldTreeRecords, type TreeNode, type TreeRecord, buildTreePut, foldNoteState, buildNoteSent, trailingUnknownChecks, noteRecordKey, buildBindingPut,
   type CheckStateConfig, type CosWaitFacet, boundProgressEvidenceIds, buildLinkedProgressEvent, linkedProgressRecordKey, linkedProgressScope, type LinkedProgressScope, type LinkedProgressRecord, foldLinkedProgress, buildChainLinkEvent, chainLinkRecordKey, foldChainLinks, buildBackgroundLiveEvent, backgroundLiveRecordKey } from './ChiefOfStaffStore.js';
 import type { HlcTimestamp } from './HybridLogicalClock.js';
@@ -345,6 +347,8 @@ export interface ConfirmBlock {
   checksPassed: number;
   /** The judgment items the owner is asked to judge, quoted from the done definition. */
   judgment: string[];
+  /** cos-measured-done-items §2.5: items agents measured, each with the evidence reported for it (absent when none moved). */
+  measured?: Array<{ text: string; evidence: string }>;
   /** A link to the project that opens on a phone, or null when no public link exists yet. */
   url: string | null;
 }
@@ -392,6 +396,11 @@ function renderConfirmBlocks(blocks: NoteItem[], cap: number, statusUrl: string 
       lines.push(c.judgment.length === 1 ? 'Your call:' : 'Your calls:');
       for (const j of c.judgment.slice(0, JUDGMENT_SHOWN)) lines.push(`  "${cutAtWord(j, JUDGMENT_CHARS)}"`);
       if (c.judgment.length > JUDGMENT_SHOWN) lines.push(`  +${c.judgment.length - JUDGMENT_SHOWN} more on its page`);
+    }
+    if (c.measured?.length) {
+      lines.push('Measured by agents:');
+      for (const m of c.measured.slice(0, JUDGMENT_SHOWN)) lines.push(`  "${cutAtWord(m.text, JUDGMENT_CHARS)}": ${cutAtWord(m.evidence, JUDGMENT_CHARS)}`);
+      if (c.measured.length > JUDGMENT_SHOWN) lines.push(`  +${c.measured.length - JUDGMENT_SHOWN} more on its page`);
     }
     if (c.url) lines.push(`Details: ${c.url}`);
     return lines.join('\n');
@@ -512,6 +521,17 @@ export interface ChiefOfStaffLoopDeps {
   ownerResolvable?: () => boolean;
   /** §1.1: the CoS conversation's own key; the loop writes its root `tree` record once it exists. */
   rootConversationKey?: () => string | null;
+  /** cos-measured-done-items §2.3 check B: the messaging layer's receipt for one sent message id (status, the conversation
+   *  it went to, the text sent), or null when unknown. Absent ⇒ no notice is ever verified and nothing moves. */
+  /** The exact receipt for one sent message id, read from the durable message log (not a recent-message window);
+   *  `sinceIso` bounds the read to messages no older than the notice record. */
+  noticeReceipt?: (messageRef: string, sinceIso?: string) => NoticeReceipt | null;
+  /** The server secret the stable restore tokens are derived from (§2.3). Absent ⇒ no restore action, so nothing moves. */
+  /** cos-measured-done-items §2.5: asks the project's own session to measure an overdue item again. Absent ⇒ no request. */
+  remeasure?: RemeasureSender;
+  restoreSecret?: () => string | null;
+  /** The owner-facing link for one restore token (the console restore page). */
+  restoreLink?: (conversationKey: string, itemId: string, token: string) => string;
   /** Grade a judge decision later (decision-quality meter); best-effort. */
   gradeDecision?: (decisionRef: string, grade: 'right' | 'wrong', note: string) => void;
   /** The owner pause / resume ask (spec cos-owner-pause-record §3.2). Wired only on the machine that receives
@@ -551,7 +571,9 @@ export interface ProjectOverviewRow {
   nextCheckAt: string | null; breakerTripped: boolean; restartsWithoutProgress: number;
   /** The owner's checks on judged items, on the current binding only. */
   ownerChecks: Record<string, { at: string; who: string }>;
-  /** The binding version the row shows (hlcKey of the winning binding), signed by a phone item tap. */
+  /** cos-measured-done-items §2.6: designated items; absent when there are none. `restore` is the notice's own link. */
+  measured?: Array<{ id: string; state: ItemState; moved: boolean; condition: string; why: string; deadline: string | null; report: { met: boolean; evidence: string; at: string } | null; designatedAt: string; designatedBy: string; reviewedIn: string; noticeDelivered: boolean; restore: string | null }>;
+  /** What Finish signs: the binding version the row shows, plus a digest of the item states while an item is moved. */
   bindingRef: string | null;
   /** The newest check note that says something, with its check's time and recorded verdict. */
   lastReport: { at: string; note: string; verdict: string } | null;
@@ -609,6 +631,21 @@ export type AppTapResult = { ok: true; bs: BindingState } | { ok: false; reason:
 export const APP_MESSAGE_REF_PREFIX = 'instar-app:';
 export const APP_PAUSE_QUOTE = 'Paused in the Instar app.';
 export const APP_RESUME_QUOTE = 'Resumed in the Instar app.';
+
+/**
+ * cos-measured-done-items §§2.3–2.5: the measured view of one bound project. The verifier re-reads the receipt behind
+ * every delivered move notice; without one (or when the root is unknown) nothing has moved and the project takes the
+ * existing path.
+ */
+export function measuredView(p: BoundProject, opts: { root: string | null; verifier?: MoveVerifier; deterministicPass: boolean; now: number }): MeasuredProject {
+  const judged = p.doneDefinition.filter((i) => i.kind === 'judgment')
+    .map((i) => ({ id: i.id, text: i.text, checkRef: doneItemCheckRef(p.goal, i.id, i.text), ...((i as { personal?: boolean }).personal === true ? { personal: true } : {}) }));
+  return foldMeasuredProject({
+    events: p.binding.measureEvents ?? [], bindingHlc: p.binding.bindingHlc!, projectConversationKey: p.conversationKey,
+    rootConversationKey: opts.root ?? '', verifier: opts.root ? opts.verifier : undefined, judged,
+    ownerChecked: new Set(Object.keys(p.binding.ownerChecks ?? {})), deterministicPass: opts.deterministicPass, nowMs: opts.now,
+  });
+}
 
 /** The binding's done item, by id. */
 function itemOf(bs: BindingState, itemId: string): { id: string; kind: string; text: string } | null {
@@ -863,6 +900,11 @@ export class ChiefOfStaffLoop {
       if (!current.available || current.record?.status !== 'pending') return null;
       if (decision.kind === 'completion') {
         if (hlcKey(decision.bindingHlc) !== ask.bindingVersion) return null;
+        // cos-measured-done-items §2.5: this ask carries no picture of moved items, so it never closes over one; Finish
+        // and Confirm-done, which do, stay available.
+        this.memo = null;
+        const p = boundProjects(this.d.journal.loadUnion()).find((x) => x.conversationKey === ask.project);
+        if (p && this.measuredFor(p, true, this.d.now()).active) return null;
         return { key: ownerNeedsCompletionRecordKey(ask), build: buildOwnerNeedsCompletion(ask, decision.bindingHlc, leaseEpoch, decision.check) };
       }
       const { record } = decision;
@@ -1013,7 +1055,7 @@ export class ChiefOfStaffLoop {
     const st = foldProjectCheckState(union, conversationKey, this.stateCfg(cfg, p, conversationKey), new Date(this.d.now()), p.binding);
     if (st.lastVerdict !== 'waiting-on-user' || st.parked || st.breakerTripped) return null;
     const ref = currentWaitRef(union, conversationKey);
-    return ref ? { ref, kind: waitKindOf(p.doneDefinition ?? [], st.lastDoneItems) } : null;
+    return ref ? { ref, kind: waitKindOf(p.doneDefinition ?? [], st.lastDoneItems, this.waitMeasured(p)) } : null;
   }
 
   /** A fresh read of the union (no memo): the question action decides on the current records. */
@@ -1112,7 +1154,7 @@ export class ChiefOfStaffLoop {
       const st = foldProjectCheckState(union, p.conversationKey, this.stateCfg(cfg, p, p.conversationKey, pacing(p.conversationKey)), now, p.binding, shared);
       return { conversationKey: p.conversationKey, goal: p.goal, title: this.label(p), lastVerdict: st.lastVerdict, lastCheckAt: st.lastCheckAt, nextCheckAt: st.nextCheckAt, restartsWithoutProgress: st.restartsWithoutProgress, parked: st.parked, breakerTripped: st.breakerTripped, nextActionAllowedAt: st.nextActionAllowedAt, pausedBy: p.binding.pausedBy ?? null, ...this.verifiedProgress(p, union, now.getTime()),
         // The current wait's kind, from this record (needs-you-owner-source-adapters §6): what Needs-you may hide is read here, never from a card that may lag.
-        ...(st.lastVerdict === 'waiting-on-user' ? { waitKind: waitKindOf(p.doneDefinition ?? [], st.lastDoneItems) } : {}),
+        ...(st.lastVerdict === 'waiting-on-user' ? { waitKind: waitKindOf(p.doneDefinition ?? [], st.lastDoneItems, this.waitMeasured(p)) } : {}),
         // The current wait episode (§6 "One row per card"): the record that started it, the same ref the wait card mirrors.
         ...(st.lastVerdict === 'waiting-on-user' ? (() => { const ref = this.safe(() => currentWaitRef(union, p.conversationKey), null); return ref ? { waitEpisode: waitEpisodeId(ref) } : {}; })() : {}) };
     });
@@ -1154,7 +1196,7 @@ export class ChiefOfStaffLoop {
         conversationKey: p.conversationKey, title: this.label(p), goal: p.goal, lastVerdict: st.lastVerdict, lastCheckAt: st.lastCheckAt, parked: st.parked, doneDefinition: done, doneItems: st.lastDoneItems,
         pausedBy: ownerPause(p.binding as unknown as Record<string, unknown>) ?? ownerPause(p.binding.binding), lastNote: notes.get(p.conversationKey)?.note ?? null,
         nextCheckAt: st.nextCheckAt, breakerTripped: st.breakerTripped, restartsWithoutProgress: st.restartsWithoutProgress,
-        ownerChecks: { ...(p.binding.ownerChecks ?? {}) }, bindingRef: p.binding.bindingHlc ? hlcKey(p.binding.bindingHlc) : null,
+        ownerChecks: { ...(p.binding.ownerChecks ?? {}) }, bindingRef: this.closeRef(p), ...this.measuredRow(p),
         // A queued "Ask for an update" newer (by HLC) than the last check (work-door-project-rows §3.1.4).
         checkRequested: p.binding.lastCheckRequestHlc !== null && (!st.lastCheckHlc || compareHlc(p.binding.lastCheckRequestHlc, st.lastCheckHlc) > 0),
         lastReport: notes.get(p.conversationKey) ?? null,
@@ -1162,6 +1204,19 @@ export class ChiefOfStaffLoop {
         lastWaitFacet: st.lastWaitFacet,
       };
     });
+  }
+
+  /** §2.6: the designated items as the Projects page shows them, delivered notice or not. Nothing when none is designated. */
+  private measuredRow(p: BoundProject): Pick<ProjectOverviewRow, 'measured'> {
+    if (!(p.binding.measureEvents ?? []).length) return {};
+    const items = this.measuredFor(p, true, this.d.now()).items.filter((i) => i.designation);
+    if (!items.length) return {};
+    return { measured: items.map((i) => ({
+      id: i.itemId, state: i.state, moved: i.moved, condition: i.designation!.condition, why: i.designation!.why, deadline: i.deadline,
+      report: i.report ? { met: i.report.itemState === 'met', evidence: i.report.evidence, at: i.report.at } : null,
+      designatedAt: i.designation!.at, designatedBy: i.designation!.session, reviewedIn: i.designation!.reviewerConversation, noticeDelivered: i.designation!.noticeDelivered,
+      restore: this.restoreAction(p.conversationKey, i.itemId, i.designation!.id),
+    })) };
   }
 
   /** §5: one project with its cited evidence ids and intent history (owner-only route). */
@@ -1174,7 +1229,433 @@ export class ChiefOfStaffLoop {
     const st = foldProjectCheckState(union, conversationKey, this.stateCfg(cfg, p, conversationKey), new Date(this.d.now()), p.binding);
     const checks = union.filter((e) => e.data.recordType === 'check-event' && e.data.conversationKey === conversationKey).map((e) => ({ at: e.data.at, verdict: e.data.verdict, evidenceIds: e.data.evidenceIds, progressSeen: e.data.progressSeen, note: e.data.note })).sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 50);
     const intents = [...foldIntentState(union).values()].filter((s) => s.conversationKey === conversationKey).map((s) => ({ intentKey: s.intentKey, action: s.action, state: s.state, runId: s.runId, open: s.open }));
-    return { conversationKey, goal: p.goal, doneDefinition: p.doneDefinition, linked: p.linked, checkCadenceHours: p.checkCadenceHours, state: st, pausedBy: p.binding.pausedBy ?? null, checks, intents };
+    return { conversationKey, goal: p.goal, doneDefinition: p.doneDefinition, linked: p.linked, checkCadenceHours: p.checkCadenceHours, state: st, pausedBy: p.binding.pausedBy ?? null, checks, intents,
+      measured: this.measuredFor(p, p.doneDefinition.filter((i) => i.kind === 'deterministic').every((i) => st.lastDoneItems?.[i.id] === 'pass'), this.d.now()) };
+  }
+
+  /** The Chief of Staff root conversation key, or null when unknown. */
+  rootKey(): string | null { return this.safe(() => this.d.rootConversationKey?.() ?? null, null); }
+
+  /** cos-measured-done-items: the measured view, with the loop's receipt verifier and the root conversation. */
+  measuredFor(p: BoundProject, deterministicPass: boolean, now: number): MeasuredProject {
+    const root = this.safe(() => this.d.rootConversationKey?.() ?? null, null);
+    return measuredView(p, { root, verifier: { noticeReceipt: (n: Record<string, unknown>, id: string) => this.safe(() => this.verifyNotice(p, root, n, id), false) }, deterministicPass, now });
+  }
+
+  /** The restore action a notice for this designation must carry, or null without a secret or link (§2.3). */
+  restoreAction(conversationKey: string, itemId: string, assignmentId: string): string | null {
+    const secret = this.safe(() => this.d.restoreSecret?.() ?? null, null);
+    if (!secret || !this.d.restoreLink) return null;
+    return this.safe(() => this.d.restoreLink!(conversationKey, itemId, restoreToken(secret, conversationKey, assignmentId)), null);
+  }
+
+  /** Check B, re-run on every fold: the receipt behind a `delivered: true` notice, and its restore action works. */
+  private verifyNotice(p: BoundProject, root: string | null, notice: Record<string, unknown>, assignmentId: string): boolean {
+    if (!root || !this.d.noticeReceipt || typeof notice.messageRef !== 'string' || typeof notice.itemId !== 'string') return false;
+    const item = p.doneDefinition.find((i) => i.id === notice.itemId);
+    const desig = (p.binding.measureEvents ?? []).find((ev) => ev.data.event === 'item-measured' && hlcId(ev.hlc) === assignmentId);
+    const action = this.restoreAction(p.conversationKey, String(notice.itemId), assignmentId);
+    if (!item || !desig || !action) return false;
+    if (!this.restoreCheck(p.conversationKey, String(notice.itemId), action.split('/').pop()!.split('=').pop()!, assignmentId)) return false;
+    // Bound to the exact restore action: a changed link or secret makes a new key, so the receipt is read again and
+    // must carry the new action, which the delivered text does not; the item then shows to the owner (no re-send).
+    const cacheKey = JSON.stringify([p.conversationKey, assignmentId, notice.messageRef, root, action]);
+    // A matched receipt never stops being true (Telegram does not un-accept a message), so a match is remembered for
+    // this process; a restart or a new lease holder reads the log again.
+    if (this.receiptOk.has(cacheKey)) return true;
+    // The search anchor is the earliest of the designation and the ORIGINAL send record (never the confirmation
+    // record's own time), so a confirmation written late still finds the row after a restart.
+    const sentAts = (p.binding.measureEvents ?? []).filter((ev) => ev.data.event === 'move-notice' && ev.data.assignmentId === assignmentId && ev.data.messageRef === notice.messageRef)
+      .map((ev) => Date.parse(String(ev.data.at ?? ''))).filter((t) => Number.isFinite(t));
+    // The designation is recorded before its notice is sent, so its time is a safe lower bound too.
+    const dAt = Date.parse(String(desig.data.at ?? ''));
+    if (Number.isFinite(dAt)) sentAts.push(dAt);
+    const at = sentAts.length ? new Date(Math.min(...sentAts) - 10 * 60_000).toISOString() : undefined;
+    const ok = receiptMatches(this.d.noticeReceipt(notice.messageRef, at), { messageRef: notice.messageRef, root, itemText: item.text, why: String(desig.data.why ?? ''), restoreAction: action });
+    if (ok) this.receiptOk.add(cacheKey);
+    return ok;
+  }
+
+  /** The restore route's check-only form (§2.3 check B): the token is this designation's stable one. */
+  restoreCheck(conversationKey: string, itemId: string, token: string, assignmentId: string): boolean {
+    const secret = this.safe(() => this.d.restoreSecret?.() ?? null, null);
+    if (!secret || !token) return false;
+    const want = restoreToken(secret, conversationKey, assignmentId);
+    return want.length === token.length && crypto.timingSafeEqual(Buffer.from(want), Buffer.from(token)) && !!itemId;
+  }
+
+  /** The check-only restore form: the token is the stable one for some designation of this item (§2.3). */
+  restoreCheckFor(conversationKey: string, itemId: string, token: string): boolean {
+    let union: UnionEntry[] = [];
+    try { union = this.d.journal.loadUnion(); } catch { return false; } // @silent-fallback-ok — unreadable ⇒ the check fails (no restore written)
+    const p = boundProjects(union).find((x) => x.conversationKey === conversationKey);
+    if (!p) return false;
+    return (p.binding.measureEvents ?? []).some((ev) => ev.data.event === 'item-measured' && ev.data.itemId === itemId && this.restoreCheck(conversationKey, itemId, token, hlcId(ev.hlc)));
+  }
+
+  private receiptOk = new Set<string>();
+  private measureLocks = new Map<string, Promise<unknown>>();
+  /** One designation at a time per project conversation, so the review-spend check and the append are one step (§2.3). */
+  private withMeasureLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.measureLocks.get(key) ?? Promise.resolve();
+    const run = prev.then(fn, fn);
+    this.measureLocks.set(key, run.catch(() => undefined));
+    return run;
+  }
+
+  private async writeMeasure(ck: string, event: MeasureRecordEvent, bindingHlc: HlcTimestamp, fields: Record<string, unknown>): Promise<string | null> {
+    const requestId = crypto.randomUUID();
+    const r = this.d.journal.emit(`lifecycle:${ck}:${this.d.now()}`, buildMeasureEvent(ck, event, bindingHlc, { ...fields, requestId }));
+    if (!(await this.durable(r))) return null;
+    this.memo = null;
+    let union: UnionEntry[] = [];
+    try { union = this.d.journal.loadUnion(); } catch { return null; } // @silent-fallback-ok — written but key unreadable: the caller re-reads
+    const e = union.find((x) => x.data.event === event && x.data.requestId === requestId);
+    const h = e?.data.hlc as HlcTimestamp | undefined;
+    return h && typeof h === 'object' ? hlcId(h) : null;
+  }
+
+  /** The project and one of its judged items, or a named refusal. */
+  private measureTarget(ck: string, itemId: string, anyMachine = false): { ok: true; p: BoundProject; item: { id: string; text: string; kind: string }; checkRef: string } | { ok: false; status: number; error: string } {
+    if (anyMachine ? !this.safe(() => this.d.enabled(), false) : !this.checksHere()) return { ok: false, status: 409, error: 'not the holder' };
+    this.memo = null;
+    let union: UnionEntry[];
+    try { union = this.d.journal.loadUnion(); } catch { return { ok: false, status: 503, error: 'could-not-check' }; } // @silent-fallback-ok — named refusal; nothing is written
+    const p = boundProjects(union).find((x) => x.conversationKey === ck);
+    if (!p || !p.binding.bindingHlc) return { ok: false, status: 404, error: 'no-project' };
+    if (p.binding.closed) return { ok: false, status: 409, error: 'done' };
+    const item = p.doneDefinition.find((i) => i.id === itemId);
+    if (!item) return { ok: false, status: 404, error: 'no-item' };
+    if (p.doneDefinition.filter((i) => i.id === itemId).length > 1) return { ok: false, status: 409, error: 'duplicate-item-id' };
+    return { ok: true, p, item, checkRef: doneItemCheckRef(p.goal, item.id, item.text) };
+  }
+
+  /** The item's newest owner restore key, or 'none' (§2.3). */
+  private restoreKeyOf(p: BoundProject, itemId: string, checkRef: string): string {
+    let k = 'none';
+    for (const ev of [...(p.binding.measureEvents ?? [])].sort((a, b) => compareHlc(a.hlc, b.hlc))) {
+      if (ev.data.event === 'item-owner-decision' && ev.data.by === 'owner-tap' && ev.data.itemId === itemId && ev.data.checkRef === checkRef) k = hlcId(ev.hlc);
+    }
+    return k;
+  }
+
+  /**
+   * §2.1 "record the review": a session in a conversation other than the root and the project's (the route stamps
+   * `reviewerConversation` from the token's place binding) records agree or dissent on one proposed designation.
+   */
+  async measureReview(input: { conversationKey: string; itemId: string; checkRef?: unknown; verdict: unknown; condition: unknown; restoreKey: unknown; note?: unknown; reviewerConversation: string; session: string }): Promise<{ ok: true; reviewKey: string } | { ok: false; status: number; error: string }> {
+    if (input.verdict !== 'agree' && input.verdict !== 'dissent') return { ok: false, status: 400, error: 'verdict must be agree or dissent' };
+    if (typeof input.condition !== 'string' || !input.condition.trim() || input.condition.length > MEASURE_TEXT_MAX) return { ok: false, status: 400, error: 'condition is required' };
+    if (typeof input.restoreKey !== 'string' || !input.restoreKey) return { ok: false, status: 400, error: 'restoreKey is required' };
+    const root = this.safe(() => this.d.rootConversationKey?.() ?? null, null);
+    if (!root) return { ok: false, status: 503, error: 'no-root' };
+    if (input.reviewerConversation === root || input.reviewerConversation === input.conversationKey) return { ok: false, status: 403, error: 'review-not-distinct' };
+    const t = this.measureTarget(input.conversationKey, input.itemId);
+    if (!t.ok) return t;
+    if (t.item.kind !== 'judgment') return { ok: false, status: 409, error: 'not-a-judged-item' };
+    if (input.verdict === 'agree' && input.checkRef !== t.checkRef) return { ok: false, status: 409, error: 'item-changed' };
+    const key = await this.writeMeasure(input.conversationKey, 'measure-review', t.p.binding.bindingHlc!, {
+      by: REVIEW_WRITER, at: new Date(this.d.now()).toISOString(), itemId: t.item.id, checkRef: t.checkRef, conditionHash: conditionHash(input.condition),
+      restoreKey: input.restoreKey, verdict: input.verdict, reviewerConversation: input.reviewerConversation, session: input.session,
+      ...(typeof input.note === 'string' && input.note.trim() ? { note: input.note.slice(0, MEASURE_TEXT_MAX) } : {}),
+    });
+    return key ? { ok: true, reviewKey: key } : { ok: false, status: 503, error: 'write-failed' };
+  }
+
+  /**
+   * §2.1 protective classification: a session in a conversation other than the root and the project's records one item
+   * as technical, personal or ambiguous, with a reason. Personal or ambiguous blocks the item for good on its checkRef.
+   */
+  async classifyItem(input: { conversationKey: string; itemId: string; checkRef?: unknown; classification: unknown; reason: unknown; reviewerConversation: string; session: string }): Promise<{ ok: true; key: string } | { ok: false; status: number; error: string }> {
+    if (input.classification !== 'technical' && input.classification !== 'personal' && input.classification !== 'ambiguous') return { ok: false, status: 400, error: 'classification must be technical, personal or ambiguous' };
+    if (typeof input.reason !== 'string' || !input.reason.trim() || input.reason.length > MEASURE_TEXT_MAX) return { ok: false, status: 400, error: 'reason is required' };
+    const root = this.safe(() => this.d.rootConversationKey?.() ?? null, null);
+    if (!root) return { ok: false, status: 503, error: 'no-root' };
+    if (input.reviewerConversation === root || input.reviewerConversation === input.conversationKey) return { ok: false, status: 403, error: 'review-not-distinct' };
+    // The classification, the review and the designation of a project are written on the lease holder only, one at a
+    // time, so no designation is accepted while a block for the same project is being written.
+    return this.withMeasureLock(input.conversationKey, async () => {
+    const t = this.measureTarget(input.conversationKey, input.itemId);
+    if (!t.ok) return t;
+    if (t.item.kind !== 'judgment') return { ok: false as const, status: 409, error: 'not-a-judged-item' };
+    // A personal or ambiguous classification only protects, so it is accepted for the current item whatever the
+    // reviewer read; a technical one must name the checkRef the reviewer read, so an edit in between is never cleared.
+    if (input.classification === 'technical' && input.checkRef !== t.checkRef) return { ok: false as const, status: 409, error: 'item-changed' };
+    const key = await this.writeMeasure(input.conversationKey, 'item-classification', t.p.binding.bindingHlc!, {
+      by: REVIEW_WRITER, at: new Date(this.d.now()).toISOString(), itemId: t.item.id, checkRef: t.checkRef, classification: input.classification,
+      reason: (input.reason as string).trim(), reviewerConversation: input.reviewerConversation, session: input.session,
+    });
+    return key ? { ok: true as const, key } : { ok: false as const, status: 503, error: 'write-failed' };
+    });
+  }
+
+  /**
+   * §2.1 "designate": the Chief's session (the route has checked its binding names the root) moves one judged item to
+   * agents, citing one agreeing review (check A), the restore key it saw, a condition and dates. The item leaves the
+   * owner's view only after the notice for this designation is delivered and verified (check B).
+   */
+  async designate(input: { conversationKey: string; itemId: string; condition: unknown; why: unknown; firstReportBy?: unknown; expectedBy?: unknown; reviewKey: unknown; restoreKey: unknown; session: string }): Promise<{ ok: true; assignmentId: string; retry: boolean } | { ok: false; status: number; error: string }> {
+    const condition = typeof input.condition === 'string' ? input.condition.trim() : '';
+    const why = typeof input.why === 'string' ? input.why.trim() : '';
+    if (!condition || condition.length > MEASURE_TEXT_MAX || !why || why.length > MEASURE_TEXT_MAX) return { ok: false, status: 400, error: 'condition and why are required' };
+    if (typeof input.reviewKey !== 'string' || !input.reviewKey) return { ok: false, status: 400, error: 'review-not-found' };
+    if (typeof input.restoreKey !== 'string' || !input.restoreKey) return { ok: false, status: 400, error: 'restoreKey is required' };
+    for (const d of [input.firstReportBy, input.expectedBy]) if (d !== undefined && (typeof d !== 'string' || !Number.isFinite(Date.parse(d)))) return { ok: false, status: 400, error: 'dates must be ISO' };
+    return this.withMeasureLock(input.conversationKey, async () => {
+      const t = this.measureTarget(input.conversationKey, input.itemId);
+      if (!t.ok) return t;
+      const { p, item, checkRef } = t;
+      if (item.kind !== 'judgment') return { ok: false as const, status: 409, error: 'not-a-judged-item' };
+      // §2.1: a personal decision is never moved; the owner's marks are deterministic and win over any review.
+      const def = p.doneDefinition.find((i) => i.id === item.id) as Record<string, unknown> | undefined;
+      if (def?.personal === true || (p.binding.binding as Record<string, unknown> | undefined)?.personal === true) return { ok: false as const, status: 409, error: 'personal-judgment' };
+      const root = this.safe(() => this.d.rootConversationKey?.() ?? null, null);
+      if (!root) return { ok: false as const, status: 503, error: 'no-root' };
+      const evs = [...(p.binding.measureEvents ?? [])].sort((a, b) => compareHlc(a.hlc, b.hlc));
+      // Protection by default (Chief ac12a2ef): a personal or ambiguous record blocks for good on this checkRef; with no
+      // technical record the item is unclassified and stays the owner's.
+      const cls = classificationOf(evs.filter((ev) => ev.data.itemId === item.id && ev.data.checkRef === checkRef).map((ev) => ev.data), { rootConversationKey: root, projectConversationKey: p.conversationKey, bindingHlc: p.binding.bindingHlc! });
+      if (cls === 'blocked') return { ok: false as const, status: 409, error: 'personal-judgment' };
+      if (cls !== 'technical') return { ok: false as const, status: 409, error: 'not-classified-technical' };
+      const designations = evs.filter((ev) => ev.data.event === 'item-measured');
+      const spent = designations.find((ev) => ev.data.reviewKey === input.reviewKey);
+      // Retry identity: the whole normalized payload, with omitted dates resolved against the stored designation's time.
+      if (spent) {
+        const d = spent.data; const base = Date.parse(String(d.at ?? ''));
+        const first = input.firstReportBy ?? new Date(base + DEFAULT_FIRST_REPORT_MS).toISOString();
+        const expected = input.expectedBy ?? new Date(base + DEFAULT_EXPECTED_MS).toISOString();
+        const same = d.itemId === item.id && d.checkRef === checkRef && d.condition === condition && d.why === why && d.firstReportBy === first
+          && d.expectedBy === expected && d.restoreKey === input.restoreKey && d.session === input.session;
+        return same ? { ok: true as const, assignmentId: hlcId(spent.hlc), retry: true } : { ok: false as const, status: 409, error: 'review-spent' };
+      }
+      if (input.restoreKey !== this.restoreKeyOf(p, item.id, checkRef)) return { ok: false as const, status: 409, error: 'review-mismatch' };
+      const review = evs.find((ev) => ev.data.event === 'measure-review' && hlcId(ev.hlc) === input.reviewKey && compareHlc((ev.data.bindingHlc as HlcTimestamp), p.binding.bindingHlc!) === 0);
+      if (!review) return { ok: false as const, status: 409, error: 'review-not-found' };
+      const draft = { itemId: item.id, checkRef, condition, restoreKey: input.restoreKey };
+      if (!reviewMatches(review.data, draft, { rootConversationKey: root, projectConversationKey: p.conversationKey })) return { ok: false as const, status: 409, error: 'review-mismatch' };
+      const now = this.d.now();
+      const firstReportBy = (input.firstReportBy as string | undefined) ?? new Date(now + DEFAULT_FIRST_REPORT_MS).toISOString();
+      const expectedBy = (input.expectedBy as string | undefined) ?? new Date(now + DEFAULT_EXPECTED_MS).toISOString();
+      if (Date.parse(firstReportBy) > Date.parse(expectedBy)) return { ok: false as const, status: 400, error: 'firstReportBy is after expectedBy' };
+      const id = await this.writeMeasure(p.conversationKey, 'item-measured', p.binding.bindingHlc!, {
+        by: CHIEF_SESSION_WRITER, at: new Date(now).toISOString(), itemId: item.id, checkRef, condition, why, firstReportBy, expectedBy,
+        reviewKey: input.reviewKey, restoreKey: input.restoreKey, session: input.session,
+      });
+      if (!id) return { ok: false as const, status: 503, error: 'write-failed' };
+      this.dirty.add(p.conversationKey);
+      return { ok: true as const, assignmentId: id, retry: false };
+    });
+  }
+
+  /** §2.1 "send the move notice": the Chief session sent one line to the owner; the loop records its message id, and
+   *  `delivered: true` follows only from a verified receipt (check B), never from this call. */
+  async recordMoveNotice(input: { conversationKey: string; itemId: string; assignmentId: unknown; messageRef: unknown }): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+    if (typeof input.assignmentId !== 'string' || typeof input.messageRef !== 'string' || !input.messageRef) return { ok: false, status: 400, error: 'assignmentId and messageRef are required' };
+    const t = this.measureTarget(input.conversationKey, input.itemId);
+    if (!t.ok) return t;
+    const view = this.measuredFor(t.p, true, this.d.now()).items.find((i) => i.itemId === t.item.id);
+    if (!view?.designation || view.designation.id !== input.assignmentId) return { ok: false, status: 409, error: 'stale-designation' };
+    const id = await this.writeMeasure(t.p.conversationKey, 'move-notice', t.p.binding.bindingHlc!, {
+      by: CHIEF_LOOP_WRITER, at: new Date(this.d.now()).toISOString(), itemId: t.item.id, checkRef: t.checkRef, assignmentId: input.assignmentId, messageRef: input.messageRef, delivered: false,
+    });
+    if (!id) return { ok: false, status: 503, error: 'write-failed' };
+    this.dirty.add(t.p.conversationKey);
+    return { ok: true };
+  }
+
+  /** Each tick: a recorded notice whose receipt now verifies gets its `delivered: true` record (check B). */
+  async confirmNotices(p: BoundProject): Promise<boolean> {
+    let confirmed = false;
+    const root = this.safe(() => this.d.rootConversationKey?.() ?? null, null);
+    const evs = p.binding.measureEvents ?? [];
+    for (const n of evs.filter((ev) => ev.data.event === 'move-notice' && ev.data.delivered === false)) {
+      const aid = String(n.data.assignmentId ?? '');
+      if (evs.some((ev) => ev.data.event === 'move-notice' && ev.data.delivered === true && ev.data.assignmentId === aid && ev.data.messageRef === n.data.messageRef)) continue;
+      if (!this.safe(() => this.verifyNotice(p, root, n.data, aid), false)) continue;
+      if (!(await this.writeMeasure(p.conversationKey, 'move-notice', p.binding.bindingHlc!, { ...n.data, delivered: true, at: new Date(this.d.now()).toISOString() }))) continue;
+      this.dirty.add(p.conversationKey); // the item has just left the owner's list: check the project now, not at its next daily check
+      confirmed = true;
+    }
+    return confirmed;
+  }
+
+  /** The lease epoch this process last saw, and since when (§2.5 takeover wait). */
+  private remeasureEpoch: { epoch: number; since: number } | null = null;
+  /** The current epoch while this machine may send a remeasure request, else null. A new holder waits first, so the previous holder's attempts can replicate. */
+  private remeasureFence(): number | null {
+    if (!this.checksHere()) return null;
+    if (!this.d.leaseEpoch) return 0; // one machine: there is no takeover
+    const epoch = this.safe(() => this.d.leaseEpoch!(), -1);
+    if (!Number.isSafeInteger(epoch) || epoch < 0) return null;
+    if (this.remeasureEpoch?.epoch !== epoch) this.remeasureEpoch = { epoch, since: this.d.now() };
+    return this.d.now() - this.remeasureEpoch.since >= REMEASURE_TAKEOVER_WAIT_MS ? epoch : null;
+  }
+
+  /**
+   * §2.5: an overdue item goes back to the project's own session, at most `REMEASURE_MAX_ATTEMPTS` recorded times for one
+   * deadline. Everything that can change during a wait (lease, epoch, attempts, the item itself) is read again in the same
+   * synchronous step that writes the attempt, and the lease once more before the send. An attempt whose lease was lost
+   * in between stays spent and is not sent.
+   */
+  async requestRemeasures(p0: BoundProject): Promise<void> {
+    const ask = this.d.remeasure;
+    if (!ask || !p0.binding.measureEvents?.length || p0.binding.pausedBy || p0.binding.closed) return;
+    const epoch = this.remeasureFence();
+    if (epoch === null) return;
+    for (const { requestKey } of this.measuredFor(p0, true, this.d.now()).requestsDue) {
+      let state: RemeasureState;
+      try { state = await ask.state(p0.conversationKey, requestKey); } catch { continue; } // @silent-fallback-ok: an unreadable message state sends nothing; the next tick reads it again
+      // No await from here until the attempt is written.
+      if (this.remeasureFence() !== epoch) return;
+      this.memo = null;
+      let union: UnionEntry[];
+      try { union = this.d.journal.loadUnion(); } catch { return; } // @silent-fallback-ok: attempts unreadable, so nothing is sent
+      const p = boundProjects(union).find((x) => x.conversationKey === p0.conversationKey);
+      if (!p || p.binding.pausedBy || p.binding.closed) return;
+      const view = this.measuredFor(p, true, this.d.now());
+      const r = view.requestsDue.find((x) => x.requestKey === requestKey);
+      if (!r) continue;
+      const item = view.items.find((i) => i.itemId === r.itemId)!;
+      const record = (delivered: boolean) => this.writeMeasure(p.conversationKey, 'measure-requested', p.binding.bindingHlc!, { by: CHIEF_LOOP_WRITER, itemId: r.itemId, requestKey, at: new Date(this.d.now()).toISOString(), delivered });
+      const attempts = (p.binding.measureEvents ?? []).filter((ev) => ev.data.event === 'measure-requested' && ev.data.requestKey === requestKey && ev.data.delivered === false).map((ev) => Date.parse(String(ev.data.at)));
+      const step = remeasureStep(state, attempts, this.d.now());
+      if (step === 'delivered') { await record(true); continue; }
+      if (step !== 'send' || !(await record(false))) continue;
+      if (this.remeasureFence() !== epoch) return;
+      const body = `Please measure this done item again. Its last report was due ${r.deadline}.\n\nItem: ${item.text}\nCondition: ${r.condition}\n\nReport met or not met, with evidence, to POST /chief-of-staff/projects/${encodeURIComponent(p.conversationKey)}/items/${encodeURIComponent(r.itemId)}/agent-report (assignmentId ${r.assignmentId}, generation ${view.reopenKey}; a not-met report also needs nextCheckBy). This is agent work: do not ask the owner for it.`;
+      let sent = false;
+      try { sent = await ask.send(p.conversationKey, requestKey, `Measure again: ${cutAtWord(item.text, 80)}`, body); } catch (e) { /* @silent-fallback-ok: not delivered; a later attempt within the cap sends it again */ this.d.log?.(`[chief-of-staff] remeasure request for ${p.conversationKey} failed: ${(e as Error)?.message}`); }
+      if (sent) await record(true);
+    }
+  }
+
+  /**
+   * §2.5 "the freshness check": a short digest of every item state, only while an item is moved. It rides on what the
+   * owner taps (the binding version Finish signs, the Confirm button's id), so a tap on an older picture is refused.
+   */
+  private closeSig(m: MeasuredProject): string | null { return m.active ? m.fingerprint.slice(0, 12) : null; }
+  private closeRef(p: BoundProject): string | null {
+    if (!p.binding.bindingHlc) return null;
+    const sig = this.closeSig(this.measuredFor(p, true, this.d.now()));
+    return `${hlcKey(p.binding.bindingHlc)}${sig ? `--${sig}` : ''}`;
+  }
+  /** §2.5: the item states a waiting card, its kind and the note are worded from; null while nothing has moved. */
+  private waitMeasured(p: BoundProject): WaitMeasured | null {
+    const m = this.measuredFor(p, true, this.d.now());
+    if (!m.active) return null;
+    const ids = (...states: string[]) => m.items.filter((i) => states.includes(i.state)).map((i) => i.itemId);
+    return { decide: ids('owner-decision'), measuring: ids('measuring', 'overdue'), met: Object.fromEntries(m.items.filter((i) => i.state === 'evidence-met').map((i) => [i.itemId, i.report?.evidence ?? ''])) };
+  }
+
+  /** Why a close must be refused from the current item states, or null. `shown` is the digest the tap carried, if any. */
+  private measuredCloseRefusal(p: BoundProject, shown: string | null): 'item-changed' | 'not-all-checked' | null {
+    const m = this.measuredFor(p, true, this.d.now());
+    const sig = this.closeSig(m);
+    if (!sig) return shown ? 'item-changed' : null;
+    if (!shown || !sig.startsWith(shown)) return 'item-changed';
+    if (m.items.some((i) => i.state === 'measuring' || i.state === 'overdue')) return 'item-changed';
+    return m.items.some((i) => i.state === 'owner-decision') ? 'not-all-checked' : null;
+  }
+
+  /** §2.1 "restore": the owner's one tap (from the Projects page, or the notice's action with a valid token). A restore
+   *  voids every older designation of the item, in any arrival order. */
+  async restoreItem(input: { conversationKey: string; itemId: string; token?: string }): Promise<{ ok: true; checked: boolean } | { ok: false; status: number; error: string }> {
+    // Any machine may record the owner's restore: it only returns an item to the owner, wins in every arrival order and
+    // replicates to the holder, so a link opened on a machine that no longer serves is never lost.
+    const t = this.measureTarget(input.conversationKey, input.itemId, true);
+    if (!t.ok) return t;
+    if (input.token !== undefined) {
+      const ids = (t.p.binding.measureEvents ?? []).filter((ev) => ev.data.event === 'item-measured' && ev.data.itemId === t.item.id).map((ev) => hlcId(ev.hlc));
+      if (!ids.some((id) => this.restoreCheck(t.p.conversationKey, t.item.id, input.token!, id))) return { ok: false, status: 403, error: 'bad-restore-token' };
+    }
+    // A second tap with no designation since the last restore changes nothing, so it writes nothing.
+    if (!this.restored(t.p, t.item.id, t.checkRef)) {
+      const id = await this.writeMeasure(t.p.conversationKey, 'item-owner-decision', t.p.binding.bindingHlc!, { by: 'owner-tap', at: new Date(this.d.now()).toISOString(), itemId: t.item.id, checkRef: t.checkRef });
+      if (!id) return { ok: false, status: 503, error: 'write-failed' };
+    }
+    // §2.6: the project is recomputed before the tap returns. Where it cannot be (another machine holds the lease, or a
+    // check is already running) the restore stands and a check is requested; `dirty` covers a check that failed.
+    const r = await this.checkNow(t.p.conversationKey, 'owner-tap', { now: true });
+    const checked = r.ok && !r.queued;
+    if (checked) this.syncWaitCards(); else this.dirty.add(t.p.conversationKey);
+    return { ok: true, checked };
+  }
+
+  /** The item's newest designation is older than its newest owner restore (nothing is moved for it now). */
+  private restored(p: BoundProject, itemId: string, checkRef: string): boolean {
+    let last: string | null = null;
+    for (const ev of [...(p.binding.measureEvents ?? [])].sort((a, b) => compareHlc(a.hlc, b.hlc))) {
+      if (ev.data.itemId !== itemId) continue;
+      if (ev.data.event === 'item-measured') last = 'item-measured';
+      if (ev.data.event === 'item-owner-decision' && ev.data.by === 'owner-tap' && ev.data.checkRef === checkRef) last = 'restored';
+    }
+    return last === 'restored';
+  }
+
+  /** The Work Board cards, brought in line with the verdicts just written (the tick does the same at its own end). */
+  private syncWaitCards(): void {
+    if (!this.d.waitCards || !this.checksHere()) return;
+    try {
+      this.memo = null;
+      const union = this.d.journal.loadUnion();
+      const now = new Date(this.d.now()); const cfg = this.d.config();
+      const projects = boundProjects(union); const shared = projectCheckFolds(union);
+      const states = new Map(projects.map((p) => [p.conversationKey, foldProjectCheckState(union, p.conversationKey, this.stateCfg(cfg, p, p.conversationKey), now, p.binding, shared)] as const));
+      this.d.waitCards.sync({ union, projects: projects.map((p) => ({ conversationKey: p.conversationKey, title: this.label(p), goal: p.goal, doneDefinition: p.doneDefinition, measured: this.waitMeasured(p) })), states });
+    } catch (e) { /* @silent-fallback-ok: the next tick syncs the cards again */ this.d.log?.(`[chief-of-staff] card sync after a restore failed: ${(e as Error)?.message}`); }
+  }
+
+  /**
+   * What the notice's restore page shows (§2.3): null unless the token is a stable one for this item. `current` means the
+   * link belongs to the item's newest designation and no restore came after it: only then may opening the page restore
+   * by itself, so an old tab or an old notice never undoes a later designation without a tap.
+   */
+  restoreView(conversationKey: string, itemId: string, token: string): { itemText: string; projectTitle: string; state: 'current' | 'restored' | 'superseded' } | null {
+    if (!this.restoreCheckFor(conversationKey, itemId, token)) return null;
+    const t = this.measureTarget(conversationKey, itemId, true);
+    if (!t.ok) return null;
+    const newest = (t.p.binding.measureEvents ?? []).filter((ev) => ev.data.event === 'item-measured' && ev.data.itemId === itemId).sort((a, b) => compareHlc(a.hlc, b.hlc)).at(-1);
+    const state = this.restored(t.p, itemId, t.checkRef) ? 'restored' as const : newest && this.restoreCheck(conversationKey, itemId, token, hlcId(newest.hlc)) ? 'current' as const : 'superseded' as const;
+    return { itemText: t.item.text, projectTitle: this.label(t.p), state };
+  }
+
+  /**
+   * cos-measured-done-items §2.2–2.3: the project's OWN session (the route has checked its binding) reports on one item
+   * the Chief moved (designated, reviewed, notice delivered and verified): `not-met` with `nextCheckBy`, or `met`, both
+   * with evidence. It must name the current assignment and generation; anything else is refused and never written.
+   * It never certifies an item, edits the done list or closes the project. Written on the lease holder only.
+   */
+  async agentItemReport(input: { conversationKey: string; itemId: string; state: unknown; evidence: unknown; assignmentId: unknown; generation: unknown; nextCheckBy: unknown; session: string }): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+    if (!this.checksHere()) return { ok: false, status: 409, error: 'not the holder' };
+    if (input.state !== 'not-met' && input.state !== 'met') return { ok: false, status: 400, error: 'state must be not-met or met' };
+    const evidence = typeof input.evidence === 'string' ? input.evidence.trim() : '';
+    if (!evidence || evidence.length > MEASURE_TEXT_MAX) return { ok: false, status: 400, error: `evidence is required (1-${MEASURE_TEXT_MAX} characters)` };
+    if (typeof input.assignmentId !== 'string' || !input.assignmentId || typeof input.generation !== 'string' || !input.generation) return { ok: false, status: 400, error: 'assignmentId and generation are required' };
+    const nextCheckBy = typeof input.nextCheckBy === 'string' && Number.isFinite(Date.parse(input.nextCheckBy)) ? input.nextCheckBy : null;
+    if (input.state === 'not-met' && !nextCheckBy) return { ok: false, status: 400, error: 'nextCheckBy is required on not-met' };
+    this.memo = null;
+    let union: UnionEntry[];
+    try { union = this.d.journal.loadUnion(); } catch { return { ok: false, status: 503, error: 'could-not-check' }; } // @silent-fallback-ok — named refusal; nothing is written
+    const p = boundProjects(union).find((x) => x.conversationKey === input.conversationKey);
+    if (!p || !p.binding.bindingHlc) return { ok: false, status: 404, error: 'no-project' };
+    if (p.binding.closed) return { ok: false, status: 409, error: 'done' };
+    const item = p.doneDefinition.find((i) => i.id === input.itemId);
+    if (!item) return { ok: false, status: 404, error: 'no-item' };
+    // One snapshot for every check below. Only an item that has actually moved (§2.3) can be reported on: deterministic,
+    // personal, undesignated, still waiting for its notice, or on a project with a stripped record are all refused.
+    const snap = this.measuredFor(p, true, this.d.now());
+    const view = snap.items.find((i) => i.itemId === item.id);
+    if (snap.stripped || !view || !view.moved || !view.designation) return { ok: false, status: 409, error: 'item-not-technical' };
+    const reopenKey = snap.reopenKey;
+    if (input.assignmentId !== view.designation.id || input.generation !== reopenKey) return { ok: false, status: 409, error: 'stale-report' };
+    const at = new Date(this.d.now()).toISOString();
+    const checkRef = doneItemCheckRef(p.goal, item.id, item.text);
+    const fields = { by: PROJECT_SESSION_WRITER, at, itemId: item.id, checkRef, itemState: input.state, assignmentId: input.assignmentId, generation: input.generation, evidence, session: input.session, ...(input.state === 'not-met' ? { nextCheckBy } : {}) };
+    const r = this.d.journal.emit(`lifecycle:${input.conversationKey}:${this.d.now()}`, buildMeasureEvent(input.conversationKey, 'agent-item-report', p.binding.bindingHlc, fields));
+    if (!(await this.durable(r))) return { ok: false, status: 503, error: 'write-failed' };
+    this.memo = null;
+    this.dirty.add(input.conversationKey);
+    return { ok: true };
   }
 
   /** §4: the derived operator lease (shared with the protocol's `operatorLeaseLive`). */
@@ -1239,9 +1720,16 @@ export class ChiefOfStaffLoop {
       const lease = this.lease(now, union);
       this.health.lease = { live: lease.live, expiresAt: lease.expiresAt, renewedAt: lease.renewedAt };
       this.memo = { at: now, union };
-      const projects = boundProjects(union);
+      let projects = boundProjects(union);
       this.health.projects = projects.length;
       this.refreshProjectProgress(now);
+      // cos-measured-done-items §2.3 check B: a recorded move notice whose receipt now verifies gets its delivered record.
+      if (this.checksHere()) {
+        let confirmed = false;
+        for (const p of projects) { if (await this.confirmNotices(p)) confirmed = true; await this.requestRemeasures(p); }
+        // The rest of this tick must see what was just confirmed. An unreadable re-read keeps the older picture, and `dirty` rechecks.
+        if (confirmed) try { union = this.d.journal.loadUnion(); projects = boundProjects(union); this.memo = { at: now, union }; } catch (e) { /* @silent-fallback-ok: the older picture keeps the item with the owner; logged, and the next tick reads again */ this.d.log?.(`[chief-of-staff] re-read after a confirmed notice failed: ${(e as Error)?.message}`); }
+      }
       // §1.1: the CoS conversation is the root of the tree; write its node once the conversation exists.
       const rootKey = this.safe(() => this.d.rootConversationKey?.() ?? null, null);
       if (rootKey && !foldTreeState(union).has(rootKey)) this.d.journal.emit(rootKey, buildTreePut(rootKey, null, 'chief-of-staff'));
@@ -1277,7 +1765,7 @@ export class ChiefOfStaffLoop {
       // Wait cards (work-board-cards-appear §1): mirror this tick's recorded waits onto the board. Not on the grace
       // tick after a holder change, so the previous holder's card records have a tick to arrive. Never fails the tick.
       if (this.d.waitCards && !graceTick) {
-        try { this.d.waitCards.sync({ union: noteUnion, projects: projects.map((p) => ({ conversationKey: p.conversationKey, title: this.label(p), goal: p.goal, doneDefinition: p.doneDefinition })), states: noteStates }); }
+        try { this.d.waitCards.sync({ union: noteUnion, projects: projects.map((p) => ({ conversationKey: p.conversationKey, title: this.label(p), goal: p.goal, doneDefinition: p.doneDefinition, measured: this.waitMeasured(p) })), states: noteStates }); }
         catch (e) { /* @silent-fallback-ok: logged; the cards are re-synced next tick */ this.d.log?.(`[chief-of-staff] wait cards failed: ${(e as Error)?.message}`); }
       }
       const lastTick = this.d.journal.emit(`last-tick:${this.d.machineId}`, buildLastTick(this.d.machineId, new Date(now).toISOString()));
@@ -1319,9 +1807,15 @@ export class ChiefOfStaffLoop {
       this.bumpUnknown(p, cfg, `evidence could not be gathered (${(e as Error)?.message ?? 'error'})`);
       return { restarted: false };
     }
-    const hash = evidenceHash(bundle);
+    // cos-agent-item-report §3: the project session's current "not met yet" reports on judged items. Any change in
+    // them changes the evidence hash, so a lapse or a `met` is judged afresh instead of carried forward.
     const { progress, highWater } = detectProgress(bundle, prev, cfg.progressLinesThreshold, prev?.lastDoneItems ?? null);
     const deterministic = p.doneDefinition.filter((i) => i.kind === 'deterministic');
+    // cos-measured-done-items §2.5: item states from current records. Any measured record folds its fingerprint into the
+    // evidence hash, so no verdict is carried forward across an item change; with none, the hash is today's, byte for byte.
+    const measured = this.measuredFor(p, deterministic.every((i) => bundle.doneItems[i.id] === 'pass'), now);
+    const hash = (p.binding.measureEvents ?? []).length
+      ? crypto.createHash('sha256').update(`${evidenceHash(bundle)}|measured:${measured.fingerprint}`).digest('hex') : evidenceHash(bundle);
     const allDeterministicPass = deterministic.length > 0 && deterministic.every((i) => bundle.doneItems[i.id] === 'pass');
     const judgmentItems = p.doneDefinition.filter((i) => i.kind === 'judgment');
     // §2.5: skip the judge when nothing changed, or when the checklist is fully passing.
@@ -1356,11 +1850,22 @@ export class ChiefOfStaffLoop {
     // A project with only judgment items that the judge reads as claiming done goes to the owner's Confirm-done too
     // (work-door-project-rows §3.5: the conversational equivalent of the phone's Finish for such projects).
     const judgmentOnlyClaim = verdict === 'claims-done' && deterministic.length === 0 && judgmentItems.length > 0;
-    const doneCandidate = verdict === 'done-verified' || (verdict === 'claims-done' && allDeterministicPass) || judgmentOnlyClaim;
+    let doneCandidate = verdict === 'done-verified' || (verdict === 'claims-done' && allDeterministicPass) || judgmentOnlyClaim;
     // Every judgment item pends on the owner until a delegated judge exists (spec: declare-done defaults to NOT done);
     // `certify: agent-may-certify` is accepted by the schema but is not yet honoured here. The owner's per-item checks
     // (work-door-project-rows §3.3) never close a project by themselves: only the owner's Finish / Confirm-done does.
-    const pendingJudgment = doneCandidate ? judgmentItems : [];
+    // cos-measured-done-items §2.5, from CURRENT item states (only when an item has actually moved, with a delivered,
+    // verified notice; otherwise the existing path, byte for byte). `met` never closes: complete-by-measurement is
+    // `moving` with no ask, card, note or closure, and only the owner's Finish closes it.
+    let pendingJudgment = doneCandidate ? judgmentItems : [];
+    if (measured.active && (doneCandidate || measured.rule === 'complete')) {
+      if (measured.rule === 'measuring') { verdict = 'moving'; floored = { verdict: 'moving', reason: 'agents are measuring done items', floored: 'agents-measuring' }; doneCandidate = false; pendingJudgment = []; }
+      else if (measured.rule === 'complete') { verdict = 'moving'; floored = { verdict: 'moving', reason: 'complete by measurement', floored: 'complete-by-measurement' }; doneCandidate = false; pendingJudgment = []; }
+      else if (measured.rule === 'decision') {
+        const own = new Set(measured.items.filter((i) => i.state === 'owner-decision').map((i) => i.itemId));
+        pendingJudgment = judgmentItems.filter((i) => own.has(i.id));
+      }
+    }
     if (doneCandidate) { if (pendingJudgment.length === 0) { if (leaseLive) verdict = 'done-verified'; } else verdict = 'waiting-on-user'; }
     if (verdict === 'unknown') this.bumpUnknown(p, cfg, floored.reason); else this.unknownStreak.set(p.conversationKey, 0);
     // §2.4 step 2(c): the check that justifies an action is on disk BEFORE the claim, so the owner's
@@ -1387,9 +1892,9 @@ export class ChiefOfStaffLoop {
         } else {
           this.pendingNote.push({ kind: 'needs-you', text: `${this.label(p)} looks finished (every check passes) but I'm paused; check in here and I'll close it.` });
         }
-      } else {
-        this.pendingNote.push(this.confirmItem(p, deterministic.length));
-      }
+      } else if (!measured.active || measured.rule === 'confirm') {
+        this.pendingNote.push(this.confirmItem(p, deterministic.length, measured));
+      } // §2.5 rule 1: an item is still the owner's to decide, so nothing is offered to confirm; derivedNeeds names it.
     } else if (verdict === 'claims-done') {
       const n = (this.refuted.get(p.conversationKey) ?? 0) + 1; this.refuted.set(p.conversationKey, n);
       const missing = deterministic.filter((i) => bundle.doneItems[i.id] !== 'pass').map((i) => i.text).join('; ');
@@ -1546,9 +2051,15 @@ export class ChiefOfStaffLoop {
       else if (st.lastVerdict === 'waiting-on-user') {
         const det = p.doneDefinition.filter((i) => i.kind === 'deterministic');
         const allPass = det.length === 0 || (st.lastDoneItems !== null && det.every((i) => st.lastDoneItems![i.id] === 'pass'));
-        const canConfirm = allPass && p.doneDefinition.some((i) => i.kind === 'judgment');
-        if (canConfirm) out.push(this.confirmItem(p, det.length));
-        else { const url = this.projectUrl(p.conversationKey); out.push({ kind: 'needs-you', text: `${this.label(p)} is waiting on you.${url ? ` ${url}` : ''}` }); }
+        // With a moved item, Confirm-done is offered only once every item is checked or measured as met (§2.5 rule 3).
+        const m = this.measuredFor(p, allPass, this.d.now());
+        const canConfirm = allPass && p.doneDefinition.some((i) => i.kind === 'judgment') && (!m.active || m.rule === 'confirm');
+        if (canConfirm) out.push(this.confirmItem(p, det.length, m));
+        else {
+          const url = this.projectUrl(p.conversationKey); const decide = this.waitMeasured(p)?.decide ?? [];
+          const own = p.doneDefinition.filter((i) => decide.includes(i.id)).map((i) => ({ text: String(i.text ?? '') }));
+          out.push({ kind: 'needs-you', text: `${own.length ? `${this.label(p)} needs your decision. ${decideAsk(own)}` : `${this.label(p)} is waiting on you.`}${url ? ` ${url}` : ''}` });
+        }
       }
       else if (!leaseLive && (st.lastVerdict === 'stalled' || st.lastVerdict === 'drifting')) out.push({ kind: 'needs-you', text: `${this.label(p)} is ${st.lastVerdict} but I'm paused; check in here and I'll restart it.` });
       const unknowns = trailingUnknownChecks(union, p.conversationKey);
@@ -1577,7 +2088,8 @@ export class ChiefOfStaffLoop {
     // collapse on the shared cos:confirm-done id; every other transient line (refuted twice, an immediate that waited,
     // a project parked THIS tick) survives — nothing is ever dropped as a class.
     const seen = new Set<string>(); const items: NoteItem[] = [];
-    for (const i of [...derived, ...transient]) { const k = i.action?.id ?? i.text; if (seen.has(k) || seen.has(i.text)) continue; seen.add(k); seen.add(i.text); items.push(i); }
+    const late = this.pastExpectedLines(union, projects, now);
+    for (const i of [...derived, ...transient, ...late]) { const k = i.action?.id.replace(/~[0-9a-f]{6}$/, '') ?? i.text; if (seen.has(k) || seen.has(i.text)) continue; seen.add(k); seen.add(i.text); items.push(i); }
     if (items.length) items.push(...pausedLines);
     const expiresIn = lease.expiresAt ? Date.parse(lease.expiresAt) - now : null;
     const statusUrl = this.safe(() => this.d.statusUrl(), null);
@@ -1592,6 +2104,19 @@ export class ChiefOfStaffLoop {
     let sent = false;
     try { await this.d.sendNote(text, actions); sent = true; } catch (e) { /* @silent-fallback-ok: the transient items are re-queued for the next cadence (the derived ones recompute) and the failure is logged */ this.pendingNote.unshift(...transient); this.d.log?.(`[chief-of-staff] note send failed: ${(e as Error)?.message}`); }
     if (sent) this.recordNote('note', items.map((i) => i.text), now);
+  }
+
+  /** §2.4: one line, once, for an item agents are still measuring past its expected date. "Once" is read from the note
+   *  records (the hash of a line already sent), so a restart or another machine never repeats it. */
+  private pastExpectedLines(union: UnionEntry[], projects: BoundProject[], now: number): NoteItem[] {
+    const out: NoteItem[] = [];
+    for (const p of projects) {
+      if (!(p.binding?.measureEvents ?? []).length || p.binding.pausedBy) continue;
+      for (const x of this.measuredFor(p, true, now).pastExpected) out.push({ kind: 'result', text: `Agents are still measuring "${cutAtWord(x.text, 140)}" on ${this.label(p)}, since ${x.since.slice(0, 10)}.` });
+    }
+    if (!out.length) return out;
+    const sent = new Set(union.filter((e) => e.data.recordType === 'note' && Array.isArray(e.data.itemKeys)).flatMap((e) => e.data.itemKeys as string[]));
+    return out.filter((i) => !sent.has(crypto.createHash('sha256').update(i.text).digest('hex').slice(0, 16)));
   }
 
   /** Process-local backstop for the one case a sent note's record was refused (rate cap, dark gate): no re-send every tick. */
@@ -1722,9 +2247,9 @@ export class ChiefOfStaffLoop {
     this.memo = null; // the tap's writes must be visible to the next read
     const pm = /^cos:(p|r):([a-f0-9]{16})$/.exec(actionId);
     if (pm && by === 'owner-tap') return this.ownerPauseTap(pm[1] as 'p' | 'r', pm[2], tap);
-    const m = /^cos:(unpark|confirm-done):(.+)$/.exec(actionId);
+    const m = /^cos:(unpark|confirm-done):(.+?)(?:~([0-9a-f]{6}))?$/.exec(actionId);
     if (!m || by !== 'owner-tap') return 'ignored';
-    const [, kind, conversationKey] = m;
+    const [, kind, conversationKey, shown] = m;
     const union = this.d.journal.loadUnion();
     const bs = foldBindingState(union).get(conversationKey);
     if (!bs?.bindingHlc) return 'ignored';
@@ -1733,7 +2258,14 @@ export class ChiefOfStaffLoop {
     // confirm-done (§1.3/§6): the owner confirms the JUDGMENT items; the deterministic items are re-checked
     // at tap time and must all pass, the lease must be live, and the verified close is recorded as a
     // `done-verified` check-event (owner-confirmed) before the lifecycle close — never a close on a stale checklist.
-    const r = await this.confirmDoneCore(conversationKey, union, bs, at, null);
+    const r = await this.confirmDoneCore(conversationKey, union, bs, at, (fresh) => {
+      const p = boundProjects(fresh).find((x) => x.conversationKey === conversationKey);
+      return p ? this.measuredCloseRefusal(p, shown ?? null) : null;
+    });
+    if (r === 'item-changed' || r === 'not-all-checked') {
+      this.pendingNote.push({ kind: 'result', text: `${this.label(boundProjects(union).find((x) => x.conversationKey === conversationKey)!)}: not closed. ${r === 'item-changed' ? 'What agents measured has changed since that button was sent.' : 'An item still needs your own check.'}` });
+      return 'ignored';
+    }
     if (typeof r === 'object') { this.pendingNote.push({ kind: 'result', text: `${r.title}: not closed — these checks still fail: ${r.failing.join('; ')}.` }); return 'ignored'; }
     return r === 'ok' ? 'ok' : 'ignored';
   }
@@ -1753,6 +2285,14 @@ export class ChiefOfStaffLoop {
     const deterministic = project.doneDefinition.filter((i) => i.kind === 'deterministic');
     const failing = deterministic.filter((i) => bundle.doneItems[i.id] !== 'pass');
     if (failing.length) return { title: this.label(project), failing: failing.map((i) => i.text) };
+    // Refused before anything is written, so a refused tap leaves no owner-confirmed check behind (§2.5).
+    if (recheck) {
+      this.memo = null;
+      let now: UnionEntry[];
+      try { now = this.d.journal.loadUnion(); } catch { /* @silent-fallback-ok: nothing is written without re-reading the state; the caller is told */ return 'union-unreadable'; }
+      const refusal = recheck(now);
+      if (refusal) return refusal;
+    }
     const verified = this.recordCheck(project, 'done-verified', 'owner-confirmed', evidenceHash(bundle), bundle.items.filter((i) => !i.unknown).map((i) => i.id).slice(0, 64), false, prev.netDiffHighWater, this.d.now(), bundle.doneItems);
     if (verified === undefined) return 'not-recorded'; // the verified close must be on record BEFORE the project closes
     if (this.d.journal.awaitDurable) { try { await this.d.journal.awaitDurable(verified); } catch { /* @silent-fallback-ok: the verified check is not durable ⇒ nothing closes; the caller is told */ return 'not-recorded'; } }
@@ -1798,7 +2338,7 @@ export class ChiefOfStaffLoop {
    * lease and grace-tick rules. Otherwise a replicated `check-requested` record the holder's next eligible tick
    * honours. Never refused for timing; it approves nothing.
    */
-  async checkNow(conversationKey: string, by: 'owner-tap' | 'chief-of-staff'): Promise<CheckNowResult> {
+  async checkNow(conversationKey: string, by: 'owner-tap' | 'chief-of-staff', opts: { now?: boolean } = {}): Promise<CheckNowResult> {
     if (!this.safe(() => this.d.enabled(), false)) return { ok: false, reason: 'chief-of-staff-off' };
     this.memo = null;
     let union: UnionEntry[];
@@ -1813,7 +2353,8 @@ export class ChiefOfStaffLoop {
     const cfg = this.d.config();
     const now = this.d.now();
     const prev = foldProjectCheckState(union, conversationKey, this.stateCfg(cfg, p, conversationKey), new Date(now), p.binding);
-    const eligibleAt = prev.lastCheckAt ? Date.parse(prev.lastCheckAt) + this.requestGapMs() : now;
+    // `now`: an owner's restore is recomputed at once, not at the next eligible tick.
+    const eligibleAt = prev.lastCheckAt && !opts.now ? Date.parse(prev.lastCheckAt) + this.requestGapMs() : now;
     const runHere = !this.ticking && this.safe(() => this.d.holdsLease(), false) && now >= eligibleAt;
     if (!runHere) {
       // A request already waiting (newer than the last check) is enough: one check answers every request older than it.
@@ -1936,12 +2477,18 @@ export class ChiefOfStaffLoop {
     const bs = foldBindingState(union).get(conversationKey);
     if (!bs?.bindingHlc || !bs.confirmed || !bs.binding) return { ok: false, reason: 'no-project' };
     if (bs.closed) return { ok: false, reason: 'done' };
-    if (hlcKey(bs.bindingHlc) !== bindingRef) return { ok: false, reason: 'project-changed' };
+    const [binding, shown] = bindingRef.split('--');
+    if (hlcKey(bs.bindingHlc) !== binding) return { ok: false, reason: 'project-changed' };
+    const p = boundProjects(union).find((x) => x.conversationKey === conversationKey);
+    const m = p ? this.measuredFor(p, true, this.d.now()) : null;
+    if (p && this.measuredCloseRefusal(p, shown ?? null) === 'item-changed') return { ok: false, reason: 'item-changed' };
+    // Items agents measured as met are covered by the tap; every other judged item still needs the owner's own check.
+    const met = new Set(m?.active ? m.items.filter((i) => i.state === 'evidence-met').map((i) => i.itemId) : []);
     const list = Array.isArray(bs.binding.doneDefinition) ? bs.binding.doneDefinition as Array<Record<string, unknown>> : [];
     // An item whose id is shared cannot be checked on its own; the binding-scoped Finish confirms it, as Confirm-done does.
     const ids = new Map<string, number>();
     for (const d of list) if (d) ids.set(String(d.id), (ids.get(String(d.id)) ?? 0) + 1);
-    const missing = list.filter((d) => d && d.kind === 'judgment' && (d.certify ?? 'owner-confirms') === 'owner-confirms' && ids.get(String(d.id)) === 1 && !bs.ownerChecks[String(d.id)]);
+    const missing = list.filter((d) => d && d.kind === 'judgment' && (d.certify ?? 'owner-confirms') === 'owner-confirms' && ids.get(String(d.id)) === 1 && !bs.ownerChecks[String(d.id)] && !met.has(String(d.id)));
     if (missing.length) return { ok: false, reason: 'not-all-checked' };
     return { ok: true, bs };
   }
@@ -1968,14 +2515,16 @@ export class ChiefOfStaffLoop {
   }
 
   /** One "looks finished, needs your OK" item: the project's name, what passed, the judgment item(s) quoted, its link, and a button that names it. */
-  private confirmItem(p: BoundProject, checksPassed: number): NoteItem {
+  private confirmItem(p: BoundProject, checksPassed: number, m: MeasuredProject): NoteItem {
     const title = this.label(p);
     const checked = p.binding?.ownerChecks ?? {};
-    const judgment = p.doneDefinition.filter((i) => i.kind === 'judgment' && !checked[i.id]).map((i) => String(i.text ?? '').trim()).filter(Boolean);
+    const met = m.active ? m.items.filter((i) => i.state === 'evidence-met') : [];
+    const sig = this.closeSig(m);
+    const judgment = p.doneDefinition.filter((i) => i.kind === 'judgment' && !checked[i.id] && !met.some((x) => x.itemId === i.id)).map((i) => String(i.text ?? '').trim()).filter(Boolean);
     return {
       kind: 'needs-you', text: checksPassed > 0 ? `${title}: every automatic check passes; needs your OK.` : `${title}: says it is done; it has no automatic checks, so it needs your OK.`,
-      action: { label: confirmButtonLabel(title), id: `cos:confirm-done:${p.conversationKey}` },
-      confirm: { title, checksPassed, judgment, url: this.projectUrl(p.conversationKey) },
+      action: { label: confirmButtonLabel(title), id: `cos:confirm-done:${p.conversationKey}${sig ? `~${sig.slice(0, 6)}` : ''}` },
+      confirm: { title, checksPassed, judgment, ...(met.length ? { measured: met.map((i) => ({ text: i.text, evidence: i.report?.evidence ?? '' })) } : {}), url: this.projectUrl(p.conversationKey) },
     };
   }
 

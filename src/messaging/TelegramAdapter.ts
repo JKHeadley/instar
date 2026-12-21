@@ -4910,6 +4910,7 @@ export class TelegramAdapter implements MessagingAdapter {
   searchLog(opts: {
     query?: string;
     topicId?: number;
+    messageId?: number;
     since?: Date;
     limit?: number;
   } = {}): LogEntry[] {
@@ -4928,6 +4929,8 @@ export class TelegramAdapter implements MessagingAdapter {
   searchLogWithCoverage(opts: {
     query?: string;
     topicId?: number;
+    /** Exact Telegram message id (cos-measured-done-items check B): only that row matches. */
+    messageId?: number;
     since?: Date;
     limit?: number;
   } = {}): { entries: LogEntry[]; complete: boolean; searchedBytes: number; totalBytes: number } {
@@ -4976,6 +4979,7 @@ export class TelegramAdapter implements MessagingAdapter {
             // `since` is checked before the topic so any older line ends the read, even for a quiet topic.
             if (sinceMs && new Date(entry.timestamp).getTime() < sinceMs) { reachedOlder = true; continue; }
             if (opts.topicId !== undefined && entry.topicId !== opts.topicId) continue;
+            if (opts.messageId !== undefined && entry.messageId !== opts.messageId) continue;
             if (queryLower && !entry.text.toLowerCase().includes(queryLower)) continue;
             matches.unshift(entry); // Maintain chronological order
           } catch { /* @silent-fallback-ok: a malformed log line is skipped, as before */ }
