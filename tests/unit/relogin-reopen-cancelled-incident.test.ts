@@ -154,6 +154,21 @@ describe('a repair cancelled because its incident closed is re-admitted when tha
     s.close();
   });
 
+  it('uses the last state change even when an audit note follows the cancellation', () => {
+    const s = store();
+    const ep = s.suggest(input);
+    const approved = s.approve(ep.id, { inputDigest: ep.inputDigest });
+    s.transition(ep.id, { expectedVersion: approved.version, to: 'cancelled', eventClass: 'source-incident-closed',
+      failureClass: 'cancelled-by-operator' });
+    // Simulate a late audit row from another writer.
+    const db = new Database(s.dbPath);
+    db.prepare(`INSERT INTO repair_events(episodeId,at,fromState,toState,eventClass,attempt,reason)
+      VALUES(?,?,'cancelled','cancelled','screen-state-at-failure',1,'browser-screen-locked')`).run(ep.id, new Date().toISOString());
+    db.close();
+    expect(s.suggest(input)).toMatchObject({ id: ep.id, state: 'suggested' });
+    s.close();
+  });
+
   it('keeps an operator-cancelled row cancelled when the inputs are unchanged', () => {
     const s = store();
     const ep = s.suggest(input);

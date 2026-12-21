@@ -136,7 +136,7 @@
     },
     {
       "path": "src/templates/scripts/browser/chrome-js.sh",
-      "sha256": "ab24f08d352b983068fb8869b9ffa45eb3db0109461e3a12041739dc8bc2fb06",
+      "sha256": "ae33d3b16d8924963fd70eea4505d8191022155e09ded9672e4f95593fd9654f",
       "reason": "account-action-safety: transport of TypeScript-owned src/data/accountPageSafetyScript.ts review signals. A flagged current page gets an advisory before caller code; the context-rich session agent may continue unchanged using a current fingerprint and nonsecret reasoning. Shell owns no recovery-policy veto."
     },
     {
