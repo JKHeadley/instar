@@ -4000,7 +4000,7 @@ export interface InstarConfig {
     judgeDailyCents?: number;
     excludedAuthors?: string[];
   };
-  /** Machine self-maintenance (docs/specs/machine-self-maintenance.md). Watch-only: `enabled` is dev-gated, omit it to follow the gate. */
+  /** Machine self-maintenance (docs/specs/machine-self-maintenance.md). A missing `enabled` is on for every agent; only `false` is off. The owner-facing parts stay on the development agent (machine-self-maintenance-fleet.eli16.md). */
   machineMaintenance?: {
     enabled?: boolean;
     cadenceDays?: number;

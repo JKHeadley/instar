@@ -23,6 +23,7 @@ import { makeDevice } from '../helpers/mobileDevice.js';
 import { MachineIdentityManager } from '../../src/core/MachineIdentity.js';
 import { allowTestIdentities } from '../helpers/allow-test-identities.js';
 import { DrainRehearsal, setActiveDrainRehearsal } from '../../src/monitoring/machineMaintenance/DrainRehearsal.js';
+import { machineCareControlsWritable } from '../../src/monitoring/machineMaintenance/fleetScope.js';
 import { HostMaintenanceStore } from '../../src/monitoring/machineMaintenance/HostMaintenanceStore.js';
 import { DEFAULT_MACHINE_MAINTENANCE } from '../../src/monitoring/machineMaintenance/planner.js';
 
@@ -123,6 +124,21 @@ describe('machine care from the owner\'s phone — production wiring', () => {
     const other = await post('/mobile/machine-care/m_other/unskip', {});
     expect(other.status).toBe(409);
     expect(other.body.error).toBe('other-machine');
+
+    // Fleet rung: on an agent that only watches (not a development agent), the phone cannot change
+    // the controls every agent on this login shares; the write is refused centrally and nothing changes.
+    const before = JSON.stringify(store.readControls());
+    setActiveDrainRehearsal(new DrainRehearsal({
+      agentName: 'machine-care-e2e', version: '1', stateDir, logPath: path.join(stateDir, 'logs', 'machine-drain.jsonl'),
+      store, controls: () => store.readControls(), enabled: () => true, settings: () => DEFAULT_MACHINE_MAINTENANCE,
+      controlsWritable: machineCareControlsWritable({ enabled: () => true, developmentAgent: undefined }),
+      readSignals: async () => { throw new Error('no read'); }, census: async () => { throw new Error('no read'); },
+      resumeQueue: () => null, coResidentAgents: () => [], holdsLease: () => null, ownUser: 'me',
+    }));
+    const fleetSkip = await post(`/mobile/machine-care/${SELF}/unskip`, {});
+    expect(fleetSkip.status).toBe(409);
+    expect(fleetSkip.body.error).toBe('controls-not-here');
+    expect(JSON.stringify(store.readControls())).toBe(before);
     expect((await bearer(request(app).post(`/mobile/machine-care/${SELF}/unskip`)).send({})).status).toBe(403);
     expect((await bearer(request(app).get('/mobile/machine-care'))).status).toBe(403);
     expect(store.readControls()!.history.map((h) => h.action)).toEqual(['skip', 'window']);

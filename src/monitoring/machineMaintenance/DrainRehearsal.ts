@@ -72,6 +72,12 @@ export interface DrainRehearsalDeps {
    * Absent where not wired, which plans from the config alone.
    */
   controls?: () => PlannerControls | null;
+  /**
+   * Whether Skip, Unskip and Change window may write the shared host controls from this agent,
+   * read on every write. Absent means yes (as before). The fleet rung passes a check that is
+   * true only on a development agent with the feature on (fleetScope.ts).
+   */
+  controlsWritable?: () => boolean;
   ownUser: string;
   platform?: NodeJS.Platform;
   now?: () => number;
@@ -534,6 +540,9 @@ export class DrainRehearsal {
   }
 
   private change(by: string, action: OperatorControlAction, fn: (c: OperatorControls) => OperatorControls): ControlResult {
+    if (this.deps.controlsWritable && !this.deps.controlsWritable()) {
+      return { ok: false, error: 'controls-not-here', detail: 'machine care controls are changed from a development agent on this machine; this agent only watches' };
+    }
     const next = this.deps.store.changeControls(by, action, fn);
     if (!next) return { ok: false, error: 'host-store-busy', detail: 'another agent on this machine holds the maintenance lock; try again' };
     this.deps.log?.(`control ${action} by ${by}`);
