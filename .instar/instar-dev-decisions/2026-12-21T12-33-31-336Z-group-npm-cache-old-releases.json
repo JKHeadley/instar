@@ -1,0 +1,116 @@
+{
+  "ts": "2026-12-21T12:33:31.336Z",
+  "slug": "group-npm-cache-old-releases",
+  "headCommit": "0d02d230d7cccdb82774fc4f7bfb8072e7f8c373",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 172,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/UpdateChecker.ts",
+      "src/core/npmCacheOldReleases.ts",
+      "src/monitoring/diskSteward/pruneCategories.ts"
+    ],
+    "addedLines": 169,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "a3f391e268cf34435e703c26ddce78c0d3f49b0cb5be457cd36c5bf797322844",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A small, additive correction: one new source file, one call in the updater and one shared recogniser of a running npm install. It stores nothing, touches only re-downloadable files, cannot fail an update, and a revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-21T12-33-06-011Z-group-npm-cache-old-releases-5ce03cf2.json",
+      "hash": "a7f5cfee451a034efd5beab021e8c14a07e52dcf",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-npm-cache-old-releases.md",
+      "hash": "9867fc2c7b45b78a2ed36ef5fbde3791509a35ca",
+      "stagedHash": "9867fc2c7b45b78a2ed36ef5fbde3791509a35ca"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 315
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 556
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 205
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 143
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 98
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 792
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 207
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 134
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 105
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1069
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/UpdateChecker.ts",
+        "added": 23,
+        "deleted": 2,
+        "baseBlob": "891459ce06a77ef56b00dc428563d349e9c22f13",
+        "stagedBlob": "5ce43699bcc69bdfc6b1d7ed31023eb7c32ff257"
+      },
+      {
+        "path": "src/core/npmCacheOldReleases.ts",
+        "added": 121,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "c64c9d090eb5ca57c8b5a9b3ac7544d254088fad"
+      },
+      {
+        "path": "src/monitoring/diskSteward/pruneCategories.ts",
+        "added": 25,
+        "deleted": 1,
+        "baseBlob": "171e4e88aa9aef5c0c8c5a3bba7dd072428cc4ee",
+        "stagedBlob": "1f790d56497761453be6bdde303dd941efe14563"
+      }
+    ]
+  }
+}
