@@ -35,6 +35,7 @@ const PLAIN = [
   'tests/unit/session-manager-confined-spawn.test.ts',
   'tests/unit/session-manager-idle-veto-backoff.test.ts',
   'tests/unit/session-manager-job-confinement.test.ts',
+  'tests/unit/session-manager-job-mode-launch.test.ts',
   'tests/unit/session-manager-pending-inject-wiring.test.ts',
   'tests/unit/session-manager-telemetry-env.test.ts',
   'tests/unit/session-manager-threadline-mcp-spawn.test.ts',
