@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "slug": "group-account-placement-exclusions",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T04:10:38.430Z",
+  "artifactPath": "upgrades/side-effects/group-account-placement-exclusions.md",
+  "artifactSha256": "2b90b8e665ab0c987120663e9246f7df75d82e15f06d39898351d191aa160222",
+  "specPath": "docs/specs/account-placement-exclusions.md",
+  "coveredFiles": [
+    "src/commands/antigravityWiring.ts",
+    "src/commands/server.ts",
+    "src/core/CredentialRebalancerPolicy.ts",
+    "src/core/ManualQuotaBalance.ts",
+    "src/core/ProactiveSwapMonitor.ts",
+    "src/core/QuotaAwareScheduler.ts",
+    "src/core/SwapLedger.ts",
+    "src/core/UsageWallRescue.ts",
+    "src/core/accountPlacementExclusions.ts",
+    "src/data/awareness/account-placement-exclusions.md",
+    "src/feedback-factory/triage/FeedbackTriageAccountSelector.ts",
+    "src/feedback-factory/triage/buildFeedbackTriage.ts",
+    "src/monitoring/QuotaTracker.ts",
+    "src/monitoring/neverSilent/neverSilentWiring.ts",
+    "src/server/AgentServer.ts",
+    "src/server/routes.ts",
+    "tests/integration/account-placement-exclusions-routes.test.ts",
+    "tests/unit/account-placement-exclusions.test.ts",
+    "tests/unit/internal-codex-account-room.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Every automatic chooser of a subscription account skips accounts listed in the operator's record. One new reader module and small filters in the existing choosers; no effect without a record; reversible by removing the record or by revert; no flag, migration or stored state.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "28eb785c0f39a9f7681b30994bd30247ba94033a160a64a7607fad385eccb1f6",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-21T04:10:39.384Z"
+  }
+}

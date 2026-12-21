@@ -1,0 +1,226 @@
+{
+  "ts": "2026-12-21T04:11:05.205Z",
+  "slug": "group-account-placement-exclusions",
+  "headCommit": "6773530254826a11a1fff1236515f40e47c94324",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 16,
+  "loc": 541,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/antigravityWiring.ts",
+      "src/commands/server.ts",
+      "src/core/CredentialRebalancerPolicy.ts",
+      "src/core/ManualQuotaBalance.ts",
+      "src/core/ProactiveSwapMonitor.ts",
+      "src/core/QuotaAwareScheduler.ts",
+      "src/core/SwapLedger.ts",
+      "src/core/UsageWallRescue.ts",
+      "src/core/accountPlacementExclusions.ts",
+      "src/data/awareness/account-placement-exclusions.md",
+      "src/feedback-factory/triage/FeedbackTriageAccountSelector.ts",
+      "src/feedback-factory/triage/buildFeedbackTriage.ts",
+      "src/monitoring/QuotaTracker.ts",
+      "src/monitoring/neverSilent/neverSilentWiring.ts",
+      "src/server/AgentServer.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 496,
+    "deletedLines": 45
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "28eb785c0f39a9f7681b30994bd30247ba94033a160a64a7607fad385eccb1f6",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Every automatic chooser of a subscription account skips accounts listed in the operator's record. One new reader module and small filters in the existing choosers; no effect without a record; reversible by removing the record or by revert; no flag, migration or stored state.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-21T04-10-38-430Z-group-account-placement-exclusions-c2d42c3f.json",
+      "hash": "ecdaf61b70ccb5b01907ac6e7af1713ce7ce8ac0",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-account-placement-exclusions.md",
+      "hash": "753610e45e316c022df1129c9a8cbe5b610dbc88",
+      "stagedHash": "753610e45e316c022df1129c9a8cbe5b610dbc88"
+    },
+    "spec": {
+      "path": "docs/specs/account-placement-exclusions.md",
+      "hash": "6e14031b2683ec3274a1caf28c656ee12c13abf3",
+      "stagedHash": "6e14031b2683ec3274a1caf28c656ee12c13abf3",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/account-placement-exclusions-convergence.md",
+        "stagedHash": "ed73f27c590496a897ecea20c9a04011c583ce2b"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 332
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 310
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 167
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 146
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 218
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 161
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 85
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 455
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/antigravityWiring.ts",
+        "added": 33,
+        "deleted": 4,
+        "baseBlob": "9f1fca5a52d710fcfaa6976c9d1f714b08a7ae0f",
+        "stagedBlob": "3d8f470a6489214c69d59e04c63318a0538bbc05"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 61,
+        "deleted": 8,
+        "baseBlob": "fb425eb871ba3bf79bf0be410240a0d4c805ca9f",
+        "stagedBlob": "0e2d26d6429f4d13311e5586d26d282609b1830e"
+      },
+      {
+        "path": "src/core/CredentialRebalancerPolicy.ts",
+        "added": 14,
+        "deleted": 6,
+        "baseBlob": "5a187252edee60d5b14a30ef2d1d22fb9a190223",
+        "stagedBlob": "28b001e84ea86c6ddb42631bc655e488f2eecd5b"
+      },
+      {
+        "path": "src/core/ManualQuotaBalance.ts",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "99cbcc9c027794d438857f2c3bf458094dce94a8",
+        "stagedBlob": "52ccfbb2d5795c1597de35c768ea5f86ec6879b2"
+      },
+      {
+        "path": "src/core/ProactiveSwapMonitor.ts",
+        "added": 22,
+        "deleted": 4,
+        "baseBlob": "7a1d976c620d1ecef16f99836a3c8e0b2c9f0d85",
+        "stagedBlob": "cb1ce7eb85849917ec8303a3c17414ddd1f821bf"
+      },
+      {
+        "path": "src/core/QuotaAwareScheduler.ts",
+        "added": 43,
+        "deleted": 4,
+        "baseBlob": "5a4ead6cce33414db919c0e04169fab29930eced",
+        "stagedBlob": "b726d2305866f12fc303ccfb6499d0d4d17ea2bf"
+      },
+      {
+        "path": "src/core/SwapLedger.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "fcbc59e2b166fcd62205fd1294416b37281a3d5b",
+        "stagedBlob": "6cdd5130e90e985957cdf0ae73400f9e65a2516e"
+      },
+      {
+        "path": "src/core/UsageWallRescue.ts",
+        "added": 50,
+        "deleted": 10,
+        "baseBlob": "adc83e868c8473edfe289a96f09e3c7623fedac6",
+        "stagedBlob": "e263e03e14ad5933ced64adb47ce6ea630324be0"
+      },
+      {
+        "path": "src/core/accountPlacementExclusions.ts",
+        "added": 232,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "308b41d40a35f504fe7fa0b7f7f211d1ae06a557"
+      },
+      {
+        "path": "src/data/awareness/account-placement-exclusions.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "ce6b338edba8f55b43e9bda782873fd166067480"
+      },
+      {
+        "path": "src/feedback-factory/triage/FeedbackTriageAccountSelector.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "93bf0a6273fdf76fccdbb3bff518f6d97cf1653d",
+        "stagedBlob": "69ba71bb951f7731d7f319b1297f3d558180556b"
+      },
+      {
+        "path": "src/feedback-factory/triage/buildFeedbackTriage.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "2c43fdd1e21d8aab36f743c4911d44017afb0910",
+        "stagedBlob": "c4c00ff5ed0b305a44463bef69ab7333b26726d5"
+      },
+      {
+        "path": "src/monitoring/QuotaTracker.ts",
+        "added": 10,
+        "deleted": 1,
+        "baseBlob": "681981232287253d50a049995bf5c92b67790022",
+        "stagedBlob": "951d85d08e86aa33689118e4130c3681817fbf18"
+      },
+      {
+        "path": "src/monitoring/neverSilent/neverSilentWiring.ts",
+        "added": 7,
+        "deleted": 2,
+        "baseBlob": "a7d3a1add6b383172c65e294890d12daedddc9be",
+        "stagedBlob": "a609cccfc311a29d8782e71e063875131538e951"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "d7035734ec0b80c97b117b48c6cf8cd2ce1bd75d",
+        "stagedBlob": "fbc77b33044f054af742b7d1fef3dcf048fd861c"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "86bb63d5eb47919628f3a81874a798bd91cbc625",
+        "stagedBlob": "2097fb6510ac82690897f203d4a1f9df30b7e191"
+      }
+    ]
+  }
+}

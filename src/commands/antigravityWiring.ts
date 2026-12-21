@@ -541,8 +541,11 @@ export async function wireAgySessionPlacement(d: {
   state: StateManager;
   liveConfig: LiveConfig;
   L: AgyServerLate;
+  /** The operator's placement exclusion gate (accountPlacementExclusions.ts); absent = none. */
+  placementExcluded?: (accountId: string) => boolean;
 }): Promise<void> {
   const { config, sessionManager, subscriptionPool, telegram, state, liveConfig, L } = d;
+  const placementExcluded = d.placementExcluded ?? (() => false);
   // antigravity-cli headless jobs (antigravity parity): quota-aware account placement
   // with failover. The gate is process-wide, so a wall a job hits also moves the next
   // session or review off that account. Round-6 D8: a fallback is only a framework the
@@ -555,7 +558,8 @@ export async function wireAgySessionPlacement(d: {
     const agyFallbackReady = makeAgyFallbackReady({
       binaryPath: (fw) => config.sessions?.frameworkBinaryPaths?.[fw]
         ?? (fw === CLAUDE_CODE_FRAMEWORK ? detectClaudePath() : detectCodexPathForAgy()),
-      accounts: () => subscriptionPool.list(),
+      // A framework whose only signed-in accounts are listed in the placement exclusion record is not ready.
+      accounts: () => subscriptionPool.list().filter((a) => !placementExcluded(a.id)),
       defaultLoginPresent: (fw) => {
         if (fw === CODEX_CLI_FRAMEWORK) {
           return fs.existsSync(path.join(process.env['CODEX_HOME'] || path.join(os.homedir(), '.codex'), 'auth.json'));
@@ -608,7 +612,7 @@ export async function wireAgySessionPlacement(d: {
       place: (exclude, excludeDefaultHome) => {
       const nowMs = Date.now();
       const all = subscriptionPool.list();
-      const agyRows = all.filter((a) => a.framework === ANTIGRAVITY_CLI_FRAMEWORK && !exclude.has(a.id));
+      const agyRows = all.filter((a) => a.framework === ANTIGRAVITY_CLI_FRAMEWORK && !exclude.has(a.id) && !placementExcluded(a.id));
       const split = splitAgyRowsByWorkLogin(agyRows, agyHomeIsSignedIn, agyWorkHomeSelfHeal);
       const gate = antigravityQuotaGate();
       // B's job path reads `earliestResetMs` on a fallback with no framework (catchUpPolicy).
@@ -617,6 +621,20 @@ export async function wireAgySessionPlacement(d: {
         const earliestResetMs = d.earliestRoomAtMs ?? agyEarliestResetMs(gate, agyRows.map((a) => a.id), nowMs, run?.model ?? null);
         return Object.assign({}, d, { earliestResetMs });
       };
+      // Every Antigravity row is listed in the placement exclusion record: refuse Antigravity rather
+      // than letting the planner read "no pool" and launch on the default work home (often a listed slot).
+      const listedAgy = all.filter((a) => a.framework === ANTIGRAVITY_CLI_FRAMEWORK && !exclude.has(a.id) && placementExcluded(a.id)).map((a) => a.id);
+      if (agyRows.length === 0 && listedAgy.length > 0) {
+        return withReset({
+          kind: 'fallback' as const,
+          framework: resolveAgyFallback({
+            ...(config.enabledFrameworks ? { enabledFrameworks: config.enabledFrameworks } : {}),
+            fallbackReady: agyFallbackReady,
+          }),
+          reasons: listedAgy.map((id) => `${id}=placement-excluded`).join(', '),
+          earliestRoomAtMs: null,
+        });
+      }
       if (agyRows.length > 0 && split.usableRows.length === 0) {
         // Every row's work home lacks a login: refuse the rows (never fall to the default home).
         return withReset({
@@ -630,7 +648,7 @@ export async function wireAgySessionPlacement(d: {
         });
       }
       return withReset(decideAgyPlacement({
-        accounts: [...all.filter((a) => a.framework !== ANTIGRAVITY_CLI_FRAMEWORK), ...split.usableRows],
+        accounts: [...all.filter((a) => a.framework !== ANTIGRAVITY_CLI_FRAMEWORK && !placementExcluded(a.id)), ...split.usableRows],
         lane,
         model: run?.model ?? null,
         ...(run?.deadlineMs !== undefined ? { deadlineMs: run.deadlineMs } : {}),
@@ -667,7 +685,18 @@ export async function wireAgySessionPlacement(d: {
         }
         const accounts = swapRow
           ? [swapRow]
-          : subscriptionPool.list().filter((a) => a.framework !== ANTIGRAVITY_CLI_FRAMEWORK || !exclude.has(a.id));
+          : subscriptionPool.list().filter((a) => !placementExcluded(a.id) && (a.framework !== ANTIGRAVITY_CLI_FRAMEWORK || !exclude.has(a.id)));
+        // Every Antigravity row is listed in the placement exclusion record: no Antigravity candidate,
+        // never the default work home (the planner would read an empty pool as "use the default home").
+        const listedAgy = swapRow ? [] : subscriptionPool.list().filter((a) => a.framework === ANTIGRAVITY_CLI_FRAMEWORK && !exclude.has(a.id) && placementExcluded(a.id)).map((a) => a.id);
+        if (listedAgy.length > 0 && !accounts.some((a) => a.framework === ANTIGRAVITY_CLI_FRAMEWORK)) {
+          return {
+            kind: 'fallback' as const,
+            framework: agyExplicitFallback({ ...(config.enabledFrameworks ? { enabledFrameworks: config.enabledFrameworks } : {}), fallbackUsable: agyFallbackReady }),
+            reasons: listedAgy.map((id) => `${id}=placement-excluded`).join(', '),
+            earliestResetMs: null,
+          };
+        }
         // The default home (no pool row) refused its identity check: no Antigravity candidate is left.
         if (excludeDefaultHome && !accounts.some((a) => a.framework === ANTIGRAVITY_CLI_FRAMEWORK)) {
           return {

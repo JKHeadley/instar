@@ -144,12 +144,14 @@ export class FeedbackTriageAccountSelector {
     private readonly pool: SubscriptionPool,
     private readonly reader: LiveTriageQuotaReader,
     private readonly now: () => number = Date.now,
+    /** The operator's placement exclusion gate (accountPlacementExclusions.ts): a listed account is never picked. */
+    private readonly placementExcluded: (accountId: string) => boolean = () => false,
   ) {}
 
   async select(deadlineAt = this.now() + 30_000): Promise<TriageAccountSelection> {
     const startedAt = this.now();
     const budgetEnd = Math.min(deadlineAt, startedAt + 30_000);
-    const candidates = this.pool.list().filter(eligiblePoolAccount);
+    const candidates = this.pool.list().filter((a) => eligiblePoolAccount(a) && !this.placementExcluded(a.id));
     if (candidates.length === 0) return { state: 'unreadable' };
     const start = this.cursor % candidates.length;
     this.cursor = (start + 1) % candidates.length;

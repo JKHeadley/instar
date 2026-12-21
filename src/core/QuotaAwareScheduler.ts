@@ -78,6 +78,9 @@ export interface SelectionOptions {
   pollIntervalMs?: number;
   /** The account's out-of-cycle re-read breaker is open (window-aware poolHeadroom reports it). */
   breakerOpen?: (accountId: string) => boolean;
+  /** The operator's placement exclusion record (accountPlacementExclusions.ts): true = never
+   *  choose this account automatically. Absent = no exclusions. */
+  placementExcluded?: (accountId: string) => boolean;
 }
 
 const DEFAULT_SOFT_THRESHOLD = 90;
@@ -174,6 +177,7 @@ export function selectAccount(
       framework: opts.framework,
       model: opts.model,
       excludeId,
+      ...(opts.placementExcluded ? { filter: (a: SubscriptionAccount) => !opts.placementExcluded!(a.id) } : {}),
       failedReads: opts.failedReads,
       pollIntervalMs: opts.pollIntervalMs,
       onNeedsRead: opts.requestRead,
@@ -184,6 +188,7 @@ export function selectAccount(
       isLocallyExecutable(a) &&
       (opts.framework === undefined || a.framework === opts.framework) &&
       a.id !== excludeId &&
+      !opts.placementExcluded?.(a.id) &&
       bindingUtilization(a.lastQuota) < soft,
   );
   if (eligible.length === 0) return null;
@@ -244,6 +249,18 @@ export function selectAccountKeeping(accounts: SubscriptionAccount[], opts: Sele
 export function poolHeadroom(
   accounts: SubscriptionAccount[],
   opts: SelectionOptions = {},
+): ReturnType<typeof poolHeadroomRaw> & { excludedOnly?: true } {
+  const r = poolHeadroomRaw(accounts, opts);
+  // Say why when the operator's placement exclusion record is the only reason nothing is placeable.
+  if (!r.placeable && opts.placementExcluded && poolHeadroomRaw(accounts, { ...opts, placementExcluded: undefined }).placeable) {
+    return { ...r, excludedOnly: true };
+  }
+  return r;
+}
+
+function poolHeadroomRaw(
+  accounts: SubscriptionAccount[],
+  opts: SelectionOptions = {},
 ): {
   placeable: boolean;
   weeklyPercent: number | null;
@@ -266,6 +283,7 @@ export function poolHeadroom(
     (a) =>
       isLocallyExecutable(a) &&
       (opts.framework === undefined || a.framework === opts.framework) &&
+      !opts.placementExcluded?.(a.id) &&
       bindingUtilization(a.lastQuota) < soft,
   );
   if (eligible.length === 0) {
@@ -302,6 +320,7 @@ function windowAwarePoolHeadroom(
     softThresholdPct: soft,
     framework: opts.framework,
     model: null,
+    ...(opts.placementExcluded ? { filter: (a: SubscriptionAccount) => !opts.placementExcluded!(a.id) } : {}),
     failedReads: opts.failedReads,
     pollIntervalMs: opts.pollIntervalMs,
   }).ranked;
@@ -459,6 +478,9 @@ export interface QuotaAwareSchedulerConfig {
   /** The model a running session uses (its session record), so a swap picks an account with room
    *  on that model's own window. Absent or throwing = no model is known, today's pick. */
   sessionModel?: (sessionName: string) => string | null | undefined;
+  /** The operator's placement exclusion gate (accountPlacementExclusions.ts). Every automatic
+   *  choice here skips an excluded account; a proactive target that became excluded is refused. */
+  placementExcluded?: (accountId: string) => boolean;
   logger?: { log: (m: string) => void; warn: (m: string) => void };
   /**
    * Round 2: would the Antigravity gates admit a session on this account right now (spawn
@@ -533,7 +555,7 @@ export class QuotaAwareScheduler {
     /** The run's deadline (job/review timeout); a session defaults to five hours. */
     deadlineMs?: number;
   }): AntigravityPlacementResult {
-    const accounts = this.cfg.listAccounts();
+    const accounts = this.cfg.listAccounts().filter((a) => !this.isPlacementExcluded(a.id));
     const agy = placeAntigravityWork(accounts, { lane: args.lane, nowMs: args.nowMs, gate: args.gate, model: args.model, deadlineMs: args.deadlineMs });
     if (agy.kind === 'antigravity') {
       return { framework: AGY_POOL_FRAMEWORK, account: agy.account, failedOver: false, reasons: [], reservationId: agy.reservationId };
@@ -553,13 +575,22 @@ export class QuotaAwareScheduler {
     return { framework, account: null, failedOver: true, reasons: agy.reasons };
   }
 
-  /** The window-aware selection options when the switch is on, else nothing (today's rule). */
+  /** True when the operator's record excludes this account from automatic choice (a throw excludes). */
+  isPlacementExcluded(accountId: string): boolean {
+    if (!this.cfg.placementExcluded) return false;
+    try { return this.cfg.placementExcluded(accountId) === true; } catch { return true; } // @silent-fallback-ok: fail closed, the account is not chosen
+  }
+
+  /** The window-aware selection options when the switch is on (else today's rule), plus the
+   *  placement exclusion gate when wired: every selection here carries both. */
   private windowAwareOpts(): Partial<SelectionOptions> {
     const wa = this.cfg.windowAware;
     let on = false;
     try { on = wa?.enabled() === true; } catch { on = false; } // @silent-fallback-ok: an unreadable switch is off
-    if (!wa || !on) return {};
+    const ex: Partial<SelectionOptions> = this.cfg.placementExcluded ? { placementExcluded: (id: string) => this.isPlacementExcluded(id) } : {};
+    if (!wa || !on) return ex;
     return {
+      ...ex,
       windowAware: true,
       requestRead: wa.requestRead,
       failedReads: wa.failedReads,
@@ -657,6 +688,8 @@ export class QuotaAwareScheduler {
       if (framework !== CODEX_CLI_FRAMEWORK || !next || !eligible.some((x) => x.account.id === next!.id && x.tier === 'measured')) {
         return { swapped: false, toAccountId: next?.id ?? null, reason: 'manual-target-ineligible' };
       }
+      // Manual balance picks its target from forecasts, not by the operator naming an account.
+      if (this.isPlacementExcluded(next.id)) return { swapped: false, toAccountId: next.id, reason: 'target-placement-excluded' };
     } else if (isProactive) {
       // ── Execute-time revalidation (§3.3, R4-m4) — refuse, never re-select ──
       const at = this.cfg.antiThrash;
@@ -666,6 +699,9 @@ export class QuotaAwareScheduler {
       }
       if (framework !== undefined && next.framework !== framework) {
         return { swapped: false, toAccountId: next.id, reason: 'target-framework-mismatch' };
+      }
+      if (this.isPlacementExcluded(next.id)) {
+        return { swapped: false, toAccountId: next.id, reason: 'target-placement-excluded' };
       }
       if (at) {
         const k = at.getKnobs();
@@ -849,7 +885,10 @@ export class QuotaAwareScheduler {
     const accounts = this.cfg.listAccounts();
     const opts = { softThresholdPct: this.cfg.softThresholdPct, nowMs, framework: a.framework, ...this.windowAwareOpts() };
     const source = accounts.find((x) => x.id === a.exhaustedAccountId);
-    const oldEligible = !!source && !requiresOwnerRelogin(source) && selectAccount([source], opts) !== null;
+    // Resuming on the account the session was already running on puts it back where it was;
+    // it is not a new placement, so the exclusion gate applies only to a fresh target.
+    const { placementExcluded: _gate, ...sourceOpts } = opts;
+    const oldEligible = !!source && !requiresOwnerRelogin(source) && selectAccount([source], sourceOpts) !== null;
     const target = oldEligible ? source! : selectAccount(accounts, opts, a.exhaustedAccountId);
     const notRestored = (why: string): SwapResult => {
       this.cfg.logger?.warn(`[QuotaAwareScheduler] ${a.sessionName}: resume failed and the session was NOT restarted (${why})`);

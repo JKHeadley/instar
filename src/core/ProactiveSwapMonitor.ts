@@ -130,6 +130,10 @@ export const DEFAULT_WALL_ESCALATION_PCT = 95;
 export interface ProactiveSwapMonitorConfig {
   /** Current pool accounts (e.g. () => pool.list()). */
   listAccounts: () => SubscriptionAccount[];
+  /** The operator's placement exclusion gate (accountPlacementExclusions.ts): an excluded
+   *  account is never a proactive target or a default-slot repoint target. Absent = none;
+   *  a throw counts as excluded. */
+  placementExcluded?: (accountId: string) => boolean;
   /** Currently-running, swap-eligible (claude-code) sessions. */
   listRunningSessions: () => ProactiveSwapSession[];
   /** The pool account the DEFAULT config is logged into right now (or null).
@@ -417,6 +421,12 @@ export class ProactiveSwapMonitor {
     }
   }
 
+  /** Is this account excluded from automatic placement? A gate that throws excludes. */
+  private placementExcluded(accountId: string): boolean {
+    if (!this.cfg.placementExcluded) return false;
+    try { return this.cfg.placementExcluded(accountId) === true; } catch { return true; } // @silent-fallback-ok: fail closed, the account is not chosen
+  }
+
   /**
    * Untagged sessions intentionally stay outside normal session swapping (Q3).
    * When one is riding a pressured default login, move the login served by the
@@ -434,12 +444,15 @@ export class ProactiveSwapMonitor {
     }
     if (!fromId) return;
     const source = accounts.find((a) => a.id === fromId);
-    if (!source || !accountAtPressure(source, this.thresholdPct)) return;
+    // Repoint when the default login is under pressure, or when the operator's record lists it
+    // (untagged sessions start there, so an excluded default would keep receiving them).
+    if (!source || !(accountAtPressure(source, this.thresholdPct) || this.placementExcluded(source.id))) return;
     const target = accounts
       .filter((a) =>
         a.id !== source.id &&
         a.framework === source.framework &&
         isLocallyExecutable(a) &&
+        !this.placementExcluded(a.id) &&
         a.lastQuota !== null &&
         a.lastQuota !== undefined &&
         bindingUtilization(a.lastQuota) < this.thresholdPct,
@@ -594,7 +607,8 @@ export class ProactiveSwapMonitor {
       const verdict = engine.evaluateIntent({
         session: c.sessionName,
         fromAccountId: c.accountId,
-        accounts,
+        // Excluded accounts are not targets; the source stays so its reading still counts.
+        accounts: accounts.filter((a) => a.id === c.accountId || !this.placementExcluded(a.id)),
         nowMs,
         targetsUsedThisTick,
         ...(deferralAgeMs !== undefined ? { deferralAgeMs } : {}),
@@ -796,7 +810,9 @@ export class ProactiveSwapMonitor {
                     : `account ≥${this.thresholdPct}% measured`
               } — conversation preserved)`,
           );
-        } else if (outcome.reason === 'target-revalidation-failed') {
+        } else if (outcome.reason === 'target-revalidation-failed' || outcome.reason === 'target-placement-excluded') {
+          // An excluded target (the operator's record changed between evaluate and execute) is an
+          // execute-time revalidation refusal, not an execution failure: no back-off, no failure alert.
           engine.recordRevalidationRefusal({
             session: c.sessionName,
             from: c.accountId,
@@ -864,6 +880,7 @@ export class ProactiveSwapMonitor {
           softThresholdPct: this.thresholdPct,
           nowMs,
           framework: accounts.find((a) => a.id === c.accountId)?.framework,
+          placementExcluded: (id) => this.placementExcluded(id),
         },
         c.accountId,
       );
@@ -886,7 +903,8 @@ export class ProactiveSwapMonitor {
           shadowEngine.evaluateIntent({
             session: c.sessionName,
             fromAccountId: c.accountId,
-            accounts,
+            // Same candidates as the braked path, so would-swap rows never name a listed account.
+            accounts: accounts.filter((a) => a.id === c.accountId || !this.placementExcluded(a.id)),
             nowMs,
             targetsUsedThisTick: shadowTargets,
           });

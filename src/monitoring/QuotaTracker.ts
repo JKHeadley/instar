@@ -53,6 +53,8 @@ export interface PoolQuota {
    * that the pool path had no staleness/provenance guard.
    */
   degraded?: boolean;
+  /** Not placeable only because the operator's placement exclusion record lists every account with room. */
+  excludedOnly?: true;
 }
 
 export interface QuotaTrackerConfig {
@@ -213,13 +215,20 @@ export class QuotaTracker {
         pool = null;
       }
       if (pool) {
+        if (!pool.placeable && pool.excludedOnly && priority === 'critical') {
+          // Reachability floor: critical work is not refused only because the accounts with room
+          // are listed in the placement exclusion record; it starts on the default login.
+          return { allowed: true, reason: 'Critical work admitted: the accounts with room are listed in the placement exclusion record, so it starts on the default login' };
+        }
         if (!pool.placeable) {
           // NOTE: "placeable" is evaluated at DECISION time. A later placement that
           // finds the last account just got consumed is a NORMAL, non-looping
           // outcome (the caller backs off / retries), not the old respawn loop —
           // that loop came from the throttle and placement DISAGREEING, which can no
           // longer happen now that the throttle asks placement's own predicate.
-          return { allowed: false, reason: 'No placeable account in the pool — every account is at/over capacity' };
+          return { allowed: false, reason: pool.excludedOnly
+            ? 'No placeable account in the pool for non-critical work — the accounts with room are listed in the placement exclusion record'
+            : 'No placeable account in the pool — every account is at/over capacity' };
         }
         // DATA-QUALITY GUARD: if the pool has a placeable account by STATUS but no
         // trustworthy live reading for it (degraded flag, or a non-finite/implausible

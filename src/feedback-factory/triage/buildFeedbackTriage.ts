@@ -26,6 +26,7 @@ import { FeedbackTriageStore } from './FeedbackTriageStore.js';
 import { FeedbackTriageAuditLog } from './FeedbackTriageAuditLog.js';
 import { FeedbackTriageService, resolveTriageConfig, type AttentionInput, type FeedbackTriageServiceOptions } from './FeedbackTriageService.js';
 import { FeedbackTriageAccountSelector, revalidateTriageAccount, verifyTriageExecutionIdentity } from './FeedbackTriageAccountSelector.js';
+import { createPlacementExclusionGate } from '../../core/accountPlacementExclusions.js';
 import type { MergedPr } from './triagePacket.js';
 
 const execFileAsync = promisify(execFile);
@@ -127,7 +128,8 @@ export function buildFeedbackTriage(input: {
   });
 
   const selector = input.subscriptionPool && input.codexLiveUsageReader
-    ? new FeedbackTriageAccountSelector(input.subscriptionPool, (opts) => input.codexLiveUsageReader!(opts), clock)
+    ? new FeedbackTriageAccountSelector(input.subscriptionPool, (opts) => input.codexLiveUsageReader!(opts), clock,
+      createPlacementExclusionGate(config.stateDir, { accounts: () => input.subscriptionPool!.list() }))
     : null;
   const primaryAccountAdmission: NonNullable<FeedbackTriageServiceOptions['primaryAccountAdmission']> = {
     select: (mode, deadlineAt) => selector

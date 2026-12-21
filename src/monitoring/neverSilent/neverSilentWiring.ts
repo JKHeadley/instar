@@ -46,6 +46,8 @@ export interface NeverSilentWiringInput {
   capturePane: (tmuxSession: string) => string | null;
   // pool
   poolAccounts: () => PoolAccountLike[];
+  /** The operator's placement exclusion gate: a listed account is never chosen as the referee. */
+  placementExcluded?: (accountId: string) => boolean;
   loginCheck: (accountId: string) => string | null;
   observeLoginExpired: (configHome: string, tmuxSession: string) => Promise<string | void | { reason: string; probe?: 'ok' | 'refused' | 'pending' | 'inconclusive' }>;
   /** Spec stale-process-login-expired: is an in-place refresh in progress or still possible for this session? */
@@ -108,8 +110,11 @@ export function buildNeverSilent(input: NeverSilentWiringInput): NeverSilentWiri
   const now = input.now ?? (() => Date.now());
   const store = new NeverSilentStore(input.stateDir, now);
   const logPath = path.join(input.logsDir, 'never-silent.jsonl');
-  const healthy = (fw?: string, exclude?: string | null) => input.poolAccounts()
+  const signedIn = (fw?: string, exclude?: string | null) => input.poolAccounts()
     .filter((a) => (!fw || a.framework === fw) && a.id !== exclude && isHealthy(a, input.loginCheck(a.id)));
+  // Choices (the referee account, swap vs engine move, the fallback engine) skip accounts the
+  // placement exclusion record lists; the healthy-by-engine fact handed to the judge does not.
+  const healthy = (fw?: string, exclude?: string | null) => signedIn(fw, exclude).filter((a) => !input.placementExcluded?.(a.id));
 
   /** Engines with at least one signed-in account, most accounts first (engine-neutral: read from the pool). */
   const healthyEngines = (): string[] => {
@@ -160,7 +165,7 @@ export function buildNeverSilent(input: NeverSilentWiringInput): NeverSilentWiri
     },
     healthyByFramework: () => {
       const out: Record<string, number> = {};
-      for (const a of healthy()) out[a.framework] = (out[a.framework] ?? 0) + 1;
+      for (const a of signedIn()) out[a.framework] = (out[a.framework] ?? 0) + 1;
       return out;
     },
     sameEngineHealthy: (fw, exclude) => !!fw && healthy(fw, exclude).length > 0,

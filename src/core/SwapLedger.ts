@@ -160,7 +160,7 @@ export interface SwapLedgerStatus {
 export const MANUAL_SWAP_REFUSAL_REASONS: ReadonlySet<string> = new Set([
   'scheduler not configured', 'scheduler-not-configured', 'conflicting-swap-intent', 'source-framework-unknown',
   'antigravity-gates-not-ready', 'agy-target-not-admitted', 'repair-target-not-found', 'repair-target-is-source',
-  'repair-target-ineligible', 'target-framework-mismatch', 'manual-target-ineligible', 'target-revalidation-failed',
+  'repair-target-ineligible', 'target-framework-mismatch', 'manual-target-ineligible', 'target-placement-excluded', 'target-revalidation-failed',
   'intent-stale', 'no-eligible-alternate', 'manual-balance-unavailable', 'manual-balance-custody-unavailable',
   'manual-balance-source-changed', 'manual-balance-forecast-unavailable', 'manual-balance-no-measured-target',
   'session-busy', 'session_busy', 'rate_limited', 'refresh_in_progress',
