@@ -45,6 +45,7 @@ import {
   type FileCounts, type FlakyOnMainFile, type FlakyOnMainTest, type ImportRelatedRefusal, type LaneRunInput, type LaneTotals, type ParsedLaneReport,
 } from './laneReport.js';
 import { boundedTail } from '../core/boundedInput.js';
+import { loadTrainParser } from './trainParser.js';
 import { evaluateSkipRatchet, loadTypescript, type ChangedTestFile, type TsModule } from './skipRatchet.js';
 import { classifyHarness, harnessReasonPaths, protectedPath as isProtectedPath, protectedPathMatches } from './harnessClassifier.js';
 import { independentReviewProblem, isTracePath } from '../../scripts/lib/instar-dev-trace.mjs';
@@ -2412,7 +2413,9 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams): 
       // removed), and the changed test files are the paths a review must cover.
       let ratchetPaths: string[];
       try {
-        const ratchet = evaluateSkipRatchet(tests, seams.typescript ? seams.typescript() : loadTypescript(train ? [] : [p.runDir]));
+        // Train classification precedes both installs. Only the verifier may supply its parser.
+        const parser = train ? loadTrainParser().parser : (seams.typescript ? seams.typescript() : loadTypescript([p.runDir]));
+        const ratchet = evaluateSkipRatchet(tests, parser);
         out.skipsAdded = ratchet.skipsAdded;
         out.testsRemoved = ratchet.testsRemoved;
         ratchetPaths = ratchet.perFile.map((f) => f.path);
