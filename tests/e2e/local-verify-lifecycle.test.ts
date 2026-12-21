@@ -477,7 +477,9 @@ describe('local-verify lifecycle (production wiring)', () => {
       const resultPath = a.args[a.args.indexOf('--result') + 1];
       const input = JSON.parse(fs.readFileSync(inputPath, 'utf-8'));
       starts.push(`${input.kind ?? 'pr'}:${input.headSha}`);
-      const now = Date.now();
+      // Use the same clock as the coordinator. The independent baseline
+      // is dated by completion and a future finish must never grant credit.
+      const now = coordinatorTime - 1;
       const laneNames = outcome === 'success' ? ['unit', 'integration', 'e2e'] as const : ['unit'] as const;
       const record: LocalVerifyRecord = {
         repo: input.repo, pr: input.pr, headSha: input.headSha, baseSha: input.baseSha, baseRefName: input.baseRefName, mergeTree: 'c'.repeat(40),

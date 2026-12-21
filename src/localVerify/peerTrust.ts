@@ -86,6 +86,9 @@ export interface MainCreditReceipt {
   nodeVersion: string;
   /** The full-evidence anchor a signed-import credit's baseline came from; null for a local run. */
   anchor: { head: string; finishedAt: string } | null;
+  /** This release followed the credited landing. Its sole parent must be head.
+   * It shares the original credit count, timestamp and evidence. */
+  followingRelease?: { head: string; tree: string; delta: string };
   /**
    * A release-carried credit (Operations release-proof-20261218.md): the evidence is keyed by the tested
    * base (`proofBaseSha`) and has the tested tree; the landing's parent is the certified release. A restart
@@ -109,6 +112,11 @@ export function validMainCreditReceipt(value: unknown, maxCredits: number): valu
   if (typeof r.credits !== 'number' || !Number.isSafeInteger(r.credits)) return false;
   const a0 = r.anchor as { head?: unknown; finishedAt?: unknown } | null | undefined;
   const anchorOk = !!a0 && sha(a0.head) && text(a0.finishedAt) && Number.isFinite(Date.parse(a0.finishedAt));
+  if (r.followingRelease !== undefined) {
+    const release = r.followingRelease;
+    if (!release || !sha(release.head) || release.head === r.head || !sha(release.tree)
+      || typeof release.delta !== 'string' || !/^[0-9a-f]{64}$/.test(release.delta)) return false;
+  }
   if (r.releaseCarried !== undefined) {
     // Carried: the run tested the pre-release tree, so it is never the baseline: one or more credits, an anchor.
     const c = r.releaseCarried as Partial<NonNullable<MainCreditReceipt['releaseCarried']>> | null;

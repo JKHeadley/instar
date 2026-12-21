@@ -1,0 +1,152 @@
+{
+  "ts": "2026-12-21T23:41:20.743Z",
+  "slug": "group-local-verify-proven-main",
+  "headCommit": "34ed650e784ad1d8ec54d71ec76340dc8dd84bde",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 576,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/state-coherence-registry.json",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/mainCreditBudget.ts",
+      "src/localVerify/peerTrust.ts"
+    ],
+    "addedLines": 520,
+    "deletedLines": 56
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "0f106331cc0cb1f417ad60cfc14376007158f4510415829b33dab418361d2613",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "reason": "The coordinator bounds credit by independent verification time and charges each use before updating health.",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/localVerify/mainCreditBudget.test.ts",
+      "howCaught": "A spent use survives interrupted publication. A conflicting count cannot authorize another use."
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The coordinator changes how it verifies and stores evidence for the current main branch.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-21T23-40-51-781Z-group-local-verify-proven-main-c08e3e19.json",
+      "hash": "caca75a2175f2e35ce221e68d1d551f8b70b2a51",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-local-verify-proven-main.md",
+      "hash": "269eb8c594915d6af22fc92a62283015806c153f",
+      "stagedHash": "269eb8c594915d6af22fc92a62283015806c153f"
+    },
+    "spec": {
+      "path": "docs/specs/local-verify-proven-main.md",
+      "hash": "6a1f84953ec2720919d37b33bc012696d4094993",
+      "stagedHash": "6a1f84953ec2720919d37b33bc012696d4094993",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/local-verify-proven-main-convergence.md",
+        "stagedHash": "f08409ee3980bf17864fb140477ce450d43f34de"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 155
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 236
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 145
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 125
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 177
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 212
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 158
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 170
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 160
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 163
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 104
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 486
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/state-coherence-registry.json",
+        "added": 20,
+        "deleted": 0,
+        "baseBlob": "39752cb75808970737b1c34b9f52c418bc90cf6b",
+        "stagedBlob": "10c344cee27655e5fc775de893ab2f8eb7585495"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 271,
+        "deleted": 56,
+        "baseBlob": "b6ee41e8b84651025199157cd9fc1dd368a604dd",
+        "stagedBlob": "e2acf44c90511d0fe6a4331ad7ced7dcb705c4db"
+      },
+      {
+        "path": "src/localVerify/mainCreditBudget.ts",
+        "added": 221,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "fddde0d9a0b8e8976ae9c00cf9d0019779297635"
+      },
+      {
+        "path": "src/localVerify/peerTrust.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "f80df0016854cde2e453bbfc897bb25f3377d1f3",
+        "stagedBlob": "f28513414e183188a888934d04236c05a9cd6d70"
+      }
+    ]
+  }
+}

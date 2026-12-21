@@ -2596,6 +2596,26 @@
       }
     },
     {
+      "category": "local-verify-main-credit-budget",
+      "description": "This coordinator records its own independent verification time and spent credits. Another machine cannot reuse this local observation.",
+      "scope": "machine-local",
+      "freshness": "live",
+      "conflictShape": "single-writer",
+      "transport": "none",
+      "paths": [
+        "state/local-verify/main-credit-budget.json",
+        "state/local-verify/main-credit-budget.json.pending",
+        "state/local-verify/main-credit-budget.lock.sqlite",
+        "state/local-verify/main-credit-budget.lock.sqlite-journal"
+      ],
+      "grandfathered": false,
+      "retention": {
+        "class": "fixed-cardinality",
+        "maxRecords": 4,
+        "note": "One current balance, one pending replacement, one local SQLite lock file with an initialization flag and its temporary journal."
+      }
+    },
+    {
       "category": "local-verify-peer-trust",
       "description": "local-verify peer trust (SEC-113, docs/specs/local-verify-peer-result-trust.md): the lease-holder's local anchor (its own last main green), the clock peers cannot move, heads it verified itself, which peer called which head green, the peers kept off main after a same-head disagreement, at most one arbitration marker, its last ten main durations, and the holding record that binds all of it to unbroken holding by this machine. Machine-local by the parent Local Verify capacity spec's ratified lease-holder-local queue and peer state (commit 6a8c3a2c26afeb3df573d5a9ae9e93ce775b3f17); reset on any break in holding.",
       "scope": "machine-local",
