@@ -997,11 +997,19 @@ export interface NeedsCanaryStatus { lastRunAt: string | null; lastOkAt: string 
  * notice through the degradation path (the alerts topic); it clears itself on the next good round trip.
  * The synthetic item exists only for the one request that carries its single-use nonce, so no person
  * ever sees it. Signal only: it never hides, holds or changes the list.
+ * With the owner-admission gate on, one run makes the trip in both list formats, because the console reads schema 2
+ * and older clients read schema 1: a run is good only when the need came back in each.
  */
 export class NeedsCanary {
   private nonce: string | null = null;
   private st: NeedsCanaryStatus = { lastRunAt: null, lastOkAt: null, consecutiveMisses: 0, lastMiss: null, noticeRaised: false };
-  constructor(private readonly deps: { read: (path: string) => Promise<NeedsSelfRead>; now?: () => number; notice: (why: string) => void; cleared?: () => void }) {}
+  constructor(private readonly deps: {
+    /** `v2` asks for schema 2, the way an `in-place-v2` client does. */
+    read: (path: string, contract: NeedsContract) => Promise<NeedsSelfRead>;
+    /** The owner-admission gate is on, so schema 2 is served and is checked too. */
+    gateOn?: boolean;
+    now?: () => number; notice: (why: string) => void; cleared?: () => void;
+  }) {}
 
   /** The synthetic row for a request carrying the current nonce, else null. Consumes the nonce. */
   synthetic(nonce: unknown): NeedItem | null {
@@ -1015,20 +1023,9 @@ export class NeedsCanary {
   async tick(): Promise<boolean> {
     const at = new Date(this.deps.now ? this.deps.now() : Date.now()).toISOString();
     this.st.lastRunAt = at;
-    const nonce = `c${Math.random().toString(36).slice(2, 12)}${Date.now().toString(36)}`;
-    this.nonce = nonce;
-    let why: string | null = null;
-    try {
-      const r = await this.deps.read(`/needs?canary=${nonce}`);
-      const b = (r.body && typeof r.body === 'object' ? r.body : {}) as { items?: Array<{ id?: unknown }>; count?: unknown };
-      if (r.status !== 200) why = `the read answered ${r.status || 'nothing'}`;
-      else if (!Array.isArray(b.items) || !b.items.some((i) => i && i.id === `canary:${nonce}`)) why = 'the synthetic need did not come back in the list';
-      else if (typeof b.count !== 'number' || b.count < 1) why = 'the synthetic need was not counted';
-    } catch (err) {
-      // @silent-fallback-ok — not silent: the failed read is the miss being counted, and two in a row raise the notice
-      why = `the read failed: ${err instanceof Error ? err.message : String(err)}`;
-    }
-    this.nonce = null;
+    const older = await this.trip('v1');
+    const newer = this.deps.gateOn ? await this.trip('v2') : null;
+    const why = [older, newer && `in the newer list format, ${newer}`].filter(Boolean).join('; ') || null;
     if (!why) {
       this.st.lastOkAt = at;
       this.st.consecutiveMisses = 0;
@@ -1042,6 +1039,25 @@ export class NeedsCanary {
       this.deps.notice(why);
     }
     return false;
+  }
+
+  /** One round trip in one list format: null when the synthetic need came back and was counted, else why not. */
+  private async trip(contract: NeedsContract): Promise<string | null> {
+    const nonce = `c${Math.random().toString(36).slice(2, 12)}${Date.now().toString(36)}`;
+    this.nonce = nonce;
+    try {
+      const r = await this.deps.read(`/needs?canary=${nonce}`, contract);
+      const b = (r.body && typeof r.body === 'object' ? r.body : {}) as { schemaVersion?: unknown; items?: Array<{ id?: unknown }>; count?: unknown; truncated?: unknown };
+      if (r.status !== 200) return `the read answered ${r.status || 'nothing'}`;
+      if (this.deps.gateOn && b.schemaVersion !== (contract === 'v2' ? 2 : NEEDS_SCHEMA_VERSION)) return 'the read answered in the wrong format';
+      if (!Array.isArray(b.items) || !b.items.some((i) => i && i.id === `canary:${nonce}`)) return 'the synthetic need did not come back in the list';
+      // The count covers every row, and only a list cut to one page may count more than it carries.
+      if (!Number.isInteger(b.count) || (b.count as number) < b.items.length || (b.truncated !== true && b.count !== b.items.length)) return 'the count does not match the list';
+      return null;
+    } catch (err) {
+      // @silent-fallback-ok — not silent: the failed read is the miss being counted, and two in a row raise the notice
+      return `the read failed: ${err instanceof Error ? err.message : String(err)}`;
+    } finally { this.nonce = null; }
   }
 }
 
@@ -1108,7 +1124,9 @@ export function mountNeedsRoutes(router: Router, deps: NeedsDeps & { canary?: Ne
       if (cursor !== undefined && (!cursorBytes || start % NEEDS_MAX_ITEMS !== 0)) {
         res.status(400).json({ error: 'needs-cursor-invalid' }); return;
       }
-      const canaryRow = cursor === undefined && role === 'owner' && deps.canary && !deps.ownerCardCandidate ? deps.canary.synthetic(req.query.canary) : null;
+      const synthetic = cursor === undefined && role === 'owner' && deps.canary ? deps.canary.synthetic(req.query.canary) : null;
+      // In schema 2 it is a plain link row, typed like every other row kept as today.
+      const canaryRow: NeedItem | null = synthetic && strict ? { ...synthetic, legacy: true, parser: NEEDS_LEGACY_PARSER } : synthetic;
       const origin: NeedsReadOrigin = req.path.toLowerCase().startsWith('/mobile/') ? 'mobile-needs' : 'needs';
       const full = role === 'owner'
         ? strict
@@ -1147,7 +1165,8 @@ export function mountNeedsRoutes(router: Router, deps: NeedsDeps & { canary?: Ne
       // the answer. owner-ask-preservation and owner-ask-lost will be recorded by the replay route (piece 4).
       // E2E-PAIRING: EXEMPT — no route added; one evidence row on an existing read, proven through the mounted handler in
       // tests/unit/needs-owner-source-adapters.test.ts; GET /needs stays covered by tests/e2e/needs-read-alive.test.ts.
-      if (strict && req.method === 'GET') {
+      // The canary's own trip is not a client reading its list, so it is no sample either.
+      if (strict && !canaryRow && req.method === 'GET') {
         const context = { principal: caller.kind, schemaVersion: 2, start, count: answer.count, divertedCount: answer.divertedCount ?? 0, complete: answer.complete };
         res.once('finish', () => {
           if (res.statusCode === 200) featureEvidence.record('needsYou.ownerAdmission', { kind: 'fired', reason: 'negotiated-owner-read', context });

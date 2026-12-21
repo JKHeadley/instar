@@ -8,8 +8,8 @@ import express from 'express';
 import request from 'supertest';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { describe, it, expect, afterEach } from 'vitest';
-import { mountNeedsRoutes, createNeedsComposer, foldRepeatedLegacyRows, NEEDS_LEGACY_PARSER, type NeedsDeps, type NeedsSelfRead, type NeedItem } from '../../src/server/needsRoutes.js';
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import { mountNeedsRoutes, NeedsCanary, NEEDS_CONTRACT_V2, type NeedsContract, createNeedsComposer, foldRepeatedLegacyRows, NEEDS_LEGACY_PARSER, type NeedsDeps, type NeedsSelfRead, type NeedItem } from '../../src/server/needsRoutes.js';
 import { createOwnerNeedsSourceProvider, OWNER_NEEDS_SOURCE_DISPOSITIONS, ownerNeedsSourceDisposition } from '../../src/server/ownerNeedsSources.js';
 import type { OwnerNeedsCandidate } from '../../src/core/OwnerNeedsCardAdmission.js';
 import fs from 'node:fs';
@@ -575,6 +575,21 @@ describe('ladder evidence: negotiated-owner-read (needsYou.ownerAdmission, Desig
     }
   });
 
+  it('the canary\'s own schema 2 trip is not a sample', async () => {
+    const dir = tmp();
+    setFeatureEvidenceLog(new FeatureEvidenceLog({ projectDir: dir, machine: 'm_self', instarVersion: '0' }));
+    const canary: NeedsCanary = new NeedsCanary({ gateOn: true, notice: () => {}, read: async (p, contract) => {
+      const get = request(a).get(p);
+      const r = await (contract === 'v2' ? get.set('X-Instar-Needs-Contract', NEEDS_CONTRACT_V2) : get);
+      return { status: r.status, body: r.body };
+    } });
+    const a = gated(noisy(), { canary } as never);
+    expect(await canary.tick()).toBe(true);
+    expect(rows(dir)).toEqual([]);
+    await request(a).get('/needs').set('X-Instar-Needs-Contract', NEEDS_CONTRACT_V2).expect(200);
+    await vi.waitFor(() => expect(rows(dir)).toHaveLength(1));
+  });
+
   it('a schema 1 read, a gate-off read and a team member\'s in-place-v2 read record nothing', async () => {
     const dir = tmp();
     setFeatureEvidenceLog(new FeatureEvidenceLog({ projectDir: dir, machine: 'm_self', instarVersion: '0' }));
@@ -645,6 +660,86 @@ describe('ladder evidence: negotiated-owner-read (needsYou.ownerAdmission, Desig
     const got = rows(dir);
     expect(got).toHaveLength(2);
     expect(got[1].context.start).toBeGreaterThan(0);
+  });
+});
+
+describe('the canary with the gate on (rule 43)', () => {
+  /** The canary's own reads travel the mounted route, exactly as the server's loopback read does. */
+  const wired = (opts: { gate?: boolean; lose?: NeedsContract } = {}) => {
+    const trips: { contract: NeedsContract; body: { schemaVersion: number; count: number; items: NeedItem[] } }[] = [];
+    const notices: string[] = [];
+    const canary: NeedsCanary = new NeedsCanary({ gateOn: opts.gate !== false, notice: (w) => notices.push(w), read: async (p, contract) => {
+      const get = request(a).get(p);
+      const r = await (contract === 'v2' ? get.set('X-Instar-Needs-Contract', NEEDS_CONTRACT_V2) : get);
+      trips.push({ contract, body: r.body });
+      return opts.lose === contract ? { status: 200, body: { ...r.body, items: r.body.items.filter((i: NeedItem) => i.source !== 'canary') } } : { status: r.status, body: r.body };
+    } });
+    const a = opts.gate === false ? app(noisy(), { canary } as never) : gated(noisy(), { canary } as never);
+    return { a, canary, trips, notices };
+  };
+
+  it('makes the trip in both list formats, and leaves the real list as it was', async () => {
+    const w = wired();
+    const before = { v1: (await request(w.a).get('/needs')).body, v2: (await request(w.a).get('/needs').set('X-Instar-Needs-Contract', NEEDS_CONTRACT_V2)).body };
+    expect(await w.canary.tick()).toBe(true);
+    expect(w.trips.map((t) => [t.contract, t.body.schemaVersion])).toEqual([['v1', 1], ['v2', 2]]);
+    const [v1, v2] = w.trips.map((t) => t.body.items.find((i) => i.source === 'canary')!);
+    expect(v1).not.toHaveProperty('legacy');
+    expect(v2).toMatchObject({ legacy: true, parser: NEEDS_LEGACY_PARSER, action: { kind: 'href' } });
+    expect(w.trips[0].body.count).toBe(before.v1.count + 1);
+    expect(w.trips[1].body.count).toBe(before.v2.count + 1);
+    expect((await request(w.a).get('/needs')).body.items).toEqual(before.v1.items);
+    expect((await request(w.a).get('/needs').set('X-Instar-Needs-Contract', NEEDS_CONTRACT_V2)).body.items).toEqual(before.v2.items);
+    // A nonce that is not the live one adds nothing, in either format.
+    for (const h of ['in-place-v1', NEEDS_CONTRACT_V2]) {
+      const guessed = await request(w.a).get('/needs?canary=cguess').set('X-Instar-Needs-Contract', h).expect(200);
+      expect(guessed.body.items.some((i: NeedItem) => i.source === 'canary')).toBe(false);
+    }
+    expect((await request(w.a).get('/needs/canary').expect(200)).body).toMatchObject({ consecutiveMisses: 0, noticeRaised: false });
+  });
+
+  it.each([['v1', 'the synthetic need did not come back in the list'], ['v2', 'in the newer list format, the synthetic need did not come back in the list']] as const)(
+    'a need lost in %s alone is a miss, and two in a row raise one notice', async (lose, why) => {
+      const w = wired({ lose });
+      for (let i = 0; i < 3; i++) expect(await w.canary.tick()).toBe(false);
+      expect(w.notices).toEqual([why]);
+    });
+
+  /** A read that brings the synthetic need back every time, in an answer the case shapes. */
+  const answering = (shape: (contract: NeedsContract, row: NeedItem | null) => Record<string, unknown>) => {
+    const canary: NeedsCanary = new NeedsCanary({ gateOn: true, notice: () => {}, read: async (p, contract) =>
+      ({ status: 200, body: shape(contract, canary.synthetic(new URL(`http://x${p}`).searchParams.get('canary'))) }) });
+    return canary;
+  };
+
+  it.each([
+    [1, 'in the newer list format, the read answered in the wrong format'],
+    [2, 'the read answered in the wrong format'],
+  ])('schema %i for both trips is a miss: each trip must get its own format', async (schemaVersion, why) => {
+    const canary = answering((_c, row) => ({ schemaVersion, count: 1, items: [row] }));
+    expect(await canary.tick()).toBe(false);
+    expect(canary.status().lastMiss).toBe(why);
+  });
+
+  it.each([
+    ['fewer than the rows', { count: 1 }, false], ['more than the rows of a whole list', { count: 3 }, false], ['not a whole number', { count: 2.5, truncated: true }, false],
+    ['missing', { count: undefined }, false], ['the rows', { count: 2 }, true], ['more, on a list cut to one page', { count: 3, truncated: true }, true],
+  ] as const)('a count that is %s: %o', async (_name, extra, ok) => {
+    const canary = answering((c, row) => ({ schemaVersion: c === 'v2' ? 2 : 1, items: [{ id: 'other' }, row], ...extra }));
+    expect(await canary.tick()).toBe(ok);
+    if (!ok) expect(canary.status().lastMiss).toBe('the count does not match the list; in the newer list format, the count does not match the list');
+  });
+
+  it('a miss in the first format does not stop the second from being tried', async () => {
+    const w = wired({ lose: 'v1' });
+    expect(await w.canary.tick()).toBe(false);
+    expect(w.trips.map((t) => t.contract)).toEqual(['v1', 'v2']);
+  });
+
+  it('with the gate off only today\'s format is checked', async () => {
+    const w = wired({ gate: false });
+    expect(await w.canary.tick()).toBe(true);
+    expect(w.trips.map((t) => t.contract)).toEqual(['v1']);
   });
 });
 

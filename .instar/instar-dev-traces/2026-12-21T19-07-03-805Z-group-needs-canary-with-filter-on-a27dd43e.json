@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "slug": "group-needs-canary-with-filter-on",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T19:07:03.805Z",
+  "artifactPath": "upgrades/side-effects/group-needs-canary-with-filter-on.md",
+  "artifactSha256": "56457b71729c551b13e23b660e9d9bdeb6317d30caf0cfa90f2cad454b63cb13",
+  "coveredFiles": [
+    "src/server/needsRoutes.ts",
+    "src/server/routes.ts",
+    "tests/e2e/app-approval-disclosure-alive.test.ts",
+    "tests/unit/needs-owner-source-adapters.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "An existing hourly check also runs while an opt-in filter is on, in both list formats; it changes no list and no setting, and a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/needs-canary-with-filter-on.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-needs-canary-with-filter-on.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "55a39a27360d836d86ea75ccbc28dd0ab5ddb1beb4192833cf4e8e0d45be4a1a",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-21T19:07:04.062Z"
+  }
+}
