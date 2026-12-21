@@ -37,6 +37,9 @@ const BLOCKED_PATH_PREFIXES = new Set([
   'logs/studio-serving-trace',
   '.instar/logs/studio-serving-trace',
   ...ORIGIN_LOCAL_BACKUP_PREFIXES,
+  // Numbered identity updates belong to the local writer, including incomplete pairs.
+  'state/identity-fence/',
+  '.instar/state/identity-fence/',
   // Key material (a2a-single-agent-identity §5.3), in BOTH spellings the set
   // uses: an operator adding `identity.json` to `backup.includeFiles` must not
   // ship the agent's private key in a snapshot that git-sync replicates.
@@ -258,7 +261,11 @@ function isDeniedForBackup(relPath: string): boolean {
   if (BLOCKED_FILES.has(path.basename(normalized)) || BLOCKED_FILES.has(relPath)) return true;
   // Case-folded: on a case-insensitive filesystem (macOS default) `Secrets/…` reaches
   // the same files as `secrets/…`.
-  const folded = normalized.toLowerCase();
+  const folded = normalized.toLowerCase().split(path.sep).join('/');
+  // Match the exact temporary names from IdentityStore.atomicWrite and
+  // shadowSwapLock. Similar names can be ordinary user notes.
+  if (/^(?:\.instar\/)?state\/identity-(?:owner|transaction\.json)(?:\.tmp\.[1-9]\d*\.[a-f0-9]{8})?$/.test(folded)) return true;
+  if (/^(?:\.instar\/)?state\/identity-writer\.lock(?:\.tmp-[1-9]\d*-[a-f0-9]{12}|\.stale-[1-9]\d*-[a-f0-9]{8})?$/.test(folded)) return true;
   for (const prefix of BLOCKED_PATH_PREFIXES) {
     const p = prefix.toLowerCase();
     if (folded.startsWith(p) || (p.endsWith('/') && folded === p.slice(0, -1))) return true;

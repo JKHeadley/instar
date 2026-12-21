@@ -3,6 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { IdentityStore, IdentityStoreRefusal } from '../../src/core/IdentityStore.js';
+import { commitIdentityFence } from '../../src/core/IdentityFence.js';
+import { identityKeyLookup, signerKeyHashOf } from '../../src/core/AppRecordSignatures.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { MachineIdentity } from '../../src/core/types.js';
 
@@ -196,8 +198,10 @@ describe('IdentityStore', () => {
   it('keeps the journal and active principal when the first durable journal barrier fails', () => {
     store.apply({identity: identity(), scope: 'remote', actor: 'pairing-trust', path: 'pair'});
     const original = fs.fsyncSync;
+    // The journal's own barrier: the identity fence commits (and syncs) before the journal exists.
     const fault = vi.spyOn(fs, 'fsyncSync').mockImplementation(fd => {
-      if (fs.fstatSync(fd).isFile()) throw new Error('native-journal-barrier');
+      const opened = fs.fstatSync(fd);
+      if (opened.isFile() && fs.existsSync(store.transactionPath) && opened.ino === fs.statSync(store.transactionPath).ino) throw new Error('native-journal-barrier');
       return original(fd);
     });
     try {
@@ -342,5 +346,332 @@ describe('IdentityStore', () => {
     expect(recovered.loadIdentity('m_local', 'local')).toMatchObject({ keyEpoch: 1, signingPublicKey: 'signing-new' });
     expect(fs.existsSync(signingStage)).toBe(false);
     expect(fs.existsSync(signingBackup)).toBe(false);
+  });
+
+  const second = () => identity({ machineId: 'm_other', signingPublicKey: 'signing-o', encryptionPublicKey: 'encryption-o', name: 'other' });
+  const pairBoth = () => {
+    const registryPath = path.join(stateDir, 'machines', 'registry.json');
+    const registry = JSON.parse(fs.readFileSync(registryPath, 'utf8'));
+    registry.machines.m_other = { name: 'other', status: 'active', role: 'standby', pairedAt: 'x', lastSeen: 'x' };
+    fs.writeFileSync(registryPath, JSON.stringify(registry));
+    store.apply({ identity: identity(), scope: 'remote', actor: 'pairing-trust', path: 'pair' });
+    store.apply({ identity: second(), scope: 'remote', actor: 'pairing-trust', path: 'pair' });
+  };
+
+  it('preserves the newer revocation across recovery', () => {
+    pairBoth();
+    const crashing = new IdentityStore({ stateDir, faultInjector: (step) => { if (step === 'after-journal') throw new Error('simulated-crash'); } });
+    expect(() => crashing.revoke('m_peer', 'm_local', 'first')).toThrow('simulated-crash');
+    const oldJournal = fs.readFileSync(store.transactionPath, 'utf8');
+    new IdentityStore({ stateDir }).revoke('m_other', 'm_local', 'second');
+    expect(store.getEpoch('m_peer').revokedAt).toBeTruthy();
+    expect(store.getEpoch('m_other').revokedAt).toBeTruthy();
+
+    fs.writeFileSync(store.transactionPath, oldJournal);
+    expect(() => new IdentityStore({ stateDir })).toThrow(/journal does not match/);
+    expect(fs.readFileSync(store.transactionPath, 'utf8')).toBe(oldJournal);
+    const epochs = JSON.parse(fs.readFileSync(store.epochPath, 'utf8'));
+    expect(epochs.machines.m_other.revokedAt).toBeTruthy();
+    const registry = JSON.parse(fs.readFileSync(path.join(stateDir, 'machines', 'registry.json'), 'utf8'));
+    expect(registry.machines.m_other.status).toBe('revoked');
+  });
+
+  it('keeps the newest change after rotation', () => {
+    store.apply({ identity: identity(), scope: 'remote', actor: 'pairing-trust', path: 'pair' });
+    const crashing = new IdentityStore({ stateDir, faultInjector: (step) => { if (step === 'after-journal') throw new Error('simulated-crash'); } });
+    expect(() => crashing.apply({
+      identity: identity({ signingPublicKey: 'signing-b', encryptionPublicKey: 'encryption-b', keyEpoch: 1 }),
+      scope: 'remote', actor: 'reannounce', path: 'signing-rotation', acceptedBy: 'm_local',
+    })).toThrow('simulated-crash');
+    const oldJournal = fs.readFileSync(store.transactionPath, 'utf8');
+    const recovered = new IdentityStore({ stateDir });
+    recovered.revoke('m_peer', 'm_local', 'compromised');
+    expect(recovered.getEpoch('m_peer').revokedAt).toBeTruthy();
+
+    fs.writeFileSync(store.transactionPath, oldJournal);
+    expect(() => new IdentityStore({ stateDir })).toThrow(/journal does not match/);
+    expect(JSON.parse(fs.readFileSync(store.epochPath, 'utf8')).machines.m_peer.revokedAt).toBeTruthy();
+  });
+
+  it('reports a committed change without putting the warning in the identity and finishes on the next write', () => {
+    const original = fs.openSync;
+    const fault = vi.spyOn(fs, 'openSync').mockImplementation((file, flags, mode) => {
+      if (file === path.join(folder(), '1.done.json') && typeof flags === 'number' && (flags & fs.constants.O_CREAT)) throw new Error('private fixture');
+      return original(file, flags, mode);
+    });
+    const log = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const result = store.apply({ identity: identity(), scope: 'remote', actor: 'pairing-trust', path: 'pair' });
+      expect(result.committed).toBe(true);
+      expect(result.warning).toContain('Do not repeat');
+      expect(result.warning).not.toContain('private fixture');
+      expect(log.mock.calls).toEqual([[result.warning]]);
+      expect(JSON.stringify(result)).not.toContain('warning');
+      expect(() => store.retainCurrentSigningKeyHistory('m_peer')).toThrow(/New write refused/);
+    } finally {
+      fault.mockRestore();
+      log.mockRestore();
+    }
+    new IdentityStore({ stateDir }).retainCurrentSigningKeyHistory('m_peer');
+    expect(fs.existsSync(path.join(folder(), '2.done.json'))).toBe(true);
+  });
+
+  it.each(['after-journal', 'after-registry'] as const)(
+    'warns once when startup cannot confirm completion of a change interrupted at %s',
+    (faultStep) => {
+      store.apply({ identity: identity(), scope: 'remote', actor: 'pairing-trust', path: 'pair' });
+      const crashing = new IdentityStore({
+        stateDir, faultInjector: (step) => { if (step === faultStep) throw new Error('simulated-crash'); },
+      });
+      expect(() => crashing.apply({
+        identity: identity({ signingPublicKey: 'signing-b', encryptionPublicKey: 'encryption-b', keyEpoch: 1 }),
+        scope: 'remote', actor: 'reannounce', path: 'signing-rotation', acceptedBy: 'm_local',
+      })).toThrow('simulated-crash');
+
+      const original = fs.openSync;
+      const fault = vi.spyOn(fs, 'openSync').mockImplementation((file, flags, mode) => {
+        if (file === path.join(folder(), '2.done.json') && typeof flags === 'number' && (flags & fs.constants.O_CREAT)) throw new Error('private fixture');
+        return original(file, flags, mode);
+      });
+      const log = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      let recovered: IdentityStore;
+      try {
+        recovered = new IdentityStore({ stateDir });
+        expect(log.mock.calls).toHaveLength(1);
+        expect(String(log.mock.calls[0][0])).toContain('Do not repeat');
+        expect(JSON.stringify(log.mock.calls)).not.toMatch(/private fixture|m_peer|signing-b/);
+        expect(recovered.getEpoch('m_peer').keyEpoch).toBe(1);
+        expect(recovered.readChanges().filter((row) => row.path === 'signing-rotation')).toHaveLength(1);
+        // Storage is still failing: the next ordinary write refuses and changes nothing.
+        expect(() => recovered.retainCurrentSigningKeyHistory('m_peer')).toThrow(/New write refused/);
+      } finally {
+        fault.mockRestore();
+        log.mockRestore();
+      }
+      recovered.retainCurrentSigningKeyHistory('m_peer');
+      expect(fs.existsSync(path.join(folder(), '2.done.json'))).toBe(true);
+      expect(fs.existsSync(path.join(folder(), '3.done.json'))).toBe(true);
+      expect(recovered.loadIdentity('m_peer', 'remote')).toMatchObject({ signingPublicKey: 'signing-b', keyEpoch: 1 });
+      expect(recovered.readChanges().filter((row) => row.path === 'signing-rotation')).toHaveLength(1);
+    },
+  );
+
+  it('refuses a damaged completion receipt and still accepts revocation', () => {
+    pairBoth();
+    const original = fs.openSync;
+    const fault = vi.spyOn(fs, 'openSync').mockImplementation((file, flags, mode) => {
+      if (file === path.join(folder(), '3.done.json') && typeof flags === 'number' && (flags & fs.constants.O_CREAT)) throw new Error('read-only');
+      return original(file, flags, mode);
+    });
+    try {
+      expect(store.retainCurrentSigningKeyHistory('m_peer')).toBeTruthy();
+    } finally {
+      fault.mockRestore();
+    }
+    const owner = path.join(stateDir, 'state', 'identity-owner');
+    const damaged = fs.readFileSync(owner, 'utf8').slice(0, -1) + '0'.repeat(64);
+    fs.writeFileSync(owner, damaged);
+    const restarted = new IdentityStore({ stateDir });
+    expect(() => restarted.retainCurrentSigningKeyHistory('m_peer')).toThrow(/unfinished/);
+    expect(fs.readFileSync(owner, 'utf8')).toBe(damaged);
+    restarted.revokeDurably('m_peer', 'm_local', 'test');
+    expect(restarted.getEpoch('m_peer').revokedAt).toBeTruthy();
+    expect(fs.existsSync(path.join(folder(), '3.done.json'))).toBe(false);
+  });
+
+  it('requires completion before assigning the next generation', () => {
+    pairBoth();
+    const change = { kind: 'pair', machineId: 'm_peer' };
+    expect(() => commitIdentityFence(stateDir, 1, change)).toThrow(/changed/);
+    commitIdentityFence(stateDir, 2, change);
+    expect(() => commitIdentityFence(stateDir, 3, change)).toThrow(/unfinished/);
+    expect(fs.existsSync(path.join(folder(), '4.open.json'))).toBe(false);
+    store.revokeDurably('m_peer', 'm_local', 'test');
+    expect(store.getEpoch('m_peer').revokedAt).toBeTruthy();
+  });
+
+  it('serializes changes across store instances and recovers before the next write', () => {
+    pairBoth();
+    const other = new IdentityStore({ stateDir });
+    const slow = new IdentityStore({ stateDir, faultInjector: step => {
+      if (step === 'after-journal') other.markRevoked('m_other');
+    } });
+    expect(() => slow.revoke('m_peer', 'm_local', 'first')).toThrow(/in progress/);
+    expect(fs.existsSync(store.transactionPath)).toBe(true);
+    other.markRevoked('m_other');
+    expect(store.getEpoch('m_peer').revokedAt).toBeTruthy();
+    expect(store.getEpoch('m_other').revokedAt).toBeTruthy();
+  });
+
+  it('removes only the journal it completed', () => {
+    pairBoth();
+    const replacement = JSON.stringify({ id: 'another-change' });
+    const writer = new IdentityStore({ stateDir, faultInjector: step => {
+      if (step === 'after-ledger') fs.writeFileSync(store.transactionPath, replacement);
+    } });
+    expect(() => writer.revoke('m_peer', 'm_local', 'first')).toThrow(/journal does not match/);
+    expect(fs.readFileSync(store.transactionPath, 'utf8')).toBe(replacement);
+  });
+
+  const folder = () => path.join(stateDir, 'state', 'identity-fence');
+  const removeRecords = () => SafeFsExecutor.safeRmSync(folder(), {
+    recursive: true, force: true, operation: 'tests/unit/IdentityStore.test.ts',
+  });
+
+  it('continues a pending update from an earlier installation once', () => {
+    pairBoth();
+    const interrupted = new IdentityStore({ stateDir, faultInjector: step => {
+      if (step === 'after-journal') throw new Error('pause');
+    } });
+    expect(() => interrupted.revokeDurably('m_peer', 'm_local', 'first')).toThrow('pause');
+    const journal = JSON.parse(fs.readFileSync(store.transactionPath, 'utf8'));
+    delete journal.fence;
+    SafeFsExecutor.safeUnlinkSync(path.join(stateDir, 'state', 'identity-owner'), { operation: 'tests/unit/IdentityStore.test.ts' });
+    removeRecords();
+    fs.writeFileSync(store.transactionPath, JSON.stringify(journal, null, 2));
+    const updated = new IdentityStore({ stateDir });
+    expect(updated.getEpoch('m_peer').revokedAt).toBeTruthy();
+    updated.revoke('m_other', 'm_local', 'second');
+    fs.writeFileSync(store.transactionPath, JSON.stringify(journal, null, 2));
+    expect(() => new IdentityStore({ stateDir })).toThrow(/journal does not match/);
+    expect(updated.getEpoch('m_other').revokedAt).toBeTruthy();
+  });
+
+  for (const damage of ['absent', 'malformed', 'wrong type', 'incomplete']) {
+    it(`keeps revocation available with ${damage} generation storage`, () => {
+      store.apply({ identity: identity(), scope: 'remote', actor: 'pairing-trust', path: 'pair' });
+      const held = identityKeyLookup(stateDir);
+      const hash = signerKeyHashOf('signing-a');
+      expect(held('m_peer', hash, Date.now()).status).toBe('ok');
+      if (damage === 'malformed') fs.writeFileSync(path.join(folder(), '1.open.json'), '{');
+      else if (damage === 'incomplete') fs.writeFileSync(path.join(folder(), '2.done.json'), '{}');
+      else {
+        removeRecords();
+        if (damage === 'wrong type') fs.writeFileSync(folder(), 'file');
+      }
+      new IdentityStore({ stateDir }).revokeDurably('m_peer', 'm_local', 'test');
+      expect(store.getEpoch('m_peer').revokedAt).toBeTruthy();
+      expect(held('m_peer', hash, Date.now() + 1000).status).toBe('unknown');
+    });
+  }
+
+  it('reflects a revocation with read-only generation storage', () => {
+    store.apply({ identity: identity(), scope: 'remote', actor: 'pairing-trust', path: 'pair' });
+    const held = identityKeyLookup(stateDir);
+    const hash = signerKeyHashOf('signing-a');
+    expect(held('m_peer', hash, Date.now()).status).toBe('ok');
+    const original = fs.openSync;
+    const fault = vi.spyOn(fs, 'openSync').mockImplementation((file, flags, mode) => {
+      if (file === path.join(folder(), '2.open.json')) throw new Error('read-only');
+      return original(file, flags, mode);
+    });
+    try {
+      store.revokeDurably('m_peer', 'm_local', 'test');
+    } finally {
+      fault.mockRestore();
+    }
+    expect(fs.existsSync(path.join(folder(), '2.open.json'))).toBe(false);
+    expect(held('m_peer', hash, Date.now() + 1000).status).toBe('unknown');
+  });
+
+  for (const restored of [false, true]) {
+    it(`resumes a recorded revocation with generation writes restored = ${restored}`, () => {
+      pairBoth();
+      const writer = new IdentityStore({ stateDir, faultInjector: step => {
+        if (step === 'after-journal') throw new Error('pause');
+      } });
+      const original = fs.openSync;
+      const fault = vi.spyOn(fs, 'openSync').mockImplementation((file, flags, mode) => {
+        if (file === path.join(folder(), '3.open.json')) throw new Error('read-only');
+        return original(file, flags, mode);
+      });
+      let saved = '';
+      try {
+        expect(() => writer.revokeDurably('m_peer', 'm_local', 'first')).toThrow('pause');
+        saved = fs.readFileSync(store.transactionPath, 'utf8');
+        expect(JSON.parse(saved).degraded.generation).toBe(2);
+        if (restored) fault.mockRestore();
+        const resumed = new IdentityStore({ stateDir });
+        expect(resumed.getEpoch('m_peer').revokedAt).toBeTruthy();
+        expect(fs.existsSync(store.transactionPath)).toBe(false);
+        resumed.revokeDurably('m_other', 'm_local', 'second');
+      } finally {
+        if (!restored) fault.mockRestore();
+      }
+      fs.writeFileSync(store.transactionPath, saved);
+      expect(() => new IdentityStore({ stateDir })).toThrow(/journal does not match/);
+      expect(fs.readFileSync(store.transactionPath, 'utf8')).toBe(saved);
+      expect(store.getEpoch('m_other').revokedAt).toBeTruthy();
+    });
+  }
+
+  it('distinguishes a journal without a matching generation from unreadable JSON', () => {
+    pairBoth();
+    const writer = new IdentityStore({ stateDir, faultInjector: step => {
+      if (step === 'after-journal') throw new Error('pause');
+    } });
+    expect(() => writer.revoke('m_peer', 'm_local', 'test')).toThrow('pause');
+    const journal = JSON.parse(fs.readFileSync(store.transactionPath, 'utf8'));
+    delete journal.fence;
+    fs.writeFileSync(store.transactionPath, JSON.stringify(journal));
+    expect(() => new IdentityStore({ stateDir })).toThrow(/journal does not match/);
+    fs.writeFileSync(store.transactionPath, '{');
+    expect(() => new IdentityStore({ stateDir })).toThrow(/journal is unreadable/);
+  });
+
+  it('resumes a revocation while generation storage is unavailable', () => {
+    pairBoth();
+    fs.writeFileSync(path.join(folder(), '2.open.json'), '{');
+    const writer = new IdentityStore({ stateDir, faultInjector: step => {
+      if (step === 'after-epoch') throw new Error('pause');
+    } });
+    expect(() => writer.revokeDurably('m_peer', 'm_local', 'test')).toThrow('pause');
+    const resumed = new IdentityStore({ stateDir });
+    expect(resumed.getEpoch('m_peer').revokedAt).toBeTruthy();
+    expect(fs.existsSync(store.transactionPath)).toBe(false);
+    expect(fs.readFileSync(path.join(folder(), '2.open.json'), 'utf8')).toBe('{');
+  });
+
+  it('reflects the first key change after upgrade without listing generation records on hits', () => {
+    pairBoth();
+    removeRecords();
+    SafeFsExecutor.safeUnlinkSync(path.join(stateDir, 'state', 'identity-owner'), { operation: 'tests/unit/IdentityStore.test.ts' });
+    const held = identityKeyLookup(stateDir);
+    const hash = signerKeyHashOf('signing-a');
+    expect(held('m_peer', hash, Date.now()).status).toBe('ok');
+    store.revoke('m_peer', 'm_local', 'test');
+    expect(held('m_peer', hash, Date.now() + 1000).status).toBe('unknown');
+    const listing = vi.spyOn(fs, 'readdirSync');
+    try {
+      expect(held('m_peer', hash, Date.now() + 1000).status).toBe('unknown');
+      expect(listing).not.toHaveBeenCalled();
+    } finally {
+      listing.mockRestore();
+    }
+  });
+
+  const KEY_A = Buffer.from('signing-key-a').toString('base64');
+  const KEY_B = Buffer.from('signing-key-b').toString('base64');
+  const rotated = () => identity({ signingPublicKey: KEY_B, encryptionPublicKey: 'encryption-b', keyEpoch: 1 });
+  describe('the signing-key history cache (AppRecordSignatures.identityKeyLookup)', () => {
+    it('reflects revocation immediately', () => {
+      store = new IdentityStore({ stateDir }); // real clock: the lookup compares against revokedAt
+      store.apply({ identity: identity({ signingPublicKey: KEY_A }), scope: 'remote', actor: 'pairing-trust', path: 'pair' });
+      const held = identityKeyLookup(stateDir);
+      const hash = signerKeyHashOf(KEY_A);
+      expect(held('m_peer', hash, Date.now()).status).toBe('ok');
+      store.revoke('m_peer', 'm_local', 'test');
+      expect(held('m_peer', hash, Date.now() + 1000).status).toBe('unknown');
+    });
+
+    it('reflects rotation immediately', () => {
+      store = new IdentityStore({ stateDir });
+      store.apply({ identity: identity({ signingPublicKey: KEY_A }), scope: 'remote', actor: 'pairing-trust', path: 'pair' });
+      const held = identityKeyLookup(stateDir);
+      expect(held('m_peer', signerKeyHashOf(KEY_B), Date.now()).status).toBe('unknown');
+      store.apply({ identity: rotated(), scope: 'remote', actor: 'reannounce', path: 'signing-rotation', acceptedBy: 'm_local' });
+      expect(held('m_peer', signerKeyHashOf(KEY_B), Date.now() + 1000).status).toBe('ok');
+      expect(held('m_peer', signerKeyHashOf(KEY_A), Date.now() + 1000).status).toBe('unknown');
+    });
   });
 });

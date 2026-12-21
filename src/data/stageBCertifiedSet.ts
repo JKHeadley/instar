@@ -64,6 +64,18 @@ export const STAGE_B_CERTIFIED_SET = {
       "reason": "Reached through team access on the mobile pairing service (team-roles-and-access step 2a). It is identity, phone or access-record code that runs only when a phone connects, not code the Stage-B canary exercises."
     },
     {
+      "file": "src/core/IdentityFence.ts",
+      "reason": "Reached through IdentityStore and AppRecordSignatures, both excluded here, by way of team access on the mobile pairing service. It keeps the order of machine identity updates and is not code the Stage-B canary exercises; covered by tests/unit/IdentityStore.test.ts."
+    },
+    {
+      "file": "src/core/shadowSwapLock.ts",
+      "reason": "Reached through IdentityStore, excluded here, which uses its general file lock (acquireFileLock) for machine identity updates. No inbound-delivery or lifecycle logic, not code the Stage-B canary exercises."
+    },
+    {
+      "file": "src/core/boundedRead.ts",
+      "reason": "Reached through shadowSwapLock, excluded here: size-limited file reads with node:fs only. No inbound-delivery or lifecycle logic, not code the Stage-B canary exercises."
+    },
+    {
       "file": "src/core/MachineIdentity.ts",
       "reason": "Reached through team access on the mobile pairing service (team-roles-and-access step 2a). It is identity, phone or access-record code that runs only when a phone connects, not code the Stage-B canary exercises."
     },
@@ -643,7 +655,7 @@ export const STAGE_B_CERTIFIED_SET = {
     "src/core/SessionRecoveryConsumer.ts": "6a00ca4993d188f1c95eaa7d156795804f00f7e10e600ea12fa2e8cd40423268",
     "src/core/StageBStartupReadiness.ts": "92275608368d44abc98802f9a445acc6419fd57bddb8c2e4935f32961d401183"
   },
-  "boundAt": "2026-11-23",
+  "boundAt": "2026-12-21",
   "boundBy": "echo (fresh exact-candidate certification, topic 59199, 2026-09-04)",
   "note": "Fresh binding after the first candidate correctly failed closed on three busy-session false-unknown outcomes. Candidate cfe468dc5 then passed 50/50 deliveries over 7,213,141 ms, the full required case matrix, 30/30 responsiveness samples, and zero forbidden outcomes; its signed evidence digest is bound here. On 2026-10-27 the unrelated shared script protocol was classified as excluded; certified hashes and signed evidence are unchanged. On 2026-11-07, storageMachineName and channelIdentity were classified as diagnostic-only exclusions; certified hashes and signed evidence remain unchanged. On 2026-11-17, codexCapabilities (Codex CLI model probe, newly reached through the excluded Codex provider) was classified as an exclusion; certified hashes and signed evidence remain unchanged. On 2026-11-23, the routine Sol quota/account/config dependency closure (13 modules, reached through erased shared-type imports) was explicitly classified outside the Stage-B inbound-delivery subject under Chief directive 5ed1e0b9. The seven certified hashes, fingerprint and signed artifact remain unchanged; no fresh canary result is claimed."
 } as const;
