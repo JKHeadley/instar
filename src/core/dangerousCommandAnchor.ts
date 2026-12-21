@@ -90,6 +90,7 @@ MESSAGE_SUBS = {'commit', 'tag', 'merge', 'stash', 'notes'}
 NAME = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
 
 STATE = {'bomb': False}
+ROOT_TEXT = {}  # by LEGACY entry, preserving unrelated and nested matches
 LEGACY = []   # text that keeps the old match anywhere in it
 SOURCES = []  # the command texts read, for the dd redirect check
 LIVE = []     # word lists of commands that really run
@@ -105,7 +106,7 @@ def named(name):
     if name == 'PWD': return '.'
     return UNKNOWN
 
-def scan(s, depth, groups, start=0, closer=False, doc_ends=None):
+def scan(s, depth, groups, start=0, closer=False, exact_spans=None):
     # Splits shell text into simple commands. Raises on any shape it does not know.
     # With closer set it reads a substitution body and returns the index of its closing parenthesis.
     if depth > 8 or len(s) > 262144: raise ValueError('too deep or too long')
@@ -144,6 +145,24 @@ def scan(s, depth, groups, start=0, closer=False, doc_ends=None):
         if cur['w'] or cur['r'] or cur['d']: cmds.append(cur)
         if not piped: pipe += 1
         cur = {'w': [], 'r': [], 'd': [], 'p': pipe}
+
+    # Only outer command boundaries can justify narrowing the root rule.
+    # Quotes, substitutions and heredoc bodies never supply boundaries here.
+    command_start = start
+    after_pipe = False
+    def finish(next_start):
+        nonlocal command_start, after_pipe
+        flush_word()
+        if exact_spans is not None and not opens and not after_pipe and cur['w'][:2] == ['rm', '-rf']:
+            raw = s[command_start:i].strip(' \t')
+            targets = cur['w'][2:]
+            if (targets and raw.split() == cur['w']
+                    and re.fullmatch(r'rm -rf(?:[ \t]+/[-A-Za-z0-9_.+@/]+)+', raw)
+                    and all(deep_exact(p) for p in targets)):
+                exact_spans.append((command_start, i))
+        if cur['w']: after_pipe = False
+        flush_cmd(False)
+        command_start = next_start
 
     def expand(i):
         if s[i] == TICK:
@@ -244,14 +263,13 @@ def scan(s, depth, groups, start=0, closer=False, doc_ends=None):
                     if probe.rstrip('\r') == marker: break
                     lines.append(line)
                 owner['d'].append(('\n'.join(lines), literal))
-            if pending and doc_ends is not None: doc_ends.append(min(j, n))
             pending = []
-            flush_cmd(False)
+            finish(min(j, n))
             i = min(j, n)
             continue
         if c == ';':
             bare.append(c)
-            flush_cmd(False)
+            finish(i + 1)
             i += 1
             continue
         if c == '&':
@@ -263,7 +281,8 @@ def scan(s, depth, groups, start=0, closer=False, doc_ends=None):
                 i += 3 if s[i + 2:i + 3] == '>' else 2
                 continue
             bare.append(c)
-            flush_cmd(False)
+            if s[i + 1:i + 2] == '&': finish(i + 2)
+            else: flush_cmd(False)
             i += 2 if s[i + 1:i + 2] == '&' else 1
             continue
         if c == '|':
@@ -272,6 +291,7 @@ def scan(s, depth, groups, start=0, closer=False, doc_ends=None):
                 flush_cmd(False)
                 i += 2
             else:
+                after_pipe = True
                 flush_cmd(True)
                 i += 2 if s[i + 1:i + 2] == '&' else 1
             continue
@@ -323,7 +343,7 @@ def scan(s, depth, groups, start=0, closer=False, doc_ends=None):
     if closer and not closed: raise ValueError('open substitution')
     flush_word()
     if pending: raise ValueError('heredoc without a body')
-    flush_cmd(False)
+    finish(i)
     if BOMB_RULE in ''.join(bare): STATE['bomb'] = True
     groups.append(cmds)
     return i
@@ -386,12 +406,13 @@ def live_words(cmd):
         kept.append(a)
     return kept, []
 
-def collect(source, depth, doc_ends=None):
+def collect(source, depth, exact_spans=None):
     groups = []
     try:
-        scan(source, depth, groups, doc_ends=doc_ends)
+        scan(source, depth, groups, exact_spans=exact_spans)
     except (ValueError, IndexError, RecursionError):
         LEGACY.append(source)
+        if exact_spans is not None: exact_spans.clear()
         return
     for cmds in groups:
         for k, cmd in enumerate(cmds):
@@ -553,7 +574,8 @@ def dd_null_read_under_alarm(plain):
 
 def is_real(rule):
     plain = re.compile(re.escape(rule) if rule == BOMB_RULE else rule, re.I)
-    if any(plain.search(text) for text in LEGACY):
+    texts = (ROOT_TEXT.get(k, text) for k, text in enumerate(LEGACY)) if rule == ROOT_RULE else LEGACY
+    if any(plain.search(text) for text in texts):
         if rule != DD_RULE or not dd_null_read_under_alarm(plain): return True
     if rule == BOMB_RULE: return STATE['bomb']
     if rule == DEVICE_RULE: return any(t.startswith('/dev/sda') for t in REDIRS)
@@ -586,25 +608,19 @@ try:
         pass
     SOURCES.extend(sources)
     for text in sources:
-        doc_ends = []
-        if readable: collect(text, 0, doc_ends)
+        exact_spans = []
+        if readable: collect(text, 0, exact_spans)
         if not readable or hands_off(text):
-            # Only a complete outer heredoc can end the hand-off here. A final literal
-            # cleanup is already in LIVE, where rm_hits checks every operand. Keep the
-            # raw fallback for the entire prefix and for any more complex suffix.
-            # A failed scan independently kept the whole source in LEGACY.
-            tail = text[doc_ends[-1]:].strip(' \t\n') if doc_ends else ''
-            # Parent traversal can leave the home or cross a symlink. Keep the fallback.
-            if re.fullmatch(r'rm -rf(?:[ \t]+/[-A-Za-z0-9_./+]+)+', tail) and '..' not in re.split(r'[/ \t]', tail):
-                text = text[:doc_ends[-1]]
-            # One exact delete at the very start of a readable input, ended by ; && or a newline,
-            # is a complete top-level command on its own, and rm_hits in LIVE already judged it.
-            # It alone leaves the raw fallback, and only when its single operand is one literal
-            # absolute path strictly below every protected place, in any letter case. The whole
-            # remainder keeps the raw fallback.
-            head = re.match(r'[ \t]*rm -rf (/[-A-Za-z0-9_.+@/]+)[ \t]*(?:;|&&|\n)', text) if readable else None
-            if head and deep_exact(head.group(1)):
-                text = text[head.end():]
+            # Keep the raw fallback on every other span, including equal text
+            # inside an interpreter argument. LIVE still judges every operand.
+            if exact_spans:
+                parts = []
+                pos = 0
+                for start, end in exact_spans:
+                    parts.append(text[pos:start])
+                    pos = end
+                parts.append(text[pos:])
+                ROOT_TEXT[len(LEGACY)] = ' '.join(parts)
             LEGACY.append(text)
             if readable and hands_off(text): HANDOFF_TEXTS.append(text)
     for rule in rules:

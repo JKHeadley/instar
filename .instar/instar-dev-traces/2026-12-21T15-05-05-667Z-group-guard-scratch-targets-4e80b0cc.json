@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-guard-scratch-targets",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T15:05:05.667Z",
+  "artifactPath": "upgrades/side-effects/group-guard-scratch-targets.md",
+  "artifactSha256": "ded541bcab7f2d9c515fe8c930417ee4cbab78a46dec279f1b3325e64c557e7b",
+  "coveredFiles": [
+    "src/core/dangerousCommandAnchor.ts",
+    "src/templates/hooks/dangerous-command-guard.sh",
+    "tests/helpers/dangerousCommandGuardAnchorCases.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A bounded correction to the existing classifier for named folders. It keeps the same protected path policy and adds no automatic action, service or storage.",
+  "eli16Path": "upgrades/side-effects/guard-scratch-targets.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-guard-scratch-targets.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "99dd4219f51649607e7292e85acfe4c179ab97c7b5d375d7e3ee4a908bcb4637",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-21T15:05:05.896Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The classifier reads supplied text once. It runs no cleanup, retries or scheduled actions."
+  }
+}

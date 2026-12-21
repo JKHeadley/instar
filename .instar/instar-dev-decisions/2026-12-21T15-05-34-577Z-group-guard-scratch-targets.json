@@ -1,0 +1,91 @@
+{
+  "ts": "2026-12-21T15:05:34.577Z",
+  "slug": "group-guard-scratch-targets",
+  "headCommit": "0d02d230d7cccdb82774fc4f7bfb8072e7f8c373",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 140,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/dangerousCommandAnchor.ts",
+      "src/templates/hooks/dangerous-command-guard.sh"
+    ],
+    "addedLines": 86,
+    "deletedLines": 54
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "99dd4219f51649607e7292e85acfe4c179ab97c7b5d375d7e3ee4a908bcb4637",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The classifier reads supplied text once. It runs no cleanup, retries or scheduled actions."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A bounded correction to the existing classifier for named folders. It keeps the same protected path policy and adds no automatic action, service or storage.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-21T15-05-05-667Z-group-guard-scratch-targets-4e80b0cc.json",
+      "hash": "40046c24a1efba55f5c36d0319d1f0f7642dfddf",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-guard-scratch-targets.md",
+      "hash": "80508486cc50ff1481ac95886c8770fcee1cb1ca",
+      "stagedHash": "80508486cc50ff1481ac95886c8770fcee1cb1ca"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 132
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 290
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/dangerousCommandAnchor.ts",
+        "added": 43,
+        "deleted": 27,
+        "baseBlob": "0ee09f6eeadb1303b0593e4924849eb5617a94a1",
+        "stagedBlob": "7f1c8c1ee833b22ec437f006bbd210ef6198ceb5"
+      },
+      {
+        "path": "src/templates/hooks/dangerous-command-guard.sh",
+        "added": 43,
+        "deleted": 27,
+        "baseBlob": "7ee91813f8d2b59d5d62fc70dbbbd55cdfab169e",
+        "stagedBlob": "93380202086056f3c94af218576e0514b07da95e"
+      }
+    ]
+  }
+}
