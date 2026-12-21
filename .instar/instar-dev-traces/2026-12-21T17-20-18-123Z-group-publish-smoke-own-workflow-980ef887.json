@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-publish-smoke-own-workflow",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T17:20:18.123Z",
+  "artifactPath": "upgrades/side-effects/group-publish-smoke-own-workflow.md",
+  "artifactSha256": "7ae8530fb3adff162732baa504d59c52a3a29a00040885ec78667fba2de358bb",
+  "coveredFiles": [
+    ".github/workflows/publish-smoke.yml",
+    ".github/workflows/publish.yml",
+    "tests/unit/release-commit-before-smoke.test.ts",
+    "tests/unit/release-local-parity.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Workflow wiring plus its tests: one step moves to its own workflow file. No product code or stored state is touched, the published package is the same, and a revert restores the old order.",
+  "eli16Path": "docs/specs/publish-smoke-own-workflow.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-publish-smoke-own-workflow.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f0fd5e07282c9e20a346a23150a848b0e19bc326f8742295ebb1af88d9cc0e35",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-21T17:20:18.376Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No self-triggered loop: a published release starts its smoke test, with at most three tries, and that test starts nothing further. No src/ file is touched."
+  }
+}

@@ -172,6 +172,9 @@ jobs:
     # Skip version-bump commits to prevent infinite loop, and a run whose landing a later
     # landing has already superseded on main (that later push run publishes both).
     if: "github.event_name == 'push' && !contains(github.event.head_commit.message, '[skip ci]') && needs.build-desktop-host.outputs.superseded != 'true'"
+    outputs:
+      # Set only after the release commit is on main; empty when nothing was published.
+      published-version: ${{ steps.release-commit.outputs.version }}
     permissions:
       contents: write
       id-token: write
@@ -395,7 +398,7 @@ jobs:
 
       - name: Mark the version as consumed (published/ tag)
         if: steps.guide-check.outputs.skip != 'true' && steps.tier-gate.outputs.skip != 'true'
-        # Pushed before the smoke wait: npm may keep the version staged for
+        # Pushed at once: npm may keep the version staged for
         # up to an hour, and a later run must not resolve the same number.
         # Best-effort: a failed push only loses the protection, never the release.
         env:
@@ -405,6 +408,7 @@ jobs:
           git push origin "published/v${{ steps.bump.outputs.version }}" || echo "::warning::could not push published/v${{ steps.bump.outputs.version }}"
 
       - name: Commit version bump & tag
+        id: release-commit
         if: steps.guide-check.outputs.skip != 'true' && steps.tier-gate.outputs.skip != 'true'
         env:
           HUSKY: '0'
@@ -440,18 +444,37 @@ jobs:
           fi
           # The tag remains on the published cut; the rebased main commit can
           # include a later PR's code and release-note fragments.
-          # Run the smoke test below from the published cut, not from the
-          # rebased main, which can hold a later landing's scripts.
-          git checkout --quiet --detach "v${{ steps.bump.outputs.version }}"
+          echo "version=${{ steps.bump.outputs.version }}" >> "$GITHUB_OUTPUT"
 
-      # After the release commit, on purpose: npm can take 10 minutes or more
-      # to show a new version, and main should not wait for that. npm has
-      # already accepted the version when this runs, so a failure here no
-      # longer leaves main without the release commit for a published version;
-      # the run still fails, and the next release takes the next number.
-      - name: Post-publish smoke test (clean install + --version)
-        if: steps.guide-check.outputs.skip != 'true' && steps.tier-gate.outputs.skip != 'true'
-        run: node scripts/post-publish-smoke.mjs "${{ steps.bump.outputs.version }}"
+  # The post-publish smoke test runs in its own workflow, on purpose: it waits for
+  # npm to show the new version (about 10 minutes, up to 45), and a run of this
+  # workflow holds the 'publish' group until its last job ends. Kept here, every
+  # wait held back the next landing's release. The test itself is unchanged and
+  # turns its own run red when it fails.
+  start-smoke:
+    name: Start the post-publish smoke test
+    runs-on: ubuntu-latest
+    needs: publish
+    if: "needs.publish.outputs.published-version != ''"
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch the smoke test for the published version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.publish.outputs.published-version }}
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if gh workflow run publish-smoke.yml --repo "$GITHUB_REPOSITORY" --ref main -f "version=$VERSION"; then
+              echo "Smoke test started for $VERSION" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep $((attempt * 5))
+          done
+          echo "::error::could not start the smoke test for $VERSION; start publish-smoke.yml by hand with that version"
+          exit 1
 
   prepare-candidate:
     if: github.event_name == 'workflow_dispatch' && github.repository == 'JKHeadley/instar' && github.ref == 'refs/heads/main' && github.ref_protected

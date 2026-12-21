@@ -1,6 +1,7 @@
 /**
  * Parity guard — scripts/release-local.mjs must keep mirroring the publish job
- * and its shared native build dependency in .github/workflows/publish.yml.
+ * and its shared native build dependency in .github/workflows/publish.yml, and
+ * the smoke test it starts in .github/workflows/publish-smoke.yml.
  *
  * A local release is only trustworthy if it is the same release CI would make.
  * When someone adds a stable release step (a new `node scripts/<x>` gate), this
@@ -22,7 +23,12 @@ const workflow = load(fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'p
 };
 const publish = workflow.jobs.publish;
 const dependencies = Array.isArray(publish.needs) ? publish.needs : publish.needs ? [publish.needs] : [];
-const stableCommands = [...dependencies.map(job => workflow.jobs[job]), publish]
+// The smoke test follows the publish job from its own workflow file, so that its
+// wait for npm does not hold back the next release.
+const smoke = load(fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'publish-smoke.yml'), 'utf-8')) as {
+  jobs: Record<string, { steps: WorkflowStep[] }>;
+};
+const stableCommands = [...dependencies.map(job => workflow.jobs[job]), publish, smoke.jobs.smoke]
   .flatMap(job => job.steps)
   .filter(step => step.if?.trim() !== "github.event_name == 'workflow_dispatch'")
   .map(step => step.run ?? '')
