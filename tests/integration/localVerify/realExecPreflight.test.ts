@@ -21,7 +21,10 @@ describe('real preflight process-group cleanup', () => {
   it('confirms a normal targeted process leaves no worker behind', async () => {
     const r = await inVerifierGroup('process.stdout.write("ok")');
     expect(r.status).toBe(0);
-    expect(JSON.parse(r.output.split('RESULT:')[1])).toMatchObject({ status: 0, quiescent: true });
+    const result = JSON.parse(r.output.split('RESULT:')[1]);
+    const detail = result.groupReadDeadlineKilled ? 'group read timed out'
+      : result.groupReadUnknown ? 'group unreadable' : 'check for a surviving group member';
+    expect(result, detail).toMatchObject({ status: 0, quiescent: true });
   }, 20_000);
 
   it('kills a detached-stdio descendant before confirming quiescence', async () => {

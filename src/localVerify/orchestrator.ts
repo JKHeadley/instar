@@ -97,6 +97,8 @@ export interface ExecResult {
   quiescent?: boolean;
   /** Set with `quiescent: false` when the last read of the group was its own `ps`, ended by its timeout: the group is unknown, not proved alive. */
   groupReadDeadlineKilled?: true;
+  /** The final observation could not establish membership within its budget. */
+  groupReadUnknown?: true;
   unitOutput?: Pick<UnitProcessTranscript, 'stdout' | 'stderr'>;
 }
 

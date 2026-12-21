@@ -7,11 +7,11 @@ import { parsePreflightList, preflightAssertionFailures, preflightBreadth, PREFL
 
 export class PreflightCleanupError extends Error {}
 
-/** Why an isolated command's group was not confirmed empty: its own ps read timed out, or the group did not exit. */
-export function groupNotQuiescentReason(r: { groupReadDeadlineKilled?: true }): string {
-  return r.groupReadDeadlineKilled
-    ? 'process group unknown: its last ps read was ended by its own timeout'
-    : 'process group did not exit';
+/** Why an isolated command's group was not confirmed empty: distinguish incomplete observation from a survivor. */
+export function groupNotQuiescentReason(r: { groupReadDeadlineKilled?: true; groupReadUnknown?: true }): string {
+  if (r.groupReadDeadlineKilled) return 'process group unknown: its last ps read was ended by its own timeout';
+  if (r.groupReadUnknown) return 'process group unknown: no conclusive final read within the deadline';
+  return 'process group did not exit';
 }
 
 export interface FocusedPreflightInput {
