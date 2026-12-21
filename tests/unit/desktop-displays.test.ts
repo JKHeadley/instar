@@ -9,6 +9,7 @@ import { DirectDesktopAccess } from '../../src/core/DirectDesktopAccess.js';
 import { MacDesktopHost } from '../../src/core/MacDesktopHost.js';
 import { WindowsDesktopHost } from '../../src/core/WindowsDesktopHost.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { warmFixtureProgram } from '../helpers/warmFixtureProgram.js';
 
 const A = { id: '1', name: 'Built-in Retina Display', width: 3024, height: 1964, main: true };
 const B = { id: '2', name: 'LG HDR 4K (1)', width: 3840, height: 2160, main: false };
@@ -55,6 +56,7 @@ describe.skipIf(process.platform !== 'darwin')('MacDesktopHost screens', () => {
     const script = `#!${process.execPath}
 import fs from 'node:fs';
 const logs=${logs},[cmd,arg]=process.argv.slice(2);
+if(cmd==='fixture-warm')process.exit(0);
 fs.appendFileSync(logs+'/argv',process.argv.slice(2).join(' ')+'\\n');
 const jpeg=Buffer.from([0xff,0xd8,0xff,0xd9]);
 if(cmd==='displays'){
@@ -73,6 +75,8 @@ else process.exit(64);
 `;
     fs.writeFileSync(filename, script, { mode: 0o700 });
     made.push(filename);
+    // Its first launch happens here, outside the timed calls; on 'fixture-warm' the stand-in exits before it logs.
+    warmFixtureProgram(filename);
     const host = new MacDesktopHost(filename);
     return { host, argv: () => fs.readFileSync(`${filename}.logs/argv`, 'utf8').trim().split('\n'),
       input: () => fs.readFileSync(`${filename}.logs/input`, 'utf8').trim().split('\n').map(line => JSON.parse(line) as Record<string, unknown>),

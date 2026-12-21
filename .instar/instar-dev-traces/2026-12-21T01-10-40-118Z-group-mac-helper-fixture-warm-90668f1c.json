@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "slug": "group-mac-helper-fixture-warm",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T01:10:40.118Z",
+  "artifactPath": "upgrades/side-effects/group-mac-helper-fixture-warm.md",
+  "artifactSha256": "68482b65468a9040baf2b192e079b53e3f00a5de9908e87c955f6ad05796cf17",
+  "coveredFiles": [
+    "tests/helpers/warmFixtureProgram.ts",
+    "tests/unit/MacDesktopHostIdentity.test.ts",
+    "tests/unit/desktop-displays.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test-only: two fixtures launch their freshly written stand-in once, which exits before logging, before the timed calls; no product code, deadline or assertion changes; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/mac-helper-fixture-warm.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-mac-helper-fixture-warm.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "01c09ac680c5bb52a6449a3ae95bfaf09c8ef987ddd05d1849bff1501067b165",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-21T01:10:40.310Z"
+  }
+}

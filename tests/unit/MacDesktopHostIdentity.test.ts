@@ -5,6 +5,7 @@ import path from 'node:path';
 import { MacDesktopHost } from '../../src/core/MacDesktopHost.js';
 import type { DesktopHelperRetention } from '../../src/core/DesktopHelperRetention.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { warmFixtureProgram } from '../helpers/warmFixtureProgram.js';
 
 // Helpers sit beside the real binary so the production path and trust check run.
 const files: string[] = [];
@@ -18,6 +19,7 @@ function helper(inherited: Grants, own: Grants | 'fails'): { host: MacDesktopHos
 import fs from 'node:fs';
 const own = process.env.INSTAR_DESKTOP_OWN_IDENTITY === '1';
 const verb = process.argv[2];
+if (verb === 'fixture-warm') process.exit(0);
 fs.appendFileSync(${JSON.stringify(log)}, verb + ':' + (own ? 'own' : 'inherited') + '\\n');
 const grants = own ? ${JSON.stringify(own)} : ${JSON.stringify(inherited)};
 if (verb === 'probe') {
@@ -38,6 +40,8 @@ if (verb === 'probe') {
 `;
   fs.writeFileSync(filename, script, { mode: 0o700 });
   files.push(filename, log);
+  // Its first launch happens here, outside the timed calls; on 'fixture-warm' the stand-in exits before it logs.
+  warmFixtureProgram(filename);
   return {
     host: new MacDesktopHost(filename),
     spawns: () => fs.readFileSync(log, 'utf8').trim().split('\n'),
