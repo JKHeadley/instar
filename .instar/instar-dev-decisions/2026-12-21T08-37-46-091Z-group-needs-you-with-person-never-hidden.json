@@ -1,0 +1,111 @@
+{
+  "ts": "2026-12-21T08:37:46.091Z",
+  "slug": "group-needs-you-with-person-never-hidden",
+  "headCommit": "cb740c75882064ead0f261d98d89f84df014df79",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 97,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/needs-model.js",
+      "dashboard/console/work-model.js",
+      "src/server/needsRoutes.ts",
+      "src/server/ownerNeedsSources.ts"
+    ],
+    "addedLines": 64,
+    "deletedLines": 33
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "13275f604c8d26377566a86a7993cdc84bb21e49a8e777caf1f93339f691b6e4",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Row visibility and titles on one list, behind a switch that is off by default; a revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-21T08-37-20-863Z-group-needs-you-with-person-never-hidden-8bd78f95.json",
+      "hash": "698a0cb1a695efafd52874555fe3dbc4c0c5ba36",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-needs-you-with-person-never-hidden.md",
+      "hash": "1aa254b1e7c6faa24267fd191e79dac41af54408",
+      "stagedHash": "1aa254b1e7c6faa24267fd191e79dac41af54408"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 46
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 18
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 1045
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1180
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1506
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/needs-model.js",
+        "added": 9,
+        "deleted": 2,
+        "baseBlob": "360e6892bff3f1c0207ddb74dae09217703eff13",
+        "stagedBlob": "46e92aec8f87740c1c066f4e2d332deeb98cd0e1"
+      },
+      {
+        "path": "dashboard/console/work-model.js",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "62113c0cfe5ee26da70dd9c07b36656883da7c5b",
+        "stagedBlob": "ede192b16b7be81d9df58ad703fcbe3da11a118f"
+      },
+      {
+        "path": "src/server/needsRoutes.ts",
+        "added": 42,
+        "deleted": 5,
+        "baseBlob": "6fe0558100d1a57b724a22d21272a79ffc5644b2",
+        "stagedBlob": "edc59a394a8f3679f5cfca3f4b49e63ef9180117"
+      },
+      {
+        "path": "src/server/ownerNeedsSources.ts",
+        "added": 10,
+        "deleted": 25,
+        "baseBlob": "fa552e326b9c2a63d2477d6ee5dd41cef040e64e",
+        "stagedBlob": "4ffe57d1ce5c4df57e9a8a3201bb908c47ed403a"
+      }
+    ]
+  }
+}

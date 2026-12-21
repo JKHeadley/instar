@@ -634,7 +634,7 @@ describe('a cleared mirror keeps its own episode fields at the same revision', (
 
 describe('a project whose done list has only judgment items waits for an answer, never a confirm', () => {
   // Design Standards ruling 2026-11-30: with no automatic item there is no evidence the work is done, so the wait may
-  // be a real question; a confirm wait is hidden from Needs you, and hiding a real ask is worse than noise.
+  // be a real question; a real question must stay an answer wait, not a confirm.
   const J = { id: 'j1', kind: 'judgment' };
   const D = { id: 'd1', kind: 'deterministic' };
   it('judgment only: answer, whatever the recorded items say', () => {
