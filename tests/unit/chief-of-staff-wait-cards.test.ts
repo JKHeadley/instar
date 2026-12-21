@@ -12,7 +12,7 @@ import type { HlcTimestamp } from '../../src/core/HybridLogicalClock.js';
 import { WorkBoardService, resolveWorkBoardSettings, type WorkPrincipal } from '../../src/core/WorkBoardService.js';
 import { workCardRecordStoreSchema, type UnionEntry } from '../../src/core/WorkCardStore.js';
 import { buildBindingPut, buildCheckEvent, buildOwnerPauseEvent, buildLifecycleEvent, buildLastTick, foldProjectCheckState, type ProjectCheckState, type CosVerdict } from '../../src/core/ChiefOfStaffStore.js';
-import { ChiefOfStaffWaitCards, resolveOwnerNeedsWaitIdentity, waitCardId, waitKindOf, composeWaitCard, inertText, waitAsk, humanTimeUtc, WAIT_CARD_ITEM, type WaitCardProject } from '../../src/core/ChiefOfStaffWaitCards.js';
+import { ChiefOfStaffWaitCards, resolveOwnerNeedsWaitIdentity, waitCardId, waitKindOf, composeWaitCard, inertText, waitAsk, decideAsk, humanTimeUtc, WAIT_CARD_ITEM, type WaitCardProject } from '../../src/core/ChiefOfStaffWaitCards.js';
 import { cardJson } from '../../src/core/workBoardViews.js';
 import { momentumCardOps, composeMomentumOwnerCard, MOMENTUM_CARD_ITEM, MOMENTUM_FEATURE_OFF_TEXT } from '../../src/core/ChiefOfStaffWaitCards.js';
 
@@ -802,5 +802,33 @@ describe('the feature-off sweep remembers one clean sweep', () => {
     off = false; t.sync();
     off = true; t.sync();
     expect(scans).toBe(2);
+  });
+});
+
+describe('a project whose items agents measure (cos-measured-done-items §2.5)', () => {
+  const p: WaitCardProject = { conversationKey: CK, title: 'Quiet Machines', goal: 'Tidy machines', doneDefinition: [
+    { id: 'pr', kind: 'deterministic', text: 'PR merged' }, { id: 'a', kind: 'judgment', text: 'I like the layout.' }, { id: 'b', kind: 'judgment', text: 'Seven clean days' }, { id: 'c', kind: 'judgment', text: 'The name is right' }] };
+  const pass = { pr: 'pass' as const };
+  const card = (measured: WaitCardProject['measured']) => { const q = { ...p, measured }; const kind = waitKindOf(q.doneDefinition, pass, measured); return { kind, ...composeWaitCard(q, kind, pass, null, '2026-12-20T00:00:00Z', 'r') }; };
+  it('an item left to decide makes it a decision that is never called done, and names only the owner\'s items', () => {
+    const c = card({ decide: ['a', 'c'], measuring: ['b'], met: {} });
+    expect([c.kind, c.title, c.brief.ask]).toEqual(['answer', 'Quiet Machines needs your decision', 'Decide: I like the layout (and 1 more).']);
+    expect(c.need).toContain('- Seven clean days (being measured by agents)');
+    expect(c.brief.checks!.map((x) => x.status)).toEqual(['passes', 'needs-you', 'unknown', 'needs-you']);
+    expect(JSON.stringify(c)).not.toMatch(/looks done|every automatic check/i);
+  });
+  it('with nothing left to decide or measure it asks for the OK and shows the evidence', () => {
+    const c = card({ decide: [], measuring: [], met: { b: 'Days 1 to 7 <b>clean</b>' } });
+    expect([c.kind, c.title]).toEqual(['confirm', 'Quiet Machines looks done and needs your OK']);
+    expect(c.need).toContain('- Seven clean days (measured by agents: Days 1 to 7');
+    expect(c.need).not.toContain('<b>');
+    expect(c.brief.checks!.map((x) => x.status)).toEqual(['passes', 'needs-you', 'passes', 'needs-you']);
+  });
+  it('a long item keeps the ask within its limit; nothing moved leaves every text as it was', () => {
+    const long = decideAsk([{ text: 'x'.repeat(900) }, { text: 'y' }]);
+    expect(long.length).toBeLessThanOrEqual(300); expect(long.endsWith('… (and 1 more).')).toBe(true);
+    const { kind: k1, ...before } = card(undefined); const { kind: k2, ...none } = card(null);
+    expect([k1, k2]).toEqual(['confirm', 'confirm']); expect(none).toEqual(before);
+    expect(before).toEqual(composeWaitCard(p, 'confirm', pass, null, '2026-12-20T00:00:00Z', 'r'));
   });
 });

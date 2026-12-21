@@ -141,4 +141,19 @@ describe('TelegramAdapter timer-path log reads', () => {
       expect(stats.logSizeBytes).toBe(fs.statSync(adapter.getLogPath()).size);
     });
   });
+
+  it('cos-measured-done-items check B: the notice receipt is found by its exact id behind 3,000 newer topic messages, and again after a restart', async () => {
+    const { telegramNoticeReceipt } = await import('../../src/core/ChiefOfStaffMeasuredItems.js');
+    const rows = [JSON.stringify({ messageId: 5, topicId: 7, text: 'Moved to agents: X. Restore: https://x/r?t=a', fromUser: false, timestamp: new Date(T0 + 5000).toISOString() })];
+    for (let id = 6; id <= 3005; id++) rows.push(JSON.stringify({ messageId: id, topicId: 7, text: `later ${id} ${PAD}`, fromUser: id % 2 === 0, timestamp: new Date(T0 + id * 1000).toISOString() }));
+    fs.writeFileSync(adapter.getLogPath(), rows.join('\n') + '\n');
+    const read = (a: TelegramAdapter) => telegramNoticeReceipt(a.searchLog({ topicId: 7, messageId: 5, limit: 1, since: new Date(T0) }), 7, '5');
+    expect(adapter.getTopicHistory(7, 200).some((e) => e.messageId === 5)).toBe(false); // the old window would have lost it
+    expect(read(adapter)?.messageRef).toBe('5');
+    const restarted = new TelegramAdapter({ token: 'test-token', chatId: '-100123' }, tmpDir);
+    try { expect(read(restarted)?.text).toContain('Restore: https://x/r?t=a'); } finally { await restarted.stop(); }
+    // Other ids, inbound rows and a since after the send find nothing.
+    expect(telegramNoticeReceipt(adapter.searchLog({ topicId: 7, messageId: 6, limit: 1 }), 7, '6')).toBeNull();
+    expect(adapter.searchLog({ topicId: 7, messageId: 5, limit: 1, since: new Date(T0 + 6000) })).toEqual([]);
+  });
 });

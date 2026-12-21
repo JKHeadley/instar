@@ -71,6 +71,8 @@ export const MEMORY_SESSION_ROUTES: readonly Rule[] = [
   // handler checks that the session's binding names that project's conversation, and runs only on the lease holder.
   { method: 'GET', pattern: /^\/chief-of-staff\/projects\/[^/]+\/question$/, limit: 'any', denyPlacePrefix: PEER_PLACE_PREFIX },
   { method: 'POST', pattern: /^\/chief-of-staff\/projects\/[^/]+\/question$/, limit: 'any', denyPlacePrefix: PEER_PLACE_PREFIX },
+  // cos-measured-done-items §2.1: each route itself checks the session's binding (project / distinct reviewer / Chief root).
+  { method: 'POST', pattern: /^\/chief-of-staff\/projects\/[^/]+\/items\/[^/]+\/(agent-report|review|classify|designate|move-notice)$/, limit: 'any', denyPlacePrefix: PEER_PLACE_PREFIX },
   // agent-work-cards-default §3: a scoped session records a commitment; the conversation is derived from its binding.
   { method: 'POST', pattern: /^\/commitments$/, limit: 'any', denyPlacePrefix: PEER_PLACE_PREFIX },
   { method: 'POST', pattern: /^\/messaging\/preflight$/, limit: 'any' },

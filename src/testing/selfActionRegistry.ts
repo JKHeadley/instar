@@ -109,6 +109,7 @@ import { AGY_REPAIR_DEDUPE_MS, agyRepairEmitDue } from '../providers/adapters/an
 import { AGY_SIGN_IN_HANDOFF_MAX_BACKOFF_MS, ANTIGRAVITY_READER_CHECK_MS, agySignInHandOffNextAtMs, antigravityReadDueAfterMs } from '../providers/adapters/antigravity-cli/quotaReader.js';
 import { AGY_HELD_MESSAGE_TTL_MS, AGY_REPLAY_RETRY_BASE_MS, agyHeldReplayDecision, agyHeldReplayPending } from '../core/agyCapacityWait.js';
 import { ANTIGRAVITY_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
+import { remeasureStep } from '../core/ChiefOfStaffMeasuredItems.js';
 import { readbackAfterFailedRead, readbackChiefStep, readbackReadDue, readbackRepairNext, type ReadbackReadState } from '../core/trustJourney/prDescriptionReadback.js';
 import { DEGRADE_REPEAT_MS, READINESS_CHECK_MS, READINESS_HEARTBEAT_MS, degradeReportDue, readinessRecordDue, readinessRepoNextCheckMs } from '../core/trustJourney/prDescriptionReadiness.js';
 import { CANARY_BACKOFF_START_MS, CANARY_MAX_RUNS_PER_DAY, canaryRunDecision } from '../core/trustJourney/prDescriptionCanary.js';
@@ -7348,6 +7349,40 @@ const resumeQueueLockRetry: SelfActionController = {
 };
 
 /**
+ * cos-remeasure-request — docs/specs/cos-measured-done-items.md §2.5. The Chief of Staff's tick asks a project's own session
+ * to measure an overdue item again. Each attempt is a durable record written before the send, so five attempts (15 min, 30 min,
+ * 1 h and 2 h apart) end it for that deadline under a session that never takes the message, across any restart. One
+ * confirmed delivery ends it earlier. Driven through the real pure remeasureStep.
+ */
+function cosRemeasureRequestModel(f: PressureFixture, sink: ActionSink): { tick(): void } {
+  const KEY = 'cos-remeasure-request';
+  const attempts = (f.durableState.get(KEY) as number[] | undefined) ?? [];
+  f.durableState.set(KEY, attempts);
+  return {
+    tick() {
+      sink.considered += 1;
+      const now = f.clock.nowMs();
+      if (remeasureStep(f.targetAlwaysRejects() ? 'open' : 'reached', attempts, now) !== 'send') return;
+      attempts.push(now);
+      sink.emit({ verb: 'retry', target: 'project-session:telegram:1' });
+    },
+  };
+}
+
+const cosRemeasureRequest: SelfActionController = {
+  id: 'cos-remeasure-request',
+  actionVerb: 'retry',
+  models: 'src/core/ChiefOfStaffMeasuredItems.ts (remeasureStep), called by ChiefOfStaffLoop.requestRemeasures on each tick; attempts are measure-requested records',
+  modelsPath: 'src/core/ChiefOfStaffMeasuredItems.ts',
+  restartPosture: { pressureSurvives: true, restartUnderPressure: (f, sink) => cosRemeasureRequestModel(f, sink) },
+  boundK: 5,
+  perTargetBoundK: 5,
+  ticks: 4 * 24, // a day of 15-minute ticks: well past the last attempt
+  tickMs: 15 * 60_000,
+  makeUnderPressure: cosRemeasureRequestModel,
+};
+
+/**
  * pr-description-readback — the description route spec, section 4. The lease holder reads each dispatched description edit
  * back at 1, 5 and 15 minutes; a failed read retries with delays doubling from 30 s; a failed read at or
  * past 30 minutes after the durable dispatch time is final (`unknown`). Before that result is recorded, the
@@ -7830,6 +7865,7 @@ export const SELF_ACTION_CONTROLLERS: SelfActionController[] = [
   startupDeathRestart,
   autoUpdaterPolicyRefusal,
   resumeQueueLockRetry,
+  cosRemeasureRequest,
   prDescriptionReadback,
   prDescriptionReadiness,
   prDescriptionReadinessHeartbeat,

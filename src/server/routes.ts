@@ -103,6 +103,7 @@ import { registerOrderRoutes } from './orderRoutes.js';
 import { buildOrderRuntime, buildPeerOrderReader, buildPeerLedgerReader, locateFromPoolListing, type PeerOrderReaderDeps } from '../orders/orderWiring.js';
 import { captureRetryId, normalizeConversationKey, projectCommitmentDeadlines } from '../orders/orderModel.js';
 import { projectQuestionRoute, projectQuestionReadRoute } from './chiefOfStaffQuestionRoute.js';
+import { agentItemReportRoute, measureReviewRoute, classifyRoute, designateRoute, moveNoticeRoute, restoreCheckRoute, restoreRoute, restorePage } from './chiefOfStaffAgentItemRoute.js';
 import { answerPhoneCardCreate, phoneCardPrecheck } from './phoneWorkCards.js';
 import { telegramTopicKnown } from '../messaging/telegramTopicKnown.js';
 import { mountProjectsRoutes } from './workProjectsRoutes.js';
@@ -11249,6 +11250,38 @@ export function createRoutes(ctx: RouteContext): Router {
   router.post('/chief-of-staff/projects/:key/question', async (req, res) => {
     const session = (res.locals as { memorySession?: { placeKey: string | null } } | undefined)?.memorySession;
     const r = await projectQuestionRoute(ctx.chiefOfStaffLoop, session, String(req.params.key ?? ''), req.body);
+    res.status(r.status).json(r.body);
+  });
+  // cos-agent-item-report §2: the project's own session reports a judged done item not met yet (or met again).
+  router.post('/chief-of-staff/projects/:key/items/:itemId/agent-report', async (req, res) => {
+    const session = (res.locals as { memorySession?: { placeKey: string | null; sessionId?: string | null } } | undefined)?.memorySession;
+    const r = await agentItemReportRoute(ctx.chiefOfStaffLoop, session, String(req.params.key ?? ''), String(req.params.itemId ?? ''), req.body);
+    res.status(r.status).json(r.body);
+  });
+  // cos-measured-done-items §2.1: review (a distinct place-bound conversation), designate and move-notice (the Chief's
+  // own session), and the owner's restore from the notice's stable token (GET = check-only, POST = write).
+  for (const [path, fn] of [['review', measureReviewRoute], ['classify', classifyRoute], ['designate', designateRoute], ['move-notice', moveNoticeRoute]] as const) {
+    router.post(`/chief-of-staff/projects/:key/items/:itemId/${path}`, async (req, res) => {
+      const session = (res.locals as { memorySession?: { placeKey: string | null; sessionId?: string | null } } | undefined)?.memorySession;
+      const r = await fn(ctx.chiefOfStaffLoop, session, String(req.params.key ?? ''), String(req.params.itemId ?? ''), req.body);
+      res.status(r.status).json(r.body);
+    });
+  }
+  router.get('/chief-of-staff/projects/:key/items/:itemId/restore', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    if (req.accepts(['json', 'html']) === 'html') {
+      const nonce = randomBytes(16).toString('base64');
+      const p = restorePage(ctx.chiefOfStaffLoop, String(req.params.key ?? ''), String(req.params.itemId ?? ''), String(req.query.t ?? ''), nonce);
+      res.setHeader('Content-Security-Policy', `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`);
+      res.status(p.status).type('html').send(p.html);
+      return;
+    }
+    const r = restoreCheckRoute(ctx.chiefOfStaffLoop, String(req.params.key ?? ''), String(req.params.itemId ?? ''), String(req.query.t ?? ''));
+    res.status(r.status).json(r.body);
+  });
+  router.post('/chief-of-staff/projects/:key/items/:itemId/restore', async (req, res) => {
+    const r = await restoreRoute(ctx.chiefOfStaffLoop, String(req.params.key ?? ''), String(req.params.itemId ?? ''), String(req.query.t ?? (req.body as { t?: string } | undefined)?.t ?? ''));
     res.status(r.status).json(r.body);
   });
   router.get('/chief-of-staff/projects/:key/question', (req, res) => {

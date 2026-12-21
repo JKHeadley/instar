@@ -32,6 +32,7 @@ import crypto from 'node:crypto';
 import { compareHlc } from './TopicPinReplicatedStore.js';
 import { decodeOwnerNeedsAskIdentity, decodeOwnerNeedsWithdrawal, ownerNeedsAskKey, type OwnerNeedsAskIdentity, type OwnerNeedsWithdrawal } from './OwnerNeedsWithdrawal.js';
 import { canonicalHash } from './GraphWitnessTypes.js';
+import { MEASURE_RECORD_EVENTS, validateMeasureEvent, type MeasureRecordEvent } from './ChiefOfStaffMeasuredItems.js';
 import { resolveDevAgentGate } from './devAgentGate.js';
 
 export { compareHlc };
@@ -107,7 +108,11 @@ export function isLegalTransition(from: CosTransition, to: CosTransition): boole
 export const COS_LIFECYCLE_EVENTS = ['closed', 'reopened', 'unpark', 'owner-pause', 'owner-resume', 'owner-item-check', 'check-requested', 'owner-ask-completed', 'linked-progress',
   // Project Momentum S10 (docs/specs/project-momentum-s10-continuation.md §5, §7.2): Momentum's server writes them; an older
   // build stores and ignores them (forward-compatible reader).
-  'chain-link', 'background-live', 'background-live-void'] as const;
+  'chain-link', 'background-live', 'background-live-void',
+  // cos-measured-done-items (docs/specs/cos-measured-done-items.md §2.2): the Chief's designations, the move notices,
+  // reports, the owner's restore and remeasure requests. An older build stores and ignores them (forward-compatible
+  // reader), so on such a machine the owner is asked as before (it fails toward visible).
+  'agent-item-report', 'item-classification', 'measure-review', 'item-measured', 'move-notice', 'item-owner-decision', 'measure-requested'] as const;
 /** s10 §7.2: which rule admitted an attempt (the fold's `allowedBy`, persisted on the claim as `admittedBy`). */
 export const COS_ADMITTED_BY = ['none', 'chain', 'floor', 'backoff'] as const;
 export type CosAdmittedBy = typeof COS_ADMITTED_BY[number];
@@ -149,6 +154,8 @@ export const DONE_ITEM_ID_MAX = 64;
 export const OWNER_PAUSE_QUOTE_MAX = 4096;
 /** Server-produced fields (owner name, parsed marker); the merged reader's bound. */
 export const OWNER_PAUSE_FIELD_MAX = 2000;
+/** cos-measured-done-items §2.2: the project session's report writer. */
+export const AGENT_ITEM_REPORT_WRITER = 'project-session';
 
 export const COS_ACTIONS = ['restart-inject', 'restart-run', 'redirect', 'close', 'mirror-status'] as const;
 export type CosAction = typeof COS_ACTIONS[number];
@@ -221,7 +228,7 @@ const isHlc = (v: unknown): v is HlcTimestamp => {
   return Number.isFinite(h.physical) && Number.isInteger(h.logical) && typeof h.node === 'string' && MACHINE_ID_RE.test(h.node);
 };
 
-interface DoneItem { id: string; kind: 'deterministic' | 'judgment'; text: string; certify?: 'owner-confirms' | 'agent-may-certify' }
+interface DoneItem { id: string; kind: 'deterministic' | 'judgment'; text: string; certify?: 'owner-confirms' | 'agent-may-certify'; personal?: true }
 
 function validateDoneDefinition(v: unknown): DoneItem[] | null {
   if (!Array.isArray(v) || v.length === 0 || v.length > 64) return null;
@@ -235,6 +242,10 @@ function validateDoneDefinition(v: unknown): DoneItem[] | null {
     if (it.kind === 'judgment') {
       if (it.certify !== undefined && it.certify !== 'owner-confirms' && it.certify !== 'agent-may-certify') return null;
       item.certify = (it.certify as DoneItem['certify']) ?? 'owner-confirms';
+      // cos-measured-done-items §2.1: the owner's own mark that this item is a personal decision; it is never moved.
+      // Only an owner-written binding carries it. An older build drops the field (and has no measured path at all).
+      if (it.personal !== undefined && it.personal !== true) return null;
+      if (it.personal === true) item.personal = true;
     }
     out.push(item);
   }
@@ -395,6 +406,11 @@ export const chiefOfStaffRecordStoreSchema: StoreFieldSchema = {
           if (raw.by !== 'owner-tap' || typeof raw.itemChecked !== 'boolean' || typeof raw.checkRef !== 'string' || !SHA256_HEX_RE.test(raw.checkRef)) return null;
           if (!isShortText(raw.itemId, DONE_ITEM_ID_MAX) || !isShortText(raw.who, OWNER_PAUSE_FIELD_MAX) || !isShortText(raw.messageRef, OWNER_PAUSE_FIELD_MAX) || !isShortText(raw.askId, 64)) return null;
           return { recordType: type, conversationKey: ck, event: raw.event, bindingHlc: raw.bindingHlc, by: raw.by, at: raw.at, who: raw.who, messageRef: raw.messageRef, askId: raw.askId, itemId: raw.itemId, itemChecked: raw.itemChecked, checkRef: raw.checkRef };
+        }
+        if ((MEASURE_RECORD_EVENTS as ReadonlyArray<string>).includes(raw.event as string)) {
+          // cos-measured-done-items §2.2: every field is checked here; the fold decides what counts (§2.3).
+          const v = validateMeasureEvent(raw);
+          return v ? { recordType: type, conversationKey: ck, event: raw.event, bindingHlc: raw.bindingHlc, at: raw.at, ...v } : null;
         }
         if (raw.by !== 'owner-tap' && raw.by !== 'chief-of-staff') return null;
         return { recordType: type, conversationKey: ck, event: raw.event, bindingHlc: raw.bindingHlc, by: raw.by, at: raw.at };
@@ -569,6 +585,15 @@ export function buildOwnerItemCheckEvent(conversationKey: string, bindingHlc: Hl
   return (hlc, origin, observed) => {
     if (!isValidConversationKey(conversationKey)) return null;
     return envelope(`lifecycle:${conversationKey}:${hlcKey(hlc)}`, hlc, origin, observed, 'put', { recordType: 'binding-lifecycle', conversationKey, event: 'owner-item-check', bindingHlc, by: 'owner-tap', at: rec.at, who: rec.who, messageRef: rec.messageRef, askId, itemId: rec.itemId, itemChecked: rec.checked, checkRef: rec.checkRef });
+  };
+}
+
+/** One measured-item lifecycle event (cos-measured-done-items §2.2). The route stamps `by` from the caller's place
+ *  binding or the owner's tap; the fields are validated again by the store validator on every read. */
+export function buildMeasureEvent(conversationKey: string, event: MeasureRecordEvent, bindingHlc: HlcTimestamp, fields: Record<string, unknown>): Build {
+  return (hlc, origin, observed) => {
+    if (!isValidConversationKey(conversationKey)) return null;
+    return envelope(`lifecycle:${conversationKey}:${hlcKey(hlc)}`, hlc, origin, observed, 'put', { recordType: 'binding-lifecycle', conversationKey, event, bindingHlc, ...fields });
   };
 }
 
@@ -883,6 +908,9 @@ export interface BindingState {
   /** The owner's checks on judgment done items (work-door-project-rows §3.3): item id → when and who; only checks whose
    *  goal + item still match, made after the newest owner reopen. */
   ownerChecks: Record<string, { at: string; who: string }>;
+  /** cos-measured-done-items: this project's measured-item lifecycle events (and owner reopens), sorted by record HLC,
+   *  for `foldMeasuredProject` (the loop applies the clock). */
+  measureEvents: Array<{ data: Record<string, unknown>; hlc: HlcTimestamp }>;
   /** The newest "Ask for an update" queued for this project (work-door-project-rows §3.2); null when none. */
   lastCheckRequestAt: string | null;
   /** That request's record HLC: compared with the last check-event's HLC, never two machines' wall clocks. */
@@ -903,7 +931,7 @@ export function foldBindingState(entries: UnionEntry[]): Map<string, BindingStat
   for (const [key, w] of latest) {
     if (w.data.recordType !== 'binding' || !key.startsWith('binding:')) continue;
     const ck = w.data.conversationKey as string;
-    out.set(ck, { conversationKey: ck, binding: w.data, bindingHlc: w.hlc, confirmed: w.data.confirmedBy === 'owner', closed: false, lastUnparkAt: null, pausedBy: null, ownerChecks: {}, lastCheckRequestAt: null, lastCheckRequestHlc: null, lastOwnerDecisionAt: null });
+    out.set(ck, { conversationKey: ck, binding: w.data, bindingHlc: w.hlc, confirmed: w.data.confirmedBy === 'owner', closed: false, lastUnparkAt: null, pausedBy: null, ownerChecks: {}, measureEvents: [], lastCheckRequestAt: null, lastCheckRequestHlc: null, lastOwnerDecisionAt: null });
   }
   // Lifecycle events are immutable (unique keys), so read them all, not just the latest per key.
   const byConv = new Map<string, Array<{ data: Record<string, unknown>; hlc: HlcTimestamp }>>();
@@ -962,6 +990,11 @@ export function foldBindingState(entries: UnionEntry[]): Map<string, BindingStat
     for (const [itemId, d] of newestItem) {
       if (!d.itemChecked || refs.get(itemId) !== d.checkRef || !isIso(d.at)) continue;
       st.ownerChecks[itemId] = { at: d.at as string, who: typeof d.who === 'string' ? d.who : 'owner' };
+    }
+    // cos-measured-done-items: hand the measured events (and owner reopens, for the generation) to the pure fold.
+    for (const ev of events) {
+      const e = ev.data.event;
+      if ((MEASURE_RECORD_EVENTS as ReadonlyArray<string>).includes(e as string) || (e === 'reopened' && ev.data.by === 'owner-tap')) st.measureEvents.push(ev);
     }
     for (const ev of events) {
       const closesBinding = ev.data.event === 'closed' || ev.data.event === 'owner-ask-completed';
