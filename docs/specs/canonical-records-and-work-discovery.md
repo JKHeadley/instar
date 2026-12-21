@@ -3,14 +3,15 @@ title: "A1 — Find existing work and give each record one authority"
 slug: canonical-records-and-work-discovery
 status: reviewed
 approved: true
-approved-by: "Echo, after capped Tier 2 review and explicit release proof dispositions, 2026-11-23"
+approved-by: "Echo Jobs and Projects, December 21. Two reviewers checked the revised overview and evidence. Design unchanged and inherited concerns recorded."
 parent-principle: Cross-Store Coherence Is an Invariant
 eli16-overview: canonical-records-and-work-discovery.eli16.md
-review-convergence: "2026-11-24T04:30:20.945Z"
-review-iterations: 6
-review-completed-at: "2026-11-24T04:30:20.945Z"
+review-convergence: "2026-12-21T11:32:21.603Z"
+review-iterations: 9
+review-completed-at: "2026-12-21T11:32:21.603Z"
 review-report: "docs/specs/reports/canonical-records-and-work-discovery-convergence.md"
-cross-model-review: "codex-cli:gpt-6.2-astra"
+related-work-review-sha256: 2d2afc91d9e597a84ae1adb3c77175e4517f4a082505341eef382ae77edbc0ac
+cross-model-review: "skipped-abbreviated"
 single-run-completable: true
 frontloaded-decisions: 5
 cheap-to-change-tags: 0
@@ -115,3 +116,110 @@ Authority is scoped by record and owner, with the owner's approved lease/witness
 ## Open questions
 
 *(none)*
+
+## Related work
+
+```related-work-json
+{
+  "observedAt": "2026-12-21T10:32:43Z",
+  "paths": [
+    "dashboard/console/work.js",
+    "src/server/workDiscoveryRoutes.ts",
+    "src/core/ChiefOfStaffPrSearch.ts"
+  ],
+  "keywords": [
+    "work discovery",
+    "canonical records"
+  ],
+  "mergedLookbackHours": 72,
+  "sources": {
+    "open-projects": {
+      "locator": "evidence:work-discovery/project-search",
+      "evidence": "The project and Chief lists returned no exact Work discovery title.",
+      "coverage": "partial",
+      "limit": "Only the local lists and exact names were checked.",
+      "matchCount": 0,
+      "matches": []
+    },
+    "project-registry": {
+      "locator": "evidence:work-discovery/registry",
+      "evidence": "No exact Work discovery title in the local registry.",
+      "coverage": "partial",
+      "limit": "Alternate titles could be missed.",
+      "matchCount": 0,
+      "matches": []
+    },
+    "open-specs": {
+      "locator": "repo:docs/specs/canonical-records-and-work-discovery.md",
+      "evidence": "The specification search also found the action write-back proposal.",
+      "coverage": "partial",
+      "limit": "Local specification titles and keyword hits only.",
+      "matchCount": 2,
+      "matches": [
+        {
+          "ref": "#3744",
+          "decision": "reuse",
+          "reason": "Keep the approved read-only discovery contract."
+        },
+        {
+          "ref": "action-write-back",
+          "decision": "set-aside",
+          "reason": "Recording effects belongs to a separate proposal. Search cannot authorize a write."
+        }
+      ]
+    },
+    "open-prs": {
+      "locator": "https://github.com/JKHeadley/instar/pull/3781",
+      "evidence": "Checked titles and branch names for the original and the related drafts.",
+      "coverage": "partial",
+      "limit": "The title inventory succeeded. The claim check could not retrieve full file lists.",
+      "matchCount": 7,
+      "matches": [
+        {
+          "ref": "#3781",
+          "decision": "extend",
+          "reason": "Refresh the original search implementation on the current base. Do not run two independent implementations."
+        },
+        {
+          "ref": "#3756",
+          "decision": "set-aside",
+          "reason": "Delivery observations are outside the read-only console."
+        },
+        {
+          "ref": "#3758",
+          "decision": "set-aside",
+          "reason": "Published specification path search is a separate provider."
+        },
+        {
+          "ref": "#3762",
+          "decision": "set-aside",
+          "reason": "Background warming is a separate performance change."
+        },
+        {
+          "ref": "#3763",
+          "decision": "set-aside",
+          "reason": "The replay privacy test belongs to #3763. This change claims no test credit for it."
+        },
+        {
+          "ref": "#3765",
+          "decision": "set-aside",
+          "reason": "Keep warm lookup composition separate from the request path."
+        },
+        {
+          "ref": "#3767",
+          "decision": "set-aside",
+          "reason": "Project list comparison is an independent diagnostic."
+        }
+      ]
+    },
+    "recently-merged-prs": {
+      "locator": "repo:dashboard/console/work.js",
+      "evidence": "No matching commits in the last 72 hours on the reviewed main tree for Work, the discovery route or the existing pull request search.",
+      "coverage": "partial",
+      "limit": "Local main history through 459382ee, limited to these paths.",
+      "matchCount": 0,
+      "matches": []
+    }
+  }
+}
+```

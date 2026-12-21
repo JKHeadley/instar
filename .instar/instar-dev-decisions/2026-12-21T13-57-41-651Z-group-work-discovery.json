@@ -1,0 +1,170 @@
+{
+  "ts": "2026-12-21T13:57:41.651Z",
+  "slug": "group-work-discovery",
+  "headCommit": "0d02d230d7cccdb82774fc4f7bfb8072e7f8c373",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added"
+  ],
+  "belowFloor": false,
+  "files": 10,
+  "loc": 406,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/console.css",
+      "dashboard/console/work-discovery.js",
+      "dashboard/console/work.js",
+      "src/core/ChiefOfStaffPrSearch.ts",
+      "src/data/awareness/work-discovery-read.md",
+      "src/server/AgentServer.ts",
+      "src/server/chiefOfStaffPrSearchRoutes.ts",
+      "src/server/mobileConversationSearchRoutes.ts",
+      "src/server/routes.ts",
+      "src/server/workDiscoveryRoutes.ts"
+    ],
+    "addedLines": 387,
+    "deletedLines": 19
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c0712da7b0f0fb78bf1c4e5db9943ff6478b4b84082c0ec0201b1763094e54af",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A new private read endpoint checks permissions before and after fetching public results.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-21T13-57-14-838Z-group-work-discovery-13b56e85.json",
+      "hash": "0a45e74908618cd2329a2e11ce548099874d4068",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-work-discovery.md",
+      "hash": "6c8821edd9815e947b1ce476a5bd31b6012ce5eb",
+      "stagedHash": "6c8821edd9815e947b1ce476a5bd31b6012ce5eb"
+    },
+    "spec": {
+      "path": "docs/specs/canonical-records-and-work-discovery.md",
+      "hash": "1d6fa628914c0e4ffab27adc42c5b27ec01b58cb",
+      "stagedHash": "1d6fa628914c0e4ffab27adc42c5b27ec01b58cb",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/canonical-records-and-work-discovery-convergence.md",
+        "stagedHash": "c19661267b1fb5eeafb478711a7efb8ab78bbc0e"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 234
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 144
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 344
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 628
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 477
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/console.css",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "3553899649c6e7c033b831330b7fc24312b62be3",
+        "stagedBlob": "a452765b609667cffd7ecb9141f375e8b7c8a1c4"
+      },
+      {
+        "path": "dashboard/console/work-discovery.js",
+        "added": 117,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "3a52f434edf6b91a2898e3dc2842f94a609d9e85"
+      },
+      {
+        "path": "dashboard/console/work.js",
+        "added": 11,
+        "deleted": 5,
+        "baseBlob": "3e0e7d0dddc26c4c48297ca96c9a991a58fe6e70",
+        "stagedBlob": "e4fd7d8818ac300eaebe7be4c7aaf3104e948f58"
+      },
+      {
+        "path": "src/core/ChiefOfStaffPrSearch.ts",
+        "added": 57,
+        "deleted": 9,
+        "baseBlob": "f779aea3afd9c25eae3f718ede2886732f91f220",
+        "stagedBlob": "cc254da82d8f68e7eb86f96d8e43afdad4fe306b"
+      },
+      {
+        "path": "src/data/awareness/work-discovery-read.md",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "3fdc6e801c1a62cb6209dd72dcf2f715d5d44219"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 26,
+        "deleted": 0,
+        "baseBlob": "fbc77b33044f054af742b7d1fef3dcf048fd861c",
+        "stagedBlob": "5e48508142ed45a103f4e048c0ab1b54b4c50fc6"
+      },
+      {
+        "path": "src/server/chiefOfStaffPrSearchRoutes.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "eecff7f1b255b90b2cd0083b7a5c9d19b4e5ab07",
+        "stagedBlob": "45842eaeaee8164489e4144402d8879e3af5dbef"
+      },
+      {
+        "path": "src/server/mobileConversationSearchRoutes.ts",
+        "added": 9,
+        "deleted": 4,
+        "baseBlob": "13222e3d44dd7354e7a722211e0b5b8fcfcab040",
+        "stagedBlob": "a4a571940e454ae6063a909aa225157d25afa976"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "2097fb6510ac82690897f203d4a1f9df30b7e191",
+        "stagedBlob": "b00afe87a370226e0947b541e809d41aeee8bf6a"
+      },
+      {
+        "path": "src/server/workDiscoveryRoutes.ts",
+        "added": 152,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "4fb691ad9eaef3c7cd3ed351e2f9600457bd5d2b"
+      }
+    ]
+  }
+}
