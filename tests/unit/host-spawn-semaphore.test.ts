@@ -11,7 +11,7 @@
  *   - a LIVE same-host holder (alive pid) is never reclaimed even if heartbeat stale.
  *   - df -P fail-closed: a non-host-local path reclaims NOTHING.
  *   - double-release is a no-op; unique-id (not pid) so pid-reuse can't steal a slot.
- *   - corrupt/partial holders file → empty set (bound from zero, never throw).
+ *   - damaged holders file pauses admission for a bounded recount.
  *   - the env/config cap resolver precedence.
  */
 
@@ -151,10 +151,13 @@ describe('HostSpawnSemaphore', () => {
     expect(sem.acquire('mine')).toBe(false);
   });
 
-  it('a corrupt/missing holders file is an EMPTY set (bound from zero, never throws)', () => {
+  it('refuses a corrupt list until the recount ends', () => {
     fs.writeFileSync(holdersPath, '{ not valid json');
-    const sem = makeSem({ holdersPath, cap: 2 });
-    expect(sem.acquire('a')).toBe(true); // started from zero
+    let t = Date.now();
+    const sem = makeSem({ holdersPath, cap: 2, now: () => t });
+    expect(sem.acquire('a')).toBe(false);
+    t += 5000;
+    expect(sem.acquire('a')).toBe(true);
     expect(sem.status().liveHolders).toBe(1);
   });
 

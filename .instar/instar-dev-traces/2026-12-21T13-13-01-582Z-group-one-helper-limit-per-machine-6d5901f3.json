@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-one-helper-limit-per-machine",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T13:13:01.582Z",
+  "artifactPath": "upgrades/side-effects/group-one-helper-limit-per-machine.md",
+  "artifactSha256": "b0c0e7950fd463eaa4b05cd22d4b328c8f048e0b730088bdb79aab55b26d1f09",
+  "coveredFiles": [
+    "src/core/hostSpawnSemaphore.ts",
+    "tests/unit/host-spawn-machine.test.ts",
+    "tests/unit/host-spawn-semaphore.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A bounded correction inside the one counting primitive. No route, setting, migration or change of the list's format.",
+  "eli16Path": "upgrades/side-effects/one-helper-limit-per-machine.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-one-helper-limit-per-machine.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7d03d01817c31b2d51b41d80753f64fa73599daa68aa0923954e141f6c728028",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-21T13:13:01.836Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The change starts nothing by itself. Its timer runs only while this process has helpers and writes only this process's own helpers back; it makes the limit on starts hold after damage."
+  }
+}

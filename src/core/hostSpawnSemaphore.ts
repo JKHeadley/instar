@@ -24,7 +24,7 @@
  *   Crash-safe by construction: a double-release is a no-op (id already gone),
  *   a pid-reuse can't steal a slot (unique id, not pid), a partial write is
  *   discarded (temp+rename), a crashed holder is reclaimed by prune-dead
- *   (pid not alive AND heartbeat stale, on THIS host only).
+ *   (dead local pid, with a stale heartbeat also required for legacy holders).
  *
  * HOST-LOCAL-LOCK CONTRACT (mirrors ResumeQueue.ts, the 2026-06-15 lesson):
  *   - A FOREIGN-hostname holder is NEVER pruned/reclaimed (refuse-loud — a
@@ -37,6 +37,7 @@
  * poll-retry against `acquire()` — this module is the pure counting primitive.
  */
 
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -115,12 +116,42 @@ export function clampInteractiveReserves(
   return { ri: clampedRi, rb: clampedRb };
 }
 
+// Old writers reconstruct { version, holders } and idle servers have no holder.
+// Keep both declarations and the recount deadline under the existing list lock.
+interface Machine {
+  caps: Record<string, number>;
+  until: number;
+}
+
+const MAX_BYTES = 256 * 1024;
+const RECOUNT_MS = 5000;
+
+function readJson(file: string): unknown {
+  let fd: number;
+  try {
+    fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | fs.constants.O_NOFOLLOW);
+  } catch (err) {
+    // @silent-fallback-ok: only absence means a new list.
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw err;
+  }
+  try {
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || stat.size > MAX_BYTES) throw Error('Invalid semaphore file');
+    const bytes = Buffer.alloc(stat.size);
+    if (fs.readSync(fd, bytes, 0, bytes.length, 0) !== bytes.length) throw Error('Short semaphore read');
+    return JSON.parse(bytes.toString());
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 interface HoldersFile {
   version: 1;
   holders: SpawnHolder[];
 }
 
-/** Heartbeat staleness window. A holder is reclaimed only when its pid is dead
+/** Heartbeat staleness window. A legacy holder is reclaimed only when its pid is dead
  * (PRIMARY signal) AND its heartbeat is older than this (SECONDARY signal) AND
  * the holders file is df-confirmed host-local — an AND conjunction (see the
  * authoritative ReclaimPolicy contract in hostSemaphoreCore.ts). Kept long
@@ -153,6 +184,8 @@ export interface HostSpawnSemaphoreDeps {
   holdersPath?: string;
   /** Concurrent-spawn cap. Default resolved by `resolveSpawnCap()`. */
   cap?: number;
+  /** Physical memory override for deterministic tests. */
+  totalMemBytes?: number;
   now?: () => number;
   hostname?: () => string;
   /** pid liveness probe (tests override). */
@@ -239,20 +272,38 @@ export interface SpawnSemaphoreStatus {
 }
 
 /**
+ * What this process holds in one list. Shared by every instance on that path:
+ * a reconfiguration replaces the singleton while helpers are running, and the
+ * new instance must see the old one's grants released, never restored.
+ */
+interface Grants {
+  own: Map<string, SpawnHolder>;
+  recounted: number;
+  timer?: NodeJS.Timeout;
+  current: HostSpawnSemaphore;
+  /** From the latest instance. A caller that still holds an older one follows them too. */
+  settings: {
+    cap: number;
+    ceiling: number;
+    /** F5 reservation config (resolved+clamped once at construction). */
+    priority: { enabled: boolean; ri: number; rb: number };
+  };
+}
+const processGrants = new Map<string, Grants>();
+
+/**
  * Host-wide counting semaphore over LLM-subprocess spawns. One instance per
  * process is fine — the cross-process coordination is the file + flock, not
- * the object. Stateless beyond the file.
+ * the object. Each process remembers its own grants for recounts.
  */
 export class HostSpawnSemaphore {
   private readonly holdersPath: string;
-  private readonly cap: number;
+  private readonly grants: Grants;
   private readonly now: () => number;
   private readonly host: string;
   private readonly pidAlive: (pid: number) => boolean;
   private readonly isPathHostLocal: (p: string) => boolean;
   private readonly genId: () => string;
-  /** F5 reservation config (resolved+clamped once at construction). */
-  private readonly priority: { enabled: boolean; ri: number; rb: number };
   /** Memoized host-local determination (a fixed path's FS type can't change at
    * runtime; the `df -P` probe is expensive + synchronous, so it runs ONCE per
    * instance — never per acquire() on the hot fan-out path). */
@@ -260,7 +311,19 @@ export class HostSpawnSemaphore {
 
   constructor(deps: HostSpawnSemaphoreDeps = {}) {
     this.holdersPath = deps.holdersPath ?? defaultHoldersPath();
-    this.cap = deps.cap ?? resolveSpawnCap();
+    const bytes = deps.totalMemBytes ?? os.totalmem();
+    const ceiling = Number.isFinite(bytes) && bytes > 0
+      ? Math.max(4, Math.min(64, Math.floor(bytes / (800 * 1024 ** 2)))) : 8;
+    const requested = deps.cap ?? resolveSpawnCap();
+    const cap = Math.min(ceiling, Number.isFinite(requested) ? Math.max(1, Math.floor(requested)) : 8);
+    const ip = deps.interactivePriority;
+    const priority = ip?.enabled === true
+      ? { enabled: true, ...clampInteractiveReserves(cap, ip.ri, ip.rb) } : { enabled: false, ri: 0, rb: 0 };
+    const key = path.resolve(this.holdersPath);
+    const settings = { cap, ceiling, priority };
+    this.grants = processGrants.get(key) ?? { own: new Map(), recounted: 0, current: this, settings };
+    Object.assign(this.grants, { current: this, settings });
+    processGrants.set(key, this.grants);
     this.now = deps.now ?? (() => Date.now());
     this.host = (deps.hostname ?? (() => os.hostname()))();
     this.pidAlive = deps.pidAlive ?? isAlive;
@@ -268,23 +331,24 @@ export class HostSpawnSemaphore {
     this.genId =
       deps.genId ??
       (() => `${this.host}:${process.pid}:${this.now().toString(36)}:${Math.random().toString(36).slice(2, 10)}`);
-    const ip = deps.interactivePriority;
-    if (ip && ip.enabled === true) {
-      const { ri, rb } = clampInteractiveReserves(this.cap, ip.ri, ip.rb);
-      this.priority = { enabled: true, ri, rb };
-    } else {
-      this.priority = { enabled: false, ri: 0, rb: 0 };
-    }
   }
 
   getCap(): number {
-    return this.cap;
+    return this.effective(this.machine());
+  }
+
+  private effective(machine: Machine): number {
+    let { cap } = this.grants.settings;
+    for (const [pid, value] of Object.entries(machine.caps)) {
+      if (+pid !== process.pid && this.pidAlive(+pid)) cap = Math.max(cap, value);
+    }
+    return Math.min(this.grants.settings.ceiling, cap);
   }
 
   /** F5: is interactive-priority reservation active on this instance? The wrapper
    * reads this so its lane-aware ingress stays byte-identical when the feature is off. */
   interactivePriorityEnabled(): boolean {
-    return this.priority.enabled;
+    return this.grants.settings.priority.enabled;
   }
 
   /**
@@ -294,26 +358,27 @@ export class HostSpawnSemaphore {
    */
   acquire(id: string, lane: SpawnLane = 'background'): boolean {
     return this.withLock(() => {
-      const file = this.readHolders();
-      const live = this.pruneDead(file.holders);
+      const { live, machine } = this.refresh();
+      const cap = this.effective(machine);
+      const { priority } = this.grants.settings;
       // The OOM floor — UNCONDITIONAL first predicate of every lane. Never raised by
       // the reservation; the reserve only SUBDIVIDES within `cap`.
-      if (live.length >= this.cap) {
+      if (machine.until > this.now() || live.length >= cap) {
         this.writeHolders({ version: 1, holders: live });
         return false;
       }
       // F5 symmetric reservation (over the SAME pruned `live` set, this critical
       // section). Counts are equality-based: a missing/garbage lane → background, so a
       // malformed holder can never consume the protected interactive reserve.
-      if (this.priority.enabled) {
+      if (priority.enabled) {
         const liveInteractive = live.filter((h) => h.lane === 'interactive').length;
         const liveBackground = live.length - liveInteractive;
         if (lane === 'interactive') {
-          if (liveInteractive >= this.cap - this.priority.rb) {
+          if (liveInteractive >= cap - priority.rb) {
             this.writeHolders({ version: 1, holders: live });
             return false;
           }
-        } else if (liveBackground >= this.cap - this.priority.ri) {
+        } else if (liveBackground >= cap - priority.ri) {
           this.writeHolders({ version: 1, holders: live });
           return false;
         }
@@ -324,40 +389,54 @@ export class HostSpawnSemaphore {
         const holder: SpawnHolder = { id, pid: process.pid, hostname: this.host, heartbeat: this.now() };
         // Write `lane` ONLY when the feature is on — disabled state keeps the holder
         // file byte-identical to today (clean rollback / mixed-version safety).
-        if (this.priority.enabled) holder.lane = lane;
+        if (priority.enabled) holder.lane = lane;
         live.push(holder);
+        this.writeHolders({ version: 1, holders: live });
+        this.grants.own.set(id, holder);
+        this.startRecountTimer();
       }
-      this.writeHolders({ version: 1, holders: live });
       return true;
     }, /* fallbackOnLockFail */ false);
   }
 
   /** Release the slot held under `id`. A double-release / unknown id is a no-op. */
   release(id: string): void {
+    this.grants.own.delete(id);
+    if (!this.grants.own.size) {
+      clearInterval(this.grants.timer);
+      this.grants.timer = undefined;
+    }
     this.withLock(() => {
-      const file = this.readHolders();
-      const remaining = file.holders.filter((h) => h.id !== id);
-      // Opportunistically GC dead holders on release too (cheap, keeps the file small).
-      const live = this.pruneDead(remaining);
-      this.writeHolders({ version: 1, holders: live });
-      return undefined;
-    }, /* fallbackOnLockFail */ undefined);
+      const { live } = this.refresh();
+      this.writeHolders({ version: 1, holders: live.filter(h => h.id !== id) });
+    }, undefined);
   }
 
-  /** Refresh a long-held slot's heartbeat so a slow legit spawn is never reclaimed. */
   heartbeat(id: string): void {
     this.withLock(() => {
-      const file = this.readHolders();
-      let changed = false;
-      for (const h of file.holders) {
-        if (h.id === id) {
-          h.heartbeat = this.now();
-          changed = true;
-        }
+      const { live } = this.refresh();
+      for (const h of live) if (h.id === id) h.heartbeat = this.now();
+      this.writeHolders({ version: 1, holders: live });
+    }, undefined);
+  }
+
+  // Take one non-blocking turn per tick. No polling while idle.
+  private startRecountTimer(): void {
+    const grants = this.grants;
+    grants.timer ??= setInterval(() => {
+      try {
+        const sem = grants.current;
+        const until = sem.machine().until;
+        if (!until || until === grants.recounted || !fs.existsSync(sem.holdersPath)) return;
+        sem.withLock(() => {
+          const { live } = sem.refresh();
+          sem.writeHolders({ version: 1, holders: live });
+          grants.recounted = until;
+        }, undefined, true);
+      } catch {
+        // @silent-fallback-ok: retry next tick. This path cannot grant a slot.
       }
-      if (changed) this.writeHolders(file);
-      return undefined;
-    }, /* fallbackOnLockFail */ undefined);
+    }, 2000).unref();
   }
 
   /**
@@ -377,7 +456,7 @@ export class HostSpawnSemaphore {
       // zero holders rather than throwing into a sampler tick.
       live = [];
     }
-    return { cap: this.cap, liveHolders: live.length };
+    return { cap: this.getCap(), liveHolders: live.length };
   }
 
   /**
@@ -399,11 +478,10 @@ export class HostSpawnSemaphore {
     let live: SpawnHolder[] = [];
     try {
       live = this.withLock(() => {
-        const file = this.readHolders();
-        const pruned = this.pruneDead(file.holders);
-        this.writeHolders({ version: 1, holders: pruned });
-        return pruned;
-      }, /* fallbackOnLockFail */ this.readHolders().holders);
+        const { live } = this.refresh();
+        this.writeHolders({ version: 1, holders: live });
+        return live;
+      }, this.listHolders());
     } catch {
       // @silent-fallback-ok: status is observability — a read error reports
       // zero holders rather than throwing into the /spawn-limiter route.
@@ -412,12 +490,12 @@ export class HostSpawnSemaphore {
     const localHolders = live.filter((h) => h.hostname === this.host).length;
     const liveInteractive = live.filter((h) => h.lane === 'interactive').length;
     return {
-      cap: this.cap,
+      cap: this.getCap(),
       liveHolders: live.length,
       localHolders,
       foreignHolders: live.length - localHolders,
       holdersPath: this.holdersPath,
-      interactivePriority: { ...this.priority },
+      interactivePriority: { ...this.grants.settings.priority },
       liveInteractive,
       liveBackground: live.length - liveInteractive,
     };
@@ -430,13 +508,13 @@ export class HostSpawnSemaphore {
    *   - it is on THIS host (a foreign-hostname holder is NEVER reclaimed —
    *     refuse-loud — the cross-host shared-volume hazard), AND
    *   - its pid is no longer alive (PRIMARY signal), AND
-   *   - its heartbeat is stale past HOLDER_STALE_MS (SECONDARY signal — a slow
+   *   - its pid declared here or its legacy heartbeat is stale (a slow
    *     spawn whose pid is alive is NEVER reclaimed regardless of heartbeat).
    * AND a `df -P` host-local confirmation gates ALL reclaim (fail-closed: if we
    * cannot confirm the holders file is on a local disk, we keep ALL holders —
    * over-counting is the safe direction for a cap; it never under-bounds).
    */
-  private pruneDead(holders: SpawnHolder[]): SpawnHolder[] {
+  private pruneDead(holders: SpawnHolder[], machine = this.machine()): SpawnHolder[] {
     if (this._fsLocalCache === undefined) {
       this._fsLocalCache = this.isPathHostLocal(path.dirname(this.holdersPath));
     }
@@ -448,7 +526,7 @@ export class HostSpawnSemaphore {
     };
     // The SPAWN-lane ReclaimPolicy (see the contract in hostSemaphoreCore.ts):
     // reclaim only when df-confirmed local AND this host AND pid dead AND
-    // heartbeat stale — the AND conjunction; a foreign-hostname holder is
+    // declared here or legacy heartbeat stale. A foreign-hostname holder is
     // NEVER reclaimed, and when df can't confirm local, NOTHING is reclaimed
     // (fail-closed; over-counting is the safe direction for the OOM floor).
     return pruneHolders<SpawnHolder>(
@@ -458,24 +536,92 @@ export class HostSpawnSemaphore {
         c.dfLocal &&
         h.hostname === c.hostname &&
         !c.pidAlive(h.pid) &&
-        c.nowMs - h.heartbeat >= HOLDER_STALE_MS,
+        (machine.caps[h.pid] !== undefined || c.nowMs - h.heartbeat >= HOLDER_STALE_MS),
       ctx,
     );
   }
 
-  private readHolders(): HoldersFile {
+  /** `damaged`: the file exists but cannot be used, so a running pause may be lost. */
+  private machine(): Machine & { damaged?: true } {
     try {
-      const raw = fs.readFileSync(this.holdersPath, 'utf-8');
-      const obj = JSON.parse(raw);
-      if (!obj || typeof obj !== 'object' || !Array.isArray(obj.holders)) {
-        return { version: 1, holders: [] };
+      const m = readJson(this.holdersPath + '.machine') as Machine | undefined;
+      if (m === undefined) return { caps: {}, until: 0 };
+      if (m && m.caps && typeof m.caps === 'object' && !Array.isArray(m.caps) &&
+          Number.isSafeInteger(m.until) && m.until <= this.now() + RECOUNT_MS &&
+          Object.entries(m.caps).every(([pid, n]) => /^[1-9]\d{0,9}$/.test(pid) && Number.isSafeInteger(n) && n > 0)) {
+        return m;
       }
-      return { version: 1, holders: obj.holders.filter(isWellFormedHolder) };
     } catch {
-      // @silent-fallback-ok: a missing/corrupt holders file is an EMPTY set —
-      // the safe direction is to bound from zero, never to crash the spawn path.
-      return { version: 1, holders: [] };
+      // @silent-fallback-ok: lost declarations cannot raise the local limit, and refresh() pauses starts.
     }
+    return { caps: {}, until: 0, damaged: true };
+  }
+
+  private publish(m: Machine, changed = false): void {
+    const { cap } = this.grants.settings;
+    if (!changed && m.caps[process.pid] === cap) return;
+    m.caps[process.pid] = cap;
+    atomicWriteFileSync(this.holdersPath + '.machine', JSON.stringify(m), {
+      mode: 0o600, operation: 'HostSpawnSemaphore.publish',
+    });
+  }
+
+  /** Boot declaration even before the first helper. No df probe or lock spin. */
+  declare(): void {
+    try {
+      if (this.withLock(() => {
+        this.publish(this.machine());
+        return true;
+      }, false, true)) return;
+    } catch {
+      // @silent-fallback-ok: retry transient boot I/O errors without stopping the server.
+    }
+    setTimeout(() => {
+      if (_singleton === this) this.declare();
+    }, 2000).unref();
+  }
+
+  private readHolders(): HoldersFile {
+    const file = readJson(this.holdersPath) as HoldersFile | undefined;
+    if (file === undefined) return { version: 1, holders: [] };
+    if (file?.version !== 1 || !Array.isArray(file.holders) || !file.holders.every(isWellFormedHolder)) {
+      throw Error('Invalid spawn holders');
+    }
+    return file;
+  }
+
+  /** Called only under the existing exclusive lock. Preserve evidence before replacement. */
+  private refresh(): { live: SpawnHolder[]; machine: Machine } {
+    const { damaged, ...machine } = this.machine();
+    let changed = false;
+    if (damaged) {
+      // It may have carried the pause of a recount that has not finished: pause again.
+      machine.until = this.now() + RECOUNT_MS;
+      changed = true;
+    }
+    let holders: SpawnHolder[];
+    try {
+      holders = this.readHolders().holders;
+    } catch {
+      // @silent-fallback-ok: preserve the damaged inode and publish a shared refusal before resetting.
+      fs.linkSync(this.holdersPath, this.holdersPath + '.damaged-' + randomUUID());
+      machine.until = this.now() + RECOUNT_MS;
+      changed = true;
+      holders = [];
+    }
+    const live = this.pruneDead(holders, machine);
+    // Keep the last deadline as a generation so a delayed peer can still repair its rows.
+    if (machine.until > this.now() || machine.until !== this.grants.recounted) {
+      for (const h of this.grants.own.values()) if (!live.some(row => row.id === h.id)) live.push(h);
+    }
+    for (const pid of Object.keys(machine.caps)) {
+      if (!this.pidAlive(+pid)) {
+        delete machine.caps[pid];
+        changed = true;
+      }
+    }
+    this.publish(machine, changed);
+    return { live, machine };
   }
 
   private writeHolders(file: HoldersFile): void {
@@ -496,20 +642,27 @@ export class HostSpawnSemaphore {
    * The lock is short-held (a file read + JSON parse + write) so contention is
    * brief; a crashed lock-holder's stale lock is reclaimed by pid-death.
    */
-  private withLock<T>(fn: () => T, fallbackOnLockFail: T): T {
+  private withLock<T>(fn: () => T, fallbackOnLockFail: T, once = false): T {
     this.ensureDir();
     const lockPath = `${this.holdersPath}.lock`;
-    const deadline = this.now() + 2000; // bounded spin — never block the event loop forever
+    let reclaimed = false;
+    const deadline = Date.now() + 2000; // bounded spin — never block the event loop forever
     // Spin-acquire the lock with a tiny busy-wait; the critical section is sub-ms.
     for (;;) {
       const res = tryTakeLockOnce(lockPath, JSON.stringify({ pid: process.pid, at: this.now() }));
       if (!res.ok) {
+        if (once) {
+          // One look at the owner, no waiting: a dead process must not hold this back for good.
+          if (res.reason !== 'held' || reclaimed || !legacyPidDeathLockReclaim(lockPath, this.pidAlive)) return fallbackOnLockFail;
+          reclaimed = true;
+          continue;
+        }
         if (res.reason === 'held') {
           // Lock held. SPAWN-lane lock-reclaim policy: reclaim when the
           // recorded holder pid is confirmed dead (legacy reclaim —
           // the test lane deliberately does NOT ride this, §2.1).
+          if (Date.now() >= deadline) return fallbackOnLockFail; // give up safely
           if (legacyPidDeathLockReclaim(lockPath, this.pidAlive)) continue;
-          if (this.now() >= deadline) return fallbackOnLockFail; // give up safely
           busyWaitTiny();
           continue;
         }
@@ -518,6 +671,10 @@ export class HostSpawnSemaphore {
       }
       try {
         return fn();
+      } catch (err) {
+        // @silent-fallback-ok: refuse on filesystem errors. Propagate programming errors.
+        if (!(err as NodeJS.ErrnoException).code) throw err;
+        return fallbackOnLockFail;
       } finally {
         releaseLock(lockPath, res.fd, 'HostSpawnSemaphore.withLock:release');
       }
@@ -572,9 +729,9 @@ function isWellFormedHolder(h: unknown): h is SpawnHolder {
   const r = h as Record<string, unknown>;
   return (
     typeof r.id === 'string' &&
-    typeof r.pid === 'number' &&
+    typeof r.pid === 'number' && Number.isSafeInteger(r.pid) && r.pid > 0 &&
     typeof r.hostname === 'string' &&
-    typeof r.heartbeat === 'number'
+    Number.isFinite(r.heartbeat)
   );
 }
 
@@ -623,6 +780,7 @@ export function configureHostSpawnSemaphore(cfg?: SpawnCapConfig): void {
     cap: resolveSpawnCap(_configuredCap),
     interactivePriority: _configuredPriority,
   });
+  _singleton.declare();
 }
 
 /** The process-wide semaphore. Lazily constructed with env/config/8 cap. */
