@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "group-test-real-preflight-says-why",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T17:06:31.750Z",
+  "artifactPath": "upgrades/side-effects/group-test-real-preflight-says-why.md",
+  "artifactSha256": "02aace130035747407d482e41aed5cf5fc956d05c3a996aebad73c00cb63e143",
+  "coveredFiles": [
+    "tests/integration/localVerify/realExecPreflight.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One test file, about fifteen lines: every case of the real preflight cleanup test names its failure reason; assertions unchanged; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/test-real-preflight-says-why.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-test-real-preflight-says-why.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "27510c8ca2973c0a97b8b1777db9883c1a1fe34047b457d8a5f6e15832a11dab",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-21T17:06:31.910Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no repeat added: a test assertion message only"
+  }
+}
