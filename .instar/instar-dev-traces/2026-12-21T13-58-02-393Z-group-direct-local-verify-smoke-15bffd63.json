@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-direct-local-verify-smoke",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T13:58:02.393Z",
+  "artifactPath": "upgrades/side-effects/group-direct-local-verify-smoke.md",
+  "artifactSha256": "7f7b95fed60c81c9188f543b0e0b587a853aadd4b546745170b4cc76d0d9a058",
+  "specPath": "docs/specs/direct-local-verify-smoke.md",
+  "coveredFiles": [
+    "scripts/lib/pre-push-direct.mjs",
+    "scripts/lib/pre-push-scope.mjs",
+    "scripts/pre-push-smoke.mjs",
+    "src/data/feature-ladders.json",
+    "tests/unit/scripts/pre-push-direct.test.ts",
+    "tests/unit/scripts/pre-push-discovery-timing.test.ts",
+    "tests/unit/scripts/pre-push-local-verify.test.ts",
+    "tests/unit/scripts/pre-push-scope.test.ts",
+    "tests/unit/scripts/worktree-runtime-readiness.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "The local pre-push hook changes which tests run and how it validates their results. Full verification remains mandatory.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "026b697a960d597423d6eac388382239d8dcf8da9196302fd03c36a003f3483b",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-21T13:58:02.867Z"
+  }
+}

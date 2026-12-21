@@ -73,7 +73,9 @@ case "$1 $2" in
   'branch --show-current') echo 'fixture';;
   'rev-parse --abbrev-ref') echo 'origin/main';;
   'rev-parse --verify') echo 'base';;
-  'diff --name-only') echo 'src/core/narrow.ts';;
+  'diff --no-renames')
+    [ "$*" = 'diff --no-renames --name-only -z origin/main...HEAD' ] || exit 1
+    printf '%s\\000' 'src/core/narrow.ts';;
   *) exit 1;;
 esac
 `, { mode: 0o755 });
@@ -129,7 +131,9 @@ case "$1 $2" in
   'branch --show-current') echo 'fixture';;
   'rev-parse --abbrev-ref') echo 'origin/main';;
   'rev-parse --verify') echo 'base';;
-  'diff --name-only') echo 'src/core/narrow.ts';;
+  'diff --no-renames')
+    [ "$*" = 'diff --no-renames --name-only -z origin/main...HEAD' ] || exit 1
+    printf '%s\\000' 'src/core/narrow.ts';;
   *) exit 1;;
 esac
 `, { mode: 0o755 });

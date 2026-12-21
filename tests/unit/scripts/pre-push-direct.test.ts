@@ -3,10 +3,7 @@
 // No push, no real Vitest run, no nested suite. Every npx call is logged with its argv
 // so the tests check the exact arguments, the call count and the exit status.
 //
-// Port of the two owed #3957 test paths (original head 98b314aa) to today's selector
-// (classifySmokeInputs + the related listing in scripts/pre-push-smoke.mjs). The old
-// selector module scripts/lib/pre-push-direct.mjs never landed; its expectations are
-// mapped in upgrades/side-effects/pre-push-direct-tests.md, not asserted here.
+// These fixtures exercise runner selection. The verifier plan has its own unit tests.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -84,7 +81,7 @@ afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 function changed(files: string[]) {
   fs.writeFileSync(path.join(root, 'git'), `#!/bin/sh
 case "$1" in
-  diff) printf '%s\\n' ${files.map(f => `'${f}'`).join(' ')} ;;
+  diff) printf '%s\\000' ${files.map(f => `'${f}'`).join(' ')} ;;
   merge-base) echo ${MERGE_BASE} ;;
   rev-parse) echo fixture-ref ;;
   *) ;;
@@ -133,15 +130,15 @@ const RUN = ['vitest', 'run', '--config', 'vitest.push.config.ts'];
 const REPORTERS = ['--reporter=default', '--reporter=json', '--outputFile.json=<report>'];
 
 describe('direct selection (shared input or test-only change)', () => {
-  it('a shared verifier input selects exactly the changed tests that exist; E2E is deferred and missing files dropped', () => {
+  it('a shared server input selects exactly the changed tests that exist; E2E is deferred and missing files dropped', () => {
     const unit = 'tests/unit/localVerify/worker.test.ts';
     const integration = 'tests/integration/local-verify-routes.test.ts';
     present(unit, integration);
-    changed(['src/localVerify/worker.ts', unit, 'tests/unit/localVerify/gone.test.ts', integration, 'tests/e2e/local-verify.test.ts']);
+    changed(['src/commands/server.ts', unit, 'tests/unit/localVerify/gone.test.ts', integration, 'tests/e2e/local-verify.test.ts']);
     const result = smoke({ FIXTURE_CASES: '2' });
 
     expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout).toContain('Local smoke: shared input src/localVerify/worker.ts; related coverage deferred to CI.');
+    expect(result.stdout).toContain('Local smoke: shared input src/commands/server.ts; related coverage deferred to CI.');
     expect(result.stdout).toContain('Local smoke: 1 directly changed E2E files deferred to the CI E2E job.');
     expect(result.stdout).toContain('Local smoke direct selection: 2 test files / 4 test cases.');
     expect(result.invocations.map(shape)).toEqual([
@@ -181,6 +178,16 @@ describe('direct selection (shared input or test-only change)', () => {
 });
 
 describe('related selection (product change outside the shared inputs)', () => {
+  it.each(['tests/unit/unrelated.test.ts', 'docs/README.md', 'src/core/moved.ts'])(
+    'uses related discovery when verifier code changes alongside %s', other => {
+      changed(['src/localVerify/worker.ts', other]);
+      const result = smoke({ FIXTURE_RELATED: 'tests/unit/core/narrow.test.ts', FIXTURE_CASES: '1' });
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.invocations[0]).toContain('--changed');
+      expect(result.discovery).toEqual(['related', 'selected', '2', '1', '1']);
+    },
+  );
+
   it('lists related files once against the merge-base, then lists and runs exactly that set', () => {
     const related = 'tests/unit/core/narrow.test.ts';
     changed(['src/core/narrow.ts']);
