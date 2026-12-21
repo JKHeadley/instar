@@ -27200,6 +27200,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         );
       _usageWallRescue = new UsageWallRescue({
         readConfig: readWallRescueConfig,
+        proactiveSwapLinePct: () => _proactiveSwapMonitor?.swapLinePct,
         // quota-pacing step 2: window-aware account choice (read live; off = today's rule).
         windowAware: windowAwareDeps,
         listAccounts: () => subscriptionPool.list(),
@@ -27272,7 +27273,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       // a default login the pool knows is walled. 0/1 usable accounts → null →
       // the default login, exactly as before.
       if (config.subscriptionPool?.pinSessionsToPool === true) {
-        const { selectAccount } = await import('../core/QuotaAwareScheduler.js');
+        const { selectAccount, selectAccountKeeping } = await import('../core/QuotaAwareScheduler.js');
         const { decideWindowAwarePlacement, windowAwareOn } = await import('../core/windowAwarePlacement.js');
         const pinnedAccount = (ctx?: import('../core/windowAwarePlacement.js').SpawnPlacementContext) => {
           const nowMs = Date.now();
@@ -27280,6 +27281,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           const framework = 'claude-code' as const;
           const softThresholdPct = config.subscriptionPool?.swapSoftThresholdPct ?? 90;
           const oldPick = () => selectAccount(accounts, { nowMs, framework, softThresholdPct });
+          const proactivePct = _proactiveSwapMonitor?.swapLinePct; // undefined while the proactive swap is off
           // quota-pacing step 2: the shared tiered score when the switch is on (shadow row per placement).
           const acct = windowAwareOn(windowAwareDeps)
             ? decideWindowAwarePlacement({
@@ -27291,8 +27293,9 @@ export async function startServer(options: StartOptions): Promise<void> {
                 deps: windowAwareDeps,
                 caller: 'spawn-pinned',
                 oldPick,
+                proactivePct,
               })
-            : oldPick();
+            : selectAccountKeeping(accounts, { nowMs, framework, softThresholdPct }, ctx?.preferAccountId, proactivePct);
           return acct ? { configHome: acct.configHome, accountId: acct.id } : null;
         };
         sessionManager.setSpawnAccountResolver(pinnedAccount);

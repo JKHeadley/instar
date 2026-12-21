@@ -54,6 +54,11 @@ export interface PlacementShadowInput {
   accounts: ShadowAccountRow[];
   /** Accounts whose out-of-cycle read breaker is open at decision time. */
   rereadBreakerOpen?: string[];
+  /** A resumed conversation's previous account offered to the keep rule, and the proactive line then in force. */
+  preferredAccountId?: string;
+  proactiveLinePct?: number;
+  /** The preferred account passed this resolver's filters and ranks in the same tier as `newPick`. */
+  preferredInTopTier?: boolean;
 }
 
 export interface PlacementShadowRow extends PlacementShadowInput {

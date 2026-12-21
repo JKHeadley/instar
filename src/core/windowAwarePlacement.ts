@@ -12,6 +12,7 @@ import type { SubscriptionAccount, SubscriptionFramework } from './SubscriptionP
 import { rankAccounts, explainChoice, windowNow, isValidState } from './windowAwareChoice.js';
 import type { ModelSource, PlacementShadowInput, ShadowAccountRow } from '../monitoring/AccountChoiceShadowLog.js';
 import { resolveDevAgentGate } from './devAgentGate.js';
+import { accountAtPressure, measuredUnderLine } from './QuotaAwareScheduler.js';
 
 /** What a spawn call site knows about the session it is placing. */
 export interface SpawnPlacementContext {
@@ -20,6 +21,8 @@ export interface SpawnPlacementContext {
   sessionName?: string | null;
   /** false = a non-spawn use of the resolver (the reviewer login): no shadow row. */
   shadow?: false;
+  /** A resumed conversation's previous account: kept only when the running proactive swap would move the normal pick off and not it. */
+  preferAccountId?: string | null;
 }
 
 /** The window-aware inputs a resolver reads live per decision. */
@@ -77,6 +80,8 @@ export function decideWindowAwarePlacement(args: {
   excludeId?: string | null;
   filter?: (a: SubscriptionAccount) => boolean;
   oldPick: () => SubscriptionAccount | null;
+  /** The running proactive swap's line (undefined when it is off: never keep). */
+  proactivePct?: number;
 }): SubscriptionAccount | null {
   const { deps, ctx } = args;
   const result = rankAccounts(args.accounts, {
@@ -90,7 +95,14 @@ export function decideWindowAwarePlacement(args: {
     pollIntervalMs: deps.pollIntervalMs?.(),
     onNeedsRead: deps.requestRead,
   });
-  const pick = result.ranked[0]?.account ?? null;
+  // Keep the previous account only when the top pick is at the proactive swap's line and the kept one is under it;
+  // it must be in the top tier (never unmeasured over measured) and not a Fable fallback.
+  const top = result.ranked[0];
+  const T = args.proactivePct;
+  const preferred = ctx?.preferAccountId && top && !result.fableNoRoom && T !== undefined && accountAtPressure(top.account, T)
+    ? result.ranked.find((x) => x.account.id === ctx.preferAccountId && x.tier === top.tier && measuredUnderLine(x.account, T))
+    : undefined;
+  const pick = (preferred ?? top)?.account ?? null;
   if (deps.record && ctx?.shadow !== false) {
     let oldId: string | null = null;
     try {
@@ -108,10 +120,17 @@ export function decideWindowAwarePlacement(args: {
         modelSource: ctx?.modelSource ?? (ctx?.model ? 'explicit' : 'unknown'),
         executed: pick?.id ?? null,
         oldPick: oldId,
-        newPick: pick?.id ?? null,
-        reasons: explainChoice(result, oldId),
+        // The ranking's own pick: differs from `executed` only when a kept previous account won.
+        newPick: top?.account.id ?? null,
+        reasons: preferred && preferred !== top ? [...explainChoice(result, oldId), 'kept-previous'] : explainChoice(result, oldId),
         accounts: accountRows(relevant, args.nowMs),
         rereadBreakerOpen: deps.breakerOpen ? relevant.filter((a) => deps.breakerOpen!(a.id)).map((a) => a.id) : undefined,
+        // Inputs of the keep rule, so missed keeps can be counted as well as kept ones.
+        ...(ctx?.preferAccountId ? {
+          preferredAccountId: ctx.preferAccountId,
+          preferredInTopTier: result.ranked.some((x) => x.account.id === ctx.preferAccountId && x.tier === top?.tier),
+          ...(T !== undefined ? { proactiveLinePct: T } : {}),
+        } : {}),
       });
     } catch {
       // @silent-fallback-ok: a shadow-row failure never changes a placement

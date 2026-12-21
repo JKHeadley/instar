@@ -95,6 +95,28 @@ describe('interactive session pinning (B1) — unit', () => {
     expect(newSessionArgs()).toContain('CLAUDE_CONFIG_DIR=/h/.claude-pool-a');
   });
 
+  it('a resumed respawn of the same conversation offers the previous account; a first, fresh or other-conversation spawn offers none', async () => {
+    const ctxs: Array<{ preferAccountId?: string | null } | undefined> = [];
+    manager.setSpawnAccountResolver((ctx) => { ctxs.push(ctx); return { configHome: '/h/.claude-pool-a', accountId: 'acct-a' }; });
+    const tmux = await manager.spawnInteractiveSession(undefined, 'respawn-keeps', { resumeSessionId: 'uuid-1' });
+    expect(ctxs[0]?.preferAccountId).toBeNull(); // first spawn: no previous record
+    // The session was later moved to acct-b, then its tmux session ended.
+    const end = () => {
+      const rec = recordFor(tmux)!;
+      state.saveSession({ ...rec, claudeSessionId: 'uuid-1', subscriptionAccountId: 'acct-b', status: 'completed', endedAt: new Date().toISOString() });
+      mockTmuxSessions.delete(tmux);
+    };
+    end();
+    await manager.spawnInteractiveSession(undefined, 'respawn-keeps');
+    expect(ctxs[1]?.preferAccountId).toBeNull(); // a fresh (not resumed) conversation picks normally
+    end();
+    await manager.spawnInteractiveSession(undefined, 'respawn-keeps', { resumeSessionId: 'uuid-other' });
+    expect(ctxs[2]?.preferAccountId).toBeNull(); // the previous record is a different conversation
+    end();
+    await manager.spawnInteractiveSession(undefined, 'respawn-keeps', { resumeSessionId: 'uuid-1' });
+    expect(ctxs[3]?.preferAccountId).toBe('acct-b');
+  });
+
   it('an explicit caller configHome/accountId WINS over the resolver (account-swap path)', async () => {
     // Resolver would pick acct-a, but the caller explicitly pins acct-swap.
     manager.setSpawnAccountResolver(() => ({ configHome: '/h/.claude-pool-a', accountId: 'acct-a' }));

@@ -39,7 +39,7 @@ import { execFileSync } from 'node:child_process';
 import { SessionManager } from '../../src/core/SessionManager.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { SubscriptionPool } from '../../src/core/SubscriptionPool.js';
-import { selectAccount } from '../../src/core/QuotaAwareScheduler.js';
+import { selectAccount, selectAccountKeeping } from '../../src/core/QuotaAwareScheduler.js';
 import { decideWindowAwarePlacement, type SpawnPlacementContext, type WindowAwareDeps } from '../../src/core/windowAwarePlacement.js';
 import { UsageWallRescue } from '../../src/core/UsageWallRescue.js';
 import type { PlacementShadowInput } from '../../src/monitoring/AccountChoiceShadowLog.js';
@@ -180,6 +180,46 @@ describe('subscription-pool session pinning (integration)', () => {
 
     expect(interactiveRecord(tmux)?.subscriptionAccountId).toBeUndefined();
     expect(newSessionArgs().some((a) => typeof a === 'string' && a.startsWith('CLAUDE_CONFIG_DIR='))).toBe(false);
+  });
+
+  it('the reconstructed incident sequence: a conversation moved off an account at the proactive line keeps its new account when recreated', async () => {
+    pool.addFixture({ id: 'acct-a', nickname: 'A', provider: 'anthropic', framework: 'claude-code', configHome: path.join(dir, 'home-a'), email: 'a@example.com' });
+    pool.addFixture({ id: 'acct-b', nickname: 'B', provider: 'anthropic', framework: 'claude-code', configHome: path.join(dir, 'home-b'), email: 'b@example.com' });
+    // A resets first, so a fresh pick lands on A.
+    pool.update('acct-a', { lastQuota: { sevenDay: { utilizationPct: 10, resetsAt: '2026-06-11T00:00:00Z' } } });
+    pool.update('acct-b', { lastQuota: { sevenDay: { utilizationPct: 30, resetsAt: '2026-06-15T00:00:00Z' } } });
+    const nowMs = Date.parse('2026-06-10T00:00:00Z');
+    // The pinned resolver with the window-aware switch off, as server.ts wires it.
+    manager.setSpawnAccountResolver((ctx) => {
+      const a = selectAccountKeeping(pool.list(), { nowMs, framework: 'claude-code', softThresholdPct: 90 }, ctx?.preferAccountId, 80);
+      return a ? { configHome: a.configHome, accountId: a.id } : null;
+    });
+    const running = (t: string) => state.listSessions({ status: 'running' }).find((s) => s.tmuxSession === t)!;
+    const endSession = (t: string) => {
+      state.saveSession({ ...running(t), claudeSessionId: 'conv-1', status: 'completed', endedAt: new Date().toISOString() });
+      mockTmuxSessions.delete(t);
+    };
+    const t = await manager.spawnInteractiveSession(undefined, 'incident', { resumeSessionId: 'conv-1' });
+    expect(running(t).subscriptionAccountId).toBe('acct-a');
+    endSession(t);
+    // The account swap respawns the conversation on B with an explicit home (the swap path).
+    await manager.spawnInteractiveSession(undefined, 'incident', { resumeSessionId: 'conv-1', configHome: path.join(dir, 'home-b'), subscriptionAccountId: 'acct-b' });
+    expect(running(t).subscriptionAccountId).toBe('acct-b');
+    endSession(t);
+    // A was moved off because it reached the proactive line; it is still there (85%) when the session is recreated.
+    pool.update('acct-a', { lastQuota: { sevenDay: { utilizationPct: 85, resetsAt: '2026-06-11T00:00:00Z' } } });
+    // Recreated with no account: it stays on B (before the fix: back on A, to be moved off again at the next check).
+    await manager.spawnInteractiveSession(undefined, 'incident', { resumeSessionId: 'conv-1' });
+    expect(running(t).subscriptionAccountId).toBe('acct-b');
+    endSession(t);
+    // A fresh conversation under the same name still follows reset order.
+    await manager.spawnInteractiveSession(undefined, 'incident');
+    expect(running(t).subscriptionAccountId).toBe('acct-a');
+    endSession(t);
+    // Once A is back under the proactive line, a resumed recreation follows reset order again.
+    pool.update('acct-a', { lastQuota: { sevenDay: { utilizationPct: 40, resetsAt: '2026-06-11T00:00:00Z' } } });
+    await manager.spawnInteractiveSession(undefined, 'incident', { resumeSessionId: 'conv-1' });
+    expect(running(t).subscriptionAccountId).toBe('acct-a');
   });
 
   // ── quota pacing step 2 (docs/specs/quota-pacing-account-choice.md) ──────────────────────

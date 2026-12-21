@@ -1,0 +1,162 @@
+{
+  "ts": "2026-12-20T21:03:47.279Z",
+  "slug": "group-respawn-keeps-last-account",
+  "headCommit": "0d6ec725354370b5d7d7efa2eac132a5cb6181e3",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 8,
+  "loc": 94,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/ProactiveSwapMonitor.ts",
+      "src/core/QuotaAwareScheduler.ts",
+      "src/core/SessionManager.ts",
+      "src/core/UsageWallRescue.ts",
+      "src/core/windowAwareChoice.ts",
+      "src/core/windowAwarePlacement.ts",
+      "src/monitoring/AccountChoiceShadowLog.ts"
+    ],
+    "addedLines": 82,
+    "deletedLines": 12
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "752546ade0a553652885a3e26503ce22eee137157ba6ae461600dc117e335d53",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Changes which subscription account a recreated interactive Claude session launches on: a resumed conversation keeps its previous account only while the running proactive swap's line would move the normal pick off. Eight source files, about 76 added lines, reversible by revert, no flag, migration or stored state.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-20T21-03-17-363Z-group-respawn-keeps-last-account-c40fcb0f.json",
+      "hash": "350215dd77e33725494ca242b283fd71f21de955",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-respawn-keeps-last-account.md",
+      "hash": "3c6dd6e6042894120feeadf801a906beda80f344",
+      "stagedHash": "3c6dd6e6042894120feeadf801a906beda80f344"
+    },
+    "spec": {
+      "path": "docs/specs/respawn-keeps-last-account.md",
+      "hash": "c03fe45c3d1c0ccac56a37a5a440676665485381",
+      "stagedHash": "c03fe45c3d1c0ccac56a37a5a440676665485381",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/respawn-keeps-last-account-convergence.md",
+        "stagedHash": "019ee6f888465b40605b704c8de07f45a2eaa13c"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 263
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 336
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 163
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 259
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 242
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 126
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 160
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 54
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 422
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "19d82ae0d505966d57b1b3e2227cfb7e4d9d0d65",
+        "stagedBlob": "fb425eb871ba3bf79bf0be410240a0d4c805ca9f"
+      },
+      {
+        "path": "src/core/ProactiveSwapMonitor.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "809596d7db5919420fc29b9f9564bfc89e357782",
+        "stagedBlob": "7a1d976c620d1ecef16f99836a3c8e0b2c9f0d85"
+      },
+      {
+        "path": "src/core/QuotaAwareScheduler.ts",
+        "added": 18,
+        "deleted": 0,
+        "baseBlob": "aa1d96dcb0500478f06fc1131cafc813f3d55b84",
+        "stagedBlob": "5a4ead6cce33414db919c0e04169fab29930eced"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 12,
+        "deleted": 0,
+        "baseBlob": "ef9d38800e83e43ef379b853ffd33ae6ae2e371c",
+        "stagedBlob": "e5d9edc49acb787faa1a73b7a6eefcff7b7c1134"
+      },
+      {
+        "path": "src/core/UsageWallRescue.ts",
+        "added": 16,
+        "deleted": 6,
+        "baseBlob": "bf4f2659270926fae14391a80e33d989c0b66b73",
+        "stagedBlob": "adc83e868c8473edfe289a96f09e3c7623fedac6"
+      },
+      {
+        "path": "src/core/windowAwareChoice.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "c43328315b79d5001e6fdda737e5d96373a48d2d",
+        "stagedBlob": "638862130cdf43cdeb476066ae0b150f01bfc4ed"
+      },
+      {
+        "path": "src/core/windowAwarePlacement.ts",
+        "added": 22,
+        "deleted": 3,
+        "baseBlob": "af863622a0d340000acc24800104abe5d86cec79",
+        "stagedBlob": "afcc969ecfd8ed6d626709a8e8cd7039a5201554"
+      },
+      {
+        "path": "src/monitoring/AccountChoiceShadowLog.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "abdd6cf565b5a1276f5865a0b1e9af1e16b65f37",
+        "stagedBlob": "ff605140d7de4b4b48630ecc9555f1d3665513e0"
+      }
+    ]
+  }
+}

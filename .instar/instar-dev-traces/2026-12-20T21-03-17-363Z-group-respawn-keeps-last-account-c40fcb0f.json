@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-respawn-keeps-last-account",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-20T21:03:17.363Z",
+  "artifactPath": "upgrades/side-effects/group-respawn-keeps-last-account.md",
+  "artifactSha256": "497a8b5d78c388e6f8881ceccc47bf2e27aefe7b8890503c3c98d301d1aca9eb",
+  "specPath": "docs/specs/respawn-keeps-last-account.md",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/ProactiveSwapMonitor.ts",
+    "src/core/QuotaAwareScheduler.ts",
+    "src/core/SessionManager.ts",
+    "src/core/UsageWallRescue.ts",
+    "src/core/windowAwareChoice.ts",
+    "src/core/windowAwarePlacement.ts",
+    "src/monitoring/AccountChoiceShadowLog.ts",
+    "tests/integration/subscription-pin-sessions.test.ts",
+    "tests/unit/interactive-session-pin.test.ts",
+    "tests/unit/window-aware-placement.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Changes which subscription account a recreated interactive Claude session launches on: a resumed conversation keeps its previous account only while the running proactive swap's line would move the normal pick off. Eight source files, about 76 added lines, reversible by revert, no flag, migration or stored state.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "752546ade0a553652885a3e26503ce22eee137157ba6ae461600dc117e335d53",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-20T21:03:18.111Z"
+  }
+}

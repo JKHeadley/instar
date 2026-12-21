@@ -202,6 +202,24 @@ export function selectAccount(
     .sort((x, y) => (sameFramework ? compareWeeklyReset(x.a, y.a, nowMs) : 0) || y.s - x.s)[0].a;
 }
 
+/** A kept preference needs a real binding reading (weekly or five-hour) under the line; no snapshot or window = unmeasurable. */
+export function measuredUnderLine(a: SubscriptionAccount, linePct: number): boolean {
+  const u = [a.lastQuota?.sevenDay?.utilizationPct, a.lastQuota?.fiveHour?.utilizationPct].filter((x): x is number => typeof x === 'number' && Number.isFinite(x));
+  return u.length > 0 && Math.max(...u) < linePct;
+}
+
+/**
+ * selectAccount, but a resumed conversation's previous account is kept when the running proactive swap would move
+ * the normal pick off (at its line), the kept account is under that line, and it alone passes selectAccount.
+ * No line (the proactive swap is off) = never keep.
+ */
+export function selectAccountKeeping(accounts: SubscriptionAccount[], opts: SelectionOptions, preferId: string | null | undefined, proactivePct: number | undefined): SubscriptionAccount | null {
+  const top = selectAccount(accounts, opts);
+  if (!preferId || !top || proactivePct === undefined || !accountAtPressure(top, proactivePct)) return top;
+  const kept = selectAccount(accounts.filter((a) => a.id === preferId), opts);
+  return kept && measuredUnderLine(kept, proactivePct) ? kept : top;
+}
+
 /**
  * Pool-headroom summary for the QUOTA THROTTLE (`QuotaTracker` provider). This is
  * DISTINCT from `selectAccount`, which picks WHERE to place a session for
