@@ -2195,8 +2195,14 @@ export async function spawnSessionForTopic(
   }
   // A group default can change the resolved framework without a per-topic pin
   // event. Never pass a saved Claude UUID to Codex (or vice versa) at restart.
-  let resumeSessionId = _topicResumeMap?.getForFramework(topicId, framework) ?? undefined;
-  if (resumeSessionId) {
+  const pendingMove = _codexResumeMap?.getEntry(topicId)?.move;
+  const move = !contextWallForcesFresh && pendingMove
+    ? _codexResumeMap?.getMove(topicId, framework, name => sessionManager.latestTopicSession(name))
+    : undefined;
+  const resumeSessionId = framework === CODEX_CLI_FRAMEWORK
+    ? move?.rolloutId : _topicResumeMap?.getForFramework(topicId, framework) ?? undefined;
+
+  if (resumeSessionId && !move) {
     console.log(`[spawnSessionForTopic] Found resume UUID for topic ${topicId}: ${resumeSessionId} (source: TopicResumeMap — trusted)`);
   }
 
@@ -2256,6 +2262,7 @@ export async function spawnSessionForTopic(
       ? message.replace(userContextBlock, reducedUserContext) : message),
     telegramTopicId: topicId,
     resumeSessionId,
+    ...(move ? { codexMoveHome: move.targetHome, awaitInitialInjection: true } : {}),
     framework,
     ...(codexLocalProvider ? { codexLocalProvider } : {}),
     ...(codexLocalModelOverride ? { defaultModel: codexLocalModelOverride } : {}),
@@ -2272,7 +2279,8 @@ export async function spawnSessionForTopic(
   });
 
   // Clear the resume entry after successful spawn to prevent stale reuse
-  if (resumeSessionId) {
+  if (pendingMove && _codexResumeMap?.getEntry(topicId)?.move === pendingMove) _codexResumeMap.remove(topicId);
+  if (resumeSessionId && !move) {
     _topicResumeMap?.remove(topicId);
   }
 
@@ -2327,7 +2335,7 @@ export async function spawnSessionForTopic(
       try {
         const sessions = sessionManager.listRunningSessions();
         const session = sessions.find(s => s.tmuxSession === newSessionName);
-        if (session?.claudeSessionId) {
+        if (session?.claudeSessionId && session.framework !== CODEX_CLI_FRAMEWORK) {
           _topicResumeMap!.save(topicId, session.claudeSessionId, newSessionName);
           console.log(`[spawnSessionForTopic] Proactive UUID save: ${session.claudeSessionId} for topic ${topicId} (source: hook)`);
         }
@@ -8695,6 +8703,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     // When a session is killed/restarted, we save its UUID so the next spawn
     // can use --resume to reattach to the existing conversation context.
     const { TopicResumeMap } = await import('../core/TopicResumeMap.js');
+    _codexResumeMap = new CodexResumeMap(path.join(config.stateDir, 'state'));
     _topicResumeMap = new TopicResumeMap(config.stateDir, config.sessions.projectDir, config.sessions.tmuxPath);
     _projectDir = config.sessions.projectDir;
 
@@ -15463,7 +15472,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           // Skip for context exhaustion kills — re-saving would cause a death loop
           if (telegram && !contextExhaustionKills.has(session.tmuxSession)) {
             const topicId = telegram!.getTopicForSession(session.tmuxSession);
-            if (topicId) {
+            if (topicId && session.framework !== CODEX_CLI_FRAMEWORK) {
               const uuid = _topicResumeMap!.findUuidForSession(session.tmuxSession, session.claudeSessionId ?? undefined, session.framework);
               if (uuid) {
                 _topicResumeMap!.save(topicId, uuid, session.tmuxSession);
@@ -22866,7 +22875,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             const sessions = sessionManager.listRunningSessions();
             const session = sessions.find(s => s.tmuxSession === sessionName);
             const uuid = _topicResumeMap.findUuidForSession(sessionName, session?.claudeSessionId ?? undefined, session?.framework);
-            if (uuid) {
+            if (uuid && session?.framework !== CODEX_CLI_FRAMEWORK) {
               const topicSessions = telegram.getAllTopicSessions();
               for (const [topicId, sessName] of topicSessions) {
                 if (sessName === sessionName) {
@@ -22901,7 +22910,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             const sessions = sessionManager.listRunningSessions();
             const session = sessions.find(s => s.tmuxSession === sessionName);
             const uuid = _topicResumeMap.findUuidForSession(sessionName, session?.claudeSessionId ?? undefined, session?.framework);
-            if (uuid) {
+            if (uuid && session?.framework !== CODEX_CLI_FRAMEWORK) {
               const topicSessions = telegram.getAllTopicSessions();
               for (const [topicId, sessName] of topicSessions) {
                 if (sessName === sessionName) {
@@ -26984,6 +26993,8 @@ export async function startServer(options: StartOptions): Promise<void> {
         state,
         telegram: telegramRef,
         topicResumeMap: _topicResumeMap,
+        codexResumeMap: _codexResumeMap ?? undefined,
+        canResumeCodex: topic => resolveTopicFramework(topic) === CODEX_CLI_FRAMEWORK && !_contextExhaustionFreshRequired?.(topic),
         // swap-continuity-antithrash §4.2 — the in-flight work gate, bound at
         // THIS primitive (the funnel every session-killing mutation flows
         // through). Constructor-injected on purpose: `swapContinuity.enabled`
@@ -41113,7 +41124,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               for (const [topicId, sessionName] of topicSessions) {
                 const session = runningSessions.find(s => s.tmuxSession === sessionName);
                 const uuid = _topicResumeMap.findUuidForSession(sessionName, session?.claudeSessionId ?? undefined, session?.framework);
-                if (uuid) {
+                if (uuid && session?.framework !== CODEX_CLI_FRAMEWORK) {
                   _topicResumeMap.save(topicId, uuid, sessionName);
                   saved++;
                 }

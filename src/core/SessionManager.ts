@@ -111,7 +111,7 @@ export interface SessionDiagnostics {
   suggestions: string[];
 }
 import { CodexRunningModel } from '../monitoring/CodexRunningModel.js';
-import { findRolloutFileSync } from '../providers/adapters/openai-codex/observability/sessionPaths.js';
+import { findRolloutFile, findRolloutFileSync } from '../providers/adapters/openai-codex/observability/sessionPaths.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import { SESSION_CAP_MAX, SESSION_CAP_MIN, isValidSessionCap } from './configuredMaxSessions.js';
 import { pasteStuckAtLivePrompt } from './stuckPaste.js';
@@ -191,7 +191,7 @@ import { PendingInjectStore, sweepPendingInjects } from './PendingInjectStore.js
 import { SafeFsExecutor } from './SafeFsExecutor.js';
 import { ClaudeBinaryRetainer, resolveRetainerEnabled, type RetainerStatus } from './ClaudeBinaryRetainer.js';
 import { placeResumeTranscript } from './claudeResumeTranscript.js';
-import { placeCodexResumeRollout, type CodexRolloutPlacement } from './codexResumeRollout.js';
+import { placeCodexMove, placeCodexResumeRollout, type CodexRolloutPlacement } from './codexResumeRollout.js';
 import {
   ANTIGRAVITY_CLI_FRAMEWORK,
   CLAUDE_CODE_FRAMEWORK,
@@ -1620,6 +1620,14 @@ export class SessionManager extends EventEmitter {
   private readonly localMachineId: () => string;
   private readonly machineIdProvider: (() => string | null | undefined) | null;
   private readonly ownerEpochForConversation: (conversationId: string) => number;
+  getCodexMoveRollout(session: Session): string | null {
+    return this.codexRolloutPathForSession(session, true);
+  }
+
+  latestTopicSession(name: string): Session | undefined {
+    return this.state.findSessionByTmux(name);
+  }
+
   private readonly codexRolloutPathForSession: (session: Session, boundedLookup?: boolean) => string | null;
   private readonly codexRunningModel = new CodexRunningModel(
     session => this.codexRolloutPathForSession(session, true),
@@ -10361,6 +10369,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
   }
 
   async spawnInteractiveSessionUnlocked(initialMessage?: string, name?: string, options?: { conversationLockHeld?: boolean; telegramPrivacyChecked?: boolean; shapedForAudience?: string; reshapeForAudience?: (kind: string, message: string) => string; telegramTopicId?: number; slackChannelId?: string; slackThreadTs?: string; resumeSessionId?: string; framework?: IntelligenceFramework; codexLocalProvider?: 'ollama' | 'lmstudio'; defaultModel?: string; /** D47: the server confirmed this is the owner's bound topic session, started/resumed by an inbound OWNER message (only then lane 'session'). */ agyOwnerInbound?: boolean; /** D106: this spawn replays held messages (a re-wall keeps them held, never re-holds). */ agyReplay?: boolean;
+    /** The validated copy for a pending Codex move, including after a restart. */
+    codexMoveHome?: string;
     /** durable-conversation-identity §7: the authenticated bootstrap
      *  conversation ids this session may open durable state on (a Slack spawn
      *  passes its minted conversation id). Falls back to [telegramTopicId]. */
@@ -10869,13 +10879,21 @@ rm()  { "${shimRunner}" rm  "$@"; }
     if (
       codexThreadToPlace &&
       framework === CODEX_CLI_FRAMEWORK &&
-      (effectiveConfigHome || this.codexAccountHomesResolver) &&
+      (effectiveConfigHome || this.codexAccountHomesResolver || options?.codexMoveHome) &&
       isSafeSessionRef(codexThreadToPlace)
     ) {
       let outcome: CodexRolloutPlacement | 'error';
       try {
-        const sources = [defaultCodexHome, ...(this.codexAccountHomesResolver?.() ?? [])];
-        outcome = (await placeCodexResumeRollout(codexThreadToPlace, codexPlacementHome, sources)).outcome;
+        // A move already synchronized the live rollout. Another login's clock
+        // must not make an older copy win a second placement.
+        if (options?.codexMoveHome) {
+          const file = await findRolloutFile(codexThreadToPlace, options.codexMoveHome);
+          outcome = file && await placeCodexMove(codexThreadToPlace, file, codexPlacementHome)
+            ? (options.codexMoveHome === codexPlacementHome ? 'present' : 'copied') : 'not-found';
+        } else {
+          const sources = [defaultCodexHome, ...(this.codexAccountHomesResolver?.() ?? [])];
+          outcome = (await placeCodexResumeRollout(codexThreadToPlace, codexPlacementHome, sources)).outcome;
+        }
       } catch (err) {
         // @silent-fallback-ok — reported below; the session launches fresh instead of failing.
         console.warn(`[SessionManager] Codex resume placement failed for "${tmuxSession}": ${err instanceof Error ? err.message : String(err)}`);
@@ -10885,7 +10903,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       if (pinnedAccount && (outcome === 'not-found' || outcome === 'error')) {
         throw new Error('codex-account-resume-unavailable: the saved conversation could not be placed in the selected account; no fresh conversation was started.');
       }
-      if (explicitConfigHome && (outcome === 'not-found' || outcome === 'error')) {
+      if ((explicitConfigHome || options?.codexMoveHome) && (outcome === 'not-found' || outcome === 'error')) {
         resumeReopenFailed = true;
         options = { ...options, resumeSessionId: undefined };
         DegradationReporter.getInstance().report({
@@ -11415,7 +11433,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     const sessionExists = this.tmuxSessionExists(tmuxSession);
     const paneDead = sessionExists && this.resumeFollowsAccountEnabled() && this.isPaneDead(tmuxSession);
     if (paneDead) {
-      this.logDeadPaneEvidence(tmuxSession, options?.resumeSessionId ? 'Resumed session exited during startup' : 'Session exited during startup');
+      this.logDeadPaneEvidence(tmuxSession, options?.resumeSessionId && options.framework !== CODEX_CLI_FRAMEWORK ? 'Resumed session exited during startup' : 'Session exited during startup');
       this.terminalExitCodes.delete(tmuxSession);
       this.failedExitRetained.delete(tmuxSession);
     }
@@ -11443,7 +11461,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       if (options.strictCodexResume) {
         // Do not emit resumeFailed: its consumer removes the saved resume id.
         // The pending bootstrap and rollout remain available for recovery.
-        throw new Error('codex-account-resume-failed: the resumed conversation exited; saved rollouts were preserved and no fresh conversation was started.');
+        throw new Error('codex-account-resume-failed: the Codex launch exited before readiness. No fresh conversation was started.');
       }
 
       this.emit('resumeFailed', {

@@ -29,6 +29,8 @@
  * atomic tmp+rename flush.
  */
 
+import type { Session } from './types.js';
+import { CODEX_CLI_FRAMEWORK } from './frameworkFacts.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -43,7 +45,8 @@ export interface CodexResumeEntry {
   savedAt: string;
   sessionName: string;
   framework: 'codex-cli';
-  provenance: 'fence';
+  provenance: 'fence' | 'move';
+  move?: { recordId: string; targetHome: string };
   /** §8 — parked entries are ignored by resolution but recoverable. */
   parked: string | null;
 }
@@ -145,6 +148,30 @@ export class CodexResumeMap {
     return { outcome: 'none', candidateCount: 0 };
   }
 
+  /** Only a recorded native id may cross accounts. Fence candidates never qualify. */
+  saveMove(topic: number, session: Session, targetHome: string): boolean {
+    if (!session.claudeSessionId || session.telegramTopicId !== topic || session.framework !== CODEX_CLI_FRAMEWORK) return false;
+    const previous = this.entries[topic];
+    this.entries[topic] = {
+      framework: CODEX_CLI_FRAMEWORK, provenance: 'move', parked: null, savedAt: new Date().toISOString(),
+      sessionName: session.tmuxSession, rolloutId: session.claudeSessionId, move: { recordId: session.id, targetHome },
+    };
+    if (this.persist()) return true;
+    if (previous) this.entries[topic] = previous;
+    else delete this.entries[topic];
+    return false;
+  }
+
+  getMove(topic: number, framework: string, latest: (name: string) => Session | undefined) {
+    const entry = this.entries[topic];
+    if (framework !== CODEX_CLI_FRAMEWORK || entry?.provenance !== 'move' || !entry.move || entry.parked
+      || !(Date.now() - Date.parse(entry.savedAt) <= MAX_AGE_MS)) return undefined;
+    const prior = latest(entry.sessionName);
+    if (!prior || prior.status !== 'killed' || prior.id !== entry.move.recordId || prior.telegramTopicId !== topic
+      || prior.framework !== framework || prior.claudeSessionId !== entry.rolloutId) return undefined;
+    return { rolloutId: entry.rolloutId, ...entry.move };
+  }
+
   /** Persist a fence-validated mapping. */
   save(topicKey: number | string, rolloutId: string, sessionName: string): void {
     this.entries[String(topicKey)] = {
@@ -168,7 +195,7 @@ export class CodexResumeMap {
    */
   get(topicKey: number | string): string | null {
     const entry = this.entries[String(topicKey)];
-    if (!entry || entry.parked) return null;
+    if (!entry || entry.parked || entry.provenance === 'move') return null;
     if (Date.now() - new Date(entry.savedAt).getTime() > MAX_AGE_MS) return null;
     if (findRolloutFileSync(entry.rolloutId, this.codexHome) === null) return null;
     return entry.rolloutId;
@@ -236,7 +263,9 @@ export class CodexResumeMap {
               savedAt: value.savedAt,
               sessionName: typeof value.sessionName === 'string' ? value.sessionName : '',
               framework: 'codex-cli',
-              provenance: 'fence',
+              provenance: value.provenance === 'move' ? 'move' : 'fence',
+              ...(value.provenance === 'move' && value.framework === CODEX_CLI_FRAMEWORK && typeof value.move?.recordId === 'string'
+                && typeof value.move.targetHome === 'string' ? { move: value.move } : {}),
               parked: typeof value.parked === 'string' ? value.parked : null,
             };
           }
@@ -247,15 +276,18 @@ export class CodexResumeMap {
     }
   }
 
-  private persist(): void {
+  private persist(): boolean {
     try {
       const dir = path.dirname(this.filePath);
       if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
       const tmp = `${this.filePath}.${process.pid}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify(this.entries, null, 2), 'utf-8');
       fs.renameSync(tmp, this.filePath);
+      return true;
     } catch (err) {
+      // @silent-fallback-ok: a move requires a durable write before stopping.
       console.error(`[CodexResumeMap] Failed to persist: ${err}`);
+      return false;
     }
   }
 }

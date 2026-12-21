@@ -31,6 +31,8 @@
  * { ok: false, code: 'not_telegram_bound' } (code kept for back-compat).
  */
 
+import type { CodexResumeMap } from './CodexResumeMap.js';
+import { placeCodexMove, settleCodexMove } from './codexResumeRollout.js';
 import fs from 'node:fs';
 import { placeResumeTranscript, type PlacementOutcome } from './claudeResumeTranscript.js';
 import path from 'node:path';
@@ -47,7 +49,7 @@ import type { StateManager } from './StateManager.js';
 import type { Session } from './types.js';
 import type { TelegramAdapter } from '../messaging/TelegramAdapter.js';
 import type { TopicResumeMap } from './TopicResumeMap.js';
-import { CLAUDE_CODE_FRAMEWORK } from './frameworkFacts.js';
+import { CLAUDE_CODE_FRAMEWORK, CODEX_CLI_FRAMEWORK } from './frameworkFacts.js';
 import {
   buildMitigationPayload,
   type MitigationInbound,
@@ -124,6 +126,8 @@ export interface SessionRefreshDeps {
   state: StateManager;
   telegram: TelegramAdapter | null;
   topicResumeMap: TopicResumeMap | null;
+  codexResumeMap?: CodexResumeMap;
+  canResumeCodex?: (topicId: number) => boolean;
   /**
    * Respawn callback. Wired by server bootstrap to call
    * respawnSessionForTopic with the right closure (sessionManager,
@@ -233,9 +237,8 @@ export type RefreshResult =
        *  payload attached (reactive-after-grace or force). Lets the swap
        *  orchestration avoid double-recording (the proceeded row is written). */
       proceededOverBusy?: boolean;
-      /** Claude account moves only. true = placed in the login the session now runs on;
-       *  false = it could not be placed there; absent = not known (for example the
-       *  session was started on another account than the one asked for). */
+      /** For Claude, placement in the actual login. For Codex, a matching
+       *  thread reported by the new session. Absent means unverified. */
       conversationCarried?: boolean;
       /** Telegram topic id, or (Slack) the stable NEGATIVE synthetic id —
        *  same hash the rest of the system uses to bridge Slack channels into
@@ -466,6 +469,7 @@ export class SessionRefresh {
       this.recordRefresh(sessionName);
       if (fresh) {
         this.deps.topicResumeMap?.remove(topicId);
+        if (this.deps.codexResumeMap?.getEntry(topicId)?.move) this.deps.codexResumeMap.remove(topicId);
         console.log(`[SessionRefresh] fresh respawn of dead session — cleared resume UUID for topic ${topicId} (sessionName=${sessionName})`);
       }
       const newSessionName = await this.deps.respawner(sessionName, topicId, followUpPrompt);
@@ -742,6 +746,34 @@ export class SessionRefresh {
       const movesClaudeConversation = !!opts.configHome && !fresh && !unbound
         && (stateSession.framework ?? CLAUDE_CODE_FRAMEWORK) === CLAUDE_CODE_FRAMEWORK && !!stateSession.claudeSessionId;
       const callerClass = opts.callerClass ?? 'interactive-refresh';
+      const codex = stateSession.framework === CODEX_CLI_FRAMEWORK;
+      const codexMove = codex && !!(opts.configHome || opts.accountId) && !fresh && topicId !== null;
+      const thread = stateSession.claudeSessionId;
+      const moves = this.deps.codexResumeMap;
+      let source: string | null = null;
+      let carried = false;
+      if (codexMove) {
+        const eligible = () => {
+          const running = this.deps.state.listSessions({ status: 'running' });
+          return this.deps.canResumeCodex?.(topicId) && !stateSession.memoryScopeDir
+            && (this.deps.telegram?.getTopicForSession(sessionName) ?? this.deps.telegram?.resolveTopicForSessionFromDisk?.(sessionName)) === topicId
+            && running.some(s => s.id === stateSession.id && s.tmuxSession === sessionName && s.telegramTopicId === topicId
+              && s.framework === CODEX_CLI_FRAMEWORK && s.claudeSessionId === thread)
+            && !running.some(s => s.id !== stateSession.id && (s.claudeSessionId === thread || s.telegramTopicId === topicId));
+        };
+        if (thread && opts.configHome && moves && eligible()) {
+          source = this.deps.sessionManager.getCodexMoveRollout(stateSession);
+          carried = !!source && await placeCodexMove(thread, source, opts.configHome);
+          const changed = intentChanged();
+          if (changed) return changed;
+          if (!eligible()) return { ok: false, code: 'refresh_intent_changed', message: 'The Codex session changed. Nothing was stopped.' };
+          carried = carried && moves.saveMove(topicId, stateSession, opts.configHome);
+        }
+        if (!carried && (callerClass === 'interactive-refresh' || callerClass === 'proactive-swap')) {
+          return { ok: false, code: 'conversation-not-carried', message: 'The Codex thread could not be opened on the requested account. Nothing was stopped.' };
+        }
+      }
+      if (codex && topicId !== null && !carried && moves?.getEntry(topicId)?.provenance === 'move') moves.remove(topicId);
       if (movesClaudeConversation && (callerClass === 'interactive-refresh' || callerClass === 'proactive-swap')) {
         const placed = await placeResumeTranscript(stateSession.claudeSessionId!, opts.configHome!);
         if (!isPlaced(placed)) {
@@ -769,10 +801,11 @@ export class SessionRefresh {
       // claudeSessionId as second arg; without it, the mtime fallback was
       // removed deliberately and the call returns null).
       const killed = this.deps.sessionManager.killSession(stateSession.id);
-      // Unbound only: a kill that did not happen leaves the old pane under the
+      // For unbound sessions and Codex moves, a kill that did not happen leaves the old pane under the
       // same name, and the spawn below would reuse it and report a move that
       // never took place, leaving the session at its limit.
-      if (unbound && killed === false) {
+      if ((unbound || codexMove) && killed === false) {
+        if (carried) moves!.remove(topicId!);
         return {
           ok: false,
           code: 'refresh_in_progress',
@@ -823,7 +856,14 @@ export class SessionRefresh {
       // Claude transcript copy below do not apply (agy's own copy-then-resume runs in the
       // spawn path), and writing them would leave stray Claude files in the agy home.
       const swapIsAgy = stateSession.framework === 'antigravity-cli';
-      if (accountSwap?.configHome && !swapIsAgy) {
+      // Include what Codex wrote between the preflight copy and its exit. When that
+      // cannot be copied, the preflight copy still opens the thread: continue from it
+      // and leave the result unverified, rather than starting without a conversation.
+      const complete = !carried || await settleCodexMove(thread!, source!, opts.configHome!);
+      if (!complete) {
+        console.warn(`[SessionRefresh] ${sessionName}: the last lines Codex wrote while stopping could not be copied. The thread continues from the copy made just before the stop.`);
+      }
+      if (accountSwap?.configHome && !codex && !swapIsAgy) {
         // Without the agent directory the folder-trust acknowledgement is not
         // seeded, and the swapped-in home can read as ready while still killing
         // the respawned session at the trust dialog.
@@ -865,7 +905,7 @@ export class SessionRefresh {
       // start a new conversation then). Best-effort: a miss just means the
       // resumed session starts fresh — logged, never fatal.
       let placedInTarget: boolean | undefined;
-      if (accountSwap?.configHome && !fresh && !swapIsAgy) {
+      if (accountSwap?.configHome && !fresh && !codex && !swapIsAgy) {
         const resumeUuid = stateSession.claudeSessionId;
         if (resumeUuid) {
           // Same freshest-copy, never-delete placement the topic spawn uses
@@ -925,6 +965,15 @@ export class SessionRefresh {
       }
 
       const newSessionName = await this.deps.respawner(sessionName, topicId!, followUpWithMitigations, accountSwap);
+      if (codexMove) {
+        // Only a new record with the native thread binding is positive evidence.
+        // A pending hook is unknown, even when the file copy succeeded.
+        const next = this.deps.state.listSessions({ status: 'running' }).find(s => s.tmuxSession === newSessionName);
+        const bound = next && next.id !== stateSession.id && next.framework === CODEX_CLI_FRAMEWORK
+          && next.telegramTopicId === topicId && next.subscriptionAccountId === opts.accountId && next.claudeSessionId;
+        return { ok: true, newSessionName, topicId, ...(proceededOverBusy ? { proceededOverBusy: true } : {}),
+          ...(!carried ? { conversationCarried: false } : bound && (complete || bound !== thread) ? { conversationCarried: bound === thread } : {}) };
+      }
       const conversationCarried = this.conversationCarried(placedInTarget, newSessionName, opts.accountId);
       this.rememberMove(newSessionName, accountSwap, fresh, stateSession.claudeSessionId);
 

@@ -141,11 +141,13 @@ describe('resume lookups follow the session framework — production lifecycle',
 
     expect(topicMap.getEntryRaw(61449)).toEqual(a);
     expect(topicMap.getEntryRaw(9210)).toEqual(b);
-    // The codex topic DID get looked up (through its partition) — the claude ones did not touch the archive.
+    // A codex id never enters this Claude map (a codex restart could not use it), so nothing looks it up here.
+    // Case 3 covers the codex lookup through its partition.
+    expect(topicMap.getEntryRaw(777)).toBeNull();
     const s = rolloutLookupStats();
     expect(s.syncDirectoryReads).toBe(0);
     expect(s.asyncEnumerations).toBe(0);
-    expect(s.hintedPartitionReads).toBeGreaterThanOrEqual(1);
+    expect(s.hintedPartitionReads).toBe(0);
     expect(s.statCalls).toBeLessThanOrEqual(4);
     // The map answers honestly: no transcript → no resume id, no Codex consultation.
     resetRolloutLookupState();

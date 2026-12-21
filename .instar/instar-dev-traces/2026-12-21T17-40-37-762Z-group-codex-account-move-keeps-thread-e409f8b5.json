@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "slug": "group-codex-account-move-keeps-thread",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T17:40:37.762Z",
+  "artifactPath": "upgrades/side-effects/group-codex-account-move-keeps-thread.md",
+  "artifactSha256": "95f7eada956c7df752606b7295874c9de6968b34dc430fa7eebf5e5415e802fa",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/CodexResumeMap.ts",
+    "src/core/DeviceLimitSessionMover.ts",
+    "src/core/ProactiveSwapMonitor.ts",
+    "src/core/QuotaAwareScheduler.ts",
+    "src/core/SessionManager.ts",
+    "src/core/SessionRefresh.ts",
+    "src/core/TopicResumeMap.ts",
+    "src/core/codexResumeRollout.ts",
+    "tests/e2e/resume-heartbeat-framework-lifecycle.test.ts",
+    "tests/unit/account-framework-match.test.ts",
+    "tests/unit/account-move-keeps-conversation.test.ts",
+    "tests/unit/codex-account-move.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A bounded fix inside the existing account move, using the copy step main already has. No route, setting or migration. The size check suggests Tier 2; the risk check says Tier 1.",
+  "eli16Path": "upgrades/side-effects/codex-account-move-keeps-thread.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-codex-account-move-keeps-thread.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "3b708a607c09931e2d6a6fa9b9a73604fea80c370475d533abe1c57bc8a420e1",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-21T17:40:38.407Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The change starts no move or restart by itself. During a requested move it waits for the conversation file at most ten short looks, then continues."
+  }
+}

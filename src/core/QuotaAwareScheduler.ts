@@ -819,7 +819,12 @@ export class QuotaAwareScheduler {
     const actualId = typeof refreshOutcome === 'object' && refreshOutcome.accountId ? refreshOutcome.accountId : next.id;
     const replaced = actualId !== next.id;
     const lostConversation = typeof refreshOutcome === 'object' && refreshOutcome.conversationCarried === false;
-    if (lostConversation) this.cfg.logger?.warn(`[QuotaAwareScheduler] ${sessionName}: restarted on ${actualId} (was ${exhaustedAccountId}) WITHOUT its earlier conversation, which could not be opened there`);
+    const codex = framework === CODEX_CLI_FRAMEWORK;
+    const unverified = codex && !lostConversation
+      && (replaced || typeof refreshOutcome !== 'object' || refreshOutcome.conversationCarried !== true);
+    if (unverified) this.cfg.logger?.warn(`[QuotaAwareScheduler] ${sessionName}: moved to ${actualId}. The Codex thread was not verified.`);
+    else if (codex && !lostConversation) this.cfg.logger?.log(`[QuotaAwareScheduler] ${sessionName}: the new session on ${actualId} reported the same Codex thread.`);
+    else if (lostConversation) this.cfg.logger?.warn(`[QuotaAwareScheduler] ${sessionName}: restarted on ${actualId} (was ${exhaustedAccountId}) WITHOUT its earlier conversation, which could not be opened there`);
     else this.cfg.logger?.log(
       // Unchecked frameworks keep the old wording; a checked Claude resume says
       // "respawned" until the check proves it came up.
@@ -857,7 +862,7 @@ export class QuotaAwareScheduler {
       });
     }
     return {
-      swapped: true, toAccountId: actualId, reason: lostConversation ? SWAPPED_WITHOUT_CONVERSATION : 'swapped-and-resumed',
+      swapped: true, toAccountId: actualId, reason: unverified ? 'swapped-resume-unverified' : lostConversation ? SWAPPED_WITHOUT_CONVERSATION : 'swapped-and-resumed',
       ...(replaced ? { replaced: true as const, requestedAccountId: next.id } : {}),
       ...(resumeCheck ? { resumeCheck } : {}),
     };

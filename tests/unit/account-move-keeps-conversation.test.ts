@@ -89,14 +89,14 @@ describe('an optional account move', () => {
 
   it.each([
     ['a fresh restart', {}, { fresh: true }],
-    ['a Codex session', { framework: 'codex-cli', claudeSessionId: CODEX_ID }, {}],
+    ['a Codex refresh without an account move', { framework: 'codex-cli', claudeSessionId: CODEX_ID }, { configHome: undefined, accountId: undefined }],
     ['a session with no recorded conversation yet', { claudeSessionId: undefined }, {}],
     ['a restart on the same account', {}, { configHome: undefined, accountId: undefined }],
   ])('does not check %s', async (_n, session, extra) => {
     const h = harness(session);
     const r = await h.move(extra);
     expect(r.ok).toBe(true);
-    expect(r).not.toHaveProperty('conversationCarried');
+    expect('conversationCarried' in r).toBe(false);
     expect(h.killSession).toHaveBeenCalledTimes(1);
   });
 });
@@ -172,7 +172,7 @@ describe('what changes while a move is under way', () => {
     writeTranscript(entrypoint);
     const r = await harness({}, { landsOn: 'c' }).move({ callerClass: 'reactive-swap' });
     expect(r.ok).toBe(true);
-    expect(r).not.toHaveProperty('conversationCarried');
+    expect('conversationCarried' in r).toBe(false);
   });
 });
 

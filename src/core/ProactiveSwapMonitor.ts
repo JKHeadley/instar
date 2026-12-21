@@ -47,6 +47,7 @@
  * (injected deps) so it tests with zero sessions and zero network.
  */
 
+import { CODEX_CLI_FRAMEWORK } from './frameworkFacts.js';
 import {
   selectAccount,
   accountAtPressure,
@@ -808,7 +809,7 @@ export class ProactiveSwapMonitor {
                   : c.sourceTrigger === 'degradation'
                     ? 'account measurably degrading'
                     : `account ≥${this.thresholdPct}% measured`
-              } — conversation preserved)`,
+              }${byId.get(c.accountId)?.framework === CODEX_CLI_FRAMEWORK ? '' : ' — conversation preserved'})`,
           );
         } else if (outcome.reason === 'target-revalidation-failed' || outcome.reason === 'target-placement-excluded') {
           // An excluded target (the operator's record changed between evaluate and execute) is an
@@ -969,7 +970,7 @@ export class ProactiveSwapMonitor {
         });
         this.logger.log(
           `[ProactiveSwap] ${c.sessionName}: pre-emptively swapped off ${c.accountId} → ${outcome.toAccountId} ` +
-            `(account ≥${this.thresholdPct}% measured — moved before the wall, conversation preserved)`,
+            `(account ≥${this.thresholdPct}% measured — moved before the wall${accounts.find(a => a.id === c.accountId)?.framework === CODEX_CLI_FRAMEWORK ? '' : ', conversation preserved'})`,
         );
       }
     }
