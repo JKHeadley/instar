@@ -11,6 +11,7 @@ import { JSDOM } from 'jsdom';
 import crypto from 'node:crypto';
 import { File as NodeFile } from 'node:buffer';
 import { verifyDeviceRequest, ReplayGuard, parseDevicePublicKey } from '../../src/core/MobileDeviceKeys.js';
+import { derivedEventId } from '../../src/core/appConversationText.js';
 
 // Logic fixture only. Real CryptoKey cloning, transaction and restart durability are proved in
 // console-chat-outbox-browser.test.ts with actual isolated Chrome, not this model.
@@ -36,7 +37,7 @@ function fakeIndexedDB() {
     },
   };
   return {
-    stores, keyRange,
+    stores, databases, keyRange,
     open(name: string, version = 1) {
       const r: any = {};
       setTimeout(() => {
@@ -453,7 +454,19 @@ describe('Conversations page', () => {
     expect(doc.querySelector('.chat-pin-by')?.textContent ?? '').toContain('2025');
   });
 
-  it('a 202 in-progress answer is asked again with the same requestId, and the message shows once (live proof finding)', async () => {
+  /**
+   * Sends 'only once please' from this browser with the outbox's acceptance under the test's control: the
+   * first POST answers 202, the retried POST is held open while the server's row is in the events feed and
+   * painted, then released. A watcher records the page's bubbles for that text after every DOM change, so a
+   * second bubble that shows for a moment is seen, not only the state at the end.
+   *  - `marked`: the events row carries the signing browser (the server adds originClient + originDeviceId only
+   *    when its key ledger says 'browser').
+   *  - `also`: 'earlier' puts this device's own row with the same text from an EARLIER request in the history;
+   *    'other-browser' puts another browser's row with the same text and the SAME request id in the feed;
+   *    'delivery-first' has the feed carry a delivery-only event for this send's id before its message row.
+   * Row ids are the server's own derivation, derivedEventId('msg', deviceId NUL requestId).
+   */
+  async function sendRetried(marked: boolean, also: 'none' | 'earlier' | 'other-browser' | 'delivery-first' = 'none') {
     const idb = fakeIndexedDB();
     const bd = await import('../../dashboard/console/browser-device.js');
     const { keyPair, publicKey } = await bd.generateDeviceKey();
@@ -461,51 +474,155 @@ describe('Conversations page', () => {
     const posts: Call[] = [];
     let delivered = false;
     let eventsAfterDelivery = 0;
+    let msgId = '';
+    let otherRow: Record<string, unknown> | null = null;
+    let deliveryOnly: Record<string, unknown> | null = null;
+    let deliveryReads = 0;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    // With another row of the same words in play, this send's own row is published only after the page has shown
+    // the saved copy beside that other row; otherwise both rows could arrive in one feed read and the copy would
+    // never be painted beside the other, so the case would prove nothing about it.
+    let besideSeen!: () => void;
+    const beside = new Promise<void>((resolve) => { besideSeen = resolve; });
     const at = new Date().toISOString();
-    const { doc } = await boot((c) => {
+    const text = 'only once please';
+    const mark = marked ? { originClient: 'browser', originDeviceId: 'dev-b1234567' } : {};
+    const history: Record<string, unknown>[] = [{ eventId: 'e1', messageId: 'msg-1', role: 'agent', text: 'hello', at }];
+    if (also === 'earlier') {
+      history.push({ eventId: 'e5', messageId: derivedEventId('msg', 'dev-b1234567\u0000r-earlier'), role: 'operator', text, at,
+        originVerified: 'verified', originClient: 'browser', originDeviceId: 'dev-b1234567' });
+    }
+    const { doc } = await boot(async (c) => {
       if (c.url.startsWith('/mobile/browser-devices/status')) return { status: 200, body: STATUS };
       if (c.url.startsWith('/mobile/conversations?scope=pool')) return { status: 200, body: { conversations: [{ id: UUID, platform: 'app', title: 'Plans', lastActivity: at, lastPreview: '' }], nextCursor: null } };
-      if (c.url.startsWith(`/mobile/chat/app/${UUID}/messages`)) return { status: 200, body: { conversationKey: UUID, messages: [{ eventId: 'e1', messageId: 'msg-1', role: 'agent', text: 'hello', at }], nextBefore: null } };
+      if (c.url.startsWith(`/mobile/chat/app/${UUID}/messages`)) return { status: 200, body: { conversationKey: UUID, messages: history, nextBefore: null } };
       if (c.url.startsWith(`/mobile/chat/app/${UUID}/events`)) {
         if (delivered) eventsAfterDelivery++;
-        return { status: 200, body: { events: delivered ? [{ kind: 'message', eventId: 'e9', messageId: 'msg-9', role: 'operator', text: 'only once please', at: new Date().toISOString(), deliveryState: 'delivered', originVerified: 'verified' }] : [], cursor: 'c1' } };
+        if (deliveryOnly) deliveryReads++;
+        const events = [
+          ...(otherRow ? [otherRow] : []),
+          ...(deliveryOnly ? [deliveryOnly] : []),
+          ...(delivered ? [{ kind: 'message', eventId: 'e9', messageId: msgId, role: 'operator', text, at: new Date().toISOString(), deliveryState: 'delivered', originVerified: 'verified', ...mark }] : []),
+        ];
+        return { status: 200, body: { events, cursor: `c${events.length}` } };
       }
       if (c.url === `/mobile/chat/app/${UUID}` && c.method === 'POST') {
         posts.push(c);
-        if (posts.length === 1) return { status: 202, body: { state: 'in-progress' } };
+        const requestId = JSON.parse(c.body!).requestId as string;
+        if (posts.length === 1) {
+          // Another browser's row with the same text and, by construction, the same request id: another message.
+          if (also === 'other-browser') {
+            otherRow = { kind: 'message', eventId: 'e7', messageId: derivedEventId('msg', `dev-c7654321\u0000${requestId}`), role: 'operator', text,
+              at: new Date().toISOString(), deliveryState: 'delivered', originVerified: 'verified', originClient: 'browser', originDeviceId: 'dev-c7654321' };
+          }
+          return { status: 202, body: { state: 'in-progress' } };
+        }
+        if (also === 'earlier' || also === 'other-browser') await beside;
+        if (also === 'delivery-first') {
+          // The delivery state for this send's id reaches the page first; its message row follows only after the
+          // page has read the feed twice with it, so the delivery event is applied before the row arrives.
+          deliveryOnly = { kind: 'delivery', eventId: 'd9', messageId: derivedEventId('msg', `dev-b1234567\u0000${requestId}`), state: 'delivered', at: new Date().toISOString() };
+          await vi.waitFor(() => expect(deliveryReads).toBeGreaterThanOrEqual(2), { timeout: 10_000, interval: 10 });
+        }
+        // The server has the message (the events feed now carries it); its answer to this POST is held.
+        msgId = derivedEventId('msg', `dev-b1234567\u0000${requestId}`);
         delivered = true;
-        return { status: 200, body: { ok: true, messageId: 'msg-9', deliveryState: 'delivered' } };
+        await held;
+        return { status: 200, body: { ok: true, messageId: msgId, deliveryState: 'delivered' } };
       }
       return undefined;
     }, `#/work/chats?c=${encodeURIComponent(`app:${UUID}`)}`, idb);
     await vi.waitFor(() => expect(doc.querySelector('textarea.chat-compose')).toBeTruthy(), { interval: 5 });
+    const mine = () => [...doc.querySelectorAll('.chat-bubble')].filter((n) => n.querySelector('.chat-text')?.textContent === text);
+    const savedCopy = () => mine().filter((n) => (n.getAttribute('data-id') ?? '').startsWith('local:'));
+    // The saved copy carries the server's id too, so the server's row is the bubble with that id that is not a local copy.
+    const serverRow = () => mine().filter((n) => Boolean(msgId) && n.getAttribute('data-message-id') === msgId && !savedCopy().includes(n));
+    // The outbox's own record of the send: settled when its entry is gone, which is later than the copy leaving the screen.
+    const outboxEntries = () => [...(idb.databases.values() as Iterable<{ stores: Map<string, Map<unknown, unknown>> }>)]
+      .reduce((n, db) => n + (db.stores.get('entries')?.size ?? 0), 0);
+    // Every DOM change: how many bubbles show this text, and whether one of them is the saved copy.
+    const seen: { total: number; saved: number; labels: string[] }[] = [];
+    const watcher = new dom.window.MutationObserver(() => {
+      const now = { total: mine().length, saved: savedCopy().length, labels: mine().map((n) => n.querySelector('.chat-delivery')?.textContent ?? '') };
+      seen.push(now);
+      if (now.saved === 1 && now.total === 2) besideSeen();
+    });
+    watcher.observe(doc.body, { childList: true, subtree: true, attributes: true, characterData: true });
     const box = doc.querySelector('textarea.chat-compose') as HTMLTextAreaElement;
-    box.value = 'only once please';
+    box.value = text;
     box.dispatchEvent(new dom.window.Event('input'));
     (doc.querySelector('button.chat-send') as HTMLButtonElement).click();
-    // The retried POST is signed on the real crypto pool: wait on the result in real time, not by
-    // advancing the fake clock a fixed number of times (that ends in milliseconds on a loaded machine).
-    await vi.waitFor(async () => {
-      if (posts.length < 2) await flush(100);
-      expect(posts.length).toBe(2);
-    }, { timeout: 10_000, interval: 10 });
-    // The duplicate check means something only once the page has read its events feed after the
-    // delivery (the feed then carries the delivered copy) and painted the bubble.
-    // The poll runs on page timers (fake here), so each try also moves the fake clock on.
-    await vi.waitFor(async () => {
-      if (eventsAfterDelivery < 1) await flush(100);
-      expect(eventsAfterDelivery).toBeGreaterThanOrEqual(1);
-    }, { timeout: 10_000, interval: 10 });
-    const mine = () => [...doc.querySelectorAll('.chat-bubble .chat-text')].filter((n) => n.textContent === 'only once please');
-    await vi.waitFor(async () => {
-      if (mine().length < 1) await flush(100);
-      expect(mine().length).toBeGreaterThanOrEqual(1);
-    }, { timeout: 10_000, interval: 10 });
-    for (let i = 0; i < 20; i++) await flush(50);
+    // Wait on conditions in real time; the page's timers are fake, so each try also moves the fake clock on.
+    const until = (check: () => void) => vi.waitFor(async () => { try { check(); } catch (e) { await flush(100); throw e; } }, { timeout: 10_000, interval: 10 });
+    // 1. The retry is in flight, the outbox still holds the send, and the page has painted the server's row.
+    await until(() => expect(posts.length).toBe(2));
+    await until(() => expect(serverRow()).toHaveLength(1));
+    const whileHeld = { server: serverRow().length, saved: savedCopy().length, outbox: outboxEntries() };
+    // 2. The POST answers: the outbox removes its entry and tells the page.
+    release();
+    await until(() => expect(outboxEntries()).toBe(0));
+    // 3. A further read of the feed after that changes nothing.
+    const reads = eventsAfterDelivery;
+    await until(() => expect(eventsAfterDelivery).toBeGreaterThan(reads));
+    await flush(0);
+    watcher.disconnect();
     expect(posts.length).toBe(2);
     expect(JSON.parse(posts[1]!.body!).requestId).toBe(JSON.parse(posts[0]!.body!).requestId);
-    expect(mine()).toHaveLength(1);
-  }, 15_000);
+    expect(serverRow()).toHaveLength(1);
+    expect(savedCopy()).toHaveLength(0);
+    // Once this send shows as delivered it never shows anything else (single-bubble cases).
+    const firstDelivered = seen.findIndex((x) => x.total === 1 && x.labels[0] === 'delivered');
+    const statusReversed = firstDelivered >= 0 && seen.slice(firstDelivered).some((x) => x.total === 1 && x.labels[0] !== 'delivered');
+    return {
+      whileHeld,
+      statusReversed,
+      most: Math.max(...seen.map((x) => x.total)),
+      copyBesideAnother: seen.some((x) => x.saved === 1 && x.total === 2),
+      end: mine().length,
+    };
+  }
+
+  it('a 202 in-progress answer is asked again with the same requestId, and the message shows once at every paint (live proof finding)', async () => {
+    // The server marks a row this browser signed: one bubble throughout, while the answer is held and after.
+    expect(await sendRetried(true)).toEqual({ whileHeld: { server: 1, saved: 0, outbox: 1 }, statusReversed: false, most: 1, copyBesideAnother: false, end: 1 });
+  }, 20_000);
+
+  it('a delivered row without the browser mark (the server could not read its key ledger) still shows once at every paint', async () => {
+    // Without the mark the page cannot tell from the row that it is this browser's own. Before this change the
+    // saved copy stayed beside it until the outbox accepted the send (1, 2, 1 bubbles); the copy now carries the
+    // id the server derives from the device and request id, from its first paint, so the two are one message.
+    expect(await sendRetried(false)).toEqual({ whileHeld: { server: 1, saved: 0, outbox: 1 }, statusReversed: false, most: 1, copyBesideAnother: false, end: 1 });
+  }, 20_000);
+
+  it('an earlier message of mine with the same words does not hide this send: both show, never three', async () => {
+    // The old text rule dropped the saved copy beside any recent own row with the same text, so a second send of
+    // the same words vanished until its row arrived. The copy now gives way only to the row with its own id.
+    expect(await sendRetried(false, 'earlier')).toEqual({ whileHeld: { server: 1, saved: 0, outbox: 1 }, statusReversed: false, most: 2, copyBesideAnother: true, end: 2 });
+  }, 20_000);
+
+  it('another browser\'s row with the same words and the same request id is another message: both show', async () => {
+    expect(await sendRetried(true, 'other-browser')).toEqual({ whileHeld: { server: 1, saved: 0, outbox: 1 }, statusReversed: false, most: 2, copyBesideAnother: true, end: 2 });
+  }, 20_000);
+
+  it('a delivery-only event for the send\'s id before its row neither doubles the message nor reverses its status', async () => {
+    // The copy keeps messageId null (its server id is private to setBubbles), so a delivery event finds no copy to
+    // relabel: the copy shows its own waiting label until the row with its id replaces it, then 'delivered' stays.
+    expect(await sendRetried(false, 'delivery-first')).toEqual({ whileHeld: { server: 1, saved: 0, outbox: 1 }, statusReversed: false, most: 1, copyBesideAnother: false, end: 1 });
+  }, 20_000);
+
+  it('the saved copy\'s id is the server\'s derivation for any length, and differs by device and by request', async () => {
+    const { appMessageIdFor } = await import('../../dashboard/console/browser-device.js');
+    const r1 = '1766275200000-0f1e2d3c-4b5a-4687-9a0b-1c2d3e4f5a6b';
+    const r2 = '1766275200001-0f1e2d3c-4b5a-4687-9a0b-1c2d3e4f5a6b';
+    // Seeds across the hash's 64-byte block edges (55, 56, 63, 64 bytes and beyond), and a non-ASCII one.
+    for (const r of [r1, 'x'.repeat(42), 'x'.repeat(43), 'x'.repeat(50), 'x'.repeat(51), 'x'.repeat(107), 'é✓日本'.repeat(9)]) {
+      expect(appMessageIdFor('dev-b1234567', r)).toBe(derivedEventId('msg', `dev-b1234567\u0000${r}`));
+    }
+    // Two sends of the same text are two requests; the same request id from another browser is another message.
+    expect(appMessageIdFor('dev-b1234567', r2)).not.toBe(appMessageIdFor('dev-b1234567', r1));
+    expect(appMessageIdFor('dev-c7654321', r1)).not.toBe(appMessageIdFor('dev-b1234567', r1));
+  });
 
   it('opened from a link before the list arrives, the header shows the real title once the list paints (live proof finding)', async () => {
     const idb = fakeIndexedDB();

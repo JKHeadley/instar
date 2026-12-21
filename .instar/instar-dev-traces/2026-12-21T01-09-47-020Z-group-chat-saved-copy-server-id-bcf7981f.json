@@ -1,0 +1,30 @@
+{
+  "version": 2,
+  "slug": "group-chat-saved-copy-server-id",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T01:09:47.020Z",
+  "artifactPath": "upgrades/side-effects/group-chat-saved-copy-server-id.md",
+  "artifactSha256": "48b9f9552b484721407d326bcafadc110f704700f61cdeffa80848acb14e9a79",
+  "coveredFiles": [
+    "dashboard/console/browser-device.js",
+    "dashboard/console/chats.js",
+    "tests/unit/console-chats-page.test.ts",
+    "upgrades/side-effects/shots/chat-saved-copy-server-id/held-after-390.png",
+    "upgrades/side-effects/shots/chat-saved-copy-server-id/held-before-390.png"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A display rule on the chat page's saved copy, matched by the server's own deterministic message id kept in a field only that rule reads; no state, no route change; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/chat-saved-copy-server-id.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-chat-saved-copy-server-id.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f2b2c861338e76665800be7fb9e5361e097f39ce894714f4e641bc97cd284b1e",
+    "excludedPaths": [],
+    "withheldPathCount": 3,
+    "checkedAt": "2026-12-21T01:09:47.352Z"
+  }
+}
