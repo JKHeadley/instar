@@ -7,6 +7,79 @@ import { readJsonlTailLines } from '../utils/jsonl-tail.js';
 import { isSafeSessionRef } from '../core/claudeResumeTranscript.js';
 import { THROTTLE_PATTERNS, USAGE_WALL_TEXT_PATTERN } from './rateLimitDetection.js';
 
+type LiveSession = { pid: number; pane: string; id: string; startedAt: number };
+
+function liveSessions(
+  configHome: string,
+  tmuxSession: string,
+  isAlive: (pid: number) => boolean = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } }, // @silent-fallback-ok: no such process means not alive
+): LiveSession[] {
+  if (!configHome || !tmuxSession) return [];
+  const dir = path.join(configHome, 'sessions');
+  let names: string[];
+  try { names = fs.readdirSync(dir).filter((n) => /^\d+\.json$/.test(n)); }
+  catch { return []; /* @silent-fallback-ok — no sessions folder means no record */ }
+  const rows: LiveSession[] = [];
+  for (const name of names) {
+    let row: { pid?: unknown; sessionId?: unknown; tmux?: unknown; startedAt?: unknown };
+    try { row = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf-8')); }
+    catch { continue; /* @silent-fallback-ok — skip a file mid-write until the next pass */ }
+    if (!row || typeof row.tmux !== 'string' || !row.tmux.startsWith(`${tmuxSession}:`)) continue;
+    if (!isSafeSessionRef(row.sessionId)) continue;
+    if (typeof row.pid !== 'number' || `${row.pid}.json` !== name || !isAlive(row.pid)) continue;
+    const startedAt = typeof row.startedAt === 'number' ? row.startedAt : 0;
+    rows.push({ pid: row.pid, pane: row.tmux, id: row.sessionId, startedAt });
+  }
+  return rows;
+}
+
+// A newer process in the same pane may be a nested CLI. Only a positive
+// ancestry match excludes it. Siblings still compete by start time.
+type ProcessSnapshot = (fresh?: boolean) => string;
+
+function ancestry(snapshot: ProcessSnapshot, pids: number[]) {
+  const read = (fresh: boolean) => {
+    const table = new Map<number, { parent: number; cli: boolean }>();
+    for (const line of snapshot(fresh).split('\n')) {
+      const match = line.match(/^\s*(\d+)\s+(\d+)\s+(.+)$/);
+      if (match) table.set(Number(match[1]), {
+        parent: Number(match[2]), cli: /^(claude|codex)$/.test(path.basename(match[3].trim())),
+      });
+    }
+    return table;
+  };
+  let processes = read(false);
+  // The table may be a cached one, taken before this process started. Read it once more, uncached.
+  if (pids.some(pid => !processes.has(pid))) processes = read(true);
+  return (pid: number, rows: LiveSession[], pane?: string): boolean => {
+    const seen = new Set<number>();
+    // A PID file identifies a CLI directly. A command reporter may instead
+    // be launched through a shell. Require a CLI below the recorded owner.
+    let nested = pane !== undefined;
+    while (pid > 1 && !seen.has(pid)) {
+      seen.add(pid);
+      const proc = processes.get(pid);
+      if (!proc) break;
+      nested ||= proc.cli || rows.some(r => r.pid === pid);
+      pid = proc.parent;
+      if (seen.has(pid)) break;
+      if (nested && rows.some(r => r.pid === pid && (!pane || r.pane === pane))) return true;
+    }
+    return false;
+  };
+}
+
+export function isNestedClaudeHook(home: string, tmux: string, id: string, snapshot: ProcessSnapshot, reporterParent?: number): boolean {
+  const rows = liveSessions(home, tmux);
+  if (!rows.length) return false;
+  const matching = rows.filter(r => r.id === id);
+  if (!matching.length && !reporterParent) return false;
+  if (matching.length && rows.length === 1) return false;
+  const nested = ancestry(snapshot, matching.length ? matching.map(r => r.pid) : [reporterParent!]);
+  if (matching.length) return matching.every(r => nested(r.pid, rows, r.pane));
+  return !!reporterParent && nested(reporterParent, rows);
+}
+
 /**
  * The transcript id Claude Code itself recorded for a live tmux session, from
  * `<configHome>/sessions/<pid>.json` (written by Claude Code 2.1.3xx for every
@@ -19,23 +92,15 @@ import { THROTTLE_PATTERNS, USAGE_WALL_TEXT_PATTERN } from './rateLimitDetection
 export function claudeSessionIdFromPidFiles(
   configHome: string,
   tmuxSession: string,
-  isAlive: (pid: number) => boolean = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } }, // @silent-fallback-ok: no such process means not alive
+  isAlive?: (pid: number) => boolean,
+  snapshot?: ProcessSnapshot,
 ): string | null {
-  if (!configHome || !tmuxSession) return null;
-  const dir = path.join(configHome, 'sessions');
-  let names: string[];
-  try { names = fs.readdirSync(dir).filter((n) => /^\d+\.json$/.test(n)); }
-  catch { return null; } // @silent-fallback-ok: no sessions folder means no record, never a guess
-  let best: { id: string; startedAt: number } | null = null;
-  for (const name of names) {
-    let row: { pid?: unknown; sessionId?: unknown; tmux?: unknown; startedAt?: unknown };
-    try { row = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf-8')); }
-    catch { continue; } // @silent-fallback-ok: a file mid-write is skipped; another pass reads it
-    if (typeof row.tmux !== 'string' || !row.tmux.startsWith(`${tmuxSession}:`)) continue;
-    if (!isSafeSessionRef(row.sessionId)) continue;
-    if (typeof row.pid !== 'number' || `${row.pid}.json` !== name || !isAlive(row.pid)) continue;
-    const startedAt = typeof row.startedAt === 'number' ? row.startedAt : 0;
-    if (!best || startedAt > best.startedAt) best = { id: row.sessionId, startedAt };
+  const rows = liveSessions(configHome, tmuxSession, isAlive);
+  const nested = rows.length > 1 && snapshot ? ancestry(snapshot, rows.map(r => r.pid)) : undefined;
+  let best: LiveSession | undefined;
+  for (const row of rows) {
+    if (nested?.(row.pid, rows, row.pane)) continue;
+    if (!best || row.startedAt > best.startedAt) best = row;
   }
   return best?.id ?? null;
 }

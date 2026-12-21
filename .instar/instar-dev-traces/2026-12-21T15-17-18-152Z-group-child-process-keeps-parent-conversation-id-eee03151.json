@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-child-process-keeps-parent-conversation-id",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T15:17:18.152Z",
+  "artifactPath": "upgrades/side-effects/group-child-process-keeps-parent-conversation-id.md",
+  "artifactSha256": "022ca3a4fda37c0cf200d608e97b3d042f7843def843eb8140597e4226e2ca81",
+  "coveredFiles": [
+    "src/commands/init.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/SessionManager.ts",
+    "src/monitoring/sessionUsageLimitEvidence.ts",
+    "src/server/hookEventDispatch.ts",
+    "tests/e2e/parent-conversation-id-lifecycle.test.ts",
+    "tests/unit/parent-conversation-id.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A bounded correction of one assumption in the hook bridge. The classifier's floor of 2 comes only from src/core/PostUpdateMigrator.ts, where two read-only fields are added to the text of a hook script that every update overwrites; no migration step changes. Declared under the floor with a green focused screen and one non-author harm pass by Echo Bugs on this exact patch.",
+  "eli16Path": "upgrades/side-effects/child-process-keeps-parent-conversation-id.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-child-process-keeps-parent-conversation-id.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "0a339425efb20b6e5992f820a1340f6667c36e1de419c4506c7046e2f4830eb4",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-21T15:17:18.534Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The change adds no action that Instar triggers itself: no restart, swap, spawn, retry or kill. It only refuses to overwrite one recorded id, and reads the process table at most twice per hook event."
+  }
+}
