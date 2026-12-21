@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-estop-backup-account",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T19:54:35.319Z",
+  "artifactPath": "upgrades/side-effects/group-estop-backup-account.md",
+  "artifactSha256": "4db4d40ca451799009d088eeed26414c5745815c5235062632b9f526a2b5ce7c",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/emergencyStopJudge.ts",
+    "tests/unit/emergency-stop-judge-routing.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "About twenty lines in one source file plus one line of server wiring: the backup call names a Codex account picked by the existing selection; no gate, threshold or provider change",
+  "eli16Path": "upgrades/side-effects/estop-backup-account.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-estop-backup-account.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "393f6b283975f8919efdc7220bafdf7bd0bb489ad1fc13038428961715588083",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-21T19:54:35.541Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no repeat added: one backup call per unsure message with the existing 5 s limit"
+  }
+}
