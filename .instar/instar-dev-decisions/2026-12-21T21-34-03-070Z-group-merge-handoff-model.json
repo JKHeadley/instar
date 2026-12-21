@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-21T21:34:03.070Z",
+  "slug": "group-merge-handoff-model",
+  "headCommit": "01c0bd0bf82fa10879c3be16c426ef5e6c4364ec",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 78,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/testing/selfActionRegistry.ts"
+    ],
+    "addedLines": 58,
+    "deletedLines": 20
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "a16b23009221ab6498cf6136a061fe197bd052565b88d9c9bf01183d8be0cf6b",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no repeat added: a test-side model now composes the hand-off's existing re-offer limits (5 per PR and head)"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One model in one test-side registry file: imports the existing retry budget and outcome predicates; no runtime file changes",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-21T21-33-37-023Z-group-merge-handoff-model-91d69e84.json",
+      "hash": "14d9dfdce54f88c26bb0f20f0e8f74b6272f250d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-merge-handoff-model.md",
+      "hash": "c17b83474b4d617b985e982da24bfda210b17449",
+      "stagedHash": "c17b83474b4d617b985e982da24bfda210b17449"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 116
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 170
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 216
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 41
+      },
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 815
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 5
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 48
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 18
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 140
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/testing/selfActionRegistry.ts",
+        "added": 58,
+        "deleted": 20,
+        "baseBlob": "68934a86978782236d92f1682b1f1b9921b99d2c",
+        "stagedBlob": "3ecdfa6173657958ac3d64af6cd2f77eb74eb27b"
+      }
+    ]
+  }
+}

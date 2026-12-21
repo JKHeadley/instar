@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "group-merge-handoff-model",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T21:33:37.023Z",
+  "artifactPath": "upgrades/side-effects/group-merge-handoff-model.md",
+  "artifactSha256": "fc3b76a4f4f0467fe389b4caf2191bd3cea7230023a6b71e7edf93e158698557",
+  "coveredFiles": [
+    "src/testing/selfActionRegistry.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One model in one test-side registry file: imports the existing retry budget and outcome predicates; no runtime file changes",
+  "eli16Path": "upgrades/side-effects/merge-handoff-model.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-merge-handoff-model.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "a16b23009221ab6498cf6136a061fe197bd052565b88d9c9bf01183d8be0cf6b",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-21T21:33:37.155Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no repeat added: a test-side model now composes the hand-off's existing re-offer limits (5 per PR and head)"
+  }
+}
