@@ -1,0 +1,87 @@
+{
+  "ts": "2026-12-21T00:27:18.909Z",
+  "slug": "group-literal-dynamic-import-targets",
+  "headCommit": "79c3cf5c6bd3818b28a8e11e357548e06f5df192",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 45,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/server/GraphOwnerMemberLossAction.ts",
+      "src/server/needsRoutes.ts"
+    ],
+    "addedLines": 36,
+    "deletedLines": 9
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1f30b710cfa5a04765eb2c69f770772a851834f8872675571a2d57f77ae396a9",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two dynamic imports changed from computed to plain string targets naming the same modules, one folder check on an injected test option every caller already satisfies, and one new unit test; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-21T00-26-53-615Z-group-literal-dynamic-import-targets-a735708c.json",
+      "hash": "08a02e21282483a42dcbd767c22fbf40bde84607",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-literal-dynamic-import-targets.md",
+      "hash": "8c81251e353c3f0f23759ba1bd48d0f82708b729",
+      "stagedHash": "8c81251e353c3f0f23759ba1bd48d0f82708b729"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 20
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 18
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 118
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/server/GraphOwnerMemberLossAction.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "b11eb6cb86b49a543355ce27a6e0d746671c5b46",
+        "stagedBlob": "3b97f7c8f49878387f4bcdd69fe1aa863e3a7396"
+      },
+      {
+        "path": "src/server/needsRoutes.ts",
+        "added": 35,
+        "deleted": 8,
+        "baseBlob": "a177bb31c5d2e112f16aef4eb517c0fba04f086e",
+        "stagedBlob": "6fe0558100d1a57b724a22d21272a79ffc5644b2"
+      }
+    ]
+  }
+}
