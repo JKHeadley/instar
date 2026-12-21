@@ -107,7 +107,7 @@ describe('the replay predicts the live list (§9 fidelity)', () => {
       expect(perSource(got.ids), String(contract)).toEqual(perSource(want));
       expect(got.body.count).toBe(r.projections.v1.count);
     }
-    // Not vacuous: the gate removed rows, among them the repo row and the looks-done wait.
+    // Not vacuous: the gate removed rows, among them the repo rows. A looks-done wait is never removed (needs-you-with-person-never-hidden).
     expect(r.summary.hiddenInV1).toBeGreaterThan(0);
     expect(want.length).toBeLessThan(r.projections.today.count);
     // Every row the gate removes was predicted hidden, with its reason.
@@ -129,10 +129,13 @@ describe('the replay predicts the live list (§9 fidelity)', () => {
     // One trust request survives, and the two requests read differently, so the title comparison above would catch a swap.
     expect(perSource(got.ids)).toHaveLength(1);
     expect(new Set(perSource(predicted(r.rows, 'today', ['shown']))).size).toBe(2);
-    // Not vacuous: the gate removed rows on this contract, and the internal card and the looks-done wait are among them.
+    // Not vacuous: the gate removed rows on this contract, and the internal card is among them.
     expect(r.summary.hiddenInV2 + r.summary.divertedInV2 + r.summary.coveredInV2).toBeGreaterThan(0);
-    expect(plain(got.ids).join(' ')).not.toMatch(/wc_2000000000000000|cos:waiting:telegram:100\b/);
-    expect(r.summary).toMatchObject({ unexplainedAbsentV1: 0, unexplainedAbsentV2: 0 });
+    expect(plain(got.ids).join(' ')).not.toMatch(/wc_2000000000000000/);
+    // The looks-done waits are the owner's sign-off: both stay (needs-you-with-person-never-hidden).
+    expect(plain(got.ids).join(' ')).toMatch(/wc_1000000000000000|cos:waiting:telegram:100\b/);
+    expect(plain(got.ids).join(' ')).toMatch(/cos:waiting:telegram:101\b/);
+    expect(r.summary).toMatchObject({ unexplainedAbsentV1: 0, unexplainedAbsentV2: 0, withPersonHiddenV1: 0, withPersonHiddenV2: 0 });
   });
 
   it('a replay taken with the gate already on predicts the same lists as one taken with it off', async () => {

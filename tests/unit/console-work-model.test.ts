@@ -286,6 +286,12 @@ describe('Home rows (needs-model workBoard source)', () => {
       expect.objectContaining({ cardId: 'wc_approval' }),
     ]);
   });
+  it('a with-person card is marked so and never carries ownerAction false (needs-you-with-person-never-hidden)', () => {
+    const yours = card({ id: 'wc_withperson', status: 'with-person', needLine: 'Yours to do', ownerAction: false });
+    const [row] = workBoardNeedRows(ok(board([yours])));
+    expect(row).toMatchObject({ cardId: 'wc_withperson', withPerson: true });
+    expect(row).not.toHaveProperty('ownerAction');
+  });
   it('nothing waiting ⇒ no rows', () => { expect(workBoardNeedRows(ok(board([])))).toEqual([]); });
 });
 

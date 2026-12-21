@@ -592,7 +592,7 @@ describe('adapter (b) admission', () => {
     expect(workBoardCandidate(t.svc, t.cardId)).toBeNull();
   });
 
-  it('the provider: a confirm wait card is hidden, an agent-internal row is hidden, no board here keeps the row as today', () => {
+  it('the provider: an agent-internal row is hidden, no board here keeps the row as today', () => {
     const t = rig();
     const { cardId, session } = sessionCard(t);
     t.svc.setWaitingOn(session, cardId, askOwner(['A', 'B']));
@@ -605,13 +605,14 @@ describe('adapter (b) admission', () => {
     expect(createOwnerNeedsSourceProvider(null, () => { throw new Error('index unreadable'); })(item, undefined, { row, rows: [] })).toBe(OWNER_NEEDS_LEGACY);
   });
 
-  it('a wait that turned into a confirm while the project\'s question is open is never hidden (Codex round 2)', () => {
+  it('a confirm wait card is never hidden, with or without an open question (needs-you-with-person-never-hidden)', () => {
     const provider = createOwnerNeedsSourceProvider(null, () => null);
     const item = { id: 'need:work:wc_ddb230fb7f79c504', source: 'workBoard' } as never;
     const cos = { row: { key: 'need:cos:waiting:telegram:142440', waitKind: 'confirm' }, source: 'chief-of-staff' };
-    const board = { cardId: 'wc_ddb230fb7f79c504', serverOwned: true, covers: ['cos:waiting:telegram:142440'], waitKind: 'confirm' };
-    expect(provider(item, undefined, { row: { key: 'need:work:wc_ddb230fb7f79c504', board }, rows: [cos] })).toBeUndefined(); // piece 1: no question, hidden
+    const board = { cardId: 'wc_ddb230fb7f79c504', serverOwned: true, covers: ['cos:waiting:telegram:142440'], waitKind: 'confirm', withPerson: true };
+    expect(provider(item, undefined, { row: { key: 'need:work:wc_ddb230fb7f79c504', board }, rows: [cos] })).toBe(OWNER_NEEDS_LEGACY);
     expect(provider(item, undefined, { row: { key: 'need:work:wc_ddb230fb7f79c504', board: { ...board, hasQuestion: true } }, rows: [cos] })).toBe(OWNER_NEEDS_LEGACY);
+    expect(provider({ id: 'need:cos:waiting:telegram:142440', source: 'chief-of-staff' } as never, undefined, { row: cos.row, rows: [cos] })).toBe(OWNER_NEEDS_LEGACY);
   });
 
   it('the console row carries hasQuestion from the card read, so the composer sees it', async () => {
@@ -716,19 +717,19 @@ describe('adapter (b) through the real board read and composer', () => {
     expect(row(real.cardId)).not.toHaveProperty('legacy');
   });
 
-  it('an answer wait whose project asked a question, then turned confirm: the card row stays (as today), only the Chief of Staff row goes', async () => {
+  it('an answer wait whose project asked a question, then turned confirm: never hidden; v1 shows it once as today, v2 keeps the card row', async () => {
     const { t, waitRef } = answerWait();
     await t.ask({ expectedWaitEpisode: waitRef });
     t.check('waiting-on-user', { p1: 'pass' }); t.sync(); // the wait is a confirm now; the project's question is still open
     expect(t.card().card.mirror?.waitKind).toBe('confirm');
     expect(t.card().card.openQuestion).not.toBeNull();
     const cos = { lease: { live: true }, projects: [{ conversationKey: CK, title: 'Real question project', lastVerdict: 'waiting-on-user', waitKind: 'confirm' }] };
-    for (const contract of ['v1', 'v2'] as const) {
-      const b = await compose(t.svc, contract, cos);
-      const ids = b.items.map((i) => i.id);
-      expect(ids, contract).toContain(`need:work:${t.cardId}`);
-      expect(ids, contract).not.toContain(`need:cos:waiting:${CK}`);
-    }
+    // v1 combines the Chief of Staff row with its own wait card, exactly as today: one row that opens the card.
+    const v1 = await compose(t.svc, 'v1', cos);
+    expect(v1.items.filter((i) => i.id === `need:cos:waiting:${CK}` || i.id === `need:work:${t.cardId}`)).toHaveLength(1);
+    // v2: the card row stays; without a shared wait episode the Chief of Staff row stays beside it as today.
+    const v2 = await compose(t.svc, 'v2', cos);
+    expect(v2.items.map((i) => i.id)).toContain(`need:work:${t.cardId}`);
   });
 
   it('a question written on a newer machine and stored by an older one (fields dropped) is legacy after the upgrade', () => {

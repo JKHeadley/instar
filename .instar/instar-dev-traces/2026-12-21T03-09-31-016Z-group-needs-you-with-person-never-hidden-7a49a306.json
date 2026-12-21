@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-needs-you-with-person-never-hidden",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T03:09:31.016Z",
+  "artifactPath": "upgrades/side-effects/group-needs-you-with-person-never-hidden.md",
+  "artifactSha256": "399b36b35e3568111ec2d79dde06f28f1c96a4fee5cc30f32431d401b70b0863",
+  "coveredFiles": [
+    "dashboard/console/needs-model.js",
+    "dashboard/console/work-model.js",
+    "src/server/needsRoutes.ts",
+    "src/server/ownerNeedsSources.ts",
+    "tests/integration/needs-owner-admission-replay-fidelity.test.ts",
+    "tests/unit/chief-of-staff-wait-cards.test.ts",
+    "tests/unit/console-work-model.test.ts",
+    "tests/unit/needs-adapter-b.test.ts",
+    "tests/unit/needs-owner-admission-replay.test.ts",
+    "tests/unit/needs-owner-source-adapters.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A Needs You filter that is off by default stops hiding cards that wait on the person and folds same-words plain-link rows; no new setting, no stored data changes shape, undone by a revert.",
+  "eli16Path": "upgrades/side-effects/needs-you-with-person-never-hidden.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-needs-you-with-person-never-hidden.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ee109b05311ec046b50abee2edd27e3240027f45f771967b158115a0fbf6a4bf",
+    "excludedPaths": [],
+    "withheldPathCount": 3,
+    "checkedAt": "2026-12-21T03:09:31.563Z"
+  }
+}

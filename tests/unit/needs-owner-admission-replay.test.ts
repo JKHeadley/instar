@@ -76,10 +76,12 @@ describe('the read-only replay (§9)', () => {
     const r = await replay(app().a);
     expect(r).toMatchObject({ replay: true, flagOn: false, principal: 'no-device' });
     expect(r.projections.today.complete).toBe(true);
-    // Noise: the looks-done wait (card and Chief of Staff row), the repo backup row, the internal card, a coordination trust request.
+    // Noise: the repo backup row, the internal card, a coordination trust request.
+    // A looks-done wait is the owner's sign-off on a project the owner judges: never hidden (needs-you-with-person-never-hidden).
     const looksDone = find(r, 'chief-of-staff', (x) => x.id === 'need:cos:waiting:telegram:100')[0];
-    expect(looksDone).toMatchObject({ today: 'shown', v1: 'hidden', v2: 'hidden' });
-    expect(looksDone.facts.v1Verdict).toMatch(/^hidden: a known negative/);
+    expect(looksDone).toMatchObject({ today: 'shown', v1: 'shown', v2: 'kept-as-today' });
+    expect(find(r, 'workBoard', (x) => x.facts.cardId === 'wc_1000000000000000')[0]).toMatchObject({ v2: 'kept-as-today', facts: { boardWithPerson: true } });
+    expect(r.summary).toMatchObject({ withPersonHiddenV1: 0, withPersonHiddenV2: 0 });
     expect(find(r, 'repos')[0]).toMatchObject({ today: 'shown', v1: 'hidden', v2: 'hidden' });
     expect(find(r, 'trust-requests', (x) => x.v1 === 'hidden')).toHaveLength(1);
     // Real asks stay visible on every contract: the answer wait, EVO-001, the policy trust request, the attention ask.
@@ -94,7 +96,27 @@ describe('the read-only replay (§9)', () => {
     kept(find(r, 'attention')[0]);
     // Nothing shown today disappears from schema 1 except a row with a recorded hiding verdict.
     for (const row of r.rows.filter((x) => x.today === 'shown' && x.v1 !== 'shown')) expect(String(row.facts.v1Verdict), row.id).toMatch(/^hidden: /);
-    expect(r.summary.hiddenInV1).toBeGreaterThanOrEqual(3);
+    expect(r.summary.hiddenInV1).toBeGreaterThanOrEqual(2);
+  });
+
+  it('the 20 Dec trial: every with-person project wait survives both replays, shown once per project (needs-you-with-person-never-hidden)', async () => {
+    // The six live "looks done and needs your OK" projects, each with its Chief of Staff row and its own wait card on one episode.
+    const projects = [['137342', 'c7d931034cdc1056'], ['128732', 'c78494b3dd74d5fc'], ['9210', '3829e1c7cf8a3474'], ['134088', '8f659303ca7f7b04'], ['136110', 'cce52b7d2efd41e9'], ['61449', '4c56811963a06351']] as const;
+    const trial = (): Record<string, NeedsSelfRead> => ({
+      ...live(),
+      '/chief-of-staff': { status: 200, body: { lease: { live: true, expiresAt: iso(60 * 24 * 5) }, projects: projects.map(([n, ep]) => ({ conversationKey: `telegram:${n}`, title: `Project ${n}`, lastVerdict: 'waiting-on-user', waitKind: 'confirm', waitEpisode: ep })) } },
+      '/work-board': { status: 200, body: lanes(projects.map(([n, ep], i) => ({ ...waitCard(`wc_${String(i + 1).repeat(16)}`, `telegram:${n}`, `Project ${n} looks done and needs your OK`, 'confirm'), waitEpisode: ep }))) },
+    });
+    const r = await replay(app({}, trial).a);
+    expect(r.summary).toMatchObject({ withPersonHiddenV1: 0, withPersonHiddenV2: 0, unexplainedAbsentV1: 0, unexplainedAbsentV2: 0 });
+    for (const [n] of projects) {
+      const cos = find(r, 'chief-of-staff', (x) => x.id === `need:cos:waiting:telegram:${n}`)[0];
+      // Schema 1: today's one combined row, unchanged. Schema 2: shown once, through its card.
+      expect(cos, n).toMatchObject({ today: 'shown', v1: 'shown', v2: 'covered' });
+    }
+    const cards = find(r, 'workBoard', (x) => x.facts.boardWithPerson === true);
+    expect(cards).toHaveLength(projects.length);
+    for (const c of cards) expect(c.v2, c.id).toBe('kept-as-today');
   });
 
   it('is read-only: one read per source path, and the live list and its cache are unchanged', async () => {

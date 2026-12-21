@@ -9,7 +9,7 @@ import request from 'supertest';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { describe, it, expect, afterEach } from 'vitest';
-import { mountNeedsRoutes, createNeedsComposer, NEEDS_LEGACY_PARSER, type NeedsDeps, type NeedsSelfRead, type NeedItem } from '../../src/server/needsRoutes.js';
+import { mountNeedsRoutes, createNeedsComposer, foldRepeatedLegacyRows, NEEDS_LEGACY_PARSER, type NeedsDeps, type NeedsSelfRead, type NeedItem } from '../../src/server/needsRoutes.js';
 import { createOwnerNeedsSourceProvider, OWNER_NEEDS_SOURCE_DISPOSITIONS, ownerNeedsSourceDisposition } from '../../src/server/ownerNeedsSources.js';
 import type { OwnerNeedsCandidate } from '../../src/core/OwnerNeedsCardAdmission.js';
 import fs from 'node:fs';
@@ -105,13 +105,17 @@ describe('dispositions (§1, §2)', () => {
       [it('context', 'need:context:x'), ctx({ ownerAction: false })],
       [it('chief-of-staff', 'need:cos:paused'), ctx()],
       [it('chief-of-staff', 'need:cos:expiring'), ctx()],
-      [it('chief-of-staff', 'need:cos:waiting:telegram:1'), ctx(cosConfirm.row)],
-      [it('workBoard', 'need:work:wc_1'), ctx(confirmCard.row, [cosConfirm, confirmCard])],
       [it('workBoard', 'need:work:wc_3'), ctx({ ownerAction: false })],
       [it('trust-requests', 'need:trust:tr-coord', ['tr-coord']), ctx()],
     ] as const;
     for (const [item, c] of hidden) expect(await p(item, undefined, c), item.id).toBeUndefined();
     const kept = [
+      // A "looks done and needs your OK" wait is the owner's sign-off: never hidden (needs-you-with-person-never-hidden).
+      [it('chief-of-staff', 'need:cos:waiting:telegram:1'), ctx(cosConfirm.row)],
+      [it('chief-of-staff', 'need:cos:waiting:telegram:1'), ctx(cosConfirm.row, [cosConfirm, confirmCard])],
+      [it('workBoard', 'need:work:wc_1'), ctx(confirmCard.row, [cosConfirm, confirmCard])],
+      // A with-person card is never hidden, even if a row also says ownerAction false.
+      [it('workBoard', 'need:work:wc_6'), ctx({ ownerAction: false, board: { withPerson: true, serverOwned: true, waitKind: 'confirm', covers: ['cos:waiting:telegram:1'] } }, [cosConfirm])],
       [it('health', 'need:health:imessage'), ctx()],
       [it('context', 'need:context:y'), ctx()],
       [it('chief-of-staff', 'need:cos:waiting:telegram:2'), ctx(cosAnswer.row, [answerCard])],
@@ -188,10 +192,11 @@ describe('schema 1 noise filter (§1)', () => {
     expect(ids(off)).toEqual(expect.arrayContaining(['need:cos:paused', 'need:cos:waiting:telegram:100', 'need:repos:no-remote:m_self', 'need:trust:tr-coord']));
     // ...the filtered list drops exactly it.
     expect(ids(on)).not.toEqual(expect.arrayContaining(['need:cos:paused']));
-    for (const gone of ['need:cos:paused', 'need:cos:waiting:telegram:100', 'need:repos:no-remote:m_self', 'need:trust:tr-coord', 'need:work:wc_2000000000000000']) {
+    for (const gone of ['need:cos:paused', 'need:repos:no-remote:m_self', 'need:trust:tr-coord', 'need:work:wc_2000000000000000']) {
       expect(ids(on), gone).not.toContain(gone);
     }
-    const kept = ['need:cos:waiting:telegram:142440', 'need:work:wc_b473f0d3db7fa5ab', 'need:trust:tr-policy', 'decision|pick a logo'];
+    // A "looks done and needs your OK" wait is the owner's sign-off, shown once with its card as today (needs-you-with-person-never-hidden).
+    const kept = ['need:cos:waiting:telegram:100', 'need:cos:waiting:telegram:142440', 'need:work:wc_b473f0d3db7fa5ab', 'need:trust:tr-policy', 'decision|pick a logo'];
     for (const id of kept) expect(ids(on), id).toContain(id);
     // Each kept row is today's row, byte for byte (its words and its link).
     for (const id of kept) expect(on.items.find((i: NeedItem) => i.id === id)).toEqual(off.items.find((i: NeedItem) => i.id === id));
@@ -298,17 +303,89 @@ describe('in-place-v2 (§1, §3, appendix)', () => {
     const b = (await v2(gated(noisy())).expect(200)).body;
     expect(b.schemaVersion).toBe(2);
     const ids = b.items.map((i: NeedItem) => i.id);
-    for (const gone of ['need:cos:paused', 'need:cos:waiting:telegram:100', 'need:work:wc_1000000000000000', 'need:repos:no-remote:m_self', 'need:trust:tr-coord', 'need:work:wc_2000000000000000']) expect(ids, gone).not.toContain(gone);
+    for (const gone of ['need:cos:paused', 'need:repos:no-remote:m_self', 'need:trust:tr-coord', 'need:work:wc_2000000000000000']) expect(ids, gone).not.toContain(gone);
+    // The "looks done and needs your OK" card is with the person: never hidden (needs-you-with-person-never-hidden).
+    expect(b.items.find((i: NeedItem) => i.id === 'need:work:wc_1000000000000000')).toMatchObject({ legacy: true, action: { kind: 'href', href: '#/work/board?card=wc_1000000000000000' } });
     const evo = b.items.find((i: NeedItem) => i.id === 'need:work:wc_b473f0d3db7fa5ab');
     expect(evo).toMatchObject({ legacy: true, parser: NEEDS_LEGACY_PARSER, action: { kind: 'href', href: '#/work/board?card=wc_b473f0d3db7fa5ab' } });
-    expect(b.divertedCount).toBeGreaterThanOrEqual(6);
+    expect(b.divertedCount).toBeGreaterThanOrEqual(4);
   });
 
-  it('without a shared wait episode, a Chief of Staff wait row is never suppressed behind its card: both stay as today (adapter b, §6)', async () => {
-    const b = (await v2(gated(noisy())).expect(200)).body;
-    const ids = b.items.map((i: NeedItem) => i.id);
-    expect(ids).toContain('need:work:wc_ddb230fb7f79c504');
-    expect(b.items.find((i: NeedItem) => i.id === 'need:cos:waiting:telegram:142440')).toMatchObject({ legacy: true, action: { kind: 'href', href: '#/work/chats?c=telegram%3A142440' } });
+  it('a with-person confirm wait and its Chief of Staff row sharing one wait episode show once, through the card, in v1 and v2', async () => {
+    const over = noisy();
+    over['/chief-of-staff'] = { status: 200, body: { lease: { live: true, expiresAt: iso(60 * 24 * 5) }, projects: [
+      { conversationKey: 'telegram:100', title: 'Looks done project', lastVerdict: 'waiting-on-user', waitKind: 'confirm', waitEpisode: 'c7d931034cdc1056' },
+    ] } };
+    over['/work-board'] = { status: 200, body: lanes([
+      { ...waitCard('wc_1000000000000000', 'telegram:100', 'Looks done project looks done and needs your OK', 'confirm'), waitEpisode: 'c7d931034cdc1056' },
+    ]) };
+    const b = (await v2(gated(over)).expect(200)).body;
+    const project = b.items.filter((i: NeedItem) => i.id === 'need:work:wc_1000000000000000' || i.id === 'need:cos:waiting:telegram:100');
+    expect(project).toEqual([expect.objectContaining({ id: 'need:work:wc_1000000000000000', legacy: true })]);
+    const v1 = (await request(gated(over)).get('/needs').set('X-Instar-Needs-Contract', 'in-place-v1').expect(200)).body;
+    const off = (await request(app(over)).get('/needs').expect(200)).body;
+    const one = (x: { items: NeedItem[] }) => x.items.filter((i) => i.id === 'need:cos:waiting:telegram:100' || i.id === 'need:work:wc_1000000000000000');
+    expect(one(v1)).toEqual(one(off));
+    expect(one(v1)).toHaveLength(1);
+  });
+
+  it('a with-person card is never hidden on any contract, even when its row also says ownerAction false', async () => {
+    const over = noisy();
+    over['/work-board'] = { status: 200, body: lanes([
+      { ...waitCard('wc_7000000000000000', 'telegram:100', 'Instar App looks done and needs your OK', 'confirm'), ownerAction: false },
+    ]) };
+    // Schema 2: the card's own row. Schema 1: today's combined row, which opens the card.
+    const v2 = (await request(gated(over)).get('/needs').set('X-Instar-Needs-Contract', 'in-place-v2').expect(200)).body;
+    expect(v2.items.map((i: NeedItem) => i.id)).toContain('need:work:wc_7000000000000000');
+    for (const header of [undefined, 'in-place-v1']) {
+      const r = request(gated(over)).get('/needs');
+      const body = (await (header ? r.set('X-Instar-Needs-Contract', header) : r).expect(200)).body;
+      expect(body.items.find((i: NeedItem) => i.id === 'need:cos:waiting:telegram:100'), String(header)).toMatchObject({ card: { id: 'wc_7000000000000000' } });
+    }
+  });
+
+  it('two kept-as-today rows of one source with the same words and link are one row with its count (as schema 1)', () => {
+    const row = (id: string, extra: Partial<NeedItem> = {}) => ({ id, source: 'feedback', title: 'Feedback is waiting on one approval from you.', why: 'Approve which model sorts incoming reports.',
+      legacy: true, action: { kind: 'href', href: '#/work/development?s=feedback' }, refs: [], ...extra } as unknown as NeedItem);
+    const merged: string[] = [];
+    const items = [row('need:feedback:replace:0'), row('need:feedback:replace:1'),
+      row('need:feedback:other', { action: { kind: 'href', href: '#/elsewhere' } } as Partial<NeedItem>),
+      row('need:x:admitted', { legacy: undefined } as Partial<NeedItem>), row('need:x:admitted2', { legacy: undefined } as Partial<NeedItem>),
+      // Two approvals with the same words are two asks (different action keys): never folded.
+      row('approval:a', { source: 'action-approvals', action: { kind: 'action-approval', purpose: 'p', actionKey: 'k1' } } as unknown as Partial<NeedItem>),
+      row('approval:b', { source: 'action-approvals', action: { kind: 'action-approval', purpose: 'p', actionKey: 'k2' } } as unknown as Partial<NeedItem>),
+      row('att:1', { source: 'attention', action: { kind: 'attention' }, askId: 'a1' } as unknown as Partial<NeedItem>),
+      row('att:2', { source: 'attention', action: { kind: 'attention' }, askId: 'a2' } as unknown as Partial<NeedItem>)];
+    foldRepeatedLegacyRows(items, (it) => merged.push(it.id));
+    expect(items.map((i) => i.id)).toEqual(['need:feedback:replace:0', 'need:feedback:other', 'need:x:admitted', 'need:x:admitted2', 'approval:a', 'approval:b', 'att:1', 'att:2']);
+    expect(items[0].why).toBe('2 of these · Approve which model sorts incoming reports.');
+    expect(merged).toEqual(['need:feedback:replace:1']);
+  });
+
+  it('the two feedback model approvals are two Needs You rows with their own titles, and schema 1\'s client fold keeps both', async () => {
+    const { NEED_SOURCES } = await import(path.join(CONSOLE, 'needs-model.js'));
+    const { collapseRepeats } = await import(path.join(CONSOLE, 'home-model.js'));
+    const src = NEED_SOURCES.find((x: { id: string }) => x.id === 'feedback');
+    const pendingProposal = { ok: true, status: 200, data: { approveAction: 'create', status: 'awaiting-approval' } };
+    const off = { ok: false, status: 503, reason: 'switched off on this agent' };
+    const rows = src.rows({ readiness: pendingProposal, triageProposal: pendingProposal, execute: off, queue: off }, NOW);
+    expect(rows.map((r: { main: string }) => r.main)).toEqual([
+      'Feedback: approve the model that sorts incoming reports',
+      'Feedback: approve the model that picks reports to fix']);
+    expect(collapseRepeats(rows).rows).toHaveLength(2);
+  });
+
+  it('two rows with the same words and link but different details are two asks: never folded (the two feedback approvals)', () => {
+    const row = (id: string, why: string) => ({ id, source: 'feedback', title: 'Feedback is waiting on one approval from you.', why,
+      legacy: true, action: { kind: 'href', href: '#/work/development?s=feedback' }, refs: [] } as unknown as NeedItem);
+    const merged: string[] = [];
+    const items = [row('need:feedback:replace:0', 'Approve which model sorts incoming reports.'),
+      row('need:feedback:replace:1', 'Approve which model decides which reports get fixed.')];
+    foldRepeatedLegacyRows(items, (it) => merged.push(it.id));
+    expect(items.map((i) => [i.id, i.why])).toEqual([
+      ['need:feedback:replace:0', 'Approve which model sorts incoming reports.'],
+      ['need:feedback:replace:1', 'Approve which model decides which reports get fixed.']]);
+    expect(merged).toEqual([]);
   });
 
   it('an admitted instructions row names its reviewed template beside the two-key action', async () => {

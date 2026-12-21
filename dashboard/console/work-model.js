@@ -570,7 +570,9 @@ export function workBoardNeedRows(wb) {
     ...(c.serverOwned === true && typeof c.waitEpisode === 'string' && /^[0-9a-f]{16}$/.test(c.waitEpisode) ? { waitEpisode: c.waitEpisode } : {}),
     // An open question on the card (data): a wait card with one is never hidden as a confirm (§6).
     ...(c.question ? { hasQuestion: true } : {}),
-    ...(c.ownerAction === false || c.agentInternal === true ? { ownerAction: false } : {}),
+    // A card waiting on the person to act (data): never hidden by the owner-admission gate (needs-you-with-person-never-hidden).
+    ...(c.status === 'with-person' ? { withPerson: true } : {}),
+    ...(c.status !== 'with-person' && (c.ownerAction === false || c.agentInternal === true) ? { ownerAction: false } : {}),
   }));
   // Internal policy-blocked work is diagnostic data, never an owner request. Genuine asks are in the waiting lane.
   return rows;

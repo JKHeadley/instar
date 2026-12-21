@@ -406,7 +406,7 @@ type ComposerDeps = Pick<NeedsDeps, 'read' | 'consoleDir' | 'agentName' | 'machi
   /** The replay's observer (§9): every verdict the gate reaches, with the row it read. Never set on the live composer. */
   onVerdict?: (v: { mode: 'filtered' | 'strict'; source: string; id: string; row: Rec; floor: boolean; result: OwnerNeedsSourceResult | 'provider-failed' }) => void;
   /** The replay's observer for schema 2 rows that leave the list after their verdict (diverted, held, or covered by their card). */
-  onPlacement?: (v: { source: string; id: string; placement: 'diverted' | 'held' | 'covered'; reason: string }) => void;
+  onPlacement?: (v: { source: string; id: string; placement: 'diverted' | 'held' | 'covered' | 'merged'; reason: string }) => void;
 };
 /** legacy: the gate is off. filtered: schema 1 with proven non-asks removed. strict: schema 2. */
 type ComposeMode = 'legacy' | 'filtered' | 'strict';
@@ -418,7 +418,10 @@ const STRICT_SOURCE_LABELS: Record<string, string> = { 'action-approvals': 'acti
 // marks every sign-in row `ownerAction: false` and agents repair it.
 const AGENT_WORK_FLAG_SOURCES = new Set(['workBoard', 'repos', 'context', 'health', 'accounts']);
 /** The floor alone, for a grace copy: the row's own stored flag is a known negative, so it needs no fresh read. */
-const flaggedAgentWork = (source: string, row: Rec): boolean => AGENT_WORK_FLAG_SOURCES.has(source) && row.ownerAction === false;
+// A card the board marks with-person is never agent work, whatever else the row says (needs-you-with-person-never-hidden).
+const flaggedAgentWork = (source: string, row: Rec): boolean => AGENT_WORK_FLAG_SOURCES.has(source) && row.ownerAction === false && !isWithPersonBoardRow(row);
+/** A Work Board row whose card waits on the person to act (work-model.js `board.withPerson`). */
+const isWithPersonBoardRow = (row: Rec): boolean => !!row.board && typeof row.board === 'object' && (row.board as Rec).withPerson === true;
 
 function page(answer: Composed, start: number): Composed {
   return { ...answer, items: answer.items.slice(start, start + NEEDS_MAX_ITEMS) };
@@ -452,6 +455,36 @@ function suppressCoveredWaits(items: NeedItem[], shownRows: Map<NeedItem, { row:
     if (!key.startsWith('cos:waiting:') || typeof from.row.waitEpisode !== 'string') continue;
     if (cardEpisodes.has(`${key}|${from.row.waitEpisode}`)) { onCovered?.(items[i]); items.splice(i, 1); }
   }
+}
+
+/**
+ * Schema 2's version of schema 1's collapseRepeats (home-model.js), for rows kept as today only: two rows of one source
+ * with the same words, the same detail and the same link are one thing listed twice, so the first one stays and says
+ * how many there are. Rows whose detail differs are two asks and are never folded: the two feedback approvals share
+ * their words and link but name different models ("sorts incoming reports" / "decides which reports get fixed").
+ * An admitted row, or any row whose action is not a plain link, is never folded.
+ */
+export function foldRepeatedLegacyRows(items: NeedItem[], onMerged?: (item: NeedItem) => void): void {
+  const words = (t: unknown) => String(t ?? '').toLowerCase().replace(/\s+/g, ' ').replace(/[.\s…]+$/, '').trim();
+  const groups = new Map<string, number[]>();
+  items.forEach((it, i) => {
+    // Only a plain link row: an approval, attention, topic or promise row names its own request, so two of them are two asks.
+    const a = it.action as { kind?: unknown; href?: unknown } | undefined;
+    if (it.legacy !== true || !words(it.title) || !a || a.kind !== 'href' || typeof a.href !== 'string' || !a.href || it.askId) return;
+    const k = JSON.stringify([it.source, words(it.title), words(it.why), a.href]);
+    groups.set(k, [...(groups.get(k) ?? []), i]);
+  });
+  const drop = new Set<number>();
+  for (const idx of groups.values()) {
+    if (idx.length < 2) continue;
+    const lead = items[idx[0]];
+    const n = idx.length;
+    const leadWhy = typeof lead.why === 'string' ? lead.why : '';
+    const counted = String(lead.title ?? '').trim().startsWith(`${n} `) || leadWhy.startsWith(`${n} of these`);
+    items[idx[0]] = { ...lead, why: counted ? lead.why : [`${n} of these`, leadWhy].filter(Boolean).join(' · ') };
+    for (const i of idx.slice(1)) { drop.add(i); onMerged?.(items[i]); }
+  }
+  for (let i = items.length - 1; i >= 0; i--) if (drop.has(i)) items.splice(i, 1);
 }
 
 /** Direct callers receive the same bounded first page as before. */
@@ -575,6 +608,7 @@ function createFullComposer(deps: ComposerDeps): NeedsComposer {
       push({ ...plain, presentation: presentation.key, ...(template ? { template } : {}), title: presentation.title, why: presentation.why, detail: wantsDetail ? candidate.detail! : presentation.detail, ownerAction, action }, { row, source });
     }
     if (mode === 'strict') suppressCoveredWaits(items, shownRows, deps.onPlacement ? (it) => deps.onPlacement!({ source: it.source, id: it.id, placement: 'covered', reason: 'shown once, through its Work Board card' }) : undefined);
+    if (mode === 'strict') foldRepeatedLegacyRows(items, deps.onPlacement ? (it) => deps.onPlacement!({ source: it.source, id: it.id, placement: 'merged', reason: 'the same words and link as another row of this source: shown once with its count' }) : undefined);
     sources = sources.map((s) => (providerFailed.has(s.id) && s.state === 'ok' ? { ...s, state: 'failed' } : s));
     const couldNotCheck = sources.filter((s) => s.state === 'failed').map((s) => s.label);
     const held = heldRows.size > 0;
@@ -808,7 +842,7 @@ export interface ReplayAnswer {
   /** Device-bound admissions (owner trust changes) need the owner's phone; with none, such a row reads kept-as-today. */
   principal: 'no-device';
   projections: Record<'today' | 'v1' | 'v2', { count: number; complete: boolean; couldNotCheck: string[]; divertedCount?: number }>;
-  summary: { rows: number; hiddenInV1: number; hiddenInV2: number; admittedInV2: number; keptInV2: number; heldInV2: number; divertedInV2: number; coveredInV2: number; onlyInFilter: number; unexplainedAbsentV1: number; unexplainedAbsentV2: number };
+  summary: { rows: number; hiddenInV1: number; hiddenInV2: number; admittedInV2: number; keptInV2: number; heldInV2: number; divertedInV2: number; coveredInV2: number; onlyInFilter: number; unexplainedAbsentV1: number; unexplainedAbsentV2: number; withPersonHiddenV1: number; withPersonHiddenV2: number };
   notes: string[];
   rows: ReplayRow[];
 }
@@ -829,7 +863,7 @@ export async function composeOwnerAdmissionReplay(deps: ComposerDeps & { replayC
   const shared = { read, consoleDir: deps.consoleDir, agentName: deps.agentName, machineId: deps.machineId, now: deps.now, pendingActionApprovals: deps.pendingActionApprovals };
   const verdicts = new Map<string, { mode: 'filtered' | 'strict'; row: Rec; floor: boolean; result: OwnerNeedsSourceResult | 'provider-failed' }[]>();
   const onVerdict: ComposerDeps['onVerdict'] = (v) => { const k = JSON.stringify([v.source, v.id]); verdicts.set(k, [...(verdicts.get(k) ?? []), v]); };
-  const placements = new Map<string, { placement: 'diverted' | 'held' | 'covered'; reason: string }>();
+  const placements = new Map<string, { placement: 'diverted' | 'held' | 'covered' | 'merged'; reason: string }>();
   const escapeRe = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   // A schema 2 id may carry a clash suffix (`#<source>`, `#<source>3`, …): it is still this source row.
   const baseId = (source: string, id: string) => id.replace(new RegExp(`#${escapeRe(source)}\\d*$`), '');
@@ -900,7 +934,7 @@ export async function composeOwnerAdmissionReplay(deps: ComposerDeps & { replayC
     fact('ownerAction', last.row.ownerAction);
     fact('requiresUserAction', last.row.requiresUserAction);
     fact('waitKind', last.row.waitKind);
-    if (b) { fact('boardServerOwned', b.serverOwned); fact('boardWaitKind', b.waitKind); fact('boardHasQuestion', b.hasQuestion); fact('cardId', b.cardId); }
+    if (b) { fact('boardServerOwned', b.serverOwned); fact('boardWaitKind', b.waitKind); fact('boardHasQuestion', b.hasQuestion); fact('boardWithPerson', b.withPerson); fact('cardId', b.cardId); }
   }
   const all = [...rows.values()].sort((a, b) => a.source.localeCompare(b.source) || a.id.localeCompare(b.id));
   const projection = (a: Composed) => ({ count: a.count, complete: a.complete, couldNotCheck: a.couldNotCheck, ...(a.divertedCount !== undefined ? { divertedCount: a.divertedCount } : {}) });
@@ -923,6 +957,9 @@ export async function composeOwnerAdmissionReplay(deps: ComposerDeps & { replayC
       onlyInFilter: all.filter((r) => r.today !== 'shown' && r.v1 === 'shown').length,
       unexplainedAbsentV1: all.filter((r) => r.today === 'shown' && r.v1 === 'absent').length,
       unexplainedAbsentV2: all.filter((r) => r.today === 'shown' && r.v2 === 'absent').length,
+      // A card marked with-person that the gate hid: must be 0 before any live switch (needs-you-with-person-never-hidden).
+      withPersonHiddenV1: all.filter((r) => r.facts.boardWithPerson === true && r.v1 === 'hidden').length,
+      withPersonHiddenV2: all.filter((r) => r.facts.boardWithPerson === true && r.v2 === 'hidden').length,
     },
     notes: [
       'Each projection is built fresh, so a source whose read failed shows no grace rows here although the live list would keep its last good rows; such a source is named in couldNotCheck and its projection is incomplete.',

@@ -19,6 +19,11 @@ import { repoNeedRows, REPOS_READ } from './repos-model.js';
 import { openBreakers, poolNames, BREAKER_READ } from './machines-model.js';
 
 // warning-path: inline
+/** Needs You titles for the feedback page's two model approvals: two different asks, so two different titles. */
+const FEEDBACK_NEEDS_TITLE = {
+  'readiness-authority': 'Feedback: approve the model that sorts incoming reports',
+  'triage-authority': 'Feedback: approve the model that picks reports to fix',
+};
 const row = (key, main, sub, href, refs = []) => ({ key: `need:${key}`, main, sub: sub || '', tone: 'attn', refs, action: { kind: 'href', href } });
 
 /** Needs-you rows for documents that ask the owner to decide (document-decisions.md §3.7). */
@@ -178,7 +183,9 @@ export const NEED_SOURCES = [
   // Four reads, on a slower beat, and only where the merge watcher says this is a maintainer's agent.
   { id: 'feedback', page: 'work/development', everyTicks: 4, when: (known) => sourceState(known.merging && known.merging.results && known.merging.results.watcher) === 'ok',
     reads: { readiness: '/feedback-factory/readiness-authorities/proposal', triageProposal: '/feedback-factory/triage/authority/proposal', execute: '/feedback-factory/execute/status', queue: '/feedback-factory/triage/queue' },
-    rows: (r) => operatorTodos(r).map((t, i) => row(`feedback:${t.action || t.kind}:${i}`, t.sentence, t.detail, '#/work/development?s=feedback')),
+    // The two model approvals share the page's sentence; on Needs You each names its own model, so no fold on any
+    // contract or client (schema 1's collapseRepeats keys on these words) can merge two different asks into one row.
+    rows: (r) => operatorTodos(r).map((t, i) => row(`feedback:${t.action || t.kind}:${i}`, FEEDBACK_NEEDS_TITLE[t.kind] || t.sentence, t.detail, '#/work/development?s=feedback')),
     // An open fix whose GitHub link is not known yet cannot be listed, so this source could not check everything.
     incomplete: (r) => sourceState(r.queue) === 'ok' && fixesWithoutLink(r.queue.data).length > 0 },
   { id: 'accounts', page: 'capacity/accounts', reads: { pool: '/subscription-pool?scope=pool', relogin: '/subscription-relogin?scope=pool' },
@@ -219,7 +226,7 @@ export const NEED_SOURCES = [
     rows: ({ cos }, now) => chiefOfStaffNeedRows(cos, now) },
   // Work board (work-board-asks.md §7 Home, Detectors "Waiting on you"): one row per card waiting on the owner. 503 = feature off = nothing waiting.
   { id: 'workBoard', page: 'work/board', reads: { wb: '/work-board' },
-    rows: ({ wb }, now) => { const rows = workBoardNeedRows(wb, now); return rows === null ? UNREADABLE : rows.map((r) => ({ ...row(r.key, r.main, r.sub, r.href), ...(r.ownerAction === false ? { ownerAction: false } : {}), ...(r.cardId ? { board: { cardId: r.cardId, href: r.href, covers: r.covers || [], linkable: !!r.linkable, serverOwned: !!r.serverOwned, createdAt: r.createdAt || '', ...(r.waitKind ? { waitKind: r.waitKind } : {}), ...(r.waitEpisode ? { waitEpisode: r.waitEpisode } : {}), ...(r.hasQuestion ? { hasQuestion: true } : {}) } } : {}) })); } },
+    rows: ({ wb }, now) => { const rows = workBoardNeedRows(wb, now); return rows === null ? UNREADABLE : rows.map((r) => ({ ...row(r.key, r.main, r.sub, r.href), ...(r.ownerAction === false ? { ownerAction: false } : {}), ...(r.cardId ? { board: { cardId: r.cardId, href: r.href, covers: r.covers || [], linkable: !!r.linkable, serverOwned: !!r.serverOwned, createdAt: r.createdAt || '', ...(r.waitKind ? { waitKind: r.waitKind } : {}), ...(r.waitEpisode ? { waitEpisode: r.waitEpisode } : {}), ...(r.hasQuestion ? { hasQuestion: true } : {}), ...(r.withPerson ? { withPerson: true } : {}) } } : {}) })); } },
   // Documents that ask the owner for a decision (document-decisions.md §3.7). 503 = documents off here = nothing waiting.
   { id: 'document-decisions', page: 'work/documents', reads: { waiting: '/docs/decisions/waiting' },
     rows: ({ waiting }) => documentDecisionNeedRows(waiting) },
