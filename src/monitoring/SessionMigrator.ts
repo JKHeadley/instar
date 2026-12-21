@@ -114,6 +114,7 @@ export interface SessionMigratorDeps {
   respawnJob: (slug: string) => Promise<void>;
   /** Get all account statuses from the account switcher */
   getAccountStatuses: () => AccountSnapshot[];
+  placementExcluded?: (email: string) => boolean;
   /** Switch to a target account */
   switchAccount: (email: string) => Promise<{ success: boolean; message: string }>;
   /**
@@ -517,6 +518,8 @@ export class SessionMigrator extends EventEmitter {
 
         this.enforcementPaused = false;
 
+        this.migrationState.status = 'failed';
+        this.saveMigrationState();
         event.result = 'rolled_back';
         event.error = switchResult.message;
         event.completedAt = new Date().toISOString();
@@ -809,7 +812,11 @@ export class SessionMigrator extends EventEmitter {
         return bReset - aReset;
       });
 
-    return candidates[0] ?? null;
+    const target = candidates.find(a => !this.deps!.placementExcluded?.(a.email));
+    if (!target && candidates.length > 0) {
+      console.warn('[SessionMigrator] Placement exclusions rule out all eligible alternatives. Quota protection still applies.');
+    }
+    return target ?? null;
   }
 
   // ── Lock Management ─────────────────────────────────────────────────

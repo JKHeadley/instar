@@ -248,10 +248,73 @@ describe('the shared reader', () => {
     // so the fixed reason above is all of the record that can reach them.
     const src = fs.readFileSync('src/commands/server.ts', 'utf8');
     const start = src.indexOf('const placementExcluded = createPlacementExclusionGate(config.stateDir, {');
-    const block = src.slice(start, src.indexOf('placementExcluded(\'\'); // read once at boot', start));
+    const block = src.slice(start, src.indexOf('const accountSwitcher = new AccountSwitcher()', start));
     expect(start).toBeGreaterThan(0);
     const fields = new Set([...block.matchAll(/\br\.([A-Za-z]+)/g)].map((m) => m[1]));
     expect([...fields].sort()).toEqual(['badExpiry', 'error', 'excluded', 'malformed', 'state', 'unsourced', 'usingLastGood']);
+  });
+
+  it('maps email-only choices by provider, keeping the last good expiry during a bad edit', () => {
+    let now = NOW;
+    const g = createPlacementExclusionGate(dir, { now: () => now, accounts: () => [
+      { id: 'a', provider: 'anthropic', email: ' Held@Example.test ' },
+      { id: 'b', provider: 'openai', email: 'held@example.test' },
+    ] });
+    const held = () => g.excludesLogin('anthropic', 'held@example.test');
+    expect(held()).toBe(false);
+    writeRecord('{');
+    expect(held()).toBe(true);
+    writeRecord({ entries: [entry('a', { expires: new Date(now + 1).toISOString() })] });
+    expect(held()).toBe(true);
+    expect(g.excludesLogin('openai', 'held@example.test')).toBe(false);
+    expect(g.excludesLogin('anthropic', 'other@example.test')).toBe(false);
+    writeRecord('{');
+    expect(held()).toBe(true);
+    now++;
+    expect(held()).toBe(false);
+  });
+
+  it('warns once per unknown id until mapping or expiry releases other logins', () => {
+    let now = NOW;
+    const rows = [{ id: 'a', provider: 'anthropic', email: 'a@example.test' }];
+    const gate = createPlacementExclusionGate(dir, { accounts: () => rows, now: () => now });
+    const held = () => gate.excludesLogin('anthropic', 'a@example.test');
+    writeRecord({ entries: [entry('missing', { expires: new Date(now + 1).toISOString() })] });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(held()).toBe(true);
+      expect(gate('a')).toBe(false);
+      expect(held()).toBe(true);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/missing.*maps to a login.*exclusion ends/));
+      rows.push({ id: 'missing', provider: 'anthropic', email: 'held@example.test' });
+      expect(held()).toBe(false);
+      expect(gate.excludesLogin('anthropic', 'held@example.test')).toBe(true);
+      rows.pop();
+      expect(held()).toBe(true);
+      expect(warn).toHaveBeenCalledTimes(2);
+      now++;
+      expect(held()).toBe(false);
+    } finally { warn.mockRestore(); }
+  });
+
+  it('holds email choices until listed ids can be mapped, including during startup', () => {
+    let ready = false;
+    const g = createPlacementExclusionGate(dir, { accounts: () => {
+      if (!ready) throw new Error('starting');
+      return [{ id: 'a', provider: 'anthropic', email: 'a@example.test' }];
+    } });
+    const held = () => g.excludesLogin('anthropic', 'other@example.test');
+    expect(held()).toBe(false);
+    writeRecord({ entries: [entry('a', { expires: null })] });
+    expect(held()).toBe(true);
+    ready = true;
+    expect(held()).toBe(false);
+    writeRecord({ entries: [entry('unknown', { expires: null })] });
+    expect(held()).toBe(true);
+    expect(g('a')).toBe(false);
+    writeRecord({ entries: [] });
+    expect(held()).toBe(false);
   });
 
   it('no stateDir: a gate that excludes nothing', () => {
@@ -595,6 +658,15 @@ describe('production wiring (server.ts)', () => {
   it('builds ONE gate from the agent state folder', () => {
     expect(server.match(/createPlacementExclusionGate\(/g)?.length).toBe(1);
     expect(server).toContain('createPlacementExclusionGate(config.stateDir');
+  });
+
+  it('connects the shared login check before quota polling starts', () => {
+    const hook = server.indexOf("accountSwitcher.setPlacementExcluded(email => placementExcluded.excludesLogin('anthropic', email))");
+    expect(hook).toBeGreaterThan(server.indexOf('const placementExcluded = createPlacementExclusionGate('));
+    expect(hook).toBeLessThan(server.indexOf('quotaManager.start();'));
+    expect(server).toContain('accounts: () => placementAccounts()');
+    expect(server).toContain('placementAccounts = () => subscriptionPool.list()');
+    expect(server).toContain('accountSwitcher.switchAccount(target)');
   });
 
   it('passes the gate to the scheduler, the wall rescue and the proactive monitor', () => {

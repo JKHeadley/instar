@@ -15,6 +15,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { createPlacementExclusionGate, placementExclusionsPath } from '../../src/core/accountPlacementExclusions.js';
 import { QuotaManager } from '../../src/monitoring/QuotaManager.js';
 import { QuotaCollector } from '../../src/monitoring/QuotaCollector.js';
 import { QuotaTracker } from '../../src/monitoring/QuotaTracker.js';
@@ -139,6 +140,47 @@ describe('QuotaManager E2E Lifecycle', () => {
   afterEach(() => {
     vi.useRealTimers();
     SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'tests/e2e/quota-manager-lifecycle.test.ts:141' });
+  });
+
+  it('restarts both stopped jobs when an exclusion arrives during shutdown', async () => {
+    const email = 'backup@example.test';
+    const quotaFile = path.join(tmpDir, 'quota.json');
+    fs.writeFileSync(quotaFile, JSON.stringify({
+      usagePercent: 99, fiveHourPercent: 97, lastUpdated: new Date().toISOString(),
+    }));
+    const tracker = new QuotaTracker({ quotaFile, thresholds: { normal: 50, elevated: 70, critical: 85, shutdown: 95 } });
+    writeRegistry(registryPath, {
+      'primary@example.test': { name: 'Primary', token: 'primary' },
+      [email]: { name: 'Backup', token: 'backup' },
+    });
+    fs.mkdirSync(path.join(tmpDir, 'state'), { recursive: true });
+    const hold = () => fs.writeFileSync(placementExclusionsPath(tmpDir), JSON.stringify({ entries: [{
+      accountId: 'a', scope: 'session-placement', source: { by: 'operator', messageId: '1', quote: 'hold' },
+    }] }));
+    const gate = createPlacementExclusionGate(tmpDir, { accounts: () => [{ id: 'a', provider: 'anthropic', email }] });
+    const provider = new ClaudeConfigCredentialProvider(tmpDir);
+    const switcher = new AccountSwitcher({ registryPath, provider });
+    switcher.setPlacementExcluded(e => gate.excludesLogin('anthropic', e));
+    const migrator = new SessionMigrator({ stateDir: tmpDir });
+    const manager = new QuotaManager({ stateDir: tmpDir }, {
+      tracker, switcher, migrator, notifier: new QuotaNotifier(tmpDir),
+    });
+    const sm = createMockSessionManager();
+    const sched = createMockScheduler();
+    manager.setSessionManager(sm as any);
+    manager.setScheduler(sched as any);
+    expect(migrator.selectMigrationTarget()?.email).toBe(email);
+    sm.sendKey.mockImplementationOnce(() => { hold(); return true; });
+    const refresh = manager.refresh();
+    await vi.runAllTimersAsync();
+    await refresh;
+    expect(migrator.getMigrationStatus().lastMigration?.result).toBe('rolled_back');
+    expect(migrator.isMigrating()).toBe(false);
+    expect(sched.triggerJob).toHaveBeenCalledTimes(2);
+    expect(sched.triggerJob).toHaveBeenCalledWith('evolution', 'migration-respawn');
+    expect(sched.triggerJob).toHaveBeenCalledWith('feedback', 'migration-respawn');
+    expect(sched.resume).toHaveBeenCalled();
+    expect(await provider.readCredentials()).toBeNull();
   });
 
   it('full lifecycle: normal → high usage → threshold events → migration → cooldown', async () => {

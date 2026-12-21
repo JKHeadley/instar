@@ -82,6 +82,22 @@ describe('AccountSwitcher with CredentialProvider', () => {
     SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'tests/unit/account-switcher-provider.test.ts:77' });
   });
 
+  it('rechecks under the slot lock, and only interactive requests allow a fuzzy name', async () => {
+    const email = 'held@example.test';
+    fs.writeFileSync(registryPath, JSON.stringify(createRegistry({
+      [email]: { name: 'Backup', token: 'fixture' },
+    })));
+    let held = false;
+    switcher.setPlacementExcluded(() => held);
+    expect((await switcher.switchAccount('Backup', 'automatic')).success).toBe(false);
+    const pending = switcher.switchAccount(email, 'automatic');
+    held = true;
+    expect((await pending).success).toBe(false);
+    expect(await provider.readCredentials()).toBeNull();
+    expect((await switcher.switchAccount(email, 'automatic')).success).toBe(false);
+    expect((await switcher.switchAccount('Backup')).newAccount).toBe(email);
+  });
+
   // ── WS5.2 Step 6 census #9: competing-writer refusal at the MANAGER ──
 
   it('census #9: REFUSES the switch (no write) when the default slot is repointing-owned', async () => {

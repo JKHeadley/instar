@@ -342,6 +342,7 @@ export async function writeCredentialsSerialized(
   creds: ClaudeCredentials,
   funnel: CredentialWriteFunnel = credentialWriteFunnel,
   refusalGate: CredentialWriteRefusalGate | undefined = sharedWriteRefusalGate,
+  beforeWrite?: () => void,
 ): Promise<FunnelResult<void>> {
   // Canonicalize the slot so a switch and a refresh on the SAME home share one lock regardless
   // of spelling (second-pass review hardening, 2026-06-13).
@@ -352,5 +353,8 @@ export async function writeCredentialsSerialized(
         `write would clobber the ledger's tenant. Use POST /credentials/set-default instead.`,
     );
   }
-  return funnel.withSlotLock(canonicalSlot, () => provider.writeCredentials(creds));
+  return funnel.withSlotLock(canonicalSlot, () => {
+    beforeWrite?.(); // A placement exclusion may have arrived while waiting for the slot.
+    return provider.writeCredentials(creds);
+  });
 }

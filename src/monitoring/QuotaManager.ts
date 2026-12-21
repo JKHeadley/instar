@@ -343,7 +343,8 @@ export class QuotaManager extends EventEmitter {
         }
       },
       getAccountStatuses: () => switcher.getAccountStatuses() as AccountSnapshot[],
-      switchAccount: (email) => switcher.switchAccount(email),
+      placementExcluded: (email) => switcher.isPlacementExcluded(email),
+      switchAccount: (email) => switcher.switchAccount(email, 'automatic'),
       // §P0 #7 — route force-kill through the single ReapAuthority so the
       // §P3 notifier fires + the reap-log records the `quota-shed` reason.
       terminateSession: (sessionId, reason, opts) =>

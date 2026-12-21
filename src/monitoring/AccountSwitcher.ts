@@ -59,6 +59,15 @@ export interface SwitchResult {
 export class AccountSwitcher {
   private registryPath: string;
   private provider: CredentialProvider;
+  private placementExcluded?: (email: string) => boolean;
+
+  setPlacementExcluded(check: (email: string) => boolean): void {
+    this.placementExcluded = check;
+  }
+
+  isPlacementExcluded(email: string): boolean {
+    return this.placementExcluded?.(email) ?? false;
+  }
 
   constructor(options?: {
     registryPath?: string;
@@ -83,7 +92,7 @@ export class AccountSwitcher {
    * - "dawn" matches "dawn@sagemindai.io"
    * - Full email also works
    */
-  async switchAccount(target: string): Promise<SwitchResult> {
+  async switchAccount(target: string, mode: 'automatic' | 'interactive' = 'interactive'): Promise<SwitchResult> {
     const registry = this.loadRegistry();
     if (!registry) {
       return { success: false, message: 'Account registry not found', previousAccount: null, newAccount: null };
@@ -103,6 +112,16 @@ export class AccountSwitcher {
         previousAccount: registry.activeAccountEmail,
         newAccount: null,
       };
+    }
+
+    // Only the interactive command accepts fuzzy names. A registry edit during
+    // the grace period must never redirect a migration to a different login.
+    if (mode !== 'interactive' && resolvedEmail.toLowerCase() !== target.trim().toLowerCase()) {
+      return { success: false, message: 'Migration target changed.', previousAccount: registry.activeAccountEmail, newAccount: null };
+    }
+    if (mode === 'automatic' && this.isPlacementExcluded(resolvedEmail)) {
+      console.warn('[AccountSwitcher] Automatic switch cancelled because placement now excludes the target.');
+      return { success: false, message: 'Placement excludes this account.', previousAccount: registry.activeAccountEmail, newAccount: null };
     }
 
     const account = registry.accounts[resolvedEmail];
@@ -152,6 +171,11 @@ export class AccountSwitcher {
         accessToken: account.cachedOAuth.accessToken,
         expiresAt: account.cachedOAuth.expiresAt,
         email: resolvedEmail,
+      }, undefined, undefined, () => {
+        if (mode === 'automatic' && this.isPlacementExcluded(resolvedEmail)) {
+          console.warn('[AccountSwitcher] Placement excluded the target while waiting for the credential store.');
+          throw new Error('Placement excludes this account.');
+        }
       });
       if (!writeOutcome.ran) {
         return {
