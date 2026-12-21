@@ -1,0 +1,114 @@
+{
+  "ts": "2026-12-21T07:39:12.396Z",
+  "slug": "group-claude-paste-submit",
+  "headCommit": "cb740c75882064ead0f261d98d89f84df014df79",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 73,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/framework-name-ratchet-baseline.json",
+      "src/core/SessionManager.ts"
+    ],
+    "addedLines": 63,
+    "deletedLines": 10
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "aa4530eb49b59bfef237240864ee5e628159e2780b6123723c4fc5841ada86fc",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Changes runtime injection behaviour in SessionManager: a longer settle before the Claude Code submit Enter and a Claude-specific composer reading that decides whether recovery keys are sent. One source file, reversible by revert, no migration or stored state.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-21T07-38-47-296Z-group-claude-paste-submit-6ceedd68.json",
+      "hash": "1c810ffa7a53745e7fa38b1d227d18d3b6d4c96b",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-claude-paste-submit.md",
+      "hash": "3b6db58924c9d9bf2b16481bf652f1cdef97ff10",
+      "stagedHash": "3b6db58924c9d9bf2b16481bf652f1cdef97ff10"
+    },
+    "spec": {
+      "path": "docs/specs/claude-paste-submit.md",
+      "hash": "3ee8bac0b19e7cdf026deeb77917ef81225b9624",
+      "stagedHash": "3ee8bac0b19e7cdf026deeb77917ef81225b9624",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/claude-paste-submit-convergence.md",
+        "stagedHash": "93c3d7b6f0af590916f34d45d67f1ffd63bf8110"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 207
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 355
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 137
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 239
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 261
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 127
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 105
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 567
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/framework-name-ratchet-baseline.json",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "3820e9f7bc117015d54c166be7af1fd9e91bdd0b",
+        "stagedBlob": "22d93d646d4bdc0d9f43728ac737c52292b333e2"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 61,
+        "deleted": 8,
+        "baseBlob": "e5d9edc49acb787faa1a73b7a6eefcff7b7c1134",
+        "stagedBlob": "18ca80293b27c4a726d30aaf3b700d57d79fcde0"
+      }
+    ]
+  }
+}
