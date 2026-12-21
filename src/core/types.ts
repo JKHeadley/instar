@@ -4465,8 +4465,8 @@ export interface InstarConfig {
   };
   /**
    * Queue pace (docs/specs/queue-pace.md): arrivals vs completions for every work queue, and a
-   * bounded pace tuner for feedback sorting. `enabled` is omitted by default so the
-   * developmentAgent gate decides (measure-only). The tuner has its OWN explicit flag, never
+   * bounded pace tuner for feedback sorting. A missing `enabled` is on for every
+   * agent; only an explicit `false` is off (measure-only). The tuner has its OWN explicit flag, never
    * dev-gated, because extra ticks spend real quota.
    */
   /** docs/specs/ecosystem-idea-pipeline.md. Omitted `enabled` resolves through the dev gate. */

@@ -4,7 +4,7 @@
  * Read-only: serves the ledger's latest evaluation for this machine, or (scope=pool) merges
  * every answering machine's rows through the existing pool fan-out. Peer rows are clamped,
  * re-labelled from fixed labels and treated as data, never instructions. 503 while the
- * measure-only dev gate (queuePace.enabled) resolves off or the ledger is not built.
+ * measure-only switch is off (explicit queuePace.enabled: false) or the ledger is not built.
  */
 import { Router, type Request, type Response } from 'express';
 import { verifiedEntityName } from '../messaging/shared/channelIdentity.js';
@@ -84,7 +84,7 @@ export function createQueuePaceRoutes(ctx: PaceCtx, timings: { peerTimeoutMs?: n
 
   router.get('/queue-pace', async (req: Request, res: Response) => {
     if (!isQueuePaceEnabled(ctx.config)) {
-      res.status(503).json({ error: 'queue pace is not switched on for this agent (queuePace.enabled)' });
+      res.status(503).json({ error: 'queue pace is switched off on this agent (queuePace.enabled: false)' });
       return;
     }
     const ledger = ctx.queuePace();

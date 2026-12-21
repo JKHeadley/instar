@@ -1448,7 +1448,7 @@ Every switched-off feature has numbers it must hit for each rung, read from its 
 /**
  * CLAUDE.md awareness block for Queue pace (docs/specs/queue-pace.md).
  * Unique content-sniff marker: `Queue Pace — is every work pile shrinking`.
- * Measure-only ledger + route (dev-gated); the triage tuner has its own explicit flag.
+ * Measure-only ledger + route (on for every agent); the triage tuner has its own explicit flag.
  */
 /** docs/specs/mobile-pairing-approve.md §3: what an agent says about Approve; each line is also its own content-sniff marker. */
 export const PAIRING_APPROVE_BULLET = `- **The owner can approve instead of typing the code.** The private Telegram message has Approve and Decline buttons (only the verified owner's tap counts, in their private chat), and a paired owner phone can approve with Face ID (\`GET /mobile/pairing-requests\`). Tell them to approve only if they are pairing a phone right now and the key shown matches the app. Two phones waiting at once: Approve is refused until one is declined. I can never approve a phone myself. The code still works, for older apps. Off switch: \`mobilePairing.approve.enabled: false\`.`;
@@ -1938,11 +1938,16 @@ Each paired phone belongs to one person from my user list (\`users.json\`, \`ins
 `;
 }
 
+/** Queue pace fleet rung (CMT-5088): the one line that changed when the ledger went on for every
+ * agent. Port-independent fragments, so an installed section is refreshed in place, once. */
+export const QUEUE_PACE_DEV_GATED_LINE_FRAGMENT = '503 = dark on this agent (`queuePace.enabled` omitted ⇒ live on a development agent, dark on the fleet).';
+export const QUEUE_PACE_FLEET_LINE_FRAGMENT = '503 = read its `error`: "switched off" is the owner\'s setting (on for every agent by default; `queuePace.enabled: false` turns it off); "not running" means the ledger failed to start on this machine, a fault to look into, not a setting.';
+
 export function QUEUE_PACE_CLAUDEMD_SECTION(port: number): string {
   return `\n### Queue Pace — is every work pile shrinking or growing? (\`GET /queue-pace\`)
 
 An hourly ledger that pairs ARRIVALS with COMPLETIONS for every work queue: feedback sorting (\`feedback.triage\`), feedback fixes (\`feedback.fix\`, done = fix PR merged), maturation fixes (\`maturation.fix\`, stepped per review), promises (\`commitments\`) and self-improvement items (\`evolution\`). Each queue gets a plain verdict — \`falling-behind\` / \`catching-up\` / \`holding\` / \`shrinking-by-exits\` (items left without being done — never progress) / \`unknown\` / \`owner-not-serving\` — over a 7-day window, and \`unknown\` whenever fewer than 80% of the window's hours were measured or the last 3 were not. A falling-behind queue names WHY: \`person\` (fixes waiting for the operator's review — information, never pressure), \`quota\`, \`cap\` (a fixed limit, e.g. "4 fix slots held by fixes that failed review" or "the daily sorting call limit would be reached"), \`worker\` (the sorting rounds keep running out of time with work waiting), or \`unknown\`.
-- Registry First — read it, never guess: \`curl -H "Authorization: Bearer $AUTH" "http://localhost:${port}/queue-pace?scope=pool"\` → \`{ queues: [{ id, label, machine, verdict, inflowPerDay, outflowPerDay, exitedPerDay, open, daysToClear, bottleneck: { kind, matched, detail }, coverage, tuner, owner, lastIntervalTo }], context: { feedbackReportsPerDay } }\`. 503 = dark on this agent (\`queuePace.enabled\` omitted ⇒ live on a development agent, dark on the fleet).
+- Registry First — read it, never guess: \`curl -H "Authorization: Bearer $AUTH" "http://localhost:${port}/queue-pace?scope=pool"\` → \`{ queues: [{ id, label, machine, verdict, inflowPerDay, outflowPerDay, exitedPerDay, open, daysToClear, bottleneck: { kind, matched, detail }, coverage, tuner, owner, lastIntervalTo }], context: { feedbackReportsPerDay } }\`. 503 = read its \`error\`: "switched off" is the owner's setting (on for every agent by default; \`queuePace.enabled: false\` turns it off); "not running" means the ledger failed to start on this machine, a fault to look into, not a setting.
 - The console's Work page carries a "Pace" card with one plain line per queue; the maturation board shows a pace line for maturation fixes. Send the operator there rather than pasting JSON.
 - **Pace tuner (feedback sorting only):** where — and only where — the worker itself is the measured limit, it asks the triage service for at most one extra round every 10 minutes, at most 12 a day, never near a scheduled round, only while account quota is 10 points under the pause threshold and the day's call cap would not be reached; it never raises a cap or a schedule. Its OWN flag \`queuePace.tuner.enabled\` (default false, never dev-gated) and \`queuePace.tuner.dryRun\` (default true: logs would-tick, ticks nothing). Audit: \`logs/queue-pace-tuner.jsonl\`.
 - An attention item appears only after the speed-up is exhausted or unavailable for 24 h (\`queuePace.notices.dryRun\` defaults true); it clears only on a measured recovery.
@@ -12769,6 +12774,11 @@ setTimeout(() => process.exit(0), 2000);
       content += QUEUE_PACE_CLAUDEMD_SECTION(port);
       patched = true;
       result.upgraded.push('CLAUDE.md: added Queue Pace section');
+    } else if (content.includes(QUEUE_PACE_DEV_GATED_LINE_FRAGMENT)) {
+      // Fleet rung: the section said "dark on the fleet"; it is now on for every agent.
+      content = content.replace(QUEUE_PACE_DEV_GATED_LINE_FRAGMENT, QUEUE_PACE_FLEET_LINE_FRAGMENT);
+      patched = true;
+      result.upgraded.push('CLAUDE.md: Queue Pace section now says it is on for every agent');
     }
 
     if (!content.includes('Routing Spend view')) {

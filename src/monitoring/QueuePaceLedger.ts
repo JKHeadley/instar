@@ -15,7 +15,6 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { resolveDevAgentGate } from '../core/devAgentGate.js';
 import {
   COMPACT_AFTER_MS, DAY_MS, FEEDBACK_QUEUES, HOUR_MS, INITIAL_HYSTERESIS, INITIAL_NOTICE, MAX_IDS, QUEUE_LABELS,
   QUEUE_PACE_SCHEMA, RETAIN_DAILY_MS, WINDOW_MS,
@@ -37,9 +36,10 @@ export function queuePaceConfig(config: unknown): QueuePaceConfig {
   return ((config as { queuePace?: QueuePaceConfig } | null)?.queuePace) ?? {};
 }
 
-/** The measure-only dev gate (DEV_GATED_FEATURES: queuePace), resolved on every tick. */
+/** The measure-only switch, resolved on every tick: on for every agent (fleet rung of the
+ * queuePace ladder); only an explicit `queuePace.enabled: false` turns it off. */
 export function isQueuePaceEnabled(config: unknown): boolean {
-  return resolveDevAgentGate(queuePaceConfig(config).enabled, config as { developmentAgent?: boolean });
+  return queuePaceConfig(config).enabled !== false;
 }
 
 // ── Adapters ─────────────────────────────────────────────────────────────────

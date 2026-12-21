@@ -68,8 +68,8 @@ describe('QueuePaceTuner', () => {
     expect(triage.calls).toBe(0);
   });
 
-  it('is off when the queue-pace gate is off, even with the tuner flag', async () => {
-    cfg = { developmentAgent: false, queuePace: { tuner: { enabled: true, dryRun: false } } };
+  it('is off when queue pace is switched off, even with the tuner flag', async () => {
+    cfg = { developmentAgent: true, queuePace: { enabled: false, tuner: { enabled: true, dryRun: false } } };
     expect(await seeded().pump()).toBe('off');
   });
 
@@ -103,6 +103,13 @@ describe('QueuePaceTuner', () => {
 
   it('dry-run reserves and logs would-tick but never calls the service', async () => {
     cfg = { developmentAgent: true, queuePace: { tuner: { enabled: true } } };
+    expect(await seeded().pump()).toBe('would-tick');
+    expect(triage.calls).toBe(0);
+    expect(audit().map((r) => r.kind)).toEqual(expect.arrayContaining(['reserve', 'would-tick']));
+  });
+
+  it('a fleet agent that already set the tuner flag gets it in dry-run: would-tick, never a call', async () => {
+    cfg = { developmentAgent: false, queuePace: { tuner: { enabled: true } } };
     expect(await seeded().pump()).toBe('would-tick');
     expect(triage.calls).toBe(0);
     expect(audit().map((r) => r.kind)).toEqual(expect.arrayContaining(['reserve', 'would-tick']));
@@ -144,7 +151,7 @@ describe('QueuePaceTuner', () => {
     expect(await t2.pump()).toBe('at-max');
   });
 
-  it('a dark agent (tuner never on) writes no tuner audit file at all', async () => {
+  it('a fleet agent with default settings (queue pace on, tuner never on) writes no tuner audit file at all', async () => {
     cfg = { developmentAgent: false };
     const t = mk();
     for (let i = 0; i < 3; i++) { expect(await t.pump()).toBe('off'); now += 60_000; }

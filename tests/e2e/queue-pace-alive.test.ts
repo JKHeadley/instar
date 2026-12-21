@@ -1,5 +1,5 @@
 /** Production-path proof (docs/specs/queue-pace.md): AgentServer builds the queue-pace ledger and
- * tuner, mounts GET /queue-pace behind the development-agent gate, and the ledger's real tick
+ * tuner, mounts GET /queue-pace (on for every agent; only queuePace.enabled: false turns it off), and the ledger's real tick
  * reads the review files through the maturation.fix adapter (wiring integrity: the ledger is
  * not null, its adapters are the real ones, and a tick writes a real row to logs/queue-pace.jsonl). */
 import { describe, it, expect, afterAll } from 'vitest';
@@ -10,6 +10,7 @@ import request from 'supertest';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { InitiativeTracker } from '../../src/core/InitiativeTracker.js';
+import { EvolutionManager } from '../../src/core/EvolutionManager.js';
 import { createMockSessionManager } from '../helpers/setup.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { InstarConfig } from '../../src/core/types.js';
@@ -18,7 +19,7 @@ const servers: AgentServer[] = [];
 const dirs: string[] = [];
 const day = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
 
-async function boot(developmentAgent: boolean) {
+async function boot(developmentAgent: boolean, extra: Partial<InstarConfig> = {}) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'qp-e2e-'));
   dirs.push(dir);
   const stateDir = path.join(dir, '.instar');
@@ -37,10 +38,11 @@ async function boot(developmentAgent: boolean) {
     developmentAgent,
     sessions: { claudePath: '/usr/bin/echo', maxSessions: 1, defaultMaxDurationMinutes: 30, protectedSessions: [], monitorIntervalMs: 5_000 },
     scheduler: { enabled: false, jobsFile: '', maxParallelJobs: 1 }, messaging: [], updates: {},
+    ...extra,
   };
   const sessionManager = createMockSessionManager() as any;
   sessionManager.on = () => undefined;
-  const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), initiativeTracker: new InitiativeTracker(stateDir) });
+  const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), evolution: new EvolutionManager({ stateDir }), initiativeTracker: new InitiativeTracker(stateDir) });
   servers.push(server);
   await new Promise((resolve) => setTimeout(resolve, 30));
   return { server, stateDir };
@@ -73,9 +75,27 @@ describe('queue pace — production wiring', () => {
     expect(pool.status).toBe(200);
   });
 
-  it('is off on a fleet agent: 503', async () => {
-    const { server } = await boot(false);
+  it('is alive on a fleet agent with no setting: 200, a real tick writes a maturation-fixes row', async () => {
+    const { server, stateDir } = await boot(false);
+    const internals = server as unknown as { queuePaceLedger: { adapters: Array<{ queue: string }>; tick(): Promise<number> } | null };
+    expect(internals.queuePaceLedger).not.toBeNull();
+    expect(internals.queuePaceLedger!.adapters.map((a) => a.queue)).toContain('maturation.fix');
+    expect(await internals.queuePaceLedger!.tick()).toBeGreaterThan(0);
+    const rows = fs.readFileSync(path.join(stateDir, 'logs', 'queue-pace.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    expect(rows.find((r) => r.queue === 'maturation.fix')).toMatchObject({ ok: true, open: 2 });
+    // An hourly queue every agent has is measured too; its first row is a baseline.
+    expect(rows.find((r) => r.queue === 'evolution')).toMatchObject({ kind: 'interval', ok: false, reason: 'baseline', open: 0 });
+    const res = await request(server.getApp()).get('/queue-pace');
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ schema: 'queue-pace/1', scope: 'local' });
+  });
+
+  it('is off with the rollback switch (queuePace.enabled: false): 503, and a tick writes nothing', async () => {
+    const { server, stateDir } = await boot(false, { queuePace: { enabled: false } } as Partial<InstarConfig>);
     const res = await request(server.getApp()).get('/queue-pace');
     expect(res.status).toBe(503);
+    const internals = server as unknown as { queuePaceLedger: { tick(): Promise<number> } | null };
+    expect(await internals.queuePaceLedger!.tick()).toBe(0);
+    expect(fs.existsSync(path.join(stateDir, 'logs', 'queue-pace.jsonl'))).toBe(false);
   });
 });

@@ -301,7 +301,9 @@ limit. Nothing is queued and nothing is retried: an extra tick that is refused s
 - **dev-agent-live:** the ledger, route and Pace card are live on Echo's machines (dev-gated); the
   tuner is enabled in dry-run on the operated host only.
 - **fleet:** the ledger and card become default-on after the graduation criterion holds; the tuner
-  stays opt-in (`queuePace.tuner.enabled`) on the fleet.
+  stays opt-in (`queuePace.tuner.enabled`) on the fleet. Moved by CMT-5088 (`queuepace-fleet.md`): a
+  missing `queuePace.enabled` means on, nothing is saved to configs, and it is off the
+  development-only list; only an explicit `false` turns it off. Count drift stays the rollback signal.
 - **graduation criterion:** for 14 consecutive days on the dev agent, ≥ 95% of hourly rows per queue
   are `ok`, zero `count-drift` rows remain unexplained, and every dry-run would-tick had fresh `worker`
   evidence and no gate it would have breached.
@@ -350,9 +352,9 @@ limit. Nothing is queued and nothing is retried: an extra tick that is refused s
 - Extra in-process service ticks, not job triggers or schedule rewrites; the tuner never raises caps or operator envelopes.
 - Tuned queue in v1: `feedback.triage` only. Defaults: `minGapMinutes` 10, `maxExtraRunsPerDay` 12,
   cooldown 6 h, quota margin 10 points, window 7 d, coverage 80%.
-- `queuePace.enabled` is omitted from ConfigDefaults and resolved through resolveDevAgentGate on every
-  hourly tick (listed in DEV_GATED_FEATURES as measure-only): the ledger, route and console card are
-  live on a development agent, dark on the fleet. The tuner has its OWN explicit flag,
+- `queuePace.enabled` is omitted from ConfigDefaults. A missing setting means on for every agent and only
+  an explicit `false` is off, read on every tick (since the fleet rung, `queuepace-fleet.md`; before it, the
+  development-agent gate decided). The tuner has its OWN explicit flag,
   `queuePace.tuner.enabled` (default false, never dev-gated, because extra ticks spend real quota), and
   `queuePace.tuner.dryRun: true` (logs would-tick, ticks nothing); notices
   `queuePace.notices.dryRun: true`.
@@ -361,7 +363,7 @@ limit. Nothing is queued and nothing is retried: an extra tick that is refused s
   makes that call: it sets `queuePace.tuner.enabled: true` (dry-run) at ship time on Echo only, then
   `dryRun: false` once the evidence holds, recording both in `logs/queue-pace-tuner.jsonl`. Both are
   reversible and read live; the spend they allow is bounded by `maxExtraRunsPerDay` and triage's own
-  daily call cap, which this change never raises. Nothing is enabled on the fleet. Cheap-to-change-after: thresholds and defaults, because the
+  daily call cap, which this change never raises. On the fleet the tuner stays off and notices stay dry-run by default; an operator's own explicit setting is honoured without waiting for this graduation (`queuepace-fleet.md`). Cheap-to-change-after: thresholds and defaults, because the
   only acting parts ship dry-run behind named flags. The Pace card wording is user-visible and frozen
   in this spec.
 - CartographerSweepPoller keeps its own backlog warning; queue pace does not duplicate or replace it.

@@ -1,7 +1,7 @@
 /**
  * GET /queue-pace over the full HTTP pipeline (docs/specs/queue-pace.md §Surfaces): 503 while
- * the dev gate is off or the ledger is not running, 200 with the spec's shape on a development
- * agent, and scope=pool merging peers with re-labelled, clamped rows and named failures.
+ * the switch is off or the ledger is not running, 200 with the spec's shape on an agent with no
+ * setting, and scope=pool merging peers with re-labelled, clamped rows and named failures.
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -14,6 +14,7 @@ import { createQueuePaceRoutes } from '../../src/server/queuePaceRoutes.js';
 import { QueuePaceLedger, type QueueAdapter } from '../../src/monitoring/QueuePaceLedger.js';
 import { HOUR_MS } from '../../src/monitoring/QueuePace.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { QUEUE_PACE_FLEET_LINE_FRAGMENT } from '../../src/core/PostUpdateMigrator.js';
 
 const servers: http.Server[] = [];
 let dir: string;
@@ -51,14 +52,29 @@ async function peer(handler: express.RequestHandler): Promise<string> {
 }
 
 describe('GET /queue-pace', () => {
-  it('503 when the dev gate is off', async () => {
-    const res = await request(app({ developmentAgent: false }, ledger({ developmentAgent: false }))).get('/queue-pace');
+  it('503 when switched off explicitly (the rollback switch)', async () => {
+    const off = { developmentAgent: true, queuePace: { enabled: false } };
+    const res = await request(app(off, ledger(off))).get('/queue-pace');
     expect(res.status).toBe(503);
+    // The agent guidance tells the two 503s apart by these words.
+    expect(res.body.error).toContain('switched off');
+    expect(QUEUE_PACE_FLEET_LINE_FRAGMENT).toContain('"switched off"');
+  });
+
+  it('200 on a fleet agent with no setting (on for every agent)', async () => {
+    const l = ledger({ developmentAgent: false });
+    await l.tick();
+    const res = await request(app({ developmentAgent: false }, l)).get('/queue-pace');
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ schema: 'queue-pace/1', scope: 'local' });
   });
 
   it('503 when the ledger is not running', async () => {
     const res = await request(app({ developmentAgent: true }, null)).get('/queue-pace');
     expect(res.status).toBe(503);
+    expect(res.body.error).toContain('not running');
+    expect(res.body.error).not.toContain('switched off');
+    expect(QUEUE_PACE_FLEET_LINE_FRAGMENT).toContain('"not running"');
   });
 
   it('200 with the spec shape on a development agent', async () => {

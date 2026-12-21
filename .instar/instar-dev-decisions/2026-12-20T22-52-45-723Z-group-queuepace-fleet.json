@@ -1,0 +1,155 @@
+{
+  "ts": "2026-12-20T22:52:45.723Z",
+  "slug": "group-queuepace-fleet",
+  "headCommit": "5e24a98df3607fa75642b8ee74aa44e6e08f4a85",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": false,
+  "files": 9,
+  "loc": 52,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/devGatedFeatures.ts",
+      "src/core/types.ts",
+      "src/data/feature-ladders.json",
+      "src/monitoring/MaturationLadder.ts",
+      "src/monitoring/QueuePaceLedger.ts",
+      "src/server/AgentServer.ts",
+      "src/server/CapabilityIndex.ts",
+      "src/server/queuePaceRoutes.ts"
+    ],
+    "addedLines": 29,
+    "deletedLines": 23
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7afaf8a76272d0f21d37735d527cc215b7cd90436cc33b8133fb39be7221850c",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Tier 2: this turns a measure-only hourly ledger on for every agent by default, and a revert undoes it because nothing is saved to the config of any agent.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-20T22-52-18-350Z-group-queuepace-fleet-6f2a5502.json",
+      "hash": "9a80aa00e2a126c9acb9458d0c0be57c01d1293f",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-queuepace-fleet.md",
+      "hash": "2e83e6e0e5c1c7171fb1f55f46744adec88ac421",
+      "stagedHash": "2e83e6e0e5c1c7171fb1f55f46744adec88ac421"
+    },
+    "spec": {
+      "path": "docs/specs/queuepace-fleet.md",
+      "hash": "ddaad7f68594caa3cc3bf330dad88105b4a40500",
+      "stagedHash": "ddaad7f68594caa3cc3bf330dad88105b4a40500",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/queuepace-fleet-convergence.md",
+        "stagedHash": "9c9bba779b59e216d4b54ca98d17767b9701b030"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 86
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 214
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 447
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 12,
+        "deleted": 2,
+        "baseBlob": "c4b9395a77159bf21ea5bc4ec74d9ad66275f96a",
+        "stagedBlob": "e88da7c500331a2b3c5d9e6b8944cc8e948df5f3"
+      },
+      {
+        "path": "src/core/devGatedFeatures.ts",
+        "added": 0,
+        "deleted": 6,
+        "baseBlob": "6ff7ee3d0b6f0abcfd6a0e61ca1f96416bba384c",
+        "stagedBlob": "186e6d28d83e6255411ae5e9a11b3e7fa4ab4392"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "da9e27e1abf6fdf6b0c4eed966e290d2ea73c1e7",
+        "stagedBlob": "979349cecd598a5411902fea76ca42236f357459"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "d29a409fe7c42cb54d15bd3bd892b726b4e64650",
+        "stagedBlob": "128437a84ec3f3e3523b50e554b8b669bb465310"
+      },
+      {
+        "path": "src/monitoring/MaturationLadder.ts",
+        "added": 6,
+        "deleted": 4,
+        "baseBlob": "a44b79a69e05350278c4add1bfdd34a4a14a07b6",
+        "stagedBlob": "6f109ff1c2e4f67ace5599b996f882e271cea2a8"
+      },
+      {
+        "path": "src/monitoring/QueuePaceLedger.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "fdb1ac702740c2c9c3192c73b88e1e44ab43597a",
+        "stagedBlob": "d57cb74cc06e06e4181ac17b527e408f3403c9db"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "f08a2d941358b3a9695dfd0161f33f42527f6328",
+        "stagedBlob": "d7035734ec0b80c97b117b48c6cf8cd2ce1bd75d"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "b3ae14885b050e225cad3dc0fbe8b8c397127b3e",
+        "stagedBlob": "51150dce338dd14e9fd22086a4ed57af8e1f6ad1"
+      },
+      {
+        "path": "src/server/queuePaceRoutes.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "ea963507b96f98c6d11fbea5e7e0ad91e866efb0",
+        "stagedBlob": "c50647a0c2d1932e5c82c6ed7c2b253c707dba64"
+      }
+    ]
+  }
+}
