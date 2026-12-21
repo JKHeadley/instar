@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "group-browser-lane-removal-wait",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T12:08:51.223Z",
+  "artifactPath": "upgrades/side-effects/group-browser-lane-removal-wait.md",
+  "artifactSha256": "59d77e6fec776e91f06fb564fdef8096aa5100e4b54bb439c5e42db205e53ee8",
+  "coveredFiles": [
+    "tests/unit/browser-lane.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One test case waits for the real folder removal it checks; no source file changes and a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/browser-lane-removal-wait.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-browser-lane-removal-wait.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d04825c07e06f41894a8c6d93eb9a3126fd4b4c13fada61c67bb3b1879b50552",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-21T12:08:51.328Z"
+  }
+}
