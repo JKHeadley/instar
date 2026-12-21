@@ -8,6 +8,7 @@
 
 import { peerAttemptHoldUntil, scaledPeerLimits } from '../../../src/localVerify/peerDeadlineScale.js';
 import fs from 'node:fs';
+import { PairCredit } from '../../../src/localVerify/pairCredit.js';
 import * as smallPeerMemory from '../../../src/localVerify/smallPeerMemory.js';
 import os from 'node:os';
 import path from 'node:path';
@@ -300,10 +301,25 @@ describe('peer breaker and peer list', () => {
 
 interface Spawned { pid: number; args: string[]; resultPath: string; inputPath: string; resolve: (x: { status: number | null; signal: string | null }) => void }
 
-function harness(opts: { peerOnly?: boolean; machineId?: string; stateDir?: string; views?: Record<number, PrView>; spawnThrows?: boolean; watermark?: Record<string, unknown>; onDegradation?: LocalVerifyServiceSeams['onDegradation'] } = {}) {
+const pairPermission={activationId:'test',generation:1,enabled:true,repairs:[],coordinator:'coord',
+  machineId:'peer1',leaseEpoch:7,policyHash:POLICY,verifierVersion:'1.0.0'};
+
+function harness(opts: { localOrdered?:boolean; ordered?: 1 | 2; pair?: boolean; peerOnly?: boolean; machineId?: string; stateDir?: string; views?: Record<number, PrView>; spawnThrows?: boolean; watermark?: Record<string, unknown>; onDegradation?: LocalVerifyServiceSeams['onDegradation'] } = {}) {
   const stateDir = opts.stateDir ?? fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lvpeer-')));
   if (!opts.stateDir) {
     dirs.push(stateDir);
+    if (opts.ordered) {
+      const dir=path.join(stateDir,'state','local-verify','ordered-credit');
+      fs.mkdirSync(dir,{recursive:true});
+      fs.writeFileSync(path.join(dir,'permission.json'),JSON.stringify({
+        ...pairPermission,orderedPeerId:'peer2',predecessors:opts.ordered,
+      }));
+    }
+    if (opts.pair) {
+      const dir=path.join(stateDir,'state','local-verify','pair-credit');
+      fs.mkdirSync(dir,{recursive:true});
+      fs.writeFileSync(path.join(dir,'permission.json'),JSON.stringify(pairPermission));
+    }
     fs.mkdirSync(path.join(stateDir, 'state', 'local-verify'), { recursive: true });
     fs.writeFileSync(path.join(stateDir, 'state', 'local-verify', 'main-health.json'), JSON.stringify({
       v: 1, machineId: opts.machineId ?? 'coord', state: 'healthy', redHead: null, lastGreenHead: null, reason: 'green', updatedAt: '2026-10-21T00:00:00.000Z', ...(opts.watermark ?? {}),
@@ -320,6 +336,8 @@ function harness(opts: { peerOnly?: boolean; machineId?: string; stateDir?: stri
   let prOpen = true;
   let foreignHolders: Array<{ pid: number }> = [];
   const seams: LocalVerifyServiceSeams = {
+    ...(opts.localOrdered ? {orderedTrial:{localHelper:true,machineId:'peer1',maxOpenings:1,maxElapsedMs:3900000}} : {}),
+    ...(opts.ordered ? {orderedTrial:{maxOpenings:4,maxElapsedMs:1800000}} : {}),
     prView: async (pr) => views[pr] ?? null,
     isPrOpen: async () => prOpen,
     baseHead: async () => sha('b'),
@@ -334,6 +352,7 @@ function harness(opts: { peerOnly?: boolean; machineId?: string; stateDir?: stri
     isGroupAlive: () => false,
     killGroup: (pgid, signal) => { killed.push({ pgid, signal }); },
     readProcessArgs: async () => null,
+    orderedSlotVacant: () => foreignHolders.length === 0,
     foreignSuiteHolders: () => foreignHolders,
     ...(opts.onDegradation ? { onDegradation: opts.onDegradation } : {}),
     setSuitePriority: (active) => { priorities.push(active); },
@@ -429,8 +448,8 @@ function seedLocalAnchor(stateDir: string, epoch = 7): void {
     notLocallyVerifiedAt: null, locallyVerified: ['f'.repeat(40)], peerMainGreens: [], quarantine: {}, arbitration: null, durations: Array.from({ length: 10 }, () => 10 * 60_000) }));
 }
 
-function coordinator(opts: { epoch?: number; holds?: boolean; mainOnPeers?: boolean; noAnchor?: boolean; watermark?: Record<string, unknown>; peerIds?: string[]; peerExtra?: Record<string, unknown> } = {}) {
-  const h = harness({ watermark: opts.watermark });
+function coordinator(opts: { ordered?: 1 | 2; pair?:boolean; stateDir?:string; epoch?: number; holds?: boolean; mainOnPeers?: boolean; noAnchor?: boolean; watermark?: Record<string, unknown>; peerIds?: string[]; peerExtra?: Record<string, unknown> } = {}) {
+  const h = harness({ watermark: opts.watermark,pair:opts.pair,ordered:opts.ordered,stateDir:opts.stateDir });
   if (!opts.noAnchor) seedLocalAnchor(h.stateDir, opts.epoch ?? 7);
   // These routing fixtures begin in an established lease with a recent local baseline.
   // Boot and lease acquisition still reset the runtime budget.
@@ -4990,4 +5009,696 @@ it('settle observation names the durable peer reservation without changing dispa
     const sent = rows.find(r => r.event === 'peer-dispatch');
     expect(rows.filter(r => r.event === 'settle-overlap')).toMatchObject([{ lane: 'peer', attemptId: sent.attemptId, epoch: 7 }]);
   } finally { c.svc.shutdown(); }
+});
+
+describe('credited pair openings', () => {
+  function start(stateDir?:string) {
+    const c=coordinator({stateDir,pair:true,peerExtra:{slots:2},
+      watermark:{lastGreenHead:sha('b'),lastGreenAt:'2026-10-21T12:00:00.000Z'}});
+    c.setForeignHolders([9001]);
+    if (!stateDir) c.svc.noteMainHead(sha('b'),false);
+    c.svc.setRoutineMainDispatch(()=>({enabled:true,preferredPeerMachineId:'peer1',reserveOrdinaryForPreferredPeer:true,
+      train:{enabled:true,machineId:'peer1',predict:false}}));
+    c.seams.isAncestor=async()=>false;
+    c.seams.predictTrain=async s=>({...s,prefix:[
+      {...s.cars[0],baseSha:s.mainSha,commit:sha('4'),tree:sha('5')},
+      {...s.cars[1],baseSha:sha('4'),commit:sha('6'),tree:sha('7')},
+    ]});
+    c.svc.setPeerWiring({peerFit:()=>({eligible:true,reason:'ok',score:1,
+      reading:{cpuIdlePctWindow:50,loadPerCore:0.5,chargePts:0,loadThreshold:1}})});
+    const retired=new Set<string>();
+    const status=c.peer.client.status;
+    c.peer.client.status=async target=>{
+      const slots=([0,1] as const).map(slotId=>{
+        const run=c.peer.runs().find(r=>r.slotId===slotId && !retired.has(r.attemptId));
+        return {slotId,busy:!!run,...(!run ? {vacant:true as const}:{}),
+          inFlight:run?{attemptId:run.attemptId,pr:run.pr}:null};
+      });
+      return {...(await status(target))!, slots, inFlight:slots[0].inFlight,slotBusy:slots.some(s=>s.busy)};
+    };
+    c.peer.setRun(req=>({ok:true,slotId:req.slotId,attemptId:req.attemptId}));
+    const file=(name:string)=>path.join(c.stateDir,'state','local-verify','pair-credit',name+'.json');
+    const pause=()=>fs.writeFileSync(file('permission'),JSON.stringify({...pairPermission,repairs:[3],generation:2}));
+    const submit=async (pr:number)=>{ await c.svc.request(pr); await c.runTimers(); };
+    return {...c,submit,pause,file,retired};
+  }
+  it.each(['reservation','queue','armed','torn'])('recovers the actual %s write boundary without another send',async point=>{
+    const c=start();
+    const copy=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'lvpeer-')));
+    dirs.push(copy);
+    const snapshot=()=>fs.cpSync(c.stateDir,copy,{recursive:true});
+    const arm=PairCredit.prototype.arm;
+    const write=SafeFsExecutor.atomicWriteJsonSync;
+    const intercept=vi.spyOn(c.svc['pairs'],'arm').mockImplementation(function(this:PairCredit,r,p){
+      if (point==='queue') snapshot();
+      const result=arm.call(this,r,p);
+      if (point==='armed' || point==='torn') snapshot();
+      return result;
+    });
+    const before=vi.spyOn(SafeFsExecutor,'atomicWriteJsonSync').mockImplementation((...args)=>{
+      if (point==='reservation' && args[0]===c.file('outcome-1') && !fs.existsSync(args[0])) snapshot();
+      return write.apply(SafeFsExecutor,args);
+    });
+    try {
+      await c.submit(1);
+      await c.submit(2);
+      expect(c.peer.runs()).toHaveLength(2);
+    } finally {
+      before.mockRestore();
+      intercept.mockRestore();
+      c.svc.shutdown();
+    }
+    const dir=path.join(copy,'state','local-verify','pair-credit');
+    expect(fs.existsSync(path.join(dir,'reservation-1.json'))).toBe(true);
+    if(point==='torn') fs.writeFileSync(path.join(dir,'outcome-1.json'),'{');
+    const restored=start(copy);
+    try {
+      restored.peer.setResult(()=>({state:'unknown'}));
+      await restored.svc.boot();
+      restored.advance(120_000);
+      await restored.svc.tick();
+      await restored.runTimers();
+      const info=restored.svc.peersInfo();
+      expect(info.pairCredit?.spent).toBe(1);
+      if (point==='queue') {
+        expect(info.reserved.map(r=>r.pr)).toEqual([1]);
+        expect(JSON.parse(fs.readFileSync(restored.file('outcome-1'),'utf8'))).toMatchObject({
+          childNotSent:true,disposition:'fallback',stopped:'child-not-sent',
+        });
+        expect(restored.queueFile().entries).toEqual(expect.arrayContaining([expect.objectContaining({pr:2})]));
+        expect(restored.queueFile().entries.some(e=>e.pr===2 && (e.stack || e.remote))).toBe(false);
+      } else if(point==='armed') {
+        expect(info.reserved).toHaveLength(2);
+        expect(restored.signals).toContain('local-verify:pair-reconciliation');
+      } else {
+        expect(info.pairCredit?.blocked).toBe('journal-unavailable');
+        expect(restored.signals).toContain('local-verify:pair-journal-unavailable');
+        await restored.submit(3);
+        expect(restored.spawned).toHaveLength(0);
+      }
+      expect(restored.peer.runs()).toHaveLength(0);
+      expect(restored.peer.calls.some(call=>call.kind==='cancel')).toBe(false);
+    } finally { restored.svc.shutdown(); }
+  }, 20_000);
+
+  it('holds unrelated starts on lost identity and resumes ordinary service after verified restoration',async()=>{
+    const c=start();
+    try {
+      c.svc.shutdown();
+      const damaged=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'lvpeer-')));
+      dirs.push(damaged);
+      fs.cpSync(c.stateDir,damaged,{recursive:true});
+      fs.writeFileSync(path.join(damaged,'state','local-verify','pair-credit','reservation-1.json'),'{');
+      const held=start(damaged);
+      try {
+        await held.svc.boot();
+        await held.submit(3);
+        await held.svc.tick();
+        await held.runTimers();
+        expect(held.svc.peersInfo().pairCredit?.blocked).toBe('journal-unavailable');
+        expect(held.signals).toContain('local-verify:pair-journal-unavailable');
+        expect(held.peer.runs()).toHaveLength(0);
+        expect(held.spawned).toHaveLength(0);
+      } finally { held.svc.shutdown(); }
+      // Separate clean control. An operator must never rewind a real spent count.
+      const clean=start(c.stateDir);
+      try {
+        await clean.svc.boot();
+        clean.svc.noteMainHead(sha('b'),false);
+        await clean.submit(3);
+        expect(clean.peer.runs().map(r=>r.pr)).toEqual([3]);
+      } finally { clean.svc.shutdown(); }
+    } finally { c.svc.shutdown(); }
+  });
+
+  it.each([true,false])('retires old-epoch reservations without credit and coalesces alarms, delayed=%s',async delayed=>{
+    const c=start();
+    try {
+      await c.submit(1);
+      await c.submit(2);
+      const [a,b]=c.peer.runs();
+      const tick=async()=>{ c.advance(PEER_LIMITS.pollMs+1); await c.svc.tick(); await c.runTimers(); };
+      c.setEpoch(8);
+      const alarms=()=>c.signals.filter(k=>k==='local-verify:pair-reconciliation').length;
+      if (delayed) {
+        c.peer.setResult(()=>({state:'unknown'}));
+        const reads=()=>c.peer.calls.filter(call=>call.kind==='result').length;
+        const before=reads();
+        for(let n=0;n<4;n++) await tick();
+        expect(reads()-before).toBe(8);
+        expect(c.svc.peersInfo().reserved).toHaveLength(2);
+        expect(alarms()).toBe(2);
+      }
+      let wrong=delayed;
+      c.peer.setResult(id=>{
+        const req=id===a.attemptId?a:b;
+        const r=record({pr:req.pr,headSha:req.headSha,baseSha:req.baseSha,mergeTree:sha(req===a?'5':'7'),
+          outcome:req===a?'failure':'success',attempt:{id,coordinatorMachineId:'coord',leaseEpoch:7}});
+        const body={slotId:req.slotId,record:r,requestDigest:requestDigest(req)};
+        return {state:'done',...body,sig:signPeerResult(peerSigner(wrong?'foreign':'peer1'),body)};
+      });
+      if (delayed) {
+        await tick();
+        expect(c.svc.peersInfo().reserved).toHaveLength(2);
+        for(const req of [a,b]) c.retired.add(req.attemptId);
+        await tick(); // Vacancy cannot make a foreign signature authoritative.
+        expect(c.svc.peersInfo().reserved).toHaveLength(2);
+        c.retired.clear();
+        wrong=false;
+        await tick();
+        expect(c.svc.peersInfo().reserved).toHaveLength(2);
+        for(const req of [a,b]) c.retired.add(req.attemptId);
+        c.setHolds(false);
+        await tick();
+        expect(c.svc.peersInfo().reserved).toHaveLength(2);
+      } else {
+        for(const req of [a,b]) c.retired.add(req.attemptId);
+      }
+      c.setHolds(true);
+      await tick();
+      expect(alarms()).toBe(delayed?2:0);
+      const notices=fs.readFileSync(c.svc.auditPath,'utf8').split('\n').filter(line=>line.includes('pair-credit-reconciliation-needed'));
+      expect(notices).toHaveLength(delayed?2:0);
+      const o=JSON.parse(fs.readFileSync(c.file('outcome-1'),'utf8'));
+      expect(o).toMatchObject({disposition:'fallback',parent:{outcome:'failure'},child:{outcome:'success'}});
+      expect(c.svc.getRecord(1,a.headSha,'main')).toBeNull();
+      expect(c.svc.getRecord(2,b.headSha,'main')).toBeNull();
+      expect(c.svc.peersInfo().reserved.some(r=>[a.attemptId,b.attemptId].includes(r.attemptId))).toBe(false);
+      await tick();
+      expect(c.peer.runs().slice(2)).toHaveLength(1);
+      expect(c.peer.runs().slice(2).every(req=>!req.stackPin && req.leaseEpoch===8 && ![a.attemptId,b.attemptId].includes(req.attemptId))).toBe(true);
+    } finally { c.svc.shutdown(); }
+  });
+  it('persists both attempts before sending a labelled ordinary next head',async()=>{
+    const c=start();
+    try {
+      c.views[2].labels=[{name:'merge-throughput'}];
+      await c.submit(1);
+      await c.submit(2);
+      const [a,b]=c.peer.runs();
+      expect(c.peer.runs()).toHaveLength(2);
+      expect(b.stackPin?.train?.prefix[1].tree).toBe(sha('7'));
+      expect(JSON.parse(fs.readFileSync(c.file('reservation-1'),'utf8'))).toMatchObject({
+        parent:{attemptId:a.attemptId,slotId:0},child:{attemptId:b.attemptId,slotId:1},
+      });
+      expect(c.peer.queueAtSend()).toMatchObject({entries:expect.arrayContaining([
+        expect.objectContaining({remote:expect.objectContaining({attemptId:b.attemptId})}),
+        expect.objectContaining({remote:expect.objectContaining({attemptId:a.attemptId})}),
+      ])});
+      await c.submit(3);
+      expect(c.peer.runs()).toHaveLength(2);
+    } finally {c.svc.shutdown();}
+  });
+  it.each(['before','predict','final'])('honors a repair pause at %s without touching accepted work',async when=>{
+    const c=start();
+    try {
+      if (when==='before') c.pause();
+      await c.submit(1);
+      const predict=c.seams.predictTrain!;
+      if (when==='predict') c.seams.predictTrain=async (...args)=>{ const p=await predict(...args); c.pause(); return p; };
+      if (when==='final') {
+        const status=c.peer.client.status;
+        c.peer.client.status=async p=>{
+          const result=await status(p);
+          if(c.queueFile().entries.some(e=>e.stack)) c.pause();
+          return result;
+        };
+      }
+      await c.submit(2);
+      expect(c.peer.runs().map(r=>r.pr)).toEqual([1]);
+      expect(fs.existsSync(c.file('reservation-1'))).toBe(false);
+      expect(c.peer.calls.some(call=>call.kind==='cancel')).toBe(false);
+    } finally {c.svc.shutdown();}
+  });
+  it('keeps unknown attempts reserved past ordinary expiry even with vacant slots',async()=>{
+    const c=start();
+    try {
+      await c.submit(1);
+      c.peer.setRun(()=>null);
+      await c.submit(2);
+      expect(c.peer.runs()).toHaveLength(2);
+      for(const req of c.peer.runs()) c.retired.add(req.attemptId);
+      c.peer.setResult(()=>({state:'unknown'}));
+      c.advance(5*60_000);
+      await c.svc.tick();
+      await c.runTimers();
+      expect(c.svc.peersInfo().reserved).toHaveLength(2);
+      expect(c.peer.runs()).toHaveLength(2);
+    } finally {c.svc.shutdown();}
+  });
+  it('retains both original markers across closure, replacement, unknown receipt and restart',async()=>{
+    const c=start();
+    try {
+      await c.submit(1);
+      c.peer.setRun(()=>null);
+      await c.submit(2);
+      const sent=c.peer.runs();
+      expect(sent).toHaveLength(2);
+      c.views[2].headRefOid=sha('e');
+      await c.submit(2);
+      c.seams.isPrOpen=async()=>false;
+      await c.submit(1);
+      await c.submit(2);
+      expect(c.svc.peersInfo().reserved).toHaveLength(2);
+      c.svc.shutdown();
+      const restored=start(c.stateDir);
+      try {
+        for(const req of sent) restored.peer.prime(req);
+        restored.peer.setResult(()=>({state:'unknown'}));
+        restored.views[2].headRefOid=sha('e');
+        restored.seams.isPrOpen=async()=>false;
+        expect(restored.queueFile().entries).toHaveLength(2);
+        await restored.svc.boot();
+        restored.svc.noteMainHead(sha('b'),false);
+        restored.advance(120_000);
+        await restored.svc.tick();
+        await restored.runTimers();
+        expect(restored.svc.peersInfo().reserved,fs.readFileSync(restored.svc.auditPath,'utf8').slice(-2200)).toHaveLength(2);
+        expect(restored.svc.peersInfo().pairCredit?.spent).toBe(1);
+        expect(restored.peer.runs()).toHaveLength(0);
+        expect(restored.peer.calls.some(call=>call.kind==='cancel')).toBe(false);
+      } finally { restored.svc.shutdown(); }
+    } finally { c.svc.shutdown(); }
+  });
+  it.each(['exact','changed-tree','different-attempt','parent-red','child-red','parent-closed','replacement','closed-child'])('rechecks signed credit at the real landing, %s',async scenario=>{
+    const c=start();
+    try {
+      await c.submit(1);
+      await c.submit(2);
+      const [a,b]=c.peer.runs();
+      expect(c.peer.runs()).toHaveLength(2);
+      const done=(req:PeerRunRequest):PeerResult=>{
+        const failed=req===a ? scenario==='parent-red' : scenario==='child-red';
+        const result=record({pr:req.pr,headSha:req.headSha,baseSha:req.baseSha,
+          mergeTree:sha(req===a?'5':'7'),outcome:failed?'failure':'success',
+          lanes:(['unit','integration','e2e'] as const).map(name=>({
+            name,gating:true,files:1,tests:1,passed:failed?0:1,failed:failed?1:0,skipped:0,todo:0,seconds:1,
+          })),attempt:{id:req.attemptId,coordinatorMachineId:'coord',leaseEpoch:7}});
+        const body={slotId:req.slotId,record:result,requestDigest:requestDigest(req)};
+        return {state:'done',...body,sig:signPeerResult(peerSigner(),body)};
+      };
+      const landed=sha('8');
+      c.seams.mergedPr=async (pr,base,head)=>pr===a.pr && base===landed && head===a.headSha;
+      c.seams.commitInfo=async ()=>({subject:'first landing',parents:[a.baseSha],tree:sha('5'),files:[]});
+      c.seams.prospectiveMergeTree=async ()=>({state:'OPEN',baseRefName:'main',baseSha:landed,headSha:b.headSha,
+        mergeable:'MERGEABLE',commitSha:sha('9'),parents:[landed,b.headSha],tree:sha(scenario==='changed-tree'?'0':'7')});
+      c.peer.setResult(id=>{
+        const req=id===a.attemptId?a:b;
+        return c.retired.has(id)?done(req):{state:'running',slotId:req.slotId};
+      });
+      const tick=async()=>{ c.advance(60_000); await c.svc.tick(); await c.runTimers(); };
+      c.retired.add(b.attemptId);
+      await tick();
+      expect(c.svc.getRecord(2,b.headSha,'main')).toBeNull();
+      const replaced=scenario==='replacement' || scenario==='closed-child';
+      if (replaced) {
+        c.views[2].headRefOid=sha('d');
+        c.seams.isPrOpen=async pr=>pr===b.pr?null:true;
+      }
+      c.retired.add(a.attemptId);
+      if (scenario==='parent-closed') c.seams.isPrOpen=async pr=>pr!==a.pr;
+      await tick();
+      if (scenario==='parent-closed') {
+        expect(c.svc.getRecord(2,b.headSha,'main')).toBeNull();
+        expect(JSON.parse(fs.readFileSync(c.file('outcome-1'),'utf8')).disposition).toBe('fallback');
+        expect(c.svc.peersInfo().reserved.every(e=>e.pr!==a.pr)).toBe(true);
+        return;
+      }
+      const parent=c.svc.getRecord(1,a.headSha,'main')!;
+      expect(parent?.outcome,fs.readFileSync(c.svc.auditPath,'utf8').slice(-1800)).toBe(scenario==='parent-red'?'failure':'success');
+      if (scenario==='different-attempt') {
+        expect(parent.attempt).toBeDefined();
+        parent.attempt={...parent.attempt!,id:'9'.repeat(32)};
+      }
+      if (scenario!=='parent-red') {
+        c.seams.baseHead=async()=>landed;
+        c.seams.isPrOpen=async pr=>pr===b.pr && replaced ? null : pr!==a.pr;
+        await tick();
+      }
+      if (replaced) {
+        const outcome=()=>JSON.parse(fs.readFileSync(c.file('outcome-1'),'utf8'));
+        c.seams.isPrOpen=async pr=>pr===b.pr?null:false;
+        await tick();
+        expect(outcome().disposition).toBe('fallback');
+        if (scenario==='closed-child') c.views[2].headRefOid=b.headSha;
+        c.seams.isPrOpen=async pr=>pr===b.pr && scenario!=='closed-child';
+        await tick();
+        expect(outcome().disposition).toBe('obsolete');
+        expect(c.svc.getRecord(2,b.headSha,'main')).toBeNull();
+        return;
+      }
+      if (scenario==='exact') expect(c.svc.getRecord(2,b.headSha,'main')?.attempt?.id).toBe(b.attemptId);
+      else expect(c.svc.getRecord(2,b.headSha,'main')).toBeNull();
+      const o=JSON.parse(fs.readFileSync(c.file('outcome-1'),'utf8'));
+      expect(o.disposition).toBe(scenario==='exact'?'credited':'fallback');
+      expect(o.child.outcome).toBe(scenario==='child-red'?'failure':'success');
+      expect(o.parent.attempt.id).toBe(a.attemptId);
+    } finally { c.svc.shutdown(); }
+  });
+});
+
+describe('ordered verification across distinct full workers',()=>{
+  function start(predecessors:1|2, stateDir?:string) {
+    const c=coordinator({ordered:predecessors,stateDir,peerExtra:{slots:2},peerIds:['peer1','peer2'],
+      watermark:{lastGreenHead:sha('b'),lastGreenAt:'2026-10-21T12:00:00.000Z'}});
+    c.setForeignHolders([9001]);
+    if (!stateDir) c.svc.noteMainHead(sha('b'),false);
+    c.svc.setRoutineMainDispatch(()=>({enabled:true,preferredPeerMachineId:'peer1',reserveOrdinaryForPreferredPeer:true,
+      train:{enabled:true,machineId:'peer1',predict:false}}));
+    c.seams.isAncestor=async()=>false;
+    const file=(name:string)=>path.join(c.stateDir,'state','local-verify','ordered-credit',name+'.json');
+    const childKeys=generateSigningKeyPair();
+    const childHash=signerKeyHashOf(childKeys.publicKey);
+    const jobs=new Map<string,PeerRunRequest>();
+    const switches={pause:false,busy:false,refuse:false,moved:false};
+    c.svc.setPeerWiring({peerFit:()=>({eligible:true,reason:'ok',score:1,
+      reading:{cpuIdlePctWindow:50,loadPerCore:0.5,chargePts:0,loadThreshold:1}}),
+      keyLookupFactory:()=>((id,hash)=>id==='peer2' && hash===childHash
+        ? {status:'ok',publicKeyPem:childKeys.publicKey} : id==='peer1' && hash===PEER_KEY_HASH
+        ? {status:'ok',publicKeyPem:PEER_KEYS.publicKey} : {status:'unknown'})});
+    c.peer.client.status=async peer=>{
+      const run=jobs.get(peer.machineId);
+      const busy=peer.machineId==='peer2' && switches.busy;
+      const inFlight=run?{attemptId:run.attemptId,pr:run.pr}:null;
+      return {inFlight,slotBusy:busy || !!run,policyHash:POLICY,verifierVersion:'1.0.0',
+        signerKeyHash:peer.machineId==='peer2'?childHash:PEER_KEY_HASH,
+        slots:([0,1] as const).map(slotId=>slotId===run?.slotId?{slotId,busy:true,inFlight}
+          :{slotId,busy,vacant:true as const,inFlight:null})};
+    };
+    const realRun=c.peer.client.run;
+    c.peer.client.run=async (peer,req)=>{
+      jobs.set(peer.machineId,req);
+      return realRun(peer,req);
+    };
+    c.peer.setRun(req=>switches.refuse && req.stackPin ? {ok:false,reason:'peer-busy'}
+      : {ok:true,attemptId:req.attemptId,slotId:req.slotId});
+    c.seams.predictTrain=async s=>{
+      if (switches.pause) fs.writeFileSync(file('permission'),JSON.stringify({
+        ...pairPermission,orderedPeerId:'peer2',predecessors,generation:2,repairs:[3],
+      }));
+      if (switches.moved) c.views[2].headRefOid=sha('f');
+      return {...s,prefix:s.cars.map((car,i)=>({...car,baseSha:i===0?s.mainSha:sha(String(2*i+2)),
+        commit:sha(String(2*i+4)),tree:sha(String(2*i+5))}))};
+    };
+    const submit=async (pr:number)=> { await c.svc.request(pr); await c.runTimers(); };
+    return {...c,jobs,switches,file,submit};
+  }
+
+  it.each([1,2] as const)('uses one slot per worker and preserves %i earlier heads',async count=>{
+    const c=start(count);
+    try {
+      for(let pr=1;pr<=count+1;pr++) await c.submit(pr);
+      expect(c.peer.runs().map(r=>r.pr)).toEqual([1,count+1]);
+      expect(c.jobs.get('peer1')?.pr).toBe(1);
+      expect(c.jobs.get('peer2')?.stackPin?.train?.cars.map(car=>car.pr)).toEqual(
+        count===1 ? [1,2] : [1,2,3]);
+      const row=JSON.parse(fs.readFileSync(c.file('reservation-1'),'utf8'));
+      expect(row).toMatchObject({orderedPeerId:'peer2',orderedLimits:{maxOpenings:4,maxElapsedMs:1800000},
+        parent:{slotId:0},child:{slotId:0}});
+    } finally { c.svc.shutdown(); }
+  });
+
+  it.each(['pause','busy','moved'] as const)('leaves the leader alone on %s before the helper starts',async flag=>{
+    const c=start(2);
+    try {
+      await c.submit(1);
+      c.switches[flag]=true;
+      await c.submit(2);
+      await c.submit(3);
+      expect(c.peer.runs().map(r=>r.pr)).toEqual([1]);
+      expect(fs.existsSync(c.file('reservation-1'))).toBe(false);
+    } finally { c.svc.shutdown(); }
+  });
+
+  it.each(['eligible','dependent','reverse','next','unknown','unavailable','studio-main','pause','idle'] as const)('handles catch-up on the live queue with %s work',async scenario=>{
+    const c=start(1);
+    try {
+      await c.submit(1);
+      await c.submit(2);
+      const [a,b]=c.peer.runs();
+      const tick=async()=>{ c.advance(60_000); await c.svc.tick(); await c.runTimers(); };
+      const result=record({pr:a.pr,headSha:a.headSha,baseSha:a.baseSha,mergeTree:sha('5'),
+        lanes:(['unit','integration','e2e'] as const).map(name=>({
+          name,gating:true,files:1,tests:1,passed:1,failed:0,skipped:0,todo:0,seconds:1,
+        })),attempt:{id:a.attemptId,coordinatorMachineId:'coord',leaseEpoch:7}});
+      c.jobs.delete('peer1');
+      c.peer.setResult(id=>{
+        if(id!==a.attemptId) return {state:'running',slotId:b.slotId};
+        const body={slotId:a.slotId,record:result,requestDigest:requestDigest(a)};
+        return {state:'done',...body,sig:signPeerResult(peerSigner(),body)};
+      });
+      await tick();
+      expect(c.svc.getRecord(a.pr,a.headSha,'main')?.outcome).toBe('success');
+      const landed=sha('8');
+      c.seams.baseHead=async()=>landed;
+      c.seams.isPrOpen=async pr=>pr!==a.pr;
+      c.seams.mergedPr=async (pr,base,head)=>pr===a.pr && base===landed && head===a.headSha;
+      c.seams.commitInfo=async ()=>({subject:'first landing',parents:[a.baseSha],tree:sha('5'),files:[]});
+      c.views[3].baseRefOid=landed;
+      c.views[4]=view({headRefOid:sha('f'),baseRefOid:landed});
+      if (scenario==='studio-main') c.setForeignHolders([]);
+      c.svc.noteMainHead(landed,scenario==='studio-main');
+      const read=()=>JSON.parse(fs.readFileSync(c.file('outcome-1'),'utf8'));
+      if (scenario==='studio-main') {
+        await c.runTimers();
+        expect(c.svc.snapshot().inFlight?.kind).toBe('main');
+      }
+      if (scenario!=='idle') {
+        c.seams.isAncestor=async(parent,child)=>{
+          if (scenario==='unavailable') return null;
+          if (scenario==='reverse') return parent===c.views[3].headRefOid && child===b.headSha;
+          return (scenario==='dependent' || scenario==='next')
+            && parent===b.headSha && child===c.views[3].headRefOid;
+        };
+        c.seams.proveIndependent=async(parent,child)=>{
+          if (scenario==='pause') fs.writeFileSync(c.file('permission'),JSON.stringify({
+            ...pairPermission,orderedPeerId:'peer2',predecessors:1,generation:2,repairs:[3],
+          }));
+          if (child===c.views[4].headRefOid) return true;
+          return (scenario==='eligible' || scenario==='studio-main' || scenario==='pause')
+            && parent===b.headSha && child===c.views[3].headRefOid;
+        };
+        await c.submit(3);
+        if (scenario==='next' || scenario==='unknown' || scenario==='unavailable') {
+          c.advance(1);
+          await c.submit(4);
+        }
+      }
+      await tick();
+      await tick();
+      if (scenario==='idle' || scenario==='dependent' || scenario==='reverse') {
+        expect(read().idleMs).toBe(60_000);
+      } else if (scenario==='unknown' || scenario==='unavailable') {
+        expect(read().idleMs).toBeUndefined();
+      }
+      const ordinary=scenario==='next'?4:scenario==='eligible'||scenario==='studio-main'?3:null;
+      expect(c.peer.runs().map(q=>q.pr)).toEqual(ordinary?[1,2,ordinary]:[1,2]);
+      if (scenario==='studio-main') expect(c.svc.snapshot().inFlight?.kind).toBe('main');
+      if (ordinary) {
+        expect(c.jobs.get('peer1')).toMatchObject({pr:ordinary,baseSha:landed});
+        expect(c.jobs.get('peer1')?.stackPin).toBeUndefined();
+        expect(read().fast).toBeUndefined();
+      }
+      expect(c.jobs.get('peer2')?.attemptId).toBe(b.attemptId);
+      expect(c.svc.getRecord(2,b.headSha,'main')).toBeNull();
+      expect(c.svc.peersInfo().pairCredit?.spent).toBe(1);
+    } finally { c.svc.shutdown(); }
+  });
+
+  it('restores a committed fallback after interruption before the helper intent was retired',async()=>{
+    const c=start(1);
+    try {
+      await c.submit(1);
+      await c.submit(2);
+      const [a,b]=c.peer.runs();
+      c.svc.shutdown();
+      const file=c.file('outcome-1');
+      fs.writeFileSync(file,JSON.stringify({...JSON.parse(fs.readFileSync(file,'utf8')),disposition:'fallback'}));
+      const restored=start(1,c.stateDir);
+      try {
+        restored.peer.setResult(()=>({state:'unknown'}));
+        await restored.svc.boot();
+        restored.svc.noteMainHead(sha('b'),false);
+        restored.advance(120_000);
+        await restored.svc.tick();
+        await restored.runTimers();
+        expect(JSON.parse(fs.readFileSync(restored.svc.stackIntentsPath,'utf8')).intents)
+          .toContainEqual(expect.objectContaining({parentAttemptId:a.attemptId,retirementReason:'parent-attempt-mismatch'}));
+        expect(restored.svc.peersInfo().pairCredit?.disposition).toBe('fallback');
+        expect(restored.svc.peersInfo().reserved).toHaveLength(2);
+        expect(restored.svc.getRecord(2,b.headSha,'main')).toBeNull();
+        expect(restored.peer.runs()).toHaveLength(0);
+      } finally { restored.svc.shutdown(); }
+    } finally { c.svc.shutdown(); }
+  });
+
+  it('does not replay a refused helper after restart with only vacant slots',async()=>{
+    const c=start(1);
+    try {
+      await c.submit(1);
+      c.switches.refuse=true;
+      await c.submit(2);
+      expect(c.peer.runs()).toHaveLength(2);
+      c.svc.shutdown();
+      const restored=start(1,c.stateDir);
+      try {
+        restored.peer.setResult(()=>({state:'unknown'}));
+        await restored.svc.boot();
+        restored.svc.noteMainHead(sha('b'),false);
+        restored.advance(120000);
+        await restored.svc.tick();
+        await restored.runTimers();
+        expect(restored.peer.runs()).toHaveLength(0);
+        expect(restored.svc.peersInfo().reserved).toHaveLength(2);
+        expect(restored.svc.peersInfo().pairCredit).toMatchObject({mode:'ordered',spent:1});
+      } finally { restored.svc.shutdown(); }
+    } finally { c.svc.shutdown(); }
+  });
+});
+
+import { signLocalExit, signLocalReceipt, verifyLocalExit, verifyLocalReceipt } from '../../../src/localVerify/orderedLocal.js';
+
+describe('Studio supervisor ownership and separate receipt and exit evidence',()=>{
+  function spend() {
+    const stateDir=fs.mkdtempSync(path.join(os.tmpdir(),'local-credit-'));
+    dirs.push(stateDir);
+    const root=path.join(stateDir,'state','local-verify');
+    const dir=path.join(root,'ordered-credit');
+    fs.mkdirSync(dir,{recursive:true,mode:0o700});
+    const p={...pairPermission,predecessors:3 as const,orderedPeerId:'coord'};
+    const permission=path.join(dir,'permission.json');
+    fs.writeFileSync(permission,JSON.stringify(p));
+    const a=marker({endpointDigest:'a'.repeat(64),requestDigest:'b'.repeat(64)});
+    const cars=[1,2,3,4].map((pr,i)=>({pr,headSha:sha('acde'[i])}));
+    const plan={mainSha:sha('b'),leaseHolder:'coord',leaseEpoch:7,policyHash:POLICY,verifierVersion:'1.0.0',
+      cars,prefix:cars.map((c,i)=>({...c,baseSha:i?sha(String(i)):sha('b'),
+        tree:sha(String(i+5)),commit:sha(String(i+1))}))};
+    const child={...marker({machineId:'coord',attemptId:'d'.repeat(32),state:'sending',requestDigest:'c'.repeat(64),
+      dispatched:{pr:4,headSha:sha('e'),baseSha:sha('a'),baseRefName:'main',policyHash:POLICY,verifierVersion:'1.0.0',
+        stackPin:{basePr:1,headSha:sha('e'),baseHeadSha:sha('a'),observedMainSha:sha('b'),train:plan}}}),kind:'local' as const};
+    let t=a.sentAt+500;
+    const open=()=>new PairCredit(root,()=>{},()=>t,{localHelper:true,machineId:'peer1',maxOpenings:1,maxElapsedMs:3900000});
+    const store=open();
+    const r=store.reserve(p,plan,a,child)!;
+    expect(r).toBeTruthy();
+    const answer=record({pr:4,headSha:sha('e'),baseSha:sha('a'),machineId:'coord',mergeTree:sha('8'),
+      attempt:{id:child.attemptId,leaseEpoch:7,coordinatorMachineId:'coord'},
+      lanes:(['unit','integration','e2e'] as const).map(name=>({
+        name,gating:true,files:1,tests:1,passed:1,failed:0,skipped:0,todo:0,seconds:1,
+      }))});
+    return {stateDir,store,open,p,r,answer,permission,time:(delta:number)=>t=a.sentAt+delta};
+  }
+
+  it.each(['receipt-interrupted','revoked','no-exit-at-deadline'] as const)(
+    'fences the occupied local helper on %s even after the process list empties',async why=>{
+      const {store,r,p,answer,open,time,permission,stateDir}=spend();
+      expect(r.parent.slotId).toBeUndefined();
+      expect(store.arm(r,p)).toBe(true);
+      time(1200001);
+      if (why==='receipt-interrupted') {
+        expect(store.localResult(r,signLocalReceipt(peerSigner('coord'),r,answer),answer)).toBe(true);
+      } else {
+        if (why==='revoked') fs.writeFileSync(permission,JSON.stringify({...p,enabled:false}));
+        else time(3900000);
+        expect(store.continuing(r)).toBeNull();
+        expect(store.finish(r,'fallback',why)).toBe(true);
+      }
+      const restored=open();
+      expect(restored.unreadable).toBe(false);
+      expect(restored.uncertain(4)).toBe(true);
+      expect(restored.outcome(restored.latest!).localExit).toBeUndefined();
+      expect(restored.claimLocal(restored.latest!)).toBe(false);
+      const c=harness({stateDir,localOrdered:true});
+      try {
+        c.advance(3900001);
+        expect(c.seams.orderedSlotVacant?.()).toBe(true);
+        expect(c.seams.foreignSuiteHolders()).toEqual([]);
+        expect(c.seams.isGroupAlive(77)).toBe(false);
+        expect(await c.svc.reapOrphan()).toBe('incomplete');
+        expect(c.svc.snapshot().blocked).toBe(true);
+        expect(c.svc.peerStatus().slotBusy).toBe(true);
+        expect(c.spawned).toHaveLength(0);
+        expect(c.killed).toHaveLength(0);
+      } finally { c.svc.shutdown(); }
+    });
+
+  it('links a late failed helper to exactly one fresh unnumbered solo and never credits the late result',()=>{
+    const {store,r,p,answer,open,time}=spend();
+    expect(store.arm(r,p)).toBe(true);
+    time(3900000);
+    expect(store.continuing(r)).toBeNull();
+    expect(store.finish(r,'fallback','deadline')).toBe(true);
+    expect(store.uncertain(4)).toBe(true);
+    const now=time(3900001);
+    const signer=peerSigner('coord');
+    const failed={...answer,outcome:'failure' as const,finishedAt:new Date(now).toISOString(),
+      failedFiles:['tests/unit/example.test.ts'],
+      lanes:answer.lanes.map(l=>l.name==='unit'?{...l,passed:0,failed:1}:l)};
+    expect(store.localResult(r,signLocalReceipt(signer,r,failed),failed)).toBe(true);
+    expect(store.uncertain(4)).toBe(true);
+    const exit=signLocalExit(signer,r,77,now,0,null,failed);
+    expect(store.localTerminal(r,exit,failed)).toBe(true);
+    expect(store.localTerminal(r,exit,failed)).toBe(false);
+    expect(store.uncertain(4)).toBe(false);
+    expect(store.finish(r,'credited','late')).toBe(false);
+    const restored=open(), row=restored.latest!;
+    expect(restored.unreadable).toBe(false);
+    expect(restored.outcome(row).disposition).toBe('fallback');
+    const m=marker({attemptId:'e'.repeat(32),sentAt:time(3900002),requestDigest:'e'.repeat(64),
+      endpointDigest:r.parent.endpointDigest,dispatched:{...marker().dispatched,pr:4,headSha:sha('e'),baseSha:sha('9')}});
+    expect(restored.armRepeat(row,m)).toBe(true);
+    expect(restored.armRepeat(row,m)).toBe(false);
+    const solo=record({pr:4,headSha:sha('e'),baseSha:sha('9'),mergeTree:failed.mergeTree,lanes:answer.lanes,
+      startedAt:new Date(m.sentAt).toISOString(),finishedAt:new Date(time(5100002)).toISOString(),
+      attempt:{id:m.attemptId,leaseEpoch:7,coordinatorMachineId:'coord'}});
+    expect(restored.completeRepeat(row,solo)).toBe(true);
+    expect(restored.completeRepeat(row,solo)).toBe(false);
+    const done=open();
+    expect(done.outcome(done.latest!)).toMatchObject({disposition:'ordinary-complete',repeatAttempts:[m.attemptId],
+      repeat:{category:'clean-repeat',speculative:{attemptId:r.child.attemptId},solo:{attemptId:m.attemptId}}});
+    expect(done.completeRepeat(done.latest!,{...solo,attempt:{...solo.attempt!,id:'f'.repeat(32)}})).toBe(false);
+    expect(done.outcome(done.latest!).repeatAttempts).toEqual([m.attemptId]);
+  });
+
+  it('cannot arm a restored reservation even with its original permission',()=>{
+    const {open,p}=spend();
+    const restored=open();
+    expect(restored.status()).toMatchObject({spent:1,disposition:'fallback'});
+    expect(restored.arm(restored.latest!,p)).toBe(false);
+    expect(restored.permit(pairPermission)).toBeNull();
+  });
+
+  it.each(['revoke','deadline','rollback'] as const)('keeps ownership on %s until actual exit',why=>{
+    const {store,r,p,open,permission,time}=spend();
+    expect(store.arm(r,p)).toBe(true);
+    time(1000);
+    expect(store.observeClock(r)).toBe(true);
+    if (why==='revoke') fs.writeFileSync(permission,JSON.stringify({...p,enabled:false}));
+    else time(why==='deadline'?3900000:999);
+    const restored=open();
+    expect(restored.continuing(restored.latest!)).toBeNull();
+    expect(restored.uncertain(4)).toBe(true);
+    expect(restored.permit(pairPermission)).toBeNull();
+  });
+
+  it('requires matching supervisor evidence after the receipt is durable across restart',()=>{
+    const {store,r,p,answer,open,time}=spend();
+    expect(store.arm(r,p)).toBe(true);
+    const now=time(1200001), signer=peerSigner('coord'),lookup=pinnedPeerKeys();
+    const receipt=signLocalReceipt(signer,r,answer);
+    expect(verifyLocalReceipt(lookup,r,receipt,now,answer)).toBe(true);
+    expect(verifyLocalReceipt(lookup,r,receipt,now,{...answer,policyHash:'a'.repeat(64)})).toBe(false);
+    expect(store.localResult(r,receipt,answer)).toBe(true);
+    const restored=open();
+    expect(restored.unreadable).toBe(false);
+    expect(restored.uncertain(4)).toBe(true);
+    const exit=signLocalExit(signer,r,77,now,0,null,answer);
+    expect(verifyLocalExit(lookup,r,{...exit,pgid:99},now,answer)).toBe(false);
+    expect(verifyLocalExit(lookup,r,exit,now,answer)).toBe(true);
+    expect(restored.localTerminal(restored.latest!,{...exit,attemptId:ATT},answer)).toBe(false);
+    expect(restored.uncertain(4)).toBe(true);
+    expect(restored.localTerminal(restored.latest!,exit,answer)).toBe(true);
+    expect(open().uncertain(4)).toBe(false);
+    expect(restored.localTerminal(restored.latest!,exit,answer)).toBe(false);
+  });
 });

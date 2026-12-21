@@ -28,6 +28,8 @@ import { getHostTestRunnerSemaphore } from '../core/hostTestRunnerSemaphore.js';
 import { sampleHostNow } from './runLoadSample.js';
 import { slotCapacity } from './peerSlots.js';
 import { parsePeerSlots, parsePeerBorrowedExtras, parsePeerMainRun, parsePeerProgress, type PeerClient, type PeerResult, type PeerRunAnswer, type PeerStatus } from './peer.js';
+import { computePolicyHash } from './policy.js';
+import { installedOrderedTrial } from './orderedActivation.js';
 import { computeVerifierVersion } from './verifierVersion.js';
 import type { RestartHold } from '../core/UpdateGate.js';
 import { buildDefaultServiceSeams, scrubbedEnv } from './serviceSeams.js';
@@ -307,6 +309,9 @@ export function buildLocalVerifyService(opts: LocalVerifyWiringOpts): LocalVerif
   });
   const minimum = opts.config.localStartMinFreeKiB;
   const readFree = opts.localFreeKiB;
+  const verifierVersion = computeVerifierVersion(path.dirname(mainEntry), undefined, { protectedList: PROTECTED_PATH_PREFIXES });
+  const orderedTrial = peerOnly ? undefined :
+    installedOrderedTrial(opts.stateDir, opts.machineId, verifierVersion, computePolicyHash());
   const service = new LocalVerifyService(
     {
       repo: opts.repo,
@@ -317,7 +322,7 @@ export function buildLocalVerifyService(opts: LocalVerifyWiringOpts): LocalVerif
       ...(opts.liveOperatorGhLogin ? { liveOperatorGhLogin: opts.liveOperatorGhLogin } : {}),
       // A content hash of the installed verifier code, not the package version: a release
       // that leaves the verifier untouched keeps every green record.
-      verifierVersion: computeVerifierVersion(path.dirname(mainEntry), undefined, { protectedList: PROTECTED_PATH_PREFIXES }),
+      verifierVersion,
       nodePath: process.execPath,
       mainEntry,
       remoteUrl: `https://github.com/${opts.repo}.git`,
@@ -330,6 +335,7 @@ export function buildLocalVerifyService(opts: LocalVerifyWiringOpts): LocalVerif
     },
     {
       ...seams,
+      ...(orderedTrial ? { orderedTrial } : {}),
       ...(!peerOnly && readFree ? { localStartDisk: {
         minimumKiB: typeof minimum === 'number' && Number.isSafeInteger(minimum) && minimum > 0 ? minimum : LOCAL_START_MIN_FREE_KIB,
         availableKiB: () => readFree(opts.agentHome),
@@ -411,6 +417,9 @@ export function buildLocalVerifyService(opts: LocalVerifyWiringOpts): LocalVerif
       installedVerifierVersion: () => computeVerifierVersion(path.dirname(mainEntry), undefined, { protectedList: PROTECTED_PATH_PREFIXES }),
     },
   );
+  // The server attaches transport after boot. The local supervisor must
+  // authenticate already persisted evidence before orphan reconciliation.
+  if (orderedTrial?.localHelper) service.setPeerWiring({ keyLookupFactory: () => identityKeyLookup(opts.stateDir) });
   return { service, reason: null };
 }
 
@@ -784,7 +793,14 @@ export function makePeerClient(authToken: string, agentId: string, fetchImpl: ty
       const trial = parseSmallPeerTrialPolicy(b.smallPeerTrial);
       const slots = parsePeerSlots(b.slots);
       if (b.slots !== undefined && !slots) return null;
-      return { ...(slots ? { slots } : {}), ...(trial ? { smallPeerTrial: trial } : {}), inFlight: b.inFlight ?? null, verifierVersion: b.verifierVersion, policyHash: b.policyHash, slotBusy: b.slotBusy,
+      // A running single-slot worker reports busy with or without a drain.
+      // Do not infer permission to start the helper from that bit alone.
+      const drain=b.draining;
+      if (drain!==undefined && (!drain || typeof drain.reason!=='string' || typeof drain.setBy!=='string'
+        || (drain.setAt!==null && typeof drain.setAt!=='string') || (drain.until!==null && typeof drain.until!=='string'))) return null;
+      return { ...(drain ? {draining:{until:drain.until,setAt:drain.setAt,setBy:drain.setBy,reason:drain.reason,
+        ...(drain.untilUnreadable===true ? {untilUnreadable:true as const} : {}), ...(drain.stale===true ? {stale:true as const} : {})}} : {}),
+        ...(slots ? { slots } : {}), ...(b.suiteVacant === true ? {suiteVacant:true as const} : {}), ...(trial ? { smallPeerTrial: trial } : {}), inFlight: b.inFlight ?? null, verifierVersion: b.verifierVersion, policyHash: b.policyHash, slotBusy: b.slotBusy,
         ...(typeof hint === 'string' && /^[0-9a-f]{64}$/.test(hint) ? { signerKeyHash: hint } : {}),
         // Borrowed helpers: the peer's helper events, helpers and baseline wish, each strictly shaped or left out.
         ...parsePeerBorrowedExtras(r.body as Record<string, unknown>) };

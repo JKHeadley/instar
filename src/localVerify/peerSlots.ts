@@ -1,4 +1,6 @@
-import type { PeerStatus, PeerTarget, RemoteMarker } from './peer.js';
+import { isDeepStrictEqual } from 'node:util';
+import { dispatchedAtEpoch, parsePeerSlots, type PeerResult, type PeerStatus, type PeerTarget, type RemoteMarker } from './peer.js';
+import { ATTEMPT_ID_RE } from './record.js';
 import { LOAD_REPORT_MAX_AGE_MS, LOAD_THRESHOLDS, memoryPressureReason, type MachineLoadReport } from '../core/machineLoadReport.js';
 
 export type PeerSlotChoice = 0 | 1 | 'legacy' | null;
@@ -62,4 +64,41 @@ export function peerAttemptExited(status: PeerStatus, m: Pick<RemoteMarker, 'slo
   const own = status.slots.find(s => s.slotId === m.slotId);
   const other = status.slots.find(s => s.slotId === (m.slotId === 0 ? 1 : 0));
   return !!own && !!other && own.vacant === true && own.inFlight === null && other.inFlight?.attemptId !== m.attemptId;
+}
+
+/**
+ * R5 §6. A lost reply or a cancellation acknowledgement cannot prove a delayed
+ * request will stay cancelled. The coordinator authenticates this exact result
+ * and then reads a fresh status from the same pinned endpoint. This signal
+ * establishes exit only. It never grants credit or changes the worker state.
+ */
+export function pairTerminalExited(status: PeerStatus | null, marker: RemoteMarker,
+  result: PeerResult | null, authenticated: boolean, single = false): boolean {
+  const { slotId, attemptId, machineId, requestDigest, dispatched } = marker;
+  if (authenticated !== true || result?.state !== 'done' || !status || !dispatched
+    || (single ? slotId !== undefined : slotId !== 0 && slotId !== 1) || result.slotId !== slotId
+    || typeof attemptId !== 'string' || !ATTEMPT_ID_RE.test(attemptId)
+    || typeof requestDigest !== 'string' || !/^[0-9a-f]{64}$/.test(requestDigest)) return false;
+
+  // The HTTP client preserves the exact signed payload in raw. Check it even
+  // after hydration, when its record and the projected record are distinct objects.
+  const wire = result.raw ?? result;
+  const r = result.record;
+  if (wire.slotId !== slotId || wire.requestDigest !== requestDigest
+    || (result.requestDigest !== undefined && result.requestDigest !== requestDigest)
+    || !isDeepStrictEqual(wire.record, r) || r?.attempt?.id !== attemptId
+    || (r.outcome !== 'success' && r.outcome !== 'failure' && r.outcome !== 'error')
+    || !dispatchedAtEpoch(marker, r.attempt.leaseEpoch) || r.machineId !== machineId
+    || r.pr !== dispatched.pr || r.headSha !== dispatched.headSha || r.baseSha !== dispatched.baseSha
+    || r.baseRefName !== dispatched.baseRefName || r.verifierVersion !== dispatched.verifierVersion
+    || r.policyHash !== dispatched.policyHash || status.verifierVersion !== r.verifierVersion
+    || status.policyHash !== r.policyHash) return false;
+
+  if (single) return status.enabled !== false && !status.smallPeerTrial && status.slots === undefined
+    && status.suiteVacant === true && status.inFlight === null && status.slotBusy === false;
+  const slots = parsePeerSlots(status.slots);
+  if (!slots || status.enabled === false || status.smallPeerTrial || typeof status.slotBusy !== 'boolean') return false;
+  const active = slots.find(s => s.inFlight !== null)?.inFlight ?? null;
+  if ((active && !status.slotBusy) || !isDeepStrictEqual(active, status.inFlight)) return false;
+  return peerAttemptExited({ ...status, slots }, marker);
 }

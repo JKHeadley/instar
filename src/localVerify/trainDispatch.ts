@@ -38,3 +38,29 @@ export function validPair(v: unknown, basePr: number, baseHead: string, pr: numb
       && s.baseSha === (i ? p.prefix[0].commit : main) && isValidSha(s.tree) && isValidSha(s.commit);
   });
 }
+
+/** The original stack pin names the first predecessor. All intermediate
+ * heads and synthetic bases are also bound by the signed plan. */
+export function validOrdered(v: unknown, basePr: number, baseHead: string, pr: number, head: string, main: string): v is TrainPlan {
+  const p = v as TrainPlan | null;
+  if (!p || !Array.isArray(p.cars) || !Array.isArray(p.prefix) ||
+      p.cars.length !== p.prefix.length || p.cars.length < 2 || p.cars.length > 4) return false;
+  if (p.cars.length === 2) return validPair(p, basePr, baseHead, pr, head, main);
+  const second = p.cars[1], last = p.cars.at(-1);
+  if (!second || !last || last.pr !== pr || last.headSha !== head ||
+      !validPair({ ...p, cars: p.cars.slice(0, 2), prefix: p.prefix.slice(0, 2) },
+        basePr, baseHead, second.pr, second.headSha, main)) return false;
+  const ids = new Set<number>();
+  const objects = new Set([main, '0'.repeat(40)]);
+  for (let i = 0; i < p.cars.length; i++) {
+    const car = p.cars[i], step = p.prefix[i];
+    if (!car || !step || !isValidPr(car.pr) || ids.has(car.pr) || !isValidSha(car.headSha) ||
+        objects.has(car.headSha) || step.pr !== car.pr || step.headSha !== car.headSha ||
+        step.baseSha !== (i ? p.prefix[i - 1].commit : main) || !isValidSha(step.tree) ||
+        !isValidSha(step.commit) || objects.has(step.commit) || step.commit === car.headSha) return false;
+    ids.add(car.pr);
+    objects.add(car.headSha);
+    objects.add(step.commit);
+  }
+  return true;
+}

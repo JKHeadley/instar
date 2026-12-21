@@ -18,7 +18,7 @@ import { computePolicyHash, LOCAL_VERIFY_DEADLINES } from '../../../src/localVer
 import type { LocalVerifyRecord } from '../../../src/localVerify/record.js';
 import { verifyPaths } from '../../../src/localVerify/orchestrator.js';
 import {
-  PEER_LIMITS, cleanMarkerExtras, importRefusal, judgePeerAttempt, laneOfKey, markerCurrent, markerEpochDecision, parsePeerProgress, stallWindowMs,
+  PEER_LIMITS, cleanMarkerExtras, dispatchedAtEpoch, importRefusal, judgePeerAttempt, laneOfKey, markerCurrent, markerEpochDecision, parsePeerProgress, stallWindowMs,
   type PeerClient, type PeerProgress, type PeerResult, type PeerRunRequest, type PeerStatus, type RemoteMarker,
 } from '../../../src/localVerify/peer.js';
 import { emptyPeerTrust, holdingDecision, keptHolding, resetHoldingState } from '../../../src/localVerify/peerTrust.js';
@@ -284,6 +284,14 @@ describe('C.2/C.3: markerCurrent and the adoption decision (pure)', () => {
     holding: { holder: 'coord', epoch: 8, since: 7 } as { holder: string | null; epoch: number | null; since?: number | null } | null,
     entry: { pr: 1, headSha: sha('a'), baseSha: sha('b'), baseRefName: 'main' } as { kind?: 'main'; pr: number; headSha: string; baseSha: string; baseRefName: string } | null,
   };
+  it('keeps original dispatch evidence distinct from adopted ownership', () => {
+    const adopted = marker({ leaseEpoch: 7, adoptedEpoch: 8 });
+    expect(dispatchedAtEpoch(adopted, 7)).toBe(true);
+    expect(dispatchedAtEpoch(adopted, 8)).toBe(false);
+    expect(markerCurrent(adopted, { epoch: 7 }, true)).toBe(false);
+    expect(markerCurrent(adopted, { epoch: 8 }, true)).toBe(true);
+    expect(markerCurrent(adopted, { epoch: 9 }, true)).toBe(false);
+  });
   it('markerCurrent compares the adopted epoch only with the setting on', () => {
     expect(markerCurrent(marker(), { epoch: 7 }, true)).toBe(true);
     expect(markerCurrent(marker({ adoptedEpoch: 8 }), { epoch: 8 }, true)).toBe(true);
@@ -388,9 +396,12 @@ describe('C.2 guard: no raw RemoteMarker epoch read outside the allowed places',
     const allowed = new Set(['markerCurrent', 'markerEpochDecision', 'importRefusal', 'dispatchOnce', 'isRemoteMarker', 'cleanMarkerExtras', 'peersInfo']);
     const dir = path.join(__dirname, '..', '..', '..', 'src', 'localVerify');
     const files = fs.readdirSync(dir).filter((f) => f.endsWith('.ts') && fs.readFileSync(path.join(dir, f), 'utf-8').includes('RemoteMarker'));
-    expect(files.sort()).toEqual(['LocalVerifyService.ts', 'peer.ts', 'peerSlots.ts']);
+    // Dispatch and rolling read capacity and queue metadata. Pair credit
+    // binds original evidence. None receives a raw epoch exception.
+    expect(files.sort()).toEqual(['LocalVerifyService.ts', 'orderedDispatch.ts', 'orderedRolling.ts', 'pairCredit.ts', 'peer.ts', 'peerSlots.ts']);
     const offenders = files.flatMap((f) => rawMarkerEpochReads(f, fs.readFileSync(path.join(dir, f), 'utf-8'), allowed));
     expect(offenders).toEqual([]);
+    expect(rawMarkerEpochReads('x.ts', 'function bad(saved: RemoteMarker) { return saved.leaseEpoch === saved.adoptedEpoch; }', allowed)).toHaveLength(2);
     // The scan itself catches a raw comparison (negative control).
     expect(rawMarkerEpochReads('x.ts', 'function bad(m: RemoteMarker, e: { remote?: RemoteMarker }) { return m.leaseEpoch === 1 || e.remote!.adoptedEpoch === 2; }', allowed)).toHaveLength(2);
     expect(rawMarkerEpochReads('x.ts', 'function markerCurrent(m: RemoteMarker) { m.adoptedEpoch = 3; return m.leaseEpoch; }', allowed)).toEqual([]);
@@ -398,7 +409,7 @@ describe('C.2 guard: no raw RemoteMarker epoch read outside the allowed places',
 });
 
 function rawMarkerEpochReads(f: string, text: string, allowed: Set<string>): string[] {
-    const markerish = /^(m|marker|out|remote|[A-Za-z_]+\.remote!?|[A-Za-z_]+\?\.remote!?)$/;
+    const markerish = /^(m|marker|saved|out|remote|[A-Za-z_]+\.remote!?|[A-Za-z_]+\?\.remote!?)$/;
     const offenders: string[] = [];
     {
       const src = ts.createSourceFile(f, text, ts.ScriptTarget.Latest, true);

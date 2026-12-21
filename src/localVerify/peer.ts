@@ -79,7 +79,7 @@ export function offeredFlakyOnMain(marker: { offeredFlakyOnMain?: unknown }): Ma
   return out;
 }
 
-import { validPair } from './trainDispatch.js';
+import { validOrdered } from './trainDispatch.js';
 import type { TrainPlan } from './trainPrefix.js';
 
 export interface StackPin {
@@ -305,6 +305,8 @@ export function parsePeerSlots(value: unknown): PeerSlotStatus[] | undefined {
 
 /** What the coordinator knows about one peer from `GET /local-verify/peer-status`. */
 export interface PeerStatus {
+  /** Positive host semaphore observation for an unnumbered full worker. */
+  suiteVacant?: true;
   slots?: PeerSlotStatus[];
   /**
    * test-machine-version-self-heal "Peer-status while disabled": false when the peer's verifier role is
@@ -475,7 +477,7 @@ function validStackPin(value: unknown, inputs: {
     && SHA_LIKE(pin.headSha) && pin.headSha === inputs.headSha
     && SHA_LIKE(pin.baseHeadSha) && pin.baseHeadSha === inputs.baseSha && SHA_LIKE(pin.observedMainSha)
     && (pin.train === undefined || (isValidPr(inputs.pr)
-      && validPair(pin.train, pin.basePr, pin.baseHeadSha, inputs.pr, pin.headSha, pin.observedMainSha)));
+      && validOrdered(pin.train, pin.basePr, pin.baseHeadSha, inputs.pr, pin.headSha, pin.observedMainSha)));
 }
 
 /** Parse and validate a peer-run body. Exactly the fields of PeerRunRequest; nothing else. */
@@ -530,6 +532,12 @@ export function parsePeerRunRequest(body: unknown): PeerRunRequest | null {
  */
 export function markerCurrent(m: RemoteMarker, lease: { epoch: number | null }, adoptionOn: boolean): boolean {
   return (adoptionOn && m.adoptedEpoch !== undefined ? m.adoptedEpoch : m.leaseEpoch) === lease.epoch;
+}
+
+/** Identity of the original request only. Adoption cannot rewrite signed
+ * evidence. Callers must check live ownership separately before credit. */
+export function dispatchedAtEpoch(marker: RemoteMarker, epoch: number | null): boolean {
+  return markerCurrent(marker, { epoch }, false);
 }
 
 export type LeaseChangedReason = 'lease-changed:holding-broken' | 'lease-changed:entry-moved' | 'lease-changed:verifier' | 'lease-changed:main' | 'lease-changed:disabled';

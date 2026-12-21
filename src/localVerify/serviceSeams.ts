@@ -342,6 +342,10 @@ export function buildDefaultServiceSeams(opts: DefaultServiceSeamOpts): Omit<Loc
         return null; // @silent-fallback-ok: unreadable identity keeps the record (orphan-reap-incomplete)
       }
     },
+    orderedSlotVacant(): boolean {
+      try { return getHostTestRunnerSemaphore().confirmedSuiteVacant(); }
+      catch { return false; } // @silent-fallback-ok: no proof keeps the slot fenced.
+    },
     foreignSuiteHolders(): Array<{ pid: number }> {
       try {
         return getHostTestRunnerSemaphore().status({ includeRecentEvents: false }).liveHolders.map((h) => ({ pid: h.pid }));
