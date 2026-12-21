@@ -171,10 +171,20 @@ export function createPlacementExclusionGate(
     onState?: (state: PlacementGateState) => void;
     accounts?: () => ReadonlyArray<{ id: string; provider?: string | null; email?: string | null }>;
   } = {},
-): PlacementExcludedFn & { current: () => PlacementGateState } {
+): PlacementExcludedFn & {
+  current: () => PlacementGateState;
+  excludesLogin: (provider: string, email: string) => boolean;
+} {
   let lastKey = '';
+  let warned = new Set<string>();
   let lastGood: unknown = undefined;
-  const current = (): PlacementGateState => {
+  // One login = provider + email (the identity key manual balance uses); the same email on
+  // another provider is a different subscription and is not a twin.
+  const loginKey = (a: { provider?: string | null; email?: string | null }) => {
+    const e = typeof a.email === 'string' ? a.email.trim().toLowerCase() : '';
+    return e ? `${a.provider ?? ''}\u0000${e}` : '';
+  };
+  const current = (checkLogin?: (keys: Set<string>, missing: string[]) => void): PlacementGateState => {
     if (!stateDir) return { ...empty('absent'), usingLastGood: false };
     const nowMs = opts.now ? opts.now() : Date.now();
     const r = readPlacementExclusionsRecord(stateDir);
@@ -197,15 +207,15 @@ export function createPlacementExclusionGate(
     if (read.excluded.size > 0 && opts.accounts) {
       try {
         const rows = opts.accounts();
-        // One login = provider + email (the identity key manual balance uses); the same email on
-        // another provider is a different subscription and is not a twin.
-        const loginKey = (a: { provider?: string | null; email?: string | null }) => {
-          const e = typeof a.email === 'string' ? a.email.trim().toLowerCase() : '';
-          return e ? `${a.provider ?? ''}\u0000${e}` : '';
-        };
         const keys = new Set(rows.filter((a) => read.excluded.has(a.id)).map(loginKey).filter((k) => k.length > 0));
+        // An email-only chooser cannot rule out an excluded id with no known login.
+        if (checkLogin) {
+          const mapped = new Set(rows.filter(a => a.provider && loginKey(a)).map(a => a.id));
+          checkLogin(keys, [...read.excluded].filter(id => !mapped.has(id)));
+        }
         for (const a of rows) if (keys.has(loginKey(a))) read.excluded.add(a.id);
       } catch {
+        // @silent-fallback-ok — hold automatic choices until the pool can identify logins.
         twinsUnknown = true; // the twins cannot be established: fail closed (no automatic choice this call)
       }
     }
@@ -217,16 +227,35 @@ export function createPlacementExclusionGate(
     }
     return state;
   };
-  const gate = ((accountId: string): boolean => {
+  const decide = (accountId: string, candidate?: { provider: string; email: string }): boolean => {
     try {
-      const s = current();
+      const login = candidate && loginKey(candidate);
+      let held = false;
+      let unmapped: string[] | undefined;
+      const s = current(login === undefined ? undefined : (keys, missing) => {
+        unmapped = missing;
+        held = !login || keys.has(login);
+      });
       if (s.state === 'unreadable' && !s.usingLastGood) return true;
+      if (candidate) {
+        // Without a pool snapshot no excluded id can be ruled out by email.
+        const missing = new Set(unmapped ?? s.excluded);
+        for (const id of missing) {
+          if (!warned.has(id)) {
+            console.warn(`[placement-exclusions] No known login for excluded account ${id}. Automatic email switches are on hold until this id maps to a login or its exclusion ends.`);
+          }
+        }
+        warned = missing;
+        if (missing.size) return true;
+      }
       if (s.twinsUnknown) return true;
-      return s.excluded.has(accountId);
+      return login === undefined ? s.excluded.has(accountId) : s.excluded.size > 0 && held;
     } catch {
       return true; // @silent-fallback-ok: fail closed, the account is not chosen
     }
-  }) as PlacementExcludedFn & { current: () => PlacementGateState };
-  gate.current = current;
-  return gate;
+  };
+  return Object.assign((id: string) => decide(id), {
+    current: () => current(),
+    excludesLogin: (provider: string, email: string) => decide('', { provider, email }),
+  });
 }

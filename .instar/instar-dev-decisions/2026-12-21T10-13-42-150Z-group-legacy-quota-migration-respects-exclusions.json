@@ -1,0 +1,141 @@
+{
+  "ts": "2026-12-21T10:13:42.150Z",
+  "slug": "group-legacy-quota-migration-respects-exclusions",
+  "headCommit": "5bb57989223ca6ace2d273f5fba8f97d8ca4dfe2",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 167,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/accountPlacementExclusions.ts",
+      "src/monitoring/AccountSwitcher.ts",
+      "src/monitoring/CredentialProvider.ts",
+      "src/monitoring/QuotaManager.ts",
+      "src/monitoring/SessionMigrator.ts"
+    ],
+    "addedLines": 119,
+    "deletedLines": 48
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "5e5970fcce854aae6174380720e19e3832efeaf1f422c1d45d51d61a96fa2ae2",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The change adds no action that Instar triggers itself. It only removes targets from, and can cancel, an existing migration that keeps its own thresholds and cooldown."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A bounded extension of the existing exclusion gate to one older path, about 165 source lines in 6 files. The classifier's risk floor is 1.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-21T10-13-16-835Z-group-legacy-quota-migration-respects-exclusions-c26bc163.json",
+      "hash": "e3e6f9b5f32969c0472eb6697311adfd6cc78a10",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-legacy-quota-migration-respects-exclusions.md",
+      "hash": "a05247879a5ed4f2f801113b2cdd99a883bc5dd8",
+      "stagedHash": "a05247879a5ed4f2f801113b2cdd99a883bc5dd8"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 178
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 105
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 57
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 89
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 112
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 15
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 54
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 54
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 383
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 36,
+        "deleted": 30,
+        "baseBlob": "0e2d26d6429f4d13311e5586d26d282609b1830e",
+        "stagedBlob": "7a1a3dca3b24bc57550ece8374af35dbd41a399f"
+      },
+      {
+        "path": "src/core/accountPlacementExclusions.ts",
+        "added": 43,
+        "deleted": 14,
+        "baseBlob": "308b41d40a35f504fe7fa0b7f7f211d1ae06a557",
+        "stagedBlob": "09bb0b9eb1c7fc79fefc556bd6d87ae08d266177"
+      },
+      {
+        "path": "src/monitoring/AccountSwitcher.ts",
+        "added": 25,
+        "deleted": 1,
+        "baseBlob": "a7940bbead8e940c4998060d41948663d499ee39",
+        "stagedBlob": "b76d58e37c2ae073c81d55bd3059cce6d91e0845"
+      },
+      {
+        "path": "src/monitoring/CredentialProvider.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "7986e7a3c20688f772dcf5d85ea2282fe25e1aaa",
+        "stagedBlob": "d114e3d04e65b899abc3666bb44022ec9ab2463c"
+      },
+      {
+        "path": "src/monitoring/QuotaManager.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "088b0f2897cea08cb0c1e593d179596bb44e2175",
+        "stagedBlob": "265a664a7f652f4b3be75ac422394454febef2cd"
+      },
+      {
+        "path": "src/monitoring/SessionMigrator.ts",
+        "added": 8,
+        "deleted": 1,
+        "baseBlob": "38c5787cf9db43a5acf6076f26c32785d3bf6050",
+        "stagedBlob": "b61f36f908137d521746251c1245f6b1ab8bbe7f"
+      }
+    ]
+  }
+}

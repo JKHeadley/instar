@@ -10222,7 +10222,41 @@ export async function startServer(options: StartOptions): Promise<void> {
     // gated only on quotaTracker. accountSwitcher is also consumed by
     // wireTelegramCallbacks in the polling block; constructing it here keeps it
     // in scope for both the polling and send-only paths.
+    // Quota polling can start before the pool. With a live exclusion, hold email-based
+    // moves until the gate can map ids. An absent or empty record needs no pool.
+    let placementAccounts: () => ReadonlyArray<{ id: string; provider: string; email: string }> =
+      () => { throw new Error('Subscription pool is starting'); };
+    // The operator's placement exclusion record (<stateDir>/state/account-placement-exclusions.json):
+    // ONE gate read by every server-side automatic account chooser (spawn placement, reactive +
+    // proactive swaps, the wall rescue, the default-slot repoint, manual balance, Antigravity
+    // placement, internal-call account picks, the credential rebalancer, the silence referee, the
+    // legacy quota migration, pool-aware throttle, the usage-limit room check). Absent = no exclusions. Unreadable = the last good
+    // read, or every account excluded when there never was one. A login twin (same email) of a
+    // listed account is excluded too.
+    const { createPlacementExclusionGate } = await import('../core/accountPlacementExclusions.js');
+    const placementExcluded = createPlacementExclusionGate(config.stateDir, {
+      accounts: () => placementAccounts(),
+      onState: (r) => {
+        const counts = `${r.malformed ? `; ${r.malformed} malformed ignored` : ''}${r.unsourced ? `; ${r.unsourced} without a source not honoured` : ''}${r.badExpiry ? `; ${r.badExpiry} with an unreadable expiry honoured as standing` : ''}`;
+        if (r.state === 'unreadable') {
+          const posture = r.usingLastGood ? `using the last good read (excluded: ${[...r.excluded].join(', ') || 'none'})` : 'no automatic choice of any pool account until it reads';
+          console.warn(`[placement-exclusions] record unreadable (${r.error ?? 'unknown'}): ${posture}`);
+          DegradationReporter.getInstance().report({
+            feature: 'AccountPlacementExclusions.read',
+            primary: 'Automatic account choice reads the operator\'s placement exclusion record',
+            fallback: r.usingLastGood ? 'The last good read of the record' : 'Every pool account treated as excluded',
+            reason: `The record could not be read: ${r.error ?? 'unknown'}`,
+            impact: r.usingLastGood
+              ? 'Exclusions from the last good read still apply; an edit made since is not seen until the file reads again.'
+              : 'No session is moved and new sessions start on the default login until the record reads again.',
+          });
+        } else {
+          console.log(`[placement-exclusions] ${r.state === 'absent' ? 'no record (nothing excluded)' : `excluded: ${[...r.excluded].join(', ') || 'none'}`}${counts}`);
+        }
+      },
+    });
     const accountSwitcher = new AccountSwitcher();
+    accountSwitcher.setPlacementExcluded(email => placementExcluded.excludesLogin('anthropic', email));
     if (quotaTracker) {
       const quotaNotifier = new QuotaNotifier(config.stateDir);
       const alertTopicId = state.get<number>('agent-attention-topic') ?? null;
@@ -18435,42 +18469,14 @@ export async function startServer(options: StartOptions): Promise<void> {
     try {
       subscriptionPoolMachineId = coordinator.managers.identityManager.loadIdentity().machineId;
     } catch {
-      // Dynamic authority reports machine-identity-unavailable; static v1
+      // @silent-fallback-ok — dynamic authority reports machine-identity-unavailable; static v1
       // compatibility remains installed and history reads can expose the typed state.
     }
     const subscriptionPool = new SubscriptionPool({
       stateDir: config.stateDir,
       machineId: subscriptionPoolMachineId,
     });
-    // The operator's placement exclusion record (<stateDir>/state/account-placement-exclusions.json):
-    // ONE gate read by every server-side automatic account chooser (spawn placement, reactive +
-    // proactive swaps, the wall rescue, the default-slot repoint, manual balance, Antigravity
-    // placement, internal-call account picks, the credential rebalancer, the silence referee, the
-    // pool-aware throttle, the usage-limit room check). Absent = no exclusions. Unreadable = the last good
-    // read, or every account excluded when there never was one. A login twin (same email) of a
-    // listed account is excluded too.
-    const { createPlacementExclusionGate } = await import('../core/accountPlacementExclusions.js');
-    const placementExcluded = createPlacementExclusionGate(config.stateDir, {
-      accounts: () => subscriptionPool.list(),
-      onState: (r) => {
-        const counts = `${r.malformed ? `; ${r.malformed} malformed ignored` : ''}${r.unsourced ? `; ${r.unsourced} without a source not honoured` : ''}${r.badExpiry ? `; ${r.badExpiry} with an unreadable expiry honoured as standing` : ''}`;
-        if (r.state === 'unreadable') {
-          const posture = r.usingLastGood ? `using the last good read (excluded: ${[...r.excluded].join(', ') || 'none'})` : 'no automatic choice of any pool account until it reads';
-          console.warn(`[placement-exclusions] record unreadable (${r.error ?? 'unknown'}): ${posture}`);
-          DegradationReporter.getInstance().report({
-            feature: 'AccountPlacementExclusions.read',
-            primary: 'Automatic account choice reads the operator\'s placement exclusion record',
-            fallback: r.usingLastGood ? 'The last good read of the record' : 'Every pool account treated as excluded',
-            reason: `The record could not be read: ${r.error ?? 'unknown'}`,
-            impact: r.usingLastGood
-              ? 'Exclusions from the last good read still apply; an edit made since is not seen until the file reads again.'
-              : 'No session is moved and new sessions start on the default login until the record reads again.',
-          });
-        } else {
-          console.log(`[placement-exclusions] ${r.state === 'absent' ? 'no record (nothing excluded)' : `excluded: ${[...r.excluded].join(', ') || 'none'}`}${counts}`);
-        }
-      },
-    });
+    placementAccounts = () => subscriptionPool.list();
     placementExcluded(''); // read once at boot, so the state is logged now rather than at the first choice
     let subscriptionLoginLedger: import('../core/SubscriptionLoginLedger.js').SubscriptionLoginLedger | null = null;
     if (subscriptionPoolMachineId && subscriptionPool.getContractCapability().version === 1) {

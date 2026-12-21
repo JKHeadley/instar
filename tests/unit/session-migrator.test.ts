@@ -6,6 +6,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { createPlacementExclusionGate, placementExclusionsPath } from '../../src/core/accountPlacementExclusions.js';
 import { SessionMigrator } from '../../src/monitoring/SessionMigrator.js';
 import type {
   SessionMigratorDeps,
@@ -235,6 +236,46 @@ describe('SessionMigrator', () => {
   });
 
   // ── Account Selection ──
+
+  describe.each(['backup', 'unknown'])('excluded account %s', accountId => {
+    it.each([89, 90, 95])('keeps quota protection at %i percent', async fiveHourPercent => {
+      const email = 'backup@example.test';
+      fs.mkdirSync(path.join(tmpDir, 'state'), { recursive: true });
+      fs.writeFileSync(placementExclusionsPath(tmpDir), JSON.stringify({ entries: [{
+        accountId, scope: 'session-placement', source: { by: 'operator', messageId: '1', quote: 'hold' },
+      }] }));
+      const gate = createPlacementExclusionGate(tmpDir, {
+        accounts: () => [{ id: 'backup', provider: 'anthropic', email }],
+      });
+      const session = createHaltableSession();
+      const deps = createMockDeps({
+        getAccountStatuses: () => [createAccountSnapshot({ email })],
+        placementExcluded: candidate => gate.excludesLogin('anthropic', candidate),
+        listRunningSessions: () => [session],
+        isSessionAlive: () => true,
+      });
+      migrator.setDeps(deps);
+      expect(await migrateWithVirtualTime(migrator, { percentUsed: 99, fiveHourPercent })).toBe(false);
+      expect(deps.switchAccount).not.toHaveBeenCalled();
+      expect(deps.pauseScheduler).toHaveBeenCalledTimes(fiveHourPercent >= 90 ? 1 : 0);
+      expect(deps.sendKey).toHaveBeenCalledTimes(fiveHourPercent >= 90 ? 1 : 0);
+      expect(deps.killSession).toHaveBeenCalledTimes(fiveHourPercent >= 95 ? 1 : 0);
+      expect(migrator.getMigrationStatus().lastMigration?.result).toBe(
+        fiveHourPercent >= 95 ? 'enforced_kill' : fiveHourPercent >= 90 ? 'enforced_pause' : 'no_alternative',
+      );
+    });
+  });
+
+  it('skips the best excluded backup', () => {
+    migrator.setDeps(createMockDeps({
+      getAccountStatuses: () => [
+        createAccountSnapshot({ email: 'held@test.io', weeklyPercent: 5 }),
+        createAccountSnapshot({ email: 'free@test.io' }),
+      ],
+      placementExcluded: email => email === 'held@test.io',
+    }));
+    expect(migrator.selectMigrationTarget()?.email).toBe('free@test.io');
+  });
 
   describe('selectMigrationTarget', () => {
     it('returns null with no deps', () => {

@@ -11,6 +11,12 @@
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import express from 'express';
+import { QuotaManager } from '../../src/monitoring/QuotaManager.js';
+import { SessionMigrator } from '../../src/monitoring/SessionMigrator.js';
+import { AccountSwitcher } from '../../src/monitoring/AccountSwitcher.js';
+import { ClaudeConfigCredentialProvider } from '../../src/monitoring/CredentialProvider.js';
+import { QuotaNotifier } from '../../src/monitoring/QuotaNotifier.js';
+import { QuotaTracker } from '../../src/monitoring/QuotaTracker.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -37,6 +43,8 @@ describe('placement exclusions over HTTP (GET /subscription-pool)', () => {
   let server: TestServer;
   let dir: string;
   let scheduler: QuotaAwareScheduler;
+  let ctx: any;
+  let gate: ReturnType<typeof createPlacementExclusionGate>;
 
   beforeEach(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'placement-excl-int-'));
@@ -53,7 +61,8 @@ describe('placement exclusions over HTTP (GET /subscription-pool)', () => {
     scheduler = new QuotaAwareScheduler({ listAccounts: () => pool.list(), refreshFn: async () => true, placementExcluded });
     const app = express();
     app.use(express.json());
-    const ctx: any = {
+    gate = placementExcluded;
+    ctx = {
       config: { authToken: 'test', stateDir: dir, port: 0, dashboardPin: '123456' },
       startTime: new Date(),
       subscriptionPool: pool,
@@ -74,6 +83,38 @@ describe('placement exclusions over HTTP (GET /subscription-pool)', () => {
     const body = await r.json() as { accounts: Array<{ id: string; placementExcluded: boolean }> };
     return Object.fromEntries(body.accounts.map((a) => [a.id, a.placementExcluded]));
   };
+
+  it('applies automatic exclusions even when the request supplies a target email', async () => {
+    const email = 'listed@example.com';
+    const registryPath = path.join(dir, 'registry.json');
+    const quotaFile = path.join(dir, 'quota.json');
+    fs.writeFileSync(registryPath, JSON.stringify({
+      activeAccountEmail: 'active@example.com',
+      accounts: { [email]: { email, cachedOAuth: { accessToken: 'fixture', expiresAt: Date.now() + 60000 } } },
+    }));
+    fs.writeFileSync(quotaFile, JSON.stringify({ usagePercent: 99, lastUpdated: new Date().toISOString() }));
+    fs.writeFileSync(placementExclusionsPath(dir), JSON.stringify({
+      entries: [{ accountId: 'listed', scope: 'session-placement', source: SOURCE, expires: null }],
+    }));
+    const provider = new ClaudeConfigCredentialProvider(dir);
+    const switcher = new AccountSwitcher({ registryPath, provider });
+    switcher.setPlacementExcluded(e => gate.excludesLogin('anthropic', e));
+    const tracker = new QuotaTracker({ quotaFile, thresholds: { normal: 50, elevated: 70, critical: 85, shutdown: 95 } });
+    const manager = new QuotaManager({ stateDir: dir }, {
+      tracker, switcher, migrator: new SessionMigrator({ stateDir: dir }), notifier: new QuotaNotifier(dir),
+    });
+    manager.setSessionManager({ listRunningSessions: () => [] } as any);
+    manager.setScheduler({ pause() {}, resume() {} } as any);
+    ctx.quotaManager = manager;
+    const response = await fetch(server.url + '/quota/migration/trigger', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetAccount: email }),
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ triggered: false });
+    expect(manager.migrator?.getMigrationStatus().lastMigration?.result).toBe('no_alternative');
+    expect(await provider.readCredentials()).toBeNull();
+  }, 10000);
 
   it('no record: nothing is marked excluded', async () => {
     expect(await flags()).toEqual({ listed: false, twin: false, free: false });

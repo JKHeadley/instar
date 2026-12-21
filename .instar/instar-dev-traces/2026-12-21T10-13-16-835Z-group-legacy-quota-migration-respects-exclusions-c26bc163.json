@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "slug": "group-legacy-quota-migration-respects-exclusions",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T10:13:16.835Z",
+  "artifactPath": "upgrades/side-effects/group-legacy-quota-migration-respects-exclusions.md",
+  "artifactSha256": "2d9c1a3369af177df8ffba51f9f4271227b136eba1962344032ee7ab3c327335",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/accountPlacementExclusions.ts",
+    "src/monitoring/AccountSwitcher.ts",
+    "src/monitoring/CredentialProvider.ts",
+    "src/monitoring/QuotaManager.ts",
+    "src/monitoring/SessionMigrator.ts",
+    "tests/e2e/quota-manager-lifecycle.test.ts",
+    "tests/integration/account-placement-exclusions-routes.test.ts",
+    "tests/unit/account-placement-exclusions.test.ts",
+    "tests/unit/account-switcher-provider.test.ts",
+    "tests/unit/session-migrator.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A bounded extension of the existing exclusion gate to one older path, about 165 source lines in 6 files. The classifier's risk floor is 1.",
+  "eli16Path": "upgrades/side-effects/legacy-quota-migration-respects-exclusions.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-legacy-quota-migration-respects-exclusions.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "5e5970fcce854aae6174380720e19e3832efeaf1f422c1d45d51d61a96fa2ae2",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-21T10:13:17.368Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The change adds no action that Instar triggers itself. It only removes targets from, and can cancel, an existing migration that keeps its own thresholds and cooldown."
+  }
+}
