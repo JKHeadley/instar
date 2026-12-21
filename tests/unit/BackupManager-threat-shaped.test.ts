@@ -38,6 +38,43 @@ describe('BackupManager — threat-shaped exclusions (per-file re-check)', () =>
     SafeFsExecutor.safeRmSync(stateDir, { recursive: true, force: true, operation: 'tests/unit/BackupManager-threat-shaped.test.ts' });
   });
 
+  const localUpdates = [
+    'state/identity-fence/1.open.json',
+    'state/identity-fence/1.done.json',
+    'state/identity-fence/2.open.json',
+    'state/identity-owner',
+    'state/identity-owner.tmp.123.abcdefab',
+    'state/identity-transaction.json.tmp.456.01234567',
+    'state/identity-transaction.json',
+    'state/identity-writer.lock',
+    'state/identity-writer.lock.tmp-123-abcdefabcdef',
+    'state/identity-writer.lock.stale-123-abcdefab',
+  ];
+  const siblings = [
+    'state/identity-fence-notes.txt',
+    'state/identity-owner.stale-notes.txt',
+    'state/identity-transaction.json.tmp-notes',
+    'state/identity-writer.lock.stale-notes.txt',
+    'state/identity-owner.tmp.123.abcdef',
+    'state/identity-writer.lock.tmp-123-abcdefab',
+    'state/identity-writer.lock.stale-123-abcdefabcdef',
+  ];
+
+  it('keeps local identity updates out of explicit and directory snapshots without dropping siblings', () => {
+    fs.mkdirSync(path.join(stateDir, 'state/identity-fence'), { recursive: true });
+    for (const rel of [...localUpdates, ...siblings]) fs.writeFileSync(path.join(stateDir, rel), 'local');
+    for (const includeFiles of [[...localUpdates, ...siblings], ['state/identity-fence/', ...siblings], ['state/']]) {
+      const bm = new BackupManager(stateDir, { includeFiles });
+      const snap = bm.createSnapshot('manual');
+      const dir = bm.getSnapshotPath(snap.id);
+      for (const rel of siblings) expect(fs.readFileSync(path.join(dir, rel), 'utf8')).toBe('local');
+      for (const rel of localUpdates) {
+        expect(snap.files).not.toContain(path.normalize(rel));
+        expect(fs.existsSync(path.join(dir, rel))).toBe(false);
+      }
+    }
+  });
+
   it("includeFiles ['state/'] with remediation OFF: the snapshot OMITS every excluded per-machine store, keeps a legit sibling", () => {
     // REAL layout — all four excluded stores EXIST as direct children of
     // state/, exactly where production writes them. Exclusion must be the
@@ -106,7 +143,12 @@ describe('BackupManager — threat-shaped exclusions (per-file re-check)', () =>
     const id = '2026-01-01T000000Z';
     const snapDir = path.join(stateDir, 'backups', id);
     fs.mkdirSync(path.join(snapDir, 'state'), { recursive: true });
+    fs.mkdirSync(path.join(snapDir, 'state/identity-fence'));
+    fs.mkdirSync(path.join(stateDir, 'state/identity-fence'), { recursive: true });
+    fs.writeFileSync(path.join(stateDir, localUpdates[0]), 'current');
     const payload: Record<string, string> = {
+      ...Object.fromEntries(localUpdates.map(rel => [rel, 'old'])),
+      ...Object.fromEntries(siblings.map(rel => [rel, 'restored note'])),
       'AGENT.md': '# restored identity\n',
       [path.join('state', 'pr-hand-leases.json')]: '{"leases":{"echo/foo":{"holder":"resurrected-stale-lease"}}}\n',
       [path.join('state', 'external-hog-decisions.json')]: '{"decisions":{"hog-1":{"targetTuple":{"pid":999}}}}\n',
@@ -128,6 +170,10 @@ describe('BackupManager — threat-shaped exclusions (per-file re-check)', () =>
 
     const bm = new BackupManager(stateDir);
     bm.restoreSnapshot(id);
+
+    for (const rel of siblings) expect(fs.readFileSync(path.join(stateDir, rel), 'utf8')).toBe('restored note');
+    expect(fs.readFileSync(path.join(stateDir, localUpdates[0]), 'utf8')).toBe('current');
+    for (const rel of localUpdates.slice(1)) expect(fs.existsSync(path.join(stateDir, rel))).toBe(false);
 
     // The legit file WAS restored — the restore genuinely ran.
     expect(fs.readFileSync(path.join(stateDir, 'AGENT.md'), 'utf-8')).toContain('restored identity');

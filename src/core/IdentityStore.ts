@@ -10,7 +10,12 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { MachineIdentity, MachineRegistry } from './types.js';
+import { acquireFileLock, ShadowSwapBusyError } from './shadowSwapLock.js';
 import { SafeFsExecutor } from './SafeFsExecutor.js';
+import {
+  IdentityFenceRefusal, assertIdentityFenceCurrent, commitIdentityFence,
+  readIdentityFence, settleIdentityFence, type IdentityFenceTicket,
+} from './IdentityFence.js';
 
 export const IDENTITY_AUTO_ACCEPT_PROTECTED_PATHS = [
   '.instar/machine/',
@@ -22,6 +27,9 @@ export const IDENTITY_AUTO_ACCEPT_PROTECTED_PATHS = [
   '.instar/state/identity-rotation-ack-propagation.json',
   '.instar/state/identity-recovery-establishment.json',
   '.instar/state/identity-transaction.json',
+  '.instar/state/identity-owner',
+  '.instar/state/identity-writer.lock',
+  '.instar/state/identity-fence/',
   '.instar/state/machine-identity-migration-attestation.json',
   '.instar/state/machine-identity-activation-proof.json',
   '.instar/state/observed-endpoints.json',
@@ -127,11 +135,14 @@ interface IdentityTransactionJournal {
   ledgerRow: IdentityChangeRow;
   privateKeyReplacements?: PrivateKeyReplacement[];
   registryAfterIdentity?: MachineRegistry;
+  /** The fence generation this journal was written under; recovery completes it under no other. */
+  fence?: { generation: number; id: string };
 }
 
 interface IdentityRevocationJournal {
   version: 1;
   kind: 'revocation';
+  degraded?: { generation: number | null };
   /** Opt-in transaction whose recovery must repeat physical barriers. */
   durable?: true;
   id: string;
@@ -139,6 +150,8 @@ interface IdentityRevocationJournal {
   epochs: IdentityEpochFile;
   registry: MachineRegistry;
   ledgerRow: IdentityChangeRow;
+  /** The fence generation this journal was written under; recovery completes it under no other. */
+  fence?: { generation: number; id: string };
 }
 
 export interface PrivateKeyReplacement {
@@ -212,8 +225,13 @@ function atomicWrite(file: string, content: string): void {
   fs.renameSync(tmp, file);
 }
 
+const settlementWarning = 'Identity change committed. Do not repeat it. Completion could not be confirmed. Check storage before further updates.';
+type SettlementWarning = { committed: true; warning: typeof settlementWarning };
+type WriteResult = SettlementWarning | void;
+type IdentityResult = MachineIdentity & Partial<SettlementWarning>;
+
 export class IdentityStore {
-  private applying = false;
+  private static readonly writers = new Set<string>();
   private readonly stateDir: string;
   private readonly now: () => number;
   private readonly faultInjector?: (step: 'after-journal' | 'after-epoch' | 'after-unacknowledged' | 'after-ledger' | 'after-private-keys' | 'after-identity' | 'after-registry') => void;
@@ -227,7 +245,165 @@ export class IdentityStore {
     this.stateDir = options.stateDir;
     this.now = options.now ?? Date.now;
     this.faultInjector = options.faultInjector;
-    this.recoverPendingTransaction();
+    if (fs.statSync(this.transactionPath, { throwIfNoEntry: false })) this.withWriter(() => undefined);
+  }
+
+  private withWriter<T>(work: () => T): T {
+    const dir = path.dirname(this.transactionPath);
+    fs.mkdirSync(dir, { recursive: true });
+    const lock = path.join(fs.realpathSync(dir), 'identity-writer.lock');
+    const busy = () => new IdentityStoreRefusal('concurrent-writer', 'Another machine identity change is in progress');
+    if (IdentityStore.writers.has(lock)) throw busy();
+    let release: () => void;
+    try {
+      release = acquireFileLock(lock, `${process.pid} ${crypto.randomUUID()}`, {
+        waitMs: 1500, staleMs: 60_000, evictLiveOnAge: false,
+      });
+    } catch (err) {
+      if (err instanceof ShadowSwapBusyError) throw busy();
+      throw err;
+    }
+    IdentityStore.writers.add(lock);
+    try {
+      this.recoverPendingTransaction();
+      return work();
+    } finally {
+      IdentityStore.writers.delete(lock);
+      release();
+    }
+  }
+
+  private get ownerPath(): string {
+    return path.join(this.stateDir, 'state', 'identity-owner');
+  }
+
+  /** A single durable receipt also orders changes when numbered storage is unavailable. */
+  private writeOwner(value: string): void {
+    atomicWrite(this.ownerPath, value);
+    const fd = fs.openSync(this.ownerPath, fs.constants.O_RDONLY);
+    try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    const parent = fs.openSync(path.dirname(this.ownerPath), fs.constants.O_RDONLY);
+    try { fs.fsyncSync(parent); } finally { fs.closeSync(parent); }
+  }
+
+  private journalDigest(journal: IdentityTransactionJournal | IdentityRevocationJournal): string {
+    return crypto.createHash('sha256').update(JSON.stringify(journal)).digest('hex');
+  }
+
+  private publishJournal(journal: IdentityTransactionJournal | IdentityRevocationJournal): void {
+    this.writeOwner(this.journalDigest(journal));
+    atomicWrite(this.transactionPath, JSON.stringify(journal, null, 2));
+  }
+
+  private staleJournal(): never {
+    throw new IdentityStoreRefusal('identity-transaction-stale',
+      'Pending identity journal does not match the current change. Preserve the journal and verify the latest identity records before resuming.');
+  }
+
+  private removeJournal(journal: IdentityTransactionJournal | IdentityRevocationJournal, ticket: IdentityFenceTicket | null): void {
+    const current = JSON.parse(fs.readFileSync(this.transactionPath, 'utf8'));
+    if (this.journalDigest(current) !== this.journalDigest(journal)) this.staleJournal();
+    this.recordFinished(ticket, this.journalDigest(journal));
+    SafeFsExecutor.safeUnlinkSync(this.transactionPath, { operation: 'IdentityStore.removeJournal' });
+  }
+
+  private fenceBaseline(): number {
+    return readIdentityFence(this.stateDir).generation;
+  }
+
+  private revocationFenceBaseline(): number | null {
+    try { return this.fenceBaseline(); } catch (err) {
+      // @silent-fallback-ok — Revocation remains available without generation records.
+      if (err instanceof IdentityFenceRefusal && err.code === 'identity-fence-unreadable') return null;
+      throw err;
+    }
+  }
+
+  /** Commit the next generation, durably, before the first trust file is touched. */
+  private openFence(base: number, kind: string, machineId: string, id?: string): IdentityFenceTicket {
+    const commit = () => commitIdentityFence(this.stateDir, base, { kind, machineId, id });
+    try {
+      return commit();
+    } catch (err) {
+      // Only repair under the writer lock after journal recovery, never on a read.
+      if (err instanceof IdentityFenceRefusal && err.code === 'identity-fence-pending'
+        && !fs.statSync(this.transactionPath, { throwIfNoEntry: false })) {
+        const current = readIdentityFence(this.stateDir);
+        const owner = fs.statSync(this.ownerPath, { throwIfNoEntry: false }) ? fs.readFileSync(this.ownerPath, 'utf8') : '';
+        const digest = owner.split(':')[2];
+        if (!current.settled && current.open && current.generation === base && digest && /^(?:-|[a-f0-9]{64})$/.test(digest)
+          && owner === this.finishedReceipt(current.open, digest)) {
+          if (this.closeFence(current.open)) {
+            throw new IdentityFenceRefusal('identity-fence-pending', 'New write refused. The previous committed change still needs completion.');
+          }
+          return commit();
+        }
+      }
+      if (err instanceof IdentityFenceRefusal && err.code === 'identity-fence-conflict') {
+        throw new IdentityStoreRefusal('concurrent-writer', 'Another machine identity change took effect while this one was planned');
+      }
+      throw err;
+    }
+  }
+
+  private openRevocationFence(base: number | null, kind: string, machineId: string): IdentityFenceTicket | null {
+    if (base === null) return null;
+    try { return this.openFence(base, kind, machineId); } catch (err) {
+      // @silent-fallback-ok — Revocation remains available when generation storage is damaged.
+      if (err instanceof IdentityStoreRefusal) throw err;
+      return null;
+    }
+  }
+
+  /** Immediately before a local write: refuse when a newer change superseded this one. */
+  private fenceCheck(ticket: IdentityFenceTicket | null): void {
+    if (ticket) assertIdentityFenceCurrent(this.stateDir, ticket);
+  }
+
+  private finishedReceipt(ticket: IdentityFenceTicket, digest: string): string {
+    return 'finished:' + crypto.createHash('sha256').update(JSON.stringify([ticket, digest])).digest('base64url') + ':' + digest;
+  }
+
+  /** Publish proof only after all trust writes, before discarding the journal.
+   * A lost receipt still fails closed if settlement also fails. */
+  private recordFinished(ticket: IdentityFenceTicket | null, digest = '-'): void {
+    if (!ticket) return;
+    try { this.writeOwner(this.finishedReceipt(ticket, digest)); } catch {
+      // @silent-fallback-ok — Settlement is authoritative. If it also fails closeFence reports the committed write.
+    }
+  }
+
+  private closeFence(ticket: IdentityFenceTicket | null): WriteResult {
+    if (!ticket) return;
+    try { settleIdentityFence(this.stateDir, ticket); } catch {
+      // @silent-fallback-ok — The write is made. The log and the caller both receive the warning.
+      console.warn(settlementWarning);
+      return { committed: true, warning: settlementWarning };
+    }
+  }
+
+  private recoveryFence(journal: IdentityTransactionJournal | IdentityRevocationJournal): IdentityFenceTicket | null {
+    const owner = fs.statSync(this.ownerPath, { throwIfNoEntry: false }) ? fs.readFileSync(this.ownerPath, 'utf8') : null;
+    if (owner !== null && owner !== this.journalDigest(journal)) this.staleJournal();
+    if (journal.kind === 'revocation' && journal.degraded !== undefined) {
+      if (!owner || journal.fence !== undefined || !journal.degraded) this.staleJournal();
+      const base = journal.degraded.generation;
+      const current = this.revocationFenceBaseline();
+      if (base !== null && current !== null && current !== base) this.staleJournal();
+      return null;
+    }
+    const state = readIdentityFence(this.stateDir);
+    if (journal.fence === undefined) {
+      if (owner !== null) this.staleJournal();
+      if (state.generation === 0) return this.openFence(0, 'recovery', journal.machineId, journal.id);
+      if (!state.settled && state.open?.kind === 'recovery' && state.open.id === journal.id
+        && state.open.machineId === journal.machineId) return state.open;
+      this.staleJournal();
+    }
+    if (!journal.fence || state.settled || !state.open || state.generation !== journal.fence.generation
+      || state.open.id !== journal.fence.id || state.open.machineId !== journal.machineId
+      || state.open.kind !== journal.ledgerRow.path) this.staleJournal();
+    return state.open;
   }
 
   get epochPath(): string {
@@ -330,13 +506,24 @@ export class IdentityStore {
 
   /** Preserve a legacy install's last verification key before identity removal.
    * Failure aborts local file removal, never reverses an existing revocation. */
-  retainCurrentSigningKeyHistory(machineId: string): void {
+  retainCurrentSigningKeyHistory(machineId: string): WriteResult {
+    return this.withWriter(() => this.retainCurrentSigningKeyHistoryLocked(machineId));
+  }
+
+  private retainCurrentSigningKeyHistoryLocked(machineId: string): WriteResult {
+    const fenceBase = this.fenceBaseline();
     const epochs = this.loadEpochs();
     const current = epochs.machines[machineId] ?? this.getEpoch(machineId);
     const signingKeys = this.signingKeyHistory(machineId);
     if (signingKeys.length === 0) throw new IdentityStoreRefusal('signing-history-unavailable', 'Cannot remove identity without retaining its public verification key');
-    epochs.machines[machineId] = { ...current, keyEpoch: Math.max(current.keyEpoch, ...signingKeys.map(key => key.epoch)), signingKeys };
+    const next = { ...current, keyEpoch: Math.max(current.keyEpoch, ...signingKeys.map(key => key.epoch)), signingKeys };
+    epochs.machines[machineId] = next;
+    const ticket = this.openFence(fenceBase, 'retain-history', machineId);
+    this.writeOwner(crypto.randomUUID());
+    this.fenceCheck(ticket);
     atomicWrite(this.epochPath, JSON.stringify(epochs, null, 2));
+    this.recordFinished(ticket);
+    return this.closeFence(ticket);
   }
 
   private retainSigningKey(entry: IdentityEpochEntry, publicKey?: string, keyEpoch = entry.keyEpoch): IdentitySigningKeyEpoch[] {
@@ -353,39 +540,19 @@ export class IdentityStore {
       .map(key => ({ ...key, validUntil: key.validUntil ?? at, revokedAt: key.revokedAt ?? at }));
   }
 
-  /**
-   * Apply one identity mutation. Synchronous by design: Node's event loop plus the
-   * re-entrancy refusal makes one process a single writer; atomic rename prevents
-   * torn files. All invariant checks happen before either authority file is changed.
-   */
-  apply(mutation: IdentityMutation): MachineIdentity {
-    if (this.applying) {
-      throw new IdentityStoreRefusal('concurrent-writer', 'Identity mutation already in progress');
-    }
-    this.recoverPendingTransaction();
-    this.applying = true;
-    try {
-      return this.applyInside(mutation);
-    } finally {
-      this.applying = false;
-    }
+  apply(mutation: IdentityMutation): IdentityResult {
+    return this.withWriter(() => this.applyInside(mutation, false, this.fenceBaseline()));
   }
 
   /** Run the exact live invariant checks without committing any authority
    * surface. Used by dry-run verdicts so rollout evidence cannot certify a
    * mutation that live mode would later refuse. */
   validate(mutation: IdentityMutation): MachineIdentity {
-    if (this.applying) throw new IdentityStoreRefusal('concurrent-writer', 'Identity mutation already in progress');
-    this.recoverPendingTransaction();
-    this.applying = true;
-    try {
-      return this.applyInside(mutation, true);
-    } finally {
-      this.applying = false;
-    }
+    if (fs.statSync(this.transactionPath, { throwIfNoEntry: false })) this.withWriter(() => undefined);
+    return this.applyInside(mutation, true);
   }
 
-  private applyInside(mutation: IdentityMutation, validateOnly = false): MachineIdentity {
+  private applyInside(mutation: IdentityMutation, validateOnly = false, fenceBase?: number): IdentityResult {
     const next = { ...mutation.identity };
     if (!next.machineId || !next.signingPublicKey || !next.encryptionPublicKey) {
       throw new IdentityStoreRefusal('malformed-identity', 'Machine identity is missing required public-key fields');
@@ -634,14 +801,25 @@ export class IdentityStore {
       privateKeyReplacements: mutation.privateKeyReplacements,
       registryAfterIdentity,
     };
-    atomicWrite(this.transactionPath, JSON.stringify(journal, null, 2));
+    const ticket = this.openFence(fenceBase ?? this.fenceBaseline(), mutation.path, next.machineId);
+    journal.fence = { generation: ticket.generation, id: ticket.id };
+    this.publishJournal(journal);
     this.faultInjector?.('after-journal');
-    this.completeTransaction(journal, true);
-    return next;
+    this.completeTransaction(journal, true, ticket);
+    const warning = this.closeFence(ticket);
+    // Keep transient status out of serialized identities and subsequent mutations.
+    return warning ? Object.defineProperties(next, {
+      committed: { value: true }, warning: { value: warning.warning },
+    }) : next;
   }
 
-  markRevoked(machineId: string, at = new Date(this.now()).toISOString()): void {
+  markRevoked(machineId: string, at = new Date(this.now()).toISOString()): WriteResult {
+    return this.withWriter(() => this.markRevokedLocked(machineId, at));
+  }
+
+  private markRevokedLocked(machineId: string, at: string): WriteResult {
     assertValidMachineId(machineId);
+    const fenceBase = this.revocationFenceBaseline();
     const epochs = this.loadEpochs();
     const current = epochs.machines[machineId] ?? this.getEpoch(machineId);
     const identity = this.loadIdentity(machineId, 'remote') ?? this.loadIdentity(machineId, 'local');
@@ -657,27 +835,32 @@ export class IdentityStore {
     if (signing && !next.signingTombstones.some((row) => row.fingerprint === signing)) next.signingTombstones.push({ epoch: current.keyEpoch, fingerprint: signing });
     if (recovery && !next.recoveryTombstones.some((row) => row.fingerprint === recovery)) next.recoveryTombstones.push({ epoch: current.recoveryEpoch, fingerprint: recovery });
     epochs.machines[machineId] = next;
+    const ticket = this.openRevocationFence(fenceBase, 'mark-revoked', machineId);
+    this.writeOwner(crypto.randomUUID());
+    this.fenceCheck(ticket);
     atomicWrite(this.epochPath, JSON.stringify(epochs, null, 2));
+    this.recordFinished(ticket);
+    return this.closeFence(ticket);
   }
 
   /** Revoke in security-first order. The independent epoch tombstone is
    * committed before the human-facing registry row, so a crash between writes
    * can only fail closed (the principal is already untrusted). */
-  revoke(machineId: string, revokedBy: string, reason: string): void {
-    this.revokeTransaction(machineId, revokedBy, reason, false);
+  revoke(machineId: string, revokedBy: string, reason: string): WriteResult {
+    return this.revokeTransaction(machineId, revokedBy, reason, false);
   }
 
   /** Same native transaction, with journal-first durable recovery. This adds no
    * permission: callers must still supply the existing owner administration. */
-  revokeDurably(machineId: string, revokedBy: string, reason: string): void {
-    this.revokeTransaction(machineId, revokedBy, reason, true);
+  revokeDurably(machineId: string, revokedBy: string, reason: string): WriteResult {
+    return this.revokeTransaction(machineId, revokedBy, reason, true);
   }
 
-  private revokeTransaction(machineId: string, revokedBy: string, reason: string, durable: boolean): void {
+  private revokeTransaction(machineId: string, revokedBy: string, reason: string, durable: boolean): WriteResult {
     assertValidMachineId(machineId);
-    if (this.applying) throw new IdentityStoreRefusal('concurrent-writer', 'Identity mutation already in progress');
-    this.applying = true;
-    try {
+    return this.withWriter(() => {
+      // Read before the registry and epochs this revocation is computed from.
+      const fenceBase = this.revocationFenceBaseline();
       const registryPath = path.join(this.stateDir, 'machines', 'registry.json');
       let registry: MachineRegistry;
       try { registry = JSON.parse(fs.readFileSync(registryPath, 'utf8')) as MachineRegistry; }
@@ -741,13 +924,15 @@ export class IdentityStore {
         registry,
         ledgerRow,
       };
-      atomicWrite(this.transactionPath, JSON.stringify(journal, null, 2));
+      const ticket = this.openRevocationFence(fenceBase, 'revocation', machineId);
+      if (ticket) journal.fence = { generation: ticket.generation, id: ticket.id };
+      else journal.degraded = { generation: this.revocationFenceBaseline() };
+      this.publishJournal(journal);
       if (journal.durable) this.syncRevocationFile(this.transactionPath, JSON.stringify(journal, null, 2));
       this.faultInjector?.('after-journal');
-      this.completeRevocation(journal, true);
-    } finally {
-      this.applying = false;
-    }
+      this.completeRevocation(journal, true, ticket);
+      return this.closeFence(ticket);
+    });
   }
 
   /** Exact historical revocation lookup without a recent-row window or a
@@ -789,6 +974,10 @@ export class IdentityStore {
   }
 
   acknowledge(machineId: string, keyEpoch: number): boolean {
+    return this.withWriter(() => this.acknowledgeLocked(machineId, keyEpoch));
+  }
+
+  private acknowledgeLocked(machineId: string, keyEpoch: number): boolean {
     assertValidMachineId(machineId);
     const data = this.loadUnacknowledged();
     const row = data.rotations[machineId];
@@ -819,9 +1008,10 @@ export class IdentityStore {
     fs.appendFileSync(this.ledgerPath, `${JSON.stringify(row)}\n`, { mode: 0o600 });
   }
 
-  private completeTransaction(journal: IdentityTransactionJournal, injectFaults: boolean): void {
+  private completeTransaction(journal: IdentityTransactionJournal, injectFaults: boolean, ticket: IdentityFenceTicket | null): void {
     // Supporting monotonic state becomes durable first; the identity file—the
     // key read by authentication—is the visibility/commit point.
+    this.fenceCheck(ticket);
     atomicWrite(this.epochPath, JSON.stringify(journal.epochs, null, 2));
     if (injectFaults) this.faultInjector?.('after-epoch');
     if (journal.unacknowledged) {
@@ -837,10 +1027,12 @@ export class IdentityStore {
         atomicWrite(replacement.targetPath, staged);
       }
       if (injectFaults) this.faultInjector?.('after-private-keys');
+      this.fenceCheck(ticket);
       atomicWrite(this.identityPath(journal.machineId, journal.scope), JSON.stringify(journal.identity, null, 2));
       identityCommitted = true;
       if (injectFaults) this.faultInjector?.('after-identity');
       if (journal.registryAfterIdentity) {
+        this.fenceCheck(ticket);
         atomicWrite(path.join(this.stateDir, 'machines', 'registry.json'), JSON.stringify(journal.registryAfterIdentity, null, 2));
       }
       if (injectFaults) this.faultInjector?.('after-registry');
@@ -858,7 +1050,7 @@ export class IdentityStore {
         if (fs.existsSync(candidate)) SafeFsExecutor.safeUnlinkSync(candidate, { operation: 'IdentityStore.privateKeyStageCleanup' });
       }
     }
-    SafeFsExecutor.safeUnlinkSync(this.transactionPath, { operation: 'IdentityStore.completeTransaction' });
+    this.removeJournal(journal, ticket);
   }
 
   private syncRevocationDirectory(directory: string): void {
@@ -885,39 +1077,55 @@ export class IdentityStore {
     this.syncRevocationDirectory(path.dirname(file));
   }
 
-  private completeRevocation(journal: IdentityRevocationJournal, injectFaults: boolean): void {
+  private completeRevocation(journal: IdentityRevocationJournal, injectFaults: boolean, ticket: IdentityFenceTicket | null): void {
     if (journal.durable) this.syncRevocationFile(this.transactionPath, JSON.stringify(journal, null, 2));
     // Epoch tombstone is the security commit point. The journal then guarantees
     // registry visibility and the attributable ledger converge after a crash.
+    this.fenceCheck(ticket);
     atomicWrite(this.epochPath, JSON.stringify(journal.epochs, null, 2));
     if (journal.durable) this.syncRevocationFile(this.epochPath, JSON.stringify(journal.epochs, null, 2));
     if (injectFaults) this.faultInjector?.('after-epoch');
     const registryPath = path.join(this.stateDir, 'machines', 'registry.json');
+    this.fenceCheck(ticket);
     atomicWrite(registryPath, JSON.stringify(journal.registry, null, 2));
     if (journal.durable) this.syncRevocationFile(registryPath, JSON.stringify(journal.registry, null, 2));
     if (injectFaults) this.faultInjector?.('after-registry');
     this.appendLedger(journal.ledgerRow);
     if (journal.durable) this.syncRevocationFile(this.ledgerPath);
     if (injectFaults) this.faultInjector?.('after-ledger');
-    SafeFsExecutor.safeUnlinkSync(this.transactionPath, { operation: 'IdentityStore.completeRevocation' });
+    this.removeJournal(journal, ticket);
     if (journal.durable) this.syncRevocationDirectory(path.dirname(this.transactionPath));
+    if (journal.degraded) this.writeOwner('completed-' + journal.id);
   }
 
   private recoverPendingTransaction(): void {
-    if (!fs.existsSync(this.transactionPath)) return;
+    if (!fs.statSync(this.transactionPath, { throwIfNoEntry: false })) return;
     let raw: IdentityTransactionJournal | IdentityRevocationJournal;
     try {
       raw = JSON.parse(fs.readFileSync(this.transactionPath, 'utf8')) as IdentityTransactionJournal | IdentityRevocationJournal;
+      // Exit between the completion receipt and unlink. Only clean up the
+      // exact finished journal. Never replay keys or require deleted staging files.
+      const owner = fs.statSync(this.ownerPath, { throwIfNoEntry: false }) ? fs.readFileSync(this.ownerPath, 'utf8') : '';
+      if (owner.startsWith('finished:')) {
+        const state = readIdentityFence(this.stateDir);
+        if (state.settled || !state.open || owner !== this.finishedReceipt(state.open, this.journalDigest(raw))) this.staleJournal();
+        this.removeJournal(raw, null);
+        if (raw.kind === 'revocation' && raw.durable) this.syncRevocationDirectory(path.dirname(this.transactionPath));
+        this.closeFence(state.open);
+        return;
+      }
       if (raw?.kind === 'revocation') {
         const epoch = raw.epochs?.version === 1 ? raw.epochs.machines?.[raw.machineId] : undefined;
         const entry = raw.registry?.machines?.[raw.machineId];
-        if ((raw.durable !== undefined && raw.durable !== true) || !raw.id || !MACHINE_ID_PATTERN.test(raw.machineId) || !epoch?.revokedAt
+        if (raw.version !== 1 || (raw.durable !== undefined && raw.durable !== true) || !raw.id || !MACHINE_ID_PATTERN.test(raw.machineId) || !epoch?.revokedAt
           || !entry || entry.status !== 'revoked' || !entry.revokedAt
           || raw.ledgerRow.transactionId !== raw.id || raw.ledgerRow.machineId !== raw.machineId
           || raw.ledgerRow.path !== 'revocation' || raw.ledgerRow.actor !== 'operator') {
           throw new Error('malformed-revocation');
         }
-        this.completeRevocation(raw, false);
+        const ticket = this.recoveryFence(raw);
+        this.completeRevocation(raw, false, ticket);
+        this.closeFence(ticket);
         return;
       }
       const journal = raw;
@@ -953,8 +1161,11 @@ export class IdentityStore {
         if (!entry || entry.status !== 'active' || entry.revokedAt) throw new Error('registry-mismatch');
       }
       this.validatePrivateKeyReplacements(journal.privateKeyReplacements ?? []);
-      this.completeTransaction(journal, false);
-    } catch {
+      const ticket = this.recoveryFence(journal);
+      this.completeTransaction(journal, false, ticket);
+      this.closeFence(ticket);
+    } catch (err) {
+      if (err instanceof IdentityStoreRefusal || err instanceof IdentityFenceRefusal) throw err;
       throw new IdentityStoreRefusal('identity-transaction-corrupt', 'Pending identity transaction journal is unreadable');
     }
   }

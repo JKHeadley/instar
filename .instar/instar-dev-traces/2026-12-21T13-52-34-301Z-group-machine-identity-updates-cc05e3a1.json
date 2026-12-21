@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-machine-identity-updates",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T13:52:34.301Z",
+  "artifactPath": "upgrades/side-effects/group-machine-identity-updates.md",
+  "artifactSha256": "57e6bedc13af25384393806e33c20973ce8feed9c1350a37eee3dcecf800ffe5",
+  "coveredFiles": [
+    "src/core/AppRecordSignatures.ts",
+    "src/core/BackupManager.ts",
+    "src/core/IdentityFence.ts",
+    "src/core/IdentityStore.ts",
+    "src/data/stageBCertifiedSet.ts",
+    "tests/unit/BackupManager-threat-shaped.test.ts",
+    "tests/unit/IdentityStore.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The change orders machine identity updates and keeps their local records out of routine snapshots. The new exported error class raises the floor to Tier 2. Tier 1 requires independent concurrence and a passing focused screen on this version before issue.",
+  "eli16Path": "upgrades/side-effects/machine-identity-updates.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-machine-identity-updates.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "16948d5ecf5536e61a0be444ef04adfa21067c98756df220f063c64bc7ca705c",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-21T13:52:34.667Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "This change orders caller-initiated writes and filters files during existing backup and restore requests. It starts no background action and schedules no retries."
+  }
+}

@@ -18,7 +18,8 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { MachineIdentityManager, pemToBase64, sign as edSign } from './MachineIdentity.js';
-import { IdentityStore } from './IdentityStore.js';
+import { assertValidMachineId, IdentityStore } from './IdentityStore.js';
+import { identityFenceGeneration } from './IdentityFence.js';
 import { DEVICE_SIG_VERSION, DEVICE_TIME_WINDOW_MS, isStrictLowSDer, parseDevicePublicKey } from './MobileDeviceKeys.js';
 import { isAppConversationKey } from './appConversationText.js';
 import { attachmentProjection, canonicalJson, type AttachmentProjection } from './appMediaTypes.js';
@@ -115,14 +116,17 @@ export function loadMachineSigner(stateDir: string): MachineSigner | null {
  * pinning time, which can postdate an honest old record, so it is never grounds for `failed`.
  */
 export function identityKeyLookup(stateDir: string): MachineKeyLookup {
-  const cache = new Map<string, { at: number; keys: Array<{ hash: string; pem: string; until: number | null }> }>();
+  const cache = new Map<string, { at: number; fence: string | null; keys: Array<{ hash: string; pem: string; until: number | null }> }>();
   return (machineId, signerKeyHash, atMs) => {
     const now = Date.now();
+    assertValidMachineId(machineId);
+    const fence = identityFenceGeneration(stateDir, machineId);
     let entry = cache.get(machineId);
-    if (!entry || now - entry.at > 30_000) {
+    if (!entry || now - entry.at > 30_000 || fence === null || entry.fence !== fence) {
       const history = new IdentityStore({ stateDir }).signingKeyHistory(machineId); // throws when unreadable
       entry = {
         at: now,
+        fence,
         keys: history.map((k) => {
           const until = [k.validUntil, k.revokedAt].map((v) => (v === null ? null : Date.parse(v))).filter((v): v is number => v !== null && Number.isFinite(v));
           return { hash: signerKeyHashOf(k.publicKey), pem: toPem(k.publicKey), until: until.length ? Math.min(...until) : null };
