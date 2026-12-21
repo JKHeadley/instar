@@ -109,6 +109,79 @@ describe('paging the Needs-you strip', () => {
     expect(host.textContent).not.toContain('Not legacy without its parser');
   });
 
+  describe('two approvals never read the same (observed on the live list, 2026-12-21)', () => {
+    const FIXED = 'Approve a card before the agent starts';
+    const id = (n: number) => `wc_${String(n).repeat(16)}`;
+    const cardRow = (n: number, cardTitle: unknown, over: Record<string, unknown> = {}) => ({
+      id: `need:work:${id(n)}`, source: 'workBoard', presentation: 'work-card-approval', title: FIXED, why: 'The agent needs your approval to start this work.',
+      detail: { cardTitle, cardRead: `/work-board/cards/${id(n)}` }, action: { kind: 'approval', requestId: `card:${id(n)}:approve:${'a'.repeat(64)}` }, ...over });
+    const answerOf = (items: unknown[], schemaVersion = 2) => ({ ok: true, data: { schemaVersion, count: items.length, complete: true, items } });
+    const two = answerOf([cardRow(1, 'Add the missing section'), cardRow(2, ' Save fewer duplicate facts ')]);
+    const named = ['Approve “Add the missing section”', 'Approve “Save fewer duplicate facts”'];
+    const titles = () => [...host.querySelectorAll('.needs-title')].map((t) => t.textContent);
+
+    it('names each card where this device can only open it, and each row opens its own card', async () => {
+      await mount(vi.fn().mockResolvedValue(two));
+      expect(titles()).toEqual(named);
+      expect([...host.querySelectorAll('a.needs-row')].map((a) => a.getAttribute('href'))).toEqual([1, 2].map((n) => `#/work/board?card=${id(n)}`));
+    });
+
+    it('names each card where this device can sign it, and signs that card', async () => {
+      const approval = vi.fn().mockResolvedValue('cancelled');
+      stop = mountNeedsStrip(host, { get: vi.fn().mockResolvedValue(two), open: true, signedAdapters: { approval } });
+      await vi.waitFor(() => expect(titles()).toEqual(named));
+      (host.querySelectorAll('.needs-consent')[1] as HTMLButtonElement).click();
+      expect(approval).toHaveBeenCalledWith(`card:${id(2)}:approve:${'a'.repeat(64)}`, expect.anything());
+    });
+
+    it('names the card on the closed line and on Home too', async () => {
+      const { compactLine } = await import('../../dashboard/console/needs-strip.js');
+      expect(compactLine(stripModel(two))!.first).toBe(named[0]);
+      expect(homeNeedsModel(stripModel(two)).rows.map((r: { main: string }) => r.main)).toEqual(named);
+    });
+
+    it('a question and a code-owner approval carry their own names; a name is text, never markup', async () => {
+      const rows = stripModel(answerOf([
+        cardRow(3, 'Monthly report', { presentation: 'work-card-question', action: { kind: 'answer', cardId: id(3) } }),
+        { title: 'Approve a change only you can approve', presentation: 'code-owner-approval', detail: { prTitle: 'Tighten the gate', pr: 1, headSha: 'x' }, action: { kind: 'approval', requestId: 'pr:1:x' } },
+        { title: 'Another change', presentation: 'code-owner-approval', detail: { prTitle: 'Tighten the gate', pr: 1, headSha: 'x' }, action: { kind: 'approval', requestId: 'pr:2:x' } },
+      ])).rows;
+      expect(rows.map((r: { title: string }) => r.title)).toEqual(['Answer a question about “Monthly report”', 'Approve “Tighten the gate”', 'Another change']);
+      await mount(vi.fn().mockResolvedValue(answerOf([cardRow(4, '<img src=x>')])));
+      expect(titles()).toEqual(['Approve “<img src=x>”']);
+      expect(host.querySelector('img')).toBeNull();
+    });
+
+    it('a row whose name and action are not about the same card is neither named, linked nor signable', async () => {
+      const good = cardRow(6, 'Card A');
+      const otherCard = { ...good, action: { kind: 'approval', requestId: `card:${id(7)}:approve:${'a'.repeat(64)}` } };
+      const otherKind = { ...good, presentation: 'work-card-question' };
+      const answerAsApproval = { ...good, action: { kind: 'answer', cardId: id(6) } };
+      const question = cardRow(7, 'Card A', { presentation: 'work-card-question', action: { kind: 'answer', cardId: id(7) } });
+      const otherDetail = { ...question, detail: { ...question.detail, cardId: id(6) } };
+      expect(stripModel(answerOf([{ ...question, detail: { ...question.detail, cardId: id(7) } }])).rows[0].title).toBe('Answer a question about “Card A”');
+      const noPresentation = { ...otherCard, presentation: undefined };
+      for (const bad of [otherCard, otherKind, answerAsApproval, otherDetail, noPresentation, { ...good, detail: { cardTitle: 'Card A' } }]) {
+        expect(stripModel(answerOf([bad])).rows[0].title).toBe(FIXED);
+        for (const signedAdapters of [{}, { approval: vi.fn(), answer: vi.fn() }]) {
+          stop?.();
+          stop = mountNeedsStrip(host, { get: vi.fn().mockResolvedValue(answerOf([good, bad])), open: true, signedAdapters });
+          await vi.waitFor(() => expect(titles()).toEqual(['Approve “Card A”']));
+          expect(host.textContent).toContain('Some requests cannot be completed on this device.');
+        }
+      }
+    });
+
+    it('keeps the fixed title without a usable name, and leaves today\'s rows and schema 1 alone', () => {
+      const only = (row: unknown, version = 2) => stripModel(answerOf([row], version)).rows[0].title;
+      for (const bad of [undefined, null, 7, '', '   ']) expect(only(cardRow(5, bad))).toBe(FIXED);
+      expect(only(cardRow(5, 'x', { detail: 'text' }))).toBe(FIXED);
+      expect(only(cardRow(5, 'x', { presentation: 'toString' }))).toBe(FIXED);
+      expect(only(cardRow(5, 'x', { legacy: true, parser: 'legacy-v1', title: 'Today' }))).toBe('Today');
+      expect(only(cardRow(5, 'x', { title: 'Schema 1 title' }), 1)).toBe('Schema 1 title');
+    });
+  });
+
   it('passes the exact reference to the signed adapter and refreshes a stale request', async () => {
     const current = { ok: true, data: { schemaVersion: 2, count: 1, complete: true,
       items: [{ title: 'Approval', action: { kind: 'approval', requestId: 'exact-request' } }] } };

@@ -3,7 +3,7 @@
 // complete read returns zero; a failed read, a failed source or a read still loading keeps it, says
 // "could not check …", and marks the count incomplete.
 import { el } from './ui.js';
-import { createStrictAction, drawableStrictRows, isLegacyRow, signInMatchLine } from './needs-actions.js';
+import { createStrictAction, drawableStrictRows, isLegacyRow, signInMatchLine, withQuotedTitle } from './needs-actions.js';
 
 export const STRIP_ROWS = 3;
 // Its own period, apart from the pages' 30 s refresh, so a leak of either is visible on its own.
@@ -47,7 +47,8 @@ export function stripModel(res, { expanded = false } = {}) {
   const omitted = Math.max(0, count - items.length);
   if (count === 0 && complete && !truncated) return { show: false, state: 'ok', badge: '0', incomplete: false, title: '', rows: [], more: 0, line: divertNote };
   // Expand only rows actually received. The server bounds each answer; name any omitted rows.
-  const rows = expanded ? items : items.slice(0, STRIP_ROWS);
+  const shown = expanded ? items : items.slice(0, STRIP_ROWS);
+  const rows = strict ? shown.map(withQuotedTitle) : shown;
   return {
     show: true,
     // warning-path: row

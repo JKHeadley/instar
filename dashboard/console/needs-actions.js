@@ -42,7 +42,7 @@ const CARD_APPROVAL = /^card:(wc_[0-9a-f]{16}):approve:[0-9a-f]{64}$/;
 /**
  * A Work Board approval or answer row this device cannot sign in place (needs-you-owner-source-adapters §6): the card's
  * own page, where the board's tap screen shows the whole card and takes the same approve or answer. Only when the row's
- * `cardRead` names that same card (appendix: checked, never followed as an address). Null for every other row.
+ * `cardRead`, and `cardId` where the detail has one, name that same card (appendix: checked, never followed as an address). Null for every other row.
  */
 export function cardPageFor(row) {
   if (!row || row.source !== 'workBoard' || !row.action || typeof row.action !== 'object') return null;
@@ -50,6 +50,7 @@ export function cardPageFor(row) {
   const id = a.kind === 'answer' && typeof a.cardId === 'string' && CARD_ID.test(a.cardId) ? a.cardId
     : a.kind === 'approval' && typeof a.requestId === 'string' ? (CARD_APPROVAL.exec(a.requestId) || [])[1] || null : null;
   if (!id || !row.detail || row.detail.cardRead !== `/work-board/cards/${id}`) return null;
+  if (row.detail.cardId !== undefined && row.detail.cardId !== id) return null; // a question's detail names its card too
   return `#/work/board?card=${encodeURIComponent(id)}`;
 }
 
@@ -64,6 +65,36 @@ export function signInMatchLine(row) {
   return `${account.trim()} on ${machine.trim()}`;
 }
 
+const cardRowIsWhole = (row, kind) => row.action?.kind === kind && cardPageFor(row) !== null;
+
+// Per presentation: the fixed words, the detail field that names the one thing the row is about, and the check that the
+// action acts on that same thing. A name is shown only when all three agree.
+const NAMED_ROWS = Object.freeze({
+  'work-card-approval': { words: 'Approve', field: 'cardTitle', agrees: (row) => cardRowIsWhole(row, 'approval') },
+  'work-card-question': { words: 'Answer a question about', field: 'cardTitle', agrees: (row) => cardRowIsWhole(row, 'answer') },
+  'code-owner-approval': { words: 'Approve', field: 'prTitle',
+    agrees: (row) => row.action?.kind === 'approval' && row.action.requestId === `pr:${row.detail.pr}:${row.detail.headSha}` },
+});
+
+/**
+ * A schema 2 row's own title is fixed copy per presentation, so two approvals read the same. The name of the card or
+ * change travels in the typed detail (needs-you-owner-source-adapters §1), and is shown as quoted data after fixed words.
+ * The row is returned unchanged when it has no such name, or when its name and its action are not about the same thing.
+ */
+export function withQuotedTitle(row) {
+  if (!row || row.legacy === true || !row.detail || typeof row.detail !== 'object' || !Object.hasOwn(NAMED_ROWS, row.presentation)) return row;
+  const { words, field, agrees } = NAMED_ROWS[row.presentation];
+  const name = row.detail[field];
+  return typeof name === 'string' && name.trim() && agrees(row) ? { ...row, title: `${words} “${name.trim()}”` } : row;
+}
+
+/** A Work Board approval or question whose detail and action do not name one and the same card: never drawn or signed. */
+function isMismatchedCardRow(row) {
+  if (row?.presentation === 'work-card-approval') return !cardRowIsWhole(row, 'approval');
+  if (row?.presentation === 'work-card-question') return !cardRowIsWhole(row, 'answer');
+  return typeof row?.action?.requestId === 'string' && row.action.requestId.startsWith('card:') && cardPageFor(row) === null;
+}
+
 /**
  * Rows the strip can draw: legacy rows, in-place rows this device can finish, and card rows it cannot sign, drawn as a
  * link to the card's own page. Nothing that reaches the list is reduced to a count here when its card can be opened.
@@ -71,7 +102,9 @@ export function signInMatchLine(row) {
 export function drawableStrictRows(rows, adapters = {}) {
   const out = [];
   for (const row of rows) {
-    if (isLegacyRow(row) || canRenderStrictAction(row, adapters)) { out.push(row); continue; }
+    if (isLegacyRow(row)) { out.push(row); continue; }
+    if (isMismatchedCardRow(row)) continue;
+    if (canRenderStrictAction(row, adapters)) { out.push(row); continue; }
     const href = cardPageFor(row);
     if (href) out.push({ ...row, legacy: true, parser: LEGACY_PARSER, action: { kind: 'href', href } });
   }

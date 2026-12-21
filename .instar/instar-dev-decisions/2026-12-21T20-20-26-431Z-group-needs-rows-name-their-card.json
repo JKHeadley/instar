@@ -1,0 +1,95 @@
+{
+  "ts": "2026-12-21T20:20:26.431Z",
+  "slug": "group-needs-rows-name-their-card",
+  "headCommit": "0bc0a600ee1c849e21c7a40d83848c7fe144f5c4",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 42,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/needs-actions.js",
+      "dashboard/console/needs-strip.js"
+    ],
+    "addedLines": 38,
+    "deletedLines": 4
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "86c694824b5c1176f1695beed04919e010e65afff4938fb8318e956d498c19f1",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The console shows a name it already receives and refuses a row whose name and action disagree; no server, format, setting or signing change, and a revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-21T20-19-39-493Z-group-needs-rows-name-their-card-29997f46.json",
+      "hash": "ba7434e811b39ccebdab85ea89a0d9f9073b250c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-needs-rows-name-their-card.md",
+      "hash": "37cc30ff73af46f8df25ed7a627359e3e8de2f39",
+      "stagedHash": "37cc30ff73af46f8df25ed7a627359e3e8de2f39"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 61
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 18
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 430
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 867
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1170
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/needs-actions.js",
+        "added": 35,
+        "deleted": 2,
+        "baseBlob": "e70f8d8170cc329fcdd1fa1652b331fc1da79f15",
+        "stagedBlob": "b9324cdab413ac24b1284a4ae54ecb34bf9dd21f"
+      },
+      {
+        "path": "dashboard/console/needs-strip.js",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "e447e8fdc6543d8e5f2fa6b98395b3d270ffb1a6",
+        "stagedBlob": "b2c2d58995636fb4da44748fac7173e12c26f5d6"
+      }
+    ]
+  }
+}
