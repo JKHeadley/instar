@@ -51,16 +51,23 @@ vi.mock('node:child_process', async (importOriginal) => {
     default: real,
     execFileSync: vi.fn((cmd: string, args?: readonly string[], opts?: unknown) =>
       cmd === FAKE_TMUX ? fakeSync([...(args ?? [])]) : (real.execFileSync as (...a: unknown[]) => unknown)(cmd, args, opts)),
-    execFile: vi.fn((cmd: string, args: readonly string[], opts: unknown, cb?: (e: Error | null, out: unknown, err?: unknown) => void) => {
+    execFile: Object.assign(vi.fn((cmd: string, args: readonly string[], opts: unknown, cb?: (e: Error | null, out: unknown, err?: unknown) => void) => {
       if (cmd !== FAKE_TMUX) return (real.execFile as (...a: unknown[]) => unknown)(cmd, args, opts, cb);
       if (typeof opts === 'function') cb = opts as typeof cb;
       try { const out = fakeSync([...args]); cb?.(null, { stdout: out, stderr: '' }, ''); } catch (e) { cb?.(e as Error, { stdout: '', stderr: '' }, ''); }
       return undefined;
+    }), {
+      [Symbol.for('nodejs.util.promisify.custom')]: async (cmd: string, args: string[], opts: object) => {
+        if (cmd === FAKE_TMUX) return { stdout: fakeSync(args), stderr: '' };
+        const { promisify } = await import('node:util');
+        return promisify(real.execFile)(cmd, args, opts);
+      },
     }),
   };
 });
 
 import request from 'supertest';
+import { prepareSync } from '../helpers/scheduledSync.js';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { SessionManager } from '../../src/core/SessionManager.js';
 import { StateManager } from '../../src/core/StateManager.js';
@@ -307,5 +314,30 @@ describe('T9 launch record in GET /jobs/:slug/history', () => {
     const args = newSessionCalls[newSessionCalls.length - 1];
     expect(args[args.indexOf('--effort') + 1]).toBe('low');
     expect(args.some((a) => a.includes('model_reasoning_effort'))).toBe(false);
+  });
+});
+
+describe('scheduled sync through the authenticated trigger', () => {
+  it.each([
+    ['state', 'sonnet'],
+    ['code', 'opus'],
+    ['clean', 'haiku'],
+  ])('records the model chosen for %s', async (hint, expected) => {
+    mockTmuxSessions.clear();
+    newSessionCalls.length = 0;
+    const h = makeHarness('claude-code', [job('git-sync', {
+      model: 'haiku', gate: 'bash ${CLAUDE_PROJECT_DIR}/.claude/scripts/git-sync-gate.sh',
+      execute: { type: 'skill', value: 'git-sync' },
+    })]);
+    try {
+      prepareSync(h.projectDir, hint);
+      await h.trigger('git-sync');
+      await waitFor(async () => (await h.history('git-sync')).length > 0);
+      const [record] = await h.history('git-sync');
+      expect(record.model).toBe(expected);
+    } finally {
+      vi.unstubAllEnvs();
+      await h.cleanup();
+    }
   });
 });

@@ -1,3 +1,4 @@
+import { claudeScriptsEnabled, installGitSyncGate } from './gitSyncGate.js';
 import { PUBLIC_SOURCE_REFERENCE } from './attribution/marker.js';
 import { isActionableApproval } from './trustJourney/approvalPresentation.js';
 import { addAgentSpeedDeadlines } from '../scaffold/agentSpeedDeadlines.js';
@@ -3474,6 +3475,13 @@ export class PostUpdateMigrator {
     // Runs after the shadow mirror and after migrateClaudeMd's
     // autoResumeStalePause / autoHealStaleHostLock sniff steps (both above).
     this.migrateResumeQueueTopicStopText(result);
+    try {
+      const settings = JSON.parse(fs.readFileSync(path.join(this.config.stateDir, 'config.json'), 'utf8'));
+      const existingOnly = !claudeScriptsEnabled(settings.enabledFrameworks);
+      if (installGitSyncGate(this.config.projectDir, existingOnly)) result.upgraded.push('git-sync gate model hint');
+    } catch (err) {
+      result.errors.push(`git-sync gate: ${err instanceof Error ? err.message : String(err)}`);
+    }
     this.migrateScripts(result);
     this.migrateSecretExternalizationSurvivability(result);
     this.migrateSerendipityPerFileFlush(result);
@@ -4442,7 +4450,16 @@ export class PostUpdateMigrator {
   // Idempotent: once replaced, no prior sentence remains.
   private migrateApprovalWhereRequired(result: MigrationResult): void {
     const root = this.config.projectDir;
-    for (const entry of APPROVAL_WHERE_REQUIRED_SKILL_TEXT) {
+    const sync = {
+      skill: 'git-sync',
+      changes: [{
+        prior: 'SEVERITY=$(cat /tmp/instar-git-sync-severity 2>/dev/null || echo "clean")',
+        next: '# Use the scheduler-provided SEVERITY hint if present. Always inspect actual conflicts.',
+      }],
+    };
+    for (const entry of [...APPROVAL_WHERE_REQUIRED_SKILL_TEXT, sync]) {
+      const label = entry.skill === 'git-sync' ? 'sync' : 'approval';
+      const change = entry.skill === 'git-sync' ? 'installed wording' : 'approval only where required';
       const canonical = path.join(root, '.instar', 'skills', entry.skill, 'SKILL.md');
       const renderings = [
         path.join(root, '.claude', 'skills', entry.skill, 'SKILL.md'),
@@ -4456,9 +4473,9 @@ export class PostUpdateMigrator {
           const r = applySkillSentenceChanges(canonicalRaw, entry.changes);
           if (r.changed > 0) {
             fs.writeFileSync(canonical, r.text);
-            result.upgraded.push(`${entry.skill} skill (canonical): approval only where required (${r.changed} sentence(s))`);
+            result.upgraded.push(`${entry.skill} skill (canonical): ${change} (${r.changed} sentence(s))`);
           }
-          if (r.missing.length) result.skipped.push(`${entry.skill} skill (canonical): customized, ${r.missing.length} approval sentence(s) left untouched`);
+          if (r.missing.length) result.skipped.push(`${entry.skill} skill (canonical): customized, ${r.missing.length} ${label} sentence(s) left untouched`);
           newHash = skillBodyHash(r.text);
         }
         for (const file of renderings) {
@@ -4470,17 +4487,19 @@ export class PostUpdateMigrator {
           // Re-stamp whenever the stamp named the old canonical body: an in-sync rendering stays in
           // sync, and a user-edited one still reads as user-edit-conflict (body != stamp), which the
           // parity rule refuses to overwrite. A stale stamp would instead invite a re-render.
-          if (stamp && oldHash && newHash && stamp === oldHash && newHash !== oldHash) {
+          const resumed = entry.skill === 'git-sync' && r.changed > 0
+            && stamp === skillBodyHash(raw) && newHash === skillBodyHash(next);
+          if (stamp && newHash && stamp !== newHash && (stamp === oldHash || resumed)) {
             next = next.replace(SKILL_STAMP_LINE_RE, `${SKILL_STAMP_KEY}: ${newHash}`);
           }
           if (next !== raw) {
             fs.writeFileSync(file, next);
-            result.upgraded.push(`${path.relative(root, file)}: approval only where required (${r.changed} sentence(s))`);
+            result.upgraded.push(`${path.relative(root, file)}: ${change} (${r.changed} sentence(s))`);
           }
-          if (r.missing.length) result.skipped.push(`${path.relative(root, file)}: customized, ${r.missing.length} approval sentence(s) left untouched`);
+          if (r.missing.length) result.skipped.push(`${path.relative(root, file)}: customized, ${r.missing.length} ${label} sentence(s) left untouched`);
         }
       } catch (err) {
-        result.errors.push(`${entry.skill} skill approval wording: ${err instanceof Error ? err.message : String(err)}`);
+        result.errors.push(`${entry.skill} skill ${label} wording: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
   }
