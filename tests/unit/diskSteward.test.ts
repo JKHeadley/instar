@@ -4,7 +4,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DiskSteward, type DiskStewardDeps, type DuePost, type PeerHandle } from '../../src/monitoring/DiskSteward.js';
-import type { PruneChildResult } from '../../src/monitoring/diskStewardMain.js';
+import { PruneRunner } from '../../src/monitoring/diskSteward/pruneRunner.js';
+import { realPruneSeams } from '../../src/monitoring/diskSteward/pruneCategories.js';
+import { parseArgs, runPruneChild, type PruneChildResult } from '../../src/monitoring/diskStewardMain.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const GiB = 1024 ** 3;
@@ -321,4 +323,135 @@ describe('DiskSteward', () => {
     // It survives a restart.
     expect(h.make().status().wholeDisk?.owners[0].owner).toBe('~/Projects');
   });
+});
+
+describe('one critical cleanup while automatic pruning is paused', () => {
+  async function paused(critical: boolean) {
+    const h = harness({ prune: true });
+    const original = h.deps.runner.start;
+    h.deps.runner.start = req => {
+      expect(req.npmCacheOnly).toBe(false);
+      return original(req);
+    };
+    h.setFree(critical ? 35 : 80);
+    await h.tickAll(h.make());
+    h.deps.runner.start = original;
+    const state = JSON.parse(fs.readFileSync(h.deps.stateFile, 'utf8'));
+    state.breaker = 3;
+    delete state.criticalRetryUsed; // The installed version predates this field.
+    fs.writeFileSync(h.deps.stateFile, JSON.stringify(state));
+    // Retain the setup run because the harness uses the array length to assign unique run IDs.
+    return h;
+  }
+
+  it('keeps a warning paused, then permits one real attempt on first critical even within the interval', async () => {
+    const h = await paused(false);
+    const start = h.deps.runner.start;
+    h.deps.runner.start = req => {
+      expect(req.npmCacheOnly).toBe(!req.dryRun);
+      return start(req);
+    };
+    const s = h.make();
+    h.advance(15 * MIN);
+    await h.tickAll(s);
+    expect(h.runs.slice(1)).toEqual([]);
+    h.setFree(35);
+    h.advance(15 * MIN);
+    await h.tickAll(s);
+    expect(h.runs.slice(1)).toEqual([{ trigger: 'auto', dryRun: false }]);
+    expect(s.status().prune.breaker).toBe(4);
+    h.advance(25 * 60 * MIN);
+    await h.tickAll(h.make());
+    expect(h.runs.slice(1).filter(r => !r.dryRun)).toHaveLength(1);
+  });
+
+  it('covers a persisted critical episode once, even across restarts, and rearms only on recovery', async () => {
+    const h = await paused(true);
+    const start = h.deps.runner.start;
+    h.deps.runner.start = req => {
+      if (!req.dryRun) {
+        expect(req.npmCacheOnly).toBe(true);
+        expect(req.measure || req.wholeDisk).toBe(false);
+        expect(JSON.parse(fs.readFileSync(h.deps.stateFile, 'utf8')).criticalRetryUsed).toBe(true);
+      }
+      return start(req);
+    };
+    for (let i = 0; i < 3; i++) {
+      h.advance(25 * 60 * MIN);
+      await h.tickAll(h.make());
+    }
+    expect(h.runs.slice(1).filter(r => !r.dryRun)).toHaveLength(1);
+    expect(h.make().status().prune.breaker).toBe(4);
+    h.setFree(220);
+    h.advance(25 * 60 * MIN);
+    await h.tickAll(h.make());
+    const saved = JSON.parse(fs.readFileSync(h.deps.stateFile, 'utf8'));
+    expect(saved.criticalRetryUsed).toBe(false);
+    expect(saved.breaker).toBe(0);
+  });
+
+  it('respects disabled and dry-only settings and returns the reservation if the runner declines', async () => {
+    const h = await paused(true);
+    const start = h.deps.runner.start;
+    for (const mode of ['disabled', 'dry', 'busy', 'enabled']) {
+      h.deps.pruneEnabled = () => mode !== 'disabled';
+      h.deps.pruneDryRun = () => mode === 'dry';
+      h.deps.runner.start = mode === 'busy' ? () => null : start;
+      h.advance(25 * 60 * MIN);
+      await h.tickAll(h.make());
+      expect(h.runs.slice(1).filter(r => !r.dryRun)).toHaveLength(mode === 'enabled' ? 1 : 0);
+    }
+  });
+
+  it('leaves cleanup paused when it cannot persist the reservation', async () => {
+    const h = await paused(true);
+    const s = h.make();
+    h.deps.stateFile = path.join(h.deps.stateFile, 'cannot-write-under-a-file');
+    h.advance(25 * 60 * MIN);
+    await h.tickAll(s);
+    expect(h.runs.slice(1)).toEqual([]);
+    expect(h.logs.some(r => r.event === 'state-write-failed')).toBe(true);
+    expect(s.status().prune.breaker).toBe(3);
+  });
+});
+
+describe('critical retry scope through the runner and child', () => {
+  for (const mode of ['idle', 'busy', 'locked', 'ordinary']) {
+    it('limits only the extra attempt and preserves the npm safeguards when ' + mode, async () => {
+      const cache = path.join(dir, '.npm');
+      fs.mkdirSync(path.join(cache, '_cacache'), { recursive: true });
+      let argv: string[] = [];
+      const runner = new PruneRunner({
+        stateDir: dir, agent: 'test', agentHome: dir, mainScript: 'child', nodePath: 'node',
+        npmCacheMaxGiB: () => 5, auditPath: path.join(dir, 'audit'),
+      }, {
+        spawnChild(args) { argv = args; return { pid: undefined }; },
+        groupAlive: () => false, groupCommands: () => [], findGroupByArg: () => null,
+        killGroup: () => {}, readFile: () => null, writeFile: () => true,
+        now: Date.now, setTimer: () => ({ cancel() {} }),
+      });
+      const restricted = mode !== 'ordinary';
+      runner.start({ trigger: 'auto', dryRun: false, npmCacheOnly: restricted, measure: false });
+      const { input } = parseArgs(argv)!;
+      expect(input.npmCacheOnly).toBe(restricted);
+      const calls: string[][] = [];
+      if (mode === 'locked') {
+        const lock = path.join(dir, '.instar', 'disk-steward');
+        fs.mkdirSync(lock, { recursive: true });
+        fs.writeFileSync(path.join(lock, 'caches.lock'), JSON.stringify({ pid: process.pid }));
+      }
+      const result = await runPruneChild(input, {
+        ...realPruneSeams(), home: dir, platform: 'darwin',
+        processes: async () => mode === 'busy' ? [{ command: 'npm ci', elapsedSec: 1 }] : [],
+        sizeOf: async () => 7 * GiB,
+        run: async (cmd, args) => { calls.push([cmd, ...args]); return { stdout: cache }; },
+        remove: async () => { throw new Error('unexpected removal'); },
+      });
+      expect(result.categories.map(c => c.category)).toEqual(restricted ? ['npm-cache'] :
+        ['npm-cache', 'derived-data', 'context-archive', 'update-leftovers']);
+      expect(calls.filter(c => c[1] === 'cache')).toHaveLength(mode === 'busy' || mode === 'locked' ? 0 : 1);
+      if (mode === 'busy') expect(result.categories[0].skipped).toBe('npm-busy');
+      if (mode === 'locked') expect(result.categories[0].skipped).toBe('another-agent-running');
+    });
+  }
 });

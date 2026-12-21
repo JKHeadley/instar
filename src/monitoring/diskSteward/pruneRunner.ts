@@ -42,6 +42,7 @@ export interface RunnerSeams {
 }
 
 export interface PruneRequest {
+  npmCacheOnly?: boolean;
   trigger: 'auto' | 'manual';
   dryRun: boolean;
   measure: boolean;
@@ -74,6 +75,7 @@ export class PruneRunner {
     };
     const input: PruneChildInput = {
       runId, agent: this.cfg.agent, agentHome: this.cfg.agentHome, trigger: req.trigger, requestedBy: req.requestedBy ?? null,
+      npmCacheOnly: req.npmCacheOnly,
       dryRun: req.dryRun, npmCacheMaxGiB: this.cfg.npmCacheMaxGiB(), categoryBudgetMs: this.cfg.categoryBudgetMs ?? 10 * 60_000,
       measure: req.measure, wholeDisk: req.wholeDisk ?? false, runDeadlineAt: record.deadline, resultPath: record.resultPath, auditPath: this.cfg.auditPath,
     };
