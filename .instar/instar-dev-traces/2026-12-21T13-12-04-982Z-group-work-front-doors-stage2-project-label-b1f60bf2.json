@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-work-front-doors-stage2-project-label",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T13:12:04.982Z",
+  "artifactPath": "upgrades/side-effects/group-work-front-doors-stage2-project-label.md",
+  "artifactSha256": "6d07c4d7e16f5b4ac6407a02bc5fa1e64fed8b6330f167aecebfd5d180afb195",
+  "coveredFiles": [
+    "dashboard/console/conversations-model.js",
+    "dashboard/console/conversations.js",
+    "dashboard/console/work-model.js",
+    "dashboard/console/work.js",
+    "src/core/workBoardViews.ts",
+    "src/data/awareness/work-projects.md",
+    "src/server/routes.ts",
+    "src/server/workBoardRoutes.ts",
+    "tests/unit/project-label.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Existing project visibility controls determine which labels and links appear. No new access or automation is introduced.",
+  "eli16Path": "upgrades/side-effects/work-front-doors-stage2-project-label.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-work-front-doors-stage2-project-label.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "cc3c4385c120e8d94003c9102416399ab68f6bd18db2c2871e54d346f8956bee",
+    "excludedPaths": [],
+    "withheldPathCount": 5,
+    "checkedAt": "2026-12-21T13:12:05.539Z"
+  }
+}

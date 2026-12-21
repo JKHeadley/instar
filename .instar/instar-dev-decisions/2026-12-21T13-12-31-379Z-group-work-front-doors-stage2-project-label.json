@@ -1,0 +1,137 @@
+{
+  "ts": "2026-12-21T13:12:31.379Z",
+  "slug": "group-work-front-doors-stage2-project-label",
+  "headCommit": "0d02d230d7cccdb82774fc4f7bfb8072e7f8c373",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 8,
+  "loc": 87,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/conversations-model.js",
+      "dashboard/console/conversations.js",
+      "dashboard/console/work-model.js",
+      "dashboard/console/work.js",
+      "src/core/workBoardViews.ts",
+      "src/data/awareness/work-projects.md",
+      "src/server/routes.ts",
+      "src/server/workBoardRoutes.ts"
+    ],
+    "addedLines": 77,
+    "deletedLines": 10
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "cc3c4385c120e8d94003c9102416399ab68f6bd18db2c2871e54d346f8956bee",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Existing project visibility controls determine which labels and links appear. No new access or automation is introduced.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-21T13-12-04-982Z-group-work-front-doors-stage2-project-label-b1f60bf2.json",
+      "hash": "8f197f93b2fe6b17e8164e2250a2c5a9c262aff9",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-work-front-doors-stage2-project-label.md",
+      "hash": "42c64ef67a7ddd3615c91f7fdf32d1753a2daf09",
+      "stagedHash": "42c64ef67a7ddd3615c91f7fdf32d1753a2daf09"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 652
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 749
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 517
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/conversations-model.js",
+        "added": 26,
+        "deleted": 0,
+        "baseBlob": "06a0c86e5fd56650637f936726455ecce0dd1368",
+        "stagedBlob": "57108e98404b0c9c6eb80829f8eb3d47191a1bce"
+      },
+      {
+        "path": "dashboard/console/conversations.js",
+        "added": 14,
+        "deleted": 4,
+        "baseBlob": "aa10709ceb97acec521d41ff65d8858ee3f3c8c8",
+        "stagedBlob": "8c6f8ec43b6b82c6c4797581b2fa478d8cce85a3"
+      },
+      {
+        "path": "dashboard/console/work-model.js",
+        "added": 12,
+        "deleted": 2,
+        "baseBlob": "62113c0cfe5ee26da70dd9c07b36656883da7c5b",
+        "stagedBlob": "40ce16a4e307dbe36138ea4f1b2abf1893e89fb1"
+      },
+      {
+        "path": "dashboard/console/work.js",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "3e0e7d0dddc26c4c48297ca96c9a991a58fe6e70",
+        "stagedBlob": "1a5aa91a58d900b24d643c021b8c3f3aafbc61c3"
+      },
+      {
+        "path": "src/core/workBoardViews.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "0beab1a9c513c4f909cb7096fcab09e647be035c",
+        "stagedBlob": "c63a3071ef398a730bf963545c6803a04b33d309"
+      },
+      {
+        "path": "src/data/awareness/work-projects.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "b609b40ce4892d0c12fcbc29ba00a31b40db79bf",
+        "stagedBlob": "e3fbb04fd2ab5df17ff63044ed4ecca2c8a1695e"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 11,
+        "deleted": 0,
+        "baseBlob": "2097fb6510ac82690897f203d4a1f9df30b7e191",
+        "stagedBlob": "50ae8c982616447db8a7782472b17e4893e94f83"
+      },
+      {
+        "path": "src/server/workBoardRoutes.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "0f61b6bfd32a6be9225d1c68b04e9026fe21d9eb",
+        "stagedBlob": "384bbd3129108d48a469d86480e445efd2beb160"
+      }
+    ]
+  }
+}
