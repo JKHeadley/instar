@@ -392,9 +392,38 @@ if msg: done(2, msg)
 
 # One input call at a time on this Mac, across every agent: they share one keyboard and pointer.
 LOCK_PATH = os.path.join(STATE, "input.lock") if FAKE else "/private/tmp/instar-chrome-input.lock"
-lock = open(LOCK_PATH, "a")
-try: os.chmod(LOCK_PATH, 0o666)
-except OSError: pass
+import stat
+
+def input_lock(name):
+    flags = os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK
+    try:
+        fd = os.open(name, flags | os.O_CREAT | os.O_EXCL, 0o600)
+        created = True
+    except FileExistsError:
+        fd = os.open(name, flags)
+        created = False
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise OSError("invalid lock")
+        if created:
+            if info.st_uid != os.geteuid():
+                raise OSError("unexpected lock owner")
+            os.fchmod(fd, 0o666)
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+def check_lock(fd, name):
+    info = os.fstat(fd)
+    if info.st_nlink != 1 or not os.path.samestat(info, os.lstat(name)):
+        raise OSError("lock changed")
+
+try:
+    lock = input_lock(LOCK_PATH)
+except OSError:
+    done(2, "ERR busy: input lock unavailable; nothing was sent")
 deadline = time.time() + 30
 while True:
     try:
@@ -403,6 +432,10 @@ while True:
         if time.time() > deadline: done(2, "ERR busy: another input call is running on this Mac; nothing was sent")
         time.sleep(0.2)
 
+try:
+    check_lock(lock, LOCK_PATH)
+except OSError:
+    done(2, "ERR busy: input lock changed; nothing was sent")
 gate()
 pid = int(E["NCI_PID"])
 # Real focus of the bound window is allowed (faking presence is not): bring this profile's Chrome to the

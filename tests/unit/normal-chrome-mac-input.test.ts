@@ -434,3 +434,33 @@ describe.skipIf(!HAS_PY)('the unknown-outcome latch', () => {
     expect(run(['p', 'click', '777', '345', ORIGIN]).status).toBe(0);
   });
 });
+
+describe.skipIf(!HAS_PY)('input coordination on an installed helper', () => {
+  it('retains an existing regular file and its permissions', () => {
+    fs.mkdirSync(stateDir(), { recursive: true });
+    const file = path.join(stateDir(), 'input.lock');
+    fs.writeFileSync(file, 'fixture', { mode: 0o600 });
+    const before = fs.statSync(file);
+    const result = run(['p', 'key', 'enter', ORIGIN]);
+    expect(result.status, result.stdout).toBe(0);
+    expect(fs.statSync(file).ino).toBe(before.ino);
+    expect(fs.statSync(file).mode).toBe(before.mode);
+    expect(fs.readFileSync(file, 'utf8')).toBe('fixture');
+  });
+
+  it('declines input if coordination is unavailable', () => {
+    fs.mkdirSync(path.join(stateDir(), 'input.lock'), { recursive: true });
+    const result = run(['p', 'key', 'enter', ORIGIN]);
+    expect(result.status).toBe(2);
+    expect(result.stdout).toContain('ERR busy');
+    expect(events()).toEqual([]);
+  });
+
+  it('initializes a reusable lock on first use', () => {
+    expect(run(['p', 'key', 'enter', ORIGIN]).status).toBe(0);
+    const info = fs.statSync(path.join(stateDir(), 'input.lock'));
+    expect(info.isFile()).toBe(true);
+    expect(info.mode & 0o777).toBe(0o666);
+    expect(info.nlink).toBe(1);
+  });
+});

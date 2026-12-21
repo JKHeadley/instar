@@ -6,14 +6,12 @@
 #   0 = sync needed (proceed with job)
 #   1 = nothing to sync (skip job)
 #
-# Also writes conflict severity to a temp file for model tier selection:
-#   /tmp/instar-git-sync-severity → "clean" | "state" | "code"
+# Successful sync gates report only the model tier hint on stdout.
 #
 # Usage: Called by the job scheduler as a gate command.
 #        The project directory should be the working directory.
 
-SEVERITY_FILE="/tmp/instar-git-sync-severity"
-echo "clean" > "$SEVERITY_FILE"
+SEVERITY=clean
 
 # Ensure we're in a git repo with a remote
 if [ ! -d ".git" ]; then
@@ -31,16 +29,18 @@ LOCAL_CHANGES=$(git status --porcelain 2>/dev/null | head -1)
 # Fetch remote (silent, with timeout)
 git fetch origin --quiet 2>/dev/null &
 FETCH_PID=$!
-sleep 5 && kill "$FETCH_PID" 2>/dev/null &
+( sleep 5 && kill "$FETCH_PID" 2>/dev/null ) </dev/null >/dev/null 2>&1 &
+TIMER_PID=$!
 wait "$FETCH_PID" 2>/dev/null
+kill "$TIMER_PID" 2>/dev/null || true
 
 # Check for remote changes
 TRACKING_BRANCH=$(git rev-parse --abbrev-ref '@{u}' 2>/dev/null)
 REMOTE_CHANGES=""
 if [ -n "$TRACKING_BRANCH" ]; then
   AHEAD_BEHIND=$(git rev-list --left-right --count "HEAD...$TRACKING_BRANCH" 2>/dev/null)
-  BEHIND=$(echo "$AHEAD_BEHIND" | awk '{print $1}')
-  AHEAD=$(echo "$AHEAD_BEHIND" | awk '{print $2}')
+  AHEAD=$(echo "$AHEAD_BEHIND" | awk '{print $1}')
+  BEHIND=$(echo "$AHEAD_BEHIND" | awk '{print $2}')
 
   if [ "${BEHIND:-0}" -gt 0 ] || [ "${AHEAD:-0}" -gt 0 ]; then
     REMOTE_CHANGES="yes"
@@ -52,38 +52,18 @@ if [ -z "$LOCAL_CHANGES" ] && [ -z "$REMOTE_CHANGES" ]; then
   exit 1
 fi
 
-# If both sides have changes, check for potential conflicts
-if [ -n "$LOCAL_CHANGES" ] && [ "${BEHIND:-0}" -gt 0 ]; then
-  # Stash local changes temporarily and try a dry-run merge
-  git stash --quiet 2>/dev/null
-  MERGE_OUTPUT=$(git merge-tree "$(git merge-base HEAD "$TRACKING_BRANCH")" HEAD "$TRACKING_BRANCH" 2>/dev/null)
-  git stash pop --quiet 2>/dev/null
-
-  if echo "$MERGE_OUTPUT" | grep -q "<<<<<<"; then
-    # Conflicts detected — classify severity
-    CONFLICT_FILES=$(echo "$MERGE_OUTPUT" | grep -B1 "<<<<<<" | grep "^---" | sed 's/^--- //' || true)
-
-    # Check if conflicts are in code files vs state files
-    HAS_CODE_CONFLICT=""
-    HAS_STATE_CONFLICT=""
-    for f in $CONFLICT_FILES; do
-      case "$f" in
-        *.ts|*.tsx|*.js|*.jsx|*.py|*.rs|*.go|*.md|CLAUDE.md|AGENT.md)
-          HAS_CODE_CONFLICT="yes"
-          ;;
-        *)
-          HAS_STATE_CONFLICT="yes"
-          ;;
-      esac
-    done
-
-    if [ -n "$HAS_CODE_CONFLICT" ]; then
-      echo "code" > "$SEVERITY_FILE"
-    elif [ -n "$HAS_STATE_CONFLICT" ]; then
-      echo "state" > "$SEVERITY_FILE"
-    fi
+# Inspect divergent committed trees without modifying the checkout.
+if [ "${AHEAD:-0}" -gt 0 ] && [ "${BEHIND:-0}" -gt 0 ]; then
+  BASE=$(git merge-base HEAD "$TRACKING_BRANCH" 2>/dev/null)
+  if [ -n "$BASE" ]; then
+    SEVERITY=$(git merge-tree "$BASE" HEAD "$TRACKING_BRANCH" 2>/dev/null | awk '
+      /^[a-z]/ { code = 0 }
+      /^  (our|their|base) .*\.(ts|tsx|js|jsx|py|rs|go|md)$/ { code = 1 }
+      /^\+<<<<<<< / { conflict = 1; if (code) source = 1 }
+      END { print source ? "code" : conflict ? "state" : "clean" }
+    ')
   fi
 fi
 
-# Sync is needed
+echo "$SEVERITY"
 exit 0
