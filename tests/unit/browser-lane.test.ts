@@ -193,10 +193,17 @@ describe('warmChrome — pays the cold first Chrome start before any case runs, 
     const f = fake();
     const checked: string[] = [];
     const processesUsing = (dir: string) => { checked.push(dir); return []; };
-    expect(await warm({ ...fast, createBrowser: f.createBrowser, processesUsing })).toBe('warmed');
-    expect(f.calls).toEqual(['create', 'open:about:blank', 'close']);
-    expect(checked).toEqual([f.dirs[0]]);
-    expect(fs.existsSync(f.dirs[0])).toBe(false);
+    const removal = vi.spyOn(SafeFsExecutor, 'safeRm');
+    try {
+      expect(await warm({ ...fast, createBrowser: f.createBrowser, processesUsing })).toBe('warmed');
+      expect(f.calls).toEqual(['create', 'open:about:blank', 'close']);
+      expect(checked).toEqual([f.dirs[0]]);
+      // The clock above is controlled but the removal is real disk work, so on a slow disk the controlled deadline
+      // passes first and the warm-up answers while its folder is still going. Wait for that removal itself.
+      expect(removal.mock.calls.map(([dir]) => dir)).toEqual([f.dirs[0]]);
+      await removal.mock.results[0].value;
+      expect(fs.existsSync(f.dirs[0])).toBe(false);
+    } finally { removal.mockRestore(); }
   });
 
   it('does nothing when there is no system Chrome, or on Windows', async () => {
