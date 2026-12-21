@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-connect-attempt-window",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T16:43:36.998Z",
+  "artifactPath": "upgrades/side-effects/group-connect-attempt-window.md",
+  "artifactSha256": "b2f84407dc01025553c3bdc3c341f6827c5f4f5c1a59548469ff4d11a92db4ca",
+  "coveredFiles": [
+    "src/cli.ts",
+    "src/core/connectAttemptWindow.ts",
+    "tests/unit/connect-attempt-window.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One process-wide connection value set at start. No route, setting, migration or new power to act.",
+  "eli16Path": "upgrades/side-effects/connect-attempt-window.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-connect-attempt-window.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ab4d027aec4172206a0dc3a3d672ae3544fac2d95d7abcbb041424fee3e7221c",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-21T16:43:37.241Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Nothing repeats and no action is added; one value is set at start."
+  }
+}
