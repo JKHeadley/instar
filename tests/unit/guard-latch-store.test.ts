@@ -42,6 +42,26 @@ function store(opts: { machineId?: string; epoch?: number; peers?: () => GuardLa
   });
 }
 
+describe('GuardLatchStore — lastWriteSaved', () => {
+  it('a saved stop reads saved; a failed disk write keeps the stop in memory but reads not saved; a later good write recovers', () => {
+    const s = store();
+    s.set(ROLLBACK_FAMILY, 'first');
+    expect(s.lastWriteSaved()).toBe(true);
+    // A directory where the file belongs makes the rename fail on every platform and user.
+    const file = path.join(dir, 'state', 'green-pr-automerge-latches.json');
+    SafeFsExecutor.safeRmSync(file, { force: true, operation: 'test-cleanup' });
+    fs.mkdirSync(file);
+    const id = s.set(ROLLBACK_FAMILY, 'second');
+    expect(id).toBeTruthy();
+    expect(s.lastWriteSaved()).toBe(false);
+    expect(s.isMergeAllowed().reason).toBe('rollback');
+    SafeFsExecutor.safeRmSync(file, { recursive: true, force: true, operation: 'test-cleanup' });
+    s.set(ROLLBACK_FAMILY, 'third');
+    expect(s.lastWriteSaved()).toBe(true);
+    expect(store().activeLatchIds(ROLLBACK_FAMILY)).toContain(id);
+  });
+});
+
 describe('GuardLatchStore — dual-latch gate', () => {
   it('allows a merge when nothing is set', () => {
     const v = store().isMergeAllowed();

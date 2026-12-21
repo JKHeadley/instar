@@ -404,11 +404,16 @@ export const GUARD_MANIFEST: readonly GuardManifestEntry[] = [
     key: 'monitoring.greenPrAutoMerge.enabled',
     kind: 'config',
     configPath: 'monitoring.greenPrAutoMerge.enabled',
-    defaultEnabled: false,
+    defaultEnabled: true,
     dryRunConfigPath: 'monitoring.greenPrAutoMerge.dryRun',
     expectedTickMs: 600_000,
     process: 'server',
-    expectRuntime: true,
+    // FALSE: the runtime registers wherever the watcher is BUILT (the single
+    // development agent in an instar checkout), so a built watcher that did not
+    // start reads off-runtime-divergent there. Every other agent has the default on
+    // but nothing to run, and `true` here made that a phantom `missing` row (seen on
+    // Echo's own posture, 2026-12-16).
+    expectRuntime: false,
     component: 'GreenPrAutoMerger',
     description: 'Background watcher that merges a green, mergeable, non-held PR this agent authored (Phase 7 becomes machinery). Repo-gated; lease-serialized; runtime rollback + breaker.',
   },

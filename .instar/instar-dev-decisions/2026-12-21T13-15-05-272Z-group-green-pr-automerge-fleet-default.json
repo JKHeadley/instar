@@ -1,0 +1,163 @@
+{
+  "ts": "2026-12-21T13:15:05.272Z",
+  "slug": "group-green-pr-automerge-fleet-default",
+  "headCommit": "0d02d230d7cccdb82774fc4f7bfb8072e7f8c373",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": false,
+  "files": 10,
+  "loc": 305,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/config/ConfigDefaults.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/devGatedFeatures.ts",
+      "src/data/awareness/green-pr-automerge-fleet-default.md",
+      "src/monitoring/GreenPrAutoMerger.ts",
+      "src/monitoring/GuardLatchStore.ts",
+      "src/monitoring/greenPrAutomergeWiring.ts",
+      "src/monitoring/guardManifest.ts",
+      "src/server/CapabilityIndex.ts"
+    ],
+    "addedLines": 275,
+    "deletedLines": 30
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "2b360a05bd8e04bedf9a2145b3afc78bd8fbca0c5505ab93e9347f04d0cba9a9",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Tier 2: this turns on by default, for every agent, a watcher that can merge pull requests, so it is a fleet-wide default for a merge authority; it still merges only on the single development agent, keeps every saved opt-out, and stops itself on a merge at an unexpected head.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-21T13-14-28-241Z-group-green-pr-automerge-fleet-default-32786adf.json",
+      "hash": "18a3e3e1eb8427dccb66e3304fc522ef500202f3",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-green-pr-automerge-fleet-default.md",
+      "hash": "eff3aca904c9050d1caf10409922ac7b7099a4de",
+      "stagedHash": "eff3aca904c9050d1caf10409922ac7b7099a4de"
+    },
+    "spec": {
+      "path": "docs/specs/green-pr-automerge-fleet-rung.md",
+      "hash": "75068e324430ae2da8936f933ca2f6c50898d342",
+      "stagedHash": "75068e324430ae2da8936f933ca2f6c50898d342",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/green-pr-automerge-fleet-rung-convergence.md",
+        "stagedHash": "7bcc1c1f745bced5bbe2ad3b9b4dacad71c38045"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 333
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 317
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 390
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 15,
+        "deleted": 12,
+        "baseBlob": "0e2d26d6429f4d13311e5586d26d282609b1830e",
+        "stagedBlob": "034523c2c8e01bcdf236d66de42c96f94ab47d72"
+      },
+      {
+        "path": "src/config/ConfigDefaults.ts",
+        "added": 9,
+        "deleted": 3,
+        "baseBlob": "5d3c61197eb1dc306522a11ca9c7ee9070befc07",
+        "stagedBlob": "a9037e6a85a206c54e0539f1a187ef3368a1f959"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 26,
+        "deleted": 3,
+        "baseBlob": "e88da7c500331a2b3c5d9e6b8944cc8e948df5f3",
+        "stagedBlob": "b860d4f9ecd6ae06dc659ad93df9554b22371961"
+      },
+      {
+        "path": "src/core/devGatedFeatures.ts",
+        "added": 6,
+        "deleted": 5,
+        "baseBlob": "186e6d28d83e6255411ae5e9a11b3e7fa4ab4392",
+        "stagedBlob": "3120295cf1bb26d1cfd62fbf3ecdf7009c7b90e0"
+      },
+      {
+        "path": "src/data/awareness/green-pr-automerge-fleet-default.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "100e45914d59a5e53345cca9709d6777e63a7296"
+      },
+      {
+        "path": "src/monitoring/GreenPrAutoMerger.ts",
+        "added": 135,
+        "deleted": 4,
+        "baseBlob": "7d4ed7fd57ed7af09f2a50e8981f54cf928b6617",
+        "stagedBlob": "fca6aa8552d17698a20e94dc327e89515bfff45e"
+      },
+      {
+        "path": "src/monitoring/GuardLatchStore.ts",
+        "added": 11,
+        "deleted": 0,
+        "baseBlob": "9b2786ac89bd1e4fbb420033b12ec45486dfece6",
+        "stagedBlob": "64bc7a63a077fd569dd493bb0da2e5578cfa507e"
+      },
+      {
+        "path": "src/monitoring/greenPrAutomergeWiring.ts",
+        "added": 61,
+        "deleted": 0,
+        "baseBlob": "8ec7f4d26c38daa5a5a055b04781c80f150bccea",
+        "stagedBlob": "34e82e4af8c89358f607cacea748df620a305664"
+      },
+      {
+        "path": "src/monitoring/guardManifest.ts",
+        "added": 7,
+        "deleted": 2,
+        "baseBlob": "d1468d1e1f43f313f2e0f6842b2601cb81bfe078",
+        "stagedBlob": "4e61f512b7bed88612e941b14f535aa1c582fa95"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "51150dce338dd14e9fd22086a4ed57af8e1f6ad1",
+        "stagedBlob": "6a31691f09b28537f29227d7a27a17829261db75"
+      }
+    ]
+  }
+}

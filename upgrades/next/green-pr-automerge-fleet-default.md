@@ -1,0 +1,22 @@
+<!-- bump: patch -->
+## What Changed
+Green pull request auto-merge is now on by default for every agent. It still merges only for the single development agent (Echo) that runs in an instar source checkout and has its own GitHub login set (`monitoring.greenPrAutoMerge.expectedGhLogin`); every other agent stays quiet, a second development agent included. Merging on any other agent waits for a scoped GitHub App credential, as the approved design requires, and that rule is now enforced in code rather than by the switch being off. Any other agent that was armed by hand (switch on, login set) loses its watcher with this release; its boot log says so in one dim line. Before updating such an agent, turn off auto-merge on its open pull requests: nothing watches them afterwards. An existing agent with no saved value gets the new default on update; a saved value is never changed, so an agent whose settings say `false` stays off (an old saved default cannot be told apart from a deliberate off).
+
+If a pull request ever merges at a head the watcher did not arm, the watcher now stops itself: it sets the same rollback stop the manual stop sets, tries to disarm everything it had armed (anything it cannot disarm is named in its alert), takes back an arm that finishes after the stop, and ends that pass before it can arm or merge anything else. Only the operator's PIN re-enables it, with one exception the alert spells out: if the stop itself cannot be saved, merging stops only until that server restarts. The stop holds on the machine that set it; as with the manual stop today, another machine that takes over merging is not stopped by it, and the alert says so. In dry-run it only records what it would have done.
+
+The guard health view no longer lists this watcher as "missing" on agents where it never starts; where it runs, it now reports its own tick.
+
+## Why
+The feature passed its maturation numbers (read 2026-12-18: 186 merges against a target of 50, 84.2% of 221 attempts merged against 60%, zero merges at an unexpected head across 32,658 checks), and both reviewing model families recommended promotion, each asking that an unexpected-head merge halt it automatically.
+
+## What Stays the Same
+Nothing new is armed: only the single development agent with its own login set merges, as before, and a non-development agent that sets a login (for example for the local test status mirror) still does not merge. safe-merge, the head pinning, the review and publisher rules, the lease, the breaker and the manual stop are unchanged.
+
+## What to Tell Your User
+Nothing changes for most agents. For an agent that develops instar, finished pull requests keep merging on their own when they pass, and if one ever merges in a state it should not have, merging stops by itself until you re-enable it with your dashboard PIN (if the stop could not be saved, the alert says so and asks you to set it by hand).
+
+## Summary of New Capabilities
+Auto-merge stops itself when a pull request merges at a head it did not arm.
+
+## Evidence
+Unit tests tests/unit/green-pr-automerge-fleet-default.test.ts (default on with no login in every defaults set, off the dark list, guard manifest, the development-agent boot rule, the start decision and boot log lines, and the real config migration: no saved value gets the new default; a saved false is kept with or without a login, after a login is added later, and through repeat migrations; a saved true is kept) and tests/unit/green-pr-automerger.test.ts (one rollback stop per pass, the halt ends the same tick before an eligible candidate is merged, other armed PRs disarmed on the tick's own state, a clean merge never halts, a failed halt is audited, guard status). On the real latch store, tests/unit/green-pr-automerge-fleet-default.test.ts (a stop that cannot be saved makes the production halt throw and still closes the gate) and tests/unit/guard-latch-store.test.ts (whether the last write was saved). Integration test tests/integration/green-pr-automerge-routes.test.ts (a tick over an unexpected-head merge closes the gate over HTTP; the PIN reopens it). End-to-end test tests/e2e/green-pr-automerge-fleet-default-lifecycle.test.ts (update path keeps a saved false and gives a missing value the new default, plain install inert, a non-development checkout not built, unarmed checkout never started, armed agent alive with its guard runtime and a production halt seam).

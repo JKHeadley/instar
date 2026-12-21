@@ -136,6 +136,8 @@ export class GuardLatchStore {
   private readonly logger?: (msg: string) => void;
 
   private local: LocalFile;
+  /** Did the last local write reach the disk? See lastWriteSaved(). */
+  private lastWriteOk = true;
 
   constructor(cfg: GuardLatchStoreConfig) {
     this.stateDir = cfg.stateDir;
@@ -201,6 +203,13 @@ export class GuardLatchStore {
       this.log(`guard-latch journal emit failed (swallowed): ${(e as Error)?.message}`);
     }
   }
+
+  /**
+   * False when the last transition is held in memory only, because its disk write failed.
+   * set() does not throw on that (the stop still gates this process), so a caller that
+   * promises a durable stop has to ask.
+   */
+  lastWriteSaved(): boolean { return this.lastWriteOk; }
 
   // ---- resolution ---------------------------------------------------------
 
@@ -377,10 +386,12 @@ export class GuardLatchStore {
       const tmp = p + '.tmp';
       fs.writeFileSync(tmp, JSON.stringify(this.local, null, 2), { mode: 0o600 });
       fs.renameSync(tmp, p);
+      this.lastWriteOk = true;
     } catch (e) { /* @silent-fallback-ok: green-pr-automerge fail-safe — skip/refuse, never over-merge; safe-merge is the act-time authority */
       // A failed durable write is a SAFETY problem for a STOP (the latch might
       // not survive a restart). We surface it loudly but do not throw into the
       // route — the journal emit + the in-memory state still gate this process.
+      this.lastWriteOk = false;
       this.log(`guard-latch durable write FAILED: ${(e as Error)?.message}`);
     }
   }

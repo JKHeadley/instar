@@ -374,6 +374,14 @@ export interface GreenPrAutoMergerDeps {
   rulesetReviewPolicy?(): Promise<RulesetReviewPolicy>;
   runner: MergeRunner;
   latches: Pick<GuardLatchStore, 'isMergeAllowed'>;
+  /**
+   * Set a rollback stop (the same absorbing latch POST /green-pr-automerge/rollback
+   * sets; re-enabling is the operator's PIN). Called once when a PR merged at a head
+   * this watcher did not arm: the fleet rollback signal halts merging by itself.
+   * Optional: absent => the event is still audited and surfaced, but nothing halts.
+   * Returns the new latch id.
+   */
+  haltMerging?(reason: string): string;
   /** Raise/refresh the ONE aggregated attention item (machine-stable id). */
   postAttentionAggregate(lines: string[]): Promise<void>;
   /** Append one transition audit line. */
@@ -593,6 +601,8 @@ export class GreenPrAutoMerger extends EventEmitter {
   /** The longest a hand-off waits on an attempt in flight (its deadline + kill grace + margin). */
   private handoffWaitMaxMs(): number { return this.cfg.mergeTimeoutMs + this.cfg.mergeKillGraceMs + 60_000; }
   private tickCount = 0;
+  /** Epoch-ms the last tick began (in memory; feeds guardStatus). 0 = no tick yet. */
+  private lastTickStartedAt = 0;
   private lastTerminalEpisodeProbe = 0;
   private localVerify: LocalVerifyHook | null = null;
   /** Resolved at boot: does the timeout invariant hold? */
@@ -698,8 +708,11 @@ export class GreenPrAutoMerger extends EventEmitter {
     try { return this.localVerify.hasRecord(pr.number, pr.headRefOid, pr.baseRefName) === true; } catch { /* @silent-fallback-ok: local-verify fail-safe — an unreadable index is "no record", so nothing merges on it */ return false; }
   }
 
+  /** Set when a rollback-latch write failed: this process stays stopped until restart. */
+  private haltedInProcess = false;
+
   start(): void {
-    if (!this.cfg.enabled || this.tickHandle) return;
+    if (!this.cfg.enabled || this.tickHandle || this.haltedInProcess) return;
     if (!this.invariantOk) {
       // Boot refusal must be LOUD (B24) — never start with an inverted invariant.
       this.deps.audit({ kind: 'green-pr-automerge', event: 'boot-refused-invariant', reason: this.invariantReason });
@@ -723,6 +736,21 @@ export class GreenPrAutoMerger extends EventEmitter {
   }
 
   snapshot(): GreenPrState { return this.deps.loadState(); }
+
+  /**
+   * Guard-posture runtime (GuardRegistry). Registered whenever the watcher is
+   * built, so `enabled` is whether its tick loop is running (a built watcher that
+   * did not start, or stopped itself, reads off-runtime-divergent). lastTickAt is the
+   * in-memory start of the last tick; before the first tick it falls back to the
+   * persisted state so a restart does not read as stale.
+   */
+  guardStatus(): { enabled: boolean; dryRun: boolean; lastTickAt?: number } {
+    let lastTickAt = this.lastTickStartedAt;
+    if (!lastTickAt) {
+      try { lastTickAt = this.deps.loadState().lastTickAt ?? 0; } catch { /* @silent-fallback-ok: guard-status read only; no tick time reads as not-yet-ticked */ lastTickAt = 0; }
+    }
+    return { enabled: this.tickHandle != null, dryRun: this.cfg.dryRun === true, ...(lastTickAt ? { lastTickAt } : {}) };
+  }
 
   /** The configured repository (`owner/name`): the one every GitHub link and owner approval uses. */
   get repo(): string { return this.cfg.repo; }
@@ -821,6 +849,8 @@ export class GreenPrAutoMerger extends EventEmitter {
    * mergeability read for the same head before candidate evaluation.
    */
   async tick(opts: { manual?: boolean; handoff?: HandoffTarget } = {}): Promise<{ acted: boolean; reason: string; detail?: string }> {
+    // A failed rollback-latch write fences EVERY entry (interval and manual /tick) until restart.
+    if (this.haltedInProcess) return { acted: false, reason: 'disabled:halt-failed' };
     const discovery: { candidates?: PrSummary[]; leaseCurrent?: () => boolean } = {};
     const result = await this.runTick(opts, (candidates, leaseCurrent) => {
       discovery.candidates = candidates;
@@ -837,6 +867,7 @@ export class GreenPrAutoMerger extends EventEmitter {
     onDiscovery: (candidates: PrSummary[], leaseCurrent: () => boolean) => void,
   ): Promise<{ acted: boolean; reason: string; detail?: string }> {
     this.tickCount += 1;
+    this.lastTickStartedAt = this.deps.now();
     let state = this.deps.loadState();
     state.lastTickAt = this.deps.now();
 
@@ -865,6 +896,8 @@ export class GreenPrAutoMerger extends EventEmitter {
         }
         state = this.deps.loadState();
         state.lastTickAt = this.deps.now();
+        // A halt during the wait (latch write failed) fences this tick too.
+        if (this.haltedInProcess) return { acted: false, reason: 'disabled:halt-failed' };
       } else {
         state.breaker = feedBreaker(state.breaker, 'busy-skip', this.deps.now(), this.breakerCfg());
         this.deps.audit({ kind: 'green-pr-automerge', event: 'tick-skipped-busy' });
@@ -928,7 +961,12 @@ export class GreenPrAutoMerger extends EventEmitter {
       return { acted: false, reason: 'floor-actions' };
     }
 
-    await this.reconcileArmed(state);
+    // A halt set inside reconciliation (merged-at-unexpected-head) ends THIS tick:
+    // the gate check above already passed, so nothing below may arm or merge.
+    if (await this.reconcileArmed(state)) {
+      this.deps.saveState(state);
+      return { acted: false, reason: this.haltedInProcess ? 'disabled:halt-failed' : 'disabled:rollback' };
+    }
 
     // Warm-up (R10): the first tick of a new lease tenure is OBSERVE-ONLY.
     const exactHandoffRead = !!opts.handoff && !!this.deps.refetchHandoffPr;
@@ -1452,6 +1490,14 @@ export class GreenPrAutoMerger extends EventEmitter {
     }
     // Spawn (the MergeRunner owns the durable in-flight record). The release is a local,
     // handed back on the result: the owning tick settles it after its saveState, never here.
+    // Last check before the irreversible step: a halt set by a concurrent tick (latch or
+    // in-process fence) after this tick passed its gate stops this merge too.
+    if (this.haltedInProcess) return skip('disabled:halt-failed');
+    const lateGate = this.deps.latches.isMergeAllowed();
+    if (!lateGate.allowed) {
+      this.deps.audit({ kind: 'green-pr-automerge', event: 'skipped:halted-before-merge', pr: target.number, reason: lateGate.reason });
+      return skip(`disabled:${lateGate.reason}`);
+    }
     this.inFlight = true;
     let release: () => void = () => {};
     const done = new Promise<void>((r) => { release = r; });
@@ -1495,6 +1541,7 @@ export class GreenPrAutoMerger extends EventEmitter {
     try {
       const acted = this.afterRun(target, state, result);
       this.journalMergeStep(target, state, result, acted.outcome);
+      if (acted.outcome === 'armed') await this.disarmIfHaltedMeanwhile(target.number, state);
       return { ...acted, settle };
     } catch (e) { /* @silent-fallback-ok: the bookkeeping failed, the attempt itself is over; the waiter must still be released */
       this.deps.audit({ kind: 'green-pr-automerge', event: 'post-run-error', pr: target.number, detail: String((e as Error)?.message).slice(0, 200) });
@@ -1517,6 +1564,28 @@ export class GreenPrAutoMerger extends EventEmitter {
         ...(typeof result.elapsedMs === 'number' ? { elapsedMs: result.elapsedMs } : {}),
         attempt: state.episodes[target.number]?.attempts ?? null });
     } catch { /* @silent-fallback-ok: the journal line is record only; a failing sink never changes the attempt's result */ }
+  }
+
+  /**
+   * An arm that was already running when a halt landed finishes after the halt's disarm sweep.
+   * Take it back at once so GitHub is not left authorized to merge behind a stop.
+   */
+  private async disarmIfHaltedMeanwhile(pr: number, state: GreenPrState): Promise<void> {
+    let stopped = this.haltedInProcess;
+    if (!stopped) {
+      try { stopped = !this.deps.latches.isMergeAllowed().allowed; } catch { /* @silent-fallback-ok: an unreadable gate counts as stopped, the safe direction */ stopped = true; }
+    }
+    if (!stopped) return;
+    let ok = false;
+    try { ok = await this.deps.disarmArmedEpisodes(pr); } catch { /* @silent-fallback-ok: an honest failed disarm, audited below */ ok = false; }
+    const ep = state.episodes[pr];
+    if (ok) {
+      if (ep) { delete ep.armedAt; delete ep.armedHead; delete ep.overdue; delete ep.overdueSurfacedAt; }
+      this.deps.audit({ kind: 'green-pr-automerge', event: 'disarmed-after-halt', pr });
+    } else {
+      this.deps.audit({ kind: 'green-pr-automerge', event: 'disarm-failed', pr, reason: 'armed-after-halt' });
+      void this.refreshAggregate(state, [`PR #${pr} was armed while merging was being stopped and could not be disarmed; it may still merge on GitHub`]);
+    }
   }
 
   /** The bookkeeping after an attempt (breaker, B10 classification, the episode ladder). */
@@ -1702,9 +1771,13 @@ export class GreenPrAutoMerger extends EventEmitter {
    *   OPEN+armed → steady state (leave) · OPEN+disarmed/head-moved → clear + re-evaluate
    *   >ceiling → armed-overdue (keep reconciling + deduped re-raise) · read-fail → fail-open
    */
-  private async reconcileArmed(state: GreenPrState): Promise<void> {
+  /** Returns true when a rollback stop was set during this pass (the tick must end). */
+  private async reconcileArmed(state: GreenPrState): Promise<boolean> {
     const armed = Object.values(state.episodes).filter((e) => e.armedAt != null);
+    let haltedThisPass = false;
     for (const ep of armed) {
+      // A halt earlier in this pass disarmed it: it is no longer an armed episode.
+      if (ep.armedAt == null) continue;
       let live: Awaited<ReturnType<GreenPrAutoMergerDeps['refetchPr']>>;
       try {
         live = await this.deps.refetchPr(ep.pr);
@@ -1731,7 +1804,25 @@ export class GreenPrAutoMerger extends EventEmitter {
           // Merged at a head we did NOT arm — post-hoc detection of the residual
           // race. Audit + ONE attention line, but STILL reap (the merge happened).
           this.deps.audit({ kind: 'green-pr-automerge', event: 'merged-at-unexpected-head', pr: ep.pr, armedHead: ep.armedHead ?? null, finalHead: finalHead ?? null, mergeCommitOid: live.mergeCommitOid ?? null });
-          void this.refreshAggregate(state, [`PR #${ep.pr} auto-merged at a head I did not arm — review the merged commit`]);
+          // Fleet rollback signal (maturation fleet rung, 2026-12-18): this is the harm
+          // metric, so it halts merging by itself. A rollback stop is set (operator PIN
+          // re-enables) and everything still armed is disarmed. Never throws.
+          const halted: boolean = haltedThisPass || await this.haltOnUnexpectedHead(state, ep.pr);
+          haltedThisPass = haltedThisPass || halted;
+          // A disarm that failed leaves GitHub auto-merge on, and no tick re-reads it while
+          // stopped: name those PRs in the same line so the operator's look covers them.
+          const stillArmed = halted
+            ? Object.values(state.episodes).filter(o => o.armedAt != null && o.pr !== ep.pr).map(o => `#${o.pr}`)
+            : [];
+          const stopText = !halted ? ''
+            : this.haltedInProcess
+              ? '; the rollback stop could NOT be written, so merging is stopped in this process only and resumes on restart: set the stop by hand'
+              : '; auto-merge is stopped until the operator re-enables it (on this machine: another machine that takes over merging is not stopped by it)';
+          void this.refreshAggregate(state, [
+            `PR #${ep.pr} auto-merged at a head I did not arm — review the merged commit`
+            + stopText
+            + (stillArmed.length ? `; could not disarm ${stillArmed.join(', ')}, which may still merge on GitHub` : ''),
+          ]);
         }
         delete state.episodes[ep.pr];
         continue;
@@ -1767,6 +1858,7 @@ export class GreenPrAutoMerger extends EventEmitter {
       // the armed episode; surface armed-overdue past the ceiling (Close the Loop).
       this.maybeMarkOverdue(state, ep);
     }
+    return haltedThisPass;
   }
 
   /**
@@ -1791,6 +1883,45 @@ export class GreenPrAutoMerger extends EventEmitter {
   }
 
   // ---- disarm reach — operator kill-switch (Blocker 3) --------------------
+
+  /**
+   * Set the rollback stop and disarm what is still armed. Works on the tick's own
+   * `state` (the caller saves it), so no second load/save races the tick.
+   * True when merging was stopped: by the rollback latch, or, when the latch write
+   * throws, by stopping this process's tick loop (fail closed until restart; guard
+   * posture then reads off-runtime-divergent).
+   */
+  private async haltOnUnexpectedHead(state: GreenPrState, pr: number): Promise<boolean> {
+    if (!this.deps.haltMerging) return false;
+    const reason = `merged-at-unexpected-head: PR #${pr}`;
+    // Dry-run is inert (parent spec): no real stop, no disarms. A dry-run watcher
+    // merges nothing, so there is nothing for a stop to protect; it records what it would do.
+    if (this.cfg.dryRun === true) {
+      this.deps.audit({ kind: 'green-pr-automerge', event: 'would-halt-on-unexpected-head', pr, dryRun: true });
+      return false;
+    }
+    let latchId: string | null = null;
+    try {
+      latchId = this.deps.haltMerging(reason);
+    } catch (err) { /* @silent-fallback-ok: the audit row below records the failure; the merge already happened and the attention line still goes out */
+      this.deps.audit({ kind: 'green-pr-automerge', event: 'halt-failed', pr, error: err instanceof Error ? err.message : String(err) });
+      this.haltedInProcess = true;
+      this.stop();
+    }
+    if (latchId != null) this.deps.audit({ kind: 'green-pr-automerge', event: 'halted-on-unexpected-head', pr, latchId });
+    for (const other of Object.values(state.episodes)) {
+      if (other.armedAt == null || other.pr === pr) continue;
+      let ok = false;
+      try { ok = await this.deps.disarmArmedEpisodes(other.pr); } catch { /* @silent-fallback-ok: an honest failed disarm, audited below */ ok = false; }
+      if (ok) {
+        delete other.armedAt; delete other.armedHead; delete other.overdue; delete other.overdueSurfacedAt;
+        this.deps.audit({ kind: 'green-pr-automerge', event: 'disarmed', pr: other.pr, reason });
+      } else {
+        this.deps.audit({ kind: 'green-pr-automerge', event: 'disarm-failed', pr: other.pr, reason });
+      }
+    }
+    return true;
+  }
 
   /**
    * Enumerate every `armedAt` episode and `gh pr merge <pr> --disable-auto` it.

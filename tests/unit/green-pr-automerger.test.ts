@@ -147,6 +147,47 @@ describe('GreenPrAutoMerger — acting (post warm-up)', () => {
     expect(h.state.episodes[100]).toBeUndefined(); // reaped on success
   });
 
+  it('a stop set after the tick passed its gate still stops the merge (checked again right before the merge step)', async () => {
+    const h = harness({ prs: [pr({ number: 100 })] });
+    prime(h);
+    let calls = 0;
+    // Open at the tick's gate, closed by the time act() reaches the merge step (a concurrent halt).
+    h.deps.latches = { isMergeAllowed: () => (++calls === 1
+      ? { allowed: true, reason: 'allowed', activeLatchIds: {} }
+      : { allowed: false, reason: 'rollback', activeLatchIds: {} }) } as never;
+    const r = await new GreenPrAutoMerger(h.deps, cfg).tick();
+    expect(r.acted).toBe(false);
+    expect(h.runCalls).toEqual([]);
+    expect(h.audits.some(a => a.event === 'skipped:halted-before-merge' && a.pr === 100)).toBe(true);
+  });
+
+  it('an arm that completes after a stop landed is disarmed at once', async () => {
+    let stopped = false;
+    const h = harness({ prs: [pr({ number: 100 })], runResult: { outcome: 'armed', confirmedMerged: false, armedHead: 'sha100' } as never });
+    prime(h);
+    h.deps.latches = { isMergeAllowed: () => ({ allowed: !stopped, reason: stopped ? 'rollback' : 'allowed', activeLatchIds: {} }) } as never;
+    const run = h.deps.runner.run;
+    h.deps.runner.run = async (a) => { const r = await run(a); stopped = true; return r; };
+    await new GreenPrAutoMerger(h.deps, cfg).tick();
+    expect(h.disarmCalls).toEqual([100]);
+    expect(h.audits.some(a => a.event === 'disarmed-after-halt' && a.pr === 100)).toBe(true);
+    expect(h.audits.some(a => a.event === 'armed' && a.pr === 100)).toBe(true);
+    expect(h.state.episodes[100]).toBeDefined();
+    expect(h.state.episodes[100]?.armedAt).toBeUndefined();
+  });
+
+  it('a late arm that cannot be disarmed is audited and named in an attention line', async () => {
+    let stopped = false;
+    const h = harness({ prs: [pr({ number: 100 })], runResult: { outcome: 'armed', confirmedMerged: false, armedHead: 'sha100' } as never, disarmResult: () => false });
+    prime(h);
+    h.deps.latches = { isMergeAllowed: () => ({ allowed: !stopped, reason: stopped ? 'rollback' : 'allowed', activeLatchIds: {} }) } as never;
+    const run = h.deps.runner.run;
+    h.deps.runner.run = async (a) => { const r = await run(a); stopped = true; return r; };
+    await new GreenPrAutoMerger(h.deps, cfg).tick();
+    expect(h.audits.some(a => a.event === 'disarm-failed' && a.pr === 100 && a.reason === 'armed-after-halt')).toBe(true);
+    expect(h.attentionLines.flat().some(l => /#100 was armed while merging was being stopped/.test(l))).toBe(true);
+  });
+
   it('queued CI does not spend the watcher merge ladder', async () => {
     const h = harness({ runResult: { outcome: 'deferred:checks-pending', confirmedMerged: false } });
     prime(h);
@@ -549,6 +590,116 @@ describe('GreenPrAutoMerger — armed-episode reconciliation', () => {
     expect(h.attentionLines.flat().some(l => /did not arm/.test(l))).toBe(true);
   });
 
+  // Fleet rung (2026-12-16): the harm metric halts merging by itself.
+  it('MERGED at an unexpected head sets ONE rollback stop and disarms every other armed PR', async () => {
+    const h = armedHarness((n) => (n === 100
+      ? { title: 'x', labels: [], isDraft: false, headRefOid: 'DIFFERENTHEAD', state: 'MERGED', mergeCommitOid: 'sq', autoMergeRequest: null }
+      : { title: 'x', labels: [], isDraft: false, headRefOid: `sha${n}`, state: 'OPEN', autoMergeRequest: { expectedHeadOid: `sha${n}` } }));
+    h.state.episodes[101] = { pr: 101, headRefOid: 'sha101', attempts: 0, rearmEpisodes: 0, state: 'active', armedAt: 1000, armedHead: 'sha101' };
+    h.state.episodes[102] = { pr: 102, headRefOid: 'sha102', attempts: 0, rearmEpisodes: 0, state: 'active', armedAt: 1000, armedHead: 'sha102' };
+    const halts: string[] = [];
+    h.deps.haltMerging = (reason) => { halts.push(reason); return `m:${halts.length}`; };
+    await new GreenPrAutoMerger(h.deps, cfg).tick();
+    expect(halts).toEqual(['merged-at-unexpected-head: PR #100']);
+    expect(h.audits.some(a => a.event === 'halted-on-unexpected-head' && a.pr === 100 && a.latchId === 'm:1')).toBe(true);
+    expect(h.disarmCalls.sort()).toEqual([101, 102]);
+    expect(h.state.episodes[101]?.armedAt).toBeUndefined();
+    expect(h.state.episodes[102]?.armedAt).toBeUndefined();
+    // The two disarmed PRs are not re-read as unexpected merges in the same pass.
+    expect(h.audits.filter(a => a.event === 'merged-at-unexpected-head').length).toBe(1);
+    expect(h.attentionLines.flat().some(l => /stopped until the operator re-enables/.test(l))).toBe(true);
+  });
+
+  it('a halt ends the SAME tick: an eligible candidate is neither armed nor merged', async () => {
+    const h = harness({
+      prs: [pr({ number: 200, headRefName: 'echo/other', headRefOid: 'sha200' })],
+      refetch: (n) => (n === 100
+        ? { title: 'x', labels: [], isDraft: false, headRefOid: 'DIFFERENTHEAD', state: 'MERGED', mergeCommitOid: 'sq', autoMergeRequest: null }
+        : { title: 'feat: x', labels: [], isDraft: false, headRefOid: `sha${n}`, state: 'OPEN', autoMergeRequest: null }),
+    });
+    h.state.lastActingEpoch = 1; // post warm-up: without the halt this tick would act on #200
+    h.state.episodes[100] = { pr: 100, headRefOid: 'sha100', attempts: 0, rearmEpisodes: 0, state: 'active', armedAt: 1000, armedHead: 'sha100' };
+    h.deps.haltMerging = () => 'm:1';
+    const r = await new GreenPrAutoMerger(h.deps, cfg).tick();
+    expect(r.reason).toBe('disabled:rollback');
+    expect(h.runCalls.length).toBe(0);
+  });
+
+  it('control: the same tick WITHOUT an unexpected merge does act on the candidate', async () => {
+    // Same candidate and refetch as the halt case above, minus the unexpected merge. The refetch
+    // must report the listed head (sha200): the harness default answers sha100, which the
+    // merger correctly reads as a moved head and skips.
+    const h = harness({
+      prs: [pr({ number: 200, headRefName: 'echo/other', headRefOid: 'sha200' })],
+      refetch: (n) => ({ title: 'feat: x', labels: [], isDraft: false, headRefOid: `sha${n}`, state: 'OPEN', autoMergeRequest: null }),
+    });
+    h.state.lastActingEpoch = 1;
+    h.deps.haltMerging = () => 'm:1';
+    await new GreenPrAutoMerger(h.deps, cfg).tick();
+    expect(h.audits.some(a => a.event === 'skipped:head-moved')).toBe(false);
+    expect(h.runCalls.length).toBe(1);
+  });
+
+  it('two unexpected-head merges in one pass set only ONE rollback stop', async () => {
+    const h = armedHarness(() => ({ title: 'x', labels: [], isDraft: false, headRefOid: 'DIFFERENTHEAD', state: 'MERGED', mergeCommitOid: 'sq', autoMergeRequest: null }));
+    h.state.episodes[101] = { pr: 101, headRefOid: 'sha101', attempts: 0, rearmEpisodes: 0, state: 'active', armedAt: 1000, armedHead: 'sha101' };
+    // Disarm of 101 fails, so it stays armed and is read as merged in the same pass.
+    h.deps.disarmArmedEpisodes = async () => false;
+    const halts: string[] = [];
+    h.deps.haltMerging = (reason) => { halts.push(reason); return 'm:1'; };
+    await new GreenPrAutoMerger(h.deps, cfg).tick();
+    expect(halts.length).toBe(1);
+    expect(h.audits.filter(a => a.event === 'merged-at-unexpected-head').length).toBe(2);
+    expect(h.audits.some(a => a.event === 'disarm-failed' && a.pr === 101)).toBe(true);
+    // The stop's attention line names the PR it could not disarm.
+    expect(h.attentionLines.flat().some(l => /could not disarm #101/.test(l))).toBe(true);
+  });
+
+  it('in dry-run an unexpected head writes no stop and disarms nothing (dry-run stays inert)', async () => {
+    const h = armedHarness(() => ({ title: 'x', labels: [], isDraft: false, headRefOid: 'DIFFERENTHEAD', state: 'MERGED', mergeCommitOid: 'sq', autoMergeRequest: null }));
+    h.state.episodes[101] = { pr: 101, headRefOid: 'sha101', attempts: 0, rearmEpisodes: 0, state: 'active', armedAt: 1000, armedHead: 'sha101' };
+    const halts: string[] = [];
+    h.deps.haltMerging = (reason) => { halts.push(reason); return 'm:1'; };
+    await new GreenPrAutoMerger(h.deps, { ...cfg, dryRun: true }).tick();
+    expect(halts).toEqual([]);
+    expect(h.disarmCalls).toEqual([]);
+    expect(h.audits.some(a => a.event === 'would-halt-on-unexpected-head' && a.pr === 100)).toBe(true);
+    expect(h.state.episodes[100]).toBeUndefined();
+    const line = h.attentionLines.flat().find(l => /did not arm/.test(l)) ?? '';
+    expect(line).not.toBe('');
+    expect(line).not.toMatch(/stopped/);
+  });
+
+  it('a clean merge never halts', async () => {
+    const h = armedHarness(() => ({ title: 'x', labels: [], isDraft: false, headRefOid: 'sha100', state: 'MERGED', mergeCommitOid: 'sq', autoMergeRequest: null }));
+    const halts: string[] = [];
+    h.deps.haltMerging = (reason) => { halts.push(reason); return 'm:1'; };
+    await new GreenPrAutoMerger(h.deps, cfg).tick();
+    expect(halts).toEqual([]);
+    expect(h.disarmCalls).toEqual([]);
+  });
+
+  it('a throwing halt fails closed: audited, tick loop stopped, start() refused until restart', async () => {
+    const h = armedHarness(() => ({ title: 'x', labels: [], isDraft: false, headRefOid: 'DIFFERENTHEAD', state: 'MERGED', mergeCommitOid: 'sq', autoMergeRequest: null }));
+    h.deps.haltMerging = () => { throw new Error('latch store unwritable'); };
+    const w = new GreenPrAutoMerger(h.deps, cfg);
+    w.start();
+    expect(w.guardStatus().enabled).toBe(true);
+    expect(await w.tick()).toEqual({ acted: false, reason: 'disabled:halt-failed' });
+    expect(h.audits.some(a => a.event === 'halt-failed' && a.pr === 100)).toBe(true);
+    expect(h.audits.some(a => a.event === 'halted-on-unexpected-head')).toBe(false);
+    // The operator is told the truth: no stop was written, so a restart resumes merging.
+    expect(h.attentionLines.flat().some(l => /could NOT be written/.test(l) && /set the stop by hand/.test(l))).toBe(true);
+    expect(w.guardStatus().enabled).toBe(false);
+    w.start();
+    expect(w.guardStatus().enabled).toBe(false);
+    // The manual /tick path is fenced too.
+    expect(await w.tick({ manual: true })).toEqual({ acted: false, reason: 'disabled:halt-failed' });
+    w.stop();
+    expect(h.state.episodes[100]).toBeUndefined();
+    expect(h.attentionLines.flat().some(l => /did not arm/.test(l))).toBe(true);
+  });
+
   it('uses autoMergeRequest.expectedHeadOid as the comparison operand when present', async () => {
     const h = armedHarness(() => ({ title: 'x', labels: [], isDraft: false, headRefOid: 'movedHead', state: 'MERGED', mergeCommitOid: 'sq', autoMergeRequest: { expectedHeadOid: 'sha100' } }));
     await new GreenPrAutoMerger(h.deps, cfg).tick();
@@ -907,5 +1058,37 @@ describe('GreenPrAutoMerger — boot invariant', () => {
     });
     m.start();
     expect(h.audits.some((a) => a.event === 'boot-refused-configuration')).toBe(true);
+  });
+});
+
+describe('GreenPrAutoMerger — guard posture runtime', () => {
+  it('reads not-running and no tick before start; running with a tick time after a tick', async () => {
+    let t = 5_000;
+    const h = harness({ prs: [], now: () => t });
+    h.state.lastActingEpoch = 1;
+    const m = new GreenPrAutoMerger(h.deps, cfg);
+    expect(m.guardStatus()).toEqual({ enabled: false, dryRun: false });
+    m.start();
+    try {
+      t = 9_000;
+      await m.tick();
+      expect(m.guardStatus()).toEqual({ enabled: true, dryRun: false, lastTickAt: 9_000 });
+    } finally {
+      m.stop();
+    }
+    expect(m.guardStatus().enabled).toBe(false);
+  });
+
+  it('falls back to the persisted lastTickAt before the first in-process tick', () => {
+    const h = harness({ prs: [] });
+    h.state.lastTickAt = 1234;
+    expect(new GreenPrAutoMerger(h.deps, { ...cfg, dryRun: true }).guardStatus()).toEqual({ enabled: false, dryRun: true, lastTickAt: 1234 });
+  });
+
+  it('a config without expectedGhLogin is refused as exactly one configuration issue (the boot path reads it as unarmed)', () => {
+    const h = harness({ prs: [] });
+    const m = new GreenPrAutoMerger(h.deps, { ...cfg, expectedGhLogin: '' });
+    expect(m.configurationOk).toBe(false);
+    expect(m.configurationIssues).toEqual(['expectedGhLogin is empty']);
   });
 });
