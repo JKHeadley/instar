@@ -86,10 +86,34 @@ const NPM_EXEC_BUSY = [
   /\bnpx\b/,
   /npm-cli\.js\s+(exec|x)\b/,
 ];
+const NPM_INSTALL = new Set(['install', 'i', 'in', 'ins', 'add', 'ci', 'clean-install', 'install-test', 'it', 'install-ci-test', 'cit', 'update', 'up', 'upgrade', 'udpate']);
+const NPM_RUNS_OTHER = new Set(['exec', 'x', 'run', 'run-script']);
+const baseName = (p: string) => p.split(/[\\/]/).pop() ?? '';
+
+/**
+ * Whether this command line IS an npm install, wherever its flags stand (`npm --prefix /x install`).
+ * Age is the caller's rule. Only the program itself counts: a long-lived shell or agent session whose
+ * arguments merely mention "npm install" would otherwise look like an install for days.
+ */
+export function isNpmInstall(command: string): boolean {
+  const words = command.trim().split(/\s+/);
+  // npm's own script names it wherever it stands (a node path with a space, node flags with values).
+  let at = words.findIndex((w) => baseName(w) === 'npm-cli.js');
+  if (at < 0) {
+    at = /^node(\.exe)?$/.test(baseName(words[0])) ? 1 : 0;
+    if (!/^npm(\.cmd)?$/.test(baseName(words[at] ?? ''))) return false;
+  }
+  // A word right after a flag may be that flag's value (`npm --prefix run install`), so `run` or `exec`
+  // there does not settle it. In doubt it is an install: waiting is cheap, a broken install is not.
+  const args = words.slice(at + 1);
+  const verb = args.find((w, i) => NPM_INSTALL.has(w) || (NPM_RUNS_OTHER.has(w) && !args[i - 1]?.startsWith('-')));
+  return verb !== undefined && NPM_INSTALL.has(verb);
+}
+
 export const NPM_EXEC_START_WINDOW_SEC = 120;
 export function npmBusy(rows: readonly ProcessRow[]): boolean {
   return rows.some((r) =>
-    (r.elapsedSec <= 30 * 60 && NPM_INSTALL_BUSY.some((re) => re.test(r.command)))
+    (r.elapsedSec <= 30 * 60 && (NPM_INSTALL_BUSY.some((re) => re.test(r.command)) || isNpmInstall(r.command)))
     || (r.elapsedSec <= NPM_EXEC_START_WINDOW_SEC && NPM_EXEC_BUSY.some((re) => re.test(r.command))));
 }
 

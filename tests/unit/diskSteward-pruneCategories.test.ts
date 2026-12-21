@@ -1,7 +1,7 @@
 /** Disk Steward cleanup categories (spec docs/specs/disk-steward.md §3.6). */
 import { describe, it, expect } from 'vitest';
 import type fs from 'node:fs';
-import { pruneNpmCache, pruneDerivedData, npmBusy, npmCacheWriting, xcodeBusy, parseElapsed, GiB, type PruneSeams, type ProcessRow } from '../../src/monitoring/diskSteward/pruneCategories.js';
+import { pruneNpmCache, pruneDerivedData, npmBusy, isNpmInstall, npmCacheWriting, xcodeBusy, parseElapsed, GiB, type PruneSeams, type ProcessRow } from '../../src/monitoring/diskSteward/pruneCategories.js';
 
 const HOME = '/Users/x';
 const DD = `${HOME}/Library/Developer/Xcode/DerivedData`;
@@ -72,6 +72,34 @@ describe('process predicates', () => {
     expect(npmBusy([{ elapsedSec: 600, command: 'node /opt/npm/bin/npx-cli.js vitest' }])).toBe(false);
     expect(npmBusy([{ elapsedSec: 1500, command: 'npm install' }])).toBe(true);
     expect(npmBusy([{ elapsedSec: 1900, command: 'npm install' }])).toBe(false);
+  });
+  it('an install with its flags first counts too, within the same 30 min', () => {
+    expect(npmBusy([{ elapsedSec: 20, command: 'npm --prefix /tmp/example install' }])).toBe(true);
+    expect(npmBusy([{ elapsedSec: 1801, command: 'npm --prefix /tmp/example install' }])).toBe(false);
+  });
+  it.each([
+    ['npm install', true],
+    ['npm --prefix /tmp/example install', true],
+    ['/usr/local/bin/npm --loglevel=error ci', true],
+    ['node /opt/lib/node_modules/npm/bin/npm-cli.js --prefix /x i instar@1.2.3', true],
+    ['/opt/node/bin/node --max-old-space-size=4096 /opt/npm/bin/npm-cli.js update', true],
+    ['/Users/a b/bin/node --require /x/hook.js /opt/npm/bin/npm-cli.js --prefix /x install', true],
+    ['node /usr/local/bin/npm install', true],
+    ['npm --prefix run install', true],
+    ['npm --prefix exec --silent ci', true],
+    ['npm --prefix=/x run install', true],
+    ['npm --yes exec @playwright/mcp@latest', false],
+    ['npm exec @playwright/mcp@latest', false],
+    ['npm exec some-tool install', false],
+    ['npm run install', false],
+    ['npm cache ls', false],
+    ['npm', false],
+    ['/bin/zsh -c npm install', false],
+    ['claude please run npm install for me', false],
+    ['node server.js install', false],
+    ['', false],
+  ])('recognises an npm install by its program: %s -> %s', (command, expected) => {
+    expect(isNpmInstall(command)).toBe(expected);
   });
   it('an idle SourceKit service is not an Xcode build (fb-eb8372d8-043)', () => {
     const sk = '/Applications/Xcode-26.6.0.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/sourcekitd.framework/Versions/A/XPCServices/SourceKitService.xpc/Contents/MacOS/SourceKitService';

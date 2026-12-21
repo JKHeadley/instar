@@ -197,6 +197,31 @@ describe('UpdateChecker', () => {
       expect(checker.getShadowInstalledVersion()).toBe('1.0.1');
     });
 
+    it.each([['works', false], ['fails', true]])('drops old cached downloads after a finished update, which stands when that step %s', async (_how, cleanFails) => {
+      const cached = (v: string) => `make-fetch-happen:request-cache:https://registry.npmjs.org/instar/-/instar-${v}.tgz`;
+      seedInstall(path.join(tmpDir, 'shadow-install'), '1.0.0', true);
+      vi.spyOn(checker, 'check').mockResolvedValue({ currentVersion: '1.0.0', latestVersion: '1.0.1', updateAvailable: true, checkedAt: new Date().toISOString() });
+      vi.spyOn(checker, 'getInstalledVersion').mockReturnValue('1.0.0'); // the running release, which rollback returns to
+      vi.spyOn(checker as any, 'runningProcesses').mockResolvedValue([]);
+      const cacheCalls: Array<{ args: string[]; installed: string | null }> = [];
+      vi.spyOn(checker as any, 'npmExec').mockImplementation(async (args: string[]) => {
+        if (args[0] === 'install') seedInstall(args[args.indexOf('--prefix') + 1], '1.0.1', true);
+        if (args[0] === 'config') return path.join(tmpDir, 'npm-cache');
+        if (args[0] !== 'cache') return '';
+        cacheCalls.push({ args, installed: checker.getShadowInstalledVersion() });
+        if (args[1] === 'ls') return ['0.9.9', '1.0.0', '1.0.1'].map(cached).join('\n');
+        if (cleanFails) throw new Error('npm failed');
+        return '';
+      });
+
+      const result = await checker.applyUpdate();
+      expect(result).toMatchObject({ success: true, restartNeeded: true, newVersion: '1.0.1' });
+      expect(cacheCalls).toEqual([
+        { args: ['cache', 'ls'], installed: '1.0.1' },
+        { args: ['cache', 'clean', cached('0.9.9')], installed: '1.0.1' },
+      ]);
+    });
+
     it('rejects a successful rebuild command when the resulting native module cannot load', async () => {
       vi.useFakeTimers();
       const live = path.join(tmpDir, 'shadow-install');

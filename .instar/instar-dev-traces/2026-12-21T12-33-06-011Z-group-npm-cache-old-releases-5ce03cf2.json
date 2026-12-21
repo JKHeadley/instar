@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "group-npm-cache-old-releases",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T12:33:06.011Z",
+  "artifactPath": "upgrades/side-effects/group-npm-cache-old-releases.md",
+  "artifactSha256": "edb725f09a6568fbc4d4181445bb350cb1361f3aea03f7858d73ff3116611e34",
+  "coveredFiles": [
+    "src/core/UpdateChecker.ts",
+    "src/core/npmCacheOldReleases.ts",
+    "src/monitoring/diskSteward/pruneCategories.ts",
+    "tests/unit/UpdateChecker.test.ts",
+    "tests/unit/diskSteward-pruneCategories.test.ts",
+    "tests/unit/npmCacheOldReleases.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A small, additive correction: one new source file, one call in the updater and one shared recogniser of a running npm install. It stores nothing, touches only re-downloadable files, cannot fail an update, and a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/npm-cache-old-releases.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-npm-cache-old-releases.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "a3f391e268cf34435e703c26ddce78c0d3f49b0cb5be457cd36c5bf797322844",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-21T12:33:06.297Z"
+  }
+}

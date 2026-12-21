@@ -27,6 +27,8 @@ import type { MigratorConfig } from './PostUpdateMigrator.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import { SafeFsExecutor } from './SafeFsExecutor.js';
 import { guardedSwap } from './shadowSwapLock.js';
+import { dropOldCachedReleases } from './npmCacheOldReleases.js';
+import { realPruneSeams, type ProcessRow } from '../monitoring/diskSteward/pruneCategories.js';
 import { withSyncOp } from './InFlightSyncOpMarker.js';
 import { isHostRestricted, POLICY_CAPABILITY } from '../threadline/MachineLocalPairingPolicy.js';
 import { BOOT_PAIRING_POLICY_HOLD_MARKER } from './bootPairingPolicyHold.js';
@@ -660,6 +662,9 @@ export class UpdateChecker {
       }
     }
 
+    // Last, once the update is complete: drop the downloads neither installed release needs.
+    if (success) await this.dropOldCachedReleases(previousVersion, newVersion);
+
     return {
       success,
       previousVersion,
@@ -670,6 +675,22 @@ export class UpdateChecker {
       restartNeeded: success,
       healthCheck: 'skipped', // Can't check health until after restart
     };
+  }
+
+  /** Housekeeping after a finished update (npmCacheOldReleases.ts): never throws, so it cannot fail the update. */
+  private async dropOldCachedReleases(previousVersion: string, newVersion: string): Promise<void> {
+    const outcome = await dropOldCachedReleases([previousVersion, newVersion], {
+      npm: (args, timeoutMs) => this.npmExec(args, timeoutMs, 64 * 1024 * 1024),
+      processes: () => this.runningProcesses(),
+    });
+    if (outcome.found > 0 || outcome.skipped) {
+      console.log(`[UpdateChecker] npm cache: removed ${outcome.removed} of ${outcome.found} old instar downloads${outcome.skipped ? ` (stopped: ${outcome.skipped}; the next update tries again)` : ''}`);
+    }
+  }
+
+  /** Every process on this machine, or null when the list cannot be read. */
+  private runningProcesses(): Promise<ProcessRow[] | null> {
+    return realPruneSeams().processes();
   }
 
   /** The same startup proof is required for forward updates and rollbacks. */
@@ -1272,11 +1293,11 @@ export class UpdateChecker {
   }
 
   /** Run npm for a candidate install under the runtime node (npmForRuntime). */
-  private npmExec(args: string[], timeoutMs: number): Promise<string> {
+  private npmExec(args: string[], timeoutMs: number, maxBuffer?: number): Promise<string> {
     const npm = this.npmForRuntime();
     if (npm.note) console.warn(`[UpdateChecker] ${npm.note}`);
     // The step name is the npm subcommand and its package, e.g. "npm install instar@1.3.2162".
-    return this.execAsync(npm.cmd, [...npm.prefixArgs, ...args], timeoutMs, undefined, npm.env, `npm ${args[0]}${args[1] ? ` ${args[1]}` : ''}`);
+    return this.execAsync(npm.cmd, [...npm.prefixArgs, ...args], timeoutMs, maxBuffer, npm.env, `npm ${args[0]}${args[1] ? ` ${args[1]}` : ''}`);
   }
 
   /**
