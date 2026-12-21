@@ -748,39 +748,6 @@ if echo "$INPUT" | grep -qE -e '(gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9
   exit 2
 fi
 
-# Pull request descriptions change only through the GitHub connector.
-# Command-line description edits used to reach GitHub with no gate at all.
-# The decision lives in TypeScript (decidePrDescriptionEdit in src/core/prDescriptionGuard.ts), where
-# the checks can see it. This shim only spots a candidate, runs the compiled helper under a time limit,
-# and maps its exit code: 2 refuses (the helper prints why), anything else allows. The helper reads
-# github.prDescriptionGuard.enabled and the server's readiness itself. Spec: docs/specs/pr-description-route.md section 5
-pr_description_run_limited() {
-  if command -v timeout >/dev/null 2>&1; then timeout 12 "$@"
-  elif command -v gtimeout >/dev/null 2>&1; then gtimeout 12 "$@"
-  elif command -v perl >/dev/null 2>&1; then perl -e 'alarm shift; exec @ARGV or exit 1' 12 "$@"
-  else "$@"
-  fi
-}
-if printf '%s' "$INPUT" | grep -qiE '(^|[^A-Za-z0-9_.-])(gh|curl)([^A-Za-z0-9_.-]|$)' && printf '%s' "$INPUT" | grep -qiE 'edit|patch|updatepullrequest'; then
-  PR_DESCRIPTION_CLI=""
-  for PR_DESCRIPTION_CANDIDATE in "$INSTAR_DIR/shadow-install/node_modules/instar/dist/core/prDescriptionGuardCli.js" "$INSTAR_DIR/../dist/core/prDescriptionGuardCli.js"; do
-    if [ -f "$PR_DESCRIPTION_CANDIDATE" ]; then
-      PR_DESCRIPTION_CLI="$PR_DESCRIPTION_CANDIDATE"
-      break
-    fi
-  done
-  if [ -n "$PR_DESCRIPTION_CLI" ] && command -v node >/dev/null 2>&1; then
-    printf '%s' "$INPUT" | pr_description_run_limited node "$PR_DESCRIPTION_CLI" --instar-dir "$INSTAR_DIR"
-    if [ "$?" -eq 2 ]; then
-      exit 2
-    fi
-  else
-    # No helper or no node: the guard cannot decide, so it allows and leaves a line for the health check.
-    mkdir -p "$INSTAR_DIR/logs" 2>/dev/null
-    printf '{"at":"%s","event":"helper-unavailable"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$INSTAR_DIR/logs/pr-description-guard.jsonl" 2>/dev/null
-  fi
-fi
-
 # SQL context: only proven literal data operations bypass the SQL-shaped matcher.
 sql_command_is_literal_data() {
   python3 - "$INPUT" <<'INSTAR_SQL_CONTEXT_PY'
@@ -972,6 +939,7 @@ RISKY_PATTERNS=(
   "prisma migrate deploy"
 )
 
+
 # --- Safe-case carve-out: `git push --force-with-lease` to a NON-protected branch ---
 # `--force-with-lease` is the SAFE force-push: it refuses to overwrite work the
 # local clone hasn't seen. To one's OWN feature/PR branch (not shared history)
@@ -1000,6 +968,7 @@ if echo "$INPUT" | grep -qiE 'git +push[^|;&]*--force-with-lease'; then
   fi
 fi
 
+L2_PATTERN=""
 for pattern in "${RISKY_PATTERNS[@]}"; do
   if echo "$INPUT" | grep -qiE -e "$pattern"; then
     case "$pattern" in
@@ -1027,6 +996,202 @@ for pattern in "${RISKY_PATTERNS[@]}"; do
       echo "Do not reach the same effect another way (a different command, a script or file, splitting it up, changing the safety level, or editing this guard). Use only a route that destroys nothing; if there is none, stop and tell the user plainly what is blocked and why — never ask them to run it themselves." >&2
       exit 2
     else
+      L2_PATTERN="$pattern"
+      break
+    fi
+  fi
+done
+# Deployment coherence. Defer advisory output until the other rules have finished.
+COHERENCE_NOTICE=""
+coherence_self_check() {
+  # A hook has a single JSON output. Preserve both checks, even with quotes or newlines in the identity.
+  node -e '
+    const identity = require("node:fs").readFileSync(0, "utf8");
+    const message = "=== SELF-VERIFICATION REQUIRED === Check necessity, consequences, alternatives and intent before proceeding with " + process.argv[1] + ". Identity: " + identity;
+    console.log(JSON.stringify({decision:"approve", additionalContext:message, ...JSON.parse("{" + process.argv[2] + "}")}));
+  ' -- "$1" "$COHERENCE_NOTICE"
+}
+COHERENCE_PUBLISH_PATTERN='git push|npm publish'
+COHERENCE_DEPLOY_PATTERN='vercel deploy|vercel --prod|npx wrangler deploy|fly deploy|railway up'
+coherence_matches() {
+  printf '%s\n' "$INPUT" | grep -qiE -e "$1" || return 1
+  # Only a definite data verdict clears a text match. Failure or an absent
+  # classifier retains the check, including on hosts without Python.
+  if guard_anchor_verdict "$1" >/dev/null 2>&1; then return 1; fi
+  return 0
+}
+COHERENCE_ACTION=""
+if coherence_matches "$COHERENCE_PUBLISH_PATTERN"; then
+  COHERENCE_ACTION=git-push
+elif coherence_matches "$COHERENCE_DEPLOY_PATTERN"; then
+  COHERENCE_ACTION=deploy
+fi
+if [ -n "$COHERENCE_ACTION" ]; then
+  ACTION="$COHERENCE_ACTION"
+  # The command may run in a worktree with no agent configuration.
+  DEPLOY_STATE="$INSTAR_DIR"
+  if [ -n "$INSTAR_AGENT_HOME" ]; then
+    DEPLOY_STATE="$INSTAR_AGENT_HOME/.instar"
+  else
+    case "$0" in
+      */.instar/hooks/instar/dangerous-command-guard.sh|.instar/hooks/instar/dangerous-command-guard.sh)
+        DEPLOY_STATE=$(CDPATH= cd -P "$(dirname "$0")/../.." && pwd -P) || exit 2 ;;
+    esac
+  fi
+  # Keep the request code in the hook. Plain setup needs no shadow installation.
+  check_deployment() {
+    node --input-type=module - "$DEPLOY_STATE" "$ACTION" 2>/dev/null <<'INSTAR_COHERENCE'
+// Governed by: Verify the State, Not Its Symbol. Only the local server can clear a deployment.
+import { spawnSync } from 'node:child_process';
+import { lstatSync, readFileSync } from 'node:fs';
+import { request } from 'node:http';
+import { resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+
+
+// Codex gives the entire shell hook five seconds. Leave room for the remaining
+// command rules and share one budget across the vault, transport and retry.
+const deadline = performance.now() + 3200;
+function remaining() {
+  const ms = Math.floor(deadline - performance.now());
+  if (ms < 1) throw new Error('Deployment check deadline reached');
+  return ms;
+}
+
+function currentToken(dir) {
+  // lint-allow-sync-spawn: This short-lived hook CLI reads a credential before requesting a decision. Its bounded wait runs outside the server event loop.
+  const result = spawnSync(process.execPath, [resolve(dir, 'scripts/secret-get.mjs'), 'authToken', '--pipe-fd3'], {
+    cwd: resolve(dir, '..'), timeout: Math.min(3000, remaining()), killSignal: 'SIGKILL', maxBuffer: 8192, stdio: ['ignore', 'ignore', 'ignore', 'pipe'],
+  });
+  return result.status === 0 ? result.output[3]?.toString().trim() ?? '' : '';
+}
+
+function readVerdict(body) {
+  try {
+    const reply = JSON.parse(body);
+    if (reply?.recommendation === 'proceed' && reply.passed === true) return 'proceed';
+    if (reply?.recommendation === 'warn' && reply.passed === false) return 'warn';
+    if (reply?.recommendation === 'block') return 'block';
+  } catch {
+    return 'unavailable';
+  }
+  return 'unavailable';
+}
+
+function check(port, token, body) {
+  return new Promise(resolveVerdict => {
+    // Direct loopback only. Never follow redirects, consult proxy settings, or echo the response.
+    const req = request({
+      hostname: '127.0.0.1', port, path: '/coherence/check', method: 'POST', agent: false,
+      signal: AbortSignal.timeout(remaining()),
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+    }, res => {
+      if (res.statusCode !== 200) {
+        resolveVerdict(res.statusCode === 401 || res.statusCode === 403 ? 'refused' : 'unavailable');
+        res.destroy();
+        return;
+      }
+      let data = '';
+      res.setEncoding('utf8');
+      res.on('data', chunk => {
+        data += chunk;
+        if (data.length > 65536) {
+          resolveVerdict('unavailable');
+          res.destroy();
+        }
+      });
+      res.on('error', () => resolveVerdict('unavailable'));
+      res.on('end', () => resolveVerdict(res.complete ? readVerdict(data) : 'unavailable'));
+    });
+    req.on('error', (err) => {
+      resolveVerdict(err.code === 'ECONNREFUSED' || err.code === 'ECONNRESET' ? 'offline' : 'unavailable');
+    });
+    req.end(body);
+  });
+}
+
+async function run() {
+  const [, , dir, action] = process.argv;
+  const file = resolve(dir, 'config.json');
+  // A clone can track the guard while ignoring local configuration. A broken link
+  // or unreadable file is a configured installation with a problem.
+  try {
+    lstatSync(file);
+  } catch (error) {
+    return error.code === 'ENOENT' && !process.env.INSTAR_AGENT_HOME ? 'unconfigured' : 'unavailable';
+  }
+  const config = JSON.parse(readFileSync(file, 'utf8'));
+  if (!config || typeof config !== 'object' || Array.isArray(config)) return 'unavailable';
+  const port = config.port === undefined ? 4040 : config.port;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return 'unavailable';
+  const topic = process.env.INSTAR_TELEGRAM_TOPIC;
+  if (topic && (!/^\d+$/.test(topic) || !Number.isSafeInteger(Number(topic)))) return 'unavailable';
+  const body = JSON.stringify({ action, context: topic ? { topicId: Number(topic) } : {} });
+  // A deliberately blank or memory-scoped session must not acquire the agent's authority.
+  const session = process.env.INSTAR_AUTH_TOKEN;
+  if (session === '' || session?.startsWith('mps_')) return 'unavailable';
+  const held = session || (typeof config.authToken === 'string' ? config.authToken : '');
+  const token = held || currentToken(dir);
+  if (!token.trim()) return 'unavailable';
+  const first = await check(port, token, body);
+  if (first === 'refused' && held) {
+    const fresh = currentToken(dir);
+    return fresh && fresh !== token ? check(port, fresh, body) : 'refused';
+  }
+  if (first === 'offline') {
+    await delay(Math.min(150, remaining()));
+    return check(port, token, body);
+  }
+  return first;
+}
+
+// An early exit or interrupted read must never look like approval.
+run().then(result => process.stdout.write(result)).catch(() => { process.exitCode = 2; });
+INSTAR_COHERENCE
+  }
+  VERDICT=$(check_deployment) || VERDICT=unavailable
+  case "$VERDICT" in
+    proceed) ;;
+    unconfigured) COHERENCE_NOTICE='"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"No agent is set up here, so the deployment check did not run. Verify the project and destination."}' ;;
+    warn) COHERENCE_NOTICE='"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"The deployment check returned a warning. Verify the project name and destination before proceeding."}' ;;
+    block) echo "BLOCKED: The project check refused this command. Verify the project and destination." >&2; exit 2 ;;
+    *) echo "BLOCKED: The deployment check could not run. Check the agent configuration and try again when the server answers." >&2; exit 2 ;;
+  esac
+fi
+# Pull request descriptions change only through the GitHub connector.
+# Command-line description edits used to reach GitHub with no gate at all.
+# The decision lives in TypeScript (decidePrDescriptionEdit in src/core/prDescriptionGuard.ts), where
+# the checks can see it. This shim only spots a candidate, runs the compiled helper under a time limit,
+# and maps its exit code: 2 refuses (the helper prints why), anything else allows. The helper reads
+# github.prDescriptionGuard.enabled and the server's readiness itself. Spec: docs/specs/pr-description-route.md section 5
+pr_description_run_limited() {
+  if command -v timeout >/dev/null 2>&1; then timeout 12 "$@"
+  elif command -v gtimeout >/dev/null 2>&1; then gtimeout 12 "$@"
+  elif command -v perl >/dev/null 2>&1; then perl -e 'alarm shift; exec @ARGV or exit 1' 12 "$@"
+  else "$@"
+  fi
+}
+if printf '%s' "$INPUT" | grep -qiE '(^|[^A-Za-z0-9_.-])(gh|curl)([^A-Za-z0-9_.-]|$)' && printf '%s' "$INPUT" | grep -qiE 'edit|patch|updatepullrequest'; then
+  PR_DESCRIPTION_CLI=""
+  for PR_DESCRIPTION_CANDIDATE in "$INSTAR_DIR/shadow-install/node_modules/instar/dist/core/prDescriptionGuardCli.js" "$INSTAR_DIR/../dist/core/prDescriptionGuardCli.js"; do
+    if [ -f "$PR_DESCRIPTION_CANDIDATE" ]; then
+      PR_DESCRIPTION_CLI="$PR_DESCRIPTION_CANDIDATE"
+      break
+    fi
+  done
+  if [ -n "$PR_DESCRIPTION_CLI" ] && command -v node >/dev/null 2>&1; then
+    printf '%s' "$INPUT" | pr_description_run_limited node "$PR_DESCRIPTION_CLI" --instar-dir "$INSTAR_DIR"
+    if [ "$?" -eq 2 ]; then
+      exit 2
+    fi
+  else
+    # No helper or no node: the guard cannot decide, so it allows and leaves a line for the health check.
+    mkdir -p "$INSTAR_DIR/logs" 2>/dev/null
+    printf '{"at":"%s","event":"helper-unavailable"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$INSTAR_DIR/logs/pr-description-guard.jsonl" 2>/dev/null
+  fi
+fi
+
+if [ -n "$L2_PATTERN" ]; then
       # Level 2: Inject self-verification prompt (don't block)
       # The agent must reason about whether this action is correct.
       AGENT_IDENTITY=""
@@ -1037,12 +1202,15 @@ for pattern in "${RISKY_PATTERNS[@]}"; do
       VERIFICATION=$(cat <<VERIFY
 {
   "decision": "approve",
-  "additionalContext": "=== SELF-VERIFICATION REQUIRED ===\nA potentially destructive command was detected: $pattern\n\nBefore proceeding, verify:\n1. Is this command necessary for the current task?\n2. Have you considered the consequences if this goes wrong?\n3. Is there a safer alternative that achieves the same result?\n4. Does this align with your principles and the user's intent?\n\nYour identity:\n$AGENT_IDENTITY\n\nIf ALL checks pass, proceed. If ANY check fails, stop and reconsider.\n=== END SELF-VERIFICATION ==="
+  "additionalContext": "=== SELF-VERIFICATION REQUIRED ===\nA potentially destructive command was detected: $L2_PATTERN\n\nBefore proceeding, verify:\n1. Is this command necessary for the current task?\n2. Have you considered the consequences if this goes wrong?\n3. Is there a safer alternative that achieves the same result?\n4. Does this align with your principles and the user's intent?\n\nYour identity:\n$AGENT_IDENTITY\n\nIf ALL checks pass, proceed. If ANY check fails, stop and reconsider.\n=== END SELF-VERIFICATION ==="
 }
 VERIFY
 )
+      if [ -n "$COHERENCE_NOTICE" ]; then
+        printf '%s' "$AGENT_IDENTITY" | coherence_self_check "$L2_PATTERN" || exit 2
+        exit 0
+      fi
       echo "$VERIFICATION"
       exit 0
-    fi
-  fi
-done
+fi
+if [ -n "$COHERENCE_NOTICE" ]; then printf '{%s}\n' "$COHERENCE_NOTICE"; fi

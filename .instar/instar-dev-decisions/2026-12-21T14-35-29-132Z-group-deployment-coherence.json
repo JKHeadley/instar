@@ -1,0 +1,125 @@
+{
+  "ts": "2026-12-21T14:35:29.132Z",
+  "slug": "group-deployment-coherence",
+  "headCommit": "0d02d230d7cccdb82774fc4f7bfb8072e7f8c373",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new config key added"
+  ],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 443,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/init.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/deploymentCoherenceGuard.ts",
+      "src/monitoring/guardManifest.ts",
+      "src/templates/hooks/dangerous-command-guard.sh"
+    ],
+    "addedLines": 381,
+    "deletedLines": 62
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "84a8ec7696597a7188ab7362eb44eed99f62443337af07677e9e1e84dd5074d7",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One invocation makes at most two local requests and shares a single wait budget. No deployment is retried or scheduled."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The project check affects installed command safeguards during setup and updates.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-21T14-34-54-189Z-group-deployment-coherence-c0ba08d3.json",
+      "hash": "ae6cc72260374954dd46a71781eaa58fac36c486",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-deployment-coherence.md",
+      "hash": "131d29b7ad05bc4b7bb396917282d5350dd1219c",
+      "stagedHash": "131d29b7ad05bc4b7bb396917282d5350dd1219c"
+    },
+    "spec": {
+      "path": "docs/specs/deployment-coherence.md",
+      "hash": "4fd355a5771678d2b3f03ecece161a1d4419579a",
+      "stagedHash": "4fd355a5771678d2b3f03ecece161a1d4419579a",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/deployment-coherence-convergence.md",
+        "stagedHash": "a0a80e160372d769881eb77e2e974aadf1f47697"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 278
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 806
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/init.ts",
+        "added": 8,
+        "deleted": 1,
+        "baseBlob": "fac7d1fdd520c628c02ca91bb892a3ad8eea9d67",
+        "stagedBlob": "bcfa534cea58e9c0279d670495477e3c3aa90b5a"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 8,
+        "deleted": 24,
+        "baseBlob": "e88da7c500331a2b3c5d9e6b8944cc8e948df5f3",
+        "stagedBlob": "393370a14071a4d3e95d8901e5f2a34614371db1"
+      },
+      {
+        "path": "src/core/deploymentCoherenceGuard.ts",
+        "added": 159,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "5cd8be65e2c1f91cb44213693b7d4aa7727c1595"
+      },
+      {
+        "path": "src/monitoring/guardManifest.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "d1468d1e1f43f313f2e0f6842b2601cb81bfe078",
+        "stagedBlob": "9685d891f3aa84f0fdc2eb255c9986ca876d7596"
+      },
+      {
+        "path": "src/templates/hooks/dangerous-command-guard.sh",
+        "added": 205,
+        "deleted": 37,
+        "baseBlob": "7ee91813f8d2b59d5d62fc70dbbbd55cdfab169e",
+        "stagedBlob": "525007f03366e49a301ced4fcbf8c5d148bbcd29"
+      }
+    ]
+  }
+}

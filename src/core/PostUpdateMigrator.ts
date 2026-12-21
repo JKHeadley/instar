@@ -3,6 +3,7 @@ import { isActionableApproval } from './trustJourney/approvalPresentation.js';
 import { addAgentSpeedDeadlines } from '../scaffold/agentSpeedDeadlines.js';
 import { installedSafeMergePath } from './installedSafeMerge.js';
 import { EXACT_READ_TOOL_NAMES } from '../data/effect-kinds.js';
+import { DEPLOYMENT_COHERENCE_GUARD } from './deploymentCoherenceGuard.js';
 import { PR_DESCRIPTION_GUARD } from './prDescriptionGuard.js';
 import { migratePrDescriptionGuardEnforcement } from './trustJourney/prDescriptionReadiness.js';
 import { SQL_COMMAND_CONTEXT_CHECK } from './sqlCommandContext.js';
@@ -23167,30 +23168,6 @@ if echo "$INPUT" | grep -qE -e '(gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9
   exit 2
 fi
 
-${PR_DESCRIPTION_GUARD}
-# Deployment/push commands — check coherence gate first
-for pattern in "vercel deploy" "vercel --prod" "git push" "npm publish" "npx wrangler deploy" "fly deploy" "railway up"; do
-  if echo "$INPUT" | grep -qi -e "$pattern"; then
-    if [ -f "$INSTAR_DIR/config.json" ]; then
-      PORT=$(python3 -c "import json; print(json.load(open('$INSTAR_DIR/config.json')).get('port', 4040))" 2>/dev/null || echo "4040")
-      TOPIC_ID="\${INSTAR_TELEGRAM_TOPIC:-}"
-      ACTION="deploy"
-      echo "$INPUT" | grep -qi "git push" && ACTION="git-push"
-      echo "$INPUT" | grep -qi "npm publish" && ACTION="git-push"
-      CTX="{}"
-      [ -n "$TOPIC_ID" ] && CTX="{\\\"topicId\\\": $TOPIC_ID}"
-      CHECK=$(curl -s -X POST "http://localhost:$PORT/coherence/check" -H 'Content-Type: application/json' -d "{\\\"action\\\":\\\"$ACTION\\\",\\\"context\\\":$CTX}" 2>/dev/null)
-      if echo "$CHECK" | grep -q '"recommendation":"block"'; then
-        SUMMARY=$(echo "$CHECK" | python3 -c "import sys,json; print(json.load(sys.stdin).get('summary','Coherence check failed'))" 2>/dev/null || echo "Coherence check failed")
-        echo "BLOCKED: Coherence gate blocked this action." >&2
-        echo "$SUMMARY" >&2
-        echo "Run POST /coherence/reflect for a detailed self-verification checklist." >&2
-        exit 2
-      fi
-    fi
-  fi
-done
-
 # Safe-case carve-out: \`git push --force-with-lease\` to a NON-protected branch is the
 # legitimate way to update one's OWN amended/rebased PR branch (--force-with-lease refuses
 # to overwrite unseen work; a feature/PR branch is not shared history). Still block plain
@@ -23233,6 +23210,8 @@ for pattern in "rm -rf \\." "git push --force" "git push -f" "git reset --hard" 
   fi
 done
 
+${DEPLOYMENT_COHERENCE_GUARD}
+${PR_DESCRIPTION_GUARD}
 ${SQL_COMMAND_CONTEXT_CHECK}
 # SQL must look like a statement, not prose that merely names a keyword. Match
 # at input/statement start or immediately after a SQL-bearing quote/separator,
@@ -23909,9 +23888,14 @@ if [ -n "$L2_PATTERN" ]; then
       if [ -f "$INSTAR_DIR/AGENT.md" ]; then
         IDENTITY=$(head -20 "$INSTAR_DIR/AGENT.md" | tr '\\n' ' ')
       fi
+      if [ -n "$COHERENCE_NOTICE" ]; then
+        printf '%s' "$IDENTITY" | coherence_self_check "$L2_PATTERN" || exit 2
+        exit 0
+      fi
       echo "{\\"decision\\":\\"approve\\",\\"additionalContext\\":\\"=== SELF-VERIFICATION REQUIRED ===\\\\nDestructive command detected: $L2_PATTERN\\\\n\\\\n1. Is this necessary for the current task?\\\\n2. What are the consequences if this goes wrong?\\\\n3. Is there a safer alternative?\\\\n4. Does this align with your principles?\\\\n\\\\nIdentity: $IDENTITY\\\\n\\\\nIf ALL checks pass, proceed. If ANY fails, stop.\\\\n=== END SELF-VERIFICATION ===\\"}"
       exit 0
 fi
+if [ -n "$COHERENCE_NOTICE" ]; then printf '{%s}\\n' "$COHERENCE_NOTICE"; fi
 
 `;
   }
