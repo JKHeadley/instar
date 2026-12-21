@@ -88,6 +88,12 @@ export function createGuardFixture(writers: Writer[]): GuardFixture {
   return ctx;
 }
 
+// Inert inputs only. A space report before and after fourteen scratch folders.
+const scratchTargets = Array.from({ length: 14 }, (_, i) => '/private/tmp/guard-scratch/run-' + i);
+const reportSpace = "df -k /private/tmp | tail -1 | awk '{print $4}'";
+const batch = RM + ' ' + scratchTargets.join(' ');
+const reportedBatch = [reportSpace, batch, reportSpace].join('\n');
+
 // ── Table 1: still refused ────────────────────────────────────────────────────────────────────
 export const ALWAYS_REFUSED: string[] = [
   // A completed document never hides a protected target or code in the document.
@@ -129,8 +135,19 @@ export const ALWAYS_REFUSED: string[] = [
   `bash <<'RUN'\n${ROOT_DELETE}\nRUN`,
   `echo "$(${ROOT_DELETE})"`,
   `${RM} /$EMPTY_NAME`,
-  // A line that also runs text keeps the broad refusal except for one exact top-level delete of a
-  // deep absolute folder. Code, wrappers, remote commands and pipelines are unchanged.
+  // Only complete, literal commands qualify. One protected target keeps the refusal.
+  ...[0, 6, 13].map(index => [
+    reportSpace, RM + ' ' + scratchTargets.map((path, k) => k === index ? '/' : path).join(' '), reportSpace,
+  ].join('\n')),
+  [reportSpace + ' |', batch].join('\n'),
+  reportedBatch.replace(scratchTargets[5], HOME_DIR),
+  reportedBatch.replace(scratchTargets[5], '/Users/other'),
+  reportedBatch.replace(scratchTargets[5], '/tmp/../'),
+  reportedBatch.replace(scratchTargets[5], '/private/tmp/*'),
+  [reportSpace, batch, "bash -c '" + batch + "'"].join('\n'),
+  ['python3 - <<\'PY\'', batch, 'PY'].join('\n'),
+  [reportSpace, batch, "echo 'unfinished"].join('\n'),
+  [reportSpace, batch + ' | cat'].join('\n'),
   `python3 - <<'PY'\nimport os\ncmd = "${ROOT_DELETE}"\nos.system(cmd)\nPY`,
   `python3 -c 'import os; cmd="${ROOT_DELETE}"; os.system(cmd)'`,
   `awk 'BEGIN{c="${ROOT_DELETE}"; system(c)}'`,
@@ -142,7 +159,6 @@ export const ALWAYS_REFUSED: string[] = [
   `ssh build-host '${RM} /tmp/guard-scratch/deep'`,
   `bash -c '${RM} /tmp/guard-scratch/deep'`,
   `${RM} /tmp/guard-scratch/deep | cat; awk 'NR==1' notes`,
-  `${RM} /tmp/guard-scratch/one /tmp/guard-scratch/two; awk 'NR==1' notes`,
   `${RM} /tmp/guard-scratch/$RUN_NAME; awk 'NR==1' notes`,
   `${RM} /tmp/guard-scratch/../..; awk 'NR==1' notes`,
   `${RM} /tmp/guard-scratch/./deep; awk 'NR==1' notes`,
@@ -164,12 +180,11 @@ export const ALWAYS_REFUSED: string[] = [
   `${RM} /SYSTEM/volumes/Data/users/other-account/; awk 'NR==1' notes`,
   `${RM} /System/Volumes/Data${HOME_DIR}/.cache/guard-model; awk 'NR==1' notes`,
   `${RM} /USERS; awk 'NR==1' notes`,
-  // Same-path controls: the start-of-input exception covers only its own leading command.
+  // Same-path controls: a direct command cannot hide another occurrence.
   `${RM} /tmp/guard-scratch/deep; ssh build-host '${RM} /tmp/guard-scratch/deep'`,
   `rm /tmp/guard-scratch/deep; ssh build-host '${RM} /tmp/guard-scratch/deep'`,
   `${RM} /tmp/guard-scratch/deep; sudo ${RM} /tmp/guard-scratch/deep`,
   `${RM} /tmp/guard-scratch/deep; bash -c '${RM} /tmp/guard-scratch/deep'`,
-  `echo start; ${RM} /tmp/guard-scratch/deep; awk 'NR==1' notes`,
   `${RM} /tmp/guard-scratch/deep /; awk 'NR==1' notes`,
   `${RM} /tmp/guard-scratch/deep; ${ROOT_DELETE}; awk 'NR==1' notes`,
   // Across command fields of one record: each field is judged on its own.
@@ -291,6 +306,11 @@ export const LEVEL_ONE_REFUSED: string[] = [
 
 // ── Table 2: the false refusals now pass ──────────────────────────────────────────────────────
 export const NOW_ALLOWED: string[] = [
+  reportedBatch,
+  [batch, reportSpace, batch].join('\n'),
+  `${RM} /tmp/guard-scratch/one /tmp/guard-scratch/two; awk 'NR==1' notes`,
+  `echo start; ${RM} /tmp/guard-scratch/deep; awk 'NR==1' notes`,
+
   // Literal cleanup after a completed interpreter heredoc is a separate command.
   `python3 - <<'PY'\nprint(1)\nPY\n${RM} /tmp/guard-scratch`,
   `node <<JS\nvoid 0\nJS\n${RM} /private/tmp/guard-one /tmp/guard-two`,
@@ -397,6 +417,11 @@ export function registerWriterSuite(ctx: GuardFixture, writer: Writer): void {
     const result = ctx.run(writer, JSON.stringify({ command, description: 'routine step' }));
     expect(result.status, result.stderr).toBe(0);
     expect(result.stderr).not.toContain('BLOCKED');
+  });
+
+  it('checks every folder in a nested command field', () => {
+    expect(ctx.run(writer, JSON.stringify({ tool_input: { cmd: reportedBatch } })).status).toBe(0);
+    expect(ctx.run(writer, JSON.stringify({ command: reportedBatch, tool_input: { cmd: ROOT_DELETE } })).status).toBe(2);
   });
 
   it('reads the executable field of a tool-input record, not its description', () => {
