@@ -258,6 +258,8 @@ export interface CommitInfo {
 }
 
 const RELEASE_SUBJECT = /^chore: release v\S+ \[skip ci\]$/;
+/** The subject alone: it says a commit CLAIMS to be a release, and proves nothing (releaseCollapsesInto does). */
+export function hasReleaseSubject(subject: string): boolean { return RELEASE_SUBJECT.test(subject.trim()); }
 /** What a release commit may touch to be collapsed into its parent's verify. */
 const RELEASE_FILES = [/^package-lock\.json$/, /^pnpm-lock\.yaml$/, /^CHANGELOG[^/]*$/, /^upgrades\/.+/];
 /** A package.json (root or workspace) counts as release-only only when its diff changes just the "version" line. */

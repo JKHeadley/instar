@@ -15,9 +15,9 @@ import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 import { exitSeenPath, markPlannedRestartDeferred, plannedRestartVerifyState, VERIFY_RESTART_HOLD_MS } from '../../../src/core/PlannedRestartVerifyGuard.js';
 import { recordRestartRequest } from '../../../src/core/restartRequestAttribution.js';
 import {
-  LocalVerifyService, checkEligibility, decideBaseRefresh, decideMergeHandoff, decideStarved, INTERRUPTION_LIMITS, MERGE_LINE,
+  LocalVerifyService, checkEligibility, decideBaseRefresh, decideMergeHandoff, decideStarved, INTERRUPTION_LIMITS, MERGE_LINE, RELEASE_RECHECK,
   MERGE_THROUGHPUT_LABEL, QUEUE_PRIORITY, capFor, THROUGHPUT_AGING_MS, effectivePriority, prPriority,
-  EQUAL_TREE_REPEAT_RETRY_WINDOW_MS, type LocalVerifyServiceSeams, type PrView, type InFlightIntent, type MergeHandoffResult,
+  EQUAL_TREE_REPEAT_RETRY_WINDOW_MS, restartHoldUntil, type LocalVerifyServiceSeams, type PrView, type InFlightIntent, type MergeHandoffResult,
 } from '../../../src/localVerify/LocalVerifyService.js';
 import { LOCAL_VERIFY_LIMITS, computePolicyHash } from '../../../src/localVerify/policy.js';
 import { buildDefaultServiceSeams } from '../../../src/localVerify/serviceSeams.js';
@@ -55,7 +55,7 @@ function record(over: Partial<LocalVerifyRecord> = {}): LocalVerifyRecord {
 
 interface Spawned { pid: number; args: string[]; resultPath: string; token: string; resolve: (x: { status: number | null; signal: string | null }) => void; intentAtSpawn: InFlightIntent | null; inputAtSpawn: Record<string, unknown> | null }
 
-function setup(opts: { peerOnly?: boolean; beforePrView?: () => Promise<void>; views?: Record<number, PrView>; open?: Record<number, boolean | null>; stateDir?: string; verifierVersion?: string; suiteCap?: number; liveOperatorGhLogin?: () => string | null; watermark?: Record<string, unknown> } = {}) {
+function setup(opts: { peerOnly?: boolean; firstPid?: number; beforePrView?: () => Promise<void>; views?: Record<number, PrView>; open?: Record<number, boolean | null>; stateDir?: string; verifierVersion?: string; suiteCap?: number; liveOperatorGhLogin?: () => string | null; watermark?: Record<string, unknown> } = {}) {
   const stateDir = opts.stateDir ?? fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lvsvc-')));
   if (!opts.stateDir) {
     dirs.push(stateDir);
@@ -70,6 +70,8 @@ function setup(opts: { peerOnly?: boolean; beforePrView?: () => Promise<void>; v
   const spawned: Spawned[] = [];
   const alive = new Set<number>();
   const stubborn = new Set<number>();
+  /** Leaders that died while something else in their group lives on (the group stays in `alive`). */
+  const deadLeaders = new Set<number>();
   const kills: Array<{ pgid: number; signal: string }> = [];
   const procArgs = new Map<number, string>();
   const timers: Array<() => void> = [];
@@ -82,7 +84,7 @@ function setup(opts: { peerOnly?: boolean; beforePrView?: () => Promise<void>; v
   /** What the verifier files on disk compute right now; null (the default) = unknown, never holds. */
   let diskVersion: string | null = null;
   let t = Date.parse('2026-10-21T12:00:00.000Z');
-  let pid = 5000;
+  let pid = opts.firstPid ?? 5000;
   const intentPath = path.join(stateDir, 'state', 'local-verify', 'inflight.json');
 
   const seams: LocalVerifyServiceSeams = {
@@ -105,6 +107,7 @@ function setup(opts: { peerOnly?: boolean; beforePrView?: () => Promise<void>; v
       return { pid: p, exited };
     },
     isGroupAlive: (g) => alive.has(g),
+    isPidAlive: (p) => alive.has(p) && !deadLeaders.has(p),
     killGroup: (g, s) => { kills.push({ pgid: g, signal: s }); if (!stubborn.has(g)) alive.delete(g); },
     readProcessArgs: async (p) => procArgs.get(p) ?? null,
     foreignSuiteHolders: () => holders.map((pid) => ({ pid })),
@@ -137,7 +140,7 @@ function setup(opts: { peerOnly?: boolean; beforePrView?: () => Promise<void>; v
     await flush();
   };
   return {
-    svc, stateDir, views, open, spawned, alive, stubborn, kills, procArgs, timers, starved, records, signals, degradations, priorities, intentPath,
+    svc, stateDir, views, open, spawned, alive, stubborn, deadLeaders, kills, procArgs, timers, starved, records, signals, degradations, priorities, intentPath,
     setHolders: (h: number[]) => { holders = h; },
     setDiskVersion: (v: string | null) => { diskVersion = v; },
     advance: (ms: number) => { t += ms; },
@@ -2824,6 +2827,87 @@ describe('protected main equal-tree verification credit', () => {
     it('without the local seam a stale preview gives no credit (the ordinary fresh run)', async () => {
       const r = release({ previews: [preview()], local: 'none' });
       try { expect(await r.check()).toBe(false); } finally { r.s.svc.shutdown(); }
+    });
+
+    // 20 Dec, #4853: the release reached main seven seconds before the pass, and the pass was dropped for a whole new run.
+    function handoff(opts: { previews?: Array<Preview | null>; infos?: Array<'good' | 'uncertified' | 'unreadable' | 'ordinary'>; mains?: Array<string | null>; onWait?: (p: Internals, advance: (ms: number) => void) => void }) {
+      const r = release({ previews: opts.previews ?? [preview({ tree: X })] });
+      const p = r.s.svc as unknown as Internals;
+      const infos = [...(opts.infos ?? ['good' as const])]; const mains = [...(opts.mains ?? [R])]; const waits: number[] = [];
+      const good = p.seams.commitInfo!;
+      p.seams.commitInfo = async (h) => {
+        const info = await good(h); if (!info) return null;
+        const kind = infos.length > 1 ? infos.shift()! : infos[0];
+        return kind === 'good' ? info : kind === 'unreadable' ? null
+          : { ...info, releaseDelta: undefined, ...(kind === 'ordinary' ? { subject: 'fix: an ordinary change' } : {}) };
+      };
+      p.seams.baseHead = async () => (mains.length > 1 ? mains.shift()! : mains[0]);
+      p.seams.setTimer = (fn, ms) => { waits.push(ms); opts.onWait?.(p, r.s.advance); fn(); };
+      const hold = { pr: 1, headSha: H, since: r.s.now() };
+      p.mergeHold = hold;
+      const events = (name: string) => fs.readFileSync(r.s.svc.auditPath, 'utf8').split('\n').filter(Boolean)
+        .map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l.event === name);
+      return { r, waits, events, run: () => p.prepareMainBaseHandoff(gated(), hold, true) };
+    }
+    type Internals = { seams: LocalVerifyServiceSeams; mergeHold: unknown; prepareMainBaseHandoff(r: LocalVerifyRecord, h: unknown, current: boolean): Promise<unknown> };
+
+    it.each([
+      ['the release cannot be read yet', { infos: ['unreadable', 'good'] }, 'chain', 'unreadable'],
+      ['the release is not certified yet', { infos: ['uncertified', 'good'] }, 'chain', 'uncertified-release'],
+      ['GitHub has not decided the merge yet', { previews: [null, preview({ tree: X })] }, 'preview', 'unreadable-or-undecided'],
+    ] as const)('keeps the pass and checks again when %s', async (_name, opts, stage, reason) => {
+      const h = handoff(opts as unknown as Parameters<typeof handoff>[0]);
+      try {
+        expect(await h.run()).toMatchObject({ currentBaseProof: { expectedBaseSha: R } });
+        expect(h.waits).toEqual([RELEASE_RECHECK.waitsMs[0]]);
+        expect(h.events('merge-handoff-release-refused')).toEqual([expect.objectContaining({ stage, reason, mayPass: true, main: R })]);
+        expect(h.events('merge-handoff-release-recheck')).toHaveLength(1);
+      } finally { h.r.s.svc.shutdown(); }
+    });
+
+    it('gives up after the listed waits, and does not wait at all for an answer that cannot change', async () => {
+      const never = handoff({ infos: ['uncertified'] });
+      try {
+        expect(await never.run()).toBeNull();
+        expect(never.waits).toEqual([...RELEASE_RECHECK.waitsMs]);
+        expect(never.waits.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(RELEASE_RECHECK.maxMs);
+      } finally { never.r.s.svc.shutdown(); }
+      for (const opts of [{ infos: ['ordinary' as const] }, { previews: [preview({ headSha: sha('9') })] }, { previews: [preview({ mergeable: 'CONFLICTING' })] }]) {
+        const h = handoff(opts);
+        try {
+          expect(await h.run()).toBeNull();
+          expect(h.waits).toEqual([]);
+          expect(h.events('merge-handoff-release-refused')).toEqual([expect.objectContaining({ mayPass: false })]);
+        } finally { h.r.s.svc.shutdown(); }
+      }
+    });
+
+    it('stops waiting once the hand-off is a minute old', async () => {
+      const h = handoff({ infos: ['uncertified'], onWait: (_p, advance) => advance(RELEASE_RECHECK.maxMs) });
+      try {
+        expect(await h.run()).toBeNull();
+        expect(h.waits).toHaveLength(1);
+      } finally { h.r.s.svc.shutdown(); }
+    });
+
+    it('reads main again after a wait: a landing refuses, an unreadable or stale answer keeps the green, a lost hold does nothing', async () => {
+      const cases: Array<[Parameters<typeof handoff>[0], unknown]> = [
+        [{ infos: ['uncertified'], mains: [R, sha('6')] }, 'landing'],
+        [{ infos: ['uncertified'], mains: [R, null] }, { unreadableMain: 'first-read' }],
+        [{ infos: ['uncertified'], mains: [R, T] }, { unreadableMain: 'first-read' }],
+        [{ infos: ['uncertified'], onWait: (p) => { p.mergeHold = null; } }, { ownershipLost: 'hold-lost' }],
+      ];
+      for (const [opts, want] of cases) {
+        const h = handoff(opts);
+        if (want === 'landing') {
+          const p = h.r.s.svc as unknown as Internals; const inner = p.seams.commitInfo!;
+          p.seams.commitInfo = async (c) => (c === sha('6') ? { subject: 'fix: landed meanwhile', parents: [R], tree: sha('5'), files: [] } : inner(c));
+        }
+        try {
+          expect(await h.run()).toEqual(want === 'landing' ? null : want);
+          expect(h.waits).toHaveLength(1);
+        } finally { h.r.s.svc.shutdown(); }
+      }
     });
   });
 
@@ -9188,5 +9272,615 @@ describe('failed files on green main', () => {
       expect(s.svc.snapshot().queue).toHaveLength(1);
       expect(s.svc.snapshot().queue[0]).not.toHaveProperty('mainFailureFiles');
     } finally { s.svc.shutdown(); }
+  });
+});
+
+describe('a run still alive after the server was killed is kept, not killed and re-run (2026-11-13: every server kill cost the run in flight)', () => {
+  /**
+   * Start PR 1 on a first service, then "kill the server": no shutdown runs. A second service
+   * boots on the same state directory and finds the run's process group alive, with the run's
+   * token in its arguments (what `ps` shows for the real child).
+   */
+  const killServerMidRun = async (opts: { second?: Parameters<typeof setup>[0]; alive?: boolean; confirm?: boolean; queueSecond?: boolean; beforeBoot?: (s2: ReturnType<typeof setup>, run: Spawned) => void } = {}) => {
+    const s1 = setup({ views: { 1: view(), 2: view({ headRefOid: sha('c') }) } });
+    await s1.svc.request(1);
+    if (opts.queueSecond) await s1.svc.request(2);
+    await s1.svc.tick();
+    const run = s1.spawned[0];
+    // Its own runs get their own pids, as on a real machine: the kept run still holds its one.
+    const s2 = setup({ stateDir: s1.stateDir, firstPid: 6000, views: { 1: view(), 2: view({ headRefOid: sha('c') }) }, ...(opts.second ?? {}) });
+    if (opts.alive !== false) s2.alive.add(run.pid);
+    if (opts.confirm !== false) s2.procArgs.set(run.pid, `/usr/bin/node /opt/instar/dist/localVerify/runVerifyMain.js --input x --result y --attempt-token ${run.token}`);
+    opts.beforeBoot?.(s2, run);
+    await s2.svc.boot();
+    return { s1, s2, run };
+  };
+  const events = (s: ReturnType<typeof setup>): string[] =>
+    fs.readFileSync(s.svc.auditPath, 'utf-8').trim().split('\n').map((line) => (JSON.parse(line) as { event: string }).event);
+  const endRun = async (s2: ReturnType<typeof setup>, run: Spawned, result: VerifyRunResult | null) => {
+    if (result) fs.writeFileSync(run.resultPath, JSON.stringify(result));
+    s2.alive.delete(run.pid);
+    await s2.svc.tick();
+    await s2.flush();
+  };
+
+  it('keeps the run: nothing is killed, nothing new starts, the entry is in flight and not interrupted', async () => {
+    const { s2, run } = await killServerMidRun({ queueSecond: true });
+    expect(s2.kills).toEqual([]);
+    expect(s2.spawned).toHaveLength(0);
+    const snap = s2.svc.snapshot();
+    expect(snap.inFlight).toMatchObject({ pr: 1, headSha: sha('a') });
+    expect(snap.blocked).toBe(false);
+    expect(snap.queue.map((entry) => entry.pr)).toEqual([2]);
+    const seen = events(s2).slice(events(s2).indexOf('orphan-adoptable'));
+    expect(seen).toContain('adopted');
+    expect(seen).not.toContain('queue-restore-unclean');
+    expect(seen).not.toContain('orphan-reaped');
+    // A tick while it runs starts nothing and leaves it alone.
+    await s2.svc.tick();
+    expect(s2.spawned).toHaveLength(0);
+    expect(s2.kills).toEqual([]);
+    // The in-flight marker is still there, so a planned restart is still held for this run.
+    expect(JSON.parse(fs.readFileSync(s2.intentPath, 'utf-8'))).toMatchObject({ pr: 1, attemptToken: run.token, pid: run.pid });
+    expect(s2.svc.restartHolds(4 * 3_600_000).map((hold) => hold.name)).toEqual(['local-verify:pr-1']);
+    s2.svc.shutdown();
+  });
+
+  it('when the kept run ends green its verdict is recorded and the next PR starts', async () => {
+    const { s2, run } = await killServerMidRun({ queueSecond: true });
+    await endRun(s2, run, ok(record({ outcome: 'success' })));
+    expect(s2.svc.getRecord(1, sha('a'), 'main')?.outcome).toBe('success');
+    expect(events(s2)).toContain('adopted-run-ended');
+    expect(s2.spawned).toHaveLength(1); // PR 2
+    expect(s2.svc.snapshot().inFlight).toMatchObject({ pr: 2 });
+    s2.svc.shutdown();
+  });
+
+  it('a red verdict from a kept run is recorded as red', async () => {
+    const { s2, run } = await killServerMidRun();
+    await endRun(s2, run, ok(record({ outcome: 'failure' })));
+    expect(s2.svc.getRecord(1, sha('a'), 'main')?.outcome).toBe('failure');
+    expect(s2.spawned).toHaveLength(0);
+    s2.svc.shutdown();
+  });
+
+  it('a kept run that dies without a result is an error with one retry, as for any crashed run', async () => {
+    const { s2, run } = await killServerMidRun();
+    await endRun(s2, run, null);
+    expect(events(s2)).toContain('run-error');
+    expect(s2.spawned).toHaveLength(1); // the error retry
+    expect(s2.spawned[0].token).not.toBe(run.token);
+    s2.svc.shutdown();
+  });
+
+  it('the end of a kept run is handled once, however many ticks follow', async () => {
+    const { s2, run } = await killServerMidRun();
+    await endRun(s2, run, ok(record({ outcome: 'success' })));
+    await s2.svc.tick();
+    await s2.svc.tick();
+    expect(events(s2).filter((event) => event === 'adopted-run-ended')).toHaveLength(1);
+    expect(events(s2).filter((event) => event === 'run-error')).toEqual([]);
+    expect(s2.svc.getRecord(1, sha('a'), 'main')?.outcome).toBe('success');
+    s2.svc.shutdown();
+  });
+
+  it('a clean stop while a kept run is still going interrupts it like any other run', async () => {
+    const { s2, run } = await killServerMidRun();
+    s2.svc.shutdown();
+    await s2.flush(); // the leader is identified before it is signalled
+    expect(s2.kills).toEqual([{ pgid: run.pid, signal: 'SIGTERM' }]);
+    expect(events(s2)).toContain('interrupted');
+  });
+
+  it('a clean stop after a kept run wrote its result settles the verdict', async () => {
+    const { s2, run } = await killServerMidRun();
+    fs.writeFileSync(run.resultPath, JSON.stringify(ok(record({ outcome: 'success' }))));
+    s2.alive.delete(run.pid);
+    s2.svc.shutdown();
+    expect(events(s2)).toContain('settled-at-shutdown');
+    expect(s2.svc.getRecord(1, sha('a'), 'main')?.outcome).toBe('success');
+  });
+
+  describe('is NOT kept, and is stopped and re-run as before, when', () => {
+    const expectStopped = (s2: ReturnType<typeof setup>, run: Spawned, reason: string) => {
+      expect(s2.kills).toContainEqual({ pgid: run.pid, signal: 'SIGKILL' });
+      const rows = fs.readFileSync(s2.svc.auditPath, 'utf-8').trim().split('\n').map((line) => JSON.parse(line) as { event: string; reason?: string });
+      expect(rows.filter((row) => row.event === 'orphan-not-adopted').map((row) => row.reason)).toEqual([reason]);
+      expect(rows.map((row) => row.event)).not.toContain('adopted');
+      expect(s2.svc.snapshot().inFlight).toBeNull();
+    };
+
+    it('the switch is off', async () => {
+      const { s2, run } = await killServerMidRun({ beforeBoot: (s) => s.svc.setAdoptRunningRunEnabled(() => false) });
+      expectStopped(s2, run, 'switched-off');
+      expect(s2.svc.snapshot().queue[0]).toMatchObject({ pr: 1, interruptions: 1, resumeFirst: true });
+    });
+
+    it('the run was built for a different verifier than this server', async () => {
+      const { s2, run } = await killServerMidRun({ second: { verifierVersion: '2.0.0' } });
+      expectStopped(s2, run, 'verifier-or-policy-differs');
+    });
+
+    it('the verifier on disk has changed since', async () => {
+      const { s2, run } = await killServerMidRun({ beforeBoot: (s) => s.setDiskVersion('vh3:changed') });
+      expectStopped(s2, run, 'verifier-changed-on-disk');
+    });
+
+    it('its input file is missing or does not describe this run', async () => {
+      const gone = await killServerMidRun({ beforeBoot: (_s, run) => SafeFsExecutor.safeUnlinkSync(run.args[run.args.indexOf('--input') + 1], { operation: 'LocalVerifyService.test.ts:adopt-input-missing' }) });
+      expectStopped(gone.s2, gone.run, 'input-unreadable');
+      const other = await killServerMidRun({ beforeBoot: (_s, run) => {
+        const inputPath = run.args[run.args.indexOf('--input') + 1];
+        fs.writeFileSync(inputPath, JSON.stringify({ ...JSON.parse(fs.readFileSync(inputPath, 'utf-8')), headSha: sha('e') }));
+      } });
+      expectStopped(other.s2, other.run, 'input-does-not-match-marker');
+    });
+
+    it('it started longer ago than a whole run may take', async () => {
+      const { s2, run } = await killServerMidRun({ beforeBoot: (s) => s.advance(10 * 3_600_000) });
+      expectStopped(s2, run, 'past-run-ceiling');
+    });
+
+    it('its PR was closed, or its head moved, while the server was down', async () => {
+      const closed = await killServerMidRun({ second: { open: { 1: false } } });
+      expectStopped(closed.s2, closed.run, 'no-matching-queue-entry');
+      const moved = await killServerMidRun({ second: { views: { 1: view({ headRefOid: sha('f') }) } } });
+      expectStopped(moved.s2, moved.run, 'no-matching-queue-entry');
+      expect(moved.s2.svc.snapshot().blocked).toBe(false);
+    });
+  });
+
+  describe('the end of a kept run', () => {
+    it('is noticed as soon as its result is written, even while a straggler keeps the group alive', async () => {
+      const { s2, run } = await killServerMidRun();
+      fs.writeFileSync(run.resultPath, JSON.stringify(ok(record({ outcome: 'success' }))));
+      await s2.svc.tick(); // the group is still alive
+      await s2.flush();
+      expect(s2.svc.getRecord(1, sha('a'), 'main')?.outcome).toBe('success');
+      expect(s2.kills).toEqual([{ pgid: run.pid, signal: 'SIGKILL' }]); // the leftover is swept, as after any run
+      const rows = fs.readFileSync(s2.svc.auditPath, 'utf-8').trim().split('\n').map((line) => JSON.parse(line) as { event: string; why?: string });
+      expect(rows.find((row) => row.event === 'adopted-run-ended')?.why).toBe('result-written');
+      s2.svc.shutdown();
+    });
+
+    it('is not waited on for ever: past the run ceiling and a grace period the group is stopped and the run handled as crashed', async () => {
+      const { s2, run } = await killServerMidRun();
+      s2.advance(3 * 3_600_000 - 60_000); // inside the ceiling plus grace: still waiting
+      await s2.svc.tick();
+      expect(s2.svc.snapshot().inFlight).toMatchObject({ pr: 1 });
+      expect(s2.kills).toEqual([]);
+      s2.advance(3 * 3_600_000); // far past it
+      await s2.svc.tick();
+      await s2.flush();
+      expect(s2.kills).toContainEqual({ pgid: run.pid, signal: 'SIGKILL' });
+      const rows = fs.readFileSync(s2.svc.auditPath, 'utf-8').trim().split('\n').map((line) => JSON.parse(line) as { event: string; why?: string });
+      expect(rows.find((row) => row.event === 'adopted-run-ended')?.why).toBe('past-run-ceiling');
+      expect(rows.map((row) => row.event)).toContain('run-error');
+      s2.svc.shutdown();
+    });
+
+    it('is noticed when the leader is gone and only a straggler keeps the group alive', async () => {
+      const { s2, run } = await killServerMidRun();
+      s2.deadLeaders.add(run.pid); // no such process; the group is still alive
+      await s2.svc.tick();
+      await s2.flush();
+      const rows = fs.readFileSync(s2.svc.auditPath, 'utf-8').trim().split('\n').map((line) => JSON.parse(line) as { event: string; why?: string });
+      expect(rows.find((row) => row.event === 'adopted-run-ended')?.why).toBe('leader-gone');
+      expect(rows.map((row) => row.event)).toContain('run-error');
+      expect(s2.kills).toContainEqual({ pgid: run.pid, signal: 'SIGKILL' }); // the straggler is swept
+      s2.svc.shutdown();
+    });
+
+    it('is noticed when the leader pid now belongs to another program', async () => {
+      const { s2, run } = await killServerMidRun();
+      s2.procArgs.set(run.pid, '/usr/bin/some-other-program --flag');
+      await s2.svc.tick();
+      await s2.flush();
+      const rows = fs.readFileSync(s2.svc.auditPath, 'utf-8').trim().split('\n').map((line) => JSON.parse(line) as { event: string; why?: string });
+      expect(rows.find((row) => row.event === 'adopted-run-ended')?.why).toBe('leader-pid-reused');
+      expect(rows.map((row) => row.event)).toContain('run-error');
+      expect(s2.kills).toEqual([]); // the group is the other program's now
+      s2.svc.shutdown();
+      await s2.flush();
+      expect(s2.spawned).toHaveLength(1);
+      expect(s2.kills).toEqual([{ pgid: s2.spawned[0].pid, signal: 'SIGTERM' }]); // the stop reaches the retry alone
+    });
+
+    describe('when the leader pid belongs to another program by the time of the stop, that program is never signalled:', () => {
+      const reused = async () => {
+        const kept = await killServerMidRun();
+        kept.s2.procArgs.set(kept.run.pid, '/usr/bin/some-other-program --flag');
+        return kept;
+      };
+      const rowsOf = (s: ReturnType<typeof setup>) => fs.readFileSync(s.svc.auditPath, 'utf-8').trim().split('\n').map((line) => JSON.parse(line) as { event: string; why?: string; reason?: string });
+      const untouched = async (s: ReturnType<typeof setup>, pid: number) => {
+        expect(s.kills).toEqual([]);
+        s.svc.shutdown();
+        await s.flush();
+        expect(s.spawned.map((run) => run.pid)).not.toContain(pid);
+        expect(s.kills).toEqual(s.spawned.map((run) => ({ pgid: run.pid, signal: 'SIGTERM' }))); // only what this server started
+        expect(rowsOf(s).filter((row) => row.event === 'adopted-signal-withheld').map((row) => row.reason)).toEqual(['leader-pid-reused']);
+      };
+
+      it('a written result', async () => {
+        const { s2, run } = await reused();
+        fs.writeFileSync(run.resultPath, JSON.stringify(ok(record({ outcome: 'success' }))));
+        await s2.svc.tick();
+        await s2.flush();
+        expect(s2.svc.getRecord(1, sha('a'), 'main')?.outcome).toBe('success'); // the verdict still counts
+        await untouched(s2, run.pid);
+      });
+
+      it('the run ceiling', async () => {
+        const { s2, run } = await reused();
+        s2.advance(6 * 3_600_000);
+        await s2.svc.tick();
+        await s2.flush();
+        expect(rowsOf(s2).find((row) => row.event === 'adopted-run-ended')?.why).toBe('past-run-ceiling');
+        await untouched(s2, run.pid);
+      });
+
+      it('a cancel, whose run is then cleared at the next tick instead of at the ceiling', async () => {
+        const { s2, run } = await reused();
+        s2.views[1] = view({ headRefOid: sha('c') });
+        await s2.svc.request(1);
+        await s2.flush();
+        for (const fire of s2.timers.splice(0)) fire(); // the cancel's own SIGKILL timer
+        await s2.flush();
+        await s2.svc.tick();
+        await s2.flush();
+        expect(rowsOf(s2).find((row) => row.event === 'adopted-run-ended')?.why).toBe('leader-pid-reused');
+        expect(s2.spawned).toHaveLength(1); // the new head runs
+        await untouched(s2, run.pid);
+      });
+
+      it('a server stop', async () => {
+        const { s2, run } = await reused();
+        await untouched(s2, run.pid);
+      });
+    });
+
+    describe('a cancelled run whose leader could not be identified when it was first stopped', () => {
+      /** Cancelled by a moved head; the SIGTERM and the SIGKILL timer both got no answer from ps. */
+      const twiceUnanswered = async () => {
+        const kept = await killServerMidRun();
+        const { s2, run } = kept;
+        const args = s2.procArgs.get(run.pid)!;
+        s2.procArgs.delete(run.pid);
+        s2.views[1] = view({ headRefOid: sha('c') });
+        await s2.svc.request(1);
+        await s2.flush();
+        s2.advance(30_000);
+        for (const fire of s2.timers.splice(0)) fire();
+        await s2.flush();
+        expect(s2.kills).toEqual([]);
+        expect(s2.svc.snapshot().inFlight).toMatchObject({ headSha: sha('a'), cancelling: true, stopWithheld: 'identity-unreadable' });
+        return { ...kept, args };
+      };
+      const tick = async (s: ReturnType<typeof setup>) => { s.advance(30_000); await s.svc.tick(); await s.flush(); };
+      const endedWhy = (s: ReturnType<typeof setup>) => fs.readFileSync(s.svc.auditPath, 'utf-8').trim().split('\n').map((line) => JSON.parse(line) as { event: string; why?: string })
+        .filter((row) => row.event === 'adopted-run-ended').map((row) => row.why);
+
+      it('is stopped at the next tick that can identify it, and the new head starts once its group is gone', async () => {
+        const { s2, run, args } = await twiceUnanswered();
+        s2.procArgs.set(run.pid, args);
+        await tick(s2);
+        expect(s2.kills).toEqual([{ pgid: run.pid, signal: 'SIGKILL' }]);
+        await tick(s2);
+        expect(endedWhy(s2)).toEqual(['group-gone']);
+        expect(s2.spawned).toHaveLength(1);
+        s2.svc.shutdown();
+      });
+
+      it('is settled with no signal when the pid turns out to belong to another program', async () => {
+        const { s2, run } = await twiceUnanswered();
+        s2.procArgs.set(run.pid, '/usr/bin/some-other-program --flag');
+        await tick(s2);
+        expect(endedWhy(s2)).toEqual(['leader-pid-reused']);
+        expect(s2.spawned).toHaveLength(1);
+        expect(s2.kills).toEqual([]);
+        s2.svc.shutdown();
+        await s2.flush();
+        expect(s2.kills).toEqual([{ pgid: s2.spawned[0].pid, signal: 'SIGTERM' }]);
+      });
+
+      it('is settled with no signal when its group has gone by itself', async () => {
+        const { s2, run } = await twiceUnanswered();
+        s2.alive.delete(run.pid);
+        await tick(s2);
+        expect(endedWhy(s2)).toEqual(['group-gone']);
+        expect(s2.kills).toEqual([]);
+        expect(s2.spawned).toHaveLength(1);
+        s2.svc.shutdown();
+      });
+
+      it('is held, unsignalled and with its reason shown, for ten unanswered ticks across the run ceiling, then stopped when ps answers', async () => {
+        const { s2, run, args } = await twiceUnanswered();
+        for (let i = 0; i < 10; i++) {
+          if (i === 5) s2.advance(6 * 3_600_000); // the ceiling passes halfway
+          await tick(s2);
+        }
+        expect(s2.kills).toEqual([]);
+        expect(endedWhy(s2)).toEqual([]);
+        expect(s2.spawned).toHaveLength(0);
+        expect(fs.existsSync(s2.intentPath)).toBe(true);
+        expect(s2.svc.snapshot().inFlight).toMatchObject({ headSha: sha('a'), stopWithheld: 'identity-unreadable' });
+        expect(events(s2).filter((event) => event === 'adopted-signal-withheld')).toHaveLength(1);
+        s2.procArgs.set(run.pid, args);
+        await tick(s2);
+        expect(s2.kills).toEqual([{ pgid: run.pid, signal: 'SIGKILL' }]);
+        await tick(s2);
+        expect(endedWhy(s2)).toEqual(['group-gone']);
+        expect(s2.spawned).toHaveLength(1);
+        s2.svc.shutdown();
+      });
+    });
+
+    it('past the ceiling with a live leader that cannot be identified: nothing is signalled and nothing new starts until it can', async () => {
+      const { s2, run } = await killServerMidRun();
+      const args = s2.procArgs.get(run.pid)!;
+      s2.procArgs.delete(run.pid);
+      s2.advance(6 * 3_600_000);
+      await s2.svc.tick();
+      await s2.svc.tick();
+      expect(s2.kills).toEqual([]);
+      expect(s2.spawned).toHaveLength(0);
+      expect(s2.svc.snapshot().inFlight).toMatchObject({ pr: 1 });
+      s2.procArgs.set(run.pid, args);
+      await s2.svc.tick();
+      await s2.flush();
+      expect(s2.kills).toEqual([{ pgid: run.pid, signal: 'SIGKILL' }]);
+      expect(events(s2)).toContain('adopted-run-ended');
+      s2.svc.shutdown();
+    });
+
+    it('a process listing that cannot be read ends nothing: a live run is never ended on a ps timeout', async () => {
+      const { s2, run } = await killServerMidRun();
+      s2.procArgs.delete(run.pid); // readProcessArgs now answers null, as a timed-out ps does
+      for (let tick = 0; tick < 5; tick++) await s2.svc.tick();
+      expect(s2.svc.snapshot().inFlight).toMatchObject({ pr: 1 });
+      expect(s2.kills).toEqual([]);
+      expect(events(s2)).not.toContain('adopted-run-ended');
+      await endRun(s2, run, ok(record({ outcome: 'success' })));
+      expect(s2.svc.getRecord(1, sha('a'), 'main')?.outcome).toBe('success');
+      s2.svc.shutdown();
+    });
+
+    it('a record for a different head than the entry it was kept for is not journaled', async () => {
+      const { s2, run } = await killServerMidRun();
+      await endRun(s2, run, ok(record({ outcome: 'success', headSha: sha('e') })));
+      expect(events(s2)).toContain('adopted-record-mismatch');
+      expect(s2.svc.getRecord(1, sha('e'), 'main')).toBeNull();
+      expect(s2.svc.getRecord(1, sha('a'), 'main')?.outcome).toBe('error');
+      s2.svc.shutdown();
+    });
+  });
+
+  it('a kept run that is cancelled (its head moved) is cleared once its group is gone, and the new head starts', async () => {
+    const { s2, run } = await killServerMidRun();
+    s2.views[1] = view({ headRefOid: sha('c') });
+    s2.stubborn.add(run.pid); // SIGTERM takes a moment
+    await s2.svc.request(1);
+    await s2.flush(); // the leader is identified before it is signalled
+    expect(s2.kills).toContainEqual({ pgid: run.pid, signal: 'SIGTERM' });
+    await s2.svc.tick(); // still shutting down: nothing ends, nothing starts
+    expect(s2.spawned).toHaveLength(0);
+    expect(events(s2)).not.toContain('adopted-run-ended');
+    s2.stubborn.delete(run.pid);
+    s2.alive.delete(run.pid);
+    await s2.svc.tick();
+    await s2.flush();
+    expect(events(s2)).toContain('cancelled');
+    expect(s2.spawned).toHaveLength(1);
+    const input = JSON.parse(fs.readFileSync(s2.spawned[0].args[s2.spawned[0].args.indexOf('--input') + 1], 'utf-8')) as { headSha: string };
+    expect(input.headSha).toBe(sha('c'));
+    s2.svc.shutdown();
+  });
+
+  it('a cancelled kept run whose group outlives its stop is stopped again at every tick, also past the ceiling, and nothing starts beside it', async () => {
+    const { s2, run } = await killServerMidRun();
+    s2.views[1] = view({ headRefOid: sha('c') });
+    s2.stubborn.add(run.pid);
+    await s2.svc.request(1);
+    s2.advance(6 * 3_600_000);
+    await s2.svc.tick();
+    await s2.svc.tick();
+    expect(s2.kills.filter((kill) => kill.signal === 'SIGKILL')).toHaveLength(2);
+    expect(s2.svc.snapshot().inFlight?.headSha).toBe(sha('a'));
+    expect(s2.spawned).toHaveLength(0);
+    s2.stubborn.delete(run.pid);
+    await s2.svc.tick(); // this stop takes
+    await s2.svc.tick();
+    await s2.flush();
+    const rows = fs.readFileSync(s2.svc.auditPath, 'utf-8').trim().split('\n').map((line) => JSON.parse(line) as { event: string; why?: string });
+    expect(rows.find((row) => row.event === 'adopted-run-ended')?.why).toBe('group-gone');
+    expect(s2.svc.snapshot().inFlight?.headSha).toBe(sha('c'));
+    s2.svc.shutdown();
+  });
+
+  it('a second server kill while a kept run is still going: the next boot keeps it again', async () => {
+    const { s2, run } = await killServerMidRun();
+    // No shutdown: the second server is killed too.
+    const s3 = setup({ stateDir: s2.stateDir, views: { 1: view() } });
+    s3.alive.add(run.pid);
+    s3.procArgs.set(run.pid, `/usr/bin/node runVerifyMain.js --attempt-token ${run.token}`);
+    await s3.svc.boot();
+    expect(s3.kills).toEqual([]);
+    expect(s3.svc.snapshot().inFlight).toMatchObject({ pr: 1 });
+    expect(s3.svc.snapshot().queue).toEqual([]);
+    await endRun(s3, run, ok(record({ outcome: 'success' })));
+    expect(s3.svc.getRecord(1, sha('a'), 'main')?.outcome).toBe('success');
+    s3.svc.shutdown();
+  });
+
+  describe('only the boot may keep a run', () => {
+    it('identity unreadable at boot, readable at the next tick: the run is stopped then, never kept, and the queue moves', async () => {
+      const { s2, run } = await killServerMidRun({ confirm: false });
+      expect(s2.svc.snapshot().blocked).toBe(true);
+      s2.procArgs.set(run.pid, `/usr/bin/node runVerifyMain.js --attempt-token ${run.token}`);
+      await s2.svc.tick();
+      await s2.flush();
+      expect(s2.kills).toContainEqual({ pgid: run.pid, signal: 'SIGKILL' });
+      expect(events(s2)).not.toContain('adopted');
+      expect(events(s2)).not.toContain('orphan-adoptable');
+      expect(s2.svc.snapshot().blocked).toBe(false);
+      expect(s2.spawned).toHaveLength(1); // the re-queued entry runs again
+      s2.svc.shutdown();
+    });
+
+    it('a run that could not be matched and survives its first SIGKILL is killed again at the next tick, not kept', async () => {
+      const { s2, run } = await killServerMidRun({ second: { open: { 1: false } }, beforeBoot: (s, r) => s.stubborn.add(r.pid) });
+      expect(s2.svc.snapshot().blocked).toBe(true);
+      expect(s2.kills.filter((kill) => kill.signal === 'SIGKILL')).toHaveLength(1);
+      await s2.svc.tick();
+      expect(events(s2)).not.toContain('adopted');
+      expect(s2.kills.filter((kill) => kill.signal === 'SIGKILL')).toHaveLength(2);
+      expect(s2.svc.snapshot().blocked).toBe(true);
+      s2.stubborn.delete(run.pid);
+      await s2.svc.tick();
+      expect(s2.svc.snapshot().blocked).toBe(false);
+      s2.svc.shutdown();
+    });
+
+    it('a boot that fails between the reap and the queue restore stops the run and leaves nothing waiting on it', async () => {
+      let booted: ReturnType<typeof setup> | null = null;
+      let pid = 0;
+      const failing = killServerMidRun({ beforeBoot: (s, r) => {
+        booted = s; pid = r.pid;
+        (s.svc as unknown as { rebuildIndex: () => Promise<never> }).rebuildIndex = async () => { throw new Error('journal unreadable'); };
+      } });
+      await expect(failing).rejects.toThrow('journal unreadable');
+      const s2 = booted as unknown as ReturnType<typeof setup>;
+      expect(s2.kills).toEqual([{ pgid: pid, signal: 'SIGKILL' }]);
+      expect(s2.svc.snapshot().blocked).toBe(false);
+      expect(s2.svc.snapshot().inFlight).toBeNull();
+      expect(fs.existsSync(s2.intentPath)).toBe(false);
+      const rows = fs.readFileSync(s2.svc.auditPath, 'utf-8').trim().split('\n').map((line) => JSON.parse(line) as { event: string; reason?: string });
+      expect(rows.filter((row) => row.event === 'orphan-not-adopted').map((row) => row.reason)).toEqual(['boot-did-not-finish']);
+    });
+
+    /** A boot that throws in the trial step, before the peer state is loaded: the trial folder is a file, so listing it fails. */
+    const failTrialStep = async (change: (s: ReturnType<typeof setup>, r: Spawned) => void = () => {}) => {
+      let booted: { s: ReturnType<typeof setup>; pid: number } | null = null;
+      await expect(killServerMidRun({ beforeBoot: (s, r) => {
+        booted = { s, pid: r.pid };
+        const trials = path.join(s.stateDir, 'state', 'local-verify', 'small-peer-runs');
+        SafeFsExecutor.safeRmSync(trials, { recursive: true, force: true, operation: 'LocalVerifyService.test.ts:trial-step-fails' });
+        fs.mkdirSync(path.dirname(trials), { recursive: true });
+        fs.writeFileSync(trials, 'not a folder');
+        change(s, r);
+      } })).rejects.toThrow('ENOTDIR');
+      return booted as unknown as { s: ReturnType<typeof setup>; pid: number };
+    };
+
+    it('a boot that fails in the trial step, before the peer state is loaded, also stops the run', async () => {
+      const { s, pid } = await failTrialStep();
+      expect(s.kills).toEqual([{ pgid: pid, signal: 'SIGKILL' }]);
+      expect(s.svc.snapshot().blocked).toBe(false);
+      expect(fs.existsSync(s.intentPath)).toBe(false);
+    });
+
+    it('the same failure with the pid in another program\'s hands by then: nothing is signalled and the queue stays blocked', async () => {
+      let reads = 0;
+      const { s } = await failTrialStep((booting, r) => {
+        const own = booting.procArgs.get(r.pid)!;
+        booting.procArgs.get = (pid: number) => (pid === r.pid ? (reads++ === 0 ? own : '/usr/bin/some-other-program') : undefined);
+      });
+      expect(reads).toBe(2);
+      expect(s.kills).toEqual([]);
+      expect(s.svc.snapshot().blocked).toBe(true);
+      expect(fs.existsSync(s.intentPath)).toBe(true);
+    });
+  });
+
+  it('a hand-off from another machine is not kept (its coordinator re-dispatches it)', async () => {
+    const { s2, run } = await killServerMidRun({ beforeBoot: (_s, r) => {
+      const inputPath = r.args[r.args.indexOf('--input') + 1];
+      fs.writeFileSync(inputPath, JSON.stringify({ ...JSON.parse(fs.readFileSync(inputPath, 'utf-8')), attempt: { id: 'abc' } }));
+    } });
+    expect(s2.kills).toContainEqual({ pgid: run.pid, signal: 'SIGKILL' });
+    expect(events(s2)).not.toContain('adopted');
+    s2.svc.shutdown();
+  });
+
+  const rewriteInput = (run: Spawned, change: Record<string, unknown>) => {
+    const inputPath = run.args[run.args.indexOf('--input') + 1];
+    fs.writeFileSync(inputPath, JSON.stringify({ ...JSON.parse(fs.readFileSync(inputPath, 'utf-8')), ...change }));
+  };
+  const notKept = (s: ReturnType<typeof setup>): Array<string | undefined> =>
+    fs.readFileSync(s.svc.auditPath, 'utf-8').trim().split('\n').map((line) => JSON.parse(line) as { event: string; reason?: string })
+      .filter((row) => row.event === 'orphan-not-adopted').map((row) => row.reason);
+
+  it('a run that uses a borrowed helper is not kept (the restarted server never registered it with the helper side)', async () => {
+    const { s2, run } = await killServerMidRun({ beforeBoot: (_s, r) => rewriteInput(r, { borrowed: { helper: 'h1' } }) });
+    expect(s2.kills).toContainEqual({ pgid: run.pid, signal: 'SIGKILL' });
+    expect(notKept(s2)).toEqual(['borrowed-helper']);
+    expect(events(s2)).not.toContain('adopted');
+    s2.svc.shutdown();
+  });
+
+  it('the rule-tests step counts toward how long a run may take, as it does for a run this server starts', async () => {
+    const ceiling = restartHoldUntil(0, 0, Number.MAX_SAFE_INTEGER);
+    const late = (change: Record<string, unknown>) => killServerMidRun({ beforeBoot: (s, r) => { rewriteInput(r, { preflightMode: 'off', ...change }); s.advance(ceiling + 30_000); } });
+    const without = await late({ ruleTestsFirst: 'off' });
+    expect(notKept(without.s2)).toEqual(['past-run-ceiling']);
+    without.s2.svc.shutdown();
+    const withStep = await late({ ruleTestsFirst: 'enforce' });
+    expect(events(withStep.s2)).toContain('adopted');
+    expect(withStep.s2.kills).toEqual([]);
+    withStep.s2.svc.shutdown();
+  });
+
+  it('a second slot that cannot be cleared: the run is not kept, and the queue stays blocked until that slot is gone', async () => {
+    const other = 9_100;
+    const { s2, run } = await killServerMidRun({ beforeBoot: (s) => {
+      // The other slot's process group is alive and its identity cannot be read.
+      s.alive.add(other);
+      fs.writeFileSync(`${s.intentPath}.slot1`, JSON.stringify({
+        slotId: 1, attemptId: '1'.repeat(32), attemptToken: '2'.repeat(32), pr: 7, headSha: sha('d'), baseSha: sha('b'), baseRefName: 'main',
+        startedAt: s.now(), pid: other, pgid: other,
+      }));
+    } });
+    expect(notKept(s2)).toEqual(['second-slot-unresolved']);
+    expect(events(s2)).not.toContain('adopted');
+    expect(s2.kills).toEqual([{ pgid: run.pid, signal: 'SIGKILL' }]); // never the unconfirmed one
+    expect(s2.svc.snapshot().blocked).toBe(true);
+    expect(s2.spawned).toHaveLength(0);
+    s2.alive.delete(other);
+    await s2.svc.tick();
+    await s2.flush();
+    expect(s2.svc.snapshot().blocked).toBe(false);
+    expect(s2.spawned).toHaveLength(1); // PR 1 runs again
+    s2.svc.shutdown();
+  });
+
+  it('the live switch is wired to the config key', async () => {
+    const { wireLocalVerifySwitches } = await import('../../../src/localVerify/localVerifyWiring.js');
+    const s = setup({});
+    const asked: string[] = [];
+    wireLocalVerifySwitches(s.svc, { get: <T,>(key: string, fallback: T): T => { asked.push(key); return (key === 'monitoring.localVerify.adoptRunningRun' ? false : fallback) as T; } });
+    expect((s.svc as unknown as { adoptOn(): boolean }).adoptOn()).toBe(false);
+    expect(asked).toContain('monitoring.localVerify.adoptRunningRun');
+  });
+
+  it('a live group whose identity cannot be confirmed is never kept: it blocks, as before', async () => {
+    const { s2, run } = await killServerMidRun({ confirm: false });
+    expect(events(s2)).toContain('orphan-reap-incomplete');
+    expect(events(s2)).not.toContain('adopted');
+    expect(s2.svc.snapshot().blocked).toBe(true);
+    expect(s2.kills).toEqual([]);
+    expect(s2.spawned).toHaveLength(0);
+    s2.alive.delete(run.pid);
+    await s2.svc.tick();
+    expect(s2.svc.snapshot().blocked).toBe(false);
+    s2.svc.shutdown();
+  });
+
+  it('a group that is already gone at boot is not adopted (the run is re-queued as an unclean stop)', async () => {
+    const { s2 } = await killServerMidRun({ alive: false });
+    expect(events(s2)).toContain('orphan-gone');
+    expect(events(s2)).not.toContain('adopted');
+    expect(s2.svc.snapshot().queue[0]).toMatchObject({ pr: 1, interruptions: 1 });
+    s2.svc.shutdown();
   });
 });

@@ -63,7 +63,7 @@ import { FailedFileDiagnosisCoordinator } from './FailedFileDiagnosisCoordinator
 import { FailedFileDiagnosisPeerService } from './FailedFileDiagnosisPeerService.js';
 import type { DiagnosisMode } from './failedFileDiagnosis.js';
 import type { DiagnosisPeerClient, DiagnosisPeerRequest } from './failedFileDiagnosisPeer.js';
-import { MainHealth, MAIN_HEALTH_LIMITS, MAIN_VERIFY_LIMITS, releaseCollapsesInto, type CommitInfo, decideMainEnqueue, decideMainErrorRetry, decideMainHeadEnqueue, decideMainRearmAfterGreen, noteHeadSuperseded, oldestUnverifiedAfterGreen, supersededAtFor, type MainHealthSnapshot } from './mainHealth.js';
+import { MainHealth, MAIN_HEALTH_LIMITS, MAIN_VERIFY_LIMITS, releaseCollapsesInto, hasReleaseSubject, type CommitInfo, decideMainEnqueue, decideMainErrorRetry, decideMainHeadEnqueue, decideMainRearmAfterGreen, noteHeadSuperseded, oldestUnverifiedAfterGreen, supersededAtFor, type MainHealthSnapshot } from './mainHealth.js';
 import { isMergeEligible } from '../../scripts/local-verify-floor.mjs';
 import { IMPORT_RELATED_RERUN, LOCAL_VERIFY_DEADLINES, LOCAL_VERIFY_LIMITS, computePolicyHash, type LocalVerifyDeadlines } from './policy.js';
 import { readPeerDrain, type PeerDrainView } from './peerDrain.js';
@@ -109,6 +109,7 @@ import { MainRedNotice, type LineNotice } from './mainRedNotice.js';
 import { FirstPartGroups } from './firstPartTrial.js';
 import { FirstPartReport, observation, redMainEpisode, type FirstPartEvidence, type ObservationDetail } from './firstPartReport.js';
 import { PLANNED_GAP_DEFERRED_EVENT, type AdmissionDecision, type AdmissionQuery } from './PlannedGapStore.js';
+import { maskedFailureText, maskedLabel } from './failureEvidence.js';
 import { HANDOFF_READ_RETRY, HandoffReadRetryStore, LEFT_FOR_WATCHER, isMergerNotReady, mergerNotReadyReofferDelay, isRetryableHandoffReadFailure, type PendingHandoffReadRetry } from './handoffReadRetry.js';
 
 /** A verify peer's fit for a full verify (resource-aware placement §4). */
@@ -276,6 +277,39 @@ export function decideFlakyEscalation(
   return { escalate: count >= limits.count && !recent, count };
 }
 
+/**
+ * A red PR run's reasons and failed files for the signed peer answer. Every text field is masked
+ * (credentials, key blocks) before it is cut and before it leaves this machine: reasons and the lane
+ * are masked then cut; messages go through maskedFailureText; a file name the masking would change is
+ * dropped whole (as failureEvidence drops such labels), since a changed path names no file. At most
+ * the main-run limits of entries are kept and masked; invalid entries are still scanned and skipped,
+ * so the work on a malformed list is not constant. parsePeerMainRun then shape-checks and bounds the
+ * result exactly as for a `main` run. Pure.
+ */
+export function maskedPeerPrRun(r: { reasons?: unknown; failures?: unknown }): PeerMainRun | undefined {
+  const reasons = (Array.isArray(r.reasons) ? r.reasons : [])
+    .filter((x): x is string => typeof x === 'string' && x.length > 0).slice(0, PEER_PR_RUN_LIMITS.reasons)
+    .map((x) => maskedLabel(x, PEER_PR_RUN_LIMITS.reasonChars));
+  const failures: FailureDetail[] = [];
+  for (const x of Array.isArray(r.failures) ? r.failures : []) {
+    if (failures.length >= PEER_PR_RUN_LIMITS.failures) break;
+    const f = x as Partial<FailureDetail> | null;
+    if (!f || typeof f !== 'object' || typeof f.file !== 'string' || f.file.length === 0 || f.file.length > PEER_PR_RUN_LIMITS.fileChars) continue;
+    if (maskedLabel(f.file, PEER_PR_RUN_LIMITS.fileChars) !== f.file) continue;
+    failures.push({
+      file: f.file,
+      lane: typeof f.lane === 'string' ? maskedLabel(f.lane, 100) : '',
+      failed: typeof f.failed === 'number' && Number.isSafeInteger(f.failed) && f.failed >= 0 ? f.failed : 0,
+      message: typeof f.message === 'string' ? maskedFailureText(f.message, 'head') : '',
+      ...(typeof f.rerunMessage === 'string' ? { rerunMessage: maskedFailureText(f.rerunMessage, 'tail') } : {}),
+    });
+  }
+  return parsePeerMainRun({ reasons, failures });
+}
+
+/** The same bounds as parsePeerMainRun (peer.ts PEER_MAIN_RUN_LIMITS), applied before masking. */
+const PEER_PR_RUN_LIMITS = Object.freeze({ reasons: 50, reasonChars: 500, failures: 30, fileChars: 300 });
+
 /** The bounded `run-detail` audit/signal payload for a finished verify (PR or `main`). */
 /**
  * `finishedAt` (with the head: the identity of one verify, so a replica of the same verify is
@@ -439,6 +473,12 @@ export interface LocalVerifyServiceSeams {
   /** Spawn the run child DETACHED (its own process group); stdio to `logFile`. */
   spawnRun(a: { command: string; args: string[]; env: NodeJS.ProcessEnv; logFile: string }): ChildHandle;
   isGroupAlive(pgid: number): boolean;
+  /**
+   * Is this one process alive? `false` only on a definite "no such process"; a process that
+   * exists but cannot be signalled is alive. Optional: without it, an adopted run whose leader
+   * died is noticed by its other signs only (see checkAdoptedRun()).
+   */
+  isPidAlive?(pid: number): boolean;
   killGroup(pgid: number, signal: 'SIGTERM' | 'SIGKILL'): void;
   /** The live process's argv, or null if it cannot be read. */
   readProcessArgs(pid: number, expectedPgid?: number): Promise<string | null>;
@@ -676,6 +716,14 @@ export const MERGE_LINE = Object.freeze({
   /** An entry whose base was resolved this long ago re-reads the base head before it starts. */
   baseRefreshAfterMs: 5 * 60_000,
 });
+
+/**
+ * A release commit reaches main inside most full runs, sometimes seconds before the pass. GitHub may not yet
+ * serve its trees, or not yet say whether the PR still merges, and the pass was then dropped for a whole new
+ * run (#4853, 20 Dec). Such a refusal is checked again after these waits, from a fresh read of main, while the
+ * hand-off keeps its hold. No wait starts once the hand-off is older than `maxMs`.
+ */
+export const RELEASE_RECHECK = Object.freeze({ waitsMs: Object.freeze([3_000, 7_000, 15_000, 25_000]) as readonly number[], maxMs: 60_000 });
 
 /** What the service hands the watcher for a green PR record. */
 export interface MergeHandoffContext {
@@ -1037,6 +1085,15 @@ export interface InFlightIntent {
   pgid: number | null;
 }
 
+/** The bounded extra time a run's own input allows it, on top of the ordinary run ceiling. */
+function runInputAllowanceMs(input: { preflightMode?: unknown; ruleTestsFirst?: unknown }): number {
+  return (input.preflightMode && input.preflightMode !== 'off' ? PREFLIGHT_LIMITS.totalMs : 0)
+    + (input.ruleTestsFirst && input.ruleTestsFirst !== 'off' ? RULE_TESTS_LIMITS.totalMs : 0);
+}
+
+/** How long past its run ceiling an adopted run is waited on before it is stopped and handled as crashed. */
+const ADOPTED_RUN_GRACE_MS = 5 * 60_000;
+
 /** Why a queued PR is not starting yet (GET /local-verify `mainRedHold`, the POST answer's `hold`). */
 export interface MainRedHoldInfo {
   reason: 'main-red';
@@ -1145,6 +1202,17 @@ interface InFlight {
    * child's exit is handled, so the old and new run never overlap.
    */
   replacement?: QueueEntry;
+  /**
+   * This process did not start the run: it found it alive after a restart and kept it (see
+   * whyNotAdoptable() and adopt()). There is no child handle, so its end is noticed by tick().
+   */
+  adopted?: boolean;
+  /** An adopted run's leader pid was seen running another program: its group is never signalled again. */
+  adoptedIdentityLost?: boolean;
+  /** Why the last signal to an adopted run was withheld (one audit row per reason; shown in the snapshot). */
+  adoptedWithheld?: string;
+  /** When an adopted run was cancelled: past the cancel grace, tick() repeats the stop until the group is gone. */
+  cancelledAt?: number;
 }
 
 /** Peer side: what this machine knows about the attempts coordinators handed it. */
@@ -2105,6 +2173,16 @@ export class LocalVerifyService {
     try { return this.failFastEnabled ? this.failFastEnabled() !== false : true; } catch { return false; } // @silent-fallback-ok: an unreadable switch reads as off (every lane runs, today's behaviour)
   }
 
+  /**
+   * The live switch for keeping a run that survived a server restart
+   * (`monitoring.localVerify.adoptRunningRun`; absent ⇒ on). Read at boot.
+   */
+  setAdoptRunningRunEnabled(fn: (() => boolean) | null): void { this.adoptRunningRunEnabled = fn; }
+  private adoptRunningRunEnabled: (() => boolean) | null = null;
+  private adoptOn(): boolean {
+    try { return this.adoptRunningRunEnabled ? this.adoptRunningRunEnabled() !== false : true; } catch { return false; } // @silent-fallback-ok: an unreadable switch reads as off (the run is stopped and re-run, the behaviour before this feature)
+  }
+
   setPreflightMode(fn: (() => unknown) | null): void { this.preflightModeSetting = fn; }
 
   setRuleTestsFirst(fn: (() => unknown) | null): void { this.ruleTestsFirstSetting = fn; }
@@ -2237,7 +2315,7 @@ export class LocalVerifyService {
     } catch { return null; }
   }
 
-  snapshot(): { queue: Array<QueueEntry & { held?: { reason: 'main-red'; why: 'no-overlap' | 'files-unknown' } }>; inFlight: { pr: number; headSha: string; kind?: 'main'; attemptRef: string; cancelling?: true; replacementQueued?: true } | null; blocked: boolean; verifierHold: { since: string; detail: string; where: VerifierHold['where'] } | null; records: number; flakyFiles: Record<string, { count: number; lastSeen: string; lane: string }>; mergeLine: ReturnType<LocalVerifyService['mergeLine']>; mainRedHold: ReturnType<LocalVerifyService['mainRedHold']>; peers: ReturnType<LocalVerifyService['peersInfo']>; waiting: Array<Waiter & { live: boolean }>; operator?: OperatorQueueView; preflight: { mode: 'off' | 'observe' | 'enforce'; replayStoreReady: boolean; replays: Array<{ pr: number; headSha: string; baseRefName: string; state: PreflightReplay['state']; admissionAttempts: number; executionAttempts: number; blockedReason?: string }> }; likelyFailingFirst: ReturnType<LocalVerifyService['likelyFailingFirstStatus']> } {
+  snapshot(): { queue: Array<QueueEntry & { held?: { reason: 'main-red'; why: 'no-overlap' | 'files-unknown' } }>; inFlight: { pr: number; headSha: string; kind?: 'main'; attemptRef: string; cancelling?: true; replacementQueued?: true; stopWithheld?: string } | null; blocked: boolean; verifierHold: { since: string; detail: string; where: VerifierHold['where'] } | null; records: number; flakyFiles: Record<string, { count: number; lastSeen: string; lane: string }>; mergeLine: ReturnType<LocalVerifyService['mergeLine']>; mainRedHold: ReturnType<LocalVerifyService['mainRedHold']>; peers: ReturnType<LocalVerifyService['peersInfo']>; waiting: Array<Waiter & { live: boolean }>; operator?: OperatorQueueView; preflight: { mode: 'off' | 'observe' | 'enforce'; replayStoreReady: boolean; replays: Array<{ pr: number; headSha: string; baseRefName: string; state: PreflightReplay['state']; admissionAttempts: number; executionAttempts: number; blockedReason?: string }> }; likelyFailingFirst: ReturnType<LocalVerifyService['likelyFailingFirstStatus']> } {
     const h = this.verifierHold;
     const hold = this.holdDecision();
     const heldWhy = new Map<number, 'no-overlap' | 'files-unknown'>(hold.active ? hold.heldPrs.map((x) => [x.pr, x.reason] as const) : []);
@@ -2254,7 +2332,8 @@ export class LocalVerifyService {
           ...(r.blockedReason ? { blockedReason: r.blockedReason } : {}) })) ?? [] },
       inFlight: this.inFlight
         ? { pr: this.inFlight.entry.pr, headSha: this.inFlight.entry.headSha, ...(this.inFlight.entry.kind ? { kind: this.inFlight.entry.kind } : {}),
-          attemptRef: attemptRef(this.inFlight.token), ...(this.inFlight.cancelled ? { cancelling: true as const } : {}), ...(this.inFlight.replacement ? { replacementQueued: true as const } : {}) }
+          attemptRef: attemptRef(this.inFlight.token), ...(this.inFlight.cancelled ? { cancelling: true as const } : {}), ...(this.inFlight.replacement ? { replacementQueued: true as const } : {}),
+          ...(this.inFlight.adoptedWithheld ? { stopWithheld: this.inFlight.adoptedWithheld } : {}) }
         : null,
       blocked: this.blockedBy !== null || this.peerRecoveryBlocked || this.reapingSlots,
       verifierHold: h ? { since: new Date(h.since).toISOString(), detail: h.detail, where: h.where } : null,
@@ -2321,28 +2400,35 @@ export class LocalVerifyService {
     this.mainObs.immediate = true; // the boot-time `main` verify skips the debounce
     // Order matters: the orphan reap runs first, and a still-blocked reap keeps every
     // restored entry waiting (pump refuses while blockedBy is set).
-    if (await this.reapOrphan() !== 'incomplete') {
-      await reconcileTrialScopes(this.cfg.stateDir);
-      finalizeInterruptedTrials(this.cfg.stateDir, this.cfg.machineId);
-    }
-    this.loadPeerState(); // after the reap: an interrupted peer attempt is tombstoned, never resumed
-    await this.sweepLeftovers('boot');
-    await this.rebuildIndex();
-    if (!this.cfg.peerOnly) this.restoreStranded();
-    if (!this.cfg.peerOnly) await this.reconcilePreflightReplays();
-    if (!this.cfg.peerOnly) this.waiting.load();
-    if (!this.cfg.peerOnly) this.loadStackProvisional(); // the durable provisional greens: re-proved by the tick, never indexed
-    if (!this.cfg.peerOnly) {
-      await this.restoreQueue();
-      // Unreserved main work is reconstructed, never restored from the PR queue.
-      const pin = this.mainConfirmationHead();
-      if (pin) {
-        this.stalledConfirmation = pin; // a previous process may have raised the attention item
-        this.enqueueMain(pin, 'rerun', true, undefined, 'restore-confirmation', false);
+    try {
+      if (await this.reapOrphan({ allowAdopt: true }) !== 'incomplete') {
+        await reconcileTrialScopes(this.cfg.stateDir);
+        finalizeInterruptedTrials(this.cfg.stateDir, this.cfg.machineId);
       }
+      this.loadPeerState(); // after the reap: an interrupted peer attempt is tombstoned, never resumed
+      await this.sweepLeftovers('boot');
+      await this.rebuildIndex();
+      if (!this.cfg.peerOnly) this.restoreStranded();
+      if (!this.cfg.peerOnly) await this.reconcilePreflightReplays();
+      if (!this.cfg.peerOnly) this.waiting.load();
+      if (!this.cfg.peerOnly) this.loadStackProvisional(); // the durable provisional greens: re-proved by the tick, never indexed
+      if (!this.cfg.peerOnly) {
+        await this.restoreQueue();
+        // Unreserved main work is reconstructed, never restored from the PR queue.
+        const pin = this.mainConfirmationHead();
+        if (pin) {
+          this.stalledConfirmation = pin; // a previous process may have raised the attention item
+          this.enqueueMain(pin, 'rerun', true, undefined, 'restore-confirmation', false);
+        }
+      }
+      if (!this.cfg.peerOnly) this.reconcileStackIntentsAtBoot();
+      if (!this.cfg.peerOnly) await this.bootOperator();
+    } finally {
+      // The restore normally settles a live run the reap decided to keep (kept, or stopped when
+      // nothing in the saved queue claims it). If the boot did not get that far, the run is
+      // stopped as before this feature: nothing may stay waiting on it.
+      if (this.adoptable) await this.stopUnadopted(this.adoptable, 'boot-did-not-finish');
     }
-    if (!this.cfg.peerOnly) this.reconcileStackIntentsAtBoot();
-    if (!this.cfg.peerOnly) await this.bootOperator();
     this.scheduleReplayAdmission();
   }
 
@@ -2508,6 +2594,14 @@ export class LocalVerifyService {
         // open (no intent) is turned into an ordinary verify by reconcileStackIntentsAtBoot.
         ...(e.stack ? { stack: e.stack } : {}),
       };
+      const live = this.adoptable;
+      if (e.inFlight && live && live.pr === e.pr && live.headSha === e.headSha && live.baseRefName === e.baseRefName) {
+        // Its run is still going: the entry is in flight again, not interrupted and not re-queued.
+        // The run keeps the base it was started against.
+        entry.baseSha = live.baseSha;
+        this.adopt(entry, live);
+        continue;
+      }
       if (e.inFlight) {
         // The server stopped without a clean shutdown while this ran: also an interruption.
         entry.interruptions = (entry.interruptions ?? 0) + 1;
@@ -2536,6 +2630,9 @@ export class LocalVerifyService {
     // A restored entry the restarts have already killed twice alarms NOW, before anything
     // can start it (a `main` observation pumps the queue before the first tick).
     for (const e of this.queue) if (e.kind !== 'main') this.raiseStarvedIfDue(e);
+    // A live run nothing in the saved queue claimed (its PR closed, its head moved, it was already
+    // recorded, or the queue file was lost) is of no use: stop it, as before.
+    if (this.adoptable) await this.stopUnadopted(this.adoptable, 'no-matching-queue-entry');
     const dropped = Object.values(drops).reduce((a, b) => a + b, 0);
     this.audit({ event: 'queue-restored', restored, dropped, drops });
     return { restored, dropped };
@@ -3853,15 +3950,179 @@ export class LocalVerifyService {
     if (pump) this.pump();
   }
 
+  /** A live run of this service found at boot, waiting for the queue restore to match it to its entry. */
+  private adoptable: InFlightIntent | null = null;
+
+  /**
+   * Why a live, identity-confirmed run from before the restart must NOT be kept, or null when
+   * it may be. A run is kept only when all of this holds:
+   *   - the switch is on, and this service is a coordinator (a peer attempt belongs to a
+   *     hand-off whose coordinator has its own timeout and re-dispatch; it is not adopted);
+   *   - it is a PR run (a `main` run has no durable queue entry to match);
+   *   - its input was written for exactly this verifier and policy, and the verifier on disk
+   *     has not changed since (a record from another verifier is ignored by this one);
+   *   - it uses no borrowed helper (that side knows a run only from the server that started it);
+   *   - it started less than one full run ceiling ago (an older process is not a run in progress).
+   * The identity check itself (the process's own arguments carry this run's token) is the
+   * caller's, and is the same check that authorizes killing it. It is made again at every later
+   * signal (signalAdoptedGroup(), stopUnadopted()): a pid can change hands in between.
+   */
+  private whyNotAdoptable(rec: InFlightIntent): string | null {
+    if (!this.adoptOn()) return 'switched-off';
+    if (this.cfg.peerOnly) return 'peer-role';
+    if (!(rec.pr > 0)) return 'not-a-pr-run';
+    if (this.verifierChangedOnDisk()) return 'verifier-changed-on-disk';
+    let input: { verifierVersion?: unknown; policyHash?: unknown; repo?: unknown; pr?: unknown; headSha?: unknown; baseSha?: unknown; baseRefName?: unknown; attempt?: unknown; borrowed?: unknown; preflightMode?: unknown; ruleTestsFirst?: unknown } | null = null;
+    try { input = JSON.parse(fs.readFileSync(path.join(this.runsDir, `${rec.attemptToken}.input.json`), 'utf-8')); } catch { input = null; } // @silent-fallback-ok: an unreadable input means the run cannot be vouched for; it is stopped as before
+    if (!input || typeof input !== 'object') return 'input-unreadable';
+    if (input.verifierVersion !== this.cfg.verifierVersion || input.policyHash !== this.policyHash) return 'verifier-or-policy-differs';
+    if (input.attempt !== undefined && input.attempt !== null) return 'peer-attempt'; // a hand-off from another machine: its coordinator re-dispatches
+    if (input.borrowed) return 'borrowed-helper'; // the helper's side knows a run only from the server that started it
+    if (input.repo !== this.cfg.repo || input.pr !== rec.pr || input.headSha !== rec.headSha
+        || input.baseSha !== rec.baseSha || input.baseRefName !== rec.baseRefName) return 'input-does-not-match-marker';
+    const age = this.now() - rec.startedAt;
+    if (!(age >= 0) || this.now() >= restartHoldUntil(rec.startedAt, this.now(), Number.MAX_SAFE_INTEGER, runInputAllowanceMs(input))) return 'past-run-ceiling';
+    return null;
+  }
+
+  /** Stop a live run found at boot that could not be matched to a queue entry (the pre-adoption behaviour). */
+  private async stopUnadopted(rec: InFlightIntent, reason: string): Promise<void> {
+    this.adoptable = null;
+    this.audit({ event: 'orphan-not-adopted', pr: rec.pr, headSha: rec.headSha, pgid: rec.pgid, reason });
+    // The reap confirmed whose process this is, but the queue restore since then can take minutes:
+    // asked again here. Not confirmed means not signalled, and the record stays (as in reapSlot()).
+    const args = rec.pid !== null ? await this.seams.readProcessArgs(rec.pid).catch(() => null) : null; // @silent-fallback-ok: unreadable means not confirmed, so nothing is signalled and the record stays, still blocked
+    if (rec.pgid !== null && args?.includes(`--attempt-token ${rec.attemptToken}`)) this.seams.killGroup(rec.pgid, 'SIGKILL');
+    if (rec.pgid === null || !this.seams.isGroupAlive(rec.pgid)) {
+      this.audit({ event: 'orphan-reaped', pr: rec.pr, headSha: rec.headSha, pgid: rec.pgid });
+      this.clearInFlight();
+      this.blockedBy = null;
+      return;
+    }
+    // The kill did not take yet: keep the record and stay blocked; tick() re-checks.
+    this.audit({ event: 'orphan-reap-incomplete', pr: rec.pr, headSha: rec.headSha, pgid: rec.pgid });
+    this.blockedBy = rec;
+  }
+
+  /**
+   * An adopted run has no child handle, so its end is noticed here, from tick(). It has ended when
+   *   - its result file holds a result object (the child's last act; anything still alive in the
+   *     group is a leftover, swept by the exit handling as after any run), or
+   *   - its process group is gone, or
+   *   - its leader is definitely gone (no such process), or its pid now belongs to another
+   *     program: the leader died without a result, a crashed run. An unreadable `ps` decides nothing.
+   * And it is not waited on for ever: past the run ceiling plus a grace period the group is
+   * stopped and the run handled as crashed.
+   * A cancelled run is settled when its group is gone, also past that ceiling: after the cancel
+   * grace each tick stops it again, so one unanswered identity read never leaves it standing.
+   * One case holds the slot without a limit: a leader that is alive and can never be identified.
+   * It may be the run, so it is not signalled and nothing is started beside it; the snapshot
+   * names the reason (`stopWithheld`) and the waiting entries raise their usual alarm.
+   */
+  private async checkAdoptedRun(): Promise<void> {
+    const f = this.inFlight;
+    if (!f?.adopted || f.settled) return;
+    const current = () => this.inFlight === f && !f.settled;
+    const groupAlive = this.seams.isGroupAlive(f.pgid);
+    let why: string | null = null;
+    if (!groupAlive) why = 'group-gone';
+    // No exit event comes for a cancelled run either. It was sent SIGTERM and, after the grace, SIGKILL.
+    else if (f.cancelled) {
+      if (!f.adoptedIdentityLost) {
+        if (this.now() < (f.cancelledAt ?? 0) + LOCAL_VERIFY_LIMITS.cancelGraceMs) return;
+        // Stopped again here. Its group is seen gone at a later tick.
+        if (await this.signalAdoptedGroup(f, 'SIGKILL', current) !== 'not-ours' || !current()) return;
+      }
+      why = 'leader-pid-reused';
+    }
+    else if (this.now() >= restartHoldUntil(f.startedAt, this.now(), Number.MAX_SAFE_INTEGER, f.preflightAllowanceMs) + ADOPTED_RUN_GRACE_MS) why = 'past-run-ceiling';
+    else if (this.isResultObject(this.readResult(f.resultPath))) why = 'result-written';
+    // The leader is definitely gone (no such process) and left no result: a crashed run whose
+    // stragglers keep the group alive. A run this process started ends on the leader's exit too.
+    else if (this.seams.isPidAlive && !this.seams.isPidAlive(f.pgid)) why = 'leader-gone';
+    else {
+      const args = await this.seams.readProcessArgs(f.pgid).catch(() => null);
+      if (this.inFlight !== f || f.settled || f.cancelled) return; // settled or cancelled while ps ran
+      // Only a readable answer that names another program decides anything (the pid was reused,
+      // so the leader is gone). No answer is also what a `ps` that timed out on a loaded machine
+      // gives, and a live run must never be ended on that: it waits for one of the other signs.
+      if (typeof args === 'string' && !args.includes(`--attempt-token ${f.token}`)) { why = 'leader-pid-reused'; f.adoptedIdentityLost = true; }
+    }
+    if (why === null) return;
+    // What is left of the group is stopped before the run is settled, so nothing new starts beside
+    // it. While its leader is alive but cannot be identified, neither happens: the next tick asks again.
+    if (await this.signalAdoptedGroup(f, 'SIGKILL', current) === 'unreadable' || !current()) return;
+    this.audit({ event: 'adopted-run-ended', pr: f.entry.pr, headSha: f.entry.headSha, why, ranMs: this.now() - f.startedAt });
+    this.onExit(f, { status: null, signal: null });
+  }
+
+  /**
+   * The only way an adopted run's group is signalled. This process has no child handle for it, so
+   * the leader's pid (and with it the group id) may have passed to another program since the boot.
+   * The arguments are read at the moment of the signal: another program there means no signal, now
+   * or later. An absent leader is the ordinary crashed run, whose own stragglers still hold the
+   * group (a pid is not reused while its group lives), so they are swept. An unreadable answer for
+   * a leader that is alive proves nothing, and nothing is signalled on it.
+   */
+  private async signalAdoptedGroup(f: InFlight, signal: 'SIGTERM' | 'SIGKILL', stillWanted: () => boolean = () => true): Promise<'done' | 'not-ours' | 'unreadable'> {
+    if (f.adoptedIdentityLost) return 'not-ours';
+    if (!this.seams.isGroupAlive(f.pgid)) return 'done';
+    const args = await this.seams.readProcessArgs(f.pgid).catch(() => null);
+    if (f.adoptedIdentityLost) return 'not-ours';
+    if (!stillWanted()) return 'done';
+    const own = typeof args === 'string' && args.includes(`--attempt-token ${f.token}`);
+    const leaderGone = args === null && this.seams.isPidAlive?.(f.pgid) === false;
+    if (!own && !leaderGone) {
+      const reason = typeof args === 'string' ? 'leader-pid-reused' : 'identity-unreadable';
+      if (f.adoptedWithheld !== reason) this.audit({ event: 'adopted-signal-withheld', pr: f.entry.pr, headSha: f.entry.headSha, pgid: f.pgid, signal, reason });
+      f.adoptedWithheld = reason;
+      if (reason === 'identity-unreadable') return 'unreadable';
+      f.adoptedIdentityLost = true;
+      return 'not-ours';
+    }
+    f.adoptedWithheld = undefined;
+    try { this.seams.killGroup(f.pgid, signal); } catch { /* @silent-fallback-ok: group may already be gone */ }
+    return 'done';
+  }
+
+  private isResultObject(result: unknown): boolean {
+    return !!result && typeof result === 'object' && typeof (result as { kind?: unknown }).kind === 'string';
+  }
+
+  /** Make a run found alive at boot the in-flight run of this process. */
+  private adopt(entry: QueueEntry, rec: InFlightIntent): void {
+    const token = rec.attemptToken;
+    let allowance = 0;
+    try { allowance = runInputAllowanceMs(JSON.parse(fs.readFileSync(path.join(this.runsDir, `${token}.input.json`), 'utf-8')) as { preflightMode?: unknown; ruleTestsFirst?: unknown }); } catch { /* @silent-fallback-ok: no allowance; whyNotAdoptable already read this file */ }
+    this.inFlight = {
+      entry, token, pgid: rec.pgid!, cancelled: false, startedAt: rec.startedAt, adopted: true,
+      inputPath: path.join(this.runsDir, `${token}.input.json`),
+      resultPath: path.join(this.runsDir, `${token}.result.json`),
+      preflightAllowanceMs: allowance,
+    };
+    this.adoptable = null;
+    this.blockedBy = null;
+    this.audit({ event: 'adopted', pr: entry.pr, headSha: entry.headSha, baseSha: entry.baseSha, pgid: rec.pgid, attempt: entry.attempts, ranMs: this.now() - rec.startedAt });
+  }
+
   /** The two-phase in-flight protocol's boot half. */
-  async reapOrphan(): Promise<'none' | 'cleared-pidless' | 'gone' | 'reaped' | 'incomplete'> {
+  async reapOrphan(opts: { allowAdopt?: boolean } = {}): Promise<'none' | 'cleared-pidless' | 'gone' | 'reaped' | 'incomplete' | 'adoptable'> {
     if (this.reapingSlots || this.flights().length) return 'incomplete';
     this.reapingSlots = true;
     try {
-      const primary = await this.reapSlot(0);
+      const primary = await this.reapSlot(0, opts);
       const blocked = this.blockedBy;
+      // Adoption is for the first slot only (#3141 was built before the second slot existed, and
+      // `adoptable` holds one record): the second slot keeps main's behaviour and is always reaped.
       const second = await this.reapSlot(1);
-      this.blockedBy = blocked ?? this.blockedBy;
+      const secondBlocked = this.blockedBy;
+      this.blockedBy = blocked ?? secondBlocked;
+      // Keeping the first slot's run clears the block, and nothing re-checks a slot while a run is
+      // going. So with a second slot still unresolved the run is stopped, as before adoption.
+      if (this.adoptable && (second === 'incomplete' || this.peerRecoveryBlocked)) {
+        await this.stopUnadopted(this.adoptable, 'second-slot-unresolved');
+        this.blockedBy = this.blockedBy ?? secondBlocked;
+      }
       if (this.peerRecoveryBlocked || primary === 'incomplete' || second === 'incomplete') return 'incomplete';
       return primary === 'none' ? second : primary;
     } finally { this.reapingSlots = false; }
@@ -3914,7 +4175,7 @@ export class LocalVerifyService {
     return args === command || args === 'nice -n 10 ' + command || args === '/usr/bin/nice -n 10 ' + command;
   }
 
-  private async reapSlot(slotId: 0 | 1): Promise<'none' | 'cleared-pidless' | 'gone' | 'reaped' | 'incomplete'> {
+  private async reapSlot(slotId: 0 | 1, opts: { allowAdopt?: boolean } = {}): Promise<'none' | 'cleared-pidless' | 'gone' | 'reaped' | 'incomplete' | 'adoptable'> {
     const rec = this.readInFlight(slotId);
     if (!rec) { this.blockedBy = null; return 'none'; }
     if (rec.pid === null || rec.pgid === null) {
@@ -3963,6 +4224,19 @@ export class LocalVerifyService {
     }
     const args = await this.seams.readProcessArgs(rec.pid).catch(() => null);
     if (args && args.includes(`--attempt-token ${rec.attemptToken}`)) {
+      // Only the boot may keep a run: the queue restore that follows it is what matches the run to
+      // its entry (or stops it). A later reap from tick() has no such step, so it always stops.
+      const why = opts.allowAdopt ? this.whyNotAdoptable(rec) : 'not-at-boot';
+      if (why === null) {
+        // The run is this service's own (same token), alive, and built for this verifier:
+        // killing it only to run the same thing again throws away up to a whole run. Keep it.
+        // Nothing may start until the queue restore has matched it to its entry (or failed to).
+        this.audit({ event: 'orphan-adoptable', pr: rec.pr, headSha: rec.headSha, pgid: rec.pgid, ranMs: this.now() - rec.startedAt });
+        this.adoptable = rec;
+        this.blockedBy = rec;
+        return 'adoptable';
+      }
+      if (opts.allowAdopt) this.audit({ event: 'orphan-not-adopted', pr: rec.pr, headSha: rec.headSha, pgid: rec.pgid, reason: why });
       this.seams.killGroup(rec.pgid, 'SIGKILL');
       if (!this.seams.isGroupAlive(rec.pgid)) {
         this.audit({ event: 'orphan-reaped', pr: rec.pr, headSha: rec.headSha, pgid: rec.pgid });
@@ -5820,7 +6094,9 @@ export class LocalVerifyService {
     const mainRun = record.kind === 'main' && r && r.kind === 'record'
       ? record.outcome === 'failure' ? parsePeerMainRun({ reasons: (r as { reasons?: unknown }).reasons, failures: (r as { failures?: unknown }).failures })
         : record.outcome === 'success' && f.entry.peerFileCounts ? parsePeerMainRun({ fileCounts: (r as { fileCounts?: unknown }).fileCounts }) : undefined
-      : undefined;
+      // A red PR run hands over the same reasons and each failed file's first error, masked: before,
+      // they stayed in this machine's audit log only, and the coordinator's record named no error.
+      : record.outcome === 'failure' && r && r.kind === 'record' ? maskedPeerPrRun(r as { reasons?: unknown; failures?: unknown }) : undefined;
     cur.state = 'done';
     cur.record = record;
     if (mainRun) cur.run = mainRun;
@@ -7254,6 +7530,10 @@ export class LocalVerifyService {
             this.audit({ event: 'stacked-start-discarded', pr: entry.pr, headSha: entry.headSha, reason: 'pin-without-stack' });
             this.stackFallback(entry.pr, entry.headSha, 'pin-without-stack');
           } else {
+            // A red PR answer from a newer peer carries why (masked, bounded); an older peer sends none and nothing is written.
+            if (res.run && res.record.outcome === 'failure') {
+              this.audit({ event: 'run-detail', source: 'peer-import', peer: peer.machineId, attemptId: m.attemptId, ...runDetail(res.record, { reasons: res.run.reasons, failures: res.run.failures }) });
+            }
             // SEC-113 D2.1: a peer record is imported, but its flaky list is not taken into flaky history.
             // The signed-import proof is written inside complete(), right after the journal line and
             // before any listener or merge handoff reads the record.
@@ -7382,6 +7662,9 @@ export class LocalVerifyService {
       await reconcileTrialScopes(this.cfg.stateDir);
       finalizeInterruptedTrials(this.cfg.stateDir, this.cfg.machineId);
     }
+    // Only when there is an adopted run: with none, this must add no await before the heartbeat
+    // and the peer poll below (a hanging poll must not be delayed by an idle check).
+    if (this.inFlight?.adopted) await this.checkAdoptedRun();
     if (this.verifierHold) this.recheckVerifierHold();
     this.checkStarved();
     if (!this.cfg.peerOnly) this.checkTrustHolding();
@@ -8926,7 +9209,7 @@ export class LocalVerifyService {
     if (lostAtStart) return lostAtStart;
     const healthBefore = this.health.snapshot();
     const wasUnhealthy = healthBefore.state !== 'healthy' || healthBefore.redHead !== null;
-    const freshBase = await this.seams.baseHead('main').catch(() => null); // @silent-fallback-ok: an unreadable authoritative base refuses this hand-off and keeps the green for one read retry.
+    let freshBase = await this.seams.baseHead('main').catch(() => null); // @silent-fallback-ok: an unreadable authoritative base refuses this hand-off and keeps the green for one read retry.
     // Sampled after the read, before any answer: lost ownership wins over an unreadable,
     // unchanged or moved first read (a stale owner never asks for a repair).
     const lostAfterFirst = lost();
@@ -8935,7 +9218,24 @@ export class LocalVerifyService {
     if (freshBase !== record.baseSha) {
       // Overlap never uses the idle path's release-preview exception.
       if (wasUnhealthy || exactOnly) return null;
-      const release = await this.matchesReleasePreview(record, freshBase);
+      const refusal = { mayPass: false };
+      const note = (mayPass: boolean): void => { refusal.mayPass = mayPass; };
+      let release = await this.matchesReleasePreview(record, freshBase, note);
+      for (const waitMs of RELEASE_RECHECK.waitsMs) {
+        if (release || !refusal.mayPass || lost() || this.now() - hold.since >= RELEASE_RECHECK.maxMs) break;
+        this.audit({ event: 'merge-handoff-release-recheck', pr: record.pr, headSha: record.headSha, testedBase: record.baseSha, release: freshBase, waitMs });
+        await new Promise<void>((resolve) => {
+          (this.seams.setTimer ?? ((fn: () => void, ms: number) => { setTimeout(fn, ms).unref?.(); }))(resolve, waitMs);
+        });
+        if (lost()) break;
+        freshBase = await this.seams.baseHead('main').catch(() => null); // @silent-fallback-ok: as the first read above (the green is kept for one read retry).
+        const lostAfterRead = lost();
+        if (lostAfterRead) return lostAfterRead;
+        // Main already moved past the tested base, so a read that shows it again is stale: keep the green, as an unreadable one.
+        if (!freshBase || !isValidSha(freshBase) || freshBase === record.baseSha) return { unreadableMain: 'first-read' };
+        refusal.mayPass = false;
+        release = await this.matchesReleasePreview(record, freshBase, note);
+      }
       const lostAfterProof = lost();
       if (lostAfterProof) return lostAfterProof;
       if (!release) {
@@ -8958,21 +9258,34 @@ export class LocalVerifyService {
       leaseEpoch: lease.epoch, leaseHolder: lease.holder } };
   }
 
-  private async matchesReleasePreview(record: LocalVerifyRecord, base: string): Promise<boolean> {
+  /**
+   * Whether live main is the tested base plus certified releases only, and this PR lands there as tested.
+   * Every refusal before the proof writes one `merge-handoff-release-refused` line with its stage. `onRefused`
+   * is told whether the same question may soon get another answer (a read that failed or was not ready).
+   */
+  private async matchesReleasePreview(record: LocalVerifyRecord, base: string, onRefused?: (mayPass: boolean) => void): Promise<boolean> {
+    const refuse = (stage: 'precondition' | 'chain' | 'preview', reason: string, mayPass: boolean, at?: string): false => {
+      this.audit({ event: 'merge-handoff-release-refused', pr: record.pr, headSha: record.headSha, testedBase: record.baseSha, main: base,
+        stage, reason, mayPass, ...(at ? { at } : {}) });
+      onRefused?.(mayPass);
+      return false;
+    };
     if (!this.seams.commitInfo || !this.seams.prospectiveMergeTree || (!this.seams.releasePreviewDelta && !this.seams.releaseProof)
       || record.borrowed || !isValidSha(record.mergeTree) || record.verifierVersion !== this.cfg.verifierVersion
-      || record.policyHash !== this.policyHash || record.nodeVersion !== this.cfg.nodeVersion || !hasCompleteGreenGatingLanes(record)) return false;
+      || record.policyHash !== this.policyHash || record.nodeVersion !== this.cfg.nodeVersion || !hasCompleteGreenGatingLanes(record)) return refuse('precondition', 'seams-or-record', false);
     // Live main back to the tested base: only certified releases on the way (Chief 884b32ec, any number).
     // One release is the proof as before; several are proven only locally, path by path (releaseChain.ts).
     const walk = await walkReleaseChain({ testedBase: record.baseSha, mainSha: base, commit: (sha) => this.chainCommit(sha) });
-    if (!walk.ok) return false;
+    if (!walk.ok) return refuse('chain', walk.reason, walk.reason === 'unreadable' || walk.reason === 'uncertified-release', walk.at);
     const single = walk.releases.length === 1;
     const info = { releaseDelta: walk.releases[walk.releases.length - 1].delta };
     // A fresh read of the PR: open, to main, at exactly the tested head, cleanly mergeable. These are
     // read from GitHub's live answer, never inferred from its cached merge preview.
     const preview = await this.seams.prospectiveMergeTree(record.pr);
-    if (!preview || preview.state !== 'OPEN' || preview.mergeable !== 'MERGEABLE' || preview.baseRefName !== 'main'
-      || preview.headSha !== record.headSha || preview.parents.length !== 2 || preview.parents[1] !== record.headSha) return false;
+    // null also covers GitHub still working out whether the PR merges, which it does again when main moves.
+    if (!preview) return refuse('preview', 'unreadable-or-undecided', true);
+    if (preview.state !== 'OPEN' || preview.mergeable !== 'MERGEABLE' || preview.baseRefName !== 'main'
+      || preview.headSha !== record.headSha || preview.parents.length !== 2 || preview.parents[1] !== record.headSha) return refuse('preview', 'pr-not-as-tested', false);
     const audit = { pr: record.pr, headSha: record.headSha, testedBase: record.baseSha, release: base, certified: info.releaseDelta,
       testedTree: record.mergeTree, previewFirstParent: preview.parents[0],
       ...(single ? {} : { releases: walk.releases.map((x) => ({ sha: x.sha, delta: x.delta })) }) };
@@ -8980,7 +9293,7 @@ export class LocalVerifyService {
     // evidence refuses. A readable remote delta decides; an unreadable one (the tested tree exists only in
     // the runner's clone) is computed locally, and the local prediction must then equal GitHub's tree exactly.
     const authoritativeTree = preview.parents[0] === base ? preview.tree : null;
-    if (authoritativeTree !== null && !isValidSha(authoritativeTree)) return false;
+    if (authoritativeTree !== null && !isValidSha(authoritativeTree)) return refuse('preview', 'malformed-tree', false);
     // The remote digest describes one release only; a chain is decided by the local proof below.
     if (single && authoritativeTree !== null && this.seams.releasePreviewDelta) {
       const remote = await this.seams.releasePreviewDelta(record.mergeTree, authoritativeTree);
@@ -8991,7 +9304,7 @@ export class LocalVerifyService {
     }
     // GitHub's preview is stale (it does not rebuild for a release commit) or unreadable: prove the same
     // thing locally, from the exact commits (Operations release-proof-20261218.md).
-    if (!this.seams.releaseProof) return false;
+    if (!this.seams.releaseProof) return refuse('precondition', 'no-local-proof', false);
     const r = await this.seams.releaseProof({ testedBase: record.baseSha, mainSha: base, headSha: record.headSha,
       ...(single ? {} : { releases: walk.releases.map((x) => ({ sha: x.sha, parent: x.parent })) }) })
       .catch((e): ReleaseProofResult => ({ ok: false, reason: 'merge-failed', detail: String(e).slice(0, 160), ms: 0 })); // @silent-fallback-ok: a thrown calculation gives no proof (the ordinary stale-base path)
@@ -9005,6 +9318,7 @@ export class LocalVerifyService {
       // be open, to main, at exactly the tested head and cleanly mergeable; if its preview has meanwhile
       // become authoritative (first parent live main), its tree must be the local prediction.
       const again = await this.seams.prospectiveMergeTree(record.pr).catch(() => null); // @silent-fallback-ok: an unreadable re-read gives no credit
+      if (!again) onRefused?.(true);
       if (!again || again.state !== 'OPEN' || again.mergeable !== 'MERGEABLE' || again.baseRefName !== 'main'
         || again.headSha !== record.headSha || again.parents.length !== 2 || again.parents[1] !== record.headSha) reason = 'pr-changed-during-proof';
       else if (again.parents[0] === base && again.tree !== r.prospectiveTree) reason = 'local-prediction-differs-from-live-preview';
@@ -9022,7 +9336,7 @@ export class LocalVerifyService {
     if (!info || !Array.isArray(info.parents)) return null;
     const parent = info.parents.length === 1 ? info.parents[0] : null;
     const certified = parent && info.releaseDelta && releaseCollapsesInto(info, new Set([parent])) === parent;
-    return { parents: info.parents, ...(certified ? { certifiedRelease: { delta: info.releaseDelta as string } } : {}) };
+    return { parents: info.parents, releaseSubject: hasReleaseSubject(String(info.subject ?? '')), ...(certified ? { certifiedRelease: { delta: info.releaseDelta as string } } : {}) };
   }
 
   private async prepareStackedMergeCandidate(record: LocalVerifyRecord, hold: { pr: number; headSha: string; since: number }): Promise<StackedMergeCandidate | null> {
@@ -10640,8 +10954,7 @@ export class LocalVerifyService {
       this.mainRunOnCurrentHead = cur !== null && (entry.headSha === cur || this.releaseAlias.get(cur) === entry.headSha) ? entry.headSha : null;
     }
     const mine: InFlight = { entry, token, ...(entry.smallPeerTrial ? { trialHandle: handle, trialExpiresAt: performance.now() + 10_000 } : {}), pgid: handle.pid, inputPath, resultPath, cancelled: false, startedAt: intent.startedAt,
-      preflightAllowanceMs: (input.preflightMode && input.preflightMode !== 'off' ? PREFLIGHT_LIMITS.totalMs : 0)
-        + (input.ruleTestsFirst && input.ruleTestsFirst !== 'off' ? RULE_TESTS_LIMITS.totalMs : 0),
+      preflightAllowanceMs: runInputAllowanceMs(input),
       runInput: input };
     if (entry.peerSlotId === 1) this.secondFlight = mine;
     else this.inFlight = mine;
@@ -10942,12 +11255,16 @@ export class LocalVerifyService {
   private cancelInFlight(reason: string, opts: { armKillTimer?: boolean } = {}, f = this.inFlight): void {
     if (!f || f.cancelled) return;
     f.cancelled = true;
+    f.cancelledAt = this.now();
     if (f.entry.kind === 'main') this.invalidateRetriedMainPair();
     if (f.trialHandle) { f.trialHandle.cancelTrial?.(reason); return; }
     this.publishSuitePriority(!this.stopped && this.flights().some(x => !x.cancelled && !x.suiteSlotAcquired));
     this.audit({ event: 'cancel', pr: f.entry.pr, headSha: f.entry.headSha, reason });
     if (f.exitObserved) return;
-    try { this.seams.killGroup(f.pgid, 'SIGTERM'); } catch { /* @silent-fallback-ok: group may already be gone */ }
+    // At a shutdown the signal may not get out before the process exits: the in-flight marker stays, and
+    // the next boot finds the run, checks whose it is and stops it (its entry is queued, not in flight).
+    if (f.adopted) void this.signalAdoptedGroup(f, 'SIGTERM', () => !f.settled).catch((e) => this.audit({ event: 'adopted-signal-failed', pr: f.entry.pr, detail: String(e) }));
+    else try { this.seams.killGroup(f.pgid, 'SIGTERM'); } catch { /* @silent-fallback-ok: group may already be gone */ }
     if (opts.armKillTimer === false) return;
     const setTimer = this.seams.setTimer ?? ((fn: () => void, ms: number) => { const t = setTimeout(fn, ms); t.unref?.(); });
     setTimer(() => {
@@ -10955,6 +11272,7 @@ export class LocalVerifyService {
         void this.escalateSlot(f).catch(e => this.audit({ event: 'peer-cancel-failed', detail: String(e) }));
         return;
       }
+      if (f.adopted) { void this.signalAdoptedGroup(f, 'SIGKILL', () => !f.settled && this.flights().includes(f)).catch((e) => this.audit({ event: 'adopted-signal-failed', pr: f.entry.pr, detail: String(e) })); return; }
       if (!f.settled && this.flights().includes(f) && this.seams.isGroupAlive(f.pgid)) {
         try { this.seams.killGroup(f.pgid, 'SIGKILL'); } catch { /* @silent-fallback-ok: best-effort */ }
       }
@@ -11006,7 +11324,8 @@ export class LocalVerifyService {
     // The verify is over for the borrowed-helper side whatever follows: its attempt token no longer opens the loopback proxy.
     this.borrowedCall('verify-end', (b) => b.onVerifyEnd({ token: f.token, recorded: false, outcome: null, cancelled: f.cancelled }), undefined);
     // Sweep leftovers of the group right away (step processes the child left behind).
-    if (f.entry.peerSlotId === undefined && this.seams.isGroupAlive(f.pgid)) {
+    if (f.adopted) void this.signalAdoptedGroup(f, 'SIGKILL').catch((e) => this.audit({ event: 'adopted-signal-failed', pr: f.entry.pr, detail: String(e) }));
+    else if (f.entry.peerSlotId === undefined && this.seams.isGroupAlive(f.pgid)) {
       try { this.seams.killGroup(f.pgid, 'SIGKILL'); } catch { /* @silent-fallback-ok: best-effort */ }
     }
     // A PR run that may be handed to the merge line keeps a short restart hold across the gap
@@ -11021,6 +11340,19 @@ export class LocalVerifyService {
     // (also when the settling marker could not be written: nothing would announce the end later)
     if (!settling || this.mergeHoldFile === null) { try { this.runEnded?.(); } catch { /* @silent-fallback-ok: the updater's own re-check still runs within 5 minutes */ } }
     let result = this.readResult(f.resultPath);
+    if (f.adopted && result && 'kind' in result && result.kind === 'record') {
+      // This process did not write the run's input, so the record is held to the entry it was
+      // adopted for and to this server's verifier and policy before it can be journaled.
+      const r = result.record;
+      const matches = r && r.repo === this.cfg.repo && r.pr === f.entry.pr && r.headSha === f.entry.headSha
+        && r.baseSha === f.entry.baseSha && r.baseRefName === f.entry.baseRefName
+        && r.verifierVersion === this.cfg.verifierVersion && r.policyHash === this.policyHash;
+      if (!matches) {
+        this.audit({ event: 'adopted-record-mismatch', pr: f.entry.pr, headSha: f.entry.headSha, baseSha: f.entry.baseSha,
+          record: r ? { repo: r.repo, pr: r.pr, headSha: r.headSha, baseSha: r.baseSha, baseRefName: r.baseRefName, verifierVersion: r.verifierVersion, policyHash: r.policyHash, outcome: r.outcome } : null });
+        result = { kind: 'crash', detail: 'the adopted run wrote a record for a different PR, head, base, verifier or policy' };
+      }
+    }
     if (f.entry.smallPeerTrial && f.entry.peerAttempt) {
       const id = f.entry.peerAttempt.id;
       let receipt: TrialReceipt | null = null;

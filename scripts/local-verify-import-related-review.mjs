@@ -112,6 +112,8 @@ export function reviewImportRelatedReruns(rows, opts = {}) {
   for (const r of rows) {
     if (r.event === 'flaky-on-main-bounded') { handRead.bounded.push({ ts: text(r.ts), files: r.files ?? null, keptFiles: r.keptFiles ?? null, bytes: r.bytes ?? null, droppedTests: r.droppedTests ?? null }); continue; }
     if (r.event !== 'run-detail' || r.kind === 'main' || typeof r.pr !== 'number') continue;
+    // The coordinator's short copy of a peer's red run carries no counts: the peer's own line is the one to read.
+    if (r.source === 'peer-import') continue;
     const lineKey = `${r.pr}|${text(r.headSha)}|${text(r.finishedAt)}`;
     const first = !seenPrLines.has(lineKey);
     seenPrLines.add(lineKey);
