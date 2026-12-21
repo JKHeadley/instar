@@ -1,0 +1,56 @@
+{
+  "version": 2,
+  "slug": "group-job-mode-instructions",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T08:56:04.084Z",
+  "artifactPath": "upgrades/side-effects/group-job-mode-instructions.md",
+  "artifactSha256": "b8798b1fbf2e39b6da28f1a3ff062fe6e199abdfa37d7655204f232a63e6b17a",
+  "specPath": "docs/specs/job-mode-instructions.md",
+  "coveredFiles": [
+    "src/commands/jobMigrate.ts",
+    "src/core/FileClassifier.ts",
+    "src/core/SessionManager.ts",
+    "src/core/WriteDomainRegistry.ts",
+    "src/core/frameworkSessionLaunch.ts",
+    "src/core/types.ts",
+    "src/data/awareness/job-mode-instructions.md",
+    "src/data/feature-ladders.json",
+    "src/scaffold/templates.ts",
+    "src/scheduler/JobScheduler.ts",
+    "src/scheduler/jobModeCheckStore.ts",
+    "src/scheduler/jobModeInstructions.ts",
+    "src/scheduler/jobModeLaunch.ts",
+    "src/scheduler/jobModePositiveControl.ts",
+    "src/server/routes.ts",
+    "src/testing/selfActionRegistry.ts",
+    "tests/e2e/job-mode-instructions-lifecycle.test.ts",
+    "tests/helpers/tmuxDirectArgvFakes.ts",
+    "tests/integration/job-mode-routes.test.ts",
+    "tests/unit/job-mode-instructions.test.ts",
+    "tests/unit/scheduler/job-mode-scheduler.test.ts",
+    "tests/unit/session-manager-job-mode-launch.test.ts",
+    "tests/unit/write-domain-registry.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Adds an opt-in launch path for scheduled jobs with its own check state and route. It touches the scheduler, the session launcher and one route. No job uses it by default and one switch turns it off.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "2d2966a27c18ce3e119038d7e6c44b1bbac2feb21d6e27b63acb1ab8c812e443",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-21T08:56:05.297Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/self-action-convergence.test.ts",
+      "howCaught": "The job-mode-positive-control controller exercises controlRerunDue under sustained errors. The persisted result bounds retries to one three-probe attempt per six hours for the same version and account, including after restart. The convergence test checks the minimum interval between attempts."
+    }
+  }
+}

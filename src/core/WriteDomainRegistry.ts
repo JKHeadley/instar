@@ -720,6 +720,15 @@ export function buildWriteDomainRegistry(opts: { machineId: string | null }): Wr
   // supervision ledger. Only the serving scheduler answers (a read-only standby
   // gets 409), so the lease holder is its single writer.
   reg.add({ kind: 'route', method: 'POST', pathPrefix: '/jobs/:slug/supervision-hold/release', domain: 'cluster-shared' });
+  // Reset only this host's verification generation. Job definitions and overrides are unchanged.
+  reg.add({
+    kind: 'route', method: 'DELETE', pathPrefix: '/jobs/:slug/job-mode-check',
+    domain: 'machine-local',
+    story: {
+      logical: 'ephemeral-rebuildable', onSharedGitSyncedPath: true, fileLevel: 'git-sync-excluded',
+      note: 'The next launch checks this machine’s binary and login again. FileClassifier excludes .instar/state/job-mode-checks/.',
+    },
+  });
   // Portable export consent and bundle replay accounting belong to the source
   // machine, which may be a standby. Their state is excluded from git-sync.
   const portableSourceStory: ConvergenceStory = {

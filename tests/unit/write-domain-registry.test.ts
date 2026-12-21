@@ -7,6 +7,10 @@
  * Spec: docs/specs/standby-write-reconciliation.md §3.1/§3.5/§8.
  */
 import { describe, it, expect } from 'vitest';
+import os from 'node:os';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { FileClassifier } from '../../src/core/FileClassifier.js';
+import { JobModeCheckStore } from '../../src/scheduler/jobModeCheckStore.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -73,6 +77,36 @@ describe('I9 — no machine-local without a convergence story (both axes)', () =
     expect(entry?.kind).toBe('kv');
     expect((entry as { absentWindowStory?: unknown }).absentWindowStory).toBeUndefined();
     expect(reg.refusedClassifications[0].reason).toContain('absent-window');
+  });
+});
+
+describe('job-mode verification resets', () => {
+  it('keeps the reset local while job overrides stay shared', () => {
+    const reg = buildWriteDomainRegistry({ machineId: 'm_self' });
+    expect(reg.entryForRoute('DELETE', '/jobs/:slug/job-mode-check')).toMatchObject({
+      domain: 'machine-local',
+      story: { logical: 'ephemeral-rebuildable', onSharedGitSyncedPath: true, fileLevel: 'git-sync-excluded' },
+    });
+    expect(reg.entryForRoute('POST', '/jobs/:slug/override')?.domain).toBe('cluster-shared');
+  });
+
+  it('excludes the real check file and positive control without excluding adjacent paths', async () => {
+    const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'job-mode-domain-'));
+    try {
+      const classifier = new FileClassifier({ projectDir });
+      const stateDir = path.join(projectDir, '.instar');
+      await new JobModeCheckStore(stateDir).clear('daily');
+      const dir = path.join(stateDir, 'state', 'job-mode-checks');
+      expect(fs.existsSync(path.join(dir, 'daily.json'))).toBe(true);
+      for (const name of ['daily.json', '_positive-control-home.json']) {
+        expect(classifier.classify(path.join(dir, name)).strategy).toBe('exclude');
+      }
+      for (const name of ['.instar/state/job-mode-checks-other/daily.json', '.instar/jobs/daily.md']) {
+        expect(classifier.classify(name).strategy).not.toBe('exclude');
+      }
+    } finally {
+      SafeFsExecutor.safeRmSync(projectDir, { recursive: true, force: true, operation: 'tests/unit/write-domain-registry.test.ts' });
+    }
   });
 });
 
