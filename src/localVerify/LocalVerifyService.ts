@@ -465,6 +465,9 @@ export interface LocalVerifyServiceSeams {
   prospectiveMergeTree?(pr: number): Promise<{ state: string; baseRefName: string; baseSha: string; headSha: string; mergeable: string; commitSha: string; parents: string[]; tree: string } | null>;
   /** `gh pr view <pr> --json author,isCrossRepository,headRefName,headRefOid,baseRefName,baseRefOid`; null on read failure. */
   prView(pr: number): Promise<PrView | null>;
+  /** Uses the ordinary state check with a longer command deadline. */
+  completionOpen?(pr: number): Promise<boolean | null>;
+  isPrOpen(pr: number, purpose: 'completion'): Promise<boolean | null>;
   /** true/false, or null when it cannot be read (the entry is then kept out of the index but not deleted). */
   isPrOpen(pr: number): Promise<boolean | null>;
   /**
@@ -7025,7 +7028,50 @@ export class LocalVerifyService {
     return !why;
   }
 
-  private async onePeerRead<T>(m: RemoteMarker, phase: string, read: () => Promise<T>, until: number): Promise<T | null> {
+  // Release only the tick. The original poll retains exclusive ownership of
+  // the marker through the ordinary signature and import checks.
+  private readonly releasePoll = new WeakMap<RemoteMarker, () => void>();
+
+  // A poll deadline invalidates the answer. Only command settlement frees its PR.
+  private readonly completionCommands = new Map<number, Promise<boolean | null>>();
+
+  private async onePeerRead(m: RemoteMarker, peer: PeerTarget, phase: 'completion-open', fallback: () => Promise<boolean | null>, tickUntil: number): Promise<boolean | null> {
+    const entry = this.queue.find(e => e.remote === m);
+    if (!entry || this.completionCommands.has(m.dispatched.pr)) return null;
+    const lease = this.leaseState();
+    const revision = this.peerPrRevision.get(m);
+    const mainRevision = this.retriedMainHeadRevision;
+    const main = this.mainObs.head;
+    const { attemptId, slotId, dispatched: d } = m;
+    const until = this.now() + 45_000;
+    const release = this.releasePoll.get(m);
+    const timer = release && setTimeout(release, Math.max(0, tickUntil - this.now()));
+    timer?.unref?.();
+    try {
+      const pr = d.pr;
+      const command = Promise.resolve().then(() => this.seams.completionOpen
+        ? this.seams.completionOpen(pr) : fallback()).finally(() => {
+          if (this.completionCommands.get(pr) === command) this.completionCommands.delete(pr);
+        });
+      this.completionCommands.set(pr, command);
+      const open = await this.peerEvidence(command, until - this.now(),
+        () => this.audit({ event: 'peer-base-timeout', phase, attemptId, pr: d.pr }));
+      const live = this.leaseState();
+      if (this.now() >= until || this.stopped || this.restoring || !live.holds
+          || live.epoch !== lease.epoch || live.holder !== lease.holder
+          || !markerCurrent(m, live, this.peerWorksThroughRestartOn() && carrierScale(m) === 1)
+          || m.attemptId !== attemptId || m.slotId !== slotId || m.machineId !== peer.machineId
+          || (m.endpointDigest !== undefined ? !this.samePeer(m, peer)
+            : !this.configuredPeers().some(p => p.machineId === peer.machineId && p.url === peer.url))
+          || !this.queue.includes(entry) || entry.remote !== m || entry.stack || entry.kind
+          || revision !== this.peerPrRevision.get(m) || mainRevision !== this.retriedMainHeadRevision || main !== this.mainObs.head
+          || entry.pr !== d.pr || entry.headSha !== d.headSha || entry.baseSha !== d.baseSha || entry.baseRefName !== d.baseRefName
+          || d.policyHash !== this.policyHash || d.verifierVersion !== this.cfg.verifierVersion) return null;
+      return open;
+    } finally { clearTimeout(timer); }
+  }
+
+  private async boundedPeerRead<T>(m: RemoteMarker, phase: string, read: () => Promise<T>, until: number): Promise<T | null> {
     const active = this.peerReads.get(m) ?? new Set<string>();
     if (active.has(phase) || this.now() >= until) return null;
     this.peerReads.set(m, active);
@@ -7097,7 +7143,7 @@ export class LocalVerifyService {
           await this.inspectPeerBase(entry, m, peer, retiring.observedMainSha, false, current, until, retiring);
           return;
         }
-        const [main, open] = await Promise.all([head().catch(() => null), this.onePeerRead(m, 'open', () => this.seams.isPrOpen(entry.pr), until)]);
+        const [main, open] = await Promise.all([head().catch(() => null), this.boundedPeerRead(m, 'open', () => this.seams.isPrOpen(entry.pr), until)]);
         if (!current()) return;
         if (this.ordinaryPeerRead.has(m)) { this.pendingPeerCheck.add(m); return; }
         if (open === null || (open && !m.staleRetiring && (!main || !isValidSha(main)))) {
@@ -7139,7 +7185,7 @@ export class LocalVerifyService {
       || this.preflightReplays?.get(replayKey({ repo: this.cfg.repo, ...entry, policyHash: this.policyHash }))
       || entry.preflightBypassRetry || entry.ruleTestsBypassRetry
       || retireExclusion(entry, { trial: false, newMain: '' }) !== null);
-    const read = <T>(phase: string, fn: () => Promise<T>) => this.onePeerRead(m, phase, fn, until);
+    const read = <T>(phase: string, fn: () => Promise<T>) => this.boundedPeerRead(m, phase, fn, until);
     const cancelAttempt = () => m.slotId === undefined ? client.cancel(peer, id) : client.cancel(peer, id, m.slotId);
     const result = () => read('result', async () => {
       const reply = await (m.slotId === undefined ? client.result(peer, id) : client.result(peer, id, m.slotId));
@@ -7365,7 +7411,7 @@ export class LocalVerifyService {
           if (!waiting && res?.state === 'done' && !entry.kind && !entry.stack && !m.trialReceiptExpected
               && !m.dispatched.stackPin && entry.baseRefName === 'main') {
             const before = this.peerPrRevision.get(m);
-            const open = await this.onePeerRead(m, 'completion-open', () => this.seams.isPrOpen(entry.pr), this.now() + 6000).catch(() => null);
+            const open = await this.onePeerRead(m, peer, 'completion-open', () => this.seams.isPrOpen(entry.pr), this.now() + 6000).catch(() => null);
             if (open !== true || entry.remote !== m || !this.queue.includes(entry) || before !== this.peerPrRevision.get(m)
                 || (m.endpointDigest !== undefined && !this.samePeer(m, peer))) {
               this.remotePolledAt.delete(m.attemptId);
@@ -7572,7 +7618,17 @@ export class LocalVerifyService {
       };
       const ordinary = reserved.filter(entry => !entry.remote?.trialReceiptExpected);
       const trials = reserved.filter(entry => entry.remote?.trialReceiptExpected);
-      const outcomes = await Promise.allSettled(ordinary.map(pollOne));
+      const outcomes = await Promise.allSettled(ordinary.map(async entry => {
+        const m = entry.remote;
+        if (!m || this.releasePoll.has(m)) return;
+        let release!: () => void;
+        const yielded = new Promise<void>(resolve => { release = resolve; });
+        this.releasePoll.set(m, release);
+        const finished = pollOne(entry).catch(err => {
+          this.audit({ event: 'peer-poll-error', detail: String(err).slice(0, 140) });
+        }).finally(() => { this.releasePoll.delete(m); });
+        await Promise.race([finished, yielded]);
+      }));
       for (const outcome of outcomes) {
         if (outcome.status === 'rejected') this.audit({ event: 'peer-poll-error', detail: String(outcome.reason).slice(0, 140) });
       }

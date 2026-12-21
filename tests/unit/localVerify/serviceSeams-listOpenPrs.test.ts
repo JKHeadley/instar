@@ -1,11 +1,38 @@
 /** The default open-PR list must only ever claim a COMPLETE list, or callers misread absence as closed. */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { buildDefaultServiceSeams } from '../../../src/localVerify/serviceSeams.js';
+import { ChildProcess } from 'node:child_process';
+import { buildDefaultServiceSeams, completionOutput } from '../../../src/localVerify/serviceSeams.js';
 import { StackDependencies } from '../../../src/localVerify/stackDependency.js';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
+
+describe('completion command lifetime', () => {
+  it.each(['exit-first', 'deadline-first'])('requires confirmed exit on %s with no output callback', async order => {
+    vi.useFakeTimers();
+    try {
+      const child = new ChildProcess();
+      let late!: (value: { stdout: string }) => void;
+      const output = new Promise<{ stdout: string }>(resolve => { late = resolve; });
+      const settled = vi.fn();
+      const pending = completionOutput(child, output).then(settled);
+      if (order === 'exit-first') child.emit('exit', 0, null);
+      await vi.advanceTimersByTimeAsync(44_999);
+      expect(settled).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      if (order === 'deadline-first') {
+        expect(settled).not.toHaveBeenCalled();
+        child.emit('exit', null, 'SIGKILL');
+      }
+      await pending;
+      expect(settled).toHaveBeenCalledWith(null);
+      late({ stdout: 'old answer' });
+      await Promise.resolve();
+      expect(settled).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
+  });
+});
 
 describe('listOpenPrs default seam', () => {
   let bin: string;
@@ -81,6 +108,10 @@ describe('listOpenPrs default seam', () => {
     ] as const) {
       const seams = seamsWithGh(`echo '${JSON.stringify(body)}'`);
       expect(await seams.isPrOpen(3)).toBe(expected);
+      expect(await seams.completionOpen!(3)).toBe(expected);
+      // A lifecycle fixture or adapter can replace the open check after wiring.
+      seams.isPrOpen = async (pr: number, purpose?: 'completion') => pr === 3 && purpose === 'completion';
+      expect(await seams.completionOpen!(3)).toBe(true);
     }
   });
 
