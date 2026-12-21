@@ -17,26 +17,36 @@ function inVerifierGroup(childCode: string, deadlineMs = 5000): Promise<{ status
   });
 }
 
+/**
+ * Why a run was not confirmed quiet, named in the assertion message so a failure says which read
+ * failed (the M5 lost two full runs in this file, in different cases; the descendant case gave no reason).
+ */
+function reasonOf(result: { groupReadDeadlineKilled?: unknown; groupReadUnknown?: unknown }): string {
+  const why = result.groupReadDeadlineKilled ? 'group read timed out'
+    : result.groupReadUnknown ? 'group unreadable' : 'check for a surviving group member';
+  return `${why}; result ${JSON.stringify(result)}`;
+}
+
 describe('real preflight process-group cleanup', () => {
   it('confirms a normal targeted process leaves no worker behind', async () => {
     const r = await inVerifierGroup('process.stdout.write("ok")');
     expect(r.status).toBe(0);
     const result = JSON.parse(r.output.split('RESULT:')[1]);
-    const detail = result.groupReadDeadlineKilled ? 'group read timed out'
-      : result.groupReadUnknown ? 'group unreadable' : 'check for a surviving group member';
-    expect(result, detail).toMatchObject({ status: 0, quiescent: true });
+    expect(result, reasonOf(result)).toMatchObject({ status: 0, quiescent: true });
   }, 20_000);
 
   it('kills a detached-stdio descendant before confirming quiescence', async () => {
     const childCode = 'const {spawn}=require("node:child_process");spawn(process.execPath,["-e","setInterval(()=>{},1000)"],{stdio:"ignore"}).unref();';
     const r = await inVerifierGroup(childCode);
     expect(r.status).toBe(0);
-    expect(JSON.parse(r.output.split('RESULT:')[1])).toMatchObject({ status: 0, quiescent: true });
+    const result = JSON.parse(r.output.split('RESULT:')[1]);
+    expect(result, reasonOf(result)).toMatchObject({ status: 0, quiescent: true });
   }, 20_000);
 
   it('waits for a timed-out process that ignores TERM to be killed before reporting quiescence', async () => {
     const r = await inVerifierGroup('process.on("SIGTERM",()=>{});setInterval(()=>{},1000)', 500);
     expect(r.status).toBe(0);
-    expect(JSON.parse(r.output.split('RESULT:')[1])).toMatchObject({ deadlineKilled: true, quiescent: true });
+    const result = JSON.parse(r.output.split('RESULT:')[1]);
+    expect(result, reasonOf(result)).toMatchObject({ deadlineKilled: true, quiescent: true });
   }, 25_000);
 });
