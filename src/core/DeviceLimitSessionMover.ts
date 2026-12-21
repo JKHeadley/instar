@@ -99,7 +99,7 @@ export class DeviceLimitSessionMover {
       if (r.swapped) {
         this.attempts.delete(session);
         this.counters.moved++;
-        this.logger.log(`[DeviceLimit] ${session}: moved off benched ${accountId} → ${r.toAccountId ?? 'another account'} (conversation resumed)`);
+        this.logger.log(`[DeviceLimit] ${session}: moved off benched ${accountId} → ${r.toAccountId ?? 'another account'}`);
       } else {
         this.counters.refused++;
         this.logger.warn(`[DeviceLimit] ${session}: move off benched ${accountId} refused (${r.reason ?? 'unknown'})`);

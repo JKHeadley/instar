@@ -431,7 +431,7 @@ export class TopicResumeMap {
         // or that is mid-framework-switch (TOPIC-PROFILE-SPEC §8: this is
         // the writer that would otherwise re-poison the map within a minute
         // of a switch).
-        if (!this.gateAllows(topicId)) continue;
+        if (framework === CODEX_FRAMEWORK || !this.gateAllows(topicId)) continue;
 
         // Authoritative only: Claude Code reported its own session ID via hooks
         // and its transcript exists. No guess when it is missing — the existing
@@ -510,7 +510,7 @@ export class TopicResumeMap {
     for (const [topicId, info] of topicSessions) {
       if (signal.aborted) break;
       considered++;
-      if (!panes.has(info.sessionName) || !info.claudeSessionId || !this.gateAllows(topicId)) continue;
+      if (info.framework === CODEX_FRAMEWORK || !panes.has(info.sessionName) || !info.claudeSessionId || !this.gateAllows(topicId)) continue;
       if (await exists(info.claudeSessionId, info.framework)) confirmed.set(topicId, info);
     }
     if (confirmed.size === 0) return considered;

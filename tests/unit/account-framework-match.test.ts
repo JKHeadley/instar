@@ -66,7 +66,8 @@ describe('QuotaAwareScheduler operator repair (repairTargetAccountId)', () => {
       sessionName: 'echo-instar-windows-app', exhaustedAccountId: 'justin-gmail', nowMs: now,
       framework: 'codex-cli', repairTargetAccountId: 'codex-sagemindai',
     });
-    expect(r).toEqual({ swapped: true, toAccountId: 'codex-sagemindai', reason: 'swapped-and-resumed' });
+    // This refresh does not report the Codex thread, so the move is not called resumed.
+    expect(r).toEqual({ swapped: true, toAccountId: 'codex-sagemindai', reason: 'swapped-resume-unverified' });
     expect(refreshed).toHaveLength(1);
     expect(refreshed[0].accountId).toBe('codex-sagemindai');
     expect(refreshed[0].configHome).toBe('/home/echo/.codex-followme-codex-sagemindai');
