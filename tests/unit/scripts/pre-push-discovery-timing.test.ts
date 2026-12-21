@@ -68,7 +68,16 @@ describe('pre-push-smoke discovery line (fake git and npx)', () => {
   afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
   function fakeGit(lines: string[]) {
-    fs.writeFileSync(path.join(root, 'git'), `#!/bin/sh\nprintf '%s\\n' ${lines.map(l => `'${l}'`).join(' ')}\n`, { mode: 0o755 });
+    fs.writeFileSync(path.join(root, 'git'), `#!/bin/sh
+case "$1" in
+  branch) echo fixture ;;
+  rev-parse) echo origin/main ;;
+  diff)
+    [ "$*" = 'diff --no-renames --name-only -z origin/main...HEAD' ] || exit 1
+    printf '%s\\000' ${lines.map(l => `'${l}'`).join(' ')} ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o755 });
   }
   function fakeNpx(body: string) {
     fs.writeFileSync(path.join(root, 'npx'), `#!/bin/sh\n${body}\n`, { mode: 0o755 });

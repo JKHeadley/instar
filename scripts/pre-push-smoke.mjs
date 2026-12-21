@@ -6,6 +6,11 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import {
   changedFilesSince,
+  LOCAL_VERIFY_SMOKE_SOURCE,
+  directSmokeCheckoutClean,
+  directSmokeReportMatches,
+  supportsDirectSmoke,
+  trackedDirectSmokeTests,
   classifySmokeInputs,
   classifyVitestListRun,
   createDiscoveryReporter,
@@ -79,7 +84,7 @@ function listSmokeTests(selection, { filesOnly = false } = {}) {
 
     try {
       const text = fs.readFileSync(reportFile, 'utf-8');
-      const selected = filesOnly ? summarizeVitestFilesOnlyJson(text, { includeFiles: true }) : summarizeVitestListJson(text);
+      const selected = filesOnly ? summarizeVitestFilesOnlyJson(text, { includeFiles: true }) : summarizeVitestListJson(text, { includeCounts: true });
       return { result, selected };
     } catch (err) {
       return { result, selectionError: err };
@@ -117,7 +122,19 @@ function exitOnUnusableListing(listed, counts = {}) {
   }
 }
 
-function runAffectedSmoke(selection) {
+function checkedReport(file, expected, status) {
+  try {
+    const text = fs.readFileSync(file, 'utf8');
+    if (!directSmokeReportMatches(text, expected)) return null;
+    const failed = failedTestFilesFromVitestJson(text, { cwd: process.cwd() });
+    if (status === 0 && (failed.length || JSON.parse(text).success === false)) return null;
+    return failed;
+  } catch {
+    return null;
+  }
+}
+
+function runAffectedSmoke(selection, expected) {
   const reportDir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-pre-push-smoke-'));
   const reportFile = path.join(reportDir, 'vitest-results.json');
   try {
@@ -134,9 +151,14 @@ function runAffectedSmoke(selection) {
       stdio: 'inherit',
     });
 
+    const checked = expected && checkedReport(reportFile, expected, result.status);
+    if (expected && (!checked || result.signal || result.error)) {
+      console.error('Direct smoke results did not contain the expected files and case counts.');
+      return 1;
+    }
     if ((result.status ?? 1) === 0) return 0;
 
-    const failedFiles = readFailedFiles(reportFile);
+    const failedFiles = checked ?? readFailedFiles(reportFile);
     if (failedFiles.length === 0) {
       console.warn('pre-push smoke: no failed test files were found for focused retry; preserving original failure.');
       return result.status ?? 1;
@@ -147,9 +169,21 @@ function runAffectedSmoke(selection) {
     for (const file of failedFiles) console.log(`   - ${file}`);
     console.log('');
 
-    const retry = run('npx', ['vitest', 'run', '--config', 'vitest.push.config.ts', ...failedFiles], {
+    const retryReport = path.join(reportDir, 'vitest-retry-results.json');
+    const retryFiles = expected ? failedFiles.map(file => path.resolve(file)) : failedFiles;
+    const retry = run('npx', ['vitest', 'run', '--config', 'vitest.push.config.ts', ...retryFiles,
+      ...(expected ? ['--reporter=default', '--reporter=json', `--outputFile.json=${retryReport}`] : [])], {
       stdio: 'inherit',
     });
+    if (expected) {
+      const retryPlan = new Map(retryFiles.map(file => [
+        file, { cases: expected.get(file).cases, mustExecute: true },
+      ]));
+      if (retry.signal || retry.error || !checkedReport(retryReport, retryPlan, retry.status)) {
+        console.error('Direct smoke retry did not contain the expected files and case counts.');
+        return 1;
+      }
+    }
     return retry.status ?? 1;
   } finally {
     fs.rmSync(reportDir, { recursive: true, force: true });
@@ -185,9 +219,37 @@ if (breadth.skip) {
 
 const { directTests, deferredE2e, sharedInput, hasSourceChange } = classifySmokeInputs(changed);
 let files;
-const direct = Boolean(sharedInput) || !hasSourceChange;
+const eligible = supportsDirectSmoke(changed);
+let selector;
+if (eligible && directSmokeCheckoutClean()) {
+  discovery.setMode('direct');
+  const tracked = trackedDirectSmokeTests();
+  if (tracked) {
+    const selectorModule = await import('./lib/pre-push-direct.mjs').catch(() => {
+      console.warn('Direct selector unavailable. Using related discovery.');
+      return null;
+    });
+    if (selectorModule) {
+      const inventory = listSmokeTests([], { filesOnly: true });
+      exitOnUnusableListing(inventory, { changed: changed.length });
+      if (!inventory.selected.files.length || inventory.selected.files.some(file =>
+        !file.startsWith(process.cwd() + path.sep))) {
+        discovery.report('discovery-failed', { changed: changed.length });
+        console.error('Invalid Local Verify smoke inventory.');
+        process.exit(1);
+      }
+      files = selectorModule.selectDirectSmokeFiles(changed, inventory.selected.files, process.cwd(), tracked);
+      if (files) selector = selectorModule;
+    }
+  }
+}
+// Without a usable plan, even a mixed verifier change needs related discovery.
+const touchesVerifier = changed.some(file => file.startsWith(LOCAL_VERIFY_SMOKE_SOURCE));
+const direct = Boolean(selector) || (!touchesVerifier && (Boolean(sharedInput) || !hasSourceChange));
 discovery.setMode(direct ? 'direct' : 'related');
-if (direct) {
+if (selector) {
+  console.log(`Direct Local Verify smoke includes ${files.length} candidates. Full shared verification still applies.`);
+} else if (direct) {
   if (sharedInput) console.log(`Local smoke: shared input ${sharedInput}; related coverage deferred to CI.`);
   if (deferredE2e.length > 0) console.log(`Local smoke: ${deferredE2e.length} directly changed E2E files deferred to the CI E2E job.`);
   files = directTests.filter(file => fs.existsSync(file)).map(file => path.resolve(file));
@@ -234,6 +296,25 @@ const listed = listSmokeTests(files);
 exitOnUnusableListing(listed, { changed: changed.length, files: files.length });
 
 const selected = listed.selected;
+let expected;
+if (selector) {
+  const counts = selected.casesByFile;
+  if (files.length !== selected.testFileCount || files.some(file => !Object.hasOwn(counts, file))) {
+    discovery.report('discovery-failed', { changed: changed.length, files: files.length });
+    console.error('Direct smoke collection differs from the selected files.');
+    process.exit(1);
+  }
+  const bounded = selector.boundDirectSmokeCases(changed, counts, process.cwd(), limits.maxTestCases);
+  if (bounded) {
+    const required = new Set(selector.mandatoryDirectSmokeFiles(changed).map(file => path.resolve(file)));
+    files = bounded.files;
+    expected = new Map(files.map(file => [file, { cases: counts[file], mustExecute: required.has(file) }]));
+    selected.testFileCount = files.length;
+    selected.testCaseCount = bounded.cases;
+  }
+  // If required files alone exceed the limit, retain the unbounded counts
+  // for the existing broad-skip decision below.
+}
 const discoveryCounts = { changed: changed.length, files: selected.testFileCount, cases: selected.testCaseCount };
 console.log(`🧪 Local smoke ${direct ? 'direct' : 'related'} selection: ${selected.testFileCount} test files / ${selected.testCaseCount} test cases.`);
 
@@ -254,4 +335,4 @@ if (selection.action === 'no-tests') {
 }
 
 discovery.report('selected', discoveryCounts);
-process.exit(runAffectedSmoke(files));
+process.exit(runAffectedSmoke(files, expected));

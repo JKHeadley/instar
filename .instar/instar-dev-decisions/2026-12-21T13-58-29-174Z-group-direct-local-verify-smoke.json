@@ -1,0 +1,112 @@
+{
+  "ts": "2026-12-21T13:58:29.174Z",
+  "slug": "group-direct-local-verify-smoke",
+  "headCommit": "0d02d230d7cccdb82774fc4f7bfb8072e7f8c373",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 251,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/lib/pre-push-direct.mjs",
+      "scripts/lib/pre-push-scope.mjs",
+      "scripts/pre-push-smoke.mjs",
+      "src/data/feature-ladders.json"
+    ],
+    "addedLines": 235,
+    "deletedLines": 16
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "026b697a960d597423d6eac388382239d8dcf8da9196302fd03c36a003f3483b",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The local pre-push hook changes which tests run and how it validates their results. Full verification remains mandatory.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-21T13-58-02-393Z-group-direct-local-verify-smoke-15bffd63.json",
+      "hash": "a167150748c6f0bb39a383ad6157460a42cd4f65",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-direct-local-verify-smoke.md",
+      "hash": "368efe954689476a65fe2c631358b24d570912b2",
+      "stagedHash": "368efe954689476a65fe2c631358b24d570912b2"
+    },
+    "spec": {
+      "path": "docs/specs/direct-local-verify-smoke.md",
+      "hash": "4cdf65633dad76ec92a51160ee0ba3b486b6defa",
+      "stagedHash": "4cdf65633dad76ec92a51160ee0ba3b486b6defa",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/direct-local-verify-smoke-convergence.md",
+        "stagedHash": "3c9d986ddfb29940f26654592a12aa7751768e01"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 92
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 99
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 244
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/lib/pre-push-direct.mjs",
+        "added": 90,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "e68a53425556eb552a64af14b37f57d069ef609e"
+      },
+      {
+        "path": "scripts/lib/pre-push-scope.mjs",
+        "added": 56,
+        "deleted": 9,
+        "baseBlob": "f597e73b8d4e15ae6d5608250ace7262e2b63af2",
+        "stagedBlob": "9bcfa037bfe5378a9a2024e937c321245052fa77"
+      },
+      {
+        "path": "scripts/pre-push-smoke.mjs",
+        "added": 88,
+        "deleted": 7,
+        "baseBlob": "6473b8b1287ec1e21a2e00653912d5641c799235",
+        "stagedBlob": "d1dc9f7df8b8bfe3b326be9fd7e5fe3ba862ad0b"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "128437a84ec3f3e3523b50e554b8b669bb465310",
+        "stagedBlob": "66a5ed1ed487806777b4fa2cf88d5c832ea22e27"
+      }
+    ]
+  }
+}
