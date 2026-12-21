@@ -458,6 +458,7 @@ describe('suite waiter tickets — fair aging between merge-gate and ordinary su
     let verifierRefused = false;
     const sem = makeSem(paths, {
       now: clock.now,
+      pollIntervalMs: 20_000, // fewer polls across the 20 simulated minutes
       sleep: async (ms: number) => {
         t += Math.max(1, ms);
         // The coordinator keeps a live claim for its queued work the whole time.
@@ -1744,7 +1745,8 @@ describe('§2.9 resolution order (env → tuning file → code-default) for EVER
     const paths = mkPaths();
     fs.mkdirSync(paths.baseDir, { recursive: true });
     fs.writeFileSync(paths.tuning, JSON.stringify({ v: 1, enforcing: true, acquireMs: 3_000_000 }));
-    const { sem, now } = clockSem(paths);
+    // Fewer polls across the 50 simulated minutes; each one is real file work. Below the 60 s ticket lease.
+    const { sem, now } = clockSem(paths, { pollIntervalMs: 30_000 });
     const first = await sem.acquire({ lane: 'suite', runClass: 'background' });
     expect(first.kind).toBe('acquired');
     const started = now();

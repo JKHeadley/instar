@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-four-tests-time-and-lane",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-20T21:56:48.818Z",
+  "artifactPath": "upgrades/side-effects/group-four-tests-time-and-lane.md",
+  "artifactSha256": "bf7274bfe89b9813e3dbf6411454ee60b420c8cb3aad8f023d60bd7126c0267f",
+  "coveredFiles": [
+    "docs/signed-npm-candidates.md",
+    "tests/fixtures/signed-candidate-publish-step.sh",
+    "tests/release/signed-candidate-release.test.mjs",
+    "tests/unit/host-test-runner-semaphore.test.ts",
+    "tests/unit/package-completeness.test.ts",
+    "tests/unit/signed-candidate-release.test.ts",
+    "tests/unit/standards-registry-asset.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Four Tier 1 members, each in its own record: test files, one test fixture and one document line; no source file changes; a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/release-test-runs-in-unit-lane.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-four-tests-time-and-lane.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6eef4aa6e1c5488227ec56caff0181685358d1e7a20229945f48330aa04f7418",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-20T21:56:49.308Z"
+  }
+}
