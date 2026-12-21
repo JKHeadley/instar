@@ -1445,6 +1445,8 @@ export interface ReviewerConfig {
   /** antigravity-cli review door (§4.1): the model ladder; absent ⇒ ANTIGRAVITY_REVIEWER_MODELS. */
   antigravity?: { reviewerModels?: string[] };
   subscriptionPool?: { routineCodexPlacement?: RoutineCodexPlacementConfig };
+  /** The operator's host spawn-cap slot wait (`intelligence.spawnCap.acquireMs`), carried for standalone runs. */
+  intelligence?: { spawnCap?: { acquireMs?: number } };
   developmentAgent?: boolean;
   specConverge?: {
     reviewers?: {
@@ -1626,9 +1628,12 @@ const codexReviewer: SupportedReviewerFramework = {
     // Build (or accept an injected) provider. The factory wraps it in the
     // account-global circuit breaker, so a rate-limited review degrades the
     // same way every other instar LLM call does.
+    // The review waits for a host model slot up to its own resolved budget unless the
+    // operator set the slot wait (see reviewSlotWaitMs): the 5 s background window refused
+    // reviews on a busy machine before the reviewer started (CMT-5202).
     const provider =
       args.providerOverride ??
-      buildIntelligenceProvider({ framework: 'codex-cli' });
+      buildIntelligenceProvider({ framework: 'codex-cli', spawnCapFallbackAcquireMs: reviewSlotWaitMs(args) });
 
     if (!provider) {
       // Binary vanished between detect and review (or detection said
@@ -1715,7 +1720,7 @@ const geminiReviewer: SupportedReviewerFramework = {
     // same way every other instar LLM call does.
     const provider =
       args.providerOverride ??
-      buildIntelligenceProvider({ framework: 'gemini-cli' });
+      buildIntelligenceProvider({ framework: 'gemini-cli', spawnCapFallbackAcquireMs: reviewSlotWaitMs(args) });
 
     if (!provider) {
       // Binary vanished between detect and review (or detection said
@@ -1834,7 +1839,7 @@ const claudeReviewer: SupportedReviewerFramework = {
         args.providerOverride ??
         (args.claudeProviderFactory
           ? args.claudeProviderFactory()
-          : buildIntelligenceProvider({ framework: 'claude-code' }));
+          : buildIntelligenceProvider({ framework: 'claude-code', spawnCapFallbackAcquireMs: reviewSlotWaitMs(args) }));
     } catch (err) {
       const reason = err instanceof ClaudeForbiddenError ? 'claude-forbidden' : classifyReviewFailure(err);
       return {
@@ -2908,9 +2913,14 @@ export function classifyReviewFailure(err: unknown): string {
   const name = err instanceof Error ? err.constructor.name : '';
   if (name === 'GrokQuotaError' || name === 'QuotaError') return 'weekly-pool-exhausted';
   if (name === 'GrokRateLimitError' || name === 'RateLimitError') return 'rate-limited';
+  // The host-wide spawn cap had no free slot within its acquire window: the reviewer
+  // never ran. Its message says "acquire-timeout", which the word match below read as a
+  // review timeout, so a busy machine looked like a reviewer that ignored --timeout-ms.
+  if ((err as { capacityUnavailable?: unknown } | null)?.capacityUnavailable === true) return 'capacity-unavailable';
 
   const msg = err instanceof Error ? err.message : String(err);
   const lower = msg.toLowerCase();
+  if (/spawn capacity unavailable/.test(lower)) return 'capacity-unavailable';
   // review-helper-stale-module: the account refused the MODEL itself (the
   // ChatGPT-account "not supported" 400, which the Codex adapter raises as an
   // AuthError "Codex subscription auth rejected model: ..."). Its own class, so
@@ -3450,6 +3460,18 @@ export function resolveReviewerTimeoutMs(
   if (raw === undefined || !Number.isFinite(raw)) return REVIEW_TIMEOUT_MS;
   // Clamp 30–900s per family (a below-floor value clamps up; above-ceiling down).
   return Math.min(REVIEWER_TIMEOUT_MAX_MS, Math.max(REVIEWER_TIMEOUT_MIN_MS, raw));
+}
+
+/**
+ * How long a review waits for a host spawn-cap slot when INSTAR_SPAWN_ACQUIRE_MS is not set
+ * (the wrapper checks that, and the server's boot-injected config, itself): the operator's
+ * configured `intelligence.spawnCap.acquireMs` when the review config carries it (a standalone
+ * script run, where the server never injected it), else the review's own budget. The slot wait
+ * and the review are separate windows, so a review can take up to its slot wait plus its budget.
+ */
+export function reviewSlotWaitMs(args: { timeoutMs: number; reviewerConfig?: ReviewerConfig }): number {
+  const configured = args.reviewerConfig?.intelligence?.spawnCap?.acquireMs;
+  return typeof configured === 'number' && Number.isFinite(configured) && configured >= 0 ? configured : args.timeoutMs;
 }
 
 /**

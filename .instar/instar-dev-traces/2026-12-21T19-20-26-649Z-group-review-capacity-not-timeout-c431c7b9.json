@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-review-capacity-not-timeout",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T19:20:26.649Z",
+  "artifactPath": "upgrades/side-effects/group-review-capacity-not-timeout.md",
+  "artifactSha256": "fa3c5468759f10b2893d6428bed1a2f7ce70071401a599772cf172ea96ba2bd3",
+  "coveredFiles": [
+    "skills/spec-converge/scripts/cross-model-review.mjs",
+    "src/core/SpawnCapIntelligenceProvider.ts",
+    "src/core/crossModelReviewer.ts",
+    "src/core/hostSpawnSemaphore.ts",
+    "src/core/intelligenceProviderFactory.ts",
+    "tests/unit/cross-model-review-capacity-classification.test.ts",
+    "tests/unit/cross-model-review-slot-wait.test.ts",
+    "tests/unit/host-semaphore-core.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "About sixty lines across four source files and the review script: a review waits for a model slot up to its own budget or the operator setting, and a refused slot is classed capacity-unavailable; no gate changes; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/review-capacity-not-timeout.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-review-capacity-not-timeout.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c00395696a9a003c012aed1edd1507c6123c53b3503cd52abf41faab5e41da13",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-21T19:20:27.058Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new repeat: the existing bounded slot poll loop gets a longer deadline, bounded by the review's own time limit"
+  }
+}

@@ -641,6 +641,20 @@ export function configuredSpawnAcquireMs(): number {
   return resolveSpawnAcquireMs(_configuredAcquireMs);
 }
 
+/**
+ * True when the operator set the acquire window (INSTAR_SPAWN_ACQUIRE_MS, or
+ * intelligence.spawnCap.acquireMs injected at boot) to a value the resolver uses.
+ * A caller-supplied fallback window applies only when this is false.
+ */
+export function isSpawnAcquireExplicit(env: NodeJS.ProcessEnv = process.env): boolean {
+  const fromEnv = env['INSTAR_SPAWN_ACQUIRE_MS'];
+  if (fromEnv !== undefined) {
+    const n = Number(fromEnv);
+    if (Number.isFinite(n) && n >= 0) return true;
+  }
+  return typeof _configuredAcquireMs === 'number' && Number.isFinite(_configuredAcquireMs) && _configuredAcquireMs >= 0;
+}
+
 /** Config-aware waiters-ceiling resolver (env > injected config > 64). */
 export function configuredSpawnWaitersMax(): number {
   return resolveSpawnWaitersMax(_configuredWaitersMax);
