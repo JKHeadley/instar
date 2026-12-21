@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { OriginStore, OriginStoreUnavailableError } from '../../../src/messaging/telegram-origin/OriginStore.js';
@@ -14,33 +14,43 @@ let worker: URL;
 const stores: OriginStore[] = [];
 useRealCommitSync();
 beforeAll(async () => { worker = await compileStallableOriginWorker(); });
+// The store's own limits (caller deadline, stall watchdog, restart delay, startup limit) run on a clock that
+// only `pass` moves. The worker is a real thread doing real SQLite work, so on a starved machine a healthy
+// answer or a restart can take seconds: with real limits the guard then rightly acted and the case failed
+// (four times, 2026-12-17..20). Wait for real work with `until`, never vi.waitFor: that moves this clock.
+const realSetTimeout = setTimeout;
+beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); });
 afterEach(async () => {
+  vi.useRealTimers();
   await Promise.all(stores.splice(0).map(store => store.close()));
   vi.restoreAllMocks();
 });
 const inject = (stateDir: string, name: 'stall-ms' | 'stall-n' | 'fail-starts', value: number | string) =>
   fs.writeFileSync(path.join(stateDir, `origin-worker-${name}`), String(value));
 const remaining = (stateDir: string) => Number(fs.readFileSync(path.join(stateDir, 'origin-worker-fail-starts'), 'utf8'));
-// Caller deadlines leave real SQLite work (a synchronous fsync) a full second
-// even on a loaded machine; every injected stall sits well past the deadline it
-// tests. A 100 ms deadline made real transactions time out under suite load
-// (Rule 37 repair of a demonstrated flake, PR #2087 review item 3).
+const REQUEST_MS = 1000, STALL_MS = 1500;
 function options(stateDir: string, extra: Partial<OriginStoreOptions> = {}): OriginStoreOptions {
-  return { stateDir, agentId: 'echo', requestTimeoutMs: 1000, stallTimeoutMs: 1500,
+  return { stateDir, agentId: 'echo', requestTimeoutMs: REQUEST_MS, stallTimeoutMs: STALL_MS,
     restart: { baseDelayMs: 20, maxDelayMs: 200, maxAttempts: 3, healthyWindowMs: 1 }, ...extra };
+}
+const pass = (ms: number) => { vi.advanceTimersByTime(ms); };
+const pause = (ms: number) => new Promise(resolve => realSetTimeout(resolve, ms));
+async function until(what: string, done: () => boolean): Promise<void> {
+  for (const end = Date.now() + 90_000; !done(); await pause(10)) if (Date.now() > end) throw new Error(`never happened: ${what}`);
+}
+// The worker has begun the stalled request, so no later generation can pick the stall up instead.
+const stallTaken = (stateDir: string) => until('the worker takes the stall',
+  () => fs.readFileSync(path.join(stateDir, 'origin-worker-stall-ms'), 'utf8') === '0');
+/** Lets each due restart start, waits for the real worker each time, and returns once the store has settled. */
+async function settle(store: OriginStore, state: 'ready' | 'exhausted'): Promise<void> {
+  await until(`the store is ${state}`, () => {
+    if (store.health().state === 'restarting') pass(300); // the longest restart delay in this file, bar the recovery-tick case
+    return store.health().state === state;
+  });
 }
 // healthyWindowMs is 1: a response in the same millisecond the generation became
 // ready is (correctly) still inside the window and does not close the episode.
-const pastHealthyWindow = () => new Promise(resolve => setTimeout(resolve, 5));
-// A read that waits, bounded, for the row: a read that only ran out its caller deadline is asked
-// again (reads change nothing), and a row that never appears still fails the case.
-async function readOrigin(store: OriginStore, originId: string, timeout = 10_000) {
-  return vi.waitFor(async () => {
-    const row = await store.getOrigin(originId);
-    expect(row).not.toBeNull();
-    return row!;
-  }, { timeout, interval: 50 });
-}
+const pastHealthyWindow = () => pause(5);
 function quietReports() {
   return vi.spyOn(DegradationReporter.getInstance(), 'report').mockImplementation(() => undefined);
 }
@@ -48,14 +58,12 @@ function quietReports() {
 describe('origin store worker: a slow moment never permanently silences the agent', () => {
   it('a caller deadline answers only that caller; a slow disk keeps the same worker serving', async () => {
     const stateDir = temporaryState(), report = quietReports();
-    // A 3 s caller deadline and a 4.5 s stall (was 1 s and 2.5 s): the stall still outlasts the
-    // deadline by half, and the re-read and the next admit below get 3 s of real work each. With
-    // 1 s they hit their own deadline on a loaded host (2026-11-07..17, "origin request deadline
-    // exceeded" on the re-read and on the admit that must resolve).
-    const store = await OriginStore.open(options(stateDir, { requestTimeoutMs: 3000, stallTimeoutMs: 10_000 }), worker); stores.push(store);
+    const store = await OriginStore.open(options(stateDir), worker); stores.push(store);
     const slow = admission('slow-disk');
-    inject(stateDir, 'stall-ms', 4500);
-    const error = await store.admit(slow).catch(e => e);
+    inject(stateDir, 'stall-ms', 300);
+    const answer = store.admit(slow).catch(e => e);
+    pass(REQUEST_MS); // in the same turn as the request, so the deadline always comes before the answer
+    const error = await answer;
     expect(error).toBeInstanceOf(OriginStoreUnavailableError);
     expect(error.mutationMayHaveCommitted).toBe(true);
     // No latch: the store never left service and no generation was replaced.
@@ -63,9 +71,7 @@ describe('origin store worker: a slow moment never permanently silences the agen
     expect(store.health()).toMatchObject({ state: 'ready', generation: 1, restarts: 0 });
     // Reads serialize behind the slow write, so a re-read once the disk catches
     // up sees what it committed — exactly once, never replayed.
-    // Wait for the committed row itself, bounded, instead of a fixed 2 s guess at when the disk
-    // has caught up.
-    expect((await readOrigin(store, slow.record.originId)).record.originId).toBe(slow.record.originId);
+    expect((await store.getOrigin(slow.record.originId))?.record.originId).toBe(slow.record.originId);
     await expect(store.admit(admission('after-slow'))).resolves.toBeTruthy();
     expect(report).not.toHaveBeenCalled();
   });
@@ -75,16 +81,22 @@ describe('origin store worker: a slow moment never permanently silences the agen
     const store = await OriginStore.open(options(stateDir, { restart: { baseDelayMs: 300, maxDelayMs: 300, maxAttempts: 3, healthyWindowMs: 1 } }), worker); stores.push(store);
     const stuck = admission('stuck');
     inject(stateDir, 'stall-ms', 60_000);
-    const error = await store.admit(stuck).catch(e => e);
+    const answer = store.admit(stuck).catch(e => e);
+    await stallTaken(stateDir);
+    pass(REQUEST_MS);
+    const error = await answer;
     expect(error).toBeInstanceOf(OriginStoreUnavailableError);
     expect(error.mutationMayHaveCommitted).toBe(true);
-    await vi.waitFor(() => expect(store.health().state).toBe('restarting'), { timeout: 5000 });
+    expect(store.health().state).toBe('ready');
+    pass(STALL_MS - REQUEST_MS);
+    expect(store.health().state).toBe('restarting');
     // Fail-closed while down: nothing is admitted, and the refusal is a known non-commit.
     const refused = await store.admit(admission('while-down')).catch(e => e);
     expect(refused).toBeInstanceOf(OriginStoreUnavailableError);
     expect(refused.mutationMayHaveCommitted).toBe(false);
     expect(store.needsReplacement()).toBe(false);
-    await vi.waitFor(() => expect(store.health()).toMatchObject({ state: 'ready', generation: 2 }), { timeout: 5000 });
+    await settle(store, 'ready');
+    expect(store.health().generation).toBe(2);
     await pastHealthyWindow();
     await store.healthTransaction();
     const after = admission('after-recovery');
@@ -105,14 +117,17 @@ describe('origin store worker: a slow moment never permanently silences the agen
 
   it('a stall that keeps coming back between served responses still reaches the cap (no endless restart)', async () => {
     const stateDir = temporaryState(), report = quietReports();
-    const store = await OriginStore.open(options(stateDir, { stallTimeoutMs: 1000,
+    const store = await OriginStore.open(options(stateDir, {
       restart: { baseDelayMs: 20, maxDelayMs: 20, maxAttempts: 2, healthyWindowMs: 60_000 } }), worker); stores.push(store);
     for (let cycle = 1; cycle <= 3; cycle++) {
       inject(stateDir, 'stall-ms', 60_000);
-      await store.admit(admission(`recurring-${cycle}`)).catch(() => undefined);
-      await vi.waitFor(() => expect(store.health().consecutiveFailures).toBe(cycle), { timeout: 5000 });
+      const answer = store.admit(admission(`recurring-${cycle}`)).catch(() => undefined);
+      await stallTaken(stateDir);
+      pass(STALL_MS);
+      await answer;
+      expect(store.health().consecutiveFailures).toBe(cycle);
       if (cycle < 3) {
-        await vi.waitFor(() => expect(store.health().state).toBe('ready'), { timeout: 5000 });
+        await settle(store, 'ready');
         // Served between stalls, but inside the healthy window: the budget is not restored.
         await store.healthTransaction();
         expect(store.health().consecutiveFailures).toBe(cycle);
@@ -125,23 +140,20 @@ describe('origin store worker: a slow moment never permanently silences the agen
 
   it('queue wait behind a progressing worker is not a stall', async () => {
     const stateDir = temporaryState(); quietReports();
-    // Five slow-but-progressing operations, 900ms each, posted together: the
-    // last waits ~4.5s from posting (past the 3.5s stall deadline) while the
-    // worker answers every 900ms. A per-request clock would kill this worker.
-    // It was three operations against a 1.5 s stall deadline, which left one 900 ms operation
-    // only 600 ms of slack: on a loaded host a single answer came later than 1.5 s, the watchdog
-    // (correctly) replaced the worker and the case failed (2026-11-02..14: generation 2, and the
-    // last row never appearing). One answer now has 2.6 s of slack; the queue wait still exceeds
-    // the stall deadline, which the elapsed-time assertion below pins.
-    const stallTimeoutMs = 3500;
-    const store = await OriginStore.open(options(stateDir, { stallTimeoutMs }), worker); stores.push(store);
-    inject(stateDir, 'stall-n', '5,900');
-    const started = Date.now();
-    await Promise.all([0, 1, 2, 3, 4].map(i => store.admit(admission(`queued-${i}`)).catch(() => undefined)));
-    await readOrigin(store, 'origin-queued-4', 15_000);
-    expect(Date.now() - started).toBeGreaterThan(stallTimeoutMs);
+    // Three slow-but-progressing operations posted together. Each answer comes 0.7 of the stall limit after
+    // the one before, so the third has waited 1.4 limits while the worker never went quiet for a whole one.
+    // A per-request clock would replace this worker. The clock moves in the same turn as the answer, so the
+    // third operation is always still outstanding then.
+    const store = await OriginStore.open(options(stateDir, { requestTimeoutMs: STALL_MS }), worker); stores.push(store);
+    inject(stateDir, 'stall-n', '3,300');
+    const [first, second, third] = [0, 1, 2].map(i => store.admit(admission(`queued-${i}`)));
+    const late = third.catch(e => e);
+    await first; pass(0.7 * STALL_MS);
+    await second; pass(0.7 * STALL_MS);
+    expect(await late).toBeInstanceOf(OriginStoreUnavailableError); // its own caller deadline, not a stall
     expect(store.health()).toMatchObject({ state: 'ready', generation: 1, restarts: 0 });
-    for (let i = 0; i < 5; i++) expect(await readOrigin(store, `origin-queued-${i}`)).not.toBeNull();
+    for (let i = 0; i < 3; i++) expect(await store.getOrigin(`origin-queued-${i}`)).not.toBeNull();
+    expect(store.health()).toMatchObject({ state: 'ready', generation: 1, restarts: 0 });
   });
 
   it('within the restart cap: a failing boot generation recovers by itself, reported once', async () => {
@@ -149,13 +161,9 @@ describe('origin store worker: a slow moment never permanently silences the agen
     inject(stateDir, 'fail-starts', 3); // the boot generation plus two restarts fail; cap is 3
     const store = await OriginStore.openForRuntime(options(stateDir), undefined, worker); stores.push(store);
     expect(store.isUnavailable()).toBe(true);
-    await vi.waitFor(() => expect(store.health().state).toBe('ready'), { timeout: 5000 });
+    await settle(store, 'ready');
     await pastHealthyWindow();
-    // Wait, bounded, for a health transaction the worker actually served: one that only ran out
-    // its 1 s caller deadline on a loaded host says nothing about recovery (2026-11-16, "origin
-    // request deadline exceeded" here). The generation and restart counts below still fail if the
-    // worker was replaced again in the meantime.
-    await vi.waitFor(() => store.healthTransaction(), { timeout: 10_000, interval: 50 });
+    await store.healthTransaction();
     expect(store.health()).toMatchObject({ generation: 4, restarts: 3, consecutiveFailures: 0, downSince: null });
     expect(remaining(stateDir)).toBe(0);
     expect(report).toHaveBeenCalledOnce();
@@ -165,10 +173,10 @@ describe('origin store worker: a slow moment never permanently silences the agen
     const stateDir = temporaryState(); quietReports();
     inject(stateDir, 'fail-starts', 10);
     const store = await OriginStore.openForRuntime(options(stateDir), undefined, worker); stores.push(store);
-    await vi.waitFor(() => expect(store.health().state).toBe('exhausted'), { timeout: 5000 });
+    await settle(store, 'exhausted');
     // Boot generation + three restarts, then no further spawns.
     expect(store.health()).toMatchObject({ generation: 4, restarts: 3, consecutiveFailures: 4 });
-    await new Promise(resolve => setTimeout(resolve, 400)); // fixed-wait-ok: observes no further restarts after the cap
+    pass(60_000); await pause(400); // fixed-wait-ok: observes no further restarts after the cap
     expect(store.health().generation).toBe(4);
     expect(remaining(stateDir)).toBe(6);
     expect(store.needsReplacement()).toBe(true);
@@ -200,13 +208,13 @@ describe('origin store worker: a slow moment never permanently silences the agen
     const stateDir = temporaryState(), report = quietReports();
     inject(stateDir, 'fail-starts', 3);
     const exhausted = await OriginStore.openForRuntime(options(stateDir, { restart: { baseDelayMs: 20, maxDelayMs: 20, maxAttempts: 2, healthyWindowMs: 1 } }), undefined, worker); stores.push(exhausted);
-    await vi.waitFor(() => expect(exhausted.health().state).toBe('exhausted'), { timeout: 5000 });
+    await settle(exhausted, 'exhausted');
     expect(report).toHaveBeenCalledOnce();
     // Still failing: the replacement's single attempt fails and it does not restart itself.
     inject(stateDir, 'fail-starts', 5);
     await expect(OriginStore.openReplacement(exhausted, options(stateDir, { restart: { baseDelayMs: 20, maxDelayMs: 20, maxAttempts: 2, healthyWindowMs: 1 } }), undefined, worker))
       .rejects.toBeInstanceOf(OriginStoreUnavailableError);
-    await new Promise(resolve => setTimeout(resolve, 200)); // fixed-wait-ok: observes no background restart after replacement failure
+    pass(60_000); await pause(200); // fixed-wait-ok: observes no background restart after replacement failure
     expect(remaining(stateDir)).toBe(4);
     // Cause cleared: the replacement serves, which alone restores the budget and closes the episode.
     inject(stateDir, 'fail-starts', 0);
@@ -223,7 +231,7 @@ describe('origin store worker: a slow moment never permanently silences the agen
     const stateDir = temporaryState(), report = quietReports();
     const store = await OriginStore.open(options(stateDir), worker);
     await store.close();
-    await new Promise(resolve => setTimeout(resolve, 200)); // fixed-wait-ok: observes no restart after deliberate close
+    pass(60_000); await pause(200); // fixed-wait-ok: observes no restart after deliberate close
     expect(store.health()).toMatchObject({ state: 'closed', generation: 1, restarts: 0 });
     expect(store.needsReplacement()).toBe(true);
     expect(report).not.toHaveBeenCalled();
@@ -234,7 +242,7 @@ describe('origin store worker: a slow moment never permanently silences the agen
     inject(stateDir, 'fail-starts', 1);
     await expect(OriginStore.open(options(stateDir), worker)).rejects.toBeInstanceOf(OriginStoreUnavailableError);
     inject(stateDir, 'fail-starts', 5);
-    await new Promise(resolve => setTimeout(resolve, 300)); // fixed-wait-ok: observes no background restart after standalone open failure
+    pass(60_000); await pause(300); // fixed-wait-ok: observes no background restart after standalone open failure
     expect(remaining(stateDir)).toBe(5);
   });
 
