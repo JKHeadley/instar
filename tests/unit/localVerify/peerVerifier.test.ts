@@ -2932,6 +2932,36 @@ describe('a main verify on whichever host is free', () => {
       } finally { c.svc.shutdown(); }
     });
 
+    it('keeps reserved main local and queued until disk space can be confirmed at the minimum', async () => {
+      const c = coordinator({ mainOnPeers: true, watermark: KNOWN_AGE });
+      c.svc.setRoutineMainDispatch(() => ({ enabled: true, preferredPeerMachineId: 'peer1', reserveOrdinaryForPreferredPeer: true }));
+      let free: number | null = 99;
+      c.seams.localStartDisk = { minimumKiB: 100, availableKiB: () => {
+        if (free === null) throw new Error('space unreadable');
+        return free;
+      } };
+      try {
+        c.setForeignHolders([9001]);
+        c.svc.noteMainHead(HEAD);
+        c.advance(45 * 60_000);
+        await c.runTimers();
+        c.setForeignHolders([]);
+        for (const sample of [99, null]) {
+          free = sample;
+          await c.svc.tick();
+          await c.runTimers();
+          expect(c.spawned).toHaveLength(0);
+          expect(c.peer.runs()).toHaveLength(0);
+          expect(c.svc.mainHealth().pendingMainHead).toBe(HEAD);
+        }
+        free = 100;
+        await c.svc.tick();
+        await c.runTimers();
+        expect(c.spawned).toHaveLength(1);
+        expect(c.peer.runs()).toHaveLength(0);
+      } finally { c.svc.shutdown(); }
+    });
+
     it('fair share holds on the peer too: a waiting PR goes first until main is due, then main goes', async () => {
       const early = coordinator({ mainOnPeers: true, watermark: KNOWN_AGE });
       early.setForeignHolders([9001]);

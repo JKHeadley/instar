@@ -50,6 +50,8 @@ import type { ContextPin, EvaluateRequiredContexts, FloorMode } from './statusPr
 export { installedSafeMergePath };
 
 export interface LocalVerifyConfigBlock {
+  /** Available KiB before a coordinator starts a queued run locally. Read at boot. */
+  localStartMinFreeKiB?: number;
   enabled?: boolean;
   operatorGhLogin?: string;
   /** Post `instar/local-verify` statuses for real (default false: dry-run, the posts are only audited). */
@@ -221,6 +223,7 @@ export interface LocalVerifyWiringOpts {
   /** This machine's memory state in plain words, or null (machine memory care). Absent ⇒ never held. */
   selfMemoryPressure?: () => string | null;
   slotLoad?: () => import('../core/machineLoadReport.js').MachineLoadReport | null;
+  localFreeKiB?: (agentHome: string) => number;
   /**
    * The `monitoring.localVerify.plannedGaps` value (who may approve a planned gap), read live.
    * Absent ⇒ the startup config's block. With no booking session set, no gap binds and admission
@@ -242,6 +245,23 @@ export type LocalVerifyWiringResult =
 /** The child entry installed next to this module (dist/localVerify/runVerifyMain.js). */
 export function installedMainEntry(): string {
   return path.join(path.dirname(fileURLToPath(import.meta.url)), 'runVerifyMain.js');
+}
+
+// Measured reserve for consecutive local runs, including the space left for the host.
+export const LOCAL_START_MIN_FREE_KIB = 33_386_660;
+
+export function localVerifyFreeKiB(agentHome: string): number {
+  // The verify directory may not exist on a first run. Use its nearest existing parent.
+  const root = verifyPaths(agentHome, '').verifyRoot;
+  for (const directory of [root, path.dirname(root), agentHome]) {
+    try {
+      const stat = fs.statfsSync(directory);
+      return Math.floor(stat.bavail * stat.bsize / 1024);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || directory === agentHome) throw error;
+    }
+  }
+  throw new Error('Cannot locate verifier filesystem');
 }
 
 export function buildLocalVerifyService(opts: LocalVerifyWiringOpts): LocalVerifyWiringResult {
@@ -284,6 +304,8 @@ export function buildLocalVerifyService(opts: LocalVerifyWiringOpts): LocalVerif
     resolveApproval: messageStoreApprovalResolver(opts.stateDir),
     policy: (): PlannedGapPolicy => parsePlannedGapPolicy(opts.plannedGapsConfig ? opts.plannedGapsConfig() : opts.config?.plannedGaps),
   });
+  const minimum = opts.config.localStartMinFreeKiB;
+  const readFree = opts.localFreeKiB;
   const service = new LocalVerifyService(
     {
       repo: opts.repo,
@@ -307,6 +329,10 @@ export function buildLocalVerifyService(opts: LocalVerifyWiringOpts): LocalVerif
     },
     {
       ...seams,
+      ...(!peerOnly && readFree ? { localStartDisk: {
+        minimumKiB: typeof minimum === 'number' && Number.isSafeInteger(minimum) && minimum > 0 ? minimum : LOCAL_START_MIN_FREE_KIB,
+        availableKiB: () => readFree(opts.agentHome),
+      } } : {}),
       // The starved signal used to reach only the audit log (nothing was wired to it), so a
       // queue whose head could never finish stayed invisible. It is an attention signal now.
       // one item per PR (`starvedRaised` is kept across a push, so the PR alarms once per stay in the queue).

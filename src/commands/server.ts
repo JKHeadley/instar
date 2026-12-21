@@ -29044,6 +29044,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       };
       if (lvCfg?.enabled) {
         const built = wiring.buildLocalVerifyService({
+          localFreeKiB: wiring.localVerifyFreeKiB,
           config: lvCfg,
           expectedGhLogin: gpCfg?.expectedGhLogin,
           // Read live: a changed trusted operator login applies without a restart.

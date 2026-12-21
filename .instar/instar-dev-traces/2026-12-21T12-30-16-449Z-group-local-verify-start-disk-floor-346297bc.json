@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-local-verify-start-disk-floor",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T12:30:16.449Z",
+  "artifactPath": "upgrades/side-effects/group-local-verify-start-disk-floor.md",
+  "artifactSha256": "e28bd8e103f14109b5a28070075b715b725e1a9fe513c3bf7b0a14265976150b",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/localVerifyWiring.ts",
+    "tests/e2e/local-verify-lifecycle.test.ts",
+    "tests/integration/local-verify-queue-controls.test.ts",
+    "tests/unit/localVerify/localStartDisk.test.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A local scheduling correction. It keeps existing peer eligibility, queue state and retry policy. It performs no cleanup or conversion.",
+  "eli16Path": "upgrades/side-effects/local-verify-start-disk-floor.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-local-verify-start-disk-floor.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "da966f3955c9abff73f7d2f2600cb7ab456638be30644112934253dcc76933bd",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-21T12:30:16.952Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The existing scheduler samples space on its regular pass. No timer, cleanup, new retry or automatic submission is added."
+  }
+}

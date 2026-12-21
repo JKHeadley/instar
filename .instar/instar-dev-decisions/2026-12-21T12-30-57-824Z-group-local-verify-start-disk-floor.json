@@ -1,0 +1,99 @@
+{
+  "ts": "2026-12-21T12:30:57.824Z",
+  "slug": "group-local-verify-start-disk-floor",
+  "headCommit": "0d02d230d7cccdb82774fc4f7bfb8072e7f8c373",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 67,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/localVerifyWiring.ts"
+    ],
+    "addedLines": 62,
+    "deletedLines": 5
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "da966f3955c9abff73f7d2f2600cb7ab456638be30644112934253dcc76933bd",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The existing scheduler samples space on its regular pass. No timer, cleanup, new retry or automatic submission is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A local scheduling correction. It keeps existing peer eligibility, queue state and retry policy. It performs no cleanup or conversion.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-21T12-30-16-449Z-group-local-verify-start-disk-floor-346297bc.json",
+      "hash": "78cee6658a84317e1feb8ba3241c4f5a138a19be",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-local-verify-start-disk-floor.md",
+      "hash": "f3a036a76a228c6a82556ab0e836f5e9e706ca52",
+      "stagedHash": "f3a036a76a228c6a82556ab0e836f5e9e706ca52"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 305
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 168
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 414
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "0e2d26d6429f4d13311e5586d26d282609b1830e",
+        "stagedBlob": "ad3b6fd14b07ad028276bab3d5a84ddfbf6b476c"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 35,
+        "deleted": 5,
+        "baseBlob": "885df0274b8228d1dbd5c98f541a86abbdcb7ea2",
+        "stagedBlob": "1115c187ea743d84c0fc86a9f16df58e9975e9b7"
+      },
+      {
+        "path": "src/localVerify/localVerifyWiring.ts",
+        "added": 26,
+        "deleted": 0,
+        "baseBlob": "95db2470e76db896149988c6bbfb347d969edec3",
+        "stagedBlob": "f3660d0300843a8bbcefa9de1027024a64a49390"
+      }
+    ]
+  }
+}

@@ -45,7 +45,7 @@ function view(pr: number, over: Partial<PrView> = {}): PrView {
   return { author: { login: 'EchoOfDawn' }, isCrossRepository: false, headRefName: `echo/pr-${pr}`, headRefOid: headOf(pr), baseRefName: 'main', baseRefOid: sha('b'), ...over };
 }
 
-function setup(prs: number[], opts: { controls?: boolean } = {}) {
+function setup(prs: number[], opts: { controls?: boolean; freeKiB?: () => number } = {}) {
   const stateDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lvqc-')));
   dirs.push(stateDir);
   const lvDir = path.join(stateDir, 'state', 'local-verify');
@@ -77,6 +77,7 @@ function setup(prs: number[], opts: { controls?: boolean } = {}) {
     killGroup: () => {},
     readProcessArgs: async () => null,
     foreignSuiteHolders: () => holders.map((pid) => ({ pid })),
+    ...(opts.freeKiB ? { localStartDisk: { minimumKiB: 100, availableKiB: opts.freeKiB } } : {}),
     suiteCapacity: () => 1,
     setTimer: () => {},
   });
@@ -281,4 +282,17 @@ describe('local-verify queue controls (integration, the real router)', () => {
     expect((await post(b, 'hold', { pr: 2, by: BY, reason: 'r', blockMerge: true })).body).toMatchObject({ queueHold: true, mergeHold: 'unavailable' });
     s.svc.shutdown();
   });
+});
+
+it('reports an admitted change as queued during local disk pressure, then starts it without another POST', async () => {
+  let free = 99;
+  const s = setup([1], { freeKiB: () => free });
+  const a = app(baseCtx(s.stateDir, { localVerify: s.svc }));
+  expect((await request(a).post('/local-verify').send({ pr: 1 })).status).toBe(202);
+  const queued = await request(a).get('/local-verify');
+  expect(queued.body).toMatchObject({ inFlight: null, queue: [{ pr: 1 }] });
+  expect(s.children).toHaveLength(0);
+  free = 101;
+  await s.svc.tick();
+  expect(s.children.map(c => c.pr)).toEqual([1]);
 });
