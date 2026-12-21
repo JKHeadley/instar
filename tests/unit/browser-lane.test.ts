@@ -3,14 +3,14 @@
  * time per machine. Every case uses a throwaway lock path and injected holder
  * liveness, so nothing here starts Chrome or touches the shared lane.
  */
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { EventEmitter } from 'node:events';
 import { fileURLToPath } from 'node:url';
-import { acquireBrowserLane, browserLaneLockPath, holdUntilTeardown } from '../setup/browserLane.js';
+import { acquireBrowserLane, browserLaneLockPath, holdUntilTeardown, warmChrome, type WarmableBrowser, type WarmChromeOptions, type WarmChromeResult } from '../setup/browserLane.js';
 
 const OP = 'tests/unit/browser-lane.test.ts';
 const OTHER_PID = '999999';
@@ -156,5 +156,134 @@ describe('ratchet: every test file that starts a real Chrome joins the browser l
   it.each(browserFiles)('%s calls useBrowserLane()', (f) => {
     const src = fs.readFileSync(path.join(root, f), 'utf8');
     expect(src, `${f} starts a real Chrome: add useBrowserLane() at its top level (tests/setup/browserLane.ts)`).toContain('useBrowserLane()');
+  });
+});
+
+describe('warmChrome — pays the cold first Chrome start before any case runs, and leaves no browser', () => {
+  // A controlled clock: the budgets below are exact, whatever else the machine is doing.
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] }); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  /** Run the warm-up, moving the clock in 10 ms steps until it answers. */
+  async function warm(o: WarmChromeOptions): Promise<WarmChromeResult> {
+    let settled = false;
+    const answer = warmChrome(o).finally(() => { settled = true; });
+    for (let step = 0; !settled; step++) {
+      if (step > 500) throw new Error('the warm-up gave no answer within 5 s of its own clock');
+      await vi.advanceTimersByTimeAsync(10);
+    }
+    return answer;
+  }
+
+  const none = () => [] as number[];
+  const fast = { chromePath: () => '/fake/chrome', timeoutMs: 400, cleanupMs: 200, minWorkMs: 0, platform: 'darwin' as const, processesUsing: none };
+
+  function fake(o: { open?: () => Promise<unknown>; close?: () => Promise<unknown> } = {}) {
+    const calls: string[] = [];
+    const dirs: string[] = [];
+    const make = (): WarmableBrowser => ({
+      open: async (url: string) => { calls.push(`open:${url}`); return (o.open ?? (async () => undefined))(); },
+      close: async () => { calls.push('close'); return (o.close ?? (async () => undefined))(); },
+    });
+    const createBrowser = async (dir: string) => { dirs.push(dir); calls.push('create'); return make(); };
+    return { calls, dirs, createBrowser };
+  }
+
+  it('opens and closes one browser, confirms nothing uses its profile, then removes it', async () => {
+    const f = fake();
+    const checked: string[] = [];
+    const processesUsing = (dir: string) => { checked.push(dir); return []; };
+    expect(await warm({ ...fast, createBrowser: f.createBrowser, processesUsing })).toBe('warmed');
+    expect(f.calls).toEqual(['create', 'open:about:blank', 'close']);
+    expect(checked).toEqual([f.dirs[0]]);
+    expect(fs.existsSync(f.dirs[0])).toBe(false);
+  });
+
+  it('does nothing when there is no system Chrome, or on Windows', async () => {
+    const f = fake();
+    expect(await warm({ ...fast, chromePath: () => null, createBrowser: f.createBrowser })).toBe('skipped');
+    expect(await warm({ ...fast, platform: 'win32', createBrowser: f.createBrowser })).toBe('skipped');
+    expect(f.calls).toEqual([]);
+  });
+
+  it('is skipped, not attempted, when too little of the budget is left', async () => {
+    const f = fake();
+    expect(await warm({ ...fast, createBrowser: f.createBrowser, timeoutMs: 25_000, cleanupMs: 20_000, minWorkMs: 10_000 })).toBe('skipped');
+    expect(f.calls).toEqual([]);
+  });
+
+  it('a failed launch still closes the browser and reports failed', async () => {
+    const f = fake({ open: async () => { throw new Error('cdp-timeout:Target.setAutoAttach'); } });
+    expect(await warm({ ...fast, createBrowser: f.createBrowser })).toBe('failed');
+    expect(f.calls).toEqual(['create', 'open:about:blank', 'close']);
+  });
+
+  it('an open that overruns is given up by the deadline and the browser is closed', async () => {
+    const f = fake({ open: () => new Promise(() => {}) });
+    const t0 = Date.now();
+    expect(await warm({ ...fast, createBrowser: f.createBrowser })).toBe('failed');
+    expect(Date.now() - t0).toBeLessThan(1_000);
+    expect(f.calls).toEqual(['create', 'open:about:blank', 'close']);
+  });
+
+  it('a browser whose creation resolves after the start budget is still closed', async () => {
+    const f = fake();
+    const lateBy = 300; // after the 200 ms start budget, before the 600 ms deadline
+    const late = async (dir: string) => { await new Promise((r) => setTimeout(r, lateBy)); return f.createBrowser(dir); };
+    expect(await warm({ ...fast, timeoutMs: 600, cleanupMs: 400, createBrowser: late })).toBe('failed');
+    expect(f.calls).toEqual(['create', 'close']);
+  });
+
+  it('a creation that never settles is reported uncertain, by the deadline', async () => {
+    const t0 = Date.now();
+    expect(await warm({ ...fast, createBrowser: () => new Promise(() => {}) })).toBe('uncertain');
+    expect(Date.now() - t0).toBeLessThan(1_000);
+  });
+
+  it('a close that stalls or fails is reported uncertain, by the deadline', async () => {
+    const stalled = fake({ close: () => new Promise(() => {}) });
+    const t0 = Date.now();
+    expect(await warm({ ...fast, createBrowser: stalled.createBrowser })).toBe('uncertain');
+    expect(Date.now() - t0).toBeLessThan(1_000);
+    const failing = fake({ close: async () => { throw new Error('close failed'); } });
+    expect(await warm({ ...fast, createBrowser: failing.createBrowser })).toBe('uncertain');
+  });
+
+  it('a close that resolves while a process still uses the profile is uncertain, and the profile is kept', async () => {
+    const f = fake();
+    const t0 = Date.now();
+    expect(await warm({ ...fast, createBrowser: f.createBrowser, processesUsing: () => [4242] })).toBe('uncertain');
+    expect(Date.now() - t0).toBeLessThan(1_000);
+    expect(f.calls).toEqual(['create', 'open:about:blank', 'close']);
+    expect(fs.existsSync(f.dirs[0])).toBe(true);
+    roots.push(f.dirs[0]);
+  });
+
+  it('a process that leaves the profile after a few checks is waited for; an unreadable process table is uncertain', async () => {
+    let n = 0;
+    const leaving = fake();
+    expect(await warm({ ...fast, timeoutMs: 1_200, cleanupMs: 900, createBrowser: leaving.createBrowser, processesUsing: () => (++n < 3 ? [4242] : []) })).toBe('warmed');
+    expect(n).toBe(3);
+    const unreadable = fake();
+    expect(await warm({ ...fast, createBrowser: unreadable.createBrowser, processesUsing: () => null })).toBe('uncertain');
+    roots.push(unreadable.dirs[0]);
+  });
+
+  it('setup that spends the start budget never starts a browser, and a module load that hangs is bounded', async () => {
+    const f = fake();
+    const slowDir = () => { vi.setSystemTime(Date.now() + 250); /* spends the 200 ms start budget */ return fs.mkdtempSync(path.join(os.tmpdir(), 'browser-lane-warm-test-')); };
+    expect(await warm({ ...fast, createBrowser: f.createBrowser, makeDir: slowDir })).toBe('failed');
+    expect(f.calls).toEqual([]);
+    const t0 = Date.now();
+    expect(await warm({ ...fast, chromePath: undefined, createBrowser: undefined, loadModule: () => new Promise(() => {}) })).toBe('failed');
+    expect(Date.now() - t0).toBeLessThan(1_000);
+  });
+
+  it('setup failures (Chrome lookup, temp folder, a synchronous create throw) never escape', async () => {
+    const f = fake();
+    await expect(warm({ ...fast, chromePath: () => { throw new Error('lookup'); }, createBrowser: f.createBrowser })).resolves.toBe('failed');
+    await expect(warm({ ...fast, createBrowser: f.createBrowser, makeDir: () => { throw new Error('mkdtemp'); } })).resolves.toBe('failed');
+    await expect(warm({ ...fast, createBrowser: () => { throw new Error('sync'); } })).resolves.toBe('failed');
+    expect(f.calls).toEqual([]);
   });
 });

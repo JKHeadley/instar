@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "slug": "group-browser-lane-warmup-and-pin",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T01:07:37.280Z",
+  "artifactPath": "upgrades/side-effects/group-browser-lane-warmup-and-pin.md",
+  "artifactSha256": "235485f3e110771a95d957c38f25b3288463bacdf075b7b422b97142efc54c42",
+  "coveredFiles": [
+    "src/localVerify/orchestrator.ts",
+    "tests/setup/browserLane.ts",
+    "tests/unit/browser-lane.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Shared test setup, its unit test, and one pinned digest in the verifier updated to the reviewed setup file; no logic, launch limit or existing assertion changes; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/test-browser-lane-chrome-warmup.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-browser-lane-warmup-and-pin.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "74d2435da7d451fdf337978221609c997900c34b7836d83937f459862372c2e6",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-21T01:07:37.514Z"
+  }
+}

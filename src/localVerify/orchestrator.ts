@@ -610,7 +610,7 @@ const STOP_SIGNALS: ReadonlySet<string> = new Set(['SIGTERM', 'SIGKILL', 'SIGHUP
 export const PAIRED_FIXTURES = Object.freeze({
   'tests/integration/pi-framework-real-binary.test.ts': 'b924d422b1d8ab30a70533607155a88c13d2b4219e4104ac21581c7ad2986bed',
   'tests/integration/pi-rpc-adapter-real-binary.test.ts': '3a08c3a46a79cd392997cd402be1197b55d2bcb7b7791f41975af88ad3c94baf',
-  'tests/setup/browserLane.ts': 'bbe2bffe1225182f4ef52997263108ba50170f1acc6cffd3a12da2f385cd6751',
+  'tests/setup/browserLane.ts': '5c6541bb61c8e0339ac38cb5eebea2e15cab7bcb26230c02fc543eb48f56e1fa',
 });
 
 export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams): Promise<VerifyRunResult> {
