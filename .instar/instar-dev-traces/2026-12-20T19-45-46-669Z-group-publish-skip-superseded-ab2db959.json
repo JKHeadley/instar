@@ -1,0 +1,30 @@
+{
+  "version": 2,
+  "slug": "group-publish-skip-superseded",
+  "sessionId": "82b357d4-e6f6-4749-b290-3a5168baa73f",
+  "timestamp": "2026-12-20T19:45:46.669Z",
+  "artifactPath": "upgrades/side-effects/group-publish-skip-superseded.md",
+  "artifactSha256": "392a43617b49b80451d9b5f6bef8b9bb7071caa82184d9c4f4952564a2a84bf2",
+  "coveredFiles": [
+    ".github/workflows/publish.yml",
+    "docs/specs/publish-skip-superseded.eli16.md",
+    "tests/unit/release-skip-superseded.test.ts",
+    "upgrades/next/publish-skip-superseded.md",
+    "upgrades/side-effects/group-publish-skip-superseded.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "CI workflow step plus its test; a revert restores today's behaviour exactly; no product code, state or release is touched",
+  "eli16Path": "docs/specs/publish-skip-superseded.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-publish-skip-superseded.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c0831001f316d819ff72a0607ad93fec529f6a7b032d678a9b272f265519374b",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-20T19:45:46.831Z"
+  }
+}
