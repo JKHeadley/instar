@@ -1,0 +1,79 @@
+{
+  "ts": "2026-12-21T04:36:44.737Z",
+  "slug": "group-release-check-names-refusal",
+  "headCommit": "d1016f25f75bff389bd47ace224dcae200209a5f",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 14,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts"
+    ],
+    "addedLines": 11,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "0c8a4b3ac0d655a945d8c9951080e283308b92b3fd6723c5e1a7d7ecdb5c80b0",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One refusal reason split into the names of the conditions it already checked, with the refused set unchanged, and one table test; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-21T04-36-18-830Z-group-release-check-names-refusal-3d8573c1.json",
+      "hash": "93ef959a77e92fd1e73de5b340e6d6de26352487",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-release-check-names-refusal.md",
+      "hash": "45947bb9a3eabf19bdba87a4316c23a73e1a7907",
+      "stagedHash": "45947bb9a3eabf19bdba87a4316c23a73e1a7907"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 20
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 18
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 118
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 11,
+        "deleted": 3,
+        "baseBlob": "f38cd7ced7371599f68896a30c280e21fd947a89",
+        "stagedBlob": "885df0274b8228d1dbd5c98f541a86abbdcb7ea2"
+      }
+    ]
+  }
+}

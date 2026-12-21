@@ -9270,9 +9270,17 @@ export class LocalVerifyService {
       onRefused?.(mayPass);
       return false;
     };
-    if (!this.seams.commitInfo || !this.seams.prospectiveMergeTree || (!this.seams.releasePreviewDelta && !this.seams.releaseProof)
-      || record.borrowed || !isValidSha(record.mergeTree) || record.verifierVersion !== this.cfg.verifierVersion
-      || record.policyHash !== this.policyHash || record.nodeVersion !== this.cfg.nodeVersion || !hasCompleteGreenGatingLanes(record)) return refuse('precondition', 'seams-or-record', false);
+    // The first condition that fails is named, so the line says why the trees were never compared (20 Dec, #4885:
+    // a short run met a release, and the one reason 'seams-or-record' was read as a lost full pass).
+    // Direct returns keep TypeScript's narrowing of the optional seams for the calls below.
+    if (!this.seams.commitInfo || !this.seams.prospectiveMergeTree || (!this.seams.releasePreviewDelta && !this.seams.releaseProof)) return refuse('precondition', 'seams', false);
+    if (record.shortRun !== undefined) return refuse('precondition', 'shortRun', false);
+    if (record.borrowed) return refuse('precondition', 'borrowed', false);
+    if (!isValidSha(record.mergeTree)) return refuse('precondition', 'mergeTree', false);
+    if (record.verifierVersion !== this.cfg.verifierVersion) return refuse('precondition', 'verifierVersion', false);
+    if (record.policyHash !== this.policyHash) return refuse('precondition', 'policyHash', false);
+    if (record.nodeVersion !== this.cfg.nodeVersion) return refuse('precondition', 'nodeVersion', false);
+    if (!hasCompleteGreenGatingLanes(record)) return refuse('precondition', 'gatingLanes', false);
     // Live main back to the tested base: only certified releases on the way (Chief 884b32ec, any number).
     // One release is the proof as before; several are proven only locally, path by path (releaseChain.ts).
     const walk = await walkReleaseChain({ testedBase: record.baseSha, mainSha: base, commit: (sha) => this.chainCommit(sha) });

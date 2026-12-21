@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "group-release-check-names-refusal",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T04:36:18.830Z",
+  "artifactPath": "upgrades/side-effects/group-release-check-names-refusal.md",
+  "artifactSha256": "fa7033ac9d418873f1623945cc5d6640bbd738c06b13befab139c2d921b4e399",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One refusal reason split into the names of the conditions it already checked, with the refused set unchanged, and one table test; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/release-check-names-refusal.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-release-check-names-refusal.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "0c8a4b3ac0d655a945d8c9951080e283308b92b3fd6723c5e1a7d7ecdb5c80b0",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-21T04:36:19.038Z"
+  }
+}
