@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "group-passkey-proof-transport-detail",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T01:08:20.086Z",
+  "artifactPath": "upgrades/side-effects/group-passkey-proof-transport-detail.md",
+  "artifactSha256": "a226d25c6114e339c90db3cbd921a7657e7c10ac535a65a6d938aef13b896122",
+  "coveredFiles": [
+    "src/core/PasskeyColdProof.ts",
+    "tests/unit/passkey-cold-proof-transport-detail.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two report-only fields and one log line on a transport failure, built from a fixed allowlist of the driver's own codes; the outcome, reason, route response and teardown are unchanged; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/passkey-proof-transport-detail.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-passkey-proof-transport-detail.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "671b5aa96c44c51f341dfc171c2ac2c7698411bd417837a199ad582ea397b9d1",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-21T01:08:20.276Z"
+  }
+}
