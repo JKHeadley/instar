@@ -62,7 +62,7 @@ import { captureOriginHookSettings } from '../messaging/telegram-origin/OriginNa
 import { paneShowsClaudeWorking } from './claudeActivityIndicators.js';
 // ONE definition, imported by both this probe and the stand-down drain predicate
 // (a leaf module, so no load-order cycle — see baselineProcessPatterns.ts).
-import { BASELINE_PROCESS_PATTERNS, CLAUDE_TOOL_SHELL_PATTERN, FRAMEWORK_RESIDENT_HELPER_PATTERNS, isMcpLauncherShell, isToolShellCommand } from './baselineProcessPatterns.js';
+import { BASELINE_PROCESS_PATTERNS, CLAUDE_FILE_WATCHER_PATTERN, CLAUDE_TOOL_SHELL_PATTERN, FRAMEWORK_RESIDENT_HELPER_PATTERNS, isMcpLauncherShell, isToolShellCommand } from './baselineProcessPatterns.js';
 import { chunkLiteralForTmux, buildLiteralSendArgs, noteLiteralSend, withLiteralSendSource, currentLiteralSendSource } from './tmuxLiteralSend.js';
 import { classifyTmuxFailure, describeTmuxFailure, formatExitValues, safeErrorDetail } from './safeErrorDetail.js';
 import { isReadyPromptTail, classifyPaneReadiness, paneShowsDialogFooter, tailHasPromptEvidence, tailShowsComposerWithText, type PaneReadiness } from './claudeReadinessProbe.js';
@@ -7913,6 +7913,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
     extraBaseline: readonly RegExp[] = [],
     /** A process matching one of these is skipped WITH everything it started. */
     idleSubtrees: readonly RegExp[] = [],
+    /** A process matching one of these is idle, tool shell or not; what it started is still judged. */
+    residentProcesses: readonly RegExp[] = [],
   ): boolean {
     // Build a map of PID → { ppid, command }
     const processes = new Map<string, { ppid: string; command: string }>();
@@ -7943,6 +7945,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // (`caffeinate`, `mcp-stdio-entry`, a bare `mcp`, …).
     const activeProcesses = descendants.filter(p => {
       if (isMcpLauncherShell(p.command, processes.get(processes.get(p.pid)?.ppid ?? '')?.command)) return false;
+      if (residentProcesses.some(pattern => pattern.test(p.command))) return false;
       if (isToolShellCommand(p.command)) return true;
       if (extraBaseline.some(pattern => pattern.test(p.command))) return false;
       return !BASELINE_PROCESS_PATTERNS.some(pattern => pattern.test(p.command));
@@ -8368,7 +8371,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
   async checkSessionWorkState(
     tmuxSession: string,
     opts?: {
-      /** Count a framework's resident helper (Codex's code-mode host) as idle.
+      /** Count a framework's resident helper (Codex's code-mode host, Claude's git
+       *  file watcher) as idle.
        *  Only the swap work gate sets it; see FRAMEWORK_RESIDENT_HELPER_PATTERNS
        *  for why the other readers of this probe do not. */
       residentHelpersIdle?: boolean;
@@ -8430,9 +8434,10 @@ rm()  { "${shimRunner}" rm  "$@"; }
         // footer read as idle a live Claude tool shell is a background task or
         // a monitor the session left running at its prompt, not a turn.
         const idleSubtrees = opts?.ownBackgroundIdle && footer === 'idle' ? [CLAUDE_TOOL_SHELL_PATTERN] : [];
-        proc = ps === null ? 'indeterminate' : this.computeHasActiveProcesses(panePid, ps, extraBaseline, idleSubtrees) ? 'working' : 'idle';
+        const watchers = opts?.residentHelpersIdle ? [CLAUDE_FILE_WATCHER_PATTERN] : [];
+        proc = ps === null ? 'indeterminate' : this.computeHasActiveProcesses(panePid, ps, extraBaseline, idleSubtrees, watchers) ? 'working' : 'idle';
         if (proc === 'idle' && ps !== null && idleSubtrees.length > 0 && opts?.report
-          && this.computeHasActiveProcesses(panePid, ps, extraBaseline)) {
+          && this.computeHasActiveProcesses(panePid, ps, extraBaseline, [], watchers)) {
           opts.report.ownBackgroundEnded = true;
         }
       }

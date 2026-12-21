@@ -27212,7 +27212,11 @@ export async function startServer(options: StartOptions): Promise<void> {
           // Round 2: the account the respawn actually landed on (a gated Antigravity re-place may differ).
           const newName = 'newSessionName' in r ? r.newSessionName : undefined;
           const usedId = newName ? state.listSessions({ status: 'running' }).find((s) => s.tmuxSession === newName)?.subscriptionAccountId : undefined;
-          return { ok: true, ...(usedId ? { accountId: usedId } : {}), ...(newName ? { newSessionName: newName } : {}) };
+          const carried = 'conversationCarried' in r ? r.conversationCarried : undefined;
+          return {
+            ok: true, ...(usedId ? { accountId: usedId } : {}), ...(newName ? { newSessionName: newName } : {}),
+            ...(carried !== undefined ? { conversationCarried: carried } : {}),
+          };
         },
         // swap-verify-resume: a swap says "resumed" only once the restarted session
         // is alive past the settle window and answering or at its ready prompt.

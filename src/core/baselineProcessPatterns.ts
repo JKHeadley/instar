@@ -60,6 +60,25 @@ export const FRAMEWORK_RESIDENT_HELPER_PATTERNS: readonly RegExp[] = [
   /\bcodex-code-mode-host\b/,
 ];
 
+/** The options Claude Code puts on its file-watcher git call: single-token `-c` settings and its two fixed ones. */
+const CLAUDE_WATCHER_GIT =
+  String.raw`(?:\S*\/)?git -c protocol\.ext\.allow=never -c core\.alternateRefsCommand=f\(\) \{ git --git-dir="\$1" for-each-ref --format='%\(objectname\)'; \}; f(?: -c [\w.-]+=[\w./-]*| --literal-pathspecs)* fsmonitor--daemon run`;
+/** Its supervising shell, up to the command it runs. */
+const CLAUDE_WATCHER_SHELL =
+  String.raw`(?:\S*\/)?sh -c exec 3<&0; "\$@" & watcher=\$!; \(read -r _ <&3; kill 0\) & stopper=\$!; wait \$watcher; kill \$stopper sh `;
+
+/**
+ * Claude Code's own git file watcher. It keeps one per folder it works in for the whole
+ * session: a supervising shell, a stopper copy of that shell and the git daemon. The shell
+ * reads as a tool shell, so every idle Claude session that had one read as working
+ * (20 Dec 2026: normal account moves of idle sessions were refused session-busy).
+ *
+ * Literal and end to end, one process at a time: anything added to either command, and any
+ * other process under them, is still judged as work. Swap work gate only, for the reason
+ * given above: the kill-side readers keep counting it.
+ */
+export const CLAUDE_FILE_WATCHER_PATTERN = new RegExp(`^(?:${CLAUDE_WATCHER_SHELL})?${CLAUDE_WATCHER_GIT}\\s*$`);
+
 /**
  * The subset that are MCP stack ROOTS — everything descending from one of these
  * is part of the resident MCP stack (Chromium under playwright-mcp, a language
