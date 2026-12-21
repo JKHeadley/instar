@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "slug": "group-green-pr-automerge-fleet-default",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T13:14:28.241Z",
+  "artifactPath": "upgrades/side-effects/group-green-pr-automerge-fleet-default.md",
+  "artifactSha256": "0ed151814af10cec6ac942e4b43d3815059b5f85669363c60dbd23bee1393e9f",
+  "specPath": "docs/specs/green-pr-automerge-fleet-rung.md",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/config/ConfigDefaults.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/devGatedFeatures.ts",
+    "src/data/awareness/green-pr-automerge-fleet-default.md",
+    "src/monitoring/GreenPrAutoMerger.ts",
+    "src/monitoring/GuardLatchStore.ts",
+    "src/monitoring/greenPrAutomergeWiring.ts",
+    "src/monitoring/guardManifest.ts",
+    "src/server/CapabilityIndex.ts",
+    "tests/e2e/green-pr-automerge-fleet-default-lifecycle.test.ts",
+    "tests/integration/green-pr-automerge-routes.test.ts",
+    "tests/unit/PostUpdateMigrator-mergeRunnerAutoArm.test.ts",
+    "tests/unit/feature-delivery-completeness.test.ts",
+    "tests/unit/green-pr-automerge-fleet-default.test.ts",
+    "tests/unit/green-pr-automerger.test.ts",
+    "tests/unit/guard-latch-store.test.ts",
+    "tests/unit/lint-dev-agent-dark-gate.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Tier 2: this turns on by default, for every agent, a watcher that can merge pull requests, so it is a fleet-wide default for a merge authority; it still merges only on the single development agent, keeps every saved opt-out, and stops itself on a merge at an unexpected head.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "2b360a05bd8e04bedf9a2145b3afc78bd8fbca0c5505ab93e9347f04d0cba9a9",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-21T13:14:29.105Z"
+  }
+}

@@ -340,7 +340,6 @@ describe('lint-dev-agent-dark-gate', () => {
       'monitoring.correctionLearning.enabled',
       'monitoring.apprenticeshipCycleSla.enabled',
       'monitoring.geminiCapacityEscalation.enabled',
-      'monitoring.greenPrAutoMerge.enabled',
       'threadline.a2aCheckIn.enabled',
       'mentor.enabled',
       'mentor.autonomousFix.enabled',

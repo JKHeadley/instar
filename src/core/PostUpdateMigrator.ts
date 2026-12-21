@@ -16176,8 +16176,10 @@ When sessions are shut down autonomously (resource pressure, quota, age limits),
     }
 
     // Green-PR Auto-Merge (green-pr-automerge-enforcement + mergerunner-auto-arm-
-    // handoff). Off fleet-wide; the awareness still ships so an agent on a dev
-    // install where it's armed knows the hold contract + the levers.
+    // handoff). On by default since the 2026-12-18 fleet rung, merging only on the single
+    // development agent; the awareness ships everywhere so an armed agent knows the hold
+    // contract + the levers. The 'single development agent (Echo)' marker re-syncs a
+    // section that still carries the old off-fleet-wide wording.
     //
     // Migration Parity (mergerunner-auto-arm-handoff M1): the OLD content-sniff
     // appended ONLY when the route string was ABSENT, so an agent that ALREADY
@@ -16187,10 +16189,12 @@ When sessions are shut down autonomously (resource pressure, quota, age limits),
     // OLD section by the ABSENCE of a marker that exists ONLY in the updated copy
     // (\`mergeStrategy\`) and REPLACES it; a brand-new install still gets the
     // appended section. Idempotent: once the marker is present, no-op.
+    const GREEN_PR_INTRO_OLD = `Off fleet-wide (\`monitoring.greenPrAutoMerge\`); armed per dev agent with \`expectedGhLogin\`.`;
+    const GREEN_PR_INTRO_NEW = `On by default (\`monitoring.greenPrAutoMerge\`), but it merges only for the single development agent (Echo) armed with \`expectedGhLogin\` in an instar source checkout, until a scoped GitHub App credential exists; anywhere else it stays inert. A merge at a head it did not arm stops it by itself (a rollback stop the operator re-enables with the PIN).`;
     const GREEN_PR_SECTION = `
 ## Green-PR Auto-Merge (Phase 7 becomes machinery)
 
-When one of my own PRs goes green, a background watcher merges it — I never hand the merge click back to the operator, and the merge survives my session dying (the prose "Phase 7" rule died with the session that read it; this is machinery). Off fleet-wide (\`monitoring.greenPrAutoMerge\`); armed per dev agent with \`expectedGhLogin\`. Repo-gated → 503 on a plain install.
+When one of my own PRs goes green, a background watcher merges it — I never hand the merge click back to the operator, and the merge survives my session dying (the prose "Phase 7" rule died with the session that read it; this is machinery). ${GREEN_PR_INTRO_NEW} Repo-gated → 503 on a plain install.
 
 - Status: \`curl -H "Authorization: Bearer $AUTH" http://localhost:4042/green-pr-automerge\` — last tick, breaker, episodes, the dual-latch gate, the Layer-2 snapshot, plus \`armedCount\` + \`armed[]\` (PRs whose GitHub native auto-merge is armed and waiting on CI).
 - **How the merge happens (\`mergeStrategy\`).** Default \`auto\`: the watcher ARMS GitHub native auto-merge (\`safe-merge … --auto\`) and hands the wait off to GitHub — GitHub merges the instant every required check passes (enforcing branch protection, never bypassing it), so a server-restart-mid-merge can't strand it. The eventual merge is confirmed on a later reconciliation tick. \`mergeStrategy:'admin'\` restores the legacy synchronous poll-then-\`--admin\` behavior — the rollback lever and the escape hatch for a repo with "Allow auto-merge" disabled. An \`armed\`/\`armed-overdue\` (>24h, surfaced) episode means "GitHub owns the merge, waiting on CI" — not a failure.
@@ -16221,6 +16225,20 @@ When one of my own PRs goes green, a background watcher merges it — I never ha
       }
       patched = true;
       result.upgraded.push('CLAUDE.md: updated Green-PR Auto-Merge section (mergeStrategy + disarm-reach + armed states + approval-required + independent review + author ownership + agent stop release)');
+    } else if (!content.includes('single development agent (Echo)')) {
+      // Fleet rung (2026-12-18): a section that is current in every other respect only
+      // needs its opening sentence changed. Rewrite that sentence in place and touch
+      // nothing else: a whole-section replace runs to the end of the file when the
+      // section is last, and would drop lines appended after it (earlier in this run,
+      // or the owner's own). A hand-edited sentence is left alone; the feature note
+      // carries the new fact either way.
+      if (content.includes(GREEN_PR_INTRO_OLD)) {
+        content = content.replace(GREEN_PR_INTRO_OLD, GREEN_PR_INTRO_NEW);
+        patched = true;
+        result.upgraded.push('CLAUDE.md: updated Green-PR Auto-Merge opening sentence (fleet-rung wording)');
+      } else {
+        result.skipped.push('CLAUDE.md: Green-PR Auto-Merge opening sentence hand-edited; left as is');
+      }
     } else {
       result.skipped.push('CLAUDE.md: Green-PR Auto-Merge section already up to date');
     }
@@ -20842,6 +20860,11 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
     } else {
       result.skipped.push('config.json: greenPrAutoMerge auto-arm defaults already present or feature absent');
     }
+
+    // green-pr auto-merge fleet rung (2026-12-18): the default is now on. An agent with no
+    // saved monitoring.greenPrAutoMerge.enabled gets `true` from the add-missing defaults
+    // above. A saved value is never changed: a saved `false` cannot be told apart from an
+    // owner's deliberate off (no login does not prove an old default), so it is kept.
 
     // WS5.2 R12.iii (Migration Parity §2): add the offline-revocation reconnect-deadline default to
     // an existing multiMachine.accountFollowMe block. Existence-checked, idempotent, never clobbers

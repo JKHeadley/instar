@@ -886,10 +886,16 @@ const SHARED_DEFAULTS: Record<string, unknown> = {
     },
     // green-pr-automerge-enforcement R7: the background watcher that merges a
     // green, mergeable, non-held PR this agent authored (Phase 7 becomes
-    // machinery). DARK_GATE_EXCLUSIONS: deliberate-fleet-default — off fleet-wide,
-    // flipped on (with expectedGhLogin) per dev agent. Repo-gated.
+    // machinery). On by default for every agent (maturation fleet rung,
+    // 2026-12-18; docs/specs/green-pr-automerge-fleet-rung.md). It still merges
+    // nothing unless ALL hold: the agent runs in an instar source checkout with the
+    // installed safe-merge (repo gate), it is THE single development agent
+    // (developmentAgent + GREEN_PR_OPERATOR_TOKEN_AGENT; the parent spec requires a
+    // scoped GitHub App before any second agent is armed; greenPrBootDecision), AND
+    // expectedGhLogin is set. Anywhere else it stays inert. A merge at a head it did
+    // not arm sets a rollback stop automatically (operator PIN re-enables).
     greenPrAutoMerge: {
-      enabled: false,
+      enabled: true,
       dryRun: false,
       tickIntervalMs: 600_000,
       maxAttempts: 3,

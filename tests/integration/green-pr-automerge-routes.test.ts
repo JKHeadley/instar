@@ -39,7 +39,7 @@ function baseCtx(stateDir: string, over: Partial<RouteContext>): RouteContext {
 
 const disarmTracker: { calls: number[] } = { calls: [] };
 
-function fakeWatcher(stateDir: string, latches: GuardLatchStore, prs: PrSummary[] = [], seedArmed: Array<{ pr: number; armedHead: string }> = []): GreenPrAutoMerger {
+function fakeWatcher(stateDir: string, latches: GuardLatchStore, prs: PrSummary[] = [], seedArmed: Array<{ pr: number; armedHead: string }> = [], over: Partial<GreenPrAutoMergerDeps> = {}): GreenPrAutoMerger {
   let state = freshState();
   for (const a of seedArmed) {
     state.episodes[a.pr] = { pr: a.pr, headRefOid: a.armedHead, attempts: 0, rearmEpisodes: 0, state: 'active', armedAt: Date.now(), armedHead: a.armedHead };
@@ -61,6 +61,7 @@ function fakeWatcher(stateDir: string, latches: GuardLatchStore, prs: PrSummary[
     loadState: () => state,
     saveState: (s) => { state = s; },
     now: () => Date.now(),
+    ...over,
   };
   return new GreenPrAutoMerger(deps, { agentNamespace: 'echo', repo: 'JKHeadley/instar', enabled: true, expectedGhLogin: 'echo-bot' });
 }
@@ -126,6 +127,31 @@ describe('green-pr-automerge routes (integration)', () => {
     // enable WITH the PIN re-arms.
     const en = await request(app).post('/green-pr-automerge/enable').send({ pin: PIN });
     expect(en.status).toBe(200);
+    expect((await request(app).get('/green-pr-automerge')).body.gate.mergeAllowed).toBe(true);
+  });
+
+  it('a merge at a head the watcher did not arm closes the gate by itself (fleet rollback signal); the PIN re-enables', async () => {
+    // As greenPrAutomergeWiring does (minus its check that the write was saved): haltMerging sets the real rollback latch.
+    const watcher = fakeWatcher(stateDir, latches, [], [{ pr: 100, armedHead: 'armedSha' }, { pr: 101, armedHead: 'sha101' }], {
+      refetchPr: async (n) => (n === 100
+        ? { title: 'feat', labels: [], isDraft: false, headRefOid: 'pushedAfterGreen', state: 'MERGED', mergeCommitOid: 'sq', autoMergeRequest: null }
+        : { title: 'feat', labels: [], isDraft: false, headRefOid: 'sha101', state: 'OPEN', autoMergeRequest: { expectedHeadOid: 'sha101' } }),
+      haltMerging: (reason: string) => latches.set('rollback', reason),
+    });
+    const app = appWith(baseCtx(stateDir, { greenPrAutoMerger: watcher, guardLatchStore: latches }));
+    expect((await request(app).get('/green-pr-automerge')).body.gate.mergeAllowed).toBe(true);
+
+    expect((await request(app).post('/green-pr-automerge/tick')).status).toBe(200);
+
+    const after = await request(app).get('/green-pr-automerge');
+    expect(after.body.gate.mergeAllowed).toBe(false);
+    expect(after.body.gate.reason).toBe('rollback');
+    expect(disarmTracker.calls).toEqual([101]);
+    expect(after.body.armedCount).toBe(0);
+
+    // Re-enabling is the operator's PIN, as for any rollback.
+    expect((await request(app).post('/green-pr-automerge/enable').send({})).status).toBe(403);
+    expect((await request(app).post('/green-pr-automerge/enable').send({ pin: PIN })).status).toBe(200);
     expect((await request(app).get('/green-pr-automerge')).body.gate.mergeAllowed).toBe(true);
   });
 

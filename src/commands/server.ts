@@ -28898,12 +28898,14 @@ export async function startServer(options: StartOptions): Promise<void> {
         // safeMergePath: the INSTALLED safe-merge (the trusted side), never the
         // working checkout's copy (local-verify-merge-authority §2; ACT-150).
         const { repoPath, safeMergePath } = wiring.resolveGreenPrPaths(process.cwd());
-        if (wiring.isAnalyzableGreenPrRepo(repoPath, safeMergePath)) {
+        const agentNamespace = wiring.resolveGreenPrAgentNamespace(gpCfg.agentNamespace, config.projectName);
+        const gpBoot = wiring.greenPrBootDecision({
+          analyzableRepo: wiring.isAnalyzableGreenPrRepo(repoPath, safeMergePath),
+          developmentAgent: (config as { developmentAgent?: unknown }).developmentAgent,
+          agentNamespace,
+        });
+        if (gpBoot === 'build') {
           const gpMachineId = coordinator.identity?.machineId ?? `m_host_${os.hostname()}`;
-          const agentNamespace = wiring.resolveGreenPrAgentNamespace(
-            gpCfg.agentNamespace,
-            config.projectName,
-          );
           const wiringOpts = {
             repoPath, safeMergePath, stateDir: config.stateDir, machineId: gpMachineId,
             repo: 'JKHeadley/instar', agentNamespace,
@@ -28982,17 +28984,18 @@ export async function startServer(options: StartOptions): Promise<void> {
             // (the class deep-merges its defaults — enabled:true, redThresholdMs:2h).
             redPrWatchdog: (gpCfg as { redPrWatchdog?: { enabled?: boolean; redThresholdMs?: number } }).redPrWatchdog,
           } as never);
-          if (greenPrAutoMerger.invariantOk && greenPrAutoMerger.configurationOk) {
+          // Start decision + log line live in the wiring module (server.ts size limit).
+          const gpStart = wiring.greenPrStartOutcome(greenPrAutoMerger);
+          // Registered whenever built: a built watcher that did not start reads off-runtime-divergent.
+          const gpForGuard = greenPrAutoMerger;
+          guardRegistry.register('monitoring.greenPrAutoMerge.enabled', () => gpForGuard.guardStatus());
+          if (gpStart.start) {
             guardLatchStore.markPoolArmed(); // R7: this pool is deliberately armed
             greenPrAutoMerger.start();
-            console.log(pc.green('  GreenPrAutoMerger enabled (auto-merges green self-authored PRs — Phase 7 machinery)'));
-          } else if (!greenPrAutoMerger.invariantOk) {
-            console.log(pc.red(`  GreenPrAutoMerger NOT started — timeout invariant violated: ${greenPrAutoMerger.invariantReason}`));
-          } else {
-            console.log(pc.red(`  GreenPrAutoMerger NOT started — configuration invalid: ${greenPrAutoMerger.configurationIssues.join(', ')}`));
           }
+          console.log(pc[gpStart.level](gpStart.message));
         } else {
-          console.log(pc.dim('  GreenPrAutoMerge enabled in config but no analyzable instar repo + safe-merge found — staying inert'));
+          console.log(pc.dim(wiring.greenPrInertLine(gpBoot)));
         }
       }
     }

@@ -1268,11 +1268,12 @@ export const DARK_GATE_EXCLUSIONS: DarkGateExclusion[] = [
   //    side-effect that reaches an external system or the operator (a send, a PR
   //    merge, a remote mutation). De-dup/rate-limiting reduces severity but an
   //    auto-send is an auto-send. Held off-on-dev; opt-in per agent. (CMT-1438) ──
-  {
-    configPath: 'monitoring.greenPrAutoMerge.enabled',
-    category: 'action-bearing',
-    reason: 'green-PR auto-merge watcher — merges PRs (an irreversible external mutation) when live. Off fleet-wide; flipped on per dev agent with expectedGhLogin. safe-merge re-verifies + lease-gated + runtime rollback + breaker; GitHub App is a binding precondition before any fleet promotion.',
-  },
+  // (monitoring.greenPrAutoMerge.enabled LEFT this list on 2026-12-18: maturation
+  //  fleet rung, default on; docs/specs/green-pr-automerge-fleet-rung.md. Merging
+  //  still runs only on the single pinned development agent with expectedGhLogin set
+  //  (greenPrBootDecision): the parent spec's precondition, a scoped GitHub App before
+  //  any second agent is armed, is enforced in code.)
+
   {
     configPath: 'multiMachine.leaseSelfHeal.staleHolderTakeover.enabled',
     category: 'action-bearing',

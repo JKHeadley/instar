@@ -117,6 +117,63 @@ describe('migrateClaudeMd — Green-PR section REPLACE for already-armed agents 
     expect(runClaudeMdMigration(projectDir).upgraded.some((u) => /Green-PR Auto-Merge/.test(u))).toBe(false);
   });
 
+  // Fleet rung (2026-12-18). The section as a previously current agent has it: the shipped
+  // section text with the old opening sentence. Taken from a real migration run so it is the
+  // exact text, not a hand copy.
+  const OLD_INTRO = 'Off fleet-wide (`monitoring.greenPrAutoMerge`); armed per dev agent with `expectedGhLogin`.';
+  function previouslyCurrentSection(): string {
+    fs.writeFileSync(claudeMdPath, '# CLAUDE.md\n');
+    runClaudeMdMigration(projectDir);
+    const full = fs.readFileSync(claudeMdPath, 'utf-8');
+    const from = full.indexOf('\n## Green-PR Auto-Merge (Phase 7 becomes machinery)');
+    const lastBullet = full.indexOf('- **A human approval is required by the repo (approval-required):**', from);
+    const to = full.indexOf('\n', lastBullet);
+    const current = full.slice(from, to + 1);
+    expect(current).toContain('single development agent (Echo)');
+    const old = current.replace(/On by default \(`monitoring\.greenPrAutoMerge`\)[^\n]*?the PIN\)\./, OLD_INTRO);
+    expect(old).toContain(OLD_INTRO);
+    expect(old).not.toContain('single development agent (Echo)');
+    return old;
+  }
+
+  it('fleet rung: a previously current section LAST in the file gets only its opening sentence changed; a line appended in the same run and an owner line after it survive', () => {
+    const oldSection = previouslyCurrentSection();
+    const ownerLine = 'My own note after the section: keep this line exactly.';
+    // No /secrets/provision-entry marker yet, so this same run appends the provision line after the section.
+    fs.writeFileSync(claudeMdPath, '# CLAUDE.md\n\nIntro.\n' + oldSection + '\n' + ownerLine + '\n');
+    const before = fs.readFileSync(claudeMdPath, 'utf-8');
+    expect(before).not.toContain('/secrets/provision-entry');
+    const result = runClaudeMdMigration(projectDir);
+    expect(result.upgraded).toContain('CLAUDE.md: updated Green-PR Auto-Merge opening sentence (fleet-rung wording)');
+    expect(result.upgraded.some((u) => /updated Green-PR Auto-Merge section/.test(u))).toBe(false);
+    const after = fs.readFileSync(claudeMdPath, 'utf-8');
+    expect(after).toContain('single development agent (Echo)');
+    expect(after).not.toContain('Off fleet-wide');
+    expect(after).toContain(ownerLine);
+    expect(after).toContain('/secrets/provision-entry');
+    expect(after.match(/## Green-PR Auto-Merge/g)!.length).toBe(1);
+    // Every other line of the old section is still there, unchanged.
+    for (const line of oldSection.split('\n').filter((l) => l.trim() && !l.includes(OLD_INTRO))) {
+      expect(after).toContain(line);
+    }
+    // Second pass: nothing changes at all.
+    const second = runClaudeMdMigration(projectDir);
+    expect(second.upgraded.some((u) => /Green-PR Auto-Merge/.test(u))).toBe(false);
+    expect(second.skipped).toContain('CLAUDE.md: Green-PR Auto-Merge section already up to date');
+    expect(fs.readFileSync(claudeMdPath, 'utf-8')).toBe(after);
+  });
+
+  it('fleet rung: a hand-edited opening sentence is left alone (no replace, no duplicate) and the run reports it', () => {
+    const oldSection = previouslyCurrentSection().replace(OLD_INTRO, 'Owner wording here.');
+    fs.writeFileSync(claudeMdPath, '# CLAUDE.md\n\nIntro.\n' + oldSection + '\nOwner tail.\n');
+    const result = runClaudeMdMigration(projectDir);
+    expect(result.skipped).toContain('CLAUDE.md: Green-PR Auto-Merge opening sentence hand-edited; left as is');
+    const after = fs.readFileSync(claudeMdPath, 'utf-8');
+    expect(after).toContain('Owner wording here.');
+    expect(after).toContain('Owner tail.');
+    expect(after.match(/## Green-PR Auto-Merge/g)!.length).toBe(1);
+  });
+
   it('APPENDS the section for a brand-new agent that has no Green-PR section at all', () => {
     fs.writeFileSync(claudeMdPath, '# CLAUDE.md\n\nNo green-pr here.\n');
     const result = runClaudeMdMigration(projectDir);

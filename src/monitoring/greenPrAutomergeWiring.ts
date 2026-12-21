@@ -198,6 +198,57 @@ export function isAnalyzableGreenPrRepo(repoPath: string, safeMergePath: string)
   }
 }
 
+/**
+ * The one agent the operator-token phase allows (docs/specs/green-pr-automerge-fleet-rung.md).
+ * The parent design (green-pr-automerge-enforcement.md) calls the operator-token phase
+ * "the single-dev-agent phase" and requires a scoped GitHub App credential "before any
+ * second agent is armed". `developmentAgent` is a per-agent flag, not one agent, so the
+ * single agent is pinned here. Widening it is the scoped GitHub App change.
+ */
+export const GREEN_PR_OPERATOR_TOKEN_AGENT = 'echo';
+
+/**
+ * Who may run the merge watcher (maturation fleet rung, 2026-12-18). The switch is on
+ * by default for every agent; the watcher is built only for the pinned development agent
+ * in an instar checkout. Everywhere else it is not built (routes 503).
+ */
+export type GreenPrBootDecision = 'build' | 'no-repo' | 'not-development-agent' | 'not-authorized-agent';
+export function greenPrBootDecision(input: { analyzableRepo: boolean; developmentAgent: unknown; agentNamespace: string }): GreenPrBootDecision {
+  if (!input.analyzableRepo) return 'no-repo';
+  if (input.developmentAgent !== true) return 'not-development-agent';
+  if (input.agentNamespace !== GREEN_PR_OPERATOR_TOKEN_AGENT) return 'not-authorized-agent';
+  return 'build';
+}
+
+/** The boot log line for a watcher that is not built (kept out of server.ts: TS2563 size limit). */
+export function greenPrInertLine(decision: Exclude<GreenPrBootDecision, 'build'>): string {
+  if (decision === 'no-repo') return '  GreenPrAutoMerge enabled in config but no analyzable instar repo + safe-merge found — staying inert';
+  return '  GreenPrAutoMerge on, but until a scoped GitHub App credential exists merging runs only on the single development agent — staying inert';
+}
+
+/**
+ * Whether a built watcher starts, and its boot log line. On by default for every agent
+ * (fleet rung), but arming is a per-agent act: when the ONLY configuration issue is an
+ * empty expectedGhLogin the agent was never armed, which is inert, not an error.
+ */
+export function greenPrStartOutcome(m: {
+  invariantOk: boolean;
+  configurationOk: boolean;
+  configurationIssues: readonly string[];
+  invariantReason?: string | null;
+}): { start: boolean; level: 'green' | 'dim' | 'red'; message: string } {
+  if (m.invariantOk && m.configurationOk) {
+    return { start: true, level: 'green', message: '  GreenPrAutoMerger enabled (auto-merges green self-authored PRs — Phase 7 machinery)' };
+  }
+  if (!m.invariantOk) {
+    return { start: false, level: 'red', message: `  GreenPrAutoMerger NOT started — timeout invariant violated: ${m.invariantReason}` };
+  }
+  if (m.configurationIssues.length === 1 && m.configurationIssues[0] === 'expectedGhLogin is empty') {
+    return { start: false, level: 'dim', message: '  GreenPrAutoMerge on but not armed for this agent (no expectedGhLogin) — staying inert' };
+  }
+  return { start: false, level: 'red', message: `  GreenPrAutoMerger NOT started — configuration invalid: ${m.configurationIssues.join(', ')}` };
+}
+
 /** Does any changed file touch a protected path (the verifier's protectedPath flag)? */
 export function diffTouchesProtected(files: string[]): boolean {
   return files.some((f) => PROTECTED_PATH_PREFIXES.some((p) => f === p || f.startsWith(p)));
@@ -640,6 +691,16 @@ export function buildGreenPrDeps(opts: GreenPrWiringOpts, latches: GuardLatchSto
     },
     runner,
     latches,
+    // Fleet rollback signal: a merge at an unarmed head sets the same absorbing
+    // rollback stop the /green-pr-automerge/rollback route sets (operator-class;
+    // the operator's PIN re-enables).
+    // The store logs a failed disk write instead of throwing; a stop that would vanish on
+    // restart must not read as saved, so it throws here and the watcher fails closed.
+    haltMerging: (reason: string) => {
+      const latchId = latches.set('rollback', reason);
+      if (!latches.lastWriteSaved()) throw new Error(`rollback stop ${latchId} was not saved to disk`);
+      return latchId;
+    },
     postAttentionAggregate: opts.postAttentionAggregate,
     audit,
     loadState,
