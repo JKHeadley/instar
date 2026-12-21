@@ -22650,11 +22650,13 @@ export async function startServer(options: StartOptions): Promise<void> {
     }) : undefined;
     agyWiring.setAgyLateRefs({ extOperationGate: operationGate ?? null });
     const sentinelEnabled = extOpsEnabled && extOpsConfig?.sentinel?.enabled !== false;
-    const judgeEmergencyStop = sentinelEnabled
-      ? (await import('../core/emergencyStopJudge.js')).buildEmergencyStopJudge({
+    const emergencyStopModule = sentinelEnabled ? await import('../core/emergencyStopJudge.js') : null;
+    const judgeEmergencyStop = emergencyStopModule
+      ? emergencyStopModule.buildEmergencyStopJudge({
           stateDir: config.stateDir,
           forceFileKey: config.secrets?.forceFileKey,
           luna: sharedIntelligence,
+          pickAccount: () => emergencyStopModule.pickStopJudgeAccount(subscriptionPool.list(), Date.now(), windowAwareSelection()),
           provenance: () => _judgmentProvenance,
         })
       : undefined;
