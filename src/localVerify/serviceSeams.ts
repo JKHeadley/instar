@@ -197,8 +197,9 @@ export function buildDefaultServiceSeams(opts: DefaultServiceSeamOpts): Omit<Loc
       if (!out) return null;
       try {
         const rows: unknown = JSON.parse(out);
-        // GitHub lists at most 300 files: a list that long may be cut short.
-        if (!Array.isArray(rows) || rows.length >= 300) return null;
+        if (!Array.isArray(rows)) return null;
+        // GitHub lists at most 300 files: a list that long may be cut short, and reading it again changes nothing.
+        if (rows.length >= 300) return [];
         const paths: string[] = [];
         for (const r of rows) {
           // An absent or unknown status could hide an old name.

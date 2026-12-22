@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-failed-read-keeps-pass",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-22T15:49:22.403Z",
+  "artifactPath": "upgrades/side-effects/group-failed-read-keeps-pass.md",
+  "artifactSha256": "642cd6aa1b07445234cea80260cda8d9c85981d8abb30da31b6d11e8fc4d3a67",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/serviceSeams.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "tests/unit/localVerify/serviceSeams-listOpenPrs.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A small correction inside one decision: a failed read takes the retry that already exists for the same step; nothing new may land; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/failed-read-keeps-pass.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-failed-read-keeps-pass.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "65b5449cac49c1bbcefe0a6c7c34d86b7dd9dcca221eda423c124a4a03296f36",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-22T15:49:22.650Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop or timer; the existing retry keeps its three attempts and ten minutes"
+  }
+}
