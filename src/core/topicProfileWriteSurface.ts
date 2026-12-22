@@ -210,6 +210,8 @@ export class TopicProfileWriteSurface {
      * eligible (crossTopicEligible). Lets an operator principal write a topic with no bound operator.
      */
     crossTopicConfirm?: { sourceTopicId: number };
+    /** Live authenticated command only. Never populated by a token or proposal. */
+    ownerOrder?: { topicId: number; messageId: number; eligible: () => boolean };
   }): Promise<ProfileWriteResult> {
     const topicKey = String(req.topicKey);
     const regime = this.deps.regime();
@@ -223,9 +225,19 @@ export class TopicProfileWriteSurface {
         return { ok: false, reply: 'From another conversation I can change only the engine, model, model tier, thinking mode or effort.', refusal: { reason: 'cross-topic-field' } };
       }
     }
-    const authRefusal = await this.authorize(topicKey, req.principal, req.origin, req.crossTopicConfirm);
+    const order = req.ownerOrder;
+    if (order && (req.principal.kind !== 'operator' || req.principal.platform !== 'telegram'
+        || req.origin !== 'conversational' || req.confirmation || req.crossTopicConfirm
+        || Object.keys(req.patch).length !== 1 || typeof req.patch.model !== 'string'
+        || !/^claude-(opus|sonnet)-[0-9]+-[0-9]+$/.test(req.patch.model) || !regime.enabled || regime.dryRun || !order.eligible())) {
+      return { ok: false, reply: 'The model order no longer matches this conversation.', refusal: { reason: 'proposal-changed' } };
+    }
+    const authRefusal = await this.authorize(topicKey, req.principal, req.origin,
+      order ? { sourceTopicId: order.topicId } : req.crossTopicConfirm);
     if (authRefusal) return authRefusal;
-    const updatedBy = this.principalStamp(req.principal);
+    const updatedBy = order
+      ? `owner-model-order:${order.topicId}:${order.messageId}:${this.principalStamp(req.principal)}`
+      : this.principalStamp(req.principal);
 
     // ── §10.2 closed-enum clamp (every field, before persist) ──────────────
     const resolved = this.deps.resolver.resolve(topicKey);
@@ -345,6 +357,12 @@ export class TopicProfileWriteSurface {
           // §5.1 cadence: every accepted write here is individually disclosed
           // (no §8 coalescing window until the orchestrator is live).
           { shiftPrevious: true, expectedDisplayRevision: req.expectedDisplayRevision,
+            ...(order ? {
+              beforeWrite: () => {
+                if (!order.eligible() || this.deps.localModelBinding(topicKey)
+                    || this.deps.resolver.resolve(topicKey).framework !== CLAUDE_CODE_FRAMEWORK) throw new ProposalChangedError();
+              },
+            } : {}),
             ...(req.confirmation ? {
               beforeWrite: () => {
                 const fresh = this.renderProposalEcho(topicKey, req.patch, req.confirmation!.name);
@@ -411,7 +429,9 @@ export class TopicProfileWriteSurface {
     const fullyLive = regime.enabled && !regime.dryRun;
     let legacyRespawned = false;
     let respawnNote = '';
-    if (frameworkChanged && changed) {
+    if (order && changed) {
+      respawnNote = ' This takes effect on the next launch so the current conversation stays open.';
+    } else if (frameworkChanged && changed) {
       if (fullyLive && this.deps.orchestrator) {
         // §8 fully-live orchestration (debounce, busy-refusal, parking).
         await this.deps.orchestrator.onProfileWrite(topicKey, { frameworkChanged: true, origin: req.origin });

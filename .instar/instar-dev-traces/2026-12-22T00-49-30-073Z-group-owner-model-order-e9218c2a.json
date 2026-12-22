@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-owner-model-order",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-22T00:49:30.073Z",
+  "artifactPath": "upgrades/side-effects/group-owner-model-order.md",
+  "artifactSha256": "f4208cc2b35a39be0074167a8f88bd20381f6715fb1a9445729631eda0d6fafb",
+  "specPath": "docs/specs/owner-model-order.md",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/TopicProfileOrchestrator.ts",
+    "src/core/ownerModelOrder.ts",
+    "src/core/topicProfileWriteSurface.ts",
+    "src/scaffold/templates.ts",
+    "tests/e2e/topic-profile-lifecycle.test.ts",
+    "tests/integration/topic-profile-routes.test.ts",
+    "tests/unit/TopicProfileOrchestrator.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "An exact owner instruction can reach an unbound Telegram conversation. This changes profile authorization and restart behavior.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b91590b8de44a3416f259d1cc394ac4d16abdf05f22e72ebde9c99c9e7bb6733",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-22T00:49:30.556Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "A single owner event affects a fixed local snapshot once. No retries or scheduled actions."
+  }
+}

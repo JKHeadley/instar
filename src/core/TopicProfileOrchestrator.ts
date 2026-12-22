@@ -952,6 +952,13 @@ export class TopicProfileOrchestrator {
   private async respawnPhase(task: RespawnTask): Promise<void> {
     const key = task.topicKey;
     const slot = this.pendingSlots.get(key);
+    // Debounce, boot and deferred retries respect next-launch intent. The
+    // breaker and explicit switch-now remain independent. Escalation uses
+    // only the lock, never this queue.
+    if (!task.breakerRevert && !task.switchNowOverride && this.deps.store.resolve(key)?.updatedBy?.startsWith('owner-model-order:')) {
+      this.teardownSlot(key);
+      return;
+    }
 
     // Re-resolve from the cache AT THIS MOMENT (§8 dequeue-time resolution).
     const resolved = this.deps.resolveProfile(key);
@@ -1577,6 +1584,10 @@ export class TopicProfileOrchestrator {
       if (this.pinRevision(topicKey) === 'unset' && !topicConfigured) {
         delete notices[topicKey];
         this.audit_({ type: 'boot-sweep-default-only', topic: topicKey });
+        continue;
+      }
+      if (this.deps.store.resolve(topicKey)?.updatedBy?.startsWith('owner-model-order:')) {
+        delete notices[topicKey];
         continue;
       }
       if (!this.matchesExpectedLive(topicKey, lastApplied, resolved)) {

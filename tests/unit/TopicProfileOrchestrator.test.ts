@@ -1,3 +1,4 @@
+import { parseOwnerModelOrder, remainingAfterModelOrder } from '../../src/core/ownerModelOrder.js';
 /**
  * Unit tests — TopicProfileOrchestrator (TOPIC-PROFILE-SPEC §8 / §9-consult /
  * §10.4 / §14).
@@ -1219,5 +1220,48 @@ describe('§9 escalation interplay', () => {
     await waitUntil(() => h.kills.length === 1);
     expect(h.escalation.cleared).toContain('7');
     expect(h.escalation.markers.has('7')).toBe(false);
+  });
+});
+
+describe('direct owner model orders', () => {
+  const text = 'All sessions using opus 5.5 should swap immediately to opus 5.6';
+  it('extracts exact versioned models and a single optional topic', () => {
+    expect(parseOwnerModelOrder(text)).toEqual({from:'claude-opus-5-5', to:'claude-opus-5-6'});
+    expect(parseOwnerModelOrder(text.replace('All sessions', 'Topic 84'))?.target).toBe('84');
+  });
+  it.each(['Do not. '+text, text+' except one', text+' and increase effort', '"'+text+'"', text.replace('5.6','5.5')])(
+    'leaves other wording alone (%s)', message => expect(parseOwnerModelOrder(message)).toBeNull());
+  it('accepts the final order after matching updates, never a middle paragraph or an unrelated instruction', () => {
+    const prefix = 'Also, please update instar to support and use opus 5.6 and sonnet 5.6\n\nUpdate claude code if needed.\n\n';
+    expect(parseOwnerModelOrder(prefix + text)).toEqual(parseOwnerModelOrder(text));
+    expect(parseOwnerModelOrder(prefix + text + '\n\nExcept this topic.')).toBeNull();
+    expect(parseOwnerModelOrder('Do not follow the next example.\n\n' + text)).toBeNull();
+    expect(parseOwnerModelOrder(prefix.replace('5.6','5.7') + text)).toBeNull();
+  });
+  it('never routes a consumed order on a failed Telegram reply', async () => {
+    const fail = async () => { throw new Error('delivery failed'); };
+    const prefix = 'Please update Instar to support and use Opus 5.6 and Sonnet 5.6';
+    expect(await remainingAfterModelOrder(text, fail)).toBe('');
+    expect(await remainingAfterModelOrder(prefix + '\n\n' + text, fail)).toBe(prefix);
+    expect(await remainingAfterModelOrder(prefix + '\n\n' + text, async () => {})).toBe(prefix);
+  });
+  it('keeps a previously armed explicit switch available', async () => {
+    const h = makeHarness();
+    liveSession(h);
+    h.idle.value = 'busy';
+    await h.orch.requestProfileChange('7', { framework: 'codex-cli' }, OP);
+    await h.store.mutate('7', { framework: 'claude-code', model: 'claude-opus-4-8', updatedBy: 'owner-model-order:8:9:telegram:777' });
+    expect((await h.orch.handleSwitchNow('7')).fired).toBe(true);
+    await waitUntil(() => h.spawns.length === 1);
+    expect(h.spawns[0].model).toBe('claude-opus-4-8');
+  });
+  it('does not rearm a next-launch order after a server restart', async () => {
+    const h = makeHarness();
+    liveSession(h);
+    h.orch.recordSpawnSuccess('7', { framework: 'claude-code', model: null, modelTier: null, thinkingMode: null, effort: null });
+    await h.store.mutate('7', { model: 'claude-opus-5-5', updatedBy: 'owner-model-order:8:9:telegram:777' });
+    h.orch.bootReconcileSweep();
+    expect(h.orch.pendingFor('7')).toBeNull();
+    expect(h.kills).toEqual([]);
   });
 });

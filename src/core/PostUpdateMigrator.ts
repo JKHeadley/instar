@@ -18250,6 +18250,15 @@ ${topicProfileProposeBullet(port)}
       result.upgraded.push('CLAUDE.md: added Topic Profile awareness section');
     }
 
+    if (content.includes('Topic Profile (per-topic model') && !content.includes('**Direct owner model orders.**')) {
+      const at = content.indexOf('- What is this topic pinned to? `curl');
+      if (at >= 0) {
+        content = content.slice(0, at) + '- **Direct owner model orders.** In a private Telegram conversation with live profile controls, the owner can say “All sessions using Opus 4.8 should swap to Opus 5.5” or replace “All sessions” with “Topic 23”. Use exact catalog versions. The server saves the model for the next launch of matching local conversations without interrupting them. Other requests use the proposal flow.\n' + content.slice(at);
+        patched = true;
+        result.upgraded.push('CLAUDE.md: documented direct owner model orders');
+      }
+    }
+
     // Propose lane (spec retire-staged-features-2026-10-25): the agent's write
     // path now that the profile-intent classifier is gone. Content-sniffed on the
     // route; inserted right after the "What is this topic pinned to?" bullet when
