@@ -4706,6 +4706,25 @@ rm()  { "${shimRunner}" rm  "$@"; }
     try { this.claudeSessionBoundSink?.(session, claudeSessionId); } catch (err) { console.warn('[SessionManager] usage binding sink failed:', err); }
   }
 
+  /**
+   * Record a resumed Codex session's conversation id just before its first message. Codex reports it
+   * only once a turn starts, but Stage B types nothing into a session without an id, its first
+   * message included, so a restored session could never start. Called only once the pane reads as
+   * ready: an id recorded at launch would let another message be typed into a loading pane.
+   * Recorded only when the conversation's rollout is found in the home the session runs under.
+   */
+  private recordResumedCodexId(tmuxSession: string, resumeSessionId: string | undefined): void {
+    if (!resumeSessionId || !isSafeSessionRef(resumeSessionId)) return;
+    try {
+      const session = this.state.listSessions({ status: 'running' }).find((s) => s.tmuxSession === tmuxSession);
+      if (!session || session.framework !== CODEX_CLI_FRAMEWORK || session.claudeSessionId) return;
+      if (this.codexRolloutPathForSession({ ...session, claudeSessionId: resumeSessionId })) this.setClaudeSessionId(session.id, resumeSessionId);
+    } catch (err) {
+      // @silent-fallback-ok — logged; without the id the first message is refused and reported, as before.
+      console.warn(`[SessionManager] could not record the resumed Codex conversation of "${tmuxSession}": ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
   /** One line per session and refused id. It never skips a later check: a person can
    *  open a child's conversation in the parent session, and that id must then count. */
   private readonly refusedChildIds = new Set<string>();
@@ -11413,6 +11432,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // pending-inject boot recovery — so the InputGuard never flags instar's
       // own boot template as a suspected prompt injection (audit F7).
       options?.assertBootstrapAudience?.();
+      this.recordResumedCodexId(tmuxSession, options?.resumeSessionId);
       await this.injectBootstrap(tmuxSession, initialMessage,
         options?.bootstrapConversationIds?.[0] ?? options?.telegramTopicId,
         { wait: options?.awaitInitialInjection === true, promptGate: true, onHandedOff: () => this.pendingInjects.clear(tmuxSession) });
@@ -11556,6 +11576,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       console.log(`[SessionManager] Session "${tmuxSession}" reads as ready on a fresh check after the readiness timeout — injecting`);
       // Same instar-composed bootstrap as the ready path above — first-party (F7).
       options?.assertBootstrapAudience?.();
+      this.recordResumedCodexId(tmuxSession, options?.resumeSessionId);
       await this.injectBootstrap(tmuxSession, initialMessage,
         options?.bootstrapConversationIds?.[0] ?? options?.telegramTopicId,
         { wait: options?.awaitInitialInjection === true, promptGate: true, onHandedOff: () => this.pendingInjects.clear(tmuxSession) });

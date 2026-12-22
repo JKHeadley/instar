@@ -146,7 +146,9 @@ describe('NativeModuleHealer.invokeFromRemediator', () => {
   });
 
   it('prebuilt-first: a successful `npm install` heals without the from-source fallback (§A45 relaxed for healability)', async () => {
-    stub = stubHealer({});
+    // package.json names better-sqlite3, so `npm install` is safe here.
+    fs.writeFileSync(path.join(tmpDir, 'package.json'), JSON.stringify({ dependencies: { 'better-sqlite3': '^12.8.0' } }));
+    stub = stubHealer({ installPrefix: tmpDir });
     const spawnSpy = vi.spyOn(child_process, 'spawnSync').mockReturnValue({
       status: 0,
       stdout: 'added 1 package',
@@ -173,7 +175,9 @@ describe('NativeModuleHealer.invokeFromRemediator', () => {
   });
 
   it('falls back to from-source `--build-from-source --ignore-scripts` when the prebuilt install fails (§A28, §A45)', async () => {
-    stub = stubHealer({});
+    // package.json names better-sqlite3, so `npm install` is safe here.
+    fs.writeFileSync(path.join(tmpDir, 'package.json'), JSON.stringify({ dependencies: { 'better-sqlite3': '^12.8.0' } }));
+    stub = stubHealer({ installPrefix: tmpDir });
     let call = 0;
     const spawnSpy = vi.spyOn(child_process, 'spawnSync').mockImplementation(() => {
       call += 1;

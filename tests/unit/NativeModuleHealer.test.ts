@@ -399,6 +399,7 @@ describe('NativeModuleHealer', () => {
         path.join(prefix, 'node_modules', 'better-sqlite3', 'package.json'),
         JSON.stringify({ name: 'better-sqlite3', version: '12.10.0' }),
       );
+      fs.writeFileSync(path.join(prefix, 'package.json'), JSON.stringify({ dependencies: { 'better-sqlite3': '^12.8.0' } }));
       vi.spyOn(NativeModuleHealer as any, 'findBetterSqlite3InstallPrefix').mockReturnValue(prefix);
       vi.spyOn(NativeModuleHealer as any, 'findNpmPath').mockReturnValue('/usr/bin/npm');
       const spawnSpy = vi
@@ -415,6 +416,31 @@ describe('NativeModuleHealer', () => {
       const env = (spawnSpy.mock.calls[0][2] as any).env as Record<string, string>;
       expect(env.PATH.split(path.delimiter)[0]).toBe(path.dirname(process.execPath));
       expect(env.npm_node_execpath).toBe(process.execPath);
+
+      spawnSpy.mockRestore();
+    });
+
+    it.each([
+      ['no package.json (a folder of shared modules)', null, 'rebuild'],
+      ['a package.json that does not account for it', { dependencies: { vitest: '^2.0.0' } }, 'rebuild'],
+      ['a package.json naming instar, which brings it (shadow install)', { dependencies: { instar: '1.3.0' } }, 'install'],
+    ])('%s: picks the npm command that keeps the other packages', (_name, manifest, command) => {
+      NativeModuleHealer.resetForTesting();
+      NativeModuleHealer.configure({ stateDir: tmpDir });
+      const prefix = fs.mkdtempSync(path.join(tmpDir, 'prefix-'));
+      if (manifest) fs.writeFileSync(path.join(prefix, 'package.json'), JSON.stringify(manifest));
+      vi.spyOn(NativeModuleHealer as any, 'findBetterSqlite3InstallPrefix').mockReturnValue(prefix);
+      vi.spyOn(NativeModuleHealer as any, 'findNpmPath').mockReturnValue('/usr/bin/npm');
+      const spawnSpy = vi
+        .spyOn(child_process, 'spawnSync')
+        .mockReturnValue({ status: 1, stdout: '', stderr: 'failed', signal: null, pid: 0, output: [] } as any);
+
+      expect(NativeModuleHealer.healBetterSqlite3Sync('Test')).toBe(false);
+      const commands = spawnSpy.mock.calls.map((c) => (c[1] as string[])[1]);
+      expect(commands).toEqual([command, 'rebuild']);
+      const first = spawnSpy.mock.calls[0][1] as string[];
+      expect(first).not.toContain('--ignore-scripts'); // its install script fetches the prebuilt
+      expect(first).not.toContain('--build-from-source');
 
       spawnSpy.mockRestore();
     });

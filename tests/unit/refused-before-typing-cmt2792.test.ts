@@ -185,6 +185,53 @@ describe('SessionManager marks each refusal before typing, read once', () => {
     expect(manager.consumeRefusedBeforeTyping('pooled-session')).toBe(true);
   });
 
+  describe('a restored Codex session (resumed, no conversation id in its new record yet)', () => {
+    afterEach(() => { vi.useRealTimers(); });
+    function restore() {
+      const booted = boot({ claudeSessionId: undefined });
+      let ready!: (v: boolean) => void;
+      const seam = booted.manager as unknown as {
+        waitForClaudeReadyWithRetry(): Promise<boolean>;
+        awaitFirstMessagePrompt(): Promise<void>;
+        firstMessagePaneState(): string;
+        handleReadyAndInject(tmux: string, name: undefined, message: string, timeout: number, options: { resumeSessionId?: string }): Promise<void>;
+      };
+      vi.spyOn(seam, 'waitForClaudeReadyWithRetry').mockReturnValue(new Promise((r) => { ready = r; }));
+      vi.spyOn(seam, 'awaitFirstMessagePrompt').mockResolvedValue();
+      vi.spyOn(seam, 'firstMessagePaneState').mockReturnValue('ready'); // the fixture has no pane to read
+      const id = () => fixture!.project.state.findSessionByTmux('pooled-session')?.claudeSessionId;
+      return { ...booted, seam, ready: () => ready(true), id };
+    }
+
+    it('types its first message once the pane is ready, and refuses any other message before that', async () => {
+      vi.useFakeTimers();
+      const { manager, paste, seam, ready, id } = restore();
+      const first = seam.handleReadyAndInject('pooled-session', undefined, 'the first message after a restore', 1_000, { resumeSessionId: 'native-rollout' });
+      // Codex is still loading: a message from elsewhere is refused, not typed blind.
+      expect(manager.sendInput('pooled-session', 'arrives while it loads')).toBe(false);
+      expect(id()).toBeUndefined();
+      expect(paste).not.toHaveBeenCalled();
+      ready();
+      await vi.advanceTimersByTimeAsync(5_000);
+      await first;
+      expect(id()).toBe('native-rollout');
+      expect(paste).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(paste.mock.calls[0])).toContain('the first message after a restore');
+    });
+
+    it('records nothing and still refuses when the conversation has no rollout in its home', async () => {
+      vi.useFakeTimers();
+      const { paste, seam, ready, id } = restore();
+      const first = seam.handleReadyAndInject('pooled-session', undefined, 'the first message', 1_000, { resumeSessionId: 'no-such-rollout' });
+      const outcome = expect(first).rejects.toThrow('Initial message injection refused');
+      ready();
+      await vi.advanceTimersByTimeAsync(5_000);
+      await outcome;
+      expect(id()).toBeUndefined();
+      expect(paste).not.toHaveBeenCalled();
+    });
+  });
+
   it('a missing rollout baseline (the rollout file is gone): refused before typing and flagged', () => {
     const { manager, paste } = boot();
     vi.spyOn(manager as unknown as { codexRolloutPathForSession(): string | null }, 'codexRolloutPathForSession')
