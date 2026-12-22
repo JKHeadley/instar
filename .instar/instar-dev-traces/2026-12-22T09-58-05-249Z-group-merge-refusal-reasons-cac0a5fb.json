@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-merge-refusal-reasons",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-22T09:58:05.249Z",
+  "artifactPath": "upgrades/side-effects/group-merge-refusal-reasons.md",
+  "artifactSha256": "ec805f21a357f81566a9192d3f73b53606f1e25cefa0bdce86d3a4029ce63766",
+  "specPath": "docs/specs/merge-refusal-reasons.md",
+  "coveredFiles": [
+    "src/commands/init.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "tests/unit/dangerous-command-guard-fail-closed.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "The hook and migration changes meet the tier two risk floor.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1482863f079a1280c40bb4faf79caeda9a681e49341ab48b059a01a049e538fa",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-22T09:58:05.521Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The hook checks a single input without scheduling work."
+  }
+}

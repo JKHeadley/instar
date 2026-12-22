@@ -5233,6 +5233,7 @@ INSTAR_MERGE_PY
     [ "$DCG_LEFT" -ge 1 ] || return 124
     perl -e 'my $t = shift; my $pid = fork; die unless defined $pid; if (!$pid) { setpgrp(0, 0); exec @ARGV; exit 127 } local $SIG{ALRM} = sub { kill 9, -$pid; exit 124 }; alarm $t; waitpid($pid, 0); exit($? >> 8)' "$DCG_LEFT" env -u GH_REPO GH_HOST=github.com gh "$@"
   }
+  DCG_FIRST_ROW=1
   while IFS="$TAB" read -r KIND PR_NUM REPO PIN; do
     [ -n "$KIND" ] || continue
     if [ "$KIND" = "REFUSE" ]; then
@@ -5240,8 +5241,29 @@ INSTAR_MERGE_PY
       echo "If it is text (a message, title or note), rephrase it, send it as its own command through a quoted heredoc (<<'EOF') read by git commit -F - or gh pr create/comment -F -, or write it with your file tool and pass it with -F / --body-file." >&2
       echo "If it is a merge, use the plain form with the PR number and repository, for example: gh pr merge 1234 -R owner/repo --squash" >&2
       echo "(or 'gh pr merge 1234 -R owner/repo --auto', which GitHub merges once the repository's required checks pass)." >&2
+      # Later rows may have spent the lookup budget. Never start another logger after a lookup.
+      if [ "$DCG_FIRST_ROW" = 1 ]; then
+        # The explanation can contain arguments. Only fixed labels belong in the rule field.
+        case "$PR_NUM" in
+          *'is given '*) reason=indirect ;;
+          *substitution*) reason=substitution ;;
+          *heredoc*) reason=heredoc ;;
+          *'shell comment'*) reason=comment ;;
+          *'quoted shell operator'*|*'unbalanced quote'*) reason=quoting ;;
+          *'piped into'*) reason=pipeline ;;
+          *'alias or extension'*) reason=alias ;;
+          *'environment setting'*|*'shell state'*|GH_HOST*) reason=environment ;;
+          'name the PR '*|'the PR selector '*|'more than one PR '*) reason=selector ;;
+          'the repository '*|'the -R value '*|'two different repositories '*|'the PR URL '*) reason=repository ;;
+          *'option '*|--*) reason=option ;;
+          *) reason=unrecognized-command ;;
+        esac
+        # Compound commands may include unrelated private text.
+        INPUT='' guard_log_refusal "merge:$reason"
+      fi
       dcg_note merge-refused; exit 2
     fi
+    DCG_FIRST_ROW=0
     case "$KIND:$PR_NUM:$REPO" in
       MERGE:[1-9]*:*/*) ;;
       *) echo "BLOCKED: the guard could not read this 'gh pr merge' command." >&2; dcg_note merge-refused; exit 2 ;;

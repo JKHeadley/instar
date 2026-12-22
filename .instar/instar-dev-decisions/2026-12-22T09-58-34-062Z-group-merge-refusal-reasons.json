@@ -1,0 +1,132 @@
+{
+  "ts": "2026-12-22T09:58:34.062Z",
+  "slug": "group-merge-refusal-reasons",
+  "headCommit": "17b5859da666909b664546216f4c15e8d1fbc13d",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 44,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/init.ts",
+      "src/core/PostUpdateMigrator.ts"
+    ],
+    "addedLines": 44,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1482863f079a1280c40bb4faf79caeda9a681e49341ab48b059a01a049e538fa",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The hook checks a single input without scheduling work."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The hook and migration changes meet the tier two risk floor.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-22T09-58-05-249Z-group-merge-refusal-reasons-cac0a5fb.json",
+      "hash": "802bdace1026175394e7e2ca716c9a0e29f69552",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-merge-refusal-reasons.md",
+      "hash": "c8f9e26cbbeea2f642f336e3357902e271d7e7cc",
+      "stagedHash": "c8f9e26cbbeea2f642f336e3357902e271d7e7cc"
+    },
+    "spec": {
+      "path": "docs/specs/merge-refusal-reasons.md",
+      "hash": "538e5cf54e626262c63aad51cfde39cb91cd3c3d",
+      "stagedHash": "538e5cf54e626262c63aad51cfde39cb91cd3c3d",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/merge-refusal-reasons-convergence.md",
+        "stagedHash": "52c51dcdbe461cd5702ee1821a49b0bc71cb3ae8"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 103
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 172
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 148
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 63
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 164
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 112
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 115
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 144
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 95
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 107
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 119
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 197
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/init.ts",
+        "added": 22,
+        "deleted": 0,
+        "baseBlob": "9b3bc57fd1119da50ecc0c6de7619a33fad00364",
+        "stagedBlob": "ca5d4257f35a1afb70f541d61d2e7369a274c254"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 22,
+        "deleted": 0,
+        "baseBlob": "b93ea398bd711c068ed97c875747d871aaed7231",
+        "stagedBlob": "42a8ece354f6f257242eb9346e40ed1d9630e80a"
+      }
+    ]
+  }
+}

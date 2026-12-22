@@ -470,9 +470,23 @@ describe.each(INLINE)('dangerous-command-guard (%s copy): gh pr merge gate fails
     fs.mkdirSync(path.join(home, '.instar', 'logs'), { recursive: true });
     expect(run(g, { arg: 'gh pr merge 12 -R o/r', env: { GH_CHECKS: RED, GH_CHECKS_RC: '1', CLAUDE_PROJECT_DIR: home } }).rc).toBe(2);
     expect(run(g, { arg: 'gh pr merge 13 -R o/r', env: { GH_CHECKS: GREEN, CLAUDE_PROJECT_DIR: home } }).rc).toBe(0);
+    const log = path.join(home, '.instar', 'logs', 'dangerous-command-refusals.jsonl');
+    const [, read] = cases.find(([name]) => name.startsWith('a read command with a substitution'))!;
+    expect(run(g, { arg: read, env: { CLAUDE_PROJECT_DIR: home, INSTAR_SESSION_NAME: 'sample' } }).rc).toBe(2);
+    const [, green] = cases.find(([name]) => name === 'green, -R')!;
+    const [, invalid] = cases.find(([name]) => name === 'an unknown option')!;
+    const lookup = path.join(home, 'lookup.log');
+    expect(run(g, { arg: [green, invalid].join('; '), env: { GH_CHECKS: GREEN, GH_LOG: lookup, CLAUDE_PROJECT_DIR: home } }).rc).toBe(2);
+    expect(fs.readFileSync(lookup, 'utf-8')).toContain('pr checks 12 -R o/r');
     const rows = fs.readFileSync(path.join(home, '.instar', 'logs', 'dangerous-command-guard.jsonl'), 'utf-8').trim().split('\n').map((l) => JSON.parse(l));
-    expect(rows.map((r) => r.event)).toEqual(['merge-refused', 'merge-admitted']);
+    expect(rows.map((r) => r.event)).toEqual([
+      'merge-refused', 'merge-admitted', 'merge-refused', 'merge-admitted', 'merge-refused',
+    ]);
     expect(JSON.stringify(rows)).not.toContain('o/r');
+    const refusals = fs.readFileSync(log, 'utf-8').trim().split('\n').map((l) => JSON.parse(l));
+    expect(refusals).toEqual([
+      expect.objectContaining({ rule: 'merge:substitution', command: '', session: 'sample' }),
+    ]);
   });
   it('the checks lookup is pinned to github.com and the named repository, with GH_REPO dropped', () => {
     const log = path.join(tmp, `ghlog-${g}`);
