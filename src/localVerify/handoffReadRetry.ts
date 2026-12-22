@@ -30,8 +30,11 @@
 export const HANDOFF_READ_RETRY = Object.freeze({
   /** At most this many greens wait at once; the oldest is evicted (audited) beyond it. */
   maxPending: 16,
-  /** A waiting green expires after the watcher's ordinary interval (10 minutes). */
-  lifetimeMs: 10 * 60_000,
+  /**
+   * A waiting green expires after an hour. At 10 minutes three greens expired on 22 Dec 2026 while
+   * GitHub could not be read; it answered again 12 to 26 minutes after the failure.
+   */
+  lifetimeMs: 60 * 60_000,
   /**
    * Re-offers per exact PR/head across every read cause, shared by both retry paths. Spent when
    * armed, so an entry that expires, is evicted or is invalidated still used its slot. Three

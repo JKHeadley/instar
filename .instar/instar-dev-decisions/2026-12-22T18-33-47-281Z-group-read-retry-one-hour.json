@@ -1,0 +1,112 @@
+{
+  "ts": "2026-12-22T18:33:47.281Z",
+  "slug": "group-read-retry-one-hour",
+  "headCommit": "55fbc10a5ae0f463de54aae58c7f13676e666420",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 7,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/handoffReadRetry.ts"
+    ],
+    "addedLines": 5,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "271d63cee77ae0cc0dbbc17f0cf267b59de366bf06172126e945146570ef3a6b",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop or timer; the existing retry keeps its three attempts and each wait ends after one hour"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One number in an existing bounded retry; nothing new may land; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-22T18-32-56-056Z-group-read-retry-one-hour-5d0a86d4.json",
+      "hash": "7a15b5373f4ddf59ca8dbbd5e4ff87f9f5cad4bf",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-read-retry-one-hour.md",
+      "hash": "02688a78757204391a371694dfe7b3ececdcbe69",
+      "stagedHash": "02688a78757204391a371694dfe7b3ececdcbe69"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 50
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 108
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 61
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 62
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 59
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 374
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 78
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 82
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 37
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 60
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 56
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 121
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/handoffReadRetry.ts",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "219156fb47a260ace978775e5ca392567bfb5f5c",
+        "stagedBlob": "e1dd7400b5a578651511323c0c1a6a8f249fe090"
+      }
+    ]
+  }
+}
