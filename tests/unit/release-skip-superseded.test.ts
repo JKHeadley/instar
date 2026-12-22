@@ -37,6 +37,9 @@ function exercise(opts: { event: string; head: string; later?: string; runs?: st
       env: {
         ...process.env, PATH: `${dir}:${process.env.PATH}`, PROBE_DIR: dir, GITHUB_OUTPUT: output,
         GITHUB_EVENT_NAME: opts.event, GITHUB_SHA: LANDING, GITHUB_REPOSITORY: 'owner/repo',
+        // Pinned: on a GitHub runner process.env carries the real GITHUB_RUN_ATTEMPT,
+        // so inheriting it made this test pass locally and fail only in CI.
+        GITHUB_RUN_ATTEMPT: '3',
         FAKE_HEAD: opts.head, FAKE_LATER: opts.later ?? '', FAKE_RUNS: opts.runs ?? '',
         FAKE_GH_STATUS: String(opts.ghStatus ?? 0),
       },
@@ -154,7 +157,7 @@ describe('a push release run superseded by a later landing publishes nothing', (
     const result = exercise({ event: 'workflow_dispatch', head: LATER, later: LATER, runs: LATER });
     expect(result.status).toBe(0);
     expect(result.outputs.superseded).toBe('false');
-    expect(result.outputs['native-artifact']).toBe('instar-desktop-host-candidate-');
+    expect(result.outputs['native-artifact']).toBe('instar-desktop-host-candidate-3');
     expect(result.calls).toHaveLength(0);
   });
 
