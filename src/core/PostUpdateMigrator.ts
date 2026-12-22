@@ -4774,6 +4774,10 @@ export class PostUpdateMigrator {
       { rel: ['skills', 'instar-dev', 'SKILL.md'], marker: '## Change class (every PR that ships something)', fingerprint: '# /instar-dev', label: 'instar-dev SKILL (Change class line)' },
       { rel: ['skills', 'instar-dev', 'templates', 'side-effects-artifact.md'], marker: '**Change class:**', fingerprint: '## 6. External surfaces', label: 'instar-dev side-effects template (Change class field)' },
       { rel: ['skills', 'spec-converge', 'SKILL.md'], marker: 'docs/specs/fix-classification.md §10', fingerprint: '# /spec-converge', label: 'spec-converge SKILL (change-class reviewer question)' },
+      // Occam's Razor — Simplest Robust Route: the question both existing reviews must answer.
+      { rel: ['skills', 'instar-dev', 'templates', 'side-effects-artifact.md'], marker: '## 1b. Simplest robust route', fingerprint: '## 6. External surfaces', label: 'instar-dev side-effects template (simplest robust route)' },
+      { rel: ['skills', 'instar-dev', 'SKILL.md'], marker: '**1b. Simplest robust route**', fingerprint: '# /instar-dev', label: 'instar-dev SKILL (simplest robust route)' },
+      { rel: ['skills', 'spec-converge', 'SKILL.md'], marker: '## Simplest robust route', fingerprint: '# /spec-converge', label: 'spec-converge SKILL (simplest robust route)' },
     ];
     for (const f of files) {
       try {

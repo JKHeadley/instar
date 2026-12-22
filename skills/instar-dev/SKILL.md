@@ -94,6 +94,7 @@ The artifact lives at `upgrades/side-effects/<slug>.md` where `<slug>` matches t
 The review must answer each of the following in writing. "No issue identified" is a valid answer, but it must be explicit, not omitted:
 
 1. **Over-block** — what legitimate inputs does this reject that it shouldn't?
+   **1b. Simplest robust route** — what is the simplest route that delivers this, and does each piece beyond it prevent a harm that outweighs its cost? One line each, ending in keep or cut.
 2. **Under-block** — what failure modes does this still miss?
 3. **Level-of-abstraction fit** — is this at the right layer? Should a higher or lower layer own it? Does a smarter gate already exist that this should feed instead of parallel-to?
 4. **Signal vs authority compliance** — does this hold blocking authority with brittle logic, or does it produce a signal that feeds a smart gate? (Required reference: `docs/signal-vs-authority.md`.)
@@ -139,6 +140,8 @@ If the change touches any of the following, the agent spawns a dedicated reviewe
 The reviewer must read the artifact independently and produce a short response appended to the artifact: "Concur with the review" or "Concern raised: [specific issue]". If a concern is raised, iterate the design before moving on.
 
 The reviewer also judges the artifact's `**Change class:**` line: Is the declared change class right? If in doubt, ask for the `class-challenged` label.
+
+The reviewer also rules keep or cut on every line of section 1b (simplest robust route). A missing section, or a kept piece whose harm does not outweigh its cost, is a concern to raise.
 
 ### Phase 6 — Trace, commit, verify
 

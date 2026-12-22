@@ -79,6 +79,13 @@ original finding text, resolution taken.
 <!-- One line: change size (tier; files/LOC or spec lines), rounds used vs the
 tier cap (3 for Tier 1, 6 for Tier 2+). Flag plainly when out of line. Signal only. -->
 
+## Simplest robust route
+
+<!-- simplestRobustRoute: the simplest route that delivers the behaviour, and why the spec does more
+(or "the spec is that route"). Then the lessons-aware reviewer's Q6 list, one row per restriction:
+harm prevented (seen, or only possible) | ordinary work it can stop | without it | keep or cut, by the
+reviewer and not the author. The review is not finished while this section is empty. -->
+
 ## Left behind
 
 <!-- Every PRECISION / long-tail finding not iterated on, one line each, plus any

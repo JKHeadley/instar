@@ -211,7 +211,8 @@ Convergence criteria (BOTH must hold — additive, per Autonomy Principle 2):
 
    **Precision findings are NOT iterated on.** They are listed in the report's `## Left behind`
    section (one line each). Fix one in passing only if it is a one-line edit; never re-run a round
-   for it. Only a DESIGN-class finding sends the spec back to Phase 2.
+   for it. A flag from the Standards-Conformance Gate never goes there unanswered: the report
+   gives it a change in the text or a stated reason. Only a DESIGN-class finding sends the spec back to Phase 2.
 
    **One quiet round is enough.** Because precision findings no longer grow the spec, the surface
    stops growing and a single round with zero DESIGN-class findings converges.
@@ -291,6 +292,14 @@ Produce a final report at `docs/specs/reports/<slug>-convergence.md` with the fo
 [One line: change size (tier; files/LOC or spec lines), rounds used vs the tier cap. Flag it plainly
 when the effort is out of line, e.g. "⚠ 3 rounds on a 40-line Tier-1 change". A signal for the
 reader and the retrospective, never a gate.]
+
+## Simplest robust route
+
+[`simplestRobustRoute`: the simplest route that delivers the behaviour, and why the spec does more, or
+that it is that route. Then the lessons-aware reviewer's Q6 list, one row per restriction: harm it
+prevents (seen, or only possible), ordinary work it can stop, what happens without it, and the
+reviewer's keep or cut. The author does not fill in the verdicts. The review is not finished while this
+section is empty.]
 
 ## Left behind
 

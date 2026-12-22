@@ -1,0 +1,120 @@
+{
+  "ts": "2026-12-22T03:29:09.465Z",
+  "slug": "group-simplest-route-question",
+  "headCommit": "34ed650e784ad1d8ec54d71ec76340dc8dd84bde",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 3,
+  "loc": 18,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "skills/instar-dev/SKILL.md",
+      "skills/spec-converge/SKILL.md",
+      "src/core/PostUpdateMigrator.ts"
+    ],
+    "addedLines": 17,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "5696b180a45edbf0a5ca5deb8fdd92b48c77300b4d17848e635dc5a9851fb6ce",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no self-triggered action: review wording and three rows in an existing idempotent update step"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Wording of review forms, three rows in an existing update step and one test case; a revert undoes it",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-22T03-28-36-480Z-group-simplest-route-question-e29bb95b.json",
+      "hash": "b20c0c200ffc9b34d264ec3aa86e5915b76dea97",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-simplest-route-question.md",
+      "hash": "47922b32af5f6be3f6f4dad9b7ec9b04560e3916",
+      "stagedHash": "47922b32af5f6be3f6f4dad9b7ec9b04560e3916"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 107
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 299
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 64
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 68
+      },
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 268
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 68
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 60
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 104
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 587
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "skills/instar-dev/SKILL.md",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "264bdffbb305f6531c2cb2ed47f0702390760b4b",
+        "stagedBlob": "5fbb9ec7e740957cf1b0565b57f3015455767093"
+      },
+      {
+        "path": "skills/spec-converge/SKILL.md",
+        "added": 10,
+        "deleted": 1,
+        "baseBlob": "9fddbaa8c0baedd2c32416a1f0df277f280a1e2a",
+        "stagedBlob": "e6d7c7b2d5937a4f7072fbe49bf27c70839b2d2e"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "55396d79dabf8e1625826fc15893af20d02db57c",
+        "stagedBlob": "59a15754cd70b467aca64c6f8e92a8b67e0a1d6d"
+      }
+    ]
+  }
+}
