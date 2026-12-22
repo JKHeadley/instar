@@ -15,9 +15,11 @@
  *   - gate-before-rate-guard: a refused attempt consumes ZERO rate budget
  */
 
+import { EventEmitter } from 'node:events';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { wireCodexNeverStartedRestart } from '../../src/core/codexNeverStartedPolicy.js';
 import { OWN_BACKGROUND_ENDED_NOTE, SessionRefresh, type SwapContinuityGateContext } from '../../src/core/SessionRefresh.js';
-import type { WorkProbeResult } from '../../src/core/SwapWorkGate.js';
+import { SwapWorkGate, type WorkLegState, type WorkProbeResult } from '../../src/core/SwapWorkGate.js';
 import type { SessionManager } from '../../src/core/SessionManager.js';
 import type { StateManager } from '../../src/core/StateManager.js';
 import type { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
@@ -264,6 +266,50 @@ describe('SessionRefresh work gate (§4.2)', () => {
         to: 'acct-b',
         inbound: 'unknown',
       });
+    });
+  });
+
+  describe('codex-never-started caller class (§4.2)', () => {
+    /** The real probe over a session record, asked through the production wiring of the rule. */
+    async function restart(record: { framework?: string; claudeSessionId?: string }, turnLeg: WorkLegState = 'idle', lookup?: () => string | null, duringProbe?: (sessions: Array<Record<string, unknown>>) => void) {
+      const h = makeHarness();
+      Object.assign(h.liveSessions[0]!, record);
+      const gate = new SwapWorkGate({
+        checkSessionWorkState: async () => { duringProbe?.(h.liveSessions); return turnLeg; },
+        getClaudeSessionId: lookup ?? (() => (h.liveSessions[0] as { claudeSessionId?: string }).claudeSessionId ?? null),
+        hasActiveSubagents: () => false,
+        getActiveSubagents: () => [],
+      });
+      h.probe.mockImplementation(() => gate.probe('echo-build'));
+      const bus = new EventEmitter();
+      const log = { log: vi.fn(), warn: vi.fn() };
+      wireCodexNeverStartedRestart(bus, () => h.refresh, log);
+      bus.emit('codexIncarnationNeverStarted', { tmuxSession: 'echo-build' });
+      await vi.waitFor(() => expect(log.log.mock.calls.length + log.warn.mock.calls.length).toBe(1));
+      return { restarted: h.respawner.mock.calls.length === 1, killed: h.killSession.mock.calls.length > 0, warning: log.warn.mock.calls[0]?.[0] };
+    }
+    const refused = { restarted: false, killed: false, warning: '[codex-never-started] restart of "echo-build" refused: session-busy' };
+
+    it('restarts an idle Codex session that has no conversation id', async () => {
+      expect(await restart({ framework: 'codex-cli' })).toMatchObject({ restarted: true, warning: undefined });
+    });
+
+    it('never stops a working or unreadable one', async () => {
+      expect(await restart({ framework: 'codex-cli' }, 'working')).toEqual(refused);
+      expect(await restart({ framework: 'codex-cli' }, 'indeterminate')).toEqual(refused);
+    });
+
+    it('is refused when the id arrives during the probe, readable with no helpers or not read by it', async () => {
+      const arrives = (sessions: Array<Record<string, unknown>>) => { sessions[0]!.claudeSessionId = 'thread-1'; };
+      expect(await restart({ framework: 'codex-cli' }, 'idle', undefined, arrives)).toEqual(refused);
+      expect(await restart({ framework: 'codex-cli' }, 'idle', () => null, arrives)).toEqual(refused);
+    });
+
+    it('is refused when the lookup failed for a session with an id, when another session took the name, and for another framework', async () => {
+      const failed = () => { throw new Error('lookup failed'); };
+      expect(await restart({ framework: 'codex-cli', claudeSessionId: 'thread-1' }, 'idle', failed)).toEqual(refused);
+      expect(await restart({ framework: 'codex-cli' }, 'idle', undefined, (s) => { s[0] = { ...s[0], id: 'state-2' }; })).toEqual(refused);
+      expect(await restart({ framework: 'claude-code' })).toEqual(refused);
     });
   });
 

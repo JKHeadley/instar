@@ -54,6 +54,13 @@ tasks at all, the note says exactly that — "I couldn't check what was running
 when this happened, look for half-finished work" — instead of pretending
 nothing was interrupted.)
 
+A second, small exception: a Codex session for which no conversation number was
+ever reported. Usually its first message was typed but never sent; a broken
+report can look the same. Without that number the session accepts no message,
+and its helper tasks cannot be looked up. The agent may restart such a session
+when its window is clearly idle. If the window is working or cannot be read, or
+the number arrives in the meantime, the session is left alone.
+
 ## What you'll notice
 
 Far fewer surprise restarts. On a busy afternoon where all accounts run hot,

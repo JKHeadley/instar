@@ -34,6 +34,7 @@ export type SwapWorkGateCallerClass =
   | 'proactive-swap' // optimization — defer, ceiling-drop
   | 'reactive-swap' // continuity guarantee — grace, then proceed + mitigations
   | 'interactive-refresh' // agent/API/operator refresh — refuse with work summary (DEFAULT)
+  | 'codex-never-started' // the never-started Codex rule — as interactive, but an idle turn leg is enough while the session has no id
   | 'recovery'; // sentinel recovery respawn — exempt
 
 export type WorkLegState = 'working' | 'idle' | 'indeterminate';

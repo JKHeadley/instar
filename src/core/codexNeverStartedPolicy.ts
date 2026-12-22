@@ -34,7 +34,7 @@ interface NeverStartedEmitter {
   on(event: 'codexIncarnationNeverStarted', listener: (e: { tmuxSession: string }) => void): unknown;
 }
 interface Refresher {
-  refreshSession(opts: { sessionName: string; reason: string }): Promise<{ ok: boolean; code?: string }>;
+  refreshSession(opts: { sessionName: string; reason: string; callerClass: 'codex-never-started' }): Promise<{ ok: boolean; code?: string }>;
 }
 
 /**
@@ -54,6 +54,7 @@ export function wireCodexNeverStartedRestart(emitter: NeverStartedEmitter, getRe
     void refresh.refreshSession({
       sessionName: e.tmuxSession,
       reason: 'codex-never-started: the first message was never submitted, so every later message was refused',
+      callerClass: 'codex-never-started',
     }).then((r) => {
       if (r.ok) log.log(`[codex-never-started] restarted "${e.tmuxSession}"`);
       else log.warn(`[codex-never-started] restart of "${e.tmuxSession}" refused: ${r.code ?? 'unknown'}`);

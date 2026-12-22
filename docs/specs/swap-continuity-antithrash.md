@@ -991,7 +991,8 @@ direction is now decided once, here, per I7's own philosophy (a wrong busy
 costs a delayed optimization; a wrong idle costs killed work): **an
 `'absent'` subagent leg resolves exactly like `'indeterminate'` for every
 caller class** — BUSY for optimization callers, busy-for-grace for reactive,
-refusal-with-honest-summary for interactive refresh (§4.5). The two states
+refusal-with-honest-summary for interactive refresh (§4.5). One exception:
+`codex-never-started` (§4.2). The two states
 remain distinct in the ledger (`subagentLeg: 'ok'|'absent'|'indeterminate'`,
 §6.1) so a chronic identity gap and a flaky probe are separately
 measurable; a chronic-absence signal (the same session logging
@@ -1058,6 +1059,7 @@ type SwapWorkGateCallerClass =
   | 'proactive-swap'       // optimization — defer, ceiling-drop
   | 'reactive-swap'        // continuity guarantee — grace, then proceed + mitigations
   | 'interactive-refresh'  // agent/API/operator refresh — refuse with work summary (DEFAULT)
+  | 'codex-never-started'  // never-started Codex rule — idle turn leg is enough
   | 'recovery'             // sentinel recovery respawn — exempt
 ```
 
@@ -1092,6 +1094,7 @@ legitimate swap.
 | `reactive-swap` | kills unconditionally | busy → wait at most `reactiveGraceMs` (default **120 s**, re-check cadence 10 s) — and execute the swap at the FIRST not-busy observation, never sitting out the full grace. If NEW work starts inside the grace, it is killed at the deadline WITH mitigations — acceptable and stated: any new turn on a walled account is failing anyway. Never refused: deferring long has no upside; the grace only absorbs a mid-write tool call. |
 | `interactive-refresh` (default) | kills unconditionally | busy → structured refusal `session-busy` with the live work summary (turn? N subagents + ages), so the caller decides: wait, or re-issue with `force: true`. A `force` proceeds with §4.3 mitigations. No silent queueing — the caller is interactive and carries its own retry. Route shape: §4.5. |
 | `recovery` | kill/respawn | exempt — by definition the session is wedged, its "work" is not progressing; gating recovery on a broken pane's indicators would deadlock recovery. Exemption is explicit in code (the caller class), not an accident of wiring. |
+| `codex-never-started` | restart by the never-started rule, always refused | restart ONLY when the turn leg is affirmatively idle, the subagent leg is `'absent'`, and a lookup made after the probe still finds the same running Codex session without a conversation id; anything else → refused as for `interactive-refresh`, never forced. The rule acts only on sessions without an id, so `'absent'` is their normal reading and refusing on it made the restart impossible. No id is an observation, not proof that no conversation began: a broken hook can also cause it. Such a session accepts no message either way, and a working one is still protected by the turn leg. |
 
 Model-swap (`ModelSwapService`) keeps its own refusal surface (it refuses
 non-idle already, retryable — its existing retry surface IS its deferral). The
@@ -1369,6 +1372,8 @@ instead of accepting-then-failing:
   enumeration are blind in exactly that state); reactive callers resolve
   uncertainty (including `'absent'`) BUSY-FOR-GRACE (protect the mid-write
   without ever stranding — the grace deadline always proceeds);
+  `codex-never-started` accepts `'absent'` with an affirmatively idle turn
+  leg, for a session confirmed to have no conversation id (§4.2);
   non-affirmative-leg deferrals are distinguishable in the ledger
   (`busy-indeterminate`, with `subagentLeg` discriminating gap from probe
   failure).
