@@ -31185,15 +31185,18 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   // the current secret set per online peer (to that peer's X25519 key) and pushes it. Returns
   // a per-peer result — NEVER a secret value. This is the reliable lever (the analog of
   // POST /pool/transfer) for live-verify and for a manual re-sync. 503 when sync is disabled.
-  router.post('/secrets/sync-now', async (_req, res) => {
+  router.post('/secrets/sync-now', async (req, res) => {
     const ss = ctx.secretSync;
     if (!ss || !ss.enabled) {
       res.status(503).json({ error: 'secret-sync not available (dark / single-machine install)' });
       return;
     }
-    // Receive-only machines refuse to push (safety): they must not send their possibly-stale
-    // set to peers. Set multiMachine.secretSync.pushEnabled=true on the AUTHORITATIVE machine.
-    if (!ss.pushEnabled) {
+    const missingOnly = req.body?.missingOnly === true;
+    if (req.body?.missingOnly !== undefined && typeof req.body.missingOnly !== 'boolean') {
+      res.status(400).json({ error: 'missingOnly must be a boolean' });
+      return;
+    }
+    if (!ss.pushEnabled && !missingOnly) {
       res.status(409).json({
         error: 'push disabled (receive-only). Set multiMachine.secretSync.pushEnabled=true on the machine whose secret store is authoritative.',
         mode: 'receive-only',
@@ -31201,8 +31204,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       return;
     }
     try {
-      const results = await ss.provisionAll();
-      res.json({ ok: true, pushed: results.length, results });
+      const results = await ss.provisionAll(missingOnly);
+      const pushed = missingOnly ? results.filter(result => result.ok).length : results.length;
+      res.json({ ok: pushed === results.length, pushed, results });
     } catch (err) {
       res.status(500).json({ error: `sync failed: ${operatorError(err, res.app?.locals?.stateDir)}` });
     }

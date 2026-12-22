@@ -509,6 +509,26 @@ export class SecretStore {
     this.write(secrets);
   }
 
+  /** Fill missing leaves in one snapshot. Never turn an existing scalar or array into a group. */
+  fillMissing(incoming: Secrets): string[] {
+    const local = this.read();
+    const added: string[] = [];
+    const visit = (entries: Secrets, prefix = '') => {
+      for (const [key, value] of Object.entries(entries)) {
+        const path = prefix + key;
+        if (hasReservedKeySegment(path)) throw new Error('secret-key-path-reserved-segment');
+        if (value && typeof value === 'object' && !Array.isArray(value)) {
+          visit(value as Secrets, path + '.');
+          continue;
+        }
+        if (setNestedValue(local, path, value, true)) added.push(path);
+      }
+    };
+    visit(incoming);
+    if (added.length) this.write(local);
+    return added;
+  }
+
   /** Delete a specific secret by dot-notation path. */
   delete(keyPath: string): void {
     const secrets = this.read();
@@ -900,7 +920,7 @@ function getNestedValue(obj: Record<string, unknown>, keyPath: string): unknown 
 }
 
 /** Set nested value in object using dot notation. Throws on a reserved segment. */
-function setNestedValue(obj: Record<string, unknown>, keyPath: string, value: unknown): void {
+function setNestedValue(obj: Record<string, unknown>, keyPath: string, value: unknown, missingOnly = false): boolean {
   if (hasReservedKeySegment(keyPath)) {
     throw new Error('secret-key-path-reserved-segment: a secret key path may not contain __proto__, prototype or constructor');
   }
@@ -908,13 +928,17 @@ function setNestedValue(obj: Record<string, unknown>, keyPath: string, value: un
   let current: Record<string, unknown> = obj;
   for (let i = 0; i < parts.length - 1; i++) {
     let child = ownObjectChild(current, parts[i]);
+    if (missingOnly && Object.hasOwn(current, parts[i]) && (!child || Array.isArray(child))) return false;
     if (!child) {
       child = {};
       current[parts[i]] = child;
     }
     current = child;
   }
-  current[parts[parts.length - 1]] = value;
+  const leaf = parts[parts.length - 1];
+  if (missingOnly && Object.hasOwn(current, leaf)) return false;
+  current[leaf] = value;
+  return true;
 }
 
 /** Delete nested value from object using dot notation. A reserved segment is a no-op. */

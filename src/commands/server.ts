@@ -32485,7 +32485,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             });
             _secretShareHandler = new secretSyncMod.SecretShareHandler({
               ownEncryptionPrivateKey: () => cryptoMod.createPrivateKey(meshIdMgr.loadEncryptionKey()),
-              store: { set: (k, v) => secretStore.set(k, v) },
+              store: secretStore,
               // gemini-payg §4.6: keep a metered key only on the designated spender (unknown ⇒ strip).
               selfMachineId: () => _meshSelfId,
               meteredDesignation: () => _agentServerRef?.meteredLaneRuntime?.meteredDesignation() ?? null,
@@ -35088,10 +35088,9 @@ export async function startServer(options: StartOptions): Promise<void> {
               _secretSyncHandle = {
                 enabled: true,
                 pushEnabled: _secretSyncPushEnabled,
-                // Outbound is gated on pushEnabled: a receive-only machine NEVER pushes its
-                // (possibly stale) set to peers. The route surfaces a clear refusal instead.
-                provisionAll: () => _secretSyncPushEnabled
-                  ? provisioner.provisionAll()
+                // Only a manual fill can run without enabling rotation at boot.
+                provisionAll: (missingOnly = false) => _secretSyncPushEnabled || missingOnly
+                  ? provisioner.provisionAll(missingOnly)
                   : Promise.resolve([]),
                 localKeyPaths: () => secretSyncMod.secretKeyPaths(readSecrets()),
                 // Vault readability probe — NEVER mask a decrypt failure as "empty"
