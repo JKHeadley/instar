@@ -1,0 +1,149 @@
+{
+  "ts": "2026-12-22T05:55:28.759Z",
+  "slug": "group-machinemaintenance-fleet",
+  "headCommit": "34ed650e784ad1d8ec54d71ec76340dc8dd84bde",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 9,
+  "loc": 212,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/devGatedFeatures.ts",
+      "src/core/types.ts",
+      "src/data/feature-ladders.json",
+      "src/monitoring/guardManifest.ts",
+      "src/monitoring/machineMaintenance/DrainRehearsal.ts",
+      "src/monitoring/machineMaintenance/fleetScope.ts",
+      "src/server/CapabilityIndex.ts"
+    ],
+    "addedLines": 159,
+    "deletedLines": 53
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "67984d75f41178a2c1d84d7416f3ade499afb75574a37baba6e141d7c2a7d1dc",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "reason": "The only parts that can act (restart actuator, Restart now, enrolment offer, the wedge sampler's SIGCONT and canary SIGKILL, control writes to shared host state) are built only when machineCarePlan says development agent; the fleet gets read-and-record parts only, and the master switch is read live.",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/machine-maintenance-fleet.test.ts",
+      "howCaught": "registerMachineCare is driven for fleet, explicit-true fleet, development, false and throwaway; source pins fail if any acting dependency is constructed, registered or started outside its dev-only builder or gate, and the route tests refuse fleet control writes on both surfaces."
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Turns on only the read-and-record parts of machine care for every agent; everything that messages, calls a model, signals a process or writes shared state stays on the development agent. Nothing is written to configs, so a revert or enabled:false undoes it. Operations concurred with Tier 1.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-22T05-55-00-519Z-group-machinemaintenance-fleet-7e011861.json",
+      "hash": "e2d02d05dccce57ba2de6d04db934afea4113693",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-machinemaintenance-fleet.md",
+      "hash": "b6f6bf4430304baeb811ceab1f148cab6b232020",
+      "stagedHash": "b6f6bf4430304baeb811ceab1f148cab6b232020"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 1342
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 47,
+        "deleted": 41,
+        "baseBlob": "d35ccc31d5d3f0443d8cdda92f580dee95104c9c",
+        "stagedBlob": "3010b3d59e0d9b7f8e5a164abe3db08563d529d3"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 21,
+        "deleted": 2,
+        "baseBlob": "55396d79dabf8e1625826fc15893af20d02db57c",
+        "stagedBlob": "6d13621bfcd3cefaf0447353180ee690cf20137d"
+      },
+      {
+        "path": "src/core/devGatedFeatures.ts",
+        "added": 0,
+        "deleted": 6,
+        "baseBlob": "3120295cf1bb26d1cfd62fbf3ecdf7009c7b90e0",
+        "stagedBlob": "cf2ac8614324dec81936af056fd6b679090c86d1"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "e349fb7b8a8171805aa19d6b103c438a687748a2",
+        "stagedBlob": "1b5cc3ad8244308e9e4843d8743c0cee58868488"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "36983cdd3eaf290d469fb050bc4b44df761127e5",
+        "stagedBlob": "b30930ea0faeeeff17f74fd859fc5f2ce9997d35"
+      },
+      {
+        "path": "src/monitoring/guardManifest.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "61cbd3b73d6b7bd1e3b94345846e46753fb411a3",
+        "stagedBlob": "188a1796ba8060d6059ac6f5d1d6b02767acb8ce"
+      },
+      {
+        "path": "src/monitoring/machineMaintenance/DrainRehearsal.ts",
+        "added": 9,
+        "deleted": 0,
+        "baseBlob": "5870d329e05d0099089398b1157208c8aefb8600",
+        "stagedBlob": "e3c877e84a8b862a444e5bc61e3148af98bf9450"
+      },
+      {
+        "path": "src/monitoring/machineMaintenance/fleetScope.ts",
+        "added": 78,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "0d7c5a3433dab3dceebe30ada1cf3bbf505a50f1"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "6a31691f09b28537f29227d7a27a17829261db75",
+        "stagedBlob": "ade86e990f0e717d17e283ad4ed16bb1080c79fa"
+      }
+    ]
+  }
+}

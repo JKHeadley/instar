@@ -28,6 +28,7 @@ import { StateManager } from '../../src/core/StateManager.js';
 import { createMockSessionManager } from '../helpers/setup.js';
 import { serverHealthFromResponse } from '../../src/monitoring/machineMaintenance/PostRestartProof.js';
 import { isPeerBooting } from '../../src/server/BootReadiness.js';
+import { isMachineMaintenanceEnabled, machineCarePlan, registerMachineCare } from '../../src/monitoring/machineMaintenance/fleetScope.js';
 
 const AUTH = 'e2e-token';
 const auth = { Authorization: `Bearer ${AUTH}` };
@@ -70,6 +71,44 @@ describe('machine maintenance lifecycle', () => {
     expect(res.body.safetyHolds.map((h: { id: string }) => h.id)).toEqual(['S1', 'S2', 'S3', 'S4']);
     expect(res.body.delays.map((d: { id: string }) => d.id)).toEqual(['D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7']);
     expect(res.body.nextWindow.restartAt).toBeGreaterThan(res.body.nextWindow.start);
+  });
+
+  it('is alive on a fleet agent (fleet rung): the production plan builds the watch-only parts only, and the routes show it', async () => {
+    const plans = {
+      fleet: machineCarePlan({ enabledRaw: undefined, developmentAgent: undefined, throwaway: false }),
+      development: machineCarePlan({ enabledRaw: undefined, developmentAgent: true, throwaway: false }),
+      off: machineCarePlan({ enabledRaw: false, developmentAgent: true, throwaway: false }),
+      throwaway: machineCarePlan({ enabledRaw: undefined, developmentAgent: true, throwaway: true }),
+    };
+    expect(plans).toEqual({
+      fleet: { watch: true, wedge: false, ownerParts: false },
+      development: { watch: true, wedge: true, ownerParts: true },
+      off: { watch: false, wedge: false, ownerParts: false },
+      throwaway: { watch: false, wedge: false, ownerParts: false },
+    });
+    // Register what the fleet plan says through the production registration function, with the real rehearsal.
+    const fleetConfig: { machineMaintenance?: { enabled?: boolean } } = {};
+    const built: string[] = [];
+    const parts = registerMachineCare(plans.fleet, {
+      rehearsal: () => { built.push('rehearsal'); return new DrainRehearsal({ ...(rehearsal as unknown as { deps: ConstructorParameters<typeof DrainRehearsal>[0] }).deps, enabled: () => isMachineMaintenanceEnabled(fleetConfig.machineMaintenance?.enabled) }); },
+      wedge: () => { built.push('wedge'); return { start: () => undefined }; },
+      browserCare: null,
+    }, { rehearsal: setActiveDrainRehearsal, wedge: () => { built.push('wedge registered'); }, browserCare: () => undefined });
+    expect(built).toEqual(['rehearsal']);
+    expect(parts.ownerParts).toBe(false);
+    const fleet = parts.rehearsal!;
+    await fleet.tick();
+    const fleetServer = new AgentServer({ config: { authToken: AUTH, stateDir: dir, port: 0 } as any, stateDir: dir } as any);
+    const res = await request(fleetServer.getApp()).get('/machine-maintenance').set(auth);
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ enabled: true, mode: 'watch-only', canRestart: false, canStopWork: false, wedge: null });
+    // The parts the fleet plan leaves out answer as not built.
+    expect((await request(fleetServer.getApp()).post('/machine-maintenance/enrol/offer').set(auth)).status).toBe(503);
+    expect((await request(fleetServer.getApp()).post('/machine-maintenance/restart-now/offer').set(auth)).status).toBe(503);
+    // The rollback switch is read live: GET reports it off on the next read.
+    fleetConfig.machineMaintenance = { enabled: false };
+    expect((await request(fleetServer.getApp()).get('/machine-maintenance').set(auth)).body.enabled).toBe(false);
+    fleet.stop();
   });
 
   it('routes enrolment offers to the owner even without a lifeline topic', () => {
