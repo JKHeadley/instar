@@ -9683,7 +9683,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     const duringStartup = !finishedHeadless && uptimeSeconds !== undefined && uptimeSeconds * 1000 < STARTUP_TAIL_WINDOW_MS;
     const midWork = unknownJobExit || exitCode !== 0;
     this.startupTails.delete(session.tmuxSession);
-    const failedJobExit = backstop?.retained === true && midWork;
+    const failedJobExit = midWork && (backstop?.retained === true || !!fresh.jobSlug);
     fresh.status = codexRateLimited || failedJobExit ? 'failed' : 'completed';
     fresh.endedAt = new Date().toISOString();
     fresh.endedReason = unknownJobExit ? 'job-pane-exited-without-status' : codexRateLimited ? 'codex-rate-limited'

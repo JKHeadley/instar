@@ -185,7 +185,7 @@ describe.skipIf(!realTmux).each([false, true])('dead job pane cleanup (real tmux
     const exits: Session[] = [];
     manager.on('codexRateLimitExit', (session) => exits.push(session));
     await tick();
-    expect(state.getSession(id)?.status).toBe('completed');
+    expect(state.getSession(id)?.status).toBe(exitCode === 0 ? 'completed' : 'failed');
     expect(exits).toHaveLength(0);
     expect(exists(job)).toBe(false);
   });
@@ -236,7 +236,7 @@ describe.skipIf(!realTmux).each([false, true])('dead job pane cleanup (real tmux
     expect(exists(job)).toBe(false);
   });
 
-  it('a job that exits non-zero is marked completed and its dead tmux session removed; an interactive one keeps its pane', async () => {
+  it('the ordinary monitor fails a nonzero job and removes its pane while preserving the interactive pane', async () => {
     const job = `${base()}-job-health-check-aaa`;
     const chat = `${base()}-topic-chat`;
     const own = { INSTAR_AGENT_HOME: dir };
@@ -248,7 +248,7 @@ describe.skipIf(!realTmux).each([false, true])('dead job pane cleanup (real tmux
 
     await tick();
 
-    expect(state.getSession('j1')?.status).toBe('completed');
+    expect(state.getSession('j1')).toMatchObject({ status: 'failed', endedReason: 'job-pane-exited-nonzero' });
     expect(state.getSession('c1')?.status).toBe('completed');
     expect(exists(job)).toBe(false);
     // Interactive sessions are out of scope: their next spawn reclaims the name.
@@ -306,7 +306,7 @@ describe.skipIf(!realTmux).each([false, true])('dead job pane cleanup (real tmux
     record('j3', job, 'inspected');
 
     await tick();
-    expect(state.getSession('j3')?.status).toBe('completed');
+    expect(state.getSession('j3')?.status).toBe('failed');
     expect(exists(job)).toBe(true);
 
     expect(await manager.sweepDeadJobPanes()).toBe(0);
