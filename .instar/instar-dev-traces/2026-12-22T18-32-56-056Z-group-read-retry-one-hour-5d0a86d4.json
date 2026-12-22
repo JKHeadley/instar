@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-read-retry-one-hour",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-22T18:32:56.056Z",
+  "artifactPath": "upgrades/side-effects/group-read-retry-one-hour.md",
+  "artifactSha256": "b897470bcff68890a231e7cd76868063c92ba00e042a84a5575b69caa7f4d02c",
+  "coveredFiles": [
+    "src/localVerify/handoffReadRetry.ts",
+    "tests/unit/localVerify/handoffReadRetry.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One number in an existing bounded retry; nothing new may land; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/read-retry-one-hour.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-read-retry-one-hour.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "271d63cee77ae0cc0dbbc17f0cf267b59de366bf06172126e945146570ef3a6b",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-22T18:32:56.221Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop or timer; the existing retry keeps its three attempts and each wait ends after one hour"
+  }
+}

@@ -562,7 +562,22 @@ describe('bounds: three re-offers per head, shared budget, persistent failure, e
     expect(s.events('merge-handoff-result').map((l) => l.outcome).at(-1)).toBe('merged');
   });
 
-  it('expires visibly after the watcher interval when no successful reconciliation came', async () => {
+  it('22 Dec replay: GitHub answers again 26 minutes after the failed read, and the kept green merges with no new test run', async () => {
+    const s = setup();
+    const calls = scripted(s, [
+      { acted: false, reason: 'current-base-main-unreadable' },
+      { acted: true, reason: 'merged' },
+    ]);
+    await s.greenOnCurrentMain();
+    s.advance(26 * MIN);
+    await s.reconciled();
+    expect(calls).toHaveLength(2);
+    expect(s.events('merge-handoff-result').map((l) => l.outcome).at(-1)).toBe('merged');
+    expect(s.events('merge-handoff-read-retry-expired')).toEqual([]);
+    expect(s.spawned).toHaveLength(1);
+  });
+
+  it('expires visibly at its lifetime when no successful reconciliation came', async () => {
     const s = setup();
     const calls = scripted(s, [{ acted: false, reason: 'handoff-held:settings-unreadable' }]);
     await s.greenOnCurrentMain();
