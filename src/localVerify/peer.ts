@@ -11,6 +11,7 @@
  * dispatched under. Everything else is refused and the entry stays in the coordinator's queue.
  */
 
+import { parseRentalBooking, type RentalBooking } from './rentalBooking.js';
 import { parseSmallPeerTrialPolicy, type SmallPeerTrialPolicy } from './smallPeerMemory.js';
 import type { MachineSignature } from '../core/AppRecordSignatures.js';
 import { ATTEMPT_ID_RE, MAIN_VERIFY_PR, isValidPr, isValidSha, validateRecord, type LocalVerifyRecord } from './record.js';
@@ -91,6 +92,7 @@ export interface StackPin {
 }
 
 export interface DispatchedInputs {
+  rentalBooking?: RentalBooking;
   /** A single ordinary PR offered during local confirmation. Bound by requestDigest. */
   confirmationFull?: true;
   stackPin?: StackPin;
@@ -305,6 +307,7 @@ export function parsePeerSlots(value: unknown): PeerSlotStatus[] | undefined {
 
 /** What the coordinator knows about one peer from `GET /local-verify/peer-status`. */
 export interface PeerStatus {
+  rentalBooking?: RentalBooking;
   /** Positive host semaphore observation for an unnumbered full worker. */
   suiteVacant?: true;
   slots?: PeerSlotStatus[];
@@ -488,9 +491,15 @@ export function parsePeerRunRequest(body: unknown): PeerRunRequest | null {
   const b = body as Record<string, unknown>;
   const keys = ['attemptId', 'pr', 'headSha', 'baseSha', 'baseRefName', 'verifierVersion', 'policyHash', 'coordinatorMachineId', 'leaseEpoch'];
   const extra = Object.keys(b).filter((k) => !keys.includes(k));
-  if (!keys.every((k) => k in b) || extra.some((k) => k !== 'confirmationFull' && k !== 'isolation' && k !== 'preflightRediscoverable' && k !== 'kind' && k !== 'fileCounts' && k !== 'likelyFailing' && k !== 'firstPartGroup' && k !== 'smallPeerTrial' && k !== 'deadlineScale' && k !== 'stackPin' && k !== 'slotId')) return null;
+  if (!keys.every((k) => k in b) || extra.some((k) => k !== 'rentalBooking' && k !== 'confirmationFull' && k !== 'isolation' && k !== 'preflightRediscoverable' && k !== 'kind' && k !== 'fileCounts' && k !== 'likelyFailing' && k !== 'firstPartGroup' && k !== 'smallPeerTrial' && k !== 'deadlineScale' && k !== 'stackPin' && k !== 'slotId')) return null;
   if ('slotId' in b && ((b.slotId !== 0 && b.slotId !== 1) || b.smallPeerTrial !== undefined)) return null;
   if (b.stackPin !== undefined && !validStackPin(b.stackPin, b)) return null;
+  if ('rentalBooking' in b) {
+    const train = (b.stackPin as StackPin | undefined)?.train;
+    if (!parseRentalBooking(b.rentalBooking) || !train || b.smallPeerTrial !== undefined
+      || train.leaseHolder !== b.coordinatorMachineId || train.leaseEpoch !== b.leaseEpoch
+      || train.policyHash !== b.policyHash || train.verifierVersion !== b.verifierVersion) return null;
+  }
   if (b.smallPeerTrial !== undefined && (b.kind !== undefined || !parseSmallPeerTrialPolicy(b.smallPeerTrial))) return null;
   // The likely-failing field is bounded and strict: a malformed one refuses the whole request.
   if (b.likelyFailing !== undefined && parseLikelyFailingWire(b.likelyFailing) === null) return null;

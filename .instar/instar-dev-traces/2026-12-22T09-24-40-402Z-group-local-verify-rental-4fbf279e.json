@@ -1,0 +1,61 @@
+{
+  "version": 2,
+  "slug": "group-local-verify-rental",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-22T09:24:40.402Z",
+  "artifactPath": "upgrades/side-effects/group-local-verify-rental.md",
+  "artifactSha256": "1e4fac4c8b745665c16c0a2d0aa9ab28483931c81be91a10f741c3b6ee469a00",
+  "specPath": "docs/specs/local-verify-rental.md",
+  "coveredFiles": [
+    "src/core/PostUpdateMigrator.ts",
+    "src/data/state-coherence-registry.json",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/localVerifyWiring.ts",
+    "src/localVerify/orchestrator.ts",
+    "src/localVerify/orderedActivation.ts",
+    "src/localVerify/orderedDispatch.ts",
+    "src/localVerify/pairCredit.ts",
+    "src/localVerify/peer.ts",
+    "src/localVerify/record.ts",
+    "src/localVerify/rentalBooking.ts",
+    "src/localVerify/rentalEvidence.ts",
+    "src/localVerify/rentalRunner.ts",
+    "src/scaffold/templates.ts",
+    "src/server/machineRoutes.ts",
+    "src/server/rentalController.ts",
+    "tests/e2e/local-verify-rental-lifecycle.test.ts",
+    "tests/helpers/orderedPeerHarness.ts",
+    "tests/integration/local-verify-rental.test.ts",
+    "tests/integration/machine-routes.test.ts",
+    "tests/integration/mesh-failover-2server.test.ts",
+    "tests/unit/PostUpdateMigrator-localVerifyMainRedHold.test.ts",
+    "tests/unit/SqliteRegistry-wiring.test.ts",
+    "tests/unit/localVerify/rentalActivation.test.ts",
+    "tests/unit/localVerify/rentalBooking.test.ts",
+    "tests/unit/localVerify/rentalEvidence.test.ts",
+    "tests/unit/localVerify/rentalRunner.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Scheduling, signed peer evidence and restart recovery change across three trusted machines and an external worker.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d6a8d93c96ff66494bb9b592ecb88045e325dfa8903eb6298d8088a734e3f6ec",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-22T09:24:41.467Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "reason": "The Mini spends the booking before requesting a guest key and blocks reuse while settlement is outstanding.",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/localVerify/rentalEvidence.test.ts",
+      "howCaught": "The restart case attempts to reuse a spent generation after interruption before key registration."
+    }
+  }
+}

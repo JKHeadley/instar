@@ -6,10 +6,36 @@ import type { OrderedTrial, PairPermission } from './pairCredit.js';
 const budgetMs = 65 * 60_000;
 type Identity = Pick<PairPermission, 'coordinator' | 'machineId' | 'activationId' | 'verifierVersion' | 'policyHash'>;
 type Activation = Identity & {
-  startAt: number; endAt: number; leaseEpoch: number; generation: number; predecessors: 3; version: 1; localHelper: true; maxOpenings: 1; maxElapsedMs: number };
+  startAt: number; endAt: number; leaseEpoch: number; generation: number; predecessors: 1 | 3;
+  version: 1 | 2; repeatable?: true; localHelper: boolean; remoteHelperId?: string;
+  maxOpenings: number; maxElapsedMs: number;
+};
 const fields = ['startAt','endAt','generation','leaseEpoch','predecessors','activationId','coordinator','localHelper','machineId','maxElapsedMs','maxOpenings','policyHash','verifierVersion','version'].sort();
-const fingerprint = (a: Activation) => createHash('sha256').update(JSON.stringify(a, fields)).digest('hex');
+function activationFields(a: Activation) {
+  if (a.version === 1) return fields;
+  return [...fields, 'repeatable', 'remoteHelperId'].sort();
+}
+const fingerprint = (a: Activation) => createHash('sha256').update(JSON.stringify(a, activationFields(a))).digest('hex');
 const identifier = (v: unknown) => typeof v === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(v);
+
+// A version bump alone never expands the deployment. Version 2 explicitly
+// opts into repeatable placement and names a helper for a two-worker pair.
+function validMode(a: Pick<Activation,'localHelper'|'remoteHelperId'|'repeatable'|'maxOpenings'|'machineId'>,
+  coordinator: string, predecessors: number): boolean {
+  if (!Number.isSafeInteger(a.maxOpenings) || a.maxOpenings < 1) return false;
+  if (a.localHelper === true) return predecessors === 3 && a.remoteHelperId === undefined
+    && a.repeatable === undefined && a.maxOpenings === 1;
+  return a.localHelper === false && a.repeatable === true && predecessors === 1 &&
+    identifier(a.remoteHelperId) && a.remoteHelperId !== coordinator && a.remoteHelperId !== a.machineId;
+}
+
+function limitsFor(a: Pick<Activation, 'localHelper'|'maxOpenings'|'repeatable'|'remoteHelperId'|'machineId'|'activationId'>,
+  activationDigest: string): OrderedTrial {
+  return { localHelper: a.localHelper, maxOpenings: a.maxOpenings, maxElapsedMs: budgetMs,
+    machineId: a.machineId, activationId: a.activationId, activationDigest,
+    ...(a.repeatable ? { repeatable: true } : {}),
+    ...(a.remoteHelperId ? { remoteHelperId: a.remoteHelperId } : {}) };
+}
 
 /** Read the original bounded deployment independently of the mutable pause
  * and lease permission. Neither file by itself authorizes a send. */
@@ -23,12 +49,13 @@ function activation(directory: string): Activation | undefined {
     if (!s.isFile() || s.nlink !== 1 || s.size > 4096 || (s.mode & 0o022) ||
         (process.getuid && s.uid !== process.getuid())) return;
     const a: Activation = JSON.parse(fs.readFileSync(fd, 'utf8'));
-    if (!a || Object.keys(a).sort().join(',') !== fields.join(',') || a.version !== 1 ||
-        a.predecessors !== 3 || !Number.isSafeInteger(a.generation) || a.generation < 1 ||
+    if (!a || Object.keys(a).sort().join(',') !== activationFields(a).join(',') ||
+        !(a.version === 1 || (a.version === 2 && a.repeatable === true)) ||
+        !validMode(a, a.coordinator, a.predecessors) || !Number.isSafeInteger(a.generation) || a.generation < 1 ||
         !Number.isSafeInteger(a.leaseEpoch) || a.leaseEpoch < 0 ||
         !Number.isSafeInteger(a.startAt) || !Number.isSafeInteger(a.endAt) ||
         a.startAt <= 0 || a.endAt - a.startAt < budgetMs ||
-        a.localHelper !== true || a.maxOpenings !== 1 || a.maxElapsedMs !== budgetMs ||
+        a.maxElapsedMs !== budgetMs ||
         !identifier(a.activationId) || !identifier(a.coordinator) || !identifier(a.machineId) ||
         a.machineId === a.coordinator || typeof a.verifierVersion !== 'string' ||
         !/^vh3:[0-9a-f]{32}$/.test(a.verifierVersion) || typeof a.policyHash !== 'string' ||
@@ -46,7 +73,7 @@ export function installedOrderedTrial(stateDir: string, coordinator: string, ver
   let held = false;
   try {
     if (!fs.lstatSync(directory).isDirectory()) return stop;
-    held = fs.readdirSync(directory).some(f => /^(reservation|outcome)-/.test(f));
+    held = fs.readdirSync(directory).some(f => /^(reservation|outcome|claim)-/.test(f));
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === 'ENOENT' ? undefined : stop;
   }
@@ -63,20 +90,19 @@ export function installedOrderedTrial(stateDir: string, coordinator: string, ver
             (process.getuid && st.uid !== process.getuid())) return stop;
         const row = JSON.parse(fs.readFileSync(fd, 'utf8'));
         const l = row.orderedLimits;
-        if (!l || l.localHelper !== true || l.maxOpenings !== 1 || l.maxElapsedMs !== budgetMs ||
+        if (!l || !validMode(l, coordinator, row.predecessors) || l.maxElapsedMs !== budgetMs ||
             !identifier(l.machineId) || !identifier(l.activationId) || l.activationId !== row.activationId ||
             typeof l.activationDigest !== 'string' || !/^[0-9a-f]{64}$/.test(l.activationDigest) ||
-            row.plan?.leaseHolder !== coordinator || row.predecessors !== 3 || row.child?.machineId !== coordinator ||
+            row.plan?.leaseHolder !== coordinator || row.child?.machineId !== (l.remoteHelperId ?? coordinator) ||
             row.parent?.machineId !== l.machineId || l.machineId === coordinator) return stop;
-        prior = { localHelper: true, maxOpenings: 1, maxElapsedMs: budgetMs, machineId: l.machineId,
-          activationId: l.activationId, activationDigest: l.activationDigest, recoveryOnly: true };
+        prior = { ...limitsFor(l, l.activationDigest), recoveryOnly: true };
       } finally { fs.closeSync(fd); }
     } catch { return stop; } // @silent-fallback-ok: damaged ownership still fences dispatch.
   }
   try {
     const a = activation(directory);
     if (a && (!prior || prior.activationDigest === fingerprint(a)) && a.coordinator === coordinator && a.verifierVersion === verifierVersion && a.policyHash === policyHash)
-      return { localHelper: true, activationId: a.activationId, activationDigest: fingerprint(a), machineId: a.machineId, maxOpenings: a.maxOpenings, maxElapsedMs: a.maxElapsedMs };
+      return limitsFor(a, fingerprint(a));
   } catch { /* @silent-fallback-ok: missing or unreadable activation cannot enable dispatch. */ }
   return prior;
 }
@@ -92,9 +118,10 @@ export function orderedActivationCurrent(directory: string, limits: OrderedTrial
     if (firstDispatchMs !== undefined && (!Number.isSafeInteger(firstDispatchMs) ||
         firstDispatchMs < a.startAt || firstDispatchMs > nowMs ||
         a.endAt - firstDispatchMs < budgetMs || nowMs - firstDispatchMs >= budgetMs)) return false;
-    return limits.localHelper === true && a.activationId === limits.activationId &&
+    return limits.localHelper === a.localHelper && limits.remoteHelperId === a.remoteHelperId &&
+      limits.repeatable === a.repeatable && a.activationId === limits.activationId &&
       a.activationId === p.activationId && a.maxOpenings === limits.maxOpenings && a.maxElapsedMs === limits.maxElapsedMs &&
-      a.coordinator === p.coordinator && a.coordinator === p.orderedPeerId && p.predecessors === 3 &&
+      a.coordinator === p.coordinator && (a.remoteHelperId ?? a.coordinator) === p.orderedPeerId && p.predecessors === a.predecessors &&
       a.machineId === limits.machineId && a.machineId === p.machineId && a.verifierVersion === p.verifierVersion && a.policyHash === p.policyHash;
   } catch { return false; } // @silent-fallback-ok: uncertain activation cannot authorize a new attempt.
 }

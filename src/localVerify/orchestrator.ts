@@ -17,6 +17,9 @@
  */
 
 import crypto from 'node:crypto';
+import { validateRentalAggregate } from './rentalEvidence.js';
+import { runRental, type RentalRunInput, type RentalReceipt, type RentalTransport } from './rentalRunner.js';
+import type { SplitAssignment, SplitReport } from './splitEvidence.js';
 import { validOrdered } from './trainDispatch.js';
 import { predictTrainMerge } from './trainGit.js';
 import { recomputeTrainPlan, sameTrainPlan, type TrainPlan } from './trainPrefix.js';
@@ -161,6 +164,7 @@ export interface OrchestratorFs {
 }
 
 export interface OrchestratorSeams {
+  rentalTransport?: RentalTransport;
   /** Whether a process is running (the attempt sweep's owner check). Absent ⇒ signal 0. */
   pidAlive?(pid: number): boolean;
   /**
@@ -371,6 +375,8 @@ export interface VerifyRunInput {
   stackReviewBaseSha?: string;
   /** Independently admitted child. Keep the real A and B heads on the record. */
   train?: TrainPlan;
+  /** Supplied only by the peer's own local booking, never from a remote command. */
+  rental?: RentalRunInput;
 }
 
 /** The isolation block of a run input (built by the service; sent whole to a peer). */
@@ -661,7 +667,7 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams): 
   const runLoadSample = createRunLoadSampler(p.verifyRoot, (sample) => seams.log(sample), sampleHost ? { sampleHost } : {});
   const startedAtMs = seams.now();
   // Written at the start, so a set-up failure and a verify with empty first parts stay in their group.
-  const firstPartInput = input.kind === 'main' ? undefined : input.likelyFailingFirst;
+  const firstPartInput = input.kind === 'main' || input.rental ? undefined : input.likelyFailingFirst;
   const firstPartOn = firstPartActive(firstPartInput, input.kind);
   const firstParts = new Map<LaneName, FirstPartSelection>();
   const firstPartNotes = new Map<LaneName, FirstPartLaneSummary>();
@@ -704,6 +710,8 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams): 
   const overlaps: Overlap[] = [];
   const ourPids = new Set<number>();
   const laneRuns: LaneRunInput[] = [];
+  let rentalReceipt: RentalReceipt | undefined;
+  let rentalCurrent: (() => boolean) | undefined;
   const tempDirs: string[] = [];
   /** Raw lane and re-run reports written this run; a red run keeps them (bounded) beside its record. */
   const rawReportFiles: string[] = [];
@@ -846,6 +854,9 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams): 
   let errorStep: string | undefined;
 
   try {
+    if (input.rental !== undefined && (!input.rental || !proposed || !input.attempt || !reporter)) {
+      throw new RunError('rental-input', 'An assigned split needs a predicted peer run and the trusted reporter');
+    }
     // ── 1. Bare clone, fetch, merge commit, worktree ──
     seams.fs.mkdirp(p.verifyRoot);
     seams.fs.mkdirp(p.runsDir);
@@ -1244,10 +1255,30 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams): 
         await cleanup(false);
         return { kind: 'main-focus', headSha: input.headSha, files, outcome };
       }
-      const settled = await Promise.allSettled(LANES.map((lane) => runLane(lane)));
-      const firstError = settled.find((s): s is PromiseRejectedResult => s.status === 'rejected');
-      if (firstError) throw firstError.reason;
-      for (const s of settled) if (s.status === 'fulfilled') laneRuns.push(s.value);
+      if (input.rental) {
+        if (!train || !trainCurrent?.() || shortRunFiles || flow) throw new RunError('rental-input', 'Expected the complete ordered inventory');
+        const lockfile = await gitOk(['show', mergeCommit + ':package-lock.json'], 'rental-lock');
+        const lock = crypto.createHash('sha256').update(lockfile).digest('hex');
+        try {
+          const result = await runRental({
+            input, inventory, train, current: trainCurrent, lock, stop: stopLanes,
+            deadlineMs: budget(Math.max(...LANES.map(l => d.lanes[l.name]))).ms,
+            runMac: group => runLane(LANES.find(l => l.name === group.lane)!, group),
+            transport: seams.rentalTransport,
+          });
+          laneRuns.push(...result.lanes);
+          rentalReceipt = result.receipt;
+          rentalCurrent = result.stillCurrent;
+        } catch (e) {
+          seams.log({ event: 'rental-incomplete', reason: e instanceof Error ? e.message.slice(0, 200) : 'unknown' });
+          throw new RunError('rental-incomplete', 'Could not verify both assigned portions of this run');
+        }
+      } else {
+        const settled = await Promise.allSettled(LANES.map((lane) => runLane(lane)));
+        const firstError = settled.find((s): s is PromiseRejectedResult => s.status === 'rejected');
+        if (firstError) throw firstError.reason;
+        for (const s of settled) if (s.status === 'fulfilled') laneRuns.push(s.value);
+      }
       // More than five disagreements across the whole verify: no helper result is used. Every lane
       // that admitted helper passes makes one final local pass over them before any verdict.
       if (flow && flow.massDisagreement() && lateFinalPasses.size > 0) {
@@ -1314,8 +1345,10 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams): 
       return 'passed';
     }
 
-    async function runLane(lane: (typeof LANES)[number]): Promise<LaneRunInput> {
-      const shards = lane.name === 'e2e' ? shardCount('e2e', input.laneShards?.e2e, LOCAL_VERIFY_LIMITS.e2eShards)
+    async function runLane(lane: (typeof LANES)[number]): Promise<LaneRunInput>;
+    async function runLane(lane: (typeof LANES)[number], mac: SplitAssignment): Promise<SplitReport>;
+    async function runLane(lane: (typeof LANES)[number], mac?: SplitAssignment): Promise<LaneRunInput | SplitReport> {
+      const shards = mac ? 1 : lane.name === 'e2e' ? shardCount('e2e', input.laneShards?.e2e, LOCAL_VERIFY_LIMITS.e2eShards)
         : lane.name === 'integration' ? shardCount('integration', input.laneShards?.integration, LOCAL_VERIFY_LIMITS.integrationShards)
           : unitPartCount(input.laneShards?.unitParts);
       const laneFiles = inventory.byLane[lane.name] ?? [];
@@ -1367,7 +1400,7 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams): 
       }
       const t = seams.now();
       const laneDeadlineAt = t + d.lanes[lane.name];
-      type Part = { report: ParsedLaneReport | null; status: number | null; signal: string | null; unhandled: number | null; aborted: boolean; taskUpdateTimeouts?: number };
+      type Part = { raw?: string; report: ParsedLaneReport | null; status: number | null; signal: string | null; unhandled: number | null; aborted: boolean; taskUpdateTimeouts?: number };
       /**
        * One vitest process of this lane. `afterFirst`: it runs the rest of a lane whose first part
        * already ran, so it gets what is left of the lane's deadline (the deadline covers both parts).
@@ -1383,6 +1416,7 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams): 
         tempDirs.push(pTmp, pTmux);
         const progressPath = path.join(p.reportsDir, `${key}.progress.json`);
         const env: NodeJS.ProcessEnv = { ...laneEnv, TMPDIR: pTmp, TMUX_TMPDIR: pTmux };
+        if (mac && lane.name === 'integration') env.LOCAL_VERIFY_REQUIRE_LAN = '1';
         if (reporter) {
           env.LOCAL_VERIFY_UNHANDLED_ERRORS_FILE = errorsPath;
           env.LOCAL_VERIFY_PROGRESS_FILE = progressPath;
@@ -1426,7 +1460,7 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams): 
         }
         if (r.aborted) return { report: null, status: null, signal: null, unhandled: null, aborted: true };
         const errors = reporter ? seams.fs.readFile(errorsPath) : null;
-        const unhandled = readUnhandledErrors(errors, !!input.namedFlakeRetry || key === 'unit-task-update-retry');
+        const unhandled = readUnhandledErrors(errors, !!mac || !!input.namedFlakeRetry || key === 'unit-task-update-retry');
         const taskUpdateTimeouts = lane.name === 'unit' && r.status === 1 && !r.signal
           ? readTaskUpdateTimeouts(errors) : null;
         let report: ParsedLaneReport | null = null;
@@ -1460,8 +1494,19 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams): 
           if (lane.name === 'unit' && r.unitOutput) unitTranscripts.push({ step: key, status: r.status, signal: r.signal, ...r.unitOutput });
           captureProcessExit(key, r, errors);
         }
-        return { report, status: r.status, signal: r.signal, unhandled, aborted: false, ...(taskUpdateTimeouts === null ? {} : { taskUpdateTimeouts }) };
+        return { ...(mac && text ? { raw: text } : {}), report, status: r.status, signal: r.signal, unhandled, aborted: false, ...(taskUpdateTimeouts === null ? {} : { taskUpdateTimeouts }) };
       };
+      if (mac) {
+        const part = await runPart(lane.name + '-mac', mac.files, false);
+        if (part.aborted || !part.raw || part.signal || part.unhandled !== 0 || (part.status !== 0 && part.status !== 1)) {
+          throw new RunError('rental-mac', 'The Mac test process did not finish cleanly');
+        }
+        return {
+          lane: lane.name, host: 'mac', json: part.raw, rootDir: p.runDir,
+          exitCode: part.status, signal: part.signal, unhandledErrors: part.unhandled,
+          seconds: (seams.now() - t) / 1000,
+        };
+      }
       /** The lane's usual processes, side by side. allSettled: every process has exited before the lane settles, even when one hits its deadline (nothing is left running outside the slot or the cleanup). */
       const runProcs = async (afterFirst: boolean): Promise<Part[]> => {
         const settledParts = await Promise.allSettled(Array.from({ length: procs }, (_, k) => runPart(
@@ -1958,6 +2003,7 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams): 
   const record: LocalVerifyRecord = {
     repo: input.repo, pr: input.pr, headSha: input.headSha, baseSha: input.baseSha, baseRefName: input.baseRefName,
     mergeTree, lanes, nodeVersion: input.nodeVersion, machineId: input.machineId,
+    ...(rentalReceipt ? { rental: rentalReceipt } : {}),
     startedAt: new Date(startedAtMs).toISOString(), finishedAt: new Date(seams.now()).toISOString(),
     outcome, ...flags, verifierVersion: input.verifierVersion, policyHash: input.policyHash,
     ...(shortRunFiles ? { shortRun: { files: shortRunFiles } } : {}),
@@ -2003,6 +2049,9 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams): 
   } : null;
   if (firstPartSummary) seams.log({ event: 'first-part-summary', pr: input.pr, ...firstPartSummary, outcome });
   const kept = await cleanup(outcome !== 'success');
+  if (record.rental && (!train || !input.rental
+    || !validateRentalAggregate(record, input.rental.childDigest, train, input.rental)
+    || !rentalCurrent?.())) return { kind: 'invalid', errors: ['rental-stale'] };
   const v = validateRecord(record);
   if (!v.ok) return { kind: 'invalid', errors: v.errors };
   seams.log({ event: 'run-finished', pr: input.pr, headSha: input.headSha, outcome, errorStep, failureReason, reasons: evaluationReasons.slice(0, 20) });

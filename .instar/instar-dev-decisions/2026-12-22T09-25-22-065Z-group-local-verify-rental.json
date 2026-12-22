@@ -1,0 +1,251 @@
+{
+  "ts": "2026-12-22T09:25:22.065Z",
+  "slug": "group-local-verify-rental",
+  "headCommit": "17b5859da666909b664546216f4c15e8d1fbc13d",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new route (router.<verb>() added",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": false,
+  "files": 16,
+  "loc": 1373,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/PostUpdateMigrator.ts",
+      "src/data/state-coherence-registry.json",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/localVerifyWiring.ts",
+      "src/localVerify/orchestrator.ts",
+      "src/localVerify/orderedActivation.ts",
+      "src/localVerify/orderedDispatch.ts",
+      "src/localVerify/pairCredit.ts",
+      "src/localVerify/peer.ts",
+      "src/localVerify/record.ts",
+      "src/localVerify/rentalBooking.ts",
+      "src/localVerify/rentalEvidence.ts",
+      "src/localVerify/rentalRunner.ts",
+      "src/scaffold/templates.ts",
+      "src/server/machineRoutes.ts",
+      "src/server/rentalController.ts"
+    ],
+    "addedLines": 1289,
+    "deletedLines": 84
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d6a8d93c96ff66494bb9b592ecb88045e325dfa8903eb6298d8088a734e3f6ec",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "reason": "The Mini spends the booking before requesting a guest key and blocks reuse while settlement is outstanding.",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/localVerify/rentalEvidence.test.ts",
+      "howCaught": "The restart case attempts to reuse a spent generation after interruption before key registration."
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Scheduling, signed peer evidence and restart recovery change across three trusted machines and an external worker.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-22T09-24-40-402Z-group-local-verify-rental-4fbf279e.json",
+      "hash": "6d4be4eab42bb7566c4c68426d041b27ab506aaf",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-local-verify-rental.md",
+      "hash": "69041bb9b4da3afda130f5e035706e80d2de03f1",
+      "stagedHash": "69041bb9b4da3afda130f5e035706e80d2de03f1"
+    },
+    "spec": {
+      "path": "docs/specs/local-verify-rental.md",
+      "hash": "25c578ebacf599db955787f8627c871279cbd2d9",
+      "stagedHash": "25c578ebacf599db955787f8627c871279cbd2d9",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/local-verify-rental-convergence.md",
+        "stagedHash": "b596fc60b46e67fed2272ef9c88f4985a370452f"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 235
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 376
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 240
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 322
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 266
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 311
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 784
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 381
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 282
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 257
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 163
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 386
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "b93ea398bd711c068ed97c875747d871aaed7231",
+        "stagedBlob": "3e701a93c3366a8cd2a1ef3e3b4be4a18e7b53c0"
+      },
+      {
+        "path": "src/data/state-coherence-registry.json",
+        "added": 33,
+        "deleted": 0,
+        "baseBlob": "10c344cee27655e5fc775de893ab2f8eb7585495",
+        "stagedBlob": "e1f71a5caeecf1e467ac1e898e6dfc31893f7a27"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 135,
+        "deleted": 34,
+        "baseBlob": "372b6e7ff0e46cb887abe81a28cd2ffde76051c6",
+        "stagedBlob": "d0ff303704c3a6c7968a27945fa31aa291ed1bcb"
+      },
+      {
+        "path": "src/localVerify/localVerifyWiring.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "b016efee8a335a6e45c8b857c4be5c1be77d0989",
+        "stagedBlob": "f110e72cae7d4b97ec8f3497133f9be69e4e2f2b"
+      },
+      {
+        "path": "src/localVerify/orchestrator.ts",
+        "added": 59,
+        "deleted": 10,
+        "baseBlob": "fe7ec927320655be07d5645c3b337d709acb0584",
+        "stagedBlob": "5c7588beff56d8fa0f8a9ce515049ef5153d46da"
+      },
+      {
+        "path": "src/localVerify/orderedActivation.ts",
+        "added": 40,
+        "deleted": 13,
+        "baseBlob": "034d593135684c3fb0c7b083fbe39269f2d7809b",
+        "stagedBlob": "74cc53a77fdde4261696d7071a641fbee4f90d39"
+      },
+      {
+        "path": "src/localVerify/orderedDispatch.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "9271c765296b1d312b9d8d932162dcdf4b0e6b3f",
+        "stagedBlob": "94c3c84f4c1a1f470f7285933aec3a18cf91a92a"
+      },
+      {
+        "path": "src/localVerify/pairCredit.ts",
+        "added": 79,
+        "deleted": 22,
+        "baseBlob": "4f75e6fd1aea11017da4f74c41ed81aa2fcfeeaf",
+        "stagedBlob": "97a6c486554148032a7e8c99e5beb711810e7bb0"
+      },
+      {
+        "path": "src/localVerify/peer.ts",
+        "added": 10,
+        "deleted": 1,
+        "baseBlob": "5323e20301e779d9db0e227e0102c0b162a33533",
+        "stagedBlob": "0935bd494a203c48b11a9fad5d1cd52a98339b02"
+      },
+      {
+        "path": "src/localVerify/record.ts",
+        "added": 23,
+        "deleted": 0,
+        "baseBlob": "2c793af17d42c64f9dc3f5241bae4e6ad28ed73d",
+        "stagedBlob": "9c8bab92177fa895af6d4e17a7787e51b4f8aa00"
+      },
+      {
+        "path": "src/localVerify/rentalBooking.ts",
+        "added": 90,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "c866900b4c62c27b4ec6e03645212c41e04a9a26"
+      },
+      {
+        "path": "src/localVerify/rentalEvidence.ts",
+        "added": 483,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "be31df9e130e93195ece798e1be19a37a4dd91cb"
+      },
+      {
+        "path": "src/localVerify/rentalRunner.ts",
+        "added": 233,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "f4840f2990f43a1cb3bd114bc11e06084d2dab81"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "85bc8310ac5194979437a4a9af91a1da1cd519ee",
+        "stagedBlob": "656dc63298b2c3cfc455c5b75bafcf8e86bd54d4"
+      },
+      {
+        "path": "src/server/machineRoutes.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "ba0aa0730ea58a759c220b6109a841111107ffc0",
+        "stagedBlob": "d7c3fd5f2f5356eaa741ce5fb7373e9e595e0ae6"
+      },
+      {
+        "path": "src/server/rentalController.ts",
+        "added": 86,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "ef3cdc6aa5e690b81f0fd938fd28e44d432f7d0d"
+      }
+    ]
+  }
+}
