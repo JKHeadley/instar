@@ -1,0 +1,124 @@
+{
+  "ts": "2026-12-22T10:56:27.974Z",
+  "slug": "group-run-survives-apart-landing",
+  "headCommit": "17b5859da666909b664546216f4c15e8d1fbc13d",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 173,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/landingApart.ts",
+      "src/localVerify/peerTrust.ts",
+      "src/localVerify/serviceSeams.ts",
+      "src/localVerify/shortRun.ts"
+    ],
+    "addedLines": 164,
+    "deletedLines": 9
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4cfca890b7580e8cead9351a16f69a193b8aafcbf249cc846e7f74f8380b781f",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "the walk keeps the existing maximum of 12 commits; no timer and no loop is added"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "It lets one more case through the merge hand-off, so it is not tier 1; one bounded, fixed rule, undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-22T10-55-58-441Z-group-run-survives-apart-landing-6213fb5a.json",
+      "hash": "8da835021d81f6b4d2539063167327f7ea90fdcc",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-run-survives-apart-landing.md",
+      "hash": "911291ffa24077a5939d378da90b1802eafc9169",
+      "stagedHash": "911291ffa24077a5939d378da90b1802eafc9169"
+    },
+    "spec": {
+      "path": "docs/specs/local-verify-stale-run-retire.md",
+      "hash": "8179fb78c9285c22a31f17a80579699569fa828d",
+      "stagedHash": "8179fb78c9285c22a31f17a80579699569fa828d",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/local-verify-stale-run-retire-convergence.md",
+        "stagedHash": "e576a57f375bbb23f128530d5749e966c01528ee"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 354
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 60
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 132
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 80,
+        "deleted": 5,
+        "baseBlob": "372b6e7ff0e46cb887abe81a28cd2ffde76051c6",
+        "stagedBlob": "7270368301a6e478c21ac881e2cd5ef7db84c7f9"
+      },
+      {
+        "path": "src/localVerify/landingApart.ts",
+        "added": 46,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "1809fce10475847a54df339db70a39669279468a"
+      },
+      {
+        "path": "src/localVerify/peerTrust.ts",
+        "added": 18,
+        "deleted": 4,
+        "baseBlob": "f28513414e183188a888934d04236c05a9cd6d70",
+        "stagedBlob": "7950fadaf1ceb423dc622b5d1b17bc78d8e33843"
+      },
+      {
+        "path": "src/localVerify/serviceSeams.ts",
+        "added": 19,
+        "deleted": 0,
+        "baseBlob": "88833a5139dc9e90c902eba34b96b1e05abf6078",
+        "stagedBlob": "ecb46bad62daa811e4af254dc6ecfc7ed9da0f21"
+      },
+      {
+        "path": "src/localVerify/shortRun.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "abb216e539ee46f3b7c6e4145f9ca2a9f8e5602d",
+        "stagedBlob": "91466a975d9bbe4ee76b57bbffe857f585eb1cac"
+      }
+    ]
+  }
+}

@@ -61,6 +61,18 @@ export interface PeerTrustState {
    * with the rest of this state when the holding is broken, which refuses the history anyway.
    */
   retryHistoryInvalidatedAt?: string | null;
+  /**
+   * Pull requests handed over for landing on a main their run never saw (landingApart.ts), each open until
+   * a complete pass has run on a main that holds its landing. Null: the file could not be read, so an open
+   * one may be forgotten and no other is let through. Kept when the holding is broken: main keeps them too.
+   */
+  openSurvivors?: number[] | null;
+}
+
+/** The saved survivors, or null when the saved value cannot be trusted. */
+export function readOpenSurvivors(s: PeerTrustState): number[] | null {
+  const v: unknown = s.openSurvivors === undefined ? [] : s.openSurvivors;
+  return Array.isArray(v) && v.every((pr) => Number.isSafeInteger(pr) && pr > 0) ? v : null;
 }
 
 /**
@@ -141,9 +153,9 @@ export function emptyPeerTrust(): PeerTrustState {
   return { v: 1, holding: null, anchor: null, notLocallyVerifiedAt: null, locallyVerified: [], peerMainGreens: [], quarantine: {}, arbitration: null, durations: [] };
 }
 
-/** The lease-holder state that is reset when holding is broken (everything but the measured durations). A new holding starts at its own epoch. */
+/** The lease-holder state that is reset when holding is broken (everything but the measured durations and the open survivors). A new holding starts at its own epoch. */
 export function resetHoldingState(s: PeerTrustState, holding: PeerTrustState['holding']): PeerTrustState {
-  return { ...emptyPeerTrust(), durations: s.durations, holding: holding ? { ...holding, since: holding.epoch } : null };
+  return { ...emptyPeerTrust(), durations: s.durations, ...(s.openSurvivors !== undefined ? { openSurvivors: s.openSurvivors } : {}), holding: holding ? { ...holding, since: holding.epoch } : null };
 }
 
 /** Is `since` a usable holding start (a safe integer)? */
@@ -266,8 +278,10 @@ export function readPeerTrust(file: string): PeerTrustState {
   try {
     const o = JSON.parse(fs.readFileSync(file, 'utf-8')) as unknown;
     if (isState(o)) return { ...emptyPeerTrust(), ...o };
-  } catch { /* @silent-fallback-ok: no peer-trust state yet, or unreadable: reads as no anchor, which keeps main local */ }
-  return emptyPeerTrust();
+  } catch (e) { // @silent-fallback-ok: no peer-trust state yet, or unreadable: reads as no anchor, which keeps main local
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return emptyPeerTrust();
+  }
+  return { ...emptyPeerTrust(), openSurvivors: null };
 }
 
 export function writePeerTrust(file: string, s: PeerTrustState): void {

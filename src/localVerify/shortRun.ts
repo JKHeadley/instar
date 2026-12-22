@@ -85,6 +85,7 @@ export const FOLDER_SCANNERS: readonly string[] = Object.freeze([
   'tests/unit/instar-dev-precommit-audit-staging.test.ts',
   'tests/unit/instar-dev-precommit-deferrals.test.ts',
   'tests/unit/localVerify/LocalVerifyService.test.ts',
+  'tests/unit/localVerify/landingApart.test.ts',
   'tests/unit/localVerify/releaseLocalProof.test.ts',
   'tests/unit/localVerify/shortRun-scanners-complete.test.ts',
   'tests/unit/machine-local-policy-fences.test.ts',
