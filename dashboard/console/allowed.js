@@ -93,6 +93,8 @@ function approvalBlock(model) {
   for (const r of model.rows) {
     const show = () => sheet({ title: r.main },
       ...r.summary.map((text) => el('p', { class: 'confirm-text', text })),
+      // Decision 5 amendment, Change A: the exact tool call the plain sentence stands for, as recorded.
+      r.exactRequest ? el('details', { class: 'raw', 'data-exact-request': r.requestId }, el('summary', { text: 'Show the exact request' }), el('pre', { class: 'confirm-text work-pre', text: r.exactRequest })) : null,
       el('p', { class: 'confirm-text', text: r.sub }),
       el('p', { class: 'confirm-text', text: 'On iPhone, open this agent’s Permissions screen, then Changes to approve. On Mac, open Changes to approve in the agent window.' }),
       note('Review and confirm in the app or the exact private chat card. This console page does not approve the request.'));

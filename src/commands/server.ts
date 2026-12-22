@@ -38901,6 +38901,13 @@ export async function startServer(options: StartOptions): Promise<void> {
             },
           };
         })(),
+        // Decision 5 amendment, Change A: the plain card sentence names a Threadline peer by its trust-profile display
+        // name (fallback: short fingerprint). A label only; the request's exact input and hash are unchanged.
+        peerProfile: (ref: string) => {
+          const tm = _requiredAckTrustManager();
+          const p = tm ? (tm.getProfile(ref) ?? tm.getProfileByFingerprint(ref)) : null;
+          return p ? { displayName: p.agent ?? null, fingerprint: p.fingerprint ?? null } : null;
+        },
         // CMT-2662: the owner's private Telegram chat exactly as before, and the paired Instar app too (an
         // attention row the app reads plus one push), so an app-only owner hears these notices.
         notifyOwner: await (async () => {

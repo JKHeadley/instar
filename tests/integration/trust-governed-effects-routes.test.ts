@@ -19,6 +19,7 @@ import { AdaptiveTrust } from '../../src/core/AdaptiveTrust.js';
 import { ExternalOperationGate, AUTONOMY_PROFILES } from '../../src/core/ExternalOperationGate.js';
 import { createTrustJourneyRuntime, type TrustAccountPathRuntime } from '../../src/core/trustJourney/TrustJourneyRuntime.js';
 import { POOLED_THREADLINE_SEND_SERVICE, trustGrantProofSubject } from '../../src/data/effect-kinds.js';
+import { buildTrustRequests } from '../../dashboard/console/allowed-model.js';
 import { acceptanceStatement } from '../../src/core/trustJourney/accountPath.js';
 
 const AUTH = 'tj-governed-token';
@@ -191,7 +192,28 @@ describe('governed effects over HTTP', () => {
     expect((await evaluate('mcp__codex_apps__github_merge_pull_request', { ...input, pr_number: 1 })).body.action).toBe('ask');
   });
 
-  it('tells the owner where to enable app approvals when the PR request is held for setup', async () => {
+  it('matches two private cards for the same peer to their own exact dashboard requests', async () => {
+    const tool = 'mcp__threadline__threadline_send';
+    const send = (message: string) => evaluate(tool, { agentId: 'Scout', message });
+    await send('first message');
+    const stmt = acceptanceStatement({ adapter: 'telegram', accountId: String(OWNER), installationId: 'tj' });
+    expect((await forward(stmt)).body.trustAccountPath).toBe('acceptance-recorded');
+    await send('second message');
+    const cards = sent.filter(m => m.text.includes('Names may be shortened. Match this code to the exact request on the dashboard.'));
+    expect(cards).toHaveLength(2);
+    const listing = await request(app).get('/trust/requests').set('Authorization', `Bearer ${AUTH}`).expect(200);
+    const { rows } = buildTrustRequests({ ok: true, data: listing.body });
+    expect(rows).toHaveLength(2);
+    for (const [i, message] of ['first message', 'second message'].entries()) {
+      expect(cards[i].text).toContain('Send a message to an agent named "Scout".');
+      const code = /approve ([0-9A-Z]{6})/.exec(cards[i].text)![1];
+      const matches = rows.filter((row: { main: string }) => row.main.includes(code));
+      expect(matches).toHaveLength(1);
+      expect(matches[0].exactRequest).toContain(message);
+    }
+  });
+
+  it('during app-approval setup, a PR request reaches the owner chat as a typed-reply request instead of no-approver (decision 5 amendment, Change A)', async () => {
     const phone = {
       deviceId: 'owner-iphone', name: 'Owner iPhone', active: true, keyFingerprint: 'ABCD-0000-0000-0000',
       presenceKeyHash: 'a'.repeat(64), deviceKind: 'phone' as const, firstPairing: true,
@@ -201,15 +223,13 @@ describe('governed effects over HTTP', () => {
       repository_full_name: 'JKHeadley/instar', head: 'feature', base: 'main', title: 'Proposed change',
     });
     expect(response.status).toBe(200);
-    // Nothing can approve it yet, so the session is not told it is waiting (approval-request-delivery): a plain
-    // refusal that still names the one setup step. Bug B (Chief 546e7628): while no device can show approvals the
-    // gate's request is NOT saved, so it cannot fill the shared cap; no id or code is exposed.
-    expect(response.body).toMatchObject({ action: 'block', approval: { status: 'not-opened', surface: 'none' } });
+    // An owner Telegram chat is configured, so the request is saved on the chat carrier and the owner gets the
+    // acceptance message; no id or code is exposed to the session.
+    expect(response.body).toMatchObject({ action: 'ask', approval: { version: 1, status: 'awaiting-acceptance', surface: 'direct-chat' } });
     expect(response.body.requestId).toBeUndefined();
-    expect(response.body.reason).toContain('No approval request was saved');
-    expect(response.body.reason).toContain('Open Changes to approve in the Instar iPhone app');
-    expect(runtime.store.allRequests()).toEqual([]);
-    expect(sent).toEqual([]);
+    expect(runtime.store.openRequests()).toHaveLength(1);
+    expect(runtime.store.openRequests()[0].adapter).toBe('telegram');
+    expect(sent.some((m) => m.text.includes('I accept that my replies'))).toBe(true);
   });
 
   it('keeps the old modify legacy policy without treating a legacy write row as a PR creation grant', async () => {
@@ -310,9 +330,11 @@ describe('governed effects over HTTP', () => {
     expect(first.body.reason).toContain('current owner received the acceptance message');
     const stmt = acceptanceStatement({ adapter: 'telegram', accountId: String(OWNER), installationId: 'tj' });
     expect((await forward(stmt)).body.trustAccountPath).toBe('acceptance-recorded');
-    const card = sent.find((m) => m.text.includes('Do this once'))!;
-    expect(card.text).toContain('mcp__newsvc__send_note');
-    expect(card.text).toContain('"body":"hi"');
+    // Decision 5 amendment, Change A: one plain sentence, never the raw input; the exact input stays on the record.
+    const card = sent.find((m) => m.text.includes('Use newsvc: write (details in the record).'))!;
+    expect(card).toBeDefined();
+    expect(card.text).not.toContain('"body":"hi"');
+    expect(runtime.store.allRequests().find((x) => x.change?.kind === 'one-action')?.change).toMatchObject({ kind: 'one-action', input: '{"to":"a","body":"hi"}' });
     const code = /approve ([0-9A-Z]{6})/.exec(card.text)![1];
     expect((await forward(`approve ${code}`, card.messageId)).body.trustAccountPath).toBe('approved');
 

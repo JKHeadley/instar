@@ -41745,7 +41745,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // SEC-141: only requests whose change matches their hash, with text rebuilt from the change (the listing's).
     const svc = ctx.trustAccountPath.service;
     const rows = ctx.trustAccountPath.store.allRequests().flatMap((r) => {
-      const summary = svc.derivedSummary(r);
+      const summary = svc.derivedSummary(r, r.adapter === 'device' ? undefined : 'chat');
       return summary ? [{ r, summary }] : [];
     }).map(({ r, summary }) => {
       const d = results.get(r.requestId);
@@ -41753,6 +41753,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         // A request past its expiry reads 'expired' here even before anything records it (Bug B); reading changes nothing.
         requestId: r.requestId, status: r.status === 'open' && Date.parse(r.expiresAt) <= Date.now() ? 'expired' : r.status, adapter: r.adapter, changeKind: r.change?.kind ?? null, summary, expiresAt: r.expiresAt,
         delivered: r.adapter === 'device' ? true : !!r.cardMessageId,
+        // Decision 5 amendment, Change A: the card shows one plain sentence; the exact tool call stays on the record and
+        // is readable here behind "Show the exact request" (hash-checked above, SEC-141).
+        ...(r.change?.kind === 'one-action' && r.adapter !== 'device' ? { exactRequest: `${r.change.toolName} ${r.change.input}`, code: r.code } : {}),
         ...(d && d.status !== 'open' ? { result: d.status } : {}),
         ...(d?.disclosure ? { disclosure: d.disclosure } : {}),
         ...(d?.message ? { message: d.message } : {}),

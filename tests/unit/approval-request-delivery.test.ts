@@ -11,14 +11,14 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { bindPrDescriptionTuning } from '../../src/core/trustJourney/prDescriptionTuning.js';
 const dirs: string[] = [];
 afterEach(() => { vi.restoreAllMocks(); for (const d of dirs.splice(0)) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/unit/approval-request-delivery.test.ts' }); });
-function rig() {
+function rig(opts: { noAdapter?: boolean } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'approval-local-')); dirs.push(dir);
   const store = new TrustJourneyStore(new LocalFileTrustSink(path.join(dir, 'trust.jsonl')));
   let owner = '123';
   const sent: string[] = [];
   const send = vi.fn(async (_to: string, text: string) => { expect(store.openRequests().length).toBeGreaterThan(0); sent.push(text); return { chatId: owner, messageId: String(sent.length) }; });
   const reply = vi.fn(async () => true);
-  const svc = new AccountPathService({ store, adapters: { telegram: { sendDirect: send, replyTo: reply } }, ownerPlatformId: () => owner, installationId: 'test', raisesOf: () => ['raise'], summarize: () => ['One exact change'], apply: async () => ({ ok: true }), cardTtlDays: () => 7 });
+  const svc = new AccountPathService({ store, adapters: opts.noAdapter ? {} : { telegram: { sendDirect: send, replyTo: reply } }, ownerPlatformId: () => owner, installationId: 'test', raisesOf: () => ['raise'], summarize: () => ['One exact change'], apply: async () => ({ ok: true }), cardTtlDays: () => 7 });
   const change = { kind: 'trust-grant' as const, service: 'mail', operation: 'write', level: 'autonomous' };
   const accept = async () => svc.onReceipt({ receiptId: 'r-'+owner, uniqueKey: 'r-'+owner, adapter: 'telegram', senderId: owner, chatId: owner, chatType: 'private', messageId: '80', text: acceptanceStatement({ adapter: 'telegram', accountId: owner, installationId: 'test' }), senderIsBot: false, forwarded: false, receivedAt: new Date().toISOString(), receivedBy: 'local' });
   return { dir, store, svc, change, send, sent, reply, accept, owner: (v: string) => { owner = v; } };
@@ -120,8 +120,8 @@ describe('local approval evidence', () => {
     const gate = await r.svc.proposeForAdmission({ ...r.change, service: 'setup0' });
     expect(approvalPresentation(gate).action).toBe('block');
   });
-  it('Bug B: during app-approval setup a gate (tool-call) request is refused at once and stores nothing, so it cannot fill the shared cap', async () => {
-    const r = rig();
+  it('Bug B: during app-approval setup with no owner chat adapter, a gate (tool-call) request is refused at once and stores nothing, so it cannot fill the shared cap', async () => {
+    const r = rig({ noAdapter: true });
     const phone = { deviceId: 'phone', name: 'phone', active: true, keyFingerprint: 'PHON-0000-0000-0000', presenceKeyHash: 'h', deviceKind: 'phone', localInstall: true, firstPairing: true };
     r.svc.bindDevices({ get: (id: string) => (id === 'phone' ? phone : null), list: () => [phone], enabled: () => true } as never);
     for (let i = 0; i < MAX_OPEN_REQUESTS + 2; i++) {
@@ -136,7 +136,8 @@ describe('local approval evidence', () => {
   });
   it('Bug B race (Identity hold b276a66c): the setup refusal uses the same delivery read that chooses storage, so a state change cannot slip a setup-state request in', async () => {
     for (const sequence of [['accepted', 'setup'], ['none', 'setup'], ['setup', 'accepted']] as const) {
-      const r = rig();
+      // No owner chat adapter: with one, Change A sends a setup-state gate request to the chat instead.
+      const r = rig({ noAdapter: true });
       const phone = { deviceId: 'phone', name: 'phone', active: true, keyFingerprint: 'PHON-0000-0000-0000', presenceKeyHash: 'h', deviceKind: 'phone', localInstall: true, firstPairing: true };
       r.svc.bindDevices({ get: (id: string) => (id === 'phone' ? phone : null), list: () => [phone], enabled: () => true } as never);
       let reads = 0; let lastRead = '';

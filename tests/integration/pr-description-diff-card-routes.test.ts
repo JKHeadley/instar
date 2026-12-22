@@ -591,7 +591,7 @@ describe('the description diff card over HTTP', () => {
   it('a small edit keeps the one-action card and gets a readback target before its dispatch', async () => {
     const small = { repository_full_name: 'JKHeadley/instar', pr_number: 12, body: 'Short new description.' };
     expect((await evaluate(small)).body.action).toBe('ask');
-    await approveLatest('Do this once');
+    await approveLatest('Update pull request #12 on JKHeadley/instar.');
     expect((await evaluate(small)).body.trust.verdict).toBe('proceed-once');
     expect(budgets).toEqual([]);
     const types = records().map((r) => r.recordType);

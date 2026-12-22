@@ -30,7 +30,8 @@ export function buildTrustRequests(res, now = Date.now()) {
     else continuation = message || 'Chat delivery is unconfirmed. Set up approvals in the Instar app, or check your private approval chat.';
     const unconfirmed = r.adapter !== 'device' && r.delivered !== true;
     return { key: `trust:${r.requestId}`, requestId: r.requestId, summary, chatDeliveryUnconfirmed: unconfirmed,
-      main: ({ 'board-policy': 'Review how the agent starts work cards', 'one-action': 'Review an action the agent wants to take once', 'trust-grant': 'Review what the agent may do' })[r.changeKind] || 'Review a requested change', continuation,
+      exactRequest: typeof r.exactRequest === 'string' && r.exactRequest ? r.exactRequest : null,
+      main: ({ 'board-policy': 'Review how the agent starts work cards', 'one-action': 'Review an action the agent wants to take once' + (r.code ? ` (${r.code})` : ''), 'trust-grant': 'Review what the agent may do' })[r.changeKind] || 'Review a requested change', continuation,
       sub: `${unconfirmed && !continuation.startsWith('Chat delivery is unconfirmed.') ? 'Chat delivery is unconfirmed. ' : ''}${continuation}`,
       expiresAt: r.expiresAt, deliveryState: state };
   });
