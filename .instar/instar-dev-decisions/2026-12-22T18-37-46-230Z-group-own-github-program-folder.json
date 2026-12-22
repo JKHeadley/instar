@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-22T18:37:46.230Z",
+  "slug": "group-own-github-program-folder",
+  "headCommit": "55fbc10a5ae0f463de54aae58c7f13676e666420",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 11,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/githubRuntime.ts"
+    ],
+    "addedLines": 9,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "5618134722f6341786ae1c2911ce7aa98552514175323434f355fe9a0bf72432",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, attempt or schedule is added or changed; only which program an existing call starts."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One more candidate in front of an existing list of places for one program. Without a file placed there nothing changes. No route, setting, migration or new authority; a revert fully undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-22T18-37-01-069Z-group-own-github-program-folder-7319a9a6.json",
+      "hash": "5d851eab05a70ffe5087d5c5558934cc18ec0fe0",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-own-github-program-folder.md",
+      "hash": "ce427340f7e87f547079d538c72eac1d079fa050",
+      "stagedHash": "ce427340f7e87f547079d538c72eac1d079fa050"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 5
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 85
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 65
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 199
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 37
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 63
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 849
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/githubRuntime.ts",
+        "added": 9,
+        "deleted": 2,
+        "baseBlob": "1acb1ffef234c2665aef0ac3d7d84e897ba75e15",
+        "stagedBlob": "af6fbcf0d309677ad5780a83f5096de142510640"
+      }
+    ]
+  }
+}

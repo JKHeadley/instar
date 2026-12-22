@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-own-github-program-folder",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-22T18:37:01.069Z",
+  "artifactPath": "upgrades/side-effects/group-own-github-program-folder.md",
+  "artifactSha256": "c8f30718f820d9fe581036fa54642c022e962192d38f96c15918050bec5bebbd",
+  "coveredFiles": [
+    "src/core/githubRuntime.ts",
+    "tests/unit/github-runtime.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One more candidate in front of an existing list of places for one program. Without a file placed there nothing changes. No route, setting, migration or new authority; a revert fully undoes it.",
+  "eli16Path": "upgrades/side-effects/own-github-program-folder.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-own-github-program-folder.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "5618134722f6341786ae1c2911ce7aa98552514175323434f355fe9a0bf72432",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-22T18:37:01.259Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, attempt or schedule is added or changed; only which program an existing call starts."
+  }
+}
