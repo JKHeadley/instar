@@ -167,6 +167,7 @@ import { SlackRefusedHold, setActiveSlackRefusedHold } from '../core/SlackRefuse
 import { activeUsageLimitWatch, setActiveUsageLimitWatch, UsageLimitWatch } from '../core/UsageLimitWatch.js';
 import { claimSuspensionExcludesPin } from '../core/TopicClaimAnnotationStore.js';
 import { trimLogToTail } from '../core/trimLogToTail.js';
+import { handleOwnerModelOrder, parseOwnerModelOrder, remainingAfterModelOrder } from '../core/ownerModelOrder.js';
 import { parseProfileTrigger, platformMessageIdFrom } from '../core/topicProfileIngress.js';
 import { NewTopicDefaultStore, evaluateSessionPoolLocalClaim, createSpawnForTopic, createDashboardPoolClaimOps, seedTopicProfileAtCreation } from '../core/dashboardTopicProfile.js';
 import { movedMachinesMidStepNotice, movedMachinesResumingNotice, SESSION_RESTARTING_NOTICE, SESSION_BACK_NOTICE, SESSION_LIMITED_ACCESS_NOTICE, INBOUND_RECEIVED_NOTICE, telegramInboundStatusNotice } from '../messaging/userNotices.js';
@@ -1355,6 +1356,7 @@ let _topicProfileResolver: import('../core/TopicProfileResolver.js').TopicProfil
 /** Topic Profile (§5.2/§10): the ONE write engine behind every write surface
  *  (conversational / /topic / /route / HTTP / recovery writes). Initialized in
  *  startServer() alongside the store + resolver. */
+let _modelOrderStateDir: string | null = null;
 let _topicProfileWriteSurface: import('../core/topicProfileWriteSurface.js').TopicProfileWriteSurface | null = null;
 /** Topic Profile: identified proposal questions plus the isolated legacy recovery slot. */
 let _topicProfileConfirmSlots: import('../core/topicProfileIngress.js').ProfileConfirmSlots | null = null;
@@ -3346,7 +3348,7 @@ export function wireTelegramRouting(
     const topicId = (msg.metadata?.messageThreadId as number) ?? null;
     if (!topicId) return;
 
-    const text = msg.content;
+    let text = msg.content;
     // native-conversation-base §3c: a file travels as `media[]`; `text` carries only the path-free
     // sentence and the person's text, escaped. The session's own file lines are built from the field
     // on the machine that serves the session, never read out of text.
@@ -3559,6 +3561,50 @@ export function wireTelegramRouting(
     // now"). Parsed HERE — where the authenticated sender uid is first-party —
     // never by the agent. Non-triggers fall through to normal routing.
     try {
+      if (!teamPhone && telegramUserId > 0 && !msg.metadata?.forwarded && !msg.metadata?.via
+          && !msg.metadata?.edited && !inboundMedia?.length && parseOwnerModelOrder(text) && _modelOrderStateDir
+          && _topicProfileWriteSurface && telegram.isAuthorizedSender(telegramUserId)) {
+        const source = String(topicId);
+        const uid = String(telegramUserId);
+        const operator = () => _agentServerRef?.getTopicOperatorStore()?.getOperator(source);
+        const sourceAddress = telegram.getTopicAddress(topicId);
+        const reply = await handleOwnerModelOrder({
+          source: topicId, text, messageId: platformMessageIdFrom(msg.id) ?? 0, sender: uid,
+          stateDir: _modelOrderStateDir, surface: _topicProfileWriteSurface,
+          citation: {
+            ownerUid: () => String(telegram.getOwnerUserId() ?? ''),
+            verifiedOperatorUid: () => operator()?.platform === 'telegram' ? operator()?.uid ?? null : null,
+            findMessage: (t, m, at) => telegram.findTopicMessage(t, m, at),
+            now: () => Date.now(),
+          },
+          sessions: () => sessionManager.listRunningSessions().flatMap(s => {
+            const t = telegram.getTopicForSession(s.tmuxSession);
+            if (!t || s.jobSlug || s.confinedTools || (s.telegramTopicId != null && s.telegramTopicId !== t)
+                || telegram.getSessionForTopic(t) !== s.tmuxSession) return [];
+            return [{ topic: String(t), generation: s.id, model: s.model, framework: s.framework }];
+          }),
+          snapshot: target => {
+            const destination = telegram.getTopicAddress(Number(target));
+            if (!sourceAddress || !destination || sourceAddress.chatId !== destination.chatId
+                || JSON.stringify(sourceAddress) !== JSON.stringify(telegram.getTopicAddress(topicId))
+                || !telegram.isAuthorizedSender(telegramUserId) || operator()?.uid !== uid
+                || operator()?.platform !== 'telegram' || String(telegram.getOwnerUserId()) !== uid
+                || !_crossTopicEligibility?.(telegram, uid, target, source).ok
+                || !_topicProfileStore || _topicProfileResolver?.resolve(target).framework !== CLAUDE_CODE_FRAMEWORK) return null;
+            const placement = _proposalPlacementSnapshot?.(source, target);
+            return placement ? JSON.stringify([placement, telegram.getTopicAddress(topicId), destination,
+              _topicProfileStore.resolve(target)]) : null;
+          },
+        });
+        if (reply) {
+          text = await remainingAfterModelOrder(text, async () => {
+            const sent = await withNotificationEnvelope(stampResponse(), () => telegram.sendToTopic(topicId, reply));
+            requireTelegramDelivery(sent);
+          });
+          if (!text) return;
+          msg = { ...msg, content: text };
+        }
+      }
       if (!teamPhone && await handleTopicProfileIngress(telegram, topicId, text, telegramUserId, msg)) {
         return;
       }
@@ -8960,6 +9006,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           proposalTtlMs: () => topicProfilesCfg?.proposalConfirmTtlMs ?? 1_800_000,
           audit: (event) => { appendTopicProfileAudit(config.stateDir, event); },
         });
+        _modelOrderStateDir = config.stateDir;
         _topicProfileWriteSurface = new TopicProfileWriteSurface({
           store: _topicProfileStore,
           resolver: _topicProfileResolver,

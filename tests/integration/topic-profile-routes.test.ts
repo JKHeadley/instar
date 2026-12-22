@@ -652,3 +652,27 @@ describe('identity-security-creation-provenance v5: propose with confirmIn', () 
   });
 });
 
+
+describe('the HTTP token cannot present a live model order', () => {
+  it('ignores fabricated proof and leaves an unbound destination untouched', async () => {
+    const bundle = buildBundle({enabled:true, dryRun:false}, {boundOperator:false});
+    const app = buildApp(bundle);
+    const res = await request(app).post('/topic-profile/23').set('X-Instar-Request','1')
+      .send({ model:'claude-opus-5-5', ownerOrder:{topicId:1,messageId:2}, onBehalfOf:{topicId:1,messageId:2},
+        updatedBy:'owner-model-order:1:2:telegram:777', crossTopicConfirm:{sourceTopicId:1} });
+    expect(res.status).toBe(403);
+    expect(res.body.reason).toBe('no-bound-operator');
+    expect(bundle.store.resolve(23)).toBeNull();
+  });
+  it('rechecks the target under lock and rejects a mixed patch', async () => {
+    const bundle = buildBundle({enabled:true,dryRun:false}, {boundOperator:false});
+    let reads = 0;
+    const req = {topicKey:'23', origin:'conversational' as const,
+      principal:{kind:'operator' as const,platform:'telegram',uid:'777'},
+      ownerOrder:{topicId:1,messageId:2,eligible:()=>++reads === 1}, patch:{model:'claude-opus-5-5'}};
+    expect((await bundle.surface.applyWrite({...req,patch:{...req.patch,effort:'high'}})).ok).toBe(false);
+    expect((await bundle.surface.applyWrite(req)).ok).toBe(false);
+    expect(reads).toBe(2);
+    expect(bundle.store.resolve(23)).toBeNull();
+  });
+});

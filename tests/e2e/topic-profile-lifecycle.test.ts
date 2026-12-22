@@ -1,3 +1,4 @@
+import { handleOwnerModelOrder } from '../../src/core/ownerModelOrder.js';
 /**
  * E2E lifecycle — Topic Profile (TOPIC-PROFILE-SPEC §5/§10/§12).
  *
@@ -56,6 +57,7 @@ describe('Topic Profile E2E lifecycle', () => {
   let config: InstarConfig;
   let confirmSlots: ProfileConfirmSlots;
   let surface: TopicProfileWriteSurface;
+  let liveOrder = false;
 
   beforeAll(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'topic-profile-e2e-'));
@@ -102,8 +104,8 @@ describe('Topic Profile E2E lifecycle', () => {
       // Production regime resolution verbatim: enabled rides the dev-agent dark
       // gate (no developmentAgent in this config → the shipped FLEET regime).
       regime: () => ({
-        enabled: resolveDevAgentGate(undefined, config as { developmentAgent?: boolean }),
-        dryRun: true,
+        enabled: liveOrder || resolveDevAgentGate(undefined, config as { developmentAgent?: boolean }),
+        dryRun: !liveOrder,
       }),
       // Late-bound to the server's OWN TopicOperatorStore — same instance the
       // /topic-operator routes write (the production _agentServerRef pattern).
@@ -130,6 +132,41 @@ describe('Topic Profile E2E lifecycle', () => {
   afterAll(async () => {
     try { await (server as unknown as { stop?: () => Promise<void> }).stop?.(); } catch { /* ignore */ }
     SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'topic-profile-lifecycle' });
+  });
+
+  it('applies the authenticated order once, preserving other sessions and the existing conversation', async () => {
+    const text = 'All sessions using opus 4.8 should swap immediately to opus 5.5';
+    const now = Date.now();
+    const entry = {topicId:8,messageId:45,text,fromUser:true,telegramUserId:777,
+      timestamp:new Date(now).toISOString(),forwarded:false,authorship:'human'};
+    const session = {topic:'923',generation:'first',framework:'claude-code',model:'claude-opus-4-8'};
+    const sessions = [session,{...session,topic:'924',model:'claude-opus-4-7'},{...session,topic:'925'}];
+    const input = {text,source:8,messageId:45,sender:'777',surface,stateDir,
+      citation:{ownerUid:()=>'777',verifiedOperatorUid:()=>'777',now:()=>now,findMessage:()=>({entry})},
+      sessions:()=>sessions, snapshot:(topic:string)=>topic==='925'?null:'local'};
+    expect(await handleOwnerModelOrder(input)).toBeNull();
+    liveOrder = true;
+    try {
+      for (const patch of [{forwarded:true},{authorship:'agent'},{telegramUserId:8},
+          {text:'hello'},{timestamp:new Date(now-86400001).toISOString()}]) {
+        expect(await handleOwnerModelOrder({...input,citation:{...input.citation,
+          findMessage:()=>({entry:{...entry,...patch}})}})).toBeNull();
+      }
+      expect(await handleOwnerModelOrder(input)).toContain('next launch');
+      const again = await handleOwnerModelOrder({...input,messageId:46,
+        citation:{...input.citation,findMessage:()=>({entry:{...entry,messageId:46}})}});
+      expect(again).toContain('scheduled switch can still restart');
+      expect(again).not.toContain('next launch');
+      sessions.push({...session,topic:'926'});
+      expect(await handleOwnerModelOrder(input)).toContain('already received');
+      const read = await request(app).get('/topic-profile/923').set(auth());
+      expect(read.status).toBe(200);
+      expect(read.body.pin.model).toBe('claude-opus-5-5');
+      for (const id of ['924','925','926']) {
+        expect((await request(app).get('/topic-profile/'+id).set(auth())).body.pin).toBeNull();
+      }
+      expect(respawns).toEqual([]);
+    } finally { liveOrder = false; }
   });
 
   // ── Phase 1: feature is alive on the production AgentServer boot path ──
