@@ -8005,8 +8005,6 @@ rm()  { "${shimRunner}" rm  "$@"; }
     extraBaseline: readonly RegExp[] = [],
     /** A process matching one of these is skipped WITH everything it started. */
     idleSubtrees: readonly RegExp[] = [],
-    /** A process matching one of these is idle, tool shell or not; what it started is still judged. */
-    residentProcesses: readonly RegExp[] = [],
   ): boolean {
     // Build a map of PID → { ppid, command }
     const processes = new Map<string, { ppid: string; command: string }>();
@@ -8037,7 +8035,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // (`caffeinate`, `mcp-stdio-entry`, a bare `mcp`, …).
     const activeProcesses = descendants.filter(p => {
       if (isMcpLauncherShell(p.command, processes.get(processes.get(p.pid)?.ppid ?? '')?.command)) return false;
-      if (residentProcesses.some(pattern => pattern.test(p.command))) return false;
+      // Claude Code's git file watcher lives for the whole session; it is never work, for any caller.
+      // What it started is still judged.
+      if (CLAUDE_FILE_WATCHER_PATTERN.test(p.command)) return false;
       if (isToolShellCommand(p.command)) return true;
       if (extraBaseline.some(pattern => pattern.test(p.command))) return false;
       return !BASELINE_PROCESS_PATTERNS.some(pattern => pattern.test(p.command));
@@ -8526,10 +8526,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
         // footer read as idle a live Claude tool shell is a background task or
         // a monitor the session left running at its prompt, not a turn.
         const idleSubtrees = opts?.ownBackgroundIdle && footer === 'idle' ? [CLAUDE_TOOL_SHELL_PATTERN] : [];
-        const watchers = opts?.residentHelpersIdle ? [CLAUDE_FILE_WATCHER_PATTERN] : [];
-        proc = ps === null ? 'indeterminate' : this.computeHasActiveProcesses(panePid, ps, extraBaseline, idleSubtrees, watchers) ? 'working' : 'idle';
+        proc = ps === null ? 'indeterminate' : this.computeHasActiveProcesses(panePid, ps, extraBaseline, idleSubtrees) ? 'working' : 'idle';
         if (proc === 'idle' && ps !== null && idleSubtrees.length > 0 && opts?.report
-          && this.computeHasActiveProcesses(panePid, ps, extraBaseline, [], watchers)) {
+          && this.computeHasActiveProcesses(panePid, ps, extraBaseline)) {
           opts.report.ownBackgroundEnded = true;
         }
       }

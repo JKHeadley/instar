@@ -310,10 +310,10 @@ describe("Codex's resident code-mode host: idle for the swap work gate only", ()
       expect(report.ownBackgroundEnded).toBe(true);
     });
 
-    it('every other caller, and the kill-side readers, still count the file watcher', async () => {
-      expect(await check(fakeManager(tree(...WATCHER), IDLE_FOOTER))).toBe('working');
-      expect(hasActive('83924', tree(...WATCHER))).toBe(true);
-      expect(drainProcessShape('83924', tree(...WATCHER))).toEqual({ working: true });
+    it('every reader treats the file watcher as idle: other callers, the reaper busy check and the stand-down drain', async () => {
+      expect(await check(fakeManager(tree(...WATCHER), IDLE_FOOTER))).toBe('idle');
+      expect(hasActive('83924', tree(...WATCHER))).toBe(false);
+      expect(drainProcessShape('83924', tree(...WATCHER))).toEqual({ working: false });
     });
 
     it.each([
@@ -328,6 +328,9 @@ describe("Codex's resident code-mode host: idle for the swap work gate only", ()
       ['a real work child under the git daemon', [...WATCHER, '86011 86002 node vitest run']],
     ])('still busy: %s', async (_name, rows) => {
       expect(await check(fakeManager(tree(...rows), IDLE_FOOTER), SWAP)).toBe('working');
+      expect(await check(fakeManager(tree(...rows), IDLE_FOOTER))).toBe('working');
+      expect(hasActive('83924', tree(...rows))).toBe(true);
+      expect(drainProcessShape('83924', tree(...rows))).toEqual({ working: true });
     });
 
     it('a file watcher does not hide a running turn', async () => {

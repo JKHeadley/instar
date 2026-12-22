@@ -74,8 +74,8 @@ const CLAUDE_WATCHER_SHELL =
  * (20 Dec 2026: normal account moves of idle sessions were refused session-busy).
  *
  * Literal and end to end, one process at a time: anything added to either command, and any
- * other process under them, is still judged as work. Swap work gate only, for the reason
- * given above: the kill-side readers keep counting it.
+ * other process under them, is still judged as work. Every reader treats it as idle: the
+ * swap work gate, the reaper's busy check and the stand-down drain.
  */
 export const CLAUDE_FILE_WATCHER_PATTERN = new RegExp(`^(?:${CLAUDE_WATCHER_SHELL})?${CLAUDE_WATCHER_GIT}\\s*$`);
 

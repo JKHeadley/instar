@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-claude-file-watcher-idle-everywhere",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T19:32:40.530Z",
+  "artifactPath": "upgrades/side-effects/group-claude-file-watcher-idle-everywhere.md",
+  "artifactSha256": "c0614786d4d7de06c78619d99c331db1c65184f7d146a16fbf0f56a75e6a38fa",
+  "coveredFiles": [
+    "src/core/SessionManager.ts",
+    "src/core/baselineProcessPatterns.ts",
+    "src/core/standDownDrain.ts",
+    "tests/unit/mcp-children-are-baseline.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two shared process-tree readers treat one known resident helper, matched by an existing anchored pattern, as idle. No route, setting, migration or new authority; a revert fully undoes it.",
+  "eli16Path": "upgrades/side-effects/claude-file-watcher-idle-everywhere.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-claude-file-watcher-idle-everywhere.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "33837b0c9c1a6205a1f8a92fc27c84adb0fdf801ac2216683a420dfc8eec9590",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-21T19:32:40.807Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The change starts no action. It changes only what existing checks read from the process tree."
+  }
+}
