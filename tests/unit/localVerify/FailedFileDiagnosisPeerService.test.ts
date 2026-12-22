@@ -3,10 +3,24 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 import { FailedFileDiagnosisPeerService } from '../../../src/localVerify/FailedFileDiagnosisPeerService.js';
 import type { DiagnosisPeerRequest } from '../../../src/localVerify/failedFileDiagnosisPeer.js';
+
+// The process scan runs for real, but without its 2 s clock: a machine that stalls for a moment is not
+// a fault of the change under test. The limits the service asks for are recorded and checked below.
+const scan = vi.hoisted(() => ({ limits: [] as Array<{ timeout: number; maxBuffer: number }> }));
+vi.mock('node:child_process', async (importOriginal) => {
+  const real = await importOriginal<typeof import('node:child_process')>();
+  const execFile = (file: string, args: string[], options: { timeout: number; maxBuffer: number }, done: () => void) => {
+    if (file !== 'ps') return real.execFile(file, args, options, done);
+    scan.limits.push({ timeout: options.timeout, maxBuffer: options.maxBuffer });
+    return real.execFile(file, args, { ...options, timeout: 0 }, done);
+  };
+  // Keeps the promise form of execFile for every other module.
+  return { ...real, execFile: Object.defineProperties(execFile, Object.getOwnPropertyDescriptors(real.execFile)) };
+});
 
 const req: DiagnosisPeerRequest = { repo: 'JKHeadley/instar', pr: 9, headSha: 'a'.repeat(40), baseSha: 'b'.repeat(40),
   baseRefName: 'main', verifierVersion: 'v1', policyHash: 'c'.repeat(64), failedFiles: ['tests/unit/a.test.ts'],
@@ -148,11 +162,9 @@ describe('peer failed-file diagnosis lifecycle', () => {
       const state = JSON.parse(fs.readFileSync(statePath, 'utf8'));
       state.current.pid = null;
       fs.writeFileSync(statePath, JSON.stringify(state));
-      // Exercise the real execFile stream limits (8 MiB buffer, 2 s timeout) with a deterministic ps
-      // executable. The output is written ahead of time and served by /bin/cat: a node script that
-      // generated it had to cold-start inside the 2 s budget, which a busy verifier misses (the
-      // 100000-row case failed unrelated PRs #4057, #4071, #4040 and #4104 on 28-29 Nov with the scan
-      // read as unknown). The rows and both limits are unchanged; only the fake's start-up cost is.
+      // Exercise the real 8 MiB output limit with a deterministic ps executable, served from a file by
+      // /bin/cat. The 2 s limit is checked as a value, not raced: the 100000-row case failed unrelated
+      // changes five times because the machine was busy for longer than that.
       const bin = path.join(h.root, 'bin');
       fs.mkdirSync(bin);
       const psOutput = path.join(h.root, 'ps-output.txt');
@@ -162,7 +174,9 @@ describe('peer failed-file diagnosis lifecycle', () => {
       process.env.PATH = `${bin}${path.delimiter}${previousPath ?? ''}`;
       try {
         const restarted = h.reboot();
+        scan.limits.length = 0;
         await restarted.boot();
+        expect(scan.limits).toEqual([{ timeout: 2_000, maxBuffer: 8 * 1024 * 1024 }]);
         expect(restarted.busy()).toBe(!shouldRetire);
         if (shouldRetire) {
           expect(await restarted.accept(req, ctx)).toEqual({ accepted: false, reason: 'attempt-tombstoned' });
@@ -180,7 +194,7 @@ describe('peer failed-file diagnosis lifecycle', () => {
         if (previousPath === undefined) delete process.env.PATH;
         else process.env.PATH = previousPath;
       }
-    });
+    }, 120_000);
   }
 
   it('retires a restart intent whose child never started or created a worktree', async () => {

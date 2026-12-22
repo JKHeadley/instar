@@ -1686,7 +1686,7 @@ describe('protected main equal-tree verification credit', () => {
       seams.baseHead = async () => child;
     };
     /** Parent check starts on main, #4613 lands while it runs, the parent finishes clean. */
-    async function lateParent(opts: { childParent?: string; childRetried?: boolean; epochAtFinish?: number; holderAtFinish?: string; runNotOnObservedHead?: boolean; retainedRetry?: string; anchorWriteFails?: boolean; merge?: { confirmed: boolean; tree?: string } } = {}) {
+    async function lateParent(opts: { unknown?: string; childParent?: string; childRetried?: boolean; epochAtFinish?: number; holderAtFinish?: string; runNotOnObservedHead?: boolean; retainedRetry?: string; anchorWriteFails?: boolean; merge?: { confirmed: boolean; tree?: string } } = {}) {
       const s = setup({ watermark: { lastGreenHead: priorGreen }, views: { 4613: view({ baseRefOid: parent, headRefOid: prHead }) } });
       let epoch = 7;
       let holder = 'm1';
@@ -1705,6 +1705,26 @@ describe('protected main equal-tree verification credit', () => {
       s.advance(2 * 60_000);
       s.svc.noteMainHead(child);
       await s.svc.settle();
+      if (opts.unknown) {
+        // A busy suite keeps the queued child waiting until the health write has finished.
+        if (opts.unknown !== 'overtaken') s.setHolders([999]);
+        const mode = opts.unknown;
+        const release = sha('a');
+        const seams = s.svc['seams'];
+        const landing = seams.commitInfo!;
+        seams.commitInfo = async candidate => candidate === release ? {
+          subject: 'chore: release v1.3.2410 [skip ci]', parents: [mode === 'wrong' ? sha('d') : child],
+          tree: sha('e'), releaseDelta: '9'.repeat(64), files: [{ filename: 'package-lock.json' }],
+        } : landing(candidate);
+        seams.readMainForDispatch = async () => {
+          if (mode === 'generation') s.svc['mainCreditGeneration']++;
+          if (mode === 'lease') epoch++;
+          return mode === 'null' ? null : mode === 'same' ? child : release;
+        };
+        seams.baseHead = async () => release;
+        if (mode === 'rerun') s.svc['enqueueMain'](child, 'rerun');
+        s.svc.noteMainHead(null);
+      }
       if (opts.epochAtFinish !== undefined) epoch = opts.epochAtFinish;
       if (opts.holderAtFinish !== undefined) holder = opts.holderAtFinish;
       // The parent eligibility predicate's first gate: the run must have started on the observed head.
@@ -1715,11 +1735,50 @@ describe('protected main equal-tree verification credit', () => {
       if (opts.anchorWriteFails) (s.svc as unknown as { saveTrust: () => boolean }).saveTrust = () => false;
       await s.finish(0, ok(record({ kind: 'main', pr: 0, headSha: parent, baseSha: parent, finishedAt: parentFinishedAt, lanes: fixture.records[1].lanes })));
       await s.svc.settle();
+      if (opts.unknown && opts.unknown !== 'overtaken') {
+        if (opts.unknown === 'four' || opts.unknown === 'five') {
+          s.svc['localMainBaselineAt'] = Date.parse(parentFinishedAt);
+          s.svc['equalTreeMainCredits'] = opts.unknown === 'four' ? 4 : 5;
+        }
+        s.setHolders([]);
+        s.svc['pump']();
+        await s.flush();
+        await s.svc.settle();
+        if (opts.unknown === 'null') {
+          pinMainDispatch(s.svc, async () => sha('a'));
+          s.advance(61_000);
+          s.svc['pump']();
+          await s.flush();
+          await s.svc.settle();
+        }
+      }
       const events = fs.readFileSync(s.svc.auditPath, 'utf8');
       const trust = JSON.parse(fs.readFileSync(lvFile(s.stateDir, 'peer-trust.json'), 'utf8'));
       const history = JSON.parse(fs.readFileSync(lvFile(s.stateDir, 'flaky-history.json'), 'utf8'));
       return { s, events, trust, history };
     }
+
+    it.each(['release', 'null', 'same', 'generation', 'lease', 'rerun', 'wrong', 'anchor', 'overtaken', 'four', 'five'])(
+      'takes the unknown-main parent once at the next protected start (%s)', async unknown => {
+        const { s, events } = await lateParent({ unknown, anchorWriteFails: unknown === 'anchor' });
+        try {
+          expect(s.svc['deferredParent']).toBeNull();
+          expect(s.svc['lateParentEvidence']).toBeNull();
+          const rows = events.trim().split('\n').map(line => JSON.parse(line));
+          if (!['anchor', 'overtaken'].includes(unknown)) expect(rows).toContainEqual(expect.objectContaining({ event: 'main-parent-credit-deferred' }));
+          const credited = unknown === 'release' || unknown === 'four';
+          expect(rows.filter(row => row.event === 'main-credit-debit')).toHaveLength(credited ? 1 : 0);
+          if (credited) {
+            expect(s.svc['equalTreeMainCredits']).toBe(unknown === 'four' ? 5 : 1);
+            expect(s.svc.mainHealth().lastGreenHead).toBe(sha('a'));
+            expect(s.spawned).toHaveLength(1);
+            expect(s.svc.snapshot().queue).toHaveLength(0);
+          } else {
+            expect(s.svc.mainHealth().lastGreenHead).toBe(unknown === 'overtaken' ? priorGreen : parent);
+            if (['same', 'rerun', 'wrong', 'null', 'five'].includes(unknown)) expect(s.spawned).toHaveLength(2);
+          }
+        } finally { s.svc.shutdown(); }
+      });
 
     it.each([
       { name: 'exact proof', merge: { confirmed: true }, credited: true },
@@ -2300,6 +2359,33 @@ describe('protected main equal-tree verification credit', () => {
       await c.s.svc.settle();
     };
     const queuedMain = (c: ReturnType<typeof carried>, h: string) => pc(c).queue.filter((entry) => entry.kind === 'main' && entry.headSha === h);
+
+    it.each(['head', 'lease', 'generation', 'evidence'])('rejects a late child read after a change of %s', async change => {
+      const c = carried({ green: G });
+      try {
+        await tRunning(c);
+        const state = pc(c) as PcInternal & { seams: LocalVerifyServiceSeams; mainObs: { head: string }; lateParentEvidence: unknown };
+        const info = state.seams.commitInfo!;
+        let checked = false;
+        state.seams.commitInfo = async (candidate, observation) => {
+          const answer = await info(candidate, observation);
+          if (candidate === L && observation?.lateChild) {
+            const before = observation.current();
+            observation.report('timeout', 1, 30_000);
+            if (change === 'head') state.mainObs.head = G;
+            if (change === 'lease') c.s.svc.setPeerWiring({ lease: { holdsLease: () => false, leaseEpoch: () => 9, holderMachineId: () => 'other' } });
+            if (change === 'generation') state.mainCreditGeneration++;
+            if (change === 'evidence') state.lateParentEvidence = null;
+            checked = before && !observation.current();
+          }
+          return answer;
+        };
+        await tFinishes(c);
+        expect(checked).toBe(true);
+        expect(creditsOf(c, L)).toEqual([]);
+        expect(c.rows()).toContainEqual(expect.objectContaining({ event: 'main-late-child-read', category: 'timeout', headSha: L }));
+      } finally { c.s.svc.shutdown(); }
+    });
 
     it('rule A through the release: T running, L (over R, never observed) is refused after the release lookup; T green then credits L (part 2)', async () => {
       const c = carried({ green: G });

@@ -1589,6 +1589,7 @@ export class LocalVerifyService {
     head: string; finishedAt: string; clean: boolean; generation: number; epoch: number | null; holder: string | null;
     machineId: string; verifierVersion: string; policyHash: string; nodeVersion: string;
   } | null = null;
+  private deferredParent: LocalVerifyService['lateParentEvidence'] = null;
   private mainCreditGeneration = 0;
   private baselinePriorityUsed = false;
   /** When this process restored its queue: a restored `main` reservation's silence is counted from here. */
@@ -4267,7 +4268,22 @@ export class LocalVerifyService {
     if (this.mainSupersededAt.has(head)) { decline('child-head-superseded', head); return; }
     const lease = this.leaseState();
     const generation = this.mainCreditGeneration;
-    const info = this.seams.commitInfo ? await this.seams.commitInfo(head).catch(() => null) : null;
+    const sameOwner = () => {
+      const live = this.leaseState();
+      return !this.stopped && this.mainObs.head === head && generation === this.mainCreditGeneration
+        && lease.holds && live.holds && lease.epoch === live.epoch && lease.holder === live.holder && this.health.isHealthy();
+    };
+    const evidence = this.lateParentEvidence;
+    const current = () => sameOwner() && this.health.snapshot().lastGreenHead === parentHead
+      && !this.mainSupersededAt.has(head) && this.mainParentCreditPendingHead === head
+      && evidence?.head === parentHead && this.lateParentEvidence === evidence
+      && evidence.generation === generation && evidence.epoch === lease.epoch && evidence.holder === lease.holder;
+    if (!current()) { decline('late-child-evidence-changed', head); return; }
+    const info = await this.seams.commitInfo?.(head, {
+      lateChild: true, current,
+      report: (category, attempt, elapsedMs) => this.audit({ event: 'main-late-child-read', headSha: head, category, attempt, elapsedMs }),
+    }).catch(() => null);
+    if (!current()) { decline('late-child-evidence-changed', head); return; }
     if (!info) { decline('child-commit-info-unavailable', head); return; }
     if (info.parents.length !== 1 && info.parents.length !== 2) { decline('child-not-squash-or-merge', head); return; }
     // Late green across a moved head (Scaling 108e869e part 2, review 101): the head's first parent is not the
@@ -4278,12 +4294,6 @@ export class LocalVerifyService {
     if (!parentMatches && info.releaseDelta && !releaseCollapsesInto(info, new Set(info.parents))) {
       decline('child-parent-does-not-match-verified-parent', head); return;
     }
-    if (this.mainObs.head !== head) { decline('main-head-changed-during-child-read', head); return; }
-    const sameOwner = () => {
-      const live = this.leaseState();
-      return !this.stopped && this.mainObs.head === head && generation === this.mainCreditGeneration
-        && lease.holds && live.holds && lease.epoch === live.epoch && lease.holder === live.holder && this.health.isHealthy();
-    };
     if (!parentMatches) {
       if (!sameOwner()) { decline('moved-head-owner-changed-during-child-read', head); return; }
       // A complete independent Studio run can finish behind the release it
@@ -7528,14 +7538,10 @@ export class LocalVerifyService {
         let mainAtDispatch: string | null = null;
         if (entry.kind === 'main' && this.seams.readMainForDispatch) {
           this.dispatching = entry;
-          let retarget: 'credited' | 'start' | 'stale' = 'start';
           try {
             mainAtDispatch = await this.readQueuedMainTarget(entry);
-            // The same bounded exact-tree try as a local start (#4603): a credited landing sends nothing.
-            // Asked only when eligible, so an ordinary dispatch gains no extra turn before it is sent.
-            if (mainAtDispatch !== null && this.retargetCreditEligible(entry, mainAtDispatch)) retarget = await this.creditRetargetedMainBeforeStart(entry, mainAtDispatch);
           } finally { this.dispatching = null; }
-          if (mainAtDispatch === null || retarget !== 'start') continue;
+          if (mainAtDispatch === null) continue;
         }
         const advancing=this.fastCandidate(entry);
         const catchUp=entry.kind!=='main' && !advancing ? this.activeOrdered() : undefined;
@@ -9614,6 +9620,10 @@ export class LocalVerifyService {
   }
 
   private async readQueuedMainTarget(entry: QueueEntry): Promise<string | null> {
+    // Take once before the await. Even an inconclusive read spends the opportunity.
+    const pending = this.deferredParent;
+    this.deferredParent = null;
+    const revision = this.retriedMainCompletionRevision;
     const observed = this.mainObs.head;
     const fresh = await this.seams.readMainForDispatch!().catch(() => null);
     if (!this.queue.includes(entry)) return null;
@@ -9631,6 +9641,10 @@ export class LocalVerifyService {
       return null;
     }
     this.mainReadDeferrals.delete(entry);
+    const parent = pending && revision === this.retriedMainCompletionRevision && !this.recoveredBalance
+      && this.localMainBaselineAt === null ? pending : null;
+    if (this.retargetCreditEligible(entry, fresh as string, !!parent)
+        && await this.creditRetargetedMainBeforeStart(entry, fresh as string, parent, revision) !== 'start') return null;
     return fresh as string;
   }
 
@@ -9672,10 +9686,10 @@ export class LocalVerifyService {
    * baseline is run in full, and a
    * peer-only service never credits main.
    */
-  private retargetCreditEligible(entry: QueueEntry, fresh: string): boolean {
+  private retargetCreditEligible(entry: QueueEntry, fresh: string, deferred: boolean): boolean {
     return entry.kind === 'main' && !entry.remote && entry.explicitRerun !== true
       && entry.headSha !== fresh && !this.isPinnedMainSecondStrike(entry, fresh)
-      && !this.cfg.peerOnly && !!this.seams.commitInfo && this.health.isHealthy() && !this.landingBudgetRefusal();
+      && !this.cfg.peerOnly && !!this.seams.commitInfo && this.health.isHealthy() && (deferred || !this.landingBudgetRefusal());
   }
 
   /**
@@ -9690,15 +9704,17 @@ export class LocalVerifyService {
    * 'stale' wins over a credit: a landing credited by a shared proof stays green, but this caller
    * drops nothing and marks nothing once its entry, head or lease moved.
    */
-  private async creditRetargetedMainBeforeStart(entry: QueueEntry, fresh: string): Promise<'credited' | 'start' | 'stale'> {
-    if (!this.retargetCreditEligible(entry, fresh)) return 'start';
+  private async creditRetargetedMainBeforeStart(entry: QueueEntry, fresh: string,
+    parent: LocalVerifyService['lateParentEvidence'], revision: number): Promise<'credited' | 'start' | 'stale'> {
+    const validParent = () => !parent || (revision === this.retriedMainCompletionRevision
+      && parent.generation === this.mainCreditGeneration && parent.epoch === lease.epoch && parent.holder === lease.holder);
     const oldHead = entry.headSha;
     const lease = this.leaseState();
     // The proof requires the observed head to be the landing; the retarget would record it anyway.
     if (this.mainObs.head !== fresh) this.noteMainHead(fresh, false);
     const stillCurrent = (): boolean => {
       const live = this.leaseState();
-      return !this.stopped && this.queue.includes(entry) && entry.headSha === oldHead && !entry.remote
+      return !this.stopped && validParent() && this.queue.includes(entry) && entry.headSha === oldHead && !entry.remote
         && this.mainObs.head === fresh && live.holds && live.epoch === lease.epoch && live.holder === lease.holder;
     };
     // Live eligibility (#4603 review 33518d21): enqueueMain(..., 'rerun') can mark this same queued
@@ -9717,7 +9733,26 @@ export class LocalVerifyService {
     // below times out only this caller, so a late proof must see that it no longer owns the start.
     const owned = (): boolean => !timedOut && this.now() < deadline && stillCurrent() && stillEligible();
     const proof = (async (): Promise<boolean> => {
+      if (!stillCurrent()) return false;
       const info = await this.seams.commitInfo!(fresh).catch(() => null); // @silent-fallback-ok: no commit info declines the proof; the full run stays
+      if (parent) {
+        const at = Date.parse(parent.finishedAt);
+        if (timedOut || this.now() >= deadline || !stillCurrent() || !this.retargetCreditEligible(entry, fresh, true)
+            || !info || this.health.snapshot().lastGreenHead !== parent.head || this.lateParentEvidence
+            || this.localMainBaselineAt !== null || this.recoveredBalance || !Number.isFinite(at)
+            || at > this.now() || this.now() - at >= MAIN_VERIFY_LIMITS.independentBaselineMs
+            || this.parentResultPending(parent.head) || this.parentResultPending(fresh)
+            || (info.releaseDelta ? releaseCollapsesInto(info, new Set([oldHead])) !== oldHead
+              : info.parents[0] !== parent.head)) return false;
+        // Adoption is synchronous. A skipped adoption leaves the evidence unconsumed.
+        this.lateParentEvidence = parent;
+        try {
+          if (!this.adoptLateCleanParent(parent.head, lease) || this.lateParentEvidence !== null
+              || !this.creditBudget.establish(at)) return false;
+        } finally { this.lateParentEvidence = null; }
+        this.localMainBaselineAt = at;
+        this.equalTreeMainCredits = 0;
+      }
       if (!owned()) return false;
       return this.maybeCreditEqualTreeMain(fresh, info, false, owned);
     })().catch((): boolean => false); // @silent-fallback-ok: a failed proof keeps the full main run
@@ -9758,17 +9793,11 @@ export class LocalVerifyService {
   private async refreshMainThenStart(entry: QueueEntry): Promise<void> {
     const lease = this.leaseState();
     let fresh: string | null;
-    let retarget: 'credited' | 'start' | 'stale' = 'start';
     try {
       fresh = await this.readQueuedMainTarget(entry);
-      // `starting` stays set through the proof so no other start overtakes this one. The proof is
-      // awaited only when eligible: an ordinary start (same head, must-run, baseline due) keeps the
-      // turn it had before #4603, with no added yield between the protected read and the start.
-      if (fresh !== null && this.retargetCreditEligible(entry, fresh)) retarget = await this.creditRetargetedMainBeforeStart(entry, fresh);
     } finally { this.starting = null; }
     const currentLease = this.leaseState();
     if (!currentLease.holds || currentLease.epoch !== lease.epoch) return;
-    if (retarget !== 'start') { this.pump(); return; }
     if (fresh !== null && this.nextRunnableQueuedEntry() === entry &&
       this.seams.foreignSuiteHolders().length === 0 &&
       !this.failedFileDiagnosisPeer?.busy()) {
@@ -13399,6 +13428,7 @@ export class LocalVerifyService {
   private completeMain(record: LocalVerifyRecord, entry: QueueEntry, run?: { reasons: string[]; failures?: FailureDetail[]; runLog?: string; flakyTestLines?: unknown; fileCounts?: unknown; retriedMainEvidence?: { coverage: string; failedFiles: string[] } }, dispatchedAt?: number, source: 'local' | 'peer' = 'local', attemptToken?: string): void {
     const previousRetriedMain = this.retriedMainCandidate;
     this.invalidateRetriedMainPair();
+    this.deferredParent = null;
     const completionRevision = this.retriedMainCompletionRevision;
     const v = validateRecord(record);
     if (!v.ok || record.kind !== 'main' || record.headSha !== entry.headSha) {
@@ -13644,11 +13674,12 @@ export class LocalVerifyService {
     // credited below; otherwise SEC-113 still schedules a full check of the current head.
     const pendingCreditHead = localParentFullEvidence && this.mainObs.head !== head ? this.mainObs.head : null;
     if (pendingCreditHead && isValidSha(pendingCreditHead)) this.mainParentCreditPendingHead = pendingCreditHead;
-    this.lateParentEvidence = localParentFullEvidence && pendingCreditHead && isValidSha(pendingCreditHead) ? {
+    const parentEvidence = localParentFullEvidence ? {
       head, finishedAt: record.finishedAt, clean: cleanLocalMainCandidate, generation: this.mainCreditGeneration,
       epoch: currentLease.epoch ?? null, holder: currentLease.holder ?? null,
       machineId: record.machineId, verifierVersion: record.verifierVersion, policyHash: record.policyHash, nodeVersion: record.nodeVersion,
     } : null;
+    this.lateParentEvidence = pendingCreditHead && isValidSha(pendingCreditHead) ? parentEvidence : null;
     this.mainRunOnCurrentHead = null;
     // A green verify hands the age over, so it is written in the same watermark write as the green head (and ends an unknown age).
     const redBefore = this.health.snapshot().redHead;
@@ -13751,6 +13782,12 @@ export class LocalVerifyService {
         const historySaved = this.persistEqualTreeRetryHistory(true, attemptToken);
         if (historySaved && retriedMain && action !== 'stale' && action !== 'rerun') {
           await this.considerRetriedMainBaseline(retriedMain, previousRetriedMain, completionRevision);
+        }
+        if (historySaved && parentEvidence?.clean && current === null && action !== 'stale'
+            && completionRevision === this.retriedMainCompletionRevision && this.health.isHealthy()
+            && this.health.snapshot().lastGreenHead === head) {
+          this.deferredParent = parentEvidence;
+          this.audit({ event: 'main-parent-credit-deferred', parentHead: head, reason: 'unknown-main' });
         }
       }
       this.pump(); // a hold that just lifted (or just engaged) changes what may start

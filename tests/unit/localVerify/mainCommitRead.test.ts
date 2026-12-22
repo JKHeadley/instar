@@ -1,5 +1,5 @@
 import { releaseCollapsesInto } from '../../../src/localVerify/mainHealth.js';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { readMainCommit } from '../../../src/localVerify/mainCommitRead.js';
 
 const sha = '64311b977153ff94181c49b9f5a907ab13fadffa';
@@ -80,4 +80,46 @@ it.each([true, false])('retains the release proof requirement after recovery (re
   const proved = { ...recovered, releaseDelta: '51c2af5e28faf6764212ffd052c572fa9e0f064cdcf4adefa6910a9dcd0ab1a0' };
   expect(releaseCollapsesInto(proved, new Set())).toBeNull();
   expect(releaseCollapsesInto(proved, covered)).toBe(row.parents[0]);
+});
+
+it('spaces late child retries, recovers once and stops after two minutes', async () => {
+  vi.useFakeTimers();
+  try {
+    const reports: string[] = [];
+    const observation = { lateChild: true as const, current: () => true, report: (category: string) => reports.push(category) };
+    const read = vi.fn().mockRejectedValueOnce(fault).mockRejectedValueOnce({ killed: true }).mockResolvedValue(good);
+    const result = readMainCommit(sha, observation, read, Date.now);
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(read).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await result).toBe(good);
+    expect(reports).toEqual(['gateway', 'timeout', 'recovered']);
+    const slow = vi.fn(async (ms: number) => {
+      await new Promise(resolve => setTimeout(resolve, ms));
+      throw { killed: true };
+    });
+    const expired = readMainCommit(sha, observation, slow, Date.now);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(await expired).toBeNull();
+    expect(slow.mock.calls).toEqual(Array(4).fill([30_000]));
+  } finally { vi.useRealTimers(); }
+});
+
+it('stops a late child retry on loss of ownership during the wait or invalid evidence', async () => {
+  vi.useFakeTimers();
+  try {
+    let live = true;
+    const observation = { lateChild: true as const, current: () => live, report: vi.fn() };
+    const read = vi.fn().mockRejectedValueOnce(fault).mockResolvedValue(good);
+    const pending = readMainCommit(sha, observation, read, Date.now);
+    await vi.advanceTimersByTimeAsync(1);
+    live = false;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(await pending).toBeNull();
+    expect(read).toHaveBeenCalledTimes(1);
+    live = true;
+    const invalid = vi.fn().mockResolvedValue('{}');
+    expect(await readMainCommit(sha, observation, invalid)).toBeNull();
+    expect(invalid).toHaveBeenCalledTimes(1);
+  } finally { vi.useRealTimers(); }
 });
