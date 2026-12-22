@@ -97,7 +97,7 @@ import { attemptRef, ATTEMPT_REF_RE, retireExclusion, treeVerdict } from './stal
 import { FailureRerunStore, failureRefOf, type FailureRerunRecord, type FailureRerunRefusal, type FailureRerunRequest } from './recordedFailureRerun.js';
 import type { BorrowedHttpAnswer, BorrowedRunSeam } from './mainRunObserver.js';
 import {
-  PEER_LIMITS, cleanMarkerExtras, dispatchedAtEpoch, importRefusal, judgePeerAttempt, laneOfKey, markerCurrent, markerEpochDecision, noteFailure, noteSuccess, parsePeerMainRun, parsePeers, peerHealthy,
+  PEER_LIMITS, cleanMarkerExtras, dispatchedAtEpoch, importRefusal, judgePeerAttempt, laneOfKey, markerCurrent, markerEpochDecision, noteFailure, noteSuccess, parsePeerMainRun, parsePeers, peerBreakerNote, peerHealthy,
   type PeerAttemptVerdict, type PeerClient, type PeerProgress, type PeerMainRun, type PeerHealth, type PeerResult, type PeerRunAnswer, type PeerRunRequest, type PeerStatus, type PeerTarget, type RemoteMarker,
 } from './peer.js';
 import { localVerifyRunPrefixes, type LeftoverPrefix, type ReapOptions, type ReapResult } from './leftoverReaper.js';
@@ -7946,7 +7946,10 @@ export class LocalVerifyService {
       this.audit({ event: 'peer-breaker-open', peer: peer.machineId, why, untilMs: h.openUntil });
       this.seams.signal?.(`local-verify:peer-breaker:${peer.machineId}`, {
         peer: peer.machineId, why, until: h.openUntil ? new Date(h.openUntil).toISOString() : null,
-        note: `The peer verifier ${peer.machineId} failed ${PEER_LIMITS.breakerFailures} times in a row (last: ${why}); this machine runs every verify itself for the next ${Math.round(PEER_LIMITS.breakerOpenMs / 60_000)} minutes.`,
+        note: peerBreakerNote(peer.machineId, why, {
+          outstanding: this.queue.some((e) => e.remote?.machineId === peer.machineId),
+          reserved: this.reservesOrdinaryFor(peer.machineId),
+        }),
       });
     }
   }
@@ -10037,6 +10040,11 @@ export class LocalVerifyService {
     } catch { return false; } // @silent-fallback-ok: an unreadable setting confirms nothing, so nothing is retired
   }
 
+  private reservesOrdinaryFor(machineId: string): boolean {
+    const policy = this.readRoutineMainDispatch();
+    return !!policy?.reserveOrdinaryForPreferredPeer && policy.preferredPeerMachineId === machineId;
+  }
+
   private readRoutineMainDispatch(): ReturnType<typeof parseRoutineMainDispatchPolicy> {
     try { return parseRoutineMainDispatchPolicy(this.routineMainDispatchSetting?.()); }
     catch { return null; } // @silent-fallback-ok: unreadable opt-in leaves ordinary scheduling in control
@@ -12067,7 +12075,7 @@ export class LocalVerifyService {
         // category says the read itself failed: a transient HTTP status, a named network code, or an
         // unclassified read error. A definite answer (403 and other 4xx) or a missing category is
         // never re-offered, as on main.
-        const scriptRead = outcome === 'refused:contexts-unverifiable' || outcome === 'error:pr-unreadable';
+        const scriptRead = outcome === 'refused:contexts-unverifiable' || outcome === 'error:pr-unreadable' || outcome === 'refused:verify-record-unmeasurable';
         const failedReadCategory = safeDetail !== undefined && (safeDetail === 'unclassified-read-error'
           || /^http-status:(?:408|425|429|5\d\d)$/.test(safeDetail)
           || /^network:(?:ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|ENETUNREACH)$/.test(safeDetail));

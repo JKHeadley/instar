@@ -162,7 +162,7 @@ import {
   APPROVAL_NOT_CHORE_TRAP,
   APPROVAL_NOT_CHORE_TRAP_MARKER,
 } from '../scaffold/templates.js';
-import { generateClaudeMd, LOCAL_MAIN_WINDOW_LINE, LOCAL_VERIFY_RESERVATION_LINE, LOCAL_VERIFY_TRAIN_LINE, RETIRED_DOC_DELIVERY_ROWS, RETIRED_AGENT_PRINCIPLE_WORDING, PRIVATE_VIEWS_SENTENCE } from '../scaffold/templates.js';
+import { generateClaudeMd, LOCAL_MAIN_WINDOW_LINE, LOCAL_VERIFY_RESERVATION_LINE, LOCAL_VERIFY_RESERVATION_NEW_PHRASE, LOCAL_VERIFY_RESERVATION_OLD_PHRASE, LOCAL_VERIFY_TRAIN_LINE, RETIRED_DOC_DELIVERY_ROWS, RETIRED_AGENT_PRINCIPLE_WORDING, PRIVATE_VIEWS_SENTENCE } from '../scaffold/templates.js';
 import {
   CLAUDE_MD_DIFFERING_LINES_REL,
   CLAUDE_MD_LEGACY_BACKUP_REL,
@@ -14840,6 +14840,12 @@ The server runs the full test suite on the exact code a pull request would merge
       content += '\n' + LOCAL_VERIFY_RESERVATION_LINE + '\n';
       patched = true;
       result.upgraded.push('CLAUDE.md: added Local Verify reservation guidance');
+    }
+    // Existing guides name only the five-minute alert. Replace that shipped phrase, nothing around it.
+    if (content.includes(LOCAL_VERIFY_RESERVATION_OLD_PHRASE)) {
+      content = content.replaceAll(LOCAL_VERIFY_RESERVATION_OLD_PHRASE, LOCAL_VERIFY_RESERVATION_NEW_PHRASE);
+      patched = true;
+      result.upgraded.push('CLAUDE.md: reservation guidance names the peer breaker signal');
     }
     if (content.includes('/local-verify') && !content.includes('- **Local main checks.**')) {
       content += '\n' + LOCAL_MAIN_WINDOW_LINE + '\n';

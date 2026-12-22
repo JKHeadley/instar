@@ -671,6 +671,18 @@ export function noteFailure(h: PeerHealth, now: number): boolean {
   return false;
 }
 
+/**
+ * What the breaker signal tells the agent. Only new assignments stop: an attempt already sent stays
+ * assigned until it is settled, and changes reserved for this peer wait instead of running here.
+ */
+export function peerBreakerNote(machineId: string, why: string, o: { outstanding: boolean; reserved: boolean }): string {
+  return `The peer verifier ${machineId} failed ${PEER_LIMITS.breakerFailures} times in a row (last: ${why}). `
+    + `It is offered no new verify for the next ${Math.round(PEER_LIMITS.breakerOpenMs / 60_000)} minutes.`
+    + (o.outstanding ? ' An outstanding attempt is still assigned to this peer.' : '')
+    + (o.reserved ? ' Changes reserved for this peer wait while that reservation applies.'
+      : ' New work follows normal placement rules.');
+}
+
 export function noteSuccess(h: PeerHealth): void {
   h.consecutiveFailures = 0;
   h.openUntil = null;

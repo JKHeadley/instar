@@ -1,0 +1,49 @@
+{
+  "version": 2,
+  "slug": "group-failed-read-and-breaker-note",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-22T01:18:28.134Z",
+  "artifactPath": "upgrades/side-effects/group-failed-read-and-breaker-note.md",
+  "artifactSha256": "badad59c9ddd4fd61b91f10b166500135eeef3a55c61cdfe9ac00e7ca6f1fffa",
+  "coveredFiles": [
+    "src/core/PostUpdateMigrator.ts",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/handoffReadRetry.ts",
+    "src/localVerify/peer.ts",
+    "src/monitoring/GreenPrAutoMerger.ts",
+    "src/monitoring/MergeRunner.ts",
+    "src/monitoring/greenPrLogic.ts",
+    "src/scaffold/templates.ts",
+    "tests/unit/PostUpdateMigrator-localVerifyMainRedHold.test.ts",
+    "tests/unit/green-pr-automerger.test.ts",
+    "tests/unit/green-pr-logic.test.ts",
+    "tests/unit/localVerify/handoffReadRetry.test.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts",
+    "tests/unit/merge-runner.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two small corrections in one group: a retry inside an existing budget, and the wording of one signal with its guidance; no new timer, file or setting; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/failed-read-and-breaker-note.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-failed-read-and-breaker-note.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "bd233ec8b629cb7c794b6f9c13326cf6a01a546f95afd45fbc52b9ac3662068a",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-22T01:18:28.894Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "reason": "no new controller; a refusal whose every reason is a failed read joins the existing retry list within the existing budget of three re-offers per head, shared with every other failed read; the fifth failed read on a head takes the ordinary attempt ladder to its end",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/localVerify/handoffReadRetry.test.ts",
+      "howCaught": "steady-state bound: the test answers every offer with an unreadable record and expects one offer plus exactly budgetPerHead re-offers and no new run"
+    }
+  }
+}

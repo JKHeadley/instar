@@ -1,0 +1,147 @@
+{
+  "ts": "2026-12-22T01:18:55.475Z",
+  "slug": "group-failed-read-and-breaker-note",
+  "headCommit": "34ed650e784ad1d8ec54d71ec76340dc8dd84bde",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 8,
+  "loc": 105,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/PostUpdateMigrator.ts",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/handoffReadRetry.ts",
+      "src/localVerify/peer.ts",
+      "src/monitoring/GreenPrAutoMerger.ts",
+      "src/monitoring/MergeRunner.ts",
+      "src/monitoring/greenPrLogic.ts",
+      "src/scaffold/templates.ts"
+    ],
+    "addedLines": 93,
+    "deletedLines": 12
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "bd233ec8b629cb7c794b6f9c13326cf6a01a546f95afd45fbc52b9ac3662068a",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "reason": "no new controller; a refusal whose every reason is a failed read joins the existing retry list within the existing budget of three re-offers per head, shared with every other failed read; the fifth failed read on a head takes the ordinary attempt ladder to its end",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/localVerify/handoffReadRetry.test.ts",
+      "howCaught": "steady-state bound: the test answers every offer with an unreadable record and expects one offer plus exactly budgetPerHead re-offers and no new run"
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two small corrections in one group: a retry inside an existing budget, and the wording of one signal with its guidance; no new timer, file or setting; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-22T01-18-28-134Z-group-failed-read-and-breaker-note-4f840ec2.json",
+      "hash": "48217441cd06fa65aa6118bb64e4f906308d72fd",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-failed-read-and-breaker-note.md",
+      "hash": "3c5e7809494dc5de516bb6f8075ebecd7ca80c5b",
+      "stagedHash": "3c5e7809494dc5de516bb6f8075ebecd7ca80c5b"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 176
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 44
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 144
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 7,
+        "deleted": 1,
+        "baseBlob": "55396d79dabf8e1625826fc15893af20d02db57c",
+        "stagedBlob": "0a4ec696d26c13af7d3e46a6283bfefa428d55af"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 11,
+        "deleted": 3,
+        "baseBlob": "b6ee41e8b84651025199157cd9fc1dd368a604dd",
+        "stagedBlob": "53f03c5ec007a001c5f49f84e192e73bc2779538"
+      },
+      {
+        "path": "src/localVerify/handoffReadRetry.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "c2b01ad3a09554016a8f2e862fd071c8d2db5f14",
+        "stagedBlob": "219156fb47a260ace978775e5ca392567bfb5f5c"
+      },
+      {
+        "path": "src/localVerify/peer.ts",
+        "added": 12,
+        "deleted": 0,
+        "baseBlob": "74afde1ef4644b9b9b0db95a4686553d06629c5c",
+        "stagedBlob": "bb3c8570d848c5398d82f8d8a6c27b8c9e0ecf22"
+      },
+      {
+        "path": "src/monitoring/GreenPrAutoMerger.ts",
+        "added": 4,
+        "deleted": 3,
+        "baseBlob": "a23cef1f900b00abf85a12a60d4a64dae441e08a",
+        "stagedBlob": "30572d4209726170fe60122f193efda6b45851d1"
+      },
+      {
+        "path": "src/monitoring/MergeRunner.ts",
+        "added": 16,
+        "deleted": 2,
+        "baseBlob": "7ab8b8b1cb1ed14a8e97560b5b9b85cc6aeb44f2",
+        "stagedBlob": "24b8ab8bd2d84f5065a5809c475ad2ce4d57178c"
+      },
+      {
+        "path": "src/monitoring/greenPrLogic.ts",
+        "added": 33,
+        "deleted": 1,
+        "baseBlob": "4e40fbf1cf1e253e3156a3487a9dde33875d55e4",
+        "stagedBlob": "c5eac5621d7f5c6e01ae991e9591c9828d7936eb"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "d5ce901110c304557538b3cd75972792fd4eacf7",
+        "stagedBlob": "12b20b3912d54217787d0fb6358ada37164b3eb6"
+      }
+    ]
+  }
+}

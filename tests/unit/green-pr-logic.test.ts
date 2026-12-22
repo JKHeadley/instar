@@ -11,6 +11,8 @@ import {
   selectOldest,
   debounceHoldRelease,
   applyOutcome,
+  FREE_FAILED_READS,
+  isTransientReadDetail,
   maybeRearm,
   episodeEligible,
   freshBreaker,
@@ -21,6 +23,7 @@ import {
   type Episode,
   type BreakerConfig,
 } from '../../src/monitoring/greenPrLogic.js';
+import { HANDOFF_READ_RETRY } from '../../src/localVerify/handoffReadRetry.js';
 
 const basePr = (over: Partial<PrSummary> = {}): PrSummary => ({
   number: 100,
@@ -164,6 +167,32 @@ describe('applyOutcome — failure ladder', () => {
     expect(ep.state).toBe('active');
     expect(ep.lastOutcome).toBe('refused:main-red');
     expect(ep.nextEligibleAt).toBe(45_000 + 1000);
+  });
+  it('the first failed reads on a head cost no attempt and set no wait; more take the ordinary ladder to its end', () => {
+    // One offer plus every re-offer the verifier may make: a full round never gives a passing PR up.
+    expect(FREE_FAILED_READS).toBe(1 + HANDOFF_READ_RETRY.budgetPerHead);
+    let ep: Episode = { ...ep0, nextEligibleAt: 5 };
+    for (let i = 1; i <= FREE_FAILED_READS; i++) {
+      const r = applyOutcome(ep, 'refused:verify-record-unmeasurable', i * 10, cfg, { failedRead: true });
+      expect(r).toMatchObject({ terminal: false, feedsBreaker: false, ep: { attempts: 0, state: 'active', failedReads: { count: i } } });
+      expect(episodeEligible(r.ep, i * 10)).toBe(true);
+      ep = r.ep;
+    }
+    const over = applyOutcome(ep, 'refused:verify-record-unmeasurable', 1000, cfg, { failedRead: true });
+    expect(over.ep).toMatchObject({ attempts: 1, nextEligibleAt: 2000 });
+    ep = over.ep;
+    for (let i = 0; i < 2; i++) ep = applyOutcome(ep, 'refused:verify-record-unmeasurable', 9000, cfg, { failedRead: true }).ep;
+    expect(ep.state).toBe('gave-up'); // a read that keeps failing still ends and still alerts
+  });
+  it('a new head gets a new allowance, and a real refusal between failed reads still counts', () => {
+    const old = applyOutcome({ ...ep0, failedReads: { head: 'old', count: 9 } }, 'error:pr-unreadable', 0, cfg, { failedRead: true, armedHead: 'new' });
+    expect(old.ep.failedReads).toEqual({ head: 'new', count: 1 });
+    expect(old.ep.attempts).toBe(0);
+    expect(applyOutcome(old.ep, 'refused:verify-failed', 1, cfg).ep.attempts).toBe(1);
+  });
+  it('only a read that failed in passing is a failed read', () => {
+    for (const yes of ['unclassified-read-error', 'network:ETIMEDOUT', 'http-status:429', 'http-status:503']) expect(isTransientReadDetail(yes)).toBe(true);
+    for (const no of [undefined, '', 'http-status:403', 'http-status:404', 'http-status:200']) expect(isTransientReadDetail(no)).toBe(false);
   });
   it('a real refusal after main-red spells still counts', () => {
     const afterRed = applyOutcome(ep0, 'refused:main-red', 0, cfg).ep;

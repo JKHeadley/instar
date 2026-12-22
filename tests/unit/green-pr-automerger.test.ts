@@ -442,6 +442,31 @@ describe('GreenPrAutoMerger — outcomes', () => {
     expect('reasonsHead' in (row as object)).toBe(false);
   });
 
+  it('a failed read costs no attempt and sets no wait, so a second offer straight after it merges (#4925)', async () => {
+    const h = harness({});
+    const answers = [
+      { outcome: 'refused:verify-record-unmeasurable', confirmedMerged: false, reasons: ['record-read-failed'], detail: 'unclassified-read-error' },
+      { outcome: 'merged', confirmedMerged: true },
+    ];
+    h.deps.runner.run = async (attempt) => { h.runCalls.push(attempt); return answers.shift()!; };
+    prime(h);
+    const m = new GreenPrAutoMerger(h.deps, cfg);
+    expect((await m.tick()).acted).toBe(false);
+    expect(h.state.episodes[100]).toMatchObject({ state: 'active', attempts: 0, failedReads: { head: 'sha100', count: 1 } });
+    expect((await m.tick()).acted).toBe(true); // same clock: no backoff in the way
+    expect(h.runCalls).toHaveLength(2);
+  });
+
+  it('the same refusal with a definite answer, or no category, still counts as an attempt', async () => {
+    for (const detail of ['http-status:403', undefined]) {
+      const h = harness({ runResult: { outcome: 'refused:verify-record-unmeasurable', confirmedMerged: false, ...(detail ? { detail } : {}) } });
+      prime(h);
+      await new GreenPrAutoMerger(h.deps, cfg).tick();
+      expect(h.state.episodes[100]).toMatchObject({ attempts: 1 });
+      expect(h.state.episodes[100]?.failedReads).toBeUndefined();
+    }
+  });
+
   it('B10: an unconfirmed "merged" is reclassified as error, not success', async () => {
     const h = harness({ runResult: { outcome: 'merged', confirmedMerged: false } });
     prime(h);

@@ -31,6 +31,7 @@ import {
   isStackedPr,
   debounceHoldRelease,
   applyOutcome,
+  isTransientReadDetail,
   maybeRearm,
   episodeEligible,
   freshBreaker,
@@ -1613,7 +1614,7 @@ export class GreenPrAutoMerger extends EventEmitter {
       const until = typeof result.retryAt === 'number' && result.retryAt > now ? result.retryAt : now + RATE_LIMIT_FALLBACK_MS;
       state.rateLimitedUntil = Math.min(until, now + RATE_LIMIT_CEILING_MS);
     }
-    this.recordOutcome(state, target, outcome, result.armedHead, result.reasons);
+    this.recordOutcome(state, target, outcome, result.armedHead, result.reasons, isTransientReadDetail(result.detail));
     // `act()` returns "did the watcher perform a real, intended terminal action"
     // — NOT "did the PR merge." Both `merged` (immediate) and `armed`
     // (terminal-success-pending; GitHub now owns the merge, the slot is freed,
@@ -1621,7 +1622,7 @@ export class GreenPrAutoMerger extends EventEmitter {
     return { acted: outcome === 'merged' || outcome === 'armed', outcome, ...(result.detail ? { detail: result.detail } : {}) };
   }
 
-  private recordOutcome(state: GreenPrState, target: PrSummary, outcome: string, armedHead?: string, reasons?: string[]): void {
+  private recordOutcome(state: GreenPrState, target: PrSummary, outcome: string, armedHead?: string, reasons?: string[], failedRead = false): void {
     // Fixed reason codes only (MergeRunner.classifyResultProblem), bound to the head they were judged on.
     const why = reasons && reasons.length ? { reasons, reasonsHead: target.headRefOid } : {};
     // A queued CI floor is ordinary backpressure, not a failed merge attempt.
@@ -1732,7 +1733,7 @@ export class GreenPrAutoMerger extends EventEmitter {
     }
 
     const ep: Episode = state.episodes[target.number] ?? { pr: target.number, headRefOid: target.headRefOid, attempts: 0, rearmEpisodes: 0, state: 'active' };
-    const folded = applyOutcome(ep, outcome, this.deps.now(), this.ladderCfg(), { armedHead: armedHead ?? target.headRefOid });
+    const folded = applyOutcome(ep, outcome, this.deps.now(), this.ladderCfg(), { armedHead: armedHead ?? target.headRefOid, failedRead });
     state.episodes[target.number] = folded.ep;
     if (folded.feedsBreaker) {
       // Per-PR ladder failures do NOT feed the global breaker directly (that is

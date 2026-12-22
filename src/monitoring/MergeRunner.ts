@@ -53,6 +53,7 @@ import path from 'node:path';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import { classifyGitHubFailure } from './githubReadJournal.js';
 import type { MergeAttempt, MergeRunResult, MergeRunner } from './GreenPrAutoMerger.js';
+import { isTransientReadDetail } from './greenPrLogic.js';
 
 /** A spawned child's observable result (seam over child_process). */
 export interface SpawnOutcome {
@@ -629,9 +630,14 @@ function resultDetailText(stdout: string): string | null {
   return null;
 }
 
+/** The reasons of an unmeasurable verify record that mean only: this read failed, ask again. */
+const FAILED_READ_REASONS: ReadonlySet<string> = new Set(['server-unreachable', 'pr-reread-failed', 'record-read-failed']);
+
 /**
- * Keep only a fixed category from a failed-read result (contexts-unverifiable, or the opening
- * PR read's pr-unreadable); discard raw detail. Both are written before any merge call is sent.
+ * Keep only a fixed category from a failed-read result (contexts-unverifiable, the opening PR
+ * read's pr-unreadable, or an unmeasurable verify record whose EVERY reason is a failed read);
+ * discard raw detail. All are written before any merge call is sent. Any other or missing
+ * reason yields null, so that refusal stays definite.
  */
 export function parseResultDetail(stdout: string): string | null {
   const lines = stdout.split('\n');
@@ -640,6 +646,14 @@ export function parseResultDetail(stdout: string): string | null {
     if (!m) continue;
     try {
       const parsed = JSON.parse(m[1]);
+      if (parsed.result === 'refused:verify-record-unmeasurable') {
+        const problems: unknown = parsed.problems;
+        if (!Array.isArray(problems)
+          || !problems.every((p) => typeof p === 'string' && FAILED_READ_REASONS.has(classifyResultProblem(p)))) return null;
+        // Each reason on its own: one definite answer (a 403) wins over any passing failure, in any order.
+        const details = problems.map(classifyReadFailureDetail);
+        return details.find((d) => !isTransientReadDetail(d ?? undefined)) ?? details[0] ?? null;
+      }
       return parsed.result === 'refused:contexts-unverifiable' || parsed.result === 'error:pr-unreadable'
         ? classifyReadFailureDetail(parsed.detail)
         : null;
