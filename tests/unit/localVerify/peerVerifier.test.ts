@@ -4720,6 +4720,101 @@ describe('coordinator peer base retirement', () => {
     return { c, request, cancelled, tick, move: (next = sha('d')) => { main = next; } };
   }
 
+  it('keeps the original endpoint across a legacy result lookup', async () => {
+    const { c, request } = await active();
+    const marker = (c.svc as unknown as { queue: Array<{ remote?: RemoteMarker }> })
+      .queue.find(e => e.remote?.attemptId === request.attemptId)!.remote!;
+    delete marker.endpointDigest;
+    const read = vi.fn(async () => true);
+    c.seams.completionOpen = read;
+    c.peer.setResult(() => {
+      c.svc.setPeerWiring({ peers: () => [{ machineId: 'peer1', url: 'http://changed:4042' }] });
+      return { state: 'done', record: record({ attempt: { id: request.attemptId, coordinatorMachineId: 'coord', leaseEpoch: 7 } }) };
+    });
+    c.advance(90_000);
+    await c.svc.tick();
+    expect(read).toHaveBeenCalledOnce();
+    expect(c.svc.getRecord(1, request.headSha, 'main')).toBeNull();
+    c.svc.shutdown();
+  });
+
+  it.each(['success', 'closed', 'unknown', 'lease', 'revision', 'main', 'replacement', 'endpoint', 'shutdown', 'expired', 'unsigned'])(
+    'bounds a delayed completion and rechecks ownership on %s', async scenario => {
+      const { c, request } = await active();
+      const svc = c.svc as unknown as {
+        tickWaitingList(): Promise<void>;
+        queue: Array<{ remote?: RemoteMarker }>;
+        peerPrRevision: WeakMap<RemoteMarker, number>;
+        retriedMainHeadRevision: number;
+      };
+      const progress = vi.spyOn(svc, 'tickWaitingList');
+      const entry = svc.queue.find(e => e.remote?.attemptId === request.attemptId)!;
+      const marker = entry.remote!;
+      let finish!: (value: boolean | null) => void;
+      const read = vi.fn(() => new Promise<boolean | null>(resolve => { finish = resolve; }));
+      c.seams.completionOpen = read;
+      if (scenario === 'unsigned') c.peer.signAs(null);
+      c.peer.setResult(() => ({ state: 'done', record: record({
+        startedAt: new Date(c.now()).toISOString(),
+        attempt: { id: request.attemptId, coordinatorMachineId: 'coord', leaseEpoch: 7 },
+      }) }));
+      c.advance(90_000);
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        let returned = false;
+        const polling = c.svc.tick().then(() => { returned = true; });
+        await c.flush();
+        expect(read).toHaveBeenCalledTimes(1);
+        c.advance(6000);
+        await vi.advanceTimersByTimeAsync(6000);
+        await c.flush();
+        expect(returned).toBe(true);
+        await polling;
+        expect(read).toHaveBeenCalledWith(1);
+        progress.mockClear();
+        await c.svc.tick();
+        expect(progress).toHaveBeenCalledTimes(1);
+        expect(read).toHaveBeenCalledTimes(1);
+        expect(c.svc.getRecord(1, request.headSha, 'main')).toBeNull();
+        if (scenario === 'lease') c.setEpoch(8);
+        if (scenario === 'revision') svc.peerPrRevision.set(marker, 42);
+        if (scenario === 'main') svc.retriedMainHeadRevision++;
+        if (scenario === 'replacement') entry.remote = { ...marker, attemptId: '9'.repeat(32) };
+        if (scenario === 'endpoint') c.svc.setPeerWiring({
+          peers: () => [{ machineId: 'peer1', url: 'http://changed:4042' }],
+        });
+        if (scenario === 'shutdown') c.svc.shutdown();
+        const remaining = scenario === 'expired' ? 39_000 : 32_000;
+        c.advance(remaining);
+        await vi.advanceTimersByTimeAsync(remaining);
+        if (scenario === 'expired') {
+          const late = finish;
+          // The controller expired, but the command has not called back yet.
+          for (let i = 0; i < 2; i++) {
+            c.advance(30_000);
+            await c.svc.tick();
+            expect(read).toHaveBeenCalledTimes(1);
+          }
+          late(true);
+          await c.flush();
+          expect(c.svc.getRecord(1, request.headSha, 'main')).toBeNull();
+          c.advance(30_000);
+          const next = c.svc.tick();
+          await c.flush();
+          expect(read).toHaveBeenCalledTimes(2);
+          finish(true);
+          await next;
+          expect(c.svc.getRecord(1, request.headSha, 'main')?.outcome).toBe('success');
+          return;
+        }
+        finish(scenario === 'unknown' ? null : scenario !== 'closed');
+        await c.flush();
+        const imported = c.svc.getRecord(1, request.headSha, 'main');
+        if (scenario === 'success') expect(imported?.outcome).toBe('success');
+        else expect(imported).toBeNull();
+      } finally { vi.useRealTimers(); c.svc.shutdown(); }
+    });
+
   it.each(['wrong-attempt', 'unsigned', 'wrong-signer'])('retains a closed reservation after a %s completion', async fault => {
     const { c, request, cancelled, tick } = await active();
     c.setPrOpen(false);
