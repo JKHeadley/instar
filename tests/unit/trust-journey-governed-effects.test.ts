@@ -8,6 +8,15 @@ import { askSentence, decideAdmission, type AdmissionInputs } from '../../src/co
 import { planLegacyImport } from '../../src/core/trustJourney/legacyImport.js';
 
 describe('deriveEffect', () => {
+  it('reads the Threadline trust list without an approval request', () => {
+    const effect = deriveEffect('mcp__threadline__threadline_trust', { action: 'list' });
+    expect(effect).toMatchObject({ kind: 'threadline.read', matched: true });
+    expect(decideAdmission(base({ effect }))).toEqual({ verdict: 'not-gated', why: 'read' });
+  });
+  it.each(['grant', 'revoke', 'unknown', 'LIST', 'list ', undefined])('keeps trust action %s governed', (action) => {
+    const effect = deriveEffect('mcp__threadline__threadline_trust', { action });
+    expect(decideAdmission(base({ effect }))).toEqual({ verdict: 'ask', why: 'no-grant' });
+  });
   it.each([
     'threadline_discover', 'threadline_agents', 'threadline_history',
     'threadline_registry_search', 'threadline_registry_status', 'threadline_registry_get',
