@@ -162,7 +162,7 @@ import {
   APPROVAL_NOT_CHORE_TRAP,
   APPROVAL_NOT_CHORE_TRAP_MARKER,
 } from '../scaffold/templates.js';
-import { generateClaudeMd, LOCAL_MAIN_WINDOW_LINE, LOCAL_VERIFY_RENTAL_LINE, LOCAL_VERIFY_RESERVATION_LINE, LOCAL_VERIFY_RESERVATION_NEW_PHRASE, LOCAL_VERIFY_RESERVATION_OLD_PHRASE, LOCAL_VERIFY_TRAIN_LINE, RETIRED_DOC_DELIVERY_ROWS, RETIRED_AGENT_PRINCIPLE_WORDING, PRIVATE_VIEWS_SENTENCE } from '../scaffold/templates.js';
+import { generateClaudeMd, SECRET_SYNC_PUSH_GUIDANCE, LOCAL_MAIN_WINDOW_LINE, LOCAL_VERIFY_RENTAL_LINE, LOCAL_VERIFY_RESERVATION_LINE, LOCAL_VERIFY_RESERVATION_NEW_PHRASE, LOCAL_VERIFY_RESERVATION_OLD_PHRASE, LOCAL_VERIFY_TRAIN_LINE, RETIRED_DOC_DELIVERY_ROWS, RETIRED_AGENT_PRINCIPLE_WORDING, PRIVATE_VIEWS_SENTENCE } from '../scaffold/templates.js';
 import {
   CLAUDE_MD_DIFFERING_LINES_REL,
   CLAUDE_MD_LEGACY_BACKUP_REL,
@@ -15870,7 +15870,7 @@ A secret you give me on one machine — a Telegram token, an API key, a GitHub P
 
 - **Status (NAMES only, never values):** \`curl -H "Authorization: Bearer $AUTH" http://localhost:4042/secrets/sync-status\` → which secret key-paths this machine holds + the online peers it would sync to.
 - **Push now (deterministic lever):** \`curl -X POST -H "Authorization: Bearer $AUTH" http://localhost:4042/secrets/sync-now\` → encrypts the secret set per online peer and pushes it; returns a per-peer result. The reliable lever for a manual re-sync or live-verify.
-- **SAFETY — push is opt-in (receive-only by default):** \`multiMachine.secretSync.enabled\` alone only RECEIVES. Outbound push needs \`multiMachine.secretSync.pushEnabled: true\`, set ONLY on the machine whose secret store is authoritative. A receive-only machine refuses \`sync-now\` with 409 — preventing a machine with a stale/divergent store from clobbering good secrets on its peers. \`GET /secrets/sync-status\` reports \`mode\` (\`full\` | \`receive-only\`).
+${SECRET_SYNC_PUSH_GUIDANCE}
 - **Proactive trigger:** when the user starts re-entering a secret they already gave me on another machine, or asks "do I have to set this up on each machine?" — the answer is no; confirm it synced via \`GET /secrets/sync-status\`. Spec: \`docs/specs/cross-machine-secret-sync-spec.md\`.
 `;
       content += '\n' + secretSync;
@@ -15880,10 +15880,25 @@ A secret you give me on one machine — a Telegram token, an API key, a GitHub P
       // Agents that already got the secret-sync section (from the #771 migration) predate the
       // push-opt-in safety guard. Append the one safety line so they learn push is receive-only
       // by default. Idempotent via the 'receive-only by default' marker.
-      const guardLine = '\n- **SAFETY — push is opt-in (receive-only by default):** for Cross-Machine Secret Sync, `multiMachine.secretSync.enabled` alone only RECEIVES. Outbound push needs `multiMachine.secretSync.pushEnabled: true`, set ONLY on the machine whose secret store is authoritative. A receive-only machine refuses `POST /secrets/sync-now` with 409 — preventing a machine with a stale/divergent store from clobbering good secrets on its peers. `GET /secrets/sync-status` reports `mode` (`full` | `receive-only`).\n';
+      const guardLine = '\n' + SECRET_SYNC_PUSH_GUIDANCE + '\n';
       content += '\n' + guardLine;
       patched = true;
       result.upgraded.push('CLAUDE.md: added secret-sync push-opt-in safety line');
+    }
+
+    // Replace only the three complete safety lines shipped before missing-only fills.
+    if (content.includes('alone only RECEIVES. Outbound push needs')) {
+      const previous = new Set([
+        "- **SAFETY — push is opt-in (receive-only by default):** `multiMachine.secretSync.enabled` alone only RECEIVES. Outbound push needs `multiMachine.secretSync.pushEnabled: true`, set ONLY on the machine whose secret store is authoritative. A receive-only machine refuses `sync-now` with 409 — preventing a machine with a stale/divergent store from clobbering good secrets on its peers. `GET /secrets/sync-status` reports `mode` (`full` | `receive-only`).",
+        "- **SAFETY — push is opt-in (receive-only by default):** for Cross-Machine Secret Sync, `multiMachine.secretSync.enabled` alone only RECEIVES. Outbound push needs `multiMachine.secretSync.pushEnabled: true`, set ONLY on the machine whose secret store is authoritative. A receive-only machine refuses `POST /secrets/sync-now` with 409 — preventing a machine with a stale/divergent store from clobbering good secrets on its peers. `GET /secrets/sync-status` reports `mode` (`full` | `receive-only`).",
+        "- **SAFETY — push is opt-in (receive-only by default):** `enabled` alone only RECEIVES. Outbound push needs `multiMachine.secretSync.pushEnabled: true`, set ONLY on the machine whose secret store is authoritative. A receive-only machine refuses `sync-now` with 409 — this prevents a machine with a stale/divergent store from clobbering peers' good secrets. `GET /secrets/sync-status` reports `mode` (`full` | `receive-only`).",
+      ]);
+      const updated = content.replace(/^.+$/gm, line => previous.has(line) ? SECRET_SYNC_PUSH_GUIDANCE : line);
+      if (updated !== content) {
+        content = updated;
+        patched = true;
+        result.upgraded.push('CLAUDE.md: clarified full pushes and missing-only fills');
+      }
     }
 
     if (content.includes('Cross-Machine Secret Sync') && !content.includes('Fill missing logins once')) {

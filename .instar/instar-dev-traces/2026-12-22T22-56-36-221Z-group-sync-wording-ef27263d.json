@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-sync-wording",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-22T22:56:36.221Z",
+  "artifactPath": "upgrades/side-effects/group-sync-wording.md",
+  "artifactSha256": "de705c6831c4755387a1a84601813ffec0defb469dbbbb71ff129d4575a9d1af",
+  "specPath": "docs/specs/missing-secrets.md",
+  "coveredFiles": [
+    "src/core/PostUpdateMigrator.ts",
+    "src/scaffold/templates.ts",
+    "tests/unit/PostUpdateMigrator-syncGuidance.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "The migration changes installed agent instructions. The existing approved missing-secrets specification describes the behavior.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "eb555ee0ca51641a9560cd875d305306e43a014863e7ccbb979d1938a74cdebb",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-22T22:56:36.397Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The existing update replaces exact default wording and schedules no new work."
+  }
+}

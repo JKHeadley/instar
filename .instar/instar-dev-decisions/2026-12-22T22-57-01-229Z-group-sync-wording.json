@@ -1,0 +1,132 @@
+{
+  "ts": "2026-12-22T22:57:01.229Z",
+  "slug": "group-sync-wording",
+  "headCommit": "32a1ce624bbd0a75e1a9efce901d69926b683800",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 25,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/PostUpdateMigrator.ts",
+      "src/scaffold/templates.ts"
+    ],
+    "addedLines": 21,
+    "deletedLines": 4
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "eb555ee0ca51641a9560cd875d305306e43a014863e7ccbb979d1938a74cdebb",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The existing update replaces exact default wording and schedules no new work."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The migration changes installed agent instructions. The existing approved missing-secrets specification describes the behavior.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-22T22-56-36-221Z-group-sync-wording-ef27263d.json",
+      "hash": "b24d4b9dafd034b70da3213ceac9658ec44ca371",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-sync-wording.md",
+      "hash": "7b7c672444f46ec55ad995485024c5b39280d497",
+      "stagedHash": "7b7c672444f46ec55ad995485024c5b39280d497"
+    },
+    "spec": {
+      "path": "docs/specs/missing-secrets.md",
+      "hash": "ec3c16c0350f3bc36d4c31210ed3853c457f1f1f",
+      "stagedHash": "ec3c16c0350f3bc36d4c31210ed3853c457f1f1f",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/missing-secrets-convergence.md",
+        "stagedHash": "9bb98576b66676bb458d64c8d3a163fb8478fafc"
+      }
+    },
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 77
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 118
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 69
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 69
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 135
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 84
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 48
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 93
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 83
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 69
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 57
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 273
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 18,
+        "deleted": 3,
+        "baseBlob": "7694896bd445ee5d8e6c9d1fbace1da956679f61",
+        "stagedBlob": "2be87f54a3a91b92093f1f736961b310cea80d52"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "3604dc1ffa13d59d9a5d6854911dabe617cbe0c7",
+        "stagedBlob": "a1be186cf33873cfc5e37e4df63285b4b635f95b"
+      }
+    ]
+  }
+}
