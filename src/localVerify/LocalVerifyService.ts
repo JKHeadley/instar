@@ -89,10 +89,11 @@ import { PracticeJournal, comparePractice, practiceHost, requirePractice, SPLIT_
   type PracticeBoundary, type HostRunner, type ComparisonInputs } from './splitPractice.js';
 import { requestDigest, signPeerResult, verifyPeerResult, type PeerResultRefusal } from './peerResultSignature.js';
 import { SIGNED_IMPORT_PROOF_COMPACT_AT_BYTES, SignedImportProofStore, buildSignedImportProof, qualifySignedImport, type SignedImportVerdict } from './signedImportProof.js';
-import { PEER_TRUST_LIMITS, holdingDecision, matchingLocalMainReceipt, keptHolding, noteDuration, refreshAgeMs, noteLocallyVerified, olderClock, peerMainRoutingAllowed, peersGreenOn, readPeerTrust, rememberPeerGreen, resetHoldingState, validMainCreditReceipt, writePeerTrust, type MainCreditReceipt, type PeerTrustState } from './peerTrust.js';
+import { PEER_TRUST_LIMITS, holdingDecision, matchingLocalMainReceipt, keptHolding, noteDuration, refreshAgeMs, noteLocallyVerified, olderClock, peerMainRoutingAllowed, peersGreenOn, readOpenSurvivors, readPeerTrust, rememberPeerGreen, resetHoldingState, validMainCreditReceipt, writePeerTrust, type MainCreditReceipt, type PeerTrustState } from './peerTrust.js';
 import type { MachineKeyLookup, MachineSignature, MachineSigner } from '../core/AppRecordSignatures.js';
 import type { MainRunEnd, MainRunObserver, MainRunStart } from './mainRunObserver.js';
 import { MergeStartObserver, type ObserveWrite } from './mergeStartObserver.js';
+import { landingLeavesRunAlone, OPEN_SURVIVORS_MAX } from './landingApart.js';
 import { attemptRef, ATTEMPT_REF_RE, retireExclusion, treeVerdict } from './staleRunRetire.js';
 import { FailureRerunStore, failureRefOf, type FailureRerunRecord, type FailureRerunRefusal, type FailureRerunRequest } from './recordedFailureRerun.js';
 import type { BorrowedHttpAnswer, BorrowedRunSeam } from './mainRunObserver.js';
@@ -549,6 +550,8 @@ export interface LocalVerifyServiceSeams {
   /** A `main` head's subject and parents (release collapse); null when unreadable (verify as usual). */
   commitInfo?(sha: string, observation?: import('./mainCommitRead.js').MainCommitObservation): Promise<CommitInfo | null>;
   releasePreviewDelta?(before: string, after: string): Promise<string | null>;
+  /** Every path changed from the merge base of the two commits to `to`; a rename gives both names. Null: unreadable, malformed or cut short. */
+  changedPaths?(from: string, to: string): Promise<string[] | null>;
   /**
    * The local release proof (releaseLocalProof.computeReleaseProof): the tested merge and the
    * prospective merge on live main, recomputed from exact commits in an isolated scratch repository,
@@ -8287,6 +8290,9 @@ export class LocalVerifyService {
         }
         if (b.parents.length === 1 && b.parents[0] === old && /^chore: release v\S+ \[skip ci\]$/.test(b.subject.trim())
             && !b.releaseDelta) return log('release-unproved');
+        const apart = await this.onePeerRead(m, 'landing-files', () => this.landingsLeaveRunAlone(entry, main), until, 15_000);
+        if (!current()) return;
+        if (apart) return keepLive('landing-apart');
         const fresh = await read('base', () => this.seams.baseHead!('main'));
         if (!current() || fresh !== main || blocked()) return log('changed-during-proof');
       }
@@ -10530,9 +10536,15 @@ export class LocalVerifyService {
       if (!release) {
         if (requireCurrentBase) return null;
         const stackedCandidate = await this.prepareStackedMergeCandidate(record, hold);
-        return lost() ?? (stackedCandidate ? { stackedCandidate } : null);
-      }
-      this.audit({ event: 'merge-handoff-release-preview', pr: record.pr, testedBase: record.baseSha, release: freshBase });
+        const lostAfterStack = lost();
+        if (lostAfterStack) return lostAfterStack;
+        if (stackedCandidate) return { stackedCandidate };
+        // No exact proof: the last way through is a landing that leaves this run alone.
+        const survives = await this.survivesLandings(record, freshBase, lost);
+        const lostAfterFiles = lost();
+        if (lostAfterFiles) return lostAfterFiles;
+        if (!survives) return null;
+      } else this.audit({ event: 'merge-handoff-release-preview', pr: record.pr, testedBase: record.baseSha, release: freshBase });
     }
     const stableBase = await this.seams.baseHead('main').catch(() => null); // @silent-fallback-ok: a failed second read cannot establish a stable current-base proof; it is kept for one read retry.
     const lostAfter = lost();
@@ -10625,6 +10637,66 @@ export class LocalVerifyService {
       ...(r.ok ? { prospectiveTree: r.prospectiveTree, computedTestedTree: r.testedTree, delta: r.delta, fetched: r.fetched } : { gitDetail: r.detail ?? null }),
       ...(reason === null ? {} : { reason }) });
     return reason === null;
+  }
+
+  /** From the run's base to `main`: one or more landings that each leave the run alone (landingApart.ts), and certified releases. */
+  private async landingsLeaveRunAlone(run: { headSha: string; baseSha: string }, main: string): Promise<boolean> {
+    const paths = async (from: string, to: string) => await this.seams.changedPaths?.(from, to).catch(() => null) ?? null; // @silent-fallback-ok: an unreadable change is not apart
+    const own = await paths(run.baseSha, run.headSha);
+    let landings = 0;
+    let at = main;
+    for (let step = 0; own && step < RELEASE_CHAIN_LIMITS.maxSteps; step++) {
+      const c = await this.chainCommit(at);
+      if (!c || c.parents.length !== 1) return false;
+      const parent = c.parents[0];
+      if (!c.certifiedRelease) {
+        // A release that is not certified is no ordinary landing: the release proof decides it.
+        if (c.releaseSubject || !landingLeavesRunAlone(own, await paths(parent, at))) return false;
+        landings++;
+      }
+      if (parent === run.baseSha) return landings > 0;
+      at = parent;
+    }
+    return false;
+  }
+
+  /**
+   * Whether this complete green may land on `main` although its run never saw it. The open survivor is
+   * saved before the hand-off, so a restart cannot let a second one through.
+   */
+  private async survivesLandings(record: LocalVerifyRecord, main: string, lost: () => unknown): Promise<boolean> {
+    const answer = (survives: boolean, reason: string): boolean => {
+      this.audit({ event: 'merge-handoff-landing-apart', pr: record.pr, headSha: record.headSha, testedBase: record.baseSha, main, survives, reason });
+      return survives;
+    };
+    if (!this.completePass(record)) return answer(false, 'not-a-complete-pass');
+    if (!await this.landingsLeaveRunAlone(record, main)) return answer(false, 'not-apart');
+    const saved = this.trust().openSurvivors;
+    const survivors = readOpenSurvivors(this.trust());
+    if (!survivors) return answer(false, 'survivors-unreadable');
+    const open: number[] = [];
+    // The same change offered again is not a second survivor.
+    for (const pr of survivors) if (pr !== record.pr && !await this.survivorTested(pr)) open.push(pr);
+    if (open.length >= OPEN_SURVIVORS_MAX) return answer(false, 'earlier-survivor-untested');
+    if (lost() || this.trust().openSurvivors !== saved) return answer(false, 'changed-while-asking');
+    this.trust().openSurvivors = [...open, record.pr];
+    return this.saveTrust() ? answer(true, 'apart') : answer(false, 'not-saved');
+  }
+
+  private completePass(r: LocalVerifyRecord): boolean {
+    return r.outcome === 'success' && r.shortRun === undefined && !r.borrowed && isValidSha(r.mergeTree)
+      && r.verifierVersion === this.cfg.verifierVersion && r.policyHash === this.policyHash
+      && r.nodeVersion === this.cfg.nodeVersion && hasCompleteGreenGatingLanes(r);
+  }
+
+  /** The newest complete pass ran on a main that holds this pull request's landing commit, as GitHub records it. */
+  private async survivorTested(pr: number): Promise<boolean> {
+    let last: LocalVerifyRecord | null = null;
+    for (const r of this.index.values()) {
+      if (r.baseRefName === 'main' && this.completePass(r) && (!last || Date.parse(r.finishedAt) > Date.parse(last.finishedAt))) last = r;
+    }
+    const view = last && await this.seams.prView(pr).catch(() => null); // @silent-fallback-ok: unknown leaves the survivor open
+    return !!last && !!view && await this.seams.mergedPrOnMain?.(pr, last.baseSha, view.headRefOid).catch(() => null) === true; // @silent-fallback-ok: as above
   }
 
   /** releaseChain's view of one main commit: a certified release only through releaseCollapsesInto on its own sole parent. */
@@ -12707,7 +12779,7 @@ export class LocalVerifyService {
     const work = Promise.all([
       commitInfo(testedBase).catch(() => null), // @silent-fallback-ok: an unreadable tree keeps the run (audited below)
       commitInfo(newMain).catch(() => null), // @silent-fallback-ok: an unreadable tree keeps the run (audited below)
-    ]).then(([tested, main]) => {
+    ]).then(async ([tested, main]) => {
       if (!still()) return; // a newer observation, the run's own exit, a cancel or a lease change decides instead
       const proofKey = `${f.token}:${testedBase}:${newMain}`;
       if (main?.releaseDelta && releaseCollapsesInto(main, new Set([testedBase])) === testedBase) {
@@ -12725,6 +12797,9 @@ export class LocalVerifyService {
       }
       const verdict = treeVerdict(tested?.tree, main?.tree);
       if (verdict !== 'differs') { keep(verdict === 'equal' ? 'base-tree-equal' : 'base-tree-unreadable'); return; }
+      const apart = await this.landingsLeaveRunAlone(f.entry, newMain);
+      if (!still()) return;
+      if (apart) { keep('landing-apart'); return; }
       if (this.operatorHeld(f.entry.pr)) { keep('operator-held'); return; }
       // A result already on disk is a finished run: the merge hand-off's own base check decides it.
       if (this.readResult(f.resultPath)) { keep('result-on-disk'); return; }

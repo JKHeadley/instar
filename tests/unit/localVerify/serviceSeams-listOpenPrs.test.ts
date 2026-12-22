@@ -17,6 +17,34 @@ describe('listOpenPrs default seam', () => {
     return buildDefaultServiceSeams({ repo: 'o/r', resolveGitHubEnv: () => ({ ...process.env, PATH: `${bin}:${process.env.PATH}` }) });
   };
 
+  describe('changedPaths: every path between two commits, or nothing', () => {
+    const from = 'a'.repeat(40), to = 'b'.repeat(40);
+    const read = (rows: unknown) => seamsWithGh(`case "$2" in 'repos/o/r/compare/${from}...${to}?per_page=1') echo '${JSON.stringify(rows)}' ;; *) exit 1 ;; esac`).changedPaths!(from, to);
+    const file = (filename: unknown, over = {}) => ({ filename, previous_filename: null, status: 'modified', ...over });
+
+    it('gives a renamed file under both names', async () => {
+      expect(await read([file('src/a.ts'), file('src/new.ts', { status: 'renamed', previous_filename: 'src/old.ts' })]))
+        .toEqual(['src/a.ts', 'src/new.ts', 'src/old.ts']);
+    });
+
+    it.each([
+      ['a malformed entry beside a valid one', [file('src/a.ts'), file(null)]],
+      ['a null entry beside a valid one', [file('src/a.ts'), null]],
+      ['an entry without a status beside a valid one', [file('src/a.ts'), { filename: 'src/new.ts' }]],
+      ['an unknown status', [file('src/a.ts'), file('src/new.ts', { status: 'moved' })]],
+      ['a rename without its old name', [file('src/a.ts'), file('src/new.ts', { status: 'renamed' })]],
+      ['no list', null],
+      ['a list as long as GitHub cuts it', Array.from({ length: 300 }, (_, i) => file(`src/${i}.ts`))],
+    ])('refuses the whole list: %s', async (_name, rows) => {
+      expect(await read(rows)).toBeNull();
+    });
+
+    it('refuses a failed read and a name that is no commit', async () => {
+      expect(await seamsWithGh('exit 1').changedPaths!(from, to)).toBeNull();
+      expect(await seamsWithGh('echo "[]"').changedPaths!('main', to)).toBeNull();
+    });
+  });
+
   describe('stack dependency proof on the installed service seams', () => {
     const parent = 'a'.repeat(40), child = 'b'.repeat(40), landing = 'c'.repeat(40);
     const release = 'd'.repeat(40), later = 'e'.repeat(40);

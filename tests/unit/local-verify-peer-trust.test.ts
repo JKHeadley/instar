@@ -98,7 +98,7 @@ describe('peer greens, local heads and persistence', () => {
     noteLocallyVerified(s, 'h1');
     expect(s.locallyVerified).toEqual(['h1']);
   });
-  it('round-trips through its file; unreadable or malformed reads as empty', () => {
+  it('round-trips through its file; malformed reads as empty, with the open survivors unknown', () => {
     const d = fs.mkdtempSync(path.join(os.tmpdir(), 'peer-trust-'));
     dirs.push(d);
     const file = path.join(d, 'state', 'local-verify', 'peer-trust.json');
@@ -107,8 +107,10 @@ describe('peer greens, local heads and persistence', () => {
     s.anchor = { head: 'a'.repeat(40), finishedAt: 'x' };
     writePeerTrust(file, s);
     expect(readPeerTrust(file).anchor).toEqual(s.anchor);
-    fs.writeFileSync(file, '{"v":2}');
-    expect(readPeerTrust(file)).toEqual(emptyPeerTrust());
+    for (const damaged of ['{"v":2}', '{ damaged']) {
+      fs.writeFileSync(file, damaged);
+      expect(readPeerTrust(file)).toEqual({ ...emptyPeerTrust(), openSurvivors: null });
+    }
   });
 });
 
