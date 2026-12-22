@@ -878,7 +878,7 @@ describe('protected main equal-tree verification credit', () => {
     } finally { s.svc.shutdown(); }
   });
 
-  it('does not refresh a reusable receipt from a retried main while retry history is unknown after restart', async () => {
+  it('refreshes the direct baseline for a first retry after restart without marking history known', async () => {
     const head = 'f0df4cfc97adf94d69ea0f1fdf28ef16c2b4b246';
     const baselineHead = sha('b');
     const stateDir = await completeCleanLocalMain(baselineHead);
@@ -909,23 +909,25 @@ describe('protected main equal-tree verification credit', () => {
       const budget = s.svc as unknown as { equalTreeMainCredits: number };
       budget.equalTreeMainCredits = 2;
       expect((s.svc as unknown as { equalTreeRetryHistoryKnown: boolean }).equalTreeRetryHistoryKnown).toBe(false);
+      s.advance(10 * 60_000);
       await s.finish(0, ok(record({ kind: 'main', pr: 0, headSha: head, baseSha: head,
         finishedAt: new Date(independentSince + 10 * 60_000).toISOString(), lanes: fixture.records[1].lanes, flakyRetried })));
       await s.svc.settle();
       expect(s.svc.mainHealth()).toMatchObject({ state: 'healthy', lastGreenHead: head,
-        localBaseline: { completedAt: independentSince, due: false, credits: 2 } });
+        localBaseline: { completedAt: independentSince + 10 * 60_000, due: false, credits: 0 } });
       expect((s.svc as unknown as { equalTreeRetryHistoryKnown: boolean }).equalTreeRetryHistoryKnown).toBe(false);
       expect((s.svc as unknown as { equalTreeRepeatRetryFiles: Map<string, number> })
         .equalTreeRepeatRetryFiles.has(file)).toBe(true);
-      expect(fs.readFileSync(s.svc.auditPath, 'utf8')).toContain('"reason":"retry-history-unknown"');
+      expect(fs.readFileSync(s.svc.auditPath, 'utf8')).not.toContain('"reason":"retry-history-unknown"');
       const history = JSON.parse(fs.readFileSync(path.join(s.stateDir, 'state/local-verify/flaky-history.json'), 'utf8'));
       expect(history.greenMain).toMatchObject({ headSha: head, notClean: [file] });
       const trust = JSON.parse(fs.readFileSync(path.join(stateDir, 'state/local-verify/peer-trust.json'), 'utf8'));
       expect(trust.anchor).toMatchObject({ head, finishedAt: new Date(independentSince + 10 * 60_000).toISOString() });
-      expect(trust.anchor.fullEvidence).toBeUndefined();
+      expect(trust.anchor.fullEvidence).toBe(true);
 
       s.svc.shutdown();
       const rebooted = setup({ stateDir });
+      rebooted.advance(10 * 60_000);
       wireLease(rebooted.svc, 8);
       rebooted.setDiskVersion('1.0.0');
       try {
@@ -978,8 +980,8 @@ describe('protected main equal-tree verification credit', () => {
     } finally { s.svc.shutdown(); }
   });
 
-  it.each(['disjoint', 'overlap', 'coverage-changed', 'incomplete', 'lease-changed', 'intervening-completion'] as const)(
-    'bootstraps a process-local main baseline only from independent full retry evidence (%s)',
+  it.each(['first', 'recorded', 'unreadable', 'lease-changed'] as const)(
+    'judges a direct main retry without a second run (%s)',
     async (scenario) => {
       const head = sha('b');
       const s = setup({ watermark: { lastGreenHead: head } });
@@ -987,7 +989,6 @@ describe('protected main equal-tree verification credit', () => {
       pinMainDispatch(s.svc, async () => head);
       s.setDiskVersion('1.0.0');
       const firstFile = 'tests/unit/first.test.ts';
-      const secondFile = 'tests/unit/second.test.ts';
       const result = (file: string, coverage: string, minute: number): VerifyRunResult => ({
         kind: 'record', reasons: [], overlaps: [], keptWorktree: null,
         record: record({
@@ -1003,75 +1004,29 @@ describe('protected main equal-tree verification credit', () => {
         s.svc.noteMainHead(head);
         await s.svc.settle();
         expect(s.spawned).toHaveLength(1);
+        const historyPath = path.join(s.stateDir, 'state/local-verify/flaky-history.json');
+        if (scenario === 'unreadable') fs.writeFileSync(historyPath, '{');
+        if (scenario === 'lease-changed') wireLease(s.svc, 8);
+        if (scenario === 'recorded') {
+          const internal = s.svc as unknown as { rememberEqualTreeRetryFiles(files: string[]): void };
+          internal.rememberEqualTreeRetryFiles([firstFile]);
+        }
         s.advance(60_000);
         await s.finish(0, result(firstFile, 'a'.repeat(64), 1));
         await s.svc.settle();
-        expect(s.svc.mainHealth().localBaseline?.completedAt ?? null).toBeNull();
-        expect(s.spawned).toHaveLength(2);
-        const confirmation = result(scenario === 'overlap' ? firstFile : secondFile,
-          (scenario === 'coverage-changed' ? 'c' : 'a').repeat(64), 2);
-        if (scenario === 'lease-changed') wireLease(s.svc, 8);
-        s.advance(60_000);
-        if (scenario === 'intervening-completion') {
-          const internal = s.svc as unknown as {
-            seams: LocalVerifyServiceSeams;
-            completeMain: (record: LocalVerifyRecord, entry: { headSha: string }) => void;
-          };
-          let signalRead!: () => void;
-          const readStarted = new Promise<void>((resolve) => { signalRead = resolve; });
-          let releaseRead!: (head: string) => void;
-          const pausedRead = new Promise<string>((resolve) => { releaseRead = resolve; });
-          internal.seams.baseHead = () => {
-            signalRead();
-            return pausedRead;
-          };
-          try {
-            await s.finish(1, confirmation);
-            await readStarted;
-            // A same-head green with incomplete fallback evidence breaks consecutiveness.
-            internal.completeMain(record({
-              kind: 'main', pr: 0, headSha: head, baseSha: head, lanes: fixture.records[1].lanes,
-              finishedAt: new Date(independentSince + 2 * 60_000).toISOString(),
-              flakyRetried: [{ file: 'tests/unit/intervening.test.ts', lane: 'unit', firstMessage: 'failed once' }],
-            }), { headSha: head });
-          } finally {
-            releaseRead(head);
-          }
-        } else {
-          await s.finish(1, scenario === 'incomplete' ? null : confirmation);
-        }
-        await s.svc.settle();
         const audit = fs.readFileSync(s.svc.auditPath, 'utf8');
-        expect(audit.includes('"event":"main-retried-baseline-established"')).toBe(scenario === 'disjoint');
-        if (scenario !== 'disjoint') {
+        if (scenario === 'first') {
+          expect(s.svc.mainHealth().localBaseline).toMatchObject({ due: false, credits: 0, completedAt: independentSince + 60_000 });
+          expect(s.spawned).toHaveLength(1);
+          expect(JSON.parse(fs.readFileSync(historyPath, 'utf8')).equalTreeRetryHistory)
+            .toMatchObject({ known: false, cleanMain: null, files: [{ file: firstFile }] });
+          expect(audit).not.toContain('main-retried-baseline-confirmation-queued');
+        } else {
           expect(s.svc.mainHealth().localBaseline?.completedAt ?? null).toBeNull();
-          return;
+          if (scenario === 'unreadable') expect(audit).toContain('retry-history-unreadable');
+          if (scenario === 'recorded') expect(audit).toContain('main-equal-tree-repeat-retry');
         }
-        expect(s.svc.mainHealth().localBaseline).toMatchObject({ due: false, credits: 0 });
-        const state = path.join(s.stateDir, 'state/local-verify');
-        const history = JSON.parse(fs.readFileSync(path.join(state, 'flaky-history.json'), 'utf8'));
-        expect(history.equalTreeRetryHistory).toMatchObject({
-          known: false, cleanMain: null, files: [{ file: firstFile }, { file: secondFile }],
-        });
-        const trust = JSON.parse(fs.readFileSync(path.join(state, 'peer-trust.json'), 'utf8'));
-        expect(trust.anchor?.fullEvidence).toBeUndefined();
-        expect(trust.mainCredit).toBeUndefined();
       } finally { s.svc.shutdown(); }
-
-      if (scenario === 'disjoint') {
-        const next = setup({ stateDir: s.stateDir });
-        wireLease(next.svc, 7);
-        pinMainDispatch(next.svc, async () => head);
-        next.setDiskVersion('1.0.0');
-        next.advance(3 * 60_000);
-        try {
-          await next.svc.boot();
-          next.svc.noteMainHead(head);
-          await next.svc.settle();
-          expect(next.svc.mainHealth().localBaseline?.completedAt ?? null).toBeNull();
-          expect(next.spawned).toHaveLength(1);
-        } finally { next.svc.shutdown(); }
-      }
     },
   );
 
