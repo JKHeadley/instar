@@ -1,6 +1,7 @@
 /**
- * Pure parser for Antigravity's "Models & Usage" settings page text
- * (spec docs/specs/antigravity-ai-pro-lane.md §6.2).
+ * Pure parser for Antigravity's "Usage" settings page text
+ * (spec docs/specs/antigravity-ai-pro-lane.md §6.2). Until December 2026 the same panel
+ * was headed "Models & Usage"; both headings are read.
  *
  * The reader opens the operator's own settings page in his own signed-in
  * browser profile and hands `document.body.innerText` here. Nothing in this
@@ -44,6 +45,12 @@ export type AntigravityUsageParse =
       groups: Record<AntigravityGroupKey, AntigravityGroupReading | null>;
     }
   | { ok: false; reason: 'signed-out' | 'wrong-identity' | 'ambiguous-identity' | 'not-usage-page' | 'incomplete'; seenIdentity?: string };
+
+/**
+ * Where the usage panel starts. "Usage" alone is also a sidebar entry on every settings
+ * screen, so the current heading counts only together with the line under it.
+ */
+const USAGE_HEADING_RE = /Models\s*&\s*Usage|Usage\s+Manage your plan, model quota/i;
 
 const GROUP_HEADINGS: Array<{ key: AntigravityGroupKey; re: RegExp }> = [
   { key: 'gemini', re: /Gemini Models/i },
@@ -132,7 +139,7 @@ export function parseAntigravityUsagePage(
   nowMs: number = Date.now(),
 ): AntigravityUsageParse {
   const text = normalise(rawText);
-  if (!/Models\s*&\s*Usage/i.test(text)) {
+  if (!USAGE_HEADING_RE.test(text)) {
     if (/Sign in|Choose an account|Use another account/i.test(text)) return { ok: false, reason: 'signed-out' };
     return { ok: false, reason: 'not-usage-page' };
   }
@@ -143,7 +150,7 @@ export function parseAntigravityUsagePage(
     return { ok: false, reason: 'wrong-identity', ...(emails[0] ? { seenIdentity: emails[0] } : {}) };
   }
 
-  const usageAt = text.search(/Models\s*&\s*Usage/i);
+  const usageAt = text.search(USAGE_HEADING_RE);
   const body = text.slice(usageAt);
   const planMatch = body.match(/Your plan:\s*(.+?)(?:\s+You can|\s+Upgrade|\s+Gemini Models|$)/i);
 
@@ -172,8 +179,8 @@ export function parseAntigravityUsagePage(
 /** True once the page text is ready to parse: a sign-in page, or the usage panel with its window values (D6). */
 export function antigravityUsagePageReady(rawText: string): boolean {
   const text = normalise(rawText);
-  if (!/Models\s*&\s*Usage/i.test(text)) return /Sign in|Choose an account/i.test(text);
-  const body = text.slice(text.search(/Models\s*&\s*Usage/i));
+  if (!USAGE_HEADING_RE.test(text)) return /Sign in|Choose an account/i.test(text);
+  const body = text.slice(text.search(USAGE_HEADING_RE));
   const positions = GROUP_HEADINGS.map((g) => ({ at: body.search(g.re) })).filter((g) => g.at >= 0).sort((a, b) => a.at - b.at);
   const states = positions.map((g, i) => {
     const seg = body.slice(g.at, i + 1 < positions.length ? positions[i + 1].at : body.length);

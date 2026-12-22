@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-antigravity-usage-page-split",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T23:10:57.655Z",
+  "artifactPath": "upgrades/side-effects/group-antigravity-usage-page-split.md",
+  "artifactSha256": "30a2b1fc2a06d4e48fb1a5978b4b7e053e9fe4f62c02edc2162d471d3b7bdafa",
+  "coveredFiles": [
+    "src/providers/adapters/antigravity-cli/quotaReader.ts",
+    "src/providers/adapters/antigravity-cli/signInHandOff.ts",
+    "src/providers/adapters/antigravity-cli/usagePage.ts",
+    "tests/unit/antigravity-quota-reader.test.ts",
+    "tests/unit/antigravity-usage-page.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One page address and one heading rule in the Antigravity quota reader, plus one line of helper wording; no gate, threshold or provider change",
+  "eli16Path": "upgrades/side-effects/antigravity-usage-page-split.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-antigravity-usage-page-split.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "9c6f85fa18ed839e476ef535b3cfbc34996ac813d1f99a18bd58a92e5aeec566",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-21T23:10:57.963Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no repeat added: the 45-minute reading interval is unchanged"
+  }
+}

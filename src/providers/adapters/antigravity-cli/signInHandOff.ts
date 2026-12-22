@@ -1,7 +1,7 @@
 /**
  * Signed-out usage page → the existing sign-in procedure (antigravity-ai-pro-lane §6.2 (b)).
  *
- * When the quota reader finds an account's "Models & Usage" page signed out, the Google
+ * When the quota reader finds an account's "Usage" page signed out, the Google
  * session in that account's own browser profile has expired. Instar already has ONE
  * procedure for that: the `/subscription-signin` skill (section 3, "Signing in by hand
  * (the agent at the machine)"): open the account's own profile in a NORMAL Chrome, sign in
@@ -62,7 +62,7 @@ export function buildAgySignInPrompt(input: AgySignInHandOffInput, usageUrl: str
     `Follow section 3 ("Signing in by hand"): open that profile in a NORMAL Chrome (never a remote-controlled one), open the page above, sign in to Google as ${input.email} only, with the vaulted password and authenticator code. If Google asks for a phone tap, SMS or "verify it's you", stop and report it once; do not try another way around it.`,
     `Do NOT read, copy or open anything in the account's Antigravity CLI folder (its "toolless" home or any credential file in it). Only the browser profile is in scope.`,
     ``,
-    `When the page shows "Models & Usage" for ${input.email}, close that Chrome and ask for a fresh reading:`,
+    `When the "Usage" page shows "Your plan" for ${input.email}, close that Chrome and ask for a fresh reading:`,
     `curl -s -X POST -H "Authorization: Bearer $INSTAR_AUTH_TOKEN" http://localhost:${serverPort}/subscription-pool/antigravity/quota/read`,
     `Then end the session.`,
   ].join('\n');

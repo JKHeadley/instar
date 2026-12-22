@@ -9,6 +9,20 @@ const PAGE =
   'Five Hour Limit Remaining You have used some of your 5-hour limit, it will fully refresh in 4 hours, 57 minutes. 99% ' +
   'Claude and GPT models Weekly Limit Remaining 100% Five Hour Limit Remaining 100%';
 
+// Captured from the same account's "Usage" screen on 2026-12-21, after the settings page split
+// "Models & Usage" into "Models" and "Usage" (identity redacted to a fixture address).
+const SIDEBAR_2026_12_21 =
+  'Settings PREFERENCES General Appearance Voice Keyboard Shortcuts AGENT Models Usage Permissions SYSTEM Environments Give Feedback ' +
+  'Example Owner owner@example.com ';
+const USAGE_PAGE_2026_12_21 =
+  SIDEBAR_2026_12_21 +
+  'Usage Manage your plan, model quota, and credits. Plan Your plan: Google AI Pro You can upgrade to a Google AI Ultra plan to receive higher rate limits. Upgrade to AI Ultra ' +
+  'Gemini Models Weekly Limit Remaining 100% Five Hour Limit Remaining 100% ' +
+  'Claude and GPT models Weekly Limit Remaining 100% Five Hour Limit Remaining 100% Usage settings loaded';
+const MODELS_PAGE_2026_12_21 =
+  SIDEBAR_2026_12_21 +
+  'Models Configure model selection and orchestrator routing. Orchestrator Settings Orchestrator Model Gemini Neon High Executor Model Gemini Helium High';
+
 const NOW = Date.parse('2026-12-02T04:16:00.000Z');
 
 describe('parseAntigravityUsagePage', () => {
@@ -70,6 +84,32 @@ describe('parseAntigravityUsagePage', () => {
   it('rejects an out-of-range percentage as unknown', () => {
     const r = parseAntigravityUsagePage(PAGE.replace('refresh in 6 days, 23 hours. 99%', 'refresh in 6 days, 23 hours. 140%'), 'owner@example.com', NOW);
     expect(r.ok && r.groups.gemini?.weekly).toBeNull();
+  });
+});
+
+describe('the settings page after "Models & Usage" was split in two (2026-12-21)', () => {
+  it('reads the plan and all four windows from the "Usage" screen', () => {
+    expect(antigravityUsagePageReady(USAGE_PAGE_2026_12_21)).toBe(true);
+    const r = parseAntigravityUsagePage(USAGE_PAGE_2026_12_21, 'owner@example.com', NOW);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.plan).toBe('Google AI Pro');
+    for (const g of ['gemini', 'claude-gpt'] as const) {
+      expect(r.groups[g]).toEqual({
+        weekly: { remainingPct: 100, resetsAt: null, resetsAtPrecisionMs: null },
+        fiveHour: { remainingPct: 100, resetsAt: null, resetsAtPrecisionMs: null },
+      });
+    }
+  });
+
+  it('does not take the "Models" screen for the usage panel: its sidebar also says "Usage"', () => {
+    expect(antigravityUsagePageReady(MODELS_PAGE_2026_12_21)).toBe(false);
+    expect(parseAntigravityUsagePage(MODELS_PAGE_2026_12_21, 'owner@example.com', NOW)).toEqual({ ok: false, reason: 'not-usage-page' });
+  });
+
+  it('still refuses another account on the "Usage" screen', () => {
+    expect(parseAntigravityUsagePage(USAGE_PAGE_2026_12_21, 'someone-else@example.com', NOW))
+      .toEqual({ ok: false, reason: 'wrong-identity', seenIdentity: 'owner@example.com' });
   });
 });
 

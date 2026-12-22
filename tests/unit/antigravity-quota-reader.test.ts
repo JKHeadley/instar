@@ -102,6 +102,7 @@ describe('AntigravityQuotaReader', () => {
     const results = await reader.readAll();
     expect(results.map((r) => r.ok)).toEqual([true, true]);
     expect(reads.map((r) => r.profileId)).toEqual(['profile-agy-1', 'profile-agy-2']);
+    expect(ANTIGRAVITY_USAGE_URL).toContain('settingsScreen=Usage');
     expect(reads[0]).toEqual(expect.objectContaining({ url: ANTIGRAVITY_USAGE_URL, origin: ANTIGRAVITY_USAGE_ORIGIN }));
     expect(writes.map((w) => w.id)).toEqual(['agy-1', 'agy-2']);
     expect(writes[0].snap.source).toBe('antigravity-usage-page');
