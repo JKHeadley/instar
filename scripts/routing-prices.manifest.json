@@ -146,6 +146,36 @@
     },
     {
       "door": "anthropic-list",
+      "modelId": "claude-opus-5-6",
+      "inPerMtok": 4,
+      "outPerMtok": 20,
+      "cachedInPerMtok": 0.2,
+      "effectiveAt": "2026-12-01T00:00:00Z",
+      "recordedAt": "2026-12-21T00:00:00Z",
+      "source": "published-list-equivalent",
+      "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrievedAt": "2026-12-21T22:20:00Z",
+      "corrects": null,
+      "_note": "published list price as carried by the Claude API reference bundled with Claude Code 2.1.354 (cached 2026-12-10); the pricing page itself could not be fetched on 2026-12-21. Applied from 2026-12-01, before the first use here. A price change found later is a new point, never an edit. Cache writes use the 5-minute rate (1.25 times input).",
+      "cacheWritePerMtok": 5
+    },
+    {
+      "door": "anthropic-list",
+      "modelId": "claude-sonnet-5-6",
+      "inPerMtok": 2,
+      "outPerMtok": 10,
+      "cachedInPerMtok": 0.1,
+      "effectiveAt": "2026-12-01T00:00:00Z",
+      "recordedAt": "2026-12-21T00:00:00Z",
+      "source": "published-list-equivalent",
+      "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrievedAt": "2026-12-21T22:20:00Z",
+      "corrects": null,
+      "_note": "published list price as carried by the Claude API reference bundled with Claude Code 2.1.354 (cached 2026-12-10); the pricing page itself could not be fetched on 2026-12-21. Applied from 2026-12-01, before the first use here. A price change found later is a new point, never an edit. Cache writes use the 5-minute rate (1.25 times input).",
+      "cacheWritePerMtok": 2.5
+    },
+    {
+      "door": "anthropic-list",
       "modelId": "claude-opus-5-5",
       "inPerMtok": 4,
       "outPerMtok": 20,
@@ -379,6 +409,11 @@
       "modelId": "claude-fable-5"
     },
     {
+      "prefix": "claude-opus-5-6",
+      "door": "anthropic-list",
+      "modelId": "claude-opus-5-6"
+    },
+    {
       "prefix": "claude-opus-5-5",
       "door": "anthropic-list",
       "modelId": "claude-opus-5-5"
@@ -392,6 +427,11 @@
       "prefix": "claude-opus-4-8",
       "door": "anthropic-list",
       "modelId": "claude-opus-4-8"
+    },
+    {
+      "prefix": "claude-sonnet-5-6",
+      "door": "anthropic-list",
+      "modelId": "claude-sonnet-5-6"
     },
     {
       "prefix": "claude-sonnet-5-5",

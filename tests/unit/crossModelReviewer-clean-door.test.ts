@@ -117,6 +117,12 @@ describe('resolveClaudeReviewerModel — pinned frontier, no silent fallback (§
     expect(res).toEqual({ ok: true, model: 'claude-fable-5' });
   });
 
+  it('accepts an explicit Opus 5.6 pin without changing the Fable default', () => {
+    expect(resolveClaudeReviewerModel({
+      specConverge: { reviewers: { anthropic: { model: 'claude-opus-5-6' } } },
+    })).toEqual({ ok: true, model: 'claude-opus-5-6' });
+  });
+
   it('accepts an explicit Opus 5.5 pin without changing the Fable default', () => {
     const res = resolveClaudeReviewerModel({
       specConverge: { reviewers: { anthropic: { model: 'claude-opus-5-5' } } },

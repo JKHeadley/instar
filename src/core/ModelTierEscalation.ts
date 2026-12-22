@@ -155,7 +155,7 @@ export const DEFAULT_TIER_ESCALATION_CONFIG: TierEscalationConfig = {
     llmIntentCheck: false,
   },
   frameworks: {
-    'claude-code': { default: 'claude-opus-4-8', escalated: 'claude-fable-5' },
+    'claude-code': { default: 'claude-opus-5-6', escalated: 'claude-fable-5' },
     'codex-cli': { default: null, escalated: null },
     'gemini-cli': { default: null, escalated: null },
     'pi-cli': { default: null, escalated: null },
@@ -207,6 +207,11 @@ export const KNOWN_CLAUDE_MODEL_IDS = [
   // move every Fable 5.1 pin to 5.2; without it the pin is refused `invalid-model` even though
   // the door serves the id — the same allowlist lag as the 5.1 entry above.
   'claude-fable-5-2',
+  // Opus 5.6 and Sonnet 5.6 — live-verified against `claude --model <id> -p` on
+  // CLI 2.1.354, 2026-12-21 (`modelUsage` named the same id). CLI 2.1.352 and
+  // 2.1.353 answer too, with an `unrecognized_model` note on stderr.
+  'claude-opus-5-6',
+  'claude-sonnet-5-6',
   // Opus 5.5 — live-verified against `claude --model claude-opus-5-5 -p` on
   // CLI 2.1.281, 2026-09-24. Added so a topic can be pinned to it by exact id
   // (the operator moved every Fable 5.1 pin to Opus 5.5 that day).

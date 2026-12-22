@@ -42,6 +42,8 @@ describe('friendlyModelName', () => {
     expect(helpers.friendlyModelName('claude-fable-5-1')).toBe('Fable 5.1');
     expect(helpers.friendlyModelName('claude-opus-5')).toBe('Opus 5');
     expect(helpers.friendlyModelName('claude-sonnet-4-6')).toBe('Sonnet 4.6');
+    expect(helpers.friendlyModelName('claude-opus-5-6')).toBe('Opus 5.6');
+    expect(helpers.friendlyModelName('claude-sonnet-5-6')).toBe('Sonnet 5.6');
   });
 
   it('drops a date suffix rather than reading it as a version', () => {

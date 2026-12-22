@@ -10,7 +10,7 @@ function harness(config: ReviewerConfig) {
     const family = args.family ?? 'codex-cli';
     const model = family === 'codex-cli'
       ? args.codexModelOverride === 'sol' ? 'gpt-6-sol' : 'gpt-6-astra'
-      : family === 'claude-code' ? 'claude-opus-5-5' : 'gemini-3.1-pro-preview';
+      : family === 'claude-code' ? args.config?.specConverge?.reviewers?.anthropic?.model : 'gemini-3.1-pro-preview';
     return { status: 'ok', framework: family, model, verdict: 'CLEAN', findings: [], flag: '', crossFamily: family !== 'claude-code' } as ReviewerResult;
   };
   return { calls, port: buildFeedbackReviewPort(config, invoke) };
@@ -32,6 +32,13 @@ describe('production feedback review port routing', () => {
     expect(h.calls[0].family).toBe('claude-code');
     expect(h.calls.find((c) => c.family === 'codex-cli')?.codexModelOverride).toBe('sol');
     expect(judgeRoutedFeedbackReview(outcomes, 'opus').pass).toBe(true);
+  });
+
+  it('invokes Claude on an Opus 5.6 pin and passes on its verdict', async () => {
+    const h = harness({ developmentAgent: true, specConverge: { reviewers: { anthropic: { enabled: true, model: 'claude-opus-5-6' } } } });
+    const outcomes = await h.port.run({ prompt: 'review', lead: 'opus' });
+    expect(h.calls[0].family).toBe('claude-code');
+    expect(judgeRoutedFeedbackReview(outcomes, 'opus')).toMatchObject({ pass: true, reason: expect.stringContaining('+claude-opus-5-6') });
   });
 
   it.each([undefined, 'claude-fable-5'])('never invokes Claude without the Opus pin (%s)', async (model) => {

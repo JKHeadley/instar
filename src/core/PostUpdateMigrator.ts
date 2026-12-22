@@ -3050,6 +3050,42 @@ const STATE_SYNC_DEV_GATED_STORES = [
   'topicOperator',
 ] as const;
 
+/** The saved Claude default-model settings migrateConfigOpus56Default may move. */
+const OPUS_DEFAULT_CONFIG_PATHS: readonly (readonly string[])[] = [
+  ['sessions', 'frameworkDefaultModels', CLAUDE_CODE_FRAMEWORK],
+  ['models', 'tierEscalation', 'frameworks', CLAUDE_CODE_FRAMEWORK, 'default'],
+  ['models', 'tierEscalation', 'frameworks', CLAUDE_CODE_FRAMEWORK, 'escalated'],
+  ['specConverge', 'reviewers', 'anthropic', 'model'],
+];
+
+/**
+ * Pure half of migrateOpus56Default: moves each saved default that holds exactly
+ * `claude-opus-5-5` to `claude-opus-5-6`, once. Any other value is an operator
+ * choice and is kept. Returns 'already' when the run-once marker is present, else
+ * the dotted paths it moved. The marker is written even when nothing moved, so a
+ * later run never overrides an operator who goes back to 5.5 on purpose.
+ */
+export function migrateConfigOpus56Default(config: Record<string, unknown>): 'already' | string[] {
+  const migrations = (Array.isArray(config._instar_migrations) ? config._instar_migrations : []) as string[];
+  const marker = 'opus-5-6-default';
+  if (migrations.some((m) => typeof m === 'string' && m.startsWith(marker))) return 'already';
+  const moved: string[] = [];
+  for (const keys of OPUS_DEFAULT_CONFIG_PATHS) {
+    let node: unknown = config;
+    for (const key of keys.slice(0, -1)) {
+      node = node && typeof node === 'object' && !Array.isArray(node) ? (node as Record<string, unknown>)[key] : undefined;
+    }
+    if (!node || typeof node !== 'object' || Array.isArray(node)) continue;
+    const leaf = keys[keys.length - 1];
+    if ((node as Record<string, unknown>)[leaf] !== 'claude-opus-5-5') continue;
+    (node as Record<string, unknown>)[leaf] = 'claude-opus-5-6';
+    moved.push(keys.join('.'));
+  }
+  migrations.push(`${marker}-${new Date().toISOString()}`);
+  config._instar_migrations = migrations;
+  return moved;
+}
+
 /**
  * Pure half of migrateReaperHourlyCadence: moves exactly the old 24 h default
  * `monitoring.agentWorktreeReaper.reapIntervalMs: 86400000` to 1 h, once.
@@ -3576,6 +3612,7 @@ export class PostUpdateMigrator {
     this.migrateDevGateTeethStrip(result);
     this.migrateBootBeaconFleetGraduation(result);
     this.migrateReaperHourlyCadence(result);
+    this.migrateOpus56Default(result);
     this.migrateThreeStandardsReviewChecks(result);
     this.migrateSymbolStateReviewCheck(result);
     this.migrateDispatchWithholdsAnswer(result);
@@ -5681,6 +5718,37 @@ export class PostUpdateMigrator {
     } else {
       result.skipped.push('reaper-hourly-cadence: no old default to move (marker set)');
     }
+  }
+
+  // ── OPUS 5.6 DEFAULT (2026-12-21) ──
+  // applyDefaults is add-missing-only, so an agent that saved Opus 5.5 as its
+  // default would stay on it forever. See migrateConfigOpus56Default.
+  private migrateOpus56Default(result: MigrationResult): void {
+    const configPath = path.join(this.config.stateDir, 'config.json');
+    if (!fs.existsSync(configPath)) {
+      result.skipped.push('opus-5-6-default: config.json not found');
+      return;
+    }
+    let config: Record<string, unknown>;
+    try {
+      config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
+    } catch (err) {
+      result.errors.push(`opus-5-6-default: config.json read failed: ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
+    const moved = migrateConfigOpus56Default(config);
+    if (moved === 'already') {
+      result.skipped.push('opus-5-6-default: already migrated');
+      return;
+    }
+    try {
+      fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
+    } catch (err) {
+      result.errors.push(`opus-5-6-default: config.json write failed: ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
+    if (moved.length > 0) result.upgraded.push(`opus-5-6-default: moved ${moved.join(', ')} from claude-opus-5-5 to claude-opus-5-6`);
+    else result.skipped.push('opus-5-6-default: no Opus 5.5 default to move (marker set)');
   }
 
   // ── HONEST-PROGRESS-MESSAGING D (Config surface + migration parity) ──
@@ -13374,10 +13442,20 @@ setTimeout(() => process.exit(0), 2000);
     // The feedback review model policy must reach existing agents as well as new installs.
     if (content.includes('**Feedback executor (operated feedback factory)**') && !content.includes('**Feedback review model routing**')) {
       const marker = '**Session Clock** —';
-      const section = '**Feedback review model routing** — Critical or complex feedback gets GPT-6 Astra as lead safety reviewer. Ordinary feedback gets Claude Opus 5.5 as lead reviewer and GPT-6 Sol as the other-family safety read. Both families must pass at the current PR head before the executor merges. Fable is stopped on Echo; a missing Opus pin leaves the PR open. Check actual models and verdicts in the executor audit before reporting a review as complete.\n\n';
+      const section = '**Feedback review model routing** — Critical or complex feedback gets GPT-6 Astra as lead safety reviewer. Ordinary feedback gets Claude Opus 5.6 as lead reviewer and GPT-6 Sol as the other-family safety read. Both families must pass at the current PR head before the executor merges. Fable is stopped on Echo; a missing Opus pin leaves the PR open. Check actual models and verdicts in the executor audit before reporting a review as complete.\n\n';
       content = content.includes(marker) ? content.replace(marker, section + marker) : content + '\n' + section;
       patched = true;
       result.upgraded.push('CLAUDE.md: added feedback review model routing');
+    }
+    // 2026-12-21: Opus 5.6 replaced Opus 5.5 as the lead reviewer and is the shipped default tier.
+    for (const [from, to, note] of [
+      ['Ordinary feedback gets Claude Opus 5.5 as lead reviewer', 'Ordinary feedback gets Claude Opus 5.6 as lead reviewer', 'feedback review names Opus 5.6'],
+      ['on the default tier (`claude-opus-4-8`) the rest of the time', 'on the default tier (`claude-opus-5-6` unless my config names another) the rest of the time', 'default tier names Opus 5.6'],
+    ] as const) {
+      if (!content.includes(from)) continue;
+      content = content.replace(from, to);
+      patched = true;
+      result.upgraded.push(`CLAUDE.md: ${note}`);
     }
     // 2026-10-01: a single timeout no longer demotes and same-machine restarts keep the approval.
     // 2026-10-02: one rejected answer no longer demotes either, and the status route names the failed check.
@@ -13527,7 +13605,7 @@ Rule: I do not state that work landed inside another agent's state unless I have
     // section in src/scaffold/templates.ts — parity tests assert it.
     if (!content.includes('Model-Tier Escalation (EXPERIMENTAL')) {
       const modelTierSection = `
-**Model-Tier Escalation (EXPERIMENTAL — escalate the model for heavy work)** — A policy layer that can run my claude-code sessions on the ultra model (\`claude-fable-5\`) for the two heavy-work triggers — spec/project design (\`spec-converge\`) and implementation or long autonomous runs (\`build\`, \`autonomous\`, \`instar-dev\`) — and on the default tier (\`claude-opus-4-8\`) the rest of the time. EXPERIMENTAL and dark by default: \`models.tierEscalation\` in \`.instar/config.json\` ships \`enabled:false\` (and \`dryRun:true\`, which logs intended swaps without performing them). Frameworks with no escalated model configured (codex/gemini/pi) are never touched. Every escalation passes cost guards first (quota headroom, per-account concurrent-escalation cap, hourly budget, TTL + dwell hysteresis) and is audited.
+**Model-Tier Escalation (EXPERIMENTAL — escalate the model for heavy work)** — A policy layer that can run my claude-code sessions on the ultra model (\`claude-fable-5\`) for the two heavy-work triggers — spec/project design (\`spec-converge\`) and implementation or long autonomous runs (\`build\`, \`autonomous\`, \`instar-dev\`) — and on the default tier (\`claude-opus-5-6\` unless my config names another) the rest of the time. EXPERIMENTAL and dark by default: \`models.tierEscalation\` in \`.instar/config.json\` ships \`enabled:false\` (and \`dryRun:true\`, which logs intended swaps without performing them). Frameworks with no escalated model configured (codex/gemini/pi) are never touched. Every escalation passes cost guards first (quota headroom, per-account concurrent-escalation cap, hourly budget, TTL + dwell hysteresis) and is audited.
 - Swap a session's tier (server-side authority — body carries a TIER ONLY, never a model id): \`curl -X POST -H "Authorization: Bearer $AUTH" http://localhost:${port}/sessions/SESSION_NAME/model-swap -H 'Content-Type: application/json' -d '{"tier":"escalated"}'\` (\`"default"\` to de-escalate). Refuses protected/non-idle sessions; honors enabled/dryRun; 202 = swap sent but unconfirmed.
 - Proactive: user asks "what model are you running?" / "why are you on Fable/Opus?" → \`GET /sessions\` reports each session's live \`model\`; name the trigger that escalated it (or say escalation is disabled/dry-run on this agent). User says "stop using the expensive model" → set \`models.tierEscalation.enabled:false\` and restart sessions to apply.
 - **Escalation rides a moved topic (WS5.3 — multi-machine).** When a topic running on the escalated tier is moved between my machines via \`POST /pool/transfer\`, the live escalation no longer silently drops on the resumed session. The source carries the topic's escalation TRIGGER as an ephemeral hint and the DESTINATION re-admits the resumed session through ITS OWN \`EscalationGovernor\` cost guards (quota/budget/dwell/TTL) — a trigger carry, NEVER a free tier grant. If the destination's guards refuse (at its concurrent-escalation cap, no quota headroom) or the topic is pinned \`escalationOverride:'suppress'\`, the session runs default tier — the move degrades safely, never smuggles escalation across or strands a wall. Ships dark behind \`models.tierEscalation.ridesTopic\` (default false) under \`tierEscalation.enabled\`; single-machine installs are a no-op. Proactive: user asks "did my heavy-work session keep its bigger model after the move?" → it re-evaluates under the destination's guards; if it dropped to default, name the guard that refused (cap/quota/suppress).

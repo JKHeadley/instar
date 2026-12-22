@@ -36,6 +36,12 @@ describe('judgeRoutedFeedbackReview', () => {
     expect(judgeRoutedFeedbackReview([{ ...ok('codex-cli', 'CLEAN'), model: 'gpt-6-astra' }, opus, ok('gemini-cli', 'SERIOUS ISSUES')], 'astra').reason).toBe('serious:gemini-cli');
     expect(judgeRoutedFeedbackReview([{ ...ok('codex-cli', 'CLEAN'), model: 'gpt-6-sol' }, opus], 'opus')).toEqual({ pass: true, reason: 'pass:feedback-routing-v1:opus:gpt-6-sol+claude-opus-5-5' });
   });
+  it('accepts Opus 5.6 and records the Opus that actually reviewed', () => {
+    const opus56 = { ...opus, model: 'claude-opus-5-6' };
+    expect(judgeRoutedFeedbackReview([{ ...ok('codex-cli', 'CLEAN'), model: 'gpt-6-sol' }, opus56], 'opus')).toEqual({ pass: true, reason: 'pass:feedback-routing-v1:opus:gpt-6-sol+claude-opus-5-6' });
+    expect(judgeRoutedFeedbackReview([{ ...ok('codex-cli', 'CLEAN'), model: 'gpt-6-sol' }, { ...opus, model: 'claude-opus-5' }], 'opus').reason).toBe('required-opus-model-mismatch');
+    expect(judgeRoutedFeedbackReview([{ ...ok('codex-cli', 'CLEAN'), model: 'gpt-6-sol' }, { ...opus, model: undefined }], 'opus').reason).toBe('required-opus-model-mismatch');
+  });
   it('accepts the GPT-6.2 model of the same size and still refuses the wrong size', () => {
     expect(judgeRoutedFeedbackReview([{ ...ok('codex-cli', 'CLEAN'), model: 'gpt-6.2-astra' }, opus], 'astra')).toEqual({ pass: true, reason: 'pass:feedback-routing-v1:astra:gpt-6.2-astra+claude-opus-5-5' });
     expect(judgeRoutedFeedbackReview([{ ...ok('codex-cli', 'CLEAN'), model: 'gpt-6.2-sol' }, opus], 'opus')).toEqual({ pass: true, reason: 'pass:feedback-routing-v1:opus:gpt-6.2-sol+claude-opus-5-5' });

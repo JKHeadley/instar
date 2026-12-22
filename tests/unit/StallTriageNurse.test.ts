@@ -147,14 +147,14 @@ describe('StallTriageNurse', () => {
       // Stored on the merged config; downstream tooling that greps the
       // model id sees the canonical Anthropic name, not the tier alias.
       expect((nurse as unknown as { config: { model: string } }).config.model)
-        .toBe('claude-sonnet-4-6');
+        .toBe('claude-sonnet-5-6');
     });
     it('claude-code: generic tier "balanced" resolves to sonnet → canonical Anthropic id', () => {
       const nurse = new StallTriageNurse(deps, {
         config: { ...TEST_CONFIG, framework: 'claude-code', model: 'balanced' },
       });
       expect((nurse as unknown as { config: { model: string } }).config.model)
-        .toBe('claude-sonnet-4-6');
+        .toBe('claude-sonnet-5-6');
     });
     it('codex-cli: generic tier "balanced" resolves to Codex model id (no Anthropic mapping)', () => {
       const nurse = new StallTriageNurse(deps, {

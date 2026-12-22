@@ -15,7 +15,7 @@ export interface StallTriageConfig {
 
   /** Enable the triage nurse */
   enabled: boolean;
-  /** Model to use for diagnosis (default: 'claude-sonnet-4-6') */
+  /** Model to use for diagnosis (default: the `sonnet` id in src/core/models.ts) */
   model?: string;
   /** Max tokens for LLM response (default: 1024) */
   maxTokens?: number;

@@ -160,7 +160,7 @@ export function paneIdleWithEmptyInput(tail: string | null): boolean {
  * display form derived from the id (closed-enum ids only ever reach here,
  * so the derivation is over a known, validated vocabulary): family token
  * capitalized + up to two leading version components dot-joined —
- * claude-fable-5 → "Fable 5", claude-opus-4-8 → "Opus 4.8".
+ * claude-fable-5 → "Fable 5", claude-opus-5-6 → "Opus 5.6".
  */
 export function paneConfirmsModel(tail: string | null, modelId: string): boolean {
   if (!tail) return false;

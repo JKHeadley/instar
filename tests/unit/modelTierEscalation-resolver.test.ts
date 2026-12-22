@@ -38,8 +38,8 @@ describe('resolveTierModel — §5.1', () => {
     expect(resolveTierModel('claude-code', 'escalated', cfg)).toBe('claude-fable-5');
   });
 
-  it('resolves claude-code default → claude-opus-4-8', () => {
-    expect(resolveTierModel('claude-code', 'default', cfg)).toBe('claude-opus-4-8');
+  it('resolves claude-code default → claude-opus-5-6', () => {
+    expect(resolveTierModel('claude-code', 'default', cfg)).toBe('claude-opus-5-6');
   });
 
   it('escalated:null resolves to default ⇒ no swap (backwards-compat contract)', () => {
@@ -184,6 +184,8 @@ describe('closed enums + capability declarations', () => {
     expect(KNOWN_CLAUDE_MODEL_IDS).toContain('claude-fable-5-1');
     expect(KNOWN_CLAUDE_MODEL_IDS).toContain('claude-opus-5');
     expect(KNOWN_CLAUDE_MODEL_IDS).toContain('claude-opus-5-5');
+    expect(KNOWN_CLAUDE_MODEL_IDS).toContain('claude-opus-5-6');
+    expect(KNOWN_CLAUDE_MODEL_IDS).toContain('claude-sonnet-5-6');
     expect(KNOWN_CLAUDE_MODEL_IDS).toContain('claude-sonnet-5');
   });
 
