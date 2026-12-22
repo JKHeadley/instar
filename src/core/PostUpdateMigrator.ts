@@ -15877,6 +15877,12 @@ A secret you give me on one machine — a Telegram token, an API key, a GitHub P
       result.upgraded.push('CLAUDE.md: added secret-sync push-opt-in safety line');
     }
 
+    if (content.includes('Cross-Machine Secret Sync') && !content.includes('Fill missing logins once')) {
+      content += '\n- **Fill missing logins once.** On an updated sender, an authenticated POST to /secrets/sync-now with {"missingOnly":true} sends eligible entries to all online registered peers even in receive-only mode. Each updated peer keeps its existing values. Older receivers reject the fill. Older senders can ignore the option and rotate credentials, so update the sender first. Check each result and avoid concurrent vault edits.\n';
+      patched = true;
+      result.upgraded.push('CLAUDE.md: explained manual missing-only sync');
+    }
+
     // Single-entry provision (docs/specs/single-entry-provision.md): deployed agents learn the one-entry,
     // one-machine sender, its machine-local allowlist setting and its evidence limits. Idempotent via the
     // unique `/secrets/provision-entry` marker. Awareness only: no config default is written.

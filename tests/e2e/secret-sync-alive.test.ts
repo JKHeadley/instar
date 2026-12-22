@@ -20,7 +20,7 @@ import { AgentServer } from '../../src/server/AgentServer.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { SessionManager } from '../../src/core/SessionManager.js';
 import { SecretStore } from '../../src/core/SecretStore.js';
-import { SecretProvisioner, secretKeyPaths, type SecretSyncHandle } from '../../src/core/SecretSync.js';
+import { SecretShareHandler, SecretProvisioner, secretKeyPaths, type SecretSyncHandle } from '../../src/core/SecretSync.js';
 import { generateEncryptionKeyPair } from '../../src/core/MachineIdentity.js';
 import type { InstarConfig } from '../../src/core/types.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -48,19 +48,15 @@ describe('E2E: secret-sync routes are ALIVE through the real AgentServer', () =>
       secretsToSync: () => localStore.read(),
       listPeers: () => [{ machineId: 'm_peer', encryptionPublicKey: peerPubB64 }],
       send: async (_machineId, command) => {
-        const { decryptFromSync } = await import('../../src/core/SecretStore.js');
-        const secrets = decryptFromSync(JSON.parse(command.encrypted), peerPriv);
-        for (const k of secretKeyPaths(secrets)) {
-          const value = k.split('.').reduce<unknown>((acc, part) => (acc as Record<string, unknown>)?.[part], secrets);
-          peerStore.set(k, value);
-        }
+        new SecretShareHandler({ ownEncryptionPrivateKey: () => peerPriv, store: peerStore })
+          .handle(command, 'local');
         return { ok: true };
       },
     });
     const handle: SecretSyncHandle = {
       enabled: true,
       pushEnabled: true, // this e2e exercises the full (push-enabled) path
-      provisionAll: () => provisioner.provisionAll(),
+      provisionAll: (fill) => provisioner.provisionAll(fill),
       localKeyPaths: () => secretKeyPaths(localStore.read()),
       syncTargets: () => [{ machineId: 'm_peer', nickname: 'Laptop' }],
     };
@@ -115,5 +111,14 @@ describe('E2E: secret-sync routes are ALIVE through the real AgentServer', () =>
   it('routes sit behind auth (401/403 without a Bearer token) — proves the real middleware stack', async () => {
     const res = await fetch(`${base}/secrets/sync-status`);
     expect([401, 403]).toContain(res.status);
+  });
+
+  it('a manual fill preserves the peer login and ordinary sync still rotates it', async () => {
+    peerStore.set('telegram.token', 'newer');
+    const res = await fetch(base + '/secrets/sync-now', { method: 'POST', headers: auth, body: '{"missingOnly":true}' });
+    expect(res.status).toBe(200);
+    expect(peerStore.get('telegram.token')).toBe('newer');
+    expect((await fetch(base + '/secrets/sync-now', { method: 'POST', headers: auth })).status).toBe(200);
+    expect(peerStore.get('telegram.token')).toBe(SECRET);
   });
 });
