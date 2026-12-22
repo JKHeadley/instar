@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "slug": "group-local-verify-completion-open",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-22T09:58:51.671Z",
+  "artifactPath": "upgrades/side-effects/group-local-verify-completion-open.md",
+  "artifactSha256": "971f3f4cef1ce31435b573f8269bf84b5bf02a9bacf3dd87c560d2f56f8f47ac",
+  "specPath": "docs/specs/local-verify-completion-open.md",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/peer.ts",
+    "src/localVerify/serviceSeams.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts",
+    "tests/unit/localVerify/serviceSeams-listOpenPrs.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "The coordinator changes the timing of the final pull request read while retaining signed result verification.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "386c385dc624efed284efa5b7b454ca8b02da46551a34b7b8436c476c43abd49",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-22T09:58:52.040Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "reason": "One poll owns each assignment until the bounded completion read ends. A stale answer cannot complete a fresh attempt.",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/localVerify/peerVerifier.test.ts",
+      "howCaught": "A delayed response at 38 seconds can complete. A response at the 45 second limit cannot import during the next poll."
+    }
+  }
+}

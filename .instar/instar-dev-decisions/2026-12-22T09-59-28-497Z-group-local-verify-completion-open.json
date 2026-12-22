@@ -1,0 +1,142 @@
+{
+  "ts": "2026-12-22T09:59:28.497Z",
+  "slug": "group-local-verify-completion-open",
+  "headCommit": "17b5859da666909b664546216f4c15e8d1fbc13d",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 111,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/peer.ts",
+      "src/localVerify/serviceSeams.ts"
+    ],
+    "addedLines": 98,
+    "deletedLines": 13
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "386c385dc624efed284efa5b7b454ca8b02da46551a34b7b8436c476c43abd49",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "reason": "One poll owns each assignment until the bounded completion read ends. A stale answer cannot complete a fresh attempt.",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/localVerify/peerVerifier.test.ts",
+      "howCaught": "A delayed response at 38 seconds can complete. A response at the 45 second limit cannot import during the next poll."
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The coordinator changes the timing of the final pull request read while retaining signed result verification.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-22T09-58-51-671Z-group-local-verify-completion-open-fb00feaa.json",
+      "hash": "ea6bd16fd289a24ea0e0bcf6f22ed72f09dc3c49",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-local-verify-completion-open.md",
+      "hash": "1df65ed9577277f2df62fcc8a3727c4dee3fbf12",
+      "stagedHash": "1df65ed9577277f2df62fcc8a3727c4dee3fbf12"
+    },
+    "spec": {
+      "path": "docs/specs/local-verify-completion-open.md",
+      "hash": "c85f044737833e0848695acfabc05a03a975ab57",
+      "stagedHash": "c85f044737833e0848695acfabc05a03a975ab57",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/local-verify-completion-open-convergence.md",
+        "stagedHash": "4dc329a7ce5b36106867b417e262320213ec7262"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 217
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 204
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 78
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 124
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 86
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 182
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 102
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 93
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 82
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 92
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 87
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 738
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 58,
+        "deleted": 6,
+        "baseBlob": "372b6e7ff0e46cb887abe81a28cd2ffde76051c6",
+        "stagedBlob": "6ae8555bcde553dffd96c0d2eb88fa0006d52537"
+      },
+      {
+        "path": "src/localVerify/peer.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "5323e20301e779d9db0e227e0102c0b162a33533",
+        "stagedBlob": "24c8871249c365be73e81fba38cb2583c6ec31cb"
+      },
+      {
+        "path": "src/localVerify/serviceSeams.ts",
+        "added": 38,
+        "deleted": 5,
+        "baseBlob": "88833a5139dc9e90c902eba34b96b1e05abf6078",
+        "stagedBlob": "374549014840657ffc5bcd61298df18448840493"
+      }
+    ]
+  }
+}

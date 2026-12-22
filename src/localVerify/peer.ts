@@ -426,8 +426,8 @@ export const PEER_LIMITS = Object.freeze({
   unknownGraceMs: 2 * 60_000,
   /** Result polls at most this often per attempt. */
   pollMs: 60_000,
-  /** "Is this change still open?" for a finished result: as long as that read itself may take (serviceSeams.ts, 30 s). */
-  completionOpenMs: 30_000,
+  /** "Is this change still open?" for a finished result: as long as that read itself may take (serviceSeams.ts, 45 s). */
+  completionOpenMs: 45_000,
   /** Status reads at most this often per peer. */
   statusMs: 30_000,
   /** Consecutive transport/execution failures that open a peer's breaker, and how long it stays open. */

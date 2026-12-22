@@ -7,6 +7,7 @@
 
 import { SQUASH_AUDIT_INPUTS } from '../../scripts/local-verify-floor.mjs';
 import { execFile, spawn } from 'node:child_process';
+import { PEER_LIMITS } from './peer.js';
 import { readMainCommit } from './mainCommitRead.js';
 import { releaseDelta, releaseVersion } from './releaseDelta.js';
 import fs from 'node:fs';
@@ -58,13 +59,41 @@ export function argsInExpectedGroup(row: string, expectedPgid: number): string |
   return match && Number(match[1]) === expectedPgid ? match[2].trim() || null : null;
 }
 
+const completionDeadlineMs = PEER_LIMITS.completionOpenMs;
+
+// A delayed output callback cannot hold the number after both exit and expiry.
+export async function completionOutput(
+  child: Pick<import('node:child_process').ChildProcess, 'pid' | 'once'>,
+  output: Promise<{ stdout: string }>,
+): Promise<string | null> {
+  const exited = new Promise<void>(resolve => {
+    child.once('exit', () => resolve());
+    child.once('error', () => { if (child.pid === undefined) resolve(); });
+  });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<null>(resolve => {
+    timer = setTimeout(() => resolve(null), completionDeadlineMs);
+    timer.unref?.();
+  });
+  try {
+    const value = output.then(row => row.stdout, () => null);
+    const result = await Promise.race([Promise.all([exited, value]), deadline]);
+    if (result) return result[1];
+    await exited;
+    return null;
+  } finally { clearTimeout(timer); }
+}
+
 export function buildDefaultServiceSeams(opts: DefaultServiceSeamOpts): Omit<LocalVerifyServiceSeams, 'onStarved' | 'onRecord'> {
-  const gh = async (args: string[]): Promise<string | null> => {
+  const gh = async (args: string[], completion = false): Promise<string | null> => {
     const env = opts.resolveGitHubEnv();
     if (!env) return null;
     try {
-      const { stdout } = await execFileAsync('gh', args, { env, timeout: 30_000, maxBuffer: 4 * 1024 * 1024 });
-      return stdout;
+      const command = execFileAsync('gh', args, {
+        env, maxBuffer: 4 * 1024 * 1024,
+        ...(completion ? { timeout: completionDeadlineMs, killSignal: 'SIGKILL' as const } : { timeout: 30_000 }),
+      });
+      return completion ? await completionOutput(command.child, command) : (await command).stdout;
     } catch {
       return null; // @silent-fallback-ok: an unreadable PR refuses the request (pr-unreadable)
     }
@@ -273,8 +302,12 @@ export function buildDefaultServiceSeams(opts: DefaultServiceSeamOpts): Omit<Loc
           && proof.behind_by === 0 && Number.isSafeInteger(proof.ahead_by) && proof.ahead_by > 0;
       } catch { return false; } // @silent-fallback-ok: no proven landing, no dependency clearance
     },
-    async isPrOpen(pr: number): Promise<boolean | null> {
-      const out = await gh(['pr', 'view', String(pr), '--repo', opts.repo, '--json', 'number,state']);
+    completionOpen(pr) {
+      return this.isPrOpen(pr, 'completion');
+    },
+    async isPrOpen(pr: number, purpose?: 'completion'): Promise<boolean | null> {
+      const out = await gh(['pr', 'view', String(pr), '--repo', opts.repo, '--json', 'number,state'],
+        purpose === 'completion');
       if (!out) return null;
       try {
         const row = JSON.parse(out) as { number?: number; state?: string };
