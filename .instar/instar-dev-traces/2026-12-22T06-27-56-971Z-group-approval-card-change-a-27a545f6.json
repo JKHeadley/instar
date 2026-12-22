@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "slug": "group-approval-card-change-a",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-22T06:27:56.971Z",
+  "artifactPath": "upgrades/side-effects/group-approval-card-change-a.md",
+  "artifactSha256": "f596db6ae6cc65e86734e8c941dfc923a88ffab66b11cceacbc0b7968e582e55",
+  "specPath": "docs/specs/approval-card-change-a.md",
+  "coveredFiles": [
+    "dashboard/console/allowed-model.js",
+    "dashboard/console/allowed.js",
+    "src/commands/server.ts",
+    "src/core/trustJourney/AccountPathService.ts",
+    "src/core/trustJourney/TrustJourneyRuntime.ts",
+    "src/server/routes.ts",
+    "tests/integration/pr-description-diff-card-routes.test.ts",
+    "tests/integration/trust-governed-effects-routes.test.ts",
+    "tests/unit/approval-request-delivery.test.ts",
+    "tests/unit/trust-journey-change-a.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "The account path decides where a tool's approval request is carried during app setup; what counts as an approval is unchanged.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "036e57539b32040c4ffc6e34703a7b65ed890332da895236868048e6a40a9c74",
+    "excludedPaths": [],
+    "withheldPathCount": 5,
+    "checkedAt": "2026-12-22T06:27:57.649Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Each request still covers one action and needs the owner's typed approval. It creates no new job, retries or automatic response."
+  }
+}

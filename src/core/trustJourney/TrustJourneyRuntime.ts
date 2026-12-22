@@ -114,6 +114,8 @@ export interface TrustJourneyRuntimeDeps {
   /** Inputs to the one-time legacy import (decision 9); absent skips the import. */
   legacyImport?: { gateEnabled: boolean; gateServices: string[]; readOnlyServices: string[]; logServices: () => string[]; mcpServers: () => string[]; alreadyImported: () => boolean; markImported: () => boolean };
   notifyOwner?: (text: string) => Promise<void>;
+  /** Decision 5 amendment, Change A: the Threadline trust profile's display name and fingerprint, for the plain card sentence. */
+  peerProfile?: SummaryLookups['peerProfile'];
   log?: (event: string, detail: Record<string, unknown>) => void;
   /**
    * Rounds 9 and 10: delivers one re-invocation message to the asking session (by its session name, a delivery hint only;
@@ -231,12 +233,67 @@ export const BOUND_RECOVERY_TICK_MS = 60_000;
 
 const q = (v: string) => `"${v.replace(/[\u0000-\u001f\u007f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, ' ').slice(0, 120)}"`;
 
+/** What the summary may look up to name a target in plain words. A label only: it never changes what is approved. */
+export interface SummaryLookups {
+  /**
+   * Decision 5 amendment, Change A: a Threadline peer's display name and fingerprint from the trust profile, looked up by
+   * the name or fingerprint the tool call names. Null when no profile exists.
+   */
+  peerProfile?: (agentNameOrFingerprint: string) => { displayName?: string | null; fingerprint?: string | null } | null;
+}
+
+/** A peer- or tool-supplied word shown on a card: no control or reordering characters, bounded. */
+const plainWord = (v: string, max = 80) => v.replace(/[\u0000-\u001f\u007f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+const looksLikeFingerprint = (v: string) => /^[0-9a-f]{16,}$/i.test(v);
+const shortFingerprint = (fp: string) => `the agent with fingerprint ${fp.slice(0, 8).toLowerCase()}`;
+/** The same repository shape the effect table accepts for a GitHub entry (effect-kinds.ts). */
+const repositoryOf = (v: unknown): string | null => (typeof v === 'string' && v === v.trim() && /^[a-z0-9-]+\/[a-z0-9_.-]+$/i.test(v) && !v.endsWith('/.') && !v.endsWith('/..') ? v : null);
+
+/**
+ * Decision 5 amendment, Change A (plain wording): one plain sentence naming the action's effect and its target. The raw
+ * input is never shown here; it stays on the request record (`change.input`), and the proposal hash covers it, so an
+ * approval still binds the exact action. Similar actions to different targets read differently because the target is named.
+ */
+export function oneActionSentence(change: { toolName: string; effectKind: string; input: string }, lookups: SummaryLookups = {}): string {
+  let input: Record<string, unknown> = {};
+  try {
+    const parsed: unknown = JSON.parse(change.input);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) input = parsed as Record<string, unknown>;
+  } catch { /* @silent-fallback-ok: an unreadable input gets the fallback sentence; the record keeps the exact input */ }
+  const parts = change.toolName.split('__');
+  const service = parts.length >= 3 && parts[0] === 'mcp' ? parts[1] : '';
+  const action = parts.length >= 3 && parts[0] === 'mcp' ? parts.slice(2).join('_') : change.toolName;
+  // threadline.modify: threadline_send names its peer by name or fingerprint.
+  if (service === 'threadline' && action === 'threadline_send' && typeof input.agentId === 'string' && plainWord(input.agentId)) {
+    const ref = input.agentId.trim();
+    let profile: { displayName?: string | null; fingerprint?: string | null } | null = null;
+    try { profile = lookups.peerProfile?.(ref) ?? null; } catch { profile = null; } // @silent-fallback-ok: a failed lookup names the peer by what the call gave
+    const name = profile?.displayName ? plainWord(profile.displayName) : '';
+    const fp = profile?.fingerprint ? plainWord(profile.fingerprint, 128) : looksLikeFingerprint(ref) ? ref : '';
+    if (name && !looksLikeFingerprint(name)) return `Send a message to ${name}.`;
+    if (fp) return `Send a message to ${shortFingerprint(fp)}.`;
+    return `Send a message to an agent named ${q(plainWord(ref))}.`;
+  }
+  // GitHub pull-request effects (codex_apps.write / codex_apps.modify): the verb and the repository.
+  const pr = /(?:^|_)(create|open|update|edit|merge|close)_(?:pull_request|pr)$/.exec(action);
+  const repo = repositoryOf(input.repository_full_name);
+  if (pr && /github/.test(action) && repo) {
+    const verb = ({ create: 'Open', open: 'Open', update: 'Update', edit: 'Update', merge: 'Merge', close: 'Close' } as const)[pr[1] as 'create'];
+    const n = [input.pr_number, input.pull_number, input.number].find((x) => typeof x === 'number' && Number.isSafeInteger(x) && x > 0) as number | undefined;
+    return n !== undefined && verb !== 'Open' ? `${verb} pull request #${n} on ${repo}.` : `${verb} a pull request on ${repo}.`;
+  }
+  const dot = change.effectKind.lastIndexOf('.');
+  const svc = plainWord(dot > 0 ? change.effectKind.slice(0, dot) : (service || change.toolName), 60);
+  const op = plainWord(dot > 0 ? change.effectKind.slice(dot + 1) : change.effectKind, 30);
+  return `Use ${svc}: ${op} (details in the record).`;
+}
+
 /**
  * The card's lines, written by the server: every widening the change causes (computed from the real
  * settings, not from the request), then the exact change. Nothing is truncated: a change too large to
  * show whole is refused before a card is sent.
  */
-export function summarizeChange(change: TrustChange, raises: string[] = []): string[] {
+export function summarizeChange(change: TrustChange, raises: string[] = [], chat?: SummaryLookups): string[] {
   const widen = raises.map((r) => `This would widen: ${r}`);
   switch (change.kind) {
     case 'trust-grant': {
@@ -263,7 +320,8 @@ export function summarizeChange(change: TrustChange, raises: string[] = []): str
     // The card's own words (row 2): the server wrote them, and their hash is in the change.
     case 'board-policy-bound': return change.cardText.split('\n').filter((l) => l.trim().length > 0);
     case 'config-patch': return [...widen, `Change: replace these settings exactly (whole sections are replaced): ${JSON.stringify(change.patch)}`];
-    case 'one-action': return [`Do this once: ${q(change.toolName)} (${change.effectKind}) with exactly: ${change.input}`, 'It approves this one action only; the next one asks again.'];
+    // Decision 5 amendment, Change A: one plain sentence; the exact input stays on the request record and in its hash.
+    case 'one-action': return chat ? [oneActionSentence(change, chat)] : [`Do this once: ${q(change.toolName)} (${change.effectKind}) with exactly: ${change.input}`, 'It approves this one action only; the next one asks again.'];
     // Description route: rebuilt from the stored entries and escaped title, exactly as first shown. A replacement card carries the fixed notice.
     case 'pr-description-diff': return [headerForEscapedTitle(change.prNumber, change.title, change.repository),
       // Section 3: a split part names its place and the approval of the part before it.
@@ -523,7 +581,7 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
     ownerPlatformId: (a) => (a === 'telegram' ? (d.telegram?.getOwnerUserId() !== undefined ? String(d.telegram.getOwnerUserId()) : null) : d.slackOwnerUserId()),
     installationId: d.installationId,
     raisesOf,
-    summarize: (c) => summarizeChange(c, raisesOf(c)),
+    summarize: (c, surface) => summarizeChange(c, raisesOf(c), surface === 'chat' ? { peerProfile: d.peerProfile } : undefined),
     apply,
     cardTtlDays: () => {
       const v = (d.runtimeConfig.trustJourney as { cardTtlDays?: unknown } | undefined)?.cardTtlDays;

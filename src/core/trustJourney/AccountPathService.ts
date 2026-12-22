@@ -107,7 +107,7 @@ export interface AccountPathDeps {
   /** What this change would widen right now; empty means it is not a raise. */
   raisesOf: (change: TrustChange) => string[];
   /** Plain sentences the card shows, written by the server from the change. */
-  summarize: (change: TrustChange) => string[];
+  summarize: (change: TrustChange, surface?: 'chat') => string[];
   /** Applies the change through its owner with the proof. Throws or returns ok:false on failure. */
   apply: (change: TrustChange, proof: OperatorProof) => Promise<{ ok: boolean; detail?: string }>;
   cardTtlDays: () => number;
@@ -317,8 +317,12 @@ export class AccountPathService {
     if (change.kind === 'board-policy-bound' && (delivery.state !== 'accepted' || !this.d.boundPolicy)) {
       return { status: 'no-approver', message: `No card was sent: no device has turned on approvals yet. ${delivery.message}` };
     }
-    const app = delivery.state === 'accepted' || delivery.state === 'setup';
     const adapter = this.ownerAdapter();
+    // Decision 5 amendment, Change A: while app approvals are still being set up, a tool's request goes to the owner's
+    // configured private chat as today's typed-reply card (the same carrier as state "none"). Decided here, once, so
+    // the repeat-ask branch below keeps the same carrier (correction 3). An owner-raised request (forAdmission false)
+    // keeps the device carrier through setup, so turning approvals on still shows it.
+    const app = delivery.state === 'accepted' || (delivery.state === 'setup' && !(forAdmission && adapter));
     const proposalHash = proposalHashOf(proofSubject(change));
     const dup = this.d.store.openRequests().find((r) => r.proposalHash === proposalHash && r.principal === principal && new Date(r.expiresAt) > this.now());
     if (dup) {
@@ -338,12 +342,13 @@ export class AccountPathService {
       return { status: dup.cardMessageId ? 'sent' : 'awaiting-acceptance', via: 'chat', requestId: dup.requestId, code: dup.code, expiresAt: dup.expiresAt, deduped: true,
         ...(!dup.cardMessageId ? { message: 'Chat delivery is unconfirmed. In your private approval chat, repeat the acceptance statement to resend pending cards. Nothing has been approved.' } : {}) };
     }
-    // Bug B (Chief 546e7628): a tool call's NEW request while app approvals are still being set up is not stored.
-    // No device can show it and the gate refuses the call anyway, so it must never take one of the shared places
-    // and block every other session's asks. Decided on this same delivery read, inside the serialized proposal,
-    // before any request write (Identity hold b276a66c). An owner-raised proposal (forAdmission false) still waits
-    // through setup, so turning approvals on shows it; an existing duplicate is answered above as before.
-    if (forAdmission && delivery.state === 'setup') {
+    // Bug B (Chief 546e7628): a tool call's NEW request while app approvals are still being set up, with no owner chat
+    // adapter configured, is not stored. Nothing can show it and the gate refuses the call anyway, so it must never take
+    // one of the shared places and block every other session's asks. Decided on this same delivery read, inside the
+    // serialized proposal, before any request write (Identity hold b276a66c). With an owner chat adapter, Change A sends
+    // it to that chat instead (`app` is false above). An owner-raised proposal (forAdmission false) still waits through
+    // setup, so turning approvals on shows it; an existing duplicate is answered above as before.
+    if (forAdmission && delivery.state === 'setup' && !adapter) {
       return { status: 'no-approver', message: `No approval request was saved: no device can show approvals yet. ${delivery.message} Then try this again.` };
     }
     if (!app && !adapter) return { status: 'no-approver', message: `Nothing can approve this yet. ${delivery.message} ${SET_UP_APPROVALS_TEXT}` };
@@ -431,9 +436,12 @@ export class AccountPathService {
     }
     try {
       const port = this.d.adapters[req.adapter]!;
-      const live = this.verified(req);
+      const live = this.verified(req, 'chat');
       if (!live.ok) return { status: 'undelivered', message: 'This request does not match the change it would make, so no card was sent and nothing was approved.' };
-      const text = renderRequestCard({ summary: { lines: live.summary }, code: req.code, expiresAt: req.expiresAt });
+      const text = renderRequestCard({
+        summary: { lines: live.summary }, code: req.code, expiresAt: req.expiresAt,
+        ...(req.change?.kind === 'one-action' ? { record: 'Names may be shortened. Match this code to the exact request on the dashboard.' } : {}),
+      });
       let sent: { chatId: string; messageId: string } | null;
       try { sent = await port.sendDirect(req.approverPlatformId, text); } catch { sent = null; } // @silent-fallback-ok: ambiguous send is reported unconfirmed, not retried
       if (!sent) return { status: 'undelivered', requestId: req.requestId, message: 'The request card could not be delivered to the owner’s private chat. The pending request remains visible; nothing was approved.' };
@@ -545,7 +553,7 @@ export class AccountPathService {
     }
 
     // SEC-141: approve only a request whose change still matches its hash; the reply names the change itself.
-    const live = this.verified(req);
+    const live = this.verified(req, 'chat');
     if (!live.ok) {
       await this.d.adapters[adapter]?.replyTo(r.chatId, r.messageId, 'This request does not match the change it would make, so nothing was approved. The agent can send a fresh one.');
       return 'refused';
@@ -887,19 +895,19 @@ export class AccountPathService {
    * change, is treated as altered and is neither listed as approvable nor approved.
    */
   /** SEC-141: the text for a request rebuilt from its change, or null when the request is altered. */
-  derivedSummary(req: { change?: TrustChange; proposalHash: string; requestId: string }): string[] | null {
-    const v = this.verified(req);
+  derivedSummary(req: { change?: TrustChange; proposalHash: string; requestId: string }, surface?: 'chat'): string[] | null {
+    const v = this.verified(req, surface);
     return v.ok ? v.summary : null;
   }
 
-  private verified<R extends { change?: TrustChange; proposalHash: string; requestId: string }>(req: R): { ok: true; summary: string[] } | { ok: false } {
+  private verified<R extends { change?: TrustChange; proposalHash: string; requestId: string }>(req: R, surface?: 'chat'): { ok: true; summary: string[] } | { ok: false } {
     if (!req.change) return { ok: false };
     try {
       if (proposalHashOf(proofSubject(req.change)) !== req.proposalHash) {
         this.d.log?.('trust-request-altered', { requestId: req.requestId });
         return { ok: false };
       }
-      return { ok: true, summary: this.d.summarize(req.change) };
+      return { ok: true, summary: this.d.summarize(req.change, surface) };
     } catch {
       // @silent-fallback-ok — an unreadable change is refused (ok:false), and logged
       this.d.log?.('trust-request-altered', { requestId: req.requestId, reason: 'summarize-failed' });
