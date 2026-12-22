@@ -1,0 +1,83 @@
+{
+  "ts": "2026-12-22T04:58:04.049Z",
+  "slug": "group-main-first-retry",
+  "headCommit": "903da931771179f24dad4406a1b8c304aa25ba77",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 16,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts"
+    ],
+    "addedLines": 7,
+    "deletedLines": 9
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f25c8fffa0f1528a2259ed9143fc8129164f2dea1dc4a8159420a574bd53f9ac",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new action or retry. Recorded repeats and unreadable retry history still block the baseline."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One reversible correction to local baseline eligibility uses existing history and adds no setting or storage.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-22T04-57-38-128Z-group-main-first-retry-47bc6957.json",
+      "hash": "90254ae8ce1a554b7f32fed463df36f5283417fd",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-main-first-retry.md",
+      "hash": "b9a03ba113b452777872b1974ee21a5cb3432509",
+      "stagedHash": "b9a03ba113b452777872b1974ee21a5cb3432509"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 175
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 132
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 153
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 7,
+        "deleted": 9,
+        "baseBlob": "e2acf44c90511d0fe6a4331ad7ced7dcb705c4db",
+        "stagedBlob": "ac26f3ab0d9e0967282462022aea0f83aa09bb78"
+      }
+    ]
+  }
+}

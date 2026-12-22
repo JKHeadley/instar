@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-main-first-retry",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-22T04:57:38.128Z",
+  "artifactPath": "upgrades/side-effects/group-main-first-retry.md",
+  "artifactSha256": "3e3f2df483776a46741f96c24c82e378a3a112f9b3d0b6a7ead8e93d09d2c8e9",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One reversible correction to local baseline eligibility uses existing history and adds no setting or storage.",
+  "eli16Path": "upgrades/side-effects/main-first-retry.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-main-first-retry.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f25c8fffa0f1528a2259ed9143fc8129164f2dea1dc4a8159420a574bd53f9ac",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-22T04:57:38.304Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new action or retry. Recorded repeats and unreadable retry history still block the baseline."
+  }
+}

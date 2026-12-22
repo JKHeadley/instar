@@ -13589,7 +13589,7 @@ export class LocalVerifyService {
     const protectedGreen = record.outcome === 'success' && previous && previous !== head ? previous : null;
     const retryEvidence = run?.retriedMainEvidence;
     const started = this.localMainRunLease;
-    const retryHistory = source === 'local' && retryEvidence && !this.equalTreeRetryHistoryKnown
+    const retryHistory = source === 'local' && record.flakyRetried?.length
       ? this.readFlakyHistory() : null;
     const now = this.now();
     // Unrestorable history cannot grant credit. Retain its unexpired negative evidence so a
@@ -13620,15 +13620,13 @@ export class LocalVerifyService {
     const repeatedMainRetry = mainRetryState.repeats.length > 0;
     const cleanLocalMainCandidate = record.outcome === 'success' && source === 'local'
       && mainRetryState.files.length === 0;
-    // One retry rule for both ways this green can become the baseline (directly below, or through a
-    // child that landed during the run): no retry, or a first retry while retry history is known.
-    // Fixed here, before any state below changes; a clean run that makes history known has no retry.
+    // Missing history is unknown. A damaged file could hide a recorded repeat.
     const mainRetryDeclineReason = repeatedMainRetry ? 'parent-repeat-retry'
-      : mainRetryState.files.length > 0 && !this.equalTreeRetryHistoryKnown ? 'parent-retry-history-unknown' : null;
+      : retryHistory?.unreadable ? 'parent-retry-history-unreadable' : null;
     if (mainRetryState.files.length > 0) this.rememberEqualTreeRetryFiles(mainRetryState.files);
-    if (mainRetryState.files.length > 0 && !this.equalTreeRetryHistoryKnown) {
-      this.audit({ event: 'main-baseline-declined', headSha: head, reason: 'retry-history-unknown',
-        retriedFiles: mainRetryState.files, expected: 'clean, complete, current local main in this process' });
+    if (retryHistory?.unreadable) {
+      this.audit({ event: 'main-baseline-declined', headSha: head, reason: 'retry-history-unreadable',
+        retriedFiles: mainRetryState.files });
     }
     if (repeatedMainRetry) {
       this.invalidateMainBaselineForRepeatRetry();
@@ -13925,7 +13923,7 @@ export class LocalVerifyService {
       }
       if (source === 'local' && !this.cfg.peerOnly) {
         const historySaved = this.persistEqualTreeRetryHistory(true, attemptToken);
-        if (historySaved && retriedMain && action !== 'stale' && action !== 'rerun') {
+        if (historySaved && retriedMain && this.localMainBaselineAt === null && action !== 'stale' && action !== 'rerun') {
           await this.considerRetriedMainBaseline(retriedMain, previousRetriedMain, completionRevision);
         }
       }
