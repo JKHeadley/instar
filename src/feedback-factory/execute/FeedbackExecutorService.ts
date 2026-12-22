@@ -1506,7 +1506,7 @@ export class FeedbackExecutorService {
       '',
       PR_BODY_FOOTER,
     ].join('\n');
-    const message = `${title}\n\nFeedback initiative ${row.initiativeId}, cluster ${row.clusterId}, attempt ${row.attempt}.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n`;
+    const message = `${title}\n\nFeedback initiative ${row.initiativeId}, cluster ${row.clusterId}, attempt ${row.attempt}.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n`;
     return { title, body, message };
   }
 

@@ -47,6 +47,22 @@
           "verifiedAt": "carried-over-from-allowlist"
         },
         {
+          "id": "claude-opus-5-6",
+          "role": "capable-anthropic",
+          "frontier": true,
+          "pricing": null,
+          "verifiedAt": "2026-12-21",
+          "note": "Answered live on CLI 2.1.354 (modelUsage named the same id). Promoted by recorded operator ratification, not benchmark: the owner asked on 2026-12-21 that instar support and use Opus 5.6 and Sonnet 5.6."
+        },
+        {
+          "id": "claude-sonnet-5-6",
+          "role": "balanced-anthropic",
+          "frontier": true,
+          "pricing": null,
+          "verifiedAt": "2026-12-21",
+          "note": "Answered live on CLI 2.1.354 (modelUsage named the same id). Promoted by recorded operator ratification, not benchmark: the owner asked on 2026-12-21 that instar support and use Opus 5.6 and Sonnet 5.6."
+        },
+        {
           "id": "claude-opus-5-5",
           "role": "recognized-not-promoted",
           "frontier": false,
@@ -131,6 +147,22 @@
           "frontier": true,
           "pricing": null,
           "verifiedAt": "carried-over-from-allowlist"
+        },
+        {
+          "id": "claude-opus-5-6",
+          "role": "capable-anthropic",
+          "frontier": true,
+          "pricing": null,
+          "verifiedAt": "2026-12-21",
+          "note": "Answered live on CLI 2.1.354 (modelUsage named the same id). Promoted by recorded operator ratification, not benchmark: the owner asked on 2026-12-21 that instar support and use Opus 5.6 and Sonnet 5.6."
+        },
+        {
+          "id": "claude-sonnet-5-6",
+          "role": "balanced-anthropic",
+          "frontier": true,
+          "pricing": null,
+          "verifiedAt": "2026-12-21",
+          "note": "Answered live on CLI 2.1.354 (modelUsage named the same id). Promoted by recorded operator ratification, not benchmark: the owner asked on 2026-12-21 that instar support and use Opus 5.6 and Sonnet 5.6."
         },
         {
           "id": "claude-opus-5-5",

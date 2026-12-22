@@ -212,7 +212,7 @@ export class StallTriageNurse extends EventEmitter {
     // model ids through verbatim so explicit configurations work too.
     // For claude-code we still run through resolveModelId so legacy
     // tier names get expanded to canonical ANTHROPIC_MODELS ids (e.g.
-    // 'sonnet' → 'claude-sonnet-4-6'), preserving the previous on-disk
+    // 'sonnet' → 'claude-sonnet-5-6'), preserving the previous on-disk
     // model-id format that downstream tooling may grep.
     const tierResolved = resolveModelForFramework(mergedFramework, rawModel) ?? rawModel;
     const finalModel = mergedFramework === 'claude-code'

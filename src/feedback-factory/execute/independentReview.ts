@@ -212,6 +212,12 @@ export const FEEDBACK_REVIEW_CODEX_MODELS: Readonly<Record<FeedbackReviewLead, r
   opus: ['gpt-6.2-sol', 'gpt-6-sol'],
 };
 
+/**
+ * The Opus ids a feedback review may run on. Opus 5.6 is the pin since 2026-12-21;
+ * 5.5 stays accepted for a machine whose pin has not moved yet.
+ */
+export const FEEDBACK_REVIEW_OPUS_MODELS: readonly string[] = ['claude-opus-5-6', 'claude-opus-5-5'];
+
 /** Feedback's selected models are required; Gemini cannot replace a failed Astra/Sol call. */
 export function judgeRoutedFeedbackReview(outcomes: ReviewerOutcome[], lead: FeedbackReviewLead): { pass: boolean; reason: string } {
   const base = judgeIndependentReview(outcomes);
@@ -221,8 +227,8 @@ export function judgeRoutedFeedbackReview(outcomes: ReviewerOutcome[], lead: Fee
   if (!codex) return { pass: false, reason: 'required-codex-unavailable' };
   if (!codex.model || !expectedCodex.includes(codex.model)) return { pass: false, reason: 'required-codex-model-mismatch' };
   const claude = outcomes.find((o) => o.family === CLAUDE_REVIEWER && o.status === 'ok' && (o.verdict === 'CLEAN' || o.verdict === 'MINOR ISSUES'));
-  if (!claude || claude.model !== 'claude-opus-5-5') return { pass: false, reason: 'required-opus-model-mismatch' };
-  return { pass: true, reason: `${FEEDBACK_REVIEW_PASS_PREFIX}${lead}:${codex.model}+claude-opus-5-5` };
+  if (!claude?.model || !FEEDBACK_REVIEW_OPUS_MODELS.includes(claude.model)) return { pass: false, reason: 'required-opus-model-mismatch' };
+  return { pass: true, reason: `${FEEDBACK_REVIEW_PASS_PREFIX}${lead}:${codex.model}+${claude.model}` };
 }
 
 /** True when a refusal is about the CHANGE (recorded against the head, listed once) rather than about a reviewer being away (retried). */

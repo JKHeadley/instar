@@ -26,7 +26,7 @@ import { FeedbackExecuteStore } from './FeedbackExecuteStore.js';
 import { FeedbackExecutorService, type ConfinedSessionPort, type ExecutorAdmission, type FeedbackExecutorServiceOptions, type IndependentReviewPort } from './FeedbackExecutorService.js';
 import { runCrossModelReview, resolveReviewerTimeoutMs, CONTEXT_BUDGET_BYTES, type ReviewerConfig } from '../../core/crossModelReviewer.js';
 import { resolveGoverningConstitution, type GoverningConstitution } from '../../core/standardsRegistryPath.js';
-import { CLAUDE_REVIEWER, CROSS_FAMILY_REVIEWERS, toReviewerOutcome } from './independentReview.js';
+import { CLAUDE_REVIEWER, CROSS_FAMILY_REVIEWERS, FEEDBACK_REVIEW_OPUS_MODELS, toReviewerOutcome } from './independentReview.js';
 import { resolveExecuteConfig } from './executePolicy.js';
 import { SandboxRuntimeRunner } from './ConfinedRunner.js';
 import { DepsCache } from './depsCache.js';
@@ -167,7 +167,7 @@ export function buildFeedbackReviewPort(config: ReviewerConfig, invoke: typeof r
       const out = [];
       const families = lead === 'opus' ? [CLAUDE_REVIEWER, ...CROSS_FAMILY_REVIEWERS] : [...CROSS_FAMILY_REVIEWERS, CLAUDE_REVIEWER];
       for (const family of families) {
-        if (family === CLAUDE_REVIEWER && config.specConverge?.reviewers?.anthropic?.model !== 'claude-opus-5-5') {
+        if (family === CLAUDE_REVIEWER && !FEEDBACK_REVIEW_OPUS_MODELS.includes(config.specConverge?.reviewers?.anthropic?.model ?? '')) {
           out.push({ family, model: null, status: 'unavailable' as const, verdict: null, crossFamily: false, reason: 'opus-pin-required', body: null });
           continue;
         }

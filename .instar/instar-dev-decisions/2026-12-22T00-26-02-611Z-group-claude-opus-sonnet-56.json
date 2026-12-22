@@ -1,0 +1,209 @@
+{
+  "ts": "2026-12-22T00:26:02.611Z",
+  "slug": "group-claude-opus-sonnet-56",
+  "headCommit": "34ed650e784ad1d8ec54d71ec76340dc8dd84bde",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new config key added"
+  ],
+  "belowFloor": true,
+  "files": 14,
+  "loc": 204,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/model-registry-freshness.manifest.json",
+      "scripts/routing-prices.manifest.json",
+      "src/core/ModelSwapService.ts",
+      "src/core/ModelTierEscalation.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/crossModelReviewer.ts",
+      "src/core/models.ts",
+      "src/feedback-factory/execute/FeedbackExecutorService.ts",
+      "src/feedback-factory/execute/buildFeedbackExecutor.ts",
+      "src/feedback-factory/execute/independentReview.ts",
+      "src/monitoring/StallTriageNurse.ts",
+      "src/monitoring/StallTriageNurse.types.ts",
+      "src/providers/adapters/anthropic-headless/models.ts",
+      "src/scaffold/templates.ts"
+    ],
+    "addedLines": 184,
+    "deletedLines": 20
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4d635873cd6a6adf4d4bb27393d1d0d84dcbeafe132df0a0a19e23895e38b028",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The change adds no action that Instar triggers itself: no restart, swap, spawn, retry or kill. The update step edits four settings once, on an exact match."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The owner ordered it. Two ids join fixed lists, shipped defaults move to them, and a run-once update step moves a saved default only when it is exactly claude-opus-5-5. The risk check suggests Tier 2 because the step lives in PostUpdateMigrator.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-22T00-25-32-836Z-group-claude-opus-sonnet-56-663475bc.json",
+      "hash": "b677d054cdb1f1003965bd8cc691e00485056a3a",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-claude-opus-sonnet-56.md",
+      "hash": "53b00815aafdd6fd6177b93fe27add410d7bcb42",
+      "stagedHash": "53b00815aafdd6fd6177b93fe27add410d7bcb42"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 23
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 137
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 74
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 27
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 118
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 109
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 141
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 125
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 360
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/model-registry-freshness.manifest.json",
+        "added": 32,
+        "deleted": 0,
+        "baseBlob": "89c989aafabacffd0280dc185f31c77a15887be4",
+        "stagedBlob": "6dc579c5d58320e4927e085a707d345dc6c0454b"
+      },
+      {
+        "path": "scripts/routing-prices.manifest.json",
+        "added": 40,
+        "deleted": 0,
+        "baseBlob": "32755c0076e3377ffe586935a9a736e0cb2d1cd6",
+        "stagedBlob": "2c54f953d07947e08eee1b2cc4f773e69f663606"
+      },
+      {
+        "path": "src/core/ModelSwapService.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "3271d0f64f024773e1dba65da7761afafbcb9186",
+        "stagedBlob": "83fc4decf3b9dc732f31b7b6097111836dfb5bce"
+      },
+      {
+        "path": "src/core/ModelTierEscalation.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "cfcb93394a382d6802e6d97cb540298ef876319e",
+        "stagedBlob": "3f8fd98b8dac38ed6e8fdcb9599f5570542c39af"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 80,
+        "deleted": 2,
+        "baseBlob": "55396d79dabf8e1625826fc15893af20d02db57c",
+        "stagedBlob": "87cfc3ec022c001e4e9ce5f292e1e83bb8c1a11f"
+      },
+      {
+        "path": "src/core/crossModelReviewer.ts",
+        "added": 6,
+        "deleted": 3,
+        "baseBlob": "1dd6a1d81e76bdf33f3139faa44b3911b35fb74c",
+        "stagedBlob": "262e0528e3ad6fd61d68fffdfa2594eb9dbc0a23"
+      },
+      {
+        "path": "src/core/models.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "d44e14ba05a289e09d665c33e96bd22c36254d3d",
+        "stagedBlob": "45e0a76878b2793887f5465c3b62866775833d58"
+      },
+      {
+        "path": "src/feedback-factory/execute/FeedbackExecutorService.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "0224d3080f92dd0348363de2f792405ec72e98b5",
+        "stagedBlob": "08c8d35cade17ad2e062957c4bce55bd1007ee37"
+      },
+      {
+        "path": "src/feedback-factory/execute/buildFeedbackExecutor.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "dc166df0c22672beb7bb192e7ac924d339c9b343",
+        "stagedBlob": "9e985a6ee4c095dce5a9d3cbd9087f4caac994cd"
+      },
+      {
+        "path": "src/feedback-factory/execute/independentReview.ts",
+        "added": 8,
+        "deleted": 2,
+        "baseBlob": "85de08bbeb6585b4f31d11499ecfec13a3f219db",
+        "stagedBlob": "92f4eb5a9a1bb1757692ffafab7cce36ded263c6"
+      },
+      {
+        "path": "src/monitoring/StallTriageNurse.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "cab6f19e9159fbe3d6f47e899d2a5ee3cd3d5ddf",
+        "stagedBlob": "808ffa5e26ad19c6d8f00aa4e8cd1df1b5783aab"
+      },
+      {
+        "path": "src/monitoring/StallTriageNurse.types.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "d1d7945d6761ba30ac0bdc7094c5a4f9dd072faf",
+        "stagedBlob": "2abcf6231b13788d660714571fa15774cac3a6ce"
+      },
+      {
+        "path": "src/providers/adapters/anthropic-headless/models.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "5d70e3b632a80cf697bb6086527d2b5c013f09c6",
+        "stagedBlob": "3da51811e37ea0a02422c23782e7deca6621cc05"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "d5ce901110c304557538b3cd75972792fd4eacf7",
+        "stagedBlob": "ec1c0fe321f1385904b39c6871b24ccb1d52f41b"
+      }
+    ]
+  }
+}

@@ -108,6 +108,14 @@ describe('usagePricing — Slice 3', () => {
       // Longest prefix wins: Opus 5.5 is not priced as Opus 5.
       const opus55 = priceBucket(auth, 'claude-opus-5-5', day, { input: 1_000_000, cacheRead: 0, cacheWrite: 0, output: 0 });
       expect(opus55.priced && opus55.usd).toBeCloseTo(4);
+      // Opus 5.6 and Sonnet 5.6 have their own points; they are not priced as Opus 5 / Sonnet 5.
+      const dec21 = Date.UTC(2026, 11, 21);
+      for (const [model, input, cacheRead] of [['claude-opus-5-6', 4, 0.2], ['claude-sonnet-5-6', 2, 0.1]] as const) {
+        const inOnly = priceBucket(auth, model, dec21, { input: 1_000_000, cacheRead: 0, cacheWrite: 0, output: 0 });
+        expect(inOnly.priced && inOnly.usd, model).toBeCloseTo(input);
+        const cacheOnly = priceBucket(auth, model, dec21, { input: 0, cacheRead: 1_000_000, cacheWrite: 0, output: 0 });
+        expect(cacheOnly.priced && cacheOnly.usd, model).toBeCloseTo(cacheRead);
+      }
       // The synthetic placeholder model is unpriced, not $0.
       expect(priceBucket(auth, '<synthetic>', day, { input: 5, cacheRead: 0, cacheWrite: 0, output: 0 }).priced).toBe(false);
       const manifest = JSON.parse(fs.readFileSync('scripts/routing-prices.manifest.json', 'utf-8'));

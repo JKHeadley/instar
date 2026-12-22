@@ -14,6 +14,7 @@ import {
   getValidTiers,
   isValidTier,
 } from '../../src/core/models.js';
+import { resolveApiModelId } from '../../src/providers/adapters/anthropic-headless/models.js';
 
 describe('ANTHROPIC_MODELS', () => {
   it('exports all three tiers', () => {
@@ -32,6 +33,14 @@ describe('ANTHROPIC_MODELS', () => {
     const ids = Object.values(ANTHROPIC_MODELS);
     const unique = new Set(ids);
     expect(unique.size).toBe(ids.length);
+  });
+
+  it('names the current Opus and Sonnet, in step with the headless adapter', () => {
+    expect(ANTHROPIC_MODELS.opus).toBe('claude-opus-5-6');
+    expect(ANTHROPIC_MODELS.sonnet).toBe('claude-sonnet-5-6');
+    expect(resolveApiModelId('capable')).toBe(ANTHROPIC_MODELS.opus);
+    expect(resolveApiModelId('balanced')).toBe(ANTHROPIC_MODELS.sonnet);
+    expect(resolveApiModelId('fast')).toBe(ANTHROPIC_MODELS.haiku);
   });
 
   it('model IDs do not contain date suffixes', () => {

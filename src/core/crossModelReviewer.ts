@@ -1263,7 +1263,7 @@ export const CLAUDE_REVIEWER_PREVIOUS_DEFAULT_MODEL = 'claude-fable-5';
  * The default frontier accept-set for a config override (§1.3). A concrete
  * id outside this set and the explicit operator set — e.g.
  * `claude-opus-4-8` — is REJECTED (`override-not-frontier`), never silently
- * honored. The exact Opus 5.5 exception below records the operator's later
+ * honored. The exact Opus exceptions below record the operator's later
  * feedback-routing decision. Kept fresh
  * by the same freshness lint that pins `CLAUDE_REVIEWER_DEFAULT_MODEL`, so this
  * "derived-from-the-manifest frontier set" stays current structurally rather than
@@ -1273,13 +1273,16 @@ export const CLAUDE_REVIEWER_FRONTIER_MODELS: readonly string[] = [CLAUDE_REVIEW
 
 /**
  * Operator-authorized concrete review pins. Never a default or fallback.
- * - `claude-opus-5-5`: the operator's 2026-09-24 feedback-routing decision.
+ * - `claude-opus-5-6`: the operator's 2026-12-21 request that sessions on Opus 5.5
+ *   move to Opus 5.6; live-verified the same day.
+ * - `claude-opus-5-5`: the operator's 2026-09-24 feedback-routing decision. Kept
+ *   so a pin that has not moved yet still works.
  * - `claude-fable-5-2`: the operator's 2026-11-09 request (topic 141133) that
  *   Fable 5.2 take part in spec design and review; live-verified the same day
  *   (`claude --model claude-fable-5-2 -p`, modelUsage `claude-fable-5-2`). It is
  *   accepted as an explicit pin only; the default reviewer pin is unchanged.
  */
-export const CLAUDE_REVIEWER_EXPLICIT_MODELS: readonly string[] = ['claude-opus-5-5', 'claude-fable-5-2'];
+export const CLAUDE_REVIEWER_EXPLICIT_MODELS: readonly string[] = ['claude-opus-5-6', 'claude-opus-5-5', 'claude-fable-5-2'];
 
 /** The default Claude config-home path (`$CLAUDE_CONFIG_DIR` or `~/.claude`). */
 function defaultClaudeConfigHome(env: NodeJS.ProcessEnv = process.env): string {

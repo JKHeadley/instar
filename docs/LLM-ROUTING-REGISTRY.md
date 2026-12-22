@@ -13,7 +13,7 @@
 1. **[FIXED — PR #1319, merged 2026-07-02] Thirteen LLM components ran on Claude by default.** The Provider-Fallback Default Policy only moves components whose `attribution.component` name is in the `COMPONENT_CATEGORY` map (`src/core/componentCategories.ts`) as sentinel/gate/reflector, OR that pass an explicit `attribution.category`. Anything else resolves to `'other'` → **the agent default framework (Claude) at its tier.** On canonical the full set was 13 (this doc's original 9 plus `TelegramAdapter`, `Usher`, `TopicIntentExtractor`, `a2a-checkin`; `MentorStageBForensics` is `mentor-stage-b` at the callsite). Corrected framing: they were NOT silently unknown — they were the pinned `WIRING_EXCLUSIONS` backlog in `tests/unit/llm-attribution-ratchet.test.ts`, deliberately deferred pending a routing decision, and that ratchet already fails CI on any NEW unregistered callsite (the drift guard exists and is live). PR #1319 registered all 13 (`InputClassifier`/`SessionSummarySentinel`/`TelegramAdapter`→sentinel, `ResumeValidator`→gate, the other 9→reflector) and trimmed the exception list to the 5 explicit-category components. Per-row ⚠/❌ markers below predate the fix — read them as "fixed in #1319."
 2. **Bounded sentinels/gates route to gpt-5.5 (a large model) — overkill for nature-A tasks.** Echo routes sentinels/gates/reflectors → **pi-cli → `openai-codex/gpt-5.5`**. INSTAR-Bench shows a simple bounded verdict (classify a message, boolean gate) is equal-accuracy on a small fast model (GPT-5.4-mini / Gemini 3.1 Flash-Lite) — faster and cheaper. gpt-5.5-via-codex is also SLOW (~18.5s observed). **But keep the nature-B critical gates on a reasoning model** (see taxonomy).
 3. **Hardcoded-model / router-bypass callsites** exist (dispatch=haiku, mentor=opus, setup-wizard=gpt-5.3-codex/gemini-flash, credential-probe=haiku, crossModelReviewer=codex+gemini). These are NOT re-routable via config — listed in "Risk items."
-4. **Model-ID caveat:** `src/core/models.ts` now shows `claude-opus-4-8 / sonnet-4-6 / haiku-4-5`, reconciled with `ModelTierEscalation` (`claude-opus-4-8` default + escalated `claude-fable-5`) — the prior `opus-4-6`↔`opus-4-8` drift is resolved. Treat concrete IDs as verify-against-deployed.
+4. **Model-ID caveat:** `src/core/models.ts` now shows `claude-opus-5-6 / sonnet-5-6 / haiku-4-5` (since 2026-12-21), reconciled with `ModelTierEscalation` (`claude-opus-5-6` default + escalated `claude-fable-5`) — the prior `opus-4-6`↔`opus-4-8` drift is resolved. Treat concrete IDs as verify-against-deployed.
 
 ---
 
@@ -127,8 +127,8 @@ are INTERIM pending the vendor-balance remainder run.
 | tier | claude-code | codex-cli | gemini-cli | pi-cli |
 |---|---|---|---|---|
 | fast | claude-haiku-4-5 | gpt-5.4-mini | gemini-2.5-flash | configured `provider/id` |
-| balanced | claude-sonnet-4-6 | gpt-5.4-mini | gemini-2.5-flash | configured `provider/id` |
-| capable | claude-opus-4-8 | gpt-5.5 | gemini-3.1-pro-preview | configured `provider/id` |
+| balanced | claude-sonnet-5-6 | gpt-5.4-mini | gemini-2.5-flash | configured `provider/id` |
+| capable | claude-opus-5-6 | gpt-5.5 | gemini-3.1-pro-preview | configured `provider/id` |
 
 **Two overlays on the Claude path:** `AnthropicSubscriptionRouter` (SDK-credit `claude -p` vs subscription interactive-pool; `intelligence.subscriptionPath.mode`, currently `off`) sits inside the per-framework breaker; the account-global breaker + usage metering (`CircuitBreakingIntelligenceProvider`) wraps all. **Tier escalation** (`models.tierEscalation`) applies to spawned SESSIONS, not `.evaluate()` calls.
 
@@ -257,7 +257,7 @@ Resolution order (verified): (1) `/local-model` binding (codex) → (2) topic-pr
 | 5 | setup-wizard codex-driver | src/commands/setup-wizard/codex-driver.ts:192 | **hardcoded gpt-5.3-codex** | wizard copy |
 | 6 | setup-wizard gemini-driver | src/commands/setup-wizard/gemini-driver.ts:194 | **hardcoded gemini-2.5-flash** | wizard copy |
 | 7 | anthropic-headless credential probe | src/providers/adapters/anthropic-headless/control/authCredentialInjection.ts:67 | **hardcoded claude-haiku-4-5** | direct api.anthropic.com validation ping |
-| 8 | Claude tier→id source of truth | src/core/models.ts | claude-opus-4-8/sonnet-4-6/haiku-4-5 | changing Claude models = edit this file, not config |
+| 8 | Claude tier→id source of truth | src/core/models.ts | claude-opus-5-6/sonnet-5-6/haiku-4-5 | changing Claude models = edit this file, not config |
 | 9 | metered-funnel | research/llm-pathway-bench/metered-funnel.mjs:181 | openrouter/openai/groq/deepinfra/anthropic | budget-gated; bench-only |
 | 10 | `instar reflect` / `instar route` CLIs | src/commands/reflect.ts:361; route.ts:80 | direct buildIntelligenceProvider | CLI, not server |
 
