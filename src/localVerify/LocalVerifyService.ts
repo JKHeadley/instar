@@ -8119,7 +8119,7 @@ export class LocalVerifyService {
     return !why;
   }
 
-  private async onePeerRead<T>(m: RemoteMarker, phase: string, read: () => Promise<T>, until: number): Promise<T | null> {
+  private async onePeerRead<T>(m: RemoteMarker, phase: string, read: () => Promise<T>, until: number, limitMs = 6000): Promise<T | null> {
     const active = this.peerReads.get(m) ?? new Set<string>();
     if (active.has(phase) || this.now() >= until) return null;
     this.peerReads.set(m, active);
@@ -8128,7 +8128,7 @@ export class LocalVerifyService {
       active.delete(phase);
       if (!this.checkingPeer.has(m) && !this.ordinaryPeerRead.has(m) && this.pendingPeerCheck.delete(m)) this.checkPeerBases(m);
     });
-    return this.peerEvidence(pending, Math.min(6000, until - this.now()), () =>
+    return this.peerEvidence(pending, Math.min(limitMs, until - this.now()), () =>
       this.audit({ event: 'peer-base-timeout', phase, attemptId: m.attemptId, pr: m.dispatched.pr }));
   }
   private readonly inspectingBase = new WeakSet<RemoteMarker>();
@@ -8523,7 +8523,12 @@ export class LocalVerifyService {
           if (!waiting && res?.state === 'done' && !entry.kind && !entry.stack && !m.trialReceiptExpected
               && !m.dispatched.stackPin && entry.baseRefName === 'main') {
             const before = this.peerPrRevision.get(m);
-            const open = await this.onePeerRead(m, 'completion-open', () => this.seams.isPrOpen(entry.pr), this.now() + 6000).catch(() => null);
+            // The result is finished, so waiting costs only this poll. A limit shorter than the read's own
+            // threw away every answer of a slow line, and the finished result was never taken in.
+            const open = await this.onePeerRead(m, 'completion-open', () => this.seams.isPrOpen(entry.pr),
+              this.now() + PEER_LIMITS.completionOpenMs, PEER_LIMITS.completionOpenMs).catch(() => null);
+            // Stopped or restoring meanwhile: the saved queue still holds this reservation, and the next start asks again.
+            if (this.stopped || this.restoring) return;
             if (pair && open===false && !this.stopped && !this.restoring && entry.remote===m
                 && this.queue.includes(entry) && before===this.peerPrRevision.get(m)
                 && this.samePeer(m,peer) && this.trainLeaseMatches(pair.plan)) {

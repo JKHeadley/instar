@@ -1,0 +1,91 @@
+{
+  "ts": "2026-12-22T03:49:44.185Z",
+  "slug": "group-finished-result-slow-read",
+  "headCommit": "903da931771179f24dad4406a1b8c304aa25ba77",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 13,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/peer.ts"
+    ],
+    "addedLines": 10,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c3329164478d5734697c8f8d658b3a51c164e922b5ed9bdaad27e01b0ccca0a3",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no repeat added: the same single read per poll pass, awaited for its own 30 s limit instead of 6 s"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One read's waiting limit, raised to the read's own limit, for a finished result only; no new timer, file or setting; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-22T03-49-17-773Z-group-finished-result-slow-read-f09886d1.json",
+      "hash": "a3e0116d76911eeb4837d29f1299a661a57f5985",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-finished-result-slow-read.md",
+      "hash": "20bfe1132ff315c1bca71b7b5ca5de87ce427b72",
+      "stagedHash": "20bfe1132ff315c1bca71b7b5ca5de87ce427b72"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 106
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 35
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 128
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 8,
+        "deleted": 3,
+        "baseBlob": "e2acf44c90511d0fe6a4331ad7ced7dcb705c4db",
+        "stagedBlob": "ef14f4805226d9c406b22490a7b0ae115bc8dbcf"
+      },
+      {
+        "path": "src/localVerify/peer.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "74afde1ef4644b9b9b0db95a4686553d06629c5c",
+        "stagedBlob": "1f993af2e0160e9e080beb1d680996eda2188833"
+      }
+    ]
+  }
+}
