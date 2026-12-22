@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "slug": "group-needs-rows-name-their-card",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T20:19:39.493Z",
+  "artifactPath": "upgrades/side-effects/group-needs-rows-name-their-card.md",
+  "artifactSha256": "6be3f7a23efc24ab97076362aa286e110b68f3aa61a3841ffa36e408f1d1ac72",
+  "coveredFiles": [
+    "dashboard/console/needs-actions.js",
+    "dashboard/console/needs-strip.js",
+    "tests/unit/console-needs-pages.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The console shows a name it already receives and refuses a row whose name and action disagree; no server, format, setting or signing change, and a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/needs-rows-name-their-card.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-needs-rows-name-their-card.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "86c694824b5c1176f1695beed04919e010e65afff4938fb8318e956d498c19f1",
+    "excludedPaths": [],
+    "withheldPathCount": 3,
+    "checkedAt": "2026-12-21T20:19:39.790Z"
+  }
+}
