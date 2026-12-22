@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { SecretStore } from '../../src/core/SecretStore.js';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { generateEncryptionKeyPair } from '../../src/core/MachineIdentity.js';
 import { SecretProvisioner, SecretShareHandler, buildSecretShareCommand, filterSecretsForSync, secretKeyPaths, type SecretSharePeer, type SecretShareCommand } from '../../src/core/SecretSync.js';
 
@@ -12,6 +17,51 @@ function machineKeys() {
 }
 
 describe('SecretSync — provisioner + handler round-trip', () => {
+  it('fills a partial group once and preserves 371 matching values byte for byte', async () => {
+    const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fill-sync-'));
+    try {
+      const store = new SecretStore({ stateDir, forceFileKey: true });
+      const peer = machineKeys();
+      const held = Object.fromEntries(Array.from({ length: 371 }, (_, i) => ['key' + i, '  café ' + i + '\n']));
+      store.write({ group: held, flat: false, list: [1], empty: null });
+      const receiver = new SecretShareHandler({ ownEncryptionPrivateKey: () => peer.privateKey, store });
+      const sender = new SecretProvisioner({
+        secretsToSync: () => ({
+          group: { ...Object.fromEntries(Object.keys(held).map(k => [k, 'older'])), missing: 'added' },
+          machineIdentityMigration: { protectedEraHmac: 'local-only' },
+          flat: { x: 1 }, list: { y: 2 }, empty: 'older',
+        }),
+        listPeers: () => [{ machineId: 'peer', encryptionPublicKey: peer.encryptionPublicKey }],
+        send: async (_, command) => {
+          receiver.handle(command, 'local');
+          return { ok: true };
+        },
+      });
+      for (let i = 0; i < 2; i++) {
+        expect(await sender.provisionAll(true)).toMatchObject([{ ok: true }]);
+        expect(store.read()).toEqual({ group: { ...held, missing: 'added' }, flat: false, list: [1], empty: null });
+      }
+    } finally {
+      SafeFsExecutor.safeRmSync(stateDir, { recursive: true, force: true, operation: 'tests/unit/secret-sync.test.ts' });
+    }
+  });
+
+  it('the legacy receiver cannot parse a manual fill as an overwriting push', async () => {
+    const peer = machineKeys();
+    let writes = 0;
+    const sender = new SecretProvisioner({
+      secretsToSync: () => ({ token: 'example' }),
+      listPeers: () => [{ machineId: 'peer', encryptionPublicKey: peer.encryptionPublicKey }],
+      send: async (_, command) => {
+        JSON.parse(command.encrypted); // first step in the installed legacy receiver
+        writes++;
+        return { ok: true };
+      },
+    });
+    expect(await sender.provisionAll(true)).toMatchObject([{ ok: false }]);
+    expect(writes).toBe(0);
+  });
+
   it('encrypts to the recipient, ships, decrypts, and stores every secret', async () => {
     const recipient = machineKeys();
     const secrets = { 'messaging.0.config.token': 'bot-abc-123', 'integrations.openai': 'sk-xyz' };

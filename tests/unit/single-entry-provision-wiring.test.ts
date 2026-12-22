@@ -6,7 +6,7 @@
  * route answering 503 forever. SOURCE assertions (the repo's pattern for server.ts wiring): the boot
  * path builds the real provisioner with a fresh-from-disk allow read and the machine-local journal,
  * passes it into the AgentServer options, and the AgentServer puts it into the route context. The
- * bulk push gate stays as it was.
+ * push setting still gates full transfers. A manual fill can add missing entries.
  */
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
@@ -60,9 +60,9 @@ describe('single-entry provision wiring — SOURCE', () => {
     expect(routes).toContain('const sep = ctx.singleEntryProvision;');
   });
 
-  it('the bulk push gate is unchanged', () => {
+  it('requires pushEnabled for a full push while allowing a manual fill of missing entries', () => {
     expect(server).toContain('const _secretSyncPushEnabled = _secretSyncEnabled && (_secretSyncCfg?.pushEnabled ?? false);');
-    expect(server).toContain('provisionAll: () => _secretSyncPushEnabled');
+    expect(server).toContain('provisionAll: (missingOnly = false) => _secretSyncPushEnabled || missingOnly');
     expect(routes).toContain("error: 'push disabled (receive-only). Set multiMachine.secretSync.pushEnabled=true on the machine whose secret store is authoritative.'");
   });
 });

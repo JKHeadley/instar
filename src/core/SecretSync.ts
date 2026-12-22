@@ -121,6 +121,8 @@ export function filterSecretsForSync(secrets: Secrets, prefix = '', opts: Secret
   return filtered;
 }
 
+const FILL_PREFIX = 'missing-only:';
+
 /** The `secret-share` mesh command payload (mirrors the MeshCommand variant). */
 export interface SecretShareCommand {
   type: 'secret-share';
@@ -171,8 +173,8 @@ export interface SecretSyncHandle {
    * machine with a stale/divergent store can't clobber peers. Set on the authoritative machine.
    */
   pushEnabled: boolean;
-  /** Push the current secret set to every online peer (no-op when pushEnabled is false). */
-  provisionAll: () => Promise<{ machineId: string; ok: boolean; reason?: string }[]>;
+  /** Push the current secret set to every online peer (only explicit fills can run with push disabled). */
+  provisionAll: (missingOnly?: boolean) => Promise<{ machineId: string; ok: boolean; reason?: string }[]>;
   /** Leaf key-paths of secrets present in this machine's vault — NAMES only, never values. */
   localKeyPaths: () => string[];
   /** Vault readability — distinguishes a genuinely empty vault from a
@@ -204,7 +206,7 @@ export class SecretProvisioner {
   ) {}
 
   /** Push the current secret set to every online peer, filtered PER PEER. */
-  async provisionAll(): Promise<{ machineId: string; ok: boolean; reason?: string }[]> {
+  async provisionAll(missingOnly = false): Promise<{ machineId: string; ok: boolean; reason?: string }[]> {
     const all = this.deps.secretsToSync();
     const peers = this.deps.listPeers();
     if (peers.length === 0) return [];
@@ -213,9 +215,14 @@ export class SecretProvisioner {
     const out: { machineId: string; ok: boolean; reason?: string }[] = [];
     for (const peer of peers) {
       const secrets = filterSecretsForSync(all, '', { recipientMachineId: peer.machineId, designation });
+      // This machine's migration marker cannot authenticate another machine's secret.
+      if (missingOnly) delete secrets.machineIdentityMigration;
       if (Object.keys(secrets).length === 0) continue;
       try {
         const cmd = buildSecretShareCommand(secrets, peer);
+        // The old reader JSON-parses this field directly. A signed prefix makes it
+        // reject a fill before decrypting, instead of silently performing a rotation.
+        if (missingOnly) cmd.encrypted = FILL_PREFIX + cmd.encrypted;
         const r = await this.deps.send(peer.machineId, cmd);
         out.push({ machineId: peer.machineId, ok: r.ok, reason: r.reason });
         if (r.ok) this.deps.log?.(`[secret-sync] pushed ${Object.keys(secrets).length} secret(s) to ${peer.machineId}`);
@@ -241,7 +248,7 @@ export class SecretShareHandler {
       /** This machine's X25519 private key (KeyObject) for decryption. */
       ownEncryptionPrivateKey: () => crypto.KeyObject;
       /** Persist a secret into the local encrypted vault. */
-      store: { set: (keyPath: string, value: unknown) => void };
+      store: { set: (keyPath: string, value: unknown) => void; fillMissing?: (incoming: Secrets) => string[] };
       /** This machine's id, for the metered receive-side strip (gemini-payg §4.6). */
       selfMachineId?: () => string | null;
       /** The last metered designation this machine received. Unknown → strip. */
@@ -280,7 +287,8 @@ export class SecretShareHandler {
     if (!command || command.type !== 'secret-share') {
       throw new Error(`SecretShareHandler refuses non-secret-share command (got "${command?.type}") — credential-class data must use account-credential-share`);
     }
-    const payload = JSON.parse(command.encrypted) as EncryptedSecretPayload;
+    const fill = command.encrypted.startsWith(FILL_PREFIX);
+    const payload = JSON.parse(fill ? command.encrypted.slice(FILL_PREFIX.length) : command.encrypted) as EncryptedSecretPayload;
     const secrets = decryptFromSync(payload, this.deps.ownEncryptionPrivateKey());
     // Checked on the ORIGINAL payload, so a refused namespace hidden inside a drop subtree
     // still refuses the whole batch (stripping drops must never hide it).
@@ -321,10 +329,16 @@ export class SecretShareHandler {
     for (const [keyPath, value] of Object.entries(secrets)) {
       if (isLegacyPasskeyPath(keyPath)) {
         dropped.push(keyPath);
+        delete secrets[keyPath];
         continue;
       }
+      if (fill) continue;
       this.deps.store.set(keyPath, value);
       stored.push(keyPath);
+    }
+    if (fill) {
+      if (!this.deps.store.fillMissing) throw new Error('missing-only receive unavailable');
+      stored.push(...this.deps.store.fillMissing(secrets));
     }
     if (dropped.length > 0) {
       this.deps.log?.(`[secret-sync] dropped ${dropped.length} prototype passkey key(s) from ${sender} (machine-local; names: ${dropped.join(', ')})`);

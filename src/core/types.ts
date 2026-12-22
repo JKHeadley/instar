@@ -3177,7 +3177,7 @@ export interface MultiMachineConfig {
    * to registered peers). Ships DARK; on the dev agent it defaults on via the
    * `developmentAgent` gate. Backs GET /secrets/sync-status + POST /secrets/sync-now.
    *
-   * SAFETY: `enabled` alone is RECEIVE-ONLY. Outbound push (boot best-effort +
+   * A manual missingOnly request may fill peer gaps even in receive-only mode. Rotation (boot +
    * POST /secrets/sync-now) is gated SEPARATELY on `pushEnabled` (default false), so a
    * machine with a stale/divergent store cannot auto-push and clobber peers' good secrets.
    * Set `pushEnabled: true` only on the machine whose secret store is authoritative.

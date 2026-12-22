@@ -20,7 +20,7 @@ import os from 'node:os';
 import type { AddressInfo } from 'node:net';
 import { createRoutes } from '../../src/server/routes.js';
 import { SecretStore } from '../../src/core/SecretStore.js';
-import { SecretProvisioner, secretKeyPaths, type SecretSyncHandle } from '../../src/core/SecretSync.js';
+import { SecretShareHandler, SecretProvisioner, secretKeyPaths, type SecretSyncHandle } from '../../src/core/SecretSync.js';
 import { generateEncryptionKeyPair } from '../../src/core/MachineIdentity.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
@@ -51,14 +51,8 @@ describe('Secret-sync routes (cross-machine secret distribution)', () => {
       listPeers: () => [{ machineId: 'm_peer', encryptionPublicKey: peerPubB64 }],
       // The injected send IS the peer: decrypt with the peer's private key + store.
       send: async (_machineId, command) => {
-        const { decryptFromSync } = await import('../../src/core/SecretStore.js');
-        const payload = JSON.parse(command.encrypted);
-        const secrets = decryptFromSync(payload, peerPriv);
-        for (const k of secretKeyPaths(secrets)) {
-          // walk the decrypted nested object to the leaf value, then store by dot-path
-          const value = k.split('.').reduce<unknown>((acc, part) => (acc as Record<string, unknown>)?.[part], secrets);
-          peerStore.set(k, value);
-        }
+        new SecretShareHandler({ ownEncryptionPrivateKey: () => peerPriv, store: peerStore })
+          .handle(command, 'local');
         return { ok: true };
       },
     });
@@ -66,7 +60,7 @@ describe('Secret-sync routes (cross-machine secret distribution)', () => {
       enabled,
       pushEnabled,
       // Mirror server.ts: a receive-only handle's provisionAll is a no-op.
-      provisionAll: () => (pushEnabled ? provisioner.provisionAll() : Promise.resolve([])),
+      provisionAll: (fill = false) => (pushEnabled || fill ? provisioner.provisionAll(fill) : Promise.resolve([])),
       localKeyPaths: () => secretKeyPaths(localStore.read()),
       syncTargets: () => [{ machineId: 'm_peer', nickname: 'Laptop' }],
     };
@@ -165,5 +159,19 @@ describe('Secret-sync routes (cross-machine secret distribution)', () => {
     expect(push.status).toBe(409);
     expect(JSON.parse(push.raw).mode).toBe('receive-only');
     expect(peerStore.read()).toEqual({}); // nothing pushed — the whole point
+  });
+
+  it('manual fill preserves every local leaf, even when group shapes conflict, and leaves rotation disabled', async () => {
+    await server.close();
+    server = await listen(mount(buildHandle(true, false)));
+    const held = { telegram: { token: 'new', keep: false }, github: { key: 'kept' }, flat: null, list: [1] };
+    peerStore.write(held);
+    localStore.write({ telegram: { token: 'old', keep: true, extra: 'added' }, github: 'old',
+      flat: { key: 'old' }, list: { key: 1 }, 'telegram.token': 'stale', fresh: 'here' });
+    const fill = () => api('/secrets/sync-now', { method: 'POST', body: JSON.stringify({ missingOnly: true }) });
+    expect((await fill()).status).toBe(200);
+    expect((await fill()).status).toBe(200);
+    expect((await api('/secrets/sync-now', { method: 'POST' })).status).toBe(409);
+    expect(peerStore.read()).toEqual({ ...held, telegram: { ...held.telegram, extra: 'added' }, fresh: 'here' });
   });
 });
