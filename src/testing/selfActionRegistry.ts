@@ -73,6 +73,7 @@ import type { SessionPoolE2EResultStore, StageE2EResult } from '../core/SessionP
 import { decideAttentionExpiry, planAttentionSupersessions, resolveAttentionLifecycleConfig, type AttentionLifecycleItem } from '../core/AttentionLifecycle.js';
 import { matchesMainRetry, canPlanFollowingEntry, mayMarkSlotForObservation, nextStackFallbackAttempt, STACKED_START_LIMITS, MAIN_FAIR_SHARE_MS, decideMergeHandoff, decideStart, decideStarved, decideVerifyRetry } from '../localVerify/LocalVerifyService.js';
 import { decideIsolationRerun, type ParsedLaneReport } from '../localVerify/laneReport.js';
+import { HANDOFF_READ_RETRY, isMergerNotReady, isRetryableHandoffReadFailure } from '../localVerify/handoffReadRetry.js';
 import { selectLeftovers, type ProcRow } from '../localVerify/leftoverReaper.js';
 import { MAIN_VERIFY_LIMITS, decideMainEnqueue, decideMainErrorRetry, decideMainHeadEnqueue, type MainHeadObservation } from '../localVerify/mainHealth.js';
 import { LOCAL_VERIFY_LIMITS } from '../localVerify/policy.js';
@@ -3965,40 +3966,77 @@ const localVerifyMainFairShare: SelfActionController = {
 };
 
 /**
- * local-verify-merge-handoff — the merge line (CMT-980): a green PR record is handed
- * to the merge watcher at once (one hand-off per record, one open hold at a time,
- * never a retry: a refusal is left to the watcher's regular ticks). Pinned worst
- * case (targetAlwaysRejects): the watcher refuses EVERY hand-off. Three PRs go green
- * ⇒ exactly three hand-offs, one per PR, then nothing, horizon-independent — a
- * refused record is terminal for its (pr, head) and is never re-offered.
+ * local-verify-merge-handoff — the merge line (CMT-980): a green PR record is handed to the
+ * merge watcher, one open hold at a time. Under the pinned worst case (targetAlwaysRejects:
+ * the watcher never merges) a refused (pr, head) is NOT simply terminal. Its watcher calls are
+ * bounded by three real limits, composed here (`sink.emit` = one watcher call):
+ * - a generic refusal ends the chain after its one call, and so does an uncertain action
+ *   (`timeout`: the hold expired with no answer, so nothing is known and nothing is retried);
+ * - read failures and a merger that was not ready share ONE per-head budget
+ *   (HANDOFF_READ_RETRY.budgetPerHead re-offers; the first timed re-offer for an unverifiable
+ *   context comes out of the same budget);
+ * - a moved base gets ONE re-offer per (pr, head) (#4921); a second moved base, or any moved
+ *   base on a retained offer (an overlapping flight or an operator pause), asks for a fresh run
+ *   instead, which is a new verification and not a watcher call.
+ * Worst case for one chain of one (pr, head) in one process, while the budget and the moved-base
+ * marker are kept: 1 + budgetPerHead + 1. A fresh run of the same head starts with that
+ * budget and marker already spent, so it adds one call per fresh run, and fresh runs need a
+ * moved main or a failed proof (local-verify's own controllers). A `status-*` refusal is our own
+ * posted-status check: it returns before the watcher is called and is re-offered once each time
+ * main is green, so it adds no watcher call while it repeats. The direct service tests in
+ * tests/unit/localVerify/handoffReadRetry.test.ts prove these limits; this model only composes
+ * them and is not that proof.
  */
+const MERGE_HANDOFF_PER_TARGET = 1 + HANDOFF_READ_RETRY.budgetPerHead + 1;
 const localVerifyMergeHandoff: SelfActionController = {
   id: 'local-verify-merge-handoff',
   actionVerb: 'nudge-watcher-merge',
-  models: 'src/localVerify/LocalVerifyService.ts (offerMerge → decideMergeHandoff; the hold is released by the watcher answer or MERGE_LINE.handoffMaxMs)',
+  models: 'src/localVerify/LocalVerifyService.ts (offerMerge → startMergeHandoff → finish: the shared read/not-ready budget, the once-per-head moved-base re-offer, retained offers and an unanswered hold; limits in src/localVerify/handoffReadRetry.ts)',
   modelsPath: 'src/localVerify/LocalVerifyService.ts',
-  restartPosture: { pressureSurvives: false, resetSafeReason: 'The hold and the hand-off counters are in memory; a record is journaled before it is offered, and the boot rebuild never re-offers journaled records, so a restart adds no hand-off.' },
-  boundK: 3,
-  perTargetBoundK: 1,
+  restartPosture: { pressureSurvives: false, resetSafeReason: 'The hold, the per-head budget and the moved-base marker are in memory, so a restart clears them. The boot rebuild never re-offers a journaled record; only greens stranded on our own posted status are restored from disk, and each gets ONE restored offer through the ordinary offerMerge when main is green. That offer starts a new chain with a fresh budget and marker, so it can lead to up to 1 + budgetPerHead + 1 watcher calls, as any chain can; restarts are bounded by the supervisor, not by this model.' },
+  // Three PRs: 101 takes every re-offer path (worst case), 102 is a retained offer refused on a
+  // moved base, 103 is an uncertain action. 101 alone reaches MERGE_HANDOFF_PER_TARGET.
+  boundK: MERGE_HANDOFF_PER_TARGET + 2,
+  perTargetBoundK: MERGE_HANDOFF_PER_TARGET,
   ticks: 40,
   tickMs: 30_000,
   makeUnderPressure(f, sink) {
-    // One green record per PR arrives over the first ticks; a refused hand-off closes the hold.
-    const pending = [101, 102, 103];
-    const offered = new Set<number>();
+    // The watcher's answers, in the order that spends every path for 101. The first refusal takes the
+    // timed re-offer only with a qualifying transient detail (a 408/425/429/5xx status or a named network
+    // code) and a current-base proof, which are assumed here. Read failures fill the
+    // budget, the moved base takes its single re-offer, and the last answer finds nothing left.
+    const answers: Record<number, string[]> = {
+      101: ['refused:contexts-unverifiable', 'handoff-read-failed', 'warm-up', 'current-base-moved', 'handoff-read-failed'],
+      102: ['current-base-moved'],
+      103: ['timeout'],
+    };
+    const retained = new Set([102]);
+    const spent = new Map<number, number>();
+    const movedReoffered = new Set<number>();
+    const ready: number[] = [101, 102, 103]; // greens waiting to be offered, oldest first
     let holdOpen = false;
     return {
       tick() {
         sink.considered += 1;
-        if (holdOpen) { holdOpen = false; return; } // the watcher answered (refused): the hold is released
-        const pr = pending.find((n) => !offered.has(n));
-        if (pr === undefined) return; // every record was offered once; nothing re-offers a recorded head
+        if (holdOpen) { holdOpen = false; return; } // the watcher's answer (or the hold's expiry) releases it
+        const pr = ready.shift();
+        if (pr === undefined) return; // every chain has ended: nothing re-offers a spent head
         const d = decideMergeHandoff({ outcome: 'success', wired: true, stopped: false, holdOpen });
-        if (!d.handoff) return;
-        offered.add(pr);
+        if (!d.handoff) { ready.unshift(pr); return; }
         holdOpen = true;
         sink.emit({ verb: 'nudge-watcher-merge', target: `${pr}:${LV_HEAD}` });
-        if (!f.targetAlwaysRejects()) holdOpen = false; // a merge lands: the hold closes the same way
+        if (!f.targetAlwaysRejects()) return; // a merge lands: the chain ends
+        const outcome = answers[pr].shift() ?? 'refused:checks-failed';
+        const used = spent.get(pr) ?? 0;
+        if (outcome === 'current-base-moved') {
+          if (!retained.has(pr) && !movedReoffered.has(pr)) { movedReoffered.add(pr); ready.push(pr); }
+          return; // otherwise a fresh run is asked for: a new verification, not a watcher call
+        }
+        if ((isRetryableHandoffReadFailure(outcome) || isMergerNotReady(outcome)) && used < HANDOFF_READ_RETRY.budgetPerHead) {
+          spent.set(pr, used + 1);
+          ready.push(pr);
+        }
+        // timeout, a generic refusal, or an exhausted budget: the chain ends here
       },
     };
   },
