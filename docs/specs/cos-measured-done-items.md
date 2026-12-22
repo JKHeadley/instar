@@ -11,7 +11,7 @@ review-convergence: "2026-12-21T05:35:18.746Z"
 review-iterations: 17
 review-completed-at: "2026-12-21T05:35:18.746Z"
 review-report: "docs/specs/reports/cos-measured-done-items-convergence.md"
-related-work-review-sha256: f9b12e25ccd79bd492750f022c715f31d1ef6871a13b99021f76606789ff4bbd
+related-work-review-sha256: c2e0cebd2f58cefdb9c543b8b6d0e36364820c4623f1e34d17b785ba191a7422
 cross-model-review: "degraded-all-rounds"
 cross-model-review-reason: "scripted codex-cli call returned degraded:timeout in ~5s every round (script defect); direct codex exec gpt-6.2-astra reads in rounds 4, 5, 7, 8, 9, 10, 11 recorded in the report"
 single-run-completable: true
@@ -45,12 +45,14 @@ The binding cannot tell technical work apart from a personal decision. Item b on
 
 | Act | Who may do it | How the server knows |
 |---|---|---|
-| **Designate** a judged item as measurable technical work: one measurable condition, `firstReportBy`, `expectedBy`, why it is technical, and one named non-author review | The Chief of Staff's session only | The token's place binding names the Chief of Staff root conversation (`rootConversationKey()`), checked with `bindingNamesConversation`. |
-| **Record the review** that the designation names | A session in a conversation other than the Chief of Staff root and the project's conversation | A place-bound route writes a `measure-review` record. The token's place binding names the reviewer's conversation, and the server stamps that conversation; a body field never names it, and an agent-message sender name is never used, because `/messages/send` takes `from.session` from the caller (`MessageRouter.markUnverifiedSender`). The record is a fact about which conversation agreed, never proof of independence (§2.3 check A). |
+| **Designate** a judged item as measurable technical work: one measurable condition, `firstReportBy`, `expectedBy`, why it is technical, and one named non-author review | The Chief of Staff's session only | The caller's conversation (below) is the Chief of Staff root conversation (`rootConversationKey()`), checked with `bindingNamesConversation`. |
+| **Record the review** that the designation names | A session in a conversation other than the Chief of Staff root and the project's conversation | A place-bound route writes a `measure-review` record. The server stamps the caller's conversation (below) as the reviewer's; a body field never names it, and an agent-message sender name is never used, because `/messages/send` takes `from.session` from the caller (`MessageRouter.markUnverifiedSender`). The record is a fact about which conversation agreed, never proof of independence (§2.3 check A). |
 | **Send the move notice** to the owner: one plain line in the owner's conversation naming the item, why it moved, and a one-tap restore | The Chief of Staff's session only (no other agent messages the owner about it) | The server builds the notice and its restore action; `delivered: true` is written only from the messaging layer's receipt for that exact message to the owner's conversation (§2.3 check B). |
-| **Report** on a moved item: `not-met` or `met`, both with evidence | The project's own session | The token's place binding names the project's conversation (the existing project-question check). |
+| **Report** on a moved item: `not-met` or `met`, both with evidence | The project's own session | The caller's conversation (below) is the project's (the same check as the project question). |
 | **Restore** ("this is my decision") | The owner only | The one-tap restore in the notice, or the Projects page button (Face ID in the app) |
 | Check a personal item; final close | The owner only | Unchanged: the existing owner item-checks and Finish / Confirm-done |
+
+**The caller's conversation.** The server reads it, never the request body. A session with a limited audience holds a scoped token, and its place binding is the answer. Every other session, the Chief of Staff's included, holds the full agent key, which names nobody. It sends the id and the name the server gave it at launch (`X-Instar-Session-Id`, `X-Session-Name`). Both must match one session running on this machine, and the live session of that name must still carry that id. The conversation is then read from the server's live topic registry, where the session and its topic must name each other (`src/server/callerConversation.ts`). Any other credential (a dashboard session, a signed link), the key alone, a mismatched id and name, a reused name, an ended session, or a released or handed-on topic is refused (403). This records who acted and does not prove it: one of Echo's sessions could send another's values. For an item that moves, the owner's notice and one-tap restore cover that; the other writes carry no notice, and none of them takes an item off the owner's list by itself.
 
 A body field never names the writer. There is no reviewer appointment and no grant by another conversation: the Chief designates, and a named review is recorded beside it. That review is a record of who looked, not an independence guarantee (Echo's sessions share one OS user and one agent key, so the server cannot prove which mind acted); the owner's notice and one-tap restore are the safeguard.
 
@@ -64,7 +66,7 @@ A body field never names the writer. There is no reviewer appointment and no gra
 | A classification counts only from a conversation other than the root and the project's | yes: the route stamps the conversation from the place binding, and the fold ignores any other | no |
 | A `technical` classification is correct | no | yes: the classifier's judgment, then the named review, the notice and the owner's restore |
 
-**The supported route.** `POST /chief-of-staff/projects/:key/items/:itemId/classify` takes { classification: `technical` | `personal` | `ambiguous`, reason }. Only a memory-scoped session whose place binding names a conversation other than the Chief of Staff root and the project's own may call it. It writes an `item-classification` record under the project, its binding and the item's checkRef. The rules:
+**The supported route.** `POST /chief-of-staff/projects/:key/items/:itemId/classify` takes { classification: `technical` | `personal` | `ambiguous`, reason }. Only a session whose own conversation ("The caller's conversation", above) is other than the Chief of Staff root and the project's own may call it. It writes an `item-classification` record under the project, its binding and the item's checkRef. The rules:
 - A `technical` classification, and an agreeing review, must name the checkRef the reviewer read; otherwise 409 `item-changed`, so an edit between reading and submitting is never cleared. A `personal` or `ambiguous` one needs no checkRef, because it only blocks.
 - A block follows the checkRef across every binding: a rebind that keeps the item never clears it. A `technical` classification counts only on the binding it was made on.
 - Classification, review and designation are written only on the lease holder, under one per-project lock, so a designation is never accepted while a block for that project is being written.
@@ -304,13 +306,16 @@ Revert the change. The reverted build ignores the new lifecycle events, so both 
 
 ```related-work-json
 {
-  "observedAt": "2026-12-21T02:35:00Z",
+  "observedAt": "2026-12-22T01:24:00Z",
   "paths": [
     "src/core/ChiefOfStaffLoop.ts",
     "src/core/ChiefOfStaffStore.ts",
     "src/core/ChiefOfStaffWaitCards.ts",
     "src/server/memorySessionGuard.ts",
-    "src/server/routes.ts"
+    "src/server/routes.ts",
+    "src/core/SessionManager.ts",
+    "src/server/callerConversation.ts",
+    "src/server/middleware.ts"
   ],
   "keywords": [
     "done item",
@@ -318,57 +323,141 @@ Revert the change. The reverted build ignores the new lifecycle events, so both 
     "agent-may-certify",
     "waiting-on-user",
     "binding-lifecycle",
-    "looks done"
+    "looks done",
+    "caller's conversation",
+    "X-Instar-Session-Id",
+    "session binding"
   ],
-  "semanticScope": "How a Chief of Staff project whose judged done items are measurable technical work stays with agents, while personal decisions stay visible to the owner and only the owner closes the project.",
+  "semanticScope": "How a Chief of Staff project whose judged done items are measurable technical work stays with agents, while personal decisions stay visible to the owner and only the owner closes the project. How the server learns which conversation a calling session works in.",
   "mergedLookbackHours": 168,
   "sources": {
     "open-projects": {
       "coverage": "checked",
-      "evidence": "GET /projects on the Studio agent server returned 35 projects. Chief of Staff owns this code; no other project changes how done items are judged.",
+      "evidence": "GET /projects on the Studio agent server returned 35 projects. Chief of Staff owns this code; no other project changes how done items are judged. Read again 2026-12-22T01:20Z for the caller rule: 35 projects.",
       "locator": "evidence:studio-projects-api-2026-12-21T02:35Z",
-      "matchCount": 1,
+      "matchCount": 2,
       "matches": [
-        { "ref": "chief-of-staff", "decision": "extend", "reason": "The tracker this feeds. It adds lifecycle events, one item-state fold and the wait-card wording; nothing else in the project moves." }
+        {
+          "ref": "chief-of-staff",
+          "decision": "extend",
+          "reason": "The tracker this feeds. It adds lifecycle events, one item-state fold and the wait-card wording; nothing else in the project moves."
+        },
+        {
+          "ref": "identity-security-levels",
+          "decision": "set-aside",
+          "reason": "Its pieces decide which person, phone or browser may approve. This rule records which of the agent's own sessions acted and grants no approval."
+        }
       ]
     },
     "open-specs": {
       "coverage": "partial",
-      "evidence": "docs/specs on base a9ac8413 searched by name (chief-of-staff, cos-, work-door) and by content (done item, agent-may-certify, judgment item), then read for how a judged item reaches the owner.",
+      "evidence": "docs/specs on base a9ac8413 searched by name (chief-of-staff, cos-, work-door) and by content (done item, agent-may-certify, judgment item), then read for how a judged item reaches the owner. Searched again on base 34ed650e for the caller rule, by content (X-Instar-Session-Id, session binding) and by name (identity, session token).",
       "locator": "repo:docs/specs",
-      "matchCount": 4,
+      "matchCount": 6,
       "matches": [
-        { "ref": "repo:docs/specs/chief-of-staff-topic.md", "decision": "extend", "reason": "Defines judged items as owner-confirms by default and agent-may-certify as the delegated form. This change adds neither certification nor delegation: agents only measure granted items, and the default stays not done." },
-        { "ref": "repo:docs/specs/work-door-project-rows.md", "decision": "reuse", "reason": "Its owner per-item checks and Confirm-done stay exactly as they are, and the new records use the same doneItemCheckRef those checks use." },
-        { "ref": "repo:docs/specs/cos-owner-pause-record.md", "decision": "reuse", "reason": "Follows its pattern: new binding-lifecycle events that older builds store and ignore, so a mixed pool degrades to today's behaviour." },
-        { "ref": "repo:docs/specs/agent-work-cards-default.md", "decision": "set-aside", "reason": "Covers agent-work cards on the Work Board, a different record; it does not decide when a tracked project is raised to the owner." }
+        {
+          "ref": "repo:docs/specs/chief-of-staff-topic.md",
+          "decision": "extend",
+          "reason": "Defines judged items as owner-confirms by default and agent-may-certify as the delegated form. This change adds neither certification nor delegation: agents only measure granted items, and the default stays not done."
+        },
+        {
+          "ref": "repo:docs/specs/work-door-project-rows.md",
+          "decision": "reuse",
+          "reason": "Its owner per-item checks and Confirm-done stay exactly as they are, and the new records use the same doneItemCheckRef those checks use."
+        },
+        {
+          "ref": "repo:docs/specs/cos-owner-pause-record.md",
+          "decision": "reuse",
+          "reason": "Follows its pattern: new binding-lifecycle events that older builds store and ignore, so a mixed pool degrades to today's behaviour."
+        },
+        {
+          "ref": "repo:docs/specs/agent-work-cards-default.md",
+          "decision": "set-aside",
+          "reason": "Covers agent-work cards on the Work Board, a different record; it does not decide when a tracked project is raised to the owner."
+        },
+        {
+          "ref": "repo:docs/specs/integrated-being-ledger-v2.md",
+          "decision": "set-aside",
+          "reason": "Gives each session a write token for its own ledger. Its switch is off by default and on this agent, so no session holds such a token. The token file is readable by every session of the same OS user, so it would not prove more about which session acted."
+        },
+        {
+          "ref": "repo:docs/specs/needs-you-owner-source-adapters.md",
+          "decision": "extend",
+          "reason": "Section 6 lets only the project's session write a project question. The same caller rule now answers that check, so both use one resolver."
+        }
       ],
       "limit": "Name and content search of tracked specs only; specs that exist only on open branches were covered through the open pull request search."
     },
     "open-prs": {
       "coverage": "partial",
-      "evidence": "Changed-file lists of the 200 open pull requests the GitHub CLI returned, searched for ChiefOfStaffLoop, ChiefOfStaffStore, ChiefOfStaffWaitCards, memorySessionGuard and chief-of-staff, then read for whether they change how a judged item or a claims-done verdict reaches the owner.",
+      "evidence": "Changed-file lists of the 200 open pull requests the GitHub CLI returned, searched for ChiefOfStaffLoop, ChiefOfStaffStore, ChiefOfStaffWaitCards, memorySessionGuard and chief-of-staff, then read for whether they change how a judged item or a claims-done verdict reaches the owner. Searched again 2026-12-22 for the caller rule: titles of all 163 open pull requests, and changed files of the newest ones, for middleware.ts, SessionManager.ts and the Chief of Staff files.",
       "locator": "https://github.com/JKHeadley/instar/pulls",
-      "matchCount": 3,
+      "matchCount": 7,
       "matches": [
-        { "ref": "https://github.com/JKHeadley/instar/pull/3865", "decision": "set-aside", "reason": "Records project waits as blocker candidates behind a switch that is off; it does not change the verdict a check reaches." },
-        { "ref": "https://github.com/JKHeadley/instar/pull/3869", "decision": "set-aside", "reason": "Changes which Needs You policy is the fleet default; it reads waits after they are made and does not change when a project waits on the owner." },
-        { "ref": "https://github.com/JKHeadley/instar/pull/3976", "decision": "set-aside", "reason": "Keeps the project purpose in recovery summaries and edits the same awareness entry; a text-level overlap only, resolved at whichever lands second." }
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/3865",
+          "decision": "set-aside",
+          "reason": "Records project waits as blocker candidates behind a switch that is off; it does not change the verdict a check reaches."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/3869",
+          "decision": "set-aside",
+          "reason": "Changes which Needs You policy is the fleet default; it reads waits after they are made and does not change when a project waits on the owner."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/3976",
+          "decision": "set-aside",
+          "reason": "Keeps the project purpose in recovery summaries and edits the same awareness entry; a text-level overlap only, resolved at whichever lands second."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/4212",
+          "decision": "set-aside",
+          "reason": "Confined member conversations on Codex agents edit the scoped-token branch of the same middleware. A scoped session keeps its own binding here, so the two rules do not meet."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/3411",
+          "decision": "set-aside",
+          "reason": "Handles a missing or unreadable agent key in the same middleware. This rule marks a request only after the key comparison has passed; whichever lands second resolves the text."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/3423",
+          "decision": "set-aside",
+          "reason": "Gives team members a conversation without tools. It decides what a person may do, not which session called."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/4930",
+          "decision": "set-aside",
+          "reason": "Edits other parts of SessionManager.ts (process patterns); a file-level overlap only."
+        }
       ],
-      "limit": "The CLI returned 200 open pull requests; any beyond that were not listed."
+      "limit": "The first search covered the 200 pull requests the CLI returned. In the second, about 80 of the 163 were searched by changed file; the older ones by title only, because GitHub refused the larger file query."
     },
     "recently-merged-prs": {
       "coverage": "checked",
-      "evidence": "git log of base a9ac8413 since 2026-12-13 for the changed source paths: one merge touches them.",
+      "evidence": "git log of base a9ac8413 since 2026-12-13 for the changed source paths: one merge touches them. On base 34ed650e since 2026-12-14, middleware.ts, SessionManager.ts, ChiefOfStaffLoop.ts, memorySessionGuard.ts and the caller check have six merges; the two that matter to this design are listed.",
       "locator": "https://github.com/JKHeadley/instar/pull/4767",
-      "matchCount": 1,
+      "matchCount": 3,
       "matches": [
-        { "ref": "https://github.com/JKHeadley/instar/pull/4767", "decision": "reuse", "reason": "Project Momentum continuation added chain-link and background-live lifecycle events; this change appends more event names to the same forward-compatible list and leaves continuation untouched." }
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/4767",
+          "decision": "reuse",
+          "reason": "Project Momentum continuation added chain-link and background-live lifecycle events; this change appends more event names to the same forward-compatible list and leaves continuation untouched."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/4911",
+          "decision": "extend",
+          "reason": "The first release of this design. It accepted a scoped token only; the caller rule extends it to ordinary sessions."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/4922",
+          "decision": "set-aside",
+          "reason": "Protects a session's stored conversation id from helper processes. The caller rule reads the server-issued session id instead."
+        }
       ]
     },
     "project-registry": {
       "coverage": "checked",
-      "evidence": "The tracker evidence files for the two projects that need this (Agent Management 61449 and Threadline 9210) and Chief b7ef1a81's tracker correction assigning the supported route to this session.",
+      "evidence": "The tracker evidence files for the two projects that need this (Agent Management 61449 and Threadline 9210) and Chief b7ef1a81's tracker correction assigning the supported route to this session. For the caller rule: Chief a212266b, which assigned the repair and named the same change for the project question.",
       "locator": "evidence:needs-trial-20261220-tracker-61449-9210",
       "matchCount": 0,
       "matches": []

@@ -32,9 +32,13 @@ The stored project definitions cannot tell technical work apart from a personal 
    - A project that also holds a personal decision still needs the owner's explicit OK. One tap covers every measured item, with its evidence shown. If the evidence changed since the page was loaded, the tap is refused, so the owner always confirms what they saw.
 7. **The owner can always take an item back.** Each project's page lists what agents are measuring, with a "This is my decision" button, and the same tap is in the Chief's notice. One tap returns the item to the owner at once, and the restore holds even if the project is reopened.
 
+## How the server knows which session is calling
+
+Each of these steps belongs to one conversation, so the server has to know who is calling. An ordinary session sends the id and the name the server gave it at launch. The server checks that this session is really running and looks up its conversation in its own records. A session with a limited audience is recognised by its own token, as before. Anyone the server does not recognise is refused.
+
 ## The risk that remains
 
-The system records who reviewed each move, but it cannot prove the review was truly independent, because all of Echo's sessions run on the same machine account. The safeguard is the owner's own view:
+The system records who reviewed each move, but it cannot prove the review was truly independent, because all of Echo's sessions run on the same machine account and share one key. The safeguard is the owner's own view:
 
 - No item leaves Needs You until the owner has been sent a line about it, with a restore tap.
 - The item stays on the project page.

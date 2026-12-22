@@ -1,0 +1,134 @@
+{
+  "ts": "2026-12-22T03:10:56.718Z",
+  "slug": "group-chief-item-callers",
+  "headCommit": "34ed650e784ad1d8ec54d71ec76340dc8dd84bde",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added"
+  ],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 97,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/SessionManager.ts",
+      "src/data/awareness/chief-of-staff-measured-done-items.md",
+      "src/data/awareness/chief-of-staff-project-question.md",
+      "src/server/callerConversation.ts",
+      "src/server/middleware.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 88,
+    "deletedLines": 9
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6924846c84195ee4c775cf68c01f2e33c2c987a4942f1a46c970c3589436779a",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Changes who a server route accepts as its caller: a full-key session is matched to one live session and its conversation is read from the server registry. No setting, format or stored data changes; a revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-22T03-10-28-895Z-group-chief-item-callers-47471417.json",
+      "hash": "abc722c99cca978f465a8da00fcb1e5eee2aa92a",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-chief-item-callers.md",
+      "hash": "6c57855679338b336e7f22b0788fc0a045269932",
+      "stagedHash": "6c57855679338b336e7f22b0788fc0a045269932"
+    },
+    "spec": {
+      "path": "docs/specs/cos-measured-done-items.md",
+      "hash": "5b1e8895111c7485d388e9f52062089eaa242f54",
+      "stagedHash": "5b1e8895111c7485d388e9f52062089eaa242f54",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/cos-measured-done-items-convergence.md",
+        "stagedHash": "4a0f7755f0736b3e6f20cdbbf14ad4fb3509cee2"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 266
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 54
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 52
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 606
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 10,
+        "deleted": 0,
+        "baseBlob": "f4ae712f75adec0e2b8a411ca3a6b8119b12ad99",
+        "stagedBlob": "b33eadbec3ea007fe1f8b59fb4645191797078e7"
+      },
+      {
+        "path": "src/data/awareness/chief-of-staff-measured-done-items.md",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "185578d172e774fa6a0c635433d415aa424e67fe",
+        "stagedBlob": "f3c0a1dbeb5842d4501f95b8de76c9fcde138475"
+      },
+      {
+        "path": "src/data/awareness/chief-of-staff-project-question.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "8d06bbb90fd6b774507c6cc2242fdd5190a2cba7",
+        "stagedBlob": "5bf6de8df063e2a1520b71190f5df8ad573f8ff9"
+      },
+      {
+        "path": "src/server/callerConversation.ts",
+        "added": 52,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "2d7cb9ccadeca8bee28490a180f6cb9c2fa46e23"
+      },
+      {
+        "path": "src/server/middleware.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "518b2fa77c1ef78b8e6d2648375188f3234945bc",
+        "stagedBlob": "0b0c4d5b26cd226cfe8f9dc48737902e2ddce05f"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 19,
+        "deleted": 7,
+        "baseBlob": "53e9e3f4df556d2cd22bd3a21bec15c073e6c627",
+        "stagedBlob": "83eecda67a61affc2de17e1b6cfd4cf2fb16e829"
+      }
+    ]
+  }
+}

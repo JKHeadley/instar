@@ -6,6 +6,7 @@
  * read with the owner filter off and on, before a move, after it, and after the owner's restore from the notice's link.
  */
 import { describe, it, expect, afterAll } from 'vitest';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -26,6 +27,10 @@ import { ChiefOfStaffWaitCards, waitCardId } from '../../src/core/ChiefOfStaffWa
 import { WorkBoardService, resolveWorkBoardSettings } from '../../src/core/WorkBoardService.js';
 import { WORK_BOARD_STORE_KEY, WORK_CARD_KIND_REGISTRATION, WORK_CARD_RECORD_KIND } from '../../src/core/WorkCardStore.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { SessionManager } from '../../src/core/SessionManager.js';
+import { StateManager } from '../../src/core/StateManager.js';
+import { detectTmuxPath } from '../../src/core/Config.js';
+import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
 
 const AUTH = 'tok-measured';
 const CK = 'telegram:42';
@@ -49,7 +54,7 @@ afterAll(() => {
 });
 
 type Row = { id: string; source: string; title: string };
-async function rig(doneDefinition: Array<Record<string, unknown>>, momentum = false) {
+async function rig(doneDefinition: Array<Record<string, unknown>>, momentum = false, sessionManager: unknown = { listRunningSessions: () => [], killSession: () => true }, telegram: unknown = null) {
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cos-measured-')); dirs.push(stateDir);
   const w = { now: T0, holds: true, deterministic: 'pass' as 'pass' | 'fail', log: [] as Array<Record<string, unknown>>, notes: [] as unknown[][] };
   const reg = new ReplicatedKindRegistry(); reg.register(CHIEF_OF_STAFF_KIND_REGISTRATION); reg.register(WORK_CARD_KIND_REGISTRATION as never);
@@ -68,7 +73,7 @@ async function rig(doneDefinition: Array<Record<string, unknown>>, momentum = fa
   const svc = board();
   const deps: ChiefOfStaffLoopDeps = {
     now: () => ++w.now, machineId: 'm1', enabled: () => true, holdsLease: () => w.holds, config: () => clampLoopConfig({ ...CHIEF_OF_STAFF_LOOP_DEFAULTS }),
-    journal: { emit: (k, b) => { const r = emitter.emit(CHIEF_OF_STAFF_STORE_KEY, k, b); return { outcome: r.outcome, ...(r.seq !== undefined ? { seq: r.seq } : {}) }; }, loadUnion, loadUnionCompleteReadOnly: loadUnion, readDashboard: async () => ({ complete: loadUnion(), recent: loadUnion() }), awaitDurable: async () => {} } as ChiefOfStaffLoopDeps['journal'],
+    journal: { emit: (k, b) => { const r = emitter.emit(CHIEF_OF_STAFF_STORE_KEY, k, b); return { outcome: r.outcome, ...(r.seq !== undefined ? { seq: r.seq } : {}) }; }, loadUnion, loadUnionComplete: loadUnion, loadUnionCompleteReadOnly: loadUnion, readDashboard: async () => ({ complete: loadUnion(), recent: loadUnion() }), awaitDurable: async () => {} } as ChiefOfStaffLoopDeps['journal'],
     verifyRenewal: () => true,
     gather: async (): Promise<EvidenceBundle> => ({ conversationKey: CK, items: [{ id: 'run', source: 'run', ageMs: 1000, value: 'none', unknown: false }], netDiffLines: 0, mergedPrsSinceLastCheck: 0, doneItems: { pr: w.deterministic }, liveSession: false, conversationTail: [], lastOwnerMessageAt: null, lastAgentMessageAt: null, overdueCommitments: 0 }),
     judge: async () => ({ verdict: 'moving', citedIds: ['run'], reason: 'r' }),
@@ -82,16 +87,18 @@ async function rig(doneDefinition: Array<Record<string, unknown>>, momentum = fa
   const loop = new ChiefOfStaffLoop(deps);
   emitter.emit(CHIEF_OF_STAFF_STORE_KEY, `binding:${CK}`, buildBindingPut({ conversationKey: CK, goal: GOAL, doneDefinition, checkCadenceHours: 24, linked: { repos: ['o/r'], branches: ['b'] }, confirmedBy: 'owner', confirmedAt: new Date(T0 - 3_600_000).toISOString() } as never));
 
+  let lastCtx: RouteContext;
   const boot = async (filterOn: boolean) => {
     const config = { projectName: 'echo', projectDir: stateDir, stateDir, port: 0, authToken: AUTH, developmentAgent: true, needsYou: { ownerAdmission: { enabled: filterOn } }, sessions: {}, scheduler: {}, threadline: { operatorChannel: { enabled: false } } };
     const ctx = {
       config, startTime: new Date(), scheduler: null, meshSelfId: 'm1', resolvePeerUrls: () => [],
-      sessionManager: { listRunningSessions: () => [], killSession: () => true }, state: { getJobState: () => null, getSession: () => null, queryEvents: () => [], getCoherenceJournal: () => undefined, get: () => null },
+      sessionManager, telegram, state: { getJobState: () => null, getSession: () => null, queryEvents: () => [], getCoherenceJournal: () => undefined, get: () => null },
       chiefOfStaffLoop: loop, workBoardLate: { ledgerNote: null, ownerPersonKey: null, displayName: null },
       workBoard: () => ({ svc, controller: null, settings: () => settings, conversationAvailable: () => true, ensureConversation: () => {}, behind: () => null, lastWrittenOn: () => null, repliedAfterQuestion: () => false, brokenAttachments: () => [], when: (iso: string) => iso, holdsLease: () => w.holds }),
     } as unknown as RouteContext;
+    lastCtx = ctx;
     const app = express(); app.use(express.json());
-    app.use(authMiddleware(() => AUTH, 'echo', undefined, undefined, (t) => (SESSIONS[t] ? { ...SESSIONS[t], audience: { kind: 'operator' } } as never : null)));
+    app.use(authMiddleware(() => AUTH, 'echo', undefined, undefined, (t) => (SESSIONS[t] ? { ...SESSIONS[t], audience: { kind: 'operator' } } as never : null), undefined, (t) => t === 'dst_dashboard'));
     app.use(createRoutes(ctx));
     const s = await new Promise<Server>((ok) => { const l = app.listen(0, '127.0.0.1', () => ok(l)); }); servers.push(s);
     config.port = (s.address() as { port: number }).port;
@@ -125,7 +132,7 @@ async function rig(doneDefinition: Array<Record<string, unknown>>, momentum = fa
     return { link, path: link.replace('https://echo.example.dev', '') };
   };
   const decisions = () => loadUnion().filter((e) => e.data.event === 'item-owner-decision').length;
-  return { w, loop, off, post, allNeeds, savedCard, step, move, decisions };
+  return { ctx: () => lastCtx, w, loop, off, post, allNeeds, savedCard, step, move, decisions };
 }
 const det = { id: 'pr', kind: 'deterministic', text: 'PR merged' };
 const b = { id: 'b', kind: 'judgment', text: ITEM };
@@ -245,4 +252,166 @@ describe('who may do what, over HTTP', () => {
     const page = await request(t.off).get(link).set('Accept', 'text/html').expect(200);
     expect(page.text).not.toContain('<b>'); expect(page.text).toContain('&#60;b&#62;');
   });
+});
+
+/**
+ * The credential an ordinary session really holds is the full agent key, never a scoped token. These sessions are started
+ * by the real SessionManager in real tmux and bound in the real topic registry; only the program inside is a stand-in. It
+ * calls the routes itself, with nothing but the key, the id and the name the server put in its environment.
+ */
+const TMUX = detectTmuxPath();
+(TMUX ? describe : describe.skip)('ordinary sessions on the full agent key', () => {
+  const tmuxNames: string[] = [];
+  /** The report of a failed match leaves the values out, so each one carries what was really there. */
+  const seen = (actual: unknown) => expect(actual, JSON.stringify(actual));
+  afterAll(() => { for (const n of tmuxNames) { try { execFileSync(TMUX!, ['kill-session', '-t', `=${n}`], { timeout: 5_000, stdio: 'ignore' }); } catch { /* already gone */ } } });
+
+  async function realSessions() {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cos-callers-')); dirs.push(home);
+    const stateDir = path.join(home, '.instar');
+    for (const d of ['sessions', 'jobs']) fs.mkdirSync(path.join(stateDir, 'state', d), { recursive: true });
+    const box = path.join(home, 'box'); fs.mkdirSync(box);
+    const program = path.join(home, 'stand-in.sh');
+    fs.writeFileSync(program, `#!/bin/bash
+# The manager first asks the program itself for its version and its options, outside a session.
+case "$1" in --version) echo "codex-cli 0.178.0"; exit 0 ;; --help) exit 0 ;; esac
+echo READY
+echo "›"
+while true; do
+  for f in "${box}/$INSTAR_SESSION_NAME".*.req; do
+    [ -f "$f" ] || continue
+    { read -r method; read -r url; read -r body; } < "$f"
+    args=(-q -sS -m 20 --noproxy '*' -X "$method" -H "Authorization: Bearer $INSTAR_AUTH_TOKEN" -H "X-Instar-Session-Id: $INSTAR_SESSION_ID" -H "X-Session-Name: $INSTAR_SESSION_NAME" -H 'Content-Type: application/json' -w '\n%{http_code}')
+    [ "$method" = GET ] || args+=(-d "$body")
+    /usr/bin/env curl "\${args[@]}" "$url" > "$f.tmp" 2>&1
+    rm -f "$f"; mv "$f.tmp" "\${f%.req}.res"
+  done
+  sleep 0.1
+done
+`, { mode: 0o755 });
+    const state = new StateManager(stateDir);
+    const telegram = new TelegramAdapter({ token: 'x', chatId: '1' } as never, stateDir);
+    const manager = new SessionManager({
+      tmuxPath: TMUX!, claudePath: program, projectDir: home, maxSessions: 5, protectedSessions: [], completionPatterns: [],
+      framework: 'codex-cli', frameworkBinaryPaths: { 'codex-cli': program }, authToken: AUTH, projectName: 'cos-callers', port: 0,
+    } as never, state);
+    const t = await rig([det, b, own], false, manager, telegram);
+    const base = `http://127.0.0.1:${(servers[servers.length - 1].address() as { port: number }).port}/chief-of-staff/projects/${encodeURIComponent(CK)}`;
+    const start = async (name: string, topic: number) => {
+      const tmux = await manager.spawnInteractiveSession(undefined, `cos-callers-${name}-${process.pid}`, { framework: 'codex-cli', telegramTopicId: topic });
+      tmuxNames.push(tmux); telegram.registerTopicSession(topic, tmux); return tmux;
+    };
+    let n = 0;
+    /** The session itself makes the call; the test only leaves the request where the stand-in program looks. */
+    const call = async (tmux: string, method: string, p: string, body: Record<string, unknown> = {}) => {
+      const req = path.join(box, `${tmux}.${++n}.req`); const res = req.replace(/\.req$/, '.res');
+      fs.writeFileSync(`${req}.new`, `${method}\n${base}${p}\n${JSON.stringify(body)}\n`); fs.renameSync(`${req}.new`, req);
+      for (const end = Date.now() + 20_000; !fs.existsSync(res);) { if (Date.now() > end) throw new Error(`no answer for ${tmux} ${p}`); await new Promise((r) => setTimeout(r, 50)); }
+      const lines = fs.readFileSync(res, 'utf8').trim().split('\n');
+      return { status: Number(lines.pop()), body: JSON.parse(lines.join('\n')) as Record<string, any> };
+    };
+    const item = (id: string) => (t.loop.projectDetail(CK) as any).measured.items.find((x: any) => x.itemId === id);
+    return { ...t, manager, telegram, state, start, call, item, base };
+  }
+
+  it('each session acts only as the conversation the server has for it: classify, review, designate, notice, report and question', async () => {
+    const t = await realSessions();
+    await t.step();
+    const [chief, reviewer, project] = [await t.start('chief', ROOT_TOPIC), await t.start('reviewer', 777), await t.start('project', 42)];
+
+    // The four personal items' case: a reviewer in its own conversation records a protective block.
+    seen(await t.call(reviewer, 'POST', '/items/c/classify', { classification: 'personal', reason: 'His own taste' })).toMatchObject({ status: 201 });
+    // Recorded as personal, the item reads as blocked: it stays the owner's.
+    seen(t.item('c')).toMatchObject({ classification: 'blocked', state: 'owner-decision', moved: false });
+    // The project's own session and the Chief's are not a distinct reviewer, whatever conversation the body claims.
+    for (const s of [project, chief]) {
+      seen(await t.call(s, 'POST', '/items/b/classify', { classification: 'personal', reason: 'r', reviewerConversation: 'telegram:777' })).toMatchObject({ status: 403, body: { error: 'review-not-distinct' } });
+    }
+
+    const checkRef = doneItemCheckRef(GOAL, 'b', ITEM);
+    seen(await t.call(reviewer, 'POST', '/items/b/classify', { checkRef, classification: 'technical', reason: 'A measurable retest' })).toMatchObject({ status: 201 });
+    const rv = await t.call(reviewer, 'POST', '/items/b/review', { checkRef, verdict: 'agree', condition: COND, restoreKey: 'none' });
+    expect(rv.status).toBe(201);
+    const designation = { condition: COND, why: WHY, reviewKey: rv.body.reviewKey, restoreKey: 'none' };
+    for (const s of [reviewer, project]) seen(await t.call(s, 'POST', '/items/b/designate', designation)).toMatchObject({ status: 403, body: { error: 'chief-session-required' } });
+    const d = await t.call(chief, 'POST', '/items/b/designate', designation);
+    expect(d.status).toBe(201);
+    t.w.log.push({ messageId: 901, topicId: ROOT_TOPIC, fromUser: false, timestamp: new Date(t.w.now).toISOString(), text: `Agents now measure "${ITEM}". ${WHY}. Take it back: ${t.loop.restoreAction(CK, 'b', d.body.assignmentId)}` });
+    seen(await t.call(chief, 'POST', '/items/b/move-notice', { assignmentId: d.body.assignmentId, messageRef: '901' })).toMatchObject({ status: 201 });
+    await t.step();
+    seen(t.item('b')).toMatchObject({ moved: true });
+    const report = { state: 'met', evidence: 'Two green retests', assignmentId: d.body.assignmentId, generation: 'none' };
+    seen(await t.call(reviewer, 'POST', '/items/b/agent-report', report)).toMatchObject({ status: 403, body: { error: 'project-session-required' } });
+    seen(await t.call(project, 'POST', '/items/b/agent-report', report)).toMatchObject({ status: 201 });
+
+    // needs-you-owner-source-adapters §6: the owner still has item c to decide, so the project waits for an answer. Only the
+    // project's own session reads that wait and puts its question.
+    const q = await t.call(project, 'GET', '/question');
+    seen(q).toMatchObject({ status: 200, body: { waitEpisode: expect.any(String), waitKind: 'answer', openQuestion: null } });
+    const ask = { text: 'Which layout?', options: ['A', 'B'], idempotencyKey: 'question-1', expectedWaitEpisode: q.body.waitEpisode, expectedQuestionId: null };
+    for (const s of [reviewer, chief]) {
+      seen(await t.call(s, 'GET', '/question')).toMatchObject({ status: 403, body: { error: 'project-session-required' } });
+      seen(await t.call(s, 'POST', '/question', ask)).toMatchObject({ status: 403, body: { error: 'project-session-required' } });
+    }
+    seen(await t.call(project, 'POST', '/question', ask)).toMatchObject({ status: 201, body: { ok: true } });
+    seen(await t.call(project, 'GET', '/question')).toMatchObject({ status: 200, body: { openQuestion: { text: 'Which layout?', ownQuestion: true } } });
+  }, 60_000);
+
+  it('any other credential, a mismatched id and name, a released topic, a reused name or an ended session binds nobody', async () => {
+    const t = await realSessions();
+    const [reviewer, project] = [await t.start('r2', 777), await t.start('p2', 42)];
+    const rec = (tmux: string) => t.manager.listRunningSessions().find((s) => s.tmuxSession === tmux)!;
+    const post = async (key: string, p: string, body: unknown, headers: Record<string, string>) => {
+      const r = await fetch(`${t.base}${p}`, { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
+      return { status: r.status, body: await r.json() as Record<string, unknown> };
+    };
+    const send = (headers: Record<string, string>, key = AUTH) => post(key, '/items/c/classify', { classification: 'personal', reason: 'r' }, headers);
+    const as = (id: string, name: string) => ({ 'X-Instar-Session-Id': id, 'X-Session-Name': name });
+    const refused = { status: 403, body: { error: 'place-bound-session-required' } };
+    const old = { ...rec(reviewer) };
+    seen(await send({})).toMatchObject(refused);
+    seen(await send({ 'X-Session-Name': reviewer })).toMatchObject(refused);
+    seen(await send({ 'X-Instar-Session-Id': old.id })).toMatchObject(refused);
+    seen(await send(as(old.id, project))).toMatchObject(refused);
+    // The real middleware admits a dashboard session, but it is not the full agent key. Neither is a missing auth context.
+    seen(await send(as(old.id, reviewer), 'dst_dashboard')).toMatchObject(refused);
+    // A scoped token keeps its own binding; the headers of another session never widen it.
+    seen(await post('mps_project', '/items/c/classify', { classification: 'personal', reason: 'r' }, as(old.id, reviewer))).toMatchObject({ status: 403, body: { error: 'review-not-distinct' } });
+
+    // Released with the session still running and no successor, then held by another session.
+    t.telegram.unregisterTopic(777);
+    expect(rec(reviewer)).toBeDefined();
+    seen(await send(as(old.id, reviewer))).toMatchObject(refused);
+    t.telegram.registerTopicSession(777, project);
+    seen(await send(as(old.id, reviewer))).toMatchObject(refused);
+    t.telegram.unregisterTopic(777); t.telegram.registerTopicSession(42, project); t.telegram.registerTopicSession(777, reviewer);
+
+    // The name comes back under a new id while the old row says running. The store keeps one running row for a name, so
+    // the old row then stands alone: only the look at the live session tells them apart.
+    execFileSync(TMUX!, ['kill-session', '-t', `=${reviewer}`], { timeout: 5_000 });
+    t.state.saveSession({ ...old, status: 'completed' });
+    expect(await t.start('r2', 777)).toBe(reviewer);
+    const fresh = t.state.listSessions({ status: 'running' }).find((s) => s.tmuxSession === reviewer && s.id !== old.id)!;
+    t.state.saveSession({ ...old, status: 'running' });
+    expect(rec(reviewer).id).toBe(old.id);
+    seen(await send(as(old.id, reviewer))).toMatchObject(refused);
+    expect(t.item('c').classification).toBe('unclassified');
+    t.state.saveSession({ ...fresh, status: 'running' });
+    seen(await send(as(fresh.id, reviewer))).toMatchObject({ status: 201 });
+    expect(t.item('c').classification).toBe('blocked');
+
+    // Ended, with the row still running: nothing answers for it.
+    execFileSync(TMUX!, ['kill-session', '-t', `=${reviewer}`], { timeout: 5_000 });
+    expect(await t.manager.liveSessionHasId(reviewer, fresh.id)).toBe(false);
+    seen(await send(as(fresh.id, reviewer))).toMatchObject(refused);
+  }, 60_000);
+
+  it('routes mounted without the auth middleware bind nobody', async () => {
+    const t = await realSessions();
+    const reviewer = await t.start('r3', 777);
+    const id = t.manager.listRunningSessions().find((s) => s.tmuxSession === reviewer)!.id;
+    const bare = express(); bare.use(express.json()); bare.use(createRoutes(t.ctx()));
+    const headers = { 'X-Instar-Session-Id': id, 'X-Session-Name': reviewer };
+    await request(bare).post(`/chief-of-staff/projects/${encodeURIComponent(CK)}/items/c/classify`).set(headers).send({ classification: 'personal', reason: 'r' }).expect(403);
+  }, 60_000);
 });
