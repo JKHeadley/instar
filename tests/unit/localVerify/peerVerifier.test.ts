@@ -19,7 +19,7 @@ import { computePolicyHash } from '../../../src/localVerify/policy.js';
 import type { LocalVerifyRecord } from '../../../src/localVerify/record.js';
 import type { VerifyRunResult } from '../../../src/localVerify/orchestrator.js';
 import {
-  PEER_LIMITS, importRefusal, noteFailure, parsePeerMainRun, parsePeerRunRequest, parsePeers, peerHealthy,
+  PEER_LIMITS, importRefusal, noteFailure, peerBreakerNote, parsePeerMainRun, parsePeerRunRequest, parsePeers, peerHealthy,
   type PeerClient, type PeerHealth, type PeerResult, type PeerRunAnswer, type PeerRunRequest, type PeerStatus, type RemoteMarker,
 } from '../../../src/localVerify/peer.js';
 
@@ -1927,6 +1927,16 @@ describe('code review round 1 fixes', () => {
     expect(c.svc.getRecord(2, sha('c'), 'main')).toBeNull();
   });
 
+  it('the breaker note claims only what the queue and the reservation show', () => {
+    const note = (outstanding: boolean, reserved: boolean) => peerBreakerNote('peer1', 'result-unreachable', { outstanding, reserved });
+    for (const outstanding of [true, false]) for (const reserved of [true, false]) {
+      expect(note(outstanding, reserved)).toContain('offered no new verify for the next 30 minutes');
+      expect(note(outstanding, reserved).includes('An outstanding attempt is still assigned to this peer.')).toBe(outstanding);
+      expect(note(outstanding, reserved).includes('Changes reserved for this peer wait while that reservation applies.')).toBe(reserved);
+      expect(note(outstanding, reserved).includes('New work follows normal placement rules.')).toBe(!reserved);
+    }
+  });
+
   it('a peer whose attempts keep failing opens the breaker across entries (acceptance does not reset it)', async () => {
     const c = coordinator();
     for (const pr of [1, 2, 3]) await c.svc.request(pr);
@@ -1944,6 +1954,28 @@ describe('code review round 1 fixes', () => {
       await c.svc.tick();
     }
     expect(c.signals).toContain('local-verify:peer-breaker:peer1');
+  });
+
+  it.each([true, false])('the note of a breaker opened by a silent peer matches where the change went (reserved: %s)', async (reserved) => {
+    const c = coordinator();
+    c.svc.setRoutineMainDispatch(() => ({ enabled: true, preferredPeerMachineId: 'peer1', reserveOrdinaryForPreferredPeer: reserved }));
+    const notes: string[] = [];
+    const record = c.seams.signal;
+    c.seams.signal = (key, detail) => { record?.(key, detail); if (key === 'local-verify:peer-breaker:peer1') notes.push(String(detail.note)); };
+    c.peer.setStatus(null);
+    try {
+      await c.svc.request(1);
+      for (let i = 0; i <= PEER_LIMITS.breakerFailures; i++) {
+        await c.runTimers();
+        c.advance(PEER_LIMITS.statusMs);
+        await c.svc.tick();
+      }
+      expect(notes).toHaveLength(1);
+      expect(notes[0].includes('Changes reserved for this peer wait while that reservation applies.')).toBe(reserved);
+      expect(notes[0]).not.toContain('outstanding attempt');
+      expect(c.peer.runs()).toHaveLength(0);
+      expect(c.spawned).toHaveLength(reserved ? 0 : 1); // reserved: the change waits, as the note says
+    } finally { c.svc.shutdown(); }
   });
 
   it('dispatch is skipped (nothing sent) when the queue cannot be written', async () => {

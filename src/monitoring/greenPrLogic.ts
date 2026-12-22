@@ -354,6 +354,24 @@ export interface Episode {
    * Reset to 1 whenever the head changes. Absent ⇒ never had a confirm gap.
    */
   unconfirmedArmAttempts?: { head: string; count: number };
+  /** Merge attempts on this head that only failed to READ something (see FREE_FAILED_READS). */
+  failedReads?: { head: string; count: number };
+}
+
+/**
+ * Failed reads per head that do not count as merge attempts: the first offer plus the verifier's
+ * three re-offers (HANDOFF_READ_RETRY.budgetPerHead). Counted, one short outage could give a
+ * passing PR up until it got a new head, and the backoff could refuse the re-offer itself.
+ */
+export const FREE_FAILED_READS = 4;
+
+/**
+ * Does the runner's kept category say a read failed in passing (a transient HTTP status, a named
+ * network code, an unclassified read error)? A definite answer such as a 403 or 404 is false.
+ */
+export function isTransientReadDetail(detail: string | undefined): boolean {
+  return detail !== undefined && (detail === 'unclassified-read-error' || detail.startsWith('network:')
+    || /^http-status:(?:408|425|429|5\d\d)$/.test(detail));
 }
 
 export interface LadderConfig {
@@ -374,7 +392,7 @@ export function applyOutcome(
   outcome: string,
   nowMs: number,
   cfg: LadderConfig,
-  opts: { armedHead?: string } = {},
+  opts: { armedHead?: string; failedRead?: boolean } = {},
 ): { ep: Episode; terminal: boolean; feedsBreaker: boolean } {
   const next: Episode = { ...ep };
   if (outcome === 'merged') {
@@ -429,6 +447,20 @@ export function applyOutcome(
     next.lastAttemptAt = nowMs;
     next.nextEligibleAt = nowMs + cfg.backoffBaseMs;
     return { ep: next, terminal: false, feedsBreaker: false };
+  }
+  // A FAILED READ judged nothing: the first few per head cost no attempt and set no wait. The
+  // verifier's re-offers and the watcher's own ticks pace them. Beyond the allowance a read that
+  // keeps failing takes the ordinary ladder below, with its backoff, its end and its alert.
+  if (opts.failedRead) {
+    const head = opts.armedHead ?? ep.headRefOid;
+    const count = ep.failedReads?.head === head ? ep.failedReads.count + 1 : 1;
+    next.failedReads = { head, count };
+    if (count <= FREE_FAILED_READS) {
+      next.lastOutcome = outcome;
+      next.lastAttemptAt = nowMs;
+      next.nextEligibleAt = undefined;
+      return { ep: next, terminal: false, feedsBreaker: false };
+    }
   }
   // A real refusal/error: advance the ladder.
   next.attempts = ep.attempts + 1;

@@ -61,6 +61,10 @@ export const HANDOFF_READ_RETRY = Object.freeze({
  * - `error:counterpart-unreadable`: safe-merge could not read the file list or the counterpart for
  *   the rule-book check, also before any merge call. The script keeps a definite answer (such as a
  *   404) under `refused:constitution-counterpart`, which is NOT in this set.
+ * - `refused:verify-record-unmeasurable`: ONLY with a failed-read category. safe-merge could not reach
+ *   the server, re-read the PR or read the verify record; the record itself was never judged
+ *   (21 Dec, #4925: a green waited 9.5 minutes for a second offer). MergeRunner.parseResultDetail
+ *   gives the category only when every reason is such a read; without it the refusal is definite.
  * A verified absent or ineligible PR, a moved base, a policy hold, an ambiguous result (timeout,
  * no result line, a thrown hand-off), anything after a merge call (merge unconfirmed,
  * confirmation unreadable) and every other refusal are NOT in this set.
@@ -74,6 +78,7 @@ export const RETRYABLE_HANDOFF_READ_REASONS: ReadonlySet<string> = new Set([
   'refused:contexts-unverifiable',
   'error:pr-unreadable',
   'error:counterpart-unreadable',
+  'refused:verify-record-unmeasurable',
 ]);
 
 export function isRetryableHandoffReadFailure(outcome: string): boolean {
@@ -97,7 +102,7 @@ export function isRetryableHandoffReadFailure(outcome: string): boolean {
  * the same per-head budget (`budgetPerHead`) as the read retries, and never holds dispatch meanwhile.
  * Every re-offer goes back through the normal hand-off and the merger's every gate, so a
  * debounce that has not passed simply answers the same again. `refused:verify-record-unmeasurable`
- * is a definite refusal and is NOT in this set.
+ * is NOT in this set: a failed read is retried as a read (above), anything else is definite.
  */
 export const MERGER_NOT_READY_OUTCOMES: ReadonlySet<string> = new Set([
   'warm-up',

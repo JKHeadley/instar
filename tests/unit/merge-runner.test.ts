@@ -145,6 +145,30 @@ describe('parseResultDetail', () => {
     expect(parseResultDetail('safe-merge-result: {"result":"error:merge-unconfirmed","detail":"HTTP 503"}')).toBeNull();
     expect(classifyReadFailureDetail('HTTP 403 Invalid auth token')).toBe('http-status:403');
   });
+
+  const unmeasurable = (problems?: unknown) => parseResultDetail(`safe-merge-result: ${JSON.stringify({ result: 'refused:verify-record-unmeasurable', problems })}`);
+
+  it('an unmeasurable verify record keeps a category only when every reason is a failed read', () => {
+    expect(unmeasurable(['record read failed: The operation was aborted due to timeout token=secret'])).toBe('unclassified-read-error');
+    expect(unmeasurable(['server unreachable: connect ECONNREFUSED 127.0.0.1:4042'])).toBe('network:ECONNREFUSED');
+    expect(unmeasurable(['PR re-read failed: gh pr view exited 1: HTTP 502 Bad Gateway'])).toBe('http-status:502');
+    expect(unmeasurable(['PR re-read failed: gh pr view exited 1: HTTP 403 Forbidden'])).toBe('http-status:403'); // never re-offered
+  });
+
+  it('one definite answer among the failed reads wins, whatever the order', () => {
+    const passing = 'record read failed: HTTP 503';
+    const definite = 'PR re-read failed: HTTP 403';
+    expect(unmeasurable([passing, definite])).toBe('http-status:403');
+    expect(unmeasurable([definite, passing])).toBe('http-status:403');
+    expect(unmeasurable([passing, 'server unreachable: connect ECONNREFUSED'])).toBe('http-status:503');
+  });
+
+  it('an unmeasurable verify record with another, mixed, malformed or missing reason keeps no category', () => {
+    for (const problems of [undefined, [], 'record read failed: x', [7], ['main health unreadable'], ['GET /local-verify/record answered 503'],
+      ['record read failed: x', 'main health unreadable'], ['record read failed: x', null]]) {
+      expect(unmeasurable(problems)).toBeNull();
+    }
+  });
 });
 
 describe('DefaultMergeRunner — contract probe + hash pin', () => {

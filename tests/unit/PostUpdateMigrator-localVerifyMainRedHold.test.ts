@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { PostUpdateMigrator, LOCAL_VERIFY_MAIN_RED_HOLD_CLAUDEMD_LINE, LOCAL_VERIFY_MERGE_THROUGHPUT_CLAUDEMD_LINE } from '../../src/core/PostUpdateMigrator.js';
-import { generateClaudeMd, LOCAL_MAIN_WINDOW_LINE, LOCAL_VERIFY_RESERVATION_LINE, LOCAL_VERIFY_TRAIN_LINE } from '../../src/scaffold/templates.js';
+import { generateClaudeMd, LOCAL_MAIN_WINDOW_LINE, LOCAL_VERIFY_RESERVATION_LINE, LOCAL_VERIFY_RESERVATION_NEW_PHRASE, LOCAL_VERIFY_RESERVATION_OLD_PHRASE, LOCAL_VERIFY_TRAIN_LINE } from '../../src/scaffold/templates.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 type MigrationResult = { upgraded: string[]; skipped: string[]; errors: string[] };
@@ -260,6 +260,27 @@ describe('Local Verify failed-file diagnosis migration', () => {
     fs.writeFileSync(configPath, JSON.stringify({ monitoring: { localVerify: { enabled: true, failedFileDiagnosis: 'observe' } } }));
     migrate();
     expect(JSON.parse(fs.readFileSync(configPath, 'utf8')).monitoring.localVerify.failedFileDiagnosis).toBe('observe');
+  });
+});
+
+describe('Local Verify reservation guidance', () => {
+  const receipt = 'CLAUDE.md: reservation guidance names the peer breaker signal';
+
+  it('an existing guide gets the breaker signal once, with everything around the phrase kept', () => {
+    const oldLine = LOCAL_VERIFY_RESERVATION_LINE.replace(LOCAL_VERIFY_RESERVATION_NEW_PHRASE, LOCAL_VERIFY_RESERVATION_OLD_PHRASE);
+    expect(oldLine).not.toBe(LOCAL_VERIFY_RESERVATION_LINE);
+    const { projectDir, claudeMd } = project('# CLAUDE.md\n### Local Verify\n- Ask with `POST /local-verify`.\n' + oldLine + ' My own note.\n');
+    const m = new PostUpdateMigrator({ projectDir, stateDir: path.join(projectDir, '.instar'), port: 4042, hasTelegram: true, projectName: 'test-agent' });
+    expect(runMigrateClaudeMd(m).upgraded).toContain(receipt);
+    const after = fs.readFileSync(claudeMd, 'utf-8');
+    expect(after).toContain(LOCAL_VERIFY_RESERVATION_LINE + ' My own note.');
+    expect(after).not.toContain(LOCAL_VERIFY_RESERVATION_OLD_PHRASE);
+    expect(runMigrateClaudeMd(m).upgraded).not.toContain(receipt);
+  });
+
+  it('a new guide names the signal and needs no migration', () => {
+    expect(generateClaudeMd('fixture', 'Fixture', 4042, true)).toContain('`local-verify:peer-breaker` signal');
+    expect(LOCAL_VERIFY_RESERVATION_LINE).not.toContain(LOCAL_VERIFY_RESERVATION_OLD_PHRASE);
   });
 });
 
