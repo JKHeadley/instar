@@ -556,7 +556,7 @@ export interface LocalVerifyServiceSeams {
   /** A `main` head's subject and parents (release collapse); null when unreadable (verify as usual). */
   commitInfo?(sha: string, observation?: import('./mainCommitRead.js').MainCommitObservation): Promise<CommitInfo | null>;
   releasePreviewDelta?(before: string, after: string): Promise<string | null>;
-  /** Every path changed from the merge base of the two commits to `to`; a rename gives both names. Null: unreadable, malformed or cut short. */
+  /** Every path changed from the merge base of the two commits to `to`; a rename gives both names. Null: unreadable or malformed. Empty: too long to be whole. */
   changedPaths?(from: string, to: string): Promise<string[] | null>;
   /**
    * The local release proof (releaseLocalProof.computeReleaseProof): the tested merge and the
@@ -10625,7 +10625,7 @@ export class LocalVerifyService {
   private async prepareMainBaseHandoff(record: LocalVerifyRecord, hold: { pr: number; headSha: string; since: number },
     requireCurrentBase: boolean, exactOnly = false): Promise<
     { currentBaseProof: CurrentMainBaseProof } | { stackedCandidate: StackedMergeCandidate }
-    | { unhealthyMain: MainHealthSnapshot['state'] } | { unreadableMain: 'first-read' | 'stability-read' }
+    | { unhealthyMain: MainHealthSnapshot['state'] } | { unreadableMain: 'first-read' | 'landing-read' | 'stability-read' }
     | { ownershipLost: 'stopping' | 'hold-lost' | 'lease-lost' } | null> {
     if (!this.seams.baseHead || record.baseRefName !== 'main' || record.outcome !== 'success'
       || record.pr < 1 || !isValidSha(record.baseSha) || !isValidSha(record.headSha)) return null;
@@ -10669,7 +10669,9 @@ export class LocalVerifyService {
       const lostAfterProof = lost();
       if (lostAfterProof) return lostAfterProof;
       if (!release) {
-        if (requireCurrentBase) return null;
+        // What could not be read refuses nothing: the green is kept for one read retry, as for an unreadable main.
+        const refused = refusal.mayPass ? { unreadableMain: 'landing-read' as const } : null;
+        if (requireCurrentBase) return refused;
         const stackedCandidate = await this.prepareStackedMergeCandidate(record, hold);
         const lostAfterStack = lost();
         if (lostAfterStack) return lostAfterStack;
@@ -10678,7 +10680,7 @@ export class LocalVerifyService {
         const survives = await this.survivesLandings(record, freshBase, lost);
         const lostAfterFiles = lost();
         if (lostAfterFiles) return lostAfterFiles;
-        if (!survives) return null;
+        if (!survives) return survives === null ? { unreadableMain: 'landing-read' } : refused;
       } else this.audit({ event: 'merge-handoff-release-preview', pr: record.pr, testedBase: record.baseSha, release: freshBase });
     }
     const stableBase = await this.seams.baseHead('main').catch(() => null); // @silent-fallback-ok: a failed second read cannot establish a stable current-base proof; it is kept for one read retry.
@@ -10774,19 +10776,25 @@ export class LocalVerifyService {
     return reason === null;
   }
 
-  /** From the run's base to `main`: one or more landings that each leave the run alone (landingApart.ts), and certified releases. */
-  private async landingsLeaveRunAlone(run: { headSha: string; baseSha: string }, main: string): Promise<boolean> {
-    const paths = async (from: string, to: string) => await this.seams.changedPaths?.(from, to).catch(() => null) ?? null; // @silent-fallback-ok: an unreadable change is not apart
+  /** From the run's base to `main`: one or more landings that each leave the run alone (landingApart.ts), and certified releases. Null: a commit or a file list could not be read. */
+  private async landingsLeaveRunAlone(run: { headSha: string; baseSha: string }, main: string): Promise<boolean | null> {
+    if (!this.seams.changedPaths) return false;
+    const paths = async (from: string, to: string) => await this.seams.changedPaths!(from, to).catch(() => null); // @silent-fallback-ok: an unreadable change is answered as unreadable
     const own = await paths(run.baseSha, run.headSha);
+    if (!own) return null;
     let landings = 0;
     let at = main;
-    for (let step = 0; own && step < RELEASE_CHAIN_LIMITS.maxSteps; step++) {
+    for (let step = 0; step < RELEASE_CHAIN_LIMITS.maxSteps; step++) {
       const c = await this.chainCommit(at);
-      if (!c || c.parents.length !== 1) return false;
+      if (!c) return null;
+      if (c.parents.length !== 1) return false;
       const parent = c.parents[0];
       if (!c.certifiedRelease) {
         // A release that is not certified is no ordinary landing: the release proof decides it.
-        if (c.releaseSubject || !landingLeavesRunAlone(own, await paths(parent, at))) return false;
+        if (c.releaseSubject) return false;
+        const theirs = await paths(parent, at);
+        if (!theirs) return null;
+        if (!landingLeavesRunAlone(own, theirs)) return false;
         landings++;
       }
       if (parent === run.baseSha) return landings > 0;
@@ -10797,15 +10805,19 @@ export class LocalVerifyService {
 
   /**
    * Whether this complete green may land on `main` although its run never saw it. The open survivor is
-   * saved before the hand-off, so a restart cannot let a second one through.
+   * saved before the hand-off, so a restart cannot let a second one through. Null: it could not be read.
    */
-  private async survivesLandings(record: LocalVerifyRecord, main: string, lost: () => unknown): Promise<boolean> {
+  private async survivesLandings(record: LocalVerifyRecord, main: string, lost: () => unknown): Promise<boolean | null> {
     const answer = (survives: boolean, reason: string): boolean => {
       this.audit({ event: 'merge-handoff-landing-apart', pr: record.pr, headSha: record.headSha, testedBase: record.baseSha, main, survives, reason });
       return survives;
     };
     if (!this.completePass(record)) return answer(false, 'not-a-complete-pass');
-    if (!await this.landingsLeaveRunAlone(record, main)) return answer(false, 'not-apart');
+    const apart = await this.landingsLeaveRunAlone(record, main);
+    if (!apart) {
+      answer(false, apart === null ? 'unreadable' : 'not-apart');
+      return apart;
+    }
     const saved = this.trust().openSurvivors;
     const survivors = readOpenSurvivors(this.trust());
     if (!survivors) return answer(false, 'survivors-unreadable');

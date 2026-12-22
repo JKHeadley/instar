@@ -1,0 +1,120 @@
+{
+  "ts": "2026-12-22T15:49:50.826Z",
+  "slug": "group-failed-read-keeps-pass",
+  "headCommit": "796472b12f153876942aa8bce14deb3b14799ef6",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 43,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/serviceSeams.ts"
+    ],
+    "addedLines": 28,
+    "deletedLines": 15
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "65b5449cac49c1bbcefe0a6c7c34d86b7dd9dcca221eda423c124a4a03296f36",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop or timer; the existing retry keeps its three attempts and ten minutes"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A small correction inside one decision: a failed read takes the retry that already exists for the same step; nothing new may land; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-22T15-49-22-403Z-group-failed-read-keeps-pass-abe8cb9f.json",
+      "hash": "da51ee485d55a2a6a01ef15fd38f6db9950bdee5",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-failed-read-keeps-pass.md",
+      "hash": "034ee32804c7e80f5c05f7f8616bb3378cf8776c",
+      "stagedHash": "034ee32804c7e80f5c05f7f8616bb3378cf8776c"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 401
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 85
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 71
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 62
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 160
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 249
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 52
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 82
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 37
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 60
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 45
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 121
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 25,
+        "deleted": 13,
+        "baseBlob": "2d559013232934ff93a12511c399a91c809a5e0d",
+        "stagedBlob": "af1ed33a473161714bedfb6a1afbe9767331ea0f"
+      },
+      {
+        "path": "src/localVerify/serviceSeams.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "ecb46bad62daa811e4af254dc6ecfc7ed9da0f21",
+        "stagedBlob": "0c0ba3112a8b3dcf7fdd6fe531a01bb0438028e4"
+      }
+    ]
+  }
+}

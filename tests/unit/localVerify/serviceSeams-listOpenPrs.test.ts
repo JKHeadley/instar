@@ -61,9 +61,12 @@ describe('listOpenPrs default seam', () => {
       ['an unknown status', [file('src/a.ts'), file('src/new.ts', { status: 'moved' })]],
       ['a rename without its old name', [file('src/a.ts'), file('src/new.ts', { status: 'renamed' })]],
       ['no list', null],
-      ['a list as long as GitHub cuts it', Array.from({ length: 300 }, (_, i) => file(`src/${i}.ts`))],
     ])('refuses the whole list: %s', async (_name, rows) => {
       expect(await read(rows)).toBeNull();
+    });
+
+    it('gives an empty list, not a failed read, for one as long as GitHub cuts it', async () => {
+      expect(await read(Array.from({ length: 300 }, (_, i) => file(`src/${i}.ts`)))).toEqual([]);
     });
 
     it('refuses a failed read and a name that is no commit', async () => {

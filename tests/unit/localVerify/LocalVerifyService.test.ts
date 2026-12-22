@@ -2946,7 +2946,7 @@ describe('protected main equal-tree verification credit', () => {
     it('gives up after the listed waits, and does not wait at all for an answer that cannot change', async () => {
       const never = handoff({ infos: ['uncertified'] });
       try {
-        expect(await never.run()).toBeNull();
+        expect(await never.run()).toEqual({ unreadableMain: 'landing-read' }); // the green is kept, not run again
         expect(never.waits).toEqual([...RELEASE_RECHECK.waitsMs]);
         expect(never.waits.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(RELEASE_RECHECK.maxMs);
       } finally { never.r.s.svc.shutdown(); }
@@ -2994,13 +2994,29 @@ describe('protected main equal-tree verification credit', () => {
       });
 
       it.each([
-        ['a certified release alone', { subject: 'chore: release v1.2.3 [skip ci]', releaseDelta: D }],
-        ['a release that is not certified', { subject: 'chore: release v1.2.3 [skip ci]' }],
-      ])('%s is left to the release proof', async (_name, info) => {
+        ['a certified release alone', { subject: 'chore: release v1.2.3 [skip ci]', files: [{ filename: 'package-lock.json' }], releaseDelta: D }, accepted, undefined],
+        ['a release that is not certified', { subject: 'chore: release v1.2.3 [skip ci]' }, { unreadableMain: 'landing-read' }, 'not-apart'],
+      ])('%s is left to the release proof', async (_name, info, want, why) => {
         const s = survive('src/other.ts', info);
         try {
-          expect(await s.offer()).toBeNull();
-          expect(s.reason()).toBe('not-apart');
+          expect(await s.offer()).toMatchObject(want);
+          expect(s.reason()).toBe(why);
+        } finally { s.end(); }
+      });
+
+      // 22 Dec, #4947: a failed read at the hand-off was taken for a shared file, and the finished pass was given up.
+      it.each(['its own files', 'the files of the landing', 'the landing itself'])('keeps the pass for one read retry when %s cannot be read, and hands it over once they can', async (what) => {
+        const s = survive();
+        const { changedPaths, commitInfo } = s.p.seams;
+        let reads = 0;
+        s.p.seams.changedPaths = async (from, to) => (what === (to === L ? 'the files of the landing' : 'its own files') ? null : changedPaths!(from, to));
+        s.p.seams.commitInfo = async (c) => (what === 'the landing itself' && ++reads > 1 ? null : commitInfo!(c)); // the release check could still read it
+        try {
+          expect(await s.offer()).toEqual({ unreadableMain: 'landing-read' });
+          expect(s.reason()).toBe('unreadable');
+          expect(s.p.trust().openSurvivors).toBeUndefined();
+          Object.assign(s.p.seams, { changedPaths, commitInfo });
+          expect(await s.offer()).toMatchObject(accepted);
         } finally { s.end(); }
       });
 
@@ -3053,7 +3069,7 @@ describe('protected main equal-tree verification credit', () => {
     it('stops waiting once the hand-off is a minute old', async () => {
       const h = handoff({ infos: ['uncertified'], onWait: (_p, advance) => advance(RELEASE_RECHECK.maxMs) });
       try {
-        expect(await h.run()).toBeNull();
+        expect(await h.run()).toEqual({ unreadableMain: 'landing-read' });
         expect(h.waits).toHaveLength(1);
       } finally { h.r.s.svc.shutdown(); }
     });
