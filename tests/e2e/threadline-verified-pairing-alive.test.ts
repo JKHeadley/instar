@@ -34,6 +34,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { MemoryPrivacy } from '../../src/users/MemoryPrivacy.js';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { ExternalOperationGate } from '../../src/core/ExternalOperationGate.js';
 import { buildStandingPeerSend } from '../../src/threadline/StandingPeerSend.js';
@@ -86,6 +87,7 @@ describe('Secure A2A Verified Pairing E2E lifecycle (feature is alive)', () => {
   let server: AgentServer;
   let app: express.Express;
   let trustManager: AgentTrustManager;
+  let memoryPrivacy: MemoryPrivacy;
   const pinnedSubmissions: Array<{ fp: string; message: string }> = [];
 
   // The local agent and the peer it pairs with (Dawn).
@@ -138,8 +140,14 @@ describe('Secure A2A Verified Pairing E2E lifecycle (feature is alive)', () => {
 
     // Mirror production: a REAL AgentTrustManager wired via `unifiedTrust`.
     trustManager = new AgentTrustManager({ stateDir });
+    memoryPrivacy = new MemoryPrivacy({
+      stateDir, instarRoot: path.join(tmpDir, 'instar-root'), agentId: 'e2e',
+      config: () => ({ enabled: true }), users: () => [], reachable: () => ({}),
+    });
     server = new AgentServer({
       config,
+      memoryPrivacy,
+      threadResumeMap: { get: (id: string) => id === 'fixture-thread' ? { peerFingerprint: peer.fp } : null },
       sessionManager: createMockSessionManager() as never,
       state: new StateManager(stateDir),
       unifiedTrust: { trustManager } as never,
@@ -228,6 +236,27 @@ describe('Secure A2A Verified Pairing E2E lifecycle (feature is alive)', () => {
     const profile = trustManager.getProfileByFingerprint(peer.fp);
     expect(profile?.pairingState).toBe('mutual-verified');
     expect(profile?.source).toBe('mutual-verified');
+  });
+
+  it('admits ordinary messages after pairing without giving a scoped conversation the agent credential’s reach', async () => {
+    const scoped = memoryPrivacy.issueSessionToken('fixture-session', { kind: 'owner' }, 'telegram:topic:42');
+    const evaluate = (token: string, tool_name: string, extra: Record<string, string>) =>
+      request(app).post('/operations/evaluate').auth(token, { type: 'bearer' }).set('X-Instar-Request', '1')
+        .send({ service: 'threadline', mutability: 'modify', reversibility: 'reversible', description: 'Threadline send',
+          tool_name, tool_input: { agentId: peer.fp, message: 'Are the changes ready?', ...extra } });
+    const reply = { threadId: 'fixture-thread', inReplyTo: 'fixture-question' };
+    const tool = 'mcp__threadline__threadline_send';
+    const denied = await evaluate(scoped, tool, reply);
+    expect(denied.status).toBe(403);
+    expect(denied.body.error).toBe('not-available-to-this-session');
+    for (const name of [tool, 'threadline_send']) {
+      for (const input of [{}, reply] as Record<string, string>[]) {
+        const r = await evaluate(AUTH, name, input);
+        expect(r.status).toBe(200);
+        expect(r.body.action).toBe('proceed');
+      }
+    }
+    expect(pinnedSubmissions).toEqual([]);
   });
 
   it('wires the verified standing send through AgentServer and confines it to the paired key', async () => {

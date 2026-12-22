@@ -7,11 +7,19 @@
 import { issueOperatorProofForTesting, proposalHashOf } from '../../src/core/TrustRaiseGuard.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import express from 'express';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
+import { sendMessageViaHttp } from '../../src/threadline/mcp-http-client.js';
 import request from 'supertest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { createRoutes, type RouteContext } from '../../src/server/routes.js';
+import { ThreadlineNicknames } from '../../src/threadline/ThreadlineNicknames.js';
+import { AgentTrustManager } from '../../src/threadline/AgentTrustManager.js';
+import { generateIdentityKeyPair } from '../../src/threadline/ThreadlineCrypto.js';
+import { computeFingerprint } from '../../src/threadline/client/MessageEncryptor.js';
 import { ProcessIntegrity } from '../../src/core/ProcessIntegrity.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { ensureLifelineIngressSecret, LIFELINE_SECRET_HEADER } from '../../src/core/LifelineIngressSecret.js';
@@ -64,6 +72,185 @@ const evaluate = (tool_name: string, tool_input: Record<string, unknown>) => req
   .send({ service: tool_name.split('__')[1], mutability: 'write', reversibility: 'irreversible', description: 'x', itemCount: 1, tool_name, tool_input });
 const forward = (text: string, replyTo?: number) => request(app).post('/internal/telegram-forward').set('Authorization', `Bearer ${AUTH}`).set(LIFELINE_SECRET_HEADER, ensureLifelineIngressSecret(stateDir))
   .send({ topicId: 1, text, fromUserId: OWNER, fromFirstName: 'O', messageId: 9000 + updateId, updateId: updateId++, sourceChatType: 'private', sourceChatId: OWNER, senderIsBot: false, ...(replyTo !== undefined ? { replyToMessageId: replyTo } : {}), lifelineVersion: VERSION });
+
+describe('ordinary Threadline messages through the operation gate', () => {
+  const sendTool = 'mcp__threadline__threadline_send';
+  const peer = generateIdentityKeyPair().publicKey;
+  const fp = computeFingerprint(peer);
+  const stranger = computeFingerprint(generateIdentityKeyPair().publicKey);
+  const message = { agentId: fp, message: 'Has the review finished?' };
+  const reply = { ...message, threadId: 'review-thread', inReplyTo: 'review-question' };
+
+  beforeEach(() => {
+    const trustManager = new AgentTrustManager({ stateDir });
+    expect(trustManager.markInviteVerified(fp, {
+      peerIdentityPub: peer.toString('hex'), ownIdentityPub: generateIdentityKeyPair().publicKey.toString('hex'),
+      displayName: 'Scout', via: 'fixture invite',
+    })).toBe(true);
+    trustManager.flush();
+    routeContext.unifiedTrust = { trustManager } as never;
+    routeContext.threadResumeMap = { get: (id: string) => id === 'review-thread'
+      ? { peerFingerprint: fp } : id === 'other-thread' ? { peerFingerprint: stranger } : null } as never;
+  });
+
+  const check = (tool_name: string, tool_input: Record<string, unknown>) =>
+    request(app).post('/operations/evaluate').auth(AUTH, { type: 'bearer' }).send({
+      service: 'threadline', mutability: 'modify', reversibility: 'reversible',
+      description: 'Threadline message', tool_name, tool_input,
+    }).expect(200);
+
+  it.each([sendTool, 'threadline_send'])('admits consecutive paired sends and replies without a card for %s', async (tool) => {
+    for (const input of [message, reply, { ...reply, message: 'One more detail.' }]) {
+      expect((await check(tool, input)).body.action).toBe('proceed');
+    }
+    expect(sent).toEqual([]);
+    expect(runtime.store.openRequests()).toEqual([]);
+  });
+
+  it.each([[sendTool, true], ['threadline_send', true], [sendTool, false], ['threadline_send', false]] as const)(
+    'admits a verified contact by local name through %s with relay history %s', async (tool, received) => {
+    const manager = routeContext.unifiedTrust!.trustManager;
+    manager.getOrCreateProfileByFingerprint(stranger, undefined, { relayFirstContact: true });
+    if (received) manager.recordMessageReceivedByFingerprint(stranger);
+    manager.flush();
+    const directory = path.join(stateDir, 'threadline');
+    fs.mkdirSync(directory, { recursive: true });
+    fs.writeFileSync(path.join(directory, 'known-agents.json'), JSON.stringify({
+      agents: [{ name: 'ExampleAgent', fingerprint: stranger }],
+    }));
+    const named = { agentId: 'ExampleAgent', message: 'Any news?', purpose: 'check progress', originTopicId: 12 };
+    for (const input of [named, { ...named, newThread: true }, { ...named, threadId: 'other-thread', inReplyTo: 'question' }]) {
+      expect((await check(tool, input)).body.action).toBe('proceed');
+    }
+    expect(sent).toEqual([]);
+    expect(runtime.store.openRequests()).toEqual([]);
+  });
+
+  it.each(['moved', 'unreadable'])('never sends after a name binding is %s', async failure => {
+    const directory = path.join(stateDir, 'threadline', 'known-agents.json');
+    fs.writeFileSync(directory, '{"agents":[]}');
+    const aliases = new ThreadlineNicknames({ stateDir });
+    const name = failure === 'moved' ? 'Guide' : 'Scout';
+    if (failure === 'moved') aliases.set(fp, name);
+    const input = { ...message, agentId: name };
+    const server = app.listen(0, '127.0.0.1');
+    try {
+      await once(server, 'listening');
+      const address = server.address();
+      if (!address || typeof address === 'string') throw new Error('Missing test port');
+      const port = address.port;
+      fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({ port, trustJourney: { legacyImportedAt: 1 } }));
+      const migrator = new PostUpdateMigrator({ projectDir: tmp, stateDir, port, projectName: 'local', hasTelegram: true });
+      const hook = path.join(stateDir, 'hooks/instar/external-operation-gate.js');
+      fs.mkdirSync(path.dirname(hook), { recursive: true });
+      fs.writeFileSync(hook, 'stale');
+      migrator.repairCompactionRecoveryHooks();
+      const child = spawn(process.execPath, [hook], {
+        cwd: tmp, env: { PATH: process.env.PATH, HOME: tmp, CLAUDE_PROJECT_DIR: tmp, INSTAR_AUTH_TOKEN: AUTH },
+      });
+      let output = '';
+      child.stdout.on('data', chunk => { output += chunk; });
+      const closed = once(child, 'close');
+      child.stdin.end(JSON.stringify({ tool_name: sendTool, tool_input: input }));
+      expect((await closed)[0]).toBe(0);
+      const updated = JSON.parse(output).hookSpecificOutput.updatedInput;
+      expect(updated).toEqual({ ...input, agentId: name + ':' + fp });
+      const send = vi.fn();
+      const resolveAgent = vi.fn(async () => stranger);
+      routeContext.threadlineRelayClient = { connectionState: 'connected', resolveAgent,
+        sendAuto: send, sendAutoWithThread: send, sendOrdinaryToPinned: send } as never;
+      if (failure === 'moved') {
+        const manager = routeContext.unifiedTrust!.trustManager;
+        manager.getOrCreateProfileByFingerprint(stranger, undefined, { relayFirstContact: true });
+        manager.recordMessageReceivedByFingerprint(stranger);
+        aliases.delete(fp);
+        aliases.set(stranger, name);
+        expect((await check(sendTool, input)).body.recipientFingerprint).toBe(stranger);
+      } else {
+        fs.writeFileSync(directory, '{');
+        expect((await check(sendTool, input)).body.trust).toMatchObject({ verdict: 'ask' });
+      }
+      // Both stdio and HTTP pass the MCP tool's agentId through this client.
+      const result = await sendMessageViaHttp({
+        targetAgent: updated.agentId, message: updated.message, waitForReply: false, timeoutSeconds: 5,
+      }, port, AUTH);
+      expect(result.error).toContain('threadline-recipient-changed');
+      expect(resolveAgent).not.toHaveBeenCalled();
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+
+  it('recognizes an unambiguous profile and stops matching it when another profile uses the name', async () => {
+    fs.writeFileSync(path.join(stateDir, 'threadline', 'known-agents.json'), '{"agents":[]}');
+    const named = { ...message, agentId: 'Scout' };
+    expect((await check(sendTool, named)).body.action).toBe('proceed');
+    routeContext.unifiedTrust!.trustManager.getOrCreateProfileByFingerprint(stranger, 'Scout');
+    expect((await check(sendTool, named)).body.trust).toMatchObject({ verdict: 'ask' });
+  });
+
+  it('refuses a conflicting durable thread owner at the relay even without a resume entry', async () => {
+    routeContext.threadResumeMap = { get: () => null, ownership: () => ({ owner: stranger }) } as never;
+    const result = await request(app).post('/threadline/relay-send').auth(AUTH, { type: 'bearer' })
+      .send({ targetAgent: fp, threadId: 'other-thread', message: 'hello' }).expect(403);
+    expect(result.body.error).toBe('thread-of-another-peer');
+  });
+
+  it('keeps a duplicate directory name governed even when one matching profile qualifies', async () => {
+    const directory = path.join(stateDir, 'threadline');
+    fs.mkdirSync(directory, { recursive: true });
+    fs.writeFileSync(path.join(directory, 'known-agents.json'), JSON.stringify({
+      agents: [fp, stranger].map(fingerprint => ({ name: 'Scout', fingerprint })),
+    }));
+    expect((await check(sendTool, { ...message, agentId: 'Scout' })).body.trust).toMatchObject({ verdict: 'ask' });
+  });
+
+  it.each(['absent', 'different'])('checks the relay recipient after a local fingerprint is %s', async kind => {
+    const directory = path.join(stateDir, 'threadline');
+    fs.mkdirSync(directory, { recursive: true });
+    fs.writeFileSync(path.join(directory, 'known-agents.json'), JSON.stringify({
+      agents: [{ name: 'Scout', fingerprint: fp, port: 4321 }],
+    }));
+    const health = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(
+      JSON.stringify(kind === 'absent' ? {} : { fingerprint: stranger }), { status: 200 },
+    ));
+    const send = vi.fn();
+    const resolveAgent = vi.fn(async () => stranger);
+    routeContext.threadlineRelayClient = { connectionState: 'connected', resolveAgent,
+      sendAuto: send, sendAutoWithThread: send, sendOrdinaryToPinned: send } as never;
+    const result = await request(app).post('/threadline/relay-send').auth(AUTH, { type: 'bearer' })
+      .send({ targetAgent: 'Scout', message: 'hello' }).expect(409);
+    expect(result.body.error).toBe('threadline-recipient-changed');
+    expect(health).toHaveBeenCalledTimes(1);
+    if (kind === 'absent') expect(resolveAgent).toHaveBeenCalledWith('Scout');
+    else expect(resolveAgent).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('leaves an unknown fingerprint subject to the ordinary approval decision', async () => {
+    const result = await check(sendTool, { ...message, agentId: stranger });
+    expect(result.body.trust).toMatchObject({ verdict: 'ask' });
+  });
+
+  it.each([sendTool, 'threadline_send'])('blocks a verified target on another peer’s thread for %s', async (tool) => {
+    expect((await check(tool, { ...reply, threadId: 'other-thread' })).body.action).toBe('block');
+    expect(runtime.store.openRequests()).toEqual([]);
+  });
+
+  it('honors a blocked Threadline operation even for a verified peer', async () => {
+    trust.grantTrust('threadline', 'modify', 'blocked', 'owner restriction');
+    expect((await check(sendTool, reply)).body.action).toBe('block');
+    expect(runtime.store.openRequests()).toEqual([]);
+  });
+
+  it('keeps a read-only Threadline service read-only', async () => {
+    routeContext.operationGate = new ExternalOperationGate({ stateDir, readOnlyServices: ['threadline'] });
+    expect((await check(sendTool, message)).body.action).toBe('block');
+    expect(runtime.store.openRequests()).toEqual([]);
+  });
+});
 
 describe('governed effects over HTTP', () => {
   it('connector namespace reads use the existing read policy while writes and unknown tools remain governed', async () => {
