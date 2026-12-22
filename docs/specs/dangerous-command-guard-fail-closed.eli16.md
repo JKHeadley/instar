@@ -6,6 +6,8 @@ Every instar agent has a safety guard that looks at each shell command before it
 like deleting folders, wiping a git branch, or merging a pull request whose tests are failing. This change fixes a
 weakness: when the guard could not read or check a command, it let the command through instead of stopping it.
 
+The guard distinguishes saving a command example in a file from asking the shell to run it. If two fields in the same request give different commands, the guard stops the request before deciding which tool will handle it.
+
 ## What already exists
 
 The guard has run on every agent for months. It has two modes:

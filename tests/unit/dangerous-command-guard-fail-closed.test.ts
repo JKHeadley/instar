@@ -186,6 +186,12 @@ describe.each(ALL)('dangerous-command-guard (%s copy): unreadable input is refus
     expect(run(g, { stdin: JSON.stringify({ tool_name: 'exec', tool_input: 'await tools.exec_command({})' }) }).rc).toBe(0);
     expect(run(g, { stdin: JSON.stringify({ tool_name: 'mcp__x__y', tool_input: null }) }).rc).toBe(0);
     expect(run(g, { stdin: JSON.stringify({ tool_name: 'Read', tool_input: { file_path: '/x' } }) }).rc).toBe(0);
+    // Codex's file edit carries the patch in command: text to write, not a command. By that exact name only.
+    const patch = `*** Begin Patch\n*** Update File: clean.sh\n@@\n ${RF}\n+echo done\n*** End Patch`;
+    expect(run(g, { stdin: JSON.stringify({ tool_name: 'apply_patch', tool_input: { command: patch } }) }).rc).toBe(0);
+    expect(run(g, { stdin: JSON.stringify({ tool_name: 'apply_patch', tool_input: { command: patch, cmd: 'ls' } }) }).rc).toBe(2);
+    expect(run(g, { stdin: JSON.stringify({ tool_name: 'Bash', tool_input: { command: `apply_patch <<'P'\n*** End Patch\nP\n${RF}` } }) }).rc).toBe(2);
+    expect(run(g, { stdin: JSON.stringify({ tool_name: 'some_new_shell', tool_input: { command: RF } }) }).rc).toBe(2);
   });
   it('without a working python3 the event is read with node, still failing closed', () => {
     const nopy = fs.mkdtempSync(path.join(tmp, 'nopy-'));
@@ -193,6 +199,9 @@ describe.each(ALL)('dangerous-command-guard (%s copy): unreadable input is refus
     const env = { PATH: `${nopy}:${path.join(tmp, 'bin')}:${process.env.PATH}` };
     expect(run(g, { stdin: JSON.stringify({ tool_name: 'Bash', tool_input: { command: RF } }), env }).rc).toBe(2);
     expect(run(g, { stdin: JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'ls' } }), env }).rc).toBe(0);
+    expect(run(g, { stdin: JSON.stringify({ tool_name: 'apply_patch', tool_input: { command: RF } }), env }).rc).toBe(0);
+    expect(run(g, { stdin: JSON.stringify({ tool_name: 'apply_patch', tool_input: { command: 'a', cmd: 'b' } }), env }).rc).toBe(2);
+    expect(run(g, { stdin: JSON.stringify({ tool_name: 'some_new_shell', tool_input: { command: RF } }), env }).rc).toBe(2);
     expect(run(g, { stdin: 'not json', env }).rc).toBe(2);
     expect(run(g, { stdin: JSON.stringify({ tool_name: 'Bash', tool_input: {} }), env }).rc).toBe(2);
     expect(run(g, { stdin: JSON.stringify({ tool_name: 'bash', tool_input: {} }), env }).rc).toBe(2);
@@ -325,7 +334,8 @@ describe.each(INLINE)('dangerous-command-guard (%s copy): gh pr merge gate fails
     ['a pin that is not a full SHA', 'gh pr merge 12 -R o/r --match-head-commit abc123', G, 2],
     ['a PR title that says merge gate', 'gh pr create --title "fix(guard): merge gate fails closed" --body x', { GH_CHECKS: RED }, 0],
     ['a PR comment that says ready to merge', 'gh pr comment 12 --body "ready to merge"', { GH_CHECKS: RED }, 0],
-    // 15 Dec 2026: a command with the word gh and any substitution is refused as a whole (write the body to a file first).
+    // 15 Dec 2026: a gh call that is not a literal read is refused when the command holds a substitution (write the body to a
+    // file first).
     ['a PR body heredoc inside $( ) that says merge', "gh pr create --title t --body \"$(cat <<'EOF'\nSafe to merge.\nEOF\n)\"", { GH_CHECKS: RED }, 2],
     ['source before a green merge', 'source ./x.sh; gh pr merge 12 -R o/r', G, 2],
     ['a push before a green merge', 'git push origin HEAD && gh pr merge 12 -R o/r', G, 2],
@@ -336,7 +346,7 @@ describe.each(INLINE)('dangerous-command-guard (%s copy): gh pr merge gate fails
     ['echo piped into sh', "echo 'gh pr merge 5 -R o/r' | sh", { GH_CHECKS: RED }, 2],
     ['a split-quoted merge word', "gh pr mer''ge 5 -R o/r", { GH_CHECKS: RED }, 2],
     ['update-branch before a green merge', 'gh pr update-branch 5 -R o/r && gh pr merge 5 -R o/r', G, 2],
-    // 15 Dec 2026: the word gh plus a substitution anywhere is refused (git commit -F - with a quoted heredoc is the route).
+    // 15 Dec 2026: text naming gh and merge plus a substitution is refused (git commit -F - with a quoted heredoc is the route).
     ['a commit heredoc message that mentions gh pr merge', "git commit -m \"$(cat <<'EOF'\ndocs: gh pr merge needs -R\nEOF\n)\"", { GH_CHECKS: RED }, 2],
     ['git commit -F - with a quoted heredoc', "git commit -F - <<'EOF'\ngh pr merge 12 is documented\nEOF", { GH_CHECKS: RED }, 0],
     ['a quoted heredoc into bash is still checked', "bash <<'EOF'\ngh pr merge 5 -R o/r\nEOF", { GH_CHECKS: RED }, 2],
@@ -410,8 +420,9 @@ describe.each(INLINE)('dangerous-command-guard (%s copy): gh pr merge gate fails
     ['a # inside a quoted subject is not a comment', 'gh pr merge 5 -R o/r --squash --subject "fix #12"', G, 0],
     ['${#x} is not a comment', 'echo "${#x}" gh merge', G, 0],
     ['a # line inside a quoted comment body is data', "gh pr comment 5 -R o/r -F - <<'EOF'\n# don't merge yet\nEOF", { GH_CHECKS: RED }, 0],
-    // 15 Dec 2026: a merge word hidden in a substitution after a literal gh pr was allowed. A command whose whole raw text
-    // has the word gh and any substitution is refused, before heredoc handling and the early exit for commands with no merge.
+    // 15 Dec 2026: a merge word hidden in a substitution after a literal gh pr was allowed. A command with the word gh and any
+    // substitution is refused before heredoc handling and the early exit for commands with no merge. 22 Dec 2026: the one
+    // exception is a command with no merge in its text whose every gh call is a literal read; anything unclear is refused.
     ['merge hidden in a substitution after gh pr', 'gh pr $(echo merge) 5 -R o/r --admin', G, 2],
     ['merge built at run time in a substitution (no merge in the text)', 'gh pr $(printf %s%s mer ge) 5 -R o/r --admin', G, 2],
     ['merge split by quotes inside a substitution', 'gh pr $(echo mer""ge) 5 -R o/r --admin', G, 2],
@@ -420,17 +431,34 @@ describe.each(INLINE)('dangerous-command-guard (%s copy): gh pr merge gate fails
     ['a substitution adding a flag to a green merge', 'gh pr merge 12 -R o/r $(echo --admin)', G, 2],
     ['a process substitution in a green merge', 'gh pr merge 12 -R o/r --squash <(echo x)', G, 2],
     ['a substitution in an assignment attached to a green merge', 'X=$(date) gh pr merge 12 -R o/r --squash', G, 2],
-    ['a read command with a substitution beside a separate gh view', 'gh pr view 12 -R o/r; cat "$(pwd)/notes.txt"', G, 2],
-    ['a date substitution in echo beside a separate gh view', 'echo "$(date) done"; gh pr view 12 -R o/r', G, 2],
-    ['a single-quoted $( ) counts under the whole-text rule', "gh pr comment 5 -R o/r --body 'run $(date) later'", G, 2],
+    // Literal reads beside or inside a substitution pass.
+    ['a read command with a substitution beside a separate gh view', 'gh pr view 12 -R o/r; cat "$(pwd)/notes.txt"', G, 0],
+    ['a date substitution in echo beside a separate gh view', 'echo "$(date) done"; gh pr view 12 -R o/r', G, 0],
+    ['a literal gh pr list captured in a variable', 'x=$(gh pr list -R o/r --json number); echo "$x"', G, 0],
+    ['a literal gh pr checks followed by a separate backquoted clock', 'gh pr checks 12 -R o/r; echo `date`', G, 0],
+    // Not clearly a literal read: refused as before.
+    ['a list asking for mergedAt inside a substitution', 'x=$(gh pr list -R o/r --json mergedAt); echo "$x"', G, 2],
+    // A stale record can name merge where a read was expected, so an action from a record is refused in every form.
+    ['an action read from a record', 'gh pr $(cat next-action) 12 -R o/r', G, 2],
+    ['an action from a record through a variable', 'A=$(cat next-action); gh pr $A 12 -R o/r', G, 2],
+    ['an action from a record after a flag', 'gh -R o/r pr "$(cat next-action)" 12', G, 2],
+    ['an action from a record after a line break', 'gh pr \\\n  $(cat next-action) 12 -R o/r', G, 2],
+    ['an action from a record in backquotes', 'gh pr `cat next-action` 12 -R o/r', G, 2],
+    ['an action from a record nested in another substitution', 'echo "$(gh pr $(cat next-action) 12 -R o/r)"', G, 2],
+    ['a literal list, then a second gh call with an action from a record', 'gh pr list -R o/r; gh pr $(cat next-action) 12 -R o/r', G, 2],
+    ['an indirect gh call through xargs beside a substitution', 'echo "$(date)"; xargs -a next-action gh pr', G, 2],
+    ['a substituted argument of a read', 'gh pr view "$(cat number)" -R o/r', G, 2],
+    ['a path ending in gh inside a script text beside a substitution', "T=$(date); python3 - <<'E'\nprint('see /x/y/gh')\nE", G, 2],
+    ['a note naming a path that ends in gh beside a clock', 'T=$(date +%H); echo "- program /x/y/gh copied" >> notes.md', G, 2],
+    ['a single-quoted $( ) in a gh call that is not a read',"gh pr comment 5 -R o/r --body 'run $(date) later'", G, 2],
     ['a substitution after a descriptor duplication', 'gh pr merge 12 -R o/r --squash 2>&1 $(echo --admin)', G, 2],
     ['a substitution after combined output', 'gh pr merge 12 -R o/r --squash &>/dev/null $(echo --admin)', G, 2],
     ['a substitution after a forced overwrite', 'gh pr merge 12 -R o/r --squash >|out.txt $(echo --admin)', G, 2],
     ['a read with a descriptor duplication, no substitution', 'gh pr view 12 -R o/r 2>&1', G, 0],
     ['a read with combined output, no substitution', 'gh pr view 12 -R o/r &>/dev/null', G, 0],
     ['a read with a forced overwrite, no substitution', 'gh pr view 12 -R o/r >|out.txt', G, 0],
-    // 15 Dec 2026: a gh token read inside the command is a substitution holding gh, so both inline copies refuse it
-    // like any other (no exemption).
+    // 15 Dec 2026: a gh token read inside the command is a substitution holding gh, so both inline copies refuse it.
+    // The exception for literal reads does not cover it.
     ['a gh token read inside the command (GH_TOKEN="$(gh auth token)")', 'GH_TOKEN="$(gh auth token)" npx vitest run tests/unit/x.test.ts', G, 2],
   ];
   for (const [name, cmd, env, want] of cases) {
@@ -472,7 +500,11 @@ describe.each(INLINE)('dangerous-command-guard (%s copy): gh pr merge gate fails
     expect(run(g, { arg: 'gh pr merge 13 -R o/r', env: { GH_CHECKS: GREEN, CLAUDE_PROJECT_DIR: home } }).rc).toBe(0);
     const log = path.join(home, '.instar', 'logs', 'dangerous-command-refusals.jsonl');
     const [, read] = cases.find(([name]) => name.startsWith('a read command with a substitution'))!;
-    expect(run(g, { arg: read, env: { CLAUDE_PROJECT_DIR: home, INSTAR_SESSION_NAME: 'sample' } }).rc).toBe(2);
+    // A literal read passes and leaves no row in either log.
+    expect(run(g, { arg: read, env: { CLAUDE_PROJECT_DIR: home, INSTAR_SESSION_NAME: 'sample' } }).rc).toBe(0);
+    expect(fs.existsSync(log)).toBe(false);
+    const [, dynamic] = cases.find(([name]) => name === 'an action read from a record')!;
+    expect(run(g, { arg: dynamic, env: { CLAUDE_PROJECT_DIR: home, INSTAR_SESSION_NAME: 'sample' } }).rc).toBe(2);
     const [, green] = cases.find(([name]) => name === 'green, -R')!;
     const [, invalid] = cases.find(([name]) => name === 'an unknown option')!;
     const lookup = path.join(home, 'lookup.log');
