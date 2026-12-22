@@ -1,0 +1,44 @@
+{
+  "version": 2,
+  "slug": "group-local-verify-proven-main",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-21T23:40:51.781Z",
+  "artifactPath": "upgrades/side-effects/group-local-verify-proven-main.md",
+  "artifactSha256": "bf0f2dff833f1dadbb46ce6958699e876cf4006023d1d766ef978e97a9c23672",
+  "specPath": "docs/specs/local-verify-proven-main.md",
+  "coveredFiles": [
+    "src/data/state-coherence-registry.json",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/mainCreditBudget.ts",
+    "src/localVerify/peerTrust.ts",
+    "tests/e2e/local-verify-lifecycle.test.ts",
+    "tests/e2e/local-verify-proven-main-lifecycle.test.ts",
+    "tests/integration/local-verify-proven-main.test.ts",
+    "tests/unit/SqliteRegistry-wiring.test.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "tests/unit/localVerify/mainCreditBudget.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "The coordinator changes how it verifies and stores evidence for the current main branch.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "0f106331cc0cb1f417ad60cfc14376007158f4510415829b33dab418361d2613",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-21T23:40:52.257Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "reason": "The coordinator bounds credit by independent verification time and charges each use before updating health.",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/localVerify/mainCreditBudget.test.ts",
+      "howCaught": "A spent use survives interrupted publication. A conflicting count cannot authorize another use."
+    }
+  }
+}
