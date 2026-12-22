@@ -125,7 +125,10 @@ function mkLease(holder: string, epoch: number): LeaseRecord {
 }
 
 describe('mesh 2-server hedged failover (integration)', () => {
-  it('confirms over the working LAN rope when a higher-priority rope is dead', async () => {
+  const required = process.env.LOCAL_VERIFY_REQUIRE_LAN === '1';
+  it('confirms over the working LAN rope when a higher-priority rope is dead' + (required ? ' (LAN required)' : ''), async () => {
+    // Only the booked Mini promises LAN coverage. A silent return must fail there.
+    if (required) expect.assertions(2);
     const lan = ownPrivateIpv4();
     if (!lan) {
       console.log('[mesh-failover] SKIP: no private IPv4 on this host (real LAN/Tailscale ropes are exercised in live-verify)');

@@ -16,6 +16,11 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { verify as verifyReply } from 'node:crypto';
+import { createServer as createListener } from 'node:net';
+import { requestDigest } from '../../src/localVerify/peerResultSignature.js';
+import { unixSocketPath } from '../../src/core/unixSocketPath.js';
+import { rentalRoute } from '../../src/server/rentalController.js';
 import express from 'express';
 import request from 'supertest';
 import { MachineIdentityManager, generateSigningKeyPair, generateMachineId, pemToBase64, sign } from '../../src/core/MachineIdentity.js';
@@ -100,6 +105,7 @@ function createTestEnv(tmpDir: string, desktop?: Pick<MachineRouteContext,
   let leaseToServe: unknown | null = null;
 
   const routes = createMachineRoutes({
+    stateDir: tmpDir,
     identityManager,
     heartbeatManager,
     securityLog,
@@ -732,4 +738,43 @@ describe('Machine Routes Integration', () => {
       expect(heartbeatEvents.length).toBeGreaterThanOrEqual(1);
     });
   });
+});
+
+it('binds a booked controller reply to the paired Mini, request, nonce and Studio', async () => {
+  const root = fs.mkdtempSync('/tmp/instar-booked-');
+  const env = createTestEnv(root);
+  const dir = path.join(root, 'state', 'local-verify');
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const socket = unixSocketPath(dir, 'rental.sock');
+  const file = path.join(dir, 'rental-controller.json');
+  const seen: unknown[] = [];
+  const server = createListener(client => {
+    client.once('data', chunk => {
+      seen.push(JSON.parse(chunk.toString()));
+      client.end(JSON.stringify({ pending: true }) + '\n');
+    });
+  });
+  try {
+    await new Promise<void>((resolve, reject) => server.once('error', reject).listen(socket, resolve));
+    fs.chmodSync(socket, 0o600);
+    const body = { route: rentalRoute, studio: env.aId, message: { op: 'status', generation: 5 } };
+    const post = () => request(env.app).post(rentalRoute);
+    await post().send(body).expect(401);
+    fs.writeFileSync(file, JSON.stringify({ v: 1, mini: 'other' }), { mode: 0o600 });
+    await post().set(signRequest(env.bId, env.bSigning.privateKey, body)).send(body).expect(409);
+    expect(seen).toEqual([]);
+    fs.writeFileSync(file, JSON.stringify({ v: 1, mini: env.bId }));
+    const headers = signRequest(env.bId, env.bSigning.privateKey, body);
+    const { body: { result, signature } } = await post().set(headers).send(body).expect(200);
+    expect(seen).toEqual([body.message]);
+    expect(result).toEqual({ pending: true });
+    const valid = (nonce: string) => verifyReply(null, Buffer.from('rental-controller-v1\n' +
+      requestDigest({ mini: env.bId, studio: env.aId, nonce, body, result })), env.aSigning.publicKey, Buffer.from(signature, 'base64'));
+    expect(valid(headers['X-Nonce'])).toBe(true);
+    expect(valid('other')).toBe(false);
+  } finally {
+    if (server.listening) await new Promise<void>(resolve => server.close(() => resolve()));
+    env.nonceStore.destroy();
+    cleanup(root);
+  }
 });

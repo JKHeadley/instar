@@ -27,6 +27,7 @@ import { GitHubReadJournal, journaledGhRunner } from '../monitoring/githubReadJo
 import { getHostTestRunnerSemaphore } from '../core/hostTestRunnerSemaphore.js';
 import { sampleHostNow } from './runLoadSample.js';
 import { slotCapacity } from './peerSlots.js';
+import { parseRentalBooking } from './rentalBooking.js';
 import { parsePeerSlots, parsePeerBorrowedExtras, parsePeerMainRun, parsePeerProgress, type PeerClient, type PeerResult, type PeerRunAnswer, type PeerStatus } from './peer.js';
 import { computePolicyHash } from './policy.js';
 import { installedOrderedTrial } from './orderedActivation.js';
@@ -419,7 +420,7 @@ export function buildLocalVerifyService(opts: LocalVerifyWiringOpts): LocalVerif
   );
   // The server attaches transport after boot. The local supervisor must
   // authenticate already persisted evidence before orphan reconciliation.
-  if (orderedTrial?.localHelper) service.setPeerWiring({ keyLookupFactory: () => identityKeyLookup(opts.stateDir) });
+  if (orderedTrial?.localHelper || orderedTrial?.remoteHelperId) service.setPeerWiring({ keyLookupFactory: () => identityKeyLookup(opts.stateDir) });
   return { service, reason: null };
 }
 
@@ -792,6 +793,8 @@ export function makePeerClient(authToken: string, agentId: string, fetchImpl: ty
       const hint = (b as { signerKeyHash?: unknown }).signerKeyHash;
       const trial = parseSmallPeerTrialPolicy(b.smallPeerTrial);
       const slots = parsePeerSlots(b.slots);
+      const rentalBooking = parseRentalBooking(b.rentalBooking);
+      if (b.rentalBooking !== undefined && !rentalBooking) return null;
       if (b.slots !== undefined && !slots) return null;
       // A running single-slot worker reports busy with or without a drain.
       // Do not infer permission to start the helper from that bit alone.
@@ -800,6 +803,7 @@ export function makePeerClient(authToken: string, agentId: string, fetchImpl: ty
         || (drain.setAt!==null && typeof drain.setAt!=='string') || (drain.until!==null && typeof drain.until!=='string'))) return null;
       return { ...(drain ? {draining:{until:drain.until,setAt:drain.setAt,setBy:drain.setBy,reason:drain.reason,
         ...(drain.untilUnreadable===true ? {untilUnreadable:true as const} : {}), ...(drain.stale===true ? {stale:true as const} : {})}} : {}),
+        ...(rentalBooking ? { rentalBooking } : {}),
         ...(slots ? { slots } : {}), ...(b.suiteVacant === true ? {suiteVacant:true as const} : {}), ...(trial ? { smallPeerTrial: trial } : {}), inFlight: b.inFlight ?? null, verifierVersion: b.verifierVersion, policyHash: b.policyHash, slotBusy: b.slotBusy,
         ...(typeof hint === 'string' && /^[0-9a-f]{64}$/.test(hint) ? { signerKeyHash: hint } : {}),
         // Borrowed helpers: the peer's helper events, helpers and baseline wish, each strictly shaped or left out.

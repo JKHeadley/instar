@@ -132,6 +132,7 @@ const TRANSIENT_SKIP: Record<string, string> = {
   'src/commands/server.ts': ':memory: probe testDb — closes itself immediately',
   'src/messaging/telegram-origin/OriginStore.ts': 'parent-thread addon hold: opens one :memory: database and closes it at once, only to keep better-sqlite3 loaded while store workers exit',
   'src/server/routes.ts': 'readonly per-request open — closed per request, not process-lifetime',
+  'src/localVerify/rentalEvidence.ts': 'Read-only admission closes in finally. The worker holds evidence and ownership handles through settlement. Recovery takes ownership briefly. Failed opens and finally blocks close all acquired handles.',
   'src/localVerify/mainCreditBudget.ts': 'One immediate transaction serializes each accounting operation. Its finally block closes the handle before returning.',
   'src/memory/NativeModuleHealer.ts': 'generic ABI-heal helper — owns no handle (a comment mentions new Database)',
   'src/core/InstarWorktreeManager.ts': 'The checkout probe opens an in-memory database in a child process and immediately closes it. The parent owns no handle.',

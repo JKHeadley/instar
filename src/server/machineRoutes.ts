@@ -36,6 +36,7 @@ import { sign, verify } from '../core/MachineIdentity.js';
 import type { MachineIdentityManager } from '../core/MachineIdentity.js';
 import type { HeartbeatManager, Heartbeat } from '../core/HeartbeatManager.js';
 import type { SecurityLog } from '../core/SecurityLog.js';
+import { rentalController, rentalRoute } from './rentalController.js';
 import type { MachineAuthContext, MachineAuthDeps } from './machineAuth.js';
 import { machineAuthMiddleware, ChallengeStore, signLeaseAck, signRelayAnswer } from './machineAuth.js';
 import { MESSAGE_GENERATION_PATH, GENERATION_RELAY_MACHINE_PATH, RELAY_MACHINE_PATH, RELAY_MACHINE_LEGACY_PATH } from '../messaging/types.js';
@@ -241,6 +242,8 @@ export function createMachineRoutes(ctx: MachineRouteContext): Router {
   // Code-authenticated pool join: the active pairing session (written by
   // `instar pair`) is the shared secret that authorizes a non-interactive join.
   const pairingStore = new PairingSessionStore(ctx.identityManager.baseDir);
+
+  router.post(rentalRoute, authMiddleware, rentalController(ctx));
 
   router.post('/api/desktop/availability', authMiddleware, async (_req, res) => {
     if (!ctx.onDesktopAvailability) { res.status(503).json({ error: 'Remote desktop is off on this machine' }); return; }

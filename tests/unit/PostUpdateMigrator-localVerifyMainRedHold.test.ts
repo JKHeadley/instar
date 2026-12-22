@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { PostUpdateMigrator, LOCAL_VERIFY_MAIN_RED_HOLD_CLAUDEMD_LINE, LOCAL_VERIFY_MERGE_THROUGHPUT_CLAUDEMD_LINE } from '../../src/core/PostUpdateMigrator.js';
-import { generateClaudeMd, LOCAL_MAIN_WINDOW_LINE, LOCAL_VERIFY_RESERVATION_LINE, LOCAL_VERIFY_RESERVATION_NEW_PHRASE, LOCAL_VERIFY_RESERVATION_OLD_PHRASE, LOCAL_VERIFY_TRAIN_LINE } from '../../src/scaffold/templates.js';
+import { generateClaudeMd, LOCAL_MAIN_WINDOW_LINE, LOCAL_VERIFY_RENTAL_LINE, LOCAL_VERIFY_RESERVATION_LINE, LOCAL_VERIFY_RESERVATION_NEW_PHRASE, LOCAL_VERIFY_RESERVATION_OLD_PHRASE, LOCAL_VERIFY_TRAIN_LINE } from '../../src/scaffold/templates.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 type MigrationResult = { upgraded: string[]; skipped: string[]; errors: string[] };
@@ -314,4 +314,15 @@ describe('Local Verify train guidance', () => {
     expect(after.split(LOCAL_VERIFY_TRAIN_LINE)).toHaveLength(2);
     expect(after).toContain(note);
   });
+});
+
+it('explains one-use bookings on fresh installs and upgrades without duplicating guidance', () => {
+  expect(generateClaudeMd('fixture', 'Fixture', 4042, true).split(LOCAL_VERIFY_RENTAL_LINE)).toHaveLength(2);
+  const { projectDir, claudeMd } = project('# Notes\nGET /local-verify\n');
+  const m = new PostUpdateMigrator({ projectDir, stateDir: path.join(projectDir, '.instar'),
+    port: 4042, hasTelegram: true, projectName: 'test-agent' });
+  runMigrateClaudeMd(m);
+  runMigrateClaudeMd(m);
+  expect(fs.readFileSync(claudeMd, 'utf8').split(LOCAL_VERIFY_RENTAL_LINE)).toHaveLength(2);
+  expect(LOCAL_VERIFY_RENTAL_LINE).toContain('POST /local-verify/rental/v1');
 });

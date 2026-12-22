@@ -16,6 +16,11 @@ import type { LocalVerifyService, LocalVerifyServiceSeams } from '../../src/loca
 import { buildLocalVerifyService, wireLocalVerifyPeers, wireLocalVerifySwitches } from '../../src/localVerify/localVerifyWiring.js';
 import { PEER_LIMITS } from '../../src/localVerify/peer.js';
 import { MAIN_VERIFY_LIMITS } from '../../src/localVerify/mainHealth.js';
+import { computeInventory } from '../../src/localVerify/inventory.js';
+import { evaluateRun } from '../../src/localVerify/laneReport.js';
+import { createRentalSigner } from '../../src/localVerify/rentalEvidence.js';
+import { runRental } from '../../src/localVerify/rentalRunner.js';
+import type { SplitAssignment, SplitReport } from '../../src/localVerify/splitEvidence.js';
 import type { VerifyRunInput } from '../../src/localVerify/orchestrator.js';
 import type { PeerRunRequest, PeerTarget } from '../../src/localVerify/peer.js';
 import { createRoutes, type RouteContext } from '../../src/server/routes.js';
@@ -28,7 +33,7 @@ export const bases = [main, landed, 'f'.repeat(40), '10'.repeat(20)];
 export const head = (pr: number) => ['a', 'c', 'd', 'e'][pr - 1].repeat(40);
 
 type WorkerId = 'm5' | 'm5b';
-type Mode = 'two-predecessors' | 'three-predecessors' | 'no-injection' | 'distinct' | 'same-key' | 'busy-at-start' | 'busy-during-prediction';
+type Mode = 'rental-main' | 'rental' | 'unbooked' | 'two-predecessors' | 'three-predecessors' | 'no-injection' | 'distinct' | 'same-key' | 'busy-at-start' | 'busy-during-prediction';
 type Endpoint = { app: express.Express; service: LocalVerifyService; seams: LocalVerifyServiceSeams };
 type OrderedFixture = {
   worker: Endpoint;
@@ -39,7 +44,7 @@ type OrderedFixture = {
   receipts: Array<{ machineId: WorkerId; body: PeerRunRequest }>;
   armedBeforeSend: string[];
   journal: string;
-  settle: (pr: number, tree: string) => void;
+  settle: (pr: number, tree: string) => void | Promise<void>;
   landFirst: () => void;
   landSecond: () => void;
 };
@@ -54,7 +59,7 @@ export type LocalFixture = Omit<OrderedFixture, 'second' | 'secondTarget'> & {
   localRuns: Array<{ input: VerifyRunInput; token: string; pid: number; digest: string; armedAtSpawn: boolean }>;
 };
 
-export async function withOrderedPeers(mode: Mode, check: (f: OrderedFixture) => Promise<void>) {
+export async function withOrderedPeers(mode: Mode, check: (f: OrderedFixture & Pick<LocalFixture, 'reboot'>) => Promise<void>) {
   return withServices(mode, undefined, async f => {
     if (!f.second) throw Error('Missing remote worker');
     await check({ ...f, second: f.second });
@@ -70,6 +75,7 @@ export async function withLocalHelper(mode: LocalMode, check: (f: LocalFixture) 
 async function withServices(mode: Mode, local: LocalMode | undefined,
   check: (f: LocalFixture & { second?: Endpoint; secondTarget: PeerTarget }) => Promise<void>) {
   const localRuns: LocalFixture['localRuns'] = [];
+  const rental = mode === 'rental-main' || mode === 'rental' || mode === 'unbooked';
   let baseline = !!local;
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ordered-peers-')));
   const servers: http.Server[] = [];
@@ -77,8 +83,8 @@ async function withServices(mode: Mode, local: LocalMode | undefined,
   const receipts: OrderedFixture['receipts'] = [];
   const armedBeforeSend: string[] = [];
   const journal = path.join(root, 'studio', '.instar', 'state', 'local-verify', 'ordered-credit');
-  const target: PeerTarget = { machineId: 'm5', url: '', ...(local ? {} : { slots: 2 as const }) };
-  const secondTarget: PeerTarget = { machineId: 'm5b', url: '', slots: 2 };
+  const target: PeerTarget = { machineId: 'm5', url: '', ...(local || rental ? {} : { slots: 2 as const }) };
+  const secondTarget: PeerTarget = { machineId: 'm5b', url: '', ...(rental ? {} : { slots: 2 as const }) };
   const first = generateSigningKeyPair();
   const keys = new Map([
     ['m5', first],
@@ -94,7 +100,7 @@ async function withServices(mode: Mode, local: LocalMode | undefined,
   const predecessors = local
     ? local === 'one-predecessor' ? 1 : local === 'two-predecessors' ? 2 : 3
     : mode === 'two-predecessors' ? 2 : mode === 'three-predecessors' ? 3 : 1;
-  const finishes = new Map<number, (tree: string) => void>();
+  const finishes = new Map<number, (tree: string) => void | Promise<void>>();
   let currentMain = main;
   const depth = () => bases.indexOf(currentMain);
   let elapsed = 0;
@@ -103,8 +109,8 @@ async function withServices(mode: Mode, local: LocalMode | undefined,
     const finish = finishes.get(pr);
     if (!finish) throw Error('No worker child for change ' + pr);
     if (!baseline) elapsed += PEER_LIMITS.pollMs + 1;
-    finish(tree);
     finishes.delete(pr);
+    return finish(tree);
   };
 
   async function build(machineId: 'studio' | WorkerId, image?: string): Promise<Endpoint> {
@@ -113,6 +119,14 @@ async function withServices(mode: Mode, local: LocalMode | undefined,
     const stateDir = path.join(home, '.instar');
     const lv = path.join(stateDir, 'state', 'local-verify');
     fs.mkdirSync(lv, { recursive: true });
+    if (rental && mode !== 'unbooked' && machineId === 'm5b') {
+      const controller = path.join(home, 'controller');
+      fs.writeFileSync(controller, '#!/bin/sh\nexit 1\n', { mode: 0o700 });
+      fs.writeFileSync(path.join(lv, 'rental-booking.json'), JSON.stringify({
+        v: 1, generation: 1, untilMs: Date.now() + 3600000, controller,
+        macFiles: ['tests/unit/mac.test.ts'],
+      }), { mode: 0o600 });
+    }
     if (holds) {
       fs.mkdirSync(path.join(home, '.git'), { recursive: true });
       fs.mkdirSync(path.join(home, 'scripts'), { recursive: true });
@@ -131,13 +145,13 @@ async function withServices(mode: Mode, local: LocalMode | undefined,
     const inject = mode !== 'no-injection'
       ? vi.spyOn(seamFactory, 'buildDefaultServiceSeams').mockImplementationOnce(opts => ({
         ...factory(opts), now: clock,
-        ...(local ? {} : { orderedTrial: { maxOpenings: 1, maxElapsedMs: 600000 } }),
+        ...(local || rental ? {} : { orderedTrial: { maxOpenings: 1, maxElapsedMs: 600000 } }),
       })) : null;
     let built: ReturnType<typeof buildLocalVerifyService>;
     try {
       built = buildLocalVerifyService({
         ...(holds && local ? { localFreeKiB: () => !baseline && local === 'low-disk' ? 0 : 128 * 1024 ** 2 } : {}),
-        config: { enabled: true, performanceCores: false, peer: { enabled: !holds, ...(local ? {} : { slots: 2 as const }) } },
+        config: { enabled: true, performanceCores: false, peer: { enabled: !holds, ...(local || rental ? {} : { slots: 2 as const }) } },
         stateDir, machineId, repo: 'JKHeadley/instar', expectedGhLogin: 'EchoOfDawn', repoPath: home,
         agentHome: home, mainEntry: path.resolve(__dirname, '../../src/localVerify/runVerifyMain.ts'), reapDeps: null,
       });
@@ -177,7 +191,7 @@ async function withServices(mode: Mode, local: LocalMode | undefined,
       ...car, baseSha: i === 0 ? s.mainSha : String(i).repeat(40),
       commit: String(i + 1).repeat(40), tree: String(i + 5).repeat(40),
     })) });
-    seams.foreignSuiteHolders = () => (holds && (!local || (!baseline && local === 'busy')))
+    seams.foreignSuiteHolders = () => (holds && mode !== 'rental-main' && (!local || (!baseline && local === 'busy')))
       || (machineId === 'm5b' && mode === 'busy-at-start') ? [{ pid: 9001 }] : [];
     seams.orderedSlotVacant = () => (holds || local !== 'missing-vacancy') && seams.foreignSuiteHolders!().length === 0;
     seams.peerSlotMemory = async () => 64 * 1024 ** 3;
@@ -189,7 +203,7 @@ async function withServices(mode: Mode, local: LocalMode | undefined,
     seams.killGroup = () => {};
     seams.readProcessArgs = async () => null;
     seams.spawnRun = ({ args }) => {
-      if (holds && !local) throw Error('Unexpected coordinator start');
+      if (holds && !local && mode !== 'rental-main') throw Error('Unexpected coordinator start');
       const input: VerifyRunInput = JSON.parse(fs.readFileSync(args[args.indexOf('--input') + 1], 'utf8'));
       const { pr, repo, nodeVersion, headSha, baseSha, baseRefName, attempt, policyHash, verifierVersion } = input;
       const startedAt = new Date(clock()).toISOString();
@@ -204,6 +218,7 @@ async function withServices(mode: Mode, local: LocalMode | undefined,
       }
       return { pid, exited: new Promise(resolve => {
         finishes.set(pr, mergeTree => {
+          const publish = (joined?: Awaited<ReturnType<typeof splitChild>>) => {
           fs.writeFileSync(result, JSON.stringify({
             kind: 'record', reasons: [], overlaps: [], keptWorktree: null,
             record: {
@@ -214,9 +229,13 @@ async function withServices(mode: Mode, local: LocalMode | undefined,
               lanes: ['unit', 'integration', 'e2e'].map(name => ({
                 name, gating: true, files: 1, tests: 1, passed: 1, failed: 0, skipped: 0, todo: 0, seconds: 1,
               })),
+              ...joined,
             },
           }));
           resolve({ status: 0, signal: null });
+          };
+          if (input.rental) return splitChild(input).then(publish);
+          publish();
         });
       }) };
     };
@@ -287,6 +306,14 @@ async function withServices(mode: Mode, local: LocalMode | undefined,
     const second = local ? undefined : await start('m5b', secondTarget);
     const { policyHash, verifierVersion } = worker.service.peerStatus();
     fs.mkdirSync(journal, { recursive: true, mode: 0o700 });
+    if (rental) {
+      fs.writeFileSync(path.join(journal, 'activation.json'), JSON.stringify({
+        version: 2, repeatable: true, activationId: 'trial', coordinator: 'studio', machineId: 'm5',
+        localHelper: false, remoteHelperId: 'm5b', startAt: Date.now() - 5000, endAt: Date.now() + 4000000,
+        leaseEpoch: 8, generation: 1, predecessors: 1, maxOpenings: 5, maxElapsedMs: 3900000,
+        policyHash, verifierVersion,
+      }), { mode: 0o600 });
+    }
     if (local && local !== 'missing-activation') {
       fs.writeFileSync(path.join(journal, 'activation.json'), JSON.stringify({
         version: 1, activationId: 'trial', coordinator: 'studio', machineId: 'm5', localHelper: true,
@@ -304,6 +331,10 @@ async function withServices(mode: Mode, local: LocalMode | undefined,
     const coordinator = await build('studio');
     if (!local) coordinator.service.noteMainHead(main, false);
     await coordinator.service.tick();
+    if (mode === 'rental-main') {
+      coordinator.service.noteMainHead(main, true);
+      await waitFor(() => finishes.has(0));
+    }
     if (local) {
       // A healthy watermark alone does not establish a current independent
       // baseline. Feed a full main result back through the real child exit.
@@ -336,4 +367,31 @@ async function withServices(mode: Mode, local: LocalMode | undefined,
     }
     SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: 'orderedPeerHarness.ts' });
   }
+}
+
+/** Only the two test processes are simulated here. Join and pin through the worker code. */
+async function splitChild(input: VerifyRunInput) {
+  const inventory = computeInventory(['tests/unit/mac.test.ts', 'tests/unit/linux.test.ts',
+    'tests/integration/a.test.ts', 'tests/e2e/b.test.ts']);
+  function report({ host, lane, files }: SplitAssignment): SplitReport {
+    return { host, lane, rootDir: '/' + host, exitCode: 0, signal: null, seconds: 1, unhandledErrors: 0,
+      json: JSON.stringify({
+        success: true, numPendingTestSuites: 0, numFailedTestSuites: 0,
+        numTotalTests: files.length, numPassedTests: files.length, numFailedTests: 0, numPendingTests: 0, numTodoTests: 0,
+        testResults: files.map(name => ({ name, status: 'passed',
+          assertionResults: [{ fullName: 'fixture', status: 'passed', failureMessages: [] }] })),
+      }) };
+  }
+  const joined = await runRental({
+    input, train: input.train!, inventory, lock: 'e'.repeat(64), deadlineMs: 60000,
+    current: () => true, stop: new AbortController(), runMac: async group => report(group),
+    transport: async (_controller, { assignment, assignments }, pin) => {
+      const guest = createRentalSigner(assignment.attemptId);
+      const digest = pin(guest.publicKeyPem);
+      return guest.answer(digest, 0, { reports: assignments.filter(x => x.host === 'linux').map(report),
+        dirty: false, runnerErrors: 0 });
+    },
+  });
+  const { lanes, outcome } = evaluateRun(inventory, joined.lanes);
+  return { lanes, outcome, rental: joined.receipt };
 }

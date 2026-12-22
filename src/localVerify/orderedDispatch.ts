@@ -3,11 +3,11 @@ import type { PairPermission } from './pairCredit.js';
 
 /** The configured preferred worker leads. A caller cannot promote a slower
  * standby by changing queue order or by substituting a second slot on A. */
-export function distinctWorkers(p: PairPermission, peers: readonly PeerTarget[]): [PeerTarget, PeerTarget] | null {
+export function distinctWorkers(p: PairPermission, peers: readonly PeerTarget[], remoteHelper = false): [PeerTarget, PeerTarget] | null {
   const a = peers.filter(peer => peer.machineId === p.machineId);
   const b = peers.filter(peer => peer.machineId === p.orderedPeerId);
   if (a.length !== 1 || b.length !== 1 || a[0] === b[0]
-      || [a[0], b[0]].some(peer => peer.machineId === p.coordinator || peer.slots !== 2
+      || [a[0], b[0]].some(peer => peer.machineId === p.coordinator || peer.slots !== (remoteHelper ? undefined : 2)
         || (peer.deadlineScale ?? 1) !== 1)) return null;
   try {
     if (new URL(a[0].url).origin === new URL(b[0].url).origin) return null;

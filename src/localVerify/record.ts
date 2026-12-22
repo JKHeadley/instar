@@ -87,6 +87,8 @@ export function isValidRuleTestsEvidence(v: unknown, headSha: unknown, baseSha: 
 }
 
 export interface LocalVerifyRecord {
+  /** Compact Linux evidence inside the peer's signed record. Raw reports stay on the controller. */
+  rental?: import('./rentalRunner.js').RentalReceipt;
   smallPeerReceipt?: import('./smallPeerWatchdog.js').TrialReceipt;
   /** First observed on GitHub by the coordinator, in Unix milliseconds. Historical records can omit it. */
   firstObservedAt?: number;
@@ -437,6 +439,9 @@ export function validateRecord(r: unknown): { ok: true; record: LocalVerifyRecor
   }
   // A `main` verify a peer ran for the coordinator carries its attempt like any peer record.
   if (x.attempt !== undefined && !isValidAttemptRef(x.attempt)) errors.push('attempt');
+  if (x.rental !== undefined && (!isValidAttemptRef(x.attempt) || x.kind !== undefined
+    || x.baseRefName !== 'main' || x.borrowed !== undefined || x.shortRun !== undefined
+    || x.smallPeerReceipt !== undefined || !compactRentalReceipt(x.rental))) errors.push('rental');
   if (x.effectiveLimits !== undefined && !isValidEffectiveLimits(x.effectiveLimits)) errors.push('effectiveLimits');
   if (x.preflight !== undefined) {
     const p = x.preflight as Record<string, unknown> | null;
@@ -462,6 +467,24 @@ export function validateRecord(r: unknown): { ok: true; record: LocalVerifyRecor
   if (x.borrowed !== undefined && (!isValidBorrowedField(x.borrowed) || x.kind === 'main')) errors.push('borrowed');
   if (x.shortRun !== undefined && (!isValidShortRunField(x.shortRun) || x.kind === 'main')) errors.push('shortRun');
   return errors.length ? { ok: false, errors } : { ok: true, record: x as unknown as LocalVerifyRecord };
+}
+
+/** Structural check only. Import also verifies the outer signature and the pinned assignment. */
+function compactRentalReceipt(value: unknown): boolean {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  try {
+    if (JSON.stringify(value).length > 8192) return false;
+  } catch { return false; } // @silent-fallback-ok: non-wire receipts cannot enter the journal
+  const r = value as NonNullable<LocalVerifyRecord['rental']>;
+  const packet = r.packet as { record?: unknown; run?: unknown; sig?: unknown; slotId?: unknown; requestDigest?: unknown };
+  const digest = (v: unknown) => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v);
+  return Object.keys(r).length === 5 && digest(r.packetDigest) && digest(r.joinDigest)
+    && typeof r.publicKeyPem === 'string' && r.publicKeyPem.length <= 256 && r.publicKeyPem.startsWith('-----BEGIN PUBLIC KEY-----')
+    && !!r.assignment && r.assignment.purpose === 'rental-result-v1' && r.assignment.host === 'linux'
+    && r.assignment.slotId === 0 && digest(r.assignment.bookingDigest) && digest(r.assignment.childDigest)
+    && digest(r.assignment.planDigest) && digest(r.assignment.orderedPlanDigest) && digest(r.assignment.lock)
+    && !!packet && packet.slotId === 0 && digest(packet.requestDigest) && !!packet.record && !!packet.run && !!packet.sig
+    && Object.keys(packet).length === 5;
 }
 
 /** Record key: (repo, pr, headSha, baseRefName). Throws on invalid parts. */

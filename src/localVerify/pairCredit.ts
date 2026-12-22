@@ -7,6 +7,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import { dispatchedAtEpoch, type PeerResult, type RemoteMarker } from './peer.js';
 import type { LocalVerifyRecord } from './record.js';
+import type { MachineSignature } from '../core/machineSignatureVerify.js';
 import { validPair, validOrdered } from './trainDispatch.js';
 import type { TrainPlan } from './trainPrefix.js';
 import { orderedTiming } from './orderedTiming.js';
@@ -15,6 +16,8 @@ import { pairTiming } from './pairTiming.js';
 export interface OrderedTrial {
   recoveryOnly?: true;
   localHelper?: boolean;
+  repeatable?: true;
+  remoteHelperId?: string;
   activationId?: string;
   activationDigest?: string;
   machineId?: string;
@@ -78,6 +81,14 @@ export interface PairOutcome extends Identity {
   stopped?: string;
 }
 
+// The service verifies both signatures with its live pinned-key lookup. Keep
+// the two identities distinct even if a peer rotates keys after dispatch.
+function signerHash(proof: Signed | undefined): string | undefined {
+  const sig = (proof?.raw ?? proof)?.sig as Partial<MachineSignature> | undefined;
+  if (sig && sig.machineId === proof?.record.machineId && typeof sig.sig === 'string' && sig.sig &&
+      typeof sig.signerKeyHash === 'string' && sig.signerKeyHash) return sig.signerKeyHash;
+}
+
 const identity = (r:PairReservation):Identity => ({
   activationId:r.activationId, opening:r.opening,
   parentAttemptId:r.parent.attemptId, childAttemptId:r.child.attemptId,
@@ -122,8 +133,10 @@ export class PairCredit {
     try {
       if (limits !== undefined) {
         this.ordered=true;
-        if (!Number.isSafeInteger(limits.maxOpenings) || limits.maxOpenings<1 || limits.maxOpenings>4
-            || (limits.activationId!==undefined && (!limits.localHelper || typeof limits.activationId!=='string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(limits.activationId)))
+        if (!Number.isSafeInteger(limits.maxOpenings) || limits.maxOpenings<1 || (!limits.repeatable && limits.maxOpenings>4)
+            || (limits.repeatable && (!limits.activationId || !limits.activationDigest || !limits.machineId))
+            || (limits.remoteHelperId!==undefined && (!limits.repeatable || limits.localHelper!==false || !limits.remoteHelperId))
+            || (limits.activationId!==undefined && ((!limits.localHelper && !limits.remoteHelperId) || typeof limits.activationId!=='string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(limits.activationId)))
             || !Number.isSafeInteger(limits.maxElapsedMs) || limits.maxElapsedMs<1)
           throw Error('explicit positive ordered limits required');
         this.limits = Object.freeze({...limits});
@@ -138,12 +151,12 @@ export class PairCredit {
       }
       // The private ordered experiment never inherits the pair allowance.
       const openings = this.ordered ? fs.readdirSync(this.dir)
-        .filter(name=>/^(reservation|outcome)-/.test(name))
-        .map(name=>Number(/^(?:reservation|outcome)-([1-9][0-9]*)\.json$/.exec(name)?.[1])) : [1,2,3];
+        .filter(name=>/^(reservation|outcome|claim)-/.test(name))
+        .map(name=>Number(/^(?:reservation|outcome|claim)-([1-9][0-9]*)\.json$/.exec(name)?.[1])) : [1,2,3];
       for (const n of [...new Set(openings)].sort((a,b)=>a-b)) {
         if (!Number.isSafeInteger(n) || n>this.limit()) throw Error('invalid ordered journal');
         if (!exists(this.file('reservation',n))) {
-          if (exists(this.file('outcome',n))) throw Error('orphan outcome');
+          if (exists(this.file('outcome',n)) || exists(this.file('claim',n))) throw Error('orphan outcome');
           continue;
         }
         const row = read<PairReservation>(this.file('reservation',n));
@@ -167,13 +180,19 @@ export class PairCredit {
               || o.localReceipt.attemptId!==row.child.attemptId || o.localReceipt.requestDigest!==row.child.requestDigest
               || (o.localExit && o.localReceipt.resultDigest!==o.localExit.resultDigest)) throw Error('invalid local receipt');
         }
-        if (this.localHelper && (!Number.isSafeInteger(o.checkedAt) || o.checkedAt!<row.reservedAt))
-          throw Error('invalid local observation clock');
-        if (o.creditClaimedAt!==undefined && (!this.localHelper || !o.localExit || !o.localReceipt ||
-            o.child?.outcome!=='success' || !Number.isSafeInteger(o.creditClaimedAt) || o.creditClaimedAt<o.localExit.exitedAt
+        if (this.requiresClaim && (!Number.isSafeInteger(o.checkedAt) || o.checkedAt!<row.reservedAt))
+          throw Error('invalid ordered observation clock');
+        if (o.creditClaimedAt!==undefined && (!this.requiresClaim ||
+            (this.localHelper ? !o.localExit || !o.localReceipt : !o.childProof || !o.parentProof) ||
+            o.child?.outcome!=='success' || !Number.isSafeInteger(o.creditClaimedAt) || o.creditClaimedAt<(o.childObservedAt ?? Infinity)
+            || o.creditClaimedAt<(o.parentObservedAt ?? Infinity)
             || o.creditClaimedAt>o.checkedAt! || o.creditClaimedAt-row.parent.sentAt>=this.limits!.maxElapsedMs))
           throw Error('invalid credit consumption');
-        if (this.localHelper && o.disposition==='credited' && !o.creditClaimedAt) throw Error('unclaimed credit');
+        if (this.requiresClaim && o.disposition==='credited' && !o.creditClaimedAt) throw Error('unclaimed credit');
+        if (this.limits?.repeatable && o.creditClaimedAt!==undefined &&
+            ((this.remoteHelper && signerHash(o.parentProof)===signerHash(o.childProof)) ||
+            !isDeepStrictEqual(read(this.file('claim',n)),{...identity(row),creditClaimedAt:o.creditClaimedAt})))
+          throw Error('invalid ordered claim');
         if (o.idleMs!==undefined && (!this.ordered || !Number.isSafeInteger(o.idleMs)
             || o.idleMs<0 || !Number.isSafeInteger(o.idleObservedAt))) throw Error('invalid idle observations');
         if (o.fast && (!this.ordered || !Array.isArray(o.fast) || !this.validFast(row,o))) throw Error('invalid rolling reservation');
@@ -194,7 +213,7 @@ export class PairCredit {
         } else if (o.sendArmed) {
           // Persist revocation before any later restoration can revive the
           // old claim. A fallback does not imply terminal or exit evidence.
-          if (this.localHelper && !o.disposition && o.creditClaimedAt===undefined && !this.continuing(row)
+          if (this.requiresClaim && !o.disposition && o.creditClaimedAt===undefined && !this.continuing(row)
               && !this.finish(row,'fallback','restart-without-current-grant')) throw Error('retirement failed');
           if (!o.childProof && !o.localExit)
             this.event(row,'reconciliation-needed',row.child,'armed-without-terminal');
@@ -209,6 +228,10 @@ export class PairCredit {
 
   get localHelper():boolean { return this.ordered && this.limits?.localHelper===true; }
 
+  get remoteHelperId():string|undefined { return this.limits?.remoteHelperId; }
+  get remoteHelper():boolean { return this.ordered && !!this.limits?.remoteHelperId; }
+  private get requiresClaim():boolean { return this.localHelper || this.remoteHelper; }
+
   private limit():number { return this.limits?.maxOpenings ?? 3; }
 
   private valid(r:PairReservation):boolean {
@@ -219,15 +242,23 @@ export class PairCredit {
       && !!r.activationId && Number.isSafeInteger(r.generation)
       && a.state === 'accepted' && b.state === 'sending'
       && a.attemptId !== b.attemptId
-      && (a.slotId === undefined ? this.localHelper : (a.slotId === 0 || a.slotId === 1)
-        && !(this.localHelper && this.limits?.activationId !== undefined))
+      && (!this.limits?.repeatable || (
+        r.activationId===this.limits.activationId && a.machineId===this.limits.machineId
+        && r.predecessors===(this.remoteHelper ? 1 : 3)
+        && (!this.remoteHelper || this.limits.remoteHelperId===b.machineId)
+        && Number.isSafeInteger(r.reservedAt) && a.sentAt<=b.sentAt && b.sentAt<=r.reservedAt
+        && !this.rows.some(row => this.outcome(row).repeatAttempts?.some(id=>id===a.attemptId || id===b.attemptId))
+        && (!this.latest || (this.settled(this.latest) && a.sentAt>=this.outcome(this.latest).checkedAt!))))
+      && (a.slotId === undefined ? this.requiresClaim : (a.slotId === 0 || a.slotId === 1)
+        && !(this.requiresClaim && this.limits?.activationId !== undefined))
       && (this.localHelper ? b.kind==='local' && b.machineId===p.leaseHolder && r.orderedPeerId===b.machineId
         && (!this.limits?.machineId || a.machineId===this.limits.machineId)
         && !!a.endpointDigest && b.endpointDigest===undefined && b.slotId===undefined && a.machineId!==b.machineId
         && (this.limits?.activationId===undefined || this.limits.activationId===r.activationId)
         : b.kind===undefined)
       && (this.localHelper || (this.ordered
-        ? a.machineId !== b.machineId && b.machineId === r.orderedPeerId && (b.slotId === 0 || b.slotId === 1)
+        ? a.machineId !== b.machineId && b.machineId === r.orderedPeerId
+          && (this.remoteHelper ? b.slotId === undefined : b.slotId === 0 || b.slotId === 1)
           && !!a.endpointDigest && !!b.endpointDigest && a.endpointDigest !== b.endpointDigest
           && b.machineId !== p.leaseHolder && a.machineId !== p.leaseHolder
         : r.orderedPeerId===undefined && a.machineId === b.machineId && a.slotId !== undefined && b.slotId === 1-a.slotId))
@@ -242,6 +273,8 @@ export class PairCredit {
 
   private bound(m:RemoteMarker, proof:Signed|undefined, record:LocalVerifyRecord):boolean {
     return !!proof && proof.state === 'done' && proof.slotId === m.slotId
+      && (!this.remoteHelper || (!!signerHash(proof) && proof.raw?.slotId===undefined
+        && (!proof.raw || isDeepStrictEqual(proof.raw.record,record))))
       && (proof.raw ?? proof).requestDigest === m.requestDigest
       && isDeepStrictEqual(proof.record,record) && record.attempt?.id === m.attemptId
       && record.machineId === m.machineId && record.headSha === m.dispatched.headSha
@@ -260,7 +293,9 @@ export class PairCredit {
   status() {
     const r=this.latest;
     const o=r && this.outcome(r);
-    return { ...(this.ordered ? {mode:'ordered' as const} : {}), spent:this.rows.length, blocked:this.broken ? 'journal-unavailable' : this.lastReason ?? o?.stopped ?? (r && !this.settled(r) ? 'unsettled' : null),
+    return { ...(this.ordered ? {mode:'ordered' as const} : {}),
+      ...(this.limits?.activationId ? { activationId: this.limits.activationId } : {}),
+      spent:this.rows.length, blocked:this.broken ? 'journal-unavailable' : this.lastReason ?? o?.stopped ?? (r && !this.settled(r) ? 'unsettled' : null),
       disposition:o?.disposition ?? null, elapsedMs:o?.elapsedMs ?? null };
   }
 
@@ -371,6 +406,8 @@ export class PairCredit {
 
   reserve(p:PairPermission, plan:TrainPlan, parent:RemoteMarker, child:PairReservation['child']):PairReservation|null {
     if (!this.active || this.broken || !this.unchanged(p,parent.sentAt) || !this.rows.every(r=>this.settled(r))) return null;
+    if (this.limits?.repeatable && !isDeepStrictEqual(p,this.permit({coordinator:p.coordinator,machineId:p.machineId,
+      leaseEpoch:p.leaseEpoch,verifierVersion:p.verifierVersion,policyHash:p.policyHash}))) return null;
     const r:PairReservation = structuredClone({activationId:p.activationId,generation:p.generation,
       ...(this.ordered ? {orderedPeerId:p.orderedPeerId,predecessors:p.predecessors,orderedLimits:this.limits} : {}),opening:this.rows.length+1,reservedAt:this.now(),plan,parent,child});
     if (!this.valid(r) || p.enabled!==true || p.repairs.length || p.coordinator!==plan.leaseHolder
@@ -392,7 +429,7 @@ export class PairCredit {
   private update(r:PairReservation, fields:Partial<PairOutcome>):boolean {
     if (this.broken || !this.rows.includes(r) || this.forAttempt(r.child.attemptId)!==r) return false;
     const next = {...this.outcome(r),...fields};
-    if (this.localHelper) {
+    if (this.requiresClaim) {
       const at=this.now();
       if (!Number.isSafeInteger(at) || at<(next.checkedAt ?? r.reservedAt)) next.stopped ??= 'ordered-clock-uncertain';
       else next.checkedAt=at;
@@ -415,7 +452,7 @@ export class PairCredit {
     if (!this.newSpends.delete(r) || r!==this.latest || this.outcome(r).sendArmed) return false;
     if (p && p.activationId===r.activationId && p.generation===r.generation && this.unchanged(p,r.parent.sentAt)
         && this.update(r,{sendArmed:true}) && this.unchanged(p,r.parent.sentAt)
-        && (!this.localHelper || !!this.continuing(r))) return true;
+        && (!this.requiresClaim || !!this.continuing(r))) return true;
     // Only the caller holding this process's exclusive, unconsumed send right
     // can attest this. A restored armed row must await the actual peer result.
     if (this.update(r,{sendArmed:undefined,childNotSent:true,disposition:'fallback',stopped:'child-not-sent'}))
@@ -458,7 +495,7 @@ export class PairCredit {
   }
 
   observeClock(r:PairReservation):boolean {
-    if (!this.localHelper || !this.continuing(r)) return false;
+    if (!this.requiresClaim || !this.continuing(r)) return false;
     return this.update(r,{}) && !!this.continuing(r);
   }
 
@@ -470,7 +507,7 @@ export class PairCredit {
         && p.predecessors===r.predecessors && p.orderedPeerId===r.orderedPeerId && p.machineId===r.parent.machineId
         && p.coordinator===r.plan.leaseHolder && p.leaseEpoch===r.plan.leaseEpoch && p.verifierVersion===r.plan.verifierVersion
         && p.policyHash===r.plan.policyHash && this.exclusive(p,r.parent.sentAt) && Array.isArray(p.repairs) && !p.repairs.length
-        && (!this.localHelper || (this.now()>=(this.outcome(r).checkedAt ?? r.reservedAt)
+        && (!this.requiresClaim || (this.now()>=(this.outcome(r).checkedAt ?? r.reservedAt)
           && this.now()-r.parent.sentAt<this.limits!.maxElapsedMs))
         && (!this.outcome(r).disposition || (allowCredited && this.outcome(r).disposition==='credited'))
         && !this.outcome(r).stopped ? p : null;
@@ -534,18 +571,38 @@ export class PairCredit {
   // The write-ahead claim is consumed only by its creator. On restart a
   // matching journaled success can close it, but it cannot publish again.
   claimLocal(r:PairReservation):boolean {
+    return this.localHelper && this.claimOrdered(r);
+  }
+
+  claimOrdered(r:PairReservation):boolean {
     const o=this.outcome(r);
-    if (!this.localHelper || o.creditClaimedAt!==undefined || !o.localExit || !o.localReceipt
+    if (!this.requiresClaim || o.creditClaimedAt!==undefined ||
+        (this.localHelper ? !o.localExit || !o.localReceipt : !o.childProof || !o.parentProof)
         || o.child?.outcome!=='success' || o.parent?.outcome!=='success'
         || (o.fast?.length ?? 0)!==r.plan.cars.length-2 || o.fast?.some(f=>f.proof?.record.outcome!=='success')
         || !this.continuing(r)) return false;
-    return this.update(r,{creditClaimedAt:this.now()}) && !!this.continuing(r);
+    if (this.remoteHelper && signerHash(o.parentProof)===signerHash(o.childProof)) return false;
+    const creditClaimedAt=this.now();
+    if (!Number.isSafeInteger(creditClaimedAt) || creditClaimedAt<(o.checkedAt ?? r.reservedAt)
+        || creditClaimedAt-r.parent.sentAt>=this.limits!.maxElapsedMs) return false;
+    if (this.limits?.repeatable) {
+      // A second coordinator with a stale in-memory outcome must lose too.
+      // If interrupted before the outcome update, this right stays spent.
+      try {
+        const file=this.file('claim',r.opening);
+        fs.writeFileSync(file,JSON.stringify({...identity(r),creditClaimedAt}),{flag:'wx',mode:0o600}); /* state-registry: local-verify-ordered-credit */
+        sync(file);
+        sync(this.dir);
+      } catch { return false; } // @silent-fallback-ok: unavailable or already spent, never publish
+    }
+    return this.update(r,{creditClaimedAt}) && !!this.continuing(r);
   }
 
   finish(r:PairReservation,disposition:NonNullable<PairOutcome['disposition']>,reason:string):boolean {
     const current=this.outcome(r);
     if (current.disposition===disposition) return true;
-    if (disposition==='credited' && this.localHelper && (!current.localExit || !current.localReceipt || current.creditClaimedAt===undefined)) return false;
+    if (disposition==='credited' && this.requiresClaim && (current.creditClaimedAt===undefined ||
+        (this.localHelper ? !current.localExit || !current.localReceipt : !current.childProof || !current.parentProof))) return false;
     if (disposition==='credited' && this.ordered && ((current.fast?.length ?? 0)!==r.plan.cars.length-2
         || current.fast?.some(f=>f.proof?.record.outcome!=='success'))) return false;
     if (disposition==='credited' && (current.disposition || current.child?.outcome!=='success'

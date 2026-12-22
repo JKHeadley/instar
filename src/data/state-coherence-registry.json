@@ -2596,6 +2596,39 @@
       }
     },
     {
+      "category": "local-verify-rental-controller",
+      "description": "The Studio routes only the named paired worker to its local controller socket.",
+      "scope": "machine-local",
+      "freshness": "live",
+      "conflictShape": "single-writer",
+      "transport": "none",
+      "paths": ["state/local-verify/rental-controller.json", "state/local-verify/rental.sock"],
+      "grandfathered": false,
+      "retention": { "class": "fixed-cardinality", "maxRecords": 2, "note": "One pairing selection and one controller socket." }
+    },
+    {
+      "category": "local-verify-rental-booking",
+      "description": "The Mac worker reads one private controller booking. Only its generation, expiry and digest are advertised.",
+      "scope": "machine-local",
+      "freshness": "live",
+      "conflictShape": "single-writer",
+      "transport": "none",
+      "paths": ["state/local-verify/rental-booking.json"],
+      "grandfathered": false,
+      "retention": { "class": "fixed-cardinality", "maxRecords": 1, "note": "One current booking." }
+    },
+    {
+      "category": "local-verify-rental-evidence",
+      "description": "The booked worker retains the last spent generation, one-run public keys, signed Linux answers and combined results for replay.",
+      "scope": "machine-local",
+      "freshness": "live",
+      "conflictShape": "single-writer",
+      "transport": "none",
+      "paths": ["state/local-verify/rental.sqlite", "state/local-verify/rental.sqlite-journal", "state/local-verify/rental-owner.sqlite", "state/local-verify/rental-owner.sqlite-journal"],
+      "grandfathered": false,
+      "retention": { "class": "sqlite", "access": "sqlite", "note": "One high water mark and at most one pinned answer per spent generation. Evidence is retained for replay. The separate ownership database serializes active work and loss recovery without holding the evidence database open in a transaction." }
+    },
+    {
       "category": "local-verify-main-credit-budget",
       "description": "This coordinator records its own independent verification time and spent credits. Another machine cannot reuse this local observation.",
       "scope": "machine-local",
