@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "slug": "group-run-survives-apart-landing",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-22T10:55:58.441Z",
+  "artifactPath": "upgrades/side-effects/group-run-survives-apart-landing.md",
+  "artifactSha256": "b4d806ae7807382ff1fcb34f20e8f84123523a4153054d81ebac12d117f47fb7",
+  "specPath": "docs/specs/local-verify-stale-run-retire.md",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/landingApart.ts",
+    "src/localVerify/peerTrust.ts",
+    "src/localVerify/serviceSeams.ts",
+    "src/localVerify/shortRun.ts",
+    "tests/unit/local-verify-peer-trust.test.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "tests/unit/localVerify/landingApart.test.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts",
+    "tests/unit/localVerify/serviceSeams-listOpenPrs.test.ts",
+    "tests/unit/localVerify/staleRunRetire.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "It lets one more case through the merge hand-off, so it is not tier 1; one bounded, fixed rule, undone by a revert.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4cfca890b7580e8cead9351a16f69a193b8aafcbf249cc846e7f74f8380b781f",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-22T10:55:59.050Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "the walk keeps the existing maximum of 12 commits; no timer and no loop is added"
+  }
+}

@@ -195,6 +195,17 @@ describe('retiring a run whose protected-main base moved', () => {
     expect(s.audits().find((a) => a.event === 'stale-base-kept')).toMatchObject({ reason: 'base-tree-unreadable' });
   });
 
+  it('a landing in other files keeps the run; one that shares a file or cannot be read stops it', async () => {
+    for (const [files, kept] of [[['src/b.ts'], true], [['src/a.ts'], false], [['tests/helpers/x.ts'], false], [null, false]] as const) {
+      const s = await running();
+      s.seams.commitInfo = async (c) => ({ subject: 'fix: a landing (#2)', parents: [B], tree: s.trees[c], files: null });
+      s.seams.changedPaths = async (_from, to) => (to === C ? files && [...files] : ['src/a.ts']);
+      await s.moveMain(C);
+      expect(sigterms(s)).toHaveLength(kept ? 0 : 1);
+      expect(s.audits().some((a) => a.event === 'stale-base-kept' && a.reason === 'landing-apart')).toBe(kept);
+    }
+  });
+
   it('a run that completes while its trees are read is indexed, never retired', async () => {
     const s = await running();
     let open!: () => void;

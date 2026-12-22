@@ -4872,6 +4872,15 @@ describe('coordinator peer base retirement', () => {
     expect(c.peer.runs()).toHaveLength(1);
   });
 
+  it.each([['src/other.ts', true], ['src/own.ts', false]])('a landing that changes %s: the peer run is kept = %s', async (filename, kept) => {
+    const { c, cancelled, tick, move, request } = await active();
+    c.seams.commitInfo = async head => ({ subject: 'fix: a landing (#2)', parents: [sha('b')], tree: head, files: null });
+    c.seams.changedPaths = async (_from, to) => [to === sha('d') ? filename : 'src/own.ts'];
+    move();
+    await tick();
+    expect(cancelled()).toEqual(kept ? [] : [request.attemptId]);
+  });
+
   it('checks completion after reading the protected head', async () => {
     const { c, cancelled, tick, move } = await active();
     let reads = 0;

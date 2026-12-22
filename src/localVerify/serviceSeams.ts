@@ -191,6 +191,25 @@ export function buildDefaultServiceSeams(opts: DefaultServiceSeamOpts): Omit<Loc
       if (!out) return null;
       return out.trim() === `${previous}\t${previous}\tahead`;
     },
+    async changedPaths(from, to) {
+      if (![from, to].every((sha) => /^[0-9a-f]{40}$/.test(sha))) return null;
+      const out = await gh(['api', `repos/${opts.repo}/compare/${from}...${to}?per_page=1`, '--jq', '[.files[] | {filename, previous_filename, status}]']);
+      if (!out) return null;
+      try {
+        const rows: unknown = JSON.parse(out);
+        // GitHub lists at most 300 files: a list that long may be cut short.
+        if (!Array.isArray(rows) || rows.length >= 300) return null;
+        const paths: string[] = [];
+        for (const r of rows) {
+          // An absent or unknown status could hide an old name.
+          if (!['added', 'removed', 'modified', 'changed', 'unchanged', 'copied', 'renamed'].includes(r?.status)) return null;
+          const names = r.status === 'renamed' || r.previous_filename ? [r.filename, r.previous_filename] : [r.filename];
+          if (!names.every((n): n is string => typeof n === 'string' && n.length > 0)) return null;
+          paths.push(...names);
+        }
+        return paths;
+      } catch { return null; } // @silent-fallback-ok: an unreadable list keeps the ordinary stale-base rule
+    },
     releasePreviewDelta: (before, after) => releaseDelta(readObject, before, after),
     async commitInfo(sha, observation) {
       if (!/^[0-9a-f]{40}$/.test(sha)) return null;

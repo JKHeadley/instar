@@ -2919,6 +2919,96 @@ describe('protected main equal-tree verification credit', () => {
       }
     });
 
+    describe('a landing that leaves the run alone (one open survivor)', () => {
+      const L = sha('3'); // live main: an ordinary landing on T
+      function survive(path = 'src/other.ts', info: Record<string, unknown> = {}) {
+        const h = handoff({ mains: [L] });
+        const p = h.r.s.svc as unknown as Internals & { index: Map<string, LocalVerifyRecord>; trust(): { openSurvivors?: unknown }; trustState: unknown; saveTrust(): boolean; peerTrustPath: string };
+        p.seams.commitInfo = async (c) => (c === L ? { subject: 'fix: a landing (#2)', parents: [T], tree: sha('5'), files: null, ...info } : null);
+        p.seams.changedPaths = async (_from, to) => [to === L ? path : 'src/own.ts'];
+        p.seams.prView = async () => ({ headRefOid: H }) as never;
+        const offer = (over: Partial<LocalVerifyRecord> = {}) => {
+          const rec = { ...gated(), ...over };
+          const hold = { pr: rec.pr, headSha: rec.headSha, since: h.r.s.now() };
+          p.mergeHold = hold;
+          return p.prepareMainBaseHandoff(rec, hold, false);
+        };
+        const reason = () => h.events('merge-handoff-landing-apart').at(-1)?.reason;
+        return { p, offer, reason, end: () => h.r.s.svc.shutdown() };
+      }
+      const accepted = { currentBaseProof: { expectedBaseSha: L } };
+
+      it('hands the pass over on live main and saves the survivor first; a shared file still asks for a fresh run', async () => {
+        const s = survive();
+        try {
+          expect(await s.offer()).toMatchObject(accepted);
+          s.p.trustState = null; // as after a restart: read from disk
+          expect(s.p.trust().openSurvivors).toEqual([1]);
+        } finally { s.end(); }
+        const shared = survive('src/own.ts');
+        try {
+          expect(await shared.offer()).toBeNull();
+          expect(shared.reason()).toBe('not-apart');
+        } finally { shared.end(); }
+      });
+
+      it.each([
+        ['a certified release alone', { subject: 'chore: release v1.2.3 [skip ci]', releaseDelta: D }],
+        ['a release that is not certified', { subject: 'chore: release v1.2.3 [skip ci]' }],
+      ])('%s is left to the release proof', async (_name, info) => {
+        const s = survive('src/other.ts', info);
+        try {
+          expect(await s.offer()).toBeNull();
+          expect(s.reason()).toBe('not-apart');
+        } finally { s.end(); }
+      });
+
+      it('lets no second one through, also after a restart, until a complete pass ran on a main that holds the first landing', async () => {
+        const s = survive();
+        try {
+          await s.offer();
+          s.p.trustState = null;
+          expect(await s.offer({ pr: 2 })).toBeNull();
+          expect(s.reason()).toBe('earlier-survivor-untested');
+          expect(await s.offer()).toMatchObject(accepted); // the same change again is not a second one
+          const unrelated = sha('9'); const holding = sha('8');
+          s.p.seams.mergedPrOnMain = async (pr, main, head) => pr === 1 && head === H && main === holding;
+          const pass = (baseSha: string, minute: number, over = {}) => ({ ...gated(), pr: 3, baseSha, finishedAt: `2099-01-01T00:0${minute}:00.000Z`, ...over });
+          // A newer main without the landing (it is still pending), then a short run on one with it.
+          s.p.index.set('unrelated', pass(unrelated, 1));
+          expect(await s.offer({ pr: 2 })).toBeNull();
+          s.p.index.set('short', pass(holding, 2, { shortRun: { files: { unit: 1, integration: 0, e2e: 0 } } }));
+          expect(await s.offer({ pr: 2 })).toBeNull();
+          s.p.index.set('complete', pass(holding, 3));
+          expect(await s.offer({ pr: 2 })).toMatchObject(accepted);
+          expect(s.p.trust().openSurvivors).toEqual([2]);
+        } finally { s.end(); }
+      });
+
+      it('refuses a short run, a survivor that cannot be saved, a damaged trust file, and one saved meanwhile by another hand-off', async () => {
+        const s = survive();
+        try {
+          expect(await s.offer({ shortRun: { files: { unit: 1, integration: 0, e2e: 0 } } } as never)).toBeNull();
+          expect(s.reason()).toBe('not-a-complete-pass');
+          const save = s.p.saveTrust.bind(s.p);
+          s.p.saveTrust = () => false;
+          expect(await s.offer()).toBeNull();
+          expect(s.reason()).toBe('not-saved');
+          s.p.saveTrust = save;
+          fs.mkdirSync(path.dirname(s.p.peerTrustPath), { recursive: true });
+          fs.writeFileSync(s.p.peerTrustPath, '{ damaged');
+          s.p.trustState = null;
+          expect(await s.offer()).toBeNull();
+          expect(s.reason()).toBe('survivors-unreadable');
+          s.p.trust().openSurvivors = [7];
+          s.p.seams.mergedPrOnMain = async () => { s.p.trust().openSurvivors = [8]; return true; };
+          s.p.index.set('complete', { ...gated(), pr: 3 });
+          expect(await s.offer()).toBeNull();
+          expect(s.reason()).toBe('changed-while-asking');
+        } finally { s.end(); }
+      });
+    });
+
     it('stops waiting once the hand-off is a minute old', async () => {
       const h = handoff({ infos: ['uncertified'], onWait: (_p, advance) => advance(RELEASE_RECHECK.maxMs) });
       try {
