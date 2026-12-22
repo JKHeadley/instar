@@ -1,0 +1,50 @@
+{
+  "version": 2,
+  "slug": "group-agy-pretool-guards",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-22T06:02:29.562Z",
+  "artifactPath": "upgrades/side-effects/group-agy-pretool-guards.md",
+  "artifactSha256": "5d974dabb50bcc64c735babe5c6bf32570fb6192575763a5fdc69a42c5a33512",
+  "specPath": "docs/specs/engine-guard-hooks-agy-gemini.md",
+  "coveredFiles": [
+    "src/commands/antigravityWiring.ts",
+    "src/commands/init.ts",
+    "src/commands/setup.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/SessionManager.ts",
+    "src/core/durableNode.ts",
+    "src/core/engineGuardHooks.ts",
+    "src/data/awareness/engine-pretool-guards.md",
+    "src/providers/adapters/antigravity-cli/workHomeHooks.ts",
+    "src/providers/adapters/antigravity-cli/workHomeMcp.ts",
+    "src/providers/adapters/engineSessionHooks.ts",
+    "tests/e2e/agy-wall-held-message-replay-lifecycle.test.ts",
+    "tests/e2e/engine-guard-hooks-lifecycle.test.ts",
+    "tests/helpers/enginePretoolAdapterFixture.ts",
+    "tests/integration/agy-topic-resume-spawn.test.ts",
+    "tests/integration/engine-guard-hooks-migration.test.ts",
+    "tests/unit/agyWorkHomeHooks.test.ts",
+    "tests/unit/antigravity-session-side-round7.test.ts",
+    "tests/unit/engine-guard-hooks-wiring.test.ts",
+    "tests/unit/engine-guard-spawn-path.test.ts",
+    "tests/unit/engine-pretool-adapter.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "A blocking check on every tool call of one engine, security-sensitive, under the approved spec; the live proof of spec section 4.2 is recorded",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "14a55495a0d5a8e1f3ce35b3fc8bcab8c948fea858f5fc4a357e898ab7658659",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-22T06:02:30.481Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no self-triggered action: the writes run at spawn and boot, each idempotent"
+  }
+}

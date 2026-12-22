@@ -351,6 +351,15 @@ describe('D57: the work-home MCP writer', () => {
     expect(agyWorkHomeHasInstarSet(home(), servers)).toBe(false);
   });
 
+  it("agy's own zero-byte first-run file counts as no servers: the set is written and neither gate reports drift", () => {
+    fs.mkdirSync(path.dirname(agyMcpConfigPath(home())), { recursive: true });
+    fs.writeFileSync(agyMcpConfigPath(home()), '');
+    expect(readAgyHomeMcpServers(home())).toEqual({});
+    expect(agyHomeHasNoMcp(home())).toBe(true);
+    expect(writeAgyWorkHomeMcpConfig(home(), servers).state).toBe('written');
+    expect(agyWorkHomeHasInstarSet(home(), servers)).toBe(true);
+  });
+
   it('a file that is not strict JSON is never overwritten', () => {
     fs.mkdirSync(path.dirname(agyMcpConfigPath(home())), { recursive: true });
     fs.writeFileSync(agyMcpConfigPath(home()), '{ broken');

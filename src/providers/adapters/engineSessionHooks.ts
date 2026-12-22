@@ -8,6 +8,10 @@
  *  - ENGINE_LOGIN_READERS — the engine's OWN structured login answer for one config home, used as
  *    evidence by the never-silent judge (§3.2, §3.6). Claude Code: `claude auth status`, with the
  *    empty-home canary (a NO counts only once the check has been shown able to say no).
+ *  - ENGINE_PRETOOL_GUARDS — the two pre-tool guards (dangerous-command guard, external-operation
+ *    gate) for engines whose hook contract differs from Claude Code's
+ *    (docs/specs/engine-guard-hooks-agy-gemini.md): Antigravity writes its hook into the account's
+ *    work home at every spawn. Gemini CLI has no entry yet: its launch check is a separate change.
  *
  * An engine with no entry simply has no hook: callers skip it.
  */
@@ -17,6 +21,8 @@ import path from 'node:path';
 import type { IntelligenceFramework } from '../../core/intelligenceProviderFactory.js';
 import { ensureCodexProjectTrusted, type CodexTrustResult } from '../../core/ensureCodexProjectTrusted.js';
 import { ClaudeAuthStatusReader } from '../../core/ClaudeAuthStatus.js';
+import { ensureAgyWorkHomeHooks, refreshAgyWorkHomesHooks } from './antigravity-cli/workHomeHooks.js';
+import { agyMachineStateDir, readAgyAcceptedBinary } from './antigravity-cli/admission.js';
 
 export type ProjectTrustSeeder = (
   envOverrides: Record<string, string | undefined>,
@@ -85,5 +91,36 @@ export const ENGINE_LOGIN_READERS: Partial<Record<IntelligenceFramework, EngineL
       return { loggedIn: null, detail: 'signed-out answer not yet proven on this machine' };
     }
     return { loggedIn: ans.loggedIn, ...(ans.loginExpiresAt ? { detail: `login expires ${ans.loginExpiresAt}` } : {}) };
+  },
+};
+
+// ── pre-tool guards for engines whose hook contract differs from Claude's ───────────────────
+
+export interface EngineGuardContext {
+  /** The agent's own project folder (the `.instar` parent). */
+  agentHome: string;
+  /** The node the hook command runs; null refuses the spawn. */
+  nodePath: string | null;
+}
+
+export interface EnginePretoolGuard {
+  /** Plain engine name for notices and degradation reports. */
+  label: string;
+  /** Engine versions the live proof (spec §4.2) covers. Any other version is reported once and blocks nothing. */
+  provenVersions: readonly string[];
+  engineVersion(agentId: string): string;
+  /** Write the hook into an account work home at spawn; throws EngineGuardHooksRefusedError. */
+  prepareWorkHome(workHome: string, ctx: EngineGuardContext): { state: 'unchanged' | 'written' };
+  /** Boot refresh of every listed work home; never throws. */
+  refreshWorkHomes(workHomes: readonly string[], ctx: EngineGuardContext): Array<{ home: string; state: string; detail?: string }>;
+}
+
+export const ENGINE_PRETOOL_GUARDS: Partial<Record<IntelligenceFramework, EnginePretoolGuard>> = {
+  'antigravity-cli': {
+    label: 'Antigravity',
+    provenVersions: Object.freeze(['1.5.21']), // live proof 21 Dec 2026, section 4.2
+    engineVersion: (agentId) => readAgyAcceptedBinary(agyMachineStateDir(agentId))?.version ?? 'unknown',
+    prepareWorkHome: (workHome, ctx) => ensureAgyWorkHomeHooks(workHome, ctx),
+    refreshWorkHomes: (workHomes, ctx) => refreshAgyWorkHomesHooks({ workHomes, ...ctx }),
   },
 };
