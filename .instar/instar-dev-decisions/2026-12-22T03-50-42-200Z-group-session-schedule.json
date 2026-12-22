@@ -1,0 +1,120 @@
+{
+  "ts": "2026-12-22T03:50:42.200Z",
+  "slug": "group-session-schedule",
+  "headCommit": "34ed650e784ad1d8ec54d71ec76340dc8dd84bde",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 7,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/trustJourney/TrustJourneyRuntime.ts",
+      "src/core/trustJourney/admission.ts"
+    ],
+    "addedLines": 6,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "3b83f2745c8927693ba7d9c923e53bca68457affbc53889dbdf5488ee80eaaec",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The existing connector receives one requested action. This change adds no trigger or retry."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The existing classifier reports size 1 and risk floor 1 for the two source files.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-22T03-50-06-873Z-group-session-schedule-b1af9a9e.json",
+      "hash": "2cf5192ea78d62abe361679349d6d2b86d6fdd5d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-session-schedule.md",
+      "hash": "86aee11a36a14166a05f16145071f4730a47c456",
+      "stagedHash": "86aee11a36a14166a05f16145071f4730a47c456"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 136
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 151
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 97
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 100
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 128
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 131
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 86
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 95
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 116
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 87
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 39
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 251
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/trustJourney/TrustJourneyRuntime.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "7f75ba7c7dbeac3adfe6b1f4c2853638633b8ac1",
+        "stagedBlob": "63a8a39fc59704f3cce5d27ba2820cdb202184ee"
+      },
+      {
+        "path": "src/core/trustJourney/admission.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "db311fc8603427110a79dfe935681ecb26d1f380",
+        "stagedBlob": "6c63cb79ae7e7d5ca533f27c03f77225a00e22a6"
+      }
+    ]
+  }
+}

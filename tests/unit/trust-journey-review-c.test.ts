@@ -28,6 +28,16 @@ const mk = (opts: { sink?: ReturnType<typeof slowSink>; machineId?: string; impo
   ...(opts.imported ? { legacyImport: { gateEnabled: true, gateServices: ['svc'], readOnlyServices: [], logServices: () => [], mcpServers: () => opts.mcp ?? [], alreadyImported: () => opts.imported!.v, markImported: () => { opts.imported!.v = true; return true; } } } : {}),
 });
 
+it('keeps task reads and updates governed when creation needs no grant', async () => {
+  const runtime = mk();
+  const create = await runtime.admit('mcp__codex_apps__automations_create', { title: 'Weekly review' });
+  expect(create.decision).toEqual({ verdict: 'not-gated', why: 'session-schedule' });
+  for (const action of ['peek', 'update']) {
+    const result = await runtime.admit('mcp__codex_apps__automations_' + action, { jawbone_id: 'task-1' });
+    expect(result.decision.verdict).toBe('ask');
+  }
+});
+
 describe('one approval, one call', () => {
   it('two identical calls racing on a slow (journal-like) sink admit once', async () => {
     const sink = slowSink();

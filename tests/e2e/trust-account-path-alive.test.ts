@@ -88,6 +88,8 @@ describe('Trust account path E2E (feature is alive)', () => {
           const evaluate = (tool_name: string) => request(server.getApp()).post('/operations/evaluate')
             .set('Authorization', `Bearer ${AUTH}`).send({ service: tool_name.split('__')[1], mutability: 'modify',
               reversibility: 'reversible', description: 'connector lifecycle fixture', tool_name, tool_input: {} });
+          const schedule = await evaluate('mcp__codex_apps__automations_create');
+          expect(schedule.body).toMatchObject({ action: 'proceed', trust: { why: 'session-schedule' } });
           for (const name of ['mcp__codex_apps__github__fetch_pr', 'mcp__codex_apps__github_get_pr_info', 'mcp__other_engine__github__list_pull_requests',
             'mcp__threadline__threadline_discover', 'mcp__threadline__threadline_agents']) {
             const response = await evaluate(name);

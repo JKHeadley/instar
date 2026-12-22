@@ -1077,6 +1077,11 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
       if (decision.verdict !== 'not-gated' && (decision.verdict !== 'legacy' || effect?.standingRepository) && !d.holdsLease()) {
         return { decision: { verdict: 'ask', why: 'holder-unreachable' }, effect };
       }
+      // Only create has no existing target. The connector cannot prove who owns a task ID.
+      if (toolName === 'mcp__codex_apps__automations_create'
+        && decision.verdict === 'ask' && (decision.why === 'no-grant' || decision.why === 'unknown-scope')) {
+        return { decision: { verdict: 'not-gated', why: 'session-schedule' }, effect };
+      }
       if (decision.verdict === 'proceed-once' && effect && edit && pending && live?.ok) {
         // The read was asynchronous: a lease lost meanwhile writes nothing. The re-check reads the holder and its
         // epoch; the dispatch carries that epoch, and the store refuses it if the epoch has moved (F1).

@@ -14,7 +14,7 @@
 import { SYSTEM_SERVICES, type DerivedEffect } from '../../data/effect-kinds.js';
 
 export type AdmissionDecision =
-  | { verdict: 'not-gated'; why: 'read' | 'not-an-mcp-tool' }
+  | { verdict: 'not-gated'; why: 'read' | 'not-an-mcp-tool' | 'session-schedule' }
   | { verdict: 'legacy'; why: 'system-service' | 'unchanged-legacy-grant' }
   | { verdict: 'proceed'; why: 'grant'; level: string }
   | { verdict: 'proceed-once'; why: 'approved-once'; approvalId: string }
