@@ -1,0 +1,91 @@
+{
+  "ts": "2026-12-21T18:31:07.874Z",
+  "slug": "group-reply-line-local-for-same-machine",
+  "headCommit": "0bc0a600ee1c849e21c7a40d83848c7fe144f5c4",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 15,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/messaging/MessageFormatter.ts"
+    ],
+    "addedLines": 13,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "8ae37030da7536faad280994886d6553a6b91677bb2242385fc5f0e4be10eb60",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no repeat added: a reply-line wording choice in the message formatter"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "About fifteen lines in the message formatter and its server wiring: the reply line says local for a sender on this machine; the pre-send check is unchanged; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-21T18-30-02-501Z-group-reply-line-local-for-same-machine-497808d1.json",
+      "hash": "c470873e3ffab82142b62ead4531cd0dd3b2345f",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-reply-line-local-for-same-machine.md",
+      "hash": "d9901d5ef405f4cf7ec3c955cc4fbdd64d22f609",
+      "stagedHash": "d9901d5ef405f4cf7ec3c955cc4fbdd64d22f609"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 111
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 18
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 128
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "73d56d57a3dd7d3937a60387aa23a55e603f114b",
+        "stagedBlob": "e32b0492353742f0e52d0c230bab2054396e3e6b"
+      },
+      {
+        "path": "src/messaging/MessageFormatter.ts",
+        "added": 11,
+        "deleted": 1,
+        "baseBlob": "ad7fa5f69533e2e93911ea7a44ae1b304e42927b",
+        "stagedBlob": "31559f89317752c3ec7048766a78895afbb78a42"
+      }
+    ]
+  }
+}

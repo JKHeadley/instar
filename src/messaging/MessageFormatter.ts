@@ -15,6 +15,13 @@ const HEADER_PATTERN = /\[AGENT MESSAGE\]/g;
 
 export class MessageFormatter {
   /**
+   * This machine's id (the receiving machine: messages are formatted where they are delivered).
+   * A same-agent sender on this machine is told to reply with "local", the address the
+   * pre-send check's proven-local exemption accepts; any other sender keeps its full id.
+   */
+  constructor(private readonly localMachine?: string) {}
+
+  /**
    * Format a message for inline delivery (standard case).
    * Includes full body, reply/ack instructions, and optional thread context.
    */
@@ -63,7 +70,10 @@ export class MessageFormatter {
       // Same agent (another of my own sessions): reply session-to-session, never
       // through a user topic (bug 2026-11-03, Echo Bugs topic 10000001474).
       const machine = typeof message.from.machine === 'string' ? message.from.machine.trim() : '';
-      const destination = machine
+      const local = typeof this.localMachine === 'string' ? this.localMachine.trim() : '';
+      const destination = machine && local && machine === local
+        ? 'with to.machine "local" (type handoff); the sender is on this machine.'
+        : machine
         ? `with to.machine "${machine}" (type handoff).`
         : '(type handoff) and set to.machine to the sender’s machine ID. Use "local" only if the sender is on this machine.';
       lines.push(`Reply: POST /messages/send to session "${message.from.session}" ${destination} Add "report": true when the reply asks nothing, so a time in it is not filed as an order. Never answer an agent message in a user topic.`);

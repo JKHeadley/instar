@@ -10,6 +10,8 @@
  * - Payload reference when payload exceeds inline threshold
  */
 
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, it, expect } from 'vitest';
 import { MessageFormatter } from '../../src/messaging/MessageFormatter.js';
 import type { AgentMessage, MessageThread } from '../../src/messaging/types.js';
@@ -97,6 +99,49 @@ describe('MessageFormatter', () => {
       const msg = makeMessage({ id: 'msg-hint', from: { agent: 'dawn-portal', session: 'deploy-job', machine: 'm_abc123' } });
       const result = formatter.formatInline(msg);
       expect(result).toContain('POST /messages/send to session "deploy-job" with to.machine "m_abc123"');
+    });
+
+    describe('a sender on this machine is told to reply with "local"', () => {
+      // The pre-send check exempts agent handoffs only when addressed "local"; a footer naming the
+      // full id led footer-following sessions into its refusal (CMT-5202).
+      const here = new MessageFormatter('m_abc123');
+
+      it('same agent, same machine: to.machine "local"', () => {
+        const msg = makeMessage({ from: { agent: 'dawn-portal', session: 'deploy-job', machine: 'm_abc123' } });
+        const result = here.formatInline(msg);
+        expect(result).toContain('POST /messages/send to session "deploy-job" with to.machine "local" (type handoff)');
+        expect(result).not.toContain('to.machine "m_abc123"');
+      });
+
+      it('same agent, another machine: keeps the full id', () => {
+        const msg = makeMessage({ from: { agent: 'dawn-portal', session: 'deploy-job', machine: 'm_other' } });
+        expect(here.formatInline(msg)).toContain('with to.machine "m_other" (type handoff).');
+      });
+
+      it.each([undefined, '', '  '])('no local id known (%j): keeps the full id', (localMachine) => {
+        const msg = makeMessage({ from: { agent: 'dawn-portal', session: 'deploy-job', machine: 'm_abc123' } });
+        expect(new MessageFormatter(localMachine).formatInline(msg)).toContain('with to.machine "m_abc123" (type handoff).');
+      });
+
+      it('wiring: the server gives the formatter the same machineId variable it gives the message router', () => {
+        const src = fs.readFileSync(path.resolve(__dirname, '../../src/commands/server.ts'), 'utf-8');
+        const decl = 'const machineId = coordinator.identity?.machineId ?? os.hostname();';
+        const fmt = src.indexOf('const messageFormatter = new MessageFormatter(machineId);');
+        const routerAt = src.indexOf('const messageRouter = new MessageRouter(');
+        expect(fmt).toBeGreaterThan(0);
+        expect(routerAt).toBeGreaterThan(fmt);
+        // The formatter reads the declaration just above it, and nothing re-declares it before the router.
+        expect(src.lastIndexOf(decl, fmt)).toBeGreaterThan(src.lastIndexOf('\n    }\n', fmt));
+        expect(src.slice(fmt, routerAt)).not.toContain('const machineId');
+        expect(src.slice(routerAt, src.indexOf('}, crossMachineDeps);', routerAt))).toContain('localMachine: machineId,');
+      });
+
+      it('a different agent on this machine is not given the session-to-session hint', () => {
+        const msg = makeMessage({ from: { agent: 'other-agent', session: 'x', machine: 'm_abc123' } });
+        const result = here.formatInline(msg);
+        expect(result).not.toContain('to.machine "local"');
+        expect(result).toContain('threadline_send');
+      });
     });
 
     it.each([undefined, '', ' \t '])('asks for the destination when the sender machine is %j', (machine) => {

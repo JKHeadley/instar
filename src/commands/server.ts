@@ -23097,11 +23097,12 @@ export async function startServer(options: StartOptions): Promise<void> {
       llmQueue: sharedLlmQueue ?? null,
       intelligence: sharedIntelligence ?? null,
     };
-    const messageFormatter = new MessageFormatter();
     const tmuxBin = config.sessions.tmuxPath;
     // A codex-cli session is typed into through SessionManager's framework-aware inject (longer wait,
     // two Enters, stranded-draft marker); every other session keeps the single-Enter literal send.
     const machineId = coordinator.identity?.machineId ?? os.hostname();
+    // The same id the message router treats as local, so a same-machine reply is addressed "local".
+    const messageFormatter = new MessageFormatter(machineId);
     const tmuxOps: TmuxOperations = {
       ...createMessageDeliveryTmuxOps({ sessionManager, tmuxBin }),
       onDelivered: (sessionName, messageId, sender) => {
