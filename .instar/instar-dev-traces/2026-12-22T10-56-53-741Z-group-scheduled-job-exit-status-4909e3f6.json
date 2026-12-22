@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-scheduled-job-exit-status",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-22T10:56:53.741Z",
+  "artifactPath": "upgrades/side-effects/group-scheduled-job-exit-status.md",
+  "artifactSha256": "a63438a58bb071e78a54d00f4df791e800a3f10a697d9d541ecbd5c2f32e1838",
+  "coveredFiles": [
+    "src/core/SessionManager.ts",
+    "tests/unit/dead-job-pane-cleanup.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One reversible correction to the existing job outcome, with no storage format or policy change.",
+  "eli16Path": "upgrades/side-effects/scheduled-job-exit-status.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-scheduled-job-exit-status.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ff698b03f20175fd1c2e44bd440c63c1338d68e7b074dc7acb8d1061a7df71a5",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-22T10:56:53.939Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One status per exiting session. This correction adds no action or loop."
+  }
+}
