@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-restored-codex-id-and-sqlite-repair",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-22T00:47:22.048Z",
+  "artifactPath": "upgrades/side-effects/group-restored-codex-id-and-sqlite-repair.md",
+  "artifactSha256": "e7ec45824a98f4c159b37b810195b278f940ce00bb09ffd311a737123c12697c",
+  "coveredFiles": [
+    "src/core/SessionManager.ts",
+    "src/memory/NativeModuleHealer.ts",
+    "tests/unit/NativeModuleHealer-invokeFromRemediator.test.ts",
+    "tests/unit/NativeModuleHealer.test.ts",
+    "tests/unit/refused-before-typing-cmt2792.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two small corrections with no file in common, each Tier 1 in its own record: one records a known conversation id, one narrows an existing repair command. A revert fully undoes both.",
+  "eli16Path": "upgrades/side-effects/codex-restored-conversation-id.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-restored-codex-id-and-sqlite-repair.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c80ffa3b5a180879fd3349ef6215f9671befa39b6e552d1bba4302616c6bf4c4",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-22T00:47:22.439Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Neither member adds an attempt, a loop or a timer. One records a known id; the other makes an existing repair touch fewer packages."
+  }
+}

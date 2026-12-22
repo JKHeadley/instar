@@ -441,10 +441,7 @@ class NativeModuleHealerImpl {
     // `--ignore-scripts` on the from-source fallback keeps it scoped (no arbitrary
     // postinstalls). The prebuilt attempt MUST run scripts (that is how
     // prebuild-install fetches the binary), so it is a plain `npm install`.
-    const attempts: string[][] = [
-      [npmPath, 'install', installSpec, '--no-save', '--prefix', installPrefix],
-      [npmPath, 'rebuild', '--build-from-source', '--ignore-scripts', 'better-sqlite3', '--prefix', installPrefix],
-    ];
+    const attempts = this.betterSqlite3RepairAttempts(npmPath, installSpec, installPrefix);
     let result: SpawnSyncReturns<string> | null = null;
     for (const args of attempts) {
       try {
@@ -480,6 +477,29 @@ class NativeModuleHealerImpl {
     this.logHealEvent(event);
     this.lastResult = event;
     return false;
+  }
+
+  /**
+   * The npm commands to try, in order. `npm install` removes every package the
+   * prefix's package.json does not account for, so in a folder of shared modules
+   * with no package.json it deletes all the others (seen live 2026-12-21). It
+   * runs only where package.json names better-sqlite3, or instar, which brings it.
+   * Elsewhere the package's own install script runs in place, which also fetches
+   * the prebuilt and touches nothing else.
+   */
+  private betterSqlite3RepairAttempts(npmPath: string, installSpec: string, installPrefix: string): string[][] {
+    let declared = false;
+    try {
+      const pkg = JSON.parse(fs.readFileSync(path.join(installPrefix, 'package.json'), 'utf-8')) as Record<string, Record<string, string> | undefined>;
+      declared = ['dependencies', 'devDependencies', 'optionalDependencies']
+        .some((field) => !!pkg[field]?.['better-sqlite3'] || !!pkg[field]?.instar);
+    } catch { /* @silent-fallback-ok — no readable package.json: use the in-place repair */ }
+    return [
+      declared
+        ? [npmPath, 'install', installSpec, '--no-save', '--prefix', installPrefix]
+        : [npmPath, 'rebuild', 'better-sqlite3', '--prefix', installPrefix],
+      [npmPath, 'rebuild', '--build-from-source', '--ignore-scripts', 'better-sqlite3', '--prefix', installPrefix],
+    ];
   }
 
   /**
@@ -759,10 +779,7 @@ class NativeModuleHealerImpl {
       ).version as string) || '';
     } catch { /* version optional */ }
     const installSpec = pkgVersion ? `better-sqlite3@${pkgVersion}` : 'better-sqlite3';
-    const attempts: string[][] = [
-      [npmPath, 'install', installSpec, '--no-save', '--prefix', installPrefix],
-      [npmPath, 'rebuild', '--build-from-source', '--ignore-scripts', 'better-sqlite3', '--prefix', installPrefix],
-    ];
+    const attempts = this.betterSqlite3RepairAttempts(npmPath, installSpec, installPrefix);
     let result: SpawnSyncReturns<string> | null = null;
     let lastSpawnErr = '';
     for (const args of attempts) {

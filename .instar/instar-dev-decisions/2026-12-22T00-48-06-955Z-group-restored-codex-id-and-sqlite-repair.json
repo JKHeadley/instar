@@ -1,0 +1,109 @@
+{
+  "ts": "2026-12-22T00:48:06.955Z",
+  "slug": "group-restored-codex-id-and-sqlite-repair",
+  "headCommit": "34ed650e784ad1d8ec54d71ec76340dc8dd84bde",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 54,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/SessionManager.ts",
+      "src/memory/NativeModuleHealer.ts"
+    ],
+    "addedLines": 46,
+    "deletedLines": 8
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c80ffa3b5a180879fd3349ef6215f9671befa39b6e552d1bba4302616c6bf4c4",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Neither member adds an attempt, a loop or a timer. One records a known id; the other makes an existing repair touch fewer packages."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two small corrections with no file in common, each Tier 1 in its own record: one records a known conversation id, one narrows an existing repair command. A revert fully undoes both.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-22T00-47-22-048Z-group-restored-codex-id-and-sqlite-repair-f40d14ee.json",
+      "hash": "c6cb9e5906c345d98e6c41449d22127c0f7bdfe8",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-restored-codex-id-and-sqlite-repair.md",
+      "hash": "ba6b840434f5a7d2295d5563386adbb7a7544b0f",
+      "stagedHash": "ba6b840434f5a7d2295d5563386adbb7a7544b0f"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 28
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 230
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 141
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 208
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 37
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 67
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 81
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1730
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 21,
+        "deleted": 0,
+        "baseBlob": "f4ae712f75adec0e2b8a411ca3a6b8119b12ad99",
+        "stagedBlob": "3480fa9fbcd15c71ce6a2cdce9d8c950eb53a9db"
+      },
+      {
+        "path": "src/memory/NativeModuleHealer.ts",
+        "added": 25,
+        "deleted": 8,
+        "baseBlob": "81db2030b7cd33fcd297108fc65fae08e8e56f3f",
+        "stagedBlob": "133cb7c35e683ae722bcac7f376ece632fa4bb61"
+      }
+    ]
+  }
+}
