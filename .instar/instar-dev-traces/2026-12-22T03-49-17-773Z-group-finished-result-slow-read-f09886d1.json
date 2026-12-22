@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-finished-result-slow-read",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-22T03:49:17.773Z",
+  "artifactPath": "upgrades/side-effects/group-finished-result-slow-read.md",
+  "artifactSha256": "491733e85c7cdf224b4dce9259050f5647ce0784015dbac6f51c0ecbebe0ebe3",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/peer.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One read's waiting limit, raised to the read's own limit, for a finished result only; no new timer, file or setting; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/finished-result-slow-read.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-finished-result-slow-read.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c3329164478d5734697c8f8d658b3a51c164e922b5ed9bdaad27e01b0ccca0a3",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-22T03:49:17.985Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no repeat added: the same single read per poll pass, awaited for its own 30 s limit instead of 6 s"
+  }
+}

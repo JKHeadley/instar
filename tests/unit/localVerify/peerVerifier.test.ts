@@ -12,7 +12,7 @@ import { PairCredit } from '../../../src/localVerify/pairCredit.js';
 import * as smallPeerMemory from '../../../src/localVerify/smallPeerMemory.js';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 import { LocalVerifyService, type LocalVerifyServiceSeams, type PrView } from '../../../src/localVerify/LocalVerifyService.js';
 import { computePolicyHash } from '../../../src/localVerify/policy.js';
@@ -954,6 +954,138 @@ describe('coordinator — results', () => {
     await c.svc.tick();
     expect(c.svc.getRecord(2, sha('c'), 'main')).toMatchObject({ outcome: 'success', machineId: 'peer1' });
     expect(c.svc.snapshot().queue.some((e) => e.pr === 2)).toBe(false);
+  });
+
+  describe('a finished result and a slow "is this change still open?" read', () => {
+    const missed = (dir: string) => fs.readFileSync(path.join(dir, 'logs', 'local-verify.jsonl'), 'utf-8').split('\n').filter(Boolean)
+      .map((l) => JSON.parse(l) as { event: string; phase?: string })
+      .filter((l) => l.event === 'peer-base-timeout' && l.phase === 'completion-open').length;
+
+    /** One pass asks twice: the base check beside the poll (its own 6 s limit) and the read before the import. */
+    const ONE_PASS = 2;
+    /** The peer has finished; the open read answers `true` only after `ms`. */
+    async function finished(ms: number) {
+      const { c, req } = await dispatched();
+      c.peer.setResult(() => ({ state: 'done', record: peerRecord(req) }));
+      let reads = 0;
+      c.seams.isPrOpen = async () => { reads++; return new Promise<boolean>((resolve) => { setTimeout(() => resolve(true), ms); }); };
+      const pass = async (by: number) => { c.advance(by); await vi.advanceTimersByTimeAsync(by); await c.flush(); };
+      return { c, req, pass, reads: () => reads, imported: () => c.svc.getRecord(2, sha('c'), 'main') };
+    }
+    beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); });
+    afterEach(() => { vi.useRealTimers(); });
+
+    it('takes the result in when the answer comes after 20 seconds', async () => {
+      const f = await finished(20_000);
+      const polling = f.c.svc.tick();
+      await f.c.flush();
+      expect(f.reads()).toBe(ONE_PASS);
+      await f.pass(19_000);
+      expect(f.imported()).toBeNull();
+      await f.pass(1_000);
+      await polling;
+      expect(f.imported()).toMatchObject({ outcome: 'success', machineId: 'peer1' });
+      expect(missed(f.c.stateDir)).toBe(0);
+      expect(f.reads()).toBe(ONE_PASS);
+    });
+
+    it.each(['a newer request for the change', 'another attempt', 'another machine behind the peer'])('does not take the result in when the wait saw %s', async (why) => {
+      const f = await finished(20_000);
+      const svc = f.c.svc as unknown as { queue: Array<{ pr: number; remote?: RemoteMarker }>; peerPrRevision: WeakMap<RemoteMarker, number>;
+        configuredPeers(): Array<{ machineId: string; url: string }> };
+      const polling = f.c.svc.tick();
+      await f.c.flush();
+      expect(f.reads()).toBe(ONE_PASS);
+      const entry = svc.queue.find((e) => e.pr === 2)!;
+      const marker = entry.remote!;
+      if (why.startsWith('a newer')) svc.peerPrRevision.set(marker, (svc.peerPrRevision.get(marker) ?? 0) + 1);
+      else if (why === 'another attempt') entry.remote = { ...marker, attemptId: '9'.repeat(32) };
+      else {
+        const peers = svc.configuredPeers();
+        vi.spyOn(svc, 'configuredPeers').mockReturnValue(peers.map((x) => ({ ...x, url: `${x.url}/reassigned` })));
+      }
+      await f.pass(20_000);
+      await polling;
+      expect(f.imported()).toBeNull();
+      expect(svc.queue.some((e) => e.pr === 2 && !!e.remote)).toBe(true);
+    });
+
+    it.each(['stopped', 'restoring'])('a service %s during the wait takes nothing in, and the reservation stays saved', async (why) => {
+      const f = await finished(20_000);
+      const saved = () => f.c.queueFile().entries.find((e) => e.pr === 2)?.remote as { attemptId?: string } | undefined;
+      const polling = f.c.svc.tick();
+      await f.c.flush();
+      expect(f.reads()).toBe(ONE_PASS);
+      if (why === 'stopped') f.c.svc.shutdown();
+      else (f.c.svc as unknown as { restoring: Promise<void> | null }).restoring = Promise.resolve();
+      await f.pass(20_000);
+      await polling;
+      expect(f.imported()).toBeNull();
+      expect(saved()?.attemptId).toBe(f.req.attemptId);
+    });
+
+    it('never applies an answer that comes after the limit, and takes the result in on the following try', async () => {
+      const f = await finished(PEER_LIMITS.completionOpenMs + 5_000);
+      const polling = f.c.svc.tick();
+      await f.c.flush();
+      await f.pass(PEER_LIMITS.completionOpenMs);
+      await polling;
+      expect(missed(f.c.stateDir)).toBe(1);
+      await f.pass(5_000); // the late answer arrives, and nothing is waiting for it
+      expect(f.imported()).toBeNull();
+      f.c.seams.isPrOpen = async () => true;
+      await f.c.svc.tick();
+      expect(f.imported()).toMatchObject({ outcome: 'success' });
+    });
+
+    it('the wait holds one poll only: later ticks finish, and ask nothing twice', async () => {
+      const f = await finished(20_000);
+      const polling = f.c.svc.tick();
+      await f.c.flush();
+      await f.c.svc.tick(); // would hang here if the wait held every tick
+      expect(f.reads()).toBe(ONE_PASS);
+      await f.pass(20_000);
+      await polling;
+      expect(f.imported()).toMatchObject({ outcome: 'success' });
+    });
+
+    it('a second peer\'s finished result is taken in while the first still waits', async () => {
+      const c = coordinator({ peerIds: ['peer1', 'peer2'] });
+      c.setForeignHolders([9001]);
+      await c.svc.request(1);
+      await c.svc.request(2);
+      await c.runTimers();
+      const [slow, fast] = c.peer.runs();
+      c.peer.signAs('self');
+      const at = c.svc.snapshot().peers.reserved;
+      c.peer.setResult((id) => {
+        const req = id === slow.attemptId ? slow : fast;
+        return { state: 'done', record: peerRecord(req, { machineId: at.find((r) => r.attemptId === id)!.peer }) };
+      });
+      c.seams.isPrOpen = async (pr) => pr === slow.pr
+        ? new Promise<boolean>((resolve) => { setTimeout(() => resolve(true), 20_000); }) : true; // fixed-wait-ok: fake clock, no real wait
+      const polling = c.svc.tick();
+      await c.flush();
+      expect(c.svc.getRecord(fast.pr, fast.headSha, 'main')).toMatchObject({ outcome: 'success' });
+      expect(c.svc.getRecord(slow.pr, slow.headSha, 'main')).toBeNull();
+      c.advance(20_000);
+      await vi.advanceTimersByTimeAsync(20_000);
+      await polling;
+      expect(c.svc.getRecord(slow.pr, slow.headSha, 'main')).toMatchObject({ outcome: 'success' });
+    });
+
+    it('the reads that judge a run still in progress keep their 6 second limit', async () => {
+      const f = await finished(20_000);
+      const svc = f.c.svc as unknown as { queue: Array<{ pr: number; remote: RemoteMarker }>;
+        onePeerRead(m: RemoteMarker, phase: string, read: () => Promise<boolean>, until: number): Promise<boolean | null> };
+      const marker = svc.queue.find((e) => e.pr === 2)!.remote;
+      let answer: boolean | null | undefined;
+      void svc.onePeerRead(marker, 'open', () => f.c.seams.isPrOpen(2) as Promise<boolean>, f.c.now() + 25_000).then((v) => { answer = v; });
+      await f.pass(5_999);
+      expect(answer).toBeUndefined();
+      await f.pass(1);
+      expect(answer).toBeNull();
+    });
   });
 
   it('a red PR answer with failure detail writes it to the coordinator\'s audit log; an answer without it writes none', async () => {
