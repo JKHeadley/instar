@@ -2189,8 +2189,8 @@ export function MACHINE_MAINTENANCE_CLAUDEMD_SECTION(port: number | string): str
   return `
 ## Machine self-maintenance (watch-only)
 
-Long-running machines collect stuck state, and a planned restart with work paused first is how they get a clean start. Instar is building that, and today it only watches: every night, on a development agent, a paper drain records what a scheduled restart would have done, which delays and safety holds would have applied, and how long each kind of work took to reach its own stopping point. **It cannot restart a machine and it cannot stop any work** (\`canRestart: false\`, \`canStopWork: false\`). It sends no notice, and nothing is enrolled.
-- Read it, never guess: \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/machine-maintenance\` → \`{ mode, uptimeDays, due, finalNight, nextWindow, plan, delays, safetyHolds, declaredKinds, lastRehearsal, evidence }\`. 503 means it is dark on this agent; that says nothing about the machine. In \`delays\`, \`active: null\` means not read, never "clear". Audit: \`logs/machine-drain.jsonl\`.
+Long-running machines collect stuck state, and a planned restart with work paused first is how they get a clean start. Instar is building that, and today it only watches: every night, on every agent, a paper drain records what a scheduled restart would have done, which delays and safety holds would have applied, and how long each kind of work took to reach its own stopping point. **It cannot restart a machine and it cannot stop any work** (\`canRestart: false\`, \`canStopWork: false\`). It sends no notice, and nothing is enrolled.
+- Read it, never guess: \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/machine-maintenance\` → \`{ mode, uptimeDays, due, finalNight, nextWindow, plan, delays, safetyHolds, declaredKinds, lastRehearsal, evidence }\`. 503 means it is switched off on this agent (\`machineMaintenance.enabled: false\`); that says nothing about the machine. In \`delays\`, \`active: null\` means not read, never "clear". Audit: \`logs/machine-drain.jsonl\`.
 - D2 counts tmux sessions that belong to no agent. List known non-agent ones in \`machineMaintenance.nonAgentTmuxSessions\` (an exact name, or a prefix ending in \`*\`; default empty; read live); anything unlisted still counts. A Slack session is not D2: it is the \`slack-session\` kind and returns on the next message in its channel or thread, from a saved resume that lasts 24 hours.
 - Holds S1 and S2 are unproven readings until a live test shows they tell a real install from none. The status says so with \`provenLive: false\`.
 - **When to use** (PROACTIVE): the operator asks "what would a nightly restart do to this machine?", "is this machine overdue for a restart?" or "what can't be paused here?" → read the status and \`lastRehearsal\`. Never say machines restart themselves: they do not yet. Never run a restart or \`sudo shutdown\` by hand. Spec: \`docs/specs/machine-self-maintenance.md\`.
@@ -2221,6 +2221,15 @@ export function MACHINE_BROWSER_CARE_CLAUDEMD_SECTION(port: number | string): st
 /** The wedge section's evidence sentence before the macOS canary and kernel-zone reading shipped. */
 export const MACHINE_WEDGE_STALE_F1_TEXT = 'F1 the GUI path (a no-op launch; unread on macOS in this build), F2 the process table (`ps` timing, fork failure, rising stuck processes),';
 export const MACHINE_WEDGE_CURRENT_F1_TEXT = 'F1 the GUI path (a no-op launch; on macOS a shipped background app opened through LaunchServices, which counts only after it has passed once since boot and never while the screen is locked or no one is logged in at the console), F2 the process table (`ps` timing, fork failure, rising stuck processes; on macOS also the `data.kalloc.1024` kernel zone over 4 GiB, read without root),';
+
+/**
+ * The fleet rung (docs/specs/machine-self-maintenance-fleet.eli16.md): sentences installed while the
+ * feature ran on development agents only, each with its current wording. Replaced in place.
+ */
+export const MACHINE_MAINTENANCE_FLEET_TEXT_UPDATES: ReadonlyArray<readonly [string, string]> = [
+  ['every night, on a development agent, a paper drain records', 'every night, on every agent, a paper drain records'],
+  ['503 means it is dark on this agent; that says nothing about the machine.', '503 means it is switched off on this agent (`machineMaintenance.enabled: false`); that says nothing about the machine.'],
+];
 
 /** The gentle rung (wedge-gentle-resume), inserted before the section's When-to-use line. */
 export const MACHINE_WEDGE_GENTLE_TEXT = '- **Gentle rung (macOS):** when the canary itself is left frozen, this user\'s other app launches that macOS left frozen (started by the system, from a normal app folder, frozen at least a minute) are continued with SIGCONT, which cannot close anything or lose work. At most 20 per check and twice per app. `machineMaintenance.wedgeRestart.gentleResume` is `dry-run` by default (lists what it would continue), `on` or `off`; the last run is `wedge.lastGentle`.\n';
@@ -16121,6 +16130,16 @@ Every session shutoff — and every REFUSED shutoff (protected, not-lease-holder
       content = content.replace(MACHINE_WEDGE_WHEN_TO_USE, MACHINE_WEDGE_GENTLE_TEXT + MACHINE_WEDGE_WHEN_TO_USE);
       patched = true;
       result.upgraded.push('CLAUDE.md: added the machine wedge gentle rung line');
+    }
+
+    // Machine self-maintenance fleet rung: the sections say "every agent", not "a development
+    // agent". Each stale sentence is replaced in place; idempotent (the stale text is gone after).
+    for (const [stale, current] of MACHINE_MAINTENANCE_FLEET_TEXT_UPDATES) {
+      if (content.includes(stale)) {
+        content = content.replace(stale, current);
+        patched = true;
+        result.upgraded.push('CLAUDE.md: machine self-maintenance now reads on for every agent');
+      }
     }
 
     // Machine maintenance pool view (CMT-1199). Idempotent via content-sniffing on the pool route.

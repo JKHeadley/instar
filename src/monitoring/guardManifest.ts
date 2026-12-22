@@ -861,7 +861,7 @@ export const GUARD_MANIFEST: readonly GuardManifestEntry[] = [
     key: 'machineMaintenance.enabled',
     kind: 'config',
     configPath: 'machineMaintenance.enabled',
-    defaultEnabled: false, // dark on the fleet; ON for dev agents via the developmentAgent gate
+    defaultEnabled: true, // on for every agent since the fleet rung; enabled:false turns it off
     process: 'server',
     expectRuntime: false,
     component: 'DrainRehearsal',

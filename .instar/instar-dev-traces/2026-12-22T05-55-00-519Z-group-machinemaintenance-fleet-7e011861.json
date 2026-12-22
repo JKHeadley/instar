@@ -1,0 +1,48 @@
+{
+  "version": 2,
+  "slug": "group-machinemaintenance-fleet",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-22T05:55:00.519Z",
+  "artifactPath": "upgrades/side-effects/group-machinemaintenance-fleet.md",
+  "artifactSha256": "87786faf41496c435056e809ef725ba295c753b9850275df7d50a9560cf8f859",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/devGatedFeatures.ts",
+    "src/core/types.ts",
+    "src/data/feature-ladders.json",
+    "src/monitoring/guardManifest.ts",
+    "src/monitoring/machineMaintenance/DrainRehearsal.ts",
+    "src/monitoring/machineMaintenance/fleetScope.ts",
+    "src/server/CapabilityIndex.ts",
+    "tests/e2e/machine-care-app-alive.test.ts",
+    "tests/e2e/machine-maintenance-lifecycle.test.ts",
+    "tests/integration/machine-maintenance-route.test.ts",
+    "tests/unit/machine-maintenance-fleet.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Turns on only the read-and-record parts of machine care for every agent; everything that messages, calls a model, signals a process or writes shared state stays on the development agent. Nothing is written to configs, so a revert or enabled:false undoes it. Operations concurred with Tier 1.",
+  "eli16Path": "docs/specs/machine-self-maintenance-fleet.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-machinemaintenance-fleet.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "67984d75f41178a2c1d84d7416f3ade499afb75574a37baba6e141d7c2a7d1dc",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-22T05:55:01.389Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "reason": "The only parts that can act (restart actuator, Restart now, enrolment offer, the wedge sampler's SIGCONT and canary SIGKILL, control writes to shared host state) are built only when machineCarePlan says development agent; the fleet gets read-and-record parts only, and the master switch is read live.",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/machine-maintenance-fleet.test.ts",
+      "howCaught": "registerMachineCare is driven for fleet, explicit-true fleet, development, false and throwaway; source pins fail if any acting dependency is constructed, registered or started outside its dev-only builder or gate, and the route tests refuse fleet control writes on both surfaces."
+    }
+  }
+}

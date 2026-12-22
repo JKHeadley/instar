@@ -29824,14 +29824,16 @@ export async function startServer(options: StartOptions): Promise<void> {
     }
 
     // ── Machine self-maintenance, watch-only (docs/specs/machine-self-maintenance.md) ──
-    // Every dep below is a read: this build cannot restart a machine or stop work.
-    // A throwaway agent never runs it, whatever the gate says.
+    // On for every agent (fleet rung): only an explicit enabled:false is off. The wedge sampler and
+    // the owner-facing parts stay on the development agent (fleetScope.ts). No throwaway runs it.
     try {
-      const mmEnabled = () => resolveDevAgentGate(liveConfig.get<boolean | undefined>('machineMaintenance.enabled', undefined), config);
+      const mmScope = await import('../monitoring/machineMaintenance/fleetScope.js');
+      const mmEnabled = () => mmScope.isMachineMaintenanceEnabled(liveConfig.get<boolean | undefined>('machineMaintenance.enabled', undefined));
       const projectDir = path.dirname(config.stateDir);
       const { classifyLocation, readThrowawayRecord } = await import('../core/ThrowawayAgentGuard.js');
       const throwaway = classifyLocation({ projectDir, record: readThrowawayRecord(projectDir) }).throwaway;
-      if (mmEnabled() && !throwaway) {
+      const mmPlan = mmScope.machineCarePlan({ enabledRaw: liveConfig.get<boolean | undefined>('machineMaintenance.enabled', undefined), developmentAgent: config.developmentAgent, throwaway });
+      if (mmPlan.watch) {
         const { DrainRehearsal, readHostCensus, setActiveDrainRehearsal } = await import('../monitoring/machineMaintenance/DrainRehearsal.js');
         const { getActiveWedgeMonitor: getActiveWedgeMonitorRef } = await import('../monitoring/machineMaintenance/WedgeMonitor.js');
         const { HostMaintenanceStore } = await import('../monitoring/machineMaintenance/HostMaintenanceStore.js');
@@ -29851,13 +29853,15 @@ export async function startServer(options: StartOptions): Promise<void> {
           return IDLE_PROMPT_PATTERNS.some((p) => tail.includes(p));
         };
         const mmControlStore = new HostMaintenanceStore();
-        const rehearsal = new DrainRehearsal({
+        const buildRehearsal = () => new DrainRehearsal({
           agentName: config.projectName,
           version: startupVersion,
           stateDir: config.stateDir,
           logPath: path.join(config.stateDir, '..', 'logs', 'machine-drain.jsonl'),
           store: mmControlStore,
           controls: () => mmControlStore.readControls(),
+          // Skip, Unskip and Change window write shared host controls: development agent only (fleetScope.ts).
+          controlsWritable: mmScope.machineCareControlsWritable({ enabled: mmEnabled, developmentAgent: config.developmentAgent }),
           enabled: mmEnabled,
           settings: () => normalizeSettings(liveConfig.get<Record<string, never> | undefined>('machineMaintenance', undefined)),
           readSignals: () => readMachineSignals(makeReadOnlyRunner(config.sessions.tmuxPath)),
@@ -29894,7 +29898,6 @@ export async function startServer(options: StartOptions): Promise<void> {
           ownUser: os.userInfo().username,
           log: (line) => console.log(pc.yellow(`  [machine-maintenance] ${line}`)),
         });
-        setActiveDrainRehearsal(rehearsal);
 
         // Wedge detection, dry-run (Part E, CMT-1202): samples the evidence families on the
         // host maintainer only, records candidates and the judge's proposal, and marks the next
@@ -29907,7 +29910,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         const { makeWedgeNoticeSender } = await import('../monitoring/MachineWedgeNotice.js');
         const wedgeRead = makeReadOnlyRunner(config.sessions.tmuxPath);
         const wedgeMachineId = () => coordinator.identity?.machineId ?? `m_host_${os.hostname()}`;
-        const wedgeMonitor = new WedgeMonitor({
+        const buildWedge = () => new WedgeMonitor({
           agentName: config.projectName,
           machineId: wedgeMachineId,
           platform: process.platform === 'darwin' ? 'darwin' : isWslHost() ? 'wsl' : process.platform === 'linux' ? 'linux' : 'other',
@@ -29956,9 +29959,40 @@ export async function startServer(options: StartOptions): Promise<void> {
           }),
           log: (line) => console.log(pc.yellow(`  [machine-maintenance] ${line}`)),
         });
-        setActiveWedgeMonitor(wedgeMonitor);
-        wedgeMonitor.start();
-        rehearsal.start();
+        // Browser care (Part B), watch-only: the sweep records what it WOULD close and has
+        // no way to close anything. Only the macOS normal-Chrome helpers keep a ledger.
+        const { BrowserCareSweep, normalizeBrowserCare, parseChromeProcesses, setActiveBrowserCare, DOWNLOAD_FRESH_MS } = await import('../monitoring/machineMaintenance/BrowserCare.js');
+        let buildBrowserCare: (() => InstanceType<typeof BrowserCareSweep>) | null = null;
+        if (process.platform === 'darwin') {
+          const { makeTabChecker, makeDownloadCheck } = await import('../core/BrowserCareProbes.js');
+          const { parseHidIdleMs } = await import('../monitoring/machineMaintenance/readings.js');
+          const read = makeReadOnlyRunner(config.sessions.tmuxPath);
+          buildBrowserCare = () => new BrowserCareSweep({
+            agentName: config.projectName,
+            agentHome: projectDir,
+            operatorChromeDir: path.join(os.homedir(), 'Library', 'Application Support', 'Google', 'Chrome'),
+            ledgerDir: path.join(config.stateDir, 'state', 'browser-instances'),
+            logPath: path.join(config.stateDir, '..', 'logs', 'browser-care.jsonl'),
+            // The sweep also stops when the master switch is off (read live), not only browserCare.enabled.
+            settings: mmScope.browserCareSettingsUnderMaster(() => normalizeBrowserCare(liveConfig.get<unknown>('machineMaintenance.browserCare', undefined)), mmEnabled),
+            listChrome: async () => { const out = await read('chromeProcesses'); return out === null ? null : parseChromeProcesses(out); },
+            tmuxSessions: async () => { const out = await read('tmuxSessions'); return out === null ? null : out.split('\n').map((l) => l.trim()).filter(Boolean); },
+            inputIdleMs: async () => { const out = await read('inputIdle'); return out === null ? null : parseHidIdleMs(out); },
+            signInRepairOpen: () => {
+              const runtime = subscriptionReloginRuntime;
+              if (!runtime) return false;
+              try { return runtime.store.list({ limit: 500 }).some((e) => !['succeeded', 'refused', 'cancelled', 'failed'].includes(e.state)); } catch { return null; } // @silent-fallback-ok — null reads as "repair state unknown", which keeps every browser
+            },
+            downloadActive: makeDownloadCheck(DOWNLOAD_FRESH_MS),
+            checkTabs: makeTabChecker(projectDir),
+            log: (line) => console.log(pc.yellow(`  [browser-care] ${line}`)),
+          });
+        }
+        // The plan becomes running parts in one place (fleetScope.ts registerMachineCare, also what the tests drive).
+        const mmParts = mmScope.registerMachineCare(mmPlan, { rehearsal: buildRehearsal, wedge: buildWedge, browserCare: buildBrowserCare }, {
+          rehearsal: setActiveDrainRehearsal, wedge: setActiveWedgeMonitor, browserCare: setActiveBrowserCare,
+        });
+        const wedgeMonitor = mmParts.wedge;
 
         // Restart record and post-restart proof (Part D, CMT-1199 first slice): every OS boot is
         // written once to the host ledger, attributed or `unattributed`, and each agent proves its
@@ -29982,7 +30016,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               const out = await wedgeRead('bootTime');
               return out === null ? null : parseBootTime(out);
             },
-            isMaintainer: () => (wedgeMonitor.status() as { role?: string }).role === 'maintainer',
+            isMaintainer: () => !!wedgeMonitor && (wedgeMonitor.status() as { role?: string }).role === 'maintainer',
             enabled: mmEnabled,
             baselinePath: path.join(proofDir, 'restart-baseline.json'),
             proofPath: path.join(proofDir, 'restart-proof.json'),
@@ -30073,7 +30107,8 @@ export async function startServer(options: StartOptions): Promise<void> {
 
         // Enrolment: the owner's one tap (Part C, CMT-1200). Offered once per machine in the
         // owner's conversation; the tap is owner-only and re-checked here before anything is written.
-        if (telegram) {
+        // Built with Restart now on the development agent only, until live proofs L1-L7 (fleetScope.ts).
+        if (telegram && mmParts.ownerParts) {
           const ec = await import('../monitoring/machineMaintenance/EnrolmentController.js');
           const er2 = await import('../monitoring/machineMaintenance/enrolmentReadiness.js');
           const { readHostCensus: census2 } = await import('../monitoring/machineMaintenance/DrainRehearsal.js');
@@ -30188,35 +30223,6 @@ export async function startServer(options: StartOptions): Promise<void> {
         const { MachineLockStateReader, setActiveMachineLockStateReader } = await import('../core/MachineLockStateReader.js');
         setActiveMachineLockStateReader(new MachineLockStateReader());
 
-        // Browser care (Part B), watch-only: the sweep records what it WOULD close and has
-        // no way to close anything. Only the macOS normal-Chrome helpers keep a ledger.
-        if (process.platform === 'darwin') {
-          const { BrowserCareSweep, normalizeBrowserCare, parseChromeProcesses, setActiveBrowserCare, DOWNLOAD_FRESH_MS } = await import('../monitoring/machineMaintenance/BrowserCare.js');
-          const { makeTabChecker, makeDownloadCheck } = await import('../core/BrowserCareProbes.js');
-          const { parseHidIdleMs } = await import('../monitoring/machineMaintenance/readings.js');
-          const read = makeReadOnlyRunner(config.sessions.tmuxPath);
-          const browserCare = new BrowserCareSweep({
-            agentName: config.projectName,
-            agentHome: projectDir,
-            operatorChromeDir: path.join(os.homedir(), 'Library', 'Application Support', 'Google', 'Chrome'),
-            ledgerDir: path.join(config.stateDir, 'state', 'browser-instances'),
-            logPath: path.join(config.stateDir, '..', 'logs', 'browser-care.jsonl'),
-            settings: () => normalizeBrowserCare(liveConfig.get<unknown>('machineMaintenance.browserCare', undefined)),
-            listChrome: async () => { const out = await read('chromeProcesses'); return out === null ? null : parseChromeProcesses(out); },
-            tmuxSessions: async () => { const out = await read('tmuxSessions'); return out === null ? null : out.split('\n').map((l) => l.trim()).filter(Boolean); },
-            inputIdleMs: async () => { const out = await read('inputIdle'); return out === null ? null : parseHidIdleMs(out); },
-            signInRepairOpen: () => {
-              const runtime = subscriptionReloginRuntime;
-              if (!runtime) return false;
-              try { return runtime.store.list({ limit: 500 }).some((e) => !['succeeded', 'refused', 'cancelled', 'failed'].includes(e.state)); } catch { return null; } // @silent-fallback-ok — null reads as "repair state unknown", which keeps every browser
-            },
-            downloadActive: makeDownloadCheck(DOWNLOAD_FRESH_MS),
-            checkTabs: makeTabChecker(projectDir),
-            log: (line) => console.log(pc.yellow(`  [browser-care] ${line}`)),
-          });
-          setActiveBrowserCare(browserCare);
-          browserCare.start();
-        }
       }
     } catch (err) {
       console.warn(`  [machine-maintenance] not started: ${err instanceof Error ? err.message : err}`);

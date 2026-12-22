@@ -23,6 +23,7 @@ import { PostRestartProof, setActivePostRestartProof } from '../../src/monitorin
 import { EnrolmentStatusReader, setActiveEnrolmentStatusReader } from '../../src/monitoring/machineMaintenance/enrolmentReadiness.js';
 import { EnrolmentController, setActiveEnrolmentController } from '../../src/monitoring/machineMaintenance/EnrolmentController.js';
 import { RestartNowController, setActiveRestartNowController } from '../../src/monitoring/machineMaintenance/RestartNowController.js';
+import { isMachineMaintenanceEnabled, machineCarePlan, machineCareControlsWritable } from '../../src/monitoring/machineMaintenance/fleetScope.js';
 
 const routeProjects: TempProject[] = [];
 afterEach(() => {
@@ -87,6 +88,28 @@ describe('GET /machine-maintenance (integration)', () => {
     expect(res.body.declaredKinds.length).toBeGreaterThan(5);
     expect(res.body.evidence).toMatchObject({ nights: 0, nightsNeeded: 14, met: false });
     expect(reads).toBe(0);
+  });
+
+  it('fleet rung: a fleet agent (no setting, no developmentAgent) answers 200 watch-only while enrolment and Restart now answer 503', async () => {
+    const fleet: { developmentAgent?: boolean; machineMaintenance?: { enabled?: boolean } } = {};
+    const enabled = () => isMachineMaintenanceEnabled(fleet.machineMaintenance?.enabled);
+    expect(machineCarePlan({ enabledRaw: fleet.machineMaintenance?.enabled, developmentAgent: fleet.developmentAgent, throwaway: false })).toEqual({ watch: true, wedge: false, ownerParts: false });
+    setActiveEnrolmentController(null);
+    setActiveRestartNowController(null);
+    setActiveDrainRehearsal(new DrainRehearsal({
+      agentName: 'fleet-agent', version: '1', stateDir: dir, logPath: path.join(dir, 'logs', 'machine-drain.jsonl'),
+      store: new HostMaintenanceStore({ dir: path.join(dir, 'host') }), enabled, settings: () => DEFAULT_MACHINE_MAINTENANCE,
+      readSignals: async () => { throw new Error('no read'); }, census: async () => { throw new Error('no read'); },
+      resumeQueue: () => null, coResidentAgents: () => [], holdsLease: () => null, ownUser: 'me',
+    }));
+    const res = await request(app()).get('/machine-maintenance').set('Authorization', `Bearer ${AUTH}`);
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ enabled: true, mode: 'watch-only', canRestart: false, canStopWork: false, wedge: null });
+    expect((await request(app()).post('/machine-maintenance/enrol/offer').set('Authorization', `Bearer ${AUTH}`)).status).toBe(503);
+    expect((await request(app()).post('/machine-maintenance/restart-now/offer').set('Authorization', `Bearer ${AUTH}`)).status).toBe(503);
+    // The rollback switch: an explicit false reads off.
+    fleet.machineMaintenance = { enabled: false };
+    expect(enabled()).toBe(false);
   });
 
   it('carries restartProof: null when not wired, then the proof record once wired (boot recorded, first-seen)', async () => {
@@ -284,6 +307,34 @@ describe('POST /machine-maintenance/skip, /unskip, /window (integration, Part F)
     expect(wrong.status).toBe(401);
     expect((await request(appWith(false)).post('/machine-maintenance/skip').set('Authorization', `Bearer ${AUTH}`).set('X-Instar-Operator-Session', SESSION)).status).toBe(401);
     expect(store.readControls()).toBeNull();
+  });
+
+  it('fleet rung: an agent that only watches cannot write the shared controls; a development agent can until the master switch goes off (read live)', async () => {
+    const store = new HostMaintenanceStore({ dir: path.join(dir, 'host') });
+    const wireWith = (controlsWritable: () => boolean) => setActiveDrainRehearsal(new DrainRehearsal({
+      agentName: 'echo', version: '1', stateDir: dir, logPath: path.join(dir, 'logs', 'machine-drain.jsonl'),
+      store, controls: () => store.readControls(), enabled: () => true, settings: () => DEFAULT_MACHINE_MAINTENANCE, controlsWritable,
+      readSignals: async () => { throw new Error('no read'); }, census: async () => { throw new Error('no read'); },
+      resumeQueue: () => null, coResidentAgents: () => [], holdsLease: () => null, ownUser: 'me',
+    }));
+    const op = (p: string) => request(appWith(true)).post(p).set('Authorization', `Bearer ${AUTH}`).set('X-Instar-Operator-Session', SESSION);
+    // Fleet agent: every write refused, nothing stored.
+    wireWith(machineCareControlsWritable({ enabled: () => true, developmentAgent: undefined }));
+    for (const route of ['/machine-maintenance/skip', '/machine-maintenance/unskip', '/machine-maintenance/window']) {
+      const res = await op(route).send({ window: { start: '01:00', end: '04:00' } });
+      expect(res.status, route).toBe(409);
+      expect(res.body.error, route).toBe('controls-not-here');
+    }
+    expect(store.readControls()).toBeNull();
+    // Development agent: writes, until the master switch is turned off live.
+    let on = true;
+    wireWith(machineCareControlsWritable({ enabled: () => on, developmentAgent: true }));
+    expect((await op('/machine-maintenance/skip')).status).toBe(200);
+    on = false;
+    const off = await op('/machine-maintenance/unskip');
+    expect(off.status).toBe(409);
+    expect(off.body.error).toBe('controls-not-here');
+    expect(store.readControls()).toMatchObject({ skipUntil: expect.any(Number) });
   });
 
   it('503 when dark', async () => {
