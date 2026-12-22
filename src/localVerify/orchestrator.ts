@@ -520,6 +520,35 @@ export function splitScript(script: string | undefined): string[] {
   return script.split('&&').map((s) => s.trim()).filter(Boolean);
 }
 
+// Only this reviewed list is independent apart from its one report writer.
+// A new command or flag restores serial order until reviewed and measured.
+const MEASURED_LINT = '62eab9dfe978e7205eec3ba77af7751f077b4b5a85a1d5d0f964805c2ddcc216';
+
+async function runLint(script: string | undefined, check: (cmd: string) => Promise<void>): Promise<void> {
+  const commands = splitScript(script);
+  if (typeof script !== 'string' || crypto.createHash('sha256').update(script).digest('hex') !== MEASURED_LINT) {
+    for (const cmd of commands) await check(cmd);
+    return;
+  }
+  const readers = async (list: string[]) => {
+    let next = 0;
+    let first: { error: unknown } | undefined;
+    const worker = async () => {
+      while (!first && next < list.length) {
+        try { await check(list[next++]); }
+        catch (error) { first ??= { error }; }
+      }
+    };
+    // Drain every started child before a failure can reach worktree cleanup.
+    await Promise.all(Array.from({ length: 4 }, worker));
+    if (first) throw first.error;
+  };
+  const writer = commands.indexOf('node scripts/lint-documented-only-countdown.mjs');
+  await readers(commands.slice(0, writer));
+  await check(commands[writer]);
+  await readers(commands.slice(writer + 1));
+}
+
 /** Parse `git diff --name-status --no-renames` output. */
 export function parseNameStatus(out: string): Array<{ status: string; path: string }> {
   const rows: Array<{ status: string; path: string }> = [];
@@ -984,18 +1013,17 @@ async function runInWorkspace(input: VerifyRunInput, seams: OrchestratorSeams): 
       if (b.ms <= 0) throw new RunError('deadline:build-lint', 'build + lint budget exhausted');
       return b;
     };
-    for (const [phase, list] of [['build', splitScript(scripts.build)], ['lint', splitScript(scripts.lint)]] as const) {
-      if (input.mainFailureFiles && phase === 'lint') continue;
-      for (const cmd of list) {
-        const r = await exec('sh', ['-c', cmd], 'build-lint', shared());
-        if (r.status !== 0) {
-          // The command is masked before it is cut, so neither the evidence nor the failure reason keeps part of a key.
-          const label = maskedLabel(cmd, 80);
-          captureProcessExit(`${phase}:${label}`, r);
-          throw new RunFailure(`${phase}-failed:${label}`);
-        }
+    const check = async (phase: 'build' | 'lint', cmd: string) => {
+      const r = await exec('sh', ['-c', cmd], 'build-lint', shared());
+      if (r.status !== 0) {
+        // The command is masked before it is cut, so neither the evidence nor the failure reason keeps part of a key.
+        const label = maskedLabel(cmd, 80);
+        captureProcessExit(`${phase}:${label}`, r);
+        throw new RunFailure(`${phase}-failed:${label}`);
       }
-    }
+    };
+    for (const cmd of splitScript(scripts.build)) await check('build', cmd);
+    if (!input.mainFailureFiles) await runLint(scripts.lint, (cmd) => check('lint', cmd));
 
     // Charge the optional preflight for its exact-base changed-file scan too.
     // The scan remains necessary for isolation re-runs when preflight is off.
