@@ -213,7 +213,8 @@ export function deriveEffect(toolName: string, toolInput: unknown): DerivedEffec
   // Preserve existing grant keys for mutations outside the explicit table.
   const rules = verbRules(parts.slice(2).join('__'), !!entry);
   const signIn = isSignIn(service, action, input);
-  const operation: EffectOperation = signIn ? 'sign-in' : EXACT_READ_TOOL_NAMES.includes(toolName) ? 'read' : (entry?.operation ?? rules.operation);
+  const trustList = toolName === 'mcp__threadline__threadline_trust' && input.action === 'list';
+  const operation: EffectOperation = signIn ? 'sign-in' : trustList || EXACT_READ_TOOL_NAMES.includes(toolName) ? 'read' : (entry?.operation ?? rules.operation);
   const reversibility = entry?.reversibility ?? rules.reversibility;
   let audience: DerivedEffect['audience'] = 'unknown';
   if (entry?.selfOnly || signIn) audience = 'self';
@@ -229,7 +230,7 @@ export function deriveEffect(toolName: string, toolInput: unknown): DerivedEffec
     audience,
     floor: [...(entry?.floor ?? [])],
     ...(entry?.githubRepository ? { standingRepository: entry.githubRepository } : {}),
-    matched: !!entry || signIn,
+    matched: !!entry || signIn || trustList,
     actionIdentity: actionIdentityOf(toolName, input),
   };
 }

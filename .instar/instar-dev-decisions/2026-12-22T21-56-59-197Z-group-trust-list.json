@@ -1,0 +1,112 @@
+{
+  "ts": "2026-12-22T21:56:59.197Z",
+  "slug": "group-trust-list",
+  "headCommit": "55fbc10a5ae0f463de54aae58c7f13676e666420",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 5,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/effect-kinds.ts"
+    ],
+    "addedLines": 3,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "3eb23e7056f1cdd7fb3f80a1e23dae001d3712b111a2002c34b955ab940e67ff",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One caller request receives one existing decision. No new trigger or retry is introduced."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One source file. The repository classifier returned size 1 and risk floor 1.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-22T21-54-41-657Z-group-trust-list-80e3bf17.json",
+      "hash": "b14d53393f883a5ea3991d386ddf9b7ed40b5132",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-trust-list.md",
+      "hash": "75d219024fdcdde45c5cfd9275aa0efe7ffa43fb",
+      "stagedHash": "75d219024fdcdde45c5cfd9275aa0efe7ffa43fb"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 289
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 149
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 87
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 95
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 81
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 66
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 424
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 105
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 90
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 82
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 84
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 219
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/effect-kinds.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "8c64c61818acd0294ffadf35e040760c1560ed1f",
+        "stagedBlob": "efcfcf129d394f0228a9c718dded075ed09ccebe"
+      }
+    ]
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-trust-list",
+  "sessionId": "1da84815-8ee5-45b4-a522-d8fce76b16fc",
+  "timestamp": "2026-12-22T21:54:41.657Z",
+  "artifactPath": "upgrades/side-effects/group-trust-list.md",
+  "artifactSha256": "c33431e9abf76968db9f550d39fb9358296eb4d262d027e600f5b5acfa91918a",
+  "coveredFiles": [
+    "src/data/effect-kinds.ts",
+    "tests/unit/trust-journey-governed-effects.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One source file. The repository classifier returned size 1 and risk floor 1.",
+  "eli16Path": "docs/specs/trust-list.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-trust-list.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "3eb23e7056f1cdd7fb3f80a1e23dae001d3712b111a2002c34b955ab940e67ff",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-22T21:54:41.833Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One caller request receives one existing decision. No new trigger or retry is introduced."
+  }
+}
