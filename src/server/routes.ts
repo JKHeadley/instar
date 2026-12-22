@@ -144,7 +144,7 @@ import { customProjectAppsEnabled } from './ProjectAppSandbox.js';
 import { projectAppsEnabled } from '../core/ProjectAppStore.js';
 import { projectAppsLog, projectAppsOpens } from './projectAppsLog.js';
 import { createOwnerNeedsSourceProvider } from './ownerNeedsSources.js';
-import { mountNeedsRoutes, NeedsCanary, NEEDS_READ_TIMEOUT_MS, NEEDS_CANARY_INTERVAL_MS, NEEDS_CANARY_FIRST_DELAY_MS, NEEDS_CANARY_READ_TIMEOUT_MS } from './needsRoutes.js';
+import { mountNeedsRoutes, NeedsCanary, NEEDS_CONTRACT_V2, NEEDS_READ_TIMEOUT_MS, NEEDS_CANARY_INTERVAL_MS, NEEDS_CANARY_FIRST_DELAY_MS, NEEDS_CANARY_READ_TIMEOUT_MS } from './needsRoutes.js';
 import { workBoardEnabled, requestCardId as requestCardIdFor } from '../core/WorkCardStore.js';
 import { resolveWorkBoardSettings, agentArchivePeerReadiness } from '../core/WorkBoardService.js';
 import { mountMobileSessionControlsRoutes, runSessionAction, type RouteAnswer } from './mobileSessionControlsRoutes.js';
@@ -3680,34 +3680,33 @@ export function createRoutes(ctx: RouteContext): Router {
   // The Needs-you list (docs/specs/work-front-doors.md decision 2): one read for the console, the phones and
   // the Mac app, built from Home's own sources over this server's loopback, filtered per viewer.
   const needsSelfRead = async (
-    p: string, timeoutMs = NEEDS_READ_TIMEOUT_MS, origin?: import('./needsRoutes.js').NeedsReadOrigin,
+    p: string, timeoutMs = NEEDS_READ_TIMEOUT_MS, origin?: import('./needsRoutes.js').NeedsReadOrigin, contract?: string,
   ): Promise<{ status: number; body: unknown }> => {
     try {
       const originHeaders = p === '/chief-of-staff' && origin ? ctx.needsChiefOfStaffHeaders?.(origin) : undefined;
       const r = await fetch(`http://127.0.0.1:${ctx.config.port}${p}`, {
-        headers: { Authorization: `Bearer ${ctx.config.authToken}`, 'X-Instar-Request': '1', ...originHeaders },
+        headers: { Authorization: `Bearer ${ctx.config.authToken}`, 'X-Instar-Request': '1', ...originHeaders, ...(contract ? { 'X-Instar-Needs-Contract': contract } : {}) },
         signal: AbortSignal.timeout(timeoutMs),
         ...(originHeaders ? { redirect: 'error' } : {}),
       });
       return { status: r.status, body: await r.json().catch(() => null) }; // @silent-fallback-ok — an unreadable body is a failed source, shown as "could not check"
     } catch { return { status: 0, body: null }; } // @silent-fallback-ok — no answer is a failed source, shown as "could not check"
   };
-  // The canary (rule 43): a synthetic need through the real read every hour; two misses in a row raise one notice.
-  const needsCanary = new NeedsCanary({
-    read: (p) => needsSelfRead(p, NEEDS_CANARY_READ_TIMEOUT_MS),
-    notice: (why) => DegradationReporter.getInstance().report({ feature: 'NeedsYou.canary', primary: 'Show everything that needs the person in one list', fallback: 'Each page still shows its own needs; the list may be missing some.', reason: `The Needs-you canary missed twice: ${why}.`, impact: 'The Needs-you list on the console and the apps may be incomplete or failing.' }),
-  });
   // The gated provider, built whatever the flag says: the live list uses it only when the flag is on; the read-only
   // replay (needs-you-owner-source-adapters §9) always does, with no request.
   const gatedNeedsProvider = ctx.ownerNeedsCandidate ?? createOwnerNeedsSourceProvider(ctx.trustAccountPath, () => ctx.workBoard?.()?.svc ?? null, () => ctx.subscriptionRelogin?.store ?? null);
   const ownerNeedsCandidate = ctx.ownerNeedsCandidate ?? (ctx.config.needsYou?.ownerAdmission?.enabled === true ? gatedNeedsProvider : undefined);
-  // The legacy canary can't inject a typed owner action or negotiate the strict client contract.
-  if (!ownerNeedsCandidate) {
-    setTimeout(() => {
-      void needsCanary.tick();
-      setInterval(() => { void needsCanary.tick(); }, NEEDS_CANARY_INTERVAL_MS).unref();
-    }, NEEDS_CANARY_FIRST_DELAY_MS).unref();
-  }
+  // The canary (rule 43): a synthetic need through the real read every hour; two misses in a row raise one notice.
+  // It runs whether the owner-admission gate is on or off; with the gate on it checks both list formats.
+  const needsCanary = new NeedsCanary({
+    read: (p, contract) => needsSelfRead(p, NEEDS_CANARY_READ_TIMEOUT_MS, undefined, contract === 'v2' ? NEEDS_CONTRACT_V2 : undefined),
+    gateOn: !!ownerNeedsCandidate,
+    notice: (why) => DegradationReporter.getInstance().report({ feature: 'NeedsYou.canary', primary: 'Show everything that needs the person in one list', fallback: 'Each page still shows its own needs; the list may be missing some.', reason: `The Needs-you canary missed twice: ${why}.`, impact: 'The Needs-you list on the console and the apps may be incomplete or failing.' }),
+  });
+  setTimeout(() => {
+    void needsCanary.tick();
+    setInterval(() => { void needsCanary.tick(); }, NEEDS_CANARY_INTERVAL_MS).unref();
+  }, NEEDS_CANARY_FIRST_DELAY_MS).unref();
   mountNeedsRoutes(router, {
     ownerCardCandidate: ownerNeedsCandidate,
     replayCandidate: gatedNeedsProvider,
@@ -3715,7 +3714,7 @@ export function createRoutes(ctx: RouteContext): Router {
     pendingActionApprovals: () => ((ctx.config as { security?: { ownerApprovedActions?: { enabled?: boolean } } }).security?.ownerApprovedActions?.enabled === true
       && ctx.ownerApprovedActionPending ? ctx.ownerApprovedActionPending.list() : null),
     withdrawalJournalFor: ctx.ownerNeedsWithdrawalJournalFor,
-    canary: ownerNeedsCandidate ? undefined : needsCanary,
+    canary: needsCanary,
     appBuildFor: (id) => {
       const pairing = ctx.mobilePairingService?.devices.get(id);
       return pairing?.status === 'active' ? pairing.appBuild : undefined;

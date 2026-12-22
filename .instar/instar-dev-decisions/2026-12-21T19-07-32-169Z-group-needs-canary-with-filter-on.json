@@ -1,0 +1,87 @@
+{
+  "ts": "2026-12-21T19:07:32.169Z",
+  "slug": "group-needs-canary-with-filter-on",
+  "headCommit": "0bc0a600ee1c849e21c7a40d83848c7fe144f5c4",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 84,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/server/needsRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 51,
+    "deletedLines": 33
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "55a39a27360d836d86ea75ccbc28dd0ab5ddb1beb4192833cf4e8e0d45be4a1a",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "An existing hourly check also runs while an opt-in filter is on, in both list formats; it changes no list and no setting, and a revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-21T19-07-03-805Z-group-needs-canary-with-filter-on-a27dd43e.json",
+      "hash": "5131546bf092421f3ddd73e89f9528cb4508724d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-needs-canary-with-filter-on.md",
+      "hash": "d77cd5b78af4d18736f1a97354185d3a25b64f31",
+      "stagedHash": "d77cd5b78af4d18736f1a97354185d3a25b64f31"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 57
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 18
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 669
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/server/needsRoutes.ts",
+        "added": 36,
+        "deleted": 17,
+        "baseBlob": "edc59a394a8f3679f5cfca3f4b49e63ef9180117",
+        "stagedBlob": "6981489d35861fed63a670376fbf0d6c7b6d33ca"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 15,
+        "deleted": 16,
+        "baseBlob": "47259ea0019b3ba850ccec84eb08f76ee2ee39cc",
+        "stagedBlob": "c450f93a2380dc93b26836197d69da9b4e25c2d7"
+      }
+    ]
+  }
+}

@@ -1,11 +1,12 @@
 /** Real runtime-generated configuration disclosure survives the shipped app's summary decoder. */
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import request from 'supertest';
 import { createServer, type Server } from 'node:http';
 import { LocalAttentionItems } from '../../src/core/LocalAttentionItems.js';
 import { ownerNeedsTrustApprovalCandidate } from '../../src/server/ownerNeedsTrustApproval.js';
+import { NEEDS_CANARY_FIRST_DELAY_MS } from '../../src/server/needsRoutes.js';
 import { bootTrustAppServer, cleanupTrustAppServers, DISCLOSURE, DHASH } from '../helpers/trustAppServer.js';
 
 const listeners: Server[] = [];
@@ -65,7 +66,10 @@ describe('App approval disclosure E2E', () => {
     expect(actual.externalOperations).toEqual(patch.externalOperations);
   });
   it('uses the configured server provider for a signed board-policy request across device approval enrollment', async () => {
+    const timers = vi.spyOn(globalThis, 'setTimeout');
     const s = await bootTrustAppServer('needs-production-provider-e2e-', undefined, null, undefined, true);
+    const canaryStarts = timers.mock.calls.filter(([fn, ms]) => ms === NEEDS_CANARY_FIRST_DELAY_MS && String(fn).includes('needsCanary')).map(([fn]) => fn as () => void);
+    timers.mockRestore();
     const accountIds = ['sagemind-dawn', 'sagemind-adriana'];
     const accountReads = new Map<string, object>([
       ['/subscription-pool?scope=pool', {
@@ -90,7 +94,13 @@ describe('App approval disclosure E2E', () => {
     listeners.push(listener);
     if (!listener.listening) await new Promise<void>(resolve => listener.once('listening', resolve));
     s.config.port = (listener.address() as { port: number }).port;
-    await s.bearer(request(s.app).get('/needs/canary')).expect(503, { error: 'needs-canary-off' });
+    // The canary runs with the gate on too: the server scheduled it, and its real loopback trip comes back in both formats.
+    const canary = async () => (await s.bearer(request(s.app).get('/needs/canary')).expect(200)).body;
+    expect(await canary()).toMatchObject({ lastRunAt: null, consecutiveMisses: 0 });
+    expect(canaryStarts).toHaveLength(1);
+    canaryStarts[0]();
+    await vi.waitFor(async () => { const c = await canary(); expect(c.lastOkAt ?? c.lastMiss).not.toBeNull(); }, { timeout: 60_000, interval: 100 });
+    expect(await canary()).toMatchObject({ lastMiss: null, consecutiveMisses: 0, noticeRaised: false });
     const mac = await s.pair({ local: true, name: 'Board policy test Mac' });
     // Rows the production provider keeps exactly as today (legacy) are not what this test is about.
     const full = () => mac.signed('GET', '/mobile/needs').set('X-Instar-Needs-Contract', 'in-place-v2').expect(200);
