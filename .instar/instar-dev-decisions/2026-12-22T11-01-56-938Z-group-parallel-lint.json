@@ -1,0 +1,88 @@
+{
+  "ts": "2026-12-22T11:01:56.938Z",
+  "slug": "group-parallel-lint",
+  "headCommit": "17b5859da666909b664546216f4c15e8d1fbc13d",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 50,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/orchestrator.ts"
+    ],
+    "addedLines": 39,
+    "deletedLines": 11
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1d54e80d80930ad31d48dd5b23e27f92e3ded5ea8a598e6ef13914de0a6e6301",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "reason": "Four workers consume one finite list under the shared deadline and drain after the first failure.",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/localVerify/orchestrator.test.ts",
+      "howCaught": "The tests count active checks, show that the writer runs alone, check exact order and confirm drain after failure."
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Only the order and overlap of the existing local lint steps change. The existing deadline and required checks remain in place. No new authority, data or settings.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-22T11-01-28-146Z-group-parallel-lint-65549048.json",
+      "hash": "65b31eab4e90e354aaba8b93458451b950247304",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-parallel-lint.md",
+      "hash": "29b4031918b4b27ced595ce830e1b11f0b2adc36",
+      "stagedHash": "29b4031918b4b27ced595ce830e1b11f0b2adc36"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 238
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 302
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 217
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/orchestrator.ts",
+        "added": 39,
+        "deleted": 11,
+        "baseBlob": "fe7ec927320655be07d5645c3b337d709acb0584",
+        "stagedBlob": "b8090167bf0c9774e09efc0b73e5e1f654c9a171"
+      }
+    ]
+  }
+}

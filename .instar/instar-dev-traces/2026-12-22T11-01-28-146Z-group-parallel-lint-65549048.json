@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-parallel-lint",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-22T11:01:28.146Z",
+  "artifactPath": "upgrades/side-effects/group-parallel-lint.md",
+  "artifactSha256": "646e1c455905e610f7a9a34015a76d356a1097d2069960e37d6faee7cca687a2",
+  "coveredFiles": [
+    "src/localVerify/orchestrator.ts",
+    "tests/fixtures/local-verify-lint.json",
+    "tests/unit/localVerify/orchestrator.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Only the order and overlap of the existing local lint steps change. The existing deadline and required checks remain in place. No new authority, data or settings.",
+  "eli16Path": "upgrades/side-effects/parallel-lint.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-parallel-lint.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1d54e80d80930ad31d48dd5b23e27f92e3ded5ea8a598e6ef13914de0a6e6301",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-22T11:01:28.374Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "reason": "Four workers consume one finite list under the shared deadline and drain after the first failure.",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/localVerify/orchestrator.test.ts",
+      "howCaught": "The tests count active checks, show that the writer runs alone, check exact order and confirm drain after failure."
+    }
+  }
+}

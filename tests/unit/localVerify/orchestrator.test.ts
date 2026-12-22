@@ -854,6 +854,67 @@ describe('runVerify — failures', () => {
     expect(r.kind === 'record' && r.reasons).toContain('dirty-tree');
     if (r.kind === 'record') expect(r.record.failedFiles).toBeUndefined();
   });
+  // Freeze the measured list so later package edits exercise serial fallback without changing this fixture.
+  const commands: string[] = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../fixtures/local-verify-lint.json'), 'utf8'));
+  const lint = commands.join(' && ');
+
+  it.each([false, true])('refills four slots only for the reviewed lint list (changed=%s)', async (changed) => {
+    const script = changed ? lint + ' && node extra.js' : lint;
+    const pkg = JSON.stringify({ scripts: { build: 'build-one && build-two', lint: script } });
+    const f = fake({ runFiles: { 'package.json': pkg } });
+    const exec = f.seams.exec;
+    const started: string[] = [];
+    const active = new Set<string>();
+    const overlaps: string[] = [];
+    let peak = 0;
+    let refill = false;
+    f.seams.exec = async (command, args, opts) => {
+      if (command !== 'sh') return exec(command, args, opts);
+      const cmd = args[1];
+      started.push(cmd);
+      active.add(cmd);
+      peak = Math.max(peak, active.size);
+      if (active.size > 1 && [...active].some((c) => c.startsWith('build-') || c === commands[48])) overlaps.push(cmd);
+      if (cmd === commands[4]) refill = active.has(commands[0]);
+      // The first reader finishes after the next slot can be refilled.
+      if (cmd === commands[0]) await new Promise<void>((resolve) => setImmediate(resolve));
+      const r = await exec(command, args, opts);
+      active.delete(cmd);
+      return r;
+    };
+    const r = await runVerify(input(), f.seams);
+    expect(r.kind === 'record' && r.record.outcome).toBe('success');
+    expect(started).toEqual(['build-one', 'build-two', ...splitScript(script)]);
+    expect(peak).toBe(changed ? 1 : 4);
+    expect(refill).toBe(!changed);
+    expect(overlaps).toEqual([]);
+  });
+
+  it.each([0, 1, 48, 49])('stops after lint failure at index %i and drains started checks before returning', async (index) => {
+    const f = fake({ runFiles: { 'package.json': JSON.stringify({ scripts: { lint } }) } });
+    const exec = f.seams.exec;
+    const started: string[] = [];
+    let active = 0;
+    f.seams.exec = async (command, args, opts) => {
+      if (command !== 'sh') return exec(command, args, opts);
+      started.push(args[1]);
+      active++;
+      const r = await exec(command, args, opts);
+      const failed = args[1] === commands[index];
+      if (!failed) await new Promise<void>((resolve) => setImmediate(resolve));
+      active--;
+      // A slower earlier slot timing out during drain must not replace the first failure.
+      if (index === 1 && args[1] === commands[0]) return { ...r, status: null, deadlineKilled: true };
+      return { ...r, status: failed ? 1 : 0 };
+    };
+    const r = await runVerify(input(), f.seams);
+    expect(r.kind === 'record' && r.record.outcome).toBe('failure');
+    expect(r.kind === 'record' && r.reasons[0]).toMatch(/^lint-failed:/);
+    expect(active).toBe(0);
+    expect(started).toEqual(commands.slice(0, index < 4 ? 4 : index === 48 ? 49 : 53));
+    expect(f.execCalls.some((c) => c.command.endsWith('vitest'))).toBe(false);
+  });
+
   it('a lint step failure is a failure that stops before the lanes', async () => {
     const f = fake({ lintStatus: 1 });
     const r = await runVerify(input(), f.seams);
