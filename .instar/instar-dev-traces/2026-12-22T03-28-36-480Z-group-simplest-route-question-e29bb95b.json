@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-simplest-route-question",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-22T03:28:36.480Z",
+  "artifactPath": "upgrades/side-effects/group-simplest-route-question.md",
+  "artifactSha256": "0fec186757f707ca1ea6b0b75aa38b45d633922cbeb32022f013a236c135f18d",
+  "coveredFiles": [
+    "skills/instar-dev/SKILL.md",
+    "skills/instar-dev/templates/side-effects-artifact.md",
+    "skills/spec-converge/SKILL.md",
+    "skills/spec-converge/templates/report.md",
+    "skills/spec-converge/templates/reviewer-lessons-aware.md",
+    "src/core/PostUpdateMigrator.ts",
+    "tests/unit/PostUpdateMigrator-changeClassProducers.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Wording of review forms, three rows in an existing update step and one test case; a revert undoes it",
+  "eli16Path": "upgrades/side-effects/simplest-route-question.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-simplest-route-question.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "5696b180a45edbf0a5ca5deb8fdd92b48c77300b4d17848e635dc5a9851fb6ce",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-22T03:28:36.857Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no self-triggered action: review wording and three rows in an existing idempotent update step"
+  }
+}

@@ -135,7 +135,10 @@ Record an **Experience fit** assessment: attributable goal/source; ordinary jour
 
 **Benefit.** List every restriction the spec adds beyond the constitution's floors: gates, sandbox rules, allowlists, practice-only or shadow phases, staged ladders, caps. For each one, state what it protects, what benefit it costs, and whether another restriction in the same design already gives that protection. Then answer plainly: once all of them are in place, what real benefit is left, as a number where one exists?
 
+Give your own verdict on each one, keep or cut, for the report's **Simplest robust route** section. Ask what happens if it is simply removed.
+
 These are DESIGN-class findings:
+- a restriction that can stop ordinary work, for a harm nobody has seen or that Claude and Codex already live with, with no reason why that harm is likely or could not be undone: cut it and state the exposure;
 - a design whose restrictions together leave no meaningful benefit;
 - a practice-only or shadow phase with no stated end (runs, days, or evidence);
 - a narrow restriction made redundant by a stronger one in the same design that still costs benefit.

@@ -89,6 +89,17 @@ describe('the installed-safe-merge shim (fix-classification §2)', () => {
     run(dir);
     expect(fs.readFileSync(p, 'utf8')).toContain('class-challenged');
   });
+  it('copies that already carry the change-class text still receive the simplest-route question', () => {
+    const dir = tmpProject();
+    const tpl = install(dir, TEMPLATE, '# Side-Effects Review\n**Change class:**\n## 6. External surfaces\n');
+    const skill = install(dir, ['skills', 'spec-converge', 'SKILL.md'], '# /spec-converge\ndocs/specs/fix-classification.md §10\n');
+    const dev = install(dir, SKILL, '# /instar-dev\n## Change class (every PR that ships something)\n');
+    expect(run(dir).errors).toEqual([]);
+    expect(fs.readFileSync(dev, 'utf8')).toContain('**1b. Simplest robust route**');
+    expect(fs.readFileSync(tpl, 'utf8')).toContain('simplestRobustRoute');
+    expect(fs.readFileSync(skill, 'utf8')).toContain('simplestRobustRoute');
+    expect(run(dir).upgraded).toEqual([]);
+  });
   it('the instar-dev merge step runs the installed shim, not the working-tree script', () => {
     const skill = fs.readFileSync(path.join(repoRoot, 'skills', 'instar-dev', 'SKILL.md'), 'utf8');
     expect(skill).toContain('.instar/scripts/safe-merge.sh <PR#> --squash --admin');

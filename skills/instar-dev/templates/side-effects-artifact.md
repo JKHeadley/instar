@@ -45,6 +45,20 @@
 
 ---
 
+## 1b. Simplest robust route
+
+**What is the simplest route that delivers this, and why does the change do more?**
+
+simplestRobustRoute: [one or two sentences, or "this is that route"]
+
+[Then one line for each piece beyond that route that can stop, delay or cost something. If there is none, say so.]
+
+- `[the piece]` — harm it prevents: [who loses what; seen, or only possible] — ordinary work it can stop or cost: [from section 1] — without it: [what happens] — keep | cut
+
+[A piece stays only when its harm outweighs its cost. A harm nobody has seen, or that Claude and Codex already live with, justifies stopping ordinary work only when you can say why it is likely or could not be undone. Otherwise cut the piece and state the exposure in section 2. A constitutional floor (security, data loss, the owner's machine, the operator channel) is not cut this way; name the floor and the failure it guards. A restriction beyond the floor is still weighed. This is the *Occam's Razor — Simplest Robust Route* standard; where a second pass runs, its reviewer rules on each line.]
+
+---
+
 ## 2. Under-block
 
 **What failure modes does this still miss?**
@@ -218,7 +232,7 @@ pool-wide question is answered by a proxied-on-read merged view." Not abstractio
 
 ## Second-pass review (if required)
 
-[The reviewer also answers: Is the declared change class right? If in doubt, ask for the `class-challenged` label.]
+[The reviewer also answers: Is the declared change class right? If in doubt, ask for the `class-challenged` label. And for every line of section 1b: keep or cut? A missing line, or a kept piece whose harm does not outweigh its cost, is a concern, not a note.]
 
 **Reviewer:** [agent name]
 **Independent read of the artifact: [concur | concern]**
