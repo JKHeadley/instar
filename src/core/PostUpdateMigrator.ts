@@ -23353,7 +23353,7 @@ fi
 
 # Risky commands — behavior depends on safety level
 for pattern in "rm -rf \\." "git push --force" "git push -f" "git reset --hard" "git clean -fd" "git +([^|;&]* +)?reset +([^|;&]* +)?--hard" "git +([^|;&]* +)?clean +([^|;&]* +)?(-[a-zA-Z]*f|--force)" "git +([^|;&]* +)?push +([^|;&]* +)?(--force|-f)([^a-zA-Z0-9-]|$)" "prisma db push" "prisma migrate deploy"; do
-  if echo "$INPUT" | grep -qiE -e "$pattern"; then
+  if echo "$INPUT" | grep -qiE -e "$pattern" || guard_needs_word_check "$pattern"; then
     # Only inside text that is data (a message, a heredoc body, a search): not a command.
     guard_anchor_verdict "$pattern" >/dev/null 2>&1
     if [ "$?" -eq 0 ]; then continue; fi
