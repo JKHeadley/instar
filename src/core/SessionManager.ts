@@ -1220,6 +1220,16 @@ export class SessionManager extends EventEmitter {
     return await this.tmuxEnvLine(tmuxSession, 'INSTAR_AUTH_TOKEN') === 'INSTAR_AUTH_TOKEN=';
   }
 
+  /**
+   * Is the tmux session of this name still the start that got this id? A stored row can briefly outlive its session, and
+   * a name comes back with a new id after a restart, so a caller's id is checked against the live session itself. One
+   * lookup, for the named session only. A missing session, another id or a failed lookup is false.
+   */
+  async liveSessionHasId(tmuxSession: string, sessionId: string): Promise<boolean> {
+    try { return await this.tmuxEnvLine(tmuxSession, 'INSTAR_SESSION_ID') === `INSTAR_SESSION_ID=${sessionId}`; }
+    catch { return false; } // @silent-fallback-ok: a session that cannot be confirmed binds no caller, so the route refuses
+  }
+
   /** One key of a session's tmux environment: its line (`K=V`, or `-K` when removed), or null when
    * tmux reports the variable unknown. Every other failure throws. */
   private async tmuxEnvLine(tmuxSession: string, key: string): Promise<string | null> {

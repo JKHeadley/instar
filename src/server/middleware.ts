@@ -660,6 +660,9 @@ export function authMiddleware(
     }
 
     note(req, 'accepted');
+    // Affirmative: this request carried the full agent key itself. A signed link, a dashboard session or a scoped session
+    // never sets it, so a handler that needs the full key checks this and not the absence of the others.
+    (res.locals ??= {}).fullAgentKey = true;
     next();
   };
 }

@@ -99,6 +99,7 @@ import { mountMobilePhonesMessagesRoutes, MAX_PEERS as MAX_PHONE_PEERS } from '.
 import { mountMobilePermissionsRoutes, actionsState as mobileActionsState, isTrustApprovalEnabled } from './mobilePermissionsRoutes.js';
 import { createMobileTrustPort } from './mobileTrustApproval.js';
 import { registerWorkBoardRoutes, performOwnerTap, type WorkBoardRouteDeps } from './workBoardRoutes.js';
+import { resolveCallerSession } from './callerConversation.js';
 import { registerOrderRoutes } from './orderRoutes.js';
 import { buildOrderRuntime, buildPeerOrderReader, buildPeerLedgerReader, locateFromPoolListing, type PeerOrderReaderDeps } from '../orders/orderWiring.js';
 import { captureRetryId, normalizeConversationKey, projectCommitmentDeadlines } from '../orders/orderModel.js';
@@ -3513,6 +3514,17 @@ export function createRoutes(ctx: RouteContext): Router {
     try { return ctx.sessionManager.listRunningSessions().map((x) => ({ id: x.id, tmuxSession: x.tmuxSession })); }
     catch { return []; } // @silent-fallback-ok: an unreadable session list binds no caller, so nothing is pushed (the safe side)
   };
+  /** The conversation the caller works in: a scoped token's binding, or a full-key session matched to a running one. */
+  const callerSession = (req: ExpressRequest, res: ExpressResponse) => resolveCallerSession({
+    scoped: (res.locals as { memorySession?: { placeKey: string | null; sessionId?: string | null } } | undefined)?.memorySession,
+    fullKey: (res.locals as { fullAgentKey?: boolean } | undefined)?.fullAgentKey === true,
+    sessionId: req.get('X-Instar-Session-Id'),
+    sessionName: req.get('X-Session-Name'),
+    running: () => ctx.sessionManager.listRunningSessions(),
+    liveSessionHasId: (tmux, id) => ctx.sessionManager.liveSessionHasId(tmux, id),
+    topicForSession: (t) => ctx.telegram?.getTopicForSession?.(t) ?? null,
+    sessionForTopic: (t) => ctx.telegram?.getSessionForTopic?.(t) ?? null,
+  });
   // A PR link sent to the operator is a review request on GitHub too (Echo Bugs 10000002537).
   // Mounted FIRST so the origin send-policy binds the final text (an unconfirmed request appends a note).
   {
@@ -11257,19 +11269,19 @@ export function createRoutes(ctx: RouteContext): Router {
     res.json({ ok: true, asked: true, olderMachines: r.olderMachines, note: 'The owner has been asked; nothing is paused until they tap.' });
   });
   // POST /chief-of-staff/projects/:key/question — a project's own session puts one question with fixed options on its
-  // Chief of Staff wait card (needs-you-owner-source-adapters §6). Only a scoped session whose binding names that project's
-  // conversation; only on the Chief of Staff lease holder ("not the holder" elsewhere, never forwarded, nothing written
+  // Chief of Staff wait card (needs-you-owner-source-adapters §6). Only the session working in that project's
+  // conversation (callerSession); only on the Chief of Staff lease holder ("not the holder" elsewhere, never forwarded, nothing written
   // locally). Body: text, options[], idempotencyKey, expectedWaitEpisode, expectedQuestionId (null for none). An exact
   // retry returns the original question id; a changed episode or question is refused (409). GET on the same path gives the
   // bound session the open episode's public id and the question open now.
   router.post('/chief-of-staff/projects/:key/question', async (req, res) => {
-    const session = (res.locals as { memorySession?: { placeKey: string | null } } | undefined)?.memorySession;
+    const session = await callerSession(req, res);
     const r = await projectQuestionRoute(ctx.chiefOfStaffLoop, session, String(req.params.key ?? ''), req.body);
     res.status(r.status).json(r.body);
   });
   // cos-agent-item-report §2: the project's own session reports a judged done item not met yet (or met again).
   router.post('/chief-of-staff/projects/:key/items/:itemId/agent-report', async (req, res) => {
-    const session = (res.locals as { memorySession?: { placeKey: string | null; sessionId?: string | null } } | undefined)?.memorySession;
+    const session = await callerSession(req, res);
     const r = await agentItemReportRoute(ctx.chiefOfStaffLoop, session, String(req.params.key ?? ''), String(req.params.itemId ?? ''), req.body);
     res.status(r.status).json(r.body);
   });
@@ -11277,7 +11289,7 @@ export function createRoutes(ctx: RouteContext): Router {
   // own session), and the owner's restore from the notice's stable token (GET = check-only, POST = write).
   for (const [path, fn] of [['review', measureReviewRoute], ['classify', classifyRoute], ['designate', designateRoute], ['move-notice', moveNoticeRoute]] as const) {
     router.post(`/chief-of-staff/projects/:key/items/:itemId/${path}`, async (req, res) => {
-      const session = (res.locals as { memorySession?: { placeKey: string | null; sessionId?: string | null } } | undefined)?.memorySession;
+      const session = await callerSession(req, res);
       const r = await fn(ctx.chiefOfStaffLoop, session, String(req.params.key ?? ''), String(req.params.itemId ?? ''), req.body);
       res.status(r.status).json(r.body);
     });
@@ -11299,8 +11311,8 @@ export function createRoutes(ctx: RouteContext): Router {
     const r = await restoreRoute(ctx.chiefOfStaffLoop, String(req.params.key ?? ''), String(req.params.itemId ?? ''), String(req.query.t ?? (req.body as { t?: string } | undefined)?.t ?? ''));
     res.status(r.status).json(r.body);
   });
-  router.get('/chief-of-staff/projects/:key/question', (req, res) => {
-    const session = (res.locals as { memorySession?: { placeKey: string | null } } | undefined)?.memorySession;
+  router.get('/chief-of-staff/projects/:key/question', async (req, res) => {
+    const session = await callerSession(req, res);
     const r = projectQuestionReadRoute(ctx.chiefOfStaffLoop, session, String(req.params.key ?? ''));
     res.status(r.status).json(r.body);
   });
