@@ -846,6 +846,27 @@ export async function wireAgySessionPlacement(d: {
           impact: 'An Antigravity session on one account may lack messaging and browser tools.',
         });
       }
+      // engine-guard-hooks-agy-gemini §2.3/§2.6: the pre-tool guard hook in every listed work home,
+      // through the per-engine table. Never throws; the spawn path covers any home this misses.
+      try {
+        const { ENGINE_PRETOOL_GUARDS } = await import('../providers/adapters/engineSessionHooks.js');
+        const { resolveGuardNodePath } = await import('../core/engineGuardHooks.js');
+        const results = ENGINE_PRETOOL_GUARDS[ANTIGRAVITY_CLI_FRAMEWORK]?.refreshWorkHomes(homes, {
+          agentHome: config.projectDir, nodePath: resolveGuardNodePath(),
+        }) ?? [];
+        for (const r of results) {
+          if (r.state !== 'failed') continue;
+          AgyDegradationReporter.getInstance().report({
+            feature: 'antigravity.work-home-guard-hooks',
+            primary: "Antigravity work homes carry Instar's pre-tool guard hook",
+            fallback: 'the next spawn in that home writes it, or refuses',
+            reason: r.detail ?? 'write failed',
+            impact: 'An Antigravity spawn on that account is refused until the hook can be written.',
+          });
+        }
+      } catch (err) {
+        console.warn(`[antigravity] work-home guard hook refresh skipped: ${err instanceof Error ? err.message : String(err)}`);
+      }
     } catch (err) {
       console.warn(`[antigravity] work-home tool setup skipped: ${err instanceof Error ? err.message : String(err)}`);
     }

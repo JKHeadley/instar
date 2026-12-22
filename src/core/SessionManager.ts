@@ -77,7 +77,8 @@ import { initialConfinedStartupState, stepConfinedStartup, classifyConfinedStart
 const squash = (text: string): string => text.replace(/\s+/g, '');
 import { extractGeminiFinalAssistantBlock, meaningfulTail, meaningfulNonBlankTail } from './paneText.js';
 import { ensureClaudeFirstRunAnswered } from './ensureInteractiveReady.js';
-import { PROJECT_TRUST_SEEDERS } from '../providers/adapters/engineSessionHooks.js';
+import { PROJECT_TRUST_SEEDERS, ENGINE_PRETOOL_GUARDS } from '../providers/adapters/engineSessionHooks.js';
+import { isEngineGuardHooksRefusedError, resolveGuardNodePath } from './engineGuardHooks.js';
 import { withSyncOp } from './InFlightSyncOpMarker.js';
 import { runCleanTmuxServerCheck } from './tmuxCleanServer.js';
 import { prepareTmuxPrivateLaunch } from './tmuxPrivateLaunch.js';
@@ -2772,6 +2773,57 @@ rm()  { "${shimRunner}" rm  "$@"; }
         impact: 'Threadline and browser tools are missing in that Antigravity session until the next spawn rewrites the file',
       });
     }
+  }
+
+  /** Engine versions already reported as not covered by the guards' live proof (once per server run). */
+  private readonly unprovenGuardVersions = new Set<string>();
+
+  /**
+   * A spawn refused because the engine's pre-tool guard hook could not be made to run: reported as
+   * a degradation to the agent (which records it as a blocker), never to the owner's attention path.
+   */
+  private reportEngineGuardRefusal(label: string, err: unknown): void {
+    const detail = isEngineGuardHooksRefusedError(err) ? err.detail : (err instanceof Error ? err.message : String(err));
+    DegradationReporter.getInstance().report({
+      feature: 'SessionManager.engineGuardHooks',
+      primary: `Start ${label} sessions with Instar's two pre-tool guards installed`,
+      fallback: `The ${label} spawn was refused (a session without the guards is not started)`,
+      reason: `Why: ${detail}`,
+      impact: `${label} sessions and jobs on this machine stay refused until this is fixed; other engines are unaffected`,
+    });
+  }
+
+  /**
+   * Write the pre-tool guard hook into an engine's account work home before a spawn
+   * (engine-guard-hooks-agy-gemini §2.3), through the per-engine table. A refusal releases the
+   * engine's quota reservation first (as the not-signed-in refusals do), is reported, and is
+   * rethrown so the spawn fails with the named cause. An interactive spawn passes its conversation
+   * target, which is told the refusal once in plain words.
+   */
+  private ensureEngineWorkHomeHooks(framework: string, workHome: string, releaseReservation: () => void, noticeTarget?: AgyConversationTarget): void {
+    const guard = ENGINE_PRETOOL_GUARDS[framework as keyof typeof ENGINE_PRETOOL_GUARDS];
+    if (!guard) return;
+    try {
+      const r = guard.prepareWorkHome(workHome, { agentHome: this.config.projectDir, nodePath: resolveGuardNodePath() });
+      if (r.state === 'written') console.log(`[SessionManager] ${guard.label} work home ${workHome}: pre-tool guard hook written`);
+    } catch (err) {
+      try { releaseReservation(); } catch { /* @silent-fallback-ok — the refusal below stands either way */ }
+      this.reportEngineGuardRefusal(guard.label, err);
+      if (noticeTarget && isEngineGuardHooksRefusedError(err)) {
+        this.sendAgyNotice(noticeTarget, err.plainReason, `engine-guard-refused:${framework}:${agyTopicKey(noticeTarget) ?? workHome}:${err.detail}`);
+      }
+      throw err;
+    }
+    const version = guard.engineVersion(this.config.projectName);
+    if (guard.provenVersions.includes(version) || this.unprovenGuardVersions.has(version)) return;
+    this.unprovenGuardVersions.add(version);
+    DegradationReporter.getInstance().report({
+      feature: 'SessionManager.engineGuardVersion',
+      primary: `${guard.label} runs a version on which Instar's pre-tool guards were tried live`,
+      fallback: 'The session starts as usual',
+      reason: `Why: version ${version} is not one of ${guard.provenVersions.join(', ')}`,
+      impact: 'Nothing is blocked; repeat the live check of the guards on this version',
+    });
   }
 
   /**
@@ -6486,6 +6538,15 @@ rm()  { "${shimRunner}" rm  "$@"; }
       throw err;
     }
     if (agyJobHome) this.ensureAgyWorkHomeMcp(agyJobHome);
+    // engine-guard-hooks-agy-gemini §2.3: the work home's pre-tool guard hook, written (and verified)
+    // before the job starts; a refusal releases the quota reservation and fails the job by name.
+    if (agyJobHome) {
+      this.ensureEngineWorkHomeHooks(headlessFramework, agyJobHome, () => {
+        if (agyPlacement?.kind === 'antigravity' && agyPlacement.accountId && agyPlacement.reservationId) {
+          antigravityQuotaGate().release(agyPlacement.accountId, agyPlacement.reservationId, Date.now());
+        }
+      });
+    }
     const agyJobLogFile = agyJobHome ? this.agyJobRunLog(agyJobHome, options.name) : undefined;
     // Precision (round 10): the job's 0600 prompt file lives under the slot's 0700
     // job-scratch folder; dirs of runs that are no longer live (SIGKILL, crash, a spawn
@@ -10976,6 +11037,13 @@ rm()  { "${shimRunner}" rm  "$@"; }
         throw err;
       }
       this.ensureAgyWorkHomeMcp(agyHome);
+      // engine-guard-hooks-agy-gemini §2.3: the work home's pre-tool guard hook, written and verified
+      // before the session starts; a refusal releases the quota reservation and refuses the spawn.
+      this.ensureEngineWorkHomeHooks(framework, agyHome, () => {
+        if (agySessionPlan?.kind === 'antigravity') {
+          releaseAgySessionPlacement(antigravityQuotaGate(), agySessionPlan.accountId, agySessionPlan.reservationId, Date.now());
+        }
+      }, agyConversationTargetOf(options));
       agyTopicKeyForSpawn = agyTopicKey(agyConversationTargetOf(options));
       // D13: a move between homes copies only after the prior pane's agy exited, and only
       // between accounts of the same owner principal.

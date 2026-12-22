@@ -94,6 +94,7 @@ import { ensureAppReplyRelay } from '../core/AppReplyRelayInstaller.js';
 import { ensureThreadlineReplyRelay } from '../core/ThreadlineReplyRelayInstaller.js';
 import { verifyBundledStageBReleaseEvidence } from '../core/StageBActivationGate.js';
 import { ANTIGRAVITY_CLI_FRAMEWORK, type AntigravityCliFramework } from '../core/frameworkFacts.js';
+import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import { writeConfigJsonOwnerOnly } from '../config/LiveConfig.js';
 
 /**
@@ -5371,6 +5372,9 @@ if [ -n "$COHERENCE_NOTICE" ]; then printf '{%s}\\n' "$COHERENCE_NOTICE"; fi
   // External operation gate — intercepts MCP tool calls to external services.
   // Uses shared template from PostUpdateMigrator for DRY maintenance.
   fs.writeFileSync(path.join(hooksDir, 'external-operation-gate.js'), migrator.getHookContent('external-operation-gate'), { mode: 0o755 });
+  // Engine pre-tool adapter (docs/specs/engine-guard-hooks-agy-gemini.md §2.6): runs the two guards
+  // above for Antigravity sessions. Same content and atomic write as the update path.
+  SafeFsExecutor.atomicWriteFileSync(path.join(hooksDir, 'engine-pretool-adapter.js'), migrator.getHookContent('engine-pretool-adapter'), { operation: 'init.installHooks:engine-pretool-adapter', mode: 0o755 });
   // Organization never rules check (docs/specs/org-never-actions.md §A): a new agent gets the gate too.
   // It allows everything until the agent joins an organization whose policy says otherwise.
   fs.writeFileSync(path.join(hooksDir, 'org-policy-gate.sh'), OrgPolicyGateHooks.wrapper(), { mode: 0o755 });

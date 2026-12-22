@@ -118,7 +118,7 @@ function canonical(v: unknown): string {
 
 /**
  * The `mcpServers` map currently in a home's mcp_config.json: `{}` when the file is
- * absent, null when it exists but cannot be read as strict JSON (agy tolerates
+ * absent or empty, null when it exists but cannot be read as strict JSON (agy tolerates
  * comments; Instar never writes them, so an unparseable file is someone else's edit).
  */
 export function readAgyHomeMcpServers(home: string): AgyMcpServers | null {
@@ -130,6 +130,8 @@ export function readAgyHomeMcpServers(home: string): AgyMcpServers | null {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return {};
     return null;
   }
+  // agy creates this file with zero bytes on its first start (seen live on 1.5.21): empty = no servers.
+  if (text.trim() === '') return {};
   try {
     const parsed = JSON.parse(text) as { mcpServers?: unknown };
     const servers = parsed?.mcpServers;
@@ -197,7 +199,8 @@ export function agyWorkHomeHasInstarSet(home: string, servers: AgyMcpServers): b
     current[name] !== undefined && canonical(current[name]) === canonical(entry) && managed[name] === agyMcpEntryHash(entry));
 }
 
-function atomicWritePrivate(file: string, text: string): void {
+/** Atomic private write (tmp + rename, 0600), shared with the work-home hooks writer. */
+export function atomicWritePrivate(file: string, text: string): void {
   const tmp = `${file}.instar-tmp.${process.pid}.${Math.random().toString(36).slice(2, 8)}`;
   withUmask077(() => fs.writeFileSync(tmp, text, { mode: 0o600, flag: 'wx' }));
   try {

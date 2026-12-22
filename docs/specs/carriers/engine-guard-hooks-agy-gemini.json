@@ -1,0 +1,12 @@
+{
+  "generatedAt": "2026-12-04T20:46:05.028Z",
+  "slug": "engine-guard-hooks-agy-gemini",
+  "carriers": {
+    "CMT-2710": {
+      "status": "pending",
+      "owner": "agent",
+      "blockedOn": "none",
+      "excerpt": "Follow-ups left by the Antigravity and Gemini CLI pre-tool guard change: give Pi sessions the same two pre-tool guards (the dangerous-command guard and the external-operation gate) through a Pi tool_call extension, PR by Sat 5 Dec 18:00 PT; then decide whether the other Codex pre-tool hooks (sign-in profile guard, origin guard, grounding, deferral detector, self-stop guard, attribution gate) shoul"
+    }
+  }
+}
