@@ -78,9 +78,26 @@ describe('listOpenPrRowsPaged', () => {
     expect(gh.calls).toHaveLength(Math.ceil(155 / OPEN_PR_LIST_PAGE_SIZE));
   });
 
-  it('a failed page fails the whole listing, never a short list', async () => {
-    const gh = pagedGh([page([node(1)], 'c1'), { code: 1, stdout: '', stderr: 'HTTP 502: 502 Bad Gateway' }]);
+  it('a page that fails twice fails the whole listing, never a short list', async () => {
+    const bad = { code: 1, stdout: '', stderr: 'HTTP 502: 502 Bad Gateway' };
+    const gh = pagedGh([page([node(1)], 'c1'), bad, bad, page([node(2)], null)]);
     await expect(listOpenPrRowsPaged(gh.exec, 'o/r')).rejects.toThrow(/gh pr list failed: page 2: HTTP 502/);
+    expect(gh.cursors).toEqual([null, 'c1', 'c1']);
+  });
+
+  it.each([
+    ['a failed call', async (): Promise<GhExecResult> => ({ code: 1, stdout: '', stderr: 'net/http: TLS handshake timeout' })],
+    ['a thrown call', async (): Promise<GhExecResult> => { throw new Error('timed out'); }],
+  ])('%s is asked for once more with the same cursor, and the listing completes', async (_name, failOnce) => {
+    const gh = pagedGh([page([node(1)], 'c1'), page([node(2)], null)]);
+    const asked: string[][] = [];
+    const exec = async (args: string[]) => {
+      asked.push(args);
+      return asked.length === 2 ? failOnce() : gh.exec(args);
+    };
+    expect((await listOpenPrRowsPaged(exec, 'o/r')).map((r) => r.number)).toEqual([1, 2]);
+    expect(asked).toHaveLength(3);
+    expect(asked[2]).toEqual(asked[1]);
   });
 
   it.each([

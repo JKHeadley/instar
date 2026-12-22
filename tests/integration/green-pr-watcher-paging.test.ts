@@ -97,8 +97,9 @@ describe('green-pr watcher paging (integration)', () => {
     expect(f.attempts).toEqual([]);
     expect(f.verifyRequests).toEqual([]);
     expect(f.verifyReads()).toBe(0);
-    // The listing read pages up to the faulted one; no PR view, ruleset read or verify read followed.
-    expect(f.listPages() - pagesBefore).toBe(page);
+    // The listing read pages up to the faulted one (a failed request once more, an unreadable answer
+    // not); no PR view, ruleset read or verify read followed.
+    expect(f.listPages() - pagesBefore).toBe(kind === 'http-502' || kind === 'rate-limit' ? page + 1 : page);
     expect(f.calls.slice(callsBefore).filter((a) => a[0] === 'pr' || String(a[1]).includes('/rules/'))).toEqual([]);
     expect(f.auditLines().filter((l) => l.event === 'tick-failed' && l.class === 'list')).toHaveLength(1);
     expect(f.deps.loadState().breaker).toMatchObject({ consecutiveTickFailures: 1, open: false });

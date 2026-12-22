@@ -270,8 +270,12 @@ export async function listOpenPrRowsPaged(
     const args = ['api', 'graphql', '-F', `owner=${owner}`, '-F', `name=${name}`, '-f', `query=${OPEN_PR_LIST_QUERY}`];
     if (cursor) args.push('-F', `endCursor=${cursor}`);
     let r: GhExecResult;
-    try { r = await exec(args); }
-    catch (error) {
+    try {
+      // One failed request must not throw away every page already read: the same read-only page is
+      // asked for once more. A page GitHub did answer is never asked again, whatever it says.
+      r = await exec(args).catch((): GhExecResult => ({ code: 1, stdout: '', stderr: '' }));
+      if (r.code !== 0) r = await exec(args);
+    } catch (error) {
       // Keep a diagnostic category without copying an arbitrary exception into the alert or log.
       const text = error instanceof Error ? error.message : '';
       const code = isObj(error) ? error.code : undefined;
