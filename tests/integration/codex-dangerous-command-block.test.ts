@@ -62,6 +62,14 @@ function runClaudeStdin(command: string) {
 }
 
 describe('Codex dangerous-command-guard (stdin payload)', () => {
+  it('checks literal Python argument lists on both host input shapes', () => {
+    const args = JSON.stringify(['git', 'reset', '--hard']);
+    for (const run of [runClaudeStdin, runCodex]) {
+      expect(run(`python3 -c 'import subprocess; subprocess.run(${args})'`).status).toBe(2);
+      expect(run(`python3 -c 'print(${args})'`).status).toBe(0);
+    }
+  });
+
   it('the guard script was generated and is executable', () => {
     expect(fs.existsSync(guard)).toBe(true);
   });

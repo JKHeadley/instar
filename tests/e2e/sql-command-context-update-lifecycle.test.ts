@@ -43,6 +43,11 @@ it('the production hook repair replaces a stale installed guard and remains idem
     expect(run(`git commit -m "note on ${remove} /"`).status).toBe(0);
     expect(run(`${remove} /`).status).toBe(2);
     expect(run('rm -r -f /').status).toBe(2);
+    const remote = 'ssh -o BatchMode=yes build-host';
+    expect(run(`${remote} ${remove} /Users/fixture/.instar/agents/example/work/cache`).status).toBe(0);
+    expect(run(`${remote} ${remove} /`).status).toBe(2);
+    const args = JSON.stringify(['git', 'reset', '--hard']);
+    expect(run(`python3 -c 'import subprocess; subprocess.run(${args})'`).status).toBe(2);
     const second = migrator.repairCompactionRecoveryHooks();
     expect(second.errors.filter((e) => e.includes('dangerous-command'))).toEqual([]);
     expect(fs.readFileSync(guard, 'utf8')).toBe(installed);

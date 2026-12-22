@@ -95,7 +95,14 @@ const batch = RM + ' ' + scratchTargets.join(' ');
 const reportedBatch = [reportSpace, batch, reportSpace].join('\n');
 
 // ── Table 1: still refused ────────────────────────────────────────────────────────────────────
+const remote = 'ssh -o ConnectTimeout=8 -o BatchMode=yes mini';
+const remoteHome = '/Users/test-account';
+const agentRoot = remoteHome + '/.instar/agents/sample';
+const resetList = JSON.stringify(HARD_RESET.split(' '));
 export const ALWAYS_REFUSED: string[] = [
+  ...['/', '/*', '/Users', remoteHome, agentRoot, agentRoot + '/../other', agentRoot + '/*'].map(p => `${remote} ${RM} ${p}`),
+  `env X=1 ${remote} ${RM} "/"`,
+  `${remote} ${RM} ${agentRoot}/work/build; ${ROOT_DELETE}`,
   // A completed document never hides a protected target or code in the document.
   `python3 - <<'PY'\nprint(1)\nPY\n${ROOT_DELETE}`,
   `node <<'JS'\nvoid 0\nJS\n${RM} /tmp/guard-scratch /tmp/..`,
@@ -272,6 +279,14 @@ export const ALWAYS_REFUSED: string[] = [
 ];
 
 export const LEVEL_ONE_REFUSED: string[] = [
+  `python3 -c 'import subprocess; subprocess.run(${resetList})'`,
+  `env X=1 python3 - <<'PY'\nimport subprocess\nsubprocess.check_call(${resetList})\nPY`,
+  `pgrep -fl "$(${HARD_RESET})"`,
+  `env X=1 ${RM} '.'`,
+  `${remote} ${RM} "./"`,
+  `python3 -c 'print(1)'; ${RM} .instar/tmp/../..`,
+  `cat >> notes.md <<EOF\n$(${RM} .)\nEOF`,
+  `cat >> notes.md <<EOF\n\`${RM} .\`\nEOF`,
   FORCE_PUSH,
   'git push -f origin mine',
   'git push origin mine --force',
@@ -306,6 +321,11 @@ export const LEVEL_ONE_REFUSED: string[] = [
 
 // ── Table 2: the false refusals now pass ──────────────────────────────────────────────────────
 export const NOW_ALLOWED: string[] = [
+  `${remote} ${RM} ${agentRoot}/.worktrees/example/node_modules`,
+  `python3 -I - <<'E'\nprint(1)\nE\npython3 -I -m py_compile file.py && echo ok; ${RM} .instar/state/handoffs/example/__pycache__; date +%T`,
+  `cat >> notes.md <<EOF\n- $(date '+%H:%M') logged "${RM} ."\nEOF`,
+  `python3 -c 'print(${resetList})'`,
+  `pgrep -fl '${HARD_RESET}'`,
   reportedBatch,
   [batch, reportSpace, batch].join('\n'),
   `${RM} /tmp/guard-scratch/one /tmp/guard-scratch/two; awk 'NR==1' notes`,
@@ -590,6 +610,14 @@ export function registerWriterSuite(ctx: GuardFixture, writer: Writer): void {
 
 /** The checks that look across all three writers at once, or at shared source. Run once. */
 export function registerSharedChecks(ctx: GuardFixture): void {
+  it('uses the same word check in the risky loop of all three installed guards', () => {
+    for (const writer of WRITERS) {
+      const lines = fs.readFileSync(ctx.scripts[writer], 'utf8').split('\n');
+      expect(lines.filter(line => line.includes('|| guard_needs_word_check'))).toEqual([
+        '  if echo "$INPUT" | grep -qiE -e "$pattern" || guard_needs_word_check "$pattern"; then',
+      ]);
+    }
+  });
 describe('the anchor check can sit in a template literal', () => {
   it('holds no backtick and no dollar-brace pair', () => {
     expect(DANGEROUS_COMMAND_ANCHOR_CHECK).not.toContain(String.fromCharCode(96));

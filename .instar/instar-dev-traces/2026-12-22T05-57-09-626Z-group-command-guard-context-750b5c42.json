@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-command-guard-context",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-22T05:57:09.626Z",
+  "artifactPath": "upgrades/side-effects/group-command-guard-context.md",
+  "artifactSha256": "8ae0f349583f1b59ed407aff0b58c5b8f3080e30930d88e0943d1ee93fff87b5",
+  "specPath": "docs/specs/command-guard-context.md",
+  "coveredFiles": [
+    "src/commands/init.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/dangerousCommandAnchor.ts",
+    "src/templates/hooks/dangerous-command-guard.sh",
+    "tests/e2e/sql-command-context-update-lifecycle.test.ts",
+    "tests/helpers/dangerousCommandGuardAnchorCases.ts",
+    "tests/integration/codex-dangerous-command-block.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "The hook and migration changes meet the tier two risk floor.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ea297fae3f5cb27655e1de8f3a3284324ef6b43458d85c597ea7c77c62c89386",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-22T05:57:10.045Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The hook checks a single input without scheduling work."
+  }
+}

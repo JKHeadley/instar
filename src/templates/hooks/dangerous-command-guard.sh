@@ -156,12 +156,12 @@ SHELL_SINKS = {'sh', 'bash', 'zsh', 'dash', 'ksh', 'fish', 'csh', 'tcsh', 'ssh',
 # Programs that run what they read in another language: their input keeps the old plain match.
 OTHER_SINKS = {'perl', 'ruby', 'node', 'deno', 'bun', 'php', 'osascript', 'awk', 'make'}
 LEADERS = {'if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{'}
-SEARCHERS = {'grep', 'egrep', 'fgrep', 'rg', 'ag', 'ack'}
+SEARCHERS = {'grep', 'egrep', 'fgrep', 'rg', 'ag', 'ack', 'pgrep'}
 MESSAGE_SUBS = {'commit', 'tag', 'merge', 'stash', 'notes'}
 NAME = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
 
 STATE = {'bomb': False}
-ROOT_TEXT = {}  # by LEGACY entry, preserving unrelated and nested matches
+EXACT_TEXT = {}  # by LEGACY entry, preserving unrelated and nested matches
 LEGACY = []   # text that keeps the old match anywhere in it
 SOURCES = []  # the command texts read, for the dd redirect check
 LIVE = []     # word lists of commands that really run
@@ -217,17 +217,26 @@ def scan(s, depth, groups, start=0, closer=False, exact_spans=None):
         if not piped: pipe += 1
         cur = {'w': [], 'r': [], 'd': [], 'p': pipe}
 
-    # Only outer command boundaries can justify narrowing the root rule.
+    # Only literal targets at outer command boundaries can narrow the raw fallback.
     # Quotes, substitutions and heredoc bodies never supply boundaries here.
     command_start = start
     after_pipe = False
     def finish(next_start):
         nonlocal command_start, after_pipe
         flush_word()
-        if exact_spans is not None and not opens and not after_pipe and cur['w'][:2] == ['rm', '-rf']:
+        if exact_spans is not None and not opens and not after_pipe and cur['w']:
             raw = s[command_start:i].strip(' \t')
             targets = cur['w'][2:]
-            if (targets and raw.split() == cur['w']
+            # One plain SSH invocation only. No other remote options, shell syntax or extra operands.
+            remote = re.fullmatch(
+                r'ssh(?:[ \t]+-o[ \t]+(?:ConnectTimeout=[0-9]+|BatchMode=yes))*[ \t]+'
+                r'[A-Za-z0-9_][-A-Za-z0-9_.@]*[ \t]+rm -rf (/Users/[-\w.]+/\.instar/agents/[-\w.]+/[-\w.+@/]+)', raw)
+            if remote and raw == s.strip(' \t') and deep_exact(remote[1]) and not re.search(r'//|/agents/[^/]+/+$', remote[1]):
+                exact_spans.append((command_start, i))
+            elif (len(targets) == 1 and re.fullmatch(r'rm -rf \.[A-Za-z0-9_-]+(?:/[-A-Za-z0-9_.+@]+)+', raw)
+                  and not {'.', '..'}.intersection(targets[0].split('/')) and not target_kind(targets[0])):
+                exact_spans.append((command_start, i))
+            elif (targets and raw.split() == cur['w']
                     and re.fullmatch(r'rm -rf(?:[ \t]+/[-A-Za-z0-9_.+@/]+)+', raw)
                     and all(deep_exact(p) for p in targets)):
                 exact_spans.append((command_start, i))
@@ -477,6 +486,25 @@ def live_words(cmd):
         kept.append(a)
     return kept, []
 
+def python_argv(cmd):
+    # Read literal process calls, never evaluate script text or count unrelated list data.
+    import ast
+    words = cmd['w']
+    if not any(re.fullmatch(r'python[0-9.]*', base(w)) for w in words): return
+    scripts = [words[i+1] for i, w in enumerate(words[:-1]) if w == '-c']
+    scripts.extend(text for text, _ in cmd['d'])
+    for script in scripts:
+        try: tree = ast.parse(script)
+        except (SyntaxError, ValueError): continue
+        for call in ast.walk(tree):
+            if not isinstance(call, ast.Call): continue
+            name = getattr(call.func, 'attr', None) or getattr(call.func, 'id', None)
+            if name not in ('run', 'Popen', 'call', 'check_call', 'check_output'): continue
+            args = call.args[0] if call.args else next((k.value for k in call.keywords if k.arg == 'args'), None)
+            if isinstance(args, (ast.List, ast.Tuple)):
+                argv = [a.value if isinstance(a, ast.Constant) and isinstance(a.value, str) else UNKNOWN for a in args.elts]
+                if argv and base(argv[0]) == 'git': LIVE.append(argv)
+
 def collect(source, depth, exact_spans=None):
     groups = []
     try:
@@ -488,8 +516,12 @@ def collect(source, depth, exact_spans=None):
     for cmds in groups:
         for k, cmd in enumerate(cmds):
             sink = sink_of(cmds, k)
+            if '--hard' in source: python_argv(cmd)
             REDIRS.extend(cmd['r'])
             for text, literal in cmd['d']:
+                # A timestamp in an unquoted note runs date only. Retain every other substitution.
+                if not literal and not sink and cmd['w'] == ['cat']:
+                    text = re.sub(r"\$\(date '\+[%A-Za-z0-9:./ -]+'\)", '', text)
                 if sink == 'other' or (not literal and ('$(' in text or TICK in text)): LEGACY.append(text)
                 elif sink == 'shell': collect(text, depth + 1)
             words, spoken = live_words(cmd)
@@ -645,7 +677,7 @@ def dd_null_read_under_alarm(plain):
 
 def is_real(rule):
     plain = re.compile(re.escape(rule) if rule == BOMB_RULE else rule, re.I)
-    texts = (ROOT_TEXT.get(k, text) for k, text in enumerate(LEGACY)) if rule == ROOT_RULE else LEGACY
+    texts = (EXACT_TEXT.get(k, text) for k, text in enumerate(LEGACY)) if rule in (ROOT_RULE, HERE_RULE) else LEGACY
     if any(plain.search(text) for text in texts):
         if rule != DD_RULE or not dd_null_read_under_alarm(plain): return True
     if rule == BOMB_RULE: return STATE['bomb']
@@ -691,7 +723,7 @@ try:
                     parts.append(text[pos:start])
                     pos = end
                 parts.append(text[pos:])
-                ROOT_TEXT[len(LEGACY)] = ' '.join(parts)
+                EXACT_TEXT[len(LEGACY)] = ' '.join(parts)
             LEGACY.append(text)
             if readable and hands_off(text): HANDOFF_TEXTS.append(text)
     for rule in rules:
@@ -707,6 +739,15 @@ INSTAR_GUARD_ANCHOR_PY
 
 guard_anchor_verdict() {
   printf '%s' "$INPUT" | python3 -c "$GUARD_ANCHOR_PY" "$@"
+}
+
+# Quotes or list separators can hide a risky operand from the fast text check.
+guard_needs_word_check() {
+  case "$1" in
+    "git +"*reset*) [[ "$INPUT" == *python* && "$INPUT" == *--hard* ]] ;;
+    "rm -rf "*) [[ "$INPUT" == *"rm -"* && "$INPUT" == *.* ]] ;;
+    *) return 1 ;;
+  esac
 }
 
 # The root, home and raw-device rules in every spelling: split or reordered flags, quoted targets.
@@ -986,7 +1027,7 @@ fi
 
 L2_PATTERN=""
 for pattern in "${RISKY_PATTERNS[@]}"; do
-  if echo "$INPUT" | grep -qiE -e "$pattern"; then
+  if echo "$INPUT" | grep -qiE -e "$pattern" || guard_needs_word_check "$pattern"; then
     case "$pattern" in
       "D""ROP TABLE"|"D""ROP DATABASE"|"T""RUNCATE"|"D""ELETE FROM")
         if [ -z "$SQL_LITERAL_DATA" ]; then
