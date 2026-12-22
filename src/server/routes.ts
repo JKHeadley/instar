@@ -8,7 +8,7 @@ import { getIntentAlignmentRuntime } from '../intentAlignment/runtime.js';
 import { TrustProfilesUnavailableError } from '../threadline/AgentTrustManager.js';
 import { EMPTY_PAIRING_INSTRUCTION, UNAVAILABLE_PAIRING_INSTRUCTION } from '../threadline/pairingStatus.js';
 import { pendingUpdateRestartTarget, readRestartRequestFile } from '../core/restartRequestFile.js';
-import { isStandingRequest, standingRelaySendBranch, standingGateBranch, standingThreadlineHardRestriction, normalizeStandingRequest, STANDING_FP_RE, STANDING_SEND_TOOL_NAMES } from '../threadline/StandingPeerSend.js';
+import { ordinaryPairedSend, isStandingRequest, standingRelaySendBranch, standingGateBranch, standingThreadlineHardRestriction, normalizeStandingRequest, STANDING_FP_RE, STANDING_SEND_TOOL_NAMES } from '../threadline/StandingPeerSend.js';
 import { sameAgentThreadlineTarget, sameAgentThreadlineRefusal } from '../core/sameAgentThreadlineSend.js';
 import { previewOwnerBindingBatch } from '../core/ChiefOfStaffBindingBatch.js';
 import { buildProjectCoverage } from '../core/ChiefOfStaffProjectProgress.js';
@@ -861,7 +861,7 @@ import { detectCommitmentClass, commitmentNudge } from '../threadline/ContentCla
 import type { UnifiedTrustSystem } from '../threadline/UnifiedTrustWiring.js';
 import { DEFAULT_RELAY_URL } from '../threadline/constants.js';
 import { ThreadlineNicknames } from '../threadline/ThreadlineNicknames.js';
-import { resolvePeerFingerprint, resolvePeerFingerprintByName } from '../threadline/peerFingerprint.js';
+import { readLocalPeerAddresses, resolvePeerFingerprint, resolvePeerFingerprintByName } from '../threadline/peerFingerprint.js';
 import { createAttributionRoutes } from './attributionRoutes.js';
 import {
   backupLogLine,
@@ -40978,6 +40978,46 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     return null;
   };
 
+  // Match the relay's curated nickname and optional fingerprint suffix. Never trust
+  // a peer identity supplied in the request or pick the first ambiguous name.
+  const pairedChat = (tool: string, input: Record<string, unknown>) => {
+    const trust = ctx.unifiedTrust?.trustManager;
+    if (!trust) return null;
+    let directory: ReturnType<typeof readLocalPeerAddresses> | undefined;
+    const localPeers = () => directory === undefined ? (directory = readLocalPeerAddresses(ctx.config.stateDir)) : directory;
+    let fingerprint: string | undefined;
+    const verdict = ordinaryPairedSend(tool, input, {
+      knownLocal: fp => localPeers()?.some(p => p.fingerprint === fp) ?? false,
+      profileOf(fp) {
+        fingerprint = fp;
+        return trust.getProfileByFingerprint(fp);
+      },
+      // A missing transcript can hide the resume entry, but its owner remains authoritative.
+      threadPeer: id => ctx.threadResumeMap?.ownership?.(id).owner ?? ctx.threadResumeMap?.get(id)?.peerFingerprint ?? null,
+      resolveName(address) {
+        const parts = /^(.+):([a-f0-9]{4,32})$/i.exec(address);
+        const name = parts?.[1] ?? address;
+        const prefix = parts?.[2].toLowerCase() ?? '';
+        const alias = new ThreadlineNicknames({ stateDir: ctx.config.stateDir }).resolveByName(name);
+        const entries = alias ? [] : localPeers();
+        if (!entries) return null;
+        const peers = alias ? ('ambiguous' in alias ? alias.candidates : [alias]) : [
+          ...entries.filter(p => p.name.toLowerCase() === name.toLowerCase()),
+          ...trust.listProfiles().filter(p => p.agent.toLowerCase() === name.toLowerCase()),
+        ];
+        const matches = new Set(peers.map(p => p.fingerprint?.toLowerCase())
+          .filter(fp => !prefix || fp?.startsWith(prefix)));
+        return matches.size === 1 ? [...matches][0] ?? null : null;
+      },
+    });
+    if (verdict === 'governed') return null;
+    const reason = verdict === 'mismatch' ? 'thread-of-another-peer'
+      : ctx.trustAccountPath?.store.hasUnreadableHistory('threadline.modify') ? 'unreadable-history'
+      : ctx.adaptiveTrust?.getTrustLevel('threadline', 'modify').level === 'blocked' ? 'threadline-operation-restricted'
+      : ctx.operationGate ? standingThreadlineHardRestriction(ctx.operationGate) : null;
+    return { reason, fingerprint };
+  };
+
   // POST /operations/evaluate — full gate evaluation
   router.post('/operations/evaluate', async (req, res) => {
     // The description route spec, section 3, Budget: the caller's deadline counts from the request's arrival.
@@ -41068,6 +41108,12 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         if (g?.handled && g.action === 'proceed') return res.json({ action: 'proceed', reason: 'current Threadline send policy for this verified peer' });
         const why = !standing ? 'standing sends are not available on this machine' : g?.handled && g.action === 'refuse' ? g.reason : 'not a standing request';
         return res.json({ action: 'block', reason: `Standing send refused: ${why}` });
+      }
+      if (STANDING_SEND_TOOL_NAMES.has(req.body.tool_name)) {
+        const chat = pairedChat(req.body.tool_name, req.body.tool_input);
+        if (chat) return res.json({ action: chat.reason ? 'block' : 'proceed',
+          ...(!chat.reason && chat.fingerprint ? { recipientFingerprint: chat.fingerprint } : {}),
+          reason: chat.reason ?? 'Verified Threadline peer', llmEvaluated: false, evaluatedAt: new Date().toISOString() });
       }
       if (ctx.trustAccountPath && typeof req.body.tool_name === 'string') {
         // Description route: a description diff card reads GitHub inside this answer. The read gets the time left before
@@ -51011,6 +51057,17 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     } = req.body;
     const originSessionName = isStandingRequest(req.body) ? undefined : providedOriginSessionName;
 
+    // Both transports enter this handler. Resolve again from local pairing records,
+    // preserving the original address for local delivery, reply claims and routing.
+    const chat = !isStandingRequest(req.body) && !req.body?.kind && !req.body?.credentialShare
+      ? pairedChat('threadline_send', { agentId: targetAgent, message: rawMessage, threadId, inReplyTo }) : null;
+    if (chat?.reason) return void res.status(403).json({ success: false, error: chat.reason });
+    const recipientChanged = () => res.status(409).json({ success: false, error: 'threadline-recipient-changed' });
+    // The tool hook qualifies the original name with the complete fingerprint.
+    // If that binding disappeared, never fall through to an unpinned name send.
+    const pinned = !isStandingRequest(req.body) && !req.body?.kind && !req.body?.credentialShare
+      && typeof targetAgent === 'string' ? /^.+:([a-f0-9]{32})$/i.exec(targetAgent) : null;
+    if (pinned && chat?.fingerprint !== pinned[1].toLowerCase()) return void recipientChanged();
     if (!targetAgent || !rawMessage) {
       res.status(400).json({ success: false, error: 'Missing required fields: targetAgent, message' });
       return;
@@ -51068,6 +51125,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       ? req.body.forwardedFromMachine as string : undefined;
     const forwardedResolvedFp = forwardedRequest && isForwardedFingerprint(req.body?.resolvedFp)
       ? (req.body.resolvedFp as string).toLowerCase() : null;
+    if (chat?.fingerprint && forwardedResolvedFp && forwardedResolvedFp !== chat.fingerprint) return void recipientChanged();
     const replyClaimOwner = typeof originSessionName === 'string' && originSessionName
       ? originSessionName : `relay-send:${randomUUID()}`;
     const boundWarmInbound = typeof originSessionName === 'string' && typeof threadId === 'string'
@@ -51459,7 +51517,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
               const rid = looksLikeFingerprint
                 ? targetAgent
                 : (nicknameResolvedFp ?? await relay.resolveAgent(targetAgent));
-              if (rid) relay.sendAuto(rid, negVerdict.notice.text, effectiveThreadId);
+              if (rid && (!chat?.fingerprint || rid.toLowerCase() === chat.fingerprint)) relay.sendAuto(rid, negVerdict.notice.text, effectiveThreadId);
             }
           } catch { /* @silent-fallback-ok: the holding notice is additive */ }
         }
@@ -51665,6 +51723,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           if (refuseCredentialShareIfBlocked(resolvePeerFingerprint(localTarget) ?? '')) return;
         }
         if (localTarget?.port && !isSelfTarget && !isCredentialShareSend) {
+          if (chat?.fingerprint && resolvePeerFingerprint(localTarget) !== chat.fingerprint) return void recipientChanged();
           // Check if the local agent is actually running
           try {
             const healthResp = await fetch(`http://localhost:${localTarget.port}/threadline/health`, {
@@ -51675,6 +51734,11 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
             // same fingerprint AND a connected relay; anything else → the relay,
             // unmarked (no POST). Name-addressed sends keep the `res.ok` probe.
             let probeOk = healthResp.ok;
+            if (chat?.fingerprint && !fingerprintBranch && probeOk) {
+              const health = await healthResp.json() as { fingerprint?: string };
+              if (!health.fingerprint) probeOk = false;
+              else if (health.fingerprint.toLowerCase() !== chat.fingerprint) return void recipientChanged();
+            }
             if (fingerprintBranch) {
               let healthBody: unknown = null;
               try { healthBody = await healthResp.json(); } catch { /* @silent-fallback-ok — no body ⇒ fingerprint absent ⇒ relay */ }
@@ -51985,12 +52049,13 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         const forwardThreadId = ft?.postIssued
           ? effectiveThreadId
           : (typeof threadId === 'string' && threadId ? threadId : routeDecidedWireThreadId);
+        const recipientFp = chat?.fingerprint ?? nicknameResolvedFp;
         let outcome: ForwardOutcome;
         try {
           outcome = await fwdCtx.forward({
             type: 'a2a-relay-forward',
             targetAgent,
-            ...(nicknameResolvedFp ? { resolvedFp: nicknameResolvedFp } : {}),
+            ...(recipientFp ? { resolvedFp: recipientFp } : {}),
             body: message,
             messageId: msgId,
             ...(forwardThreadId ? { threadId: forwardThreadId } : {}),
@@ -52096,6 +52161,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         });
         return;
       }
+
+      if (chat?.fingerprint && resolvedId.toLowerCase() !== chat.fingerprint) return void recipientChanged();
 
       // §3.5 outbound credential-share chokepoint (relay-delivery path). Refuse a
       // credential unless the resolved peer is mutual-verified AND the encrypted+signed

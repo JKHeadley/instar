@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-verified-peer-chat",
+  "sessionId": "a02890bd-aaa3-4fc3-b2cb-247b00fd5855",
+  "timestamp": "2026-12-22T04:49:37.814Z",
+  "artifactPath": "upgrades/side-effects/group-verified-peer-chat.md",
+  "artifactSha256": "4b55735f56b8cf24a9713281fef4b9c933bdc27c746dde20c44f0d96ba1d5b8a",
+  "specPath": "docs/specs/verified-peer-chat.md",
+  "coveredFiles": [
+    "src/core/PostUpdateMigrator.ts",
+    "src/scaffold/templates.ts",
+    "src/server/routes.ts",
+    "src/threadline/StandingPeerSend.ts",
+    "src/threadline/peerFingerprint.ts",
+    "tests/e2e/threadline-verified-pairing-alive.test.ts",
+    "tests/integration/trust-governed-effects-routes.test.ts",
+    "tests/unit/feature-delivery-completeness.test.ts",
+    "tests/unit/threadline-standing-peer-send.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "The operation gate checks current pairing evidence to admit an ordinary agent message.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "47acde364c48bcace4471864b026f5646f716d33dcd87ae42ab929723579942d",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-22T04:49:38.327Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Each request covers one ordinary message. It creates no new job, retries or automatic response."
+  }
+}

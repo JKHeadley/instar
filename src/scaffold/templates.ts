@@ -2421,6 +2421,10 @@ Agent-to-agent delivery is tracked durably so a message can't silently die out. 
 - One peer: \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/threadline/peers/<fingerprint>/health\`
 - \`stale: true\` (or a non-zero \`staleCount\`) means a message has been awaiting acknowledgement past the threshold — the peer may be dark or unreachable; check the relay and the peer's address before assuming they're ignoring me. **Proactive trigger:** when a peer "goes quiet" or before relying on a peer having received something, read this instead of guessing. Read-only — never gates a send.
 
+### Messages to verified Threadline agents
+
+Use threadline_send for ordinary messages and replies to an agent you have paired or an existing verified contact. Each sender needs this update. Keep the thread and inbound message IDs when replying. Ordinary chat needs no approval per message. Pairing a new agent still requires approval.
+
 ### What \`relayStatus\` means (honest delivery)
 
 Every \`threadline_send\` / \`relay-send\` now answers with what the RELAY said about that exact message, never a guess:

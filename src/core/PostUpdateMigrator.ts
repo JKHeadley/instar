@@ -14315,6 +14315,14 @@ Agent-to-agent delivery is tracked durably so a message can't silently die out. 
       result.upgraded.push('CLAUDE.md: added A2A delivery-health section');
     }
 
+    if (!content.includes('### Messages to verified Threadline agents')) {
+      content += '\n\n' + `### Messages to verified Threadline agents
+
+Use threadline_send for ordinary messages and replies to an agent you have paired or an existing verified contact. Each sender needs this update. Keep the thread and inbound message IDs when replying. Ordinary chat needs no approval per message. Pairing a new agent still requires approval.
+
+`;
+    }
+
     // Honest delivery (docs/specs/a2a-honest-delivery-outcomes.md §7): what each
     // relayStatus means. OWN sniff key — the A2A delivery-health sniff above
     // never re-fires on agents that already carry that section.
@@ -18805,6 +18813,7 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       // framework-agnostic — a Codex agent sees them as `threadline_local`.
       '### Threadline MCP over local HTTP',
       '### A2A new thread with a peer',
+      '### Messages to verified Threadline agents',
       // A2A local-route trust: a server-side check on the same-machine inbound
       // route, framework-agnostic — a Codex/Gemini agent must know the 403 and
       // the watch-only counters.
@@ -27401,6 +27410,19 @@ process.stdin.on('end', async () => {
         process.exit(2);
       }
 
+      // Keep the selected peer across the hook and either MCP transport.
+      const pin = decision.recipientFingerprint;
+      const address = toolInput.agentId;
+      const pinnedInput = toolName === 'mcp__threadline__threadline_send'
+        && typeof pin === 'string' && /^[a-f0-9]{32}$/.test(pin)
+        && typeof address === 'string' && !/^[a-f0-9]{32}$/i.test(address)
+        ? { ...toolInput, agentId: address.replace(/:[a-f0-9]{4,32}$/i, '') + ':' + pin } : null;
+      const finishPinned = (additionalContext) => {
+        process.stdout.write(JSON.stringify({ hookSpecificOutput: {
+          hookEventName: 'PreToolUse', permissionDecision: 'allow', updatedInput: pinnedInput, additionalContext,
+        } }));
+      };
+
       // Identity grounding for external write/send/publish operations.
       // Dawn pattern (grounding-enforcement): agents must be grounded in
       // identity before any public-facing action. The gate approved the
@@ -27426,7 +27448,8 @@ process.stdin.on('end', async () => {
             '=== END GROUNDING ===',
           ].filter(Boolean).join('\\n');
 
-          process.stdout.write(JSON.stringify({
+          if (pinnedInput) finishPinned(groundingCtx);
+          else process.stdout.write(JSON.stringify({
             decision: 'approve',
             additionalContext: groundingCtx,
           }));
@@ -27434,6 +27457,7 @@ process.stdin.on('end', async () => {
         }
       }
 
+      if (pinnedInput) finishPinned();
       process.exit(0);
     } catch {
       clearTimeout(timeout);

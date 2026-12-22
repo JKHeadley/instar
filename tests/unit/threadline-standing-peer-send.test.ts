@@ -6,7 +6,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   standingPeerEligibility, identityKeyDigest, normalizeStandingRequest, standingSendActionId, isStandingRequest,
-  classifyStandingSender, StandingSendAdmissions, standingGateBranch, standingRelaySendBranch,
+  classifyStandingSender, StandingSendAdmissions, standingGateBranch, standingRelaySendBranch, ordinaryPairedSend,
   STANDING_ADMISSION_TTL_MS, STANDING_ADMISSION_MAX, type StandingDispatchDeps,
 } from '../../src/threadline/StandingPeerSend.js';
 import type { AgentTrustProfile } from '../../src/threadline/AgentTrustManager.js';
@@ -58,6 +58,76 @@ describe('eligibility', () => {
     ['a key that does not match the address', FP2, profile(), 'key-does-not-match-address'],
   ])('refuses %s', (_l, address, p, reason) => {
     expect(standingPeerEligibility(address as string, p as AgentTrustProfile | undefined)).toEqual({ ok: false, reason });
+  });
+});
+
+describe('ordinary chat with a verified agent', () => {
+  const send = 'mcp__threadline__threadline_send';
+  const message = { agentId: FP, message: 'Can you review this change?' };
+  const deps = {
+    profileOf: (fp: string) => fp === FP ? profile() : null,
+    threadPeer: (id: string) => id === 'other' ? FP2 : id === 'known' ? FP : null,
+    resolveName: (name: string) => name === 'peer' ? FP : null,
+  };
+
+  it.each([send, 'threadline_send'])('allows a message and a reply through %s', (tool) => {
+    expect(ordinaryPairedSend(tool, message, deps)).toBe('ordinary');
+    expect(ordinaryPairedSend(tool, { ...message, threadId: 'known', inReplyTo: 'm1' }, deps)).toBe('ordinary');
+  });
+
+  it('allows prior verified relay conversation only for ordinary messages', () => {
+    const contact = {
+      agent: FP, fingerprint: FP, level: 'verified', source: 'setup-default', relayFirstContact: true,
+      history: { messagesReceived: 1 }, allowedOperations: ['ping', 'health', 'message', 'query'], blockedOperations: [],
+    } as unknown as AgentTrustProfile;
+    const decide = (change: Partial<AgentTrustProfile>) => ordinaryPairedSend(send, message, {
+      ...deps, profileOf: () => ({ ...contact, ...change }),
+    });
+    expect(decide({})).toBe('ordinary');
+    expect(decide({ relayFirstContact: undefined })).toBe('ordinary');
+    const local = { ...contact, relayFirstContact: undefined, history: { ...contact.history, messagesReceived: 0 } };
+    expect(ordinaryPairedSend(send, message, { ...deps, profileOf: () => local, knownLocal: fp => fp === FP })).toBe('ordinary');
+    expect(ordinaryPairedSend(send, message, { ...deps, profileOf: () => null, knownLocal: () => true })).toBe('governed');
+    for (const source of ['user-granted', 'agent-proposal'] as const) {
+      expect(decide({ ...local, source, level: 'trusted' })).toBe('governed');
+      expect(decide({ source, level: 'trusted' })).toBe('ordinary');
+      expect(decide({ source, blockedOperations: ['message'] })).toBe('governed');
+    }
+    expect(standingPeerEligibility(FP, contact).ok).toBe(false);
+    expect(decide({ history: { ...contact.history, messagesReceived: 0 } })).toBe('governed');
+    expect(decide({ level: 'untrusted' })).toBe('governed');
+    expect(decide({ pairingState: 'verification-failed' })).toBe('governed');
+    expect(decide({ pairingState: 'pending-verification' })).toBe('governed');
+    expect(decide({ allowedOperations: ['ping'] })).toBe('governed');
+    expect(decide({ blockedOperations: ['message'] })).toBe('governed');
+  });
+
+  it('checks the resolved name against the invite pairing even without a recorded thread peer', () => {
+    expect(ordinaryPairedSend(send, { ...message, agentId: 'peer', threadId: 'fresh' }, {
+      ...deps, profileOf: fp => fp === FP ? profile({ pairingMethod: 'invite' }) : null,
+    })).toBe('ordinary');
+  });
+
+  it.each([FP, 'peer'])('detects a reply addressed to %s on a different peer’s thread', (agentId) => {
+    expect(ordinaryPairedSend(send, { ...message, agentId, threadId: 'other', inReplyTo: 'm2' }, deps)).toBe('mismatch');
+  });
+
+  it.each([
+    { dispatch: 'standing', threadId: 'known' }, { unknownOption: true }, { credentialShare: true },
+    { agentId: 'unresolved' }, { agentId: FP.slice(0, 31) }, { agentId: FP2 },
+  ])('leaves %o to the existing policy', (fields) => {
+    expect(ordinaryPairedSend(send, { ...message, ...fields }, deps)).toBe('governed');
+  });
+
+  it.each([
+    profile({ pairingState: undefined }), profile({ pairingMethod: 'invite', invitePausedReason: 'duplicate' }),
+    profile({ blockedOperations: ['message'] }), profile({}, PUB2),
+  ])('requires an active pairing with a matching key', (peer) => {
+    expect(ordinaryPairedSend(send, message, { ...deps, profileOf: () => peer })).toBe('governed');
+  });
+
+  it('does not treat a different tool as a send', () => {
+    expect(ordinaryPairedSend('threadline_pair', message, deps)).toBe('governed');
   });
 });
 

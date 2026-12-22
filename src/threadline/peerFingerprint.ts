@@ -42,6 +42,23 @@ export function resolvePeerFingerprint(
   return fp ? fp.toLowerCase() : null;
 }
 
+// Directory presence can corroborate an existing verified profile for local
+// chat. It cannot create trust. Keep missing fingerprints visible for ambiguity.
+export function readLocalPeerAddresses(stateDir: string): Array<{ name: string; fingerprint?: string }> | null {
+  try {
+    const file = path.join(stateDir, 'threadline', 'known-agents.json');
+    if (fs.statSync(file).size > MAX_KNOWN_AGENTS_BYTES) return null;
+    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (!Array.isArray(data?.agents)) return null;
+    const agents: KnownAgentLike[] = data.agents;
+    return agents.flatMap(a => typeof a?.name === 'string'
+      ? [{ name: a.name, fingerprint: resolvePeerFingerprint(a) ?? undefined }] : []);
+  } catch {
+    // @silent-fallback-ok: unavailable directory leaves names governed.
+    return null;
+  }
+}
+
 /**
  * Resolve a peer NAME → canonical fingerprint via
  * `{stateDir}/threadline/known-agents.json`.

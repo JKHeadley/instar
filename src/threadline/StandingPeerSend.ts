@@ -286,6 +286,41 @@ function decideStanding(
 /** The MCP tool names a standing send arrives under at the operation gate (both transports). */
 export const STANDING_SEND_TOOL_NAMES: ReadonlySet<string> = new Set(['mcp__threadline__threadline_send', 'threadline_send']);
 
+// The ordinary MCP send schema carries no owner decision, credential payload or other action.
+const CHAT_FIELDS = new Set(['agentId', 'message', 'threadId', 'inReplyTo', 'originTopicId',
+  'purpose', 'newThread', 'waitForReply', 'timeoutSeconds', 'groundingAck']);
+
+export function ordinaryPairedSend(toolName: string, input: Record<string, unknown>, deps: {
+  profileOf(fp: string): AgentTrustProfile | null | undefined;
+  threadPeer(id: string): string | null;
+  resolveName(name: string): string | null;
+  knownLocal?(fp: string): boolean;
+}): 'ordinary' | 'governed' | 'mismatch' {
+  if (!STANDING_SEND_TOOL_NAMES.has(toolName) || !input || Object.keys(input).some(k => !CHAT_FIELDS.has(k))
+    || typeof input.agentId !== 'string' || !input.agentId.trim()
+    || typeof input.message !== 'string' || !input.message.trim()
+    || (input.threadId !== undefined && typeof input.threadId !== 'string')
+    || (input.inReplyTo !== undefined && (typeof input.inReplyTo !== 'string' || !input.threadId))) return 'governed';
+  const address = input.agentId;
+  const fp = /^[a-f0-9]{16,64}$/i.test(address) ? address.toLowerCase() : deps.resolveName(address);
+  if (!fp || !STANDING_FP_RE.test(fp)) return 'governed';
+  const profile = deps.profileOf(fp);
+  if (!profile || profile.blockedOperations?.includes('message')
+    || (profile.allowedOperations?.length && !profile.allowedOperations.includes('message'))) return 'governed';
+  // Relay contact is evidence for ordinary chat only. Creating a default profile
+  // is insufficient. Pending, failed, inherited and paused pairings never qualify here.
+  const owner = input.threadId ? deps.threadPeer(input.threadId) : null;
+  const contact = profile.fingerprint === fp && profile.source !== 'mutual-verified'
+    && profile.allowedOperations?.includes('message')
+    && ['verified', 'trusted', 'autonomous'].includes(profile.level)
+    && profile.pairingState === undefined && profile.pairingMethod === undefined
+    && !profile.pairingId && !profile.inheritedFromMachine && profile.invitePausedReason === undefined
+    && (profile.history?.messagesReceived > 0
+      || owner?.toLowerCase() === fp || deps.knownLocal?.(fp));
+  if (!contact && !standingPeerEligibility(fp, profile).ok) return 'governed';
+  return owner && owner.toLowerCase() !== fp ? 'mismatch' : 'ordinary';
+}
+
 /** What a server supplies to build the standing-send dependencies (production wiring comes with the grant). */
 export interface StandingPeerSendSources {
   admissions?: StandingSendAdmissions;

@@ -1,0 +1,156 @@
+{
+  "ts": "2026-12-22T04:50:41.123Z",
+  "slug": "group-verified-peer-chat",
+  "headCommit": "34ed650e784ad1d8ec54d71ec76340dc8dd84bde",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 157,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/PostUpdateMigrator.ts",
+      "src/scaffold/templates.ts",
+      "src/server/routes.ts",
+      "src/threadline/StandingPeerSend.ts",
+      "src/threadline/peerFingerprint.ts"
+    ],
+    "addedLines": 152,
+    "deletedLines": 5
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "47acde364c48bcace4471864b026f5646f716d33dcd87ae42ab929723579942d",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Each request covers one ordinary message. It creates no new job, retries or automatic response."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The operation gate checks current pairing evidence to admit an ordinary agent message.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-22T04-49-37-814Z-group-verified-peer-chat-4d023b8f.json",
+      "hash": "3c7f70d0c08cf44b56b541c0bc03ac276f275ff3",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-verified-peer-chat.md",
+      "hash": "d91f8c586cfaefe3f45dc7a7590a7ff1eb93fb9c",
+      "stagedHash": "d91f8c586cfaefe3f45dc7a7590a7ff1eb93fb9c"
+    },
+    "spec": {
+      "path": "docs/specs/verified-peer-chat.md",
+      "hash": "c9025df07c142da53e894567a039a65bcfd7653c",
+      "stagedHash": "c9025df07c142da53e894567a039a65bcfd7653c",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/verified-peer-chat-convergence.md",
+        "stagedHash": "deb99459494a0dcef7f33fa08c56f6c7390c82da"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 128
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 399
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 113
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 100
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 105
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 99
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 106
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 156
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 102
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 79
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 74
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1433
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 25,
+        "deleted": 1,
+        "baseBlob": "55396d79dabf8e1625826fc15893af20d02db57c",
+        "stagedBlob": "59b71c7580a78b5f3b0e298f6c6ba7477b2b33b9"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "d5ce901110c304557538b3cd75972792fd4eacf7",
+        "stagedBlob": "54fa1cd4ff6c39901a79f8f03cf703a4f9c17c76"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 71,
+        "deleted": 4,
+        "baseBlob": "53e9e3f4df556d2cd22bd3a21bec15c073e6c627",
+        "stagedBlob": "f34f0d571004d81f1ef047c5137e5e668d862017"
+      },
+      {
+        "path": "src/threadline/StandingPeerSend.ts",
+        "added": 35,
+        "deleted": 0,
+        "baseBlob": "21d8ed770b2567b2a053c0e56991ad3c8b0d6933",
+        "stagedBlob": "d6de9d76edb76632b7b6531e3dddaa1d1c43692e"
+      },
+      {
+        "path": "src/threadline/peerFingerprint.ts",
+        "added": 17,
+        "deleted": 0,
+        "baseBlob": "09ff2ee8bceefb33202913186ec58fe46fc3ebe9",
+        "stagedBlob": "ec663afca351e55febee6100e32d5c2f3504cc80"
+      }
+    ]
+  }
+}
