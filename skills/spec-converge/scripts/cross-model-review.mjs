@@ -372,7 +372,7 @@ function resolveReviewerConfigPath(explicitPath) {
   return { path: null };
 }
 
-function loadReviewerConfig(explicitPath) {
+export function loadReviewerConfig(explicitPath) {
   const resolved = resolveReviewerConfigPath(explicitPath);
   try {
     if (!resolved.path || !fs.existsSync(resolved.path)) {
@@ -386,6 +386,12 @@ function loadReviewerConfig(explicitPath) {
     // Routine Sol placement is opt-in; disabled reviews retain their independent path.
     if (cfg.subscriptionPool?.routineCodexPlacement) out.subscriptionPool = { routineCodexPlacement: cfg.subscriptionPool.routineCodexPlacement };
     if (cfg.specConverge && typeof cfg.specConverge === 'object') out.specConverge = cfg.specConverge;
+    // The operator's host spawn-cap slot wait: only the server applies it at boot, so a
+    // standalone review run must carry it or the review budget would replace it (CMT-5202).
+    const acquireMs = cfg.intelligence?.spawnCap?.acquireMs;
+    if (typeof acquireMs === 'number' && Number.isFinite(acquireMs) && acquireMs >= 0) {
+      out.intelligence = { spawnCap: { acquireMs } };
+    }
     // grok-build reviewer dark-ship gate (grok-build spec §8 round-7): the
     // enabledFrameworks opt-in must reach detection through THIS loader —
     // without it the gate is a dead switch that refuses forever.

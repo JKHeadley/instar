@@ -39,6 +39,7 @@ import {
   HostSpawnSemaphore,
   getHostSpawnSemaphore,
   configuredSpawnAcquireMs,
+  isSpawnAcquireExplicit,
   configuredSpawnWaitersMax,
   type SpawnLane,
 } from './hostSpawnSemaphore.js';
@@ -88,6 +89,13 @@ export interface SpawnCapProviderDeps {
   semaphore?: HostSpawnSemaphore;
   /** Poll-retry budget in ms. Default resolved from env/config/5000. */
   acquireMs?: number;
+  /**
+   * The caller's own wait budget, used instead of the 5000 ms default when the
+   * operator set no acquire window (env or config). A cross-model review passes
+   * its review time limit, so a busy machine queues it rather than refusing it
+   * after five seconds. Ignored when `acquireMs` is given.
+   */
+  fallbackAcquireMs?: number;
   /** Concurrent-poller ceiling. Default resolved from env/config/64. */
   waitersMax?: number;
   /** Poll interval in ms (default 100). */
@@ -136,7 +144,11 @@ export class SpawnCapIntelligenceProvider implements IntelligenceProvider {
     deps: SpawnCapProviderDeps = {},
   ) {
     this.semaphore = deps.semaphore ?? getHostSpawnSemaphore();
-    this.acquireMs = deps.acquireMs ?? configuredSpawnAcquireMs();
+    this.acquireMs = deps.acquireMs
+      ?? (typeof deps.fallbackAcquireMs === 'number' && Number.isFinite(deps.fallbackAcquireMs)
+        && deps.fallbackAcquireMs >= 0 && !isSpawnAcquireExplicit()
+        ? Math.floor(deps.fallbackAcquireMs)
+        : configuredSpawnAcquireMs());
     this.waitersMax = deps.waitersMax ?? configuredSpawnWaitersMax();
     this.pollIntervalMs = deps.pollIntervalMs ?? 100;
     this.now = deps.now ?? (() => Date.now());

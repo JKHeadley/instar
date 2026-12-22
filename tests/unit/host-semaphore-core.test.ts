@@ -90,6 +90,8 @@ describe('hostSemaphoreCore — extraction', () => {
       'defaultHoldersPath',
       'getHostSpawnSemaphore',
       'isPathHostLocalDefault',
+      // Public because SpawnCapIntelligenceProvider asks whether the operator set the slot wait (CMT-5202).
+      'isSpawnAcquireExplicit',
       'resolveSpawnAcquireMs',
       'resolveSpawnCap',
       'resolveSpawnWaitersMax',

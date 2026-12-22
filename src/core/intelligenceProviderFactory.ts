@@ -71,6 +71,11 @@ export interface BuildIntelligenceProviderOptions {
    */
   breaker?: LlmCircuitBreaker;
   /**
+   * The wait for a host spawn-cap slot when the operator set none (see
+   * SpawnCapProviderDeps.fallbackAcquireMs). Omitted ⇒ the ordinary 5000 ms default.
+   */
+  spawnCapFallbackAcquireMs?: number;
+  /**
    * Optional quota-state path for providers whose live capacity signal is only
    * available after invoking the CLI. Currently used by gemini-cli to persist
    * CLI-reported usage-limit windows into the existing quota gate.
@@ -148,8 +153,12 @@ export interface BuildIntelligenceProviderOptions {
 function wrapForFunnel(
   provider: IntelligenceProvider | null,
   breaker: LlmCircuitBreaker | undefined,
+  fallbackAcquireMs?: number,
 ): IntelligenceProvider | null {
-  return wrapIntelligenceWithCircuitBreaker(wrapIntelligenceWithSpawnCap(provider), breaker);
+  return wrapIntelligenceWithCircuitBreaker(
+    wrapIntelligenceWithSpawnCap(provider, fallbackAcquireMs !== undefined ? { fallbackAcquireMs } : undefined),
+    breaker,
+  );
 }
 
 export function buildIntelligenceProvider(
@@ -191,9 +200,9 @@ export function buildIntelligenceProvider(
           ...(sp.onRoute ? { onRoute: sp.onRoute } : {}),
           ...(sp.onDegrade ? { onDegrade: sp.onDegrade } : {}),
         });
-        return wrapForFunnel(routed, options.breaker);
+        return wrapForFunnel(routed, options.breaker, options.spawnCapFallbackAcquireMs);
       }
-      return wrapForFunnel(headless, options.breaker);
+      return wrapForFunnel(headless, options.breaker, options.spawnCapFallbackAcquireMs);
     }
     case 'codex-cli': {
       const path = options.binaryPath ?? detectCodexPath();
@@ -207,6 +216,7 @@ export function buildIntelligenceProvider(
           ...(options.onCallObserved ? { onCallObserved: options.onCallObserved } : {}),
         }),
         options.breaker,
+        options.spawnCapFallbackAcquireMs,
       );
     }
     case 'gemini-cli': {
@@ -219,6 +229,7 @@ export function buildIntelligenceProvider(
           ...(options.quotaStateFile ? { capacityPolicy: { quotaStateFile: options.quotaStateFile } } : {}),
         }),
         options.breaker,
+        options.spawnCapFallbackAcquireMs,
       );
     }
     case 'pi-cli': {
@@ -249,6 +260,7 @@ export function buildIntelligenceProvider(
             ...(options.workingDirectory ? { workingDirectory: options.workingDirectory } : {}),
           }),
           options.breaker,
+          options.spawnCapFallbackAcquireMs,
         );
       } catch (err) {
         // @silent-fallback-ok — NOT a silent fallback: a PiAnthropicRouteError

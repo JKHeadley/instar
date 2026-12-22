@@ -1,0 +1,115 @@
+{
+  "ts": "2026-12-21T19:20:53.862Z",
+  "slug": "group-review-capacity-not-timeout",
+  "headCommit": "0bc0a600ee1c849e21c7a40d83848c7fe144f5c4",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 82,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "skills/spec-converge/scripts/cross-model-review.mjs",
+      "src/core/SpawnCapIntelligenceProvider.ts",
+      "src/core/crossModelReviewer.ts",
+      "src/core/hostSpawnSemaphore.ts",
+      "src/core/intelligenceProviderFactory.ts"
+    ],
+    "addedLines": 74,
+    "deletedLines": 8
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c00395696a9a003c012aed1edd1507c6123c53b3503cd52abf41faab5e41da13",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new repeat: the existing bounded slot poll loop gets a longer deadline, bounded by the review's own time limit"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "About sixty lines across four source files and the review script: a review waits for a model slot up to its own budget or the operator setting, and a refused slot is classed capacity-unavailable; no gate changes; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-21T19-20-26-649Z-group-review-capacity-not-timeout-c431c7b9.json",
+      "hash": "4c968a899c53cb8d6d2e4101f9cfb10e704e4588",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-review-capacity-not-timeout.md",
+      "hash": "191db7d3108ea70978ddac7c231bd6710ac52092",
+      "stagedHash": "191db7d3108ea70978ddac7c231bd6710ac52092"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 125
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 18
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 128
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "skills/spec-converge/scripts/cross-model-review.mjs",
+        "added": 7,
+        "deleted": 1,
+        "baseBlob": "8f4a6d5c101e252c0af58afa3a53186c1931064d",
+        "stagedBlob": "e562b522cc30c6867734446ef94e15fc3d58f4c1"
+      },
+      {
+        "path": "src/core/SpawnCapIntelligenceProvider.ts",
+        "added": 13,
+        "deleted": 1,
+        "baseBlob": "34721d843d2e99851e3feedfa725b1104564d329",
+        "stagedBlob": "2dbb77a2b0d220b1dc09fa41f219efb3a2c9c6f3"
+      },
+      {
+        "path": "src/core/crossModelReviewer.ts",
+        "added": 25,
+        "deleted": 3,
+        "baseBlob": "d8f8524f178bdda8f7a5ef91a06ed654acabd88d",
+        "stagedBlob": "59112227c967473e8778556980582bb7f9f50650"
+      },
+      {
+        "path": "src/core/hostSpawnSemaphore.ts",
+        "added": 14,
+        "deleted": 0,
+        "baseBlob": "0186310670e198c3e0a0c864077e560e5462abbe",
+        "stagedBlob": "c2d428314ba64f3f01aa05f21b743a189b4adea7"
+      },
+      {
+        "path": "src/core/intelligenceProviderFactory.ts",
+        "added": 15,
+        "deleted": 3,
+        "baseBlob": "d7dce69d3a62020b6f1d614ec155bc4327c867b3",
+        "stagedBlob": "b3904c47ec924b01aef0f9a6515751325d8cea42"
+      }
+    ]
+  }
+}
