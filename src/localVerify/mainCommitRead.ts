@@ -1,5 +1,6 @@
 /** One observation owns the initial main metadata read. No proof or policy lives here. */
 export interface MainCommitObservation {
+  lateChild?: true;
   current(): boolean;
   report(category: ReadCategory, attempt: number, elapsedMs: number): void;
 }
@@ -23,20 +24,28 @@ export async function readMainCommit(
 ): Promise<string | null> {
   const start = now();
   const elapsed = () => Math.ceil(now() - start);
-  for (const attempt of [1, 2]) {
+  // Only a late child gets four 30-second slots. Space fast failures without extending the deadline.
+  const late = observation.lateChild;
+  const budget = late ? 120_000 : READ_MS;
+  for (let attempt = 1; attempt <= (late ? 4 : 2); attempt++) {
+    if (late && attempt > 1) {
+      if (!observation.current()) return null;
+      const delay = (attempt - 1) * READ_MS - elapsed();
+      if (delay > 0) await new Promise<void>(resolve => setTimeout(resolve, delay));
+    }
     if (!observation.current()) return null;
     const report = (category: ReadCategory) => observation.report(category, attempt, elapsed());
     const began = elapsed();
-    const remaining = READ_MS - began;
+    const remaining = budget - began;
     if (remaining <= 0) { report('budget'); return null; }
-    const timeout = attempt === 1 ? remaining : Math.min(remaining, RETRY_MS);
+    const timeout = Math.min(remaining, late || attempt === 1 ? READ_MS : RETRY_MS);
     let out: string | null;
     try {
       out = await read(timeout);
     } catch (error) { /* @silent-fallback-ok — The audit records the category without exposing command output. */
       const category = classify(error);
       report(category);
-      if (attempt === 1 && (category === 'gateway' || category === 'transport')) continue;
+      if (category === 'gateway' || category === 'transport' || (late && category === 'timeout')) continue;
       return null;
     }
     if (!observation.current()) return null;
@@ -50,7 +59,7 @@ export async function readMainCommit(
         report('malformed'); return null;
       }
     } catch { /* @silent-fallback-ok — The audit records malformed input and ordinary verification remains required. */ report('malformed'); return null; }
-    if (attempt === 2) report('recovered');
+    if (attempt > 1) report('recovered');
     return out;
   }
   return null;
