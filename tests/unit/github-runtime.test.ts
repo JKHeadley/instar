@@ -63,6 +63,51 @@ describe('resolveGhExecutable', () => {
     expect(checked[0]).toBe('/opt/homebrew/bin/gh');
   });
 
+  describe('the program placed for one agent', () => {
+    const put = (file: string) => {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, '#!/bin/sh\n', { mode: 0o755 });
+      return file;
+    };
+    const resolveRuntime = () => createAuthenticatedGitHubCliRuntimeResolver({
+      stateDir: path.join(stateDir, 'project', 'my-agent', '.instar'),
+      env: { PATH: path.join(stateDir, 'usual') },
+      resolveToken: () => 'agent-token',
+    })();
+
+    beforeEach(() => {
+      vi.stubEnv('HOME', path.join(stateDir, 'home'));
+      put(path.join(stateDir, 'usual', 'gh'));
+    });
+    afterEach(() => vi.unstubAllEnvs());
+
+    it('uses the program placed for this agent first, also for scripts it starts', () => {
+      const own = put(path.join(stateDir, 'home', '.instar', 'gh-program', 'my-agent', 'gh'));
+      const runtime = resolveRuntime();
+      expect(runtime.executable).toBe(own);
+      expect(runtime.env.PATH?.split(path.delimiter)[0]).toBe(path.dirname(own));
+    });
+
+    it('keeps the usual order when no program is placed', () => {
+      const checked: string[] = [];
+      expect(resolveGhExecutable({
+        stateDir: path.join(stateDir, 'project', 'my-agent', '.instar'),
+        env: {},
+        isExecutable: (candidate) => {
+          checked.push(candidate);
+          return candidate === '/opt/homebrew/bin/gh';
+        },
+      })).toBe('/opt/homebrew/bin/gh');
+      expect(checked[0]).toBe(path.join(stateDir, 'home', '.instar', 'gh-program', 'my-agent', 'gh'));
+    });
+
+    it('never uses a program inside the project or one placed for another agent', () => {
+      const inProject = put(path.join(stateDir, 'project', 'my-agent', '.instar', 'gh-program', 'gh'));
+      const other = put(path.join(stateDir, 'home', '.instar', 'gh-program', 'other-agent', 'gh'));
+      expect([inProject, other]).not.toContain(resolveRuntime().executable);
+    });
+  });
+
   it('falls back to an executable found on the supplied PATH', () => {
     expect(resolveGhExecutable({
       env: { PATH: '/custom/bin:/usr/bin' },

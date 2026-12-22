@@ -15,6 +15,7 @@
  */
 import { execFile, execFileSync } from 'node:child_process';
 import { constants as fsConstants, accessSync, statSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { resolveGhTokenFromVault, type ResolveGhTokenOptions } from './ghToken.js';
 
@@ -69,13 +70,17 @@ export function createGitHubTokenResolver(options: ResolveGitHubTokenOptions & {
 }
 
 export interface ResolveGhExecutableOptions {
+  /** The agent's state folder; names the agent whose own program is tried first. */
+  stateDir?: string;
   env?: NodeJS.ProcessEnv;
   isExecutable?: (candidate: string) => boolean;
 }
 
 /**
  * Resolve gh without relying on launchd's truncated PATH. Candidate order is
- * deterministic: Apple Silicon Homebrew, Intel Homebrew, then explicit PATH.
+ * deterministic: `~/.instar/gh-program/<agent>/gh`, Apple Silicon Homebrew, Intel
+ * Homebrew, then explicit PATH. The first lies outside the project, so a project
+ * cannot bring the program that receives the agent's token.
  */
 export function resolveGhExecutable(options: ResolveGhExecutableOptions = {}): string | null {
   const env = options.env ?? process.env;
@@ -87,7 +92,9 @@ export function resolveGhExecutable(options: ResolveGhExecutableOptions = {}): s
       return false;
     }
   });
+  const agent = options.stateDir ? path.basename(path.dirname(path.resolve(options.stateDir))) : '';
   const candidates = [
+    ...(agent ? [path.join(os.homedir(), '.instar', 'gh-program', agent, 'gh')] : []),
     '/opt/homebrew/bin/gh',
     '/usr/local/bin/gh',
     ...(env.PATH ?? '')
@@ -163,7 +170,7 @@ export function createAuthenticatedGitHubCliRuntimeResolver(
       cached = { expiresAt, error };
       throw error;
     }
-    const executable = options.resolveExecutable ? options.resolveExecutable() : resolveGhExecutable({ env });
+    const executable = options.resolveExecutable ? options.resolveExecutable() : resolveGhExecutable({ env, stateDir: options.stateDir });
     if (!executable) {
       const error = new GitHubCliUnavailableError();
       cached = { expiresAt, error };
