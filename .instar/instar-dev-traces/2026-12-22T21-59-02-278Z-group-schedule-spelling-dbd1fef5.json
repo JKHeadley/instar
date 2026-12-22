@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-schedule-spelling",
+  "sessionId": "1da84815-8ee5-45b4-a522-d8fce76b16fc",
+  "timestamp": "2026-12-22T21:59:02.278Z",
+  "artifactPath": "upgrades/side-effects/group-schedule-spelling.md",
+  "artifactSha256": "391bcebbb18c48fd5c2e6363d2e4e1dd3cc8a5353dcc0f3f7df51bb2d0634432",
+  "coveredFiles": [
+    "src/core/trustJourney/TrustJourneyRuntime.ts",
+    "tests/unit/trust-journey-review-c.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One source file. The repository classifier returned size 1 and risk floor 1.",
+  "eli16Path": "docs/specs/schedule-spelling.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-schedule-spelling.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "21b37394d6b62cfd22ef12c2a89f333105e1c7c3c2ae8523444317f4189fc2f5",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-22T21:59:02.442Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One caller request receives one existing decision. No new trigger or retry is introduced."
+  }
+}

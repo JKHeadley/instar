@@ -1136,7 +1136,7 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
         return { decision: { verdict: 'ask', why: 'holder-unreachable' }, effect };
       }
       // Only create has no existing target. The connector cannot prove who owns a task ID.
-      if (toolName === 'mcp__codex_apps__automations_create'
+      if ((toolName === 'mcp__codex_apps__automations_create' || toolName === 'mcp__codex_apps__automations__create')
         && decision.verdict === 'ask' && (decision.why === 'no-grant' || decision.why === 'unknown-scope')) {
         return { decision: { verdict: 'not-gated', why: 'session-schedule' }, effect };
       }

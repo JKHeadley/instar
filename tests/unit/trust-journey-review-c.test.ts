@@ -28,12 +28,12 @@ const mk = (opts: { sink?: ReturnType<typeof slowSink>; machineId?: string; impo
   ...(opts.imported ? { legacyImport: { gateEnabled: true, gateServices: ['svc'], readOnlyServices: [], logServices: () => [], mcpServers: () => opts.mcp ?? [], alreadyImported: () => opts.imported!.v, markImported: () => { opts.imported!.v = true; return true; } } } : {}),
 });
 
-it('keeps task reads and updates governed when creation needs no grant', async () => {
+it.each(['mcp__codex_apps__automations_', 'mcp__codex_apps__automations__'])('keeps %s reads and updates governed when creation needs no grant', async (prefix) => {
   const runtime = mk();
-  const create = await runtime.admit('mcp__codex_apps__automations_create', { title: 'Weekly review' });
+  const create = await runtime.admit(prefix + 'create', { title: 'Weekly review' });
   expect(create.decision).toEqual({ verdict: 'not-gated', why: 'session-schedule' });
   for (const action of ['peek', 'update']) {
-    const result = await runtime.admit('mcp__codex_apps__automations_' + action, { jawbone_id: 'task-1' });
+    const result = await runtime.admit(prefix + action, { jawbone_id: 'task-1' });
     expect(result.decision.verdict).toBe('ask');
   }
 });
