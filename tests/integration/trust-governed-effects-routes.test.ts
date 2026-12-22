@@ -71,6 +71,15 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); ProcessIntegrity.res
 
 const evaluate = (tool_name: string, tool_input: Record<string, unknown>) => request(app).post('/operations/evaluate').set('Authorization', `Bearer ${AUTH}`)
   .send({ service: tool_name.split('__')[1], mutability: 'write', reversibility: 'irreversible', description: 'x', itemCount: 1, tool_name, tool_input });
+it('allows only schedule creation without a new card', async () => {
+  const call = (action: string) => request(app).post('/operations/evaluate').auth(AUTH, { type: 'bearer' })
+    .send({ service: 'codex_apps', mutability: 'modify', reversibility: 'reversible', description: 'schedule',
+      tool_name: 'mcp__codex_apps__automations_' + action, tool_input: { title: 'Read project status' } }).expect(200);
+  expect((await call('create')).body).toMatchObject({ action: 'proceed', trust: { why: 'session-schedule' } });
+  expect(sent).toHaveLength(0);
+  for (const action of ['peek', 'update', 'create_other']) expect((await call(action)).body.trust.verdict).toBe('ask');
+});
+
 const forward = (text: string, replyTo?: number) => request(app).post('/internal/telegram-forward').set('Authorization', `Bearer ${AUTH}`).set(LIFELINE_SECRET_HEADER, ensureLifelineIngressSecret(stateDir))
   .send({ topicId: 1, text, fromUserId: OWNER, fromFirstName: 'O', messageId: 9000 + updateId, updateId: updateId++, sourceChatType: 'private', sourceChatId: OWNER, senderIsBot: false, ...(replyTo !== undefined ? { replyToMessageId: replyTo } : {}), lifelineVersion: VERSION });
 
