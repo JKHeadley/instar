@@ -26,6 +26,7 @@ import { installBuiltinSkills, installBrowserScripts, BROWSER_SCRIPT_NAMES, MACO
 import { NORMAL_CHROME_BROWSER_SKILL_CONTENT, NORMAL_CHROME_BROWSER_SKILL_WINDOWS_APPENDIX, NORMAL_CHROME_BROWSER_WINDOWS_SECTION, NORMAL_CHROME_BROWSER_WINDOWS_BLANK_PAGE_HEADING, NORMAL_CHROME_BROWSER_WINDOWS_BLANK_PAGE_NOTE } from '../../src/data/builtinSkillContent.js';
 import { NORMAL_CHROME_BROWSER_SKILL_MARKER, NORMAL_CHROME_BROWSER_SKILL_V1_SHA256 } from '../../src/core/PostUpdateMigrator.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 
 const TEMPLATE_DIR = path.resolve(process.cwd(), 'src/templates/scripts/browser');
 /** The scripts pin the system python (macOS Command Line Tools; present on Linux CI images). */
@@ -291,7 +292,7 @@ describe('browser helper scripts — behaviour with stubbed system tools', () =>
 
   /** Write an executable stub into the fake bin dir. */
   function stub(name: string, body: string): void {
-    fs.writeFileSync(path.join(bin, name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
+    writeStandInScript(path.join(bin, name), `#!/bin/bash\n${body}\n`);
   }
   function run(script: string, args: string[], env: Record<string, string> = {}, input?: string) {
     return spawnSync('/bin/bash', [path.join(scripts, script), ...args], {

@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-stand-in-start",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-23T22:40:06.958Z",
+  "artifactPath": "upgrades/side-effects/group-stand-in-start.md",
+  "artifactSha256": "fedb231aaa6442ff4d28bb814a63df731d122a701219d0c08426839af9ef047e",
+  "coveredFiles": [
+    "tests/helpers/standInScript.ts",
+    "tests/unit/localVerify/serviceSeams-listOpenPrs.test.ts",
+    "tests/unit/locked-proof-driver.test.ts",
+    "tests/unit/normal-chrome-browser-skill.test.ts",
+    "tests/unit/normal-chrome-mac-input.test.ts",
+    "tests/unit/reply-scripts-vault-fallback.test.ts",
+    "tests/unit/stand-in-script.test.ts",
+    "tests/unit/voice-transcription-local.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One test helper and six test files; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/stand-in-start.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-stand-in-start.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "2bfd1c8f00a91ee596e0e6115724f988737e0031ea4382c96c2385abf8be1abb",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-23T22:40:07.360Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

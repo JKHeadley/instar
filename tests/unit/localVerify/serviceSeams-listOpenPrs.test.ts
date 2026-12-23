@@ -7,6 +7,7 @@ import { ChildProcess } from 'node:child_process';
 import { buildDefaultServiceSeams, completionOutput } from '../../../src/localVerify/serviceSeams.js';
 import { StackDependencies } from '../../../src/localVerify/stackDependency.js';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
+import { writeStandInScript } from '../../helpers/standInScript.js';
 
 describe('completion command lifetime', () => {
   it.each(['exit-first', 'deadline-first'])('requires confirmed exit on %s with no output callback', async order => {
@@ -40,7 +41,7 @@ describe('listOpenPrs default seam', () => {
   afterEach(() => { SafeFsExecutor.safeRmSync(bin, { recursive: true, force: true, operation: 'tests/unit/localVerify/serviceSeams-listOpenPrs.test.ts:cleanup' }); });
 
   const seamsWithGh = (body: string) => {
-    fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    writeStandInScript(path.join(bin, 'gh'), `#!/bin/sh\n${body}\n`);
     return buildDefaultServiceSeams({ repo: 'o/r', resolveGitHubEnv: () => ({ ...process.env, PATH: `${bin}:${process.env.PATH}` }) });
   };
 

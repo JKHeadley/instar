@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 // @ts-expect-error — plain .mjs script, no type declarations
 import { BEFORE_ENTER_LEAD_MS, CASES, RESUME_WINDOW_MS, calibrationProblem, measured, TERMINAL, assertProofTarget, generateProofPassword, judge, launchdServePlist, renderExpected, resetAttempts, runCase, selectCases } from '../../scripts/locked-proof/lib.mjs';
 // @ts-expect-error — plain .mjs script, no type declarations
@@ -941,9 +942,9 @@ function runCreate(args: string[], member = 'user is not a member of the group')
   const created = path.join(d, 'created.jsonl');
   writePrompter(path.join(bin, 'sysadminctl'), created);
   fs.appendFileSync(path.join(bin, 'sysadminctl'), `open(${JSON.stringify(order)}, 'a').write('sysadminctl\\n')\n`);
-  fs.writeFileSync(path.join(bin, 'credential-store'), `#!/bin/sh\necho "store $*" >> ${JSON.stringify(order)}\ncat > ${JSON.stringify(vault)}\n`, { mode: 0o755 });
-  fs.writeFileSync(path.join(bin, 'pwpolicy'), `#!/bin/sh\necho "pwpolicy $*" >> ${JSON.stringify(order)}\n`, { mode: 0o755 });
-  fs.writeFileSync(path.join(bin, 'dsmemberutil'), `#!/bin/sh\necho "member $*" >> ${JSON.stringify(order)}\necho ${JSON.stringify(member)}\n`, { mode: 0o755 });
+  writeStandInScript(path.join(bin, 'credential-store'), `#!/bin/sh\necho "store $*" >> ${JSON.stringify(order)}\ncat > ${JSON.stringify(vault)}\n`);
+  writeStandInScript(path.join(bin, 'pwpolicy'), `#!/bin/sh\necho "pwpolicy $*" >> ${JSON.stringify(order)}\n`);
+  writeStandInScript(path.join(bin, 'dsmemberutil'), `#!/bin/sh\necho "member $*" >> ${JSON.stringify(order)}\necho ${JSON.stringify(member)}\n`);
   fs.writeFileSync(path.join(bin, 'dscl'), `#!/usr/bin/env python3
 import getpass, sys
 if '-read' in sys.argv: sys.exit(1)
@@ -1014,17 +1015,17 @@ function runRemove(args: string[], o: { console?: string; member?: string; realN
   const bin = path.join(d, 'bin');
   fs.mkdirSync(bin);
   const calls = path.join(d, 'calls.log');
-  const log = (name: string, body = '') => fs.writeFileSync(path.join(bin, name), `#!/bin/sh\necho "${name} $*" >> ${JSON.stringify(calls)}\n${body}`, { mode: 0o755 });
+  const log = (name: string, body = '') => writeStandInScript(path.join(bin, name), `#!/bin/sh\necho "${name} $*" >> ${JSON.stringify(calls)}\n${body}`);
   const realName = o.realName ?? 'Instar proof switch';
-  fs.writeFileSync(path.join(bin, 'dscl'), `#!/bin/sh
+  writeStandInScript(path.join(bin, 'dscl'), `#!/bin/sh
 case "$*" in
   *UniqueID*) ${o.exists === false ? 'exit 1' : 'echo "UniqueID: 502"'} ;;
   *RealName*) printf 'RealName:\\n ${realName} \\n' ;;
 esac
-`, { mode: 0o755 });
-  fs.writeFileSync(path.join(bin, 'console-owner'), `#!/bin/sh\n${o.console === undefined ? 'echo instarproof' : o.console ? `echo ${o.console}` : 'exit 1'}\n`, { mode: 0o755 });
-  fs.writeFileSync(path.join(bin, 'dsmemberutil'), `#!/bin/sh\necho ${JSON.stringify(o.member ?? 'user is not a member of the group')}\n`, { mode: 0o755 });
-  fs.writeFileSync(path.join(bin, 'id'), '#!/bin/sh\necho 502\n', { mode: 0o755 });
+`);
+  writeStandInScript(path.join(bin, 'console-owner'), `#!/bin/sh\n${o.console === undefined ? 'echo instarproof' : o.console ? `echo ${o.console}` : 'exit 1'}\n`);
+  writeStandInScript(path.join(bin, 'dsmemberutil'), `#!/bin/sh\necho ${JSON.stringify(o.member ?? 'user is not a member of the group')}\n`);
+  writeStandInScript(path.join(bin, 'id'), '#!/bin/sh\necho 502\n');
   for (const name of ['launchctl', 'pkill', 'sysadminctl']) log(name);
   const r = spawnSync('bash', [path.join(DIR, 'remove-proof-user.sh'), ...args], { encoding: 'utf8', env: { ...process.env, LOCKED_PROOF_FAKE_BIN: bin } });
   const out = { r, calls: fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8').trim().split('\n') : [] };
@@ -1091,8 +1092,8 @@ describe('create-proof-user.sh refuses a Bitwarden helper that leaks to argv', (
       fs.mkdirSync(path.join(d, '.instar', 'scripts'), { recursive: true });
       fs.writeFileSync(path.join(d, '.instar', 'scripts', 'credential-store.mjs'), "id = JSON.parse(bw(['create', 'item', bw(['encode'], JSON.stringify(i)).trim()])).id;\n");
       const log = path.join(d, 'calls.log');
-      for (const name of ['sysadminctl', 'credential-store', 'pwpolicy']) fs.writeFileSync(path.join(bin, name), `#!/bin/sh\necho ${name} >> ${JSON.stringify(log)}\n`, { mode: 0o755 });
-      fs.writeFileSync(path.join(bin, 'dscl'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+      for (const name of ['sysadminctl', 'credential-store', 'pwpolicy']) writeStandInScript(path.join(bin, name), `#!/bin/sh\necho ${name} >> ${JSON.stringify(log)}\n`);
+      writeStandInScript(path.join(bin, 'dscl'), '#!/bin/sh\nexit 1\n');
       const r = spawnSync('bash', [path.join(DIR, 'create-proof-user.sh'), '--agent-home', d, '--execute'], { encoding: 'utf8', env: { ...process.env, LOCKED_PROOF_FAKE_BIN: bin } });
       expect(r.status).not.toBe(0);
       expect(r.stderr).toMatch(/command line; update it to pass it on stdin/);

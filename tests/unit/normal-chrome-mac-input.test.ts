@@ -18,6 +18,7 @@ import { spawnSync } from 'node:child_process';
 import { installBrowserScripts, MACOS_INPUT_SCRIPT_NAMES } from '../../src/commands/init.js';
 import { NORMAL_CHROME_BROWSER_SKILL_CONTENT, NORMAL_CHROME_BROWSER_MAC_INPUT_SECTION } from '../../src/data/builtinSkillContent.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 
 const TEMPLATE = path.resolve(process.cwd(), 'src/templates/scripts/browser/chrome-input.sh');
 const HAS_PY = fs.existsSync('/usr/bin/python3');
@@ -48,7 +49,7 @@ const events = () => (fs.existsSync(record) ? fs.readFileSync(record, 'utf-8').t
 const osaCalls = () => (fs.existsSync(osaLog) ? fs.readFileSync(osaLog, 'utf-8').trim().split('\n').filter(Boolean) : []);
 
 function stub(name: string, body: string): void {
-  fs.writeFileSync(path.join(bin, name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
+  writeStandInScript(path.join(bin, name), `#!/bin/bash\n${body}\n`);
 }
 function fakeOs(over: Record<string, unknown> = {}): void {
   fs.writeFileSync(fakePath, JSON.stringify({ trusted: true, idleSeconds: 600, windows: [CHROME_WINDOW, OTHER_APP_BEHIND], record, ...over }));
