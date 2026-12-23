@@ -1,0 +1,112 @@
+{
+  "ts": "2026-12-23T20:03:51.271Z",
+  "slug": "group-python-waits-left-alone",
+  "headCommit": "003fec9170de27310d30f2486fdbac80862c6ec5",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 16,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/monitoring/SessionWatchdog.ts"
+    ],
+    "addedLines": 15,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "43fe234e2d7c5c653a4f030e234fd0fde103971fecd8d5b4980709659a73aa03",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop or repeated action is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One existing rule for waiting commands also covers Python scripts. A revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-23T20-03-04-190Z-group-python-waits-left-alone-0c7eaf04.json",
+      "hash": "3e7c426e572d1c4d4cefc751dc4f7435a777cd1a",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-python-waits-left-alone.md",
+      "hash": "0a2aa62df4c75b519b7c94002a98954df21089b5",
+      "stagedHash": "0a2aa62df4c75b519b7c94002a98954df21089b5"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 54
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 570
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 122
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 209
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 63
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 253
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 5
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 50
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 73
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 12
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 41
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1432
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/monitoring/SessionWatchdog.ts",
+        "added": 15,
+        "deleted": 1,
+        "baseBlob": "07b753a7dba73c3565e9e3c877827986d7657c4b",
+        "stagedBlob": "19e8917649b0dc50b1a2c998a6e5806ffbf5355e"
+      }
+    ]
+  }
+}

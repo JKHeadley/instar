@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-python-waits-left-alone",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-23T20:03:04.190Z",
+  "artifactPath": "upgrades/side-effects/group-python-waits-left-alone.md",
+  "artifactSha256": "7301d7efd774c3217ee5abd4b7c214e1bdb6b2dc879687020c0bf60204ffb6f1",
+  "coveredFiles": [
+    "src/monitoring/SessionWatchdog.ts",
+    "tests/unit/session-watchdog-poll-loop-wiring.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One existing rule for waiting commands also covers Python scripts. A revert undoes it.",
+  "eli16Path": "upgrades/side-effects/python-waits-left-alone.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-python-waits-left-alone.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "43fe234e2d7c5c653a4f030e234fd0fde103971fecd8d5b4980709659a73aa03",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-23T20:03:04.398Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop or repeated action is added."
+  }
+}
