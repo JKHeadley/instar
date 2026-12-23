@@ -28,6 +28,7 @@ import {
   AGY_RUNNING_INDICATOR_RE,
   AGY_SPINNER_GLYPHS,
   AGY_TOOL_CALL_OR_SPINNER_RE,
+  agyBoxHoldsMessage,
   agyPaneIsPositivelyIdle,
   agyPaneIsReady,
   agyTail,
@@ -57,6 +58,8 @@ const EXPECTED_STATE: Record<string, ReturnType<typeof classifyAgyPane>> = {
   'idle-default-mode.txt': 'ready',
   'resumed.txt': 'ready',
   'typed-not-submitted.txt': 'unknown',
+  'pasted-in-full.txt': 'unknown',
+  'pasted-placeholder.txt': 'unknown',
   'busy-generating.txt': 'busy',
   'busy-thinking-summary.txt': 'busy',
   'busy-running-command.txt': 'busy',
@@ -177,6 +180,29 @@ describe('menus', () => {
     // The empty input box also starts with ASCII ">" — it must not read as a menu.
     expect(agyTailShowsMenu(pane('ready-fresh.txt'))).toBe(false);
     expect(agyTailShowsMenu(pane('typed-not-submitted.txt'))).toBe(false);
+  });
+});
+
+describe('agyBoxHoldsMessage: is our pasted message in the input box?', () => {
+  const FIRST = '[IMPORTANT: Read /example/telegram-inbound/bootstrap-1.txt before you answer.]\n\nmore';
+
+  it('yes when the box shows it in full, as a placeholder, or on one line', () => {
+    expect(agyBoxHoldsMessage(pane('pasted-in-full.txt'), FIRST)).toBe(true);
+    expect(agyBoxHoldsMessage(pane('pasted-placeholder.txt'), FIRST)).toBe(true);
+    expect(agyBoxHoldsMessage(pane('typed-not-submitted.txt'), 'Reply with exactly the word PONG and nothing else.')).toBe(true);
+  });
+
+  it('no for another text, an empty box, or another framework\'s prompt sign', () => {
+    expect(agyBoxHoldsMessage(pane('typed-not-submitted.txt'), FIRST)).toBe(false);
+    expect(agyBoxHoldsMessage(pane('ready-fresh.txt'), FIRST)).toBe(false);
+    expect(agyBoxHoldsMessage(`> ${FIRST}\n❯ Quit`, FIRST)).toBe(false);
+  });
+
+  it('no when a menu is on the screen, also below our own message', () => {
+    for (const f of ['trust-prompt.txt', 'permission-run-command.txt', 'permission-create-file.txt', 'slash-menu.txt']) {
+      expect(agyBoxHoldsMessage(pane(f), FIRST), f).toBe(false);
+      expect(agyBoxHoldsMessage(`> ${FIRST}\n${pane(f)}`, FIRST), `${f} below the message`).toBe(false);
+    }
   });
 });
 

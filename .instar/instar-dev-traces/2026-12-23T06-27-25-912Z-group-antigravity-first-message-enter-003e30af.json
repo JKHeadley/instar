@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-antigravity-first-message-enter",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-23T06:27:25.912Z",
+  "artifactPath": "upgrades/side-effects/group-antigravity-first-message-enter.md",
+  "artifactSha256": "79f691511029cd5e7e5cfda38b72e4c355ec34ee4542774c5b009c22d33a9973",
+  "coveredFiles": [
+    "src/core/SessionManager.ts",
+    "src/providers/adapters/antigravity-cli/control/agyPatterns.ts",
+    "tests/fixtures/antigravity-cli/tui/pasted-in-full.txt",
+    "tests/fixtures/antigravity-cli/tui/pasted-placeholder.txt",
+    "tests/unit/antigravity-tui-patterns.test.ts",
+    "tests/unit/inject-refuses-menu-pane.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One more kind of positive evidence for an existing check before Enter; anything unknown is still held. A revert undoes it.",
+  "eli16Path": "upgrades/side-effects/antigravity-first-message-enter.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-antigravity-first-message-enter.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e17b0f5d66013fc3e15004b920e68e3c655160db5316af4e95bd9aefd540d13d",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-23T06:27:26.217Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop or repeated action is added."
+  }
+}

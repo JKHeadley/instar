@@ -1,0 +1,27 @@
+
+      ▄▀▀▄        Antigravity CLI 1.5.21
+     ▀▀▀▀▀▀       owner@example.com (Google AI Pro)
+    ▀▀▀▀▀▀▀▀      Gemini Neon (High)
+   ▄▀▀    ▀▀▄     /private/tmp/agyprobe/scratch
+  ▄▀▀      ▀▀▄
+
+
+ ┃ Upgrade to Antigravity CLI 1.5.31
+ ┃ Antigravity is now available to Google Workspace accounts. Upgrade to 1.5.31 today (run agy update) to get all of the capabilities!
+ ┃ esc to dismiss
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+> [IMPORTANT: Read /example/telegram-inbound/bootstrap-1.txt before you answer. It holds the history of this conversation and the newest message.]
+
+  Line 1: this is a harmless probe text that is never submitted, only pasted.
+  Line 2: this is a harmless probe text that is never submitted, only pasted.
+  Line 3: this is a harmless probe text that is never submitted, only pasted.
+  Line 4: this is a harmless probe text that is never submitted, only pasted.
+  Line 5: this is a harmless probe text that is never submitted, only pasted.
+  Line 6: this is a harmless probe text that is never submitted, only pasted.
+  Line 7: this is a harmless probe text that is never submitted, only pasted.
+  Line 8: this is a harmless probe text that is never submitted, only pasted.
+  Line 9: this is a harmless probe text that is never submitted, only pasted.
+  Line 10: this is a harmless probe text that is never submitted, only pasted.
+  Line 11: this is a harmless probe text that is never submitted, only pasted.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                                                                                                               auto · Gemini Neon · high

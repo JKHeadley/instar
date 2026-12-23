@@ -1,0 +1,120 @@
+{
+  "ts": "2026-12-23T06:27:55.467Z",
+  "slug": "group-antigravity-first-message-enter",
+  "headCommit": "003fec9170de27310d30f2486fdbac80862c6ec5",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 15,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/SessionManager.ts",
+      "src/providers/adapters/antigravity-cli/control/agyPatterns.ts"
+    ],
+    "addedLines": 15,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e17b0f5d66013fc3e15004b920e68e3c655160db5316af4e95bd9aefd540d13d",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop or repeated action is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One more kind of positive evidence for an existing check before Enter; anything unknown is still held. A revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-23T06-27-25-912Z-group-antigravity-first-message-enter-003e30af.json",
+      "hash": "2a5d63feb18632ddb246a094970f08a15242470e",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-antigravity-first-message-enter.md",
+      "hash": "4cfae33c3807e191b49642e71aa3bbb479355d4c",
+      "stagedHash": "4cfae33c3807e191b49642e71aa3bbb479355d4c"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 309
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 404
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 53
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 134
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 12
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 295
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 5
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 54
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 102
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 12
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 87
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 799
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "78bff9b079c8f4a0f059b8e90d24ccdb7427d361",
+        "stagedBlob": "11a45beef22181db24adc08694e115e9e2f889c6"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/control/agyPatterns.ts",
+        "added": 13,
+        "deleted": 0,
+        "baseBlob": "38787078603906142bf8a8034ace7fc3dd0f3b63",
+        "stagedBlob": "ad069ce765803b3c70a5d73414c9bbcd3e504955"
+      }
+    ]
+  }
+}
