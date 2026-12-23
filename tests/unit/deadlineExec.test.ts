@@ -100,18 +100,20 @@ describe.skipIf(isWin)('runWithDeadline', () => {
 
   it('stops the command on time even while THIS process event loop is blocked', async () => {
     const pidFile = path.join(root, 'blocked-loop.pid');
-    const promise = runWithDeadline('/bin/sh', ['-c', `sleep 60 & echo $! > "${pidFile}"; wait`], { timeoutMs: 500, graceMs: 300, label: 'frozen loop step' });
+    const promise = runWithDeadline('/bin/sh', ['-c', `sleep 60 & echo $! > "${pidFile}"; wait`], { timeoutMs: 3000, graceMs: 300, label: 'frozen loop step' });
     promise.catch(() => { /* asserted below */ });
     // Let the child start and write its pid, then freeze this event loop well past the limit.
-    await waitFor(() => fs.existsSync(pidFile) && fs.readFileSync(pidFile, 'utf-8').trim() !== '', 3000);
+    // At 500 ms a loaded machine stopped the shell before it wrote the pid (Studio main, 19 and 22 Dec 2026).
+    expect(await waitFor(() => fs.existsSync(pidFile) && fs.readFileSync(pidFile, 'utf-8').trim() !== '', 3000),
+      'the shell wrote the grandchild pid before the limit').toBe(true);
     const grandchild = readPid(pidFile);
     expect(alive(grandchild)).toBe(true);
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2500); // no timer in this process can fire during this
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5000); // longer than limit plus grace; no timer in this process can fire during this
     // The watchdog is a separate process: the group is already stopped, BEFORE this loop ran a single tick.
     expect(alive(grandchild), 'killed by the watchdog while the loop was frozen').toBe(false);
     const err = await promise.then(() => null, (e) => e as DeadlineExecError);
     expect(err?.code).toBe('ETIMEDOUT');
-  });
+  }, 30_000);
 
   it('stops a command that writes more output than the buffer allows', async () => {
     const err = await runWithDeadline('/bin/sh', ['-c', 'yes | head -c 200000; sleep 30'], { timeoutMs: 10_000, maxBuffer: 1000, graceMs: 300, label: 'noisy step' })

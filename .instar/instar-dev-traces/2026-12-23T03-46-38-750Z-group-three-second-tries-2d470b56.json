@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-three-second-tries",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-23T03:46:38.750Z",
+  "artifactPath": "upgrades/side-effects/group-three-second-tries.md",
+  "artifactSha256": "e348709cb9bc9e09f0507c19b453d1425f700ba8f0cfb68d71ee83096d666de5",
+  "coveredFiles": [
+    "tests/unit/ClaudeCliIntelligenceProvider-foldCall.test.ts",
+    "tests/unit/deadlineExec.test.ts",
+    "tests/unit/voice-transcription-local.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tests only: one case in each of three test files. A revert undoes it.",
+  "eli16Path": "upgrades/side-effects/three-second-tries.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-three-second-tries.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1931d419b421d83c8454a27b08e13032414b4a6c58dd7d3249db47fa6a705983",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-23T03:46:38.930Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop or repeated action is added."
+  }
+}
