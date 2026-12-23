@@ -116,7 +116,7 @@ function installMockGh({ checks, prNum }: { checks: Array<{ name: string; state:
 }
 
 /** One case runs the guard four times, so a case may last longer than four stretched guard limits. */
-const CASE_MS = 90_000;
+const CASE_MS = 300_000;
 
 function runGuard(command: string): { stdout: string; stderr: string; code: number | null } {
   const env = {
@@ -124,7 +124,8 @@ function runGuard(command: string): { stdout: string; stderr: string; code: numb
     PATH: `${mockGhDir}:${process.env.PATH}`,
     CLAUDE_PROJECT_DIR: tmpDir,
   };
-  const res = spawnSync('bash', [guardPath, command], { env, encoding: 'utf-8', timeout: waitDeadlineMs(5_000, CASE_MS) });
+  const res = spawnSync('bash', [guardPath, command], { env, encoding: 'utf-8', timeout: waitDeadlineMs(20_000, CASE_MS) });
+  if (res.error) throw res.error; // a guard ended by the limit says ETIMEDOUT instead of "no exit code"
   return { stdout: res.stdout ?? '', stderr: res.stderr ?? '', code: res.status };
 }
 

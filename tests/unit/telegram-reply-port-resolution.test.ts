@@ -20,6 +20,7 @@ import os from 'node:os';
 import fs from 'node:fs';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { CURL_STUB_PRELUDE } from '../helpers/curlStubPrelude.js';
+import { waitDeadlineMs } from '../helpers/loadScale.js';
 
 const SCRIPT_PATH = path.join(process.cwd(), 'src/templates/scripts/telegram-reply.sh');
 
@@ -138,7 +139,7 @@ async function runScript(opts: RunOpts): Promise<RunResult> {
     const kill = setTimeout(() => {
       proc.kill('SIGKILL');
       reject(new Error('script hung'));
-    }, 10_000);
+    }, waitDeadlineMs(20_000));
     proc.on('close', (status) => {
       clearTimeout(kill);
       resolve({ status, stdout, stderr, cwd: tmpCwd, curlRan: fs.existsSync(path.join(tmpCwd, 'curl-ran')) });

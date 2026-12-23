@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-two-script-limits",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-23T14:32:26.132Z",
+  "artifactPath": "upgrades/side-effects/group-two-script-limits.md",
+  "artifactSha256": "9265c55d200054989aeb7b21ddab93535db4fd5fff8642b58b7fcd8750a77ab4",
+  "coveredFiles": [
+    "tests/unit/dangerous-command-guard-gh-pr-merge-gate.test.ts",
+    "tests/unit/telegram-reply-port-resolution.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tests only: two script limits in two test files get longer through the existing load-scale helper. A revert undoes it.",
+  "eli16Path": "upgrades/side-effects/two-script-limits.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-two-script-limits.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "684d373b98db6f48c197b7fe4d419da9d42d3e8f30d09682cd58c26a369f7654",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-23T14:32:26.311Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop or repeated action is added."
+  }
+}
