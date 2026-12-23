@@ -61,6 +61,20 @@ describe('machine maintenance lifecycle', () => {
     SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/e2e/machine-maintenance-lifecycle.test.ts' });
   });
 
+  it('reports each missing reader even when only the lock reading is unavailable', async () => {
+    const unavailable = {
+      enabled: false,
+      error: 'This maintenance reading is unavailable. Maintenance may be off (machineMaintenance.enabled is false), this may be a throwaway agent, or startup may be incomplete.',
+    };
+    const api = request(server.getApp());
+    setActiveMachineLockStateReader(null);
+    await api.get('/machine-maintenance').set(auth).expect(200);
+    await api.get('/machine-maintenance/lock-state').set(auth).expect(503, unavailable);
+
+    setActiveDrainRehearsal(null);
+    await api.get('/machine-maintenance').set(auth).expect(503, unavailable);
+  });
+
   it('answers 200 with real readings of this machine, and cannot act', async () => {
     await rehearsal.tick();
     const res = await request(server.getApp()).get('/machine-maintenance').set(auth);

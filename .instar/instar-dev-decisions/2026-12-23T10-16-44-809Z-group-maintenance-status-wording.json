@@ -1,0 +1,117 @@
+{
+  "ts": "2026-12-23T10:16:44.809Z",
+  "slug": "group-maintenance-status-wording",
+  "headCommit": "003fec9170de27310d30f2486fdbac80862c6ec5",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 9,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/feature-ladders.json",
+      "src/server/CapabilityIndex.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 6,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "534c2309fb163fec4097bbabb872f5acd78b5fe54bb5b212e982c05d1dce2628",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "This correction changes text and tracking only. It initiates no action or retry."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One reversible wording and registry correction. No runtime gate, setting, permission or machine operation changes.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-23T10-16-07-084Z-group-maintenance-status-wording-b229888f.json",
+      "hash": "4091161611b17ccad6f366b82a2d385400fb97b7",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-maintenance-status-wording.md",
+      "hash": "bad6880624ab7b4def4ec8b77b26a4c4c957469a",
+      "stagedHash": "bad6880624ab7b4def4ec8b77b26a4c4c957469a"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 167
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 372
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 191
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 127
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 213
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 235
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 140
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 88
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 827
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "b30930ea0faeeeff17f74fd859fc5f2ce9997d35",
+        "stagedBlob": "eea0ac76a1400ae14d8febb250724cb92562b710"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "ade86e990f0e717d17e283ad4ed16bb1080c79fa",
+        "stagedBlob": "279e8f04b653f17066683aa5d42153777173a4b6"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "86b479240a00402168897f2a7d3433458af60e56",
+        "stagedBlob": "54eaf6c6e59b1a32a688e15125fa11bb8a889577"
+      }
+    ]
+  }
+}
