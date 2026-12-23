@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-schedule-lookup-is-a-read",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-23T10:52:49.014Z",
+  "artifactPath": "upgrades/side-effects/group-schedule-lookup-is-a-read.md",
+  "artifactSha256": "c55a2d3ffb5e9b163755d2bfbc06d92d4475529d720b355b07719442753d4054",
+  "coveredFiles": [
+    "src/data/effect-kinds.ts",
+    "tests/e2e/trust-account-path-alive.test.ts",
+    "tests/integration/trust-governed-effects-routes.test.ts",
+    "tests/unit/connector-read-hook-migration.test.ts",
+    "tests/unit/trust-journey-review-c.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One exact call name joins the list of reads. A revert undoes it.",
+  "eli16Path": "upgrades/side-effects/schedule-lookup-is-a-read.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-schedule-lookup-is-a-read.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "9fc822c29ef829d39358ea5fe405b84be3ef7f2a618de57c8eacebfb53b2220f",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-23T10:52:49.372Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop or repeated action is added."
+  }
+}

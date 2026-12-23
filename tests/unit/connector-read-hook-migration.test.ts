@@ -56,6 +56,8 @@ const names = [
   'mcp__other_engine__github__compare_commits', 'mcp__codex_apps__github__compare_commits_and_merge',
   'mcp__codex_apps__github_compare', 'mcp__codex_apps__github__diff_commits',
   'mcp__codex_apps__github__compare__commits', 'mcp__codex_apps__github_compare__commits',
+  // Beside the schedule lookup, its other spelling, another service and a schedule change stay governed.
+  'mcp__codex_apps__automations_peek', 'mcp__other_engine__automations__peek', 'mcp__codex_apps__automations__update',
 ];
 
 describe('generated connector hook, executed with governed-service state', () => {
@@ -69,7 +71,7 @@ describe('generated connector hook, executed with governed-service state', () =>
   it('the installed hook carries exactly the server exact-read list, generated from one source', () => {
     const hook = fs.readFileSync(fresh, 'utf8');
     expect(hook).toContain(`const exactReadToolNames = new Set(${JSON.stringify([...EXACT_READ_TOOL_NAMES])});`);
-    expect([...EXACT_READ_TOOL_NAMES].sort()).toEqual(['mcp__codex_apps__github__compare_commits', 'mcp__codex_apps__github_compare_commits']);
+    expect([...EXACT_READ_TOOL_NAMES].sort()).toEqual(['mcp__codex_apps__automations__peek', 'mcp__codex_apps__github__compare_commits', 'mcp__codex_apps__github_compare_commits']);
     expect(Object.isFrozen(EXACT_READ_TOOL_NAMES)).toBe(true);
   });
   it.each(['mcp__codex_apps__github__compare_commits', 'mcp__codex_apps__github_compare_commits'])('an imported machine whose server is unreachable still refuses the exact comparison %s', (name) => {

@@ -91,7 +91,7 @@ describe('Trust account path E2E (feature is alive)', () => {
           const schedule = await evaluate('mcp__codex_apps__automations_create');
           expect(schedule.body).toMatchObject({ action: 'proceed', trust: { why: 'session-schedule' } });
           for (const name of ['mcp__codex_apps__github__fetch_pr', 'mcp__codex_apps__github_get_pr_info', 'mcp__other_engine__github__list_pull_requests',
-            'mcp__threadline__threadline_discover', 'mcp__threadline__threadline_agents']) {
+            'mcp__threadline__threadline_discover', 'mcp__threadline__threadline_agents', 'mcp__codex_apps__automations__peek']) {
             const response = await evaluate(name);
             expect(response.status).toBe(200);
             expect(response.body).toMatchObject({ action: 'proceed', trust: { verdict: 'not-gated', why: 'read' } });

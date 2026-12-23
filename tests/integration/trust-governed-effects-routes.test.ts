@@ -71,13 +71,15 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); ProcessIntegrity.res
 
 const evaluate = (tool_name: string, tool_input: Record<string, unknown>) => request(app).post('/operations/evaluate').set('Authorization', `Bearer ${AUTH}`)
   .send({ service: tool_name.split('__')[1], mutability: 'write', reversibility: 'irreversible', description: 'x', itemCount: 1, tool_name, tool_input });
-it('allows only schedule creation without a new card', async () => {
+it('allows only schedule creation and the exact schedule lookup without a new card', async () => {
   const call = (action: string) => request(app).post('/operations/evaluate').auth(AUTH, { type: 'bearer' })
     .send({ service: 'codex_apps', mutability: 'modify', reversibility: 'reversible', description: 'schedule',
       tool_name: 'mcp__codex_apps__automations_' + action, tool_input: { title: 'Read project status' } }).expect(200);
   expect((await call('create')).body).toMatchObject({ action: 'proceed', trust: { why: 'session-schedule' } });
+  // The double separator is the spelling the connector sends.
+  expect((await call('_peek')).body).toMatchObject({ action: 'proceed', trust: { verdict: 'not-gated', why: 'read' } });
   expect(sent).toHaveLength(0);
-  for (const action of ['peek', 'update', 'create_other']) expect((await call(action)).body.trust.verdict).toBe('ask');
+  for (const action of ['peek', 'update', '_update', 'create_other']) expect((await call(action)).body.trust.verdict).toBe('ask');
 });
 
 const forward = (text: string, replyTo?: number) => request(app).post('/internal/telegram-forward').set('Authorization', `Bearer ${AUTH}`).set(LIFELINE_SECRET_HEADER, ensureLifelineIngressSecret(stateDir))

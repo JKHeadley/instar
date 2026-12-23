@@ -1,0 +1,112 @@
+{
+  "ts": "2026-12-23T10:53:42.062Z",
+  "slug": "group-schedule-lookup-is-a-read",
+  "headCommit": "003fec9170de27310d30f2486fdbac80862c6ec5",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 2,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/effect-kinds.ts"
+    ],
+    "addedLines": 2,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "9fc822c29ef829d39358ea5fe405b84be3ef7f2a618de57c8eacebfb53b2220f",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop or repeated action is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One exact call name joins the list of reads. A revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-23T10-52-49-014Z-group-schedule-lookup-is-a-read-5a58bed3.json",
+      "hash": "e068ed8d4bf16e75549c53f394ce25a1c587b4be",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-schedule-lookup-is-a-read.md",
+      "hash": "300a4467cea3a95578435dc71bef610233124f34",
+      "stagedHash": "300a4467cea3a95578435dc71bef610233124f34"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 51
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 416
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 70
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 105
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 12
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 608
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 70
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 125
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 62
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 12
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 25
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 547
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/effect-kinds.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "efcfcf129d394f0228a9c718dded075ed09ccebe",
+        "stagedBlob": "5906fbd6adea6d7b9a178701948404f381f3f1af"
+      }
+    ]
+  }
+}

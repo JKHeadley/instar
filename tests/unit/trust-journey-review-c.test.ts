@@ -28,11 +28,12 @@ const mk = (opts: { sink?: ReturnType<typeof slowSink>; machineId?: string; impo
   ...(opts.imported ? { legacyImport: { gateEnabled: true, gateServices: ['svc'], readOnlyServices: [], logServices: () => [], mcpServers: () => opts.mcp ?? [], alreadyImported: () => opts.imported!.v, markImported: () => { opts.imported!.v = true; return true; } } } : {}),
 });
 
-it.each(['mcp__codex_apps__automations_', 'mcp__codex_apps__automations__'])('keeps %s reads and updates governed when creation needs no grant', async (prefix) => {
+it.each([['mcp__codex_apps__automations_', 'ask'], ['mcp__codex_apps__automations__', 'not-gated']])('%s: the lookup is %s, updates stay governed, creation needs no grant', async (prefix, lookup) => {
   const runtime = mk();
   const create = await runtime.admit(prefix + 'create', { title: 'Weekly review' });
   expect(create.decision).toEqual({ verdict: 'not-gated', why: 'session-schedule' });
-  for (const action of ['peek', 'update']) {
+  expect((await runtime.admit(prefix + 'peek', {})).decision.verdict).toBe(lookup);
+  for (const action of ['update', 'delete', 'peek_and_update']) {
     const result = await runtime.admit(prefix + action, { jawbone_id: 'task-1' });
     expect(result.decision.verdict).toBe('ask');
   }
