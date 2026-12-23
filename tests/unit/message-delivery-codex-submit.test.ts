@@ -155,6 +155,15 @@ describe('MessageDelivery tmux send — framework-aware submit', () => {
     expect(manager.getStrandedDraftMarker('claude-a')).toBeUndefined();
   });
 
+  it('sends cleaned terminal text once on the literal path', () => {
+    const ops = createMessageDeliveryTmuxOps({ sessionManager: manager, tmuxBin: TMUX });
+    expect(ops.sendKeys('plain', 'café\u{e0061} 🏴')).toBe(true);
+    expect(keystrokes()).toEqual([
+      [TMUX, ...buildLiteralSendArgs('=plain:', 'café 🏴')],
+      [TMUX, 'send-keys', '-t', '=plain:', 'Enter'],
+    ]);
+  });
+
   it('unknown framework keeps the Claude Code sequence', () => {
     const ops = createMessageDeliveryTmuxOps({ sessionManager: manager, tmuxBin: TMUX });
     expect(ops.sendKeys('plain', SINGLE_LINE)).toBe(true);

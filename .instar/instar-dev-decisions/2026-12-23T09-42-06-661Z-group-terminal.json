@@ -1,0 +1,112 @@
+{
+  "ts": "2026-12-23T09:42:06.661Z",
+  "slug": "group-terminal",
+  "headCommit": "003fec9170de27310d30f2486fdbac80862c6ec5",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 6,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/terminalControlBytes.ts"
+    ],
+    "addedLines": 5,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "04fedd951e21bd4091e084ae0a35fd2c2deb72561d3212b688994caacc9c5122",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Text preparation schedules no work."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "This small reversible correction changes one shared function. All 97 focused tests passed. Permissions, session selection and routing stay unchanged.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-23T09-41-29-203Z-group-terminal-451a328d.json",
+      "hash": "a615a3d4f8eaa620b3728f00928a224b7e34ef0b",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-terminal.md",
+      "hash": "9a9894da078fabc527167fa1ad20c95112d80290",
+      "stagedHash": "9a9894da078fabc527167fa1ad20c95112d80290"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 177
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 98
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 76
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 130
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 73
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 136
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 65
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 93
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 95
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 65
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 70
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 356
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/terminalControlBytes.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "ee3603d1e4c6fd5c18beca1932e5c22729b49c3c",
+        "stagedBlob": "74d3771e70288c8c1dba2ceb47206754b98b7931"
+      }
+    ]
+  }
+}

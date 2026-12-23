@@ -44,3 +44,29 @@ describe('every typed-text path uses the cleaner (SEC-137 wiring)', () => {
     expect(body).not.toMatch(/chunkLiteralForTmux\(text\)|sendInput\(tmuxSession, text\)/);
   });
 });
+
+describe('terminal text and flag emoji', () => {
+  const flag = (region: string) => '\u{1f3f4}' +
+    Array.from(region, letter => String.fromCodePoint(0xe0000 + letter.charCodeAt(0))).join('') + '\u{e007f}';
+
+  it('preserves complete subdivision flags and ordinary emoji in both paths', () => {
+    const text = ['gbeng', 'gbsct', 'gbwls'].map(flag).join('') + ' 🇨🇦 🏴 👩🏽‍💻 café 日本語';
+    expect(neutralizeTerminalControls(text)).toBe(text);
+    expect(sanitizeTypedText(text)).toBe(text);
+  });
+
+  it('cleans stray and incomplete tags but keeps adjacent visible characters', () => {
+    const text = 'x\u{e0000}\u{e0001}\u{e0020}\u{e0061}\u{e007f}' +
+      flag('other') + flag('gbeng').slice(0, -2) + '\u{e0100}y';
+    const clean = 'x🏴🏴\u{e0100}y';
+    expect(neutralizeTerminalControls(text)).toBe(clean);
+    expect(sanitizeTypedText(text)).toBe(clean);
+  });
+
+  it('keeps a complete flag beside discarded tags on repeated cleanup', () => {
+    const text = '\u{e0062}' + flag('gbwls') + '\u{e0061}\r\nok';
+    const clean = flag('gbwls') + '\nok';
+    expect(sanitizeTypedText(text)).toBe(clean);
+    expect(sanitizeTypedText(clean)).toBe(clean);
+  });
+});
