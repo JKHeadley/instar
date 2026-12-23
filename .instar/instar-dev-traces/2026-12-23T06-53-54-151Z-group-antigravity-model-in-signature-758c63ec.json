@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-antigravity-model-in-signature",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-23T06:53:54.151Z",
+  "artifactPath": "upgrades/side-effects/group-antigravity-model-in-signature.md",
+  "artifactSha256": "b62fdf0836fb0ce1d7c9f21afc92f624a85724511c6fb3d449ca2744b15fdd50",
+  "coveredFiles": [
+    "src/core/SessionManager.ts",
+    "src/messaging/telegram-origin/RuntimeOriginObserver.ts",
+    "tests/fixtures/telegram-origin-native/antigravity.jsonl",
+    "tests/unit/telegram-origin/runtime-origin-observer.test.ts",
+    "tests/unit/telegram-origin/session-manager-origin-lifecycle.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A display line gains a fact read from the transcript; anything unknown is left out. A revert undoes it.",
+  "eli16Path": "upgrades/side-effects/antigravity-model-in-signature.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-antigravity-model-in-signature.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4f66cc34e7bbbdb6bb5c9e558c2a44a519f760075dbfbbfae3ee94ad3f21376a",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-23T06:53:54.421Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop or repeated action is added."
+  }
+}
