@@ -5,7 +5,7 @@
  *   GET /usage/tree      nested nodes (≤3 levels, ≤20 children + "other"); sessions only under a parent
  *   GET /usage/series    usage over time split by model / framework / machine
  *   GET /usage/top       top topics / jobs / sessions / features by equivalent cost
- *   GET /usage/coverage  what is and is not measured
+ *   GET /usage/coverage  what is and is not measured (?full=1 adds the counts that read every row)
  *   GET /usage/accounts, /usage/accounts/size, /usage/account-mismatches  spend by served account (usageAccountRoutes.ts)
  *   GET /usage/events    one session's raw rows, read on the machine that holds them (≤500)
  *   GET /usage/rollup    this machine's replication page (machine-to-machine; never on the phone allowlist)
@@ -77,7 +77,7 @@ export function mountUsageRoutes(router: Router, get: () => UsageRouteDeps | nul
   router.get('/usage/series', read('series', usageSeries));
   router.get('/usage/top', read('top', usageTop));
   router.get('/usage/tree', read('tree', usageTree));
-  router.get('/usage/coverage', read('coverage', (ctx) => usageCoverage(ctx)));
+  router.get('/usage/coverage', read('coverage', (ctx, q) => usageCoverage(ctx, q.full === '1')));
   mountUsageAccountRoutes(router, get);
 
   router.get('/usage/events', async (req, res) => {

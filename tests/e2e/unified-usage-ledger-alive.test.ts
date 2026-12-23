@@ -69,6 +69,12 @@ describe('unified usage ledger — production wiring', () => {
       const r = await auth(request(app).get(p));
       expect(r.status, p).toBe(200);
     }
+    const light = (await auth(request(app).get('/usage/coverage'))).body;
+    expect(light.rows).toBeUndefined();
+    expect(light.leftOut.ask).toBe('/usage/coverage?full=1');
+    const full = (await auth(request(app).get(light.leftOut.ask))).body;
+    expect(Object.keys(full.rows).length).toBeGreaterThan(0);
+    expect(full.accountMismatches).toBe(0);
     const s = await auth(request(app).get('/usage/summary'));
     expect(s.body.total.tokens.total).toBe(1010);
     expect(s.body.total.equivUsd).toBeGreaterThan(0);

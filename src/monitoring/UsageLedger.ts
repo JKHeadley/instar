@@ -1552,10 +1552,10 @@ export class UsageLedger {
 
   pairCounts(): Record<string, number> {
     const out: Record<string, number> = {};
-    for (const r of this.db.prepare('SELECT state, COUNT(*) AS n, COALESCE(SUM(disputed), 0) AS d FROM pairs GROUP BY state').all() as { state: string; n: number; d: number }[]) {
-      out[r.state] = r.n;
-      if (r.d) out.disputedTokens = (out.disputedTokens ?? 0) + r.d;
-    }
+    // Counted from the state index alone; a settled pair never holds disputed tokens.
+    for (const r of this.db.prepare('SELECT state, COUNT(*) AS n FROM pairs GROUP BY state').all() as { state: string; n: number }[]) out[r.state] = r.n;
+    const { d } = this.db.prepare(`SELECT COALESCE(SUM(disputed), 0) AS d FROM pairs WHERE state IN ('disagreement', 'open', 'ambiguous')`).get() as { d: number };
+    if (d) out.disputedTokens = d;
     return out;
   }
 

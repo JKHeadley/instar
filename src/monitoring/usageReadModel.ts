@@ -243,12 +243,14 @@ function parseParent(raw: unknown): Array<[string, string]> {
   });
 }
 
-/** GET /usage/coverage */
-export function usageCoverage(ctx: ReadContext, sinceMs = ctx.now - 30 * DAY_MS) {
+/**
+ * GET /usage/coverage. The three figures that read every request row block the server for
+ * seconds on a large ledger, so only `?full=1` computes them; `leftOut` names them otherwise.
+ */
+export function usageCoverage(ctx: ReadContext, full = false, sinceMs = ctx.now - 30 * DAY_MS) {
   const l = ctx.ledger;
-  const status = l.statusCounts();
-  const counted = Object.entries(status).filter(([k]) => k.startsWith('counted')).reduce((a, [, n]) => a + n, 0);
-  const cwdOnly = status['counted:cwd'] ?? 0;
+  const status = full ? l.statusCounts() : null;
+  const counted = Object.entries(status ?? {}).filter(([k]) => k.startsWith('counted')).reduce((a, [, n]) => a + n, 0);
   const shares = l.coverageShares(sinceMs);
   const acc = new CostAccumulator();
   for (const r of l.aggregate('day', bucketFloor(sinceMs, 'day'), ctx.now + DAY_MS, [])) {
@@ -259,17 +261,17 @@ export function usageCoverage(ctx: ReadContext, sinceMs = ctx.now - 30 * DAY_MS)
     rootMachineId: l.machineId,
     roots: l.listRoots(),
     poolRootDiscovery: l.poolDiscovery,
-    rows: status,
+    ...(status ? { rows: status } : { leftOut: { fields: ['rows', 'shares.cwdOnly', 'accountMismatches'], ask: '/usage/coverage?full=1' } }),
     shares: {
       unattributed: share(shares.unattributedTokens, shares.totalTokens),
-      cwdOnly: share(cwdOnly, counted),
+      ...(status ? { cwdOnly: share(status['counted:cwd'] ?? 0, counted) } : {}),
       unpriced: acc.unpricedShare,
       nullTokenCalls: share(shares.nullTokenCalls, shares.calls),
     },
     unpricedModels: Object.fromEntries(acc.unpricedModels),
     pairs: l.pairCounts(),
     // quota-pacing step 3: this machine's tagged-vs-served disagreements (the list: GET /usage/account-mismatches).
-    accountMismatches: l.accountMismatches(sinceMs, 1, null).total,
+    ...(full ? { accountMismatches: l.accountMismatches(sinceMs, 1, null).total } : {}),
     counters: l.coverageCounters(),
     snapshot: l.snapshotStatus(),
     peers: l.peerCursors(),
