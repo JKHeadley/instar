@@ -32,6 +32,23 @@ import { agyCredentialedPeerTargets, agyNoRedirectFetch, AgyPeerRefusalLog, make
 /** One refusal log per server, shared by every caller, so a refusal is logged once per incident. */
 const agyPeerRefusalLog = new AgyPeerRefusalLog((line) => console.warn(line));
 
+/**
+ * T3: true when the Telegram topic is the lifeline, or its verified operator (recorded from an
+ * authenticated message, never a name) is the owner. Anything else is null = not known to be his.
+ */
+export function agyTopicBoundToOwner(
+  topicId: number | undefined,
+  lifelineTopicId: number | null,
+  ownerUid: number | null | undefined,
+  operators: { getOperator(topicId: number): { platform: string; uid: string } | null } | null,
+): true | null {
+  if (typeof topicId !== 'number') return null;
+  if (lifelineTopicId !== null && topicId === lifelineTopicId) return true;
+  if (!ownerUid) return null;
+  const op = operators?.getOperator(topicId) ?? null;
+  return op?.platform === 'telegram' && op.uid === String(ownerUid) ? true : null;
+}
+
 /** This agent's other machines that may receive its bearer token: the mesh's machines, else guarded last-known addresses. */
 function agyPeerSelectionFor(L: AgyServerLate, config: InstarConfig): AgyPeerSelection {
   let selfId: string | null | undefined;
@@ -793,8 +810,7 @@ export async function wireAgySessionPlacement(d: {
         const lifeline = telegram?.getLifelineTopicId() ?? null;
         return agyConversationPrincipal({
           teamHasOtherMembers: reachablePeople.count() > 1,
-          // Only the lifeline topic is known to be the owner's; other topics carry no binding here.
-          boundPrincipalIsOwner: typeof target.telegramTopicId === 'number' && lifeline !== null && target.telegramTopicId === lifeline ? true : null,
+          boundPrincipalIsOwner: agyTopicBoundToOwner(target.telegramTopicId, lifeline, telegram?.getOwnerUserId(), L.topicOperatorStore()),
         });
       } catch { return 'unknown'; /* @silent-fallback-ok — unknown = not owner work (the gates refuse owner-only accounts) */ }
     });
