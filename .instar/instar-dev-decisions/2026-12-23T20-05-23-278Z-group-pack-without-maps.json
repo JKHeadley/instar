@@ -1,0 +1,77 @@
+{
+  "ts": "2026-12-23T20:05:23.278Z",
+  "slug": "group-pack-without-maps",
+  "headCommit": "003fec9170de27310d30f2486fdbac80862c6ec5",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 3,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/install-cli-entry.mjs"
+    ],
+    "addedLines": 3,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "22039024faf251459a56a6c79af48749f613d3c41c403710984dd10b48c3290e",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Nothing acts by itself."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One statement in the build script and one test file. The published package stops carrying debug files that no installed code reads; nothing is saved, and a revert brings them back.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-23T20-04-36-532Z-group-pack-without-maps-132f90be.json",
+      "hash": "755c6a4f3258d52b25574d0e368256545a5c4517",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-pack-without-maps.md",
+      "hash": "2d274d4fc647e96d57719bdd56c4c0b2c538b976",
+      "stagedHash": "2d274d4fc647e96d57719bdd56c4c0b2c538b976"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 69
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/install-cli-entry.mjs",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "33745b563e9d43ac8f3798d3542814ff6639947c",
+        "stagedBlob": "c2dc2c8443f7f57cda40628a08325ff2e1062c59"
+      }
+    ]
+  }
+}
