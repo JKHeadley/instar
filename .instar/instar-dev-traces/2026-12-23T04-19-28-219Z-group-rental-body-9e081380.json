@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-rental-body",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-23T04:19:28.219Z",
+  "artifactPath": "upgrades/side-effects/group-rental-body.md",
+  "artifactSha256": "d5335901a4246a2853b962210fa3b250af708cc8a173bc522a196a1f2a55d1c6",
+  "coveredFiles": [
+    "src/server/bodyBudget.ts",
+    "tests/e2e/multi-machine-http.test.ts",
+    "tests/integration/machine-routes.test.ts",
+    "tests/unit/body-budget-before-auth.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One exact POST uses the existing machine request budget. The wire format, signature verification, controller and data model are unchanged.",
+  "eli16Path": "upgrades/side-effects/rental-body.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-rental-body.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "44fa3b1739b30c71ff40ad4d0bccbd2cf1292bb9db75bad066c7cb099655b869",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-23T04:19:28.447Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Request parsing adds no automatic action or retry. The existing paired machine byte limit still applies."
+  }
+}

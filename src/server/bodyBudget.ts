@@ -129,7 +129,8 @@ export function presentsCredential(req: Request, deps: BodyBudgetDeps): boolean 
   // A paired machine on a machine route: the full signature header set, a fresh timestamp, never our own id.
   const machine = header(req, 'x-machine-id');
   const machineTs = header(req, 'x-timestamp');
-  if (machine && machineTs && req.path.startsWith('/api/')
+  if (machine && machineTs
+    && (req.path.startsWith('/api/') || (req.method === 'POST' && req.path === '/local-verify/rental/v1'))
     && header(req, 'x-nonce') && header(req, 'x-sequence') && header(req, 'x-signature')
     && /^\d{9,11}$/.test(machineTs) && Math.abs(now - Number(machineTs) * 1000) <= MACHINE_TIME_SLACK_MS
     && machine !== deps.selfMachineId?.()

@@ -11,6 +11,7 @@ import {
   presentsCredential,
   isPeerBodyRoute,
   UNPROVEN_BODY_LIMIT_BYTES,
+  FULL_BODY_LIMIT_BYTES,
   type BodyBudgetDeps,
   boundedBody,
   closeUnreadBodyOnError,
@@ -47,6 +48,7 @@ beforeAll(async () => {
   app.post('/mesh/rpc', (req, res) => { res.json({ got: JSON.stringify(req.body).length }); });
   app.post('/secrets/drop/:token', (req, res) => { res.json({ got: JSON.stringify(req.body).length }); });
   app.post('/dashboard/unlock', (req, res) => { res.json({ got: JSON.stringify(req.body).length }); });
+  app.post('/local-verify/rental/v1', (req, res) => { res.json({ got: JSON.stringify(req.body).length }); });
   app.use(authMiddleware(() => TOKEN));
   app.post('/echo', (req, res) => { res.json({ got: JSON.stringify(req.body).length }); });
   app.use(errorHandler);
@@ -107,6 +109,18 @@ describe('SEC-103 body budget before auth', () => {
   it('a small body just under the budget is parsed for a pre-auth public route', async () => {
     const r = await post('/dashboard/unlock', bigJson(UNPROVEN_BODY_LIMIT_BYTES - 100));
     expect(r.status).toBe(200);
+  });
+
+  it('admits a full file list only on the exact rental POST with paired machine headers', async () => {
+    const route = '/local-verify/rental/v1';
+    const headers = { 'x-machine-id': 'm_active', 'x-timestamp': String(Math.floor(Date.now() / 1000)),
+      'x-nonce': 'n', 'x-sequence': '1', 'x-signature': 's' };
+    const body = bigJson(400_000);
+    expect(await post(route, body, headers)).toEqual({ status: 200, body: { got: body.length } });
+    expect((await headersOnly(route, {})).status).toBe(413);
+    expect((await headersOnly(route, { ...headers, 'x-signature': '' })).status).toBe(413);
+    expect((await headersOnly(route + '/other', headers)).status).toBe(413);
+    expect((await post(route, bigJson(FULL_BODY_LIMIT_BYTES), headers)).status).toBe(413);
   });
 
   it('the agent token keeps the full budget', async () => {

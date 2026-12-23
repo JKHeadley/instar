@@ -13,6 +13,7 @@
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
@@ -291,6 +292,40 @@ describe('Multi-Machine HTTP E2E', () => {
     expect(resp.ok).toBe(true);
     const body = await resp.json() as { status: string };
     expect(body.status).toBe('acknowledged');
+  });
+
+  it('passes a signed full rental list to the unbooked controller and rejects its unsigned length before upload', async () => {
+    const route = '/local-verify/rental/v1';
+    const assignments = Array.from({ length: 6855 }, (_, i) =>
+      'tests/integration/local-verify/rental-assignment-' + i + '.test.ts');
+    const prepare = { route, studio: envA.machineId, message: { op: 'prepare', assignments } };
+    const body = JSON.stringify(prepare);
+    expect(Buffer.byteLength(body)).toBeGreaterThan(336_496);
+    const headers = { 'Content-Type': 'application/json' };
+    const signed = await fetch(baseA + route, {
+      method: 'POST', headers: { ...headers, ...signRequest(envB.machineId, envB.signingKeys.privateKey, prepare) }, body,
+    });
+    // No booking exists in this server. Only the controller can return this conflict.
+    expect(signed.status).toBe(409);
+    expect(await signed.text()).toBe('Conflict');
+
+    // The parser rejects the declared length before reading. Uploading while it closes can mask the 413 with EPIPE.
+    const unsigned = await new Promise<{ status?: number; text: string }>((resolve, reject) => {
+      const req = http.request(baseA + route, {
+        method: 'POST', agent: false, headers: { ...headers, 'Content-Length': Buffer.byteLength(body) },
+      }, res => {
+        let text = '';
+        res.setEncoding('utf8');
+        res.on('data', chunk => { text += chunk; });
+        res.once('error', reject);
+        res.once('end', () => { resolve({ status: res.statusCode, text }); req.destroy(); });
+      });
+      req.once('error', reject);
+      req.setTimeout(5000, () => req.destroy(new Error('No response to unsigned rental headers')));
+      req.flushHeaders();
+    });
+    expect(unsigned.status).toBe(413);
+    expect(JSON.parse(unsigned.text)).toEqual({ error: 'body-too-large' });
   });
 
   // SEC-147 stage 1: a binding signature names the route and the receiving machine.
