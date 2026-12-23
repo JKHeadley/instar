@@ -6873,11 +6873,11 @@ export class LocalVerifyService {
     return entries.length;
   }
 
-  private async orderedPrefix(r:PairReservation,main:string,n:number):Promise<boolean> {
+  private async orderedPrefix(r:PairReservation,main:string,n:number):Promise<string | null> {
     const plan=r.plan;
-    if (n<1 || n>=plan.cars.length || !this.seams.mergedPr || !this.seams.commitInfo) return false;
+    if (n<1 || n>=plan.cars.length || !this.seams.mergedPr || !this.seams.commitInfo) return null;
     const fast=this.pairs.outcome(r).fast ?? [];
-    return rollingProof({...plan,cars:plan.cars.slice(0,n+1),prefix:plan.prefix.slice(0,n+1)},main,
+    const exact = (tip:string) => rollingProof({...plan,cars:plan.cars.slice(0,n+1),prefix:plan.prefix.slice(0,n+1)},tip,
       async(pr,head,sha)=>{
         const marker=pr===r.parent.dispatched.pr ? r.parent : fast.find(f=>f.marker.dispatched.pr===pr)?.marker;
         const info=await this.seams.commitInfo!(sha);
@@ -6885,6 +6885,11 @@ export class LocalVerifyService {
             || !await this.seams.mergedPr!(pr,sha,head)) return null;
         return {parentSha:info.parents[0],tree:info.tree};
       });
+    if (await exact(main)) return main;
+    // Only a two-car pair can use the leader's verified tree as the bridge base.
+    if (plan.cars.length !== 2) return null;
+    const path = await this.stackReleasePath(plan.prefix[0].tree, main);
+    return path && await exact(path.landing) ? path.landing : null;
   }
 
   /** At catch-up the helper still owns its exact attempt. Any additional
@@ -12029,18 +12034,19 @@ export class LocalVerifyService {
     const main = await this.seams.baseHead!('main').catch(() => null); // @silent-fallback-ok: unreadable main fails the proof.
     if (!main || !isValidSha(main)) return { kind: 'fail', reason: 'main-unreadable' };
     const pair=this.pairs.forAttempt(rec.attempt?.id);
-    const merged = pair?.orderedPeerId ? await this.orderedPrefix(pair,main,pair.plan.cars.length-1)
+    const landing = pair?.orderedPeerId ? await this.orderedPrefix(pair,main,pair.plan.cars.length-1) : null;
+    const merged = pair?.orderedPeerId ? landing === main
       : await this.seams.mergedPr!(intent.basePr, main, intent.baseHeadSha).catch(() => false); // @silent-fallback-ok: an unconfirmed merge fails the proof.
     // Not merged AT live main: certified releases may have followed the base's landing (a release follows every
     // landing about 14 minutes later). The bridge proves that from the exact commits, or the ordinary refusal.
     if (pair || (intent.train && this.pairs.active)) {
-      if (!pair || !intent.train || !merged || intent.parentAttemptId!==pair.parent.attemptId
+      if (!pair || !intent.train || (!merged && !landing) || intent.parentAttemptId!==pair.parent.attemptId
         || baseRecord.attemptId!==pair.parent.attemptId || !sameTrainPlan(pair.plan,intent.train)
         || !this.exactPairEvidence(pair,rec))
         return {kind:'fail',reason:'pair-proof-mismatch'};
     }
     const bridge = merged ? null : await this.stackReleaseBridge(intent, rec.mergeTree, baseRecord.mergeTree, main);
-    if (!merged && !bridge) return { kind: 'fail', reason: 'base-merge-not-confirmed-at-main' };
+    if (!merged && (!bridge || (pair && bridge.landing !== landing))) return { kind: 'fail', reason: 'base-merge-not-confirmed-at-main' };
     const mainInfo = await this.seams.commitInfo!(main).catch(() => null); // @silent-fallback-ok: an unreadable main tree fails the proof.
     const requiredTree=pair?.orderedPeerId ? pair.plan.prefix.at(-2)!.tree : baseRecord.mergeTree;
     if (!mainInfo?.tree || (!bridge && mainInfo.tree !== requiredTree)) {
@@ -12069,15 +12075,34 @@ export class LocalVerifyService {
     let stale: StalePreviewEvidence | null = null;
     const stack: StalePreviewStack = { pr: intent.pr, headSha: intent.headSha, testedTree: rec.mergeTree, basePr: intent.basePr,
       baseHeadSha: intent.baseHeadSha, observedMainSha: intent.observedMainSha, baseVerifiedTree: baseRecord.mergeTree };
-    if ((pair || bridge) && !computed) return pendingRead();
-    if (!computed && p && p.parents[0] !== main) {
+    const orderedPair = !!pair?.orderedPeerId && pair.plan.cars.length === 2;
+    const expectedTree = bridge?.prospectiveTree ?? rec.mergeTree;
+    let independent = false;
+    if ((pair || bridge) && !computed) {
+      // Independent siblings do not contain each other. An old preview can lack
+      // the leader entirely. Only the exact merge on live main can prove this pair.
+      if (!orderedPair || !this.stalePreviewOn() || !p || p.state !== 'OPEN' || p.baseRefName !== 'main'
+          || p.headSha !== intent.headSha || p.mergeable !== 'MERGEABLE' || p.parents.length !== 2
+          || p.parents[1] !== intent.headSha || !isValidSha(p.commitSha) || !isValidSha(p.tree)
+          || !isValidSha(p.parents[0])
+          || p.parents[0] === main || !this.seams.independentMergeTree) return pendingRead();
+      const fresh = await this.seams.independentMergeTree({ mainSha: main, headSha: intent.headSha, ancestorSha: intent.baseHeadSha });
+      if (!fresh.ok) return fresh.reason === 'conflict' ? {kind:'fail',reason:'independent-merge-conflict'} : pendingRead();
+      if (fresh.tree !== expectedTree || fresh.mainParents.length !== mainInfo.parents.length
+          || fresh.mainParents.some((parent,i) => parent !== mainInfo.parents[i]))
+        return {kind:'fail',reason:'prospective-tree-differs'};
+      independent = true;
+      this.audit({ event:'ordered-stale-preview-checked', pr:intent.pr, main, headSha:intent.headSha,
+        previewFirstParent:p.parents[0], previewTree:p.tree, computedTree:fresh.tree });
+    }
+    if (!computed && !independent && p && p.parents[0] !== main) {
       const sp = await this.proveStalePreview(stack, main, mainInfo, p, true, 'stack');
       if (sp.kind === 'proven') { stale = sp.evidence; prov.lastStaleRefusal = undefined; }
       else if (sp.kind === 'differs') return { kind: 'fail', reason: sp.reason === 'independent-merge-conflict' ? 'prospective-merge-conflict' : 'prospective-tree-differs' };
       else if (sp.kind === 'unavailable') prov.lastStaleRefusal = sp.reason;
     }
-    if (!computed && !stale) return pendingRead();
-    if (p!.tree !== (bridge ? bridge.prospectiveTree : rec.mergeTree)) {
+    if (!computed && !stale && !independent) return pendingRead();
+    if (!independent && p!.tree !== expectedTree) {
       this.audit({ event: 'stacked-start-prospective-tree-differs', pr: intent.pr, testedTree: rec.mergeTree, prospectiveTree: p!.tree, potentialMergeCommitSha: p!.commitSha,
         ...(bridge ? { predictedTree: bridge.prospectiveTree, releases: bridge.releases } : {}) });
       return { kind: 'fail', reason: 'prospective-tree-differs' };
@@ -12103,7 +12128,7 @@ export class LocalVerifyService {
     if (evidenceWhy) return { kind: 'fail', reason: evidenceWhy };
     if (pair && (this.stackBaseGreen(intent.basePr,intent.baseHeadSha)?.attemptId!==pair.parent.attemptId
         || !this.exactPairEvidence(pair,rec))) return {kind:'fail',reason:'pair-proof-changed'};
-    if (stale && !this.stalePreviewOn()) {
+    if ((stale || independent) && !this.stalePreviewOn()) {
       // Switched off during the calculation: no promotion on this evidence (the bounded wait continues).
       this.audit({ event: 'stacked-start-stale-preview-refused', pr: intent.pr, headSha: intent.headSha, basePr: intent.basePr, reason: 'disabled-during-proof', liveMain: main });
       this.noteStalePreview(intent.pr, intent.headSha, 'refused', 'disabled-during-proof');
@@ -12122,7 +12147,7 @@ export class LocalVerifyService {
    * commit whose tree is the base's verified merge (its landing), then the release proof of the dependent's
    * tested merge against live main. null = not proven (the ordinary main-tree-differs refusal).
    */
-  private async stackReleaseBridge(intent: StackIntent, testedTree: string, baseVerifiedTree: string, main: string): Promise<StackedMergeCandidate['releaseBridge'] | null> {
+  private async stackReleasePath(baseVerifiedTree: string, main: string) {
     if (!this.seams.releaseProof || !this.seams.commitInfo) return null;
     const releases: Array<{ sha: string; parent: string; delta: string }> = [];
     let landing: string | null = null;
@@ -12135,7 +12160,14 @@ export class LocalVerifyService {
       if (below.tree === baseVerifiedTree) { landing = c.parents[0]; break; }
       at = c.parents[0];
     }
-    if (!landing) return null;
+    return landing ? { landing, releases } : null;
+  }
+
+  private async stackReleaseBridge(intent: StackIntent, testedTree: string, baseVerifiedTree: string, main: string): Promise<StackedMergeCandidate['releaseBridge'] | null> {
+    if (!this.seams.releaseProof) return null;
+    const path = await this.stackReleasePath(baseVerifiedTree, main);
+    if (!path) return null;
+    const { landing, releases } = path;
     // The base merged exactly at that landing (its merge commit), at the pinned base head.
     const mergedAtLanding = await this.seams.mergedPr!(intent.basePr, landing, intent.baseHeadSha).catch(() => false); // @silent-fallback-ok: an unconfirmed merge refuses the bridge
     if (!mergedAtLanding) {
@@ -12371,10 +12403,10 @@ export class LocalVerifyService {
           const pair=this.pairs.forAttempt(record.attempt?.id);
           if (stackedCandidate.pairChildAttempt || pair) {
             if (!pair || stackedCandidate.pairChildAttempt!==pair.child.attemptId
-              || (pair.orderedPeerId && (stackedCandidate.expectedBaseTree!==pair.plan.prefix.at(-2)!.tree
+              || (pair.orderedPeerId && ((!stackedCandidate.releaseBridge && stackedCandidate.expectedBaseTree!==pair.plan.prefix.at(-2)!.tree)
                 || stackedCandidate.testedTree!==pair.plan.prefix.at(-1)!.tree
                 || stackedCandidate.recordBaseSha!==record.baseSha || stackedCandidate.headSha!==record.headSha))
-              || stackedCandidate.releaseBridge || stackedCandidate.stalePreview
+              || (stackedCandidate.releaseBridge && (!pair.orderedPeerId || pair.plan.cars.length!==2)) || stackedCandidate.stalePreview
               || !this.exactPairEvidence(pair,record)) return {acted:false,reason:'refused:stacked-base-moved'};
           }
           const valid = this.stackedCandidatesByLandingKey.get(`${record.pr}:${record.headSha}`) === stackedCandidate

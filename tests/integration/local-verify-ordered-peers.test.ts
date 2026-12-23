@@ -6,6 +6,29 @@ import { auth, withOrderedPeers } from '../helpers/orderedPeerHarness.js';
 import { waitFor } from '../helpers/setup.js';
 
 describe('ordered dispatch checks live eligibility over HTTP', () => {
+  it('rejects a foreign landing at catch-up before the signed follower finishes', async () => {
+    await withOrderedPeers('rental', async ({ coordinator, worker, journal, settle, landFirst }) => {
+      const { service, seams } = coordinator;
+      const accepted = (pr: number) => service.snapshot().peers.reserved.some(r => r.pr === pr && r.state === 'accepted');
+      expect((await service.request(1)).ok).toBe(true);
+      await waitFor(() => accepted(1));
+      expect((await service.request(2)).ok).toBe(true);
+      await service.tick();
+      await waitFor(() => accepted(2));
+      await settle(1, '5'.repeat(40));
+      await waitFor(() => worker.service.peerStatus().inFlight === null);
+      await service.tick();
+      landFirst();
+      const tip = '7'.repeat(40);
+      seams.baseHead = async () => tip;
+      service.noteMainHead(tip, false);
+      seams.commitInfo = async () => ({ subject: 'ordinary change', parents: ['9'.repeat(40)], tree: '5'.repeat(40) });
+      await service.tick();
+      const outcome = JSON.parse(fs.readFileSync(path.join(journal, 'outcome-1.json'), 'utf8'));
+      expect(outcome.disposition).toBe('fallback');
+      expect(fs.readFileSync(service.auditPath, 'utf8')).toContain('catch-up-prefix-invalid');
+    });
+  });
   for (const mode of ['same-key', 'busy-at-start', 'busy-during-prediction'] as const) {
     it('leaves the first change ordinary when the second worker is ' + mode, async () => {
       await withOrderedPeers(mode, async ({ coordinator, second, target, secondTarget, receipts, journal }) => {

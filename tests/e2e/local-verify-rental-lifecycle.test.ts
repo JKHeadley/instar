@@ -4,7 +4,7 @@ import path from 'node:path';
 import { requestDigest } from '../../src/localVerify/peerResultSignature.js';
 import { validateRentalAggregate } from '../../src/localVerify/rentalEvidence.js';
 import { makePeerClient } from '../../src/localVerify/localVerifyWiring.js';
-import { auth, head, withOrderedPeers } from '../helpers/orderedPeerHarness.js';
+import { auth, head, landed, main, withOrderedPeers } from '../helpers/orderedPeerHarness.js';
 import { waitFor } from '../helpers/setup.js';
 
 for (const mode of ['rental', 'unbooked', 'rental-main'] as const) {
@@ -110,6 +110,81 @@ for (const mode of ['rental', 'unbooked', 'rental-main'] as const) {
         expect(matches()).toHaveLength(1);
       }
       if (mode === 'rental-main') await settle(0, '1'.repeat(40));
+    });
+  });
+}
+
+for (const scenario of ['landing', 'release', 'foreign', 'wrong-tree', 'wrong-delta', 'unavailable'] as const) {
+  it('checks a stale independent preview through the last handoff: ' + scenario, async () => {
+    await withOrderedPeers('rental', async ({ coordinator, worker, second, journal, settle, landFirst }) => {
+      const { service, seams } = coordinator;
+      const outcome = () => JSON.parse(fs.readFileSync(path.join(journal, 'outcome-1.json'), 'utf8'));
+      const accepted = (pr: number) => service.snapshot().peers.reserved.some(r => r.pr === pr && r.state === 'accepted');
+      expect((await service.request(1)).ok).toBe(true);
+      await waitFor(() => accepted(1));
+      expect((await service.request(2)).ok).toBe(true);
+      await service.tick();
+      await waitFor(() => accepted(2));
+      await settle(1, '5'.repeat(40));
+      await waitFor(() => worker.service.peerStatus().inFlight === null);
+      await service.tick();
+      await waitFor(() => service.getRecord(1, head(1), 'main')?.outcome === 'success');
+      const finishFollower = async () => {
+        await settle(2, '6'.repeat(40));
+        await waitFor(() => second.service.peerStatus().inFlight === null);
+        await service.tick();
+        await waitFor(() => outcome().childProof?.state === 'done');
+      };
+      if (scenario !== 'release') {
+        await finishFollower();
+        expect(outcome().disposition).toBeUndefined();
+      }
+      landFirst();
+      const tip = scenario === 'landing' ? landed : '7'.repeat(40);
+      const expected = tip === landed ? '6'.repeat(40) : '8'.repeat(40);
+      const delta = 'a'.repeat(64);
+      const oldInfo = seams.commitInfo!;
+      seams.baseHead = async () => tip;
+      service.noteMainHead(tip, false);
+      seams.commitInfo = async sha => sha !== tip || tip === landed ? oldInfo(sha) : {
+        subject: scenario === 'foreign' ? 'another landing' : 'chore: release v1.3.9 [skip ci]',
+        parents: [landed], tree: '4'.repeat(40), releaseDelta: delta, files: [{ filename: 'upgrades/1.3.9.md' }],
+      };
+      seams.releaseProof = async () => ({ ok: true, testedTree: '6'.repeat(40), prospectiveTree: expected,
+        delta: scenario === 'wrong-delta' ? 'b'.repeat(64) : delta, usedAlternates: true, fetched: false, ms: 1 });
+      let reads = 0;
+      seams.prospectiveMergeTree = async () => {
+        reads++;
+        return { state: 'OPEN', baseRefName: 'main', baseSha: main, headSha: head(2), mergeable: 'MERGEABLE',
+          commitSha: '1'.repeat(40), parents: [scenario === 'release' ? '0a'.repeat(20) : main, head(2)], tree: '2'.repeat(40) };
+      };
+      service.setStalePreviewProofEnabled(() => true);
+      seams.independentMergeTree = async () => scenario === 'unavailable' ? { ok: false, reason: 'busy', ms: 1 } : {
+        ok: true, mainParents: [tip === landed ? main : landed], childHasBaseHead: false, mergeBase: main,
+        tree: scenario === 'wrong-tree' ? '3'.repeat(40) : expected, usedAlternates: true, ms: 1,
+      };
+      const handoff = vi.fn(async () => ({ acted: true, reason: 'merged' }));
+      service.setMergeHandoff(handoff);
+      if (scenario === 'release') {
+        // The release arrived while the second worker was still running.
+        const prefix = vi.spyOn(service as any, 'orderedPrefix');
+        await service.tick();
+        expect(prefix).toHaveBeenCalledWith(expect.anything(), tip, 1);
+        expect(outcome().disposition).toBeUndefined();
+        expect(accepted(2)).toBe(true);
+        await finishFollower();
+      }
+      for (let i = 0; i < 10 && !outcome().disposition; i++) await service.tick();
+      if (scenario === 'release' || scenario === 'landing') {
+        await waitFor(() => handoff.mock.calls.length === 1);
+        expect(handoff).toHaveBeenCalledWith(expect.objectContaining({ pr: 2 }), expect.objectContaining({
+          stackedTreeProof: expect.objectContaining({ expectedBaseSha: tip, prospectiveTree: expected }) }));
+        expect(outcome().disposition).toBe('credited');
+      } else {
+        expect(outcome().disposition).toBe('fallback');
+        expect(handoff).not.toHaveBeenCalled();
+        if (scenario === 'unavailable') expect(reads).toBe(10);
+      }
     });
   });
 }
