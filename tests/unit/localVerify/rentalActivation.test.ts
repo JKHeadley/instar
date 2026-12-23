@@ -62,6 +62,23 @@ it('binds the helper, predecessor count and opening allowance to the original de
   expect(read()).toBeUndefined();
 });
 
+it('keeps only the designated rental helper for a booking check when size alone rules out full work', () => {
+  const { dir, read } = fixture();
+  const h = harness({ stateDir: dir });
+  const service = new LocalVerifyService({ ...h.svc['cfg'], machineId: binding.coordinator,
+    verifierVersion: binding.verifierVersion, policyHash: binding.policyHash },
+    { ...h.seams, now: () => 201, orderedTrial: read() });
+  const peers = ['m5', 'mini', 'other'].map(machineId => ({ machineId, url: 'http://' + machineId + ':4040' }));
+  const small = { eligible: false, reason: 'machine-too-small', score: 0.1, smallPeerHeadroom: true };
+  service.setPeerWiring({ peerFit: () => small });
+  expect(service['fitPeers'](peers)).toEqual([peers[1]]);
+  for (const delta of [{ smallPeerHeadroom: false }, { reason: 'memory-pressure' },
+    { reason: 'machine-busy' }, { reason: 'load-unknown' }]) {
+    service.setPeerWiring({ peerFit: () => ({ ...small, ...delta }) });
+    expect(service['fitPeers'](peers)).toEqual([]);
+  }
+});
+
 it('requires two distinct single workers and positive vacancy and signing evidence', () => {
   const peers = ['m5', 'mini'].map(machineId => ({ machineId, url: 'http://' + machineId + ':4040' }));
   expect(distinctWorkers(permission, peers)).toBeNull();

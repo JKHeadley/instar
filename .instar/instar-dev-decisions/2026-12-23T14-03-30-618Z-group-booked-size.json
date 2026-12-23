@@ -1,0 +1,83 @@
+{
+  "ts": "2026-12-23T14:03:30.618Z",
+  "slug": "group-booked-size",
+  "headCommit": "003fec9170de27310d30f2486fdbac80862c6ec5",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 16,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts"
+    ],
+    "addedLines": 13,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "fe646d521a3ba410725b2053a3810260415d53e8b46e86657129c5787f7e0b87",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No automatic rental or new retry. The existing booking and ordered reservation bound the assignment."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The coordinator reuses the existing size and headroom reading for the designated helper. The booking contract, wire format and ordinary placement stay unchanged.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-23T14-02-50-237Z-group-booked-size-d392b120.json",
+      "hash": "1d68f9147591af073b86ca4fa9a1859f66d70f23",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-booked-size.md",
+      "hash": "619e98d6ae7ec54a39fc3db5d908b4c37d9ee4af",
+      "stagedHash": "619e98d6ae7ec54a39fc3db5d908b4c37d9ee4af"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 155
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 150
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 400
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 13,
+        "deleted": 3,
+        "baseBlob": "1dab4ed35706f43e67b8f2aa90dadbc94500c204",
+        "stagedBlob": "8a0b48107c990edc66cdd1564448f3d41c9d3427"
+      }
+    ]
+  }
+}

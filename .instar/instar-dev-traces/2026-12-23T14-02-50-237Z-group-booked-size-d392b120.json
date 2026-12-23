@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-booked-size",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-23T14:02:50.237Z",
+  "artifactPath": "upgrades/side-effects/group-booked-size.md",
+  "artifactSha256": "6240f714020c58416eaa78872b2b467687739dc528a9ff6b8e75ea4bd1b57682",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "tests/e2e/local-verify-rental-lifecycle.test.ts",
+    "tests/unit/localVerify/rentalActivation.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The coordinator reuses the existing size and headroom reading for the designated helper. The booking contract, wire format and ordinary placement stay unchanged.",
+  "eli16Path": "upgrades/side-effects/booked-size.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-booked-size.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "fe646d521a3ba410725b2053a3810260415d53e8b46e86657129c5787f7e0b87",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-23T14:02:50.481Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No automatic rental or new retry. The existing booking and ordered reservation bound the assignment."
+  }
+}

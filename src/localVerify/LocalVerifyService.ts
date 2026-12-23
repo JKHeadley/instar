@@ -5625,6 +5625,12 @@ export class LocalVerifyService {
     try { return this.peerRoleEnabled ? this.peerRoleEnabled() === true : false; } catch { return false; } // @silent-fallback-ok: an unreadable switch reads as off (no peer runs)
   }
 
+  // Keep this helper in the status poll. Only a live booking for a train child can reach reservation.
+  private rentalHeadroom(machineId: string, fit: PeerFit): boolean {
+    return this.pairs.remoteHelper && this.pairs.remoteHelperId === machineId
+      && fit.reason === 'machine-too-small' && fit.smallPeerHeadroom === true;
+  }
+
   /**
    * Resource-aware placement §4: drop peers too small, too busy or unmeasurable for a
    * full verify, and try the rest least-loaded first. A skip is audited at most once
@@ -5640,7 +5646,7 @@ export class LocalVerifyService {
       let fit: PeerFit;
       try { fit = fitFn(peer.machineId, peer); } catch { if (peer.takesWorkWhenBusy === true) this.peerBusyAllowedNow.add(peer.machineId); /* it may be busy: pull requests only */ fit = { eligible: true, reason: 'fit-unreadable', score: null }; } // @silent-fallback-ok: an unreadable fit keeps today's behaviour for that peer (no filter), never a silent drop
       this.noteMemory(peer.machineId, fit.eligible ? null : (fit.memoryReason ?? null), 'peer');
-      if (fit.eligible || (fit.smallPeerHeadroom && this.smallPeerPolicy(peer.machineId))) {
+      if (fit.eligible || this.rentalHeadroom(peer.machineId, fit) || (fit.smallPeerHeadroom && this.smallPeerPolicy(peer.machineId))) {
         kept.push({ peer, score: typeof fit.score === 'number' && Number.isFinite(fit.score) ? fit.score : Number.POSITIVE_INFINITY, i });
         return;
       }
@@ -7066,7 +7072,10 @@ export class LocalVerifyService {
       if (t.url!==peers[i].url || this.smallPeerPolicy(t.machineId) || this.trust().arbitration?.peer===t.machineId
           || (h && (!peerHealthy(h,this.now()) || h.consecutiveFailures))) return false;
       if (a && i===0) return true; // A is already working. Its load is not an offer for a new task.
-      try { return this.peerFitFn?.(t.machineId,t).eligible===true; }
+      try {
+        const fit = this.peerFitFn?.(t.machineId, t);
+        return !!fit && (fit.eligible || (i === 1 && this.rentalHeadroom(t.machineId, fit)));
+      }
       catch { return false; } // @silent-fallback-ok: missing fresh capacity refuses this speculative send
     });
   }
@@ -7717,7 +7726,8 @@ export class LocalVerifyService {
           if (confirming && (!again.eligible || unreadable || again.reason === 'fit-unreadable')) continue;
           if (slot !== 'legacy' && (unreadable || again.reason === 'fit-unreadable' || !again.reading)) continue;
           const optin = !again.eligible && peer.takesWorkWhenBusy === true && PEER_BUSY_OVERRIDABLE.has(again.reason);
-          if (!again.eligible && !optin) { this.auditPeerFitDecision(peer.machineId, 'skipped-at-reserve', again, this.now()); continue; }
+          const split = entry.stack?.train && this.rentalHeadroom(peer.machineId, again);
+          if (!again.eligible && !optin && !split) { this.auditPeerFitDecision(peer.machineId, 'skipped-at-reserve', again, this.now()); continue; }
           // An opted-in peer whose fit cannot be read may be busy: never main (as optedInWithoutRoom treats it for an arbitration).
           if ((optin || (unreadable && peer.takesWorkWhenBusy === true)) && entry.kind === 'main') { this.auditPeerFitDecision(peer.machineId, 'skipped-at-reserve', again, this.now()); continue; }
         }
