@@ -14,7 +14,9 @@ import { reconcileRelayFile, type SlackRelayInstallResult } from './SlackReplyRe
 export const THREADLINE_REPLY_RELAY_NAME = 'threadline-reply.sh';
 
 /** Every historical shipped threadline-reply.sh before the current one. Append-only. */
-export const PRIOR_SHIPPED_THREADLINE_REPLY_SHA256: ReadonlySet<string> = new Set<string>([]);
+export const PRIOR_SHIPPED_THREADLINE_REPLY_SHA256: ReadonlySet<string> = new Set<string>([
+  '2c24fd497c4e98488e1a120909b4d4330d2aab79672e33077de2f73acfb9ea93',
+]);
 
 export function ensureThreadlineReplyRelay(params: {
   projectDir: string;

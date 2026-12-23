@@ -11,6 +11,9 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import request from 'supertest';
 import fs from 'node:fs';
 import http from 'node:http';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { packagedThreadlineReplyRelayTemplate } from '../../src/core/ThreadlineReplyRelayInstaller.js';
 import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
@@ -96,6 +99,29 @@ describe('memory privacy — peer place routes (integration)', () => {
     expect(sent[0].path).toBe('/threadline/relay-send');
     expect(sent[0].auth).toBe(`Bearer ${agentToken}`);
     expect(sent[0].body).toMatchObject({ targetAgent: A, threadId: 'thread-a', message: 'hello from my place', originSessionName: placeSession });
+  });
+
+  it('accepts the shipped helper on its own thread and forwards the text once', async () => {
+    threads.claimOwner('relay-script', A, { hasStoredMessages: false });
+    const listener = http.createServer(app as http.RequestListener);
+    await new Promise<void>((resolve, reject) => {
+      listener.once('error', reject);
+      listener.listen(0, '127.0.0.1', resolve);
+    });
+    try {
+      const script = path.join(dir, 'threadline-reply.sh');
+      fs.writeFileSync(script, packagedThreadlineReplyRelayTemplate()!);
+      const text = 'A quoted "reply" with a second line\n✓';
+      const { stdout } = await promisify(execFile)('/bin/bash', [script, '--thread', 'relay-script', text], {
+        cwd: dir, timeout: 10000,
+        env: { PATH: '/usr/bin:/bin', INSTAR_PORT: String((listener.address() as AddressInfo).port), INSTAR_AUTH_TOKEN: peerToken, INSTAR_AGENT_ID: 'mp' },
+      });
+      expect(stdout.trim()).toBe('Sent.');
+      expect(sent).toHaveLength(1);
+      expect(sent[0].body).toMatchObject({ targetAgent: A, threadId: 'relay-script', message: text });
+    } finally {
+      await new Promise<void>(resolve => listener.close(() => resolve()));
+    }
   });
 
   it('a co-located agent with exactly this fingerprint is addressed by name:fingerprint over the local route', async () => {

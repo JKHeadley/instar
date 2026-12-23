@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-reply-privacy",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-23T09:03:03.803Z",
+  "artifactPath": "upgrades/side-effects/group-reply-privacy.md",
+  "artifactSha256": "4e9a212290414e6cc2e46a0f599049d0b930f055976499ff06602704208a179d",
+  "coveredFiles": [
+    "scripts/blocking-decision-surfaces-baseline.json",
+    "src/core/ThreadlineReplyRelayInstaller.ts",
+    "src/templates/scripts/threadline-reply.sh",
+    "tests/e2e/memory-privacy-peer-place-lifecycle.test.ts",
+    "tests/integration/memory-privacy-peer-place-routes.test.ts",
+    "tests/unit/threadline-reply-privacy.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The classifier suggests Tier 2 for the delivery path. This narrow transport correction to the recent reply change updates one helper and recognizes its previous version. All 65 focused tests passed. The server, rights, session and destination remain unchanged.",
+  "eli16Path": "upgrades/side-effects/reply-privacy.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-reply-privacy.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "689d115d034191a2ed80fc84f323c84718777458b9c10498a336c2de9453498a",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-23T09:03:04.097Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The helper schedules no work."
+  }
+}
