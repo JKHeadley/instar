@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "group-account-memory-order",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-23T11:08:45.436Z",
+  "artifactPath": "upgrades/side-effects/group-account-memory-order.md",
+  "artifactSha256": "7bd1ca5e2ca09e1d4c8c2ec6bd11d5ca97323eb47a1a1c270828f1e4a687652a",
+  "coveredFiles": [
+    "tests/integration/subscription-pin-sessions.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One existing test helper writes a distinct start time for each ended session. No change to the shipped product.",
+  "eli16Path": "upgrades/side-effects/account-memory-order.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-account-memory-order.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "0730b18331cada35504439c261b5a0b191ed10906f9e6a8faf4d028158777e80",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-23T11:08:45.550Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The change writes a fixed time in a test record and starts no action or retry."
+  }
+}
