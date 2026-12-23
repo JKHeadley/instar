@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-notice",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-23T09:55:42.115Z",
+  "artifactPath": "upgrades/side-effects/group-notice.md",
+  "artifactSha256": "a051b12ef41725e86c6376d657ec921ba48f20e78175b38e2e0e55f36a2a62a7",
+  "coveredFiles": [
+    "src/threadline/refusedPeerNotice.ts",
+    "tests/unit/refused-peer-notice.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "This small reversible correction changes one notice formatter. All 230 focused tests passed. Permissions, session selection and routing stay unchanged.",
+  "eli16Path": "upgrades/side-effects/notice.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-notice.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ad13539238a0c6a0e647860b5dcb6d75b33bfe704405d435fe0a6cb609d96006",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-23T09:55:42.299Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Notice formatting schedules no work."
+  }
+}

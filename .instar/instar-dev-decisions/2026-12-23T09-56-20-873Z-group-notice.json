@@ -1,0 +1,112 @@
+{
+  "ts": "2026-12-23T09:56:20.873Z",
+  "slug": "group-notice",
+  "headCommit": "003fec9170de27310d30f2486fdbac80862c6ec5",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 34,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/threadline/refusedPeerNotice.ts"
+    ],
+    "addedLines": 25,
+    "deletedLines": 9
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ad13539238a0c6a0e647860b5dcb6d75b33bfe704405d435fe0a6cb609d96006",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Notice formatting schedules no work."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "This small reversible correction changes one notice formatter. All 230 focused tests passed. Permissions, session selection and routing stay unchanged.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-23T09-55-42-115Z-group-notice-6362caff.json",
+      "hash": "abd8dee8d63728d4714e5159a2319cdccf9bc766",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-notice.md",
+      "hash": "a1c9bf10e1eabcf37693cbe1073dda0d32a8032f",
+      "stagedHash": "a1c9bf10e1eabcf37693cbe1073dda0d32a8032f"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 185
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 102
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 137
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 135
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 101
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 109
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 109
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 138
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 104
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 113
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 105
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 533
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/threadline/refusedPeerNotice.ts",
+        "added": 25,
+        "deleted": 9,
+        "baseBlob": "3cd6c10680259e6d754922cc7bd90272c7a9d1bf",
+        "stagedBlob": "c21186105c8aa206d9f45bca2d9d620f7ba8df94"
+      }
+    ]
+  }
+}
