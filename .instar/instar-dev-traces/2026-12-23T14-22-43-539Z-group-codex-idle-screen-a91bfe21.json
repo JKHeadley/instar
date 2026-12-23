@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-codex-idle-screen",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-23T14:22:43.539Z",
+  "artifactPath": "upgrades/side-effects/group-codex-idle-screen.md",
+  "artifactSha256": "2a2598eb832772611230c59c813479b80617895b4f2c6281ebf58c650b24b3d4",
+  "coveredFiles": [
+    "src/core/codexIdleReading.ts",
+    "tests/unit/codexIdleReading.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One function in one existing reading. No route, setting, migration or stored state; a revert fully undoes it.",
+  "eli16Path": "upgrades/side-effects/codex-idle-screen.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-codex-idle-screen.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "13b40be3f30a690e4eedf60f87d8aa4cb538cc549d6758712ce5c5e03f3e77e0",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-23T14:22:43.768Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, attempt or schedule is added; the existing wait stays as it is."
+  }
+}

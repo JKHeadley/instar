@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-23T14:23:28.999Z",
+  "slug": "group-codex-idle-screen",
+  "headCommit": "003fec9170de27310d30f2486fdbac80862c6ec5",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 25,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/codexIdleReading.ts"
+    ],
+    "addedLines": 24,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "13b40be3f30a690e4eedf60f87d8aa4cb538cc549d6758712ce5c5e03f3e77e0",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, attempt or schedule is added; the existing wait stays as it is."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One function in one existing reading. No route, setting, migration or stored state; a revert fully undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-23T14-22-43-539Z-group-codex-idle-screen-a91bfe21.json",
+      "hash": "32c3169c34ff28c9723cc1d8d82b582362c3e8f3",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-codex-idle-screen.md",
+      "hash": "2b2a964e9eed29022eddeea3910b89139e8d7950",
+      "stagedHash": "2b2a964e9eed29022eddeea3910b89139e8d7950"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 110
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 290
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 177
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 118
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 37
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 74
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 599
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/codexIdleReading.ts",
+        "added": 24,
+        "deleted": 1,
+        "baseBlob": "ba948af27eb92715b87297e862f7f7d73713cc40",
+        "stagedBlob": "9626d75283b76f4621602eeaf85d9ff6a139125e"
+      }
+    ]
+  }
+}
