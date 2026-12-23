@@ -1,0 +1,83 @@
+{
+  "ts": "2026-12-23T10:46:40.316Z",
+  "slug": "group-retire-rental",
+  "headCommit": "003fec9170de27310d30f2486fdbac80862c6ec5",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 7,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts"
+    ],
+    "addedLines": 4,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f6db4731cd6494dcd1da183d10c1e5e3a0a37fd5ece7606ebe4b8251bba8fd70",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "This removes a repeated rejection. It adds no retry, spending or automatic launch. The existing fallback handles ordinary verification."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One coordinator check no longer requires a joined report for a signed terminal error when no report exists. The existing exit and fallback checks handle retirement.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-23T10-45-52-656Z-group-retire-rental-b68a6554.json",
+      "hash": "be2511029f330b1667cfd1b0d7a61481825cc233",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-retire-rental.md",
+      "hash": "3c765a258a9a91e81afdf80fa675a3f06d4e9c3f",
+      "stagedHash": "3c765a258a9a91e81afdf80fa675a3f06d4e9c3f"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 162
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 151
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 237
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 4,
+        "deleted": 3,
+        "baseBlob": "1dab4ed35706f43e67b8f2aa90dadbc94500c204",
+        "stagedBlob": "6db1e7d1ffa502fba5a612e9d89d1dd8829cc3cd"
+      }
+    ]
+  }
+}

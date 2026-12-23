@@ -7,7 +7,7 @@ import { makePeerClient } from '../../src/localVerify/localVerifyWiring.js';
 import { auth, head, withOrderedPeers } from '../helpers/orderedPeerHarness.js';
 import { waitFor } from '../helpers/setup.js';
 
-for (const mode of ['rental', 'unbooked', 'rental-main'] as const) {
+for (const mode of ['rental', 'rental-error', 'unbooked', 'rental-main'] as const) {
   it('keeps the first worker busy and reserves only the predicted child with a booking in mode ' + mode, async () => {
     await withOrderedPeers(mode, async ({ coordinator, receipts, armedBeforeSend, worker, second, secondTarget, journal, settle, landFirst, reboot }) => {
       const { service } = coordinator;
@@ -42,6 +42,16 @@ for (const mode of ['rental', 'unbooked', 'rental-main'] as const) {
       }
       expect(answer.raw?.requestDigest).toBe(requestDigest(original));
       expect(answer.raw?.record).toEqual(answer.record);
+      if (mode === 'rental-error') {
+        expect(answer.record).toMatchObject({ outcome: 'error', errorStep: 'rental-incomplete', lanes: [] });
+        expect(answer.record.rental).toBeUndefined();
+        expect(outcome().childProof.raw).toEqual(answer.raw);
+        await waitFor(() => !service.snapshot().peers.reserved.some(r => r.pr === 2));
+        expect(outcome().disposition).toBe('fallback');
+        expect(accepted(1)).toBe(true);
+        expect(service.getRecord(2, head(2), 'main')).toBeNull();
+        return;
+      }
       expect(validateRentalAggregate(answer.record, requestDigest(original), original.stackPin.train, original.rentalBooking)).toBe(true);
       expect(answer.record.rental!.packet).not.toHaveProperty('reports');
       expect(outcome().childProof.raw).toEqual(answer.raw);

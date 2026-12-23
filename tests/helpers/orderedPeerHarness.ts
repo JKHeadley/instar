@@ -33,7 +33,7 @@ export const bases = [main, landed, 'f'.repeat(40), '10'.repeat(20)];
 export const head = (pr: number) => ['a', 'c', 'd', 'e'][pr - 1].repeat(40);
 
 type WorkerId = 'm5' | 'm5b';
-type Mode = 'rental-main' | 'rental' | 'unbooked' | 'two-predecessors' | 'three-predecessors' | 'no-injection' | 'distinct' | 'same-key' | 'busy-at-start' | 'busy-during-prediction';
+type Mode = 'rental-error' | 'rental-main' | 'rental' | 'unbooked' | 'two-predecessors' | 'three-predecessors' | 'no-injection' | 'distinct' | 'same-key' | 'busy-at-start' | 'busy-during-prediction';
 type Endpoint = { app: express.Express; service: LocalVerifyService; seams: LocalVerifyServiceSeams };
 type OrderedFixture = {
   worker: Endpoint;
@@ -75,7 +75,7 @@ export async function withLocalHelper(mode: LocalMode, check: (f: LocalFixture) 
 async function withServices(mode: Mode, local: LocalMode | undefined,
   check: (f: LocalFixture & { second?: Endpoint; secondTarget: PeerTarget }) => Promise<void>) {
   const localRuns: LocalFixture['localRuns'] = [];
-  const rental = mode === 'rental-main' || mode === 'rental' || mode === 'unbooked';
+  const rental = mode === 'rental-error' || mode === 'rental-main' || mode === 'rental' || mode === 'unbooked';
   let baseline = !!local;
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ordered-peers-')));
   const servers: http.Server[] = [];
@@ -230,11 +230,15 @@ async function withServices(mode: Mode, local: LocalMode | undefined,
                 name, gating: true, files: 1, tests: 1, passed: 1, failed: 0, skipped: 0, todo: 0, seconds: 1,
               })),
               ...joined,
+              ...(input.rental && mode === 'rental-error' ? {
+                outcome: 'error', errorStep: 'rental-incomplete', lanes: [],
+                firstPart: { setting: 'off', group: 'without', ran: false },
+              } : {}),
             },
           }));
           resolve({ status: 0, signal: null });
           };
-          if (input.rental) return splitChild(input).then(publish);
+          if (input.rental && mode !== 'rental-error') return splitChild(input).then(publish);
           publish();
         });
       }) };
