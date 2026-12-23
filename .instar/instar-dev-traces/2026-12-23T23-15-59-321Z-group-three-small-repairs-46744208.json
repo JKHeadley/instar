@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "slug": "group-three-small-repairs",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-23T23:15:59.321Z",
+  "artifactPath": "upgrades/side-effects/group-three-small-repairs.md",
+  "artifactSha256": "44a9daea87d4a2599d306b0b90c55185fc2b28d06afe1272ceb47ac440cfe38c",
+  "coveredFiles": [
+    "src/monitoring/CommitmentTracker.ts",
+    "src/monitoring/FeatureMetricsLedger.ts",
+    "src/monitoring/SessionWatchdog.ts",
+    "tests/unit/CommitmentTracker-blocker-lifecycle.test.ts",
+    "tests/unit/CommitmentTracker-verify-batches-saves.test.ts",
+    "tests/unit/FeatureMetricsLedger-reliabilityPlan.test.ts",
+    "tests/unit/SessionWatchdog-pipeline.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Three separate small repairs in three source files that share no code: one character in a read-only query, three entries in two existing lists, and two places that skip a save with nothing new in it. No stored form changes, and a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/three-small-repairs.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-three-small-repairs.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d60b0b8918d62fd67eebc6b6ad8336edb2965bae29dd27c0c6aaed8f597df579",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-23T23:15:59.773Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "reason": "Nothing new repeats, and the existing stop in markBlockerClearTelemetryComplete now works because the note it looks for is kept.",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/CommitmentTracker-blocker-lifecycle.test.ts",
+      "howCaught": "The test sets the note once, then asks six more times through two trackers and expects no further write of the store; a second case keeps the note through later changes."
+    }
+  }
+}

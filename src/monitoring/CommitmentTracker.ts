@@ -2089,7 +2089,7 @@ export class CommitmentTracker extends EventEmitter {
     const wasViolated = commitment.status === 'violated';
     const wasVerified = commitment.status === 'verified';
 
-    const updated = this.mutateSync(id, c => {
+    const applyResult = (c: Commitment): Commitment => {
       if (result.passed) {
         const next: Commitment = {
           ...c,
@@ -2108,7 +2108,15 @@ export class CommitmentTracker extends EventEmitter {
         status: 'violated',
         violationCount: c.violationCount + 1,
       };
-    });
+    };
+    let updated = applyResult(commitment);
+    if (updated.status === commitment.status) {
+      // The same result again is no news. Its counters stay in memory and reach the disk with the next
+      // real change: saving them alone rewrote the whole store at every sweep and re-sent the row to peers.
+      this.store.commitments[this.store.commitments.indexOf(commitment)] = updated;
+    } else {
+      updated = this.mutateSync(id, applyResult);
+    }
 
     if (result.passed) {
       if (wasFirstVerification && this.config.onVerified) {
@@ -2806,7 +2814,8 @@ export class CommitmentTracker extends EventEmitter {
     const now = Date.now();
     const from = before.blockedOn ?? 'none';
     const to = candidate.blockedOn ?? 'none';
-    let episodes = (before.blockerEpisodes ?? []).map(e => ({ ...e, transitions: [...e.transitions] }));
+    // From the new row: read from the old one, a mark set by this same change was thrown away and retried for ever.
+    let episodes = (candidate.blockerEpisodes ?? []).map(e => ({ ...e, transitions: [...e.transitions] }));
     let dropped = before.blockerMeasurementDropped ? { ...before.blockerMeasurementDropped } : undefined;
 
     const trueTerminal = (s: CommitmentStatus): s is 'delivered' | 'withdrawn' | 'expired' =>

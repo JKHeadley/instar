@@ -723,6 +723,8 @@ const EXCLUDED_PATTERNS: Array<string | RegExp> = [
   'mcp-stdio-entry', 'mcp-stdio.js', '/mcp-stdio',
   // Shell-snapshot sourcing is session initialization, not a stuck command
   '.claude/shell-snapshots',
+  // Already finished, only not collected by its parent yet: no signal can end it.
+  /<defunct>$/,
 ];
 
 // Commands whose job is to consume stdin from a pipeline. When they appear
@@ -747,6 +749,8 @@ const STDIN_CONSUMER_PATTERNS: Array<{ cmd: RegExp; requiresNoFileArg: boolean }
   { cmd: /^(?:\S*\/)?awk(?:\s|$)/, requiresNoFileArg: true },
   { cmd: /^(?:\S*\/)?sed(?:\s|$)/, requiresNoFileArg: true },
   { cmd: /^(?:\S*\/)?tr(?:\s|$)/, requiresNoFileArg: false },
+  { cmd: /^(?:\S*\/)?cut(?:\s|$)/, requiresNoFileArg: false },
+  { cmd: /^(?:\S*\/)?tee(?:\s|$)/, requiresNoFileArg: false },
   { cmd: /^(?:\S*\/)?wc(?:\s|$)/, requiresNoFileArg: true },
   { cmd: /^(?:\S*\/)?xargs(?:\s|$)/, requiresNoFileArg: false },
   { cmd: /^(?:\S*\/)?jq(?:\s|$)/, requiresNoFileArg: true },

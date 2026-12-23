@@ -1,0 +1,98 @@
+{
+  "ts": "2026-12-23T23:16:39.747Z",
+  "slug": "group-three-small-repairs",
+  "headCommit": "003fec9170de27310d30f2486fdbac80862c6ec5",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 23,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/monitoring/CommitmentTracker.ts",
+      "src/monitoring/FeatureMetricsLedger.ts",
+      "src/monitoring/SessionWatchdog.ts"
+    ],
+    "addedLines": 19,
+    "deletedLines": 4
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "d60b0b8918d62fd67eebc6b6ad8336edb2965bae29dd27c0c6aaed8f597df579",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "reason": "Nothing new repeats, and the existing stop in markBlockerClearTelemetryComplete now works because the note it looks for is kept.",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/CommitmentTracker-blocker-lifecycle.test.ts",
+      "howCaught": "The test sets the note once, then asks six more times through two trackers and expects no further write of the store; a second case keeps the note through later changes."
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Three separate small repairs in three source files that share no code: one character in a read-only query, three entries in two existing lists, and two places that skip a save with nothing new in it. No stored form changes, and a revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-23T23-15-59-321Z-group-three-small-repairs-46744208.json",
+      "hash": "fec2e78aa30c05d6451ff3426c09cbcda93348ec",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-three-small-repairs.md",
+      "hash": "798857171e7ec9b33c83093f5c6e188d7b5d98ec",
+      "stagedHash": "798857171e7ec9b33c83093f5c6e188d7b5d98ec"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/monitoring/CommitmentTracker.ts",
+        "added": 12,
+        "deleted": 3,
+        "baseBlob": "6579dfd8109f0c7dee9546cc2e889b6d884baf68",
+        "stagedBlob": "2e3f683c106561a052c8c48e5d676d11070db56b"
+      },
+      {
+        "path": "src/monitoring/FeatureMetricsLedger.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "bb5bf3f07a240064b721ebeb12c0bef34d1ada34",
+        "stagedBlob": "6d5951eeab8198af9421f05a57c1ae69073807f8"
+      },
+      {
+        "path": "src/monitoring/SessionWatchdog.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "07b753a7dba73c3565e9e3c877827986d7657c4b",
+        "stagedBlob": "8caf8aa58e340b2c258f7c41500954ddce2ded14"
+      }
+    ]
+  }
+}
