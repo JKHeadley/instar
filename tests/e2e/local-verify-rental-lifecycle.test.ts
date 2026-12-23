@@ -11,6 +11,12 @@ for (const mode of ['rental', 'rental-error', 'unbooked', 'rental-main'] as cons
   it('keeps the first worker busy and reserves only the predicted child with a booking in mode ' + mode, async () => {
     await withOrderedPeers(mode, async ({ coordinator, receipts, armedBeforeSend, worker, second, secondTarget, journal, settle, landFirst, reboot }) => {
       const { service } = coordinator;
+      // A small helper with room can take the split, but still needs its live booking.
+      if (mode === 'rental-main' || mode === 'unbooked') {
+        service.setPeerWiring({ peerFit: id => id === secondTarget.machineId
+          ? { eligible: false, reason: 'machine-too-small', smallPeerHeadroom: true, score: 0.2 }
+          : { eligible: true, reason: 'fits', score: 0.1 } });
+      }
       expect(service.snapshot().peers.pairCredit?.activationId).toBe('trial');
       const accepted = (pr: number) => service.snapshot().peers.reserved.some(r => r.pr === pr && r.state === 'accepted');
       expect((await service.request(1)).ok).toBe(true);
