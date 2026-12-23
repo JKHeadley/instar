@@ -57,12 +57,14 @@ export const EFFECT_ENTRIES: readonly EffectEntry[] = [
  * Exact full tool names that only read, outside EFFECT_ENTRIES so they enroll no grant route and leave
  * same-level grant proof unchanged. The registered GitHub connector's commit comparison takes repository,
  * base and head and returns comparison metadata and per-file stats (Identity and Security ruling, 2026-12-04).
+ * The schedule lookup only shows existing schedules; its other spelling and every other schedule call keep their rules.
  * Matched before namespace flattening: other spellings, lookalikes and generic compare/diff verbs keep the
  * unknown-action path. The external-operation hook template mirrors this list.
  */
 export const EXACT_READ_TOOL_NAMES: readonly string[] = Object.freeze([
   'mcp__codex_apps__github__compare_commits',
   'mcp__codex_apps__github_compare_commits',
+  'mcp__codex_apps__automations__peek',
 ]);
 
 export function isPairedThreadlineSendEnabled(): boolean {
