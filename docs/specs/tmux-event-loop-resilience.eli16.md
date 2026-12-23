@@ -2,8 +2,8 @@
 
 **Status:** Converged (2-round multi-reviewer + cross-model) and approved 2026-06-22.
 Increment 1 (this build) = the async, non-blocking hot path + the block-vs-sleep
-marker + the signal-only degraded-tmux guard, all dev-gated (live on development
-agents, dark on the fleet). Per-agent tmux socket isolation is Increment 2.
+marker + the signal-only degraded-tmux guard. Since 2026-12-22 the async hot path is
+on for every agent; the other two stay on development agents only. Per-agent tmux socket isolation is Increment 2.
 
 Your AI agents on one computer all share a single behind-the-scenes "session manager" program called
 tmux — it's what runs each agent's terminal sessions. Think of it like one shared receptionist
@@ -42,6 +42,24 @@ A later, separate step gives each agent its OWN private tmux instead of one shar
 agent's slowness can never affect the others again. That's the real root fix; the three parts above
 are the safety net that ships first.
 
-Everything is off by default and turns on for the test agent first. When off, the agent behaves
-exactly as it does today. Nothing about your conversations changes except that the dashboard stops
+All three parts started on the test agent only. Part 1, "don't freeze", is now on for every agent. We
+checked 7,032 times that the test agent called a session finished over four weeks and found none that
+was wrong. We could not decide 303 of them, and for Codex sessions there was almost no record to check
+against, so there we rely on reading the code: the new way calls a session finished only where the old
+way would have done so too. The check covers one fast Mac; slow and small machines were not measured.
+One agent can go back to the old way by setting
+`monitoring.tmuxResilience.asyncHotPath.enabled` to false, and updates now leave that choice alone.
+Parts 2 and 3, and the extra care taken right after a computer wakes up, stay on the test agent. We do
+not claim that false "the computer slept" alarms are gone. With part 1 on, the test agent logged 224 of them
+in about 75 hours in early December and none in 75 minutes on 22 December, and there is no record with
+part 1 off to compare.
+
+The maturation ladder used to judge part 1 by failed tmux calls. A failed call keeps the session, so that
+counted the wrong thing. It now counts sessions wrongly called finished: none is allowed.
+
+One command needed care before this could go to everyone. "restart sessions" ends sessions that look
+finished, and with part 1 on, one slow answer could have made a working session look finished. Whether part 1 is
+on or off, it now ends a session only on a clear answer, and says how many it could not check.
+
+When a part is off, the agent behaves exactly as it did before. Nothing about your conversations changes except that the dashboard stops
 dropping its connection.

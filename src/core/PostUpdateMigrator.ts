@@ -3008,17 +3008,18 @@ function copySkillTreeVerbatim(
 }
 
 /**
- * tmux Event-Loop Resilience, Increment 1 (tmux-event-loop-resilience-spec): the THREE
+ * tmux Event-Loop Resilience, Increment 1 (tmux-event-loop-resilience-spec): the two
  * dev-gated `enabled` flags OMIT `enabled` in ConfigDefaults so resolveDevAgentGate
  * resolves them (live-on-dev, dark fleet). An existing agent that ran an interim build
  * with a hardcoded `enabled: false` per sub-block carries an explicit `false`, which
  * (being explicit) would keep the gate DARK even on a dev agent. Strip a default-shaped
  * `false` per sub-block so the gate resolves correctly:
- *   - monitoring.tmuxResilience.asyncHotPath.enabled   (A)
  *   - monitoring.tmuxResilience.inFlightMarker.enabled  (B)
  *   - monitoring.degradedTmuxGuard.enabled              (C)
  * Rules per sub-block: absent → no-op; `=== false` → STRIP (default-shaped force-dark);
- * `=== true` → leave it (an operator's explicit fleet-flip wins). No migration ever
+ * `=== true` → leave it (an operator's explicit fleet-flip wins). (A) asyncHotPath
+ * is on for every agent when the value is missing and is never stripped: a saved
+ * `false` is that agent's off switch and must survive updates. This migration never
  * WRITES `enabled` (that re-introduces #1001). Idempotent — a second run finds nothing
  * default-shaped to strip. (CMT-1438 trigger-free comment slug.)
  */
@@ -3026,12 +3027,9 @@ export function migrateConfigTmuxResilienceDevGate(config: Record<string, unknow
   const monitoring = config.monitoring as Record<string, unknown> | undefined;
   if (!monitoring || typeof monitoring !== 'object') return false;
   let patched = false;
-  // Resolve each (parent, leaf) sub-block: (A)/(B) live under tmuxResilience, (C) is standalone.
+  // Resolve each sub-block: (B) lives under tmuxResilience, (C) is standalone.
   const tmuxResilience = monitoring.tmuxResilience as Record<string, unknown> | undefined;
   const blocks: Array<Record<string, unknown> | undefined> = [
-    tmuxResilience && typeof tmuxResilience === 'object'
-      ? (tmuxResilience.asyncHotPath as Record<string, unknown> | undefined)
-      : undefined,
     tmuxResilience && typeof tmuxResilience === 'object'
       ? (tmuxResilience.inFlightMarker as Record<string, unknown> | undefined)
       : undefined,
@@ -21011,14 +21009,14 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       result.skipped.push('config.json: monitoring.blockerLedger self-unblock dev-gates already correct (omitted or operator-set)');
     }
 
-    // tmux Event-Loop Resilience, Increment 1: the THREE dev-gated flags
-    // (monitoring.tmuxResilience.{asyncHotPath,inFlightMarker}.enabled +
+    // tmux Event-Loop Resilience, Increment 1: the two dev-gated flags
+    // (monitoring.tmuxResilience.inFlightMarker.enabled +
     // monitoring.degradedTmuxGuard.enabled) OMIT `enabled`. Strip a default-shaped
     // `false` per sub-block so the developmentAgent gate resolves them (live-on-dev,
     // dark fleet); no migration ever WRITES `enabled` (#1001). Idempotent.
     if (migrateConfigTmuxResilienceDevGate(config)) {
       patched = true;
-      result.upgraded.push('config.json: stripped default-shaped monitoring.tmuxResilience.{asyncHotPath,inFlightMarker}.enabled=false + monitoring.degradedTmuxGuard.enabled=false so the developmentAgent gate resolves them (live-on-dev, dark fleet)');
+      result.upgraded.push('config.json: stripped default-shaped monitoring.tmuxResilience.inFlightMarker.enabled=false + monitoring.degradedTmuxGuard.enabled=false so the developmentAgent gate resolves them (live-on-dev, dark fleet)');
     } else {
       result.skipped.push('config.json: monitoring.tmuxResilience / degradedTmuxGuard dev-gates already correct (omitted or operator-set)');
     }

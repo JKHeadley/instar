@@ -1,10 +1,11 @@
 /**
  * tmux Event-Loop Resilience, Increment 1 — Group F (config defaults shape).
  *
- * Asserts the LIVE ConfigDefaults posture for the three dev-gated tmux flags,
+ * Asserts the LIVE ConfigDefaults posture for the three tmux flags,
  * applied through the REAL applyDefaults path a migrating agent runs:
- *   1. The three `.enabled` keys are OMITTED (the #1001-avoidance — a baked-in
- *      `enabled: false` would dark dev agents too). resolveDevAgentGate decides.
+ *   1. Every `.enabled` key is OMITTED. (A) is on for every agent because server.ts reads a
+ *      missing value as on; (B) and (C) are resolved by resolveDevAgentGate (#1001: a baked-in
+ *      `enabled: false` would dark dev agents too).
  *   2. The tuning knobs (timeoutMs:9000, maxInFlight:4, staleTtlFactor:2,
  *      windowSize:64, …) backfill via applyDefaults (add-missing-only).
  *   3. The migrate-strip helper is idempotent and never re-introduces `enabled`.
@@ -13,8 +14,11 @@
  */
 
 import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
 import { applyDefaults, getMigrationDefaults } from '../../src/config/ConfigDefaults.js';
 import { getConfigByPath } from '../../src/core/devGatedFeatures.js';
+import { deriveLadderRung, parseLadderRegistry } from '../../src/monitoring/MaturationLadder.js';
 import { migrateConfigTmuxResilienceDevGate } from '../../src/core/PostUpdateMigrator.js';
 
 /** A pre-feature config with the REAL ConfigDefaults applied (add-missing semantics). */
@@ -24,11 +28,35 @@ function buildDefaultedConfig(developmentAgent = true): Record<string, unknown> 
   return cfg;
 }
 
-describe('tmux-resilience ConfigDefaults — the three .enabled keys are OMITTED (dev-gate-resolved)', () => {
-  it('OMITS monitoring.tmuxResilience.asyncHotPath.enabled (A)', () => {
-    const cfg = buildDefaultedConfig();
-    expect(getConfigByPath(cfg, 'monitoring.tmuxResilience.asyncHotPath')).toBeDefined();
-    expect(getConfigByPath(cfg, 'monitoring.tmuxResilience.asyncHotPath.enabled')).toBeUndefined();
+describe('tmux-resilience ConfigDefaults — every .enabled is OMITTED; (A) is on in code, (B) and (C) are dev-gated', () => {
+  it('saves no (A) asyncHotPath.enabled: server.ts reads a missing value as on, so a revert undoes the change', () => {
+    for (const dev of [true, false]) {
+      const cfg = buildDefaultedConfig(dev);
+      expect(getConfigByPath(cfg, 'monitoring.tmuxResilience.asyncHotPath')).toBeDefined();
+      expect(getConfigByPath(cfg, 'monitoring.tmuxResilience.asyncHotPath.enabled')).toBeUndefined();
+    }
+  });
+
+  it('(A) reads as fleet on the ladder, and its harm line counts wrong dead verdicts, not failed calls', () => {
+    const parsed = parseLadderRegistry(fs.readFileSync(path.join(process.cwd(), 'src/data/feature-ladders.json'), 'utf-8'));
+    if (!parsed.ok) throw new Error(parsed.reason);
+    const entry = parsed.registry.entries.find(e => e.id === 'monitoring.tmuxResilience.asyncHotPath')!;
+    expect(deriveLadderRung(entry, buildDefaultedConfig(false), getMigrationDefaults('standalone')).rung).toBe('fleet');
+    const harm = entry.rungs.fleet!.metrics.filter(m => m.role === 'harm');
+    expect(harm).toHaveLength(1);
+    expect(harm[0]).toMatchObject({
+      id: 'wrong-dead-verdicts', direction: 'at-most', threshold: 0,
+      ref: { where: { kind: 'outcome', outcome: 'wrong' }, of: { kind: 'outcome', outcome: 'right' } },
+    });
+  });
+
+  it('a saved (A) enabled:false survives repeated updates (the per-agent way back)', () => {
+    const cfg: Record<string, unknown> = { monitoring: { tmuxResilience: { asyncHotPath: { enabled: false } } } };
+    for (let update = 0; update < 2; update++) {
+      migrateConfigTmuxResilienceDevGate(cfg);
+      applyDefaults(cfg, getMigrationDefaults('standalone'));
+    }
+    expect(getConfigByPath(cfg, 'monitoring.tmuxResilience.asyncHotPath.enabled')).toBe(false);
   });
 
   it('OMITS monitoring.tmuxResilience.inFlightMarker.enabled (B)', () => {
@@ -43,10 +71,9 @@ describe('tmux-resilience ConfigDefaults — the three .enabled keys are OMITTED
     expect(getConfigByPath(cfg, 'monitoring.degradedTmuxGuard.enabled')).toBeUndefined();
   });
 
-  it('OMITS all three regardless of the developmentAgent flag (the omission is structural, not gate-derived)', () => {
+  it('OMITS (B) and (C) regardless of the developmentAgent flag (the omission is structural, not gate-derived)', () => {
     for (const dev of [true, false]) {
       const cfg = buildDefaultedConfig(dev);
-      expect(getConfigByPath(cfg, 'monitoring.tmuxResilience.asyncHotPath.enabled')).toBeUndefined();
       expect(getConfigByPath(cfg, 'monitoring.tmuxResilience.inFlightMarker.enabled')).toBeUndefined();
       expect(getConfigByPath(cfg, 'monitoring.degradedTmuxGuard.enabled')).toBeUndefined();
     }
@@ -85,8 +112,6 @@ describe('tmux-resilience ConfigDefaults — the tuning knobs backfill via apply
     // The operator's explicit timeoutMs survives; the sibling default fills in.
     expect(getConfigByPath(cfg, 'monitoring.tmuxResilience.asyncHotPath.timeoutMs')).toBe(12000);
     expect(getConfigByPath(cfg, 'monitoring.tmuxResilience.asyncHotPath.maxInFlight')).toBe(4);
-    // Still no enabled — applyDefaults never adds it.
-    expect(getConfigByPath(cfg, 'monitoring.tmuxResilience.asyncHotPath.enabled')).toBeUndefined();
   });
 });
 
@@ -103,23 +128,20 @@ describe('tmux-resilience ConfigDefaults — migrate-strip idempotency over a de
       developmentAgent: true,
       monitoring: {
         tmuxResilience: {
-          asyncHotPath: { enabled: false, timeoutMs: 9000, maxInFlight: 4 },
           inFlightMarker: { enabled: false, staleTtlFactor: 2 },
         },
         degradedTmuxGuard: { enabled: false, windowSize: 64 },
       },
     };
 
-    // First strip removes the stale false on all three.
+    // First strip removes the stale false on both.
     expect(migrateConfigTmuxResilienceDevGate(cfg)).toBe(true);
-    expect(getConfigByPath(cfg, 'monitoring.tmuxResilience.asyncHotPath.enabled')).toBeUndefined();
     expect(getConfigByPath(cfg, 'monitoring.tmuxResilience.inFlightMarker.enabled')).toBeUndefined();
     expect(getConfigByPath(cfg, 'monitoring.degradedTmuxGuard.enabled')).toBeUndefined();
 
     // applyDefaults (add-missing) must NOT re-introduce enabled (the trap: a stale
     // false would never be overwritten, but applyDefaults also never re-adds it).
     applyDefaults(cfg, getMigrationDefaults('standalone'));
-    expect(getConfigByPath(cfg, 'monitoring.tmuxResilience.asyncHotPath.enabled')).toBeUndefined();
     expect(getConfigByPath(cfg, 'monitoring.tmuxResilience.inFlightMarker.enabled')).toBeUndefined();
     expect(getConfigByPath(cfg, 'monitoring.degradedTmuxGuard.enabled')).toBeUndefined();
 

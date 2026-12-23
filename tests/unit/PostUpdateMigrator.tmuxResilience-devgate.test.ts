@@ -2,21 +2,21 @@
  * tmux Event-Loop Resilience, Increment 1 — Group F (config/dev-gate plumbing).
  *
  * Verifies the `migrateConfigTmuxResilienceDevGate` strip helper (the Migration
- * Parity arm): the three dev-gated tmux-resilience `enabled` flags ship with
+ * Parity arm): the two dev-gated tmux-resilience `enabled` flags ship with
  * `enabled` OMITTED from ConfigDefaults so resolveDevAgentGate decides (live on
  * dev, dark on fleet). An EXISTING agent that ran an interim build with a
  * hardcoded `enabled: false` per sub-block carries an explicit `false`, which
  * (being explicit) would keep the gate DARK even on a dev agent (#1001). The
  * strip removes a default-shaped `false` per sub-block so the gate resolves.
  *
- * The three real sub-blocks (verified against src/core/PostUpdateMigrator.ts):
- *   - monitoring.tmuxResilience.asyncHotPath.enabled    (A)
+ * The two real sub-blocks (verified against src/core/PostUpdateMigrator.ts):
  *   - monitoring.tmuxResilience.inFlightMarker.enabled  (B)
  *   - monitoring.degradedTmuxGuard.enabled              (C)
  *
  * Per-sub-block rules: absent → no-op; `=== false` → STRIP; `=== true` →
  * preserve (an operator's explicit fleet-flip wins). No migration ever WRITES
- * `enabled`. The helper is idempotent.
+ * `enabled`. The helper is idempotent. (A) asyncHotPath.enabled is on for every agent
+ * and is not touched: a saved `false` is that agent's off switch.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -36,13 +36,13 @@ function defaultShapedFalseConfig(): Record<string, any> {
 }
 
 describe('migrateConfigTmuxResilienceDevGate — strips a default-shaped enabled:false per sub-block', () => {
-  it('strips enabled:false on ALL THREE sub-blocks (asyncHotPath, inFlightMarker, degradedTmuxGuard)', () => {
+  it('strips enabled:false on (B) and (C) and keeps a saved (A) false', () => {
     const cfg = defaultShapedFalseConfig();
     const patched = migrateConfigTmuxResilienceDevGate(cfg);
 
     expect(patched).toBe(true);
-    // (A) asyncHotPath: enabled stripped, tuning knobs preserved.
-    expect(cfg.monitoring.tmuxResilience.asyncHotPath).not.toHaveProperty('enabled');
+    // (A) asyncHotPath: a saved false is that agent's off switch and stays.
+    expect(cfg.monitoring.tmuxResilience.asyncHotPath.enabled).toBe(false);
     expect(cfg.monitoring.tmuxResilience.asyncHotPath.timeoutMs).toBe(9000);
     expect(cfg.monitoring.tmuxResilience.asyncHotPath.maxInFlight).toBe(4);
     // (B) inFlightMarker: enabled stripped, tuning knob preserved.
@@ -53,23 +53,10 @@ describe('migrateConfigTmuxResilienceDevGate — strips a default-shaped enabled
     expect(cfg.monitoring.degradedTmuxGuard.windowSize).toBe(64);
   });
 
-  it('strips ONLY the (A) sub-block when only it carries a default-shaped false (independent per-block)', () => {
-    const cfg: Record<string, any> = {
-      monitoring: {
-        tmuxResilience: {
-          asyncHotPath: { enabled: false },
-          inFlightMarker: { staleTtlFactor: 2 }, // no enabled at all
-        },
-        degradedTmuxGuard: { windowSize: 64 }, // no enabled at all
-      },
-    };
-    const patched = migrateConfigTmuxResilienceDevGate(cfg);
-
-    expect(patched).toBe(true);
-    expect(cfg.monitoring.tmuxResilience.asyncHotPath).not.toHaveProperty('enabled');
-    // The other two blocks are untouched (no enabled to strip — must not be created).
-    expect(cfg.monitoring.tmuxResilience.inFlightMarker).not.toHaveProperty('enabled');
-    expect(cfg.monitoring.degradedTmuxGuard).not.toHaveProperty('enabled');
+  it('is a NO-OP when only (A) carries a saved false', () => {
+    const cfg: Record<string, any> = { monitoring: { tmuxResilience: { asyncHotPath: { enabled: false } } } };
+    expect(migrateConfigTmuxResilienceDevGate(cfg)).toBe(false);
+    expect(cfg.monitoring.tmuxResilience.asyncHotPath.enabled).toBe(false);
   });
 
   it('PRESERVES an explicit enabled:true on each sub-block (operator fleet-flip wins)', () => {
@@ -95,7 +82,7 @@ describe('migrateConfigTmuxResilienceDevGate — strips a default-shaped enabled
     const cfg: Record<string, any> = {
       monitoring: {
         tmuxResilience: {
-          asyncHotPath: { enabled: false }, // stripped
+          asyncHotPath: { enabled: false }, // kept
           inFlightMarker: { enabled: true }, // preserved
         },
         degradedTmuxGuard: { enabled: false }, // stripped
@@ -104,7 +91,7 @@ describe('migrateConfigTmuxResilienceDevGate — strips a default-shaped enabled
     const patched = migrateConfigTmuxResilienceDevGate(cfg);
 
     expect(patched).toBe(true);
-    expect(cfg.monitoring.tmuxResilience.asyncHotPath).not.toHaveProperty('enabled');
+    expect(cfg.monitoring.tmuxResilience.asyncHotPath.enabled).toBe(false);
     expect(cfg.monitoring.tmuxResilience.inFlightMarker.enabled).toBe(true);
     expect(cfg.monitoring.degradedTmuxGuard).not.toHaveProperty('enabled');
   });
@@ -144,7 +131,7 @@ describe('migrateConfigTmuxResilienceDevGate — strips a default-shaped enabled
     const cfg = defaultShapedFalseConfig();
     migrateConfigTmuxResilienceDevGate(cfg);
     migrateConfigTmuxResilienceDevGate(cfg);
-    expect(cfg.monitoring.tmuxResilience.asyncHotPath).not.toHaveProperty('enabled');
+    expect(cfg.monitoring.tmuxResilience.asyncHotPath.enabled).toBe(false);
     expect(cfg.monitoring.tmuxResilience.inFlightMarker).not.toHaveProperty('enabled');
     expect(cfg.monitoring.degradedTmuxGuard).not.toHaveProperty('enabled');
   });

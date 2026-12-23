@@ -14,8 +14,15 @@
  * These tests pin both sides of that boundary with realistic inputs.
  */
 
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, it, expect } from 'vitest';
-import { shouldInterceptFixCommand } from '../../src/commands/server.js';
+import { handleFixCommand, shouldInterceptFixCommand, type FixCommandDeps } from '../../src/commands/server.js';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { SessionManager } from '../../src/core/SessionManager.js';
+import { StateManager } from '../../src/core/StateManager.js';
+import type { Session, SessionManagerConfig } from '../../src/core/types.js';
 
 const ATTN = 999; // the Agent Attention topic id
 const OTHER = 21624; // a normal session topic (the one from the incident screenshot)
@@ -85,4 +92,75 @@ describe('shouldInterceptFixCommand', () => {
       expect(shouldInterceptFixCommand('restart sessions', ATTN, undefined)).toBe(false);
     });
   });
+});
+
+describe('"restart sessions" ends only a session tmux clearly says is gone', () => {
+  async function send(sessionManager: unknown): Promise<string> {
+    const sent: string[] = [];
+    const deps = {
+      state: { get: (key: string) => (key === 'agent-attention-topic' ? ATTN : undefined) },
+      telegram: { sendToTopic: async (_topic: number, msg: string) => { sent.push(msg); return {}; } },
+      sessionManager,
+    } as unknown as FixCommandDeps;
+    expect(await handleFixCommand(ATTN, 'restart sessions', deps)).toBe(true);
+    expect(sent).toHaveLength(1);
+    return sent[0];
+  }
+  const stub = (alive: boolean, kill: () => boolean) => ({
+    listRecordedRunningSessions: () => [{ tmuxSession: 'a' }],
+    isSessionAliveTriState: async () => alive,
+    killSessionByTmuxName: kill,
+  });
+
+  it('reports all running when every answer is clear', async () => {
+    expect(await send(stub(true, () => { throw new Error('must not kill'); }))).toContain('All 1 session is running normally');
+  });
+
+  it('does not report a session as cleaned up when ending it failed', async () => {
+    for (const kill of [() => false, () => { throw new Error('protected'); }]) {
+      const reply = await send(stub(false, kill));
+      expect(reply).toContain('could not clean up 1 of 1 session');
+      expect(reply).not.toContain('cleaned it up');
+    }
+  });
+
+  // The real SessionManager against a tmux that hangs for "slow", with the switch on and off.
+  for (const tmuxAsyncEnabled of [true, false]) {
+    it(`keeps a session whose check times out (asyncHotPath ${tmuxAsyncEnabled ? 'on' : 'off'})`, async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-restart-sessions-'));
+      const log = path.join(dir, 'killed.log');
+      const tmux = path.join(dir, 'tmux');
+      fs.writeFileSync(tmux, [
+        '#!/bin/sh',
+        'case "$1 $3" in',
+        '  "has-session =slow") exec sleep 30 ;;',
+        '  "has-session =gone") echo "can\'t find session: gone" >&2; exit 1 ;;',
+        '  "display-message =live:") echo "claude||claude||0||||" ;;',
+        `  "kill-session "*) echo "$3" >> '${log}' ;;`,
+        'esac',
+        '',
+      ].join('\n'), { mode: 0o755 });
+      const stateDir = path.join(dir, 'state');
+      fs.mkdirSync(stateDir, { recursive: true });
+      const state = new StateManager(stateDir);
+      const manager = new SessionManager({
+        projectName: 'test-agent', tmuxPath: tmux, claudePath: '/usr/local/bin/claude', projectDir: dir,
+        maxSessions: 5, protectedSessions: [], completionPatterns: [],
+      } as unknown as SessionManagerConfig, state, { tmuxAsyncEnabled, tmuxCallTimeoutMs: 2000 });
+      try {
+        for (const name of ['gone', 'slow', 'live']) {
+          state.saveSession({ id: name, name, status: 'running', tmuxSession: name, startedAt: new Date().toISOString() } as Session);
+        }
+        const reply = await send(manager);
+        expect(fs.readFileSync(log, 'utf-8').trim()).toBe('=gone');
+        expect(state.getSession('slow')?.status).toBe('running');
+        expect(state.getSession('live')?.status).toBe('running');
+        expect(reply).toContain('Found 1 stuck session');
+        expect(reply).toContain('could not check 1 of 3 sessions');
+      } finally {
+        manager.stopMonitoring();
+        SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/fix-command-routing.test.ts' });
+      }
+    }, 20_000);
+  }
 });

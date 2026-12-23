@@ -791,21 +791,35 @@ export async function handleFixCommand(topicId: number, text: string, deps: FixC
   }
 
   if (cmd === 'restart sessions') {
-    const running = deps.sessionManager.listRunningSessions();
-    const stale = running.filter(s => !deps.sessionManager.isSessionAlive(s.tmuxSession));
-    if (stale.length === 0) {
-      await send(`All ${running.length} session${running.length === 1 ? ' is' : 's are'} running normally. No action needed.`);
-    } else {
-      for (const s of stale) {
-        try {
-          // killSession() resolves BY ID; handing it a tmux name misses the
-          // lookup and returns false silently ("the stop that does not stop").
-          // killSessionByTmuxName is the single place that resolution lives.
-          deps.sessionManager.killSessionByTmuxName(s.tmuxSession);
-        } catch { /* @silent-fallback-ok: best-effort cleanup of one stale session; the reply below still reports it and the next request retries */ }
-      }
-      await send(`Found ${stale.length} stuck session${stale.length === 1 ? '' : 's'} and cleaned ${stale.length === 1 ? 'it' : 'them'} up. New sessions will start fresh when needed.`);
+    // Only a definite "gone" may be killed: one slow tmux answer read as dead would end a live
+    // session. So the recorded list and the tri-state check, whatever asyncHotPath says. Each kill
+    // follows its own check at once, so a session that starts again under the same name meanwhile
+    // is not hit.
+    const running = deps.sessionManager.listRecordedRunningSessions();
+    const total = `${running.length} session${running.length === 1 ? '' : 's'}`;
+    let cleaned = 0;
+    let failed = 0;
+    let unclear = 0;
+    for (const s of running) {
+      const alive = await deps.sessionManager.isSessionAliveTriState(s.tmuxSession);
+      if (alive === 'indeterminate') unclear++;
+      if (alive !== false) continue;
+      let ended = false;
+      try {
+        // killSession() resolves BY ID; handing it a tmux name misses the
+        // lookup and returns false silently ("the stop that does not stop").
+        // killSessionByTmuxName is the single place that resolution lives.
+        ended = deps.sessionManager.killSessionByTmuxName(s.tmuxSession);
+      } catch { /* @silent-fallback-ok: best-effort cleanup of one stale session; the reply below reports it as not cleaned and the next request retries */ }
+      if (ended) cleaned++;
+      else failed++;
     }
+    const parts: string[] = [];
+    if (cleaned > 0) parts.push(`Found ${cleaned} stuck session${cleaned === 1 ? '' : 's'} and cleaned ${cleaned === 1 ? 'it' : 'them'} up. New sessions will start fresh when needed.`);
+    if (failed > 0) parts.push(`I could not clean up ${failed} of ${total}.`);
+    if (unclear > 0) parts.push(`I could not check ${unclear} of ${total} just now, so I left ${unclear === 1 ? 'it' : 'them'} running. Please try again in a few minutes.`);
+    if (parts.length === 0) parts.push(`All ${running.length} session${running.length === 1 ? ' is' : 's are'} running normally. No action needed.`);
+    await send(parts.join(' '));
     return true;
   }
 
@@ -8321,9 +8335,10 @@ export async function startServer(options: StartOptions): Promise<void> {
     // readonly constructor arg — so the guard is built HERE with a LATE-BOUND raiseAttention
     // (a closure over a mutable holder), then the holder + the stall listener + the guard-
     // registry getter are wired later (the §C block before sleepWakeDetector.start()). When
-    // the dev-gate resolves off, tmuxAsyncEnabled is false ⇒ SessionManager's tmux callsites
+    // (A) is switched off, tmuxAsyncEnabled is false ⇒ SessionManager's tmux callsites
     // stay on today's sync byte-for-byte path (D6) and the guard never fires.
-    const _tmuxAsyncEnabled = resolveDevAgentGate(config.monitoring?.tmuxResilience?.asyncHotPath?.enabled, config);
+    // (A) is on for every agent: a missing value is on, only an explicit false is off.
+    const _tmuxAsyncEnabled = config.monitoring?.tmuxResilience?.asyncHotPath?.enabled !== false;
     const _degradedTmuxEnabled = resolveDevAgentGate(config.monitoring?.degradedTmuxGuard?.enabled, config);
     // Wire the cross-process marker MIRROR (the WRITER side, owned by this server process).
     // The stateDir here is byte-identical to the one TelegramLifeline passes to ServerSupervisor
@@ -22028,10 +22043,9 @@ export async function startServer(options: StartOptions): Promise<void> {
     let _eventLoopLagReader: (() => number | null) | null = null;
     let wakeTunnelRecoveryInFlight = false;
     let wakeTunnelRestartTask: Promise<void> | null = null;
-    const _tmuxAsyncHotPathWakeGuard = resolveDevAgentGate(
-      config.monitoring?.tmuxResilience?.asyncHotPath?.enabled,
-      config,
-    );
+    // The async hot path is on for every agent; this guard is not. It stays on development
+    // agents, and turning the hot path off there still turns it off.
+    const _tmuxAsyncHotPathWakeGuard = resolveDevAgentGate(_tmuxAsyncEnabled ? undefined : false, config);
     sleepWakeDetector.on('wake', async (event: { sleepDurationSeconds: number; timestamp: string; lowConfidence?: boolean }) => {
       console.log(`[SleepWake] Wake detected after ~${event.sleepDurationSeconds}s sleep`);
       // B2 wake grace: lag alone cannot read impaired/saturated for 2 min after a wake.

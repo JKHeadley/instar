@@ -868,16 +868,10 @@ export const DEV_GATED_FEATURES: DevGatedFeature[] = [
     justification: 'Internal-call routing only; behavior-preserving when off (no llmQueue injected ⇒ the rung is a no-op ⇒ EXACTLY today\'s heuristic-on-exhaustion behavior). On a dev agent it runs live on DEFERRABLE (non-awaited, background) calls ONLY — a GATING call NEVER reaches the queue rung (structural: deferrable = !gating && deferrable; D5). The dedicated queue is bounded (maxConcurrent 1, its own small daily cap so it cannot starve interactive callers) and each enqueued call is timeout-bounded; it adds bounded WAITS, not new calls — no spend increase (same call count or fewer), no destructive action, no egress. Reuses the existing wedge-safe LlmQueue.',
   },
   // ── tmux Event-Loop Resilience, Increment 1 (tmux-event-loop-resilience-spec).
-  //    The three gates ride the developmentAgent dark-feature gate: each ConfigDefaults
+  //    (A) asyncHotPath is on by default for every agent. The other two ride the developmentAgent dark-feature gate: each ConfigDefaults
   //    sub-block OMITS `enabled` (NOT hardcoded false — #1001), so resolveDevAgentGate
-  //    flips them LIVE on a dev agent / DARK on the fleet. All three are non-destructive
+  //    flips them LIVE on a dev agent / DARK on the fleet. Both are non-destructive
   //    and behavior-preserving (or strictly-safer) when off. ──
-  {
-    name: 'tmuxResilienceAsyncHotPath',
-    configPath: 'monitoring.tmuxResilience.asyncHotPath.enabled',
-    description: 'tmux Event-Loop Resilience (A) — the bounded async tmux hot path + tri-state classifier that stops a slow/wedged shared tmux server from blocking the event loop or spuriously reaping a live session.',
-    justification: 'Behavior-preserving when off (D1/D6 — the off path is today\'s sync behavior byte-for-byte). When live the on-path is bounded (9s + SIGKILL per call) and CAPPED — single-flight coalescing per (op,session) + a max-in-flight ceiling mean it can never fan out MORE subprocesses than today, only fewer. Destructive actions become strictly POSITIVE-signal-gated: an indeterminate (slow/timed-out) tmux probe PRESERVES the session (never reaps), so the on-path is strictly safer than the current false-on-timeout reap. No egress, no third-party spend, no LLM, no new destructive action.',
-  },
   {
     name: 'tmuxResilienceInFlightMarker',
     configPath: 'monitoring.tmuxResilience.inFlightMarker.enabled',

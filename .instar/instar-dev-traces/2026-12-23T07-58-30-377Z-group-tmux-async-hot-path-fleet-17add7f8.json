@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "slug": "group-tmux-async-hot-path-fleet",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-23T07:58:30.377Z",
+  "artifactPath": "upgrades/side-effects/group-tmux-async-hot-path-fleet.md",
+  "artifactSha256": "f0b87d4ee2f36bae0cdbb07ac8f90ec83d2f7d713d2a50ad0f17ecfdb1b21aee",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/config/ConfigDefaults.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/SessionManager.ts",
+    "src/core/devGatedFeatures.ts",
+    "src/core/types.ts",
+    "src/data/feature-ladders.json",
+    "tests/e2e/tmux-resilience-lifecycle.test.ts",
+    "tests/unit/PostUpdateMigrator.tmuxResilience-devgate.test.ts",
+    "tests/unit/devGatedFeatures-wiring.test.ts",
+    "tests/unit/fix-command-routing.test.ts",
+    "tests/unit/tmux-resilience-config-devgate.test.ts",
+    "tests/unit/wake-handler-amplifier-guard.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Reads a missing switch as on for code that already runs on the development agent. Nothing is written to configs, so a revert or enabled:false undoes it. Below the risk floor (fleet rollout signal); the parent spec is converged and approved and names this step in D6.",
+  "eli16Path": "docs/specs/tmux-event-loop-resilience.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-tmux-async-hot-path-fleet.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b99120ecaf67d559b1035171d7fbef63c20cb98a79dee838bde687dd3c635fe8",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-23T07:58:30.990Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The change adds no loop, retry or scheduled work."
+  }
+}
