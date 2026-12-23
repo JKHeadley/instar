@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { waitFor } from '../helpers/setup.js';
 import {
   AGY_LOG_RECORD_RE,
   agyLogCreditOverflowState,
@@ -339,12 +340,13 @@ describe('round 10 precision: the job prompt file lives under the slot (0700) an
     fs.writeFileSync(slow, '#!/bin/sh\nsleep 1\n', { mode: 0o755 });
     const killed = buildAgyHeadlessJobLaunch({ binaryPath: slow, prompt: 'p', tmpRoot: scratch });
     const child = spawn(killed.argv[0], killed.argv.slice(1), { env: { PATH: '/usr/bin:/bin' }, stdio: 'ignore' });
-    await new Promise((r) => setTimeout(r, 200));
+    const exited = new Promise((r) => child.on('exit', r));
+    // The wrapper sets its traps first and creates the output file after, so the file proves the traps.
+    await waitFor(() => fs.existsSync(killed.outputFile), 10_000);
     child.kill('SIGTERM');
-    await new Promise((r) => child.on('exit', r));
-    await new Promise((r) => setTimeout(r, 100));
+    await exited;
     expect(fs.existsSync(killed.promptFile)).toBe(false);
-  }, 15_000);
+  }, 60_000);
 
   it('the per-spawn sweep removes scratch dirs of runs that are not live (SIGKILL / crash / failed spawn)', async () => {
     const { sweepAgyJobScratch } = await import('../../src/providers/adapters/antigravity-cli/slotFolder.js');
