@@ -12,10 +12,12 @@ import { SessionManager } from '../../src/core/SessionManager.js';
 import {
   createTempProject,
   createMockClaude,
+  processGroupExists,
   waitFor,
 } from '../helpers/setup.js';
 import type { TempProject } from '../helpers/setup.js';
 import type { JobDefinition } from '../../src/core/types.js';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -120,5 +122,27 @@ describeMaybe('JobScheduler (integration)', () => {
     const jobState = project.state.getJobState('fast-test');
     expect(jobState).not.toBeNull();
     expect(jobState!.lastRun).toBeTruthy();
+  });
+});
+
+describeMaybe('temp project cleanup', () => {
+  it('returns only after the programs in its tmux sessions have ended', async () => {
+    const project = createTempProject();
+    const ready = path.join(project.dir, 'ready');
+    const session = `${path.basename(project.dir)}-slow-exit`;
+    // Takes half a second to end after tmux kills its session; ends by itself after ten.
+    const script = `trap 'sleep 0.5; exit' HUP; touch '${ready}'; for i in {1..200}; do sleep 0.05; done`;
+    let pid = 0;
+    try {
+      execFileSync(tmuxPath!, ['new-session', '-d', '-s', session, '/bin/bash', '-c', script]);
+      pid = Number(execFileSync(tmuxPath!, ['list-panes', '-t', `=${session}:`, '-F', '#{pane_pid}'], { encoding: 'utf-8' }));
+      await waitFor(() => fs.existsSync(ready));
+    } finally {
+      project.cleanup();
+    }
+
+    expect(pid).toBeGreaterThan(0);
+    expect(processGroupExists(pid)).toBe(false);
+    expect(fs.existsSync(project.dir)).toBe(false);
   });
 });
