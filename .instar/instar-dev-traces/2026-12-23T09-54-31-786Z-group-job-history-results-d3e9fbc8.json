@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "group-job-history-results",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-23T09:54:31.786Z",
+  "artifactPath": "upgrades/side-effects/group-job-history-results.md",
+  "artifactSha256": "5f728598a8f285836d1c9bef9e13c51f1a5a16eba2469385f34beb666074d66b",
+  "coveredFiles": [
+    "tests/unit/JobScheduler.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two existing tests read their temporary history after completion. No change to the shipped scheduler.",
+  "eli16Path": "upgrades/side-effects/job-history-results.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-job-history-results.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "bf14566efe788b14896492152bb2cabc0ca9cb1cae797f347592e64e366fc5a4",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-23T09:54:31.889Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Two assertions read a temporary file and initiate no action or retry."
+  }
+}
