@@ -373,6 +373,48 @@ describe('handleReadyAndInject: the pane is read again after the settle wait', (
     expect(sendKeysInvocations.some(args => args.includes('Enter'))).toBe(true);
   });
 
+  // Codex shows a paste of up to about 1,000 characters in full. A restart message is about
+  // 900 characters on 15 lines, so its first line is above the last eight lines of the pane.
+  const LONG_MESSAGE = ['[IMPORTANT: Read the saved context first]', ...Array.from({ length: 14 }, (_, i) => `line ${i + 2} of the message`)].join('\n');
+  const composer = (text: string) => ['• Earlier output', '', `› ${text.split('\n').join('\n  ')}`].join('\n');
+  const LONG_COMPOSER = composer(LONG_MESSAGE);
+  const STATUS_BAR = '\n\n  gpt-5.6-sol high · ~/work';
+
+  it.each([
+    ['the box shows a long message in full', LONG_COMPOSER, true],
+    ['the same with the status bar below', LONG_COMPOSER + STATUS_BAR, true],
+    ['another long text is in the box', composer(LONG_MESSAGE.replace('IMPORTANT', 'SOMETHING ELSE')) + STATUS_BAR, false],
+    ['an old empty prompt is above other output', `› \n${LONG_MESSAGE}`, false],
+    ['a footerless dialog opened below a long message', `${LONG_COMPOSER}\n${FOOTERLESS_DIALOG}`, false],
+    ['a dialog with a footer opened below a long message', `${LONG_COMPOSER}\n${UNKNOWN_DIALOG}`, false],
+    ['a numbered menu opened below a long message', `${LONG_COMPOSER}\n${CODEX_UPDATE_MENU}`, false],
+    ['a long screen has no prompt glyph at all', LONG_COMPOSER.replace('› ', '  '), false],
+  ])('delayed Enter: %s', async (_name, frame, pressed) => {
+    const priv = manager as unknown as {
+      injectBootstrap(s: string, m: string, c: number | undefined, o: unknown): Promise<void>;
+    };
+    paneContent = READY_PROMPT;
+    await priv.injectBootstrap(TMUX, LONG_MESSAGE, undefined, { wait: false, promptGate: true });
+    paneContent = frame;
+    await vi.runAllTimersAsync();
+    expect(sendKeysInvocations.some(args => args.includes('Enter'))).toBe(pressed);
+  });
+
+  it.each([
+    ['at the bottom of the screen', '› 1. Resume session\n  2. Cancel'],
+    ['with other lines below it', `› 1. Resume session\n  2. Cancel${'\n  more text'.repeat(9)}`],
+    ['its last option selected, other lines below it', `  1. Cancel\n› 2. Resume session${'\n  more text'.repeat(9)}`],
+  ])('delayed Enter: a footerless menu whose option reads like the message is refused, %s', async (_name, frame) => {
+    const priv = manager as unknown as {
+      injectBootstrap(s: string, m: string, c: number | undefined, o: unknown): Promise<void>;
+    };
+    paneContent = READY_PROMPT;
+    await priv.injectBootstrap(TMUX, 'Resume session\nand continue', undefined, { wait: false, promptGate: true });
+    paneContent = frame;
+    await vi.runAllTimersAsync();
+    expect(sendKeysInvocations.some(args => args.includes('Enter'))).toBe(false);
+  });
+
   it('classification and footer come from one capture, so a ready frame never vouches for a later one', () => {
     const read = (manager as unknown as { firstMessagePaneState(s: string): string | null }).firstMessagePaneState.bind(manager);
     paneFrames = [READY_PROMPT, ''];

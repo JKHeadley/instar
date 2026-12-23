@@ -13991,7 +13991,15 @@ rm()  { "${shimRunner}" rm  "$@"; }
     const output = this.captureOutput(tmuxSession, 20);
     const lines = (output ?? '').split('\n').filter(l => l.trim());
     const dialog = !!output && (paneShowsAccountOwnerDialog(output) || paneShowsDialogFooter(output));
-    if (!dialog && lines.length > 0 && tailShowsComposerWithText(lines.slice(-8).join('\n'), message)) return;
+    // Codex shows a paste of up to about 1,000 characters in full, so the start of a long
+    // message can sit above the last eight lines. Up there only that start counts, and only
+    // directly after the last prompt glyph: an empty prompt, a numbered option or another
+    // text is no evidence.
+    const start = (message.split('\n').find(l => l.trim()) ?? '').trim().slice(0, 24);
+    const box = lines.map(l => /[❯›]/.test(l)).lastIndexOf(true);
+    const startsAbove = start.length >= 8 && box >= 0 && box < lines.length - 8
+      && lines[box].split(/[❯›]/)[1].trimStart().startsWith(start);
+    if (!dialog && lines.length > 0 && (startsAbove || tailShowsComposerWithText(lines.slice(-8).join('\n'), message))) return;
     const pending = this.pendingInjects.list().records.find(r => r.tmuxSession === tmuxSession && !r.tombstone && !r.doNotReplay);
     if (pending) this.pendingInjects.record({ ...pending, doNotReplay: true });
     console.error(`[SessionManager] A menu or dialog opened in "${tmuxSession}" after the first message was pasted: no Enter pressed. Outcome uncertain; the message is not replayed.`);
