@@ -199,8 +199,11 @@ if(!publication&&this.publishedMarker())throw new Error('graph-bootstrap-establi
  // One discovery report per peer and failure class per window: one entry per round filled the 100-entry degradation
  // buffer and hid every other degradation (2026-11-28).
  private readonly shouldReportDiscovery=createReportThrottle();
- private report(reason:string,detail?:string){DegradationReporter.getInstance().report({feature:'Conversations.ownedDefault',primary:'Owned machine Conversations custody',fallback:'Retain queued intent and withhold unverified shared commitment',reason,impact:detail?`Conversations synchronization remains pending (${detail})`:'Conversations synchronization remains pending',internalOnly:true});}
- // Only the discovery round is throttled: it repeats every few seconds while a peer is away. Other reports stay as they were.
+ // Every report: once per cause and detail per window. One warning that came every few seconds filled the same list again
+ // (2026-12-23). A new cause, or a new machine in the detail, is reported at once.
+ private readonly shouldReport=createReportThrottle();
+ private report(reason:string,detail?:string){if(!this.shouldReport(`${reason}|${detail??''}`))return;DegradationReporter.getInstance().report({feature:'Conversations.ownedDefault',primary:'Owned machine Conversations custody',fallback:'Retain queued intent and withhold unverified shared commitment',reason,impact:detail?`Conversations synchronization remains pending (${detail})`:'Conversations synchronization remains pending',internalOnly:true});}
+ // The discovery round keeps its own throttle per peer: its detail lists several machines.
  // One entry per round at most, listing every newly failing peer: two reports in the same millisecond would share the
  // reporter's persisted key and one would overwrite the other.
  private reportDiscovery(failures:ReadonlyArray<{machineId:string;refused:boolean}>){const fresh=failures.filter(row=>this.shouldReportDiscovery(discoveryReportKey('graph-bootstrap-publication-unknown',row.machineId,row.refused)));if(!fresh.length)return;this.report('graph-bootstrap-publication-unknown',fresh.map(row=>`machine ${row.machineId} ${row.refused?'refused the graph status request':'did not confirm the shared graph'}`).join('; '));}

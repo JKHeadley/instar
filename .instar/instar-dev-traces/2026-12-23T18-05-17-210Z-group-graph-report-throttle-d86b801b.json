@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-graph-report-throttle",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-23T18:05:17.210Z",
+  "artifactPath": "upgrades/side-effects/group-graph-report-throttle.md",
+  "artifactSha256": "68a19997c13d775b1415db28313407f1efbeb65e097f24d19bd2f3e9adc4b55a",
+  "coveredFiles": [
+    "src/server/ConversationGraphDefault.ts",
+    "tests/e2e/conversation-graph-report-throttle-alive.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A few lines that use an existing limiter for all warnings of one feature. It only writes fewer repeated records; no decision reads them, nothing is saved, and a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/graph-report-throttle.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-graph-report-throttle.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4fd8a564380d70d3ba81700fafa33fc9003741dd47c09b021240c138e440fa35",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-23T18:05:17.392Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Nothing new repeats; an existing repeat writes less."
+  }
+}
