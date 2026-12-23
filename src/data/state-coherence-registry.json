@@ -2596,6 +2596,17 @@
       }
     },
     {
+      "category": "local-verify-rental-diagnostics",
+      "description": "Private controller phases, timing, status and exit metadata without request or response content.",
+      "scope": "machine-local",
+      "freshness": "n/a",
+      "conflictShape": "append-only",
+      "transport": "none",
+      "paths": ["state/local-verify/rental-diagnostics.jsonl"],
+      "grandfathered": false,
+      "retention": { "class": "A", "access": "streamed", "maxBytes": 1048576, "keepSegments": 1, "note": "Start a fresh log at one MiB." }
+    },
+    {
       "category": "local-verify-rental-controller",
       "description": "The Studio routes only the named paired worker to its local controller socket.",
       "scope": "machine-local",

@@ -248,6 +248,22 @@ describe('Multi-Machine HTTP E2E', () => {
   });
 
 
+  it('records an unavailable rental listener locally without exposing the request', async () => {
+    const dir = path.join(envA.stateDir, 'state', 'local-verify');
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const route = '/local-verify/rental/v1';
+    const body = { route, studio: envA.machineId, message: { op: 'prepare', detail: 'private fixture' } };
+    const response = await fetch(baseA + route, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...signRequest(envB.machineId, envB.signingKeys.privateKey, body) },
+      body: JSON.stringify(body),
+    });
+    expect(response.status).toBe(409);
+    expect(await response.text()).toBe('Conflict');
+    const row = fs.readFileSync(path.join(dir, 'rental-diagnostics.jsonl'), 'utf8').trim().split('\n').at(-1)!;
+    expect(JSON.parse(row)).toEqual({ at: expect.any(String), elapsedMs: expect.any(Number),
+      op: 'prepare', stage: 'listener', status: 409, reason: 'failed' });
+  });
+
   it('team access rows go only to an authenticated machine', async () => {
     const body = { have: { 'x/y': 3 } };
     const refused = await fetch(`${baseA}/api/team-access/rows`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });

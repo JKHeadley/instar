@@ -1,6 +1,7 @@
 /** A booked peer owns both portions. Only the installed controller opens the
  * authenticated guest channel. No checkout path, environment or credential is
  * copied into its protocol. The controller must never provision on replay. */
+import { rentalDiagnostic } from './rentalDiagnostics.js';
 import { spawn } from 'node:child_process';
 import { isUtf8 } from 'node:buffer';
 import { isDeepStrictEqual } from 'node:util';
@@ -56,12 +57,13 @@ interface Preparation {
   grants: readonly [];
 }
 export type RentalTransport = (controller: string, prepare: Preparation,
-  pin: (publicKeyPem: string) => string, signal: AbortSignal) => Promise<unknown>;
+  pin: (publicKeyPem: string) => string, signal: AbortSignal, stateDir?: string) => Promise<unknown>;
 
 /** One JSON line each direction per phase. Wait for clean exit, including
  * after receiving a syntactically valid answer. A protocol error is terminal. */
-export const bookedController: RentalTransport = (controller, prepare, pin, signal) => new Promise((resolve, reject) => {
+export const bookedController: RentalTransport = (controller, prepare, pin, signal, stateDir) => new Promise((resolve, reject) => {
   signal.throwIfAborted();
+  const start = performance.now();
   const child = spawn(controller, [], {
     cwd: path.dirname(controller), stdio: ['pipe', 'pipe', 'ignore'],
     env: { PATH: [path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter) },
@@ -103,6 +105,7 @@ export const bookedController: RentalTransport = (controller, prepare, pin, sign
   });
   child.once('close', (code, killed) => {
     signal.removeEventListener('abort', stop);
+    if (stateDir) rentalDiagnostic(stateDir, start, { phase: pinned ? 'run' : 'prepare', exitCode: code, signal: killed });
     if (failure || code !== 0 || killed || !pinned) return reject(failure ?? new Error('Rental controller failed'));
     try { resolve(frame()); }
     catch { reject(new Error('Incomplete rental packet')); }
@@ -195,7 +198,7 @@ export async function runRental({ input, train, inventory, lock, deadlineMs, cur
       const digest = store.pin(assignment, pem);
       if (!live()) throw new Error('Expired rental key');
       return digest;
-    }, stop.signal);
+    }, stop.signal, b.stateDir);
     const local = assignments.filter(a => a.host === 'mac').map(async a => runMac(a));
     // Wait for every process to finish before the caller releases its suite slot.
     const done = await Promise.allSettled([guest, ...local].map(p => p.catch(e => { stop.abort(); throw e; })));

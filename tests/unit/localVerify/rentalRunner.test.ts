@@ -245,6 +245,11 @@ describe('an explicitly booked predicted peer run', () => {
     if (code !== 0) await expect(run).rejects.toThrow('controller failed');
     else if (ending !== '\n') await expect(run).rejects.toThrow('Incomplete rental packet');
     else await expect(run).resolves.toHaveProperty('receipt');
+    const log = path.join(options.input.rental!.stateDir, 'rental-diagnostics.jsonl');
+    expect(fs.statSync(log).mode & 0o077).toBe(0);
+    expect(JSON.parse(fs.readFileSync(log, 'utf8'))).toEqual({
+      at: expect.any(String), elapsedMs: expect.any(Number), phase: 'run', exitCode: code, signal: null,
+    });
     expect(phases).toEqual(['prepare', 'run']);
     expect(Object.keys(prepare!).sort()).toEqual(['assignment', 'assignments', 'grants', 'op', 'train']);
     expect(prepare!.grants).toEqual([]);
@@ -268,6 +273,10 @@ describe('an explicitly booked predicted peer run', () => {
     expect(settled).not.toHaveBeenCalled();
     child.emit('close', null, 'SIGKILL');
     await expect(run).rejects.toThrow('controller interrupted');
+    const log = path.join(options.input.rental!.stateDir, 'rental-diagnostics.jsonl');
+    expect(JSON.parse(fs.readFileSync(log, 'utf8'))).toMatchObject({
+      phase: 'prepare', exitCode: null, signal: 'SIGKILL',
+    });
   });
 
   it('rechecks the booking through cleanup after the join has been saved', async () => {

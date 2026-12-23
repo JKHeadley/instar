@@ -1,0 +1,107 @@
+{
+  "ts": "2026-12-23T11:20:40.964Z",
+  "slug": "group-rental-diagnostics",
+  "headCommit": "003fec9170de27310d30f2486fdbac80862c6ec5",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 80,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/state-coherence-registry.json",
+      "src/localVerify/rentalDiagnostics.ts",
+      "src/localVerify/rentalRunner.ts",
+      "src/server/rentalController.ts"
+    ],
+    "addedLines": 67,
+    "deletedLines": 13
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f92259beaa437a213749cedf494c7d08d443a2c833c8fad810ba87bf46aa47f8",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One bounded local diagnostic file per machine. The existing child close and controller request trigger writes. There is no new loop or action."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Metadata only at two existing boundaries. No credentials, request or response contents, retries, new permissions or credit changes.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-23T11-19-57-777Z-group-rental-diagnostics-302eba95.json",
+      "hash": "d3f8b6820f982ef710a1172a1494b6556fc15489",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-rental-diagnostics.md",
+      "hash": "3bbc0bdaf7f2c9e784dcd6ce1f70667709f69c22",
+      "stagedHash": "3bbc0bdaf7f2c9e784dcd6ce1f70667709f69c22"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 151
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 138
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 363
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/state-coherence-registry.json",
+        "added": 11,
+        "deleted": 0,
+        "baseBlob": "e1f71a5caeecf1e467ac1e898e6dfc31893f7a27",
+        "stagedBlob": "beb420bdc71b2afe9dde84246715d7df678dda55"
+      },
+      {
+        "path": "src/localVerify/rentalDiagnostics.ts",
+        "added": 21,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "5136b052fca47496f98c34050ccbf8bcddaf0897"
+      },
+      {
+        "path": "src/localVerify/rentalRunner.ts",
+        "added": 6,
+        "deleted": 3,
+        "baseBlob": "f4840f2990f43a1cb3bd114bc11e06084d2dab81",
+        "stagedBlob": "a0c81270c8a0092914db7b02b2d1310f49b079b3"
+      },
+      {
+        "path": "src/server/rentalController.ts",
+        "added": 29,
+        "deleted": 10,
+        "baseBlob": "ef3cdc6aa5e690b81f0fd938fd28e44d432f7d0d",
+        "stagedBlob": "0811ebc39ef95d02e902e12e9b5eff830c94bf20"
+      }
+    ]
+  }
+}

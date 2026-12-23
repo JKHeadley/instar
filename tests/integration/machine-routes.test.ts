@@ -12,7 +12,7 @@
  * - State sync acknowledgment
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -790,6 +790,36 @@ it('binds a booked controller reply to the paired Mini, request, nonce and Studi
     await post().set(signRequest(env.bId, env.bSigning.privateKey, prepare)).send(prepare).expect(200);
     expect(seen).toEqual([body.message, prepare.message]);
   } finally {
+    if (server.listening) await new Promise<void>(resolve => server.close(() => resolve()));
+    env.nonceStore.destroy();
+    cleanup(root);
+  }
+});
+
+it('keeps a listener timeout private and returns the same conflict', async () => {
+  const root = fs.mkdtempSync('/tmp/instar-timeout-');
+  const env = createTestEnv(root);
+  const dir = path.join(root, 'state', 'local-verify');
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const socket = unixSocketPath(dir, 'rental.sock');
+  const server = createListener(client => {
+    client.once('data', () => vi.advanceTimersByTime(55_000));
+  });
+  try {
+    await new Promise<void>((resolve, reject) => server.once('error', reject).listen(socket, resolve));
+    fs.chmodSync(socket, 0o600);
+    fs.writeFileSync(path.join(dir, 'rental-controller.json'), JSON.stringify({ v: 1, mini: env.bId }), { mode: 0o600 });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const body = { route: rentalRoute, studio: env.aId, message: { op: 'status', detail: 'never log me' } };
+    await request(env.app).post(rentalRoute).set(signRequest(env.bId, env.bSigning.privateKey, body))
+      .send(body).expect(409, 'Conflict');
+    const log = path.join(dir, 'rental-diagnostics.jsonl');
+    expect(fs.statSync(log).mode & 0o077).toBe(0);
+    expect(JSON.parse(fs.readFileSync(log, 'utf8'))).toEqual({
+      at: expect.any(String), elapsedMs: expect.any(Number), op: 'status', status: 409, stage: 'exchange', reason: 'timeout',
+    });
+  } finally {
+    vi.useRealTimers();
     if (server.listening) await new Promise<void>(resolve => server.close(() => resolve()));
     env.nonceStore.destroy();
     cleanup(root);
