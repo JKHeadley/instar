@@ -107,6 +107,21 @@ describe('mixed process listings', () => {
     expect(kill).not.toHaveBeenCalled();
   });
 
+  it("takes the listing's own ps for no worker when macOS prints its name in brackets, and names a real leftover", async () => {
+    vi.spyOn(process, 'kill').mockImplementation(() => true);
+    for (const [row, leftover] of [
+      [`42 ${process.pid} ${process.pid} (ps)`, undefined],
+      [`42 ${process.pid} ${process.pid} /bin/ps`, undefined],
+      [`42 1 ${process.pid} (ps)`, '(ps)'],
+      [`42 1 ${process.pid} /opt/tools/worker`, 'worker'],
+    ] as const) {
+      state.snapshots = [leader, leader, leader, leader, `${leader}\n${row}`];
+      const result = await run();
+      expect(result.quiescent).toBe(leftover === undefined);
+      expect(result.groupLeftover).toBe(leftover);
+    }
+  });
+
   it('preserves signal targets and never signals the exited child for a malformed extra row', async () => {
     const kill = vi.spyOn(process, 'kill').mockImplementation(() => true);
     for (const listing of [mixed, leader + '\nmalformed']) {
