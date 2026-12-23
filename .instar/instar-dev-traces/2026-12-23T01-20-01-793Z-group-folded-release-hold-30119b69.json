@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-folded-release-hold",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-23T01:20:01.793Z",
+  "artifactPath": "upgrades/side-effects/group-folded-release-hold.md",
+  "artifactSha256": "eaf44cf2989da2543d82e6eafdde21425e74534bd4b4ae5a3722db3bbbc8e5be",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two comparisons in an existing wait accept one more case; every proof stays as it was; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/folded-release-hold.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-folded-release-hold.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6648f0e87531655eb85166fbd40438ef3ade07b7d21d3b400290fcd89bea2779",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-23T01:20:01.969Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

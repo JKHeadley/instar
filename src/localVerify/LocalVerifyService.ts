@@ -7384,12 +7384,19 @@ export class LocalVerifyService {
       && this.parallelStackAttempts.get(entry) === attempt;
   }
 
+  /** The queued main check whose landing is being decided from its just-finished parent. A release already
+   * folded into that landing is the observed head, while the queue still names the landing. */
+  private awaitsParentCredit(e: QueueEntry): boolean {
+    const pending = this.mainParentCreditPendingHead;
+    return e.kind === 'main' && pending !== null && (e.headSha === pending || this.releaseAlias.get(pending) === e.headSha);
+  }
+
   private dispatchable(e: QueueEntry, heldPrs: Set<number>, peer?: string): boolean {
     if (this.markHolds(e)) return false;
     if (!e.stack && e.kind !== 'main' && this.stackDependencyBlocks(e.pr, e.headSha)) return false;
     if (this.repairingBase.size || this.retiringStack(e) || e === this.trainPlanning || !this.parallelChangeAllowed(e, 'peer', peer)) return false;
     if (this.manualMergeDefersMain(e)) return false;
-    if (e.kind === 'main' && e.headSha === this.mainParentCreditPendingHead) return false;
+    if (this.awaitsParentCredit(e)) return false;
     if (e.kind !== 'main' && this.mergeConflictCheckHead !== null) return false;
     // The replay marker is coordinator-owned and changes state at local child
     // start. Keep these entries local until peer handoff carries that authority.
@@ -10129,7 +10136,7 @@ export class LocalVerifyService {
       // Even during the health write, dispatch read or retry backoff, only the
       // failed head may run. Peer routing already requires healthy main.
       && (e.kind !== 'main' || (!mainOnPeer && (!pin || e.headSha === pin)))
-      && !(e.kind === 'main' && e.headSha === this.mainParentCreditPendingHead));
+      && !this.awaitsParentCredit(e));
     // Queue controls, the start check: a change the operator holds never starts (its entry is
     // normally already out of the queue; this covers one that could not be moved yet).
     if (this.queueControlsOn() && this.operator.anyHold()) admissible = admissible.filter((e) => e.kind === 'main' || !this.operator.isHeld(e.pr));

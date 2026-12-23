@@ -1641,7 +1641,7 @@ describe('protected main equal-tree verification credit', () => {
       seams.baseHead = async () => child;
     };
     /** Parent check starts on main, #4613 lands while it runs, the parent finishes clean. */
-    async function lateParent(opts: { unknown?: string; childParent?: string; childRetried?: boolean; epochAtFinish?: number; holderAtFinish?: string; runNotOnObservedHead?: boolean; retainedRetry?: string; anchorWriteFails?: boolean; merge?: { confirmed: boolean; tree?: string } } = {}) {
+    async function lateParent(opts: { unknown?: string; childParent?: string; childRetried?: boolean; epochAtFinish?: number; holderAtFinish?: string; runNotOnObservedHead?: boolean; retainedRetry?: string; anchorWriteFails?: boolean; foldedRelease?: string; merge?: { confirmed: boolean; tree?: string } } = {}) {
       const s = setup({ watermark: { lastGreenHead: priorGreen }, views: { 4613: view({ baseRefOid: parent, headRefOid: prHead }) } });
       let epoch = 7;
       let holder = 'm1';
@@ -1660,6 +1660,24 @@ describe('protected main equal-tree verification credit', () => {
       s.advance(2 * 60_000);
       s.svc.noteMainHead(child);
       await s.svc.settle();
+      if (opts.foldedRelease) {
+        // The landing's release arrives while the parent still runs: it joins the queued landing check.
+        const release = opts.foldedRelease;
+        const seams = s.svc['seams'];
+        const landing = seams.commitInfo!;
+        seams.commitInfo = async candidate => candidate === release ? {
+          subject: 'chore: release v1.3.2410 [skip ci]', parents: [child], tree: sha('e'),
+          releaseDelta: '9'.repeat(64), files: [{ filename: 'package-lock.json' }],
+        } : landing(candidate);
+        seams.baseHead = async () => release;
+        seams.readMainForDispatch = async () => release;
+        s.svc.noteMainHead(release);
+        s.advance(2 * 60_000);
+        s.svc.noteMainHead(release);
+        await s.svc.settle();
+        expect(s.svc['releaseAlias'].get(release)).toBe(child);
+        expect(s.svc.snapshot().queue.filter(entry => entry.kind === 'main').map(entry => entry.headSha)).toEqual([child]);
+      }
       if (opts.unknown) {
         // A busy suite keeps the queued child waiting until the health write has finished.
         if (opts.unknown !== 'overtaken') s.setHolders([999]);
@@ -1734,6 +1752,22 @@ describe('protected main equal-tree verification credit', () => {
           }
         } finally { s.svc.shutdown(); }
       });
+
+    it('decides the landing from the finished parent when its release was already folded into the queued check', async () => {
+      const release = sha('a');
+      const { s, events } = await lateParent({ foldedRelease: release });
+      try {
+        await s.flush();
+        await s.svc.settle();
+        expect(s.spawned).toHaveLength(1);
+        expect(events).not.toContain('"why":"protected-read-at-start"');
+        expect(events).toContain('"event":"main-late-parent-adopted"');
+        expect(s.svc['localMainBaselineAt']).toBe(Date.parse(parentFinishedAt));
+        expect(s.svc['equalTreeMainCredits']).toBe(1);
+        expect(s.svc.mainHealth().lastGreenHead).toBe(release);
+        expect(s.svc.snapshot().queue).toHaveLength(0);
+      } finally { s.svc.shutdown(); }
+    });
 
     it.each([
       { name: 'exact proof', merge: { confirmed: true }, credited: true },
