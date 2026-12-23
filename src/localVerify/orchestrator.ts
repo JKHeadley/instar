@@ -103,6 +103,8 @@ export interface ExecResult {
   groupReadDeadlineKilled?: true;
   /** The final observation could not establish membership within its budget. */
   groupReadUnknown?: true;
+  /** Set when the final read still saw members: their program names, never their arguments. */
+  groupLeftover?: string;
   unitOutput?: Pick<UnitProcessTranscript, 'stdout' | 'stderr'>;
 }
 

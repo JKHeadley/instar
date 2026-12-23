@@ -236,6 +236,7 @@ export function realExec(
     // The last group read was ended by its own ps timeout: an unknown group, not a live one.
     let groupReadDeadlineKilled = false;
     let groupReadUnknown = false;
+    let groupLeftover = '';
     const groupMembers = (timeout = GROUP_READ_PS_TIMEOUT_MS, purpose: 'cleanup' | 'confirm' = 'cleanup'): number[] | null => {
       if (!opts.isolatedGroup) return [];
       groupReadDeadlineKilled = false;
@@ -244,8 +245,11 @@ export function realExec(
         const lines = output.split('\n').filter((line) => line.trim());
         const rows = lines.map((line) => line.trim().match(/^(\d+)\s+(\d+)\s+(\d+)\s+(.+)$/)).filter((m): m is RegExpMatchArray => !!m);
         const leader = rows.some((m) => Number(m[1]) === process.pid && Number(m[3]) === process.pid);
-        const members = rows.filter((m) => Number(m[3]) === process.pid && Number(m[1]) !== process.pid
-          && !(Number(m[2]) === process.pid && path.basename(m[4]) === 'ps')).map((m) => Number(m[1]));
+        const left = rows.filter((m) => Number(m[3]) === process.pid && Number(m[1]) !== process.pid
+          // The listing's own `ps`. macOS prints a name in brackets when it cannot read that process's arguments.
+          && !(Number(m[2]) === process.pid && ['ps', '(ps)'].includes(path.basename(m[4]))));
+        groupLeftover = left.map((m) => path.basename(m[4])).join(', ').slice(0, 200);
+        const members = left.map((m) => Number(m[1]));
         // Preserve cleanup's original leader requirement and signal targets.
         if (purpose === 'cleanup') return leader ? members : null;
         // A partial listing can disprove emptiness, but can never prove it.
@@ -320,7 +324,7 @@ export function realExec(
       const unitOutput = unitStdout && unitStderr && (status !== 0 || signal)
         ? { stdout: unitStdout.snapshot(), stderr: unitStderr.snapshot() }
         : undefined;
-      resolve({ status, signal, stdout, stderr, deadlineKilled, ...(unitOutput ? { unitOutput } : {}), ...(aborted ? { aborted: true } : {}), pid: child.pid ?? null, ...(opts.isolatedGroup ? { quiescent } : {}), ...(groupReadUnknown ? { groupReadUnknown: true as const } : {}), ...(opts.isolatedGroup && !quiescent && groupReadDeadlineKilled ? { groupReadDeadlineKilled: true as const } : {}) });
+      resolve({ status, signal, stdout, stderr, deadlineKilled, ...(unitOutput ? { unitOutput } : {}), ...(aborted ? { aborted: true } : {}), pid: child.pid ?? null, ...(opts.isolatedGroup ? { quiescent } : {}), ...(groupReadUnknown ? { groupReadUnknown: true as const } : {}), ...(opts.isolatedGroup && !quiescent && groupReadDeadlineKilled ? { groupReadDeadlineKilled: true as const } : {}), ...(opts.isolatedGroup && !quiescent && !groupReadUnknown && groupLeftover ? { groupLeftover } : {}) });
     };
     child.on('close', (status, signal) => {
       if (!opts.isolatedGroup) { done(status ?? null, signal ?? null); return; }

@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-own-listing-no-leftover",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-23T00:51:20.292Z",
+  "artifactPath": "upgrades/side-effects/group-own-listing-no-leftover.md",
+  "artifactSha256": "0d1e38ab6e23fc7669907a226a72f6affe6f17d19ed83a081922f9b385561750",
+  "coveredFiles": [
+    "src/localVerify/orchestrator.ts",
+    "src/localVerify/orchestratorSeams.ts",
+    "tests/unit/localVerify/realExecGroupReadDeadline.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One more accepted form of a name in an existing check, and a name in its result; a real leftover is refused as before; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/own-listing-no-leftover.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-own-listing-no-leftover.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "bb0bee6810429d98f53ae88ff728034eb25f174ce6254dc3630156ef260b3f1f",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-23T00:51:20.538Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
