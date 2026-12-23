@@ -1758,6 +1758,7 @@ const agyServerLate = {
   reachablePeople: () => _reachablePeople, appConversationService: () => _appConversationService, slackAdapter: () => _slackAdapter,
   meshAttentionRaise: () => _meshAttentionRaise, meshAttentionResolve: () => _meshAttentionResolve,
   workBoardRuntime: () => _workBoardRuntime, workBoardLate: _workBoardLate,
+  topicOperatorStore: () => _agentServerRef?.getTopicOperatorStore() ?? null,
 };
 export type AgyServerLate = typeof agyServerLate;
 /** Late-bound handle on the duplicate-session stand-down registry. The delivery

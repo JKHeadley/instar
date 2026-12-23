@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-antigravity-owner-topics",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-23T03:52:51.739Z",
+  "artifactPath": "upgrades/side-effects/group-antigravity-owner-topics.md",
+  "artifactSha256": "a82dc9c56544edf046849015cfe82622bd97b31557d44db07cae13a34ebcf75b",
+  "coveredFiles": [
+    "src/commands/antigravityWiring.ts",
+    "src/commands/server.ts",
+    "tests/unit/antigravity-server-wiring.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One more input to an existing owner check; the refusal for anything unknown stays. A revert undoes it.",
+  "eli16Path": "upgrades/side-effects/antigravity-owner-topics.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-antigravity-owner-topics.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "2fa3224cc7904afa445861b1dcc76f57750e94dff14864cab699aef3de55282c",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-23T03:52:51.965Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop or repeated action is added."
+  }
+}

@@ -19,6 +19,8 @@ import {
   makeAgyRepairActions,
 } from '../../src/providers/adapters/antigravity-cli/agyServerWiring.js';
 import { AgyCapacityWaitError } from '../../src/core/agyCapacityWait.js';
+import { agyConversationPrincipal } from '../../src/providers/adapters/antigravity-cli/admission.js';
+import { agyTopicBoundToOwner } from '../../src/commands/antigravityWiring.js';
 
 // Relative to the real clock: the gate's run history ages entries out by Date.now(), so a fixed date
 // started failing once it fell out of that window (main red, 8 Dec). An hour ago keeps every NOW+N MIN in the past.
@@ -193,5 +195,31 @@ describe('server.ts wiring (static)', () => {
     expect(sm).toMatch(/const agyPlannerFor = this\.antigravitySessionPlanner\s*\?\?/);
     // Round 2: the explicit swap home is planned through the same planner (awaited), never launched bare.
     expect(sm).toContain('const swapPlan = await agyPlannerFor({');
+  });
+});
+
+describe('T3: a Telegram topic whose verified operator is the owner is owner work', () => {
+  const OWNER = 4201;
+  const operators = (rows: Record<number, { platform: string; uid: string }>) => ({ getOperator: (id: number) => rows[id] ?? null });
+  const principal = (topicId: number | undefined, store: ReturnType<typeof operators> | null, ownerUid: number | null = OWNER) =>
+    agyConversationPrincipal({ teamHasOtherMembers: true, boundPrincipalIsOwner: agyTopicBoundToOwner(topicId, 1, ownerUid, store) });
+
+  it('admits the owner in an ordinary topic and in the lifeline topic', () => {
+    expect(principal(77, operators({ 77: { platform: 'telegram', uid: '4201' } }))).toBe('owner');
+    expect(principal(1, null, null)).toBe('owner');
+  });
+  it('refuses another person, another platform, an unbound topic, and an unknown owner or store', () => {
+    const owned = operators({ 77: { platform: 'telegram', uid: '4201' } });
+    expect(principal(77, operators({ 77: { platform: 'telegram', uid: '9' } }))).toBe('unknown');
+    expect(principal(77, operators({ 77: { platform: 'slack', uid: '4201' } }))).toBe('unknown');
+    expect(principal(78, owned)).toBe('unknown');
+    expect(principal(undefined, owned)).toBe('unknown');
+    expect(principal(77, owned, null)).toBe('unknown');
+    expect(principal(77, null)).toBe('unknown');
+  });
+  it('the server passes the live operator record and the configured owner', () => {
+    const read = (f: string) => fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'commands', f), 'utf8');
+    expect(read('antigravityWiring.ts')).toContain('agyTopicBoundToOwner(target.telegramTopicId, lifeline, telegram?.getOwnerUserId(), L.topicOperatorStore())');
+    expect(read('server.ts')).toContain('topicOperatorStore: () => _agentServerRef?.getTopicOperatorStore() ?? null,');
   });
 });
