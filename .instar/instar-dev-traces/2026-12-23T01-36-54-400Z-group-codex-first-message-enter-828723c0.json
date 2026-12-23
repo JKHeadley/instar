@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-codex-first-message-enter",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-23T01:36:54.400Z",
+  "artifactPath": "upgrades/side-effects/group-codex-first-message-enter.md",
+  "artifactSha256": "3139aeb805679b1077cda1c20474c2515f651d3a2bfaab1835f1d0a82fb39b27",
+  "coveredFiles": [
+    "src/core/SessionManager.ts",
+    "tests/unit/inject-refuses-menu-pane.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One existing check reads a larger part of the screen. No route, setting, migration or stored state; a revert fully undoes it.",
+  "eli16Path": "upgrades/side-effects/codex-first-message-enter.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-codex-first-message-enter.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "622068e7a8d44d3b873f4be4d902c0a13907336e89143c58daaf35cf5c6eb165",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-23T01:36:54.600Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, attempt or schedule is added; the same single submit is allowed or held."
+  }
+}
