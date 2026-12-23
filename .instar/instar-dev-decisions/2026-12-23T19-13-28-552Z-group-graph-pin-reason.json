@@ -1,0 +1,79 @@
+{
+  "ts": "2026-12-23T19:13:28.552Z",
+  "slug": "group-graph-pin-reason",
+  "headCommit": "003fec9170de27310d30f2486fdbac80862c6ec5",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added"
+  ],
+  "belowFloor": true,
+  "files": 1,
+  "loc": 21,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/server/ConversationGraphDefault.ts"
+    ],
+    "addedLines": 19,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f7137eea6cbea37192720efc73cd6492606b934fa1770c299aff9d0ed014fa22",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Nothing repeats that did not repeat before."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "About 20 lines in one file. An existing log line names the failing step and the kind of error; requests are accepted and refused as before, nothing is saved, and a revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-23T19-12-45-340Z-group-graph-pin-reason-fe2b0511.json",
+      "hash": "470016bebba91ef833fa3665377c65123e4dcfa8",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-graph-pin-reason.md",
+      "hash": "88f456989be5b484e56272761f30f7cac35aa3c0",
+      "stagedHash": "88f456989be5b484e56272761f30f7cac35aa3c0"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 128
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/server/ConversationGraphDefault.ts",
+        "added": 19,
+        "deleted": 2,
+        "baseBlob": "1703f8bbf81015dd87b93e3223a57e13f318cb2d",
+        "stagedBlob": "1e2a2c3c722ea1f5b8fb3ea609c8b532f7369075"
+      }
+    ]
+  }
+}

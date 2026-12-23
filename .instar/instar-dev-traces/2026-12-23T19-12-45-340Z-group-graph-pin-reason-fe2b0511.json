@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-graph-pin-reason",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-23T19:12:45.340Z",
+  "artifactPath": "upgrades/side-effects/group-graph-pin-reason.md",
+  "artifactSha256": "d70607c05630c21f26fb548fbb199b762c2b1934740c9409eeef3e0edc669934",
+  "coveredFiles": [
+    "src/server/ConversationGraphDefault.ts",
+    "tests/e2e/conversation-graph-refusal-reason-alive.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "About 20 lines in one file. An existing log line names the failing step and the kind of error; requests are accepted and refused as before, nothing is saved, and a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/graph-pin-reason.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-graph-pin-reason.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f7137eea6cbea37192720efc73cd6492606b934fa1770c299aff9d0ed014fa22",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-23T19:12:45.548Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Nothing repeats that did not repeat before."
+  }
+}
