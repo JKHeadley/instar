@@ -107,6 +107,18 @@ describe('CodexCliIntelligenceProvider — per-call account selection', () => {
     expect(calls).toBeGreaterThanOrEqual(2);
   });
 
+  it('plain mode too: only a call on a chosen account is left unsaved', async () => {
+    const args = () => execFileSpy.mock.calls.at(-1)?.[1] as string[];
+    await new CodexCliIntelligenceProvider({
+      codexPath: '/usr/local/bin/codex',
+      resolveAccount: () => ({ accountId: 'codex-b', configHome: '/slots/codex-b' }),
+    }).evaluate('on an account');
+    expect(args()).toContain('--ephemeral');
+    expect(args().at(-1)).toBe('on an account');
+    await new CodexCliIntelligenceProvider({ codexPath: '/usr/local/bin/codex' }).evaluate('ambient');
+    expect(args()).not.toContain('--ephemeral');
+  });
+
   it('a null resolution falls back to ambient', async () => {
     const provider = new CodexCliIntelligenceProvider({
       codexPath: '/usr/local/bin/codex',

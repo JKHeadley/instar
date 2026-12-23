@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-codex-oneshot-unsaved",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-23T15:51:15.905Z",
+  "artifactPath": "upgrades/side-effects/group-codex-oneshot-unsaved.md",
+  "artifactSha256": "035192945f41fab859a312c4a68c39468602353e8753b378149b978ca0c3891e",
+  "coveredFiles": [
+    "src/core/CodexCliIntelligenceProvider.ts",
+    "tests/unit/codex-cli-provider-execjson.test.ts",
+    "tests/unit/core/CodexCliIntelligenceProvider-account.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One argument and one field in one provider. No route, setting, migration or stored state; a revert fully undoes it.",
+  "eli16Path": "upgrades/side-effects/codex-oneshot-unsaved.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-codex-oneshot-unsaved.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "09e2d45d78c220124de9916c4f70b8c24525316f387cde2bf45cf03bcc726d72",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-23T15:51:16.160Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No self-triggered action is added or changed; the background calls themselves stay as they are. No registered class names saved files that pile up."
+  }
+}
