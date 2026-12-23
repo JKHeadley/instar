@@ -23,6 +23,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 
 const SCRIPTS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../src/templates/scripts');
 const VAULT = 'vault-tok-ZQ7';
@@ -89,7 +90,7 @@ function makeHome(kind: Kind, port: number, configToken: unknown, resolver: stri
     fs.writeFileSync(path.join(d, '.instar', 'scripts', 'secret-get.mjs'),
       `import fs from 'node:fs';\nfs.appendFileSync('.instar/resolver-calls', 'x');\n${body}`);
   }
-  fs.writeFileSync(path.join(d, 'bin', 'curl'), '#!/bin/bash\nprintf "%s\\n" "$@" >> "$ARGV_LOG"\nexec /usr/bin/curl "$@"\n', { mode: 0o755 });
+  writeStandInScript(path.join(d, 'bin', 'curl'), '#!/bin/bash\nprintf "%s\\n" "$@" >> "$ARGV_LOG"\nexec /usr/bin/curl "$@"\n');
   fs.writeFileSync(path.join(d, 'bin', 'imsg'), '#!/bin/bash\nexit 0\n', { mode: 0o755 });
   return d;
 }

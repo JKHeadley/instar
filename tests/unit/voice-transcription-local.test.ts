@@ -19,6 +19,7 @@ import {
   canTranscribe, cannotTranscribeReason, describeVoiceTranscription, resetVoiceTranscriptionState,
   transcribeAudioFileDetailed, transcriptionFailureReason, TranscriptionFailedError, TranscriptionUnavailableError,
 } from '../../src/core/VoiceTranscription.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 
 const FIXTURES = path.resolve(__dirname, '../fixtures/voice');
 const REAL_SPEECH_STDOUT = path.join(FIXTURES, 'whisper-cli-1.9.5-speech.stdout');
@@ -56,11 +57,11 @@ function makeRig(opts: { whisper?: string | null; ffmpeg?: string | null; model?
   if (opts.ffmpeg !== null) {
     // Default fake ffmpeg: copy the prepared WAV to the output path (the last argument).
     const body = opts.ffmpeg ?? `for a; do out="$a"; done; cp "${source}" "$out"`;
-    fs.writeFileSync(path.join(bin, 'ffmpeg'), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    writeStandInScript(path.join(bin, 'ffmpeg'), `#!/bin/sh\n${body}\n`);
   }
   if (opts.whisper !== null) {
     const body = opts.whisper ?? `cat "${REAL_SPEECH_STDOUT}"`;
-    fs.writeFileSync(path.join(bin, 'whisper-cli'), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    writeStandInScript(path.join(bin, 'whisper-cli'), `#!/bin/sh\n${body}\n`);
   }
   if (opts.model !== false) {
     const model = Buffer.alloc(1024 * 1024 + 16);
@@ -211,7 +212,7 @@ describe('transcribeLocally', () => {
     // Past the window it is tried again.
     expect(resolveLocalTranscriber({ ...r.local, now: () => Date.now() + LOCAL_FAILED_WINDOW_MS + 1 }).ready).toBe(true);
     // Replacing the program re-checks at once.
-    fs.writeFileSync(path.join(r.bin, 'whisper-cli'), `#!/bin/sh\ncat "${REAL_SPEECH_STDOUT}"\n`, { mode: 0o755 });
+    writeStandInScript(path.join(r.bin, 'whisper-cli'), `#!/bin/sh\ncat "${REAL_SPEECH_STDOUT}"\n`);
     fs.utimesSync(path.join(r.bin, 'whisper-cli'), new Date(), new Date(Date.now() + 5_000));
     expect(resolveLocalTranscriber(r.local).ready).toBe(true);
   });
