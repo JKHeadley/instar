@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-unsteady-waits",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-23T21:38:33.450Z",
+  "artifactPath": "upgrades/side-effects/group-unsteady-waits.md",
+  "artifactSha256": "173697a3d9ff0fd6c255c2efdf9c25a8af4986636b7310fb090f544c05a41a05",
+  "coveredFiles": [
+    "tests/unit/antigravity-session-side-round8.test.ts",
+    "tests/unit/locked-proof-watch-end.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tests only: three places in two test files. A revert undoes it.",
+  "eli16Path": "upgrades/side-effects/unsteady-waits.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-unsteady-waits.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "a50a06e032237123dc45e2d8e54bc4f02f5ed9eb392adf7a92a53ffddbe071b5",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-23T21:38:33.618Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop or repeated action is added."
+  }
+}
