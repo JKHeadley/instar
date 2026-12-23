@@ -124,7 +124,7 @@ if [ "$1" = "--version" ]; then
   exit 0
 fi
 # A built-in job of the throwaway agent (the boot-time health check, commitment detection, ...)
-# is not under test: it exits at once and is not logged, so it neither holds one of the two job
+# is not under test: it exits at once and is not logged, so it neither holds one of the job
 # slots for two minutes (it did: the trigger below answered 'queued', #4106 on 2026-11-29 and
 # another PR on 2026-11-27, three tests failing together) nor adds a second --effort to the log.
 case "\${INSTAR_JOB_SLUG:-}" in ''|${JSON.stringify(SLUG)}|${JSON.stringify(GUARD_SLUG)}) ;; *) exit 0 ;; esac
@@ -157,9 +157,11 @@ sleep 120
       projectName, projectDir: project, host: '127.0.0.1', port, authToken: token, dashboardPin: `synthetic-${crypto.randomUUID()}`,
       secrets: { forceFileKey: true }, developmentAgent: false,
       threadline: { relayEnabled: false, spawn: { drainEnabled: false } },
-      scheduler: { enabled: true, maxParallelJobs: 2, jobsFile: path.join(stateDir, 'jobs.json'), allowOnThrowawayAgent: true }, // a temp-dir agent is a throwaway; the scheduler refuses jobs there without this
+      // Ten slots, not two: a boot on a five-minute mark starts built-in jobs too, and two of them held both
+      // slots past the 90 s budget below (2026-12-23). The slot limit itself is not under test here.
+      scheduler: { enabled: true, maxParallelJobs: 10, jobsFile: path.join(stateDir, 'jobs.json'), allowOnThrowawayAgent: true }, // a temp-dir agent is a throwaway; the scheduler refuses jobs there without this
       memoryPrivacy: { enabled: false }, messaging: [], tunnel: { enabled: false }, updates: { autoApply: false }, feedback: { enabled: false }, telemetry: { enabled: false },
-      sessions: { framework: 'claude-code', tmuxPath, claudePath, frameworkBinaryPaths: { 'claude-code': claudePath }, maxSessions: 2, completionPatterns: ['Session ended'] },
+      sessions: { framework: 'claude-code', tmuxPath, claudePath, frameworkBinaryPaths: { 'claude-code': claudePath }, maxSessions: 10, completionPatterns: ['Session ended'] },
       enabledFrameworks: ['claude-code'],
       multiMachine: { meshTransport: { enabled: false, tailscaleEnabled: false } },
       monitoring: {
