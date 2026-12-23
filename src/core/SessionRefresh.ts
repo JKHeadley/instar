@@ -1139,7 +1139,7 @@ export class SessionRefresh {
    */
   private async consultWorkGate(
     opts: RefreshOptions,
-    stateSession: { subscriptionAccountId?: string },
+    stateSession: { id: string; subscriptionAccountId?: string },
     topicId: number | null,
   ): Promise<{ refusal?: RefreshResult & { ok: false }; mitigationBlock?: string; respawnNote?: string }> {
     const ctx = this.deps.workGateCtx;
@@ -1175,7 +1175,15 @@ export class SessionRefresh {
         reason: 'busy-indeterminate',
       };
     }
-    if (!probe.busy) return probe.ownBackgroundEnded ? { respawnNote: OWN_BACKGROUND_ENDED_NOTE } : {};
+    if (callerClass === 'codex-never-started') {
+      // This rule acts only on a session without a conversation id, for which the subagent leg can
+      // only read 'absent', so its restart was always refused. An idle turn leg is enough for it,
+      // but only while a lookup made after the probe still finds this same Codex session without an
+      // id: 'absent' can also be a failed lookup, and a readable leg means that an id has arrived.
+      const now = this.deps.state.listSessions({ status: 'running' }).find((s) => s.id === stateSession.id);
+      if (probe.turnLeg === 'idle' && probe.subagentLeg === 'absent'
+        && now?.framework === CODEX_CLI_FRAMEWORK && !now.claudeSessionId) return {};
+    } else if (!probe.busy) return probe.ownBackgroundEnded ? { respawnNote: OWN_BACKGROUND_ENDED_NOTE } : {};
     const busyReason = probe.reason ?? 'busy-indeterminate';
 
     if (knobs.dryRun) {
@@ -1200,7 +1208,7 @@ export class SessionRefresh {
       };
     }
 
-    if (callerClass === 'interactive-refresh' && !opts.force) {
+    if (callerClass === 'codex-never-started' || (callerClass === 'interactive-refresh' && !opts.force)) {
       // §4.5 pre-202 structured refusal — the caller decides: wait, or
       // re-issue with force:true. Counts and ages only on the wire.
       try {

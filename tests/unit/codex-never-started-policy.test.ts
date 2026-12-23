@@ -33,7 +33,7 @@ describe('wireCodexNeverStartedRestart', () => {
     refresher = { refreshSession };
     bus.emit('codexIncarnationNeverStarted', { tmuxSession: 'codex-a' });
     await new Promise((r) => setImmediate(r));
-    expect(refreshSession).toHaveBeenCalledWith(expect.objectContaining({ sessionName: 'codex-a' }));
+    expect(refreshSession).toHaveBeenCalledWith(expect.objectContaining({ sessionName: 'codex-a', callerClass: 'codex-never-started' }));
     expect(log.log).toHaveBeenCalledWith('[codex-never-started] restarted "codex-a"');
   });
 

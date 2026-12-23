@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "slug": "group-codex-never-started-restart",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-22T23:56:23.213Z",
+  "artifactPath": "upgrades/side-effects/group-codex-never-started-restart.md",
+  "artifactSha256": "3dc4bee8cbcd91e4b0a717afee149874fe05f2d0bc226af31ebb61d3cd8628a0",
+  "coveredFiles": [
+    "src/core/SessionRefresh.ts",
+    "src/core/SwapWorkGate.ts",
+    "src/core/codexNeverStartedPolicy.ts",
+    "tests/unit/codex-never-started-policy.test.ts",
+    "tests/unit/session-refresh-work-gate.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One caller class and one condition in an existing check, so that an existing bounded rule can act. No route, setting, migration or stored state; a revert fully undoes it.",
+  "eli16Path": "upgrades/side-effects/codex-never-started-restart.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-codex-never-started-restart.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e989003086090a9a64a0f1a47a1934d563d1d7b7112288296cbcf3ae413a1c72",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-22T23:56:23.585Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "reason": "The existing rule bounds these restarts: once in six hours, three times at most until the session starts.",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/self-action-convergence.test.ts",
+      "howCaught": "The test drives the registered rule codex-never-started-restart under three days of steady refusals and fails if it asks for more than three restarts."
+    }
+  }
+}

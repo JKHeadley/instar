@@ -1,0 +1,122 @@
+{
+  "ts": "2026-12-22T23:56:49.007Z",
+  "slug": "group-codex-never-started-restart",
+  "headCommit": "32a1ce624bbd0a75e1a9efce901d69926b683800",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 18,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/SessionRefresh.ts",
+      "src/core/SwapWorkGate.ts",
+      "src/core/codexNeverStartedPolicy.ts"
+    ],
+    "addedLines": 14,
+    "deletedLines": 4
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e989003086090a9a64a0f1a47a1934d563d1d7b7112288296cbcf3ae413a1c72",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "reason": "The existing rule bounds these restarts: once in six hours, three times at most until the session starts.",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/self-action-convergence.test.ts",
+      "howCaught": "The test drives the registered rule codex-never-started-restart under three days of steady refusals and fails if it asks for more than three restarts."
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One caller class and one condition in an existing check, so that an existing bounded rule can act. No route, setting, migration or stored state; a revert fully undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-22T23-56-23-213Z-group-codex-never-started-restart-7cf6c700.json",
+      "hash": "907ed54dd66ca8b891d179731be08d38f073af5a",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-codex-never-started-restart.md",
+      "hash": "08d234630cf08bc5f600869804c0fe71b980fd06",
+      "stagedHash": "08d234630cf08bc5f600869804c0fe71b980fd06"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 78
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 333
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 440
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 138
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 37
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 88
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 578
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/SessionRefresh.ts",
+        "added": 11,
+        "deleted": 3,
+        "baseBlob": "226709f36d3f7274a538219dcb070af5b680430d",
+        "stagedBlob": "d97818b0a5976f7027080586a824df8e590b7fa3"
+      },
+      {
+        "path": "src/core/SwapWorkGate.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "5bdff5d22b1ffd433917e7efd7c68ee7919c4d93",
+        "stagedBlob": "aa664c2437dcf05647549a7b880e2fc514c656e3"
+      },
+      {
+        "path": "src/core/codexNeverStartedPolicy.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "ccf89f356c1417149895279d2b71bf5db6460dd9",
+        "stagedBlob": "5c9f9318a3c81d9cb56668df24e103ffb65d0504"
+      }
+    ]
+  }
+}
