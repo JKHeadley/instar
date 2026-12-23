@@ -33,6 +33,9 @@ export const BASELINE_PROCESS_PATTERNS: readonly RegExp[] = [
   // closed. A tool shell is judged BEFORE this list (CLAUDE_TOOL_SHELL_PATTERN
   // wins), so a command that merely mentions mcp inside a Bash call stays work.
   /\bmcp\b/i,
+  // A child that has exited and was not collected by its parent (`[name] <defunct>` on Linux,
+  // `<defunct>` on macOS). It runs nothing and stays for as long as the parent lives.
+  /^(?:\[[^\]]*\] )?<defunct>$/,
 ];
 
 /**

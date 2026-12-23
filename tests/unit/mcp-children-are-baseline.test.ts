@@ -81,6 +81,18 @@ describe('SessionManager.computeHasActiveProcesses — a conversation whose only
   });
 });
 
+describe('a child that has exited is not work', () => {
+  it.each(['72950 70298 [powershell.exe] <defunct>', '72950 70298 <defunct>'])('idle Codex pane with %s', (row) => {
+    expect(hasActive('70298', ps(CODEX, CODEX_THREADLINE, row))).toBe(false);
+    expect(hasActive('70298', ps(CODEX, CODEX_THREADLINE, row, CODEX_SHELL_GREP))).toBe(true);
+  });
+
+  it('the same program still running, or a command that only names the word, is work', () => {
+    expect(hasActive('70298', ps(CODEX, '72950 70298 powershell.exe -File build.ps1'))).toBe(true);
+    expect(hasActive('70298', ps(CODEX, '72950 70298 grep -c <defunct>'))).toBe(true);
+  });
+});
+
 describe('a Codex tool shell is work even when its text mentions mcp (second-pass review finding)', () => {
   it("recognises both frameworks' tool shells and not the MCP servers", () => {
     expect(isToolShellCommand(TOOL_SHELL)).toBe(true);

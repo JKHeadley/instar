@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-exited-child-process",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-23T07:50:26.562Z",
+  "artifactPath": "upgrades/side-effects/group-exited-child-process.md",
+  "artifactSha256": "1be3c5e97122f90188ec4d241b3ab8e2a023510bd5a73963a7215174dc55a842",
+  "coveredFiles": [
+    "src/core/baselineProcessPatterns.ts",
+    "tests/unit/mcp-children-are-baseline.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One entry in one existing list. No route, setting, migration or stored state; a revert fully undoes it.",
+  "eli16Path": "upgrades/side-effects/exited-child-process.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-exited-child-process.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "75c5b943d7fb4d727a3941a7e8408e8c07a1c7bbd2efdf98c4195ac6bb4cf4ff",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-23T07:50:26.759Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, attempt or schedule is added; the limits of the automatic restart stay as they are."
+  }
+}
