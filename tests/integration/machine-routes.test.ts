@@ -20,6 +20,7 @@ import { verify as verifyReply } from 'node:crypto';
 import { createServer as createListener } from 'node:net';
 import { requestDigest } from '../../src/localVerify/peerResultSignature.js';
 import { unixSocketPath } from '../../src/core/unixSocketPath.js';
+import { credentialAwareJsonParser } from '../../src/server/bodyBudget.js';
 import { rentalRoute } from '../../src/server/rentalController.js';
 import express from 'express';
 import request from 'supertest';
@@ -123,6 +124,11 @@ function createTestEnv(tmpDir: string, desktop?: Pick<MachineRouteContext,
   });
 
   const app = express();
+  app.post(rentalRoute, credentialAwareJsonParser({
+    authToken: () => 'fixture-token',
+    activeMachine: id => id === bId,
+    selfMachineId: () => aId,
+  }));
   app.use(express.json());
   app.use(routes);
 
@@ -749,8 +755,12 @@ it('binds a booked controller reply to the paired Mini, request, nonce and Studi
   const file = path.join(dir, 'rental-controller.json');
   const seen: unknown[] = [];
   const server = createListener(client => {
-    client.once('data', chunk => {
-      seen.push(JSON.parse(chunk.toString()));
+    let line = '';
+    client.setEncoding('utf8');
+    client.on('data', chunk => {
+      line += chunk;
+      if (!line.endsWith('\n')) return;
+      seen.push(JSON.parse(line));
       client.end(JSON.stringify({ pending: true }) + '\n');
     });
   });
@@ -772,6 +782,13 @@ it('binds a booked controller reply to the paired Mini, request, nonce and Studi
       requestDigest({ mini: env.bId, studio: env.aId, nonce, body, result })), env.aSigning.publicKey, Buffer.from(signature, 'base64'));
     expect(valid(headers['X-Nonce'])).toBe(true);
     expect(valid('other')).toBe(false);
+
+    const assignments = Array.from({ length: 6855 }, (_, i) =>
+      'tests/integration/local-verify/rental-assignment-' + i + '.test.ts');
+    const prepare = { route: rentalRoute, studio: env.aId, message: { op: 'prepare', assignments } };
+    expect(Buffer.byteLength(JSON.stringify(prepare))).toBeGreaterThan(336_496);
+    await post().set(signRequest(env.bId, env.bSigning.privateKey, prepare)).send(prepare).expect(200);
+    expect(seen).toEqual([body.message, prepare.message]);
   } finally {
     if (server.listening) await new Promise<void>(resolve => server.close(() => resolve()));
     env.nonceStore.destroy();

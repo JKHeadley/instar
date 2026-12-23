@@ -1,0 +1,83 @@
+{
+  "ts": "2026-12-23T04:20:26.358Z",
+  "slug": "group-rental-body",
+  "headCommit": "003fec9170de27310d30f2486fdbac80862c6ec5",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 3,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/server/bodyBudget.ts"
+    ],
+    "addedLines": 2,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "44fa3b1739b30c71ff40ad4d0bccbd2cf1292bb9db75bad066c7cb099655b869",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Request parsing adds no automatic action or retry. The existing paired machine byte limit still applies."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One exact POST uses the existing machine request budget. The wire format, signature verification, controller and data model are unchanged.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-23T04-19-28-219Z-group-rental-body-9e081380.json",
+      "hash": "99ef6a507fc3a7f132b00255d8b6cb0ede4d78ba",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-rental-body.md",
+      "hash": "5d022beafe649875f21489dbc1fe452a1ab8d150",
+      "stagedHash": "5d022beafe649875f21489dbc1fe452a1ab8d150"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 118
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 85
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 248
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/server/bodyBudget.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "1dff32ce77a6db53bd5903bb1de47ecfa060e2d6",
+        "stagedBlob": "2e73d4bbdfb88e551923a09cb5320536eb350c21"
+      }
+    ]
+  }
+}
