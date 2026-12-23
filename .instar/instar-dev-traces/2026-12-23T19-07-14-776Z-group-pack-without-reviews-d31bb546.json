@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "group-pack-without-reviews",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-23T19:07:14.776Z",
+  "artifactPath": "upgrades/side-effects/group-pack-without-reviews.md",
+  "artifactSha256": "9a4a7d1df7bf0f973836a35a8b6bbe12fc3cf749a63a991e12a1e6d3e31b20f9",
+  "coveredFiles": [
+    "tests/unit/package-completeness.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One new file with one line and one test. The published package stops carrying a folder that no installed code reads; nothing is saved, and a revert brings the folder back.",
+  "eli16Path": "upgrades/side-effects/pack-without-reviews.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-pack-without-reviews.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6a2f482cb37ce2d33a883ee65cfa1652831a304f8bc7ee7fa2e30c688b99b4e6",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-23T19:07:14.964Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Nothing acts by itself."
+  }
+}
