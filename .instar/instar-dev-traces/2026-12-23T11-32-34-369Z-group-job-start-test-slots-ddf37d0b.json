@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "group-job-start-test-slots",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-23T11:32:34.369Z",
+  "artifactPath": "upgrades/side-effects/group-job-start-test-slots.md",
+  "artifactSha256": "586ba8d9710596c358b344557433da065a26538f5617c3028c16902c8f868c0d",
+  "coveredFiles": [
+    "tests/e2e/job-launch-lifecycle.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two numbers in one test's own settings. No file under src changes; a revert fully undoes it.",
+  "eli16Path": "upgrades/side-effects/job-start-test-slots.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-job-start-test-slots.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "86f7401147a672e52cc56f3be2410f06df457a59b62b3305958c1fdcfdb19c08",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-23T11:32:34.475Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, attempt or schedule is added."
+  }
+}
