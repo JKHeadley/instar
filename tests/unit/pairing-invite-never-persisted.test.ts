@@ -68,7 +68,7 @@ describe('pairing invites are never persisted', () => {
       await proc(msg(`Fwd: ${INVITE}`, 1));
       expect(routed).toEqual([]);
       expect(calls).toHaveLength(1);
-      expect(calls[0]).toMatchObject({ kind: 'invite', arg: { topicId: 77, fromUserId: 4242, chatId: '-1001', verified: true } });
+      expect(calls[0]).toMatchObject({ kind: 'invite', arg: { messageId: 1, topicId: 77, fromUserId: 4242, chatId: '-1001', verified: true } });
     });
     it('an unauthorized sender still gets nothing, and the handler is not called', async () => {
       const { routed, calls, proc } = mk();

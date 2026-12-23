@@ -4,7 +4,7 @@
  * Pairing notices go to the topic where the invite was made (inviter) or forwarded (recipient), not
  * to the Lifeline topic. The record must survive a restart, because an invite can be accepted an hour
  * after it was made. One JSON file, mode 0600, `<stateDir>/threadline/pairing-topics.json`. It holds
- * the invite id, the topic id, the role and the invite's expiry: never the invite text or its secret.
+ * the invite id, the topic id, the role, expiry and optional owner message number: never the invite text or its secret.
  * Entries are dropped 48 hours after their invite expires.
  *
  * Machine-local by design: the invite store it annotates is machine-local too (standalone spec D11).
@@ -25,6 +25,7 @@ export interface PairingTopicEntry {
   role: 'inviter' | 'recipient';
   exp: string;
   at: string;
+  inboundMessageId?: string;
 }
 
 export class PairingTopicStore {
@@ -81,15 +82,25 @@ export class PairingTopicStore {
     }
   }
 
-  set(iid: string, topicId: number, role: 'inviter' | 'recipient', exp: string): void {
+  set(iid: string, topicId: number, role: 'inviter' | 'recipient', exp: string, messageId?: number): void {
     const id = String(iid).toLowerCase();
     if (!/^[0-9a-f]{32}$/.test(id) || !Number.isSafeInteger(topicId)) return;
+    const inboundMessageId = role === 'recipient' && messageId !== undefined && Number.isSafeInteger(messageId) && messageId > 0
+      ? String(messageId) : undefined;
     const prev = this.entries.get(id);
-    if (prev && prev.topicId === topicId && prev.role === role) return;
+    if (prev && prev.topicId === topicId && prev.role === role && prev.inboundMessageId === inboundMessageId) return;
     this.entries.delete(id);
-    this.entries.set(id, { iid: id, topicId, role, exp, at: new Date(this.now()).toISOString() });
+    this.entries.set(id, { iid: id, topicId, role, exp, inboundMessageId, at: new Date(this.now()).toISOString() });
     this.prune();
     this.save();
+  }
+
+  /** A later notice belongs to the owner's exact invitation in this topic. Older records have no anchor. */
+  outcomeAnchor(iid: string, topicId: number): string | undefined {
+    const entry = this.entries.get(iid.toLowerCase());
+    const id = entry?.inboundMessageId;
+    return entry?.role === 'recipient' && entry.topicId === topicId && typeof id === 'string' && /^[1-9]\d{0,15}$/.test(id)
+      && Number.isSafeInteger(Number(id)) ? id : undefined;
   }
 
   get(iid: string): number | undefined {

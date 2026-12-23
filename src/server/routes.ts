@@ -5190,12 +5190,17 @@ export function createRoutes(ctx: RouteContext): Router {
         reason: `${what}: ${reason}`,
         impact: 'the operator may not know that a pairing finished, failed or timed out until they check the dashboard Threadline tab',
       }),
-      send: async (topicId, text, buttons) => {
+      send: async (topicId, text, buttons, inboundMessageId) => {
         if (buttons && buttons.length) {
           if (await ctx.telegram!.sendPairingPrompt(topicId, text, buttons) !== null) return;
           throw new Error('could not send the pairing prompt');
         }
-        await withNotificationEnvelope(stampNotification(), async () => (ctx.telegram!)!.sendToTopic(topicId, text));
+        // Only a result for the verified owner's invitation can carry its saved Telegram message ID.
+        const envelope = inboundMessageId
+          ? { origin: 'automated' as const, category: 'pairing-outcome' as const, sourceContext: 'agent-pairing-result', inboundMessageId }
+          : stampNotification();
+        const receipt = await withNotificationEnvelope(envelope, () => ctx.telegram!.sendToTopic(topicId, text));
+        if (inboundMessageId) requireTelegramDelivery(receipt);
       },
       answer: (id, text) => ctx.telegram!.answerCallback(id, text),
       // A configured owner wins (the Telegram block's ownerUserId / promptGate.ownerId, else the
@@ -34787,7 +34792,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       let inviteRefused = true;
       try {
         if (pairingInviteTelegram) {
-          inviteRefused = (await pairingInviteTelegram.onForwardedInvite({ text, topicId: Number(topicId), fromUserId, verified: ingressDecision.verified })).refused !== false;
+          inviteRefused = (await pairingInviteTelegram.onForwardedInvite({ text, topicId: Number(topicId), messageId: typeof messageId === 'number' ? messageId : undefined, fromUserId, verified: ingressDecision.verified })).refused !== false;
         } else {
           await withNotificationEnvelope(stampForwardResponse(), async () => ctx.telegram?.sendToTopic(Number(topicId), 'I got a pairing invite, but pairing by invite is not turned on for this agent.'));
         }

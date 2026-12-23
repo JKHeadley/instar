@@ -90,7 +90,7 @@ function pairingDashboardFallback(origin: OperatorLinkOrigin | null): string {
 }
 /** What the direct-polling path hands a pairing invite or tap to (implemented by PairingInviteTelegram). */
 export interface PollingPairingHandler {
-  onForwardedInvite(m: { text: string; topicId: number; fromUserId: number; chatId?: string; verified: boolean }): Promise<void | { refused: boolean }>; // what it decided; only the lifeline forward route reads it, polling ignores it
+  onForwardedInvite(m: { messageId?: number; text: string; topicId: number; fromUserId: number; chatId?: string; verified: boolean }): Promise<void | { refused: boolean }>; // what it decided; only the lifeline forward route reads it, polling ignores it
   onCallback(c: { callbackQueryId: string; data: string; fromUserId: number; chatId?: string; verified: boolean }): Promise<boolean>;
 }
 
@@ -7121,6 +7121,7 @@ export class TelegramAdapter implements MessagingAdapter {
     if (typeof msg.text === 'string' && msg.text.includes(INVITE_PREFIX)) {
       if (this.isAuthorized(msg.from.id) && this.pairingHandler) {
         await this.pairingHandler.onForwardedInvite({
+          messageId: msg.message_id,
           text: msg.text, topicId: msg.message_thread_id ?? GENERAL_TOPIC_ID, fromUserId: msg.from.id,
           chatId: String(msg.chat.id), verified: true, // read from Telegram's own getUpdates
         }).catch((err: unknown) => {

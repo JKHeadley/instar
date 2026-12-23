@@ -46,7 +46,7 @@ export interface InviteTelegramDeps {
   /** 'event': the engine's InviteEvent. 'notice': a PairingNotice from the handshake (spec §11.7). */
   events: EventEmitter;
   /** Post to a topic, optionally with one row of buttons. */
-  send: (topicId: number, text: string, buttons?: Array<{ text: string; data: string }>) => Promise<void>;
+  send: (topicId: number, text: string, buttons?: Array<{ text: string; data: string }>, inboundMessageId?: string) => Promise<void>;
   /** Answer a button tap (the small toast). */
   answer: (callbackQueryId: string | number, text: string) => Promise<void>;
   /**
@@ -62,7 +62,7 @@ export interface InviteTelegramDeps {
    * The topic each invite belongs to (spec §11.8): where it was made (inviter) or forwarded
    * (recipient). Notices go there first, then to `operatorTopicId`.
    */
-  topics?: { get(iid: string): number | undefined; set(iid: string, topicId: number, role: 'inviter' | 'recipient', exp: string): void };
+  topics?: { get(iid: string): number | undefined; set(iid: string, topicId: number, role: 'inviter' | 'recipient', exp: string, messageId?: number): void; outcomeAnchor?(iid: string, topicId: number): string | undefined };
   /** This agent's own invite while it is still open, or null (for recognising an invite the agent posted). */
   ownOpenInvite?: (iid: string) => { exp: string } | null;
   /**
@@ -120,6 +120,7 @@ export function restartNoticeText(n: Pick<RestartNotice, 'claimedAgent' | 'claim
 }
 
 export interface ForwardedInvite {
+  messageId?: number;
   text: string;
   topicId: number;
   fromUserId?: number;
@@ -349,7 +350,7 @@ export class PairingInviteTelegram {
     }
     const agent = String(r.claimedAgent ?? ''), owner = String(r.claimedOwner ?? '');
     const exp = this.deps.flow.listPendingAccepts?.().find((x) => x.iid === String(r.iid))?.exp ?? '';
-    try { this.deps.topics?.set(String(r.iid), m.topicId, 'recipient', exp); } catch { /* @silent-fallback-ok — notices fall back to the Lifeline topic */ }
+    try { this.deps.topics?.set(String(r.iid), m.topicId, 'recipient', exp, m.messageId); } catch { /* @silent-fallback-ok — notices fall back to the Lifeline topic */ }
     const t = this.mint(String(r.iid), ['approve', 'decline']);
     await this.deps.send(
       m.topicId,
@@ -394,7 +395,7 @@ export class PairingInviteTelegram {
     };
     await this.deps.answer(c.callbackQueryId, r.ok ? done[p.step] : `That didn't work: ${r.reason}.`);
     if (r.ok && p.step === 'own-agent') await this.post(p.iid, OWN_AGENT_DONE, 'own-agent confirmation');
-    if (!r.ok && (p.step === 'approve' || p.step === 'finish')) await this.post(p.iid, `That didn't work: ${r.reason}.`, `${p.step} failure`);
+    if (!r.ok && (p.step === 'approve' || p.step === 'finish')) await this.post(p.iid, `That didn't work: ${r.reason}.`, `${p.step} failure`, undefined, true);
     return true;
   }
 
@@ -406,14 +407,15 @@ export class PairingInviteTelegram {
   }
 
   /** Post a pairing message for `iid`. A message that cannot be delivered is reported, never dropped silently. */
-  private async post(iid: string | undefined, text: string, what: string, buttons?: Array<{ text: string; data: string }>): Promise<boolean> {
+  private async post(iid: string | undefined, text: string, what: string, buttons?: Array<{ text: string; data: string }>, outcome = false): Promise<boolean> {
     const topic = this.topicFor(iid);
     if (topic === undefined) {
       this.reportUndelivered(what, 'this invite has no topic and the agent has no Lifeline topic to fall back to');
       return false;
     }
     try {
-      await this.deps.send(topic, text, buttons);
+      const anchor = outcome && iid ? this.deps.topics?.outcomeAnchor?.(iid, topic) : undefined;
+      await this.deps.send(topic, text, buttons, anchor);
       return true;
     } catch (err) {
       this.reportUndelivered(what, `sending to ${topicRef(topic)} failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -462,7 +464,7 @@ export class PairingInviteTelegram {
 
   private async onNotice(n: PairingNotice): Promise<void> {
     const unpairLine = n.kind === 'finishing' && n.auto ? this.dashboardLine('unpair it', PAIRING_PAGE_ROUTE) : undefined;
-    await this.post(n.iid, pairingNoticeText(n, { unpairLine }), `pairing notice ${n.kind}`);
+    await this.post(n.iid, pairingNoticeText(n, { unpairLine }), `pairing notice ${n.kind}`, undefined, true);
   }
 
   private async onEvent(e: InviteEvent): Promise<void> {

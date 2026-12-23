@@ -22,10 +22,10 @@ const own = createInvite({ identityPubHex: crypto.randomBytes(32).toString('hex'
 const OWN_MSG = inviteMessage(own);
 const OTHER_IID = 'cd'.repeat(16);
 
-function setup(opts: { operatorTopic?: number | undefined; failSend?: boolean; enforcing?: boolean; noTopics?: boolean } = {}) {
+function setup(opts: { failApproval?: boolean; operatorTopic?: number | undefined; failSend?: boolean; enforcing?: boolean; noTopics?: boolean } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pit-notices-'));
   const topics = new PairingTopicStore(dir);
-  const sent: Array<{ topicId: number; text: string; buttons?: Array<{ text: string; data: string }> }> = [];
+  const sent: Array<{ topicId: number; text: string; inboundMessageId?: string; buttons?: Array<{ text: string; data: string }> }> = [];
   const answers: string[] = [];
   const reports: Array<{ what: string; reason: string }> = [];
   const calls: string[] = [];
@@ -35,6 +35,7 @@ function setup(opts: { operatorTopic?: number | undefined; failSend?: boolean; e
       receiveInvite: async () => { calls.push('receive'); return { ok: true, iid: OTHER_IID, claimedAgent: 'Echo', claimedOwner: 'Justin', checkCode: 'K7Q2' }; },
       approveAccept: (iid) => {
         calls.push(`approve:${iid}`);
+        if (opts.failApproval) return { ok: false, reason: 'invite expired' };
         // The handshake emits its 'approved' notice synchronously inside approveAccept.
         events.emit('notice', { kind: 'approved', iid, peerFp: 'ab'.repeat(16), peerName: 'PP' } satisfies PairingNotice);
         return { ok: true };
@@ -46,9 +47,9 @@ function setup(opts: { operatorTopic?: number | undefined; failSend?: boolean; e
       listPendingAccepts: () => [{ iid: OTHER_IID, exp: new Date(Date.now() + 3600_000).toISOString() }],
     },
     events,
-    send: async (topicId, text, buttons) => {
+    send: async (topicId, text, buttons, inboundMessageId) => {
       if (opts.failSend) throw new Error('telegram down');
-      sent.push({ topicId, text, buttons });
+      sent.push({ topicId, text, buttons, inboundMessageId });
     },
     answer: async (_id, text) => { answers.push(text); },
     ownerUserId: () => OWNER,
@@ -76,6 +77,30 @@ describe('PairingInviteTelegram — handshake notices', () => {
     expect(last.topicId).toBe(61);
     expect(last.text).toBe(pairingNoticeText(notice('paired', OTHER_IID, { role: 'recipient', checked: true })));
     expect(last.text).toMatch(/^Connected ✓ "PP"/);
+  });
+
+  it('binds only a verified owner invitation to its own outcome, including after reload', async () => {
+    const { tg, sent, events, dir } = setup();
+    const invite = { text: OWN_MSG, topicId: 61, fromUserId: OWNER, verified: true, messageId: 823 };
+    await tg.onForwardedInvite(invite);
+    await tg.onForwardedInvite({ ...invite, fromUserId: 99, messageId: 824 });
+    await tg.onForwardedInvite({ ...invite, verified: false, messageId: 825 });
+    const restored = new PairingTopicStore(dir);
+    expect(restored.outcomeAnchor(OTHER_IID, 61)).toBe('823');
+    expect(restored.outcomeAnchor(OTHER_IID, 62)).toBeUndefined();
+    events.emit('notice', notice('paired', OTHER_IID, { role: 'recipient', checked: true }));
+    await tick();
+    expect(sent.at(-1)?.inboundMessageId).toBe('823');
+    await tg.onForwardedInvite({ ...invite, messageId: 826 });
+    expect(new PairingTopicStore(dir).outcomeAnchor(OTHER_IID, 61)).toBe('826');
+  });
+
+  it('also ties an unsuccessful approval to the invitation that prompted it', async () => {
+    const { tg, sent } = setup({ failApproval: true });
+    await tg.onForwardedInvite({ text: OWN_MSG, topicId: 61, messageId: 913, fromUserId: OWNER, verified: true });
+    const data = sent[0].buttons!.find((b) => b.text === 'Approve')!.data;
+    await tg.onCallback({ callbackQueryId: 'q', data, fromUserId: OWNER, chatId: '-100', verified: true });
+    expect(sent.at(-1)).toMatchObject({ topicId: 61, inboundMessageId: '913', text: expect.stringContaining('invite expired') });
   });
 
   it('the Approve tap is answered at once AND posts "Approved — finishing…" in the invite\'s topic', async () => {
