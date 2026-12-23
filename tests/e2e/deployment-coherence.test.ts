@@ -8,8 +8,10 @@ import { refreshHooksAndSettings } from '../../src/commands/init.js';
 import { PostUpdateMigrator, type MigrationResult } from '../../src/core/PostUpdateMigrator.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { DEPLOYMENT_COHERENCE_GUARD } from '../../src/core/deploymentCoherenceGuard.js';
+import { waitDeadlineMs } from '../helpers/loadScale.js';
 
 const root = path.resolve(__dirname, '../..');
+const TEMPLATE = path.join(root, 'src/templates/hooks/dangerous-command-guard.sh');
 const proceed = JSON.stringify({ recommendation: 'proceed', passed: true });
 const warning = JSON.stringify({ recommendation: 'warn', passed: false });
 const recorded: { url?: string; authorization?: string; method?: string; body: string }[] = [];
@@ -58,6 +60,35 @@ afterAll(() => {
   if (home) SafeFsExecutor.safeRmSync(home, { recursive: true, force: true, operation: 'deployment check fixture cleanup' });
 });
 
+/**
+ * The deployment check gives its request and its credential read 3.2 s together, right for a real hook. In a case about
+ * what the hook DECIDES that budget only measures how busy the machine is (22 Dec 2026: "expected 2 to be 0").
+ * Returns the same script with both numbers raised. The two deadline cases run the shipped text.
+ */
+function withoutCheckBudget(script: string): string {
+  const raised = [
+    ['const deadline = performance.now() + 3200;', 'const deadline = performance.now() + 10_000;'],
+    ['timeout: Math.min(3000, remaining())', 'timeout: Math.min(10_000, remaining())'],
+  ];
+  for (const [shipped, longer] of raised) {
+    if (script.split(shipped).length !== 2) throw new Error(`expected exactly one "${shipped}" in the hook`);
+    script = script.replace(shipped, longer);
+  }
+  return script;
+}
+
+/** Raise the budget in the installed hook, after a case has checked the shipped text. */
+function raiseInstalledBudget() {
+  fs.writeFileSync(hook, withoutCheckBudget(fs.readFileSync(hook, 'utf8')));
+}
+
+/** A copy of the setup template with the budget raised. The source file is never written. */
+function templateWithoutBudget(): string {
+  const copy = path.join(home, 'template-without-budget.sh');
+  fs.writeFileSync(copy, withoutCheckBudget(fs.readFileSync(TEMPLATE, 'utf8')));
+  return copy;
+}
+
 // The command is an argument to the guard. No deployment tool is invoked.
 function run(rows: [number, string, number?][], token?: string, command = 'vercel deploy', script = hook, cwd = home, agentHome?: string) {
   recorded.length = 0;
@@ -68,7 +99,7 @@ function run(rows: [number, string, number?][], token?: string, command = 'verce
   };
   if (token !== undefined) env.INSTAR_AUTH_TOKEN = token;
   return new Promise<{ code: number | string | null; stdout: string; stderr: string }>(resolve => {
-    execFile('bash', [script, command], { cwd, env, encoding: 'utf8', timeout: 5000 }, (err, stdout, stderr) => {
+    execFile('bash', [script, command], { cwd, env, encoding: 'utf8', timeout: waitDeadlineMs(5000) }, (err, stdout, stderr) => {
       resolve({ code: err ? err.code ?? null : 0, stdout, stderr });
     });
   });
@@ -77,6 +108,7 @@ function run(rows: [number, string, number?][], token?: string, command = 'verce
 describe.sequential('deployment check in a disposable installation', () => {
   it('authenticates a new installation and forwards the action and topic', async () => {
     expect(fs.readFileSync(hook, 'utf8')).toContain(DEPLOYMENT_COHERENCE_GUARD);
+    raiseInstalledBudget();
     expect((await run([[200, proceed]])).code).toBe(0);
     expect(recorded).toEqual([{ url: '/coherence/check', method: 'POST', authorization: 'Bearer configured',
       body: JSON.stringify({ action: 'deploy', context: { topicId: 73 } }) }]);
@@ -89,6 +121,7 @@ describe.sequential('deployment check in a disposable installation', () => {
     (migrator as unknown as { migrateHooks(r: MigrationResult): void }).migrateHooks(result);
     installStore();
     expect(fs.readFileSync(hook, 'utf8')).toContain(DEPLOYMENT_COHERENCE_GUARD);
+    raiseInstalledBudget();
     const r = await run([[401, proceed], [401, proceed]], 'outdated', 'git push origin topic');
     expect(r.code).toBe(2);
     expect(r.stderr).toContain('could not run');
@@ -117,7 +150,7 @@ describe.sequential('deployment check in a disposable installation', () => {
     const r = await run([[200, proceed, 2000]]);
     expect(r.code).toBe(0);
     expect(recorded).toHaveLength(1);
-  }, 12000);
+  }, 60_000);
 
   it('checks a deployment beside a message while leaving quoted deployment examples alone', async () => {
     const example = 'git commit --message="describe fly deploy"';
@@ -156,8 +189,8 @@ describe.sequential('deployment check in a disposable installation', () => {
   });
 
   it('returns a single model-visible warning from the setup template', async () => {
-    const template = path.join(root, 'src/templates/hooks/dangerous-command-guard.sh');
-    expect(fs.readFileSync(template, 'utf8')).toContain(DEPLOYMENT_COHERENCE_GUARD);
+    expect(fs.readFileSync(TEMPLATE, 'utf8')).toContain(DEPLOYMENT_COHERENCE_GUARD);
+    const template = templateWithoutBudget();
     const r = await run([[200, warning]], undefined, 'fly deploy', template);
     expect(r.code).toBe(0);
     expect(JSON.parse(r.stdout).hookSpecificOutput).toMatchObject({
@@ -167,7 +200,7 @@ describe.sequential('deployment check in a disposable installation', () => {
 
   it('keeps a later refusal silent on stdout and gives combined notices one JSON envelope', async () => {
     const fixture = path.join(home, 'notice.sh');
-    const prefix = 'INSTAR_DIR="$CLAUDE_PROJECT_DIR/.instar"\nINPUT="$1"\n' + DEPLOYMENT_COHERENCE_GUARD;
+    const prefix = 'INSTAR_DIR="$CLAUDE_PROJECT_DIR/.instar"\nINPUT="$1"\n' + withoutCheckBudget(DEPLOYMENT_COHERENCE_GUARD);
     fs.writeFileSync(fixture, prefix + 'exit 2\n');
     const denied = await run([[200, warning]], undefined, 'fly deploy', fixture);
     expect(denied.code).toBe(2);
@@ -188,13 +221,13 @@ describe.sequential('deployment check in a disposable installation', () => {
 
   it('uses the installed agent from an unrelated checkout with or without a home hint', async () => {
     const cwd = fs.mkdtempSync(path.join(home, 'checkout-'));
-    const template = path.join(root, 'src/templates/hooks/dangerous-command-guard.sh');
+    const template = templateWithoutBudget();
     for (const [script, agent] of [[hook, undefined], [template, home]] as const) {
       expect((await run([[200, proceed]], undefined, 'fly deploy', script, cwd, agent)).code).toBe(0);
       expect(recorded.map(row => row.authorization)).toEqual(['Bearer configured']);
       expect((await run([[503, proceed]], undefined, 'fly deploy', script, cwd, agent)).code).toBe(2);
     }
-  }, 12000);
+  }, 90_000);
 
   it('refuses an incomplete or oversized decision', async () => {
     for (const body of [proceed.slice(0, -1), ' '.repeat(65537) + proceed]) {
@@ -203,20 +236,20 @@ describe.sequential('deployment check in a disposable installation', () => {
   });
 
   it('refuses a late reply inside the hook deadline without retrying', async () => {
-    const result = await run([[200, proceed, 4000]]);
+    const result = await run([[200, proceed, 4000]], undefined, 'vercel deploy', TEMPLATE, home, home);
     expect(result.code).toBe(2);
     expect(recorded).toHaveLength(1);
-  }, 8000);
+  }, 30_000);
 
   it('bounds a stalled refresh and never repeats the stale credential', async () => {
     fs.writeFileSync(path.join(stateDir, 'scripts/secret-get.mjs'), 'setInterval(() => {}, 1000)');
     try {
-      expect((await run([[401, proceed]], 'old')).code).toBe(2);
+      expect((await run([[401, proceed]], 'old', 'vercel deploy', TEMPLATE, home, home)).code).toBe(2);
       expect(recorded.map(row => row.authorization)).toEqual(['Bearer old']);
     } finally {
       installStore();
     }
-  }, 8000);
+  }, 30_000);
 
   it('refuses malformed configuration even without a home hint', async () => {
     const file = path.join(stateDir, 'config.json');
@@ -236,8 +269,7 @@ describe.sequential('deployment check in a disposable installation', () => {
     expect(r.stderr).toContain('try again when the server answers');
     fs.renameSync(path.join(stateDir, 'config.json'), path.join(stateDir, 'config.saved'));
     expect((await run([], undefined, 'fly deploy', hook, home, home)).code).toBe(2);
-    const template = path.join(root, 'src/templates/hooks/dangerous-command-guard.sh');
-    for (const copy of [hook, template]) {
+    for (const copy of [hook, templateWithoutBudget()]) {
       const clone = await run([], undefined, 'fly deploy', copy);
       expect(clone.code).toBe(0);
       expect(JSON.parse(clone.stdout).hookSpecificOutput.additionalContext).toContain('No agent is set up');
