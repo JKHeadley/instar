@@ -195,8 +195,10 @@ describe('subscription-pool session pinning (integration)', () => {
       return a ? { configHome: a.configHome, accountId: a.id } : null;
     });
     const running = (t: string) => state.listSessions({ status: 'running' }).find((s) => s.tmuxSession === t)!;
+    // Of finished records with one name the newest start wins. Spawns here can share a millisecond, so each ended one gets its own start.
+    let ended = 0;
     const endSession = (t: string) => {
-      state.saveSession({ ...running(t), claudeSessionId: 'conv-1', status: 'completed', endedAt: new Date().toISOString() });
+      state.saveSession({ ...running(t), startedAt: new Date(nowMs + 1000 * ended++).toISOString(), claudeSessionId: 'conv-1', status: 'completed', endedAt: new Date().toISOString() });
       mockTmuxSessions.delete(t);
     };
     const t = await manager.spawnInteractiveSession(undefined, 'incident', { resumeSessionId: 'conv-1' });
