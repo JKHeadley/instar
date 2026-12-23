@@ -38,4 +38,7 @@ let entryText = fs.readFileSync(entry, 'utf8').replace(/\/\/# sourceMappingURL=c
 if (!entryText.startsWith('#!')) entryText = '#!/usr/bin/env node\n' + entryText;
 fs.writeFileSync(cli, entryText);
 if (!fs.existsSync(path.join(dist, 'cli-full.js'))) throw new Error('install-cli-entry: dist/cli-full.js missing');
+// The published package leaves the source maps out. The root .npmignore says so too, but npm does not
+// apply it inside a folder that package.json lists. Release builds only: a local dist/ stays pure build output.
+if (process.env.INSTAR_RELEASE_BUILD === '1') fs.writeFileSync(path.join(dist, '.npmignore'), '*.js.map\n*.d.ts.map\n');
 console.log('[install-cli-entry] dist/cli.js = entry; full CLI at dist/cli-full.js');
