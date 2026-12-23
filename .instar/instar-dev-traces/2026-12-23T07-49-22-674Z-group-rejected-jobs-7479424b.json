@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-rejected-jobs",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-23T07:49:22.674Z",
+  "artifactPath": "upgrades/side-effects/group-rejected-jobs.md",
+  "artifactSha256": "33b6822f1f2cd7d269af1199dc09b6b9e0da1b1cf0ffcfd0f0d211309e6ac0c1",
+  "coveredFiles": [
+    "src/data/awareness/rejected-jobs.md",
+    "src/scheduler/JobLoader.ts",
+    "src/scheduler/JobScheduler.ts",
+    "src/server/routes.ts",
+    "tests/e2e/rejected-jobs-lifecycle.test.ts",
+    "tests/integration/jobs-pool-scope.test.ts",
+    "tests/unit/JobLoader.test.ts",
+    "tests/unit/JobScheduler.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Reversible read-only correction. It exposes existing validation results without changing admission, storage, permissions or transport.",
+  "eli16Path": "upgrades/side-effects/rejected-jobs.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-rejected-jobs.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b7cb1529c079e63151bedfe97ea1c0d16a357bb9ec0480d959ddf2c8ae963462",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-23T07:49:23.092Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "These fields report validation results without initiating any action or retry."
+  }
+}

@@ -132,7 +132,28 @@ export interface LoadJobsOptions {
   quiet?: boolean;
 }
 
+const JOB_SLUG = /^[a-zA-Z0-9_-]{1,100}$/;
+class InvalidRequiredPaths extends Error {}
+
+export interface RejectedJob {
+  index: number;
+  slug?: string;
+  reason: 'invalid-required-paths' | 'invalid-definition';
+}
+
+// Project local and peer diagnostics onto the same bounded fields. Never copy
+// arbitrary validator text (which can include paths, arguments or job values).
+export function rejectedJob(index: number, slug: unknown, reason: unknown): RejectedJob {
+  return {
+    index,
+    ...(typeof slug === 'string' && JOB_SLUG.test(slug) ? { slug } : {}),
+    reason: reason === 'invalid-required-paths' ? reason : 'invalid-definition',
+  };
+}
+
 export interface LoadJobsResult {
+  /** Invalid jobs.json entries only. Null when there was no file to inspect. */
+  rejectedJobs: RejectedJob[] | null;
   jobs: JobDefinition[];
   rosterComplete: boolean;
   /** Per-entry agentmd load problems (structured; also in `diagnostics`). */
@@ -153,7 +174,8 @@ export interface LoadJobsResult {
 export function loadJobsDetailed(jobsFile: string, opts: LoadJobsOptions = {}): LoadJobsResult {
   const diagnostics: LoadDiagnostic[] = [];
   const emit = makeEmit(opts.quiet === true, diagnostics);
-  let legacyJobs = loadLegacyJobsJson(jobsFile, emit);
+  const legacy = loadLegacyJobsJson(jobsFile, emit);
+  let legacyJobs = legacy.jobs;
   let legacyJobsWithheld = false;
 
   // Phase 1a: also load per-slug manifests at .instar/jobs/schedule/.
@@ -201,6 +223,7 @@ export function loadJobsDetailed(jobsFile: string, opts: LoadJobsOptions = {}): 
 
   return {
     jobs: merged,
+    rejectedJobs: legacy.rejectedJobs,
     rosterComplete: !legacyJobsWithheld && agentMdResult.problems.length === 0
       && !diagnostics.some(diagnostic => diagnostic.level === 'error'),
     problems: agentMdResult.problems,
@@ -270,18 +293,14 @@ function auditLegacyPromptDeprecation(
   );
 }
 
-/**
- * Load and validate the legacy jobs.json. Extracted to keep the new
- * agentmd path additive — this function is byte-equivalent to the
- * pre-spec implementation modulo the explicit naming.
- */
-function loadLegacyJobsJson(jobsFile: string, emit: LoadEmit = LOUD_EMIT): JobDefinition[] {
+/** Validate jobs.json once and keep skipped entries separate from runnable jobs. */
+function loadLegacyJobsJson(jobsFile: string, emit: LoadEmit): Pick<LoadJobsResult, 'jobs' | 'rejectedJobs'> {
   if (!fs.existsSync(jobsFile)) {
     emit.warn(
       `[JobLoader] Jobs file not found: ${jobsFile} — treating as empty job list. ` +
       `Create the file to configure recurring jobs.`
     );
-    return [];
+    return { jobs: [], rejectedJobs: null };
   }
 
   let raw: unknown;
@@ -296,7 +315,7 @@ function loadLegacyJobsJson(jobsFile: string, emit: LoadEmit = LOUD_EMIT): JobDe
   }
 
   const jobs: JobDefinition[] = [];
-  const skipped: Array<{ index: number; slug?: string; error: string }> = [];
+  const skipped: RejectedJob[] = [];
   for (let index = 0; index < raw.length; index++) {
     const job = raw[index];
     try {
@@ -305,7 +324,8 @@ function loadLegacyJobsJson(jobsFile: string, emit: LoadEmit = LOUD_EMIT): JobDe
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       const slug = job && typeof job === 'object' ? (job as Record<string, unknown>).slug : undefined;
-      skipped.push({ index, slug: typeof slug === 'string' ? slug : undefined, error: message });
+      skipped.push(rejectedJob(index, slug,
+        err instanceof InvalidRequiredPaths ? 'invalid-required-paths' : 'invalid-definition'));
       emit.error(
         `[JobLoader] Skipping invalid job at index ${index}` +
         (typeof slug === 'string' ? ` (slug="${slug}")` : '') +
@@ -321,7 +341,7 @@ function loadLegacyJobsJson(jobsFile: string, emit: LoadEmit = LOUD_EMIT): JobDe
     );
   }
 
-  return jobs;
+  return { jobs, rejectedJobs: skipped };
 }
 
 /**
@@ -386,7 +406,7 @@ export function validateJob(job: unknown, index?: number): void {
   }
 
   // Slug format — used in file paths and URLs, must be safe
-  if (!/^[a-zA-Z0-9_-]{1,100}$/.test(j.slug as string)) {
+  if (!JOB_SLUG.test(j.slug as string)) {
     throw new Error(`${prefix}: "slug" must contain only letters, numbers, hyphens, underscores (max 100 chars)`);
   }
 
@@ -453,7 +473,7 @@ export function validateJob(job: unknown, index?: number): void {
 
   if (j.requiredPaths !== undefined && (!Array.isArray(j.requiredPaths) || j.requiredPaths.length > 32
     || j.requiredPaths.some(value => !validJobDependencyPath(value)))) {
-    throw new Error(`${prefix}: requiredPaths must be at most 32 safe project-relative paths`);
+    throw new InvalidRequiredPaths(`${prefix}: requiredPaths must be at most 32 safe project-relative paths`);
   }
 
   // Optional gate must be a string if present

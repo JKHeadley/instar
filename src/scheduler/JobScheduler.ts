@@ -40,7 +40,7 @@ import path from 'node:path';
 import { ExecutionJournal } from '../core/ExecutionJournal.js';
 import { IntegrationGate } from './IntegrationGate.js';
 import { JobReflector } from '../core/JobReflector.js';
-import { jobMatchesCategory, formatLoadProblem, loadJobsDetailed } from './JobLoader.js';
+import { jobMatchesCategory, formatLoadProblem, loadJobsDetailed, type RejectedJob } from './JobLoader.js';
 import { readRecentPromotion, markPromotionSweepComplete } from '../core/roleFollowRestart.js';
 import { PromotionCatchUpStore } from './PromotionCatchUpStore.js';
 import { readAgentMdBody, rehydrateAgentMdJobFromLastValidatedBody, verifyScriptHash } from './AgentMdJobLoader.js';
@@ -213,6 +213,7 @@ export class JobScheduler {
   private runHistory: JobRunHistory;
   private jobs: JobDefinition[] = [];
   private jobsSignature = '';
+  private rejectedJobs: RejectedJob[] | null = null;
   /** Loader diagnostics already reported by a quiet trigger-boundary reload
    *  (level|exact line). Cleared per fingerprint when the diagnostic goes
    *  away so a recurrence is reported again. */
@@ -655,6 +656,8 @@ export class JobScheduler {
     }
 
     const nextSignature = JobScheduler.signatureForJobs(nextJobs);
+    // A rejected entry can change or disappear without changing any runnable job.
+    this.rejectedJobs = loaded.rejectedJobs;
     if (nextSignature === this.jobsSignature) {
       return false;
     }
@@ -1705,6 +1708,10 @@ export class JobScheduler {
    */
   getJobs(): JobDefinition[] {
     return this.jobs;
+  }
+
+  getRejectedJobs(): RejectedJob[] | null {
+    return this.rejectedJobs?.map(row => ({ ...row })) ?? null;
   }
 
   /**

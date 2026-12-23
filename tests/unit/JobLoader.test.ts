@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { loadJobs, validateJob } from '../../src/scheduler/JobLoader.js';
+import { loadJobs, loadJobsDetailed, validateJob } from '../../src/scheduler/JobLoader.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 describe('JobLoader', () => {
@@ -33,6 +33,34 @@ describe('JobLoader', () => {
     fs.writeFileSync(filePath, JSON.stringify(jobs));
     return filePath;
   }
+
+  it('reports only safe rejection fields and keeps valid neighbors in order', () => {
+    const file = writeJobsFile([
+      validJob,
+      { ...validJob, slug: 'signin-check', requiredPaths: ['.instar/private'] },
+      { ...validJob, slug: '../unsafe', execute: { type: 'prompt', value: 'hidden' } },
+      { ...validJob, slug: 'x'.repeat(101) },
+      { ...validJob, slug: 'bad-model', model: '/sensitive/value' },
+      null,
+      { ...validJob, slug: 'last', requiredPaths: ['scripts/check.sh'] },
+    ]);
+    const result = loadJobsDetailed(file, { quiet: true });
+    expect(result.jobs.map(j => j.slug)).toEqual(['test-job', 'last']);
+    expect(result.rejectedJobs).toStrictEqual([
+      { index: 1, slug: 'signin-check', reason: 'invalid-required-paths' },
+      { index: 2, reason: 'invalid-definition' },
+      { index: 3, reason: 'invalid-definition' },
+      { index: 4, slug: 'bad-model', reason: 'invalid-definition' },
+      { index: 5, reason: 'invalid-definition' },
+    ]);
+    expect(result.rosterComplete).toBe(false);
+  });
+
+  it('distinguishes a missing file from a clean empty file', () => {
+    const file = path.join(tmpDir, 'jobs.json');
+    expect(loadJobsDetailed(file, { quiet: true }).rejectedJobs).toBeNull();
+    expect(loadJobsDetailed(writeJobsFile([]), { quiet: true }).rejectedJobs).toEqual([]);
+  });
 
   describe('loadJobs', () => {
     it('loads a valid jobs file', () => {
