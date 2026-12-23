@@ -57,6 +57,7 @@ for a in "$@"; do
 done
 cat > "${stdinFile()}"
 if [ -n "$OUTFILE" ]; then
+  echo '{"type":"thread.started","thread_id":"thread-1"}'
   echo '{"msg":{"type":"token_count","info":{"total_token_usage":{"input_tokens":42,"cached_input_tokens":12,"output_tokens":7,"total_tokens":49}}}}'
   ${writeFile ? `printf '%s' '${resultText}' > "$OUTFILE"` : ': # deliberately no result file'}
 else
@@ -161,6 +162,22 @@ exit 0
     // Per-call usage parsed from the event stream, cachedTokens included.
     // The unified usage ledger's `detail` is additive; the folded fields are unchanged.
     expect(usages.map(({ detail: _d, ...u }) => u)).toEqual([{ inputTokens: 42, outputTokens: 7, cachedTokens: 12 }]);
+  });
+
+  it('a call on a pool account is not saved as a session, and names none to the usage ledger', async () => {
+    const seen: Array<string | null | undefined> = [];
+    const onUsage = (u: { detail?: { sessionId?: string | null } }) => { seen.push(u.detail?.sessionId); };
+    const pooled = new CodexCliIntelligenceProvider({
+      codexPath: writeFakeCodex(),
+      resolveAccount: () => ({ accountId: 'codex-b', configHome: fixtureDir }),
+    });
+    await expect(pooled.evaluate('pooled', { onUsage })).resolves.toBe('RESULT');
+    expect(readArgv()).toContain('--ephemeral');
+
+    // Ambient login: stays saved, because an agent without a pool reads its limits from there.
+    await new CodexCliIntelligenceProvider({ codexPath: writeFakeCodex() }).evaluate('ambient', { onUsage });
+    expect(readArgv()).not.toContain('--ephemeral');
+    expect(seen).toEqual([null, 'thread-1']);
   });
 
   it('result comes from the FILE only — never stdout events', async () => {

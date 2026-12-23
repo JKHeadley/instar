@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-23T15:51:59.709Z",
+  "slug": "group-codex-oneshot-unsaved",
+  "headCommit": "003fec9170de27310d30f2486fdbac80862c6ec5",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 14,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/CodexCliIntelligenceProvider.ts"
+    ],
+    "addedLines": 10,
+    "deletedLines": 4
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "09e2d45d78c220124de9916c4f70b8c24525316f387cde2bf45cf03bcc726d72",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No self-triggered action is added or changed; the background calls themselves stay as they are. No registered class names saved files that pile up."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One argument and one field in one provider. No route, setting, migration or stored state; a revert fully undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-23T15-51-15-905Z-group-codex-oneshot-unsaved-e5329993.json",
+      "hash": "40489400e15537ff209b8dc5b0440be96f99cd41",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-codex-oneshot-unsaved.md",
+      "hash": "eadec786bda00976d9e70d758ff756ef01062ac3",
+      "stagedHash": "eadec786bda00976d9e70d758ff756ef01062ac3"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 19
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 147
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 132
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 350
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 65
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 100
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 737
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/CodexCliIntelligenceProvider.ts",
+        "added": 10,
+        "deleted": 4,
+        "baseBlob": "82674195ef380cd365f987d9f0408ce7e4b968fb",
+        "stagedBlob": "034a4fb6d6f88ed8f5a58e3fb651db2d15bd181d"
+      }
+    ]
+  }
+}

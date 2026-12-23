@@ -472,7 +472,7 @@ export class CodexCliIntelligenceProvider implements IntelligenceProvider {
 
   /** Hygiene args shared by BOTH modes (clean-call spec; pinned by the
    * both-modes unit test). */
-  private hygieneArgs(model: string, scratchDir: string, noLocalTools = false): string[] {
+  private hygieneArgs(model: string, scratchDir: string, account: CodexCallAccount | null, noLocalTools = false): string[] {
     return [
       // A read-only sandbox can still read local files, so a call carrying outside text
       // asks for no tools at all (docs/specs/ecosystem-idea-pipeline.md §1).
@@ -503,6 +503,10 @@ export class CodexCliIntelligenceProvider implements IntelligenceProvider {
       // isn't a git checkout. Skip the check — these calls are bounded
       // and never modify the cwd.
       '--skip-git-repo-check',
+      // Codex otherwise saves every call as a session, prompt included: gigabytes nobody
+      // resumes. A call on the ambient login stays saved: an agent without an account pool
+      // reads its usage limits only from its newest saved session, and stops work without one.
+      ...(account ? ['--ephemeral'] : []),
     ];
   }
 
@@ -694,7 +698,7 @@ export class CodexCliIntelligenceProvider implements IntelligenceProvider {
       const args = [
         'exec',
         ...(account && isSubscriptionOnly(options, account) ? ['-c', 'cli_auth_credentials_store="file"'] : []),
-        ...this.hygieneArgs(model, scratchDir, options?.noLocalTools === true),
+        ...this.hygieneArgs(model, scratchDir, account, options?.noLocalTools === true),
         // Pass the prompt as a positional arg. Codex CLI reads stdin
         // for very long prompts but the positional path is fine for the
         // narrow prompts reviewers/sentinels send (a few hundred tokens
@@ -818,7 +822,7 @@ export class CodexCliIntelligenceProvider implements IntelligenceProvider {
         '--json',
         '--output-last-message',
         outFile,
-        ...this.hygieneArgs(model, scratchDir, options?.noLocalTools === true),
+        ...this.hygieneArgs(model, scratchDir, account, options?.noLocalTools === true),
         // The prompt moves OFF argv in --json mode (argv is world-readable
         // via `ps`; macOS ARG_MAX ~1 MB would hard-fail large prompts). The
         // positional becomes `-` and the prompt is written to stdin.
@@ -913,7 +917,9 @@ export class CodexCliIntelligenceProvider implements IntelligenceProvider {
               cachedTokens: usage.cachedTokens,
               // Unified usage ledger (Slice 2): Codex input_tokens includes cached input.
               detail: {
-                sessionId: acc.threadId,
+                // An unsaved call has no session file. Naming its id would leave the usage
+                // ledger waiting for one: an open pair per call, re-read on every round.
+                sessionId: account ? null : acc.threadId,
                 input: Math.max(0, usage.inputTokens - (usage.cachedTokens ?? 0)),
                 cacheRead: usage.cachedTokens ?? null,
                 cacheWrite: null,
