@@ -1,0 +1,85 @@
+{
+  "ts": "2026-12-23T14:04:48.495Z",
+  "slug": "group-result-poll-while-running",
+  "headCommit": "003fec9170de27310d30f2486fdbac80862c6ec5",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 18,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/peer.ts"
+    ],
+    "addedLines": 17,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "80b0af04e51c7c5a24271485d277b410661b3b43e6639f4c92c92e1315fb4dae",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The existing poll keeps its controller, its round and its bounds."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One constant and one private helper that shorten an existing wait only while the peer answers running. Nothing is saved, no rule that ends or imports an attempt changes, and a revert undoes it. The parent spec is converged and approved.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-23T14-04-08-992Z-group-result-poll-while-running-35c9853e.json",
+      "hash": "ff1883f919184a897b0b0be42bf87fff785872f7",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-result-poll-while-running.md",
+      "hash": "7de670d92041d69154fcced243c0f853dce790c4",
+      "stagedHash": "7de670d92041d69154fcced243c0f853dce790c4"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 594
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 12,
+        "deleted": 1,
+        "baseBlob": "1dab4ed35706f43e67b8f2aa90dadbc94500c204",
+        "stagedBlob": "618cd65a663e18441a816b081750e4cbbcaffe4e"
+      },
+      {
+        "path": "src/localVerify/peer.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "a242e6e54d209b311dc81b6c0d1be898e0f2f181",
+        "stagedBlob": "51d08cb58a3ad0ec85fcd9bd0ed0e4358a5cc2bd"
+      }
+    ]
+  }
+}

@@ -1318,6 +1318,55 @@ describe('coordinator — results', () => {
     expect(c.peer.calls.some((x) => x.kind === 'cancel')).toBe(true);
   });
 
+  it('asks a running peer again on the next round, and after a failed or unknown answer only after a minute', async () => {
+    const { c, req } = await dispatched();
+    const asked = () => c.peer.calls.filter((x) => x.kind === 'result').length;
+    const round = async (ms: number) => { c.advance(ms); const before = asked(); await c.svc.tick(); return asked() - before; };
+    c.peer.setResult(() => ({ state: 'running' }));
+    expect(await round(0)).toBe(1);
+    expect(await round(PEER_LIMITS.runningPollMs - 1)).toBe(0);
+    expect(await round(30_000)).toBe(1); // the service's own round is 30 s
+
+    for (const miss of [() => ({ state: 'unknown' as const }), () => null]) { // `unknown` first: it ends an attempt after 2 min
+      c.peer.setResult(miss);
+      expect(await round(30_000)).toBe(1); // the answer before this one was `running`
+      c.peer.setResult(() => ({ state: 'running' }));
+      expect(await round(30_000)).toBe(0); // the last one failed: a full minute, so failures never add up faster
+      expect(await round(30_000)).toBe(1);
+    }
+
+    c.peer.setResult(() => ({ state: 'done', record: peerRecord(req) }));
+    expect(await round(30_000)).toBe(1);
+    expect(c.svc.getRecord(2, sha('c'), 'main')).toMatchObject({ machineId: 'peer1' });
+  });
+
+  it('a slow answer is waited for: no second question goes out beside it', async () => {
+    const { c } = await dispatched();
+    const asked = () => c.peer.calls.filter((x) => x.kind === 'result').length;
+    c.peer.setResult(() => ({ state: 'running' }));
+    await c.svc.tick();
+    let answer!: (r: PeerResult) => void;
+    c.peer.setResult(() => new Promise<PeerResult>((resolve) => { answer = resolve; }));
+    c.advance(30_000);
+    void c.svc.tick();
+    await c.flush();
+    const open = asked();
+    for (let i = 0; i < 3; i++) { c.advance(30_000); void c.svc.tick(); await c.flush(); }
+    expect(asked()).toBe(open);
+    answer({ state: 'running' });
+    await c.flush();
+  });
+
+  it('past the run bound a running peer is asked once a minute again', async () => {
+    const { c } = await dispatched();
+    const s = c.svc as unknown as { resultPollMs(m: unknown, now: number): number };
+    c.peer.setResult(() => ({ state: 'running' }));
+    await c.svc.tick();
+    const m = (c.svc as unknown as { queue: Array<{ pr: number; remote?: { sentAt: number } }> }).queue.find((e) => e.pr === 2)!.remote!;
+    expect(s.resultPollMs(m, m.sentAt + PEER_LIMITS.maxRunMs)).toBe(PEER_LIMITS.runningPollMs);
+    expect(s.resultPollMs(m, m.sentAt + PEER_LIMITS.maxRunMs + 1)).toBe(PEER_LIMITS.pollMs);
+  });
+
   it('a reserved row shows the peer\'s last answer (state, files finished, lanes running) and loses it when the attempt ends', async () => {
     const { c } = await dispatched();
     const row = () => c.svc.snapshot().peers.reserved.find((r) => r.pr === 2);
