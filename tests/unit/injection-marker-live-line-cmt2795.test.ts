@@ -6,6 +6,7 @@
  * and only the live input line (the last prompt line) counts.
  */
 import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
 import { SessionManager } from '../../src/core/SessionManager.js';
 import { loadCapturedFixture } from '../helpers/loadCapturedFixture.js';
 
@@ -105,5 +106,29 @@ describe('live input: prompt lines start with the prompt character; a multi-line
   });
   it('a prompt character in the middle of an output line is not a prompt line', () => {
     expect(isStuck(['• Earlier output', `the arrow › then ${marker}`, '', '› '].join('\n'), marker)).toBe(false);
+  });
+});
+
+describe('real captured Antigravity panes: a sent message and the input box carry the same `>`', () => {
+  const screen = (name: string): string => fs.readFileSync(`tests/fixtures/antigravity-cli/tui/${name}.txt`, 'utf8');
+  const marker = SessionManager.extractInjectionMarker('Reply with exactly the word PONG and nothing else.')!;
+  it('a message that was sent and is being answered is not waiting', () => {
+    expect(screen('busy-generating')).toContain(`> ${marker}`);
+    expect(isStuck(screen('busy-generating'), marker)).toBe(false);
+  });
+  it('a message that is still in the input box is waiting', () => {
+    expect(isStuck(screen('typed-not-submitted'), marker)).toBe(true);
+  });
+  it('the same text sent before does not hide the one that is waiting', () => {
+    const lines = screen('busy-generating').split('\n');
+    const box = lines.map((l) => /^>\s*$/.test(l)).lastIndexOf(true);
+    expect(box).toBeGreaterThan(0);
+    lines[box] = `> ${marker}`;
+    expect(isStuck(lines.join('\n'), marker)).toBe(true);
+  });
+  it('a message waiting in the Pi input box stays waiting below quoted history', () => {
+    const rule = '─'.repeat(60);
+    const pane = [`> ${marker}`, '> another quoted line', '', rule, marker, rule, 'pi footer'].join('\n');
+    expect(isStuck(pane, marker)).toBe(true);
   });
 });

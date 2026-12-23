@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-antigravity-sent-message-not-waiting",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-23T08:52:18.899Z",
+  "artifactPath": "upgrades/side-effects/group-antigravity-sent-message-not-waiting.md",
+  "artifactSha256": "d3d179500c302196721ac5d03eb280195da65a7472a5a0718563a301fca55d17",
+  "coveredFiles": [
+    "src/core/SessionManager.ts",
+    "tests/unit/injection-marker-live-line-cmt2795.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One screen reading gains an exception for a sent message. A revert undoes it.",
+  "eli16Path": "upgrades/side-effects/antigravity-sent-message-not-waiting.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-antigravity-sent-message-not-waiting.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1972afd79d932260e53262ccf71ad2e9dce6038e72a0d689344f9be7e4a1cb6e",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-23T08:52:19.085Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop or repeated action is added."
+  }
+}

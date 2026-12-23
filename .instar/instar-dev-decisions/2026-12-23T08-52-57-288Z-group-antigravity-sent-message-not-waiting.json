@@ -1,0 +1,112 @@
+{
+  "ts": "2026-12-23T08:52:57.288Z",
+  "slug": "group-antigravity-sent-message-not-waiting",
+  "headCommit": "003fec9170de27310d30f2486fdbac80862c6ec5",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 7,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/SessionManager.ts"
+    ],
+    "addedLines": 6,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1972afd79d932260e53262ccf71ad2e9dce6038e72a0d689344f9be7e4a1cb6e",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop or repeated action is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One screen reading gains an exception for a sent message. A revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-23T08-52-18-899Z-group-antigravity-sent-message-not-waiting-c0e7ffcd.json",
+      "hash": "d2333f9de21ca418a505eb7296a3219c663be2ce",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-antigravity-sent-message-not-waiting.md",
+      "hash": "bc6012c609d9141ca4f84556f51d8a0c64075131",
+      "stagedHash": "bc6012c609d9141ca4f84556f51d8a0c64075131"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 86
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 523
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 68
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 128
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 12
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 384
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 5
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 54
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 73
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 12
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 43
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 784
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "78bff9b079c8f4a0f059b8e90d24ccdb7427d361",
+        "stagedBlob": "2ec8aec89c340220c09928b62e1ea61f35b39516"
+      }
+    ]
+  }
+}
