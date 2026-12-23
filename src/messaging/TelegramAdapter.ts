@@ -1308,7 +1308,7 @@ export class TelegramAdapter implements MessagingAdapter {
       return null;
     }
     try {
-      const result = await this.apiCall('sendMessage', {
+      const result = await withNotificationEnvelope(OWNER_DECISION_ENVELOPE, () => this.apiCall('sendMessage', {
         chat_id: owner,
         text,
         reply_markup: {
@@ -1317,7 +1317,7 @@ export class TelegramAdapter implements MessagingAdapter {
             { text: 'No, keep waiting', callback_data: `tc:d:${nonce}` },
           ]],
         },
-      }) as { message_id: number };
+      })) as { message_id: number };
       return result.message_id;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -1333,12 +1333,12 @@ export class TelegramAdapter implements MessagingAdapter {
    */
   async sendPairingPrompt(topicId: number, text: string, buttons: Array<{ text: string; data: string }>): Promise<number | null> {
     try {
-      const result = await this.apiCall('sendMessage', {
+      const result = await withNotificationEnvelope(OWNER_DECISION_ENVELOPE, () => this.apiCall('sendMessage', {
         chat_id: this.config.chatId,
         message_thread_id: isGeneralTopic(topicId) ? undefined : topicId,
         text,
         reply_markup: { inline_keyboard: [buttons.map((b) => ({ text: b.text, callback_data: b.data }))] },
-      }) as { message_id: number };
+      })) as { message_id: number };
       return result.message_id;
     } catch (err) {
       // @silent-fallback-ok — not silent: returns null, and the caller (PairingInviteTelegram.send) throws on null

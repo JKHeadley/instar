@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-pairing-prompt",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-23T02:42:55.200Z",
+  "artifactPath": "upgrades/side-effects/group-pairing-prompt.md",
+  "artifactSha256": "7166a8741fbb0d1bf74f613d662a198f2e1511518d8b3e30c32a3ac356496ed7",
+  "coveredFiles": [
+    "src/messaging/TelegramAdapter.ts",
+    "tests/unit/notification-selectivity.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two reversible sender wrappers preserve existing delivery policy and authority.",
+  "eli16Path": "upgrades/side-effects/pairing-prompt.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-pairing-prompt.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "200ec23bc08da9514a839ce95ece4c52e1ae1b89714569faf2816e8c5abe7743",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-23T02:42:55.411Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The sends schedule no work."
+  }
+}
