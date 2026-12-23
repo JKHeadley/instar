@@ -17,6 +17,27 @@ function setup(dryRun = false) {
   return { root, gate };
 }
 describe('Quiet by Default delivery', () => {
+  it('delivers pairing and private consent buttons even inside a quiet notification', async () => {
+    const { root, gate } = setup();
+    const adapter = new TelegramAdapter({ token: '123:test', chatId: '-1001', ownerUserId: 712 }, root, { suppressLifelineAutoCreate: true });
+    adapter.selectivity = gate;
+    const sent: unknown[] = [];
+    vi.stubGlobal('fetch', async (_url: unknown, init: RequestInit) => {
+      sent.push(JSON.parse(String(init.body)));
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 32 } }));
+    });
+    const buttons = [{ text: 'Approve', data: 'pi:yes' }, { text: 'Decline', data: 'pi:no' }];
+    await withNotificationEnvelope({ origin: 'automated', category: 'uncategorized', sourceContext: 'telegram-server' }, async () => {
+      expect(await adapter.sendPairingPrompt(42, 'Pair?', buttons)).toBe(32);
+      expect(await adapter.sendOwnerConsentPrompt('Use backup?', 'nonce')).toBe(32);
+      expect((await gate.route(42, 'Ordinary notice', { origin: 'automated', category: 'uncategorized', sourceContext: 'telegram-server' })).receipt).toBeTruthy();
+    });
+    expect(sent).toMatchObject([
+      { chat_id: '-1001', message_thread_id: 42, reply_markup: { inline_keyboard: [[{ callback_data: 'pi:yes' }, { callback_data: 'pi:no' }]] } },
+      { chat_id: 712, reply_markup: { inline_keyboard: [[{ callback_data: 'tc:g:nonce' }, { callback_data: 'tc:d:nonce' }]] } },
+    ]);
+  });
+
   it('delivers the limited-session startup notice without settling a user message', async () => {
     const { root, gate } = setup();
     const adapter = new TelegramAdapter({ token: '123:test', chatId: '-1001' }, root, { suppressLifelineAutoCreate: true });
