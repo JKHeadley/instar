@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-test-cleanup-wait",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-23T02:53:35.913Z",
+  "artifactPath": "upgrades/side-effects/group-test-cleanup-wait.md",
+  "artifactSha256": "6f41e3c8cb49db10f9cbee0c1edefc79d751e33f76a66f76b9a1a007985c4c7d",
+  "coveredFiles": [
+    "tests/helpers/setup.ts",
+    "tests/integration/scheduler-basic.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tests only: a shared test helper waits for the programs it ended before a temporary folder is deleted. A revert undoes it.",
+  "eli16Path": "upgrades/side-effects/test-cleanup-wait.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-test-cleanup-wait.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ab7d33f7c45cafd1df0fe422d3d468f06316eee6039b893a2062c661073b6712",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-23T02:53:36.083Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The only loop is a counted wait in test code."
+  }
+}

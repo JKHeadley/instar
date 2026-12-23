@@ -8,7 +8,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { execSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
+import { detectTmuxPath } from '../../src/core/Config.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import type { Session, SessionManagerConfig, JobDefinition } from '../../src/core/types.js';
 import type { IntelligenceFramework } from '../../src/core/intelligenceProviderFactory.js';
@@ -231,18 +232,47 @@ export async function waitFor(
 // ── Tmux Cleanup ──────────────────────────────────────────────────
 
 /**
- * Kill any tmux sessions matching a prefix. Use in afterAll for integration tests.
+ * Kill any tmux sessions matching a prefix, and wait until their programs are gone.
+ *
+ * `tmux kill-session` returns while the killed program may still be running. The mock
+ * claude first creates its argv log at its own start, so a program killed that early could
+ * add the log to the project folder while cleanup() was deleting it. fs.rmSync lists a
+ * folder once and then retries only the final rmdir, so its ten retries all failed on that
+ * one new file (ENOTEMPTY).
  */
 export function cleanupTmuxSessions(prefix: string): void {
+  const pids: number[] = [];
   try {
-    const output = execSync('tmux list-sessions -F "#{session_name}"', { encoding: 'utf-8' });
-    const sessions = output.trim().split('\n').filter(s => s.startsWith(prefix));
+    const tmux = detectTmuxPath() ?? 'tmux';
+    const output = execFileSync(tmux, ['list-panes', '-a', '-F', '#{pane_pid} #{session_name}'], { encoding: 'utf-8' });
+    const sessions = new Set<string>();
+    for (const line of output.trim().split('\n')) {
+      const gap = line.indexOf(' ');
+      const session = line.slice(gap + 1);
+      if (!session.startsWith(prefix)) continue;
+      pids.push(Number(line.slice(0, gap)));
+      sessions.add(session);
+    }
     for (const session of sessions) {
       try {
-        execSync(`tmux kill-session -t '=${session}'`);
+        execFileSync(tmux, ['kill-session', '-t', `=${session}`]);
       } catch { /* already dead */ }
     }
   } catch {
     // No tmux server running — fine
+  }
+  // At most 500 waits of 10 ms. Counted, not timed: a test may have replaced the clock.
+  for (let i = 0; i < 500 && pids.some(processGroupExists); i++) {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+  }
+}
+
+/** A tmux pane's program leads its own process group, so this covers its children too. */
+export function processGroupExists(pid: number): boolean {
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code !== 'ESRCH';
   }
 }
