@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-rental-diagnostics",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-23T11:19:57.777Z",
+  "artifactPath": "upgrades/side-effects/group-rental-diagnostics.md",
+  "artifactSha256": "4298d42c0ca7cd40e1835312a60abfa99afe61fc718e5d16a9f2741af3085a49",
+  "coveredFiles": [
+    "src/data/state-coherence-registry.json",
+    "src/localVerify/rentalDiagnostics.ts",
+    "src/localVerify/rentalRunner.ts",
+    "src/server/rentalController.ts",
+    "tests/e2e/multi-machine-http.test.ts",
+    "tests/integration/machine-routes.test.ts",
+    "tests/unit/localVerify/rentalRunner.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Metadata only at two existing boundaries. No credentials, request or response contents, retries, new permissions or credit changes.",
+  "eli16Path": "upgrades/side-effects/rental-diagnostics.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-rental-diagnostics.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f92259beaa437a213749cedf494c7d08d443a2c833c8fad810ba87bf46aa47f8",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-23T11:19:58.252Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One bounded local diagnostic file per machine. The existing child close and controller request trigger writes. There is no new loop or action."
+  }
+}
