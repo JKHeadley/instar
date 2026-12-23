@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { JobRunHistory } from '../../src/scheduler/JobRunHistory.js';
 import { JobScheduler } from '../../src/scheduler/JobScheduler.js';
 import { createTempProject, createMockSessionManager, createSampleJobsFile, waitFor } from '../helpers/setup.js';
 import type { TempProject, MockSessionManager } from '../helpers/setup.js';
@@ -895,7 +896,7 @@ describe('JobScheduler', () => {
       expect(project.state.getJobState('script-job')?.lastResult).toBe('timeout');
     });
 
-    it('updates job state with success on completed session', async () => {
+    it('records success in job state and saved history for a completed session', async () => {
       createScheduler();
       scheduler.start();
 
@@ -917,9 +918,14 @@ describe('JobScheduler', () => {
       const jobState = project.state.getJobState('health-check');
       expect(jobState?.lastResult).toBe('success');
       expect(jobState?.consecutiveFailures).toBe(0);
+
+      const history = new JobRunHistory(project.stateDir, { skipCompaction: true });
+      expect(history.query({ slug: 'health-check' }).runs).toMatchObject([
+        { sessionId: session.name, result: 'success' },
+      ]);
     });
 
-    it('updates job state with failure on failed session', async () => {
+    it('records failure in job state and saved history for a failed session', async () => {
       createScheduler();
       scheduler.start();
 
@@ -939,6 +945,11 @@ describe('JobScheduler', () => {
       const jobState = project.state.getJobState('health-check');
       expect(jobState?.lastResult).toBe('failure');
       expect(jobState?.consecutiveFailures).toBe(1);
+
+      const history = new JobRunHistory(project.stateDir, { skipCompaction: true });
+      expect(history.query({ slug: 'health-check' }).runs).toMatchObject([
+        { sessionId: session.name, result: 'failure' },
+      ]);
     });
 
     it('updates job state with failure on killed session', async () => {
