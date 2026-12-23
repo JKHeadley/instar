@@ -424,6 +424,23 @@ describe('handleReadyAndInject: the pane is read again after the settle wait', (
     paneContent = UNKNOWN_DIALOG;
     expect(read(TMUX)).toBe('menu');
   });
+
+  const agyPane = (name: string) => fs.readFileSync(path.join(__dirname, '../fixtures/antigravity-cli/tui', name), 'utf8');
+  it.each([
+    ['pasted-in-full.txt', true],
+    ['pasted-placeholder.txt', true],
+    ['trust-prompt.txt', false],
+    ['permission-run-command.txt', false],
+  ])('delayed Enter on a recorded Antigravity screen: %s', async (file, pressed) => {
+    const priv = manager as unknown as {
+      injectBootstrap(s: string, m: string, c: number | undefined, o: unknown): Promise<void>;
+    };
+    paneContent = agyPane('ready-fresh.txt');
+    await priv.injectBootstrap(TMUX, '[IMPORTANT: Read /example/telegram-inbound/bootstrap-1.txt first.]\n\nmore', undefined, { wait: false, promptGate: true });
+    paneContent = agyPane(file);
+    await vi.runAllTimersAsync();
+    expect(sendKeysInvocations.some(args => args.includes('Enter'))).toBe(pressed);
+  });
 });
 
 describe('tailHasPromptEvidence: a glyph alone is not the prompt', () => {

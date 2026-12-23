@@ -189,6 +189,19 @@ export function agyTailShowsMenu(frame: string): boolean {
 }
 
 /**
+ * True when agy's input box holds this pasted, not yet submitted message. agy paints the
+ * box as `> ` in the first column, shows a paste in full (later lines indented) and a long
+ * one as `[Pasted text #1 +41 lines]`. Its menus put the same `> ` on the focused row, so
+ * only the LAST such line counts. A pane with another framework's prompt sign is not agy's.
+ */
+export function agyBoxHoldsMessage(frame: string, message: string): boolean {
+  if (/[❯›]/.test(frame)) return false;
+  const box = frame.split('\n').filter((l) => /^> /.test(l)).pop()?.slice(2).trimStart() ?? '';
+  const start = (message.split('\n').find((l) => l.trim()) ?? '').trim().slice(0, 24);
+  return /^\[Pasted text\b/.test(box) || (start.length >= 8 && box.startsWith(start));
+}
+
+/**
  * Classify an agy pane from a capture. Pure. Order matters: an exit hint
  * beats everything, then menus (typing into a menu selects an option), then
  * live work, then the idle footer.

@@ -31,6 +31,7 @@ import { AGY_WORK_HOME_NOT_SIGNED_IN, agyHomeForPurpose, agyHomeIsSignedIn, reso
 import { ensureAgyWorkHomeMcpCurrent } from '../providers/adapters/antigravity-cli/workHomeMcp.js';
 import { createAgyRunLog, ensureAgyJobScratchRoot, isAgyRunLogPath, sweepAgyJobScratch, markAgyRunLogFinished, pruneAgyRunLogs, readAgyLogHead } from '../providers/adapters/antigravity-cli/slotFolder.js';
 import { agyModelSnapshot } from '../providers/adapters/antigravity-cli/models.js';
+import { agyBoxHoldsMessage } from '../providers/adapters/antigravity-cli/control/agyPatterns.js';
 import { AGY_GATES_NOT_READY, AgyCapacityWaitError, AgyHeldMessageStore, AgyJobWalledError, AGY_REPLAY_STAGGER_MS, AGY_RESUME_LOST_NOTICE, agyCapacityWaitNotice, agyGroupSwitchNotice, agyHeldReplayDecision, agyHeldReplayPending, agyNoticeOnce, agyWithdrawnNoticeKey } from './agyCapacityWait.js';
 import { type AgyPlacementDecision, finishAgyPlacement, wallAgyAccount } from '../providers/adapters/antigravity-cli/placement.js';
 import { antigravityQuotaGate } from '../providers/adapters/antigravity-cli/quotaFailover.js';
@@ -13989,6 +13990,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
    */
   private firstMessageDelayedEnterCheck(tmuxSession: string, message: string): void {
     const output = this.captureOutput(tmuxSession, 20);
+    if (output && !paneShowsAccountOwnerDialog(output) && !paneShowsDialogFooter(output) && agyBoxHoldsMessage(output, message)) return;
     const lines = (output ?? '').split('\n').filter(l => l.trim());
     const dialog = !!output && (paneShowsAccountOwnerDialog(output) || paneShowsDialogFooter(output));
     // Codex shows a paste of up to about 1,000 characters in full, so the start of a long
