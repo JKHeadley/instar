@@ -16,6 +16,7 @@ import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import { notificationContext, NotificationSelectivityGate } from '../../src/messaging/NotificationSelectivityGate.js';
 import { createRoutes } from '../../src/server/routes.js';
 import type { RouteContext } from '../../src/server/routes.js';
 import { ProcessIntegrity } from '../../src/core/ProcessIntegrity.js';
@@ -43,6 +44,7 @@ interface Effects {
 }
 
 interface Boot {
+  outcomes?: { events: EventEmitter; observe: (topic: number) => void };
   tunnelUrl?: string;
   owner?: number | undefined; operators?: TopicOperatorStore | null; polling?: boolean;
   pollingHandler?: { h: null | { onForwardedInvite(m: unknown): Promise<void | { refused: boolean }>; onCallback(c: unknown): Promise<boolean> } };
@@ -81,7 +83,7 @@ function makeContext(stateDir: string, fx: Effects, extra: Record<string, unknow
       dispatchAgentMessageHook: async () => false,
       isAuthorizedSender: () => true,
       handleForwardedCallback: async (q: { data: string }) => { fx.adapterCallbacks.push(q.data); },
-      sendToTopic: async (topicId: number, text: string) => { if (b.sendThrows) throw new Error(`telegram down ${text}`); fx.sent.push({ topicId, text }); return {}; },
+      sendToTopic: async (topicId: number, text: string) => { if (b.sendThrows) throw new Error(`telegram down ${text}`); b.outcomes?.observe(topicId); fx.sent.push({ topicId, text }); return { messageId: 47 }; },
       sendPairingPrompt: async (topicId: number, text: string, buttons: Array<{ text: string; data: string }>) => { if (b.sendThrows) throw new Error(`telegram down ${text}`); fx.sent.push({ topicId, text, buttons }); return 1; },
       answerCallback: async (_id: unknown, text: string) => { fx.answers.push(text); },
       getOwnerUserId: () => owner,
@@ -92,7 +94,7 @@ function makeContext(stateDir: string, fx: Effects, extra: Record<string, unknow
         hasPairingHandler: () => b.pollingHandler!.h !== null,
       } : {}),
     } as never,
-    pairingInvites: b.noPairing ? null : { flow, handshake: flow, store: {} as never, events: new EventEmitter() } as never,
+    pairingInvites: b.noPairing ? null : { flow, handshake: flow, store: {} as never, events: b.outcomes?.events ?? new EventEmitter() } as never,
     topicOperatorStore: b.operators ?? null,
     relationships: null, feedback: null, dispatches: null, updateChecker: null, autoUpdater: null,
     autoDispatcher: null, quotaTracker: null, publisher: null, viewer: null, tunnel: null,
@@ -140,6 +142,28 @@ describe('invite pairing — Telegram routes', () => {
 
   describe('enforce (development agent)', () => {
     const dev = { developmentAgent: true };
+
+    it('keeps the exact owner message for a later pairing result under enforcing quiet mode', async () => {
+      const gate = new NotificationSelectivityGate(stateDir, 'test', () => ({ enabled: true, dryRun: false }));
+      const events = new EventEmitter();
+      const seen: Array<{ topic: number; message?: string; decision: string }> = [];
+      const app = boot(dev, { outcomes: { events, observe(topic) {
+        const envelope = notificationContext.getStore();
+        seen.push({ topic, message: envelope?.inboundMessageId, decision: gate.decide(topic, envelope).decision });
+      } } });
+      try {
+        await forward(app, INVITE, { secret: secret(), messageId: 71 });
+        const data = fx.sent.at(-1)!.buttons![0].data;
+        await callback(app, data, { secret: secret() });
+        expect(fx.flow).toContain(`approve:${IID}`);
+        gate.observeInbound(4242, 72, true);
+        const notice = { kind: 'paired', role: 'recipient', peerFp: 'ab'.repeat(16), peerName: 'Scout', checked: true };
+        events.emit('notice', { ...notice, iid: IID });
+        events.emit('notice', { ...notice, iid: 'ef'.repeat(16) });
+        expect(seen[0]).toEqual({ topic: 4242, message: '71', decision: 'deliver' });
+        expect(seen[1]).toMatchObject({ message: undefined, decision: 'record' });
+      } finally { await gate.close(); }
+    });
 
     it('the owner forwards an invite: Approve prompt, nothing reaches a session or the log; the tap approves via the engine', async () => {
       const app = boot(dev);

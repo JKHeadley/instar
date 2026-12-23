@@ -58,7 +58,7 @@ function configFor(project: TempProject, name: string, auth: string): InstarConf
 
 const portOf = (s: AgentServer) => (s as unknown as { server: { address(): { port: number } } }).server.address().port;
 
-interface Posted { topicId: number; text: string; buttons?: Array<{ text: string; data: string }> }
+interface Posted { inboundMessageId?: string; topicId: number; text: string; buttons?: Array<{ text: string; data: string }> }
 interface Side {
   name: string; auth: string; project: TempProject;
   boot: Awaited<ReturnType<typeof bootstrapThreadline>>;
@@ -97,7 +97,7 @@ describe('pairing handshake — production path', () => {
     const tg = new PairingInviteTelegram({
       flow: pi.handshake,
       events: pi.events,
-      send: async (topicId, text, buttons) => { posted.push({ topicId, text, buttons }); },
+      send: async (topicId, text, buttons, inboundMessageId) => { posted.push({ topicId, text, buttons, inboundMessageId }); },
       answer: async (_id, text) => { toasts.push(text); },
       ownerUserId: () => OWNER,
       chatId: () => '-100',
@@ -135,7 +135,7 @@ describe('pairing handshake — production path', () => {
     expect(made.status, JSON.stringify(made.body)).toBe(200);
     const message = made.body.message as string;
     await A.tg.noteOutboundInvite(message, aTopic); // what /telegram/reply does after posting it
-    await B.tg.onForwardedInvite({ text: `Fwd: ${message}`, topicId: bTopic, fromUserId: OWNER, verified: true });
+    await B.tg.onForwardedInvite({ text: `Fwd: ${message}`, topicId: bTopic, messageId: 614, fromUserId: OWNER, verified: true });
     return { iid: made.body.iid as string, message };
   }
 
@@ -239,6 +239,7 @@ describe('pairing handshake — production path', () => {
       await proc({ update_id: 2, callback_query: { id: 'cq-owner', data: fin.data, from: { id: OWNER, first_name: 'Justin' }, message: { message_id: 1, chat: { id: -100, type: 'supergroup' } } } });
       await vi.waitFor(() => {
         expect(texts(A, 100)).toContain('Connected ✓ "echo-dev3" and I are paired, and we\'ve each checked we can message the other privately.');
+        expect(B.posted.find(m => m.topicId === 110 && m.text.startsWith('Connected ✓'))?.inboundMessageId).toBe('614');
         expect(texts(B, 110)).toContain('Connected ✓ "pp-polling" and I are paired, and we\'ve each checked we can message the other privately.');
       }, { timeout: 30_000 });
     } finally {

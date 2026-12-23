@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-pairing-result",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-23T03:02:39.725Z",
+  "artifactPath": "upgrades/side-effects/group-pairing-result.md",
+  "artifactSha256": "0f05698de2967facb20b8fff3d8faf0cfac8c00724ee2dac54df0dbb28631f3d",
+  "coveredFiles": [
+    "src/messaging/TelegramAdapter.ts",
+    "src/server/routes.ts",
+    "src/threadline/PairingInviteTelegram.ts",
+    "src/threadline/PairingTopicStore.ts",
+    "tests/e2e/threadline/pairing-handshake-production-path.test.ts",
+    "tests/integration/pairing-invite-telegram-routes.test.ts",
+    "tests/unit/pairing-invite-never-persisted.test.ts",
+    "tests/unit/threadline/PairingInviteTelegram-notices.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Reversible delivery correction with one optional field in the existing local record and no change to approval authority.",
+  "eli16Path": "upgrades/side-effects/pairing-result.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-pairing-result.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "25448b3fa591f3700adb6d6fd4a1b6e1d1095cbc08f5c85eb731741974f402f0",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-23T03:02:40.280Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The sends schedule no work."
+  }
+}

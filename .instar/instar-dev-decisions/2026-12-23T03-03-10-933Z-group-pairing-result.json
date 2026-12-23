@@ -1,0 +1,138 @@
+{
+  "ts": "2026-12-23T03:03:10.933Z",
+  "slug": "group-pairing-result",
+  "headCommit": "003fec9170de27310d30f2486fdbac80862c6ec5",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter"
+  ],
+  "belowFloor": true,
+  "files": 4,
+  "loc": 49,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/messaging/TelegramAdapter.ts",
+      "src/server/routes.ts",
+      "src/threadline/PairingInviteTelegram.ts",
+      "src/threadline/PairingTopicStore.ts"
+    ],
+    "addedLines": 34,
+    "deletedLines": 15
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "25448b3fa591f3700adb6d6fd4a1b6e1d1095cbc08f5c85eb731741974f402f0",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The sends schedule no work."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Reversible delivery correction with one optional field in the existing local record and no change to approval authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-23T03-02-39-725Z-group-pairing-result-6d53fbcb.json",
+      "hash": "4ccb51141abb78bc167576bdc634d2b5ae677cb0",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-pairing-result.md",
+      "hash": "b5e3f76ec755332de29522277908b2c0ef34ef57",
+      "stagedHash": "b5e3f76ec755332de29522277908b2c0ef34ef57"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 143
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 255
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 145
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 128
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 146
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 165
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 159
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 178
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 68
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 77
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 77
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 311
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "6b53d5dec146da6ab07900642848ae60958c9f59",
+        "stagedBlob": "53a0c6199bd569c2a4ffb35fc3ad2f4dc7b7e098"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 8,
+        "deleted": 3,
+        "baseBlob": "86b479240a00402168897f2a7d3433458af60e56",
+        "stagedBlob": "ce68c0df061b5572cc3631a06cfdcc5eade3c98d"
+      },
+      {
+        "path": "src/threadline/PairingInviteTelegram.ts",
+        "added": 9,
+        "deleted": 7,
+        "baseBlob": "34cb2ecf63fae816f663b639c57bfcd502048915",
+        "stagedBlob": "e9d6f17e8d7e2a99bbc0379c73170166e3cc5d57"
+      },
+      {
+        "path": "src/threadline/PairingTopicStore.ts",
+        "added": 15,
+        "deleted": 4,
+        "baseBlob": "fb25fd70f4bba0019001e8ec621eb0403c95b224",
+        "stagedBlob": "164de9f6d4385ae21134caead90faf7ebce5dc4c"
+      }
+    ]
+  }
+}
