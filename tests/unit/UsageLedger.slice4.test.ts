@@ -3,7 +3,7 @@
  * the holder's pooled copy, the puller's brakes, the read answers, the snapshot restore
  * rules and the /usage/* routes.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -233,6 +233,22 @@ describe('Slice 4 — read answers', () => {
     expect(c.notRead.length).toBeGreaterThan(0);
   });
 
+  it('coverage reads every request row only when asked for the full answer', () => {
+    const status = vi.spyOn(l, 'statusCounts'), mismatches = vi.spyOn(l, 'accountMismatches');
+    const light = usageCoverage(ctx(l));
+    expect(status).not.toHaveBeenCalled();
+    expect(mismatches).not.toHaveBeenCalled();
+    expect(light).not.toHaveProperty('rows');
+    expect(light).not.toHaveProperty('accountMismatches');
+    expect(light.shares).not.toHaveProperty('cwdOnly');
+    expect(light.leftOut).toEqual({ fields: ['rows', 'shares.cwdOnly', 'accountMismatches'], ask: '/usage/coverage?full=1' });
+    const { leftOut: _named, ...same } = light;
+    const full = usageCoverage(ctx(l), true);
+    expect(full).toMatchObject({ ...same, rows: l.statusCounts(), accountMismatches: 0 });
+    expect(full.shares).toHaveProperty('cwdOnly');
+    expect(full).not.toHaveProperty('leftOut');
+  });
+
   it('the phone trim carries names and totals but no machine, session or account ids', () => {
     const c = ctx(l, { peers: [{ machineId: 'secret-machine-id', state: 'not-reached', lastPullAt: null, lastError: 'x' }] });
     const phone = trimForPhone(usageSummary(c, {}), usageSeries(c, {}), {
@@ -367,6 +383,9 @@ describe('Slice 4 — routes', () => {
       fromHolder: async (p) => { const r = await request(holderApp).get(p).set('x-usage-proxied', '1'); return { status: r.status, body: r.body }; },
     }));
     expect((await request(proxied).get('/usage/summary')).body.total.tokens.total).toBe(1_000_000);
+    expect((await request(proxied).get('/usage/coverage')).body.leftOut.ask).toBe('/usage/coverage?full=1');
+    const full = (await request(proxied).get('/usage/coverage?full=1')).body;
+    expect(full).toMatchObject({ rootMachineId: 'm-h', rows: holder.statusCounts(), accountMismatches: 0 });
     const alone = app(base(standby, { isHolder: () => false, fromHolder: async () => null }));
     const r = await request(alone).get('/usage/summary');
     expect(r.body.scope).toBe('this-machine-only');

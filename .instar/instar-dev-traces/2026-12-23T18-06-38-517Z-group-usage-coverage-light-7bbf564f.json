@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-usage-coverage-light",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-23T18:06:38.517Z",
+  "artifactPath": "upgrades/side-effects/group-usage-coverage-light.md",
+  "artifactSha256": "96c0b560a675eaa05bf8c66893250f7c1ed741e86e8ede38cbde8121709b5df2",
+  "coveredFiles": [
+    "src/monitoring/UsageLedger.ts",
+    "src/monitoring/usageReadModel.ts",
+    "src/server/usageRoutes.ts",
+    "tests/e2e/unified-usage-ledger-alive.test.ts",
+    "tests/unit/UsageLedger.slice4.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One read answer computes less by default. No setting, migration or stored state; a revert fully undoes it.",
+  "eli16Path": "upgrades/side-effects/usage-coverage-light.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-usage-coverage-light.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "a710a085ee3feecdb90ea9eb4df224fae29410879c337ea8b5709826afe0df71",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-23T18:06:38.877Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No self-triggered action is added or changed. No registered class names a read that blocks the server."
+  }
+}
