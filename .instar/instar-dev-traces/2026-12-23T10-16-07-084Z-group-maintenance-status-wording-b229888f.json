@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-maintenance-status-wording",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-23T10:16:07.084Z",
+  "artifactPath": "upgrades/side-effects/group-maintenance-status-wording.md",
+  "artifactSha256": "d2debc5cd93df2122d339eeeb8a7793abfb82ff7c2635f5e69b8c79d828e1b99",
+  "coveredFiles": [
+    "src/data/feature-ladders.json",
+    "src/server/CapabilityIndex.ts",
+    "src/server/routes.ts",
+    "tests/e2e/machine-maintenance-lifecycle.test.ts",
+    "tests/unit/machine-maintenance-fleet.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One reversible wording and registry correction. No runtime gate, setting, permission or machine operation changes.",
+  "eli16Path": "upgrades/side-effects/maintenance-status-wording.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-maintenance-status-wording.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "534c2309fb163fec4097bbabb872f5acd78b5fe54bb5b212e982c05d1dce2628",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-23T10:16:07.427Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "This correction changes text and tracking only. It initiates no action or retry."
+  }
+}

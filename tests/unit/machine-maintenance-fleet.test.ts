@@ -14,6 +14,7 @@ import * as path from 'node:path';
 import { isMachineMaintenanceEnabled, machineCarePlan, registerMachineCare, machineCareControlsWritable, browserCareSettingsUnderMaster, type MachineCarePlan } from '../../src/monitoring/machineMaintenance/fleetScope.js';
 import { DEV_GATED_FEATURES } from '../../src/core/devGatedFeatures.js';
 import { GUARD_MANIFEST } from '../../src/monitoring/guardManifest.js';
+import { CAPABILITY_INDEX } from '../../src/server/CapabilityIndex.js';
 import { parseLadderRegistry, deriveLadderRung } from '../../src/monitoring/MaturationLadder.js';
 import {
   PostUpdateMigrator,
@@ -169,12 +170,25 @@ describe('machine maintenance on the fleet: registries agree', () => {
     const row = GUARD_MANIFEST.find((g) => g.key === 'machineMaintenance.enabled');
     expect(row?.defaultEnabled).toBe(true);
   });
-  it('the ladder registry parses and reads the fleet rung', () => {
+  it('describes why the maintenance reads may be unavailable', () => {
+    const care = CAPABILITY_INDEX.find((e) => e.key === 'machineMaintenance');
+    expect(care?.description).toContain('503 when the requested reader is unavailable, for example if machineMaintenance.enabled is false, this is a throwaway agent, or startup is incomplete');
+  });
+  it('tracks watch-only maintenance separately from the development-only controls', () => {
     const parsed = parseLadderRegistry(fs.readFileSync(path.resolve('src/data/feature-ladders.json'), 'utf-8'));
     expect(parsed.ok).toBe(true);
     const entry = parsed.ok ? parsed.registry.entries.find((e) => e.id === 'machineMaintenance') : undefined;
     expect(entry?.shippedOn?.ref).toContain('machine-self-maintenance-fleet.eli16.md');
     expect(deriveLadderRung(entry!, {}, {}).rung).toBe('fleet');
+    const controls = parsed.ok ? parsed.registry.entries.find((e) => e.id === 'machineMaintenance.wedgeRestart') : undefined;
+    expect(controls?.tracking.state).toBe('needed');
+    expect(controls?.rungs.fleet?.metrics.map((m) => m.ref)).toMatchObject([
+      { where: { outcome: 'right' }, dedupe: 'reason' },
+      { where: { outcome: 'wrong' }, dedupe: 'reason' },
+    ]);
+    expect(deriveLadderRung(controls!, {}, {}).rung).toBe('dark');
+    expect(deriveLadderRung(controls!, { developmentAgent: true }, {}).rung).toBe('dev-agent-live');
+    expect(deriveLadderRung(controls!, { developmentAgent: true, machineMaintenance: { enabled: false } }, {}).rung).toBe('dark');
   });
 });
 

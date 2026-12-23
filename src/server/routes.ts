@@ -18372,6 +18372,8 @@ export function createRoutes(ctx: RouteContext): Router {
     res.status(out.ok ? 200 : out.error === 'window-invalid' ? 400 : 409).json({ ...out, viaMobileDevice: true });
   });
 
+  const maintenanceUnavailable = 'This maintenance reading is unavailable. Maintenance may be off (machineMaintenance.enabled is false), this may be a throwaway agent, or startup may be incomplete.';
+
   router.get('/machine-maintenance', async (req, res) => {
     if (req.query.scope === 'pool') {
       res.json(await maintenancePoolView('status', async () => {
@@ -18384,7 +18386,7 @@ export function createRoutes(ctx: RouteContext): Router {
     }
     const r = getActiveDrainRehearsal();
     if (!r) {
-      res.status(503).json({ enabled: false, error: 'machine maintenance not enabled on this agent (machineMaintenance — dev-agent gated)' });
+      res.status(503).json({ enabled: false, error: maintenanceUnavailable });
       return;
     }
     // Browser care (Part B) rides the same status, watch-only: null where it does not run (off macOS).
@@ -18410,7 +18412,7 @@ export function createRoutes(ctx: RouteContext): Router {
     }
     const reader = getActiveMachineLockStateReader();
     if (!reader) {
-      res.status(503).json({ enabled: false, error: 'machine maintenance not enabled on this agent (machineMaintenance — dev-agent gated)' });
+      res.status(503).json({ enabled: false, error: maintenanceUnavailable });
       return;
     }
     try {
