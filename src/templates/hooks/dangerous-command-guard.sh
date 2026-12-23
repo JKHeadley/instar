@@ -22,7 +22,8 @@ INPUT="$1"
 if [ -z "$INPUT" ]; then
   # Fail closed (gap-fix 2026-12-07): an event that cannot be read is refused. A named shell tool's tool_input must be an
   # object holding command or cmd as text. An event naming no tool may carry no tool_input or no command (nothing to check),
-  # but a tool_input or command of the wrong type is refused. Other tools' events have no command to check.
+  # but a tool_input or command of the wrong type is refused. Other tools' events have no command to check;
+  # Codex's apply_patch puts the text of a file edit in command, so it is named: that text is written, not run.
   DCG_EVENT="$(cat)"
   INPUT="$(printf '%s' "$DCG_EVENT" | python3 -c "import sys,json
 try:
@@ -39,6 +40,7 @@ if not isinstance(ti,dict): sys.exit(3 if strict else 0)
 vals=[ti[k] for k in ('command','cmd') if k in ti]
 if any(not isinstance(v,str) for v in vals): sys.exit(3 if strict else 0)
 if len(set(vals))>1: sys.exit(3)
+if name=='apply_patch': sys.exit(0)
 if not vals and shell: sys.exit(3)
 if vals: sys.stdout.write(vals[0])
 sys.exit(0)" 2>/dev/null)"
@@ -54,6 +56,7 @@ const ti=d.tool_input;if(!isObj(ti))process.exit(strict?3:0);
 const vals=["command","cmd"].filter(k=>k in ti).map(k=>ti[k]);
 if(vals.some(v=>typeof v!=="string"))process.exit(strict?3:0);
 if(new Set(vals).size>1)process.exit(3);
+if(n==="apply_patch")process.exit(0);
 if(!vals.length&&shell)process.exit(3);
 if(vals.length)process.stdout.write(vals[0])})' 2>/dev/null)"
     IN_RC=$?

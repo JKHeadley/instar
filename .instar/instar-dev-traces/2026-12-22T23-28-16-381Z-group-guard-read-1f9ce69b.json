@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-guard-read",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-22T23:28:16.381Z",
+  "artifactPath": "upgrades/side-effects/group-guard-read.md",
+  "artifactSha256": "7638bde3c91c5adc1847bbeb6a6094b4381dcdb87e5cbcb2811c7331c7ce3b9b",
+  "specPath": "docs/specs/dangerous-command-guard-fail-closed.md",
+  "coveredFiles": [
+    "src/commands/init.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/templates/hooks/dangerous-command-guard.sh",
+    "tests/unit/dangerous-command-guard-fail-closed.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "The existing guard specification covers the installation and migration copies.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "abb72029ca4dad0594cd2b96e02447efa53aad387208f1ccb72e80853c6c1643",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-22T23:28:16.683Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The existing command check schedules no work."
+  }
+}

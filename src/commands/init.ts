@@ -4529,7 +4529,8 @@ INPUT="$1"
 if [ -z "$INPUT" ]; then
   # Fail closed (gap-fix 2026-12-07): an event that cannot be read is refused. A named shell tool's tool_input must be an
   # object holding command or cmd as text. An event naming no tool may carry no tool_input or no command (nothing to check),
-  # but a tool_input or command of the wrong type is refused. Other tools' events have no command to check.
+  # but a tool_input or command of the wrong type is refused. Other tools' events have no command to check;
+  # Codex's apply_patch puts the text of a file edit in command, so it is named: that text is written, not run.
   DCG_EVENT="$(cat)"
   INPUT="$(printf '%s' "$DCG_EVENT" | python3 -c "import sys,json
 try:
@@ -4546,6 +4547,7 @@ if not isinstance(ti,dict): sys.exit(3 if strict else 0)
 vals=[ti[k] for k in ('command','cmd') if k in ti]
 if any(not isinstance(v,str) for v in vals): sys.exit(3 if strict else 0)
 if len(set(vals))>1: sys.exit(3)
+if name=='apply_patch': sys.exit(0)
 if not vals and shell: sys.exit(3)
 if vals: sys.stdout.write(vals[0])
 sys.exit(0)" 2>/dev/null)"
@@ -4561,6 +4563,7 @@ const ti=d.tool_input;if(!isObj(ti))process.exit(strict?3:0);
 const vals=["command","cmd"].filter(k=>k in ti).map(k=>ti[k]);
 if(vals.some(v=>typeof v!=="string"))process.exit(strict?3:0);
 if(new Set(vals).size>1)process.exit(3);
+if(n==="apply_patch")process.exit(0);
 if(!vals.length&&shell)process.exit(3);
 if(vals.length)process.stdout.write(vals[0])})' 2>/dev/null)"
     IN_RC=$?
@@ -4944,11 +4947,14 @@ def excise_heredocs(text):
 # 15 Dec 2026: a merge word hidden in a substitution after a literal gh pr was allowed: the tokenizer splits a
 # substitution off, so no merge was seen, and the early exit below cannot see a merge word built at run time. So a
 # command whose whole raw text (heredoc bodies included) has the word gh anywhere and a $( ), <( ), >( ) or backquote
-# anywhere is refused here, before heredoc handling and before any early exit. Nothing is split or parsed, so no part
-# can be read as separate from another; a single-quoted $( ) counts too. Run any substitution in its own command,
-# without gh.
+# anywhere is refused here, before heredoc handling and before any early exit; a single-quoted $( ) counts too.
+# 22 Dec 2026: one exception goes on to the checks below. The text has no merge, xargs, parallel or eval, and every gh
+# in it is followed by a literal pr list, pr view or pr checks with plain unquoted arguments up to the end of that
+# command. Anything else is refused: an action or argument filled in at run time could turn out to be a merge.
+GH_READ = re.compile(r'[ \\t]+pr[ \\t]+(?:list|view|checks)(?=[ \\t;|&)\\n]|\\Z)[A-Za-z0-9_./,:= \\t-]*(?=[;|&)\\n]|\\Z)')
 if GHW.search(sys.argv[1]) and (re.search(r'\\$\\(|<\\(|>\\(', sys.argv[1]) or chr(96) in sys.argv[1]):
-    refuse('a command with gh in it also holds a $( ), process or backquote substitution; run the substitution in its own command, without gh')
+    if re.search('merge|xargs|parallel|eval', sys.argv[1], re.I) or not all(GH_READ.match(sys.argv[1], m.end()) for m in GHW.finditer(sys.argv[1])):
+        refuse('a command with gh in it also holds a $( ), process or backquote substitution; run the substitution in its own command, without gh')
 src = strip_quoted_heredocs(sys.argv[1])
 if src == sys.argv[1] and '<<' in src:
     excised = excise_heredocs(src)
@@ -5238,7 +5244,7 @@ INSTAR_MERGE_PY
   while IFS="$TAB" read -r KIND PR_NUM REPO PIN; do
     [ -n "$KIND" ] || continue
     if [ "$KIND" = "REFUSE" ]; then
-      echo "BLOCKED: this command mentions gh and merge and cannot be checked safely: $PR_NUM." >&2
+      echo "BLOCKED: The pull request check stopped this command. $PR_NUM." >&2
       echo "If it is text (a message, title or note), rephrase it, send it as its own command through a quoted heredoc (<<'EOF') read by git commit -F - or gh pr create/comment -F -, or write it with your file tool and pass it with -F / --body-file." >&2
       echo "If it is a merge, use the plain form with the PR number and repository, for example: gh pr merge 1234 -R owner/repo --squash" >&2
       echo "(or 'gh pr merge 1234 -R owner/repo --auto', which GitHub merges once the repository's required checks pass)." >&2

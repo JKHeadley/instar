@@ -2,7 +2,7 @@
 title: "Dangerous-command guard fails closed: unreadable input, odd safety levels, level-2 ordering, and the gh pr merge gate"
 slug: "dangerous-command-guard-fail-closed"
 author: "echo"
-parent-principle: "Structure > Willpower; Signal vs Authority (docs/signal-vs-authority.md)"
+parent-principle: "Structure beats Willpower; Signal vs. Authority (docs/signal-vs-authority.md)"
 eli16-overview: "dangerous-command-guard-fail-closed.eli16.md"
 status: "converged"
 approved: true

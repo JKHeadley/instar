@@ -1,0 +1,140 @@
+{
+  "ts": "2026-12-22T23:28:42.294Z",
+  "slug": "group-guard-read",
+  "headCommit": "32a1ce624bbd0a75e1a9efce901d69926b683800",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 41,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/init.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/templates/hooks/dangerous-command-guard.sh"
+    ],
+    "addedLines": 28,
+    "deletedLines": 13
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "abb72029ca4dad0594cd2b96e02447efa53aad387208f1ccb72e80853c6c1643",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The existing command check schedules no work."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The existing guard specification covers the installation and migration copies.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-22T23-28-16-381Z-group-guard-read-1f9ce69b.json",
+      "hash": "bbd4966d2d779d7a47b8d6b5da28296f090d523e",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-guard-read.md",
+      "hash": "511980fd8a2279dca9ccd1aab3b7ceded5a31572",
+      "stagedHash": "511980fd8a2279dca9ccd1aab3b7ceded5a31572"
+    },
+    "spec": {
+      "path": "docs/specs/dangerous-command-guard-fail-closed.md",
+      "hash": "167b9ff5bd988115220c02e682a8e8a81bba312d",
+      "stagedHash": "167b9ff5bd988115220c02e682a8e8a81bba312d",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/dangerous-command-guard-fail-closed-convergence.md",
+        "stagedHash": "5e18be3305e8959dbb0984109677d8a855d95d9d"
+      }
+    },
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 190
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 318
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 94
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 127
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 98
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 99
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 63
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 110
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 78
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 94
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 54
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 320
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/init.ts",
+        "added": 12,
+        "deleted": 6,
+        "baseBlob": "dc9f321f264e6fc8f9b068bcce451dbf0f4a19f4",
+        "stagedBlob": "b04575f5c813460f7710044e1826ec2e74c7833c"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 12,
+        "deleted": 6,
+        "baseBlob": "7694896bd445ee5d8e6c9d1fbace1da956679f61",
+        "stagedBlob": "47a6903ef0fa0ddd25d706504616e6cdcd94142f"
+      },
+      {
+        "path": "src/templates/hooks/dangerous-command-guard.sh",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "4cd48b3bd0502d7098e0043a57da22ce60ba3fac",
+        "stagedBlob": "0a2c1b13564a90b7148cbb2fa796144d153a7f60"
+      }
+    ]
+  }
+}
