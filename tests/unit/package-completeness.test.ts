@@ -86,6 +86,11 @@ describe('Package completeness', () => {
     expect(packedFiles.length).toBeGreaterThan(0);
   });
 
+  it('ships the upgrade guides but not our review papers', () => {
+    expect(packedFiles.some(p => /^upgrades\/\d+\.\d+\.\d+\.md$/.test(p))).toBe(true);
+    expect(packedFiles.filter(p => p.startsWith('upgrades/side-effects/'))).toEqual([]);
+  });
+
   /**
    * CRITICAL: Every path resolved via findInstarRoot() + fs access must ship.
    *
