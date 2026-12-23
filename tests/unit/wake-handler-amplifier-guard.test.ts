@@ -60,7 +60,7 @@ function writeMarker(stateDir: string, payload: { depth: number; setAtMs: number
  * marker short-circuit, the bounded tmux re-validation, and the DIGEST notify.
  */
 async function runWakeGuard(opts: {
-  gateLive: boolean; // resolveDevAgentGate(config…asyncHotPath.enabled, config)
+  gateLive: boolean; // development agent with the async hot path on
   stateDir: string | null;
   event: { sleepDurationSeconds: number; timestamp: string };
   tmuxPath: string | null;
@@ -377,9 +377,9 @@ describe('wake-handler amplifier #1 — guard behavior via the faithful harness 
 describe('wake-handler amplifier #1 — source-grounded wiring assertions (C)', () => {
   const src = fs.readFileSync(path.join(process.cwd(), 'src/commands/server.ts'), 'utf-8');
 
-  it('the (A) gate is resolved for the wake guard via resolveDevAgentGate(...asyncHotPath.enabled, config)', () => {
-    expect(src).toMatch(/_tmuxAsyncHotPathWakeGuard\s*=\s*resolveDevAgentGate\(/);
-    expect(src).toMatch(/tmuxResilience\?\.asyncHotPath\?\.enabled/);
+  it('the async hot path is on unless switched off; the wake guard stays on development agents', () => {
+    expect(src).toContain('const _tmuxAsyncEnabled = config.monitoring?.tmuxResilience?.asyncHotPath?.enabled !== false;');
+    expect(src).toContain('const _tmuxAsyncHotPathWakeGuard = resolveDevAgentGate(_tmuxAsyncEnabled ? undefined : false, config);');
   });
 
   it('the handler short-circuits on an in-flight marker via defaultInflightMarkerReader(config.stateDir)', () => {

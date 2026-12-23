@@ -45,14 +45,13 @@ describe('DEV_GATED_FEATURES — both-sides wiring (live on dev, dark on fleet)'
     });
   }
 
-  // ── tmux Event-Loop Resilience, Increment 1 — the three new dev-gated flags.
+  // ── tmux Event-Loop Resilience, Increment 1 — the two dev-gated flags.
   //    The per-feature loop above ALREADY exercises both sides (live-on-dev /
-  //    dark-on-fleet) for every registry entry; this block pins the three by
+  //    dark-on-fleet) for every registry entry; this block pins the two by
   //    name so a future delete of an entry fails loudly here, not just by a drop
   //    in the loop count. ──
   describe('tmux-resilience flags are registered and resolve both-sides', () => {
     const TMUX_CONFIG_PATHS = [
-      'monitoring.tmuxResilience.asyncHotPath.enabled', // (A)
       'monitoring.tmuxResilience.inFlightMarker.enabled', // (B)
       'monitoring.degradedTmuxGuard.enabled', // (C) — guard-manifest-keyed
     ] as const;
@@ -81,9 +80,8 @@ describe('DEV_GATED_FEATURES — both-sides wiring (live on dev, dark on fleet)'
       });
     }
 
-    it('the three flags map to the named features (tmuxResilienceAsyncHotPath / InFlightMarker / LatencyGuard)', () => {
+    it('the two flags map to the named features (InFlightMarker / LatencyGuard)', () => {
       const byPath = new Map(DEV_GATED_FEATURES.map(f => [f.configPath, f.name]));
-      expect(byPath.get('monitoring.tmuxResilience.asyncHotPath.enabled')).toBe('tmuxResilienceAsyncHotPath');
       expect(byPath.get('monitoring.tmuxResilience.inFlightMarker.enabled')).toBe('tmuxResilienceInFlightMarker');
       // (C) uses the standalone degradedTmuxGuard path but the LatencyGuard feature name.
       expect(byPath.get('monitoring.degradedTmuxGuard.enabled')).toBe('tmuxResilienceLatencyGuard');

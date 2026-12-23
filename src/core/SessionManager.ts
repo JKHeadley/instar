@@ -723,7 +723,7 @@ export interface SessionManagerOptions {
   stageCRecoveryEnabled?: boolean;
   /** (A) — when true, monitorTick drives the bounded async tmux hot-path twins
    *  and isSessionAliveAsync returns tri-state. Resolved server-side via
-   *  resolveDevAgentGate(monitoring.tmuxResilience.asyncHotPath.enabled). */
+   *  monitoring.tmuxResilience.asyncHotPath.enabled: on unless it is false. */
   tmuxAsyncEnabled?: boolean;
   /** (C) latency feed — the async wrapper reports each call's duration+outcome.
    *  Optional-chained, so (A) can land before the (C) guard is wired. */
@@ -7831,6 +7831,11 @@ rm()  { "${shimRunner}" rm  "$@"; }
     return this.isSessionAliveAsync(tmuxSession);
   }
 
+  /** The tri-state check whatever `asyncHotPath` says, for a caller that ends sessions on `false`. */
+  isSessionAliveTriState(tmuxSession: string): Promise<boolean | 'indeterminate'> {
+    return this.isSessionAliveAsync(tmuxSession, true);
+  }
+
   /**
    * Check if a session is still running by checking tmux AND verifying
    * that the Claude process is running inside (async version).
@@ -7848,8 +7853,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * → marked-completed → killed a live session. When OFF, the legacy body runs
    * byte-for-byte (including the false-on-timeout reap).
    */
-  private async isSessionAliveAsync(tmuxSession: string): Promise<boolean | 'indeterminate'> {
-    if (!this.tmuxAsyncEnabled) {
+  private async isSessionAliveAsync(tmuxSession: string, triState = this.tmuxAsyncEnabled): Promise<boolean | 'indeterminate'> {
+    if (!triState) {
       // ── Legacy body, byte-for-byte (today's false-on-timeout behavior). ──
       try {
         await execFileAsync(this.config.tmuxPath, ['has-session', '-t', `=${tmuxSession}`], {

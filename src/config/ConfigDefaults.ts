@@ -225,8 +225,10 @@ const SHARED_DEFAULTS: Record<string, unknown> = {
     // nudge (signal-only; never gates). docs/specs/parallel-activity-coherence.md.
     parallelWorkSentinel: {},
     // tmux Event-Loop Resilience, Increment 1 (tmux-event-loop-resilience-spec).
-    // The (A) async hot path + (B) in-flight-sync-op marker. DEV-GATED: each
-    // sub-block's `enabled` is deliberately OMITTED so resolveDevAgentGate decides
+    // (A) async hot path: on for every agent. server.ts reads a missing `enabled` as
+    // on, so nothing is saved here; an explicit `false` is one agent's off switch.
+    // (B) in-flight-sync-op marker: DEV-GATED, its
+    // `enabled` is deliberately OMITTED so resolveDevAgentGate decides
     // — LIVE on a developmentAgent (dogfood), DARK on the fleet. NEVER hardcode
     // `enabled: false` here (#1001 — it would dark dev agents too). Only the tuning
     // knobs are defaulted; applyDefaults() stays add-missing-only so an operator's

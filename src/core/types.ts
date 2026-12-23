@@ -7187,7 +7187,7 @@ export interface MonitoringConfig {
   tmuxResilience?: {
     /** (A) the bounded async tmux wrapper + tri-state classifier. */
     asyncHotPath?: {
-      /** Live-on-dev / dark-fleet — OMITTED so resolveDevAgentGate decides. */
+      /** On by default for every agent; `false` turns it off for this agent. */
       enabled?: boolean;
       /** Per-call SIGKILL-bounded timeout in ms (default 9000). */
       timeoutMs?: number;

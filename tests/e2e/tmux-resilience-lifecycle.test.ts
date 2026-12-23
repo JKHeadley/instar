@@ -4,8 +4,8 @@
  * (tmux-event-loop-resilience-spec).
  *
  * Mirrors the PRODUCTION init path (src/commands/server.ts):
- *   - the three dev-gated flags resolve via resolveDevAgentGate off the REAL config:
- *       (A) _tmuxAsyncEnabled    = resolveDevAgentGate(config.monitoring?.tmuxResilience?.asyncHotPath?.enabled, config)   (server.ts ~L4552)
+ *   - the three flags resolve off the REAL config, (B) and (C) via resolveDevAgentGate:
+ *       (A) _tmuxAsyncEnabled    = config.monitoring?.tmuxResilience?.asyncHotPath?.enabled !== false
  *       (B) inFlightMarkerEnabled = resolveDevAgentGate(config.monitoring?.tmuxResilience?.inFlightMarker?.enabled, config) (server.ts ~L12178)
  *       (C) _degradedTmuxEnabled = resolveDevAgentGate(config.monitoring?.degradedTmuxGuard?.enabled, config)             (server.ts ~L4553)
  *   - the (C) guard construction + getter registration (server.ts ~L4580 / ~L12372):
@@ -14,10 +14,10 @@
  *
  * Proves, end-to-end against the REAL ConfigDefaults + REAL routes:
  *   1. developmentAgent:true (defaults OMIT every `enabled`) → ALL THREE flags resolve
- *      LIVE via resolveDevAgentGate at the production init path; a fleet config → DARK.
+ *      LIVE at the production init path; a fleet config → (A) LIVE, (B) and (C) DARK.
  *   2. inert-when-off (D6 observable-equivalence) — the off path matches pre-change sync
  *      behavior: /sessions + /health serve byte-identical observable results on a dev
- *      (flags live) vs fleet (flags dark) agent (the routes are cache/state-served, so
+ *      (all flags live) vs fleet ((B) and (C) dark) agent (the routes are cache/state-served, so
  *      the internal tmux hot path never leaks into an observable difference).
  *   3. (C) feature-is-alive — guardRegistry.read('monitoring.degradedTmuxGuard.enabled')
  *      returns kind:'ok' with enabled:true live-on-dev (NOT `unregistered`/`missing`);
@@ -56,7 +56,7 @@ afterEach(() => {
   fs.rmSync(repo, { recursive: true, force: true });
 });
 
-// ── The three dev-gated configPaths (byte-identical to the server.ts resolveDevAgentGate args). ──
+// ── The three configPaths: (A) is on for every agent, (B) and (C) are dev-gated in server.ts. ──
 const ASYNC_PATH = 'monitoring.tmuxResilience.asyncHotPath.enabled';
 const MARKER_PATH = 'monitoring.tmuxResilience.inFlightMarker.enabled';
 const GUARD_PATH = 'monitoring.degradedTmuxGuard.enabled';
@@ -97,6 +97,7 @@ function buildAgentConfig(developmentAgent: boolean): AgentConfig {
 /** Reproduce the server.ts resolveDevAgentGate resolution for one of the three flags. */
 function resolveFlag(cfg: AgentConfig, dottedPath: string): boolean {
   const explicit = dottedPath.split('.').reduce<unknown>((a, k) => (a as Record<string, unknown> | undefined)?.[k], cfg);
+  if (dottedPath === ASYNC_PATH) return explicit !== false; // (A) is on for every agent
   return resolveDevAgentGate(typeof explicit === 'boolean' ? explicit : undefined, cfg);
 }
 
@@ -169,9 +170,9 @@ function appFor(cfg: AgentConfig, registry: GuardRegistry): express.Express {
 }
 
 describe('tmux Event-Loop Resilience (Increment 1) — feature is alive (Tier 3 E2E, production init path)', () => {
-  it('developmentAgent:true → all THREE flags resolve LIVE via resolveDevAgentGate (defaults OMIT enabled)', () => {
+  it('developmentAgent:true → all THREE flags resolve LIVE (defaults OMIT enabled)', () => {
     const cfg = buildAgentConfig(true);
-    // Sanity: the REAL defaults OMIT every `enabled` (the dev-gate decides — #1001 guard).
+    // Sanity: the REAL defaults OMIT every `enabled` ((A) is on in code, the dev-gate decides (B) and (C) — #1001 guard).
     expect(cfg.monitoring?.tmuxResilience?.asyncHotPath?.enabled).toBeUndefined();
     expect(cfg.monitoring?.tmuxResilience?.inFlightMarker?.enabled).toBeUndefined();
     expect(cfg.monitoring?.degradedTmuxGuard?.enabled).toBeUndefined();
@@ -184,11 +185,18 @@ describe('tmux Event-Loop Resilience (Increment 1) — feature is alive (Tier 3 
     expect(resolveFlag(cfg, GUARD_PATH)).toBe(true);
   });
 
-  it('fleet config → all THREE flags resolve DARK', () => {
+  it('fleet config → (A) resolves LIVE, (B) and (C) resolve DARK; a saved false turns (A) off', () => {
     const cfg = buildAgentConfig(false);
-    expect(resolveFlag(cfg, ASYNC_PATH)).toBe(false);
+    expect(resolveFlag(cfg, ASYNC_PATH)).toBe(true);
     expect(resolveFlag(cfg, MARKER_PATH)).toBe(false);
     expect(resolveFlag(cfg, GUARD_PATH)).toBe(false);
+
+    const off = buildAgentConfig(false);
+    off.monitoring = {
+      ...off.monitoring,
+      tmuxResilience: { ...off.monitoring?.tmuxResilience, asyncHotPath: { ...off.monitoring?.tmuxResilience?.asyncHotPath, enabled: false } },
+    };
+    expect(resolveFlag(off, ASYNC_PATH)).toBe(false);
   });
 
   it('an explicit enabled:false force-darks even a dev agent; explicit true is the fleet-flip', () => {
@@ -206,7 +214,7 @@ describe('tmux Event-Loop Resilience (Increment 1) — feature is alive (Tier 3 
     expect(resolveFlag(fleetFlipped, ASYNC_PATH)).toBe(true);
   });
 
-  it('inert-when-off (D6 observable-equivalence): /health + /sessions serve IDENTICAL observable results on dev (live) vs fleet (dark)', async () => {
+  it('inert-when-off (D6 observable-equivalence): /health + /sessions serve IDENTICAL observable results on dev vs fleet', async () => {
     const devCfg = buildAgentConfig(true);
     const dev = constructDegradedTmuxGuardLikeServer(devCfg);
     const devApp = appFor(devCfg, dev.registry);
@@ -220,7 +228,7 @@ describe('tmux Event-Loop Resilience (Increment 1) — feature is alive (Tier 3 
     const fleet = constructDegradedTmuxGuardLikeServer(fleetCfg);
     const fleetApp = appFor(fleetCfg, fleet.registry);
 
-    // The two agents differ ONLY in the (internal) tmux hot path; the cache/state-served
+    // The two agents differ ONLY in the internal (B) and (C) flags; the cache/state-served
     // surfaces must be observably identical — the inert-when-off guarantee.
     const devHealth = await bearer(request(devApp).get('/health'));
     const fleetHealth = await bearer(request(fleetApp).get('/health'));

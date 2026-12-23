@@ -1,0 +1,128 @@
+{
+  "ts": "2026-12-23T07:59:04.494Z",
+  "slug": "group-tmux-async-hot-path-fleet",
+  "headCommit": "003fec9170de27310d30f2486fdbac80862c6ec5",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 7,
+  "loc": 103,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/config/ConfigDefaults.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/SessionManager.ts",
+      "src/core/devGatedFeatures.ts",
+      "src/core/types.ts",
+      "src/data/feature-ladders.json"
+    ],
+    "addedLines": 58,
+    "deletedLines": 45
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b99120ecaf67d559b1035171d7fbef63c20cb98a79dee838bde687dd3c635fe8",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The change adds no loop, retry or scheduled work."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Reads a missing switch as on for code that already runs on the development agent. Nothing is written to configs, so a revert or enabled:false undoes it. Below the risk floor (fleet rollout signal); the parent spec is converged and approved and names this step in D6.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-23T07-58-30-377Z-group-tmux-async-hot-path-fleet-17add7f8.json",
+      "hash": "a90b633b7b851699e2f18ecc11dc18b19e1661d4",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-tmux-async-hot-path-fleet.md",
+      "hash": "6ff7af5f7298226cf1a5ae57a9da6e7f933d6697",
+      "stagedHash": "6ff7af5f7298226cf1a5ae57a9da6e7f933d6697"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 919
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 34,
+        "deleted": 20,
+        "baseBlob": "0bfde6aa0c85279cbd527239763d43f7838ae606",
+        "stagedBlob": "4d29444dacbbf761403a9c405924e73fad36acad"
+      },
+      {
+        "path": "src/config/ConfigDefaults.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "a9037e6a85a206c54e0539f1a187ef3368a1f959",
+        "stagedBlob": "b6fda789659464c3f798b8fb85665b012d75f21b"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 8,
+        "deleted": 10,
+        "baseBlob": "7694896bd445ee5d8e6c9d1fbace1da956679f61",
+        "stagedBlob": "4c9f4c2444dca82dd62a6322782af1eebac417c0"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 8,
+        "deleted": 3,
+        "baseBlob": "78bff9b079c8f4a0f059b8e90d24ccdb7427d361",
+        "stagedBlob": "25ef58142d9c48b8b188b9e09e0e252d52ae503c"
+      },
+      {
+        "path": "src/core/devGatedFeatures.ts",
+        "added": 2,
+        "deleted": 8,
+        "baseBlob": "cf2ac8614324dec81936af056fd6b679090c86d1",
+        "stagedBlob": "30e411d38fbb56865db7ff6a54f82b4230e983ad"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "9d377257eb11b98bff43f34db19ad9a3a9688854",
+        "stagedBlob": "52d1de0115807d7e51a7bf1944715125e02e42b3"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "b30930ea0faeeeff17f74fd859fc5f2ce9997d35",
+        "stagedBlob": "ff007579e1017d42c505f8ad1a7bd4fe2545ca82"
+      }
+    ]
+  }
+}
