@@ -5,7 +5,7 @@
  * missed job detection, failure tracking persistence.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { JobScheduler } from '../../src/scheduler/JobScheduler.js';
 import { createTempProject, createMockSessionManager, waitFor } from '../helpers/setup.js';
 import type { TempProject, MockSessionManager } from '../helpers/setup.js';
@@ -272,6 +272,46 @@ describe('JobScheduler edge cases', () => {
       await new Promise(r => setTimeout(r, 50)); // fixed-wait-ok: observe no missed-job spawn for a brand-new job
 
       expect(mockSM._spawnCount).toBe(0);
+    });
+
+    describe('after an earlier run', () => {
+      // Two runs a day, 09:30 and 17:30: an 8 h gap by day and a 16 h gap by night.
+      const twiceDaily = '30 9,17 * * *';
+
+      afterEach(() => { vi.useRealTimers(); });
+
+      async function startAt(now: Date, lastRun: Date, schedule: string): Promise<void> {
+        vi.useFakeTimers({ toFake: ['Date'], now });
+        createScheduler([makeJob('ran-before', { schedule })], { startupGraceMs: 0 });
+        project.state.saveJobState({
+          slug: 'ran-before', lastRun: lastRun.toISOString(), lastResult: 'success', consecutiveFailures: 0,
+        });
+        scheduler.start();
+      }
+
+      it('does NOT run a job again when no scheduled time has passed since its last run', async () => {
+        // 12 h 46 min is more than 1.5 times the 8 h day gap, but 09:30 is still ahead.
+        await startAt(new Date(2026, 11, 23, 6, 18), new Date(2026, 11, 22, 17, 32), twiceDaily);
+        await new Promise(r => setTimeout(r, 50)); // fixed-wait-ok: observe no missed-job spawn between two scheduled times
+
+        expect(mockSM._spawnCount).toBe(0);
+      });
+
+      it('runs the same job once when scheduled times did pass', async () => {
+        // The server was down for a whole day, so 09:30 and 17:30 both passed.
+        await startAt(new Date(2026, 11, 24, 6, 18), new Date(2026, 11, 22, 17, 32), twiceDaily);
+        // vi.waitFor, not the shared helper: that one reads Date, which is set here.
+        await vi.waitFor(() => expect(mockSM._spawnCount).toBe(1), { timeout: 3000 });
+
+        expect(mockSM._lastSpawnArgs?.name).toContain('ran-before');
+      });
+
+      it('does NOT run a one-day job again after its day is over', async () => {
+        await startAt(new Date(2026, 11, 14, 22, 2), new Date(2026, 11, 5, 12, 15), '10,15 10,12 5 12 *');
+        await new Promise(r => setTimeout(r, 50)); // fixed-wait-ok: observe no missed-job spawn for a finished one-day job
+
+        expect(mockSM._spawnCount).toBe(0);
+      });
     });
   });
 
