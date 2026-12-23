@@ -26,7 +26,7 @@ import { decideAdmission, type AdmissionDecision } from './admission.js';
 import { TrustOutcomeLog } from './TrustOutcomeLog.js';
 import { planLegacyImport, writeLegacyKindsFile } from './legacyImport.js';
 import { actionIdentityOf, deriveEffect, pairedThreadlineApprovalScope, POOLED_THREADLINE_SEND_SERVICE, requiresOwnerProofForSameLevelGrant, standingGrantRepositories, trustGrantProofSubject, type DerivedEffect } from '../../data/effect-kinds.js';
-import type { AdapterKind, Receipt } from './accountPath.js';
+import { TELEGRAM_APPROVE_TAP_DEFAULT, type AdapterKind, type Receipt } from './accountPath.js';
 import type { PrDescriptionApprovalRecord, PrDescriptionReadbackRecord } from './TrustJourneyStore.js';
 import {
   bodyOnlyUpdate, bodySha, descriptionTarget, diffCardHeader, escapedTitle, fitDiffCard, headerForEscapedTitle, readLivePullRequest,
@@ -71,7 +71,13 @@ export interface TrustJourneyRuntimeDeps {
   adaptiveTrust: AdaptiveTrust | null;
   autonomyManager: AutonomyProfileManager | null;
   trustRecovery: TrustRecovery | null;
-  telegram: { sendOwnerDirect(text: string, replyTo?: number): Promise<{ messageId: number } | null>; getOwnerUserId(): number | undefined } | null;
+  telegram: {
+    sendOwnerDirect(text: string, replyTo?: number): Promise<{ messageId: number } | null>; getOwnerUserId(): number | undefined;
+    /** Posts into one topic of the agent's own group (no topic: the general one); absent, cards stay typed. */
+    sendTopicCard?(topicId: number | null, text: string, opts: { button?: { text: string; data: string }; replyTo?: number }): Promise<{ chatId: string; messageId: number; topicId: number } | null>;
+    /** The topic of the session bound as `raisedBy` (`sid:<id>`), or null. */
+    topicForCaller?(raisedBy: string): number | null;
+  } | null;
   slack: { openDm(userId: string): Promise<string | null>; post(channel: string, text: string, threadTs?: string): Promise<string | null> } | null;
   slackOwnerUserId: () => string | null;
   slackRole?: (mode: 'register' | 'approve', slackUserId: string, displayName: string, role: string) => Promise<void>;
@@ -170,6 +176,8 @@ export interface TrustAccountPathRuntime {
   propose(change: TrustChange): Promise<ProposeResult>;
   /** A receipt from an adapter's own inbound path on this machine. */
   ingest(r: Receipt): Promise<ReceiptOutcome>;
+  /** An Approve tap from Telegram; answers the words to show the person who tapped. */
+  tap(t: Receipt, verified: boolean): Promise<string>;
   /** Peer-committed records (the holder consumes receipts written elsewhere). */
   onPeerRecords(records: Array<{ recordKey: string; data: Record<string, unknown> }>): Promise<void>;
   checkAtLoad(): Promise<Narrowed[]>;
@@ -448,9 +456,15 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
         const r = await tg.sendOwnerDirect(text);
         return r ? { chatId: userId, messageId: String(r.messageId) } : null;
       },
-      async replyTo(_chatId, messageId, text) {
+      ...(tg.sendTopicCard ? { async sendWithApproveButton(userId: string, text: string, data: string, raisedBy?: string) {
+        if (String(tg.getOwnerUserId() ?? '') !== userId) return null;
+        const r = await tg.sendTopicCard!(raisedBy ? tg.topicForCaller?.(raisedBy) ?? null : null, text, { button: { text: 'Approve', data } });
+        return r ? { chatId: r.chatId, messageId: String(r.messageId), topicId: String(r.topicId) } : null;
+      } } : {}),
+      async replyTo(_chatId, messageId, text, topicId) {
         const n = Number(messageId);
         if (!Number.isSafeInteger(n)) return false;
+        if (topicId) return !!(await tg.sendTopicCard?.(Number(topicId), text, { replyTo: n }));
         return !!(await tg.sendOwnerDirect(text, n));
       },
     };
@@ -575,6 +589,10 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
     }
   };
 
+  // Read once, at start: a change to the switch takes effect at the next restart.
+  const tapSetting = (d.runtimeConfig.trustJourney as { telegramApproveTap?: unknown } | undefined)?.telegramApproveTap;
+  const approveTap = typeof tapSetting === 'boolean' ? tapSetting : TELEGRAM_APPROVE_TAP_DEFAULT;
+
   const service = new AccountPathService({
     store,
     adapters: ports,
@@ -587,6 +605,7 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
       const v = (d.runtimeConfig.trustJourney as { cardTtlDays?: unknown } | undefined)?.cardTtlDays;
       return typeof v === 'number' && v > 0 && v <= 90 ? v : 7;
     },
+    approveTap: () => approveTap,
     holdsLease: d.holdsLease,
     log: d.log,
     ...(d.boardPolicyBound ? { boundPolicy: {
@@ -1247,6 +1266,7 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
       // and the holder (which polls the chat itself) sees it first-hand.
       return service.onReceiptAwayFromHolder(r);
     },
+    tap: (t, verified) => service.onTap(t, verified),
     async onPeerRecords(records) {
       store.applyCommitted(records);
       if (!d.holdsLease()) return;

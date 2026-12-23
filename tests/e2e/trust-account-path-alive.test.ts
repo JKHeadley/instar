@@ -179,4 +179,40 @@ describe('Trust account path E2E (feature is alive)', () => {
       expect(trust2.getTrustLevel('gmail', 'write').level).toBe('autonomous');
     } finally { await server.stop(); rig.journal.close(); }
   });
+
+  it('the Approve button is alive on a started server: the card carries it, the tap approves through the journal, and it survives a restart', async () => {
+    const { config, stateDir } = mkConfig();
+    const rig = journalRig(stateDir);
+    const cards: Array<{ data: string; messageId: number }> = [];
+    let id = 100;
+    const mk = () => createTrustJourneyRuntime({
+      stateDir, configPath: path.join(stateDir, 'config.json'), runtimeConfig: config as never, installationId: 'e2e', sink: rig.sink,
+      adaptiveTrust: new AdaptiveTrust({ stateDir }), autonomyManager: null, trustRecovery: null, slack: null, slackOwnerUserId: () => null, holdsLease: () => true,
+      telegram: {
+        getOwnerUserId: () => OWNER, sendOwnerDirect: async () => ({ messageId: id++ }),
+        sendTopicCard: async (topicId, _text, o) => { const messageId = id++; if (o.button) cards.push({ data: o.button.data, messageId }); return { chatId: '-100555', messageId, topicId: topicId ?? 1 }; },
+      },
+    });
+    const runtime = mk();
+    const server = new AgentServer({ config, sessionManager: { listRunningSessions: () => [], getSession: () => null } as never, state: new StateManager(stateDir), adaptiveTrust: new AdaptiveTrust({ stateDir }), trustAccountPath: runtime,
+      operationGate: new ExternalOperationGate({ stateDir, autonomyDefaults: AUTONOMY_PROFILES.collaborative }) });
+    await server.start();
+    try {
+      const evaluate = () => request(server.getApp()).post('/operations/evaluate').set('Authorization', `Bearer ${AUTH}`).send({ service: 'codex_apps', mutability: 'modify',
+        reversibility: 'reversible', description: 'tap lifecycle fixture', tool_name: 'mcp__codex_apps__github__merge_pull_request', tool_input: { repository_full_name: 'JKHeadley/instar', pr_number: 12 } });
+      const base = { adapter: 'telegram' as const, senderId: String(OWNER), senderIsBot: false, forwarded: false, receivedAt: new Date().toISOString(), receivedBy: 'self' };
+      expect(await runtime.ingest({ ...base, receiptId: 'tg-1', uniqueKey: 'tg-update:1', chatId: String(OWNER), chatType: 'private', messageId: '9001',
+        text: acceptanceStatement({ adapter: 'telegram', accountId: String(OWNER), installationId: 'e2e' }) })).toBe('acceptance-recorded');
+      expect((await evaluate()).body.action).toBe('ask');
+      expect(cards).toHaveLength(1);
+      const tap = { ...base, kind: 'tap' as const, receiptId: 'tg-callback:q1', uniqueKey: 'tg-callback:q1', chatId: '-100555', chatType: 'supergroup', topicId: '1', messageId: String(cards[0].messageId), text: cards[0].data };
+      expect(await runtime.tap(tap, true)).toBe('Approved.');
+      rig.journal.flush();
+      const restarted = mk();
+      expect(restarted.store.openRequests()).toHaveLength(0);
+      expect(restarted.store.receipt('tg-callback:q1')).toMatchObject({ kind: 'tap', topicId: '1', messageId: String(cards[0].messageId) });
+      expect(await restarted.tap({ ...tap, uniqueKey: 'tg-callback:q2', receiptId: 'tg-callback:q2' }, true)).toContain('already approved');
+      expect((await evaluate()).body.action).toBe('proceed');
+    } finally { await server.stop(); rig.journal.close(); }
+  });
 });

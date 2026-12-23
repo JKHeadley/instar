@@ -38877,6 +38877,8 @@ export async function startServer(options: StartOptions): Promise<void> {
         telegram: telegram ? {
           sendOwnerDirect: (text: string, replyTo?: number) => telegram!.sendOwnerApproval(text, replyTo),
           getOwnerUserId: () => telegram!.getOwnerUserId(),
+          sendTopicCard: (topicId, text, opts) => telegram!.sendTopicCard(topicId, text, opts),
+          topicForCaller: (raisedBy) => { const s = _ownedBoundSession(raisedBy); return s ? telegram!.getTopicForSession(s) : null; },
         } : null,
         slack: slackAdapter ? {
           openDm: async (userId: string) => {
@@ -39031,6 +39033,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         },
       }, (tjr) => {
         if (telegram) telegram.onTrustAccountPathReceipt = (r) => tjr.ingest(r);
+        if (telegram) telegram.onTrustAccountPathTap = (t, verified) => tjr.tap(t, verified);
         if (slackAdapter) slackAdapter.onTrustAccountPathReceipt = (r) => tjr.ingest(r);
       });
       _trustJourneyRuntime = initializedTrust.runtime;

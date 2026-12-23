@@ -1,0 +1,44 @@
+{
+  "version": 2,
+  "slug": "group-approval-card-change-b",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-23T00:31:36.708Z",
+  "artifactPath": "upgrades/side-effects/group-approval-card-change-b.md",
+  "artifactSha256": "749a6bc49da14a4db2fd8d6d2e0af1fccff077374160c494a1c7be77e6946d92",
+  "specPath": "docs/specs/approval-card-change-b.md",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/config/ConfigDefaults.ts",
+    "src/core/trustJourney/AccountPathService.ts",
+    "src/core/trustJourney/TrustJourneyRuntime.ts",
+    "src/core/trustJourney/TrustJourneyStore.ts",
+    "src/core/trustJourney/accountPath.ts",
+    "src/data/awareness/telegram-approve-tap.md",
+    "src/data/effect-kinds.ts",
+    "src/lifeline/TelegramLifeline.ts",
+    "src/messaging/TelegramAdapter.ts",
+    "src/server/routes.ts",
+    "tests/e2e/trust-account-path-alive.test.ts",
+    "tests/integration/trust-approve-tap-routes.test.ts",
+    "tests/unit/telegram-approve-tap-transport.test.ts",
+    "tests/unit/trust-journey-approve-tap.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "A new way to approve an action, with its own specification, independent review and convergence report.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7cb719f3c831c0cfaf89a35f8e8e34be98ea7ed4b871a39a7fefc8eae08b9bbd",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-23T00:31:37.435Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The change adds no loop, timer or retry; a tap is judged once."
+  }
+}
