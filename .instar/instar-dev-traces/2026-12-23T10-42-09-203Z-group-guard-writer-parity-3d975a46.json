@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-guard-writer-parity",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-23T10:42:09.203Z",
+  "artifactPath": "upgrades/side-effects/group-guard-writer-parity.md",
+  "artifactSha256": "25736f9fdd61a35bae11e77750b68bb953f0f37f85408515b704bb8db8c098b8",
+  "coveredFiles": [
+    "tests/helpers/dangerousCommandGuardAnchorCases.ts",
+    "tests/unit/dangerous-command-guard-anchor-updated.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test-only correction. Two existing files share the guard fixture. No change to shipped hooks, permissions or decisions.",
+  "eli16Path": "upgrades/side-effects/guard-writer-parity.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-guard-writer-parity.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "edb40bd3b3a2e2e84b91c05f9c396f15bd1e44ffad7bcd1cdba27aa8c39aa315",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-23T10:42:09.411Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "This test compares two files and exercises three inert inputs without starting any retry."
+  }
+}
