@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-23T07:50:57.325Z",
+  "slug": "group-exited-child-process",
+  "headCommit": "003fec9170de27310d30f2486fdbac80862c6ec5",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 3,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/baselineProcessPatterns.ts"
+    ],
+    "addedLines": 3,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "75c5b943d7fb4d727a3941a7e8408e8c07a1c7bbd2efdf98c4195ac6bb4cf4ff",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, attempt or schedule is added; the limits of the automatic restart stay as they are."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One entry in one existing list. No route, setting, migration or stored state; a revert fully undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-23T07-50-26-562Z-group-exited-child-process-b9b5ed14.json",
+      "hash": "d3394778c8f9f3d995350618a8fe9053cb34ebc6",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-exited-child-process.md",
+      "hash": "b21207e0fcd94ee565e8c4751544c99d4ba3df2d",
+      "stagedHash": "b21207e0fcd94ee565e8c4751544c99d4ba3df2d"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 93
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 303
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 175
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 211
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 37
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 76
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 459
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/baselineProcessPatterns.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "4cc2a0dbb1b46cb72d996c2d67088bb1213cf342",
+        "stagedBlob": "a29de947cad6ffd1f03d6a9052b44c35aa50633f"
+      }
+    ]
+  }
+}
