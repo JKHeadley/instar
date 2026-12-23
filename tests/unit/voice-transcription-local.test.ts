@@ -262,7 +262,8 @@ describe('transcribeLocally', () => {
     fs.mkdirSync(lock, { recursive: true });
     // A pid that is not running.
     fs.writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({ pid: 2 ** 22 + 12345, token: 'dead', startedAt: Date.now(), expectedEnd: Date.now() + 1000 }));
-    await expect(transcribeLocally(r.audio, { ...r.local, deadline: Date.now() + 10_000 })).resolves.toMatch(/Hello Echo/);
+    // Awaited directly, so a failure prints its whole reason (two were cut off, 19 and 20 Dec 2026).
+    expect(await transcribeLocally(r.audio, { ...r.local, deadline: Date.now() + 10_000 })).toMatch(/Hello Echo/);
     expect(fs.existsSync(lock)).toBe(false); // released after the run
 
     // A live owner (this process) with a long expected end: the note fails as busy and the lock stays.

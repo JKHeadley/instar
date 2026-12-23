@@ -135,7 +135,8 @@ describe('the locked-down launch (applies whatever the switch says)', () => {
     const { r } = resolver({ enabled: () => false });
     configureInternalCallLogin(r);
     const fake = fakeClaude(OK);
-    await expect(new ClaudeCliIntelligenceProvider(fake.bin).evaluate('q', foldOpts())).resolves.toBe('yes');
+    // Awaited directly, so a failure prints its whole reason (two were cut off on 21 Dec 2026).
+    expect(await new ClaudeCliIntelligenceProvider(fake.bin).evaluate('q', foldOpts())).toBe('yes');
     const argv = fs.readFileSync(fake.argvFile, 'utf8');
     expect(argv).toContain('--setting-sources\n\n');
     expect(argv).toContain('{"disableAllHooks":true}');
