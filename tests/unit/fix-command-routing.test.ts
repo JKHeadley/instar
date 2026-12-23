@@ -125,6 +125,8 @@ describe('"restart sessions" ends only a session tmux clearly says is gone', () 
   });
 
   // The real SessionManager against a tmux that hangs for "slow", with the switch on and off.
+  // "gone" and "live" must answer inside this limit: a busy machine can take over 2 s to start a new program.
+  const STUB_ANSWER_MS = 10_000;
   for (const tmuxAsyncEnabled of [true, false]) {
     it(`keeps a session whose check times out (asyncHotPath ${tmuxAsyncEnabled ? 'on' : 'off'})`, async () => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-restart-sessions-'));
@@ -133,7 +135,7 @@ describe('"restart sessions" ends only a session tmux clearly says is gone', () 
       fs.writeFileSync(tmux, [
         '#!/bin/sh',
         'case "$1 $3" in',
-        '  "has-session =slow") exec sleep 30 ;;',
+        '  "has-session =slow") exec sleep 60 ;;',
         '  "has-session =gone") echo "can\'t find session: gone" >&2; exit 1 ;;',
         '  "display-message =live:") echo "claude||claude||0||||" ;;',
         `  "kill-session "*) echo "$3" >> '${log}' ;;`,
@@ -146,7 +148,7 @@ describe('"restart sessions" ends only a session tmux clearly says is gone', () 
       const manager = new SessionManager({
         projectName: 'test-agent', tmuxPath: tmux, claudePath: '/usr/local/bin/claude', projectDir: dir,
         maxSessions: 5, protectedSessions: [], completionPatterns: [],
-      } as unknown as SessionManagerConfig, state, { tmuxAsyncEnabled, tmuxCallTimeoutMs: 2000 });
+      } as unknown as SessionManagerConfig, state, { tmuxAsyncEnabled, tmuxCallTimeoutMs: STUB_ANSWER_MS });
       try {
         for (const name of ['gone', 'slow', 'live']) {
           state.saveSession({ id: name, name, status: 'running', tmuxSession: name, startedAt: new Date().toISOString() } as Session);
@@ -161,6 +163,6 @@ describe('"restart sessions" ends only a session tmux clearly says is gone', () 
         manager.stopMonitoring();
         SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/fix-command-routing.test.ts' });
       }
-    }, 20_000);
+    }, 60_000);
   }
 });

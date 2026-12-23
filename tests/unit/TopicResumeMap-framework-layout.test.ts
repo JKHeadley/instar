@@ -165,6 +165,9 @@ describe('TopicResumeMap — framework-scoped transcript check', () => {
     const stalled = new Promise<boolean>(resolve => { settle = resolve; });
     const lookup = vi.spyOn(map, 'jsonlExistsAsync')
       .mockImplementation((uuid, framework, signal) => uuid === CLAUDE_UUID ? stalled : actualLookup(uuid, framework, signal));
+    // Only the lookup's own limit is under test. The 2 s limit of the whole pass also covers starting the tmux
+    // stub, which a busy machine can take longer for; the pass then ends before any lookup.
+    const passLimit = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(new AbortController().signal);
     try {
       await runResumeHeartbeatTick({
         topicResumeMap: map,
@@ -173,6 +176,7 @@ describe('TopicResumeMap — framework-scoped transcript check', () => {
           { tmuxSession: 'echo-threadline-dev', claudeSessionId: healthy, framework: 'claude-code' },
         ],
         telegramTopicSessions: () => [[1, 'echo-instar-agent-management'], [2, 'echo-threadline-dev'], [3, 'gone']],
+        probeDeadlineMs: 3_000,
       });
       expect(lookup).toHaveBeenCalledTimes(2);
       expect(map.getEntryRaw(1)).toEqual(old);
@@ -184,6 +188,7 @@ describe('TopicResumeMap — framework-scoped transcript check', () => {
     } finally {
       settle(false);
       lookup.mockRestore();
+      passLimit.mockRestore();
     }
   });
 

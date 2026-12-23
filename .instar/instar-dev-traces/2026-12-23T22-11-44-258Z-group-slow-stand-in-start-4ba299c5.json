@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-slow-stand-in-start",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-23T22:11:44.258Z",
+  "artifactPath": "upgrades/side-effects/group-slow-stand-in-start.md",
+  "artifactSha256": "4e0efcfaba1b0ce0903770291ed50f338d43443f0fe24e475fcb45e19098fc10",
+  "coveredFiles": [
+    "tests/unit/TopicResumeMap-framework-layout.test.ts",
+    "tests/unit/fix-command-routing.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Time limits in two test files; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/slow-stand-in-start.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-slow-stand-in-start.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "73ae8808bef29038f96a2ea9a7f70854267abbf141ab76a6c26636c42fe3b009",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-23T22:11:44.424Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
