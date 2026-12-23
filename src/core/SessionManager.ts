@@ -13687,7 +13687,12 @@ rm()  { "${shimRunner}" rm  "$@"; }
         const isRule = (l: string | undefined): boolean => !!l && /^\s*─{10,}\s*$/.test(l);
         const ruleAbove = isRule(lines[i - 1]) || isRule(lines[i - 2]);
         const ruleBelow = isRule(lines[i + 1]) || isRule(lines[i + 2]);
-        if (ruleAbove && ruleBelow) {
+        // Antigravity draws a sent message like its input box: `>` in the first column, right under
+        // a rule. With another such row further down, this one is history and that one is the box.
+        const row = line.includes(marker) ? i : i + 1;
+        const sentRow = lines[row].startsWith('> ')
+          && lines.some((l, k) => k > row && /^>( |$)/.test(l) && isRule(lines[k - 1]));
+        if (ruleAbove && ruleBelow && !sentRow) {
           return true;
         }
       }
