@@ -7936,9 +7936,10 @@ export class LocalVerifyService {
       const checked = validateRecord(raw.record);
       if (!checked.ok) return 'request-mismatch';
       if (!booking) return checked.record.rental ? 'request-mismatch' : null;
-      if (!plan || m.slotId !== undefined || !validateRentalAggregate(checked.record, m.requestDigest, plan, booking))
-        return 'request-mismatch';
-      return null;
+      if (!plan || m.slotId !== undefined) return 'request-mismatch';
+      // A controller error can end the attempt before a join. It can retire the worker, never earn credit.
+      if (checked.record.outcome === 'error' && checked.record.rental === undefined) return null;
+      return validateRentalAggregate(checked.record, m.requestDigest, plan, booking) ? null : 'request-mismatch';
     } catch {
       return 'signature-unknown-key'; // @silent-fallback-ok — an unreadable key history is "could not check": refused, audited by the caller
     }

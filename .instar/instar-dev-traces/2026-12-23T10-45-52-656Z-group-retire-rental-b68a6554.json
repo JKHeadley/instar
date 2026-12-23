@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-retire-rental",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-23T10:45:52.656Z",
+  "artifactPath": "upgrades/side-effects/group-retire-rental.md",
+  "artifactSha256": "f44b76b4702df37d1ddf5bec9342e0f524226bf440a5b4dd81e542049c35caca",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "tests/e2e/local-verify-rental-lifecycle.test.ts",
+    "tests/helpers/orderedPeerHarness.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One coordinator check no longer requires a joined report for a signed terminal error when no report exists. The existing exit and fallback checks handle retirement.",
+  "eli16Path": "upgrades/side-effects/retire-rental.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-retire-rental.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f6db4731cd6494dcd1da183d10c1e5e3a0a37fd5ece7606ebe4b8251bba8fd70",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-23T10:45:52.930Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "This removes a repeated rejection. It adds no retry, spending or automatic launch. The existing fallback handles ordinary verification."
+  }
+}
