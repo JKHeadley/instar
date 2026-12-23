@@ -216,8 +216,8 @@
     },
     {
       "path": "src/templates/scripts/threadline-reply.sh",
-      "sha256": "2c24fd497c4e98488e1a120909b4d4330d2aab79672e33077de2f73acfb9ea93",
-      "reason": "memory-privacy-agent-places: a reply relay; it refuses only its own empty input, and every send decision (recipient, thread, ownership) is the server route's, in TypeScript"
+      "sha256": "a8c74d8ab7d47ec5a6f809cbeb931dbf62674d9ba54e1bd73cc47de3b231a4ca",
+      "reason": "memory-privacy-agent-places: a reply relay; it validates required input and single-line header values, and every send decision (recipient, thread, ownership) is the server route's, in TypeScript"
     },
     {
       "path": "src/templates/helper/instar-helper-checks.sh",

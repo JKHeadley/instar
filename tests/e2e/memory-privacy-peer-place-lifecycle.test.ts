@@ -12,6 +12,7 @@ import request from 'supertest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { ensureThreadlineReplyRelay, packagedThreadlineReplyRelayTemplate } from '../../src/core/ThreadlineReplyRelayInstaller.js';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -73,6 +74,22 @@ describe('another agent\'s place (alive on the production wiring path)', () => {
     const res = await request(app).get('/memory-privacy').set('Authorization', `Bearer ${agentToken}`);
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ enabled: true, multiPerson: true, agentSessions: 'own-place' });
+  });
+
+  it('installs the packaged reply helper in both locations and preserves local edits', () => {
+    const projectDir = path.join(dir, 'agent');
+    const stateDir = path.join(projectDir, '.instar');
+    const template = packagedThreadlineReplyRelayTemplate()!;
+    const install = () => ensureThreadlineReplyRelay({ projectDir, stateDir, template });
+    expect(install().errors).toEqual([]);
+    expect(install().current).toHaveLength(2);
+    const primary = path.join(stateDir, 'scripts', 'threadline-reply.sh');
+    const mirror = path.join(projectDir, '.claude', 'scripts', 'threadline-reply.sh');
+    for (const file of [primary, mirror]) expect(fs.readFileSync(file, 'utf8')).toBe(template);
+    fs.writeFileSync(mirror, '# customized');
+    expect(install().degraded).toHaveLength(1);
+    expect(fs.readFileSync(mirror, 'utf8')).toBe('# customized');
+    expect(fs.readFileSync(mirror + '.new', 'utf8')).toBe(template);
   });
 
   it('is wired: a peer place token from the live object reaches the reply route, not a refusal', async () => {

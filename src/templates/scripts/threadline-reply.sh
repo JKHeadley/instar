@@ -12,8 +12,12 @@
 # Spec: docs/specs/memory-privacy-agent-places.md §5.
 # threadline-reply-feature: session-bound-v1
 
+{ set +x; } 2>/dev/null
 set -euo pipefail
 
+AUTH="${INSTAR_AUTH_TOKEN:-}"
+unset INSTAR_AUTH_TOKEN
+export -n AUTH
 THREAD=""
 ACKS=()
 while [ $# -gt 0 ]; do
@@ -41,7 +45,6 @@ if [ -z "$MESSAGE" ] && [ ${#ACKS[@]} -eq 0 ]; then
 fi
 
 PORT="${INSTAR_PORT:-}"
-AUTH="${INSTAR_AUTH_TOKEN:-}"
 AGENT_ID="${INSTAR_AGENT_ID:-}"
 PORT="${PORT:-4042}"
 
@@ -70,13 +73,22 @@ fi
 [ -n "$THREAD" ] && FIELDS+=("\"threadId\": $(json_str "$THREAD")")
 BODY_JSON="{$(IFS=,; printf '%s' "${FIELDS[*]}")}"
 
+for value in "$AUTH" "$AGENT_ID"; do
+  case "$value" in
+    *$'\r'*|*$'\n'*) echo "Not sent: invalid header value." >&2; exit 1 ;;
+  esac
+done
+reply_headers() {
+  [ -z "$AUTH" ] || printf 'Authorization: Bearer %s\n' "$AUTH"
+  [ -z "$AGENT_ID" ] || printf 'X-Instar-AgentId: %s\n' "$AGENT_ID"
+}
+
+# As in the Telegram relay, keep the headers and JSON on separate pipes.
 set +e
-RESPONSE=$(curl -sS --connect-timeout 3 --max-time 75 -w "\n%{http_code}" -X POST \
+RESPONSE=$(reply_headers | curl -q -sS --connect-timeout 3 --max-time 75 -w "\n%{http_code}" -X POST \
   "http://localhost:${PORT}/threadline/session-reply" \
   -H "Content-Type: application/json" \
-  ${AUTH:+-H "Authorization: Bearer $AUTH"} \
-  ${AGENT_ID:+-H "X-Instar-AgentId: $AGENT_ID"} \
-  -d "$BODY_JSON")
+  --header @- --data-binary @<(printf '%s' "$BODY_JSON"))
 CURL_STATUS=$?
 set -e
 
