@@ -57,6 +57,28 @@ describe('JobScheduler', () => {
     return scheduler;
   }
 
+  it('refreshes rejections even when runnable jobs do not change and never runs a rejected entry', async () => {
+    createScheduler();
+    const original = JSON.parse(fs.readFileSync(jobsFile, 'utf8'));
+    expect(scheduler.getRejectedJobs()).toBeNull();
+    scheduler.refreshJobs();
+    expect(scheduler.getRejectedJobs()).toEqual([]);
+    const bad = { ...original[0], slug: 'blocked', requiredPaths: ['.instar/private'] };
+    fs.writeFileSync(jobsFile, JSON.stringify([bad, ...original]));
+    expect(scheduler.refreshJobs()).toBe(false);
+    const expected = [{ index: 0, slug: 'blocked', reason: 'invalid-required-paths' }];
+    expect(scheduler.getRejectedJobs()).toEqual(expected);
+    scheduler.getRejectedJobs()![0].slug = 'mutated';
+    expect(scheduler.getRejectedJobs()).toEqual(expected);
+    const spawn = vi.spyOn(mockSM, 'spawnSession');
+    await expect(scheduler.triggerJob('blocked', 'manual')).resolves.toBe('skipped');
+    expect(spawn).not.toHaveBeenCalled();
+    expect(scheduler.getRejectedJobs()).toEqual(expected);
+    fs.writeFileSync(jobsFile, JSON.stringify(original));
+    expect(scheduler.refreshJobs()).toBe(false);
+    expect(scheduler.getRejectedJobs()).toEqual([]);
+  });
+
   describe('start/stop', () => {
     it('starts and loads jobs', () => {
       createScheduler();

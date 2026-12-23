@@ -204,7 +204,7 @@ import { withUnknownProducerOrigin } from '../messaging/telegram-origin/OriginDe
 import { Router } from 'express';
 import { FOLD_PROBE_PLACE_PREFIX } from '../users/MemoryPrivacy.js';
 import { readShadowFolds, summarizeShadowFolds } from '../monitoring/foldShadowLog.js';
-import { jobMatchesCategory, loadJobsDetailed } from '../scheduler/JobLoader.js';
+import { jobMatchesCategory, rejectedJob, type RejectedJob } from '../scheduler/JobLoader.js';
 import { JobCoverageMonitor } from '../core/JobCoverageMonitor.js';
 import { isLoopbackPeer } from '../core/desktopTransport.js';
 import { mayBeLocalArrival } from '../core/requestArrival.js';
@@ -22804,6 +22804,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const peers = ctx.resolvePeerUrls?.() ?? [];
     const failed: Array<{ machineId: string; error: string }> = [];
     const remote: Array<Record<string, unknown>> = [];
+    const rejections = new Map<string, RejectedJob[] | null>();
+    rejections.set(selfMachineId ?? '(self)', ctx.scheduler?.getRejectedJobs?.() ?? null);
     // WS4.4(f): set true when ANY peer body was served stale by the shared
     // pool-cache under CPU load-shed — surfaced as an honest `pool.stale` tag.
     let poolStale = false;
@@ -22813,6 +22815,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     ];
     await Promise.all(
       peers.map(async (p) => {
+        // Offline, failed and older peers cannot confirm an empty list.
+        rejections.set(p.machineId, null);
         // Skip a peer the registry knows to be offline — saves the timeout
         // wait; an unknown peer (no capacity row) is still tried.
         const cap = ctx.machinePoolRegistry?.getCapacity(p.machineId);
@@ -22828,7 +22832,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
               signal: AbortSignal.timeout(JOBS_PEER_TIMEOUT_MS),
             });
             if (!r.ok) throw new Error(`HTTP ${r.status}`);
-            return (await r.json()) as { jobs?: Array<Record<string, unknown>> };
+            return (await r.json()) as { jobs?: Array<Record<string, unknown>>; rejectedJobs?: RejectedJob[] | null };
           };
           // WS4.4(f): when the shared pool-cache is wired (dark flag on), route
           // the per-peer fetch through it so two pool-scope surfaces hitting the
@@ -22836,7 +22840,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           // load-shed serves last-cached (stale-tagged) instead of re-fanning.
           // When null (flag dark / single-machine), call the fetcher directly —
           // byte-for-byte today's behavior.
-          let body: { jobs?: Array<Record<string, unknown>> };
+          let body: { jobs?: Array<Record<string, unknown>>; rejectedJobs?: RejectedJob[] | null };
           if (ctx.poolPollCache) {
             const res = await ctx.poolPollCache.fetchPeer(p.machineId, '/jobs', fetchPeerJobs);
             body = res.body;
@@ -22846,6 +22850,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           }
           const nickname = cap?.nickname ?? null;
           const peerJobs = body.jobs ?? [];
+          const rows = body.rejectedJobs;
+          if (Array.isArray(rows) && rows.every(r => Number.isSafeInteger(r?.index) && r.index >= 0)) {
+            rejections.set(p.machineId, rows.map(r => rejectedJob(r.index, r.slug, r.reason)));
+          }
           perMachine.push({ machineId: p.machineId, nickname, jobs: peerJobs });
           for (const j of peerJobs) {
             remote.push({
@@ -22876,6 +22884,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       pool: {
         enabled: !!ctx.machinePoolRegistry,
         selfMachineId,
+        rejectedJobsByMachine: Object.fromEntries(rejections),
         peersQueried: peers.length,
         peersOk: peers.length - failed.length,
         failed,
@@ -22899,7 +22908,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         res.json(await jobsPoolMerge([]));
         return;
       }
-      res.json({ jobs: [], scheduler: null });
+      res.json({ jobs: [], scheduler: null, rejectedJobs: null });
       return;
     }
 
@@ -22916,7 +22925,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       return;
     }
 
-    res.json({ jobs, queue: ctx.scheduler.getQueue() });
+    res.json({ jobs, queue: ctx.scheduler.getQueue(), rejectedJobs: ctx.scheduler.getRejectedJobs?.() ?? null });
   });
 
   // ── Category Overseer Reports ────────────────────────────────────

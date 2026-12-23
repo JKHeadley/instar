@@ -3,7 +3,7 @@
  * MULTI-MACHINE-SEAMLESSNESS-SPEC §WS4.3). READ-SIDE contract, both sides of
  * every boundary:
  *   - plain GET /jobs stays back-compatible ({ jobs, queue }), self-tagging
- *     machine identity only via scope=pool (the plain shape is untouched);
+ *     machine identity only via scope=pool and exposing rejections separately;
  *   - scope=pool merges every reachable peer's jobs behind a REAL second HTTP
  *     server, tagging each with the peer's identity, local jobs tagged self;
  *   - a known-offline peer is skipped to a pool.failed entry WITHOUT waiting;
@@ -36,26 +36,28 @@ interface JobSpec {
 interface CtxOpts {
   jobs?: JobSpec[];
   schedulerless?: boolean;
+  rejectedJobs?: unknown;
   meshSelfId?: string | null;
   capacities?: Record<string, { nickname?: string; online?: boolean }>;
   peers?: Array<{ machineId: string; url: string }>;
   pool?: boolean;
 }
 
-function buildScheduler(jobs: JobSpec[]): unknown {
+function buildScheduler(jobs: JobSpec[], rejectedJobs?: unknown): unknown {
   const localSet = new Set(jobs.filter((j) => j.local !== false).map((j) => j.slug));
   return {
     getJobs: () => jobs.map((j) => ({ slug: j.slug, cron: '0 * * * *', tags: [] })),
     getNextRunTimes: () => Object.fromEntries(jobs.map((j) => [j.slug, '2026-06-14T00:00:00Z'])),
     isJobLocal: (slug: string) => localSet.has(slug),
     getQueue: () => [],
+    ...(rejectedJobs === undefined ? {} : { getRejectedJobs: () => rejectedJobs }),
   };
 }
 
 function buildCtx(tmpDir: string, opts: CtxOpts = {}): RouteContext {
   return {
     config: { projectName: PROJECT_NAME, projectDir: tmpDir, stateDir: path.join(tmpDir, '.instar'), port: 0, authToken: AUTH } as never,
-    scheduler: opts.schedulerless ? null : (buildScheduler(opts.jobs ?? []) as never),
+    scheduler: opts.schedulerless ? null : (buildScheduler(opts.jobs ?? [], opts.rejectedJobs) as never),
     meshSelfId: opts.meshSelfId ?? null,
     machinePoolRegistry: (opts.pool ?? true)
       ? ({ getCapacity: (id: string) => opts.capacities?.[id] ?? null, getCapacities: () => [] } as never)
@@ -93,13 +95,37 @@ describe('GET /jobs — pool-wide aggregation (WS4.3)', () => {
     SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'test-cleanup' });
   });
 
-  async function listenPeer(jobs: JobSpec[], meshSelfId: string): Promise<string> {
-    const app = mount(tmpDir, { jobs, meshSelfId, capacities: { [meshSelfId]: { nickname: 'Mac Mini', online: true } } });
+  async function listenPeer(jobs: JobSpec[], meshSelfId: string, rejectedJobs?: unknown): Promise<string> {
+    const app = mount(tmpDir, { jobs, meshSelfId, rejectedJobs, capacities: { [meshSelfId]: { nickname: 'Mac Mini', online: true } } });
     peerServer = app.listen(0);
     await new Promise((r) => peerServer!.once('listening', r));
     const addr = peerServer!.address() as { port: number };
     return `http://127.0.0.1:${addr.port}`;
   }
+
+  it('separates local and remote rejections from jobs and strips unexpected peer fields', async () => {
+    const row = { index: 108, slug: 'signin-check', reason: 'invalid-required-paths' };
+    const url = await listenPeer([], 'm_b', [
+      { ...row, detail: '/private/path' },
+      { index: 109, slug: '../bad', reason: '/private/reason' },
+    ]);
+    const app = mount(tmpDir, { meshSelfId: 'm_a', rejectedJobs: [], peers: [{ machineId: 'm_b', url }] });
+    const res = await request(app).get('/jobs?scope=pool').set(auth()).expect(200);
+    expect(res.body.jobs).toEqual([]);
+    expect(res.body.count).toBe(0);
+    expect(res.body.pool.rejectedJobsByMachine).toEqual({
+      m_a: [], m_b: [row, { index: 109, reason: 'invalid-definition' }],
+    });
+  });
+
+  it('does not count missing diagnostics from an older peer or an absent scheduler as clean', async () => {
+    const url = await listenPeer([], 'm_old');
+    const app = mount(tmpDir, { schedulerless: true, meshSelfId: 'm_a', peers: [{ machineId: 'm_old', url }] });
+    const local = await request(app).get('/jobs').set(auth()).expect(200);
+    expect(local.body.rejectedJobs).toBeNull();
+    const pool = await request(app).get('/jobs?scope=pool').set(auth()).expect(200);
+    expect(pool.body.pool.rejectedJobsByMachine).toEqual({ m_a: null, m_old: null });
+  });
 
   it('plain GET /jobs stays { jobs, queue } and does NOT add the pool object', async () => {
     const app = mount(tmpDir, { jobs: [{ slug: 'j1' }], meshSelfId: 'm_a', capacities: { m_a: { nickname: 'Laptop', online: true } } });
@@ -153,6 +179,7 @@ describe('GET /jobs — pool-wide aggregation (WS4.3)', () => {
     expect(res.status).toBe(200);
     expect(res.body.jobs).toHaveLength(1);
     expect(res.body.pool.peersOk).toBe(0);
+    expect(res.body.pool.rejectedJobsByMachine.m_off).toBeNull();
     expect(res.body.pool.failed[0]).toMatchObject({ machineId: 'm_off', error: 'offline' });
   });
 

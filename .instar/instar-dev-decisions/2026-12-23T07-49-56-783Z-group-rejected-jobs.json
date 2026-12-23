@@ -1,0 +1,125 @@
+{
+  "ts": "2026-12-23T07:49:56.783Z",
+  "slug": "group-rejected-jobs",
+  "headCommit": "003fec9170de27310d30f2486fdbac80862c6ec5",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 78,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/awareness/rejected-jobs.md",
+      "src/scheduler/JobLoader.ts",
+      "src/scheduler/JobScheduler.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 59,
+    "deletedLines": 19
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "b7cb1529c079e63151bedfe97ea1c0d16a357bb9ec0480d959ddf2c8ae963462",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "These fields report validation results without initiating any action or retry."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Reversible read-only correction. It exposes existing validation results without changing admission, storage, permissions or transport.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-23T07-49-22-674Z-group-rejected-jobs-7479424b.json",
+      "hash": "4f2771535700f7c42dcca50985399ac0aff78295",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-rejected-jobs.md",
+      "hash": "9bb1ca2a2e59d9d89a6288bb862c795d668ba4eb",
+      "stagedHash": "9bb1ca2a2e59d9d89a6288bb862c795d668ba4eb"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 151
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 202
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 128
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 128
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 185
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 265
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 207
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 75
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 723
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/awareness/rejected-jobs.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "4a4fe55a1c33bbbe275ec1ea96b79f1d031f00db"
+      },
+      {
+        "path": "src/scheduler/JobLoader.ts",
+        "added": 33,
+        "deleted": 13,
+        "baseBlob": "e52610c7b2ba5e78c49a21d142be3a270142fd2f",
+        "stagedBlob": "10b3c26d77cb1a0947eb511eaeb453139e266682"
+      },
+      {
+        "path": "src/scheduler/JobScheduler.ts",
+        "added": 8,
+        "deleted": 1,
+        "baseBlob": "133c8285ffc60e71bde47f7ff4c577246ec3f7d9",
+        "stagedBlob": "2d7ab257c8b6705a887976cceafaf768dc966346"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 14,
+        "deleted": 5,
+        "baseBlob": "86b479240a00402168897f2a7d3433458af60e56",
+        "stagedBlob": "f31b677f568de9caed364c1762e46749f0873885"
+      }
+    ]
+  }
+}
