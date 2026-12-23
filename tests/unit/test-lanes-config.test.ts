@@ -74,9 +74,9 @@ describe('test lane configs', () => {
     expect(e2e).toMatch(/fileParallelism:\s*false/);
   });
 
-  it('give e2e setup hooks a bounded 60 s limit, inside the test limit, instead of the 10 s default', () => {
-    const hook = Number(e2e.match(/hookTimeout:\s*([\d_]+)/)?.[1].replace(/_/g, ''));
-    const test = Number(e2e.match(/testTimeout:\s*([\d_]+)/)?.[1].replace(/_/g, ''));
+  it.each([['integration', () => integration], ['e2e', () => e2e]] as const)('give %s setup hooks a bounded 60 s limit, inside the test limit, instead of the 10 s default', (_lane, config) => {
+    const hook = Number(config().match(/hookTimeout:\s*([\d_]+)/)?.[1].replace(/_/g, ''));
+    const test = Number(config().match(/testTimeout:\s*([\d_]+)/)?.[1].replace(/_/g, ''));
     expect(hook).toBe(60_000);
     expect(hook).toBeLessThan(test);
   });

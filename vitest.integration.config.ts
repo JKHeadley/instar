@@ -18,6 +18,9 @@ export default defineConfig(withTestRunnerBound('integration', {
     // Includes the bounded Supertest connect-retry window used under aggregate
     // macOS loopback pressure. Individual long waits still declare their own cap.
     testTimeout: 120000,
+    // Setup hooks start servers and sessions, as in the e2e lane, so they get the same limit instead of
+    // vitest's 10 s default. A stuck hook still fails, and a hook with its own limit keeps it.
+    hookTimeout: 60_000,
     // fix instar#1069: build dist before the run so the dist-backed cartographer
     // worker test resolves the real compiled worker (idempotent; skips if current).
     // The test-runner semaphore globalSetup is PREPENDED by withTestRunnerBound
