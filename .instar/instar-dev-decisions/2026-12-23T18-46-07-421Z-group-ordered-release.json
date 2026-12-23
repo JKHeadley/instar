@@ -1,0 +1,83 @@
+{
+  "ts": "2026-12-23T18:46:07.421Z",
+  "slug": "group-ordered-release",
+  "headCommit": "003fec9170de27310d30f2486fdbac80862c6ec5",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 62,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts"
+    ],
+    "addedLines": 47,
+    "deletedLines": 15
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "575cfb1a59563b19e27b49eda500973eddb4b2b74f77ade51c8b4eab625302f3",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Only the existing tick and handoff act. No new job or retry loop."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Correct the existing ordered proof in one coordinator file. The signed result format, command permissions, lease, spending limits and retry bounds stay unchanged.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-23T18-45-25-942Z-group-ordered-release-8b2c38f1.json",
+      "hash": "b945d6f7effd64f8697ac78394eb6ffd17c025a4",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-ordered-release.md",
+      "hash": "4b27f775f66e896a85e1d8a4d7c8cf1955319ff0",
+      "stagedHash": "4b27f775f66e896a85e1d8a4d7c8cf1955319ff0"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 183
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 170
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 425
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 47,
+        "deleted": 15,
+        "baseBlob": "1dab4ed35706f43e67b8f2aa90dadbc94500c204",
+        "stagedBlob": "7efa893a5f9435964c011a6134b82c2dffd7524f"
+      }
+    ]
+  }
+}

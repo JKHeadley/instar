@@ -617,6 +617,21 @@ describe('stacked start: the release bridge (a certified release after the base 
     return calls;
   };
 
+  it('finds only a certified single-parent path back to the tested landing', async () => {
+    const s = setup();
+    try {
+      await toProvisional(s);
+      withRelease(s);
+      const path = () => s.svc['stackReleasePath'](BASE_TREE, R);
+      expect(await path()).toEqual({ landing: M1, releases: [{ sha: R, parent: M1, delta: DELTA }] });
+      const release = s.world.commits[R]!;
+      s.world.commits[R] = { ...release, parents: [M1, M0] };
+      expect(await path()).toBeNull();
+      s.world.commits[R] = { ...release, subject: 'ordinary change' };
+      expect(await path()).toBeNull();
+    } finally { s.svc.shutdown(); }
+  });
+
   it('promotes across one certified release when the local proof gives exactly the release delta and GitHub agrees', async () => {
     const s = setup();
     try {

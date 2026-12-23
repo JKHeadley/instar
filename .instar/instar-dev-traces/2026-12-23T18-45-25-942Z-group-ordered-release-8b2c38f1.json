@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-ordered-release",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-23T18:45:25.942Z",
+  "artifactPath": "upgrades/side-effects/group-ordered-release.md",
+  "artifactSha256": "03da45f082cffc2476b55aa7155b198c0432c6633b5a34e03f3a5cee45a317a1",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "tests/e2e/local-verify-rental-lifecycle.test.ts",
+    "tests/integration/local-verify-ordered-peers.test.ts",
+    "tests/unit/localVerify/stackedStart.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Correct the existing ordered proof in one coordinator file. The signed result format, command permissions, lease, spending limits and retry bounds stay unchanged.",
+  "eli16Path": "upgrades/side-effects/ordered-release.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-ordered-release.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "575cfb1a59563b19e27b49eda500973eddb4b2b74f77ade51c8b4eab625302f3",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-23T18:45:26.231Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Only the existing tick and handoff act. No new job or retry loop."
+  }
+}
