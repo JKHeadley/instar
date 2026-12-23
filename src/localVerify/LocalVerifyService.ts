@@ -8595,7 +8595,7 @@ export class LocalVerifyService {
         if (disputed && (!peer || !this.peerClient)) return;
         if (!peer || !this.peerClient) { this.abandonRemote(entry, 'peer-not-configured', { failure: false, cancel: false }); return; }
         if (this.inspectingBase.has(m)) return;
-        if (now - (this.remotePolledAt.get(m.attemptId) ?? 0) < PEER_LIMITS.pollMs) return;
+        if (now - (this.remotePolledAt.get(m.attemptId) ?? 0) < this.resultPollMs(m, now)) return;
         this.ordinaryPeerRead.add(m);
         try {
           this.remotePolledAt.set(m.attemptId, now);
@@ -8906,6 +8906,17 @@ export class LocalVerifyService {
     } else if (was) {
       this.audit({ event: 'peer-skew-cleared', peer: machineId, verifierVersion: this.cfg.verifierVersion });
     }
+  }
+
+  /**
+   * How long to wait before asking for this result again. Short only while the LAST question was answered
+   * `running`: failed answers are counted (breaker, silence), and past the run bound one failed answer can
+   * end the attempt, so in both cases the interval stays `pollMs`.
+   */
+  private resultPollMs(m: RemoteMarker, now: number): number {
+    const last = this.remoteLastAnswer.get(m.attemptId);
+    return last?.state === 'running' && last.at >= (this.remotePolledAt.get(m.attemptId) ?? 0) && now - m.sentAt <= remoteRunBoundMs(m)
+      ? PEER_LIMITS.runningPollMs : PEER_LIMITS.pollMs;
   }
 
   /** Coordinator: keep the peer's last result answer for display (`peers.reserved`); progress is already bounded by the client. */
