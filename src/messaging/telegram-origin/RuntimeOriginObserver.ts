@@ -13,6 +13,7 @@ import { access, open, opendir } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import type { OriginHarness, OriginSessionBinding } from './OriginSessionRegistry.js';
+import { ANTIGRAVITY_CLI_FRAMEWORK } from '../../core/frameworkFacts.js';
 import { parseOriginHookMarker, type OriginNativeHookProof } from './OriginNativeHookProof.js';
 
 export interface RuntimeModelEvidence {
@@ -173,6 +174,13 @@ function consume(s: ParserState, harness: OriginHarness, nativeId: string, input
       resetTurn(s, index ? `history:${index}` : null);
       s.waitForUser = false;
     } else if (r.type === 'assistant') observe(s, r.model_id, ref, at);
+    return;
+  }
+  if (harness === ANTIGRAVITY_CLI_FRAMEWORK) {
+    // One file per conversation, in a folder named by its id; the records do not repeat the id.
+    s.verified = true;
+    if (r.type === 'USER_INPUT') resetTurn(s, Number.isSafeInteger(r.step_index) ? `step:${r.step_index}` : null);
+    else if (r.type === 'PLANNER_RESPONSE' && r.source === 'MODEL') observe(s, r.model, ref, cleanString(r.created_at) ?? at);
   }
 }
 
@@ -459,6 +467,9 @@ export class RuntimeOriginObserver {
     if (b.harnessId === 'grok-build') {
       const dir = path.join(b.configHome ?? process.env.GROK_HOME ?? path.join(home, '.grok'), 'sessions', encodeURIComponent(b.projectDir), nativeId);
       return { path: path.join(dir, 'chat_history.jsonl'), eventsPath: path.join(dir, 'events.jsonl'), nativeSessionId: nativeId };
+    }
+    if (b.harnessId === ANTIGRAVITY_CLI_FRAMEWORK) {
+      return { path: path.join(b.configHome ?? home, '.gemini', ANTIGRAVITY_CLI_FRAMEWORK, 'brain', nativeId, '.system_generated', 'logs', 'transcript.jsonl'), nativeSessionId: nativeId };
     }
     const root = b.harnessId === 'codex-cli'
       ? path.join(b.configHome ?? process.env.CODEX_HOME ?? path.join(home, '.codex'), 'sessions')

@@ -35,7 +35,7 @@ import { AGY_GATES_NOT_READY, AgyCapacityWaitError, AgyHeldMessageStore, AgyJobW
 import { type AgyPlacementDecision, finishAgyPlacement, wallAgyAccount } from '../providers/adapters/antigravity-cli/placement.js';
 import { antigravityQuotaGate } from '../providers/adapters/antigravity-cli/quotaFailover.js';
 import { checkAgyRunLog, quotaGroupForModel, type AgyWorkOrigin } from '../providers/adapters/antigravity-cli/admission.js';
-import { agyLogRunPid } from '../providers/adapters/antigravity-cli/observability/sessionId.js';
+import { agyLogRunPid, captureAgyConversationId } from '../providers/adapters/antigravity-cli/observability/sessionId.js';
 import { agyWallUntilMs, classifyAgyJobOutput, extractAgyResultJson } from '../providers/adapters/antigravity-cli/errors.js';
 import { pruneAgyToolsHome } from '../providers/adapters/antigravity-cli/toolsHomeRetention.js';
 import { agyJobOutputPath, isAgyJobWrapperScript } from '../providers/adapters/antigravity-cli/transport/agyHeadless.js';
@@ -1252,7 +1252,7 @@ export class SessionManager extends EventEmitter {
   private async existingOriginConfigHome(tmuxSession: string, harness: string): Promise<string | undefined> {
     if (harness === 'pi-cli') return this.originConfigHome(harness, {});
     const key = ({ 'claude-code': 'CLAUDE_CONFIG_DIR', 'codex-cli': 'CODEX_HOME',
-      'gemini-cli': 'GEMINI_CLI_HOME', 'grok-build': 'GROK_HOME' } as Record<string, string>)[harness];
+      'gemini-cli': 'GEMINI_CLI_HOME', 'grok-build': 'GROK_HOME', [ANTIGRAVITY_CLI_FRAMEWORK]: 'HOME' } as Record<string, string>)[harness];
     if (!key) return undefined;
     let output: string;
     try {
@@ -1358,7 +1358,7 @@ export class SessionManager extends EventEmitter {
 
   private originConfigHome(harness: string, env: Record<string, string>): string | undefined {
     if (harness === 'pi-cli') return path.join(this.config.projectDir, '.instar', 'state', 'pi-sessions');
-    const key = ({ 'claude-code': 'CLAUDE_CONFIG_DIR', 'codex-cli': 'CODEX_HOME', 'gemini-cli': 'GEMINI_CLI_HOME', 'grok-build': 'GROK_HOME' } as Record<string, string>)[harness];
+    const key = ({ 'claude-code': 'CLAUDE_CONFIG_DIR', 'codex-cli': 'CODEX_HOME', 'gemini-cli': 'GEMINI_CLI_HOME', 'grok-build': 'GROK_HOME', [ANTIGRAVITY_CLI_FRAMEWORK]: 'HOME' } as Record<string, string>)[harness];
     return key ? env[key] || process.env[key] : undefined;
   }
 
@@ -4815,9 +4815,19 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * transcript to read. Claude Code's own per-process record (`<config home>/sessions/<pid>.json`,
    * matched by tmux pane and a live pid) names it; binding it is what the next hook would do.
    * Also re-tells the origin observer when the id is already known. Null when it cannot be found.
+   * An Antigravity session's id is in its own run log, from its first message on.
    */
   resolveOriginNativeSession(instarSessionId: string): string | null {
     const session = this.state.listSessions({ status: 'running' }).find(s => s.id === instarSessionId);
+    if (session?.framework === ANTIGRAVITY_CLI_FRAMEWORK) {
+      // Not agyTopics(): after a restart, opening the shared record makes the monitor read old quota walls again.
+      const topics = this.agyTopicStore ?? new AgyTopicSessionStore(this.agyStateDir());
+      const key = topics.keyForSession(session.tmuxSession);
+      // The log only: the recorded id is the one asked for at the start, and Antigravity may have ignored it.
+      const id = captureAgyConversationId({ logFile: key ? topics.get(key)?.logFile : undefined }).conversationId;
+      if (id) this.originLifecycle?.bindNative(instarSessionId, id);
+      return id;
+    }
     if (!session || (session.framework ?? 'claude-code') !== 'claude-code') return null;
     if (session.claudeSessionId) {
       this.originLifecycle?.bindNative(instarSessionId, session.claudeSessionId);

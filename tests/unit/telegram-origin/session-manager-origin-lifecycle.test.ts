@@ -51,6 +51,7 @@ vi.mock('node:child_process', () => ({
 }));
 import { SessionManager } from '../../../src/core/SessionManager.js';
 import { StateManager } from '../../../src/core/StateManager.js';
+import { AgyTopicSessionStore } from '../../../src/core/AgyTopicSessions.js';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 import { OriginSessionRegistry } from '../../../src/messaging/telegram-origin/OriginSessionRegistry.js';
 import { RuntimeOriginObserver } from '../../../src/messaging/telegram-origin/RuntimeOriginObserver.js';
@@ -163,7 +164,7 @@ describe('SessionManager origin lifecycle production callback wiring', () => {
       expect(observer.get(session.id)?.model).toMatchObject({ status: 'observed', value: 'claude-native-second' });
     } finally { observer.stop(); await restarted.revoke(session.id); }
   });
-  it.each([['codex-cli', 'CODEX_HOME'], ['gemini-cli', 'GEMINI_CLI_HOME'], ['grok-build', 'GROK_HOME']] as const)(
+  it.each([['codex-cli', 'CODEX_HOME'], ['gemini-cli', 'GEMINI_CLI_HOME'], ['grok-build', 'GROK_HOME'], ['antigravity-cli', 'HOME']] as const)(
     're-enrollment preserves the running %s home', async (framework, key) => {
       const session = await manager.spawnSession({ name: 'account-home', prompt: 'fixture' });
       state.saveSession({ ...session, framework });
@@ -260,6 +261,24 @@ describe('SessionManager origin lifecycle production callback wiring', () => {
     expect(manager.resolveOriginNativeSession(session.id)).toBe(nativeId);
     expect(bindNative).toHaveBeenCalledWith(session.id, nativeId);
     expect(manager.resolveOriginNativeSession('not-a-session')).toBeNull();
+  });
+  it('resolves an Antigravity conversation id from the session\'s own run log, also after a server restart', async () => {
+    const session = await manager.spawnSession({ name: 'agy-reply', prompt: 'fixture' });
+    state.saveSession({ ...session, framework: 'antigravity-cli' });
+    const nativeId = '55555555-5555-4555-8555-555555555555';
+    const logFile = path.join(dir, 'interactive-agy-reply-1.log');
+    // The conversation the start asked to resume. Antigravity can ignore it and open a new one.
+    const asked = '66666666-6666-4666-8666-666666666666';
+    // The record on disk only: this manager has started no Antigravity session, as after a restart.
+    new AgyTopicSessionStore(path.join(dir, '.instar')).set('telegram:7', { logFile, home: path.join(dir, 'agy-home'),
+      accountId: null, sessionName: session.tmuxSession, conversationId: asked, updatedAt: '2026-12-23T05:00:00Z' });
+    expect(manager.resolveOriginNativeSession(session.id)).toBeNull();
+    fs.writeFileSync(logFile, '');
+    expect(manager.resolveOriginNativeSession(session.id)).toBeNull();
+    expect(bindNative).not.toHaveBeenCalled();
+    fs.writeFileSync(logFile, `I1223 05:20:32.000000 4242 server.go:812] Created conversation ${nativeId} (backend=local)\n`);
+    expect(manager.resolveOriginNativeSession(session.id)).toBe(nativeId);
+    expect(bindNative).toHaveBeenLastCalledWith(session.id, nativeId);
   });
   it('native registration is scoped to an existing running Instar session', async () => {
     const session = await manager.spawnSession({ name: 'bind-control', prompt: 'fixture' });

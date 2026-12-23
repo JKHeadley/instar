@@ -35,6 +35,7 @@ describe('RuntimeOriginObserver native file controls', () => {
     ['gemini-cli', 'gemini.json', 'gemini-native-second'],
     ['pi-cli', 'pi.jsonl', 'pi-native-second'],
     ['grok-build', 'grok-history.jsonl', 'grok-4.6-build'],
+    ['antigravity-cli', 'antigravity.jsonl', 'gemini-4-neon-high'],
   ] as const)('%s observes the current authored model instead of requested configuration', async (harness, fixture, model) => {
     await enroll(harness, fixture);
     expect(observer.get('instar-session')).toMatchObject({ configuredModel: 'requested-only', model: { status: 'observed', value: model } });
@@ -44,6 +45,7 @@ describe('RuntimeOriginObserver native file controls', () => {
     ['claude-code', 'claude.jsonl', { type: 'user', sessionId: native, uuid: 'new-turn', message: { role: 'user', content: 'New' } }],
     ['pi-cli', 'pi.jsonl', { type: 'message', id: 'new-turn', parentId: 'answer-b', message: { role: 'user', content: 'New' } }],
     ['grok-build', 'grok-history.jsonl', { type: 'user', prompt_index: 3, content: 'New' }],
+    ['antigravity-cli', 'antigravity.jsonl', { type: 'USER_INPUT', source: 'USER_EXPLICIT', step_index: 4, content: 'New' }],
   ] as const)('%s cannot carry a previous observation into a new turn', async (harness, fixture, row) => {
     const file = await enroll(harness, fixture);
     await appendFile(file, `${JSON.stringify(row)}\n`);
@@ -204,6 +206,19 @@ describe('RuntimeOriginObserver native file controls', () => {
     observer.track(b);
     await observer.refresh(b.sessionId, { catchUp: true });
     expect(observer.get(b.sessionId)?.model).toMatchObject({ status: 'observed', value: 'gpt-native-second' });
+  });
+  it('finds an Antigravity transcript by conversation id in the account home; another conversation is not read', async () => {
+    const transcript = (id: string) => path.join(directory, '.gemini', 'antigravity-cli', 'brain', id, '.system_generated', 'logs', 'transcript.jsonl');
+    const other = '22222222-2222-4222-8222-222222222222';
+    await mkdir(path.dirname(transcript(other)), { recursive: true });
+    await copyFile(path.join(fixtures, 'antigravity.jsonl'), transcript(other));
+    observer.track({ ...binding('antigravity-cli'), configuredModel: undefined, configHome: directory });
+    await observer.refresh('instar-session');
+    expect(observer.get('instar-session')?.model).toMatchObject({ status: 'unknown', value: null });
+    observer.bindNative('instar-session', other);
+    await observer.refresh('instar-session');
+    expect(observer.get('instar-session')).toMatchObject({ turnId: 'step:0',
+      model: { status: 'observed', value: 'gemini-4-neon-high', observedAt: '2026-12-23T05:48:55Z' } });
   });
   it('unknown stays explicit without configuration and expired observations degrade', async () => {
     let now = 100_000;
