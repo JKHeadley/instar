@@ -19,6 +19,7 @@ import { AdminServer } from '../../../src/threadline/relay/AdminServer.js';
 import { RelayClient } from '../../../src/threadline/client/RelayClient.js';
 import { MessageEncryptor, computeFingerprint, deriveX25519PublicKey } from '../../../src/threadline/client/MessageEncryptor.js';
 import { generateIdentityKeyPair } from '../../../src/threadline/ThreadlineCrypto.js';
+import { waitFor } from '../../helpers/setup.js';
 import type {
   MessageEnvelope,
   AckFrame,
@@ -1287,7 +1288,8 @@ describe('Threadline Relay Comprehensive E2E', { timeout: 60_000 }, () => {
 
       // Disconnect all
       for (const c of clients) c.disconnect();
-      await wait(200);
+      // The server counts a client out when its close arrives, which can take longer than a fixed wait.
+      await waitFor(() => server.connections.size === 0, 5000);
 
       const healthAfter = await new Promise<Record<string, unknown>>((resolve, reject) => {
         const req = http.request(

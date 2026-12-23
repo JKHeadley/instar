@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { cliOutcome } from '../helpers/cliOutcome.js';
+import { waitDeadlineMs } from '../helpers/loadScale.js';
 
 describe('CLI unknown command handling', () => {
   it('exits clearly for an unknown top-level command instead of entering setup', () => {
@@ -16,7 +17,7 @@ describe('CLI unknown command handling', () => {
       cwd: process.cwd(),
       encoding: 'utf-8',
       stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: 5000,
+      timeout: waitDeadlineMs(5000),
     });
     const seen = cliOutcome(result, performance.now() - startedAt);
 
@@ -38,7 +39,7 @@ describe('CLI unknown command handling', () => {
       cwd: process.cwd(),
       encoding: 'utf-8',
       stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: 5000,
+      timeout: waitDeadlineMs(5000),
     });
     const seen = cliOutcome(result, performance.now() - startedAt);
 

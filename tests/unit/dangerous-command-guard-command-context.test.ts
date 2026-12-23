@@ -7,6 +7,7 @@ import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { refreshHooksAndSettings } from '../../src/commands/init.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { SQL_COMMAND_CONTEXT_CHECK } from '../../src/core/sqlCommandContext.js';
+import { waitDeadlineMs } from '../helpers/loadScale.js';
 
 const SQL = ['DELETE', 'FROM', 'records'].join(' ');
 let dir: string;
@@ -27,7 +28,7 @@ beforeAll(() => {
 afterAll(() => { if (dir) SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'command-context guard fixture cleanup' }); });
 
 function run(writer: string, command: string, extraEnv: NodeJS.ProcessEnv = {}) {
-  return spawnSync('bash', [scripts[writer], command], { cwd: dir, encoding: 'utf8', timeout: 10_000, env: { ...process.env, RIPGREP_CONFIG_PATH: '', BASH_ENV: '', ENV: '', CLAUDE_PROJECT_DIR: dir, ...extraEnv } });
+  return spawnSync('bash', [scripts[writer], command], { cwd: dir, encoding: 'utf8', timeout: waitDeadlineMs(10_000), env: { ...process.env, RIPGREP_CONFIG_PATH: '', BASH_ENV: '', ENV: '', CLAUDE_PROJECT_DIR: dir, ...extraEnv } });
 }
 
 describe.each(['init', 'updated', 'template'])('%s SQL command context', (writer) => {

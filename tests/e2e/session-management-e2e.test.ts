@@ -298,14 +298,14 @@ describeMaybe('Session Management E2E', () => {
       expect(saved).not.toBeNull();
       expect(saved!.status).toBe('running');
 
-      // When the mock claude finishes (after ~2s)
-      await waitFor(
-        () => !sm.isSessionAlive(session.tmuxSession),
-        10_000,
-      );
-
-      // Then reaping should mark it completed
-      sm.reapCompletedSessions();
+      // When the mock claude finishes (after ~1s), then reaping should mark it completed.
+      // Both inside the wait: isSessionAlive also says "gone" when tmux takes over 5 s to
+      // answer, and a single reap after such an answer finds the session still running.
+      await waitFor(() => {
+        if (sm.isSessionAlive(session.tmuxSession)) return false;
+        sm.reapCompletedSessions();
+        return project.state.getSession(session.id)?.status === 'completed';
+      }, 10_000);
       const completed = project.state.getSession(session.id);
       expect(completed!.status).toBe('completed');
       expect(completed!.endedAt).toBeTruthy();

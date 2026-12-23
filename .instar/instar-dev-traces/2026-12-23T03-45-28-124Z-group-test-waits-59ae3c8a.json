@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-test-waits",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-23T03:45:28.124Z",
+  "artifactPath": "upgrades/side-effects/group-test-waits.md",
+  "artifactSha256": "c7620679e5b7fb25c6433e0c810b48982ff2132e769a10f57ba237075ab77ca5",
+  "coveredFiles": [
+    "tests/e2e/cli-unknown-command.test.ts",
+    "tests/e2e/deployment-coherence.test.ts",
+    "tests/e2e/session-management-e2e.test.ts",
+    "tests/e2e/threadline/ThreadlineRelayComprehensive.test.ts",
+    "tests/unit/codex-exec-json-spawn.test.ts",
+    "tests/unit/dangerous-command-guard-command-context.test.ts",
+    "tests/unit/dangerous-command-guard-force-with-lease.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tests only: four small reviewed repairs in seven test files. A revert undoes it.",
+  "eli16Path": "upgrades/side-effects/test-waits.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-test-waits.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "2fe3eb39adaf08132500e1112dd8117c829faf0b0c22ed58770447b17f0f5280",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-23T03:45:28.473Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop or repeated action is added."
+  }
+}

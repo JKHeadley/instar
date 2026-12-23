@@ -22,6 +22,7 @@ import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
+import { waitDeadlineMs } from '../helpers/loadScale.js';
 
 const REPO_ROOT = path.resolve(__dirname, '../..');
 
@@ -80,7 +81,7 @@ function runGuard(command: string): { stderr: string; code: number | null } {
   // and the coherence-gate curl block is skipped (no config file). So the exit
   // code reflects the risky-pattern / carve-out decision directly.
   const env = { ...process.env, INSTAR_AGENT_HOME: '', CLAUDE_PROJECT_DIR: tmpDir };
-  const res = spawnSync('bash', [guardPath, command], { env, encoding: 'utf-8', timeout: 5000 });
+  const res = spawnSync('bash', [guardPath, command], { env, encoding: 'utf-8', timeout: waitDeadlineMs(5000) });
   return { stderr: res.stderr ?? '', code: res.status };
 }
 

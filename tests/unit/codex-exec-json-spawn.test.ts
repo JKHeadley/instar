@@ -87,7 +87,7 @@ describe('spawnCodexExecJson — stream mechanics', () => {
   it('drains ≥256KB of stderr continuously — normal exit, no timeout wedge', async () => {
     const script = writeScript(
       'stderr.sh',
-      `i=0\nwhile [ $i -lt 300 ]; do printf '%s' '${'e'.repeat(64)}' | tr 'e' 'E' >&2; printf '%s' '${'e'.repeat(960)}' >&2; i=$((i+1)); done\necho '{"done":true}'\nexit 0`,
+      `i=0\nwhile [ $i -lt 300 ]; do printf '%s' '${'E'.repeat(64)}' >&2; printf '%s' '${'e'.repeat(960)}' >&2; i=$((i+1)); done\necho '{"done":true}'\nexit 0`,
     );
     const lines: string[] = [];
     const res = await spawnCodexExecJson(SH, [script], {
