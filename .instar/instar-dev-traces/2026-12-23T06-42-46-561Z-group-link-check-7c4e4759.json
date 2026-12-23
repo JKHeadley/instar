@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-link-check",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-23T06:42:46.561Z",
+  "artifactPath": "upgrades/side-effects/group-link-check.md",
+  "artifactSha256": "62e2a8cce69093f101b412c932c202b88978c57bad4a3f2322576fe6d1e6e85a",
+  "specPath": "docs/specs/cos-measured-done-items.md",
+  "coveredFiles": [
+    "src/core/ChiefOfStaffLoop.ts",
+    "tests/e2e/chief-of-staff-alive.test.ts",
+    "tests/integration/cos-measured-restore.test.ts",
+    "tests/unit/cos-measured-loop.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "The approved measured done items specification covers the existing owner link and current project check.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ec6e67d4d9244d7c90019e7e22fcc2c23c02d2381c387082d617db75e0a0f894",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-23T06:42:46.773Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The change schedules no work."
+  }
+}

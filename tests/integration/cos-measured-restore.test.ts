@@ -233,6 +233,10 @@ describe('who may do what, over HTTP', () => {
     await t.step();
     const base = `/chief-of-staff/projects/${encodeURIComponent(CK)}/items/b/restore`;
     await request(t.off).post(`${base}?t=${'0'.repeat(32)}`).set('X-Instar-Request', '1').expect(403);
+    for (const target of [base, base.replace('/b/', '/absent/'), restorePath('telegram:999', 'b', '').split('?')[0]]) {
+      const refused = await request(t.off).post(target).send({ t: '0'.repeat(32) }).expect(403);
+      expect(refused.body).toEqual({ error: 'bad-restore-token' });
+    }
     await request(t.off).post(base).set('X-Instar-Request', '1').expect(403);
     const bad = await request(t.off).get(`${base}?t=x`).set('Accept', 'text/html').expect(403);
     expect(bad.text).not.toContain(ITEM); // an invalid link shows nothing about the project

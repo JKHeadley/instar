@@ -824,7 +824,7 @@ export class ChiefOfStaffLoop {
   }
 
   /** Read-path memo (2 s): the app list and the console poll these; the union fold must not run per request. Carrier for the durable fix: CMT-1415 (store compaction). */
-  private memo: { at: number; union: UnionEntry[] } | null = null;
+  private memo: { at: number; union: UnionEntry[]; restoreProjects?: Map<string, BoundProject> } | null = null;
   private unionMemo(): UnionEntry[] {
     const now = this.d.now();
     if (this.memo && now - this.memo.at < 2_000) return this.memo.union;
@@ -1279,18 +1279,24 @@ export class ChiefOfStaffLoop {
   /** The restore route's check-only form (§2.3 check B): the token is this designation's stable one. */
   restoreCheck(conversationKey: string, itemId: string, token: string, assignmentId: string): boolean {
     const secret = this.safe(() => this.d.restoreSecret?.() ?? null, null);
-    if (!secret || !token) return false;
+    if (!secret || !/^[0-9a-f]{32}$/.test(token)) return false;
     const want = restoreToken(secret, conversationKey, assignmentId);
     return want.length === token.length && crypto.timingSafeEqual(Buffer.from(want), Buffer.from(token)) && !!itemId;
   }
 
   /** The check-only restore form: the token is the stable one for some designation of this item (§2.3). */
   restoreCheckFor(conversationKey: string, itemId: string, token: string): boolean {
-    let union: UnionEntry[] = [];
-    try { union = this.d.journal.loadUnion(); } catch { return false; } // @silent-fallback-ok — unreadable ⇒ the check fails (no restore written)
-    const p = boundProjects(union).find((x) => x.conversationKey === conversationKey);
-    if (!p) return false;
-    return (p.binding.measureEvents ?? []).some((ev) => ev.data.event === 'item-measured' && ev.data.itemId === itemId && this.restoreCheck(conversationKey, itemId, token, hlcId(ev.hlc)));
+    if (!/^[0-9a-f]{32}$/.test(token)) return false;
+    let union: UnionEntry[];
+    try { union = this.unionMemo(); } catch { return false; } // @silent-fallback-ok — unreadable ⇒ the check fails (no restore written)
+    // Index only journal entries. The index expires with this snapshot, including on local writes.
+    const projects = this.memo!.restoreProjects ??= new Map(boundProjects(union).map(p => [p.conversationKey, p]));
+    const p = projects.get(conversationKey);
+    return !!p && this.matchesRestore(p, itemId, token);
+  }
+
+  private matchesRestore(p: BoundProject, itemId: string, token: string): boolean {
+    return (p.binding.measureEvents ?? []).some((ev) => ev.data.event === 'item-measured' && ev.data.itemId === itemId && this.restoreCheck(p.conversationKey, itemId, token, hlcId(ev.hlc)));
   }
 
   private receiptOk = new Set<string>();
@@ -1562,12 +1568,12 @@ export class ChiefOfStaffLoop {
   async restoreItem(input: { conversationKey: string; itemId: string; token?: string }): Promise<{ ok: true; checked: boolean } | { ok: false; status: number; error: string }> {
     // Any machine may record the owner's restore: it only returns an item to the owner, wins in every arrival order and
     // replicates to the holder, so a link opened on a machine that no longer serves is never lost.
-    const t = this.measureTarget(input.conversationKey, input.itemId, true);
+    const { conversationKey, itemId, token } = input;
+    const refused = { ok: false, status: 403, error: 'bad-restore-token' } as const;
+    if (token !== undefined && !this.restoreCheckFor(conversationKey, itemId, token)) return refused;
+    const t = this.measureTarget(conversationKey, itemId, true);
     if (!t.ok) return t;
-    if (input.token !== undefined) {
-      const ids = (t.p.binding.measureEvents ?? []).filter((ev) => ev.data.event === 'item-measured' && ev.data.itemId === t.item.id).map((ev) => hlcId(ev.hlc));
-      if (!ids.some((id) => this.restoreCheck(t.p.conversationKey, t.item.id, input.token!, id))) return { ok: false, status: 403, error: 'bad-restore-token' };
-    }
+    if (token !== undefined && !this.matchesRestore(t.p, itemId, token)) return refused;
     // A second tap with no designation since the last restore changes nothing, so it writes nothing.
     if (!this.restored(t.p, t.item.id, t.checkRef)) {
       const id = await this.writeMeasure(t.p.conversationKey, 'item-owner-decision', t.p.binding.bindingHlc!, { by: 'owner-tap', at: new Date(this.d.now()).toISOString(), itemId: t.item.id, checkRef: t.checkRef });
@@ -1613,7 +1619,7 @@ export class ChiefOfStaffLoop {
   restoreView(conversationKey: string, itemId: string, token: string): { itemText: string; projectTitle: string; state: 'current' | 'restored' | 'superseded' } | null {
     if (!this.restoreCheckFor(conversationKey, itemId, token)) return null;
     const t = this.measureTarget(conversationKey, itemId, true);
-    if (!t.ok) return null;
+    if (!t.ok || !this.matchesRestore(t.p, itemId, token)) return null;
     const newest = (t.p.binding.measureEvents ?? []).filter((ev) => ev.data.event === 'item-measured' && ev.data.itemId === itemId).sort((a, b) => compareHlc(a.hlc, b.hlc)).at(-1);
     const state = this.restored(t.p, itemId, t.checkRef) ? 'restored' as const : newest && this.restoreCheck(conversationKey, itemId, token, hlcId(newest.hlc)) ? 'current' as const : 'superseded' as const;
     return { itemText: t.item.text, projectTitle: this.label(t.p), state };

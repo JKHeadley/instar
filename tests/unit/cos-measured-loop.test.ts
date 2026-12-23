@@ -209,6 +209,41 @@ describe('restore (tests 6, 14, 23)', () => {
       expect(itemB(l).state).toBe('owner-decision');
     }
   });
+  it('shares a short read across link checks and refreshes after two seconds', async () => {
+    const w = w0(); bind(w);
+    let reads = 0;
+    const l = loop(w, { journal: {
+      emit: w.j.emit('m_a'), loadUnion: () => { reads++; return w.j.entries.slice(); },
+      readDashboard: async () => ({ complete: w.j.entries.slice(), recent: w.j.entries.slice() }), awaitDurable: async () => {},
+    } });
+    const { assignmentId } = await designated(w, l);
+    const token = l.restoreAction(CK, 'b', assignmentId)!.split('t=')[1];
+    reads = 0;
+    w.now += 2_000;
+    for (const ck of [CK, 'telegram:999']) {
+      expect(l.restoreCheckFor(ck, 'b', '0'.repeat(32))).toBe(false);
+      expect(await l.restoreItem({ conversationKey: ck, itemId: 'b', token: '0'.repeat(32) }))
+        .toEqual({ ok: false, status: 403, error: 'bad-restore-token' });
+    }
+    expect(l.restoreCheckFor(CK, 'b', 'é'.repeat(32))).toBe(false);
+    expect(l.restoreCheckFor(CK, 'b', token)).toBe(true);
+    expect(reads).toBe(1);
+    w.now += 2_000;
+    expect(l.restoreCheckFor(CK, 'b', token)).toBe(true);
+    expect(reads).toBe(2);
+    const snapshot = w.j.entries;
+    const remaining = snapshot.filter(e => e.data.event !== 'item-measured');
+    expect(remaining.length).toBe(snapshot.length - 1);
+    w.j.entries = remaining.slice();
+    expect(project(w).conversationKey).toBe(CK);
+    expect(l.restoreView(CK, 'b', token)).toBeNull();
+    w.j.entries = snapshot;
+    expect(l.restoreCheckFor(CK, 'b', token)).toBe(true);
+    w.j.entries = remaining.slice();
+    expect(await l.restoreItem({ conversationKey: CK, itemId: 'b', token }))
+      .toEqual({ ok: false, status: 403, error: 'bad-restore-token' });
+    expect(w.j.entries).toEqual(remaining);
+  });
   it('a wrong token is refused and writes nothing; a delivered M1 still restores after a later retry fails', async () => {
     const w = w0(); bind(w); const l = loop(w);
     const { assignmentId } = await designated(w, l);
