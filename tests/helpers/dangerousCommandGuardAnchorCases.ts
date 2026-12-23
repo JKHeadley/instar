@@ -1,10 +1,8 @@
 /**
  * Shared cases and fixture for the dangerous-command guard anchor tests.
  *
- * The suite runs every case against each of the three guard writers: the copy a new agent gets
- * (init), the copy every update installs (updated) and the setup template. It is split into one
- * test file per writer so the three can run in separate workers, each with its own temp root. The
- * checks that look across all writers at once, or at shared source, run once, in the template file.
+ * Init and the setup template run every case. The update writer is compared with init and
+ * runs its own pass, refusal and logging checks. The template also runs the shared checks.
  *
  * Command text is built from parts so this file never holds a destructive command as plain text.
  */
@@ -403,6 +401,26 @@ export const NOW_ALLOWED: string[] = [
   `git grep -n "${CLEAN}" -- docs`,
   `curl -s -X POST http://localhost:9/notes -H 'Content-Type: application/json' -d '{"text":"${CLEAN} was refused"}'`,
 ];
+
+export function registerUpdateParity(ctx: GuardFixture): void {
+  it('matches init outside four comment blocks and the final blank line', () => {
+    const lines = (file: string) => fs.readFileSync(file, 'utf8')
+      .replace(/^# ALWAYS blocked .*\n(?:#.*\n)*/m, '# catastrophic\n')
+      .replace(/^# Safe-case carve-out:.*\n(?:#.*\n)*/m, '# lease\n')
+      .replace(/^  # Scan ONLY the git-push .*\n(?:  #.*\n)*/m, '  # push\n')
+      .replace(/^# 'gh pr merge' watch-exit-merge gate.*\n(?:#.*\n)*/m, '# merge\n');
+    const init = lines(ctx.scripts.init).split('\n');
+    const update = lines(ctx.scripts.updated).replace(/\n\n$/, '\n').split('\n');
+    const first = (init.length >= update.length ? init : update).findIndex((_, i) => init[i] !== update[i]);
+    expect(first, 'Guard line ' + (first + 1) + ' after comment normalization: ' + JSON.stringify({ init: init[first], updated: update[first] })).toBe(-1);
+  });
+  it('runs the updated guard and logs only refusals', () => {
+    expect(ctx.run('updated', 'echo ok').status).toBe(0);
+    for (const command of [ROOT_DELETE, HARD_RESET]) expect(ctx.run('updated', command).status).toBe(2);
+    const log = fs.readFileSync(path.join(ctx.dir, '.instar/logs/dangerous-command-refusals.jsonl'), 'utf8');
+    expect(log.trim().split('\n').map(line => JSON.parse(line).command)).toEqual([ROOT_DELETE, HARD_RESET]);
+  });
+}
 
 /** Every per-writer case, for one writer. Titles match the single file's, writer by writer. */
 export function registerWriterSuite(ctx: GuardFixture, writer: Writer): void {
