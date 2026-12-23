@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-terminal",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-23T09:41:29.203Z",
+  "artifactPath": "upgrades/side-effects/group-terminal.md",
+  "artifactSha256": "795498210cb10623b73e13a618c755757148acd3517351a1814a4144de3d7716",
+  "coveredFiles": [
+    "src/core/terminalControlBytes.ts",
+    "tests/unit/message-delivery-codex-submit.test.ts",
+    "tests/unit/terminal-control-bytes.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "This small reversible correction changes one shared function. All 97 focused tests passed. Permissions, session selection and routing stay unchanged.",
+  "eli16Path": "upgrades/side-effects/terminal.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-terminal.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "04fedd951e21bd4091e084ae0a35fd2c2deb72561d3212b688994caacc9c5122",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-23T09:41:29.418Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Text preparation schedules no work."
+  }
+}

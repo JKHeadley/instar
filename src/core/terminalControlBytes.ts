@@ -13,8 +13,12 @@
 // eslint-disable-next-line no-control-regex
 const STRIPPED = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g;
 
+// Match whole Unicode flag sequences first so their tags stay intact.
+// Use the runtime's Unicode data instead of maintaining a list of regions.
+const FLAG_OR_TAGS = new RegExp(String.raw`(\p{RGI_Emoji_Tag_Sequence})|[\u{E0000}-\u{E007F}]+`, 'gv');
+
 export function neutralizeTerminalControls(text: string): string {
-  return text.replace(/\r\n?/g, '\n').replace(STRIPPED, '');
+  return text.replace(/\r\n?/g, '\n').replace(STRIPPED, '').replace(FLAG_OR_TAGS, '$1');
 }
 
 /**
