@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-integration-setup-limit",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-23T21:39:53.272Z",
+  "artifactPath": "upgrades/side-effects/group-integration-setup-limit.md",
+  "artifactSha256": "776d8f7ecef95a6afd851b471a7dda0d463a7a6e6d57a66837605afa9b1eaca9",
+  "coveredFiles": [
+    "tests/unit/test-lanes-config.test.ts",
+    "vitest.integration.config.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One time limit in a test config, already used in another lane; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/integration-setup-limit.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-integration-setup-limit.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e8b7fab0a2263e0c0328466e969c43bc4e37bca1aa7d0f260b5b2dddf179c1f6",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-23T21:39:53.440Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
