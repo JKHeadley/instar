@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-missed-run-check",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-23T16:11:14.142Z",
+  "artifactPath": "upgrades/side-effects/group-missed-run-check.md",
+  "artifactSha256": "a91daf13fc0042b64b3c759e0b778e3bd129a830e964c2587acd5c0010756500",
+  "coveredFiles": [
+    "src/scheduler/JobScheduler.ts",
+    "tests/unit/job-scheduler-edge.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Reversible correction in one function. It can only prevent startup runs that no scheduled time called for, and it adds no run, route, setting or stored data.",
+  "eli16Path": "upgrades/side-effects/missed-run-check.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-missed-run-check.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "369478e0682ff4116bb0385d03f3d6bc29d2a27f9943d57b7adaa83f1d39bee5",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-23T16:11:14.319Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The change removes runs the scheduler started by itself and adds no action, loop or retry."
+  }
+}

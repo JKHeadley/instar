@@ -4707,9 +4707,14 @@ export class JobScheduler {
       const lastRun = new Date(jobState.lastRun).getTime();
       const timeSinceLastRun = now - lastRun;
 
-      // If overdue by more than 1.5x the interval, mark as missed
+      // If overdue by more than 1.5x the interval, mark as missed. The interval is
+      // only the gap between the next two runs, so an uneven schedule (09:30 and
+      // 17:30) also needs a scheduled time that really passed since the last run.
       if (timeSinceLastRun > intervalMs * 1.5) {
-        missedJobs.push({ job, overdueRatio: timeSinceLastRun / intervalMs });
+        const firstDue = task.nextRun(new Date(lastRun));
+        if (firstDue && firstDue.getTime() <= now) {
+          missedJobs.push({ job, overdueRatio: timeSinceLastRun / intervalMs });
+        }
       }
     }
 
