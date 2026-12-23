@@ -1,0 +1,204 @@
+{
+  "ts": "2026-12-23T00:32:02.976Z",
+  "slug": "group-approval-card-change-b",
+  "headCommit": "003fec9170de27310d30f2486fdbac80862c6ec5",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter",
+    "new capability: new config key added"
+  ],
+  "belowFloor": false,
+  "files": 11,
+  "loc": 385,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/config/ConfigDefaults.ts",
+      "src/core/trustJourney/AccountPathService.ts",
+      "src/core/trustJourney/TrustJourneyRuntime.ts",
+      "src/core/trustJourney/TrustJourneyStore.ts",
+      "src/core/trustJourney/accountPath.ts",
+      "src/data/awareness/telegram-approve-tap.md",
+      "src/data/effect-kinds.ts",
+      "src/lifeline/TelegramLifeline.ts",
+      "src/messaging/TelegramAdapter.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 339,
+    "deletedLines": 46
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "7cb719f3c831c0cfaf89a35f8e8e34be98ea7ed4b871a39a7fefc8eae08b9bbd",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The change adds no loop, timer or retry; a tap is judged once."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A new way to approve an action, with its own specification, independent review and convergence report.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-23T00-31-36-708Z-group-approval-card-change-b-be089aaf.json",
+      "hash": "cf15d741449f6fd7cdea79ce83796be0dbd6ac54",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-approval-card-change-b.md",
+      "hash": "01cf61dfe0ac2a9f5e50d4d7267df7f0ca1a62ed",
+      "stagedHash": "01cf61dfe0ac2a9f5e50d4d7267df7f0ca1a62ed"
+    },
+    "spec": {
+      "path": "docs/specs/approval-card-change-b.md",
+      "hash": "4e759049fd9f0ce6d53e5c78349eb7c013194680",
+      "stagedHash": "4e759049fd9f0ce6d53e5c78349eb7c013194680",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/approval-card-change-b-convergence.md",
+        "stagedHash": "7c6ccc166b974d4fe3583326cbb3441f4f99361f"
+      }
+    },
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 291
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 302
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 144
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 200
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 128
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 412
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 350
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 334
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 390
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 159
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 93
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 843
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "0bfde6aa0c85279cbd527239763d43f7838ae606",
+        "stagedBlob": "e837188f8f8ea7b6abc89600c1838b55c2817e1c"
+      },
+      {
+        "path": "src/config/ConfigDefaults.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "a9037e6a85a206c54e0539f1a187ef3368a1f959",
+        "stagedBlob": "7a5e19ba6754459b117bc41f41f60b664e53f7d9"
+      },
+      {
+        "path": "src/core/trustJourney/AccountPathService.ts",
+        "added": 144,
+        "deleted": 27,
+        "baseBlob": "1309f3a019cf43e226527ace97782bbc35c3d893",
+        "stagedBlob": "d17d0ab27f4c26d6931507b84f936dfe3dd20b38"
+      },
+      {
+        "path": "src/core/trustJourney/TrustJourneyRuntime.ts",
+        "added": 23,
+        "deleted": 3,
+        "baseBlob": "ea88c07a2c868113f0cfae47c9b762d212ee4823",
+        "stagedBlob": "4b874c368aca684de21a99e8b633b28538fdc43c"
+      },
+      {
+        "path": "src/core/trustJourney/TrustJourneyStore.ts",
+        "added": 8,
+        "deleted": 3,
+        "baseBlob": "91eb766a9af31dc2a4488f80bc38e78d2ba68b84",
+        "stagedBlob": "700f3abf9add770627867335229dcae65b243942"
+      },
+      {
+        "path": "src/core/trustJourney/accountPath.ts",
+        "added": 54,
+        "deleted": 7,
+        "baseBlob": "92d92cb686fd449ec026071abd63614031c493fa",
+        "stagedBlob": "1ba18f242f81dd2e11d38082adbcdf505415b27f"
+      },
+      {
+        "path": "src/data/awareness/telegram-approve-tap.md",
+        "added": 11,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "4d8fd5e3ca3cf09d527bf4e3bffc0439b31a3767"
+      },
+      {
+        "path": "src/data/effect-kinds.ts",
+        "added": 32,
+        "deleted": 0,
+        "baseBlob": "efcfcf129d394f0228a9c718dded075ed09ccebe",
+        "stagedBlob": "826f504aef64a52955e04aa9685c505205f20e1c"
+      },
+      {
+        "path": "src/lifeline/TelegramLifeline.ts",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "de38dc2903ee8c1b13d9759e15b0d3dffacc9ec0",
+        "stagedBlob": "f792b66e2d3e23df2aa2d8a63a1c059c7ddfba53"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 39,
+        "deleted": 3,
+        "baseBlob": "6b53d5dec146da6ab07900642848ae60958c9f59",
+        "stagedBlob": "73c947f76124967a2676f7368e8a113730adc1a4"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 16,
+        "deleted": 1,
+        "baseBlob": "86b479240a00402168897f2a7d3433458af60e56",
+        "stagedBlob": "1eb5797d19a580804119d9576ed85a1d5a3016c4"
+      }
+    ]
+  }
+}

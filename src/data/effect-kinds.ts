@@ -235,6 +235,38 @@ export function deriveEffect(toolName: string, toolInput: unknown): DerivedEffec
   };
 }
 
+/**
+ * The only actions one Telegram tap may approve, with the effect each is expected to have. An explicit list: a new
+ * entry in the effect table is never eligible by itself. The owner's everyday list names merges, so a merge's floor item
+ * is expected here; it still asks every time.
+ */
+const TAP_ACTIONS: Readonly<Record<string, { kind: string; floor: readonly FloorItem[]; existing: boolean }>> = Object.freeze({
+  github_create_pull_request: { kind: 'codex_apps.write', floor: [], existing: false },
+  github_update_pull_request: { kind: 'codex_apps.modify', floor: [], existing: true },
+  github_merge_pull_request: { kind: 'codex_apps.modify', floor: ['irreversible-outside-role'], existing: true },
+});
+
+/**
+ * May one Telegram tap approve this recorded request? The owner agreed that a tap is enough for everyday decisions
+ * (work, plans, merges), never for sensitive ones: lasting access, private data, spending, deletion, secrets. Decided
+ * only from the request the server recorded: one listed action, on Instar's own repository, on a named pull request
+ * when it changes one, with exactly the effect the list expects. Everything else keeps the typed reply; so does a pull
+ * request description card, which shows its full difference in the owner's private chat.
+ */
+export function tapMayApprove(change: { kind: string; toolName?: string; effectKind?: string; input?: string } | undefined): boolean {
+  if (change?.kind !== 'one-action' || typeof change.toolName !== 'string' || typeof change.input !== 'string') return false;
+  let input: Record<string, unknown> | null;
+  try { input = JSON.parse(change.input) as Record<string, unknown> | null; } catch { return false; } // @silent-fallback-ok: an unreadable input keeps the typed reply
+  const effect = deriveEffect(change.toolName, input);
+  if (!input || !effect || effect.service !== 'codex_apps' || !effect.matched || !Object.hasOwn(TAP_ACTIONS, effect.action)) return false;
+  const expected = TAP_ACTIONS[effect.action];
+  if (effect.kind !== expected.kind || change.effectKind !== expected.kind || effect.floor.some((f) => !expected.floor.includes(f))) return false;
+  if (!Array.isArray(effect.audience) || effect.audience.length !== 1 || effect.audience[0] !== INSTAR_GITHUB_REPOSITORY) return false;
+  // The card names the pull request from one of these fields; they must name exactly one.
+  const numbers = [input.pr_number, input.pull_number, input.number].filter((n) => n !== undefined);
+  return !expected.existing || (numbers.length > 0 && numbers.every((n) => typeof n === 'number' && Number.isSafeInteger(n) && n > 0 && n === numbers[0]));
+}
+
 /** Exact tool names the table marks as reads, per service (written into the hook's fallback file). */
 export function readToolNames(service: string): string[] {
   return EFFECT_ENTRIES.filter((e) => e.service === service && e.operation === 'read').flatMap((e) => e.actions.map((a) => `mcp__${service}__${a}`));

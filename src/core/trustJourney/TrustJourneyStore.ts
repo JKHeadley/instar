@@ -575,13 +575,15 @@ export interface ApplyOutcomeRecord {
 const KNOWN = new Set([
   'recordType', 'recordKey', 'hlc', 'op', 'origin', 'observed', 'at', 'minReader',
   // request
-  'requestId', 'code', 'proposalHash', 'principal', 'adapter', 'approverPlatformId', 'cardMessageId', 'cardChatId',
+  'requestId', 'code', 'proposalHash', 'principal', 'adapter', 'approverPlatformId', 'cardMessageId', 'cardChatId', 'cardTopicId',
   'expiresAt', 'status', 'change', 'summary',
   // request-origin
   'raisedBy',
   // receipt
   'receiptId', 'senderId', 'chatId', 'chatType', 'messageId', 'replyToMessageId', 'text', 'senderIsBot', 'forwarded',
   'uniqueKey', 'receivedAt', 'receivedBy',
+  // an Approve tap's topic (its `kind` is shared below)
+  'topicId',
   // a receipt no person typed (the canary's scripted fixture approval, decision 16)
   'scriptedBy',
   // acceptance
@@ -828,7 +830,9 @@ export class TrustJourneyStore {
         // it can never replace what the request would change.
         if (prev) {
           if (r.proposalHash !== prev.proposalHash) break;
-          this.requests.set(r.requestId as string, { ...prev, cardMessageId: (r.cardMessageId as string) ?? prev.cardMessageId, cardChatId: (r.cardChatId as string) ?? prev.cardChatId });
+          // A private typed card replaces a topic card (the owner asked for it), never the reverse, in any load order.
+          if (prev.cardMessageId && !prev.cardTopicId && r.cardTopicId) break;
+          this.requests.set(r.requestId as string, { ...prev, cardMessageId: (r.cardMessageId as string) ?? prev.cardMessageId, cardChatId: (r.cardChatId as string) ?? prev.cardChatId, cardTopicId: r.cardTopicId as string | undefined });
           break;
         }
         this.requests.set(r.requestId as string, { ...(r as unknown as RequestRecord), change: r.change as TrustChange, summary: (r.summary as string[]) ?? [] });
@@ -1106,7 +1110,8 @@ export class TrustJourneyStore {
   openRequests() { return this.allRequests().filter((r) => r.status === 'open'); }
   allRequests() { return [...this.requests.values()].map((r) => this.withStatus(this.withCarrier(r))); }
   requestByCode(code: string) { return this.openRequests().find((r) => r.code === code) ?? null; }
-  requestByCard(adapter: AdapterKind, cardMessageId: string) { const r = [...this.requests.values()].find((x) => x.adapter === adapter && x.cardMessageId === cardMessageId); return r ? this.withStatus(r) : null; }
+  /** Message ids repeat across chats (a private card and a topic card), so a caller that knows the chat passes it. */
+  requestByCard(adapter: AdapterKind, cardMessageId: string, chatId?: string) { const r = [...this.requests.values()].find((x) => x.adapter === adapter && x.cardMessageId === cardMessageId && (chatId === undefined || x.cardChatId === chatId)); return r ? this.withStatus(r) : null; }
   codeTaken(code: string) { return [...this.requests.values()].some((r) => r.code === code); }
   receipt(uniqueKey: string) { return this.receiptsByKey.get(uniqueKey) ?? null; }
   receiptConsumed(uniqueKey: string) {

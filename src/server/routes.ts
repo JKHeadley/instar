@@ -35980,7 +35980,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   // Processes them through TelegramAdapter.processCallbackQuery().
 
   router.post('/internal/telegram-callback', async (req, res) => {
-    const { callbackQueryId, data, fromUserId, messageId, chatId } = req.body;
+    const { callbackQueryId, data, fromUserId, messageId, chatId, chatType, topicId, fromIsBot } = req.body;
 
     if (!callbackQueryId || !data) {
       res.status(400).json({ error: 'callbackQueryId and data required' });
@@ -36056,6 +36056,21 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         await ctx.telegram.handleMobileApprove({ callbackQueryId, data, fromUserId, chatId, messageId: typeof messageId === 'number' ? messageId : undefined, verified: callbackDecision.verified });
         claimStore.markDone(callbackQueryId);
         res.json({ ok: true, mobileApprove: true });
+      } catch (err) { // @silent-fallback-ok — not silent: the tap is answered 500 and its claim marked failed
+        claimStore.markFailed(callbackQueryId);
+        res.status(500).json({ ok: false, error: operatorError(err, res.app?.locals?.stateDir) });
+      }
+      return;
+    }
+
+    // Trust-journey Approve tap (decision 5): the same standard as a typed receipt. It counts only when the lifeline
+    // itself proved it, never the server's own re-forward; the account path checks owner, card, chat and topic.
+    if (typeof data === 'string' && data.startsWith('tj:')) {
+      try {
+        await ctx.telegram.handleTrustTap({ callbackQueryId, data, fromUserId, fromIsBot, chatId, chatType, topicId, messageId,
+          verified: callbackDecision.verified === true && req.headers[LIFELINE_INGRESS_CALLER_HEADER] !== LIFELINE_INGRESS_CALLER_SERVER_SELF });
+        claimStore.markDone(callbackQueryId);
+        res.json({ ok: true, trustTap: true });
       } catch (err) { // @silent-fallback-ok — not silent: the tap is answered 500 and its claim marked failed
         claimStore.markFailed(callbackQueryId);
         res.status(500).json({ ok: false, error: operatorError(err, res.app?.locals?.stateDir) });

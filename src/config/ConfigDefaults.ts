@@ -15,6 +15,7 @@
  */
 
 import { DEFAULT_TIER_ESCALATION_CONFIG } from '../core/ModelTierEscalation.js';
+import { TELEGRAM_APPROVE_TAP_DEFAULT } from '../core/trustJourney/accountPath.js';
 
 /** The first script wave is a runtime default too, including before migration writes config. */
 export const SCRIPT_RUNNER_FIRST_WAVE_DISABLED_SLUGS = [
@@ -2460,6 +2461,9 @@ const SHARED_DEFAULTS: Record<string, unknown> = {
   contextBudget: {
     compactionRecovery: { enabled: true },
   },
+  // Trust journey decision 5, the Approve tap: a Telegram card for an everyday action carries one Approve button in the agent's own
+  // conversation; false is the off switch, typed replies only. The default lives beside the tap's own rules.
+  trustJourney: { telegramApproveTap: TELEGRAM_APPROVE_TAP_DEFAULT },
 };
 
 /**

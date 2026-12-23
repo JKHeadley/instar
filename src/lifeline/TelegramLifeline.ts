@@ -179,9 +179,9 @@ interface TelegramUpdate {
   };
   callback_query?: {
     id: string;
-    from: { id: number; first_name: string; username?: string };
+    from: { id: number; first_name: string; username?: string; is_bot?: boolean };
     data?: string;
-    message?: { message_id: number; chat: { id: number } };
+    message?: { message_id: number; chat: { id: number; type?: string }; message_thread_id?: number };
   };
 }
 
@@ -1873,6 +1873,9 @@ export class TelegramLifeline {
           fromUsername: query.from.username,
           messageId: query.message?.message_id,
           chatId: query.message?.chat?.id,
+          fromIsBot: query.from.is_bot,
+          chatType: query.message?.chat?.type,
+          topicId: query.message?.message_thread_id,
         });
         const sendCallback = (): Promise<Response> => {
           const cbHeaders: Record<string, string> = { 'Content-Type': 'application/json' };

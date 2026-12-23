@@ -354,10 +354,10 @@ interface TelegramUpdate {
   };
   callback_query?: {
     id: string;
-    from: { id: number; first_name: string; username?: string };
+    from: { id: number; first_name: string; username?: string; is_bot?: boolean };
     message?: {
       message_id: number;
-      chat: { id: number };
+      chat: { id: number; type?: string };
       message_thread_id?: number;
     };
     data?: string;
@@ -929,6 +929,8 @@ export class TelegramAdapter implements MessagingAdapter {
    */
   /** Trust-journey account path: a private-chat receipt; resolves 'not-for-us' when it is not an approval message. */
   public onTrustAccountPathReceipt: ((r: import('../core/trustJourney/accountPath.js').Receipt) => Promise<string>) | null = null;
+  /** Trust-journey Approve tap (`tj:a:<code>`): answers the words shown to the person who tapped. */
+  public onTrustAccountPathTap: ((t: import('../core/trustJourney/accountPath.js').Receipt, verified: boolean) => Promise<string>) | null = null;
   public onScopeAccretionInbound: ((evt: {
     topicId: number;
     text: string;
@@ -1179,7 +1181,7 @@ export class TelegramAdapter implements MessagingAdapter {
   }
 
   /** One offer list with its buttons, in the owner's conversation. The message id is the delivery proof the offer ledger records. */
-  async sendOfferList(topicId: number, text: string, buttons: Array<{ text: string; data: string }>): Promise<number | null> {
+  async sendOfferList(topicId: number, text: string, buttons: Array<{ text: string; data: string }>, replyTo?: number): Promise<number | null> {
     try {
       // Telegram allows up to 8 buttons a row; one per row keeps the names readable on a phone.
       // An unstamped offer is an owner-tap flow (Chief of Staff note and pause ask, machine enrolment): a
@@ -1191,6 +1193,7 @@ export class TelegramAdapter implements MessagingAdapter {
         message_thread_id: isGeneralTopic(topicId) ? undefined : topicId,
         text,
         reply_markup: { inline_keyboard: buttons.map((b) => [{ text: b.text, callback_data: b.data }]) },
+        ...(replyTo !== undefined ? { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } } : {}),
       });
       const result = await (notificationContext.getStore() ? send() : withNotificationEnvelope(OWNER_DECISION_ENVELOPE, send)) as { message_id: number };
       return typeof result?.message_id === 'number' ? result.message_id : null;
@@ -1374,6 +1377,32 @@ export class TelegramAdapter implements MessagingAdapter {
       return 'approved';
     }
     return r.outcome === 'ended' ? 'unknown' : 'held';
+  }
+
+  /**
+   * A message in one topic of the agent's own group for the trust account path: a card with one Approve button, or a
+   * reply to that card (posted unthreaded when the thread is gone). Null when Telegram did not take it.
+   */
+  async sendTopicCard(topicId: number | null, text: string, opts: { button?: { text: string; data: string }; replyTo?: number }): Promise<{ chatId: string; messageId: number; topicId: number } | null> {
+    const topic = topicId ?? GENERAL_TOPIC_ID;
+    const messageId = await withNotificationEnvelope(OWNER_DECISION_ENVELOPE, () => this.sendOfferList(topic, text, opts.button ? [opts.button] : [], opts.replyTo));
+    return messageId === null ? null : { chatId: String(toWireParams({ chat_id: this.config.chatId, message_thread_id: topic }, this.topicSpace()).chat_id), messageId, topicId: topic };
+  }
+
+  /**
+   * An Approve tap on a trust card, from this adapter's own poll or from a forward the route judged. It only carries
+   * the platform's facts: the account path decides (owner, card, chat, topic, code, expiry, acceptance).
+   */
+  async handleTrustTap(t: { callbackQueryId: string | number; data: string; fromUserId: unknown; fromIsBot: unknown; chatId: unknown; chatType: unknown; topicId: unknown; messageId: unknown; verified: boolean }): Promise<void> {
+    const id = (v: unknown): string => (typeof v === 'number' || typeof v === 'string' ? String(v) : '');
+    const chatId = id(t.chatId);
+    const key = `tg-callback:${t.callbackQueryId}`;
+    const answer = this.onTrustAccountPathTap ? await this.onTrustAccountPathTap({
+      kind: 'tap', receiptId: key, uniqueKey: key, adapter: 'telegram', senderId: id(t.fromUserId), chatId,
+      chatType: id(t.chatType), topicId: String(inboundTopicId(chatId, typeof t.topicId === 'number' ? t.topicId : undefined, this.topicSpace())),
+      messageId: id(t.messageId), text: t.data, senderIsBot: t.fromIsBot === true, forwarded: false, receivedAt: new Date().toISOString(), receivedBy: 'self',
+    }, t.verified) : 'Approvals are not available here right now, so nothing was approved.';
+    await this.answerCallback(t.callbackQueryId, answer);
   }
 
   /** Replace a finished pairing message, so a dead code and stale buttons leave the chat. Best-effort. */
@@ -8053,6 +8082,13 @@ export class TelegramAdapter implements MessagingAdapter {
     if (query.data.startsWith('md:a:')) {
       await this.handleMobileApprove({ callbackQueryId: query.id, data: query.data, fromUserId: query.from.id,
         chatId: query.message?.chat?.id, messageId: query.message?.message_id, verified: true });
+      return;
+    }
+
+    // ── Trust-journey Approve tap (decision 5): read from getUpdates here, so authentic.
+    if (query.data.startsWith('tj:')) {
+      await this.handleTrustTap({ callbackQueryId: query.id, data: query.data, fromUserId: query.from.id, fromIsBot: query.from.is_bot, chatId: query.message?.chat?.id,
+        chatType: query.message?.chat?.type, topicId: query.message?.message_thread_id, messageId: query.message?.message_id, verified: true });
       return;
     }
 

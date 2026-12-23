@@ -37,9 +37,22 @@ export function parseApproveCommand(text: string): string | null {
   return m ? normalizeCode(m[1]) : null;
 }
 
+/** The default of `trustJourney.telegramApproveTap`: the one place the runtime read and the config migration take it from. */
+export const TELEGRAM_APPROVE_TAP_DEFAULT = true;
+
+/** The Approve button's data: `tj:a:<code>` (decision 5, the Approve tap). */
+export const APPROVE_TAP_PREFIX = 'tj:a:';
+export function parseApproveTap(data: string): string | null {
+  const m = /^tj:a:([0-9A-Za-z]{6})$/.exec(data ?? '');
+  return m ? normalizeCode(m[1]) : null;
+}
+
 // ── Server-written text ───────────────────────────────────────────────
 
 export const DISCLOSURE = 'approved from your account, which your agent can also use; this does not prove who approved';
+
+/** The forge limit of a tap, said in the acceptance message and on the first buttoned card. */
+export const TAP_NOTICE = 'A tap on Approve counts the same as a typed reply. My agent can use this Telegram account, so it could also make a tap, just as it could type a reply.';
 
 export type AdapterKind = 'telegram' | 'slack';
 /** Where a request was sent: a chat adapter's card, or (no chat) the paired devices that accepted (app-trust-approval §B). */
@@ -72,7 +85,8 @@ export interface ChangeSummary {
   lines: string[];
 }
 
-export function renderRequestCard(p: { summary: ChangeSummary; code: string; expiresAt: string; record?: string }): string {
+/** `button`: the card carries an Approve button in the agent's own conversation, where a typed reply never counts. */
+export function renderRequestCard(p: { summary: ChangeSummary; code: string; expiresAt: string; record?: string; button?: { notice: boolean } }): string {
   const expires = new Date(p.expiresAt);
   const day = expires.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
   return [
@@ -80,9 +94,11 @@ export function renderRequestCard(p: { summary: ChangeSummary; code: string; exp
     ...p.summary.lines.map((l) => `• ${l}`),
     ...(p.record ? ['', p.record] : []),
     '',
-    `To approve, reply to this message with: approve ${p.code}`,
-    `Any other reply approves nothing. This request expires ${day}.`,
+    ...(p.button
+      ? ['To approve, tap Approve below. Only the owner can approve.', `A typed reply here approves nothing. To type it instead, send approve ${p.code} in your private chat with me and reply to the card I send there.`, `This request expires ${day}.`]
+      : [`To approve, reply to this message with: approve ${p.code}`, `Any other reply approves nothing. This request expires ${day}.`]),
     `An approval here is ${DISCLOSURE}.`,
+    ...(p.button?.notice ? ['', TAP_NOTICE] : []),
   ].join('\n');
 }
 
@@ -113,6 +129,10 @@ export interface Receipt {
    * its scripted fixture approval with this origin, so it is never attributed to the owner or the demo owner.
    */
   scriptedBy?: 'pr-description-canary-fixture';
+  /** An Approve tap: `text` is the button data, `messageId` the tapped card, `uniqueKey` `tg-callback:<callback query id>`. */
+  kind?: 'tap';
+  /** A tap's topic in the forum group. */
+  topicId?: string;
 }
 
 export interface RequestRecord {
@@ -126,6 +146,8 @@ export interface RequestRecord {
   /** The message id of the card the server sent into the person's direct chat. */
   cardMessageId: string;
   cardChatId: string;
+  /** The topic of a card posted with an Approve button in the agent's own conversation; absent for a typed card. */
+  cardTopicId?: string;
   expiresAt: string;
   status: 'open' | 'consumed' | 'expired' | 'superseded' | 'withdrawn';
 }
@@ -166,9 +188,34 @@ export function receiptApproves(r: Receipt, req: RequestRecord, acceptance: Acce
   const code = parseApproveCommand(r.text);
   if (!code) return { ok: false, reason: 'not-the-approve-command' };
   if (code !== normalizeCode(req.code)) return { ok: false, reason: 'wrong-code' };
-  if (!acceptance || acceptance.withdrawnAt || acceptance.principal !== req.principal || acceptance.adapter !== req.adapter
-    || acceptance.accountId !== req.approverPlatformId) {
-    return { ok: false, reason: 'no-current-acceptance' };
+  return acceptanceCurrent(req, acceptance) ? { ok: true } : { ok: false, reason: 'no-current-acceptance' };
+}
+
+function acceptanceCurrent(req: RequestRecord, a: AcceptanceRecord | null): boolean {
+  return !!a && !a.withdrawnAt && a.principal === req.principal && a.adapter === req.adapter && a.accountId === req.approverPlatformId;
+}
+
+/**
+ * Whether one Approve tap approves one request: the typed reply's own terms, never more. The caller has already
+ * established that the tap came from Telegram itself (the server's own poll, or a forward the lifeline proved).
+ */
+export function tapApproves(t: Receipt, req: RequestRecord, acceptance: AcceptanceRecord | null, now: Date, usedKeys: (k: string) => boolean): ReceiptVerdict {
+  if (t.kind !== 'tap' || t.adapter !== 'telegram' || req.adapter !== 'telegram') return { ok: false, reason: 'wrong-adapter' };
+  if (t.senderIsBot || t.forwarded || t.senderId !== req.approverPlatformId) return { ok: false, reason: 'not-the-approver' };
+  if (req.status !== 'open') return { ok: false, reason: `request-${req.status}` };
+  if (new Date(req.expiresAt).getTime() <= now.getTime()) return { ok: false, reason: 'request-expired' };
+  if (!t.chatId || t.chatId !== req.cardChatId) return { ok: false, reason: 'different-chat' };
+  // Only a card sent with a button carries the topic marker (also when the configured chat is itself a private one).
+  if (!req.cardTopicId) return { ok: false, reason: 'card-without-button' };
+  if (t.chatType === 'private') {
+    if (t.chatId !== t.senderId) return { ok: false, reason: 'not-a-direct-chat' };
+  } else if (t.chatType !== 'supergroup' && t.chatType !== 'group') {
+    return { ok: false, reason: 'unknown-chat-type' };
+  } else if (t.topicId !== req.cardTopicId) {
+    return { ok: false, reason: 'different-topic' };
   }
-  return { ok: true };
+  if (!t.messageId || t.messageId !== req.cardMessageId) return { ok: false, reason: 'not-the-card' };
+  if (usedKeys(t.uniqueKey)) return { ok: false, reason: 'receipt-already-used' };
+  if (parseApproveTap(t.text) !== normalizeCode(req.code)) return { ok: false, reason: 'wrong-code' };
+  return acceptanceCurrent(req, acceptance) ? { ok: true } : { ok: false, reason: 'no-current-acceptance' };
 }
