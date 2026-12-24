@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "group-passkey-proof-test-names-teardown",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T12:19:15.697Z",
+  "artifactPath": "upgrades/side-effects/group-passkey-proof-test-names-teardown.md",
+  "artifactSha256": "aa2c363047fdcc4d7b4dd4e6a38f5021887707dd3ca02834ff91e48da76259f2",
+  "coveredFiles": [
+    "tests/integration/passkey-cold-proof-fixture.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two lines in one test file; no installed file changes; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/passkey-proof-test-names-teardown.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-passkey-proof-test-names-teardown.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c122d4e370ff2e504e6143388d6fe4220c25693cb74b365569ad9b5fa354fb68",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T12:19:15.797Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
