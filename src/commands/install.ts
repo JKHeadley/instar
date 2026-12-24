@@ -63,7 +63,7 @@ import {
 
 /** Room for the AI tool, Instar's own state and a first week of logs. The browser is extra, and lazy. */
 export const MIN_FREE_BYTES = 1.5 * 1024 ** 3;
-const NODE_MINIMUM: [number, number] = [20, 12];
+const NODE_MINIMUM: [number, number] = [22, 13];
 const SERVER_READY_TIMEOUT_MS = 60_000;
 /** The service's first start runs the agent's own copy cold, which takes longer than a warm start. */
 const HANDOVER_TIMEOUT_MS = 120_000;

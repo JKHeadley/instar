@@ -63,7 +63,7 @@ Each session is a real Claude Code or Codex process with its native tools, sub-a
 ## Requirements
 
 - **With the Mac app:** a Mac on macOS 14 or later, and a Claude or ChatGPT subscription.
-- **From the terminal:** Node.js 20+, and [Claude Code](https://docs.anthropic.com/en/docs/claude-code) or Codex signed in to your subscription.
+- **From the terminal:** Node.js 22.13+, and [Claude Code](https://docs.anthropic.com/en/docs/claude-code) or Codex signed in to your subscription.
 
 ## Next Steps
 

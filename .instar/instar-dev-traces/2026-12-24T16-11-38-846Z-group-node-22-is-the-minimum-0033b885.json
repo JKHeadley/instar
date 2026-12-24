@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "slug": "group-node-22-is-the-minimum",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T16:11:38.846Z",
+  "artifactPath": "upgrades/side-effects/group-node-22-is-the-minimum.md",
+  "artifactSha256": "499d02fd02e555990fa12279a06457b52f384bcc9e7236c7e40285e8d225a6a4",
+  "coveredFiles": [
+    ".github/workflows/ci.yml",
+    "package-lock.json",
+    "package.json",
+    "scripts/safe-merge.mjs",
+    "site/src/pages/index.astro",
+    "src/cli.ts",
+    "src/commands/install.ts",
+    "tests/unit/install-flow.test.ts",
+    "tests/unit/safe-merge-hardening.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Version numbers in the checks, the package and the installer; no stored format, route or setting changes; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/node-22-is-the-minimum.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-node-22-is-the-minimum.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "99d0187d6023395502f207ae67c7881e30488d1ff687db8093224c19341116ff",
+    "excludedPaths": [],
+    "withheldPathCount": 3,
+    "checkedAt": "2026-12-24T16:11:39.608Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

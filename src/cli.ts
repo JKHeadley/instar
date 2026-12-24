@@ -332,8 +332,8 @@ program
   // wants Codex, use `instar setup --framework codex-cli` explicitly.
   .action(async () => {
     const [major, minor] = process.versions.node.split('.').map(Number);
-    if (major < 20 || (major === 20 && minor < 12)) {
-      console.error(`\n  Instar setup requires Node.js 20.12 or later.`);
+    if (major < 22 || (major === 22 && minor < 13)) {
+      console.error(`\n  Instar setup requires Node.js 22.13 or later.`);
       console.error(`  You're running Node.js ${process.versions.node}.`);
       console.error(`\n  Upgrade: https://nodejs.org/en/download\n`);
       process.exit(1);
@@ -416,8 +416,8 @@ program
   )
   .action(async (opts) => {
     const [major, minor] = process.versions.node.split('.').map(Number);
-    if (major < 20 || (major === 20 && minor < 12)) {
-      console.error(`\n  Instar setup requires Node.js 20.12 or later.`);
+    if (major < 22 || (major === 22 && minor < 13)) {
+      console.error(`\n  Instar setup requires Node.js 22.13 or later.`);
       console.error(`  You're running Node.js ${process.versions.node}.`);
       console.error(`\n  Upgrade: https://nodejs.org/en/download\n`);
       process.exit(1);
@@ -445,8 +445,8 @@ program
   .option('--replace-app-key', 'With --app-ticket: replace the key this Mac\'s own Instar app enrolled earlier (the app lost it)')
   .action(async (opts) => {
     const [major, minor] = process.versions.node.split('.').map(Number);
-    if (major < 20 || (major === 20 && minor < 12)) {
-      console.error(`\n  Instar needs Node.js 20.12 or later, and you're running ${process.versions.node}.`);
+    if (major < 22 || (major === 22 && minor < 13)) {
+      console.error(`\n  Instar needs Node.js 22.13 or later, and you're running ${process.versions.node}.`);
       console.error(`  Upgrade: https://nodejs.org/en/download\n`);
       process.exit(1);
     }

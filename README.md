@@ -41,7 +41,7 @@ npx instar
 
 A guided setup discovers your environment, connects a way to talk to your agent (usually a Telegram bot it helps you create; without Telegram it works from its dashboard and the Instar app), sets up its identity and starts it.
 
-**Requirements (terminal):** Node.js 20+ · [Claude Code](https://docs.anthropic.com/en/docs/claude-code), Codex or Gemini CLI signed in to your subscription
+**Requirements (terminal):** Node.js 22.13+ · [Claude Code](https://docs.anthropic.com/en/docs/claude-code), Codex or Gemini CLI signed in to your subscription
 
 > **Full guide:** [Installation](https://instar.sh/installation/) · [Quick Start](https://instar.sh/quickstart/)
 

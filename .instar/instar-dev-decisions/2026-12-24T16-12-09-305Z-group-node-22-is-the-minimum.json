@@ -1,0 +1,136 @@
+{
+  "ts": "2026-12-24T16:12:09.305Z",
+  "slug": "group-node-22-is-the-minimum",
+  "headCommit": "730845736fa143a2d422b24ccf398b6b8357b5b9",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 18,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/safe-merge.mjs",
+      "site/src/pages/index.astro",
+      "src/cli.ts",
+      "src/commands/install.ts"
+    ],
+    "addedLines": 9,
+    "deletedLines": 9
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "99d0187d6023395502f207ae67c7881e30488d1ff687db8093224c19341116ff",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Version numbers in the checks, the package and the installer; no stored format, route or setting changes; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-24T16-11-38-846Z-group-node-22-is-the-minimum-0033b885.json",
+      "hash": "b215e3c179b57985e4ce2c98ec21560ec7345145",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-node-22-is-the-minimum.md",
+      "hash": "02b68c98c1bf7f0c8b3b31fbb292c68d7f2308bd",
+      "stagedHash": "02b68c98c1bf7f0c8b3b31fbb292c68d7f2308bd"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 224
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 119
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 68
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 62
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 46
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 291
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 50
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 126
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 37
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 60
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 543
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 616
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/safe-merge.mjs",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "582ad35904c3b13b5b8d5d37abd6100b07d4abda",
+        "stagedBlob": "6a31606287534b68a710762eeca9ffbcd593e89a"
+      },
+      {
+        "path": "site/src/pages/index.astro",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "cff52915b0946aeb9e26966864379a91a542be61",
+        "stagedBlob": "843cac4975620c35467832d0fd37fe7572febdbf"
+      },
+      {
+        "path": "src/cli.ts",
+        "added": 6,
+        "deleted": 6,
+        "baseBlob": "6b2052580cb8564b0dbc35b1034326314f6872fd",
+        "stagedBlob": "dcc5da8fa4ef93f6f82ccd0dce9fb09b7bc0550e"
+      },
+      {
+        "path": "src/commands/install.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "a87d9b73f8481397c59d1689ccc7428e4dd735b9",
+        "stagedBlob": "8b6a2b6e78062a5002cfe987ee857debf4a37ebe"
+      }
+    ]
+  }
+}
