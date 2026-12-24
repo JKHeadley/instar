@@ -19,7 +19,8 @@ import { PlaywrightSeatLease } from '../../src/core/PlaywrightSeatLease.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { createRoutes } from '../../src/server/routes.js';
 import { authMiddleware } from '../../src/server/middleware.js';
-import { TEST_CHROME_ARGS, useBrowserLane } from '../setup/browserLane.js';
+import { passkeyProver, recordPasskeyStarts } from '../helpers/passkeyStart.js';
+import { TEST_CHROME_ARGS, browserLaneLockPath, useBrowserLane } from '../setup/browserLane.js';
 
 useBrowserLane();
 
@@ -36,6 +37,8 @@ describe.skipIf(!HAS_CHROME)('cold proof against the WebAuthn fixture (real Chro
   const urls = (target: 'self' | 'other' = 'self') => ({ signInUrl: `${fixture.holderOrigin}/v3/signin/identifier?flow=proof&target=${target}`, signOutUrl: `${fixture.holderOrigin}/Logout` });
   // On a miss, name the cause: vitest's own message leaves these values out.
   const why = (r: Partial<PasskeyColdProofResult>) => JSON.stringify({ outcome: r.outcome, reason: r.reason, page: r.finalPageClass, stage: r.transportStage, detail: r.transportDetail, teardown: r.teardown });
+  // On the loaded M5 Chrome left the clearing of its cache unanswered for 30 s in 2 of 3 full runs (24 Dec 2026).
+  const prove = passkeyProver<PasskeyColdProofResult>((ms) => recordPasskeyStarts(browserLaneLockPath(), ms, 'clear-cache'));
   const record = (cred: WebAuthnCredential) => ({ credentialId: cred.credentialId, rpId: cred.rpId, privateKey: cred.privateKey, userHandle: cred.userHandle, signCount: cred.signCount });
 
   beforeAll(async () => {
@@ -67,7 +70,7 @@ describe.skipIf(!HAS_CHROME)('cold proof against the WebAuthn fixture (real Chro
   it('ready: identifier → passkey prompt → assertion with the stored id → the expected identity signed in; the SAME profile proves again after teardown', async () => {
     const profileDir = tmp('pk-proof-profile-');
     const log: string[] = [];
-    const r = await runPasskeyColdProof({ openBrowser: () => factory(profileDir), log: (l) => log.push(l) }, { canonicalEmail: EMAIL, record: record(minted), ...urls('self') });
+    const r = await prove(() => runPasskeyColdProof({ openBrowser: () => factory(profileDir), log: (l) => log.push(l) }, { canonicalEmail: EMAIL, record: record(minted), ...urls('self') }));
     // On a miss, name the cause: the outcome/reason pair and the proof's own log (a53ed93f, 12 Dec 2026, failed as 'unknown' with no reason kept).
     expect({ outcome: r.outcome, reason: r.reason }, log.join('\n')).toEqual({ outcome: 'ready', reason: 'signed-in' });
     expect(r, why(r)).toMatchObject({ outcome: 'ready', reason: 'signed-in', observedAssertion: true, singleCredential: true, signedInIdentity: 'match', riskPage: false, throttled: false, teardown: { credentialRemoved: true, signedOut: true } });
@@ -79,24 +82,24 @@ describe.skipIf(!HAS_CHROME)('cold proof against the WebAuthn fixture (real Chro
     expect(log.join('\n')).toContain('outcome=ready');
     // Device-stable: the profile directory survives and a second proof from it is cleared, confirmed signed out, and ready again.
     expect(fs.existsSync(profileDir)).toBe(true);
-    const again = await runPasskeyColdProof({ openBrowser: () => factory(profileDir) }, { canonicalEmail: EMAIL, record: record(minted), ...urls('self') });
+    const again = await prove(() => runPasskeyColdProof({ openBrowser: () => factory(profileDir) }, { canonicalEmail: EMAIL, record: record(minted), ...urls('self') }));
     expect(again.outcome, why(again)).toBe('ready');
-  }, 120_000);
+  }, 180_000);
 
   it('security: the same key signs in as a DIFFERENT account (fixture target=other) — never ready, custody flagged', async () => {
-    const r = await runPasskeyColdProof({ openBrowser: () => factory(tmp('pk-proof-sec-')) }, { canonicalEmail: EMAIL, record: record(minted), ...urls('other') });
+    const r = await prove(() => runPasskeyColdProof({ openBrowser: () => factory(tmp('pk-proof-sec-')) }, { canonicalEmail: EMAIL, record: record(minted), ...urls('other') }));
     expect(r, why(r)).toMatchObject({ outcome: 'security', reason: 'different-identity', signedInIdentity: 'other', observedAssertion: true, teardown: { credentialRemoved: true, signedOut: true } });
-  }, 90_000);
+  }, 180_000);
 
   it('credential-rejected: a key the relying party does not accept lands on the not-recognised page (no identity, no ready)', async () => {
     // A credential for another relying party: the fixture's WebAuthn get() finds nothing usable and rejects.
     const foreign = { ...record(minted), rpId: 'example.org' };
-    const r = await runPasskeyColdProof({ openBrowser: () => factory(tmp('pk-proof-rej-')) }, { canonicalEmail: EMAIL, record: foreign, ...urls('self') });
+    const r = await prove(() => runPasskeyColdProof({ openBrowser: () => factory(tmp('pk-proof-rej-')) }, { canonicalEmail: EMAIL, record: foreign, ...urls('self') }));
     expect(r, why(r)).toMatchObject({ outcome: 'credential-rejected', reason: 'google-credential-not-recognized', finalPageClass: 'google-credential-not-recognized', signedInIdentity: 'none', teardown: { credentialRemoved: true, signedOut: true } });
     // A pending Google-side removal turns the same page into removed-on-google (never counted against the cell).
-    const pending = await runPasskeyColdProof({ openBrowser: () => factory(tmp('pk-proof-rej2-')) }, { canonicalEmail: EMAIL, record: foreign, ...urls('self'), googleSideRemoval: 'pending' });
+    const pending = await prove(() => runPasskeyColdProof({ openBrowser: () => factory(tmp('pk-proof-rej2-')) }, { canonicalEmail: EMAIL, record: foreign, ...urls('self'), googleSideRemoval: 'pending' }));
     expect(pending.outcome, why(pending)).toBe('removed-on-google');
-  }, 120_000);
+  }, 180_000);
 
   it('the wired route: POST /passkeys/prove with the real browser factory proves a granted, stored cell in its proof-only profile under the passkey secrets dir', async () => {
     const dir = tmp('pk-proof-route-');

@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-a-lasting-name-one-log-line-and-a-fresh-passkey-attempt",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T17:55:50.764Z",
+  "artifactPath": "upgrades/side-effects/group-a-lasting-name-one-log-line-and-a-fresh-passkey-attempt.md",
+  "artifactSha256": "288096a8457c69a5cdd9691b421bde9313bd692b9d80c56f6f58d30e17ffdc6e",
+  "coveredFiles": [
+    "src/core/MeshUrlAdvertiser.ts",
+    "src/core/SessionManager.ts",
+    "tests/helpers/passkeyStart.ts",
+    "tests/integration/passkey-cold-proof-fixture.test.ts",
+    "tests/unit/mesh-url-advertiser.test.ts",
+    "tests/unit/passkey-start.test.ts",
+    "tests/unit/session-manager-is-session-alive-async-tristate.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A few lines in two places: one condition in the function that picks an address, and one memory of which line was written already; three test files. A revert undoes it.",
+  "eli16Path": "upgrades/side-effects/a-lasting-name-one-log-line-and-a-fresh-passkey-attempt.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-lasting-name-one-log-line-and-a-fresh-passkey-attempt.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "9ddd313dbac9e8e8f4f3565d2e7912bb963a005e038fac85ead3b6cf19f60fc4",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T17:55:51.140Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop or timer; one test file may repeat one proof once."
+  }
+}

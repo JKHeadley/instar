@@ -222,6 +222,23 @@ describe('SessionManager.isSessionAliveAsync — tri-state (§A)', () => {
     expect(await probe(manager).isSessionAliveAsync('cmd-shell')).toBe(true);
   });
 
+  it('names an unknown pane command once per session and command, and still answers alive every time', async () => {
+    let pane = 'codex||codex resume';
+    opHandlers = { 'has-session': () => ({ ok: '' }), 'display-message': () => ({ ok: pane }) };
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const lines = () => log.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('unknown pane command'));
+      for (let i = 0; i < 20; i += 1) expect(await probe(manager).isSessionAliveAsync('codex-a')).toBe(true);
+      expect(lines()).toHaveLength(1);
+      expect(await probe(manager).isSessionAliveAsync('codex-b')).toBe(true); // another session
+      pane = 'vim||codex resume'; // another command in the first one
+      expect(await probe(manager).isSessionAliveAsync('codex-a')).toBe(true);
+      expect(lines()).toHaveLength(3);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   // ── monitorTick integration: the decision actually drives mark-completed ──
   function runningSession(id: string, tmux: string): Session {
     const s: Session = {
