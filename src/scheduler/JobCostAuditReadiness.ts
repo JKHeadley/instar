@@ -27,8 +27,10 @@ export const JOB_MODEL_ROUTING_AUDIT_READY = false;
  *   and disk space; its Jev triage stays closed by `resultTriage` above, so a
  *   script run makes no model call and replaces a Haiku session every 5 min.
  * correction-class-review-backstop stays out: its backfill can call an LLM.
- * The fleet is unchanged: the development-agent gate and the default
- * `disabledSlugs` still keep these on their session path there.
+ * llm-decision-grading and health-check run as scripts on every agent (CMT-3500), and so
+ * does feedback-factory-process:
+ * its script asks for the same drain run as its session did and calls no model itself.
+ * An agent that lists one in `disabledSlugs` keeps its session.
  */
 export const AUDIT_READY_SCRIPT_SLUGS: ReadonlySet<string> = new Set([
   'llm-decision-grading',

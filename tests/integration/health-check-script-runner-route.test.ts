@@ -6,7 +6,7 @@
  * code-owned audit gate held every first-wave slug except llm-decision-grading.
  * health-check makes no model call as a script (its triage is code-dark), so
  * it now joins the no-model allowlist. On the fleet runners are on by default
- * (F6), but the shipped first-wave exclusions still keep health-check a session.
+ * (F6), and health-check runs as its script there by default (CMT-3500).
  */
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
@@ -71,7 +71,7 @@ describe('GET /jobs — health-check runner (integration)', () => {
   it('reports script once a development agent stops excluding health-check', async () => {
     agentConfig = {
       developmentAgent: true,
-      jobs: { scriptRunners: { disabledSlugs: SCRIPT_RUNNER_FIRST_WAVE_DISABLED_SLUGS.filter(s => s !== 'health-check') } },
+      jobs: { scriptRunners: { disabledSlugs: [...SCRIPT_RUNNER_FIRST_WAVE_DISABLED_SLUGS] } },
     };
     // The scheduler started while health-check was still excluded, so no startup census ran. The script route is
     // reported only after the supervision census has loaded (a job fire would load it first); load it here, and
@@ -82,7 +82,8 @@ describe('GET /jobs — health-check runner (integration)', () => {
     // A later-wave slug the operator also removed still runs its session.
     agentConfig = { developmentAgent: true, jobs: { scriptRunners: { disabledSlugs: [] } } };
     expect(await runnerOf('health-check')).toBe('script');
-    expect(await runnerOf('feedback-factory-process')).toBe('session-rollback');
+    expect(await runnerOf('feedback-factory-process')).toBe('script');
+    expect(await runnerOf('feedback-factory-triage')).toBe('session-rollback');
   });
 
   it('reports session-rollback while health-check is still listed (the live rollback)', async () => {
@@ -94,7 +95,8 @@ describe('GET /jobs — health-check runner (integration)', () => {
     agentConfig = {};
     await scheduler.prepareSupervisionCensus('health-check');
     expect(scheduler.scriptCensusUnavailable()).toBe(false);
-    expect(await runnerOf('health-check')).toBe('session-rollback');
+    expect(await runnerOf('health-check')).toBe('script');
+    expect(await runnerOf('feedback-factory-triage')).toBe('session-rollback');
     expect(await runnerOf('llm-decision-grading')).toBe('script');
     agentConfig = { jobs: { scriptRunners: { disabledSlugs: [] } } };
     expect(await runnerOf('health-check')).toBe('script');

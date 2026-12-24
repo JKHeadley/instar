@@ -597,7 +597,7 @@ export function SCRIPT_JOBS_CLAUDEMD_SECTION(port: number): string {
   return `
 ${SCRIPT_JOBS_CLAUDEMD_MARKER} (no session unless one is needed)
 
-Seventeen existing built-in jobs can run as small scripts with NO Claude session: each run prints one result line (ok, skipped or failed) and the scheduler records it. The first development-agent wave enables only the deterministic llm-decision-grading job. Correction-class-review-backstop remains a session because its endpoint can call an LLM whose benchmark task is pending. The other converted jobs still run as sessions, and the new daily script-job-supervisor is inactive, even with a saved opt-in, until its model calls have benchmark and decision-quality audit coverage. Script runners are on for every agent; on a fleet agent only the jobs left out of its \`jobs.scriptRunners.disabledSlugs\` (by default llm-decision-grading) run as scripts, and the rest keep their sessions, so turning runners on adds no session or model call.
+Seventeen existing built-in jobs can run as small scripts with NO Claude session: each run prints one result line (ok, skipped or failed) and the scheduler records it. Three of them do so by default, on every agent: llm-decision-grading, health-check and feedback-factory-process. Correction-class-review-backstop remains a session because its endpoint can call an LLM whose benchmark task is pending. The other converted jobs still run as sessions, and the new daily script-job-supervisor is inactive, even with a saved opt-in, until its model calls have benchmark and decision-quality audit coverage. Script runners are on for every agent; on a fleet agent a job listed in its \`jobs.scriptRunners.disabledSlugs\` keeps its session, so turning runners on adds no session or model call.
 - **When health-check runs as a script**, it pushes critical problems at once (disk nearly full, reminders that could not be delivered). Other problems show as a calm attention item and send one message only if they last 6 hours or keep coming back.
 - **After both code gates open**, every trustworthy script result gets a decision record. Exact certified routine shapes may use a fixed rule; Jev judges the rest. Only during a Jev outage may benchmarked Haiku or Luna replace Jev for those judgment results. An uncertain answer keeps the result open and requests isolated diagnosis. Until benchmark and outcome-audit coverage is verified, the model path stays inactive. Active scripts still get a daily must-fail canary.
 - Where to look (Registry First — read it, never guess): \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/jobs\` (per job: \`runner\`, \`lockTrust\`, \`tokens\`, \`triage\`), \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/jobs/triage\` (recent triage decisions and the sessions they started) and \`curl -H "Authorization: Bearer $AUTH" "http://localhost:${port}/jobs/cost?sinceDays=7"\` (tokens per job against the baseline; \`?scope=pool\` for every machine). The Jobs dashboard tab shows the same.
@@ -2904,6 +2904,24 @@ export function migrateConfigSkillLearningDefaults(config: Record<string, unknow
   if (Object.prototype.hasOwnProperty.call(monitoring, 'skillLearning')) return false;
   monitoring.skillLearning = structuredClone(SKILL_LEARNING_DEFAULTS);
   return true;
+}
+
+/**
+ * health-check and feedback-factory-process run as their scripts on every agent (CMT-3500).
+ * The old default list, with both names in it, was written into each agent's config, so they
+ * are taken out once. The marker keeps a later choice: a job listed again keeps its session.
+ */
+export function migrateConfigScriptJobs(config: Record<string, unknown>): 'already' | 'moved' | 'none' {
+  const migrations = (Array.isArray(config._instar_migrations) ? config._instar_migrations : []) as string[];
+  const marker = 'script-jobs-health-check-feedback-drain';
+  if (migrations.some((m) => typeof m === 'string' && m.startsWith(marker))) return 'already';
+  config._instar_migrations = [...migrations, `${marker}-${new Date().toISOString()}`];
+  const runners = (config.jobs as { scriptRunners?: { disabledSlugs?: unknown } } | undefined)?.scriptRunners;
+  if (!runners || !Array.isArray(runners.disabledSlugs)) return 'none';
+  const kept = runners.disabledSlugs.filter((slug) => slug !== 'health-check' && slug !== 'feedback-factory-process');
+  if (kept.length === runners.disabledSlugs.length) return 'none';
+  runners.disabledSlugs = kept;
+  return 'moved';
 }
 
 // ── Skill canonical-backfill helpers (skill-learning-sentinel slice 0) ──
@@ -20791,6 +20809,12 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       result.upgraded.push('config.json: added monitoring.skillLearning defaults (enabled:false, mode:shadow; restart needed to take effect)');
     } else {
       result.skipped.push('config.json: monitoring.skillLearning already present');
+    }
+
+    const scriptJobs = migrateConfigScriptJobs(config);
+    if (scriptJobs !== 'already') patched = true;
+    if (scriptJobs === 'moved') {
+      result.upgraded.push('config.json: health-check and feedback-factory-process run as scripts instead of model sessions');
     }
 
     // Apply defaults from the canonical ConfigDefaults registry.

@@ -2216,7 +2216,7 @@ describe('code review round 1 fixes', () => {
   it('the breaker note claims only what the queue and the reservation show', () => {
     const note = (outstanding: boolean, reserved: boolean) => peerBreakerNote('peer1', 'result-unreachable', { outstanding, reserved });
     for (const outstanding of [true, false]) for (const reserved of [true, false]) {
-      expect(note(outstanding, reserved)).toContain('offered no new verify for the next 30 minutes');
+      expect(note(outstanding, reserved)).toContain('offered no new verify for up to 30 minutes');
       expect(note(outstanding, reserved).includes('An outstanding attempt is still assigned to this peer.')).toBe(outstanding);
       expect(note(outstanding, reserved).includes('Changes reserved for this peer wait while that reservation applies.')).toBe(reserved);
       expect(note(outstanding, reserved).includes('New work follows normal placement rules.')).toBe(!reserved);
@@ -2240,6 +2240,80 @@ describe('code review round 1 fixes', () => {
       await c.svc.tick();
     }
     expect(c.signals).toContain('local-verify:peer-breaker:peer1');
+  });
+
+  describe('a paused peer that answers again', () => {
+    const ready: PeerStatus = { inFlight: null, verifierVersion: '1.0.0', policyHash: POLICY, slotBusy: false, signerKeyHash: PEER_KEY_HASH };
+    type Inner = { peerHealth: Map<string, PeerHealth>; notePeerResultTampered(p: { machineId: string }, h: PeerHealth, why: string): void; peerFailure(p: { machineId: string }, h: PeerHealth, why: string): void };
+    const health = (c: ReturnType<typeof coordinator>) => (c.svc as unknown as Inner).peerHealth.get('peer1')!;
+    const round = async (c: ReturnType<typeof coordinator>, ms: number) => { c.advance(ms); await c.svc.tick(); await c.runTimers(); };
+    const reserved = () => {
+      const c = coordinator();
+      c.svc.setRoutineMainDispatch(() => ({ enabled: true, preferredPeerMachineId: 'peer1', reserveOrdinaryForPreferredPeer: true }));
+      return c;
+    };
+    /** Paused after three unanswered status reads, with change 1 waiting for this peer. */
+    const silent = async () => {
+      const c = reserved();
+      c.peer.setStatus(null);
+      await c.svc.request(1);
+      await c.runTimers();
+      for (let i = 0; i < 6 && !c.signals.includes('local-verify:peer-breaker:peer1'); i++) await round(c, PEER_LIMITS.statusMs);
+      expect(c.signals).toContain('local-verify:peer-breaker:peer1');
+      return c;
+    };
+
+    it('gets work again 40 seconds later, not after 30 minutes', async () => {
+      const c = await silent();
+      try {
+        c.peer.setStatus(ready);
+        await round(c, 40_000);
+        await round(c, 1_000);
+        expect(c.peer.runs().map((r) => r.pr)).toEqual([1]);
+        expect(health(c).openUntil).toBeNull();
+      } finally { c.svc.shutdown(); }
+    });
+
+    it('stays paused while it does not answer, is asked at most once per interval, and is reported once', async () => {
+      const c = await silent();
+      try {
+        const asked = () => c.peer.calls.filter((x) => x.kind === 'status').length;
+        const before = asked();
+        for (let i = 0; i < 10; i++) await round(c, PEER_LIMITS.statusMs / 2);
+        expect(asked() - before).toBeGreaterThan(0);
+        expect(asked() - before).toBeLessThanOrEqual(5);
+        expect(c.peer.runs()).toHaveLength(0);
+        expect(health(c).openUntil).not.toBeNull();
+        expect(c.signals.filter((s) => s === 'local-verify:peer-breaker:peer1')).toHaveLength(1);
+      } finally { c.svc.shutdown(); }
+    });
+
+    it('a pause after a failed result check is not ended by an answer', async () => {
+      const c = await silent();
+      try {
+        (c.svc as unknown as Inner).notePeerResultTampered({ machineId: 'peer1' }, health(c), 'signature-bad');
+        c.peer.setStatus(ready);
+        for (let i = 0; i < 4; i++) await round(c, 40_000);
+        expect(c.peer.runs()).toHaveLength(0);
+        expect(health(c).openUntil).not.toBeNull();
+      } finally { c.svc.shutdown(); }
+    });
+
+    it('a pause after refused work is not ended by an answer', async () => {
+      const c = reserved();
+      try {
+        const h: PeerHealth = { consecutiveFailures: 0, openUntil: null, status: null, statusAt: 0 };
+        const inner = c.svc as unknown as Inner;
+        inner.peerHealth.set('peer1', h);
+        for (let i = 0; i < PEER_LIMITS.breakerFailures; i++) inner.peerFailure({ machineId: 'peer1' }, h, 'refused:verifier-mismatch');
+        expect(c.signals).toContain('local-verify:peer-breaker:peer1');
+        c.peer.setStatus(ready);
+        await c.svc.request(1);
+        for (let i = 0; i < 4; i++) await round(c, 40_000);
+        expect(c.peer.runs()).toHaveLength(0);
+        expect(health(c).openUntil).not.toBeNull();
+      } finally { c.svc.shutdown(); }
+    });
   });
 
   it.each([true, false])('the note of a breaker opened by a silent peer matches where the change went (reserved: %s)', async (reserved) => {

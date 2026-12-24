@@ -1,0 +1,112 @@
+{
+  "ts": "2026-12-24T22:04:02.436Z",
+  "slug": "group-test-machine-back-at-once-and-two-jobs-without-model",
+  "headCommit": "581f103a89508cb81c633b2923f381e9d9ee2c39",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 5,
+  "loc": 55,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/config/ConfigDefaults.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/peer.ts",
+      "src/scheduler/JobCostAuditReadiness.ts"
+    ],
+    "addedLines": 47,
+    "deletedLines": 8
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "50abcfe7f9c07fae8bee8be221640efc3b4ee9e013584d0250c20fb3ee89ce56",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop or timer; one status read per 30-second interval while a pause lasts, and two jobs that no longer start a session"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A pause ends at the first status answer, about fifteen lines, and two names leave a list with one update step; no new route, loop or stored data.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-24T22-03-32-054Z-group-test-machine-back-at-once-and-two-jobs-without-model-de7d27fc.json",
+      "hash": "e987bfc3047ca3c83633c839cb57629fe972b1fb",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-test-machine-back-at-once-and-two-jobs-without-model.md",
+      "hash": "463bd45bd01f8d00087dd43bba0bd7ed25fb2cd9",
+      "stagedHash": "463bd45bd01f8d00087dd43bba0bd7ed25fb2cd9"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 251
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/config/ConfigDefaults.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "27f1ce886c484a8b9d326c0a222d3cdb69ae76af",
+        "stagedBlob": "8e5ef2a9c6424297319126b62378d67db45d04ca"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 25,
+        "deleted": 1,
+        "baseBlob": "90af5637db58f317e77e3701a53c3601973d7086",
+        "stagedBlob": "8beeea8b9c5a7084c7d5a80103f4117a411ea4e3"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 12,
+        "deleted": 1,
+        "baseBlob": "69159f499cbe2569e40d66b107d054f4964aa069",
+        "stagedBlob": "314bd146b11af8746ab25f72c3b72242fcb09dfa"
+      },
+      {
+        "path": "src/localVerify/peer.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "f53dbe9bff40ccfce0d92ea1e9a645a6302c991b",
+        "stagedBlob": "9b2a9188790fa3d4b9a26d3209af6169a8d358a4"
+      },
+      {
+        "path": "src/scheduler/JobCostAuditReadiness.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "631c88d344fcd457b6e451e566bf8bcdca417259",
+        "stagedBlob": "0c5f514643a93fb220c039296fac1f8fd80a33f9"
+      }
+    ]
+  }
+}

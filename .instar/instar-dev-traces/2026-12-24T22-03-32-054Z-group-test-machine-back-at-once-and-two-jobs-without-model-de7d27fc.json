@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "slug": "group-test-machine-back-at-once-and-two-jobs-without-model",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T22:03:32.054Z",
+  "artifactPath": "upgrades/side-effects/group-test-machine-back-at-once-and-two-jobs-without-model.md",
+  "artifactSha256": "5d7e259fba17aa93b81f400c460a4735cdba9887d2a57cda44aaabb7ec7a9b5d",
+  "coveredFiles": [
+    "src/config/ConfigDefaults.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/peer.ts",
+    "src/scheduler/JobCostAuditReadiness.ts",
+    "tests/e2e/job-cost-lifecycle.test.ts",
+    "tests/integration/health-check-script-runner-route.test.ts",
+    "tests/unit/ConfigDefaults.test.ts",
+    "tests/unit/job-cost-runner/JobScheduler-script-runner.test.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A pause ends at the first status answer, about fifteen lines, and two names leave a list with one update step; no new route, loop or stored data.",
+  "eli16Path": "upgrades/side-effects/test-machine-back-at-once-and-two-jobs-without-model.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-test-machine-back-at-once-and-two-jobs-without-model.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "50abcfe7f9c07fae8bee8be221640efc3b4ee9e013584d0250c20fb3ee89ce56",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T22:03:32.780Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop or timer; one status read per 30-second interval while a pause lasts, and two jobs that no longer start a session"
+  }
+}
