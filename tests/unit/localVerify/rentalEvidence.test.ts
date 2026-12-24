@@ -244,6 +244,18 @@ describe('ordered rental aggregate', () => {
     expect(valid(record, childDigest, train, booking)).toBe(true);
   });
 
+  it('accepts a result that names its second tries, and never one whose second try was cut off', () => {
+    const { record, train, booking, childDigest } = aggregate();
+    const file = 'tests/unit/a.test.ts';
+    const retried = { ...record, outcome: 'success' as const, lanes: record.lanes.map(l => ({ ...l, failed: 0, passed: 1 })),
+      flakyRetried: [{ file, lane: 'unit', firstMessage: 'Error: Hook timed out in 10000ms.' }] };
+    expect(validateRecord(retried).ok).toBe(true);
+    expect(validateRentalAggregate(retried, childDigest, train, booking)).toBe(true);
+    const cut = { ...record, failedFiles: [file], rerunCutOff: [file] };
+    expect(validateRecord(cut).ok).toBe(true);
+    expect(validateRentalAggregate(cut, childDigest, train, booking)).toBe(false);
+  });
+
   it('rejects raw reports, a different signing key, malformed digests and a changed signed report commitment', () => {
     const { record, rental, packet, raw, train, booking, childDigest } = aggregate();
     const altered = { ...packet, run: { ...packet.run, reportsDigest: requestDigest('wrong') } };

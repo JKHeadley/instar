@@ -33,7 +33,7 @@ export const bases = [main, landed, 'f'.repeat(40), '10'.repeat(20)];
 export const head = (pr: number) => ['a', 'c', 'd', 'e'][pr - 1].repeat(40);
 
 type WorkerId = 'm5' | 'm5b';
-type Mode = 'rental-error' | 'rental-main' | 'rental' | 'unbooked' | 'two-predecessors' | 'three-predecessors' | 'no-injection' | 'distinct' | 'same-key' | 'busy-at-start' | 'busy-during-prediction';
+type Mode = 'rental-error' | 'rental-retried' | 'rental-retried-before' | 'rental-main' | 'rental' | 'unbooked' | 'two-predecessors' | 'three-predecessors' | 'no-injection' | 'distinct' | 'same-key' | 'busy-at-start' | 'busy-during-prediction';
 type Endpoint = { app: express.Express; service: LocalVerifyService; seams: LocalVerifyServiceSeams };
 type OrderedFixture = {
   worker: Endpoint;
@@ -59,7 +59,7 @@ export type LocalFixture = Omit<OrderedFixture, 'second' | 'secondTarget'> & {
   localRuns: Array<{ input: VerifyRunInput; token: string; pid: number; digest: string; armedAtSpawn: boolean }>;
 };
 
-export async function withOrderedPeers(mode: Mode, check: (f: OrderedFixture & Pick<LocalFixture, 'reboot'>) => Promise<void>) {
+export async function withOrderedPeers(mode: Mode, check: (f: OrderedFixture & Pick<LocalFixture, 'reboot' | 'advanceMain'>) => Promise<void>) {
   return withServices(mode, undefined, async f => {
     if (!f.second) throw Error('Missing remote worker');
     await check({ ...f, second: f.second });
@@ -75,8 +75,10 @@ export async function withLocalHelper(mode: LocalMode, check: (f: LocalFixture) 
 async function withServices(mode: Mode, local: LocalMode | undefined,
   check: (f: LocalFixture & { second?: Endpoint; secondTarget: PeerTarget }) => Promise<void>) {
   const localRuns: LocalFixture['localRuns'] = [];
-  const rental = mode === 'rental-error' || mode === 'rental-main' || mode === 'rental' || mode === 'unbooked';
-  let baseline = !!local;
+  const rental = mode === 'rental-error' || mode === 'rental-main' || mode === 'rental-retried' || mode === 'rental-retried-before' || mode === 'rental' || mode === 'unbooked';
+  // These cases credit main itself, so main first needs a green run of its own.
+  const ownMain = !!local || mode === 'rental-retried' || mode === 'rental-retried-before';
+  let baseline = ownMain;
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ordered-peers-')));
   const servers: http.Server[] = [];
   const services: LocalVerifyService[] = [];
@@ -150,7 +152,7 @@ async function withServices(mode: Mode, local: LocalMode | undefined,
     let built: ReturnType<typeof buildLocalVerifyService>;
     try {
       built = buildLocalVerifyService({
-        ...(holds && local ? { localFreeKiB: () => !baseline && local === 'low-disk' ? 0 : 128 * 1024 ** 2 } : {}),
+        ...(holds && ownMain ? { localFreeKiB: () => !baseline && local === 'low-disk' ? 0 : 128 * 1024 ** 2 } : {}),
         config: { enabled: true, performanceCores: false, peer: { enabled: !holds, ...(local || rental ? {} : { slots: 2 as const }) } },
         stateDir, machineId, repo: 'JKHeadley/instar', expectedGhLogin: 'EchoOfDawn', repoPath: home,
         agentHome: home, mainEntry: path.resolve(__dirname, '../../src/localVerify/runVerifyMain.ts'), reapDeps: null,
@@ -191,7 +193,7 @@ async function withServices(mode: Mode, local: LocalMode | undefined,
       ...car, baseSha: i === 0 ? s.mainSha : String(i).repeat(40),
       commit: String(i + 1).repeat(40), tree: String(i + 5).repeat(40),
     })) });
-    seams.foreignSuiteHolders = () => (holds && mode !== 'rental-main' && (!local || (!baseline && local === 'busy')))
+    seams.foreignSuiteHolders = () => (holds && mode !== 'rental-main' && !baseline && (!local || local === 'busy'))
       || (machineId === 'm5b' && mode === 'busy-at-start') ? [{ pid: 9001 }] : [];
     seams.orderedSlotVacant = () => (holds || local !== 'missing-vacancy') && seams.foreignSuiteHolders!().length === 0;
     seams.peerSlotMemory = async () => 64 * 1024 ** 3;
@@ -203,7 +205,7 @@ async function withServices(mode: Mode, local: LocalMode | undefined,
     seams.killGroup = () => {};
     seams.readProcessArgs = async () => null;
     seams.spawnRun = ({ args }) => {
-      if (holds && !local && mode !== 'rental-main') throw Error('Unexpected coordinator start');
+      if (holds && !local && !baseline && mode !== 'rental-main') throw Error('Unexpected coordinator start');
       const input: VerifyRunInput = JSON.parse(fs.readFileSync(args[args.indexOf('--input') + 1], 'utf8'));
       const { pr, repo, nodeVersion, headSha, baseSha, baseRefName, attempt, policyHash, verifierVersion } = input;
       const startedAt = new Date(clock()).toISOString();
@@ -230,6 +232,9 @@ async function withServices(mode: Mode, local: LocalMode | undefined,
                 name, gating: true, files: 1, tests: 1, passed: 1, failed: 0, skipped: 0, todo: 0, seconds: 1,
               })),
               ...joined,
+              ...(input.rental && mode.startsWith('rental-retried') ? {
+                flakyRetried: [{ file: 'tests/unit/linux.test.ts', lane: 'unit', firstMessage: 'Error: Hook timed out in 10000ms.' }],
+              } : {}),
               ...(input.rental && mode === 'rental-error' ? {
                 outcome: 'error', errorStep: 'rental-incomplete', lanes: [],
                 firstPart: { setting: 'off', group: 'without', ran: false },
@@ -339,7 +344,7 @@ async function withServices(mode: Mode, local: LocalMode | undefined,
       coordinator.service.noteMainHead(main, true);
       await waitFor(() => finishes.has(0));
     }
-    if (local) {
+    if (ownMain) {
       // A healthy watermark alone does not establish a current independent
       // baseline. Feed a full main result back through the real child exit.
       coordinator.service.noteMainHead(main, true);

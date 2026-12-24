@@ -4,12 +4,12 @@ import path from 'node:path';
 import { requestDigest } from '../../src/localVerify/peerResultSignature.js';
 import { validateRentalAggregate } from '../../src/localVerify/rentalEvidence.js';
 import { makePeerClient } from '../../src/localVerify/localVerifyWiring.js';
-import { auth, head, landed, main, withOrderedPeers } from '../helpers/orderedPeerHarness.js';
+import { auth, bases, head, landed, main, withOrderedPeers } from '../helpers/orderedPeerHarness.js';
 import { waitFor } from '../helpers/setup.js';
 
-for (const mode of ['rental', 'rental-error', 'unbooked', 'rental-main'] as const) {
+for (const mode of ['rental', 'rental-retried', 'rental-retried-before', 'rental-error', 'unbooked', 'rental-main'] as const) {
   it('keeps the first worker busy and reserves only the predicted child with a booking in mode ' + mode, async () => {
-    await withOrderedPeers(mode, async ({ coordinator, receipts, armedBeforeSend, worker, second, secondTarget, journal, settle, landFirst, reboot }) => {
+    await withOrderedPeers(mode, async ({ coordinator, receipts, armedBeforeSend, worker, second, secondTarget, journal, settle, landFirst, advanceMain, reboot }) => {
       const { service } = coordinator;
       // A small helper with room can take the split, but still needs its live booking.
       if (mode === 'rental-main' || mode === 'unbooked') {
@@ -99,6 +99,7 @@ for (const mode of ['rental', 'rental-error', 'unbooked', 'rental-main'] as cons
       const published = service.getRecord(2, head(2), 'main')!;
       expect(published.attempt?.id).toBe(original.attemptId);
       expect(service.signedImportProvenance(published).qualifies).toBe(true);
+      expect(published.flakyRetried?.map(x => x.file)).toEqual(mode.startsWith('rental-retried') ? ['tests/unit/linux.test.ts'] : undefined);
       const entries = fs.readFileSync(service.journalPath, 'utf8').trim().split('\n').map(x => JSON.parse(x));
       expect(entries.filter(x => x.record?.attempt?.id === original.attemptId)).toHaveLength(1);
       spy.mockRestore();
@@ -124,6 +125,25 @@ for (const mode of ['rental', 'rental-error', 'unbooked', 'rental-main'] as cons
         expect(matches()).toHaveLength(1);
         restored['reconcileLocalPublication']();
         expect(matches()).toHaveLength(1);
+      }
+      if (mode.startsWith('rental-retried')) {
+        // An earlier retry of the same file on main costs main its shortcut, never the pair its credit.
+        const before = mode === 'rental-retried-before';
+        coordinator.seams.squashLanding = async sha => bases.indexOf(sha) > 0 ? { pr: bases.indexOf(sha), headSha: head(bases.indexOf(sha)) } : null;
+        coordinator.seams.squashAuditInputsUnchanged = async () => true;
+        // The second landing can be credited only on a main already credited for the first.
+        advanceMain(1, true);
+        await waitFor(() => service.mainHealth().lastGreenHead === landed);
+        if (before) service['equalTreeRepeatRetryFiles'].set('tests/unit/linux.test.ts', Date.now() - 60_000);
+        advanceMain(2, true);
+        const decision = () => fs.readFileSync(service.auditPath, 'utf8').trim().split('\n').map(x => JSON.parse(x))
+          .find(x => ['main-equal-tree-credit', 'main-equal-tree-credit-declined'].includes(x.event) && x.headSha === bases[2]);
+        await waitFor(() => !!decision());
+        console.log('RENTAL-REPLAY ' + JSON.stringify({ mode, pair: outcome().disposition, main: decision().event, reason: decision().reason ?? null }));
+        expect(decision(), JSON.stringify(decision())).toMatchObject(before ? { event: 'main-equal-tree-credit-declined', pr: 2, reason: 'repeat-retry' }
+          : { event: 'main-equal-tree-credit', pr: 2 });
+        expect(outcome().disposition).toBe('credited');
+        expect(service.getRecord(2, head(2), 'main')?.outcome).toBe('success');
       }
       if (mode === 'rental-main') await settle(0, '1'.repeat(40));
     });

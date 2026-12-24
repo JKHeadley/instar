@@ -1,0 +1,99 @@
+{
+  "ts": "2026-12-24T00:04:56.754Z",
+  "slug": "group-rental-second-try",
+  "headCommit": "070535b42524f0951017a2f8defc99a0cba41888",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 40,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/orchestrator.ts",
+      "src/localVerify/rentalEvidence.ts",
+      "src/localVerify/rentalRunner.ts"
+    ],
+    "addedLines": 37,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1cc1e83c9ca150555a4c8e0f22cdd6fab4cb161e2951c14a08d775f8d4e0c05e",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "At most the existing number of files runs once more in an admitted run. No new job or loop."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Three small edits reuse the ordinary second try. The rule, its limits, the booking, the controller and the signature stay unchanged.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-24T00-04-06-099Z-group-rental-second-try-ee87e035.json",
+      "hash": "4fe84eee96d64fe1cbbbf820887ece51240a763e",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-rental-second-try.md",
+      "hash": "22200be837b2d7e76e14e86dbc013db9f31865f9",
+      "stagedHash": "22200be837b2d7e76e14e86dbc013db9f31865f9"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 204
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 119
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 338
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/orchestrator.ts",
+        "added": 29,
+        "deleted": 1,
+        "baseBlob": "1337c1ac32679d26b8463cfcb783382eda0bea37",
+        "stagedBlob": "ba61b8d2a9daac483cac1c502cd642258afd4139"
+      },
+      {
+        "path": "src/localVerify/rentalEvidence.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "be31df9e130e93195ece798e1be19a37a4dd91cb",
+        "stagedBlob": "a74417758ce59644743712a3ce82f689bcd3942e"
+      },
+      {
+        "path": "src/localVerify/rentalRunner.ts",
+        "added": 7,
+        "deleted": 1,
+        "baseBlob": "a0c81270c8a0092914db7b02b2d1310f49b079b3",
+        "stagedBlob": "e44971cd591a7369f1fe4e44bc6103077acccf99"
+      }
+    ]
+  }
+}

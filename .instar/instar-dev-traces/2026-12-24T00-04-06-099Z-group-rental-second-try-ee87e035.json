@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-rental-second-try",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T00:04:06.099Z",
+  "artifactPath": "upgrades/side-effects/group-rental-second-try.md",
+  "artifactSha256": "65077211df44e5eae184b4c07404dabfc2f88f0596b11212711ff4d3391d19f9",
+  "coveredFiles": [
+    "src/localVerify/orchestrator.ts",
+    "src/localVerify/rentalEvidence.ts",
+    "src/localVerify/rentalRunner.ts",
+    "tests/e2e/local-verify-rental-lifecycle.test.ts",
+    "tests/helpers/orderedPeerHarness.ts",
+    "tests/unit/localVerify/rentalEvidence.test.ts",
+    "tests/unit/localVerify/rentalSecondTry.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Three small edits reuse the ordinary second try. The rule, its limits, the booking, the controller and the signature stay unchanged.",
+  "eli16Path": "upgrades/side-effects/rental-second-try.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-rental-second-try.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "1cc1e83c9ca150555a4c8e0f22cdd6fab4cb161e2951c14a08d775f8d4e0c05e",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T00:04:06.560Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "At most the existing number of files runs once more in an admitted run. No new job or loop."
+  }
+}

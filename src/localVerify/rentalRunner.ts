@@ -199,7 +199,13 @@ export async function runRental({ input, train, inventory, lock, deadlineMs, cur
       if (!live()) throw new Error('Expired rental key');
       return digest;
     }, stop.signal, b.stateDir);
-    const local = assignments.filter(a => a.host === 'mac').map(async a => runMac(a));
+    // One group at a time: side by side they pushed the small Mac about 11 GB into swap (2026-12-23).
+    let turn: Promise<unknown> = Promise.resolve();
+    const local = assignments.filter(a => a.host === 'mac').map(a => {
+      const group = turn.then(() => { stop.signal.throwIfAborted(); return runMac(a); });
+      turn = group.catch(() => {});
+      return group;
+    });
     // Wait for every process to finish before the caller releases its suite slot.
     const done = await Promise.allSettled([guest, ...local].map(p => p.catch(e => { stop.abort(); throw e; })));
     const error = done.find(r => r.status === 'rejected');
