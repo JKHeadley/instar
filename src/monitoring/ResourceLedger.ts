@@ -340,6 +340,8 @@ export class ResourceLedger {
    * Per-source CPU% + RSS rollup over the trailing window: current (latest
    * sample), plus avg/peak across the window, plus the synthetic `aggregate`
    * row if present. Newest-first ordering by recency of last sample.
+   * `+source` keeps SQLite from grouping along idx_rs_source_ts, which reads every sample ever kept
+   * (239,000 rows for an hour of 1,567); so it reads only the window, along idx_rs_ts.
    */
   summary(sinceMs: number): ResourceSourceSummaryRow[] {
     const rows = this.db
@@ -354,7 +356,7 @@ export class ResourceLedger {
            MAX(ts)          AS newestTs
          FROM resource_samples
          WHERE ts >= ?
-         GROUP BY source
+         GROUP BY +source
          ORDER BY newestTs DESC`,
       )
       .all(sinceMs) as Array<Record<string, number | null>>;

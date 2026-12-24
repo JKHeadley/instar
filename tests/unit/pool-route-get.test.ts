@@ -13,6 +13,7 @@ import { redactForDevice } from '../../src/server/mobileSessionTerminalRoutes.js
 // Built the way each caller builds it (Stewardship's list on cdc9d4bd, plus both /jobs readers).
 const CALLER_PATHS = [
   '/jobs',
+  `/jobs/coverage-snapshot?nonce=${'0a'.repeat(32)}`,
   '/provenance',
   '/mobile/devices',
   '/corrections?limit=1000&severity=failure-callout&unresolved=true&investigable=true',
@@ -92,6 +93,9 @@ const MANAGED_REFUSED: Array<[string, string]> = [
   ['a query on a no-query route', '/jobs?x=1'],
   ['a pooled disk read (no recursion)', '/disk-steward?scope=pool'],
   ['a trailing ? on a no-query route', '/jobs?'],
+  ['a job list snapshot without its nonce', '/jobs/coverage-snapshot'],
+  ['a job list snapshot with a short nonce', '/jobs/coverage-snapshot?nonce=abc'],
+  ['a job list snapshot with a second key', `/jobs/coverage-snapshot?nonce=${'a'.repeat(64)}&scope=pool`],
   ['a pooled read of waiting sign-ins (no recursion)', '/subscription-pool/pending-logins?scope=pool'],
   ['a completion read with a query', '/subscription-pool/follow-me/enroll/a1/completion?x=1'],
   ['a completion read of a double-dot id', '/subscription-pool/follow-me/enroll/../completion'],
@@ -143,7 +147,11 @@ const MANAGED_REFUSED: Array<[string, string]> = [
 ];
 
 // Not routes this verb covers: the caller's old read is unchanged.
-const UNMANAGED: unknown[] = ['/sessions/reaper/run', '/team/people', '/machine-maintenance/skip', '/passkeys', '/passkeys/pool-state', '/threadline/pairing/abc', '/standdown/evaluate', '/completion-claim/failures', '/config', '/sessions', '/subscription-relogin/a/b/events', '/telegram/topics/1/other', '/sessions/a%20b', 'http://127.0.0.1:4042/jobs', '', 42];
+const UNMANAGED: unknown[] = [
+  // Nothing beside the snapshot under /jobs: no job file, approval, start or switch by a signed read.
+  '/jobs/portable-bundle', '/jobs/portable/export/a', '/jobs/portable/import/m_a/a', '/jobs/portable/import/m_a/a/approve', '/jobs/portable/rearm',
+  '/jobs/a/trigger', '/jobs/a/run', '/jobs/a/enable', '/jobs/a/history', '/jobs/coverage-snapshot/a',
+  '/sessions/reaper/run', '/team/people', '/machine-maintenance/skip', '/passkeys', '/passkeys/pool-state', '/threadline/pairing/abc', '/standdown/evaluate', '/completion-claim/failures', '/config', '/sessions', '/subscription-relogin/a/b/events', '/telegram/topics/1/other', '/sessions/a%20b', 'http://127.0.0.1:4042/jobs', '', 42];
 
 describe('the paths the pool callers send are allowed', () => {
   for (const p of CALLER_PATHS) it(p, () => expect(classifyPoolRouteGet(p)).toBe('allowed'));

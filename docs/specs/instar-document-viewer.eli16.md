@@ -1,6 +1,6 @@
 # Instar Documents, explained simply
 
-**What it is.** When your agent writes you something longer than a chat message (a plan, a report, a design), it becomes a document you can comment on, like Google Docs. You open it on your phone or computer, select any sentence, and leave a comment on that sentence.
+**What it is.** When your agent writes you something longer than a chat message (a plan, a report, a design), it becomes a document you can comment on, like Google Docs. You open it on your phone or computer, select any sentence, and leave a comment on that sentence. Selecting alone does nothing, so you can also just copy the words; a comment opens when you tap Comment.
 
 **What happens with comments.** Tap "Send comments to Echo" (it simply sends a normal chat message from you, through the same path as anything else you send), or just say "read the comments" in chat. The agent reads each comment with the exact passage it's about. It answers under each comment and writes a new version of the document. You can compare any two versions to see what changed, and resolve comments once they're handled.
 

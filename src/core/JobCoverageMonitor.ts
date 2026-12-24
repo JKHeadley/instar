@@ -6,7 +6,7 @@ import type { JobDefinition } from './types.js';
 import type { MachineIdentityManager } from './MachineIdentity.js';
 import { isRegistryEntryActive } from './MachineIdentity.js';
 import { isPeerUrlAllowedForCredentials, type PeerEndpointKind } from '../server/peerUrlGuard.js';
-import { poolPeerFetch, type PoolPeerTarget, type RopeResultRecorder } from '../server/poolPeerFetch.js';
+import { poolPeerFetch, poolRouteGoesSigned, signedReadUnauthorized, type PoolPeerTarget, type RopeResultRecorder } from '../server/poolPeerFetch.js';
 import { loadJobsDetailed } from '../scheduler/JobLoader.js';
 import { reconcileLegacyDefaultJobs } from '../scheduler/JobCatalogReconcile.js';
 import { jobDependencyExists } from './JobDependency.js';
@@ -131,7 +131,8 @@ export class JobCoverageMonitor {
           const now = this.options.now?.() ?? Date.now();
           if (now < (this.failures.get(id)?.nextEligibleAt ?? 0)) return;
           if (!peer) { this.markPeerFailure(id, 'no-reachable-url', now); return; }
-          if (!isPeerUrlAllowedForCredentials({ url: peer.url, kind: peer.kind }).ok) {
+          // The guard protects the token; a signed read sends none.
+          if (!poolRouteGoesSigned('/jobs/coverage-snapshot') && !isPeerUrlAllowedForCredentials({ url: peer.url, kind: peer.kind }).ok) {
             this.markPeerFailure(id, 'url-refused', now); return;
           }
           const publicKey = this.options.identityManager.getSigningPublicKeyPem(id);
@@ -178,7 +179,8 @@ export class JobCoverageMonitor {
           }
           if (lastError) {
             const message = lastError instanceof Error ? lastError.message : '';
-            const failureClass = /^(?:http-[0-9]{3}|invalid-signed-snapshot|oversized-snapshot|empty-body)$/.test(message)
+            const failureClass = signedReadUnauthorized(lastError) ? 'unauthorized' // an older machine: it does not take this signed read yet
+              : /^(?:http-[0-9]{3}|invalid-signed-snapshot|oversized-snapshot|empty-body)$/.test(message)
               ? message : 'fetch-failed';
             this.markPeerFailure(id, failureClass, now);
           }
