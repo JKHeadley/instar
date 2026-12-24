@@ -1,0 +1,83 @@
+{
+  "ts": "2026-12-24T09:17:11.512Z",
+  "slug": "group-peer-offer-wait",
+  "headCommit": "b7a0a5c6ccb900a9d55fe8496e9994b83b0cf114",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 10,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/localVerifyWiring.ts"
+    ],
+    "addedLines": 7,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e470b1861c500513b42bf584c7562ed16d8faa113434ce75102bcf8cb3e3b3cd",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new job, retry or loop. The wait still ends by itself."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One time limit for one request. What counts as accepted or refused stays unchanged.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-24T09-16-46-227Z-group-peer-offer-wait-412d6152.json",
+      "hash": "584dfe21d64f0b9b1a9e521707f6ec63f3ee13a6",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-peer-offer-wait.md",
+      "hash": "1d8b865695534b9a48edb4fde73b48b6b8184f57",
+      "stagedHash": "1d8b865695534b9a48edb4fde73b48b6b8184f57"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 164
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 50
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 645
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/localVerifyWiring.ts",
+        "added": 7,
+        "deleted": 3,
+        "baseBlob": "f110e72cae7d4b97ec8f3497133f9be69e4e2f2b",
+        "stagedBlob": "e74490d30daa87eebd15a11993ebfc8d88e786b5"
+      }
+    ]
+  }
+}
