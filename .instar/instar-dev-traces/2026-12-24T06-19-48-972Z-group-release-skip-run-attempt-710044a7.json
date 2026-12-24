@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "group-release-skip-run-attempt",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T06:19:48.972Z",
+  "artifactPath": "upgrades/side-effects/group-release-skip-run-attempt.md",
+  "artifactSha256": "269101e52c804093bd422d7da039da5dd9c17876f9bd7315fbe46bb1cce21df7",
+  "coveredFiles": [
+    "tests/unit/release-skip-superseded.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One value in one test; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/release-skip-run-attempt.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-release-skip-run-attempt.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "92097978134d7707ce0fe490fcbfe89482586a5406946d86da3fad0d0c516ad3",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T06:19:49.073Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
