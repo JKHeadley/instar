@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-notes-and-telegram",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T02:29:08.777Z",
+  "artifactPath": "upgrades/side-effects/group-notes-and-telegram.md",
+  "artifactSha256": "ddd004749fc9d3e0a8ee228cb87479a60c90d2b724c08b5f2871e667c9bb6c1a",
+  "coveredFiles": [
+    "src/core/JevMemoryPicker.ts",
+    "src/messaging/telegram-egress.ts",
+    "tests/unit/JevMemoryPicker.test.ts",
+    "tests/unit/telegram-connect-attempt-window.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two separate small repairs that share no file: the same questions in smaller batches, and one time limit. Nothing stored changes its form, and a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/notes-and-telegram.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-notes-and-telegram.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c5c081d4a8dc1b6b9c0d116efe058917db793cbff918137a7c60a8a2b6b222c2",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T02:29:09.115Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry; the existing retry rule is unchanged."
+  }
+}
