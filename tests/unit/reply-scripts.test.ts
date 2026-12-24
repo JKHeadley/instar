@@ -27,6 +27,7 @@ import path from 'node:path';
 import os from 'node:os';
 import fs from 'node:fs';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { waitDeadlineMs } from '../helpers/loadScale.js';
 
 const SCRIPT_DIR = path.join(process.cwd(), 'src/templates/scripts');
 
@@ -109,10 +110,11 @@ async function runScript(script: string, args: string[], port: number, stdin?: s
       proc.on('error', reject);
       proc.on('close', status => resolve({ status, stdout, stderr }));
 
+      const limitMs = waitDeadlineMs(10_000);
       const killTimer = setTimeout(() => {
         proc.kill('SIGKILL');
-        reject(new Error(`Script ${script} hung for >10s`));
-      }, 10_000);
+        reject(new Error(`Script ${script} hung for >${limitMs / 1000}s`));
+      }, limitMs);
       proc.on('close', () => clearTimeout(killTimer));
 
       if (stdin !== undefined) {

@@ -27,6 +27,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
+import { waitDeadlineMs } from '../helpers/loadScale.js';
 
 // Dummy canary: distinctive, never a real value.
 const CANARY = 'canary-token-XYZ';
@@ -61,7 +62,7 @@ afterEach(async () => {
 });
 
 /** How long a run may wait for its writers before it FAILS (a failure bound, never a proof). */
-const WRITERS_DEADLINE_MS = 20_000;
+const WRITERS_DEADLINE_MS = waitDeadlineMs(20_000);
 
 /** Test control of a run: a release pipe the hook reads on fd 4, and barriers the test can await. */
 interface RunControl {
