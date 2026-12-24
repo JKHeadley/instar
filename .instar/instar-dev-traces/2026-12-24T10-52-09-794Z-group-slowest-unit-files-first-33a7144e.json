@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-slowest-unit-files-first",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T10:52:09.794Z",
+  "artifactPath": "upgrades/side-effects/group-slowest-unit-files-first.md",
+  "artifactSha256": "8176406a51c40ba471416028bdaa88d0ebfc3add332d4dfa70b270add1a8714c",
+  "coveredFiles": [
+    "tests/setup/slowest-first.ts",
+    "tests/unit/test-lanes-config.test.ts",
+    "vitest.config.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One line of order in the unit test configuration and a small helper; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/slowest-unit-files-first.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-slowest-unit-files-first.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "65ca438eda388958356460d58eb69ef91f39ceef77e74978d231e06adad702f0",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T10:52:09.957Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}
