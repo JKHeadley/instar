@@ -409,6 +409,10 @@ describe('Console Home E2E (feature is alive)', () => {
     const hist = buildRunHistory(await read('/jobs/e2e-off/history?limit=50'), skips, Date.now());
     expect(hist.ok).toBe(true);
     expect(hist.marks.map((m: { word: string }) => m.word)).toContain('skipped (switched off)');
+    // The late job also gets a manifest of its own. It wins over jobs.json, so the switch must reach it.
+    const manifestFile = path.join(path.dirname(jobsFile), 'jobs', 'schedule', 'e2e-late.json');
+    fs.mkdirSync(path.dirname(manifestFile), { recursive: true });
+    fs.writeFileSync(manifestFile, JSON.stringify({ slug: 'e2e-late', name: 'e2e-late', description: 'e2e', schedule: '0 0 1 1 *', priority: 'low', expectedDurationMinutes: 1, enabled: true, origin: 'user', execute: { type: 'script', value: 'true' }, manifestVersion: 1 }));
     // The switch is the bearer-only PATCH; once off, the late job is "off", never late.
     const patched = await request(app).patch('/jobs/e2e-late').set(auth).send({ enabled: false });
     expect(patched.status).toBe(200);

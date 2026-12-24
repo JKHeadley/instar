@@ -1,0 +1,122 @@
+{
+  "ts": "2026-12-24T23:21:39.156Z",
+  "slug": "group-job-switch-works-and-jobs-survive-a-failed-migration",
+  "headCommit": "e995ffb35feb51e4ab3b9f6aac8b5a3e0faf17db",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "irreversibility: src/scheduler/MigrationInvariants.ts touches migration",
+    "migration / fleet-rollout surface: src/commands/jobMigrate.ts touches migrate*() migration family",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 5,
+  "loc": 76,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/jobMigrate.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/scheduler/DisabledBodyDrift.ts",
+      "src/scheduler/MigrationInvariants.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 66,
+    "deletedLines": 10
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e4fe2dd29001ab9bedb1a8972abdacb6d17f1a28e248d5e0654f2d945065c211",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop, timer or retry is added; the migration is still tried once"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A switch writes to the file that already wins, and a failed migration puts back what it found; no new route, setting or loop, and a revert undoes both.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-24T23-21-08-004Z-group-job-switch-works-and-jobs-survive-a-failed-migration-4433107e.json",
+      "hash": "daf6014dc0072f30cffa3017d16588f39da5880a",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-job-switch-works-and-jobs-survive-a-failed-migration.md",
+      "hash": "4a1e96c345c8237de4aa2b788ee63643a73efb34",
+      "stagedHash": "4a1e96c345c8237de4aa2b788ee63643a73efb34"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 65
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 85
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/jobMigrate.ts",
+        "added": 34,
+        "deleted": 0,
+        "baseBlob": "8f77a8ec68a82fe6d5bb773ffcb0d7beaca16a86",
+        "stagedBlob": "18acfa9a3f3dcbc58fabaf851c3b01e28d9cc344"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 6,
+        "deleted": 5,
+        "baseBlob": "90af5637db58f317e77e3701a53c3601973d7086",
+        "stagedBlob": "9fa6864630cb5002cf58f574131f5284bdb5600a"
+      },
+      {
+        "path": "src/scheduler/DisabledBodyDrift.ts",
+        "added": 18,
+        "deleted": 0,
+        "baseBlob": "1b5460ca6c554062f484ab737d97d6008335c384",
+        "stagedBlob": "0378b331a6a50a746cdce93e1b3488c1dd1e1f24"
+      },
+      {
+        "path": "src/scheduler/MigrationInvariants.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "ae05ff19444c51ae798a5f426e4fee602e1c7c24",
+        "stagedBlob": "3a6ad94a472a2c2d4636dbaf733f8cb09d21b96f"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 7,
+        "deleted": 4,
+        "baseBlob": "5dc26d6e1b11ec2d16d4552d49b5d04da7f92f76",
+        "stagedBlob": "639abdc96198d7bfe7118a40266b0631c6c1720b"
+      }
+    ]
+  }
+}

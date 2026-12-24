@@ -195,7 +195,7 @@ import { installAutoStart, installBootWrapper, installShadowRestoreHelper, SYSTE
 import { BOOT_PAIRING_POLICY_HOLD_MARKER } from './bootPairingPolicyHold.js';
 import { autoStartRefusalReason, takeLastAutoStartRefusal } from './ThrowawayAgentGuard.js';
 import { installBuiltinJobs } from '../scheduler/InstallBuiltinJobs.js';
-import { jobsMigrate } from '../commands/jobMigrate.js';
+import { jobsMigrate, rollBackFailedMigration, snapshotJobFiles } from '../commands/jobMigrate.js';
 import { snapshotUserNamespace, verifyMigrationInvariants } from '../scheduler/MigrationInvariants.js';
 import { appendMigrationEvent, normalizePerEntryAction, type MigrationEvent } from '../scheduler/MigrationLedger.js';
 import { randomUUID } from 'node:crypto';
@@ -9190,7 +9190,7 @@ if [[ "$ACTIVE" != "true" ]]; then`;
    *   - SKIP entirely if `.instar/jobs/.migration-complete.json` exists
    *     (operator already confirmed completion via Dashboard).
    *   - SKIP entirely if `.instar/jobs/.migration-abandoned.json` exists
-   *     (operator explicitly chose to roll back).
+   *     (rolled back: by the operator, or automatically after a failed check).
    *   - SKIP if `.instar/jobs.json` is absent (nothing to migrate).
    *   - Otherwise, invoke `jobsMigrate({ defaultAction: 'fork' })` —
    *     fork policy preserves the operator's customized body in user/
@@ -9228,7 +9228,7 @@ if [[ "$ACTIVE" != "true" ]]; then`;
         return;
       }
       if (fs.existsSync(abandonedMarker)) {
-        result.skipped.push('legacy jobs.json migration: explicitly abandoned by operator');
+        result.skipped.push('legacy jobs.json migration: explicitly abandoned or rolled back earlier');
         return;
       }
 
@@ -9245,6 +9245,7 @@ if [[ "$ACTIVE" != "true" ]]; then`;
         preMigrationJobs = [];
       }
       const preMigrationUserSnapshot = snapshotUserNamespace(stateDir);
+      const preMigrationFiles = snapshotJobFiles(stateDir);
 
       const packageRoot = path.resolve(__dirname, '..', '..');
       const instarVersion = this.readBundledInstarVersion(packageRoot);
@@ -9265,9 +9266,9 @@ if [[ "$ACTIVE" != "true" ]]; then`;
         });
 
         if (!verification.ok) {
-          // Fail-closed (invariant 9): roll back via abandon.
+          // Fail-closed (invariant 9): back to exactly the job files that were here before.
           try {
-            jobsMigrate({ agentStateDir: stateDir, packageRoot, abandon: true });
+            rollBackFailedMigration(stateDir, preMigrationFiles);
           } catch (rollbackErr) {
             result.errors.push(
               `legacy jobs.json migration: invariant verification failed AND rollback errored — ` +

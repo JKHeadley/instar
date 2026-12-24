@@ -168,3 +168,21 @@ export function clearDisabledAtBodyHash(stateDir: string, slug: string): void {
 // inspect what the hash is computed over without having to know which
 // module owns it.
 export { normalize };
+
+/**
+ * Switch a job on or off in its own manifest, the file the loader prefers over
+ * jobs.json. Returns false when the job has no manifest. A job without a body
+ * file (a script job) has no body hash to record; only `enabled` changes.
+ */
+export function setManifestEnabled(stateDir: string, slug: string, enabled: boolean): boolean {
+  const manifestPath = path.join(stateDir, 'jobs', 'schedule', `${slug}.json`);
+  if (!fs.existsSync(manifestPath)) return false;
+  if (enabled) {
+    clearDisabledAtBodyHash(stateDir, slug);
+  } else if (stampDisabledAtBodyHash(stateDir, slug) === null) {
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
+    manifest.enabled = false;
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n', 'utf-8');
+  }
+  return true;
+}

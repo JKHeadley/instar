@@ -113,6 +113,39 @@ describe('PostUpdateMigrator auto-migrate-legacy-jobs.json (Phase 5)', () => {
     expect(stateContents.some((f) => f.startsWith('jobs.json.pre-migrate-'))).toBe(true);
   });
 
+  it('keeps every job that was there before when the migration check fails', () => {
+    // A job edited after an earlier migration: jobs.json still holds the old text, so the check fails.
+    writeJobsJson([
+      { slug: 'edited-job', schedule: '0 9 * * *', execute: { type: 'prompt', value: 'old text\n' } },
+      { slug: 'not-migrated-yet', schedule: '0 8 * * *', execute: { type: 'prompt', value: 'x\n' } },
+    ]);
+    const jobs = path.join(stateDir, 'jobs');
+    const before: Record<string, string> = {
+      'schedule/edited-job.json': '{"slug":"edited-job","schedule":"0 7 * * *"}\n',
+      'schedule/custom-report.json': '{"slug":"custom-report","schedule":"0 6 * * *"}\n',
+      'user/edited-job.md': 'the newer text\n',
+      'user/custom-report.md': 'my report\n',
+      'instar/shipped-job.md': 'shipped\n',
+    };
+    for (const [file, text] of Object.entries(before)) {
+      fs.mkdirSync(path.dirname(path.join(jobs, file)), { recursive: true });
+      fs.writeFileSync(path.join(jobs, file), text);
+    }
+
+    const result = { upgraded: [] as string[], skipped: [] as string[], errors: [] as string[] };
+    (makeMigrator() as any).autoMigrateLegacyJobsJson(result);
+
+    expect(result.errors.join(' ')).toContain('rolled back to pre-migration state');
+    const after: Record<string, string> = {};
+    for (const sub of ['schedule', 'user', 'instar']) {
+      if (!fs.existsSync(path.join(jobs, sub))) continue;
+      for (const f of fs.readdirSync(path.join(jobs, sub))) after[`${sub}/${f}`] = fs.readFileSync(path.join(jobs, sub, f), 'utf-8');
+    }
+    expect(after).toEqual(before);
+    const marker = JSON.parse(fs.readFileSync(path.join(jobs, '.migration-abandoned.json'), 'utf-8'));
+    expect(marker.reason).toBe('automatic rollback after a failed migration check');
+  });
+
   it('does NOT auto-write .migration-complete.json (only Dashboard does)', () => {
     writeJobsJson([{ slug: 'a', execute: { type: 'prompt', value: 'x' }, schedule: '* * * * *' }]);
 

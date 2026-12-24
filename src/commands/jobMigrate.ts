@@ -286,6 +286,40 @@ export function undoCarriedInstructionsOverrides(agentStateDir: string): number 
   return removed;
 }
 
+/** Every job file a migration may write (schedule/ manifests, user/ templates), as it stands now: path → bytes. */
+export type JobFilesSnapshot = ReadonlyMap<string, Buffer>;
+
+export function snapshotJobFiles(agentStateDir: string): JobFilesSnapshot {
+  const files = new Map<string, Buffer>();
+  for (const sub of ['schedule', 'user']) {
+    const dir = path.join(agentStateDir, 'jobs', sub);
+    if (!fs.existsSync(dir)) continue;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isFile()) files.set(path.join(dir, entry.name), fs.readFileSync(path.join(dir, entry.name)));
+    }
+  }
+  return files;
+}
+
+/**
+ * Undo a migration whose own check failed (ACT-365): put back what it changed and remove only what it added.
+ * Unlike an operator's `--abandon`, it never removes a job that was there before the migration ran.
+ */
+export function rollBackFailedMigration(agentStateDir: string, before: JobFilesSnapshot): void {
+  for (const [file, bytes] of before) {
+    if (!fs.existsSync(file) || !fs.readFileSync(file).equals(bytes)) fs.writeFileSync(file, bytes);
+  }
+  for (const file of snapshotJobFiles(agentStateDir).keys()) {
+    if (!before.has(file)) SafeFsExecutor.safeUnlinkSync(file, { operation: 'rollBackFailedMigration: remove a file the failed migration added' });
+  }
+  fs.writeFileSync(
+    path.join(agentStateDir, 'jobs', '.migration-abandoned.json'),
+    JSON.stringify({ abandonedAt: new Date().toISOString(), reason: 'automatic rollback after a failed migration check' }, null, 2),
+    'utf-8',
+  );
+  undoCarriedInstructionsOverrides(agentStateDir);
+}
+
 export function jobsMigrate(opts: JobMigrateOptions): MigrationOutcome {
   const { agentStateDir, packageRoot } = opts;
   const defaultAction: DefaultAction = opts.defaultAction ?? 'fail';

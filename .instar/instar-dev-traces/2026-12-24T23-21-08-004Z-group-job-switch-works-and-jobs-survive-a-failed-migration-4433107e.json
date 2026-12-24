@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-job-switch-works-and-jobs-survive-a-failed-migration",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T23:21:08.004Z",
+  "artifactPath": "upgrades/side-effects/group-job-switch-works-and-jobs-survive-a-failed-migration.md",
+  "artifactSha256": "a5c032e9f72f39a3ae061a4744508ca16a8c078b53262140b90b6c112dd209ba",
+  "coveredFiles": [
+    "src/commands/jobMigrate.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/scheduler/DisabledBodyDrift.ts",
+    "src/scheduler/MigrationInvariants.ts",
+    "src/server/routes.ts",
+    "tests/e2e/console-home-lifecycle.test.ts",
+    "tests/integration/scheduler-live-state-lifecycle.test.ts",
+    "tests/unit/PostUpdateMigrator-autoMigrate.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A switch writes to the file that already wins, and a failed migration puts back what it found; no new route, setting or loop, and a revert undoes both.",
+  "eli16Path": "upgrades/side-effects/job-switch-works-and-jobs-survive-a-failed-migration.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-job-switch-works-and-jobs-survive-a-failed-migration.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e4fe2dd29001ab9bedb1a8972abdacb6d17f1a28e248d5e0654f2d945065c211",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T23:21:08.547Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop, timer or retry is added; the migration is still tried once"
+  }
+}

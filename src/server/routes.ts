@@ -432,6 +432,7 @@ import type { AuthorizationRequestStore, AuthorizationRequest } from '../core/Au
 import { planTransferByNickname } from '../core/TransferByNickname.js';
 import type { JobScheduler } from '../scheduler/JobScheduler.js';
 import { averageMeasuredJobSuccessRates } from '../scheduler/JobRunHistory.js';
+import { setManifestEnabled } from '../scheduler/DisabledBodyDrift.js';
 import type { InstarConfig, JobPriority, Session } from '../core/types.js';
 import { IntelligenceRouter } from '../core/IntelligenceRouter.js';
 import { QUOTA_PAUSE_PERCENT } from '../feedback-factory/triage/FeedbackTriageService.js';
@@ -23361,8 +23362,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         res.status(503).json({ error: 'state dir not configured' });
         return;
       }
-      const { clearDisabledAtBodyHash } = await import('../scheduler/DisabledBodyDrift.js');
-      clearDisabledAtBodyHash(stateDir, req.params.slug);
+      if (!setManifestEnabled(stateDir, req.params.slug, true)) {
+        res.status(404).json({ error: `slug "${req.params.slug}" has no manifest` });
+        return;
+      }
       res.json({ ok: true });
     } catch (err) {
       res.status(500).json({ error: operatorError(err, res.app?.locals?.stateDir) });
@@ -23688,10 +23691,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       return;
     }
 
-    // Update the job's enabled state in the jobs.json config file
+    // Update the job's enabled state in its own manifest, which the loader prefers, or else in jobs.json
     try {
       const jobsFile = ctx.config.scheduler.jobsFile ?? path.join(ctx.config.stateDir, '..', 'jobs.json');
-      if (fs.existsSync(jobsFile)) {
+      if (!setManifestEnabled(ctx.config.stateDir, slug, body.enabled) && fs.existsSync(jobsFile)) {
         const jobsData = JSON.parse(fs.readFileSync(jobsFile, 'utf-8'));
         const jobEntry = (jobsData.jobs || jobsData).find((j: { slug: string }) => j.slug === slug);
         if (jobEntry) {

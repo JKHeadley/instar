@@ -7,7 +7,7 @@
  * staged on-disk state AFTER `jobsMigrate` completes but BEFORE the
  * PostUpdateMigrator considers the migration final. Failure produces a
  * structured result the caller uses to roll back via
- * `jobsMigrate({ abandon: true })` (fail-closed, invariant 9).
+ * `rollBackFailedMigration` (fail-closed, invariant 9).
  *
  * Invariant 6 (in-flight protection) is structurally satisfied at update-
  * apply time because no jobs run mid-update; the migrator runs BEFORE the

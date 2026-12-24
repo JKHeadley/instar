@@ -10,14 +10,14 @@ import { JobScheduler } from '../../src/scheduler/JobScheduler.js';
 import { createTempProject, createMockSessionManager } from '../helpers/setup.js';
 import type { TempProject, MockSessionManager } from '../helpers/setup.js';
 
-async function invokePatch(router: Router, url: string, body: unknown): Promise<{ status: number; body: any }> {
+async function invokePatch(router: Router, url: string, body: unknown, method = 'PATCH'): Promise<{ status: number; body: any }> {
   return new Promise((resolve, reject) => {
     const req = Object.assign(new Readable({
       read() {
         this.push(null);
       },
     }), {
-      method: 'PATCH',
+      method,
       url,
       originalUrl: url,
       headers: {},
@@ -176,6 +176,36 @@ describe('scheduler live state lifecycle', () => {
     const result = await scheduler.triggerJob('live-job', 'manual');
     expect(result).toBe('skipped');
     expect(mockSM._spawnCount).toBe(0);
+  });
+
+  it('PATCH /jobs/:slug switches a job that has its own manifest, script or agentmd, off and on again', async () => {
+    const dir = path.join(project.stateDir, 'jobs');
+    for (const sub of ['schedule', 'user']) fs.mkdirSync(path.join(dir, sub), { recursive: true });
+    const manifestFile = (slug: string) => path.join(dir, 'schedule', `${slug}.json`);
+    const base = { origin: 'user', schedule: '0 * * * *', priority: 'medium', expectedDurationMinutes: 5, model: 'haiku', enabled: true, unrestrictedTools: true, manifestVersion: 1 };
+    // live-job is also in jobs.json: its manifest wins, so the switch must reach the manifest.
+    for (const [slug, execute] of [['live-job', { type: 'agentmd' }], ['own-body', { type: 'agentmd' }], ['own-script', { type: 'script', value: 'true' }]] as const) {
+      fs.writeFileSync(manifestFile(slug), JSON.stringify({ ...base, slug, name: slug, description: slug, execute }));
+      if (execute.type === 'agentmd') fs.writeFileSync(path.join(dir, 'user', `${slug}.md`), `---\nname: ${slug}\ndescription: ${slug}\n---\nSay hello.\n`);
+    }
+    scheduler.refreshJobs();
+    for (const slug of ['live-job', 'own-body', 'own-script']) {
+      expect(scheduler.getJobs().find(j => j.slug === slug)?.enabled, slug).toBe(true);
+      for (const enabled of [false, true]) {
+        const res = await invokePatch(router, `/jobs/${slug}`, { enabled });
+        expect(res.status, `${slug} ${enabled}: ${JSON.stringify(res.body)}`).toBe(200);
+        expect(scheduler.getJobs().find(j => j.slug === slug)?.enabled, slug).toBe(enabled);
+        const manifest = JSON.parse(fs.readFileSync(manifestFile(slug), 'utf-8'));
+        expect(manifest.enabled, slug).toBe(enabled);
+        expect(typeof manifest.disabledAtBodyHash, slug).toBe(!enabled && slug !== 'own-script' ? 'string' : 'undefined');
+      }
+    }
+  });
+
+  it('POST /jobs/:slug/enable refuses a job without a manifest instead of answering ok', async () => {
+    const res = await invokePatch(router, '/jobs/live-job/enable', {}, 'POST');
+    expect(res.status).toBe(404);
+    expect(res.body.ok).toBeUndefined();
   });
 
   it('PATCH /jobs/:slug disables live scheduled admission before the next tick', async () => {
