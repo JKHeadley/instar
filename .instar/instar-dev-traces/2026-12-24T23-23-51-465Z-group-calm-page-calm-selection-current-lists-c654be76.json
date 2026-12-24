@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "slug": "group-calm-page-calm-selection-current-lists",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T23:23:51.465Z",
+  "artifactPath": "upgrades/side-effects/group-calm-page-calm-selection-current-lists.md",
+  "artifactSha256": "5a6153083d62868f36a0fb42ed7e6f2fb6d4380f2942f408efdbe19c945279f6",
+  "coveredFiles": [
+    "dashboard/docs/doc-page.js",
+    "src/core/JobCoverageMonitor.ts",
+    "src/core/poolRouteGet.ts",
+    "src/monitoring/ResourceLedger.ts",
+    "tests/integration/lease-job-coverage-routes.test.ts",
+    "tests/unit/ResourceLedger.test.ts",
+    "tests/unit/doc-page-app-selection.test.ts",
+    "tests/unit/lease-job-coverage.test.ts",
+    "tests/unit/pool-route-get.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Three small repairs: one query, one page script and one read between machines that is already allowed in a wider form; no new route, setting or loop, and a revert undoes all three.",
+  "eli16Path": "upgrades/side-effects/calm-page-calm-selection-current-lists.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-calm-page-calm-selection-current-lists.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "425c81fd3120d10436e2aed131203eb785d7094094dbf753d1a587e4a4ddf7e5",
+    "excludedPaths": [],
+    "withheldPathCount": 3,
+    "checkedAt": "2026-12-24T23:23:52.305Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry; an action that started by itself waits for a tap, and the pace of the existing read is unchanged"
+  }
+}

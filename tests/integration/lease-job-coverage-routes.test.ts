@@ -4,6 +4,11 @@ import request from 'supertest';
 import { createRoutes, type RouteContext } from '../../src/server/routes.js';
 import { authMiddleware } from '../../src/server/middleware.js';
 import { acceptJobCoverage } from '../../src/core/JobCoverage.js';
+import fs from 'node:fs';
+import type { AddressInfo } from 'node:net';
+import type { Server } from 'node:http';
+import { createPoolRouteGetHandler } from '../../src/core/poolRouteGet.js';
+import { redactForDevice } from '../../src/server/mobileSessionTerminalRoutes.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { leaseJobHttpFixture } from '../helpers/lease-job-http.js';
 
@@ -89,5 +94,35 @@ describe('lease coverage real HTTP routes', () => {
       .toMatchObject({ complete: true, machineId: fixture.identity.machineId, jobs: [] });
     expect(acceptJobCoverage(response.body, fixture.identity.machineId, 'b'.repeat(64), key)).toBeNull();
     expect(ctx.jobCoverageStop).toBeTypeOf('function');
+  });
+
+  it('the real answer still verifies after the signed read took its secrets out, and holds only the job list fields', async () => {
+    fixture = await leaseJobHttpFixture();
+    fs.writeFileSync(fixture.config.scheduler!.jobsFile, JSON.stringify([{ slug: 'nightly', name: 'Nightly', description: 'd', schedule: '0 3 * * *',
+      priority: 'low', expectedDurationMinutes: 5, model: 'sonnet', enabled: true, execute: { type: 'prompt', value: 'body-of-the-job' } }]));
+    ctx = {
+      config: fixture.config, state: fixture.state, coordinator: fixture.coordinator,
+      meshSelfId: fixture.identity.machineId, scheduler: null, telegram: null,
+      startTime: new Date(), currentInboundByTopic: new Map(), resolvePeerUrls: () => [],
+    } as unknown as RouteContext;
+    const app = express();
+    app.use(express.json());
+    app.use(authMiddleware(fixture.config.authToken!));
+    app.use(createRoutes(ctx));
+    const server = await new Promise<Server>((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+    try {
+      // The answering side as server.ts builds it: its own token, its own secrets removed.
+      const answer = await createPoolRouteGetHandler({
+        baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, token: fixture.config.authToken!,
+        clean: (t) => redactForDevice(t, [fixture.config.authToken, fixture.config.dashboardPin]),
+      })('/jobs/coverage-snapshot?nonce=' + 'a'.repeat(64));
+      expect(answer).toMatchObject({ ok: true, status: 200 });
+      const body = JSON.parse((answer as { body: string }).body);
+      const key = fixture.identityManager.getSigningPublicKeyPem(fixture.identity.machineId)!;
+      expect(acceptJobCoverage(body, fixture.identity.machineId, 'a'.repeat(64), key))
+        .toMatchObject({ complete: true, jobs: [{ slug: 'nightly', schedule: '0 3 * * *', enabled: true }] });
+      expect(Object.keys(body).sort()).toEqual(['complete', 'generation', 'jobs', 'machineId', 'nonce', 'signature', 'version']);
+      expect(Object.keys(body.jobs[0]).sort()).toEqual(['enabled', 'schedule', 'slug']);
+    } finally { await new Promise<void>((resolve) => { server.close(() => resolve()); }); }
   });
 });

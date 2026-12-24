@@ -6,6 +6,9 @@ import type { JobDefinition } from '../../src/core/types.js';
 import { generateSigningKeyPair } from '../../src/core/MachineIdentity.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { JobCoverageStore, acceptJobCoverage, assignJobCoverageGeneration, compareJobCoverage, projectJobCoverage, signJobCoverage } from '../../src/core/JobCoverage.js';
+import { createPoolRouteGetHandler } from '../../src/core/poolRouteGet.js';
+import { installPoolRouteGet } from '../../src/server/poolPeerFetch.js';
+import { redactForDevice } from '../../src/server/mobileSessionTerminalRoutes.js';
 import { PromotionCatchUpStore } from '../../src/scheduler/PromotionCatchUpStore.js';
 import { readRecentPromotion, requestRoleRestart } from '../../src/core/roleFollowRestart.js';
 
@@ -146,6 +149,71 @@ describe('peer polling and promotion attention', () => {
       expect(redirectMode).toBe('manual');
       expect(monitor.store.read()[machineA].payload.jobs.map(j => j.slug)).toEqual(['gci']);
     } finally { global.fetch = previous; SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'lease-job-coverage-test-cleanup' }); }
+  });
+
+  /** One poll of machine A from B over the signed mesh; `answer` is A's side. Every plain request is counted. */
+  async function signedPoll(dir: string, publicKey: string, answer: (target: unknown) => Promise<unknown>, before?: (store: JobCoverageStore) => void) {
+    const { JobCoverageMonitor } = await import('../../src/core/JobCoverageMonitor.js');
+    const identityManager = {
+      loadIdentity: () => ({ machineId: machineB, name: 'studio' }),
+      loadRegistry: () => ({ machines: { [machineA]: { status: 'active' } } }),
+      getSigningPublicKeyPem: () => publicKey,
+    } as any;
+    const plain: string[] = [];
+    const previous = global.fetch;
+    global.fetch = (async (url: string | URL | Request) => { plain.push(String(url)); return new Response('{"error":"Invalid auth token"}', { status: 403 }); }) as typeof fetch;
+    installPoolRouteGet(async (_machineId, target) => ({ ok: true, status: 200, result: await answer(target) }));
+    try {
+      // A plain public address: the credential guard refuses to send a token there.
+      const monitor = new JobCoverageMonitor({ stateDir: dir, jobsFile: path.join(dir, 'jobs.json'), projectDir: dir, port: 4040,
+        authToken: 'asker-token', identityManager, isAwake: () => false,
+        peerUrls: () => [{ machineId: machineA, url: 'http://203.0.113.7:4042', kind: 'last-known-url' }],
+        alert: async () => {}, reconcileDefaults: () => [] });
+      before?.(monitor.store);
+      await monitor.poll();
+      return { row: monitor.store.read()[machineA], plain };
+    } finally { installPoolRouteGet(null); global.fetch = previous; }
+  }
+
+  it('reads the job list of a machine with another token over the signed mesh and sends no token', async () => {
+    const dir = temp();
+    const keys = generateSigningKeyPair();
+    try {
+      const { row, plain } = await signedPoll(dir, keys.publicKey, createPoolRouteGetHandler({
+        baseUrl: 'http://127.0.0.1:1', token: 'server-token-secret', clean: (t) => redactForDevice(t, ['server-token-secret', '654321']),
+        fetchImpl: (async (url: string) => new Response(JSON.stringify(signJobCoverage(
+          projectJobCoverage(machineA, [job('gci', { catchUpPolicy: 'ask', machines: ['studio'] })]), new URL(url).searchParams.get('nonce')!, keys.privateKey)))) as unknown as typeof fetch,
+      }));
+      expect(row).toMatchObject({ status: 'fresh' });
+      expect(row.payload.jobs).toEqual([{ slug: 'gci', schedule: '0 * * * *', enabled: true, machines: ['studio'], catchUpPolicy: 'ask' }]);
+      expect(plain).toEqual([]);
+    } finally { SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'lease-job-coverage-test-cleanup' }); }
+  });
+
+  it('an older machine that does not take this read keeps its last good list, says why, and gets no token', async () => {
+    const dir = temp();
+    const keys = generateSigningKeyPair();
+    try {
+      const { row, plain } = await signedPoll(dir, keys.publicKey, async () => ({ ok: false, reason: 'path-not-allowed' }),
+        (store) => store.record(projectJobCoverage(machineA, [job('gci')]), new Date('2026-12-01T00:00:00Z')));
+      expect(row).toMatchObject({ status: 'unavailable', error: 'unauthorized', observedAt: '2026-12-01T00:00:00.000Z' });
+      expect(row.payload.jobs.map(j => j.slug)).toEqual(['gci']);
+      expect(plain).toEqual([]);
+    } finally { SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'lease-job-coverage-test-cleanup' }); }
+  });
+
+  it('a list changed on the way, as by a redaction inside it, is refused', async () => {
+    const dir = temp();
+    const keys = generateSigningKeyPair();
+    try {
+      const { row } = await signedPoll(dir, keys.publicKey, createPoolRouteGetHandler({
+        baseUrl: 'http://127.0.0.1:1', token: 't', clean: (t) => redactForDevice(t, ['nightly-654321']),
+        fetchImpl: (async (url: string) => new Response(JSON.stringify(signJobCoverage(
+          projectJobCoverage(machineA, [job('nightly-654321')]), new URL(url).searchParams.get('nonce')!, keys.privateKey)))) as unknown as typeof fetch,
+      }));
+      expect(row).toMatchObject({ status: 'unavailable', error: 'invalid-signed-snapshot' });
+      expect(row.payload.jobs).toEqual([]);
+    } finally { SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'lease-job-coverage-test-cleanup' }); }
   });
 
   it('retries a failed alert after an hour, reminds daily, and closes on repair', async () => {

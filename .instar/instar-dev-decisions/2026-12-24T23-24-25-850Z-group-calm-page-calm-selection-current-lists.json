@@ -1,0 +1,109 @@
+{
+  "ts": "2026-12-24T23:24:25.850Z",
+  "slug": "group-calm-page-calm-selection-current-lists",
+  "headCommit": "581f103a89508cb81c633b2923f381e9d9ee2c39",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 44,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/docs/doc-page.js",
+      "src/core/JobCoverageMonitor.ts",
+      "src/core/poolRouteGet.ts",
+      "src/monitoring/ResourceLedger.ts"
+    ],
+    "addedLines": 26,
+    "deletedLines": 18
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "425c81fd3120d10436e2aed131203eb785d7094094dbf753d1a587e4a4ddf7e5",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry; an action that started by itself waits for a tap, and the pace of the existing read is unchanged"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Three small repairs: one query, one page script and one read between machines that is already allowed in a wider form; no new route, setting or loop, and a revert undoes all three.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-24T23-23-51-465Z-group-calm-page-calm-selection-current-lists-c654be76.json",
+      "hash": "d1d74fa21a6c21d77f002ff474698b95bbe2888e",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-calm-page-calm-selection-current-lists.md",
+      "hash": "c4d0c1f75fd19bc635fbedc377085ef22ea2d247",
+      "stagedHash": "c4d0c1f75fd19bc635fbedc377085ef22ea2d247"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 254
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1401
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 371
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/docs/doc-page.js",
+        "added": 15,
+        "deleted": 14,
+        "baseBlob": "da813ee122651a1cf3ba6eaf74c72f8d492f8f49",
+        "stagedBlob": "c1b22d993d510a55b0d660cd31fc3702fb5848d8"
+      },
+      {
+        "path": "src/core/JobCoverageMonitor.ts",
+        "added": 5,
+        "deleted": 3,
+        "baseBlob": "0b3233145058dad7c989fed84688a0a497d5cbae",
+        "stagedBlob": "6cc75a2d61df21da8b872e5035fac151be89d204"
+      },
+      {
+        "path": "src/core/poolRouteGet.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "0d64421884b414f72f63ff34f97727400be18118",
+        "stagedBlob": "7f98f528e913c54cb3c54b3f26889c6c0418035d"
+      },
+      {
+        "path": "src/monitoring/ResourceLedger.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "495ab43551cf1024ffb479fb7601094848e4d906",
+        "stagedBlob": "979d43d3d0abe881eae4752e5bfe1c378431130e"
+      }
+    ]
+  }
+}

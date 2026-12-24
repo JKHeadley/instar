@@ -10,9 +10,10 @@
 //
 // Page → app, via window.webkit.messageHandlers.instarDocs.postMessage(message):
 //   {type:'ready', docId, title, openComments}       after the first render
-//   {type:'selection', docId, start, end}             a text selection (debounced), projection
-//                                                     offsets in the LATEST version; the app shows
-//                                                     its own sheet and cuts the quote itself
+//   {type:'selection', docId, start, end}             Comment was tapped on a text selection:
+//                                                     projection offsets in the LATEST version. The
+//                                                     app opens its own sheet at once and cuts the
+//                                                     quote itself, so selecting alone never sends it
 //   {type:'write', id, op, docId, fields, text?}      a thread action: op ∈ reply | resolve |
 //                                                     reopen | edit; `fields` are the signed
 //                                                     payload's fields WITHOUT hashes
@@ -54,7 +55,6 @@ const state = {
   device: null, // { bd, rec, privateKey, clock }
   focusKey: null,
   selection: null,
-  lastPostedSelection: '',
   pendingBridge: new Map(),
   pendingBatch: null,
   sendingComments: false,
@@ -1157,21 +1157,23 @@ function onSelectionChange() {
     const s = page ? currentSelection() : null;
     state.selection = s;
     if (!s || !page.version || !page.version.latest || !page.me || !page.me.canComment) { hidePill(); return; }
-    if (IN_APP) {
-      const sig = `${s.start}-${s.end}`;
-      if (sig === state.lastPostedSelection) return;
-      state.lastPostedSelection = sig;
-      try { bridge.postMessage({ type: 'selection', docId: DOC_ID, start: s.start, end: s.end }); } catch { /* the app shows nothing */ }
-      return;
-    }
     if (canWrite()) showPill(s);
-  }, IN_APP ? 350 : 200);
+  }, 200);
+}
+
+/** The Comment button: the page's own box in a browser, the app's sheet in the app. */
+function commentOnSelection() {
+  const s = state.selection;
+  if (!IN_APP) { openComposer(s); return; }
+  hidePill();
+  if (!s) return;
+  try { bridge.postMessage({ type: 'selection', docId: DOC_ID, start: s.start, end: s.end }); } catch { notice('The app did not answer. Open the document again.'); }
 }
 
 let pill = null;
 function showPill(s) {
   if (!pill) {
-    pill = button('Comment', () => openComposer(state.selection), 'pill', { 'aria-label': 'Comment on the selected text (C)' });
+    pill = button('Comment', commentOnSelection, 'pill', { 'aria-label': IN_APP ? 'Comment on the selected text' : 'Comment on the selected text (C)' });
     pill.addEventListener('pointerdown', (e) => e.preventDefault()); // keep the selection
     document.body.appendChild(pill);
   }
@@ -1290,7 +1292,6 @@ function installGlobalHandlers() {
         const done = state.pendingBridge.get(ev.id);
         if (done) { state.pendingBridge.delete(ev.id); done({ ok: ev.status >= 200 && ev.status < 300, status: ev.status, data: ev.body }); }
       } else if (ev.type === 'refresh') {
-        state.lastPostedSelection = '';
         load(state.versionId);
       } else if (ev.type === 'focus-comment') {
         if (state.page) focusThread(ev.commentKey); else state.focusKey = ev.commentKey;

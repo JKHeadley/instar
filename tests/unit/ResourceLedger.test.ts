@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { ResourceLedger } from '../../src/monitoring/ResourceLedger.js';
 
 describe('ResourceLedger — rate-limit event store (Phase A)', () => {
@@ -107,6 +107,20 @@ describe('ResourceLedger — CPU/memory samples (Phase B)', () => {
     expect(rows.find(r => r.source === 'session:abc')!.currentCpuPercent).toBe(25);
     // session sources never carry heapUsed
     expect(rows.find(r => r.source === 'session:abc')!.currentHeapUsedBytes).toBeNull();
+  });
+
+  it('summary reads the samples of its window, not every sample ever kept', () => {
+    const l = mk();
+    const db = (l as unknown as { db: { prepare(sql: string): { all(...a: unknown[]): unknown[] } } }).db;
+    const prepare = vi.spyOn(db, 'prepare');
+    l.record({ ts: 1_000, source: 'session:gone', pid: 1, cpuPercent: 9, rssBytes: 900 });
+    l.record({ ts: 9_000, source: 'session:now', pid: 2, cpuPercent: 1, rssBytes: 100 });
+    expect(l.summary(5_000).map(r => r.source)).toEqual(['session:now']);
+    const sql = String(prepare.mock.calls[0][0]);
+    prepare.mockRestore();
+    const plan = (db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(5_000) as Array<{ detail: string }>).map(r => r.detail).join('\n');
+    expect(plan).toContain('SEARCH resource_samples USING INDEX idx_rs_ts (ts>?)');
+    expect(plan).not.toMatch(/SCAN resource_samples/);
   });
 
   it('recentSamples returns newest first, honors window + source filter + limit', () => {
