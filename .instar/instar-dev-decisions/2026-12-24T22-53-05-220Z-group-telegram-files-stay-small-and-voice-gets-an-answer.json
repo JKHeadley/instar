@@ -1,0 +1,111 @@
+{
+  "ts": "2026-12-24T22:53:05.220Z",
+  "slug": "group-telegram-files-stay-small-and-voice-gets-an-answer",
+  "headCommit": "e995ffb35feb51e4ab3b9f6aac8b5a3e0faf17db",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter"
+  ],
+  "belowFloor": true,
+  "files": 4,
+  "loc": 62,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/lifeline/TelegramLifeline.ts",
+      "src/messaging/TelegramAdapter.ts",
+      "src/messaging/telegram-origin/OriginStoreBackend.ts",
+      "src/messaging/userNotices.ts"
+    ],
+    "addedLines": 56,
+    "deletedLines": 6
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "13aa93ee48cc50c3d0f905f923b2ed711562218f989dbf8bcc5df735a34159ea",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop, timer or retry is added; one notice for each message a person sent"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The archiving step takes a row out and puts it back in its short form after a comparison, and a dropped message gets one fixed sentence; no new route, setting or loop, and a revert undoes both.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-24T22-52-32-154Z-group-telegram-files-stay-small-and-voice-gets-an-answer-694a8d18.json",
+      "hash": "f47c7e9e05bbfaf63d2767a5e86aaedf260c4285",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-telegram-files-stay-small-and-voice-gets-an-answer.md",
+      "hash": "56ce928c1f8941aca8887443f76e8f21345d0c24",
+      "stagedHash": "56ce928c1f8941aca8887443f76e8f21345d0c24"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 76
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 74
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/lifeline/TelegramLifeline.ts",
+        "added": 13,
+        "deleted": 2,
+        "baseBlob": "f792b66e2d3e23df2aa2d8a63a1c059c7ddfba53",
+        "stagedBlob": "49c3b006abff2e09a877aeed3a5bb1413fbde32e"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 11,
+        "deleted": 2,
+        "baseBlob": "b06dd673cd596d135080d7eeda15debd8b2ec369",
+        "stagedBlob": "176761852a7513d950ad1c39558240533866a1e6"
+      },
+      {
+        "path": "src/messaging/telegram-origin/OriginStoreBackend.ts",
+        "added": 13,
+        "deleted": 2,
+        "baseBlob": "ed668e7a3973389d842e9ad6dd24418bdc452011",
+        "stagedBlob": "e684f4109c5e2f704fce7287a0560bff03475bdc"
+      },
+      {
+        "path": "src/messaging/userNotices.ts",
+        "added": 19,
+        "deleted": 0,
+        "baseBlob": "ff8de8226a70bacf6db980ec25d13d265ee4519f",
+        "stagedBlob": "cd4620857cf35d2776b9786bc73195a8c6a7e641"
+      }
+    ]
+  }
+}

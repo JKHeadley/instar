@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-telegram-files-stay-small-and-voice-gets-an-answer",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T22:52:32.154Z",
+  "artifactPath": "upgrades/side-effects/group-telegram-files-stay-small-and-voice-gets-an-answer.md",
+  "artifactSha256": "e2129f757066f855ba15d0fa520b8b88e9f2092a8c777cb238759317eb326c16",
+  "coveredFiles": [
+    "src/lifeline/TelegramLifeline.ts",
+    "src/messaging/TelegramAdapter.ts",
+    "src/messaging/telegram-origin/OriginStoreBackend.ts",
+    "src/messaging/userNotices.ts",
+    "tests/unit/telegram-origin/store-retention.test.ts",
+    "tests/unit/unreadable-kind-notice.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The archiving step takes a row out and puts it back in its short form after a comparison, and a dropped message gets one fixed sentence; no new route, setting or loop, and a revert undoes both.",
+  "eli16Path": "upgrades/side-effects/telegram-files-stay-small-and-voice-gets-an-answer.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-telegram-files-stay-small-and-voice-gets-an-answer.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "13aa93ee48cc50c3d0f905f923b2ed711562218f989dbf8bcc5df735a34159ea",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T22:52:32.571Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop, timer or retry is added; one notice for each message a person sent"
+  }
+}
