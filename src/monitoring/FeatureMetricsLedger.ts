@@ -1150,6 +1150,8 @@ export class FeatureMetricsLedger {
   reliability(opts: { sinceHours?: number } = {}): FeatureReliabilitySummary {
     const sinceMs = this.sinceMsFrom(opts);
     // One grouped query: (feature, error_class) groups, folded per feature in JS.
+    // `+feature` keeps SQLite off the (feature, ts) index: for the grouping it walked every row ever
+    // recorded, on the server's own thread, every 15 seconds. With it, only the window is read.
     const rows = this.db.prepare(
       `SELECT
          feature,
@@ -1158,7 +1160,7 @@ export class FeatureMetricsLedger {
          SUM(CASE WHEN kind='llm' AND outcome='error' THEN 1 ELSE 0 END) AS llmErrors
        FROM feature_metrics
        WHERE ts >= ? AND kind='llm'
-       GROUP BY feature, errorClass`,
+       GROUP BY +feature, errorClass`,
     ).all(sinceMs) as Array<{ feature: string; errorClass: string | null; realLlmCalls: number; llmErrors: number }>;
     const byFeature = new Map<string, { realLlmCalls: number; llmErrors: number; errorClasses: Record<string, number> }>();
     for (const row of rows) {

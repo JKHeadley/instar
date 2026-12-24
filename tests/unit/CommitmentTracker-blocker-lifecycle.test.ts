@@ -32,6 +32,42 @@ describe('CommitmentTracker blocker lifecycle', () => {
     expect(t.get(c.id)!.blockerEpisodes![0].closedAtMs).toEqual(expect.any(Number));
   });
 
+  it('marks a closed episode complete once: later rounds and a restart write nothing', () => {
+    const t = tracker();
+    const dir = dirs[dirs.length - 1];
+    const store = path.join(dir, 'state', 'commitments.json');
+    const c = t.record({ userRequest: 'x', agentResponse: 'y', type: 'behavioral', behavioralRule: 'z' });
+    t.transitionState(c.id, { blockedOn: 'external' });
+    const episodeId = t.get(c.id)!.blockerEpisodes![0].episodeId;
+    expect(t.markBlockerClearTelemetryComplete(c.id, episodeId, 5)).toBe(false); // still open
+    t.transitionState(c.id, { blockedOn: 'none' });
+
+    expect(t.markBlockerClearTelemetryComplete(c.id, episodeId, 7)).toBe(true);
+    expect(t.get(c.id)!.blockerEpisodes![0].clearTelemetryCompleteAtMs).toBe(7);
+
+    const reopened = new CommitmentTracker({ stateDir: dir, liveConfig: new LiveConfig(dir), blockerLifecycleEnabled: true });
+    const rename = vi.spyOn(fs, 'renameSync');
+    for (let i = 0; i < 3; i++) {
+      expect(t.markBlockerClearTelemetryComplete(c.id, episodeId)).toBe(true);
+      expect(reopened.markBlockerClearTelemetryComplete(c.id, episodeId)).toBe(true);
+    }
+    expect(rename.mock.calls.filter(([, to]) => to === store)).toEqual([]);
+  });
+
+  it('keeps the mark and the closed episode through later changes and a second blocker', () => {
+    const t = tracker();
+    const c = t.record({ userRequest: 'x', agentResponse: 'y', type: 'behavioral', behavioralRule: 'z' });
+    t.transitionState(c.id, { blockedOn: 'external' });
+    t.transitionState(c.id, { blockedOn: 'none' });
+    const first = t.get(c.id)!.blockerEpisodes![0];
+    t.markBlockerClearTelemetryComplete(c.id, first.episodeId, 7);
+    t.transitionState(c.id, { blockedOn: 'external' });
+    const episodes = t.get(c.id)!.blockerEpisodes!;
+    expect(episodes).toHaveLength(2);
+    expect(episodes[0]).toEqual({ ...first, clearTelemetryCompleteAtMs: 7 });
+    expect(episodes[1].closedAtMs).toBeUndefined();
+  });
+
   it('rolls back an authoritative mutation when rename fails', () => {
     const t = tracker();
     const c = t.record({ userRequest: 'x', agentResponse: 'y', type: 'behavioral', behavioralRule: 'z' });

@@ -140,6 +140,28 @@ describe('SessionWatchdog pipeline guard', () => {
   });
 
   describe('checkSession integration — tail piped from producer should not escalate', () => {
+    it.each(['cut -c1-160', 'tee out/times.log'])('leaves `%s` alone at 7 minutes: it waits for its producer', async (command) => {
+      const evaluate = vi.fn().mockResolvedValue('stuck');
+      (watchdog as any).intelligence = { evaluate };
+      (watchdog as any).getChildProcesses = vi.fn().mockReturnValue([{ pid: 77001, command, elapsedMs: 410_000 }]);
+      await (watchdog as any).checkSession('test-session');
+      expect(evaluate).not.toHaveBeenCalled();
+      expect((watchdog as any).signalIfIdentityMatches).not.toHaveBeenCalled();
+    });
+
+    it.each(['<defunct>', '[node] <defunct>'])('passes over a finished `%s` and still ends the stuck command after it', async (command) => {
+      (watchdog as any).intelligence = { evaluate: vi.fn().mockResolvedValue('stuck') };
+      (watchdog as any).hasActivePipelineSibling = vi.fn().mockReturnValue(false);
+      (watchdog as any).getChildProcesses = vi.fn().mockReturnValue([
+        { pid: 77002, command, elapsedMs: 900_000 },
+        { pid: 77003, command: 'make all', elapsedMs: 240_000 },
+      ]);
+      await (watchdog as any).checkSession('test-session');
+      const signal = (watchdog as any).signalIfIdentityMatches;
+      expect(signal).toHaveBeenCalledTimes(1);
+      expect(signal).toHaveBeenCalledWith(expect.objectContaining({ pid: 77003 }), 'SIGINT');
+    });
+
     it('skips escalation when stuck child is `tail -N` with active producer sibling', async () => {
       // Simulate a session where claude has `tail -40` as its direct child
       // (the zsh-exec artifact) and the process group has an active python3
