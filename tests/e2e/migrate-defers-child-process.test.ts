@@ -38,7 +38,8 @@ function treeHashes(root: string): Record<string, string> {
 }
 
 function run(entry: string, args: string[], cwd: string, timeout = 25_000) {
-  return spawnSync(process.execPath, [entry, ...args], { cwd, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'pipe'], timeout });
+  // `--now` prints the release texts since 1.3.2215: over Node's default 1 MiB since 1.3.2413, and growing.
+  return spawnSync(process.execPath, [entry, ...args], { cwd, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'pipe'], timeout, maxBuffer: 64 * 1024 * 1024 });
 }
 
 function expectDeferred(r: ReturnType<typeof run>) {
