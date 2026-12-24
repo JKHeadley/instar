@@ -455,6 +455,7 @@ import {
 import { PlaywrightSeatLease } from '../core/PlaywrightSeatLease.js';
 import { writeConfigAtomic, readSelfKnowledgeFlags } from '../core/BootSelfKnowledge.js';
 import { buildViewTunnelUrl } from './viewTunnelUrl.js';
+import { relayFollowMeAction, type FollowMeAction } from '../core/followMeAction.js';
 import { rateLimiter, OUTBOUND_GATE_REVIEW_BUDGET_MS, resolveFollowMeBudgets, FOLLOWME_SIMPLE_RELAY_FETCH_MS, bearerMatches, MOBILE_SESSION_ACTION_TIMEOUT_MS, MOBILE_SESSION_MOVE_TIMEOUT_MS } from './middleware.js';
 import { relayHoldHours } from '../threadline/relayVerdict.js';
 import {
@@ -48464,6 +48465,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     cancelEnrollment(req.params.id, followMeSubmitInFlight, 'follow-me', res);
   });
 
+  /** One sign-in step to the machine that owns the login; `machineId` null = this machine. */
+  const relayFollowMe = (machineId: string | null | undefined, baseUrl: string, timeoutMs: number, action: FollowMeAction) =>
+    relayFollowMeAction({ machineId: machineId || null, baseUrl, token: ctx.config.authToken ?? '', timeoutMs, signed: ctx.meshSignedRead ?? null }, action);
+
   // WS5.2 code paste-back — FRONTING RELAY: the operator's single dashboard calls this;
   // it carries the code one authed hop to the machine that owns the login pane. self →
   // local submit-code; peer → POST {code} to that peer's local submit-code. The code rides
@@ -48495,14 +48500,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       baseUrl = peer.url;
     }
     try {
-      const r = await fetch(`${baseUrl}/subscription-pool/follow-me/enroll/${encodeURIComponent(id)}/submit-code`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${ctx.config.authToken}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code }),
-        signal: AbortSignal.timeout(FOLLOWME_SIMPLE_RELAY_FETCH_MS),
-      });
-      const body = await r.json().catch(() => ({}));
-      res.status(r.status).json(body);
+      const r = await relayFollowMe(machineId === selfId ? null : machineId, baseUrl, FOLLOWME_SIMPLE_RELAY_FETCH_MS, { action: 'submit-code', id, code });
+      res.status(r.status).json(r.body);
     } catch (err) {
       res.status(502).json({ error: 'could not reach the machine doing the login — try again in a moment, or restart the sign-in from the dashboard grid' });
     }
@@ -48537,13 +48536,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       baseUrl = peer.url;
     }
     try {
-      const r = await fetch(`${baseUrl}/subscription-pool/follow-me/enroll/${encodeURIComponent(id)}/cancel`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${ctx.config.authToken}`, 'Content-Type': 'application/json' },
-        signal: AbortSignal.timeout(FOLLOWME_SIMPLE_RELAY_FETCH_MS),
-      });
-      const body = await r.json().catch(() => ({}));
-      res.status(r.status).json(body);
+      const r = await relayFollowMe(machineId === selfId ? null : machineId, baseUrl, FOLLOWME_SIMPLE_RELAY_FETCH_MS, { action: 'cancel', id });
+      res.status(r.status).json(r.body);
     } catch (err) {
       res.status(502).json({ error: 'could not reach the machine doing the login — try again' });
     }
@@ -48692,13 +48686,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       // here aborted a peer that was still legitimately working (the 2026-08-20
       // "Couldn't start: Request timeout" report).
       const relayFetchMs = resolveFollowMeBudgets(afmCfg?.remoteScrapeTimeoutMs).relayFetchMs;
-      const r = await fetch(`${baseUrl}/subscription-pool/follow-me/enroll/start`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${ctx.config.authToken}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mandateId, accountId }),
-        signal: AbortSignal.timeout(relayFetchMs),
-      });
-      const body = await r.json().catch(() => ({})) as {
+      const r = await relayFollowMe(isSelf ? null : machineId, baseUrl, relayFetchMs, { action: 'start', mandateId, accountId });
+      const body = r.body as {
         login?: { id?: string; verificationUrl?: string; expectedEmail?: string; ttlExpiresAt?: string; notice?: string; kind?: string };
         error?: string;
       };

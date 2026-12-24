@@ -183,6 +183,13 @@ describe('MeshRpc — per-command RBAC (§L0)', () => {
     expect(seen[0]).toEqual({ sender: 'OPERATOR', command: cmd });
   });
 
+  it('follow-me-action passes the same gate as the mandate: refused without it, never the any-peer class', () => {
+    const cmd: MeshCommand = { type: 'follow-me-action', action: 'cancel', id: 'a1' };
+    expect(checkCommandRBAC(cmd, 'ANY_PEER', rbac())).toEqual({ ok: false, reason: 'mandate-deliver-unauthorized' });
+    expect(checkCommandRBAC(cmd, 'ANY_PEER', rbac({ authorizeMandateDeliver: () => false })).ok).toBe(false);
+    expect(checkCommandRBAC(cmd, 'ACTIVE', rbac({ authorizeMandateDeliver: ({ sender }) => sender === 'ACTIVE' })).ok).toBe(true);
+  });
+
   it('state-snapshot is read/observe class — any registered peer → ok (no router/owner role)', () => {
     // The single-origin snapshot pull is self-binding (origin === serving machine);
     // RBAC adds NO authorization beyond verifyEnvelope, exactly like the other

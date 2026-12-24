@@ -262,6 +262,9 @@ export type MeshCommand =
       /** The R4a-signed bundle: the mandate + its asymmetric issuance signature. */
       portable: import('../coordination/AccountFollowMeMandateBridge.js').PortableMandate;
     }
+  // Start, finish or cancel an account sign-in on this machine (src/core/followMeAction.ts). Same gate as the
+  // mandate above; the handler calls this machine's own route, which keeps every check it has.
+  | import('./followMeAction.js').FollowMeActionCommand
   // Pool Dashboard Streaming (POOL-DASHBOARD-STREAM-SPEC §2.3): a peer asks this
   // machine to mint a single-use bearer ticket so it may open a /pool-stream WS
   // and watch `session`. Read/observe class — minting a ticket discloses
@@ -789,6 +792,7 @@ export function checkCommandRBAC(command: MeshCommand, sender: MachineId, deps: 
       }) ?? false;
       return authd ? { ok: true, reason: 'ok' } : { ok: false, reason: 'slice-renew-unauthorized' };
     }
+    case 'follow-me-action':
     case 'account-follow-me-mandate-deliver': {
       // WS5.2 R4a — deliberately its OWN case (NOT the "any registered peer" read class). The
       // RBAC gate proves the sender is a registered ACTIVE peer (verifyEnvelope already did the

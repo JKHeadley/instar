@@ -1,0 +1,36 @@
+# An account sign-in on another machine works from the one dashboard again: side effects
+
+**Change class:** correction — corrects: observed: on 2026-12-24 at 01:14 two machines answered HTTP 403 when the dashboard machine asked for their waiting account sign-ins — surface: the owner can start, finish or cancel a sign-in on another machine from the one dashboard
+
+Tier 1. Runtime files: src/core/followMeAction.ts (new), src/core/MeshRpc.ts, src/core/meshVerbFenceClass.ts, src/core/poolRouteGet.ts, src/core/fetchPeerSubscriptionViews.ts, src/server/middleware.ts, src/server/routes.ts and src/commands/server.ts. Test files: tests/unit/follow-me-action.test.ts, tests/unit/pool-route-get.test.ts, tests/unit/MeshRpc.test.ts, tests/unit/followme-timeout-budget-chain.test.ts, tests/unit/fetch-peer-subscription-views.test.ts and tests/integration/follow-me-action-signed.test.ts.
+
+- **Harm removed.** The owner signs in accounts for all machines on one dashboard, which passes each step to the other machine with its own token. Machines do not share tokens, so two of ours refused to show their waiting sign-ins, with 403 (measured on 23 December 2026 at 23:45 and on 24 December at 01:14). Starting, sending the code, cancelling and asking whether it is done go the same way in the code. That they are refused too was read, not tried on a real sign-in.
+- **Smallest change.** Two more rows in the list of signed reads, one signed command with exactly three steps, and the existing signed read of the account list where the other machine looks up an account it does not hold. All of it goes together: a link that shows while the code is refused is a dead end. The other machine calls its own routes, so every check there stays. The answer limit of the signed connection grows with the time a sign-in may take. No setting removes the harm.
+- **Left out on purpose.** The repair of a sign-in on another machine (approve, retry, cancel and its setting), which still sends the token and needs a change of its own; and the order of the time limits for a pasted code, which stays as it was.
+- **Over-block.** Once the signed connection is up, the steps use only that and never the token. A machine that shares the token but has an older version refuses until it is updated.
+- **Under-block.** Any active machine of the agent can send the steps, as any holder of the token could before. The one-time code travels inside the signed command; whether the way is encrypted depends on the address used, as before.
+- **What the operator sees.** The waiting links of the other machines, and the real answer of the other machine to each step.
+- **Now visible again.** With the account lists of the other machines, the scan for accounts to set up can make offers, adding an account finds duplicates, and a start is refused if two machines name different emails for one account. These are the existing rules.
+- **Layer and authority.** The command names one of three steps with exactly its fields and reaches only the three existing routes. The rule for the sender is the one of the mandate. See docs/signal-vs-authority.md.
+- **Multi-machine posture.** This is a multi-machine repair. The asking machine signs each step, the other machine carries it out with its own token. The command is taken only from an active registered machine of the same agent while account sign-ins between machines are switched on, the same rule as for the mandate. Both machines need this version: one on an older version refuses, and the owner is told that the step was not taken, also where the two share a token. A one-machine agent, and a sign-in on the machine itself, work as before.
+- **External surfaces.** No route changes its answer for its own machine. The signed connection may take longer to answer; every caller keeps its own limit.
+- **Rollback.** Revert the commit. No migration or state repair.
+
+## Seen before
+
+- **Searched:** the history of the sign-in relays, of the account list between machines and of the list of signed reads; pull requests about sign-ins on other machines.
+- **Found:** #4737 of 16 December and #4531 moved many reads between machines to the signed connection for this cause, the account list among them, but not this use of it and none of the steps. #1912 made a sign-in keep the kind of an account that another machine holds; it relies on the same list.
+- **Differs:** nothing in kind for the reads. The three steps change something, so they are a command, not a read.
+
+## Constitution check
+
+One run on this record, completed, four possible violations.
+
+- **Migration Parity.** Not one: the change is server code only. It installs or changes no hook, setting, script, skill or agent instruction, so every existing machine gets it with its next ordinary update.
+- **Bug-Fix Evidence Bar.** The refusal is reproduced by tests: two servers with different tokens, where every step is refused without the signed connection and arrives with it. The run without the two decisive files is named in the pull request beside the run with them. The reader's verdict is about the code only, and says so.
+- **Live-User-Channel Proof Before Done.** Right, and open: it was not shown on the real dashboard, because both machines must have this version first. The author then reads the real list of waiting sign-ins on the dashboard machine, which must no longer name 403. A real sign-in is not started only for a test; the next one that is needed is the proof of the steps.
+- **Judgment Within Floors.** Not in this change: the 40 seconds for a pasted code are present code that this change does not touch, and the record names them as left out.
+
+## Framework generality
+
+The change is framework-agnostic: it sits between the servers of one agent, before any session, and has no branch on claude-code, codex-cli or gemini-cli.
