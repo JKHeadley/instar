@@ -8,9 +8,10 @@
  * direct success (receiver-side receipt time, plus the load average it carried)
  * so a restart renders "stale, last direct contact 20:35, load 11.5" instead.
  *
- * Saved evidence is DISPLAY ONLY: it never makes a machine `online`, never
- * feeds placement, and keeps its original receipt time forever (re-reading the
- * file never makes it younger). Follows the GuardPostureStore pattern.
+ * Saved evidence never makes a machine `online`, never picks where work goes,
+ * and keeps its original receipt time forever (re-reading the file never makes
+ * it younger). Besides display it has one use: it bounds how old the addresses
+ * of a silent machine may be before they count as evidence (advertSetFresh). Follows the GuardPostureStore pattern.
  *
  * Identity rule: records are keyed on the REGISTRY's machine identity at the
  * heartbeat-ingestion chokepoint; a body-claimed id never reaches this store.

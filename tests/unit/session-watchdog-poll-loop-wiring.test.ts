@@ -85,6 +85,35 @@ describe('SessionWatchdog poll-loop wiring', () => {
     wd.stop?.();
   });
 
+  it("Claude Code's own git file watcher is never judged; the same text elsewhere and a stuck command beside it are", async () => {
+    const wd = new SessionWatchdog(config(), sessionManager(), {} as any) as any;
+    wd.getClaudePid = vi.fn().mockReturnValue(12345);
+    wd.isProcessAlive = vi.fn().mockReturnValue(true);
+    const judge = vi.fn().mockResolvedValue({ verdict: 'legitimate', by: 'judge' });
+    wd.judgeCommand = judge;
+    const WRAPPER = '/bin/sh -c exec 3<&0; "$@" & watcher=$!; (read -r _ <&3; kill 0) & stopper=$!; wait $watcher; kill $stopper sh git';
+    const GIT = '/opt/homebrew/bin/git -c protocol.ext.allow=never fsmonitor--daemon run';
+    // A new copy with new process numbers every ten minutes, each long past the three-minute threshold.
+    for (const pid of [7001, 7101, 7201]) {
+      wd.getChildProcesses = vi.fn().mockResolvedValue([
+        { pid, parentPid: 12345, command: WRAPPER, elapsedMs: 40_000_000 },
+        { pid: pid + 1, parentPid: pid, command: GIT, elapsedMs: 40_000_000 },
+        { pid: pid + 2, parentPid: pid, command: WRAPPER, elapsedMs: 40_000_000 },
+      ]);
+      for (let poll = 0; poll < 3; poll += 1) await wd.checkSession('echo-subscription-management');
+    }
+    expect(judge).not.toHaveBeenCalled();
+
+    const STUCK = { pid: 8001, parentPid: 12345, command: 'node scripts/build-everything.mjs', elapsedMs: 300_000 };
+    const ELSEWHERE = { pid: 8003, parentPid: 8002, command: WRAPPER, elapsedMs: 300_000 };
+    // A direct child that only contains the helper's text is not the helper.
+    const MENTIONS = { pid: 8004, parentPid: 12345, command: `grep -rn ${WRAPPER} /repo`, elapsedMs: 700_000 };
+    wd.getChildProcesses = vi.fn().mockResolvedValue([{ pid: 7001, parentPid: 12345, command: WRAPPER, elapsedMs: 40_000_000 }, STUCK, ELSEWHERE, MENTIONS]);
+    for (let poll = 0; poll < 3; poll += 1) await wd.checkSession('echo-subscription-management');
+    expect(judge.mock.calls.map((call: unknown[]) => call[0])).toEqual([STUCK.command, ELSEWHERE.command, MENTIONS.command]);
+    wd.stop?.();
+  });
+
   it('a check hung inside a sleeping loop is still judged on its own', async () => {
     const wd = new SessionWatchdog(config(), sessionManager(), {} as any) as any;
     wd.getClaudePid = vi.fn().mockReturnValue(12345);

@@ -769,6 +769,9 @@ const STDIN_CONSUMER_PATTERNS: Array<{ cmd: RegExp; requiresNoFileArg: boolean }
   { cmd: /^(?:\S*\/)?jq(?:\s|$)/, requiresNoFileArg: true },
 ];
 
+/** The wrapper Claude Code starts its own git file watcher with (gitFileWatch); it ends when the session closes its stdin. */
+const CLAUDE_GIT_FILE_WATCH = '/bin/sh -c exec 3<&0; "$@" & watcher=$!; (read -r _ <&3; kill 0) & stopper=$!;';
+
 const EXCLUDED_PREFIXES = [
   '/bin/zsh -c -l source',
   '/bin/bash -c -l source',
@@ -1097,6 +1100,8 @@ export class SessionWatchdog extends EventEmitter {
     for (const c of children) {
       if (pushWaits.has(c.pid)) continue;
       if (protectedSubtrees.has(c.parentPid)) { protectedSubtrees.add(c.pid); continue; }
+      // Runs as long as its session, with git below it; every new copy used to cost one judge call.
+      if (c.parentPid === claudePid && c.command.startsWith(CLAUDE_GIT_FILE_WATCH)) { protectedSubtrees.add(c.pid); continue; }
       const infrastructure = classifyFrameworkInfrastructureProcess(c.command, framework);
       if (infrastructure.protected) {
         const verdict = await this.frameworkProvenance.classify({

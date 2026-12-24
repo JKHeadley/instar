@@ -1991,7 +1991,7 @@
     },
     {
       "category": "machine-direct-evidence",
-      "description": "Durable last DIRECT contact per peer machine with RECEIVER-side receipt time and the load average it carried (trustworthy-machine-load-and-mesh-floor A3) - survives local restarts so a peer renders `stale, last direct contact <age> ago` instead of `offline`. Written only at the heartbeat-ingestion chokepoint (registry-keyed identity). Display-only machine-local observability: never makes a machine online, never feeds placement.",
+      "description": "Durable last DIRECT contact per peer machine with RECEIVER-side receipt time and the load average it carried (trustworthy-machine-load-and-mesh-floor A3) - survives local restarts so a peer renders `stale, last direct contact <age> ago` instead of `offline`. Written only at the heartbeat-ingestion chokepoint (registry-keyed identity). Machine-local observability: never makes a machine online, never picks where work goes. Besides display it bounds how old a silent machine's advertised addresses may be as evidence (advertSetFresh).",
       "scope": "machine-local",
       "freshness": "live",
       "conflictShape": "single-writer",

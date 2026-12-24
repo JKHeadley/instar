@@ -52,7 +52,7 @@ describe('AgentWorktreeReaper generated files over a real git worktree (integrat
     // The reaper's process check also matches any command line naming `.worktrees/<folder name>`
     // under ANY root, so fixed names like `merged` matched another process on the M5 (#4808, 19 Dec:
     // "final re-check: a running process names the checkout") and the checkout was kept. Each name
-    // carries this run's own temp suffix; the real process check and every assertion stay as they were.
+    // carries this run's own temp suffix.
     const tag = path.basename(root).slice('awr-gen-int-'.length);
     leaf = { merged: `merged-${tag}`, logs: `with-logs-${tag}`, nm: `real-nm-${tag}` };
     home = path.join(root, 'agent-home');
@@ -108,7 +108,12 @@ describe('AgentWorktreeReaper generated files over a real git worktree (integrat
     SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: OP });
   });
 
-  const deps = () => makeAgentWorktreeReaperDeps({ instarRepo: home, worktreesDir, githubMergeCheck: false });
+  // No process works in these temporary checkouts, so the two process scans get that answer here, as in the
+  // unit tests. The real `lsof` lists the whole machine: on a loaded Mac it passed the reaper's 15 s limit,
+  // and the reaper then keeps every checkout for that reason instead of the one a case expects.
+  const deps = () => makeAgentWorktreeReaperDeps({
+    instarRepo: home, worktreesDir, githubMergeCheck: false, cwdRoots: () => new Set<string>(), commandLines: () => [],
+  });
 
   it('ships dry-run, and a dry run reports the merged generated-files checkout eligible with its projection', async () => {
     expect(DEFAULT_AGENT_WORKTREE_REAPER_CONFIG.dryRun).toBe(true);
@@ -185,5 +190,17 @@ describe('AgentWorktreeReaper generated files over a real git worktree (integrat
     expect(fs.existsSync(merged)).toBe(true);
     expect(fs.existsSync(path.join(merged, '.instar', 'audit', 'destructive-ops.jsonl'))).toBe(true);
     expect(fs.existsSync(archive)).toBe(false); // refused before anything was copied or deleted
+  });
+
+  it('the real scan sees this test\'s own process in its working folder', async () => {
+    // The one case with the real `lsof`. It only asks about the folder this process works in. A scan without
+    // an answer also reads as "in use", so a loaded machine cannot make it red.
+    const here = process.cwd();
+    const own = makeAgentWorktreeReaperDeps({
+      instarRepo: here, worktreesDir: path.dirname(here), githubMergeCheck: false,
+      inboundLinks: async () => new Set<string>(), commandLines: () => [],
+    });
+    await own.preparePass();
+    expect(own.isInUse(here)).toBe(true);
   });
 });
