@@ -28608,6 +28608,7 @@ const QUERY_PREFIXES = [
   'echo ', 'which ', 'head ', 'tail ', 'wc ', 'pwd', 'date'
 ];
 const GROUNDING_SKILLS = ['grounding', 'dawn', 'reflect', 'introspect', 'session-bootstrap'];
+const MAX_SESSION_ENTRIES = 50;
 
 function isScopeDoc(filePath) {
   if (!filePath) return false;
@@ -28632,6 +28633,21 @@ function loadState() {
     implementationDepth: 0, lastScopeCheck: null, lastCheckpointPrompt: null,
     sessionDocsRead: [], checkpointsDismissed: 0, lastImplementationTool: null, sessionStart: null
   };
+}
+
+// The checkpoint judges a session by its own count. The top-level fields stay the
+// machine's total, which GET /scope-coherence reads.
+function sessionEntry(state, sessionId, now) {
+  if (!state.sessions) state.sessions = {};
+  const entry = state.sessions[sessionId] || { implementationDepth: 0, sessionDocsRead: [], sessionStart: now };
+  entry.lastAction = now;
+  state.sessions[sessionId] = entry;
+  const ids = Object.keys(state.sessions);
+  if (ids.length > MAX_SESSION_ENTRIES) {
+    ids.sort((a, b) => state.sessions[a].lastAction.localeCompare(state.sessions[b].lastAction));
+    for (const id of ids.slice(0, ids.length - MAX_SESSION_ENTRIES)) delete state.sessions[id];
+  }
+  return entry;
 }
 
 function saveState(state) {
@@ -28663,31 +28679,34 @@ function saveState(state) {
       state.agentActivity[agentId].actions++;
     }
 
-    if (toolName === 'Edit' || toolName === 'Write') {
-      state.implementationDepth += 1;
-      state.lastImplementationTool = toolName + ':' + now;
-    } else if (toolName === 'Bash') {
-      const cmd = (toolInput.command || '').trim();
-      const isQuery = QUERY_PREFIXES.some(p => cmd.startsWith(p));
-      if (!isQuery && cmd.length > 10) {
-        state.implementationDepth += 1;
-        state.lastImplementationTool = 'Bash:' + now;
-      }
-    } else if (toolName === 'Read') {
-      const fp = toolInput.file_path || '';
-      if (isScopeDoc(fp)) {
-        state.implementationDepth = Math.max(0, state.implementationDepth - 10);
-        state.lastScopeCheck = now;
-        if (!state.sessionDocsRead.includes(fp)) {
-          state.sessionDocsRead.push(fp);
-          if (state.sessionDocsRead.length > 20) state.sessionDocsRead = state.sessionDocsRead.slice(-20);
+    const counts = input.session_id ? [state, sessionEntry(state, input.session_id, now)] : [state];
+    for (const count of counts) {
+      if (toolName === 'Edit' || toolName === 'Write') {
+        count.implementationDepth += 1;
+        count.lastImplementationTool = toolName + ':' + now;
+      } else if (toolName === 'Bash') {
+        const cmd = (toolInput.command || '').trim();
+        const isQuery = QUERY_PREFIXES.some(p => cmd.startsWith(p));
+        if (!isQuery && cmd.length > 10) {
+          count.implementationDepth += 1;
+          count.lastImplementationTool = 'Bash:' + now;
         }
-      }
-    } else if (toolName === 'Skill') {
-      const skill = toolInput.skill || '';
-      if (GROUNDING_SKILLS.includes(skill)) {
-        state.implementationDepth = 0;
-        state.lastScopeCheck = now;
+      } else if (toolName === 'Read') {
+        const fp = toolInput.file_path || '';
+        if (isScopeDoc(fp)) {
+          count.implementationDepth = Math.max(0, count.implementationDepth - 10);
+          count.lastScopeCheck = now;
+          if (!count.sessionDocsRead.includes(fp)) {
+            count.sessionDocsRead.push(fp);
+            if (count.sessionDocsRead.length > 20) count.sessionDocsRead = count.sessionDocsRead.slice(-20);
+          }
+        }
+      } else if (toolName === 'Skill') {
+        const skill = toolInput.skill || '';
+        if (GROUNDING_SKILLS.includes(skill)) {
+          count.implementationDepth = 0;
+          count.lastScopeCheck = now;
+        }
       }
     }
 
@@ -28788,14 +28807,16 @@ function fetchActiveJob() {
 
     const state = loadState();
     const now = Date.now();
-    const depth = state.implementationDepth || 0;
+    // This session's own count: another session's edits must not stop this one.
+    const own = _input.session_id ? ((state.sessions || {})[_input.session_id] || {}) : state;
+    const depth = own.implementationDepth || 0;
 
     if (depth < DEPTH_THRESHOLD) {
       process.exit(0);
       return;
     }
 
-    // Check cooldown
+    // Check cooldown (for the whole machine: one reminder at a time)
     if (state.lastCheckpointPrompt) {
       const elapsed = now - new Date(state.lastCheckpointPrompt).getTime();
       if (elapsed < COOLDOWN_MS) {
@@ -28805,8 +28826,8 @@ function fetchActiveJob() {
     }
 
     // Check minimum session age
-    if (state.sessionStart) {
-      const age = now - new Date(state.sessionStart).getTime();
+    if (own.sessionStart) {
+      const age = now - new Date(own.sessionStart).getTime();
       if (age < MIN_AGE_MS) {
         process.exit(0);
         return;
@@ -28816,7 +28837,7 @@ function fetchActiveJob() {
     // Fetch active job context from server
     const jobData = await fetchActiveJob();
     const dismissed = state.checkpointsDismissed || 0;
-    const docsRead = state.sessionDocsRead || [];
+    const docsRead = own.sessionDocsRead || [];
 
     let jobContext = '';
     if (jobData && jobData.active && jobData.job) {
