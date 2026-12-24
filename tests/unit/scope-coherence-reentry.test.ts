@@ -78,3 +78,37 @@ describe('scope-coherence-checkpoint — re-entry guard (C3) + codex stdout-safe
     expect(src).toContain("decision: 'block'");
   });
 });
+
+describe('scope-coherence — each session has its own count (#133)', () => {
+  function hook(name: string, input: object, cwd: string): string {
+    const m = new PostUpdateMigrator({ projectDir: cwd, stateDir: path.join(cwd, '.instar'), port: 4042, hasTelegram: false, projectName: 'scope-sessions-test' });
+    const file = path.join(cwd, `${name}.js`);
+    fs.writeFileSync(file, (m as unknown as { getHookContent(n: string): string }).getHookContent(name));
+    return (spawnSync('node', [file], {
+      input: JSON.stringify(input), encoding: 'utf-8', cwd,
+      env: { ...process.env, INSTAR_SESSION_ID: '', TERM_PROGRAM: 'iTerm.app', CLAUDE_PROJECT_DIR: cwd },
+    }).stdout || '').trim();
+  }
+
+  it("another session's edits do not stop a quiet session; its own edits still do", () => {
+    const cwd = fs.mkdtempSync(path.join(tmpDir, 'sessions-'));
+    const file = path.join(cwd, '.instar', 'state', 'scope-coherence.json');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const edit = (session_id: string) => hook('scope-coherence-collector', { session_id, tool_name: 'Edit', tool_input: { file_path: 'a.ts' } }, cwd);
+    // 19 edits and an hour of work by the busy session; the shared total stands at the same 19.
+    const hourAgo = new Date(Date.now() - 3_600_000).toISOString();
+    const nineteen = { implementationDepth: 19, sessionDocsRead: [], sessionStart: hourAgo, lastAction: hourAgo };
+    fs.writeFileSync(file, JSON.stringify({ ...nineteen, sessions: { busy: nineteen, quiet: { ...nineteen, implementationDepth: 0 } } }));
+
+    edit('quiet');
+    const state = JSON.parse(fs.readFileSync(file, 'utf-8'));
+    expect(state.implementationDepth).toBe(20); // the machine's total still counts everything
+    expect(state.sessions.quiet.implementationDepth).toBe(1);
+    expect(hook('scope-coherence-checkpoint', { session_id: 'quiet', hook_event_name: 'Stop' }, cwd)).toBe('');
+
+    edit('busy');
+    const blocked = JSON.parse(hook('scope-coherence-checkpoint', { session_id: 'busy', hook_event_name: 'Stop' }, cwd));
+    expect(blocked.decision).toBe('block');
+    expect(blocked.reason).toContain('for 20 actions');
+  });
+});

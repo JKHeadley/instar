@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-scope-count-per-session",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T06:49:31.159Z",
+  "artifactPath": "upgrades/side-effects/group-scope-count-per-session.md",
+  "artifactSha256": "16cfdbd701a0d569ff3222cfe17f56fb88dd7019962d6a0367f8ba31ba14a54e",
+  "coveredFiles": [
+    "src/core/PostUpdateMigrator.ts",
+    "tests/unit/scope-coherence-reentry.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two generated hooks keep a count per session in the same state file; the reminder itself stays; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/scope-count-per-session.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-scope-count-per-session.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "a24381c4172b646f73e985cbb970e3925a291d8245abb51dd2a4c4051d513e45",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T06:49:31.344Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry; at most 50 session entries are kept"
+  }
+}
