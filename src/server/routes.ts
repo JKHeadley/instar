@@ -8,7 +8,7 @@ import { getIntentAlignmentRuntime } from '../intentAlignment/runtime.js';
 import { TrustProfilesUnavailableError } from '../threadline/AgentTrustManager.js';
 import { EMPTY_PAIRING_INSTRUCTION, UNAVAILABLE_PAIRING_INSTRUCTION } from '../threadline/pairingStatus.js';
 import { pendingUpdateRestartTarget, readRestartRequestFile } from '../core/restartRequestFile.js';
-import { ordinaryPairedSend, isStandingRequest, standingRelaySendBranch, standingGateBranch, standingThreadlineHardRestriction, normalizeStandingRequest, STANDING_FP_RE, STANDING_SEND_TOOL_NAMES } from '../threadline/StandingPeerSend.js';
+import { authorOfLatestInbound, ordinaryPairedSend, isStandingRequest, standingRelaySendBranch, standingGateBranch, standingThreadlineHardRestriction, normalizeStandingRequest, STANDING_FP_RE, STANDING_SEND_TOOL_NAMES } from '../threadline/StandingPeerSend.js';
 import { sameAgentThreadlineTarget, sameAgentThreadlineRefusal } from '../core/sameAgentThreadlineSend.js';
 import { previewOwnerBindingBatch } from '../core/ChiefOfStaffBindingBatch.js';
 import { buildProjectCoverage } from '../core/ChiefOfStaffProjectProgress.js';
@@ -41029,6 +41029,15 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       },
       // A missing transcript can hide the resume entry, but its owner remains authoritative.
       threadPeer: id => ctx.threadResumeMap?.ownership?.(id).owner ?? ctx.threadResumeMap?.get(id)?.peerFingerprint ?? null,
+      latestInboundPeer(threadId, messageId) {
+        if (!isAuthenticatedThreadlineInbound({ listenerManager: ctx.listenerManager, threadLog: ctx.threadLog }, threadId, messageId)) return null;
+        return ctx.threadLog?.isPathConfined(threadId) ? authorOfLatestInbound(ctx.threadLog.read(threadId, { limit: 1000 }), messageId) : null;
+      },
+      messagesBlocked(address) {
+        const p = trust.getProfile(address);
+        return !!p && (p.level === 'untrusted' || !!p.blockedOperations?.includes('message')
+          || (!!p.allowedOperations?.length && !p.allowedOperations.includes('message')));
+      },
       resolveName(address) {
         const parts = /^(.+):([a-f0-9]{4,32})$/i.exec(address);
         const name = parts?.[1] ?? address;
@@ -41148,7 +41157,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         const chat = pairedChat(req.body.tool_name, req.body.tool_input);
         if (chat) return res.json({ action: chat.reason ? 'block' : 'proceed',
           ...(!chat.reason && chat.fingerprint ? { recipientFingerprint: chat.fingerprint } : {}),
-          reason: chat.reason ?? 'Verified Threadline peer', llmEvaluated: false, evaluatedAt: new Date().toISOString() });
+          reason: chat.reason ?? 'Ordinary Threadline message', llmEvaluated: false, evaluatedAt: new Date().toISOString() });
       }
       if (ctx.trustAccountPath && typeof req.body.tool_name === 'string') {
         // Description route: a description diff card reads GitHub inside this answer. The read gets the time left before

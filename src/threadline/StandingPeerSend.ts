@@ -21,6 +21,7 @@ import { maskInbound } from '../messaging/inboundCredentialMask.js';
 import type { ExternalOperationGate } from '../core/ExternalOperationGate.js';
 import type { AgentTrustProfile } from './AgentTrustManager.js';
 import { TrustProfilesUnavailableError } from './AgentTrustManager.js';
+import type { ThreadLogEntry } from './ThreadLog.js';
 
 /** A full Threadline fingerprint: exactly 32 lowercase hex characters. */
 export const STANDING_FP_RE = /^[0-9a-f]{32}$/;
@@ -290,18 +291,62 @@ export const STANDING_SEND_TOOL_NAMES: ReadonlySet<string> = new Set(['mcp__thre
 const CHAT_FIELDS = new Set(['agentId', 'message', 'threadId', 'inReplyTo', 'originTopicId',
   'purpose', 'newThread', 'waitForReply', 'timeoutSeconds', 'groundingAck']);
 
-export function ordinaryPairedSend(toolName: string, input: Record<string, unknown>, deps: {
+export interface OrdinarySendDeps {
   profileOf(fp: string): AgentTrustProfile | null | undefined;
   threadPeer(id: string): string | null;
   resolveName(name: string): string | null;
   knownLocal?(fp: string): boolean;
-}): 'ordinary' | 'governed' | 'mismatch' {
-  if (!STANDING_SEND_TOOL_NAMES.has(toolName) || !input || Object.keys(input).some(k => !CHAT_FIELDS.has(k))
-    || typeof input.agentId !== 'string' || !input.agentId.trim()
-    || typeof input.message !== 'string' || !input.message.trim()
-    || (input.threadId !== undefined && typeof input.threadId !== 'string')
-    || (input.inReplyTo !== undefined && (typeof input.inReplyTo !== 'string' || !input.threadId))) return 'governed';
-  const address = input.agentId;
+  /** The recorded peer of the thread's latest message, when that message is this authenticated inbound; else null. */
+  latestInboundPeer?(threadId: string, messageId: string): string | null;
+  /** True when the trust profile kept under this name or fingerprint does not allow messages. */
+  messagesBlocked?(address: string): boolean;
+}
+
+/**
+ * The agent that wrote this message, when it is the newest entry of the thread and that agent wrote every received one.
+ * Our own later entry, another or a missing author and a list that was cut short all give null. Entries come oldest first.
+ */
+export function authorOfLatestInbound(page: { entries: readonly ThreadLogEntry[]; hasMore: boolean }, messageId: string): string | null {
+  const last = page.entries.at(-1);
+  if (page.hasMore || last?.direction !== 'inbound' || last.messageId !== messageId) return null;
+  // Received entries only: our own may name a neighbour by its key where its messages carry its name.
+  const sameAuthor = page.entries.every(e => e.direction === 'outbound' || e.peerFingerprint === last.peerFingerprint);
+  return sameAuthor ? last.peerFingerprint ?? null : null;
+}
+
+export function ordinaryPairedSend(toolName: string, input: Record<string, unknown>, deps: OrdinarySendDeps): 'ordinary' | 'governed' | 'mismatch' {
+  const verdict = pairedSendVerdict(toolName, input, deps);
+  return verdict === 'governed' && answersLatestMessage(toolName, input, deps) ? 'ordinary' : verdict;
+}
+
+/**
+ * A reply to the agent that wrote last on this thread needs no pairing: it answers that agent and reaches nobody new.
+ * Who wrote last comes from the recorded message, never from the call. A neighbour on this machine is recorded by name.
+ */
+function answersLatestMessage(toolName: string, input: Record<string, unknown>, deps: OrdinarySendDeps): boolean {
+  if (!isPlainSend(toolName, input) || !input.threadId || !input.inReplyTo) return false;
+  const writer = deps.latestInboundPeer?.(input.threadId as string, input.inReplyTo as string)?.toLowerCase();
+  if (!writer) return false;
+  const address = input.agentId as string;
+  const name = address.replace(/:[a-f0-9]{4,32}$/i, ''); // the hook may add the resolved fingerprint to a name
+  const fp = (/^[a-f0-9]{16,64}$/i.test(address) ? address : deps.resolveName(address))?.toLowerCase();
+  if (writer !== name.toLowerCase() && writer !== fp) return false;
+  if (deps.messagesBlocked?.(name) || (fp && deps.messagesBlocked?.(fp))) return false;
+  const recorded = deps.threadPeer(input.threadId as string)?.toLowerCase();
+  return !recorded || recorded === writer || recorded === fp;
+}
+
+function isPlainSend(toolName: string, input: Record<string, unknown>): boolean {
+  return STANDING_SEND_TOOL_NAMES.has(toolName) && !!input && !Object.keys(input).some(k => !CHAT_FIELDS.has(k))
+    && typeof input.agentId === 'string' && !!input.agentId.trim()
+    && typeof input.message === 'string' && !!input.message.trim()
+    && (input.threadId === undefined || typeof input.threadId === 'string')
+    && (input.inReplyTo === undefined || (typeof input.inReplyTo === 'string' && !!input.threadId));
+}
+
+function pairedSendVerdict(toolName: string, input: Record<string, unknown>, deps: OrdinarySendDeps): 'ordinary' | 'governed' | 'mismatch' {
+  if (!isPlainSend(toolName, input)) return 'governed';
+  const address = input.agentId as string;
   const fp = /^[a-f0-9]{16,64}$/i.test(address) ? address.toLowerCase() : deps.resolveName(address);
   if (!fp || !STANDING_FP_RE.test(fp)) return 'governed';
   const profile = deps.profileOf(fp);
@@ -309,7 +354,7 @@ export function ordinaryPairedSend(toolName: string, input: Record<string, unkno
     || (profile.allowedOperations?.length && !profile.allowedOperations.includes('message'))) return 'governed';
   // Relay contact is evidence for ordinary chat only. Creating a default profile
   // is insufficient. Pending, failed, inherited and paused pairings never qualify here.
-  const owner = input.threadId ? deps.threadPeer(input.threadId) : null;
+  const owner = input.threadId ? deps.threadPeer(input.threadId as string) : null;
   const contact = profile.fingerprint === fp && profile.source !== 'mutual-verified'
     && profile.allowedOperations?.includes('message')
     && ['verified', 'trusted', 'autonomous'].includes(profile.level)
