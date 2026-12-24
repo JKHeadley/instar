@@ -48,6 +48,8 @@ export interface TmuxOperations {
   /** True when the last sendKeys for this session was refused before anything was typed. Read once (CMT-2792). */
   consumeRefusedBeforeTyping?(tmuxSession: string): boolean;
   getOutputLineCount(tmuxSession: string): number;
+  /** True while a starting session's own first message is not in yet. */
+  isFirstMessagePending?(tmuxSession: string): boolean;
   /**
    * Called once after a confirmed send (Project Momentum S11 §5: the message joins the session's current turn for the
    * `purposeReplyOf` reply link). Metadata only: it can never change the delivery result.
@@ -65,6 +67,10 @@ export class MessageDelivery implements IMessageDelivery {
   constructor(formatter: MessageFormatter, tmux: TmuxOperations) {
     this.formatter = formatter;
     this.tmux = tmux;
+  }
+
+  isFirstMessagePending(tmuxSession: string): boolean {
+    return this.tmux.isFirstMessagePending?.(tmuxSession) === true;
   }
 
   async checkInjectionSafety(tmuxSession: string): Promise<InjectionSafety> {

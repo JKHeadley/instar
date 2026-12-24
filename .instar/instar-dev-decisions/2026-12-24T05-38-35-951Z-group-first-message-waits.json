@@ -1,0 +1,133 @@
+{
+  "ts": "2026-12-24T05:38:35.951Z",
+  "slug": "group-first-message-waits",
+  "headCommit": "b7a0a5c6ccb900a9d55fe8496e9994b83b0cf114",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 38,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/SessionManager.ts",
+      "src/messaging/MessageDelivery.ts",
+      "src/messaging/messageDeliveryTmuxOps.ts",
+      "src/messaging/types.ts",
+      "src/threadline/ThreadlineRouter.ts"
+    ],
+    "addedLines": 38,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4e06799c8cced4bbac0449cc3067a265e6027862c8c06bf9deeb24507f1f10e8",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The wait ends after 30 seconds and starts nothing. No registered class names two messages typed into one starting session."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One bounded wait before typing. No setting, migration or stored state; a revert fully undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-24T05-38-10-234Z-group-first-message-waits-1a2d1560.json",
+      "hash": "d930f2518d5961a0f31aba31f801722176cbba26",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-first-message-waits.md",
+      "hash": "fd41695aa2dc89014d84bb34ec39f31ed636019e",
+      "stagedHash": "fd41695aa2dc89014d84bb34ec39f31ed636019e"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 106
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 141
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 160
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 44
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 195
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 5
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 79
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 48
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 998
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "044cd1e8d1a7c339090cb47a7d054322f0efa315",
+        "stagedBlob": "bb915b55abf5b432c2ae4f458786fa79873ee039"
+      },
+      {
+        "path": "src/messaging/MessageDelivery.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "bd29798ad3de1f3196040d9d7fb3dd6b7dfd6c65",
+        "stagedBlob": "8061380088f4dc645f93aa18c2935e3f2dc0d004"
+      },
+      {
+        "path": "src/messaging/messageDeliveryTmuxOps.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "7ddc6376b309382b9292904fd8b5aa7057e4e10d",
+        "stagedBlob": "8e99b70bbb35459045edd48f30031c1350de5484"
+      },
+      {
+        "path": "src/messaging/types.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "1597362322b1091b87d1e3af054f0506ad11b3c5",
+        "stagedBlob": "5a7d66583387e299cb8e019f9c66019af1cbefc9"
+      },
+      {
+        "path": "src/threadline/ThreadlineRouter.ts",
+        "added": 19,
+        "deleted": 0,
+        "baseBlob": "fcbced544b3a427747152e485e6391c527483345",
+        "stagedBlob": "aaceb9e0270430f4fcbc4a4e18c81aafcb0cf7c8"
+      }
+    ]
+  }
+}

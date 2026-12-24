@@ -39,6 +39,8 @@ export interface MessageDeliverySessionManager {
   consumeQueuedNotTyped?(tmuxSession: string): boolean;
   /** True when the last message was refused before anything was typed (CMT-2792). Read once. */
   consumeRefusedBeforeTyping?(tmuxSession: string): boolean;
+  /** True while a starting session's own first message is not in yet. */
+  isFirstMessagePending?(tmuxSession: string): boolean;
 }
 
 export interface MessageDeliveryTmuxOpsDeps {
@@ -70,6 +72,9 @@ export function createMessageDeliveryTmuxOps(deps: MessageDeliveryTmuxOpsDeps): 
     hasActiveHumanInput(_tmuxSession: string): boolean {
       // Agent sessions don't have human input — safe to inject
       return false;
+    },
+    isFirstMessagePending(tmuxSession: string): boolean {
+      return sessionManager.isFirstMessagePending?.(tmuxSession) === true;
     },
     consumeQueuedNotTyped(tmuxSession: string): boolean {
       return sessionManager.consumeQueuedNotTyped?.(tmuxSession) === true;

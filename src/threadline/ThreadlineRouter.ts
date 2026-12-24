@@ -263,6 +263,10 @@ function withRequiredAckInstruction(text: string, relayContext: RelayMessageCont
 
 const DEFAULT_MAX_HISTORY = 20;
 
+/** How long a message waits for a starting session's own first message (the longest start seen took about 10 s). */
+const FIRST_MESSAGE_WAIT_MS = 30_000;
+const FIRST_MESSAGE_POLL_MS = 250;
+
 /**
  * Receiver-side session affinity (§4.1).
  *
@@ -1634,6 +1638,8 @@ export class ThreadlineRouter {
     if (!entry.sessionName) return null;
 
     try {
+      await this.waitForFirstMessage(entry.sessionName);
+
       // SECURITY (spec §3.5): wrap the injected follow-up body in the SAME
       // grounding header/footer used on spawn/resume (untrusted-data framing).
       // Previously the raw body was injected unframed, so a follow-up carrying
@@ -1682,6 +1688,19 @@ export class ThreadlineRouter {
         featureEvidence.record('threadline.warmSessionA2A', { kind: 'error', reason: 'warm-delivery-threw', context: { threadId, sessionName: entry.sessionName } });
       }
       return null;
+    }
+  }
+
+  /**
+   * A session that is still starting has not received its own first message. Text typed into it
+   * now disturbs that paste, and the first message stays unsent. So a later message waits until
+   * the first one is in. After the limit it is typed as before: refusing it here would start a
+   * second session for the same conversation.
+   */
+  private async waitForFirstMessage(sessionName: string): Promise<void> {
+    const deadline = Date.now() + FIRST_MESSAGE_WAIT_MS;
+    while (this.messageDelivery?.isFirstMessagePending?.(sessionName) === true && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, FIRST_MESSAGE_POLL_MS));
     }
   }
 

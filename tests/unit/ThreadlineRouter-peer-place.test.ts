@@ -6,7 +6,7 @@
  * fresh id, nothing runs without an authenticated fingerprint or an admission, peer text
  * never reaches a session outside that place, and the prompt names the reply script.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { ThreadlineRouter, peerPlaceAudienceKey, type PeerPlacePolicy, type RelayMessageContext, type ThreadlineRouterConfig } from '../../src/threadline/ThreadlineRouter.js';
 import type { MessageEnvelope, AgentMessage } from '../../src/messaging/types.js';
 import { AGENT_SESSIONS_REFUSED_REASON } from '../../src/users/peerPlaceAdmission.js';
@@ -203,6 +203,49 @@ describe('ThreadlineRouter — another agent\'s place', () => {
     expect(result.injected).toBe(true);
     expect(spawnManager.evaluate).not.toHaveBeenCalled();
     expect(resumeMap.entries.get('new-thread').sessionName).toBe('place-session');
+  });
+
+  describe('while the live place session still waits for its own first message', () => {
+    let pending: boolean;
+    beforeEach(() => {
+      vi.useFakeTimers();
+      pending = true;
+      (delivery as any).isFirstMessagePending = vi.fn(() => pending);
+      policy.livePlaceSession = vi.fn(() => 'place-session') as any;
+      sessionAudience.set('place-session', peerPlaceAudienceKey(placeOf(A)));
+    });
+    afterEach(() => { vi.useRealTimers(); });
+
+    it('a second thread is typed only after the first message is in, into the same session', async () => {
+      const done = router.handleInboundMessage(envelope(A, 'second'), relay(A), { memoryPeerFingerprint: A });
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(delivery.deliverToSession).not.toHaveBeenCalled();
+      pending = false;
+      await vi.advanceTimersByTimeAsync(300);
+      const result = await done;
+      expect((delivery as any).isFirstMessagePending).toHaveBeenCalledWith('place-session');
+      expect(delivery.deliverToSession).toHaveBeenCalledTimes(1);
+      expect(result.injected).toBe(true);
+      expect(spawnManager.evaluate).not.toHaveBeenCalled();
+    });
+
+    it('two waiting messages keep their order', async () => {
+      const all = Promise.all(['second', 'third'].map((id) => router.handleInboundMessage(envelope(A, id, `body ${id}`), relay(A), { memoryPeerFingerprint: A })));
+      await vi.advanceTimersByTimeAsync(5_000);
+      pending = false;
+      await vi.advanceTimersByTimeAsync(300);
+      await all;
+      expect(delivery.deliverToSession.mock.calls.map((c: any[]) => c[1].message.threadId)).toEqual(['second', 'third']);
+    });
+
+    it('a first message that never goes in holds a later one for a limited time only, and starts no second session', async () => {
+      const done = router.handleInboundMessage(envelope(A, 'second'), relay(A), { memoryPeerFingerprint: A });
+      await vi.advanceTimersByTimeAsync(29_000);
+      expect(delivery.deliverToSession).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1_500);
+      expect((await done).injected).toBe(true);
+      expect(spawnManager.evaluate).not.toHaveBeenCalled();
+    });
   });
 
   it('resumes only a transcript written in this same place', async () => {
