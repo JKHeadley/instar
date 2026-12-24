@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-key-note-passkey-and-npm-test",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T15:09:05.749Z",
+  "artifactPath": "upgrades/side-effects/group-key-note-passkey-and-npm-test.md",
+  "artifactSha256": "8f304c8a350daf29cdfb37645fa4c184243ce01722b1c5c0899210e9b9119e11",
+  "coveredFiles": [
+    "src/commands/init.ts",
+    "src/core/PasskeyColdProof.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "tests/unit/dangerous-command-guard-fail-closed.test.ts",
+    "tests/unit/npm-publish-hold-hint.test.ts",
+    "tests/unit/passkey-cold-proof-transport-detail.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Three separate small repairs that share no file: one fixed text is read as a plain word in one check, an error text names its call, and one test uses an existing helper. No authority is added, and a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/key-note-passkey-and-npm-test.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-key-note-passkey-and-npm-test.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "893aea11b4ecc69e8250e0036ca59058f2d368d3fd64e4995c98465f637dd13b",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T15:09:06.107Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry; one check acts less often and one error text is longer."
+  }
+}

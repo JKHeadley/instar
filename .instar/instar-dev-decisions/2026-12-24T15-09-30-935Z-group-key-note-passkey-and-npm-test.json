@@ -1,0 +1,96 @@
+{
+  "ts": "2026-12-24T15:09:30.935Z",
+  "slug": "group-key-note-passkey-and-npm-test",
+  "headCommit": "c735d9c11667eaec8333c79d83fca4390ca79701",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 3,
+  "loc": 12,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/init.ts",
+      "src/core/PasskeyColdProof.ts",
+      "src/core/PostUpdateMigrator.ts"
+    ],
+    "addedLines": 9,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "893aea11b4ecc69e8250e0036ca59058f2d368d3fd64e4995c98465f637dd13b",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry; one check acts less often and one error text is longer."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Three separate small repairs that share no file: one fixed text is read as a plain word in one check, an error text names its call, and one test uses an existing helper. No authority is added, and a revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-24T15-09-05-749Z-group-key-note-passkey-and-npm-test-06ee7539.json",
+      "hash": "4f7f1d52da7b69921af37d85f197026c47c6cea7",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-key-note-passkey-and-npm-test.md",
+      "hash": "61af47af98f338ade40d675b809a5a2aaaa01d2c",
+      "stagedHash": "61af47af98f338ade40d675b809a5a2aaaa01d2c"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/init.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "b04575f5c813460f7710044e1826ec2e74c7833c",
+        "stagedBlob": "ec04e5ac9fc18eb18a3b0e7fba29062878261949"
+      },
+      {
+        "path": "src/core/PasskeyColdProof.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "e8b0d0d0db80e97a20abfb429bfd758ce40d59d4",
+        "stagedBlob": "19e0eebb2d52b651209eaf93d6c2e14e2f48df0c"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "8f894265773ae31913aa264e51bbb3cef28c3dcb",
+        "stagedBlob": "f7eb3a8044d619b601ec6e015032a9ef83a81289"
+      }
+    ]
+  }
+}
