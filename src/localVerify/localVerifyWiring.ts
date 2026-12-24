@@ -757,15 +757,19 @@ export async function buildStatusReconciler(opts: StatusReconcilerWiringOpts): P
 
 // ── Peer verifiers (spec local-verify-capacity.md Part D) ────────────────
 
+/** A peer checks its slot and writes its marker before it answers an offer; given up at 10 s, one it was taking read as unanswered. */
+const PEER_RUN_TIMEOUT_MS = 45_000;
+
 /**
  * The coordinator's HTTP client to its peers: the agent's Bearer token over the pool's own
  * addresses, a short timeout per call, and every failure reported as null (the caller's
  * bounded recovery decides). `fetchImpl` is the test seam.
+ * The offer of a run waits longer (`PEER_RUN_TIMEOUT_MS`).
  */
 export function makePeerClient(authToken: string, agentId: string, fetchImpl: typeof fetch = fetch, timeoutMs = 10_000): PeerClient {
-  const call = async (url: string, init: RequestInit): Promise<{ status: number; body: unknown } | null> => {
+  const call = async (url: string, init: RequestInit, waitMs = timeoutMs): Promise<{ status: number; body: unknown } | null> => {
     const ac = new AbortController();
-    const t = setTimeout(() => ac.abort(), timeoutMs);
+    const t = setTimeout(() => ac.abort(), waitMs);
     try {
       const r = await fetchImpl(url, { ...init, signal: ac.signal, headers: { ...(init.headers ?? {}), Authorization: `Bearer ${authToken}`, 'X-Instar-AgentId': agentId, 'Content-Type': 'application/json' } });
       const text = await r.text();
@@ -810,7 +814,7 @@ export function makePeerClient(authToken: string, agentId: string, fetchImpl: ty
         ...parsePeerBorrowedExtras(r.body as Record<string, unknown>) };
     },
     async run(peer, req) {
-      const r = await call(`${peer.url}/local-verify/peer-run`, { method: 'POST', body: JSON.stringify(req) });
+      const r = await call(`${peer.url}/local-verify/peer-run`, { method: 'POST', body: JSON.stringify(req) }, PEER_RUN_TIMEOUT_MS);
       if (!r || !r.body || typeof r.body !== 'object') return null;
       const b = r.body as PeerRunAnswer;
       if (b.ok === true && b.attemptId === req.attemptId && b.slotId === req.slotId) return b;

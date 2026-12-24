@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-peer-offer-wait",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T09:16:46.227Z",
+  "artifactPath": "upgrades/side-effects/group-peer-offer-wait.md",
+  "artifactSha256": "f7367bf3f526afd8922b82d47d220b60a2a8e46fac259bdb5bbb7f8ea8e6e6b5",
+  "coveredFiles": [
+    "src/localVerify/localVerifyWiring.ts",
+    "tests/unit/localVerify/peerOfferWait.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One time limit for one request. What counts as accepted or refused stays unchanged.",
+  "eli16Path": "upgrades/side-effects/peer-offer-wait.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-peer-offer-wait.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "e470b1861c500513b42bf584c7562ed16d8faa113434ce75102bcf8cb3e3b3cd",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T09:16:46.383Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new job, retry or loop. The wait still ends by itself."
+  }
+}
