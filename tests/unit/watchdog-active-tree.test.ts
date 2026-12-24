@@ -127,4 +127,25 @@ describe('SessionWatchdog active-tree selection', () => {
     expect(wd.judgeCommand).toHaveBeenCalledTimes(2);
     expect(wd.judgeCommand.mock.calls[1][0]).toBe('python3 hung-probe.py');
   });
+
+  it('a protected wait is named once per process and reason, and stays protected at every poll', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const lines = () => log.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('protected wait ('));
+      let loop = 20;
+      const wd = watchdog(() => [
+        { pid: loop, parentPid: 10, command: '/bin/zsh /private/tmp/watch.sh', elapsedMs: 10 * MIN },
+        { pid: loop + 1, parentPid: loop, command: 'sleep 15', elapsedMs: 3_000 },
+      ]);
+      for (let poll = 0; poll < 20; poll += 1) await wd.checkSession('s');
+      expect(lines()).toHaveLength(1);
+      loop = 30; // another loop in the same session
+      for (let poll = 0; poll < 3; poll += 1) await wd.checkSession('s');
+      expect(lines()).toHaveLength(2);
+      expect(lines()[0]).toContain('poll-loop-sleep');
+      expect(wd.judgeCommand).not.toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+    }
+  });
 });

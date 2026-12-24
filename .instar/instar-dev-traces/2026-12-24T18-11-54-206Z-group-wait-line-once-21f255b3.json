@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-wait-line-once",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T18:11:54.206Z",
+  "artifactPath": "upgrades/side-effects/group-wait-line-once.md",
+  "artifactSha256": "59023a611bad5cdf8369e3292a2b1514b4db8539d61aa3ca3edac42f1ecae838",
+  "coveredFiles": [
+    "src/monitoring/SessionWatchdog.ts",
+    "tests/unit/watchdog-active-tree.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Changes only when one existing log line is written; which commands are left alone is the same; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/wait-line-once.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-wait-line-once.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c7fa92b0ba56cee80f515a136da104850e9983d3f3167d6c91211923fe901460",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T18:11:54.391Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop, timer or retry is added; a repeated write becomes rarer"
+  }
+}
