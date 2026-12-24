@@ -210,18 +210,22 @@ describe.skipIf(!CLAUDE)(`fold-call isolation gate against the installed claude 
       // No positive control, no proof: the test fails rather than claim isolation it did not measure.
       expect(h.fired(), `positive control: ${input} in a home must take effect under --setting-sources user, or this gate cannot prove isolation`).toBe(true);
 
-      h.reset();
+      // The control launch is stopped at its first marker. A helper it had started once more could still write that
+      // marker after a reset and look like a leak (21 Dec 2026, apiKeyHelper). So the locked-down launch gets its own
+      // home with the same content. Not for plugins: a second install would double the longest of these files.
+      const locked = input === 'plugins' ? h : homeWith(input);
+      locked.reset();
       const bodiesBeforeLocked = bodies.length;
       const lockedNonce = `gate-${input}-locked-${process.pid}-${Date.now()}`;
-      const out = await run(buildFoldCallArgs('haiku'), h.home, path.join(root, 'cwd'), h.env, undefined, lockedNonce);
+      const out = await run(buildFoldCallArgs('haiku'), locked.home, path.join(root, 'cwd'), locked.env, undefined, lockedNonce);
       // The locked-down argv must be accepted by this CLI (a usage error would mean the flags changed).
       expect(out.stderr + out.stdout).not.toMatch(/unknown option|error: option|too many arguments/i);
-      const leaked = h.fired();
+      const leaked = locked.fired();
       // A negative means something only if the locked-down launch got as far as its first API call:
       // a launch that died at startup shows no marker and no canary without proving isolation. Where
       // the launch is pointed at the capture endpoint (plugins, claudeMd), require a captured request
       // carrying THIS launch's own prompt nonce, so a stray request from an earlier launch cannot stand in.
-      if (h.env.ANTHROPIC_BASE_URL) {
+      if (locked.env.ANTHROPIC_BASE_URL) {
         expect(bodies.slice(bodiesBeforeLocked).some((b) => b.includes(lockedNonce)), `the locked-down ${input} launch must send its own prompt to the capture endpoint for its negative to mean anything`).toBe(true);
       }
       // LEAKING_HOME_INPUTS must match what this CLI was measured to leak, input by input.

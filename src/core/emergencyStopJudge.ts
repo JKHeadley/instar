@@ -77,7 +77,8 @@ export function buildEmergencyStopJudge(input: {
               strictModelPin: true,
               requiredRoute: { framework: CODEX_CLI_FRAMEWORK, modelId: 'gpt-6-luna' },
               accountOverride: account,
-              signal: AbortSignal.timeout(5_000),
+              // Jev takes at most 1.5 s of the caller's 8 s first; the lifeline drops the whole request at 10 s.
+              signal: AbortSignal.timeout(6_300),
               attribution: { component: 'MessageSentinel', gating: true },
             },
           );
