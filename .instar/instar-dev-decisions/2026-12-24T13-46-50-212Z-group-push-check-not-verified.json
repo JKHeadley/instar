@@ -1,0 +1,91 @@
+{
+  "ts": "2026-12-24T13:46:50.212Z",
+  "slug": "group-push-check-not-verified",
+  "headCommit": "b7a0a5c6ccb900a9d55fe8496e9994b83b0cf114",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 13,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      ".husky/pre-push",
+      "scripts/pre-push-smoke.mjs"
+    ],
+    "addedLines": 10,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "66cf7ee07f298e888b82c36acd6537c660966896b9bc814b72596f461cb65de0",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new job, retry or loop."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One exit code and one printed line. What stops a push stays unchanged.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-24T13-46-23-674Z-group-push-check-not-verified-8d3f95ac.json",
+      "hash": "b336a8567e6790e72571244c242d2f0900ee0dcd",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-push-check-not-verified.md",
+      "hash": "ba37a3d4f0a763fca2e118caa14f8f92361f906b",
+      "stagedHash": "ba37a3d4f0a763fca2e118caa14f8f92361f906b"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 199
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 91
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 588
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": ".husky/pre-push",
+        "added": 9,
+        "deleted": 2,
+        "baseBlob": "444fab56e2479f87d84babf9226902bf7eefdc31",
+        "stagedBlob": "1f65cbce86a364afcfee36b4949f8309efb543ab"
+      },
+      {
+        "path": "scripts/pre-push-smoke.mjs",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "d1dc9f7df8b8bfe3b326be9fd7e5fe3ba862ad0b",
+        "stagedBlob": "7a90df6d046454c0f3acf46327849b5ca1b4fa06"
+      }
+    ]
+  }
+}

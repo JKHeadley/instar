@@ -103,7 +103,7 @@ function exitOnUnusableListing(listed, counts = {}) {
     process.stdout.write(list.stdout ?? '');
     process.stderr.write(list.stderr ?? '');
     printIndeterminateFailure(listDisposition.reason);
-    process.exit(1);
+    process.exit(75); // Read by .husky/pre-push: not verified, 0 tests ran.
   }
   if (listDisposition.action === 'fail') {
     discovery.report('discovery-failed', counts);
