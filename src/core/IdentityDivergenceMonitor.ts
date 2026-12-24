@@ -90,6 +90,8 @@ export class IdentityDivergenceMonitor {
   private readonly statePath: string;
   private running = false;
   private lastTickAt = 0;
+  /** Other machines the last completed check should have read and read none of; 0 when it compared something. */
+  private missedMachines = 0;
 
   constructor(private readonly deps: {
     stateDir: string;
@@ -97,6 +99,8 @@ export class IdentityDivergenceMonitor {
     /** Returns an optional disposition label (e.g. 'raised', 'dry-run'). */
     raise: (row: IdentityDivergence) => void | string | Promise<void | string>;
     now?: () => number;
+    /** How many other machines this agent has; with none there is nothing to compare. */
+    otherMachines?: () => number;
     /** Durable per-run record sink (CMT-1119). Best-effort; never gates. */
     record?: (row: IdentityDivergenceRunRecord) => void;
   }) {
@@ -121,6 +125,7 @@ export class IdentityDivergenceMonitor {
       const checkedAt = new Date(nowMs).toISOString();
       this.save({ version: 1, checkedAt, active: next });
       this.lastTickAt = nowMs;
+      this.missedMachines = views.length < 2 ? this.deps.otherMachines?.() ?? 0 : 0;
       if (this.deps.record) {
         const nextIds = new Set(next.map((row) => row.id));
         const machines = new Set<string>();
@@ -147,9 +152,15 @@ export class IdentityDivergenceMonitor {
     return this.load();
   }
 
-  /** GET /guards runtime getter: lastTickAt is the last COMPLETED check. */
-  guardStatus(dryRun: boolean): { enabled: true; dryRun: boolean; lastTickAt: number } {
-    return { enabled: true, dryRun, lastTickAt: this.lastTickAt };
+  /**
+   * GET /guards runtime getter: lastTickAt is the last COMPLETED check. A check that read no other
+   * machine compared nothing, so it says that instead of passing for "no divergence".
+   */
+  guardStatus(dryRun: boolean): { enabled: true; dryRun: boolean; lastTickAt: number; verdictUnknown?: true; verdictUnknownReason?: string } {
+    return {
+      enabled: true, dryRun, lastTickAt: this.lastTickAt,
+      ...(this.missedMachines > 0 ? { verdictUnknown: true as const, verdictUnknownReason: `compared with 0 of ${this.missedMachines} other machines` } : {}),
+    };
   }
 
   private load(): PersistedState {

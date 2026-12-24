@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "group-a-watch-that-says-it-compared-nothing-and-a-faster-job-overview",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T18:42:26.910Z",
+  "artifactPath": "upgrades/side-effects/group-a-watch-that-says-it-compared-nothing-and-a-faster-job-overview.md",
+  "artifactSha256": "019b6a933421b58a915ede68213ea239f428dda55e479496e1584fe2483d9f49",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/IdentityDivergenceMonitor.ts",
+    "src/scheduler/JobRunHistory.ts",
+    "tests/unit/IdentityDivergenceMonitor.test.ts",
+    "tests/unit/JobRunHistory-dedupe-once.test.ts",
+    "tests/unit/guard-evidence-records-cmt1119.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A few lines in two places: one remembered number behind a status, and one read of a file instead of one per job. A revert undoes it.",
+  "eli16Path": "upgrades/side-effects/a-watch-that-says-it-compared-nothing-and-a-faster-job-overview.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-a-watch-that-says-it-compared-nothing-and-a-faster-job-overview.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "51e6da10e95af7ac93ce0eae8b517295080c0ccbea4f4ad6ced057f8ff81df10",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T18:42:27.271Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry."
+  }
+}

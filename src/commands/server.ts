@@ -40043,6 +40043,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       const divergenceMod = await import('../core/IdentityDivergenceMonitor.js');
       const identityDivergenceMonitor = new divergenceMod.IdentityDivergenceMonitor({
         stateDir: config.stateDir,
+        otherMachines: () => activeIdentityPeerIds().length,
         readViews: async () => {
           const views: import('../core/IdentityDivergenceMonitor.js').IdentityProjectionView[] = [{
             sourceMachineId: _meshSelfId ?? 'local',

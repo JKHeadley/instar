@@ -222,5 +222,6 @@ describe('CMT-1119 server wiring', () => {
     expect(src).toMatch(/appendGuardEvidence\(path\.join\(config\.stateDir, '\.\.', 'logs', 'identity-divergence-monitor\.jsonl'\), row\)/);
     expect(src).toMatch(/dry-run would raise \$\{event\.id\}`\);\s*return 'dry-run';/);
     expect(src).toMatch(/guardRegistry\.register\('multiMachine\.identityReannounce\.identityDivergenceMonitor', \(\) =>\s*identityDivergenceMonitor\.guardStatus\(/);
+    expect(src).toContain('otherMachines: () => activeIdentityPeerIds().length,');
   });
 });

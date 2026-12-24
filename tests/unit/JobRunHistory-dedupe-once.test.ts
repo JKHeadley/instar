@@ -58,6 +58,27 @@ describe('JobRunHistory de-duplicated view is built once per change', () => {
     expect(history.stats('a')).toEqual(s1);
   });
 
+  it('reads the ledger once for the figures of all jobs, and gives each job what stats() gives', () => {
+    const rows: JobRun[] = [];
+    for (let i = 0; i < 24; i++) {
+      rows.push({
+        runId: `r${i}`, slug: ['a', 'b', 'c'][i % 3], sessionId: `s${i}`, trigger: 'scheduled',
+        startedAt: new Date(Date.now() - (i + 0.5) * 3_600_000).toISOString(),
+        durationSeconds: 10 + i, result: i % 5 === 0 ? 'failure' : i % 7 === 0 ? 'skipped' : 'success',
+      });
+    }
+    fs.writeFileSync(path.join(stateDir, 'ledger', 'job-runs.jsonl'), rows.map(r => JSON.stringify(r)).join('\n') + '\n');
+    const history = new JobRunHistory(stateDir);
+    // All rows, and only the newest ones: job order is by last run, newest first.
+    const expected = [undefined, 10].map(since => ['a', 'b', 'c'].map(slug => history.stats(slug, since)));
+
+    const query = vi.spyOn(history, 'query');
+    expect(history.allStats()).toEqual(expected[0]);
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(history.allStats(10)).toEqual(expected[1]);
+    expect(query).toHaveBeenCalledTimes(2);
+  });
+
   it('shows a run completed between two reads', () => {
     const history = new JobRunHistory(stateDir);
     const runId = history.recordStart({ slug: 'a', sessionId: 's1', trigger: 'scheduled' });
