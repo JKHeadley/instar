@@ -29,6 +29,7 @@ import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { SafeGitExecutor } from '../../src/core/SafeGitExecutor.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { waitDeadlineMs } from '../helpers/loadScale.js';
 
 export interface CompactionHarnessOptions {
   /** Agent identity name to write into AGENT.md. Defaults to 'TestAgent'. */
@@ -224,7 +225,7 @@ export function createCompactionHarness(options: CompactionHarnessOptions = {}):
         env: mergedEnv,
         cwd: projectDir,
         encoding: 'utf8',
-        timeout: 10_000,
+        timeout: waitDeadlineMs(10_000),
       });
       const durationMs = Date.now() - start;
 

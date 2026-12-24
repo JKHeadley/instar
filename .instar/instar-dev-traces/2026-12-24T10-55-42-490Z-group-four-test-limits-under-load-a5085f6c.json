@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-four-test-limits-under-load",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T10:55:42.490Z",
+  "artifactPath": "upgrades/side-effects/group-four-test-limits-under-load.md",
+  "artifactSha256": "010de0066eb76deceb4f8439e1e5f7ca68a3d4d9d32b8242d428eb1e24a59995",
+  "coveredFiles": [
+    "tests/e2e/compaction-harness.test.ts",
+    "tests/e2e/compaction-harness.ts",
+    "tests/e2e/launchd-crash-loop-prevention.test.ts",
+    "tests/helpers/dangerousCommandGuardAnchorCases.ts",
+    "tests/unit/scripts/pre-push-direct.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Time limits in test files; no installed file changes; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/four-test-limits-under-load.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-four-test-limits-under-load.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "200c14cd9a43b9fa824ee8dc301822b16cd8d3addd72111afa2becc113b5b3d8",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T10:55:42.735Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

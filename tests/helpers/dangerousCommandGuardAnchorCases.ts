@@ -15,6 +15,7 @@ import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { refreshHooksAndSettings } from '../../src/commands/init.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { DANGEROUS_COMMAND_ANCHOR_CHECK } from '../../src/core/dangerousCommandAnchor.js';
+import { waitDeadlineMs } from './loadScale.js';
 
 /** The FIFO case kills a hung guard here; a guard that returns before it did not hang. */
 const FIFO_HANG_KILL_MS = 10_000;
@@ -60,7 +61,7 @@ export function createGuardFixture(writers: Writer[]): GuardFixture {
     scripts: {},
     run(writer, command, extraEnv = {}) {
       return spawnSync('bash', [ctx.scripts[writer], command], {
-        cwd: ctx.dir, encoding: 'utf8', timeout: 20_000,
+        cwd: ctx.dir, encoding: 'utf8', timeout: waitDeadlineMs(20_000),
         env: { ...process.env, RIPGREP_CONFIG_PATH: '', BASH_ENV: '', ENV: '', HOME: HOME_DIR, CLAUDE_PROJECT_DIR: ctx.dir, ...extraEnv },
       });
     },

@@ -22,6 +22,7 @@ import {
   type CompactionHarnessHandle,
 } from './compaction-harness.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { waitDeadlineMs } from '../helpers/loadScale.js';
 
 describe('compaction harness — setup + teardown', () => {
   let harness: CompactionHarnessHandle | null = null;
@@ -107,7 +108,7 @@ describe('compaction harness — runCompactionRecovery (capability proof)', () =
     harness = createCompactionHarness();
     const result = harness.runCompactionRecovery();
     expect(result.exitCode).toBe(0);
-    expect(result.durationMs).toBeLessThan(10_000);
+    expect(result.durationMs).toBeLessThan(waitDeadlineMs(10_000));
     // The recovery hook prints a known header line to stdout — match
     // either the templated "IDENTITY RESTORATION" banner (source-of-truth
     // in src/templates/hooks/) OR the deployed "IDENTITY RECOVERY" header

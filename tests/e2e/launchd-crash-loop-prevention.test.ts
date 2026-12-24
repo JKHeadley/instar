@@ -19,6 +19,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, execSync } from 'node:child_process';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { waitDeadlineMs } from '../helpers/loadScale.js';
 
 const isMacOS = os.platform() === 'darwin';
 
@@ -111,7 +112,7 @@ rm -f "$CRASH_FILE" 2>/dev/null
 
     it('boot wrapper runs successfully with valid shadow install', () => {
       const result = execSync(`bash "${wrapperPath}"`, {
-        timeout: 5000,
+        timeout: waitDeadlineMs(5000),
         encoding: 'utf-8',
       });
       expect(result.trim()).toBe('instar-test-cli');
@@ -124,7 +125,7 @@ rm -f "$CRASH_FILE" 2>/dev/null
 
       try {
         execSync(`bash "${wrapperPath}" 2>&1`, {
-          timeout: 5000,
+          timeout: waitDeadlineMs(5000),
           encoding: 'utf-8',
         });
         // Should not reach here
@@ -142,7 +143,7 @@ rm -f "$CRASH_FILE" 2>/dev/null
       fs.writeFileSync(crashFile, '1000000000\n1000000001\n');
 
       // Run wrapper successfully
-      execSync(`bash "${wrapperPath}"`, { timeout: 5000 });
+      execSync(`bash "${wrapperPath}"`, { timeout: waitDeadlineMs(5000) });
 
       // Crash file should be removed
       expect(fs.existsSync(crashFile)).toBe(false);
@@ -158,7 +159,7 @@ rm -f "$CRASH_FILE" 2>/dev/null
       fs.writeFileSync(shadowCli, '#!/usr/bin/env node\nprocess.exit(1);');
 
       try {
-        execSync(`bash "${wrapperPath}" 2>&1`, { timeout: 5000, encoding: 'utf-8' });
+        execSync(`bash "${wrapperPath}" 2>&1`, { timeout: waitDeadlineMs(5000), encoding: 'utf-8' });
       } catch { /* expected to fail */ }
 
       // Crash file should have a timestamp
@@ -185,7 +186,7 @@ rm -f "$CRASH_FILE" 2>/dev/null
       fs.writeFileSync(shadowCli, '#!/usr/bin/env node\nprocess.exit(1);');
 
       try {
-        execSync(`bash "${wrapperPath}" 2>&1`, { timeout: 5000, encoding: 'utf-8' });
+        execSync(`bash "${wrapperPath}" 2>&1`, { timeout: waitDeadlineMs(5000), encoding: 'utf-8' });
       } catch { /* expected */ }
 
       // Should be trimmed to ~20 lines (20 old + 1 new, then trimmed)
@@ -254,7 +255,7 @@ rm -f "$CRASH_FILE" 2>/dev/null
     it('boot wrapper xattr stripping does not fail on clean files', () => {
       // Run the wrapper — xattr strip should be a no-op on files without quarantine
       const result = execSync(`bash "${path.join(stateDir, 'instar-boot.sh')}"`, {
-        timeout: 5000,
+        timeout: waitDeadlineMs(5000),
         encoding: 'utf-8',
       });
       expect(result.trim()).toBe('instar-test-cli');
@@ -267,7 +268,7 @@ rm -f "$CRASH_FILE" 2>/dev/null
       // Use execFileSync to avoid shell quoting issues with paths
       const result = execFileSync(process.execPath, [
         '-e', `require("fs").readFileSync(${JSON.stringify(shadowCli)}); console.log("ok")`,
-      ], { encoding: 'utf-8', timeout: 5000 });
+      ], { encoding: 'utf-8', timeout: waitDeadlineMs(5000) });
       expect(result.trim()).toBe('ok');
     });
 
@@ -276,7 +277,7 @@ rm -f "$CRASH_FILE" 2>/dev/null
       try {
         execFileSync(process.execPath, [
           '-e', `require("fs").readFileSync(${JSON.stringify(fakePath)})`,
-        ], { encoding: 'utf-8', timeout: 5000 });
+        ], { encoding: 'utf-8', timeout: waitDeadlineMs(5000) });
         expect.unreachable('Should have thrown');
       } catch (err: any) {
         expect(err.status).not.toBe(0);
@@ -291,7 +292,7 @@ rm -f "$CRASH_FILE" 2>/dev/null
       try {
         execFileSync(process.execPath, [
           '-e', `require("fs").readFileSync(${JSON.stringify(restrictedFile)})`,
-        ], { encoding: 'utf-8', timeout: 5000 });
+        ], { encoding: 'utf-8', timeout: waitDeadlineMs(5000) });
         expect.unreachable('Should have thrown');
       } catch (err: any) {
         expect(err.status).not.toBe(0);
@@ -367,7 +368,7 @@ child.on('error', (err) => {
 
     it('JS boot wrapper runs successfully with valid shadow install', () => {
       const result = execFileSync(process.execPath, [jsWrapperPath], {
-        timeout: 5000,
+        timeout: waitDeadlineMs(5000),
         encoding: 'utf-8',
       });
       expect(result.trim()).toBe('instar-test-cli');
@@ -379,7 +380,7 @@ child.on('error', (err) => {
 
       try {
         execFileSync(process.execPath, [jsWrapperPath], {
-          timeout: 5000,
+          timeout: waitDeadlineMs(5000),
           encoding: 'utf-8',
         });
         expect.unreachable('Should have thrown');
@@ -394,7 +395,7 @@ child.on('error', (err) => {
       const crashFile = path.join(stateDir, 'state', 'boot-crashes.txt');
       fs.writeFileSync(crashFile, '1000000000\n1000000001\n');
 
-      execFileSync(process.execPath, [jsWrapperPath], { timeout: 5000 });
+      execFileSync(process.execPath, [jsWrapperPath], { timeout: waitDeadlineMs(5000) });
 
       expect(fs.existsSync(crashFile)).toBe(false);
     });
@@ -406,7 +407,7 @@ child.on('error', (err) => {
       fs.writeFileSync(shadowCli, '#!/usr/bin/env node\nprocess.exit(1);');
 
       try {
-        execFileSync(process.execPath, [jsWrapperPath], { timeout: 5000, encoding: 'utf-8' });
+        execFileSync(process.execPath, [jsWrapperPath], { timeout: waitDeadlineMs(5000), encoding: 'utf-8' });
       } catch { /* expected */ }
 
       expect(fs.existsSync(crashFile)).toBe(true);
@@ -429,7 +430,7 @@ child.on('error', (err) => {
       fs.writeFileSync(shadowCli, '#!/usr/bin/env node\nprocess.exit(1);');
 
       try {
-        execFileSync(process.execPath, [jsWrapperPath], { timeout: 5000, encoding: 'utf-8' });
+        execFileSync(process.execPath, [jsWrapperPath], { timeout: waitDeadlineMs(5000), encoding: 'utf-8' });
       } catch { /* expected */ }
 
       const content = fs.readFileSync(crashFile, 'utf-8').trim();
@@ -459,14 +460,14 @@ child.on('error', (err) => {
       // Step 3: Simulate pre-restart validation (what UpdateChecker does)
       const validation = execFileSync(process.execPath, [
         '-e', `require("fs").readFileSync(${JSON.stringify(newCli)}); console.log("accessible")`,
-      ], { encoding: 'utf-8', timeout: 5000 });
+      ], { encoding: 'utf-8', timeout: waitDeadlineMs(5000) });
       expect(validation.trim()).toBe('accessible');
 
       // Step 4: Simulate launchd restarting via boot wrapper
       const wrapperPath = path.join(stateDir, 'instar-boot.sh');
       const bootResult = execSync(`bash "${wrapperPath}"`, {
         encoding: 'utf-8',
-        timeout: 5000,
+        timeout: waitDeadlineMs(5000),
       });
       expect(bootResult.trim()).toBe('v999.0.0');
 
@@ -492,7 +493,7 @@ child.on('error', (err) => {
       for (let i = 0; i < 2; i++) {
         try {
           execSync(`bash "${path.join(stateDir, 'instar-boot.sh')}" 2>&1`, {
-            timeout: 5000,
+            timeout: waitDeadlineMs(5000),
             encoding: 'utf-8',
           });
         } catch { /* expected */ }
@@ -507,7 +508,7 @@ child.on('error', (err) => {
       fs.chmodSync(shadowCli, 0o755);
 
       // Clean exit should clear crash history
-      execSync(`bash "${path.join(stateDir, 'instar-boot.sh')}"`, { timeout: 5000 });
+      execSync(`bash "${path.join(stateDir, 'instar-boot.sh')}"`, { timeout: waitDeadlineMs(5000) });
       expect(fs.existsSync(crashFile)).toBe(false);
     });
   });

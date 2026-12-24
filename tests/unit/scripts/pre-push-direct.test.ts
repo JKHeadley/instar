@@ -9,6 +9,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { waitDeadlineMs } from '../../helpers/loadScale.js';
 
 const MERGE_BASE = 'a'.repeat(40);
 const DISCOVERY = /^PRE_PUSH_SMOKE_DISCOVERY mode=(\S+) outcome=(\S+) elapsed_ms=\d+ changed=(\S+) files=(\S+) cases=(\S+)$/m;
@@ -109,7 +110,7 @@ const inheritedEnv = () => Object.fromEntries(Object.entries(process.env).filter
 
 function smoke(env: Record<string, string> = {}) {
   const result = spawnSync(process.execPath, [path.resolve('scripts/pre-push-smoke.mjs')], {
-    cwd, encoding: 'utf8', timeout: 20_000,
+    cwd, encoding: 'utf8', timeout: waitDeadlineMs(20_000),
     env: { ...inheritedEnv(), PATH: root + path.delimiter + process.env.PATH, FIXTURE_CALLS: calls, ...env },
   });
   const invocations = fs.existsSync(calls)
