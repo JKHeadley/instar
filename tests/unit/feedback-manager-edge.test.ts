@@ -79,6 +79,17 @@ describe('FeedbackManager edge cases', () => {
       expect(items).toEqual([]);
     });
 
+    it.each(['{"corrupted":true}', 'null', '42', '"text"', 'not json!!!'])('damaged content %s: a new report is stored and the old content is kept', async (damaged) => {
+      fs.writeFileSync(feedbackFile(), damaged);
+      const mgr = createManager();
+      expect(mgr.validateFeedbackQuality('A valid title', 'A description with enough real content to pass').valid).toBe(true);
+      await mgr.submit({ type: 'bug', title: 'After damage', description: 'Test', agentName: 't', instarVersion: '0', nodeVersion: 'v20', os: 't' });
+      expect(mgr.list().map((i) => i.title)).toEqual(['After damage']);
+      const kept = fs.readdirSync(project.stateDir).filter((f) => f.startsWith('feedback.json.damaged-'));
+      expect(kept).toHaveLength(1);
+      expect(fs.readFileSync(path.join(project.stateDir, kept[0]), 'utf-8')).toBe(damaged);
+    });
+
     it('generates unique IDs', async () => {
       const mgr = createManager();
       const items = await Promise.all([
