@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "group-four-more-tests-stretch-their-limit",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T07:47:27.934Z",
+  "artifactPath": "upgrades/side-effects/group-four-more-tests-stretch-their-limit.md",
+  "artifactSha256": "34b7a3be365e1051264043fc80fa7270f1dd1e93ba374ee444ef6459fa8478e4",
+  "coveredFiles": [
+    "tests/e2e/sql-command-context-update-lifecycle.test.ts",
+    "tests/unit/load-assess-script.test.ts",
+    "tests/unit/npm-publish-hold-hint.test.ts",
+    "tests/unit/slack-reply-no-temp-files.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Four lines in four test files; no installed file changes; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/four-more-tests-stretch-their-limit.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-four-more-tests-stretch-their-limit.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "0587c1c96726e8d4036a3890157536861bccb6299db34cc31900104195363ce0",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T07:47:28.144Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

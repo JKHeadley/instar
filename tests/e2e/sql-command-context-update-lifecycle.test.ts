@@ -7,6 +7,7 @@ import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { SQL_COMMAND_CONTEXT_CHECK } from '../../src/core/sqlCommandContext.js';
 import { DANGEROUS_COMMAND_ANCHOR_CHECK } from '../../src/core/dangerousCommandAnchor.js';
+import { waitDeadlineMs } from '../helpers/loadScale.js';
 
 it('the production hook repair replaces a stale installed guard and remains idempotent', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sql-context-update-'));
@@ -33,7 +34,7 @@ it('the production hook repair replaces a stale installed guard and remains idem
     expect(installed).toContain(SQL_COMMAND_CONTEXT_CHECK);
     expect(fs.statSync(guard).mode & 0o111).not.toBe(0);
     const sql = ['DELETE', 'FROM', 'records'].join(' ');
-    const run = (command: string) => spawnSync('bash', [guard, command], { cwd: dir, encoding: 'utf8', timeout: 10_000, env: { ...process.env, CLAUDE_PROJECT_DIR: dir } });
+    const run = (command: string) => spawnSync('bash', [guard, command], { cwd: dir, encoding: 'utf8', timeout: waitDeadlineMs(10_000), env: { ...process.env, CLAUDE_PROJECT_DIR: dir } });
     expect(run(`rg '${sql}' src`).status).toBe(0);
     expect(run(`sqlite3 fixture.db '${sql}'`).status).toBe(2);
     // The update also carries the anchor check: a scratch folder under the root passes, the root does not.

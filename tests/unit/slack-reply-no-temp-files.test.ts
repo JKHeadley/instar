@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { waitDeadlineMs } from '../helpers/loadScale.js';
 
 const template = path.resolve('src/templates/scripts/slack-reply.sh');
 const dirs: string[] = [];
@@ -44,7 +45,7 @@ print('{"ok":true}\\n200',end='')
       const output = execFileSync(mac ? '/usr/bin/sandbox-exec' : '/bin/bash', mac
         ? ['-p', '(version 1) (allow default) (deny file-write*) (allow file-write* (literal "/dev/null"))', '/bin/bash', ...args]
         : args, {
-        cwd: dir, encoding: 'utf8', timeout: 15_000,
+        cwd: dir, encoding: 'utf8', timeout: waitDeadlineMs(15_000),
         env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, EXPECTED_TEXT: message,
           BOUND: bound ? 'yes' : 'no', INSTAR_PORT: '4198', INSTAR_SERVER_URL: 'http://127.0.0.1:4198',
           INSTAR_AUTH_TOKEN: 'test-auth', INSTAR_AGENT_ID: 'privacy-test', INSTAR_SESSION_NAME: '',

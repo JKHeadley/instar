@@ -10,6 +10,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { waitDeadlineMs } from '../helpers/loadScale.js';
 import path from 'node:path';
 import url from 'node:url';
 
@@ -39,7 +40,7 @@ afterAll(() => {
 function run(forceIdle: string, json = true): string {
   const env = { ...process.env, PATH: path.join(fixture, 'bin') + path.delimiter + process.env.PATH, LOAD_ASSESS_FORCE_IDLE: forceIdle };
   const args = json ? ['--json'] : [];
-  return execFileSync('bash', [script, ...args], { env, encoding: 'utf-8', timeout: 20000 });
+  return execFileSync('bash', [script, ...args], { env, encoding: 'utf-8', timeout: waitDeadlineMs(20_000) });
 }
 
 describe('load-assess.sh — verdict thresholds (both sides of each boundary)', () => {
