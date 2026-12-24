@@ -55,6 +55,16 @@ describe('emergency-stop model routing', () => {
     expect(recordDecisionFlushed).toHaveBeenCalledWith(expect.objectContaining({ decision: 'no', model: 'gpt-6-luna' }));
   });
 
+  it('gives the backup the time that Jev leaves of the eight seconds', async () => {
+    const limits = vi.spyOn(AbortSignal, 'timeout');
+    try {
+      const { judge, evaluate } = setup(0.5, 'no');
+      await judge('Stop asking me');
+      expect(evaluate).toHaveBeenCalledOnce();
+      expect(limits).toHaveBeenCalledWith(6_300);
+    } finally { limits.mockRestore(); }
+  });
+
   it('returns no decision if Luna provides no valid verdict', async () => {
     const { judge } = setup(0.5, 'I cannot tell.');
     expect(await judge('stop')).toBeNull();

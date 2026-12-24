@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-second-judge-time-and-separate-launches",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T20:32:20.647Z",
+  "artifactPath": "upgrades/side-effects/group-second-judge-time-and-separate-launches.md",
+  "artifactSha256": "ce3d7e186507a45741511d06f191d129c5797d46a0cdc9f0ac79ad7223cffa4a",
+  "coveredFiles": [
+    "src/core/emergencyStopJudge.ts",
+    "tests/integration/foldCallIsolationGateHarness.ts",
+    "tests/unit/emergency-stop-judge-routing.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One number inside an existing limit and one test helper; what follows from an answer is unchanged, and a revert undoes both.",
+  "eli16Path": "upgrades/side-effects/second-judge-time-and-separate-launches.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-second-judge-time-and-separate-launches.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "bb356033b4bf9bbd01e36acd68c3a1836ed59fb22fc676c37b2814b4833e789a",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T20:32:20.846Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, timer or retry is added."
+  }
+}

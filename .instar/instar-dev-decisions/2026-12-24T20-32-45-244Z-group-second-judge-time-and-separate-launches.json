@@ -1,0 +1,77 @@
+{
+  "ts": "2026-12-24T20:32:45.244Z",
+  "slug": "group-second-judge-time-and-separate-launches",
+  "headCommit": "e995ffb35feb51e4ab3b9f6aac8b5a3e0faf17db",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 3,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/emergencyStopJudge.ts"
+    ],
+    "addedLines": 2,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "bb356033b4bf9bbd01e36acd68c3a1836ed59fb22fc676c37b2814b4833e789a",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, timer or retry is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One number inside an existing limit and one test helper; what follows from an answer is unchanged, and a revert undoes both.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-24T20-32-20-647Z-group-second-judge-time-and-separate-launches-552017b6.json",
+      "hash": "980a3aa576382e72d6574509f90ea7475f0a5971",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-second-judge-time-and-separate-launches.md",
+      "hash": "5d93804c2d0eb54666070de7a27bd192aa4f71b1",
+      "stagedHash": "5d93804c2d0eb54666070de7a27bd192aa4f71b1"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/emergencyStopJudge.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "3dfb3ba662ceb7fc1022c5f5d80333b3d8d619a0",
+        "stagedBlob": "8afec1e985b8a57e50a26448135f35890882aff6"
+      }
+    ]
+  }
+}
