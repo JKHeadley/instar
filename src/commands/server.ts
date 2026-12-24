@@ -33869,6 +33869,8 @@ export async function startServer(options: StartOptions): Promise<void> {
                 },
                 mirrorInitiativeStatus: (id, status) => { try { (initiativeTracker as unknown as { update?: (id: string, patch: Record<string, unknown>) => unknown }).update?.(id, { status }); } catch { /* @silent-fallback-ok: the binding is the authority; the mirror retries next tick (§1.2) */ } },
                 sendNote: sendToCos, sendImmediate: sendToCos,
+                // A held note that arrived later stands in this machine's history with its Telegram message id.
+                sentHistory: () => { const t = _cosTopicId(); return t && telegram ? telegram.getTopicHistory(t, 1_000).filter((r) => !r.fromUser && r.provenance === 'automation' && Number.isSafeInteger(r.messageId) && r.messageId > 0).map((r) => ({ messageId: r.messageId, at: r.timestamp, text: r.text })) : []; },
                 // §3 links open on a phone: the public tunnel origin into the console's Chief of Staff page, never localhost.
                 // No public link yet (no tunnel, or not up) ⇒ no link; the note still names every project.
                 statusUrl: () => { const o = operatorLinkOrigin(); return o.kind === 'public' ? `${o.origin}/dashboard/console/#/work/chats` : null; },

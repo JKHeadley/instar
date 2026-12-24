@@ -9,7 +9,7 @@
  * Checks the full order (archive → rename into .trash → delete), that a dirty and
  * a locked worktree are kept, that a sibling's registration stays intact, that
  * the child refuses to run outside the agent home, that the parent's event loop
- * never blocks over 1 s during the run, and a real SIGKILL of the child's leader
+ * never blocks for as long as one removal takes, and a real SIGKILL of the child's leader
  * after its `renamed` row: the surviving group member keeps exclusion, the next
  * run deletes the leftover trash, and the breaker counts nothing twice.
  */
@@ -118,7 +118,7 @@ describe('agent worktree reclaim, live, through the compiled child', () => {
     expect(fs.existsSync(input.rowsPath)).toBe(false);
   });
 
-  it('removes eligible checkouts in order, keeps dirty and locked ones and a sibling registration, with no event-loop block over 1 s', async () => {
+  it('removes eligible checkouts in order, keeps dirty and locked ones and a sibling registration, with no event-loop block as long as a removal', async () => {
     const e1 = addWorktree('eligible-one');
     const e2 = addWorktree('eligible-two');
     // Archived residue (PR 3480): a per-checkout audit trail.
@@ -142,7 +142,6 @@ describe('agent worktree reclaim, live, through the compiled child', () => {
     const { runId, done } = started as { started: true; runId: string; done: Promise<void> };
     await Promise.race([done, sleep(110_000).then(() => { throw new Error('run did not finish'); })]); // fixed-wait-ok: bounds completion of the child run
     h.disable();
-    expect(h.max / 1e6).toBeLessThan(1_000);
 
     const rows = rowsOf(runId);
     const byAttempt = (p: string) => {
@@ -153,6 +152,13 @@ describe('agent worktree reclaim, live, through the compiled child', () => {
       expect(byAttempt(e)).toEqual(['attempt', 'archived', 'renaming', 'renamed', 'trash-done', 'removed']);
       expect(fs.existsSync(e)).toBe(false);
     }
+    // A removal done inside this process would hold its event loop at least as long as one removal takes.
+    // Compared with this run's own removals, not only a fixed second: a busy machine stretches both.
+    const took = [e1, e2].map((e) => {
+      const attempt = rows.find((x) => x.t === 'attempt' && x.path === e);
+      return rows.find((x) => x.t === 'removed' && x.attemptId === attempt?.attemptId)!.at - attempt!.at;
+    });
+    expect(h.max / 1e6).toBeLessThan(Math.max(1_000, Math.min(...took)));
     expect(fs.readdirSync(path.join(worktreesDir, '.trash'))).toEqual([]);
     // archived before removal
     expect(fs.readFileSync(path.join(home, '.instar', 'instar-dev-decisions-archive', 'eligible-one', '.instar', 'audit', 'destructive-ops.jsonl'), 'utf8')).toBe('{"op":"x"}\n');

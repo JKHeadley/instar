@@ -8,7 +8,7 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import type { HlcTimestamp } from '../../src/core/HybridLogicalClock.js';
-import { chiefOfStaffRecordStoreSchema, buildBindingPut, buildCheckEvent, buildOwnerNeedsCompletion, ownerNeedsCompletionRecordKey, buildOwnerNeedsWithdrawal, buildRenewal, foldIntentState, type UnionEntry, buildLastTick, buildIntent, buildOutcome } from '../../src/core/ChiefOfStaffStore.js';
+import { chiefOfStaffRecordStoreSchema, buildBindingPut, buildCheckEvent, buildOwnerNeedsCompletion, ownerNeedsCompletionRecordKey, buildOwnerNeedsWithdrawal, buildRenewal, foldIntentState, type UnionEntry, buildLastTick, buildIntent, buildOutcome, buildNoteSent, deliveredNoteCount } from '../../src/core/ChiefOfStaffStore.js';
 import { ChiefOfStaffLoop, CHIEF_OF_STAFF_LOOP_DEFAULTS, clampLoopConfig, applyVerdictFloors, detectProgress, planDue, composeNote, boundProjects, evidenceHash, type ChiefOfStaffLoopDeps, type EvidenceBundle, type JudgeOutput, type NoteItem, outcomeStarted, rejectionReason } from '../../src/core/ChiefOfStaffLoop.js';
 
 import { resolveOwnerNeedsWaitIdentity } from '../../src/core/ChiefOfStaffWaitCards.js';
@@ -504,18 +504,96 @@ describe('ChiefOfStaffLoop — durable note state (CMT-1416)', () => {
     await loop(w).tick(); // a brand-new instance: no pendingNote from the tick that parked it
     expect(w.notes).toHaveLength(1); expect(w.notes[0]).toContain('parked'); expect(w.notes[0]).toContain('Unpark');
   });
-  it('the note cadence is read from `note` records: a note another instance sent this cadence suppresses a second one; the record is written after a send', async () => {
+  it('the note cadence is read from `note` records: a note another instance sent this cadence suppresses a second one', async () => {
     const w = world({ hour: 8 }); bind(w); renew(w, T0 - H);
     w.judge = { verdict: 'waiting-on-user', citedIds: ['run'], reason: 'needs a decision' };
     await loop(w).tick();
     expect(w.notes).toHaveLength(1);
-    expect(w.j.entries.filter((e) => e.data.recordType === 'note' && e.data.kind === 'note')).toHaveLength(1);
+    // One key: written before the send, updated after it.
+    const rows = w.j.entries.filter((e) => e.data.recordType === 'note' && e.data.kind === 'note');
+    expect(new Set(rows.map((e) => e.data.recordKey)).size).toBe(1); expect(rows.map((e) => e.data.delivered)).toEqual([false, true]);
     w.now += H; w.hour = 9;
     await loop(w).tick(); // a different instance, same cadence window
     expect(w.notes).toHaveLength(1);
     w.now += 24 * H;
     await loop(w).tick();
     expect(w.notes).toHaveLength(2);
+  });
+  const DAY = 24 * H;
+  const ASK = 'is waiting on you';
+  const asking = () => { const w = world({ hour: 8 }); bind(w); renew(w, T0 - H); w.judge = { verdict: 'waiting-on-user', citedIds: ['run'], reason: 'needs a decision' }; return w; };
+  const day = async (w: World, over: Partial<ChiefOfStaffLoopDeps> = {}) => { await loop(w, {}, over).tick(); w.now += DAY; renew(w, w.now - H); };
+  it('2026-12-23: a send that reports failure is not submitted again that day, also not by a fresh instance', async () => {
+    const w = asking(); let submitted = 0;
+    const held = { sendNote: async () => { submitted++; throw new Error('note-with-buttons-failed'); } };
+    const first = loop(w, {}, held); await first.tick();
+    for (let i = 0; i < 4; i++) { w.now += 15 * 60_000; await first.tick(); await loop(w, {}, held).tick(); }
+    expect(submitted).toBe(1);
+    w.now = T0 + DAY; renew(w, w.now - H); await loop(w, {}, held).tick();
+    expect(submitted).toBe(2);
+  });
+  it('an ask leaves the note after two delivered reports; an unconfirmed one does not count; other lines stay', async () => {
+    const w = asking();
+    const other = { ownerResolvable: () => false } as Partial<ChiefOfStaffLoopDeps>;
+    await day(w, { ...other, sendNote: async () => { throw new Error('held'); } });
+    await day(w, other); await day(w, other); await day(w, other);
+    expect(w.notes.map((n) => n.includes(ASK))).toEqual([true, true, false]);
+    expect(w.notes.every((n) => n.includes('No owner id is configured'))).toBe(true);
+  });
+  it('a dropped ask comes back when the owner acts on the project, or when it stops waiting and waits again', async () => {
+    const w = asking(); const asked = () => w.notes.filter((n) => n.includes(ASK)).length;
+    await day(w); await day(w); await day(w); await day(w);
+    expect(asked()).toBe(2);
+    bind(w, { confirmedAt: new Date(w.now - H).toISOString() });
+    await day(w); await day(w); await day(w);
+    expect(asked()).toBe(4);
+    for (const [verdict, ago] of [['moving', 2], ['waiting-on-user', 1]] as const) {
+      const at = new Date(w.now - ago * H).toISOString();
+      w.j.emit('m_a')(`check:${CK}:${at}`, buildCheckEvent({ conversationKey: CK, verdict, evidenceHash: 'a'.repeat(64), evidenceIds: [], progressSeen: false, netDiffHighWater: 0, machine: 'm_a', at }));
+    }
+    await day(w);
+    expect(asked()).toBe(5);
+  });
+  // A held note: the send reports failure; `arrives` says whether it reaches the history an hour later. Every day is a fresh instance.
+  const lateWorld = () => {
+    const w = asking(); const history: Array<{ messageId: number; at: string; text: string }> = []; let id = 100;
+    const heldDay = async (arrives: boolean) => {
+      let sent = '';
+      await day(w, { ownerResolvable: () => false, sentHistory: () => history, sendNote: async (t) => { sent = t; throw new Error('held'); } });
+      if (arrives) history.push({ messageId: ++id, at: new Date(w.now - DAY + H).toISOString(), text: sent });
+      return sent;
+    };
+    return { w, history, heldDay };
+  };
+  const receipts = (w: World) => [...new Map(w.j.entries.filter((e) => e.data.recordType === 'note').map((e) => [e.data.at, e.data.receipt])).values()].filter((r) => r !== undefined);
+  it('two late deliveries on separate days count: the third note drops the question and keeps the other lines', async () => {
+    const { w, heldDay } = lateWorld();
+    expect(await heldDay(true)).toContain(ASK); expect(await heldDay(true)).toContain(ASK);
+    const third = await heldDay(true);
+    expect(third).not.toContain(ASK); expect(third).toContain('No owner id is configured');
+    expect(receipts(w)).toEqual([101, 102]);
+  });
+  it.each([['late then suppressed', true, false], ['suppressed then late', false, true]])('one message id proves one of two identical notes, also across restarts: %s', async (_n, one, two) => {
+    const { w, heldDay } = lateWorld();
+    await heldDay(false); // the first day's reason line differs; from the second day on the text is identical
+    const a = await heldDay(one); const b = await heldDay(two);
+    expect(b).toBe(a);
+    for (let i = 0; i < 3; i++) expect(await heldDay(false)).toContain(ASK);
+    expect(receipts(w)).toEqual([101]);
+  });
+  it('a message from before the attempt, or with another text, proves nothing', async () => {
+    const { w, history, heldDay } = lateWorld();
+    const text = await heldDay(false);
+    history.push({ messageId: 50, at: new Date(T0 - H).toISOString(), text }, { messageId: 51, at: new Date(T0 + H).toISOString(), text: `${text} ` });
+    await heldDay(false);
+    expect(receipts(w)).toEqual([]);
+  });
+  it('a note record from before the delivered field counts as delivered; a malformed one is refused', () => {
+    const w = world(); const rec = { machine: 'm_a', at: new Date(T0).toISOString(), kind: 'note' as const, itemKeys: ['k'] };
+    w.j.emit('m_a')('note:note:a', buildNoteSent({ ...rec, nonce: 'a' }));
+    w.j.emit('m_a')('note:note:b', buildNoteSent({ ...rec, nonce: 'b', delivered: false }));
+    expect(deliveredNoteCount(w.j.entries, 'k', '')).toBe(1);
+    expect(w.j.emit('m_a')('note:note:c', buildNoteSent({ ...rec, nonce: 'c', delivered: 'yes' as never })).outcome).toBe('dropped:schema');
   });
   it('the immediate cap counts `note` records, so it holds across loop instances', async () => {
     const w = world(); bind(w); renew(w, T0 - H);

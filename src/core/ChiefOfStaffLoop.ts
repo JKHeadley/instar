@@ -28,7 +28,7 @@ import { readPriorities, type PriorityRecord } from './MomentumPriorityRegister.
 import {
   foldBindingState, foldProjectCheckState, projectCheckFolds, deriveLeaseExpiry, foldIntentState, latestPerKey,
   buildOwnerNeedsCompletion, buildOwnerNeedsWithdrawal, findOwnerNeedsCompletion, findOwnerNeedsWithdrawal, ownerNeedsCompletionRecordKey, type OwnerNeedsCompletionReceipt, type CheckEventInput, buildCheckEvent, buildLastTick, buildLifecycleEvent, buildOwnerPauseEvent, buildOwnerItemCheckEvent, buildMeasureEvent, buildCheckRequestedEvent, doneItemCheckRef, hlcKey, compareHlc, ownerPauseEventForAsk, unknownLifecycleEvents, buildRenewal,
-  type BindingState, COS_RECORD_TYPES, type OwnerPauseRecord, OWNER_PAUSE_FIELD_MAX, OWNER_PAUSE_QUOTE_MAX, type ProjectCheckState, type CosVerdict, type UnionEntry, type IntentState, foldLastTicks, foldTreeState, foldTreeRecords, type TreeNode, type TreeRecord, buildTreePut, foldNoteState, buildNoteSent, trailingUnknownChecks, noteRecordKey, buildBindingPut,
+  type BindingState, COS_RECORD_TYPES, type OwnerPauseRecord, OWNER_PAUSE_FIELD_MAX, OWNER_PAUSE_QUOTE_MAX, type ProjectCheckState, type CosVerdict, type UnionEntry, type IntentState, foldLastTicks, foldTreeState, foldTreeRecords, type TreeNode, type TreeRecord, buildTreePut, foldNoteState, buildNoteSent, lateDeliveries, deliveredNoteCount, lastOwnerActionAt, verdictSince, trailingUnknownChecks, noteRecordKey, buildBindingPut,
   type CheckStateConfig, type CosWaitFacet, boundProgressEvidenceIds, buildLinkedProgressEvent, linkedProgressRecordKey, linkedProgressScope, type LinkedProgressScope, type LinkedProgressRecord, foldLinkedProgress, buildChainLinkEvent, chainLinkRecordKey, foldChainLinks, buildBackgroundLiveEvent, backgroundLiveRecordKey } from './ChiefOfStaffStore.js';
 import type { HlcTimestamp } from './HybridLogicalClock.js';
 import { composePauseAsk, type OwnerPauseSource } from './cosOwnerPauseSource.js';
@@ -353,7 +353,14 @@ export interface ConfirmBlock {
   url: string | null;
 }
 
-export interface NoteItem { kind: 'needs-you' | 'result' | 'cant-see'; text: string; action?: { label: string; id: string }; confirm?: ConfirmBlock }
+/** `ask`: whose question it is and what makes the same words a new question: the owner acting on the project, also a new
+ *  verdict, or a check-in. */
+export interface NoteItem { kind: 'needs-you' | 'result' | 'cant-see'; text: string; action?: { label: string; id: string }; confirm?: ConfirmBlock; ask?: { project: string; until: 'owner' | 'verdict' | 'check-in' } }
+
+/** An ask leaves the note after this many delivered notes without an answer (Justin, 2026-12-06). */
+export const ASK_REPORTS_MAX = 2;
+const sha256 = (text: string): string => crypto.createHash('sha256').update(text).digest('hex');
+const noteItemKey = (text: string): string => sha256(text).slice(0, 16);
 
 /** Collapse whitespace and cut at a word boundary (never mid-word), with an ellipsis when anything was cut. */
 export function cutAtWord(text: string, max: number): string {
@@ -427,7 +434,7 @@ export function composeNote(items: NoteItem[], cap: number, statusUrl: string | 
   if (body.trim().length === 0) {
     // Nothing changed and nothing needs the operator ⇒ no note, except the one actionable line before a pause.
     if (leaseExpiresInMs !== null && leaseExpiresInMs > 0 && leaseExpiresInMs <= 24 * 3_600_000) {
-      return `Nothing needs you. I pause in about ${Math.max(1, Math.round(leaseExpiresInMs / 3_600_000))}h unless you check in here.`;
+      return `Nothing new needs you. I pause in about ${Math.max(1, Math.round(leaseExpiresInMs / 3_600_000))}h unless you check in here.`;
     }
     return null;
   }
@@ -507,6 +514,8 @@ export interface ChiefOfStaffLoopDeps {
   /** The note; `actions` are the one-tap buttons for the Needs-you items (`cos:<action>:<key>` ids), in order. */
   sendNote: (text: string, actions: Array<{ label: string; id: string }>) => Promise<void>;
   sendImmediate: (text: string) => Promise<void>;
+  /** Automated messages in the conversation's history on this machine (a held note that arrived later is there with its Telegram id). */
+  sentHistory?: () => Array<{ messageId: number; at: string; text: string }>;
   /** The Chief of Staff page as a link that opens on a phone (the public tunnel), or null when none exists. Never a localhost link. */
   statusUrl: () => string | null;
   /** One project's page as a phone-openable link, or null (no public link yet / not a linkable conversation). */
@@ -1896,7 +1905,7 @@ export class ChiefOfStaffLoop {
           if (p.initiativeId) this.safe(() => { this.d.mirrorInitiativeStatus(p.initiativeId!, 'completed'); return true; }, false);
           this.pendingNote.push({ kind: 'result', text: `Finished and verified: ${this.label(p)}.` });
         } else {
-          this.pendingNote.push({ kind: 'needs-you', text: `${this.label(p)} looks finished (every check passes) but I'm paused; check in here and I'll close it.` });
+          this.pendingNote.push({ kind: 'needs-you', text: `${this.label(p)} looks finished (every check passes) but I'm paused; check in here and I'll close it.`, ask: { project: p.conversationKey, until: 'check-in' } });
         }
       } else if (!measured.active || measured.rule === 'confirm') {
         this.pendingNote.push(this.confirmItem(p, deterministic.length, measured));
@@ -1904,13 +1913,13 @@ export class ChiefOfStaffLoop {
     } else if (verdict === 'claims-done') {
       const n = (this.refuted.get(p.conversationKey) ?? 0) + 1; this.refuted.set(p.conversationKey, n);
       const missing = deterministic.filter((i) => bundle.doneItems[i.id] !== 'pass').map((i) => i.text).join('; ');
-      if (n >= 2) this.pendingNote.push({ kind: 'needs-you', text: `${this.label(p)} says it is done but these checks still fail: ${missing}.` });
+      if (n >= 2) this.pendingNote.push({ kind: 'needs-you', text: `${this.label(p)} says it is done but these checks still fail: ${missing}.`, ask: { project: p.conversationKey, until: 'verdict' } });
       else if (leaseLive && restartsThisTick < cfg.restartsPerTick && !prev?.parked) { const r = await this.d.protocol.claim({ conversationKey: p.conversationKey, action: 'redirect', payload: { text: `Your done claim was checked: still missing — ${missing}. Goal: ${p.goal}` } }); restarted = outcomeStarted(r); }
     } else if (verdict === 'stalled' || verdict === 'drifting') {
       if (prev?.parked || prev?.breakerTripped) {
-        this.pendingNote.push({ kind: 'needs-you', text: `${this.label(p)} is parked after ${prev.restartsWithoutProgress} restarts without progress${prev.breakerTripped ? ' (breaker)' : ''}. Unpark?`, action: { label: `Unpark: ${cutAtWord(this.label(p), 30)}`, id: `cos:unpark:${p.conversationKey}` } });
+        this.pendingNote.push({ kind: 'needs-you', text: `${this.label(p)} is parked after ${prev.restartsWithoutProgress} restarts without progress${prev.breakerTripped ? ' (breaker)' : ''}. Unpark?`, action: { label: `Unpark: ${cutAtWord(this.label(p), 30)}`, id: `cos:unpark:${p.conversationKey}` }, ask: { project: p.conversationKey, until: 'verdict' } });
       } else if (!leaseLive) {
-        this.pendingNote.push({ kind: 'needs-you', text: `${this.label(p)} is ${verdict} but I'm paused; check in here and I'll restart it.` });
+        this.pendingNote.push({ kind: 'needs-you', text: `${this.label(p)} is ${verdict} but I'm paused; check in here and I'll restart it.`, ask: { project: p.conversationKey, until: 'check-in' } });
       } else if (restartsThisTick >= cfg.restartsPerTick) {
         this.dirty.add(p.conversationKey); // try next tick
       } else {
@@ -1930,7 +1939,7 @@ export class ChiefOfStaffLoop {
         else if (rejection) this.pendingNote.push({ kind: 'cant-see', text: `${this.label(p)}: could not act (${rejection}); I'll retry on the next cadence.` });
       }
     } else if (verdict === 'waiting-on-user') {
-      this.pendingNote.push({ kind: 'needs-you', text: `${this.label(p)}: ${floored.reason}` });
+      this.pendingNote.push({ kind: 'needs-you', text: `${this.label(p)}: ${floored.reason}`, ask: { project: p.conversationKey, until: 'verdict' } });
     }
     if (decisionRef && this.d.gradeDecision && restarted) { /* graded on the next check when progress is observed; see settle */ }
     return { restarted };
@@ -2053,7 +2062,7 @@ export class ChiefOfStaffLoop {
       // The owner paused it: the owner already decided, so it asks nothing of them (spec cos-owner-pause-record §3.3).
       if (p.binding?.pausedBy) continue;
       const st = states.get(p.conversationKey); if (!st) continue;
-      if (st.parked || st.breakerTripped) out.push({ kind: 'needs-you', text: `${this.label(p)} is parked after ${st.restartsWithoutProgress} restarts without progress${st.breakerTripped ? ' (breaker)' : ''}. Unpark?`, action: { label: `Unpark: ${cutAtWord(this.label(p), 30)}`, id: `cos:unpark:${p.conversationKey}` } });
+      if (st.parked || st.breakerTripped) out.push({ kind: 'needs-you', text: `${this.label(p)} is parked after ${st.restartsWithoutProgress} restarts without progress${st.breakerTripped ? ' (breaker)' : ''}. Unpark?`, action: { label: `Unpark: ${cutAtWord(this.label(p), 30)}`, id: `cos:unpark:${p.conversationKey}` }, ask: { project: p.conversationKey, until: 'verdict' } });
       else if (st.lastVerdict === 'waiting-on-user') {
         const det = p.doneDefinition.filter((i) => i.kind === 'deterministic');
         const allPass = det.length === 0 || (st.lastDoneItems !== null && det.every((i) => st.lastDoneItems![i.id] === 'pass'));
@@ -2064,10 +2073,10 @@ export class ChiefOfStaffLoop {
         else {
           const url = this.projectUrl(p.conversationKey); const decide = this.waitMeasured(p)?.decide ?? [];
           const own = p.doneDefinition.filter((i) => decide.includes(i.id)).map((i) => ({ text: String(i.text ?? '') }));
-          out.push({ kind: 'needs-you', text: `${own.length ? `${this.label(p)} needs your decision. ${decideAsk(own)}` : `${this.label(p)} is waiting on you.`}${url ? ` ${url}` : ''}` });
+          out.push({ kind: 'needs-you', text: `${own.length ? `${this.label(p)} needs your decision. ${decideAsk(own)}` : `${this.label(p)} is waiting on you.`}${url ? ` ${url}` : ''}`, ask: { project: p.conversationKey, until: own.length ? 'owner' : 'verdict' } });
         }
       }
-      else if (!leaseLive && (st.lastVerdict === 'stalled' || st.lastVerdict === 'drifting')) out.push({ kind: 'needs-you', text: `${this.label(p)} is ${st.lastVerdict} but I'm paused; check in here and I'll restart it.` });
+      else if (!leaseLive && (st.lastVerdict === 'stalled' || st.lastVerdict === 'drifting')) out.push({ kind: 'needs-you', text: `${this.label(p)} is ${st.lastVerdict} but I'm paused; check in here and I'll restart it.`, ask: { project: p.conversationKey, until: 'check-in' } });
       const unknowns = trailingUnknownChecks(union, p.conversationKey);
       if (unknowns >= cfg.unknownStreakForNote) out.push({ kind: 'cant-see', text: `${this.label(p)}: ${unknowns} checks in a row could not see enough evidence.` });
     }
@@ -2085,6 +2094,7 @@ export class ChiefOfStaffLoop {
     const dueByClock = hour >= hh && (lastNoteAt === null || now - lastNoteAt >= cfg.noteCadenceHours * 3_600_000 - cfg.tickMinutes * 60_000);
     void mm;
     if (!dueByClock) return;
+    union = this.creditLateNotes(union);
     const transient = this.pendingNote.splice(0, this.pendingNote.length);
     const derived = this.derivedNeeds(union, projects, states, cfg, lease.live);
     // Resurfacing (spec cos-owner-pause-record §3.3): a note that goes out anyway lists what the owner paused, so a
@@ -2095,7 +2105,7 @@ export class ChiefOfStaffLoop {
     // a project parked THIS tick) survives — nothing is ever dropped as a class.
     const seen = new Set<string>(); const items: NoteItem[] = [];
     const late = this.pastExpectedLines(union, projects, now);
-    for (const i of [...derived, ...transient, ...late]) { const k = i.action?.id.replace(/~[0-9a-f]{6}$/, '') ?? i.text; if (seen.has(k) || seen.has(i.text)) continue; seen.add(k); seen.add(i.text); items.push(i); }
+    for (const i of [...derived, ...transient, ...late]) { const k = i.action?.id.replace(/~[0-9a-f]{6}$/, '') ?? i.text; if (seen.has(k) || seen.has(i.text)) continue; seen.add(k); seen.add(i.text); if (!this.askedEnough(union, i)) items.push(i); }
     if (items.length) items.push(...pausedLines);
     const expiresIn = lease.expiresAt ? Date.parse(lease.expiresAt) - now : null;
     const statusUrl = this.safe(() => this.d.statusUrl(), null);
@@ -2107,9 +2117,32 @@ export class ChiefOfStaffLoop {
     const confirmActions = items.filter((i) => i.confirm && i.action).slice(0, cfg.noteSectionCap).map((i, idx) => ({ ...i.action!, label: confirmButtonLabel(i.confirm!.title, idx + 1) }));
     const otherActions = items.filter((i) => !i.confirm && i.action).map((i) => i.action!);
     const actions = [...confirmActions, ...otherActions].slice(0, 8);
-    let sent = false;
-    try { await this.d.sendNote(text, actions); sent = true; } catch (e) { /* @silent-fallback-ok: the transient items are re-queued for the next cadence (the derived ones recompute) and the failure is logged */ this.pendingNote.unshift(...transient); this.d.log?.(`[chief-of-staff] note send failed: ${(e as Error)?.message}`); }
-    if (sent) this.recordNote('note', items.map((i) => i.text), now);
+    // Written before the send: a send that reports failure may be a message the delivery service holds and delivers later
+    // (2026-12-23: one list sent three times). The attempt uses up this cadence, so the same list is never submitted twice.
+    // Only asks the note really shows count as asked.
+    const hidden = new Set([items.filter((i) => i.kind === 'needs-you' && i.confirm), items.filter((i) => i.kind === 'needs-you' && !i.confirm)].flatMap((l) => l.slice(cfg.noteSectionCap)));
+    const lines = items.filter((i) => !hidden.has(i)).map((i) => i.text), nonce = crypto.randomUUID().slice(0, 8), textHash = sha256(text);
+    this.recordNote('note', lines, now, { nonce, delivered: false, textHash });
+    try { await this.d.sendNote(text, actions); } catch (e) { /* @silent-fallback-ok: the transient items are re-queued for the next cadence (the derived ones recompute) and the failure is logged */ this.pendingNote.unshift(...transient); this.d.log?.(`[chief-of-staff] note not confirmed as sent: ${(e as Error)?.message}; next try on the next cadence`); return; }
+    this.recordNote('note', lines, now, { nonce, delivered: true, textHash });
+  }
+
+  /** Marks notes that were held and arrived later as delivered, once per Telegram message (see lateDeliveries). */
+  private creditLateNotes(union: UnionEntry[]): UnionEntry[] {
+    const rows = this.safe(() => this.d.sentHistory?.() ?? [], []).map((r) => ({ messageId: r.messageId, at: r.at, textHash: sha256(r.text) }));
+    const found = lateDeliveries(union, this.d.machineId, rows);
+    if (!found.length) return union;
+    for (const n of found) this.safe(() => this.d.journal.emit(noteRecordKey(n), buildNoteSent(n)).outcome, 'error');
+    this.memo = null;
+    return this.unionMemo();
+  }
+
+  /** True when this ask already stood in enough delivered notes since it became a question. It stays on the project page. */
+  private askedEnough(union: UnionEntry[], i: NoteItem): boolean {
+    if (i.kind !== 'needs-you' || !i.ask) return false;
+    const { project, until } = i.ask;
+    const since = [lastOwnerActionAt(union, project), until === 'verdict' ? verdictSince(union, project) : until === 'check-in' ? this.health.lease.renewedAt ?? '' : ''].sort().pop()!;
+    return deliveredNoteCount(union, noteItemKey(i.text), since) >= ASK_REPORTS_MAX;
   }
 
   /** §2.4: one line, once, for an item agents are still measuring past its expected date. "Once" is read from the note
@@ -2121,18 +2154,18 @@ export class ChiefOfStaffLoop {
       for (const x of this.measuredFor(p, true, now).pastExpected) out.push({ kind: 'result', text: `Agents are still measuring "${cutAtWord(x.text, 140)}" on ${this.label(p)}, since ${x.since.slice(0, 10)}.` });
     }
     if (!out.length) return out;
-    const sent = new Set(union.filter((e) => e.data.recordType === 'note' && Array.isArray(e.data.itemKeys)).flatMap((e) => e.data.itemKeys as string[]));
-    return out.filter((i) => !sent.has(crypto.createHash('sha256').update(i.text).digest('hex').slice(0, 16)));
+    const sent = new Set(union.filter((e) => e.data.recordType === 'note' && e.data.delivered !== false && Array.isArray(e.data.itemKeys)).flatMap((e) => e.data.itemKeys as string[]));
+    return out.filter((i) => !sent.has(noteItemKey(i.text)));
   }
 
   /** Process-local backstop for the one case a sent note's record was refused (rate cap, dark gate): no re-send every tick. */
   private lastNoteFallbackAt: number | null = null;
-  private recordNote(kind: 'note' | 'immediate', items: string[], now: number): void {
+  private recordNote(kind: 'note' | 'immediate', items: string[], now: number, attempt?: { nonce: string; delivered: boolean; textHash: string }): void {
     this.memo = null;
     // A random nonce in the key: two sends in the same millisecond (or from two loop instances) are two records, never one.
     // itemKeys are HASHES of the lines (metadata only — the store never carries note text or an immediate's free text).
-    const itemKeys = items.map((t) => crypto.createHash('sha256').update(t).digest('hex').slice(0, 16));
-    const n = { machine: this.d.machineId, at: new Date(now).toISOString(), kind, nonce: crypto.randomUUID().slice(0, 8) };
+    const itemKeys = items.map(noteItemKey);
+    const n = { machine: this.d.machineId, at: new Date(now).toISOString(), kind, nonce: crypto.randomUUID().slice(0, 8), ...attempt };
     let outcome = 'error';
     try { outcome = this.d.journal.emit(noteRecordKey(n), buildNoteSent({ ...n, itemKeys })).outcome; } catch (e) { /* @silent-fallback-ok: a refused note record falls back to the process-local backstop below and is logged */ this.d.log?.(`[chief-of-staff] note record failed: ${(e as Error)?.message}`); }
     if (kind === 'note') { this.health.lastNoteAt = new Date(now).toISOString(); if (outcome !== 'emitted' && outcome !== 'accepted') { this.lastNoteFallbackAt = now; this.d.log?.(`[chief-of-staff] note record not accepted (${outcome}); holding the cadence in memory until the next accepted record`); } }
@@ -2530,6 +2563,7 @@ export class ChiefOfStaffLoop {
     return {
       kind: 'needs-you', text: checksPassed > 0 ? `${title}: every automatic check passes; needs your OK.` : `${title}: says it is done; it has no automatic checks, so it needs your OK.`,
       action: { label: confirmButtonLabel(title), id: `cos:confirm-done:${p.conversationKey}${sig ? `~${sig.slice(0, 6)}` : ''}` },
+      ask: { project: p.conversationKey, until: 'owner' },
       confirm: { title, checksPassed, judgment, ...(met.length ? { measured: met.map((i) => ({ text: i.text, evidence: i.report?.evidence ?? '' })) } : {}), url: this.projectUrl(p.conversationKey) },
     };
   }
