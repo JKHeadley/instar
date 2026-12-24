@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "group-main-check-repeat-retry",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T15:33:48.351Z",
+  "artifactPath": "upgrades/side-effects/group-main-check-repeat-retry.md",
+  "artifactSha256": "7b535b833e9bcf3481ae1c42030ae7da5efdd643c81c5ac2013fd1947e5a12da",
+  "coveredFiles": [
+    "src/data/awareness/local-verify-main-check-by-clock.md",
+    "src/localVerify/LocalVerifyService.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One exception is taken out of one condition. Which changes may land stays as it was; a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/main-check-repeat-retry.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-main-check-repeat-retry.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6fd94e5156f027de72ca1848fe3d351b5bba1e4d2da5f2c8d35c96e0d8c23b38",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T15:33:48.565Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry; fewer checks are ordered."
+  }
+}

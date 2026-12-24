@@ -359,6 +359,7 @@ describe('protected main equal-tree verification credit', () => {
     duringAuditInputs,
     stackedCandidateRecordBaseSha,
     stackedCandidateBaseTree = sha('f'),
+    byClock = false,
   }: {
     retained?: LocalVerifyRecord;
     withProof?: boolean;
@@ -381,6 +382,7 @@ describe('protected main equal-tree verification credit', () => {
     duringAuditInputs?: (svc: LocalVerifyService) => Promise<void> | void;
     stackedCandidateRecordBaseSha?: string;
     stackedCandidateBaseTree?: string;
+    byClock?: boolean;
   } = {}) {
     const s = setup({ watermark: { lastGreenHead: initialLastGreenHead }, views: { 1: view({ baseRefOid: landing.mergeCommit }) } });
     const trustPath = path.join(s.stateDir, 'state/local-verify/peer-trust.json');
@@ -410,6 +412,7 @@ describe('protected main equal-tree verification credit', () => {
         : unchangedAuditInputs && base === landing.parents[0] && head === landing.mergeCommit;
     };
     seed(s.svc, retained, withProof, source);
+    s.svc.setMainCheckByClock(() => byClock);
     await s.svc.boot();
     const retryHistory = s.svc as unknown as { equalTreeRetryHistoryKnown: boolean; equalTreeRepeatRetryFiles: Map<string, number> };
     // Models a prior full main retry whose path is already in this process's history.
@@ -763,7 +766,7 @@ describe('protected main equal-tree verification credit', () => {
     } finally { s.svc.shutdown(); }
   });
 
-  it('refuses #4569 when the same file was retried in its baseline, reports the flaky file and clears the baseline', async () => {
+  it.each([[false, 1], [true, 0]])('refuses #4569 when the same file was retried in its baseline, reports the flaky file and clears the baseline (mainCheckByClock %s: %i own check)', async (byClock, checks) => {
     const landing = {
       pr: 4569, mergeCommit: '1a992708d747ec0c6a3be57b196ca4141c2f2193',
       parents: ['f0df4cfc97adf94d69ea0f1fdf28ef16c2b4b246', 'b5313b14fed2a998a48744716079981e0c7927bc'],
@@ -775,9 +778,9 @@ describe('protected main equal-tree verification credit', () => {
       failedTests: [test], failedTestsTotal: 1, soloPassedByName: [test], testSetHash: 'f75b1e67cc557e58a3ed216aca8fc0cc98b568a4b42000ea6a25f99445b4d5c0' }];
     const retained = beforeLanding({ pr: landing.pr, headSha: landing.parents[1], baseSha: landing.parents[0], mergeTree: landing.tree,
       flakyRetried: retry });
-    const s = await observe({ landing, retained, retryFilesBeforeLanding: [file] });
+    const s = await observe({ landing, retained, retryFilesBeforeLanding: [file], byClock });
     try {
-      expect(s.landingRuns).toHaveLength(1);
+      expect(s.landingRuns).toHaveLength(checks);
       expect(s.svc.mainHealth().localBaseline).toMatchObject({ completedAt: null, due: true, credits: 0 });
       const rows = fs.readFileSync(s.svc.auditPath, 'utf8').split('\n').filter(Boolean)
         .map((line) => JSON.parse(line) as Record<string, unknown>);
@@ -787,6 +790,9 @@ describe('protected main equal-tree verification credit', () => {
           expected: { noRepeatWithinMs: EQUAL_TREE_REPEAT_RETRY_WINDOW_MS } } }));
       expect(s.signals).toContainEqual(expect.objectContaining({ key: `local-verify:flaky:${file}`,
         detail: expect.objectContaining({ owner: 'Small Failures', category: 'repeated-retry' }) }));
+      const left = rows.filter((row) => row.event === 'main-check-left-to-clock' && row.headSha === landing.mergeCommit);
+      expect(left.length > 0).toBe(byClock);
+      if (byClock) expect(s.svc.snapshot().queue.filter((entry) => entry.kind === 'main')).toEqual([]);
     } finally { s.svc.shutdown(); }
   });
 
