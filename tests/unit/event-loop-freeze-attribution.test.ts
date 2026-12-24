@@ -7,12 +7,14 @@
  * Both sides of the boundary: a 1.2 s block inside a named tick is named; a
  * fast tick logs nothing.
  */
+import v8 from 'node:v8';
+import vm from 'node:vm';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import { WriteAdmission } from '../../src/core/WriteAdmission.js';
 import { buildWriteDomainRegistry } from '../../src/core/WriteDomainRegistry.js';
-import { FreezeLog, noteSpan, spanMiddleware, takeLongestSpan, timedTick } from '../../src/core/eventLoopSpans.js';
+import { FreezeLog, noteSpan, spanMiddleware, takeLongestSpan, timedTick, watchGarbageCollection } from '../../src/core/eventLoopSpans.js';
 
 const SELF = 'm_self';
 
@@ -212,5 +214,45 @@ describe('event-loop freeze attribution', () => {
     const res = await request(app).get('/explode');
     expect(res.status).toBe(500);
     expect(res.body.error).toBe('handler failed');
+  });
+
+  it('a garbage-collection pause is named like any other step, and no longer after the watch is stopped', async () => {
+    // --expose-gc cannot be passed to a test worker, so gc() is taken from a fresh context.
+    v8.setFlagsFromString('--expose-gc');
+    const gc = vm.runInNewContext('gc') as () => void;
+    const stop = watchGarbageCollection();
+    try {
+      takeLongestSpan();
+      gc();
+      await vi.waitFor(() => {
+        const span = takeLongestSpan();
+        expect(span?.name).toBe('garbage collection');
+      }, { timeout: 10_000 });
+    } finally {
+      stop();
+    }
+    await yieldLoop(60);
+    takeLongestSpan();
+    gc();
+    await yieldLoop(60);
+    expect(takeLongestSpan()).toBeNull();
+  });
+
+  it('the server\'s gauge starts the watch, and stop() ends it', async () => {
+    v8.setFlagsFromString('--expose-gc');
+    const gc = vm.runInNewContext('gc') as () => void;
+    const wa = makeGaugedWA();
+    try {
+      takeLongestSpan();
+      gc();
+      await vi.waitFor(() => expect(takeLongestSpan()?.name).toBe('garbage collection'), { timeout: 10_000 });
+    } finally {
+      wa.stop();
+    }
+    await yieldLoop(60);
+    takeLongestSpan();
+    gc();
+    await yieldLoop(60);
+    expect(takeLongestSpan()).toBeNull();
   });
 });

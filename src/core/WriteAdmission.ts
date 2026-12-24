@@ -24,7 +24,7 @@
 
 import path from 'node:path';
 import { monitorEventLoopDelay, type IntervalHistogram } from 'node:perf_hooks';
-import { FreezeLog, takeLongestSpan, type FreezeRecord } from './eventLoopSpans.js';
+import { FreezeLog, takeLongestSpan, watchGarbageCollection, type FreezeRecord } from './eventLoopSpans.js';
 import { JsonlStore } from './storage/JsonlStore.js';
 import type { SessionOwnershipRecord, SessionOwnershipStatus } from './SessionOwnership.js';
 import {
@@ -225,6 +225,7 @@ export class WriteAdmission {
   private lastGauge: { p50: number; p99: number; max: number } = { p50: 0, p99: 0, max: 0 };
   /** Freeze attribution: which wrapped span ran longest in each window that froze (observation only). */
   private readonly freezeLog = new FreezeLog();
+  private stopGcWatch: (() => void) | null = null;
 
   constructor(deps: WriteAdmissionDeps, ownershipStore?: AdmissionOwnershipStore | null) {
     this.d = deps;
@@ -262,6 +263,7 @@ export class WriteAdmission {
     if (!deps.disableTimers) {
       this.histogram = monitorEventLoopDelay({ resolution: 20 });
       this.histogram.enable();
+      this.stopGcWatch = watchGarbageCollection();
       this.gaugeTimer = setInterval(() => this.sampleGauge(), 5000);
       this.gaugeTimer.unref?.();
       this.flushTimer = setInterval(() => this.flushLog(), 2000);
@@ -667,6 +669,8 @@ export class WriteAdmission {
     this.gaugeTimer = null;
     this.flushLog();
     this.histogram?.disable();
+    this.stopGcWatch?.();
+    this.stopGcWatch = null;
     this.histogram = null;
   }
 }
