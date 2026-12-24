@@ -17,8 +17,8 @@ import {
   SHARED_CLAUSE_NO_INTERACTIVE_COMMANDS,
   SHARED_CLAUSE_PLAIN_COMPLETE_MESSAGES,
 } from '../scaffold/templates.js';
-import { EXCLUDED_INSTRUCTION_FILES } from './jobModeLaunch.js';
-export { EXCLUDED_INSTRUCTION_FILES, jobModeRestriction, jobModeSettingsJson, newJobModeSessionId } from './jobModeLaunch.js';
+import { EXCLUDED_INSTRUCTION_FILES, isRealModelReply } from './jobModeLaunch.js';
+export { EXCLUDED_INSTRUCTION_FILES, isRealModelReply, jobModeRestriction, jobModeSettingsJson, newJobModeSessionId } from './jobModeLaunch.js';
 
 export type InstructionsMode = 'job-mode' | 'full';
 export const INSTRUCTIONS_MODES: readonly InstructionsMode[] = ['job-mode', 'full'];
@@ -209,18 +209,6 @@ export function judgeJobModeTranscript(text: string, opts: {
   }
   if (loaded.length > 0) return { verdict: 'fail', reason: 'excluded-source-loaded', loaded };
   return { verdict: 'unknown', reason: 'first-reply-not-reached' };
-}
-
-/**
- * A real model reply: an assistant record carrying a model name other than Claude Code's `<synthetic>` placeholder,
- * no API error flag, and token usage. Shared by the job check and the positive control so both close the same window.
- */
-export function isRealModelReply(rec: any): boolean {
-  if (!(rec?.type === 'assistant' || rec?.message?.role === 'assistant')) return false;
-  const m = rec?.message;
-  if (!m || typeof m.model !== 'string' || m.model === '<synthetic>' || m.model.length === 0) return false;
-  if (rec?.isApiErrorMessage === true || rec?.error) return false;
-  return !!m.usage && typeof m.usage === 'object';
 }
 
 /** Read at most the bound from a transcript and judge it. Missing or unreadable → unknown. */

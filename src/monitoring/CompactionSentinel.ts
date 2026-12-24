@@ -24,7 +24,8 @@
  *   5. Observable outcomes — emits `compaction:detected`,
  *      `compaction:inject-attempted`, `compaction:recovered`,
  *      `compaction:failed` events with a single `[Sentinel]` log prefix
- *      so the full lifecycle is greppable.
+ *      so the full lifecycle is greppable. A session whose user already has
+ *      an answer ends as `nothing-to-recover`: a log line, never a failure.
  *
  * Decoupling: the class takes a `recoverFn` in its deps rather than pulling
  * in server.ts. The existing `recoverCompactedSession` helper is passed
@@ -50,6 +51,7 @@ export type CompactionStatus =
   | 'awaiting-idle'     // fallback staged durably; released only at an idle, ready prompt
   | 'retrying'          // verification failed, scheduling next attempt
   | 'recovered'         // session produced output → success
+  | 'nothing-to-recover' // no user message waits for an answer: nothing was sent, nothing failed
   | 'failed';           // max attempts exhausted without recovery
 
 export interface RecoveryState {
@@ -201,13 +203,18 @@ export type HealReinjectOutcome = 'delivered' | 'already-delivered' | 'busy' | '
 /** A staged record whose text is a heal re-inject (never rebuilt from the unanswered-message builder). */
 export const HEAL_TRIGGER = 'heal';
 
+/** What the recovery-text builder found (see `CompactionFallbackDeps.build`). */
+export type CompactionBuildResult = { text: string } | 'nothing-to-recover' | 'declined' | 'unsupported';
+
 export interface CompactionFallbackDeps {
   /**
-   * Build the recovery text for a session. `declined` = nothing to recover
-   * (no unanswered user message); `unsupported` = this session's channel has
-   * no idle-gated builder yet, so today's `recoverFn` path runs instead.
+   * Build the recovery text for a session. `nothing-to-recover` = the last real
+   * message was READ and is the agent's own; `declined` = no text for any other
+   * reason (session gone, no readable message), which stays a failure;
+   * `unsupported` = this session's channel has no idle-gated builder yet, so
+   * today's `recoverFn` path runs instead.
    */
-  build(sessionName: string, trigger: string): Promise<{ text: string } | 'declined' | 'unsupported'>;
+  build(sessionName: string, trigger: string): Promise<CompactionBuildResult>;
   /** Durably stage the text (survives a restart). */
   stage(rec: StagedCompactionFallback): void;
   /** Remove a session's staged fallback. */
@@ -484,7 +491,7 @@ export class CompactionSentinel extends EventEmitter {
       this.finalize(state, 'recovered');
       return;
     }
-    let built: { text: string } | 'declined' | 'unsupported';
+    let built: CompactionBuildResult;
     try {
       built = await fb.build(name, state.trigger);
     } catch (err) {
@@ -503,8 +510,12 @@ export class CompactionSentinel extends EventEmitter {
       this.attemptInjection(state);
       return;
     }
+    if (built === 'nothing-to-recover') {
+      this.finalize(state, 'nothing-to-recover');
+      return;
+    }
     if (built === 'declined') {
-      this.finalize(state, 'failed', 'recoverFn declined (no pending work or session gone)');
+      this.finalize(state, 'failed', 'recovery text declined (session gone or no readable message)');
       return;
     }
     const staged: StagedCompactionFallback = {
@@ -577,7 +588,7 @@ export class CompactionSentinel extends EventEmitter {
     if (ready) {
       // Re-check at release, not just at stage time: the session may have
       // answered the user while we waited (the text names an unanswered message).
-      let fresh: { text: string } | 'declined' | 'unsupported' | null = null;
+      let fresh: CompactionBuildResult | null = null;
       if (staged.trigger === HEAL_TRIGGER) fresh = { text: staged.text }; // re-staged by the heal ladder just now
       else try { fresh = await fb.build(name, state.trigger); } catch (err) {
         // A builder error is not an answer: keep waiting and try again next tick.
@@ -592,7 +603,7 @@ export class CompactionSentinel extends EventEmitter {
       if (typeof fresh !== 'object') {
         fb.clear(name);
         console.log(`[Sentinel] "${name}" no longer needs the fallback at release (${fresh}); withdrawn`);
-        this.finalize(state, fresh === 'declined' ? 'recovered' : 'failed', `fallback withdrawn at release: ${fresh}`);
+        this.finalize(state, fresh === 'nothing-to-recover' ? fresh : 'failed', `fallback withdrawn at release: ${fresh}`);
         return;
       }
       state.attempts += 1;
@@ -771,7 +782,7 @@ export class CompactionSentinel extends EventEmitter {
     const state = this.active.get(sessionName);
     if (!state) return false;
     // Don't claim active for terminal states (defense in depth).
-    return state.status !== 'recovered' && state.status !== 'failed';
+    return state.status !== 'recovered' && state.status !== 'nothing-to-recover' && state.status !== 'failed';
   }
 
   /**
@@ -1020,9 +1031,12 @@ export class CompactionSentinel extends EventEmitter {
     await this.attemptInjection(state);
   }
 
-  private finalize(state: RecoveryState, status: 'recovered' | 'failed', reason?: string): void {
+  private finalize(state: RecoveryState, status: 'recovered' | 'nothing-to-recover' | 'failed', reason?: string): void {
     state.status = status;
-    this.settleHeal(state.sessionName, status === 'recovered' ? 'withdrawn' : 'failed');
+    this.settleHeal(state.sessionName, status === 'failed' ? 'failed' : 'withdrawn');
+    if (status === 'nothing-to-recover') {
+      console.log(`[Sentinel] nothing to recover for "${state.sessionName}": no user message waits for an answer`);
+    }
     if (status === 'failed') {
       console.warn(`[Sentinel] failed "${state.sessionName}": ${reason ?? 'unknown'}`);
       this.emit('compaction:failed', { ...state, reason: reason ?? 'unknown' });
@@ -1033,7 +1047,7 @@ export class CompactionSentinel extends EventEmitter {
     // can trigger a fresh recovery, even if the second compaction happens
     // within the dedupe window of the first. Without this, the second
     // compaction would be silently suppressed.
-    const keepFor = status === 'recovered' ? 5_000 : 30_000;
+    const keepFor = status === 'failed' ? 30_000 : 5_000;
     const handle = this.setTimer(() => {
       this.timers.delete(state.sessionName);
       this.active.delete(state.sessionName);

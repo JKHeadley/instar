@@ -30,3 +30,15 @@ export function jobModeSettingsJson(agentHome: string): string {
 export function newJobModeSessionId(): string {
   return crypto.randomUUID();
 }
+
+/**
+ * A real model reply: an assistant record carrying a model name other than Claude Code's `<synthetic>` placeholder,
+ * no API error flag, and token usage. Shared by the job check, the positive control and the rate-limit sentinel.
+ */
+export function isRealModelReply(rec: any): boolean {
+  if (!(rec?.type === 'assistant' || rec?.message?.role === 'assistant')) return false;
+  const m = rec?.message;
+  if (!m || typeof m.model !== 'string' || m.model === '<synthetic>' || m.model.length === 0) return false;
+  if (rec?.isApiErrorMessage === true || rec?.error) return false;
+  return !!m.usage && typeof m.usage === 'object';
+}

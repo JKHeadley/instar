@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "slug": "group-three-failures-that-were-none",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T23:13:09.458Z",
+  "artifactPath": "upgrades/side-effects/group-three-failures-that-were-none.md",
+  "artifactSha256": "a1406d9b9a31d1f08783e535424316cdfbfa7966589f7806702d02eb61d8f351",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/messaging/TelegramAdapter.ts",
+    "src/monitoring/CompactionSentinel.ts",
+    "src/monitoring/RateLimitSentinel.ts",
+    "src/scheduler/jobModeInstructions.ts",
+    "src/scheduler/jobModeLaunch.ts",
+    "tests/e2e/compaction-idle-gated-fallback-lifecycle.test.ts",
+    "tests/integration/rate-limit-recovery-sentinel-lifecycle.test.ts",
+    "tests/unit/CompactionSentinel-idle-gated-fallback.test.ts",
+    "tests/unit/RateLimitSentinel.test.ts",
+    "tests/unit/chief-of-staff-topic.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Three existing outcomes get their right name from a reading that was missing; no new route, setting or loop, and a revert undoes all three.",
+  "eli16Path": "upgrades/side-effects/three-failures-that-were-none.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-three-failures-that-were-none.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "4893d5d4dc688918723a6c2bae958259b21e7e3e8d135d6f8638da1686073988",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T23:13:10.327Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop, timer or retry is added; one existing request ends earlier"
+  }
+}

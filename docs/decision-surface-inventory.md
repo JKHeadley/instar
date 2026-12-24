@@ -81,7 +81,7 @@
 
 | Location | Decides | Style | Classification |
 |---|---|---|---|
-| `monitoring/CompactionSentinel.ts` — `onCompactionDetected()` | State machine: pending-inject → verifying → retry / recovered / failed | Deterministic (file stat + timing) | **Authority — OK** (lifecycle-owner class, not a judgment gate) |
+| `monitoring/CompactionSentinel.ts` — `onCompactionDetected()` | State machine: pending-inject → verifying → retry / recovered / nothing to recover (the user already has an answer) / failed | Deterministic (file stat + timing) | **Authority — OK** (lifecycle-owner class, not a judgment gate) |
 | `monitoring/CompactionSentinel.ts` — `verifyRecovery()` | Did the session respond? | Deterministic (file stat + window) | **Signal — OK** (feeds the state machine above) |
 | `monitoring/SessionRecovery.ts` — pre-respawn drain (in-flight reply capture) | Whether to embed an in-flight reply into the recovery prompt | Deterministic (topic-history poll window) | **Signal — OK** (produces context for downstream prompt-assembly; no block authority) |
 

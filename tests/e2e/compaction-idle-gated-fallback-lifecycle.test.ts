@@ -98,4 +98,18 @@ describe('idle-gated compaction fallback — lifecycle across a restart', () => 
     expect(ctor).toContain('buildTelegramCompactionText(sessionName, trigger)');
     expect(src).toContain('compactionSentinel.resumeStagedFallbacks()');
   });
+
+  it('server.ts calls it nothing to recover only when a real message was read and is the agent\'s own', () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'commands', 'server.ts'), 'utf-8');
+    const start = src.indexOf('const buildTelegramCompactionText = ');
+    const builder = src.slice(start, src.indexOf('const recoverCompactedSession = ', start));
+    const order = [
+      "if (!sessionManager.isSessionAlive(sessionName)) return 'declined';",
+      "if (!lastReal) return 'declined';",
+      "if (!lastReal.fromUser) return 'nothing-to-recover';",
+    ].map((line) => builder.indexOf(line));
+    expect(order.every((at) => at >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(builder.split("return 'nothing-to-recover'")).toHaveLength(2); // one place only
+  });
 });

@@ -60,8 +60,11 @@ describe('RateLimitSentinel × recovery factory — non-topic-bound lifecycle', 
     const h = harness({ topic: null, lifeline: 4242 });
 
     sentinel!.report('dev-window', 'idle-error');
-    // Simulate Claude processing the nudge (jsonl grows) during the verify window.
-    setTimeout(() => fs.appendFileSync(h.jsonlFile, 'y'.repeat(500)), 200);
+    // Claude answers the nudge during the verify window: a real reply in its transcript.
+    setTimeout(() => fs.appendFileSync(h.jsonlFile, `\n${JSON.stringify({
+      type: 'assistant', timestamp: new Date().toISOString(),
+      message: { role: 'assistant', model: 'claude-test', content: [{ type: 'text', text: 'going on' }], usage: { output_tokens: 5 } },
+    })}\n`), 200);
     await delay(900);
 
     // The notice reached the lifeline (before the fix: nothing).

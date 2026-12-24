@@ -67,6 +67,12 @@ more checking for background tasks. And if a rescue round gives up, I simply sta
 session **can never hang forever**; it keeps trying until the busy signal lifts, however long that
 takes.
 
+## Update (2026-12-24) — how I know the session is back
+
+I used to look whether the session's file had grown. But my own nudge makes it grow too, and I was looking for the file in the
+wrong folder. Now I open the file of exactly this session and look for a real answer of the model after the busy signal. If there
+is one, the rescue ends at once and no further nudge is sent.
+
 ## The one-line version
 
 When Anthropic's servers say "too busy, try later," I'll wait patiently, keep retrying gently, and
