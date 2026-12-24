@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "slug": "group-failed-look-offered-again-and-free-look-at-trust",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T21:05:41.112Z",
+  "artifactPath": "upgrades/side-effects/group-failed-look-offered-again-and-free-look-at-trust.md",
+  "artifactSha256": "d3eb94b8ca382607fb4b856562902b4b5dfbb932c7ee8c21fb672d68ec3ee0c1",
+  "coveredFiles": [
+    "src/data/effect-kinds.ts",
+    "src/localVerify/handoffReadRetry.ts",
+    "src/monitoring/MergeRunner.ts",
+    "tests/unit/localVerify/handoffReadRetry.test.ts",
+    "tests/unit/merge-runner.test.ts",
+    "tests/unit/trust-journey-governed-effects.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two names in an existing list of failed reads and one name in a condition; what may land and what changes trust stays as it was, and a revert undoes both.",
+  "eli16Path": "upgrades/side-effects/failed-look-offered-again-and-free-look-at-trust.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-failed-look-offered-again-and-free-look-at-trust.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ba320e3cb64f961753845d848c5dc6720a58bf29c0c8816119fc258f41c12c78",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T21:05:41.447Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "reason": "no new controller; two refusals caused by a failed read join the existing retry list within the existing budget of three re-offers per head; the trust member adds no loop",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/localVerify/handoffReadRetry.test.ts",
+      "howCaught": "steady-state bound: the test answers every offer with a failed read and expects one offer plus exactly budgetPerHead re-offers and no new run"
+    }
+  }
+}

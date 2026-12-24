@@ -71,6 +71,11 @@ export const HANDOFF_READ_RETRY = Object.freeze({
  * - `refused:stack-protection`: ONLY with a failed-read category. safe-merge could not ask GitHub, before
  *   the merge call, which pull requests build on this branch (24 Dec, #5071: one timeout, landed three
  *   minutes later by the ordinary pass). Any other reason of that refusal has no category and is definite.
+ * - `refused:stacked-base-unreadable`: safe-merge could not read the PR or live main in its last check before
+ *   the merge call (24 Dec, #5084: landed three and a half minutes later by the ordinary pass). It never judged
+ *   the base; a base it did read and found moved is `refused:stacked-base-moved`, which is NOT in this set.
+ * - `handoff-not-eligible:code-owners-unverifiable`: the merger could not read which files need an owner's
+ *   review, before it started any attempt (19 Dec, #4759: landed 2.6 minutes later by the ordinary pass).
  * A verified absent or ineligible PR, a moved base, a policy hold, an ambiguous result (timeout,
  * no result line, a thrown hand-off), anything after a merge call (merge unconfirmed,
  * confirmation unreadable) and every other refusal are NOT in this set.
@@ -86,6 +91,8 @@ export const RETRYABLE_HANDOFF_READ_REASONS: ReadonlySet<string> = new Set([
   'error:counterpart-unreadable',
   'refused:verify-record-unmeasurable',
   'refused:stack-protection',
+  'refused:stacked-base-unreadable',
+  'handoff-not-eligible:code-owners-unverifiable',
 ]);
 
 export function isRetryableHandoffReadFailure(outcome: string): boolean {

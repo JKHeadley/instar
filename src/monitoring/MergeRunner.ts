@@ -636,7 +636,8 @@ const FAILED_READ_REASONS: ReadonlySet<string> = new Set(['server-unreachable', 
 /**
  * Keep only a fixed category from a failed-read result (contexts-unverifiable, the opening PR
  * read's pr-unreadable, an unmeasurable verify record whose EVERY reason is a failed read, or a
- * stack-protection refusal whose detail is a failed gh call);
+ * stack-protection refusal whose detail is a failed gh call), or from a stacked-base-unreadable
+ * refusal, which is a failed read by its name;
  * discard raw detail. All are written before any merge call is sent. Any other or missing
  * reason yields null, so that refusal stays definite.
  */
@@ -659,6 +660,7 @@ export function parseResultDetail(stdout: string): string | null {
       if (parsed.result === 'refused:stack-protection') {
         return typeof parsed.detail === 'string' && /^gh \S.* exited /.test(parsed.detail) ? classifyReadFailureDetail(parsed.detail) : null;
       }
+      if (parsed.result === 'refused:stacked-base-unreadable') return 'unclassified-read-error';
       return parsed.result === 'refused:contexts-unverifiable' || parsed.result === 'error:pr-unreadable'
         ? classifyReadFailureDetail(parsed.detail)
         : null;
