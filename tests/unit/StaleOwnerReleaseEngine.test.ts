@@ -11,9 +11,13 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { MachineEvidenceStore } from '../../src/core/MachineEvidenceStore.js';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import {
   StaleOwnerReleaseEngine,
+  advertSetFresh,
   DEFAULT_STALE_OWNER_RELEASE_CONFIG,
   validateStaleOwnerReleaseInvariants,
   deriveOwnershipLeaseState,
@@ -214,6 +218,54 @@ describe('StaleOwnerReleaseEngine — the §2.2 evidence bar', () => {
       expect(h.claims).toHaveLength(0);
       expect(h.engine.status().counters.ambiguities).toBeGreaterThan(0);
     }
+  });
+
+  describe('the addresses of a silent machine count by its last direct contact, not by its stamp in the list', () => {
+    const HOUR = 3_600_000;
+    const NOW = Date.parse('2026-12-24T16:00:00Z');
+    const ENTRY = { lastSeen: '2026-12-10T17:15:05Z' }; // written when the entry last changed, two weeks ago
+    const endpoints = [{ kind: 'lan', url: 'http://x' }, { kind: 'tailscale', url: 'http://y' }];
+
+    /** The time of the last contact as a server reads it after its own restart. */
+    function contactAfterRestart(contactMs: number | null): number | undefined {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'advert-contact-'));
+      try {
+        if (contactMs !== null) new MachineEvidenceStore(dir, () => NOW).record(OWNER, { receivedAtMs: contactMs });
+        return new MachineEvidenceStore(dir, () => NOW).get(OWNER)?.receivedAtMs;
+      } finally {
+        SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/StaleOwnerReleaseEngine.test.ts' });
+      }
+    }
+
+    it('in contact until 19 hours ago, with an old stamp: the conversation moves', async () => {
+      const fresh = advertSetFresh(ENTRY, contactAfterRestart(NOW - 19 * HOUR), NOW);
+      expect(fresh).toBe(true);
+      const h = makeHarness({ advert: { endpoints, fresh } });
+      await expireOwner(h);
+      expect(h.claims).toHaveLength(1);
+    });
+
+    it.each([
+      ['never in contact', ENTRY, null],
+      ['no contact for seven days', ENTRY, NOW - 7 * 24 * HOUR],
+      ['a new stamp but never in contact', { lastSeen: new Date(NOW).toISOString() }, null],
+      ['revoked', { ...ENTRY, revokedAt: '2026-12-20T00:00:00Z' }, NOW - HOUR],
+      ['not in the list', undefined, NOW - HOUR],
+    ] as Array<[string, { revokedAt?: string } | undefined, number | null]>)('%s: nothing moves', async (_name, entry, contactMs) => {
+      const fresh = advertSetFresh(entry, contactAfterRestart(contactMs), NOW);
+      expect(fresh).toBe(false);
+      const h = makeHarness({ advert: { endpoints, fresh } });
+      await expireOwner(h);
+      expect(h.claims).toHaveLength(0);
+    });
+
+    it('the server asks the store its machine registry writes to', () => {
+      const src = fs.readFileSync(path.resolve('src/commands/server.ts'), 'utf-8');
+      const seam = src.slice(src.indexOf('_staleOwnerAdvertSet = (machineId)'), src.indexOf('_staleOwnerProbeEndpoint = async'));
+      expect(seam).toContain('advertSetFresh(entry, _machineEvidence?.get(machineId)?.receivedAtMs, Date.now())');
+      expect(seam).not.toContain('lastSeen');
+      expect(src).toContain('evidenceStore: (_machineEvidence = new MachineEvidenceStore(config.stateDir))');
+    });
   });
 
   it('claimant-egress-down-never-claims (self-connectivity proof fails → refusal)', async () => {

@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "group-last-contact-the-git-helper-and-a-test-with-its-own-scan",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T17:11:38.337Z",
+  "artifactPath": "upgrades/side-effects/group-last-contact-the-git-helper-and-a-test-with-its-own-scan.md",
+  "artifactSha256": "73ea57d8a4f23b3ef6d17e5cf239d0748eba5bc2937c4ef686355b0d3c89c460",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/MachineEvidenceStore.ts",
+    "src/core/StaleOwnerReleaseEngine.ts",
+    "src/data/state-coherence-registry.json",
+    "src/monitoring/SessionWatchdog.ts",
+    "tests/integration/agent-worktree-reaper-generated-files.test.ts",
+    "tests/unit/StaleOwnerReleaseEngine.test.ts",
+    "tests/unit/session-watchdog-poll-loop-wiring.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A few lines in two places: one small function that reads a time that is saved already, and one check that leaves one known command alone; one test answers its own scan. A revert undoes it.",
+  "eli16Path": "upgrades/side-effects/last-contact-the-git-helper-and-a-test-with-its-own-scan.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-last-contact-the-git-helper-and-a-test-with-its-own-scan.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "fdb1d0e18b3cf542fd27efe61e6a62b5e67dbb21c9530dff2650a9d8341e4d76",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T17:11:38.769Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry is added."
+  }
+}

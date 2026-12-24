@@ -296,6 +296,7 @@ import { readAcceptedFallbacks, scopeAcceptedFallbacks } from '../monitoring/gua
 import { createGuardPostureProbes } from '../monitoring/probes/GuardPostureProbe.js';
 import { GuardPostureStore } from '../core/GuardPostureStore.js';
 import { MachineEvidenceStore } from '../core/MachineEvidenceStore.js';
+import { advertSetFresh } from '../core/StaleOwnerReleaseEngine.js';
 import { AttentionConditionStore, baseKeyOfItemId } from '../core/AttentionConditionStore.js';
 import { clearRecoveredReloginAttention, resolveSubscriptionReloginAttention, subscriptionReloginConditionKey } from '../core/SubscriptionReloginAttention.js';
 import { SubscriptionReloginApprovalReminder, DEFAULT_APPROVAL_REMINDER_HOURS, waitingSinceMs, approvalReminderSummary } from '../core/SubscriptionReloginApprovalReminder.js';
@@ -1754,6 +1755,8 @@ let _isOwnerUnroutable: ((machineId: string) => boolean) | null = null;
 // U4.2 evidence seams, assigned in the lease-transport block (which owns the
 // identity manager + the authenticated dial machinery) and read late-bound by
 // the engine. Null = the mesh substrate is absent → the engine fails closed.
+/** The last direct contact with each machine, kept across restarts; read by the advert freshness bound. */
+let _machineEvidence: MachineEvidenceStore | null = null;
 let _staleOwnerAdvertSet: ((machineId: string) => { endpoints: Array<{ kind: string; url: string }>; fresh: boolean }) | null = null;
 // U4.2 §2.4/§2.3 — the merged claim-suspension view (engine-gated: empty while the
 // feature is dark). Assigned at reconciler construction; consulted BOTH by the
@@ -7827,15 +7830,14 @@ export async function startServer(options: StartOptions): Promise<void> {
         _staleOwnerAdvertSet = (machineId) => {
           const eps = (idMgr.getMachineEndpoints(machineId) ?? []) as Array<{ kind: string; url: string }>;
           // Freshness bound: the peer must still be a registered, non-revoked
-          // machine with a durable heartbeat newer than the staleness ceiling
+          // machine this one heard from directly within the staleness ceiling
           // (an ancient advert set — the owner may have moved networks — is
           // ambiguity, never disproof).
           let fresh = false;
           try {
             const reg = idMgr.loadRegistry();
-            const entry = (reg.machines ?? {})[machineId] as { revokedAt?: string; lastSeen?: string } | undefined;
-            const lastSeenMs = entry?.lastSeen ? Date.parse(entry.lastSeen) : NaN;
-            fresh = !!entry && !entry.revokedAt && Number.isFinite(lastSeenMs) && Date.now() - lastSeenMs < 7 * 24 * 3_600_000;
+            const entry = (reg.machines ?? {})[machineId] as { revokedAt?: string } | undefined;
+            fresh = advertSetFresh(entry, _machineEvidence?.get(machineId)?.receivedAtMs, Date.now());
           } catch { fresh = false; /* @silent-fallback-ok — an unreadable registry reads as not-fresh ⇒ the evidence bar classifies AMBIGUITY (fail closed), never disproof */ }
           return { endpoints: eps.filter((e) => typeof e?.url === 'string' && typeof e?.kind === 'string'), fresh };
         };
@@ -29437,7 +29439,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           postureStore: new GuardPostureStore(config.stateDir),
           // Durable last DIRECT contact per peer (trustworthy-machine-load A3) —
           // a restart renders `stale, last direct contact <age> ago`, never `offline`.
-          evidenceStore: new MachineEvidenceStore(config.stateDir),
+          evidenceStore: (_machineEvidence = new MachineEvidenceStore(config.stateDir)),
           selfMachineId: () => poolSelfId,
           listMachines: () =>
             poolIdMgr.getActiveMachines().map(({ machineId, entry }) => ({

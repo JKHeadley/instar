@@ -143,6 +143,18 @@ export interface AdvertSetView {
   fresh: boolean;
 }
 
+/** Addresses of a machine heard from longer ago than this are no evidence (it may have moved networks). */
+const ADVERT_FRESH_MS = 7 * 24 * 3_600_000;
+
+/**
+ * Whether a machine's advertised addresses may count: registered, not revoked, and heard from
+ * directly within seven days. The list's own `lastSeen` is not used: for another machine it is
+ * written when its entry changes, so a machine in daily contact can carry an old one.
+ */
+export function advertSetFresh(entry: { revokedAt?: string } | undefined, lastContactMs: number | undefined, nowMs: number): boolean {
+  return !!entry && !entry.revokedAt && typeof lastContactMs === 'number' && nowMs - lastContactMs < ADVERT_FRESH_MS;
+}
+
 export interface StaleOwnerTraceEntry {
   ts: string;
   type: 'stale-detect' | 'probe-verdict' | 'would-claim' | 'claim' | 'refusal' | 'ambiguity-escalated' | 'p19-giveup' | 'declined-demote';
