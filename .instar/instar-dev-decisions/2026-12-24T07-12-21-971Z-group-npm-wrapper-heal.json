@@ -1,0 +1,144 @@
+{
+  "ts": "2026-12-24T07:12:21.971Z",
+  "slug": "group-npm-wrapper-heal",
+  "headCommit": "b7a0a5c6ccb900a9d55fe8496e9994b83b0cf114",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 206,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/data/pr-gate-artifacts.ts",
+      "src/lifeline/ServerSupervisor.ts",
+      "src/memory/NativeModuleHealer.ts",
+      "src/utils/npmInvocation.ts"
+    ],
+    "addedLines": 193,
+    "deletedLines": 13
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "f8eb5257459fc047064c4c1bf5cb2fd5000169af751de52da12651cfa8f8319c",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry; at most two attempts per repair, as before"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One small function decides how npm is started, used by the three places that repair the database module; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-24T07-11-55-359Z-group-npm-wrapper-heal-af2cb59c.json",
+      "hash": "d9e4a7365ec15b11b6dd506d590ebfd292b32219",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-npm-wrapper-heal.md",
+      "hash": "4743938d5cd984ab73efbdb5192caecefee08f12",
+      "stagedHash": "4743938d5cd984ab73efbdb5192caecefee08f12"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 82
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 122
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 54
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 151
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 41
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 211
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 64
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 54
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 33
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 61
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 52
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 202
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "a4c1aebc61ef2ed7724876907a36527996dbe09e",
+        "stagedBlob": "d1cfa9f4bf16c23fa3e4bdfb565bba57694b1170"
+      },
+      {
+        "path": "src/data/pr-gate-artifacts.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "3ac617f42f9f27186acdbc3fc1126faecf4038d5",
+        "stagedBlob": "2b4b546ed37e41199b52ac7211300e0c692ff814"
+      },
+      {
+        "path": "src/lifeline/ServerSupervisor.ts",
+        "added": 15,
+        "deleted": 1,
+        "baseBlob": "f75cf62b369ab8dd9e26681efb488c622ec94664",
+        "stagedBlob": "6d5297e6f4a776529854e8536575d7e44926135f"
+      },
+      {
+        "path": "src/memory/NativeModuleHealer.ts",
+        "added": 33,
+        "deleted": 8,
+        "baseBlob": "133cb7c35e683ae722bcac7f376ece632fa4bb61",
+        "stagedBlob": "09797f633a4cfeba683da538bc5c80531e258bb2"
+      },
+      {
+        "path": "src/utils/npmInvocation.ts",
+        "added": 140,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "781bea2269c6211811a1996fee4a207df41da1f3"
+      }
+    ]
+  }
+}

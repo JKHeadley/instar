@@ -439,6 +439,8 @@ describe('NativeModuleHealer', () => {
       const commands = spawnSpy.mock.calls.map((c) => (c[1] as string[])[1]);
       expect(commands).toEqual([command, 'rebuild']);
       const first = spawnSpy.mock.calls[0][1] as string[];
+      // `node <bin/npm>` dies on a version manager's bash wrapper; npm's own JS file runs instead.
+      expect(first[0]).toMatch(/npm-cli\.js$/);
       expect(first).not.toContain('--ignore-scripts'); // its install script fetches the prebuilt
       expect(first).not.toContain('--build-from-source');
 
