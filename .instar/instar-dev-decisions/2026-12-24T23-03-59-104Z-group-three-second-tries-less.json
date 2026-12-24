@@ -1,0 +1,85 @@
+{
+  "ts": "2026-12-24T23:03:59.104Z",
+  "slug": "group-three-second-tries-less",
+  "headCommit": "e995ffb35feb51e4ab3b9f6aac8b5a3e0faf17db",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 8,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/diagnosisSeams.ts"
+    ],
+    "addedLines": 5,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "87a55320cbdc2b5b25e6be67f3b1178d8ea913fb4ad2c64f6a376e16b430e989",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "the program gets no loop, timer or retry; in two test files a browser start may be repeated once after one named error, through a helper that exists"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Three small repairs of checks: one more column in a listing, the package's own switch in a workflow, and an existing helper in two tests; no new route, setting or loop, and a revert undoes all three.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-24T23-03-25-513Z-group-three-second-tries-less-045101b2.json",
+      "hash": "36250f904e8361f3967ee3690a0c49b2935b4ec5",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-three-second-tries-less.md",
+      "hash": "0a2e9cf4aa65c82d560554c1d75137800ae9ba96",
+      "stagedHash": "0a2e9cf4aa65c82d560554c1d75137800ae9ba96"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 35
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 22
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/diagnosisSeams.ts",
+        "added": 5,
+        "deleted": 3,
+        "baseBlob": "a83ddc1b56b7c237f2e56fcf1d34c664740e8e59",
+        "stagedBlob": "45f353cbc4392dc52d1ad9f466c979e012effc9e"
+      }
+    ]
+  }
+}

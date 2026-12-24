@@ -452,7 +452,11 @@ jobs:
         with:
           node-version: 20
           cache: npm
+      # onnxruntime-node would fetch graphics-card (CUDA) files from nuget.org on Linux; no test uses
+      # them, and that download ended six jobs on 22-24 December 2026. Set on each installing step.
       - run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
       - run: npm run lint:parallel
 
   unit:
@@ -483,6 +487,8 @@ jobs:
       - name: Ensure tmux
         run: bash .github/scripts/setup-ci-tmux.sh
       - run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
       # vitest shard syntax: --shard=<index>/<total>. Each runner executes a
       # deterministic disjoint slice of the test files; union is the full suite.
       # fileParallelism stays off within each shard to preserve isolation.
@@ -524,6 +530,8 @@ jobs:
       - name: Ensure tmux
         run: bash .github/scripts/setup-ci-tmux.sh
       - run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
       - run: npm run test:integration
       - name: Working-tree integrity check
         run: |
@@ -556,6 +564,8 @@ jobs:
       - name: Ensure tmux
         run: bash .github/scripts/setup-ci-tmux.sh
       - run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
       # E2E subprocesses exercise the compiled CLI and registry in this checkout.
       # The separate build job has its own filesystem and cannot supply dist/.
       - run: npm run build
@@ -585,6 +595,8 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
       - name: Run contract tests
         env:
           SLACK_CONTRACT_BOT_TOKEN: ${{ secrets.SLACK_CONTRACT_BOT_TOKEN }}
@@ -608,4 +620,6 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
       - run: npm run build

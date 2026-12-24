@@ -11,17 +11,19 @@ const CLEANUP_GRACE_MS = 5_000;
 
 /** A failed ps read is uncertainty, never proof that descendants are gone. */
 export function parseDiagnosisGroupMembers(rows: string, leaderPid: number): number[] | null {
-  const parsed = rows.split('\n').map((line) => line.trim().match(/^(\d+)\s+(\d+)\s+(\d+)\s+(.+)$/))
+  const parsed = rows.split('\n').map((line) => line.trim().match(/^(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.+)$/))
     .filter((m): m is RegExpMatchArray => !!m);
   if (!parsed.some((m) => Number(m[1]) === leaderPid && Number(m[3]) === leaderPid)) return null;
   return parsed.filter((m) => Number(m[3]) === leaderPid && Number(m[1]) !== leaderPid
+    // Already ending (E on macOS) or ended and not yet collected (Z): it runs nothing any more.
+    && !/[EZ]/.test(m[4])
     // macOS prints a name in brackets when it cannot read that process's arguments.
-    && !(Number(m[2]) === leaderPid && ['ps', '(ps)'].includes(path.basename(m[4])))).map((m) => Number(m[1]));
+    && !(Number(m[2]) === leaderPid && ['ps', '(ps)'].includes(path.basename(m[5])))).map((m) => Number(m[1]));
 }
 
 function membersOfOurGroup(): number[] | null {
   try {
-    const rows = execFileSync('ps', ['-A', '-o', 'pid=,ppid=,pgid=,comm='], { encoding: 'utf8', timeout: 2_000 });
+    const rows = execFileSync('ps', ['-A', '-o', 'pid=,ppid=,pgid=,stat=,comm='], { encoding: 'utf8', timeout: 2_000 });
     return parseDiagnosisGroupMembers(rows, process.pid);
   } catch { return null; }
 }
