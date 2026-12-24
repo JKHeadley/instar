@@ -167,8 +167,10 @@ export class ConversationGraphDefault {
  private repinInFlight:Promise<void>|null=null;
  private lastRepinAt=0;
  private openStepFailures=new Map<string,string>();
- /** Says why the graph is not ready yet, once per change, without private content. */
- private noteOpenStep(step:string,error:unknown):void{const reason=error instanceof Error&&/^[a-z0-9-]{1,96}$/.test(error.message)?error.message:error instanceof Error?error.name:'unknown';if(this.openStepFailures.get(step)===reason)return;this.openStepFailures.set(step,reason);console.warn(`[conversation-graph] ${step} not passing yet: ${reason}`);}
+ private readonly openStepWarnings=createReportThrottle();
+ /** Says why the graph is not ready yet, once per change, without private content. One call tries several addresses of a
+ * machine and their reasons take turns, so a reason already written in the last 15 minutes waits. Only a written reason is remembered: one that stays is written then. */
+ private noteOpenStep(step:string,error:unknown):void{const reason=error instanceof Error&&/^[a-z0-9-]{1,96}$/.test(error.message)?error.message:error instanceof Error?error.name:'unknown';if(this.openStepFailures.get(step)===reason||!this.openStepWarnings(`${step}|${reason}`))return;this.openStepFailures.set(step,reason);console.warn(`[conversation-graph] ${step} not passing yet: ${reason}`);}
  /** This machine has no graph here and a reachable peer refused it. Signal only: the likely reason is that it has not joined. */
  get awaitingJoin():boolean{try{return this.peerRefusedJoin&&!this.publishedMarker();}catch{/* @silent-fallback-ok: an unreadable marker only drops the extra wording */return false;}}
  /** Signal only. The paired machine holding the native lease when it has no place in the graph (or, before genesis, was not chosen), else null. The graph writer

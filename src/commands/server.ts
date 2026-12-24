@@ -36630,6 +36630,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             };
           }
           let identityActivationInFlight: Promise<void> | null = null;
+          let identityActivationHeldText = '';
           const reconcileIdentityActivation = (): Promise<void> => {
             if (identityActivationInFlight) return identityActivationInFlight;
             identityActivationInFlight = (async () => {
@@ -36647,9 +36648,13 @@ export async function startServer(options: StartOptions): Promise<void> {
               });
               identityMutationCoherenceAllowed = activation.allowed;
               if (!activation.allowed) {
-                console.warn(`[identity-recovery] live activation held by pool coherence gate: ${activation.reasons.join(', ')}`);
+                // Asked at every presence tick: written once, and again when the reasons change.
+                const held = activation.reasons.join(', ');
+                if (held !== identityActivationHeldText) console.warn(`[identity-recovery] live activation held by pool coherence gate: ${held}`);
+                identityActivationHeldText = held;
                 return;
               }
+              identityActivationHeldText = '';
               await initializeMachineRecoveryEscrow();
               if (reannounceEnabled && config.multiMachine?.identityReannounce?.dryRun === false) {
                 await tryEstablishIdentityRecoveryBearer();

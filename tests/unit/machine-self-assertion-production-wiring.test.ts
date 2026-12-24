@@ -17,6 +17,13 @@ describe('machine self-assertion production wiring integrity', () => {
     expect(source).toMatch(/const reconcileIdentityActivation = \(\): Promise<void>[\s\S]*?activateMachineIdentityAfterAuthenticatedPull\([\s\S]*?const peerPresenceTick = \(\): void => \{\s*void reconcileIdentityActivation\(\)/);
   });
 
+  it('writes a held activation only when its reasons change', () => {
+    const line = 'live activation held by pool coherence gate';
+    expect(source.split(line)).toHaveLength(2);
+    expect(source).toMatch(/if \(held !== identityActivationHeldText\) console\.warn\(`\[identity-recovery\] live activation held by pool coherence gate: \$\{held\}`\);\s*identityActivationHeldText = held;/);
+    expect(source).toMatch(/return;\s*\}\s*identityActivationHeldText = '';/);
+  });
+
   it('starts pinned-continuity recovery before the first held activation pull', () => {
     const bootstrap = source.indexOf('identityReannounceClaimant.openContinuityRecovery()');
     const activation = source.indexOf('await reconcileIdentityActivation();');
