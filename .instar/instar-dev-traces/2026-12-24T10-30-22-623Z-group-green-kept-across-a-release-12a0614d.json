@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-green-kept-across-a-release",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T10:30:22.623Z",
+  "artifactPath": "upgrades/side-effects/group-green-kept-across-a-release.md",
+  "artifactSha256": "8af3c4c99a1045d0beddd31ebbc30d256d85456e0eb886d59a51ef9e883e10d8",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "tests/unit/localVerify/handoffReadRetry.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "An existing proof is asked in one more case; a refusal behaves as before; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/green-kept-across-a-release.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-green-kept-across-a-release.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "76507276db9bb95383f073a7c8e746c5a23467749a0689ecd8853cd365738404",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T10:30:22.821Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no new loop, timer or retry"
+  }
+}

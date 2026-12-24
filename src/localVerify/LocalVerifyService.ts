@@ -10681,7 +10681,9 @@ export class LocalVerifyService {
     if (!freshBase || !isValidSha(freshBase)) return { unreadableMain: 'first-read' };
     if (freshBase !== record.baseSha) {
       // Overlap never uses the idle path's release-preview exception.
-      if (wasUnhealthy || exactOnly) return null;
+      if (exactOnly) return null;
+      // Only a release landed in between: the green is still good and waits for a healthy main.
+      if (wasUnhealthy) return await this.matchesReleasePreview(record, freshBase) ? { unhealthyMain: healthBefore.state } : null;
       const refusal = { mayPass: false };
       const note = (mayPass: boolean): void => { refusal.mayPass = mayPass; };
       let release = await this.matchesReleasePreview(record, freshBase, note);

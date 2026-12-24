@@ -1256,6 +1256,23 @@ describe('a release landing between the pass and the last read of main (#4821, #
     expect(n).toBe(2);
   });
 
+  it('#5044: a green with only a release in between waits for a suspect main and lands when it is healthy, with no new run', async () => {
+    const s = setup();
+    withReleases(s, { [R1]: MAIN });
+    const calls = scripted(s, [{ acted: true, reason: 'merged' }]);
+    const { health } = s.svc as unknown as { health: { onVerify(head: string, outcome: 'success' | 'failure'): Promise<unknown> } };
+    expect((await s.svc.request(4661)).ok).toBe(true);
+    await health.onVerify(MAIN, 'failure');
+    s.moveMain(R1);
+    await s.finish(0, ok(record({ lanes: lanes() })));
+    await s.until(() => s.events('merge-handoff-main-unhealthy').length === 1, 'the green retained until main is healthy');
+    expect(calls).toHaveLength(0);
+    await health.onVerify(MAIN, 'success');
+    await s.until(() => calls.length === 1, 'the retained green reached the merger');
+    expect(calls[0].expectedBaseSha).toBe(R1);
+    expect(s.events('merge-handoff-stale-base-reverify')).toHaveLength(0);
+  });
+
   it('a move by a real change is not a release: the re-offer refuses at the chain, never tries a stacked candidate, and one fresh verify runs', async () => {
     const s = setup();
     const MOVED = sha('c');
@@ -1270,6 +1287,27 @@ describe('a release landing between the pass and the last read of main (#4821, #
     expect(stacked).not.toHaveBeenCalled();
     expect(s.events('merge-handoff-stale-base-reverify')).toHaveLength(1);
     expect(s.input(1)).toMatchObject({ headSha: HEAD, baseSha: MOVED });
+  });
+
+  it('a real change on a suspect main refuses the green even when a stacked candidate is ready: no hand-off, one fresh verify', async () => {
+    const s = setup();
+    const MOVED = sha('c');
+    withReleases(s, {});
+    const calls = scripted(s, [{ acted: true, reason: 'merged' }]);
+    const state = s.svc as unknown as { health: { onVerify(head: string, outcome: 'success' | 'failure'): Promise<unknown> };
+      prepareStackedMergeCandidate(...a: unknown[]): Promise<unknown>; survivesLandings(...a: unknown[]): Promise<boolean | null> };
+    const stacked = vi.spyOn(state, 'prepareStackedMergeCandidate').mockResolvedValue({ expectedBaseSha: MOVED });
+    const survives = vi.spyOn(state, 'survivesLandings').mockResolvedValue(true);
+    expect((await s.svc.request(4661)).ok).toBe(true);
+    await state.health.onVerify(MAIN, 'failure');
+    s.moveMain(MOVED);
+    await s.finish(0, ok(record({ lanes: lanes() })));
+    await s.until(() => s.events('merge-handoff-stale-base-reverify').length === 1, 'the fresh verify requested');
+    expect(s.events('merge-handoff-release-refused')).toEqual([expect.objectContaining({ stage: 'chain' })]);
+    expect(stacked).not.toHaveBeenCalled();
+    expect(survives).not.toHaveBeenCalled();
+    expect(s.events('merge-handoff-main-unhealthy')).toHaveLength(0);
+    expect(calls).toHaveLength(0);
   });
 
   it('a retained offer (green held while main was unhealthy) with a release at the final read keeps its restrictions: no re-offer, one fresh verify', async () => {
