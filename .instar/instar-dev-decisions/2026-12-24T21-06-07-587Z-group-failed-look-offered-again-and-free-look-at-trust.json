@@ -1,0 +1,98 @@
+{
+  "ts": "2026-12-24T21:06:07.587Z",
+  "slug": "group-failed-look-offered-again-and-free-look-at-trust",
+  "headCommit": "581f103a89508cb81c633b2923f381e9d9ee2c39",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 18,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/effect-kinds.ts",
+      "src/localVerify/handoffReadRetry.ts",
+      "src/monitoring/MergeRunner.ts"
+    ],
+    "addedLines": 14,
+    "deletedLines": 4
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ba320e3cb64f961753845d848c5dc6720a58bf29c0c8816119fc258f41c12c78",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "reason": "no new controller; two refusals caused by a failed read join the existing retry list within the existing budget of three re-offers per head; the trust member adds no loop",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/localVerify/handoffReadRetry.test.ts",
+      "howCaught": "steady-state bound: the test answers every offer with a failed read and expects one offer plus exactly budgetPerHead re-offers and no new run"
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two names in an existing list of failed reads and one name in a condition; what may land and what changes trust stays as it was, and a revert undoes both.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-24T21-05-41-112Z-group-failed-look-offered-again-and-free-look-at-trust-39969f28.json",
+      "hash": "d715c95b396b514d67674c71598eaea54cbdd673",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-failed-look-offered-again-and-free-look-at-trust.md",
+      "hash": "3722ab98f87b93f33f71506fcf3b72acd89f6cbe",
+      "stagedHash": "3722ab98f87b93f33f71506fcf3b72acd89f6cbe"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 685
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/effect-kinds.ts",
+        "added": 4,
+        "deleted": 3,
+        "baseBlob": "c8a68b5ccbb86f26046e0f1dae583676bac62cb2",
+        "stagedBlob": "26a3d74a26a1feff7bd3b7594615ca9836c3d43c"
+      },
+      {
+        "path": "src/localVerify/handoffReadRetry.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "fefdcd7153b0aed534ccc64ac9e9ab16a673f20d",
+        "stagedBlob": "c4b50e83df9a0d1eb2f2468ec6f47adadd396b9b"
+      },
+      {
+        "path": "src/monitoring/MergeRunner.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "4054b37528bd9c922d4bd469f377c1810a545348",
+        "stagedBlob": "efdc0e7a974deae5bc698de6602ae2802bbea459"
+      }
+    ]
+  }
+}

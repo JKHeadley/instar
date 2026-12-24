@@ -157,6 +157,12 @@ describe('parseResultDetail', () => {
     }
   });
 
+  it('counts an unread base as a failed read, and a base that moved as a definite answer', () => {
+    const refusal = (reason: string) => parseResultDetail(`safe-merge-result: ${JSON.stringify({ result: `refused:${reason}`, pr: 5084, reason })}`);
+    expect(refusal('stacked-base-unreadable')).toBe('unclassified-read-error');
+    expect(refusal('stacked-base-moved')).toBeNull();
+  });
+
   const unmeasurable = (problems?: unknown) => parseResultDetail(`safe-merge-result: ${JSON.stringify({ result: 'refused:verify-record-unmeasurable', problems })}`);
 
   it('an unmeasurable verify record keeps a category only when every reason is a failed read', () => {
