@@ -1,0 +1,77 @@
+{
+  "ts": "2026-12-24T18:25:42.890Z",
+  "slug": "group-speaker-election-log-once",
+  "headCommit": "e995ffb35feb51e4ab3b9f6aac8b5a3e0faf17db",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 11,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/monitoring/SpeakerElection.ts"
+    ],
+    "addedLines": 9,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "cd7f4f7304a8931b6c3b16b1ab55b22c657b5b3e081be2626616937547bdcb32",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry; fewer lines are written."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One condition and a small bounded memory where a log line is written. The election decides as before; a revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-24T18-25-18-124Z-group-speaker-election-log-once-4b19a9fd.json",
+      "hash": "a206bca10407f33e630f25a55a45bc9aa1343bb9",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-speaker-election-log-once.md",
+      "hash": "783bebc6f18266d3def104879ac849d2fe2eb29e",
+      "stagedHash": "783bebc6f18266d3def104879ac849d2fe2eb29e"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 127
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/monitoring/SpeakerElection.ts",
+        "added": 9,
+        "deleted": 2,
+        "baseBlob": "23548a91e9d54386ce1a24ba7489073ff6389550",
+        "stagedBlob": "e01fbf4b62e6b679788c374814beb1af7637d29f"
+      }
+    ]
+  }
+}

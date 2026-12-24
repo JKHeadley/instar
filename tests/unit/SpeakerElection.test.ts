@@ -152,7 +152,7 @@ describe('SpeakerElection — legacy / no-op guards (spec invariant 6)', () => {
     expect(es[0].decide(7)).toMatchObject({ speak: true, reason: 'single-machine' });
   });
 
-  it('observability hook reports every verdict and can never gate (throwing hook is swallowed)', () => {
+  it('observability hook reports a verdict and can never gate (throwing hook is swallowed)', () => {
     const seen: string[] = [];
     const e = new SpeakerElection({
       enabled: () => true,
@@ -165,6 +165,39 @@ describe('SpeakerElection — legacy / no-op guards (spec invariant 6)', () => {
     });
     expect(e.decide(7).speak).toBe(true);
     expect(seen).toEqual(['owner-self']);
+  });
+
+  it('observability hook reports a topic once, and again only when its verdict changes', () => {
+    const seen: string[] = [];
+    let t = 1_000_000;
+    let owner = 'm_a';
+    let failing = false;
+    const e = new SpeakerElection({
+      enabled: () => true,
+      currentMachineId: 'm_a',
+      poolMachineIds: () => ['m_a', 'm_b'],
+      resolveTopicOwner: () => owner,
+      leaseHolderId: () => 'm_a',
+      leaseStable: () => true,
+      dwellMs: 60_000,
+      now: () => t,
+      onVerdict: (topicId, v) => { if (failing) throw new Error('log failed'); seen.push(`${topicId}:${v.speak}:${v.reason}`); },
+    });
+    // Two dwell windows with the same owner: decided, held, decided again, held again.
+    expect([e.decide(7), e.decide(7)].map(v => v.reason)).toEqual(['owner-self', 'dwell-hold']);
+    t += 61_000;
+    expect([e.decide(7), e.decide(7)].map(v => v.reason)).toEqual(['owner-self', 'dwell-hold']);
+    expect(seen).toEqual(['7:true:owner-self']);
+    // Another topic has its own line.
+    e.decide(8);
+    // A change whose report failed is reported at the next decision; the change back is reported too.
+    owner = 'm_b'; t += 61_000; failing = true;
+    expect(e.decide(7).speak).toBe(false);
+    failing = false; t += 61_000;
+    expect([e.decide(7), e.decide(7)].map(v => v.speak)).toEqual([false, false]);
+    owner = 'm_a'; t += 61_000;
+    expect(e.decide(7).speak).toBe(true);
+    expect(seen).toEqual(['7:true:owner-self', '8:true:owner-self', '7:false:owner-other', '7:true:owner-self']);
   });
 });
 
