@@ -45,6 +45,9 @@ export const TIMEOUT_MAX_MS = 3000;
 export const RACE_SLACK_MS = 250;
 export const DEFAULT_DAILY_CALL_CAP = 300;
 export const MAX_IN_FLIGHT = 2;
+/** Entries per request. Jev takes at most 64k tokens per request (state plus all
+ *  questions); two questions per entry crossed that at about 330 entries. */
+export const RANK_BATCH_SIZE = 150;
 export const MAX_INDEX_BYTES = 256 * 1024;
 export const MAX_CONTEXT_CHARS = 4000;
 export const MAX_ENTRY_CHARS = 500;
@@ -354,6 +357,7 @@ export class JevMemoryPicker {
       ...base,
       outcome,
       ...(reason ? { reason } : {}),
+      ...('httpStatus' in scored && scored.httpStatus !== undefined ? { httpStatus: scored.httpStatus } : {}),
       entries: entries.length,
       prefix: entries.filter((e) => e.inPrefix).length,
       pinned: entries.filter((e) => e.pinned).length,
@@ -366,12 +370,13 @@ export class JevMemoryPicker {
     return { outcome, ...(reason ? { reason } : {}), inject, scores };
   }
 
-  /** One bounded Jev call. Resolves to scores, or to a fallback reason. */
+  /** One bounded ranking: every batch is sent at once under one deadline. Resolves
+   *  to the merged scores, or to a fallback reason if any batch failed. */
   private async rank(
     cands: IndexEntry[],
     ctx: string,
     cfg: NonNullable<ReturnType<JevMemoryPicker['config']>>,
-  ): Promise<{ scores: Map<number, number>; jevMs?: number } | { reason: PickReason; jevMs?: number }> {
+  ): Promise<{ scores: Map<number, number>; jevMs?: number } | { reason: PickReason; httpStatus?: number; jevMs?: number }> {
     const nowMs = this.now();
     if (!this.cachedKey && nowMs - this.keyReadAt >= KEY_REREAD_MS) this.refreshKey();
     if (!this.cachedKey) return { reason: 'disabled-no-key' };
@@ -383,10 +388,12 @@ export class JevMemoryPicker {
     const glossary = cfg.glossary.length ? `Glossary of our internal names:\n${cfg.glossary.map((g) => `- ${g}`).join('\n')}\n\n` : '';
     const state = scrubForStore(`${glossary}Conversation at session start:\n${ctx}`);
     if (state.error || state.truncated) return { reason: 'scrub-error' };
-    const questions: Record<string, { type: 'noul'; instructions: string }> = {};
-    for (const e of cands) {
+    const batches: Array<Record<string, { type: 'noul'; instructions: string }>> = [];
+    for (const [i, e] of cands.entries()) {
       const s = scrubForStore(e.text.slice(0, MAX_ENTRY_CHARS));
       if (s.error || s.truncated) return { reason: 'scrub-error' };
+      if (i % RANK_BATCH_SIZE === 0) batches.push({});
+      const questions = batches[batches.length - 1];
       questions[`b${e.line}`] = { type: 'noul', instructions: QUESTION_B(s.text) };
       questions[`c${e.line}`] = { type: 'noul', instructions: QUESTION_C(s.text) };
     }
@@ -400,7 +407,8 @@ export class JevMemoryPicker {
     let tokensIn: number | undefined;
     let modelServed: string | undefined;
     let metricOutcome: 'fired' | 'error' = 'error';
-    const call = (async (): Promise<{ scores: Map<number, number> } | { reason: PickReason }> => {
+    type Answers = Record<string, { noul?: number }>;
+    const send = async (questions: (typeof batches)[number]): Promise<{ answers: Answers } | { reason: PickReason; httpStatus?: number }> => {
       try {
         const res = await (this.deps.fetchImpl ?? fetch)(ENDPOINT, {
           method: 'POST',
@@ -410,24 +418,33 @@ export class JevMemoryPicker {
         });
         if (!res.ok) {
           if (res.status === 401 || res.status === 403) { this.cachedKey = null; this.keyReadAt = this.now(); }
-          return { reason: 'http-error' };
+          return { reason: 'http-error', httpStatus: res.status };
         }
-        const json = (await res.json()) as { model?: string; answers?: Record<string, { noul?: number }>; usage?: { input_tokens?: number } };
-        modelServed = typeof json.model === 'string' ? json.model : undefined;
-        tokensIn = json.usage?.input_tokens;
-        if (modelServed !== cfg.model) return { reason: 'model-mismatch' };
-        const scores = new Map<number, number>();
-        for (const e of cands) {
-          const ps = [json.answers?.[`b${e.line}`]?.noul, json.answers?.[`c${e.line}`]?.noul]
-            .filter((p): p is number => typeof p === 'number' && Number.isFinite(p));
-          if (ps.length) scores.set(e.line, ps.reduce((a, b) => a + b, 0) / ps.length);
-        }
-        if (scores.size === 0) return { reason: 'no-answers' };
-        metricOutcome = 'fired';
-        return { scores };
+        const json = (await res.json()) as { model?: string; answers?: Answers; usage?: { input_tokens?: number } };
+        if (typeof json.usage?.input_tokens === 'number') tokensIn = (tokensIn ?? 0) + json.usage.input_tokens;
+        const served = typeof json.model === 'string' ? json.model : undefined;
+        if (modelServed === undefined || served !== cfg.model) modelServed = served;
+        if (served !== cfg.model) return { reason: 'model-mismatch' };
+        return { answers: json.answers ?? {} };
       } catch (err) {
         return { reason: (err as Error)?.name === 'AbortError' ? 'timeout' : 'http-error' };
       }
+    };
+    const call = (async (): Promise<{ scores: Map<number, number> } | { reason: PickReason; httpStatus?: number }> => {
+      const answers: Answers = {};
+      for (const r of await Promise.all(batches.map(send))) {
+        if ('reason' in r) return r;
+        Object.assign(answers, r.answers);
+      }
+      const scores = new Map<number, number>();
+      for (const e of cands) {
+        const ps = [answers[`b${e.line}`]?.noul, answers[`c${e.line}`]?.noul]
+          .filter((p): p is number => typeof p === 'number' && Number.isFinite(p));
+        if (ps.length) scores.set(e.line, ps.reduce((a, b) => a + b, 0) / ps.length);
+      }
+      if (scores.size === 0) return { reason: 'no-answers' };
+      metricOutcome = 'fired';
+      return { scores };
     })();
     const deadline = new Promise<{ reason: PickReason }>((resolve) => {
       timer = setTimeout(() => resolve({ reason: 'timeout' }), cfg.timeoutMs + RACE_SLACK_MS);

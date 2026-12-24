@@ -1,6 +1,6 @@
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import net from 'node:net';
-import { TELEGRAM_CONNECT_ATTEMPT_TIMEOUT_MS, telegramFetch } from '../../src/messaging/telegram-egress.js';
+import { TELEGRAM_CONNECT_ATTEMPT_TIMEOUT_MS, TELEGRAM_CONNECT_TIMEOUT_MS, telegramFetch } from '../../src/messaging/telegram-egress.js';
 import { provedUnsentCode } from '../../src/messaging/telegram-origin/OriginTransportCancellation.js';
 
 const server = net.createServer(socket => socket.destroy());
@@ -41,6 +41,18 @@ describe('Telegram connect attempt window', () => {
     expect((network.mock.calls[0][1] as { dispatcher?: { dispatch?: unknown } }).dispatcher?.dispatch).toBeTypeOf('function');
     expect(net.getDefaultAutoSelectFamilyAttemptTimeout()).toBe(before);
     expect(TELEGRAM_CONNECT_ATTEMPT_TIMEOUT_MS).toBeGreaterThanOrEqual(5_000);
+  });
+  it('gives up connecting before the 10 s send deadline, so a connection that never opened is known as not sent', async () => {
+    const network = vi.fn(async (_url: string, _init: RequestInit) => new Response('{}'));
+    vi.stubGlobal('fetch', network);
+    await telegramFetch('https://example.test/not-bot-api', { method: 'POST', body: '{}' });
+    const dispatcher = (network.mock.calls[0][1] as { dispatcher?: object }).dispatcher!;
+    const key = Object.getOwnPropertySymbols(dispatcher).find(symbol => symbol.description === 'options')!;
+    const { connect } = (dispatcher as Record<symbol, { connect: { timeout: number; autoSelectFamilyAttemptTimeout: number } }>)[key];
+    expect(connect).toMatchObject({ timeout: TELEGRAM_CONNECT_TIMEOUT_MS, autoSelectFamilyAttemptTimeout: TELEGRAM_CONNECT_ATTEMPT_TIMEOUT_MS });
+    // undici checks its connect timeout with a timer that can be up to one second late.
+    expect(connect.timeout + 1_000).toBeLessThan(10_000);
+    expect(connect.timeout).toBeGreaterThan(TELEGRAM_CONNECT_ATTEMPT_TIMEOUT_MS);
   });
   it('finishes the old-window failure with a local IPv6 fallback', async () => {
     const port = await listening;

@@ -1,0 +1,85 @@
+{
+  "ts": "2026-12-24T02:29:34.455Z",
+  "slug": "group-notes-and-telegram",
+  "headCommit": "b7a0a5c6ccb900a9d55fe8496e9994b83b0cf114",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 67,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/JevMemoryPicker.ts",
+      "src/messaging/telegram-egress.ts"
+    ],
+    "addedLines": 45,
+    "deletedLines": 22
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "c5c081d4a8dc1b6b9c0d116efe058917db793cbff918137a7c60a8a2b6b222c2",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new loop, timer or retry; the existing retry rule is unchanged."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two separate small repairs that share no file: the same questions in smaller batches, and one time limit. Nothing stored changes its form, and a revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-24T02-29-08-777Z-group-notes-and-telegram-d4c6fb21.json",
+      "hash": "0bfc6a1f1919b9c5f23de2bcc9ebf10a6aba8524",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-notes-and-telegram.md",
+      "hash": "26bb176d41d8c83d3b834ffc0a3f43c86e02816a",
+      "stagedHash": "26bb176d41d8c83d3b834ffc0a3f43c86e02816a"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/JevMemoryPicker.ts",
+        "added": 36,
+        "deleted": 19,
+        "baseBlob": "0326de78b027efe6eed08afcbe7bc50759737cb9",
+        "stagedBlob": "25e15e2a8e725d2f5d46df0a4407a2e8d127ab4f"
+      },
+      {
+        "path": "src/messaging/telegram-egress.ts",
+        "added": 9,
+        "deleted": 3,
+        "baseBlob": "430d4441d8d3f2b874788191b0b7933a91d6d605",
+        "stagedBlob": "f8a3e615e7964216bf773fbd6330512525260fc2"
+      }
+    ]
+  }
+}
