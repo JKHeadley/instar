@@ -5,6 +5,7 @@
  * the transcript check records unknown (the mock writes no transcript) and never suppresses.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -49,6 +50,9 @@ describeMaybe('E2E: job-mode instructions lifecycle', () => {
     // Like the real binary, answer --version (an unreadable version launches full, by design).
     const mockBody = fs.readFileSync(mockClaudePath, 'utf8');
     fs.writeFileSync(mockClaudePath, mockBody.replace('#!/bin/bash\n', '#!/bin/bash\nif [ "$1" = "--version" ]; then echo "2.1.330 (Claude Code)"; exit 0; fi\n'));
+    // macOS scans a new file at its first start. Under load that passed the 2 s the version question waits, and the
+    // job then launched with full instructions. Start it once here, without a limit.
+    execFileSync(mockClaudePath, ['--version']);
     const state = new StateManager(stateDir);
     for (const slug of ['jm-job', 'full-job']) state.saveJobState({ slug, lastRun: new Date().toISOString(), lastResult: 'success', runCount: 1, consecutiveFailures: 0 });
     sessionManager = new SessionManager({
