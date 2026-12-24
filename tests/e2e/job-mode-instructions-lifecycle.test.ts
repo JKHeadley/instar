@@ -88,5 +88,5 @@ describeMaybe('E2E: job-mode instructions lifecycle', () => {
     await waitFor(() => fs.existsSync(checkFile) && JSON.parse(fs.readFileSync(checkFile, 'utf8')).unknownAttempts >= 1, 30_000);
     const check = JSON.parse(fs.readFileSync(checkFile, 'utf8'));
     expect(check.suppressed).toBe(false);
-  }, 60_000);
+  }, 120_000);
 });

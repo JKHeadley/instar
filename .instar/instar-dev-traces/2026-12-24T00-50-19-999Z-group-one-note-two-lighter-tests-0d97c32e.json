@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-one-note-two-lighter-tests",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T00:50:19.999Z",
+  "artifactPath": "upgrades/side-effects/group-one-note-two-lighter-tests.md",
+  "artifactSha256": "6f89a67b8e38d3688f43b733d9c27595537a5d30aa3a6bd713b8d5e900725de6",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/ChiefOfStaffLoop.ts",
+    "src/core/ChiefOfStaffStore.ts",
+    "tests/e2e/job-mode-instructions-lifecycle.test.ts",
+    "tests/integration/agent-worktree-reclaim-live.test.ts",
+    "tests/unit/ChiefOfStaffLoop.test.ts",
+    "tests/unit/agent-worktree-reaper.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Three separate small changes that share no file: one existing loop records its attempt before it sends and drops a question after two notes, one test file copies its repository, and two tests get a fitting time. No message of others is touched, and a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/one-note-two-lighter-tests.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-one-note-two-lighter-tests.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ce2a66ecd8d26ab69884f612105580142ffe752a4cf5ffd7b9fb0ee77f681229",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T00:50:20.632Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "An existing repeat is removed; no new loop, timer or retry."
+  }
+}

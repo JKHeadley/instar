@@ -6,7 +6,7 @@
  * delete), the blast-radius cap, and the merged-detection (git cherry) helper.
  */
 
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeAll, beforeEach, afterAll, afterEach } from 'vitest';
 import {
   AgentWorktreeReaper,
   summarizeEnumerationError,
@@ -454,6 +454,7 @@ describe('resolveBaseRef', () => {
  * non-forced remove against the source tree, these fail.
  */
 describe('makeAgentWorktreeReaperDeps — real git against an instar source tree', () => {
+  let template: string;
   let repo: string;
   let worktreesDir: string;
 
@@ -461,44 +462,63 @@ describe('makeAgentWorktreeReaperDeps — real git against an instar source tree
     return SafeGitExecutor.run(args, { cwd, operation: 'tests/unit/agent-worktree-reaper.test.ts:setup' });
   }
 
-  beforeEach(() => {
-    repo = fs.mkdtempSync(path.join(os.tmpdir(), 'awr-repo-'));
-    g(repo, ['init', '-q', '-b', 'main']);
-    g(repo, ['config', 'user.email', 't@t.l']);
-    g(repo, ['config', 'user.name', 'T']);
-    g(repo, ['config', 'commit.gpgsign', 'false']);
-    fs.writeFileSync(path.join(repo, 'README.md'), '#');
-    g(repo, ['add', '-A']);
-    g(repo, ['commit', '-qm', 'init']);
-
-    // Create the worktrees BEFORE promotion (so the `worktree add` itself is not
-    // yet guarded). worktreesDir bounds which worktrees the reaper considers.
-    worktreesDir = path.join(repo, '.worktrees');
-    fs.mkdirSync(worktreesDir);
-    // merged + clean → reclaimable
-    g(repo, ['worktree', 'add', '-q', path.join(worktreesDir, 'merged'), '-b', 'feat-merged', 'HEAD']);
-    // unmerged: a real new commit not in main
-    g(repo, ['worktree', 'add', '-q', path.join(worktreesDir, 'unmerged'), '-b', 'feat-unmerged', 'HEAD']);
-    fs.writeFileSync(path.join(worktreesDir, 'unmerged', 'new.txt'), 'x');
-    g(path.join(worktreesDir, 'unmerged'), ['add', '-A']);
-    g(path.join(worktreesDir, 'unmerged'), ['commit', '-qm', 'ahead']);
-    // dirty: merged branch but uncommitted change
-    g(repo, ['worktree', 'add', '-q', path.join(worktreesDir, 'dirty'), '-b', 'feat-dirty', 'HEAD']);
-    fs.writeFileSync(path.join(worktreesDir, 'dirty', 'wip.txt'), 'uncommitted');
-
-    // Promote repo to an instar source tree — now every reaper git call must go
-    // through the source-tree bypass or it throws.
-    g(repo, ['remote', 'add', 'origin', 'https://github.com/dawn/instar.git']);
-  });
-
-  afterEach(() => {
+  /** Lift the source-tree promotion (SafeFsExecutor rightly refuses to delete inside one), then remove. */
+  function removeRepo(dir: string) {
     try {
-      const cfgPath = path.join(repo, '.git', 'config');
+      const cfgPath = path.join(dir, '.git', 'config');
       const cfg = fs.readFileSync(cfgPath, 'utf-8').replace(/\[remote "origin"\][\s\S]*?(?=\n\[|$)/g, '');
       fs.writeFileSync(cfgPath, cfg);
     } catch { /* tolerate */ }
-    SafeFsExecutor.safeRmSync(repo, { recursive: true, force: true, operation: 'tests/unit/agent-worktree-reaper.test.ts:afterEach' });
+    SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/agent-worktree-reaper.test.ts:cleanup' });
+  }
+
+  // The fixture takes 12 git processes, so real git builds it once and every case gets its own full copy.
+  beforeAll(() => {
+    template = fs.mkdtempSync(path.join(os.tmpdir(), 'awr-template-'));
+    g(template, ['init', '-q', '-b', 'main']);
+    g(template, ['config', 'user.email', 't@t.l']);
+    g(template, ['config', 'user.name', 'T']);
+    g(template, ['config', 'commit.gpgsign', 'false']);
+    fs.writeFileSync(path.join(template, 'README.md'), '#');
+    g(template, ['add', '-A']);
+    g(template, ['commit', '-qm', 'init']);
+
+    // Create the worktrees BEFORE promotion (so the `worktree add` itself is not
+    // yet guarded). worktreesDir bounds which worktrees the reaper considers.
+    const dir = path.join(template, '.worktrees');
+    fs.mkdirSync(dir);
+    // merged + clean → reclaimable
+    g(template, ['worktree', 'add', '-q', path.join(dir, 'merged'), '-b', 'feat-merged', 'HEAD']);
+    // unmerged: a real new commit not in main
+    g(template, ['worktree', 'add', '-q', path.join(dir, 'unmerged'), '-b', 'feat-unmerged', 'HEAD']);
+    fs.writeFileSync(path.join(dir, 'unmerged', 'new.txt'), 'x');
+    g(path.join(dir, 'unmerged'), ['add', '-A']);
+    g(path.join(dir, 'unmerged'), ['commit', '-qm', 'ahead']);
+    // dirty: merged branch but uncommitted change
+    g(template, ['worktree', 'add', '-q', path.join(dir, 'dirty'), '-b', 'feat-dirty', 'HEAD']);
+    fs.writeFileSync(path.join(dir, 'dirty', 'wip.txt'), 'uncommitted');
+
+    // Promote repo to an instar source tree — now every reaper git call must go
+    // through the source-tree bypass or it throws.
+    g(template, ['remote', 'add', 'origin', 'https://github.com/dawn/instar.git']);
   });
+
+  afterAll(() => { removeRepo(template); });
+
+  beforeEach(() => {
+    repo = fs.mkdtempSync(path.join(os.tmpdir(), 'awr-repo-'));
+    fs.cpSync(template, repo, { recursive: true });
+    worktreesDir = path.join(repo, '.worktrees');
+    // git links a repo and its worktrees by absolute path, in one file on each side: point both at this
+    // copy, never at the template.
+    const real = fs.realpathSync(repo);
+    for (const name of ['merged', 'unmerged', 'dirty']) {
+      fs.writeFileSync(path.join(worktreesDir, name, '.git'), `gitdir: ${real}/.git/worktrees/${name}\n`);
+      fs.writeFileSync(path.join(repo, '.git', 'worktrees', name, 'gitdir'), `${real}/.worktrees/${name}/.git\n`);
+    }
+  });
+
+  afterEach(() => { removeRepo(repo); });
 
   it('listWorktrees + isClean + isMerged all work against the source tree (no guard error)', () => {
     const deps = makeAgentWorktreeReaperDeps({ instarRepo: repo, cwdRoots: () => new Set<string>(), commandLines: () => [], worktreesDir });

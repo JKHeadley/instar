@@ -504,7 +504,10 @@ export const chiefOfStaffRecordStoreSchema: StoreFieldSchema = {
         if (!isIso(raw.at)) return null;
         if (raw.kind !== 'note' && raw.kind !== 'immediate') return null;
         if (!Array.isArray(raw.itemKeys) || raw.itemKeys.length > 64 || !raw.itemKeys.every((x) => isShortText(x, 160))) return null;
-        return { recordType: type, machine: raw.machine, at: raw.at, kind: raw.kind, itemKeys: raw.itemKeys };
+        if (raw.delivered !== undefined && typeof raw.delivered !== 'boolean') return null;
+        if (raw.textHash !== undefined && !(typeof raw.textHash === 'string' && SHA256_HEX_RE.test(raw.textHash))) return null;
+        if (raw.receipt !== undefined && !(Number.isSafeInteger(raw.receipt) && (raw.receipt as number) > 0)) return null;
+        return { recordType: type, machine: raw.machine, at: raw.at, kind: raw.kind, itemKeys: raw.itemKeys, ...(raw.delivered !== undefined ? { delivered: raw.delivered } : {}), ...(raw.textHash !== undefined ? { textHash: raw.textHash } : {}), ...(raw.receipt !== undefined ? { receipt: raw.receipt } : {}) };
       }
     }
     return null;
@@ -727,7 +730,7 @@ export function buildGraduation(date: string, metrics: Record<string, unknown>, 
 
 /** One record per send; `nonce` makes two sends in the same millisecond two records (the caller passes the same key to the emitter). */
 export function noteRecordKey(n: { machine: string; at: string; kind: 'note' | 'immediate'; nonce: string }): string { return `note:${n.kind}:${n.at}:${n.machine}:${n.nonce}`; }
-export function buildNoteSent(n: { machine: string; at: string; kind: 'note' | 'immediate'; itemKeys: string[]; nonce: string }): Build {
+export function buildNoteSent(n: { machine: string; at: string; kind: 'note' | 'immediate'; itemKeys: string[]; nonce: string; delivered?: boolean; textHash?: string; receipt?: number }): Build {
   const { nonce, ...rec } = n;
   return (hlc, origin, observed) => isMachine(n.machine) ? envelope(noteRecordKey({ ...n, nonce }), hlc, origin, observed, 'put', { ...rec, recordType: 'note' }) : null;
 }
@@ -744,6 +747,62 @@ export function foldNoteState(entries: UnionEntry[], now: Date): NoteState {
     else if (w.data.kind === 'immediate' && Date.parse(at) > dayAgo) immediates++;
   }
   return { lastNoteAt, immediatesLast24h: immediates };
+}
+
+/** How many daily notes known to be delivered carried this line since `since` (an absent `delivered` is a record from
+ *  before that field, written only after a send succeeded). */
+export function deliveredNoteCount(entries: UnionEntry[], itemKey: string, since: string): number {
+  let n = 0;
+  for (const [, w] of latestPerKey(entries)) {
+    const d = w.data;
+    if (d.recordType === 'note' && d.kind === 'note' && d.delivered !== false && isIso(d.at) && d.at >= since && Array.isArray(d.itemKeys) && d.itemKeys.includes(itemKey)) n++;
+  }
+  return n;
+}
+
+export interface NoteAttempt { machine: string; at: string; kind: 'note'; itemKeys: string[]; nonce: string; delivered: boolean; textHash: string; receipt?: number }
+/**
+ * Daily notes that were held and arrived later, each with the Telegram message id that proves it. One message proves
+ * one attempt: an id already on a record is spent, and a message goes to the latest open attempt with the same text
+ * made at or before it. Only this machine's attempts, because the conversation history read here is this machine's.
+ */
+export function lateDeliveries(entries: UnionEntry[], machine: string, rows: Array<{ messageId: number; at: string; textHash: string }>): NoteAttempt[] {
+  const open: NoteAttempt[] = []; const spent = new Set<number>();
+  for (const [key, w] of latestPerKey(entries)) {
+    const d = w.data;
+    if (d.recordType !== 'note' || d.kind !== 'note') continue;
+    if (typeof d.receipt === 'number') { spent.add(d.receipt); continue; }
+    if (d.machine === machine && isIso(d.at) && typeof d.textHash === 'string') open.push({ machine, at: d.at, kind: 'note', itemKeys: d.itemKeys as string[], nonce: key.slice(key.lastIndexOf(':') + 1), delivered: d.delivered !== false, textHash: d.textHash });
+  }
+  const out: NoteAttempt[] = [];
+  for (const r of [...rows].sort((a, b) => a.messageId - b.messageId)) {
+    if (spent.has(r.messageId)) continue;
+    const hit = open.filter((a) => a.textHash === r.textHash && Date.parse(a.at) <= Date.parse(r.at)).sort((a, b) => (a.at < b.at ? 1 : -1))[0];
+    if (!hit) continue;
+    spent.add(r.messageId); open.splice(open.indexOf(hit), 1);
+    out.push({ ...hit, delivered: true, receipt: r.messageId });
+  }
+  return out;
+}
+
+/** When the owner last acted on a project: confirmed its goal, or tapped anything but "Ask for an update". '' when never. */
+export function lastOwnerActionAt(entries: UnionEntry[], conversationKey: string): string {
+  let last = '';
+  for (const { data: d } of entries) {
+    if (d.conversationKey !== conversationKey) continue;
+    const at = d.recordType === 'binding' ? d.confirmedAt : d.recordType === 'binding-lifecycle' && d.by === 'owner-tap' && d.event !== 'check-requested' ? d.at : null;
+    if (isIso(at) && at > last) last = at;
+  }
+  return last;
+}
+
+/** When the project's current verdict began (`unknown` checks in between do not end it). '' when never checked. */
+export function verdictSince(entries: UnionEntry[], conversationKey: string): string {
+  const checks = entries.map((e) => e.data).filter((d) => d.recordType === 'check-event' && d.conversationKey === conversationKey && isIso(d.at) && d.verdict !== 'unknown')
+    .sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  let since = '';
+  for (const c of checks) { if (c.verdict !== checks[0].verdict) break; since = c.at as string; }
+  return since;
 }
 
 /** Trailing `unknown` verdicts for one conversation (newest backwards), for the "can't see" line derived at note time. */

@@ -1,0 +1,93 @@
+{
+  "ts": "2026-12-24T00:51:03.067Z",
+  "slug": "group-one-note-two-lighter-tests",
+  "headCommit": "070535b42524f0951017a2f8defc99a0cba41888",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 139,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/ChiefOfStaffLoop.ts",
+      "src/core/ChiefOfStaffStore.ts"
+    ],
+    "addedLines": 117,
+    "deletedLines": 22
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "ce2a66ecd8d26ab69884f612105580142ffe752a4cf5ffd7b9fb0ee77f681229",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "An existing repeat is removed; no new loop, timer or retry."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Three separate small changes that share no file: one existing loop records its attempt before it sends and drops a question after two notes, one test file copies its repository, and two tests get a fitting time. No message of others is touched, and a revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-24T00-50-19-999Z-group-one-note-two-lighter-tests-0d97c32e.json",
+      "hash": "892f81f9816ebf356d63a4c3e80a591738495a58",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-one-note-two-lighter-tests.md",
+      "hash": "c7f05388dae23d15dc1d4004a1e6a5c518cac790",
+      "stagedHash": "c7f05388dae23d15dc1d4004a1e6a5c518cac790"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "5eec95a376e740b44301d5d9707993e44aeeb93c",
+        "stagedBlob": "a4c1aebc61ef2ed7724876907a36527996dbe09e"
+      },
+      {
+        "path": "src/core/ChiefOfStaffLoop.ts",
+        "added": 54,
+        "deleted": 20,
+        "baseBlob": "44e06874d634fd10b6ba3c0ffb98e732ae093e59",
+        "stagedBlob": "a76e974505a90181fe0efb14b62d41d4d8227db8"
+      },
+      {
+        "path": "src/core/ChiefOfStaffStore.ts",
+        "added": 61,
+        "deleted": 2,
+        "baseBlob": "f583d0357d0a8f0a204fed1f7b0276b8cde33715",
+        "stagedBlob": "078bf056eebb6da533468d2215d5151bb5e4fde6"
+      }
+    ]
+  }
+}
