@@ -6,7 +6,7 @@ import type {IdentityStore} from './IdentityStore.js';
 /** Explicit graph durability barrier for the actual native decryption/signing
  * material. This does not mutate enrollment or change native lease policy. */
 export function syncOwnedGraphIdentityDurably(identity:MachineIdentityManager,identities:IdentityStore):void{
- for(const file of [identity.signingKeyPath,identity.encryptionKeyPath,identity.identityPath,identity.registryPath,identities.epochPath]){
+ for(const file of [identity.signingKeyFileInUse,identity.encryptionKeyFileInUse,identity.identityPath,identity.registryPath,identities.epochPath]){
   if(isDurablyUnchanged(file))continue;
   const stamp=durableStamp(file),before=fs.lstatSync(file);if(!before.isFile()||before.isSymbolicLink())throw new Error('graph-native-identity-durability-invalid');
   const descriptor=fs.openSync(file,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW??0));try{const opened=fs.fstatSync(descriptor);if(!opened.isFile()||opened.ino!==before.ino||opened.dev!==before.dev)throw new Error('graph-native-identity-durability-changed');fs.fsyncSync(descriptor);}finally{fs.closeSync(descriptor);}

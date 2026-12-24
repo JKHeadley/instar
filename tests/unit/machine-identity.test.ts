@@ -31,6 +31,8 @@ import {
   ensureGitignore,
 } from '../../src/core/MachineIdentity.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { syncOwnedGraphIdentityDurably } from '../../src/core/GraphCustodyDurability.js';
+import { IdentityStore } from '../../src/core/IdentityStore.js';
 
 // ── Test Helpers ─────────────────────────────────────────────────────
 
@@ -352,6 +354,52 @@ describe('MachineIdentityManager', () => {
       const canonical = manager.encryptionKeyPath;
       fs.renameSync(canonical, canonical + '.gone');
       expect(() => manager.loadEncryptionKey()).toThrow();
+    });
+  });
+
+  describe('the key files in use (shared conversation list)', () => {
+    const store = () => new IdentityStore({ stateDir: manager.baseDir });
+    const ready = async () => {
+      await manager.generateIdentity();
+      manager.registerMachine(manager.loadIdentity());
+      fs.mkdirSync(path.dirname(store().epochPath), { recursive: true });
+      if (!fs.existsSync(store().epochPath)) fs.writeFileSync(store().epochPath, JSON.stringify({ version: 1, machines: {} }));
+    };
+    const rename = (from: string, name: string) => { const to = path.join(path.dirname(from), name); fs.renameSync(from, to); return to; };
+
+    it('a machine keyed under the old names passes the flush that a shared list confirmation needs', async () => {
+      await ready();
+      // 2026-12-23: the Mini had only these names, so it refused every confirmation with ENOENT.
+      const signing = rename(manager.signingKeyPath, 'signing-private.pem');
+      const encryption = rename(manager.encryptionKeyPath, 'encryption-private.pem');
+      expect([manager.signingKeyFileInUse, manager.encryptionKeyFileInUse]).toEqual([signing, encryption]);
+      expect(() => syncOwnedGraphIdentityDurably(manager, store())).not.toThrow();
+    });
+
+    it('a key under its old name has the same form as one under the new name', async () => {
+      await ready();
+      const form = (pem: string) => { const key = crypto.createPrivateKey(pem); return [pem.split('\n')[0], pem.length, key.type, key.asymmetricKeyType]; };
+      const canonical = [form(manager.loadSigningKey()), form(manager.loadEncryptionKey())];
+      const old = [generateSigningKeyPair().privateKey, generateEncryptionKeyPair().privateKey];
+      fs.writeFileSync(rename(manager.signingKeyPath, 'signing-private.pem'), old[0]);
+      fs.writeFileSync(rename(manager.encryptionKeyPath, 'encryption-private.pem'), old[1]);
+      expect([manager.loadSigningKey(), manager.loadEncryptionKey()]).toEqual(old);
+      expect(old.map(form)).toEqual(canonical);
+      expect(canonical.map((row) => row[3])).toEqual(['ed25519', 'x25519']);
+    });
+
+    it('the canonical name wins when both exist', async () => {
+      await ready();
+      fs.writeFileSync(path.join(path.dirname(manager.signingKeyPath), 'signing-private.pem'), 'old');
+      expect(manager.signingKeyFileInUse).toBe(manager.signingKeyPath);
+      expect(manager.encryptionKeyFileInUse).toBe(manager.encryptionKeyPath);
+    });
+
+    it('a key that is really missing is still refused, under its canonical name', async () => {
+      await ready();
+      rename(manager.encryptionKeyPath, 'encryption-key.pem.gone');
+      expect(manager.encryptionKeyFileInUse).toBe(manager.encryptionKeyPath);
+      expect(() => syncOwnedGraphIdentityDurably(manager, store())).toThrow(/ENOENT/);
     });
   });
 

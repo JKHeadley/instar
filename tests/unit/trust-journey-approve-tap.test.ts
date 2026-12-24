@@ -65,11 +65,13 @@ function rig(o: { tap?: boolean | 'default'; group?: string } = {}) {
     topicId: String(card.topicId ?? 1), messageId: String(card.messageId), text: card.button!.data, senderIsBot: false, forwarded: false,
     receivedAt: new Date().toISOString(), receivedBy: 'self', ...over }; };
   const ask = (change: TrustChange = openPr('one'), raisedBy = 'sid:asker') => box.rt.service.proposeForAdmission(change, 'owner', { raisedBy });
+  // Before the owner has accepted this chat a tool call saves nothing; a request the owner raises still waits for it.
+  const propose = (change: TrustChange = openPr('one')) => box.rt.service.propose(change, 'owner', { raisedBy: 'sid:asker' });
   const cards = () => topics.filter((t) => t.button);
   const records = () => fs.readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>);
   const approvals = () => records().filter((r) => r.recordType === 'consumption');
   const only = () => box.rt.store.allRequests()[0];
-  return Object.assign(box, { config, dms, topics, logs, state, typed, accept, tapOn, ask, cards, records, approvals, only });
+  return Object.assign(box, { config, dms, topics, logs, state, typed, accept, tapOn, ask, propose, cards, records, approvals, only });
 }
 
 const REPO = 'JKHeadley/instar';
@@ -135,7 +137,7 @@ describe('the buttoned card', () => {
   });
   it('a request saved before the acceptance gets its buttoned card, in the asker\'s topic, once accepted', async () => {
     const r = rig();
-    expect((await r.ask()).status).toBe('awaiting-acceptance');
+    expect((await r.propose()).status).toBe('awaiting-acceptance');
     expect(r.cards()).toHaveLength(0);
     await r.accept();
     expect(r.cards()[0].topicId).toBe(TOPIC);
@@ -158,7 +160,7 @@ describe('the buttoned card', () => {
     expect(line).toEqual([{ event: 'trust-approve-button-not-offered', detail: { tool: 'mcp__threadline__threadline_send' } }]);
   });
   it('the forge limit is said in the acceptance message and on the first buttoned card only', async () => {
-    const r = rig(); await r.ask();
+    const r = rig(); await r.propose();
     expect(r.dms[0].text).toContain(TAP_NOTICE);
     await r.accept(); await r.ask(openPr('two'));
     expect(r.cards().map((c) => c.text.includes(TAP_NOTICE))).toEqual([true, false]);
@@ -441,7 +443,7 @@ describe('the typed reply beside the button', () => {
 
 describe('the switch', () => {
   it('off: the typed private card, no button, no forge-limit line; it still approves by reply', async () => {
-    const r = rig({ tap: false }); await r.ask();
+    const r = rig({ tap: false }); await r.propose();
     expect(r.dms[0].text).not.toContain(TAP_NOTICE);
     await r.accept();
     const req = r.only();

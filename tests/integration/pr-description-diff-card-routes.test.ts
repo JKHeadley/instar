@@ -100,6 +100,9 @@ beforeEach(async () => {
     adaptiveTrust: trust, operationGate: gate, trustAccountPath: runtime, startTime: new Date(), resolveRouterUrl: () => routerUrl,
   } as unknown as RouteContext;
   app = express(); app.use(express.json({ limit: '1mb' })); app.use('/', createRoutes(ctx));
+  // SEC-229: a tool call opens a request only once the owner has accepted this chat, so every test starts from there.
+  expect((await accept()).body.trustAccountPath).toBe('acceptance-recorded');
+  sent = [];
 });
 afterEach(() => { vi.useRealTimers(); DegradationReporter.resetForTesting(); ProcessIntegrity.reset(); SafeFsExecutor.safeRmSync(tmp, { recursive: true, force: true, operation: 'tests/integration/pr-description-diff-card-routes.test.ts' }); });
 
@@ -115,8 +118,7 @@ const records = () => {
   return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
 };
 
-/** The owner's one-time chat acceptance. Since approval waits reflect owner delivery, a first card before it is only
- *  awaiting-acceptance (no card sent); tests that expect a card to be sent accept first, as a real owner has. */
+/** The owner's one-time chat acceptance. Without it a tool call is refused to its session and opens no request. */
 const accept = () => forward(acceptanceStatement({ adapter: 'telegram', accountId: String(OWNER), installationId: 'tj' }));
 
 async function approveLatest(marker = 'Change the description of pull request #12'): Promise<string> {
@@ -129,6 +131,17 @@ async function approveLatest(marker = 'Change the description of pull request #1
 }
 
 describe('the description diff card over HTTP', () => {
+  it('SEC-229: with the acceptance withdrawn, a long edit is refused to its session: no request, no card, no message', async () => {
+    expect(await runtime.service.withdrawAcceptance('owner', 'telegram')).toBeTruthy();
+    const before = sent.length;
+    const refused = await evaluate(call());
+    expect(refused.body).toMatchObject({ action: 'block', trust: { verdict: 'ask' } });
+    expect(refused.body.reason).toContain('No request was saved and the owner was not contacted');
+    expect(runtime.store.openRequests()).toHaveLength(0);
+    expect(sent.length).toBe(before);
+    expect(dispatched).toBe(0);
+  });
+
   it('a long edit gets a complete card; the approved call runs once; the dispatch carries the readback hashes', async () => {
     expect(OLD.length).toBeGreaterThan(5000);
     expect((await evaluate(call())).body.action).toBe('ask');
@@ -567,11 +580,12 @@ describe('the description diff card over HTTP', () => {
   });
 
   it('a non-holder reads nothing and writes nothing', async () => {
+    const before = records(); // the acceptance only
     holds = false;
     const r = await evaluate(call());
     expect(r.body.trust).toEqual({ verdict: 'ask', why: 'holder-unreachable' });
     expect(budgets).toEqual([]);
-    expect(records()).toEqual([]);
+    expect(records()).toEqual(before);
   });
 
   // Each on a fresh runtime: the first read uses the starting reserve; after a delivery is measured the reserve is the
