@@ -21,6 +21,7 @@ import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { SessionManager } from '../../src/core/SessionManager.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { writeStandInScript } from '../helpers/standInScript.js';
 import {
   getTmuxPrivateLaunchDirectOptInForTests, prepareTmuxPrivateLaunch, privateLaunchDir, setTmuxPrivateLaunchDirectOptInForTests,
   tmuxConfigQuote, TmuxPrivateLaunchUnavailableError, writeAll,
@@ -31,13 +32,15 @@ const SECRET = 'sk-test-private-launch-value-0123456789';
 let dir: string;
 let fakeTmux: string;
 const savedTmpdir = process.env.TMPDIR;
+// The product waits 10 s for tmux. On a busy host the first start of the freshly written fake can take longer
+// (19 and 23 Dec 2026: 'session creation unconfirmed after 10 s'). That limit has its own test, bounded-new-session.
+const savedNewSessionTimeout = SessionManager.NEW_SESSION_TIMEOUT_MS;
 
 beforeAll(() => {
+  SessionManager.NEW_SESSION_TIMEOUT_MS = 60_000;
   dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tmux-private-launch-')));
-  fs.mkdirSync(path.join(dir, 'tmp'), { mode: 0o700 });
-  process.env.TMPDIR = path.join(dir, 'tmp'); // os.tmpdir() follows TMPDIR: the real launch directory is never touched
-  fakeTmux = path.join(dir, 'tmux');
-  fs.writeFileSync(fakeTmux, `#!/bin/sh
+  // Before TMPDIR changes: the stand-in is a link to one script shared by the whole run, already checked by macOS.
+  fakeTmux = writeStandInScript(path.join(dir, 'tmux'), `#!/bin/sh
 printf '%s\\n' "$*" >> "$FAKE_LOG"
 if [ "$1" = start-server ] && [ "$3" = source-file ]; then
   cat "$4" > "$FAKE_COPY"
@@ -45,10 +48,13 @@ if [ "$1" = start-server ] && [ "$3" = source-file ]; then
 fi
 if [ -n "$FAKE_FAIL" ]; then echo "duplicate session: demo" >&2; exit 1; fi
 exit 0
-`, { mode: 0o755 });
+`);
+  fs.mkdirSync(path.join(dir, 'tmp'), { mode: 0o700 });
+  process.env.TMPDIR = path.join(dir, 'tmp'); // os.tmpdir() follows TMPDIR: the real launch directory is never touched
 });
 
 afterAll(() => {
+  SessionManager.NEW_SESSION_TIMEOUT_MS = savedNewSessionTimeout;
   if (savedTmpdir === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = savedTmpdir;
   SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/tmux-private-launch.test.ts' });
 });

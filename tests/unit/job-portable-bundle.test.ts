@@ -33,6 +33,11 @@ const HELPER_TIMEOUT_MS = 60_000;
 let caseDeadline = 0;
 const FULL_SIZE_CASE_BUDGET_MS = 300_000;
 let launchLog: number[] | null = null;
+// During the restore the helper gets a short limit, as in the product (3 s, three attempts, 10 s in all). With
+// only the case deadline a single stuck helper used up all five minutes and left the product no time for its
+// second attempt (15 to 19 Dec 2026, three times: twelve helpers in 25 to 66 ms each, the thirteenth stuck for 299 s).
+let restoreCallLimitMs = Infinity;
+const RESTORE_CALL_LIMIT_MS = 4_000;
 const FULL_SIZE_MAX_LAUNCHES = 32;
 vi.mock('node:child_process', async importOriginal => {
   const actual = await importOriginal<typeof import('node:child_process')>();
@@ -50,7 +55,7 @@ vi.mock('node:child_process', async importOriginal => {
         const error = Object.assign(new Error('spawnSync python3 ETIMEDOUT'), { code: 'ETIMEDOUT' });
         return { pid: 0, output: [], stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), status: null, signal: null, error };
       }
-      timeout = left;
+      timeout = Math.min(left, restoreCallLimitMs);
     }
     const started = performance.now();
     const result = (actual.spawnSync as (...a: unknown[]) => unknown)(command, args,
@@ -230,13 +235,16 @@ describe('portable import admission', () => {
       const originalWrite = inbox.writeImportJournal.bind(inbox);
       let writes = 0;
       const fail = vi.spyOn(inbox, 'writeImportJournal').mockImplementation(jobs => {
-        if (++writes === 2) throw new Error('journal-failure');
+        if (++writes === 2) {
+          restoreCallLimitMs = RESTORE_CALL_LIMIT_MS;
+          throw new Error('journal-failure');
+        }
         originalWrite(jobs);
       });
       // A failed restore is reported by console.warn; put it in the assertion, so a failure names its cause (M5, 5 and 13 Dec 2026).
       const warn = vi.spyOn(console, 'warn');
       let thrown: unknown = null;
-      try { sync.approveImport(sourceId, 'data-scout', next.root); } catch (error) { thrown = error; }
+      try { sync.approveImport(sourceId, 'data-scout', next.root); } catch (error) { thrown = error; } finally { restoreCallLimitMs = Infinity; }
       expect(String((thrown as Error | null)?.message ?? '(no error)'), timing()).toContain('journal-failure');
       const warned = warn.mock.calls.map(call => call.map(String).join(' ')).join(' | ');
       warn.mockRestore();

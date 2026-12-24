@@ -115,7 +115,10 @@ describe('Telegram origin worker/outbox', () => {
   it('has one winner across two actual workers and grants dispatch only once', async () => {
     const { store, stateDir } = await open(); const { store: peer } = await open({ stateDir }); const input = admission('race'); await store.admit(input);
     const c = input.children[0]; const request = { childId: c.childId, materializationId: c.materializations[0].materializationId, ownerBootId: 'one', leaseMs: 60_000 };
-    const results = await Promise.all([store.claim(request), peer.claim({ ...request, ownerBootId: 'two' })]);
+    // On a slow disk the winner can hold the store longer than the loser waits (250 ms). The loser is then refused
+    // with 'database is locked' instead of 'unavailable' (21 Dec 2026). Either way it did not win.
+    const lostToLock = (error: Error) => { if (!/database is locked/.test(error.message)) throw error; return { status: 'unavailable' as const, reason: 'locked' }; };
+    const results = await Promise.all([store.claim(request).catch(lostToLock), peer.claim({ ...request, ownerBootId: 'two' }).catch(lostToLock)]);
     expect(results.filter(result => result.status === 'claimed')).toHaveLength(1);
     const winner = results.find(result => result.status === 'claimed')!; if (winner.status !== 'claimed') throw new Error('missing');
     expect(await store.markDispatched(winner.child)).toBe(true);
