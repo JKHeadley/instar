@@ -3114,7 +3114,9 @@ export class LocalVerifyService {
     if (schedule && !this.cfg.peerOnly && this.leaseState().holds && o.handled === sha && !o.immediate
       && this.startupCreditProofHead !== sha
       && (this.localMainBaselineAt === null || now - this.localMainBaselineAt >= MAIN_VERIFY_LIMITS.independentBaselineMs)
-      && (this.lastMainBaselineRequestAt === null || now - this.lastMainBaselineRequestAt >= MAIN_VERIFY_LIMITS.independentBaselineMs)) {
+      && (this.lastMainBaselineRequestAt === null || now - this.lastMainBaselineRequestAt >= MAIN_VERIFY_LIMITS.independentBaselineMs)
+      // The clock's own check brings the baseline. Only a machine that never checked main itself asks at once.
+      && !(this.trust().anchor && this.mainChecksRunByClock())) {
       this.enqueueMain(sha, 'head-changed');
     }
     if (!this.health.isHealthy() && !this.cfg.peerOnly) this.onRedMainHead(sha);
@@ -5875,14 +5877,25 @@ export class LocalVerifyService {
   /**
    * True when a landing that got no credit starts no full check of its own: main is healthy and the
    * clock read by maybeEnqueueLocalCorroboration is running, so that one check covers every landing
-   * since the last. A repeated retry, a suspect or red main and a missing clock keep their own check.
+   * since the last. A repeated retry and a missing clock keep their own check; so does a suspect or red main until it is green again.
    */
   private leaveMainCheckToClock(sha: string): boolean {
-    let on = false;
-    try { on = this.mainCheckByClock?.() === true; } catch { on = false; } // @silent-fallback-ok: an unreadable switch reads as off (every landing queues its check)
-    if (!on || this.cfg.peerOnly || !this.health.isHealthy() || this.trust().notLocallyVerifiedAt === null) return false;
+    if (!this.mainChecksRunByClock() || this.trust().notLocallyVerifiedAt === null) return false;
     this.audit({ event: 'main-check-left-to-clock', headSha: sha });
     return true;
+  }
+
+  /** Main is green again: a check queued only because a landing met a red main is the clock's too. A must-run check stays. */
+  private leaveQueuedMainCheckToClock(): void {
+    const i = this.queue.findIndex((e) => e.kind === 'main' && !e.remote && !e.explicitRerun && !e.mainFailureFiles && e !== this.dispatching);
+    if (i >= 0 && this.leaveMainCheckToClock(this.queue[i].headSha)) this.queue.splice(i, 1);
+  }
+
+  /** The switch is on and main is healthy, so its full checks are left to the clock. */
+  private mainChecksRunByClock(): boolean {
+    let on = false;
+    try { on = this.mainCheckByClock?.() === true; } catch { on = false; } // @silent-fallback-ok: an unreadable switch reads as off (every landing queues its check)
+    return on && !this.cfg.peerOnly && this.health.isHealthy();
   }
 
   /** The `main` episode the corroboration trigger last fired for (one per head and clock episode). */
@@ -6824,10 +6837,10 @@ export class LocalVerifyService {
         || r.credits !== this.equalTreeMainCredits
         || r.machineId !== expected.machineId || r.verifierVersion !== expected.verifierVersion
         || r.policyHash !== expected.policyHash || r.nodeVersion !== expected.nodeVersion
-        || Date.parse(r.creditedAt) > now || now - Date.parse(r.creditedAt) >= PEER_TRUST_LIMITS.refreshCapMs
+        || Date.parse(r.creditedAt) > now || now - Date.parse(r.creditedAt) >= PEER_TRUST_LIMITS.receiptMaxAgeMs
         || !trust.holding || holdingDecision(trust.holding, lease, expected.machineId) !== 'keep') return false;
     if (!r.anchor) return r.evidenceSource === 'local-run' && this.localMainBaselineAt !== null
-      && now - this.localMainBaselineAt < PEER_TRUST_LIMITS.refreshCapMs;
+      && now - this.localMainBaselineAt < PEER_TRUST_LIMITS.receiptMaxAgeMs;
     const anchor = matchingLocalMainReceipt(trust, { ...expected, head: r.anchor.head }, lease);
     return anchor?.finishedAt === r.anchor.finishedAt;
   }
@@ -14098,7 +14111,7 @@ export class LocalVerifyService {
         }
         this.enqueueMain(head, 'rerun');
       }
-      else if (action === 'cleared') { this.recoveryLift = null; if (redBefore) await this.rerunFailures(redBefore); }
+      else if (action === 'cleared') { this.recoveryLift = null; this.leaveQueuedMainCheckToClock(); if (redBefore) await this.rerunFailures(redBefore); }
       // The parent's health is written and its retry judged (a rerun it needs is queued must-run just above and still
       // holds its landings back): its run no longer does, so the late child credit below may cross it.
       if (source === 'local' && this.localFullMainParent === head) this.localFullMainParent = null;
@@ -15784,7 +15797,7 @@ export class LocalVerifyService {
     const writtenAt = Date.parse(state.writtenAt);
     const historyAgeMs = decidedAt - writtenAt;
     if (!Number.isFinite(writtenAt) || historyAgeMs < 0) return { failed: 'history-time-invalid' };
-    if (historyAgeMs >= PEER_TRUST_LIMITS.refreshCapMs) return { failed: 'history-age', historyAgeMs };
+    if (historyAgeMs >= PEER_TRUST_LIMITS.receiptMaxAgeMs) return { failed: 'history-age', historyAgeMs };
     if (proof.machineId !== me) return { failed: 'history-machine' };
     if (proof.verifierVersion !== this.cfg.verifierVersion) return { failed: 'history-verifier-version' };
     if (proof.policyHash !== this.policyHash) return { failed: 'history-policy' };
@@ -15827,7 +15840,7 @@ export class LocalVerifyService {
       || !lease.holds || holdingDecision(state.holding, lease, me) !== 'keep'
       || holdingDecision(trust.holding, lease, me) !== 'keep'
       || !proof || !Number.isFinite(writtenAt) || writtenAt > decidedAt
-      || decidedAt - writtenAt >= PEER_TRUST_LIMITS.refreshCapMs
+      || decidedAt - writtenAt >= PEER_TRUST_LIMITS.receiptMaxAgeMs
       || proof.machineId !== me || proof.verifierVersion !== this.cfg.verifierVersion
       || proof.policyHash !== this.policyHash || proof.nodeVersion !== this.cfg.nodeVersion
       || !Number.isFinite(Date.parse(state.cleanMain.finishedAt)) || Date.parse(state.cleanMain.finishedAt) > writtenAt

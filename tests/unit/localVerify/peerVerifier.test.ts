@@ -2977,7 +2977,7 @@ describe('a main verify on whichever host is free', () => {
 
     it('past the refresh age the coordinator queues its own check of a head a peer already called green', async () => {
       const { c } = await peerGreen();
-      c.advance(2.5 * H + 60_000);
+      c.advance(4 * H + 60_000);
       await c.svc.tick();
       expect(c.svc.snapshot().queue.filter((e) => e.kind === 'main').map((e) => [e.headSha, !!e.remote])).toEqual([[HEAD, false]]);
       expect(auditsOf(c.stateDir).some((e) => e.event === 'main-local-corroboration')).toBe(true);
@@ -2992,7 +2992,7 @@ describe('a main verify on whichever host is free', () => {
 
     it('this machine\'s own red on the head a peer called green quarantines that peer and, with no third machine, tells the owner', async () => {
       const { c } = await peerGreen();
-      c.advance(2.5 * H + 60_000);
+      c.advance(4 * H + 60_000);
       await c.svc.tick();
       c.setForeignHolders([]);
       await c.svc.tick();
@@ -3019,7 +3019,7 @@ describe('a main verify on whichever host is free', () => {
       const t = (c.svc as unknown as { trust(): { peerMainGreens: Array<Record<string, unknown>> } }).trust();
       const g = t.peerMainGreens[0]!;
       t.peerMainGreens.push({ ...g, peer: 'peer2' });
-      c.advance(2.5 * H + 60_000);
+      c.advance(4 * H + 60_000);
       await c.svc.tick();
       c.setForeignHolders([]);
       await c.svc.tick();
@@ -3039,7 +3039,7 @@ describe('a main verify on whichever host is free', () => {
       const { c } = await peerGreen();
       c.peer.signAs('self');
       c.svc.setPeerWiring({ peers: () => [{ machineId: 'peer1', url: 'http://peer1:4042' }, { machineId: 'peer2', url: 'http://peer2:4042', deadlineScale: 2 }] });
-      c.advance(2.5 * H + 60_000);
+      c.advance(4 * H + 60_000);
       await c.svc.tick();
       c.setForeignHolders([]);
       await c.svc.tick();
@@ -3063,7 +3063,7 @@ describe('a main verify on whichever host is free', () => {
       c.seams.plannedGapAdmission = (q) => (q.machine === 'peer2' && (!q.isMain || holdsMain)
         ? { blocked: true, gapId: 'PG-arb', phase: 'window', startAt: new Date(c.now() - 60_000).toISOString(), endAt: new Date(c.now() + 10 * H).toISOString(), purpose: 'install' }
         : { blocked: false });
-      c.advance(2.5 * H + 60_000);
+      c.advance(4 * H + 60_000);
       await c.svc.tick();
       c.setForeignHolders([]);
       await c.svc.tick();
@@ -3096,7 +3096,7 @@ describe('a main verify on whichever host is free', () => {
         peers: () => [{ machineId: 'peer1', url: 'http://peer1:4042' }, { machineId: 'peer2', url: 'http://peer2:4042', ...(optIn ? { takesWorkWhenBusy: true } : {}) }],
         peerFit: (id) => (id === 'peer2' && reason !== 'fits' ? { eligible: false, reason, score: 4 } : { eligible: true, reason: 'fits', score: 0.2 }),
       });
-      c.advance(2.5 * H + 60_000);
+      c.advance(4 * H + 60_000);
       await c.svc.tick();
       c.setForeignHolders([]);
       await c.svc.tick();
@@ -3123,7 +3123,7 @@ describe('a main verify on whichever host is free', () => {
           return { eligible: true, reason: 'fits', score: 0.2 };
         },
       });
-      c.advance(2.5 * H + 60_000);
+      c.advance(4 * H + 60_000);
       await c.svc.tick();
       c.setForeignHolders([]);
       await c.svc.tick();
@@ -3142,7 +3142,7 @@ describe('a main verify on whichever host is free', () => {
       const { c } = await peerGreen();
       c.peer.signAs('self');
       c.svc.setPeerWiring({ peers: () => [{ machineId: 'peer1', url: 'http://peer1:4042' }, { machineId: 'peer2', url: 'http://peer2:4042' }] });
-      c.advance(2.5 * H + 60_000);
+      c.advance(4 * H + 60_000);
       await c.svc.tick();
       c.setForeignHolders([]);
       await c.svc.tick();
@@ -3166,7 +3166,7 @@ describe('a main verify on whichever host is free', () => {
       const { c } = await peerGreen();
       c.peer.signAs('self');
       c.svc.setPeerWiring({ peers: () => [{ machineId: 'peer1', url: 'http://peer1:4042' }, { machineId: 'peer2', url: 'http://peer2:4042' }] });
-      c.advance(2.5 * H + 60_000);
+      c.advance(4 * H + 60_000);
       await c.svc.tick();
       c.setForeignHolders([]);
       await c.svc.tick();

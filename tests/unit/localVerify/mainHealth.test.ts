@@ -288,14 +288,18 @@ describe('LocalVerifyService — the main verify', () => {
 
   describe('mainCheckByClock: landings without a credit share one check', () => {
     const plain = async () => ({ subject: 'feat: x (#1)', parents: [sha('0')], files: [{ filename: 'src/x.ts' }] });
-    const verified = async (on: boolean) => {
-      const s = svcSetup({ commitInfo: plain });
+    const allLanes = (head: string) => {
+      const r = mainRecord(head, 'success');
+      return { ...r, lanes: (['unit', 'integration', 'e2e'] as const).map((name) => ({ ...r.lanes[0], name })) };
+    };
+    const verified = async (on: boolean, opts: Parameters<typeof svcSetup>[0] = {}, first = mainRecord(sha('1'), 'success')) => {
+      const s = svcSetup({ commitInfo: plain, ...opts });
       s.svc.setMainCheckByClock(() => on);
       // Boot without a baseline of its own: the first or the second read starts a check, whatever the switch says.
       s.svc.noteMainHead(sha('1')); await s.svc.settle();
       s.svc.noteMainHead(sha('1')); await s.svc.settle();
       expect(s.spawned).toHaveLength(1);
-      await s.finish(0, ok(mainRecord(sha('1'), 'success')));
+      await s.finish(0, ok(first));
       return s;
     };
     const land = async (s: Awaited<ReturnType<typeof verified>>, head: string) => {
@@ -328,7 +332,7 @@ describe('LocalVerifyService — the main verify', () => {
       expect(s.signals).not.toContain('local-verify:main-unverified');
     });
 
-    it('on, with ten measured runs: one landing and no other, the check starts after 2.5 hours and main stays healthy until it ends', async () => {
+    it('on, with ten measured runs: one landing and no other, the check starts after 4 hours and main stays healthy until it ends', async () => {
       const s = await verified(true);
       const trust = (s.svc as unknown as { trust(): { durations: number[]; notLocallyVerifiedAt: number | null } }).trust();
       trust.durations = Array.from({ length: 10 }, () => 50 * MIN);
@@ -336,7 +340,7 @@ describe('LocalVerifyService — the main verify', () => {
       const seen = s.now();
       expect(trust.notLocallyVerifiedAt).toBe(seen);
       s.advance(2 * MIN); s.svc.noteMainHead(sha('2')); await s.svc.settle();
-      s.advance(seen + 150 * MIN - s.now()); await s.svc.tick();
+      s.advance(seen + 240 * MIN - s.now()); await s.svc.tick();
       expect(s.spawned).toHaveLength(1);
       s.advance(MIN); await s.svc.tick();
       expect(s.spawned).toHaveLength(2);
@@ -360,6 +364,46 @@ describe('LocalVerifyService — the main verify', () => {
       expect(n.inputOf(0)).toMatchObject({ kind: 'main', headSha: sha('2') });
       expect(n.svc.mainHealth().state).toBe('healthy');
       n.svc.shutdown();
+    });
+
+    it.each([[false, 2], [true, 1]])('switch %s: a baseline lost to a repeated retry leaves %i full checks before the clock', async (on, checks) => {
+      const s = await verified(on, { ancestor: () => true }, allLanes(sha('1')));
+      const inner = s.svc as unknown as { invalidateMainBaselineForRepeatRetry(): void; localMainBaselineAt: number | null };
+      expect(inner.localMainBaselineAt).not.toBeNull();
+      inner.invalidateMainBaselineForRepeatRetry();
+      for (const _ of [1, 2]) { s.advance(MIN); s.svc.noteMainHead(sha('1')); await s.svc.settle(); await s.svc.tick(); }
+      expect(s.spawned).toHaveLength(checks);
+      if (!on) return;
+      await land(s, sha('2'));
+      s.advance(MIN); s.svc.noteMainHead(sha('2')); await s.svc.settle(); await s.svc.tick();
+      expect(s.spawned).toHaveLength(1);
+      s.advance(121 * MIN); await s.svc.tick(); // the clock's own check brings the baseline back
+      expect(s.spawned).toHaveLength(2);
+      const at = new Date(s.now()).toISOString();
+      await s.finish(1, ok({ ...allLanes(sha('2')), startedAt: at, finishedAt: at }));
+      expect(inner.localMainBaselineAt).toBe(s.now());
+    });
+
+    it.each([[false, 4], [true, 3]])('switch %s: a landing during a red leaves %i full checks once main is green again', async (on, checks) => {
+      const s = await verified(on, { ancestor: () => true });
+      await land(s, sha('2'));
+      if (on) { s.advance(121 * MIN); await s.svc.tick(); }
+      expect(s.inputOf(1)).toMatchObject({ kind: 'main', headSha: sha('2') });
+      await s.finish(1, ok(mainRecord(sha('2'), 'failure')));
+      expect(s.inputOf(2)).toMatchObject({ kind: 'main', headSha: sha('2') }); // the repeat runs at once
+      await land(s, sha('3'));
+      expect(s.svc.snapshot().queue.map((e) => e.headSha)).toEqual([sha('3')]);
+      const at = new Date(s.now()).toISOString();
+      await s.finish(2, ok({ ...mainRecord(sha('2'), 'success'), startedAt: at, finishedAt: at }));
+      await s.svc.tick();
+      expect(s.svc.mainHealth().state).toBe('healthy');
+      expect(s.spawned).toHaveLength(checks);
+      if (!on) return;
+      expect(s.svc.snapshot().queue).toEqual([]);
+      s.svc.noteMainHead(sha('3')); await s.svc.settle();
+      s.advance(121 * MIN); await s.svc.tick();
+      expect(s.spawned).toHaveLength(4); // the clock checks the landing
+      expect(s.inputOf(3)).toMatchObject({ kind: 'main', headSha: sha('3') });
     });
 
     it('an unreadable switch reads as off', async () => {
