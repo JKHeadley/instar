@@ -36,6 +36,17 @@ beforeEach(() => { tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'attn-sendonly-e2
 afterEach(async () => { vi.useRealTimers(); deleteAgentToken(PROJECT_NAME); await adapter?.stop(); vi.restoreAllMocks(); fs.rmSync(tmp, { recursive: true, force: true }); });
 
 describe('E2E: attention lifecycle runs on a send-only server', () => {
+  it('server.ts marks messaging ready after send-only maintenance starts', () => {
+    const src = fs.readFileSync(SERVER_TS, 'utf-8');
+    const start = src.indexOf("if (telegramTopology?.mode === 'send-only' && telegramConfig) {");
+    expect(start).toBeGreaterThan(-1);
+    const end = src.indexOf("if (telegramTopology?.mode === 'server-polling'", start);
+    expect(end).toBeGreaterThan(start);
+    expect(src.slice(start, end)).toMatch(
+      /telegram\.startSendOnlyMaintenance\(\);\s*bootReadiness\(\)\.mark\('messaging'\);/,
+    );
+  });
+
   it('server.ts arms the lifecycle timers inside the send-only branch', () => {
     const src = fs.readFileSync(SERVER_TS, 'utf-8');
     const branchStart = src.indexOf("if (telegramTopology?.mode === 'send-only' && telegramConfig) {");

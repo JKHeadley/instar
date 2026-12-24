@@ -134,6 +134,40 @@ describe('JobScheduler → email reports', () => {
     expect(telegramSends).toHaveLength(1);
   });
 
+  it('a job whose pane is already gone keeps its final message: stored, handed on, and its alert is sent', async () => {
+    setUp([job({ topicId: 12 })]);
+    transcript.owner = 'The backup is full.\n[ATTENTION]\n[HANDOFF]look at disk 2[/HANDOFF]';
+    await complete('daily-report', { output: '' });
+    expect(lastRun('daily-report').outputSummary).toContain('The backup is full.');
+    expect(scheduler.getRunHistory().getLastHandoff('daily-report')?.handoffNotes).toBe('look at disk 2');
+    expect(telegramSends).toHaveLength(1);
+    expect(telegramSends[0].text).toContain('The backup is full.');
+  });
+
+  it('the alert of a job without a topic goes to the shared alerts topic and opens no new one', async () => {
+    setUp([job({})]);
+    project.state.set('agent-attention-topic', 55);
+    transcript.owner = 'The backup is full.\n[ATTENTION]';
+    await complete('daily-report', { output: '' });
+    expect(telegramSends.map(s => s.topicId)).toEqual([55]);
+    expect(scheduler.getJobs()[0].topicId).toBeUndefined();
+  });
+
+  it.each([false, true])('a recovered message without an alert is stored and stays quiet (failed: %s)', async (failed) => {
+    setUp([job({ topicId: 12 })]);
+    transcript.owner = 'nothing new';
+    await complete('daily-report', { output: '', failed });
+    expect(lastRun('daily-report').outputSummary).toBe('nothing new');
+    expect(telegramSends).toHaveLength(0);
+  });
+
+  it('text still in the pane is used as it is', async () => {
+    setUp([job({ topicId: 12 })]);
+    transcript.owner = 'from the transcript';
+    await complete('daily-report', { output: 'from the pane' });
+    expect(lastRun('daily-report').outputSummary).toBe('from the pane');
+  });
+
   it('the reconciliation sweep gives an unmarked completed run one status-line row, and never again', async () => {
     setUp([job({ deliver: ['email'], telegramNotify: true })]);
     const history = new JobRunHistory(project.stateDir);

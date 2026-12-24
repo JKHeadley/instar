@@ -84,6 +84,17 @@ describe('GateSignalDetectors — B1–B7 detection (signals, not blocks)', () =
     expect(kinds('a well-thought-out, state-of-the-art, fire-and-forget design')).not.toContain('cron-or-slug');
     expect(kinds('the gate-prompts-judge-by-meaning change')).not.toContain('cron-or-slug');
   });
+  it('B7: a plain date is not an internal code name', () => {
+    expect(kinds('The report is due on 2026-12-31.')).not.toContain('cron-or-slug');
+    expect(kinds('We met on 24-12-2026 at noon.')).not.toContain('cron-or-slug');
+  });
+  it('B7: a phone number is not an internal code name', () => {
+    expect(kinds('You can call them at 415-555-0132.')).not.toContain('cron-or-slug');
+  });
+  it('B7: a code name next to a date is still found', () => {
+    expect(kinds('On 2026-12-31 I closed CMT-1793.')).toContain('cron-or-slug');
+    expect(kinds('the 2026-12-31-cleanup run')).toContain('cron-or-slug');
+  });
   it('B3: does NOT fire on hostnames (www. / known TLD without a camelCase segment)', () => {
     expect(kinds('see www.example.com for details')).not.toContain('config-key');
     expect(kinds('visit docs.instar.sh')).not.toContain('config-key');

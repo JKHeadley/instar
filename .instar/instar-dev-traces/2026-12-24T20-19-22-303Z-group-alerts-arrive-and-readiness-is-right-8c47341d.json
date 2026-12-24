@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "group-alerts-arrive-and-readiness-is-right",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T20:19:22.303Z",
+  "artifactPath": "upgrades/side-effects/group-alerts-arrive-and-readiness-is-right.md",
+  "artifactSha256": "5a230754ef7f7f09efd83541a2c0c3a6a6b8c069fa82358fc207953bb00cd1db",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/GateSignalDetectors.ts",
+    "src/scheduler/JobScheduler.ts",
+    "tests/e2e/attention-lifecycle-send-only-alive.test.ts",
+    "tests/unit/GateSignalDetectors.test.ts",
+    "tests/unit/JobScheduler-email.test.ts",
+    "tests/unit/team-guards.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Three narrow corrections in existing places; no setting and no stored format changes, and a revert undoes all of it.",
+  "eli16Path": "upgrades/side-effects/alerts-arrive-and-readiness-is-right.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-alerts-arrive-and-readiness-is-right.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "dad509f431cdddfb294d434019527cfe67439ad9fa6cccfb2524633d4ac2f62c",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T20:19:22.726Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, timer or retry is added."
+  }
+}

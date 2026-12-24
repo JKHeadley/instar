@@ -224,9 +224,10 @@ function detectCronOrSlug(text: string): GateSignal | null {
   // so plain hyphenated English prose ("well-thought-out", "state-of-the-art",
   // "fire-and-forget") does NOT fire. (Digit-less internal slugs leaked to a
   // user are caught by the separate B20 internal-id-leak signal, not here.) The
-  // uppercase tracker branch already requires a digit.
+  // uppercase tracker branch already requires a digit. A match must also contain a
+  // LETTER: digits alone are a date or a phone number (2026-12-31, 415-555-0132).
   const re = /(?<![\w-])(?:[A-Z]{2,5}-\d{2,}|[a-z0-9]+(?:-[a-z0-9]+){2,})(?![\w-])/g;
-  return collect(re, text, 'cron-or-slug', (v) => /\d/.test(v));
+  return collect(re, text, 'cron-or-slug', (v) => /\d/.test(v) && /[a-z]/i.test(v));
 }
 
 const DETECTORS: ((text: string) => GateSignal | null)[] = [
