@@ -63,7 +63,7 @@ export class EvolutionArchiveSync {
     try {
       for (let pages = 0; pages < 4 && !this.stopped && !controller.signal.aborted; pages++) {
         if (!evolutionArchiveSyncAttemptDue(peer, now())) return;
-        // Spend and fsync the retry budget BEFORE sending. A full/unwritable archive
+        // Spend and save the retry budget BEFORE sending. A full/unwritable archive
         // authorizes zero requests; process loss or failed custody cannot reset attempts.
         const reserved = advanceEvolutionArchiveFailure(peer, now());
         this.persist(peerId, reserved);

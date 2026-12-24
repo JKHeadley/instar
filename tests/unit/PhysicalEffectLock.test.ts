@@ -86,6 +86,23 @@ describeUnix('UnixFlockProvider', () => {
     expect(() => lease.assertHeld()).toThrow(PhysicalEffectLockError);
   });
 
+  it('releases the lock when its helper is slow to end: the kill frees it', async () => {
+    const dir = tempDir();
+    // Takes the real lock on the path it is given, and does not end when its input closes.
+    const slow = path.join(dir, 'slow-helper');
+    fs.writeFileSync(slow, `#!/bin/sh
+exec "${new UnixFlockProvider(dir)['pythonPath']}" -c 'import fcntl, sys, time
+f = open(sys.argv[1], "a"); fcntl.flock(f, fcntl.LOCK_EX); print("LOCKED", flush=True); time.sleep(60)' "$3"
+`, { mode: 0o755 });
+    const held = await new UnixFlockProvider(dir, { pythonPath: slow }).acquire('slow-end', Date.now() + 10_000);
+    held.assertHeld();
+    await held.release();
+
+    const next = await new UnixFlockProvider(dir).acquire('slow-end', Date.now() + 10_000);
+    expect(next.requiresReconciliation).toBe(false);
+    await next.release();
+  });
+
   it('does not serialize unrelated scopes', async () => {
     const provider = new UnixFlockProvider(tempDir());
     const [a, b] = await Promise.all([

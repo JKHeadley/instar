@@ -3,6 +3,8 @@ import { describe, it, expect, beforeAll, beforeEach, afterEach, afterAll, vi } 
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { SourceTreeGuardError } from '../../src/core/SourceTreeGuard.js';
 
@@ -462,6 +464,43 @@ describe('SafeFsExecutor — rm retry budget', () => {
       const opts = spy.mock.calls[0]?.[1] as fs.RmOptions;
       expect(opts?.maxRetries).toBeGreaterThan(0);
       expect(opts?.retryDelay).toBeGreaterThan(0);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('removes a folder another process is still writing into, once that process stops', async () => {
+    const target = path.join(sandbox, 'busy');
+    fs.mkdirSync(path.join(target, 'state'), { recursive: true });
+    const state = path.join(target, 'state');
+    const writer = spawn(process.execPath, ['-e', `
+      const fs = require('node:fs'); let n = 0, end = Infinity; // ends 600 ms after its 200th file
+      while (Date.now() < end) {
+        try { fs.writeFileSync('state/f' + n++, 'x'); } catch { break; }
+        if (n === 200) end = Date.now() + 600;
+      }
+    `], { cwd: target, stdio: 'ignore' });
+    const exited = once(writer, 'exit');
+    try {
+      // With 200 files to remove, the writer certainly adds one after the listing. On Node 22 the old
+      // way then failed every time; Node 24 lists again by itself.
+      while (fs.readdirSync(state).length < 200 && writer.exitCode === null) await new Promise(r => setTimeout(r, 1));
+      expect(fs.readdirSync(state).length).toBeGreaterThanOrEqual(200);
+      SafeFsExecutor.safeRmSync(target, { recursive: true, force: true, operation: 'rm-relist-test' });
+      expect(fs.existsSync(target)).toBe(false);
+    } finally {
+      writer.kill('SIGKILL');
+      await exited;
+    }
+  });
+
+  it.each([['ENOTEMPTY', 10], ['EACCES', 1]])('%s: gives up after %i removal(s) and reports the error', (code, passes) => {
+    const target = path.join(sandbox, 'stuck');
+    fs.mkdirSync(target);
+    const spy = vi.spyOn(fs, 'rmSync').mockImplementation(() => { throw Object.assign(new Error(code), { code }); });
+    try {
+      expect(() => SafeFsExecutor.safeRmSync(target, { recursive: true, force: true, operation: 'rm-gives-up' })).toThrow(code);
+      expect(spy).toHaveBeenCalledTimes(passes);
     } finally {
       spy.mockRestore();
     }

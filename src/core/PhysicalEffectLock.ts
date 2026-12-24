@@ -312,11 +312,15 @@ function waitForLock(child: ChildProcessWithoutNullStreams, timeoutMs: number): 
 }
 
 function waitForExit(child: ChildProcessWithoutNullStreams, timeoutMs: number): Promise<void> {
-  if (child.exitCode !== null) return Promise.resolve();
+  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
+    let timer = setTimeout(() => {
+      // The kernel drops the lock with the process, so a killed helper has released it. Only one
+      // that is still there after the kill may still hold it.
       child.kill('SIGKILL');
-      reject(new PhysicalEffectLockError('provider-failed', 'flock helper did not release promptly'));
+      timer = setTimeout(() => {
+        reject(new PhysicalEffectLockError('provider-failed', 'flock helper is still running after it was killed'));
+      }, timeoutMs);
     }, timeoutMs);
     child.once('exit', () => { clearTimeout(timer); resolve(); });
   });
