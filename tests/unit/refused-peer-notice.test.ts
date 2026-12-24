@@ -71,6 +71,33 @@ describe('refusedPeerNotice', () => {
     expect(hub[0]).not.toContain(ID_MARKER);
   });
 
+  it('nobody here wrote to that peer, or the writer has ended: the running stand-in session is told once, not only the hub', async () => {
+    for (const lastWriterSession of [vi.fn(() => null), vi.fn(() => 'echo-ended')]) {
+      const { d, sent, hub } = deps({ lastWriterSession, sessionRunning: vi.fn((n: string) => n === 'echo-chief-of-staff'), standInSession: () => 'echo-chief-of-staff' });
+      const n = new RefusedPeerNotifier(d);
+      expect(await n.notify(info({ subject: 'Spreadsheet' }))).toBe('session');
+      expect(await n.notify(info({ subject: 'Spreadsheet' }))).toBe('duplicate');
+      expect(sent.map((s) => s.to)).toEqual(['echo-chief-of-staff']);
+      expect(sent[0].text).toContain('<untrusted-message>\nSubject: "Spreadsheet".\n</untrusted-message>');
+      expect(hub).toEqual([]);
+    }
+  });
+
+  it('the stand-in is not used for an unverified sender, and when it is not running the hub gets the notice', async () => {
+    for (const over of [{ who: null, up: true }, { who: FP, up: false }]) {
+      const { d, sent, hub } = deps({ lastWriterSession: vi.fn(() => null), sessionRunning: vi.fn(() => over.up), standInSession: () => 'echo-chief-of-staff' });
+      expect(await new RefusedPeerNotifier(d).notify(info({ peerFingerprint: over.who }))).toBe('hub');
+      expect(sent).toEqual([]);
+      expect(hub).toHaveLength(1);
+    }
+  });
+
+  it('the server gives the notifier the Chief of Staff session, else the attention topic session', () => {
+    const src = fs.readFileSync(path.join(__dirname, '../../src/commands/server.ts'), 'utf-8');
+    const wiring = src.slice(src.indexOf('new RefusedPeerNotifier({'), src.indexOf('threadlineRouter.setPeerRefusedNotice'));
+    expect(wiring).toMatch(/standInSession: \(\) => \{[\s\S]*_cosTopicId\(\)[\s\S]*agent-attention-topic[\s\S]*getSessionForTopic/);
+  });
+
   it('no session ever wrote to that peer: the hub', async () => {
     const { d, hub } = deps({ lastWriterSession: vi.fn(() => null) });
     expect(await new RefusedPeerNotifier(d).notify(info())).toBe('hub');

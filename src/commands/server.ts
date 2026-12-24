@@ -23908,7 +23908,8 @@ export async function startServer(options: StartOptions): Promise<void> {
       },
     });
     // A peer message that memory privacy refuses is never silent (refusedPeerNotice.ts): the
-    // session that last wrote to that peer is told, else the attention hub. The notice carries
+    // session that last wrote to that peer is told, else the running Chief of Staff or attention
+    // topic session, else the attention hub. The notice carries
     // the authenticated fingerprint, receipt time and subject, never the body or the message id.
     // A relay probe sends none, and notices are limited per sender and overall.
     {
@@ -23916,6 +23917,14 @@ export async function startServer(options: StartOptions): Promise<void> {
       const refusedPeerNotifier = new RefusedPeerNotifier({
         // Only a writer on THIS machine; a forwarded or unresolved writer goes to the hub.
         lastWriterSession: (fp) => localWriterSession(threadMessageRecorder.lastOutboundWriter(fp), _meshSelfId),
+        standInSession: () => {
+          const running = new Set(sessionManager.listRunningSessions().map((s) => s.tmuxSession));
+          for (const topicId of [_cosTopicId(), Number(_notifyState?.get<number>('agent-attention-topic') ?? 0)]) {
+            const name = topicId ? telegram?.getSessionForTopic(topicId) : null;
+            if (name && running.has(name)) return name;
+          }
+          return null;
+        },
         sessionRunning: (name) => sessionManager.listRunningSessions().some((s) => s.tmuxSession === name),
         sendToSession: async (name, text) => {
           const r = await messageRouter.send(
