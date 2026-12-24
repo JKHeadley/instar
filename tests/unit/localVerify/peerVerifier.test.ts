@@ -1357,6 +1357,111 @@ describe('coordinator — results', () => {
     await c.flush();
   });
 
+  describe('between two rounds (fetchRunningResults, every 5 s)', () => {
+    const counting = async () => {
+      const { c, req } = await dispatched();
+      let github = 0;
+      c.seams.isPrOpen = async () => { github++; return true; };
+      c.seams.baseHead = async () => { github++; return sha('b'); };
+      const asked = () => c.peer.calls.filter((x) => x.kind === 'result').length;
+      const between = async (ms = 5_000) => { c.advance(ms); const before = asked(); await c.svc.fetchRunningResults(); return asked() - before; };
+      return { c, req, asked, between, github: () => github };
+    };
+
+    it('asks a running peer every 5 s without a GitHub read, and takes a finished result at once', async () => {
+      const { c, req, between, github } = await counting();
+      c.peer.setResult(() => ({ state: 'running' }));
+      expect(await between()).toBe(0); // the first question belongs to the round
+      await c.svc.tick();
+      await c.flush();
+      const before = github();
+      for (let i = 0; i < 4; i++) expect(await between()).toBe(1);
+      expect(await between(1_000)).toBe(0);
+      expect(github()).toBe(before);
+
+      c.peer.setResult(() => ({ state: 'done', record: peerRecord(req) }));
+      expect(await between()).toBe(1);
+      expect(c.svc.getRecord(2, sha('c'), 'main')).toMatchObject({ outcome: 'success', machineId: 'peer1' });
+      expect(c.svc.snapshot().queue.some((e) => e.pr === 2)).toBe(false);
+      expect(await between()).toBe(0);
+    });
+
+    it('starts the next change after a red result too, without waiting for the round', async () => {
+      const { c, req, between } = await counting();
+      await c.svc.request(3);
+      await c.runTimers();
+      c.peer.setResult(() => ({ state: 'running' }));
+      await c.svc.tick();
+      await c.runTimers();
+      expect(c.peer.runs().map((r) => r.pr)).toEqual([2]); // nothing scheduled before the red result starts it
+      c.peer.setResult(() => ({ state: 'done', record: peerRecord(req, { outcome: 'failure', failedFiles: ['tests/unit/a.test.ts'] }) }));
+      expect(await between()).toBe(1);
+      await c.runTimers(); // the start itself is scheduled; no round runs here
+      expect(c.peer.runs().map((r) => r.pr)).toEqual([2, 3]);
+    });
+
+    it('waits the full minute after a failed or unknown answer', async () => {
+      for (const miss of [() => ({ state: 'unknown' as const }), () => null]) {
+        const { c, between } = await counting();
+        c.peer.setResult(() => ({ state: 'running' }));
+        await c.svc.tick();
+        c.peer.setResult(miss);
+        expect(await between()).toBe(1);
+        for (let i = 0; i < 11; i++) expect(await between()).toBe(0);
+      }
+    });
+
+    it('single misses here never open the breaker, but a peer that stays away is still noticed by the round', async () => {
+      const { c, between } = await counting();
+      const opened = () => fs.readFileSync(path.join(c.stateDir, 'logs', 'local-verify.jsonl'), 'utf-8').includes('peer-breaker-open');
+      const running = () => ({ state: 'running' as const });
+      for (let i = 0; i <= PEER_LIMITS.breakerFailures; i++) {
+        c.peer.setResult(running);
+        c.advance(PEER_LIMITS.pollMs);
+        await c.svc.tick();
+        c.peer.setResult(() => null);
+        expect(await between()).toBe(1);
+      }
+      expect(opened()).toBe(false);
+      for (let i = 0; i < PEER_LIMITS.breakerFailures; i++) {
+        c.advance(PEER_LIMITS.pollMs);
+        const before = c.peer.calls.length;
+        await c.svc.fetchRunningResults(); // after a miss the question is the round's
+        expect(c.peer.calls.length).toBe(before);
+        await c.svc.tick();
+      }
+      expect(opened()).toBe(true);
+    });
+
+    it('sends no second question beside an open one, and an open one does not stop the round', async () => {
+      const { c, asked, github } = await counting();
+      c.peer.setResult(() => ({ state: 'running' }));
+      await c.svc.tick();
+      let answer!: (r: PeerResult) => void;
+      c.peer.setResult(() => new Promise<PeerResult>((resolve) => { answer = resolve; }));
+      c.advance(5_000);
+      void c.svc.fetchRunningResults();
+      await c.flush();
+      const open = asked();
+      c.advance(5_000);
+      void c.svc.fetchRunningResults();
+      c.advance(25_000);
+      await c.svc.tick(); // ends, although the question is still open
+      expect(asked()).toBe(open);
+      const before = github();
+      answer({ state: 'running' }); // the round's own look at GitHub follows the answer
+      await c.flush();
+      expect(github()).toBeGreaterThan(before);
+    });
+
+    it('the server starts the 5 s timer beside the round and stops it with the server', () => {
+      const src = fs.readFileSync(path.resolve(__dirname, '../../../src/commands/server.ts'), 'utf-8');
+      expect(src).toMatch(/localVerifyResultTimer = setInterval\([^\n]*svc\.fetchRunningResults\(\)[^\n]*, 5_000\);/);
+      expect(src).toContain('clearInterval(localVerifyResultTimer)');
+      expect(PEER_LIMITS.runningPollMs).toBeLessThan(5_000);
+    });
+  });
+
   it('past the run bound a running peer is asked once a minute again', async () => {
     const { c } = await dispatched();
     const s = c.svc as unknown as { resultPollMs(m: unknown, now: number): number };

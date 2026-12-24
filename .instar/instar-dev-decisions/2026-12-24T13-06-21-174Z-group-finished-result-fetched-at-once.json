@@ -1,0 +1,97 @@
+{
+  "ts": "2026-12-24T13:06:21.174Z",
+  "slug": "group-finished-result-fetched-at-once",
+  "headCommit": "b7a0a5c6ccb900a9d55fe8496e9994b83b0cf114",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 37,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/peer.ts"
+    ],
+    "addedLines": 27,
+    "deletedLines": 10
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "963d7d5073d45d594972b5c55bde1ca9ff45f31f2470ca484ac95b8c55e3ea05",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/localVerify/peerVerifier.test.ts",
+      "howCaught": "the new timer converges: steady-state bound of one open question per attempt and 12 a minute, nothing asked when no attempt is running, and a settling brake of one minute after a failed answer; six cases hold these bounds."
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "About 25 lines: a second caller of an existing question with narrower choice; undone by a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-24T13-05-54-123Z-group-finished-result-fetched-at-once-5dcfc3c8.json",
+      "hash": "571744b845c97386d2d5fd13339057a6d42829f8",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-finished-result-fetched-at-once.md",
+      "hash": "576f12e39cbeb6047bb53e4ec08b0c3391d1d08d",
+      "stagedHash": "576f12e39cbeb6047bb53e4ec08b0c3391d1d08d"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 761
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "a4c1aebc61ef2ed7724876907a36527996dbe09e",
+        "stagedBlob": "d7f98ee4715fb5579af1e7b61a26d4129de95bad"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 19,
+        "deleted": 7,
+        "baseBlob": "da4da6c87b1f99be3e0ee3d0229ee6f32dec659a",
+        "stagedBlob": "2885ce17efb0dece1ccf6be4177261665c0bb82f"
+      },
+      {
+        "path": "src/localVerify/peer.ts",
+        "added": 4,
+        "deleted": 3,
+        "baseBlob": "51d08cb58a3ad0ec85fcd9bd0ed0e4358a5cc2bd",
+        "stagedBlob": "f53dbe9bff40ccfce0d92ea1e9a645a6302c991b"
+      }
+    ]
+  }
+}

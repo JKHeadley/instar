@@ -8539,11 +8539,22 @@ export class LocalVerifyService {
     if (entry.stack && !entry.remote) this.unstackEntry(entry,'pair-lease-retired');
   }
 
-  private async pollPeers(): Promise<void> {
+  /**
+   * Between two rounds (server.ts, every 5 s): asks again only for plain attempts whose peer last answered
+   * `running`, so a finished result does not wait for the next 30 s round. Pairs, stacked and trial attempts stay
+   * with the round, and so does everything else it does, above all its GitHub reads. This never holds
+   * `pollRunning`; an attempt with an open question is skipped. A miss here does not count towards the peer's
+   * breaker: the next question is then the round's, a minute later, and a miss there counts as before.
+   */
+  async fetchRunningResults(): Promise<void> { if (!this.stopped) await this.pollPeers(true); }
+
+  private async pollPeers(runningOnly = false): Promise<void> {
     if (this.pollRunning || this.cfg.peerOnly) return;
-    const reserved = this.queue.filter((e) => e.remote);
-    this.pollRunning = true;
-    this.checkPeerBases();
+    const reserved = this.queue.filter((e) => e.remote && (!runningOnly
+      || (this.resultPollMs(e.remote, this.now()) === PEER_LIMITS.runningPollMs && !e.stack && !e.remote.dispatched.stackPin
+        && !e.remote.trialReceiptExpected && !this.pairs.forAttempt(e.remote.attemptId))));
+    if (runningOnly && reserved.length === 0) return;
+    if (!runningOnly) { this.pollRunning = true; this.checkPeerBases(); }
     try {
       // A slow completion lookup must never delay the next machine's inspection.
       const pollOne = async (entry: QueueEntry) => {
@@ -8759,7 +8770,7 @@ export class LocalVerifyService {
           if (res === null) {
             // CMT-2085 D1: a scaled attempt is never restart-through eligible; its scaled run bound is its single deadline.
             if (age > remoteRunBoundMs(m) && (carrierScale(m) > 1 || this.remoteAttemptEnds(m, age, null))) this.abandonRemote(entry, 'unreachable-past-run-bound', { failure: true, cancel: true });
-            else this.peerFailure(peer, h, 'result-unreachable');
+            else if (!runningOnly) this.peerFailure(peer, h, 'result-unreachable');
             return;
           }
           if (res.state === 'unknown') {
@@ -8903,11 +8914,12 @@ export class LocalVerifyService {
       for (const outcome of outcomes) {
         if (outcome.status === 'rejected') this.audit({ event: 'peer-poll-error', detail: String(outcome.reason).slice(0, 140) });
       }
-      await this.recoverTrialReceipts();
+      if (runningOnly && reserved.every((e) => e.remote)) return; // nothing came back: the round does the rest
+      if (!runningOnly) await this.recoverTrialReceipts();
       for (const trial of trials) await pollOne(trial);
       if (reserved.length === 0) return;
     } finally {
-      this.pollRunning = false;
+      if (!runningOnly) this.pollRunning = false;
     }
     this.pump();
   }

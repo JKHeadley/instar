@@ -430,10 +430,11 @@ export const PEER_LIMITS = Object.freeze({
   /** Result polls at most this often per attempt. */
   pollMs: 60_000,
   /**
-   * The same poll while the peer keeps answering `running`: the coordinator asks again on its next
-   * round, so a finished result is not left on the peer. Never after a failed or `unknown` answer.
+   * The same poll while the peer keeps answering `running`: the coordinator asks again every 5 s
+   * (`fetchRunningResults`), so a finished result is not left on the peer. Just under those 5 s, so a
+   * timer that fires a little early is not skipped. Never after a failed or `unknown` answer.
    */
-  runningPollMs: 15_000,
+  runningPollMs: 4_000,
   /** "Is this change still open?" for a finished result: as long as that read itself may take (serviceSeams.ts, 45 s). */
   completionOpenMs: 45_000,
   /** Status reads at most this often per peer. */
