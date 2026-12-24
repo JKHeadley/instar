@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "group-graph-repin-reports",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T12:30:44.227Z",
+  "artifactPath": "upgrades/side-effects/group-graph-repin-reports.md",
+  "artifactSha256": "007ff11619bc93bdcb7bd38221ad4fe4e673a7b58f86ca33025495ddec7ae3de",
+  "coveredFiles": [
+    "src/server/ConversationGraphDefault.ts",
+    "tests/unit/conversation-graph-pin-failure-throttle.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Separates two calls of one method; one false report becomes one log line a day; undone by a revert.",
+  "eli16Path": "upgrades/side-effects/graph-repin-reports.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-graph-repin-reports.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "6fc787c40459ff18ff7b59e0bb56d46b3415c4258b19ab90eeeaf358c6f13fb4",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T12:30:44.390Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no loop, timer or retry is added, and one line is written less often than before"
+  }
+}

@@ -162,6 +162,7 @@ export class ConversationGraphDefault {
  /** This route is reachable without a token, so what it logs is fixed-format and bounded. */
  private readonly loggedPeerRefusals=new Set<string>();
  private lastPinFailure:string|null=null;
+ private readonly upkeepWarnings=createReportThrottle(24*60*60_000);
  /** Re-sharing the complete pin set with peers once every pin is held here: upkeep, one pass at a time, spaced out. */
  private repinInFlight:Promise<void>|null=null;
  private lastRepinAt=0;
@@ -390,8 +391,8 @@ if(!publication&&this.publishedMarker())throw new Error('graph-bootstrap-establi
   const old=this.options.secrets.get(GRAPH_PEER_BEARER_SECRET);if(old!==undefined&&(this.peerToken(publication)!==old||old!==value.token))throw new Error('graph-bootstrap-secret-conflict');return value.token;
  }
  private async distribute(publication:GraphCustodyBootstrapPublication){if(!this.native)return;const store=this.store(),local=this.native.identity.loadIdentity().machineId;
-  const send=async(target:string)=>{if(target===local){this.pin(publication,this.recovery(publication));return;}try{const response=await this.peer(target,'pin',{publication,sealedPeerToken:this.sealed(publication,target),ownerRecoveryEnvelope:this.recovery(publication),pins:store.pins(publication.membership.members)}) as {pin:GraphCustodyBootstrapPin};if(!exactFields(response,['pin']))throw new Error('graph-bootstrap-pin-response-invalid');store.receivePin(response.pin,publication.membership.members);}catch(error){const reason=error instanceof Error&&/^[a-z0-9-]{1,96}$/.test(error.message)?error.message:error instanceof Error?error.name:'unknown';if(this.lastPinFailure!==reason){this.lastPinFailure=reason;console.warn(`[conversation-graph] could not deliver the graph to a member yet: ${reason}`);}this.report('owned-custody-member-pin-pending');}};
-  const waiting=store.waitingMembers(publication.membership.members);for(let offset=0;offset<waiting.length;offset+=4)await Promise.all(waiting.slice(offset,offset+4).map(send));
+  const send=async(target:string,repin=false)=>{if(target===local){this.pin(publication,this.recovery(publication));return;}try{const response=await this.peer(target,'pin',{publication,sealedPeerToken:this.sealed(publication,target),ownerRecoveryEnvelope:this.recovery(publication),pins:store.pins(publication.membership.members)}) as {pin:GraphCustodyBootstrapPin};if(!exactFields(response,['pin']))throw new Error('graph-bootstrap-pin-response-invalid');store.receivePin(response.pin,publication.membership.members);}catch(error){const reason=error instanceof Error&&/^[a-z0-9-]{1,96}$/.test(error.message)?error.message:error instanceof Error?error.name:'unknown';if(repin){if(this.upkeepWarnings(`${target}|${reason}`))console.warn(`[conversation-graph] machine ${target} did not confirm the graph again: ${reason}`);return;}if(this.lastPinFailure!==reason){this.lastPinFailure=reason;console.warn(`[conversation-graph] could not deliver the graph to a member yet: ${reason}`);}this.report('owned-custody-member-pin-pending');}};
+  const waiting=store.waitingMembers(publication.membership.members);for(let offset=0;offset<waiting.length;offset+=4)await Promise.all(waiting.slice(offset,offset+4).map(target=>send(target)));
   // Pins are public signed durability evidence. Every recipient must retain the
   // complete set before constructing its actual active-profile authority.
   // Once every pin is held here, sharing the complete set again is upkeep for the peers, not something this
@@ -400,8 +401,8 @@ if(!publication&&this.publishedMarker())throw new Error('graph-bootstrap-establi
   // and write for the peer timeout, one after another (accept-all round 2: 30 s answers, then 408).
   if(!store.waitingMembers(publication.membership.members).length&&!this.repinInFlight&&Date.now()-this.lastRepinAt>=30_000){
    this.lastRepinAt=Date.now();const peers=this.roster().filter(row=>row.machineId!==local).map(row=>row.machineId);
-   this.repinInFlight=(async()=>{for(let offset=0;offset<peers.length;offset+=4){if(this.closed)return;await Promise.all(peers.slice(offset,offset+4).map(send));}})()
-    .catch(()=>{/* @silent-fallback-ok: send reports each failed delivery itself (owned-custody-member-pin-pending); the next pass retries. */})
+   this.repinInFlight=(async()=>{for(let offset=0;offset<peers.length;offset+=4){if(this.closed)return;await Promise.all(peers.slice(offset,offset+4).map(target=>send(target,true)));}})()
+    .catch(()=>{/* @silent-fallback-ok: send writes one warning per machine and reason a day; the next pass retries. */})
     .finally(()=>{this.repinInFlight=null;});
   }
  }
