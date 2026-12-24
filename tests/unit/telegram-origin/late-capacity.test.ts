@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { OriginBotTransport } from '../../../src/messaging/telegram-origin/TelegramOriginService.js';
 import { OriginCapacityUnavailable, ORIGIN_CAPACITY_TTL_MS } from '../../../src/messaging/telegram-origin/OriginEgressCapacity.js';
-import { consumeOriginLocalRefusal } from '../../../src/messaging/telegram-origin/OriginBotEgress.js';
+import { ORIGIN_PERMIT_ATTEMPTS, consumeOriginLocalRefusal } from '../../../src/messaging/telegram-origin/OriginBotEgress.js';
 import { compileOriginWorker } from '../../helpers/telegramOriginStore.js';
 import { lateCapacityHarness } from '../../helpers/telegramLateCapacity.js';
 
@@ -21,9 +21,11 @@ async function harness() {
 }
 
 // Move only the caller's wall clock after a real response. Worker I/O and timers stay real.
+// Each call moves it further, so a second permit can run out as well.
+const realNow = Date.now.bind(Date);
 function advancePastGrantLifetime() {
-  const now = Date.now;
-  vi.spyOn(Date, 'now').mockImplementation(() => now() + ORIGIN_CAPACITY_TTL_MS + 1);
+  const skew = Date.now() - realNow() + ORIGIN_CAPACITY_TTL_MS + 1;
+  vi.spyOn(Date, 'now').mockImplementation(() => realNow() + skew);
 }
 
 describe('ordinary capacity acquired at the network boundary', () => {
@@ -138,7 +140,7 @@ describe('ordinary capacity acquired at the network boundary', () => {
     expect((await h.runtime.store.listOrigins()).records[0].attempts).toEqual([]);
   });
 
-  it.each(['refused', 'expired-response'] as const)('keeps %s consumption uncharged without renewing the capacity grant', async mode => {
+  it.each(['refused', 'expired-response'] as const)('keeps %s consumption uncharged: one fresh permit (a new grant, never a renewal), then held', async mode => {
     const h = await harness(), capacity = h.runtime.service.options.capacity!;
     const reserve = vi.spyOn(capacity, 'reserveExplained');
     const original = capacity.consume.bind(capacity);
@@ -149,7 +151,7 @@ describe('ordinary capacity acquired at the network boundary', () => {
       return consumed;
     });
     await expect(h.send()).rejects.toMatchObject({ reason: 'credential-capacity-unavailable' });
-    expect(reserve).toHaveBeenCalledTimes(1); expect(consume).toHaveBeenCalledTimes(1);
+    expect(reserve).toHaveBeenCalledTimes(ORIGIN_PERMIT_ATTEMPTS); expect(consume).toHaveBeenCalledTimes(ORIGIN_PERMIT_ATTEMPTS);
     if (mode === 'expired-response') await expect(consume.mock.results[0].value).resolves.toBe(true);
     expect(h.network).not.toHaveBeenCalled();
     const row = (await h.runtime.store.listOrigins()).records[0];
@@ -158,6 +160,32 @@ describe('ordinary capacity acquired at the network boundary', () => {
       reason: 'credential-capacity-unavailable' });
     expect(row.children[0].state).toBe('queued');
     expect(row.children[0].attempts).toBe(0);
+  });
+
+  it('a single permit miss (a freeze of the server outliving the permit) sends on one fresh permit instead of holding', async () => {
+    const h = await harness(), capacity = h.runtime.service.options.capacity!;
+    const reserve = vi.spyOn(capacity, 'reserveExplained');
+    const original = capacity.consume.bind(capacity);
+    let first = true;
+    const consume = vi.spyOn(capacity, 'consume').mockImplementation(async grant => {
+      if (first) { first = false; advancePastGrantLifetime(); } // the first permit runs out before it is used
+      return original(grant);
+    });
+    expect((await h.send()).ok).toBe(true);
+    expect(reserve).toHaveBeenCalledTimes(2); expect(consume).toHaveBeenCalledTimes(2);
+    expect(h.network).toHaveBeenCalledTimes(1);
+    const row = (await h.runtime.store.listOrigins()).records[0];
+    expect(row.attempts).toHaveLength(1);
+    expect(row.attempts[0]).toMatchObject({ phase: 'dispatched', outcome: 'accepted' });
+  });
+
+  it('a refusal that is not a permit miss is never retried inside the send', async () => {
+    const h = await harness(), capacity = h.runtime.service.options.capacity!;
+    const explained = capacity as { reserveExplained: NonNullable<typeof capacity.reserveExplained> };
+    const reserve = vi.spyOn(explained, 'reserveExplained').mockResolvedValue({ grant: null, refusal: { cause: 'rate-window-full', leaseFreshness: null } });
+    await expect(h.send()).rejects.toMatchObject({ reason: 'credential-capacity-unavailable' });
+    expect(reserve).toHaveBeenCalledTimes(1);
+    expect(h.network).not.toHaveBeenCalled();
   });
 
   it('does not refund an error of the same class thrown by the network callback', async () => {

@@ -14,6 +14,8 @@ frontloaded-decisions: 9
 cheap-to-change-tags: 0
 contested-then-cleared: 6
 parent-principle: "Cross-Machine Coherence — One Agent, Robust Under Degraded Conditions"
+related-work-review-sha256: db40afca1b0285d5a2afdae8b80d72119a1842ee81c0a2f8fcf51a4aeff0e26c
+amendment-scope: "December 23 exception for a restarted Telegram topic only, read by one non-author reviewer and allowed by the approver of this design. The six review rounds of November cover the original design."
 approved: true
 approved-by: "echo-chief-of-staff (maintainer approval, msg 251e0733, 2026-11-18 06:20 PT; not a constitution change)"
 ---
@@ -49,7 +51,7 @@ New pure module `src/messaging/sessionAddressResolver.ts`:
 - the project prefix;
 - a cut-off time `asOf`: the message's `createdAt` for local sends. For relayed messages it is `arrivedAt − age`. `age` is how long the message had existed when the attempt was made, measured on the sender's clock and stamped into each signed attempt (D.3). `arrivedAt` is measured on the receiver's clock. Two machines' clock readings are never compared, and a message that waited hours in a backlog is still judged by when it was written.
 
-**Candidates** are running sessions that started at or before `asOf` (the freshness filter, applied to every rule before counting), excluding sessions whose conversation is standing down (the existing per-conversation `standDownRefusal(conversationId)` in `deliverToConversation.ts`). A message written before a session existed is never typed into it, by name or by inference.
+**Candidates** are running sessions that started at or before `asOf` (the freshness filter, applied to every rule before counting), excluding sessions whose conversation is standing down (the existing per-conversation `standDownRefusal(conversationId)` in `deliverToConversation.ts`). A message written before a session existed is never typed into it, by name or by inference, with one exception: when a Telegram topic already had a session before the message was written and that topic restarts, its next session may take the message, because it continues the same conversation.
 
 **The first rule with one or more candidates decides.** One candidate delivers. Two or more is `ambiguous`, which refuses with the candidate names. No later rule is consulted after an ambiguous rule.
 
@@ -60,7 +62,7 @@ New pure module `src/messaging/sessionAddressResolver.ts`:
 
 **Refusal reasons:**
 - **`topic-not-held-here`**: the newest record has a topic but no candidate holds it. When the placement record names another machine, the reason is `topic-held-on <machine>` (D.7); nothing is forwarded.
-- **`role-respawned-after-message`**: the only holder, or the exact-name session, started after `asOf`.
+- **`role-respawned-after-message`**: the only holder, or the exact-name session, started after `asOf`, and the exception for a restarted topic does not apply.
 - **`job-run-ended`**: a record with a `jobSlug` and no topic resolves only by rules 1 and 4.
 
 ### B. Delivery and retries are pinned to one session
@@ -310,7 +312,7 @@ Phase 2 (durable retries, automatic re-send) starts after graduation <!-- tracke
 ## Frontloaded Decisions
 
 - **Redirects:** happen within A's rules. `to.session` is kept, and the pin is added.
-- **Ambiguity:** always refuses. In a respawn handoff, the freshness filter and the stand-down exclusion leave one holder or none. When the only holder started after the message, the message is refused: a session sender gets a notice, a script sees `phase: failed` and the `undelivered` counter. That is the accepted cost of never typing a stale instruction.
+- **Ambiguity:** always refuses. In a respawn handoff, the freshness filter and the stand-down exclusion leave one holder or none. When the only holder started after the message and is not the next session of the same Telegram topic, the message is refused: a session sender gets a notice, a script sees `phase: failed` and the `undelivered` counter. That is the accepted cost of never typing a stale instruction.
 - **Retries:** pin a session id and never re-resolve once pinned.
 - **Senders:**
   - `from.agent` and `from.machine` are forced at send.
@@ -339,3 +341,91 @@ Phase 2 (durable retries, automatic re-send) starts after graduation <!-- tracke
 ## Out of scope (tracked)
 
 Restart continuity for sessions and machines (items 1, 2, 7 and 8 of the same report) is Design 2 <!-- tracked: CMT-1940 -->.
+
+## Related work
+
+```related-work-json
+{
+  "observedAt": "2026-12-23T19:04:44Z",
+  "paths": [
+    "src/messaging/sessionAddressResolver.ts",
+    "src/messaging/MessageRouter.ts",
+    "src/messaging/DeliveryRetryManager.ts"
+  ],
+  "keywords": [
+    "role-respawned-after-message",
+    "sessionAddressResolver",
+    "message restart topic session",
+    "undeliverable message session"
+  ],
+  "mergedLookbackHours": 24,
+  "sources": {
+    "open-projects": {
+      "coverage": "partial",
+      "locator": "evidence:projects-20261223-1904",
+      "evidence": "Searched titles and descriptions of the 35 project records for lost messages and session restarts.",
+      "matchCount": 1,
+      "matches": [
+        {
+          "ref": "Telegram parity for Instar chats",
+          "decision": "set-aside",
+          "reason": "It covers messages between a person and the agent, not between sessions."
+        }
+      ],
+      "limit": "Titles and descriptions cannot show unpublished work."
+    },
+    "open-specs": {
+      "coverage": "checked",
+      "locator": "repo:docs/specs/relay-asof-holder-skew.md",
+      "evidence": "Searched docs/specs for the refusal reason and the resolver; this design and one other name them.",
+      "matchCount": 1,
+      "matches": [
+        {
+          "ref": "docs/specs/relay-asof-holder-skew.md",
+          "decision": "reuse",
+          "reason": "It binds messages from other machines to one exact session. That stays as it is; only messages without such a binding get the exception."
+        }
+      ]
+    },
+    "open-prs": {
+      "coverage": "checked",
+      "locator": "https://github.com/JKHeadley/instar/pulls",
+      "evidence": "Read the changed files of the 42 open pull requests; three change src/messaging, none the resolver, the router or the retry lane.",
+      "matchCount": 0,
+      "matches": []
+    },
+    "recently-merged-prs": {
+      "coverage": "checked",
+      "locator": "https://github.com/JKHeadley/instar/pulls?q=is%3Apr+is%3Amerged",
+      "evidence": "Read the changed files of the 60 newest merged pull requests, back to 2026-12-22T15:19Z, and searched all titles and texts by the keywords.",
+      "matchCount": 1,
+      "matches": [
+        {
+          "ref": "#4695",
+          "decision": "extend",
+          "reason": "It let a refused message wait for a receiver. After a restart no receiver old enough appears, so the wait did not help."
+        }
+      ]
+    },
+    "project-registry": {
+      "coverage": "partial",
+      "locator": "evidence:initiatives-20261223-1904",
+      "evidence": "Searched titles and descriptions of 3377 records by the same words.",
+      "matchCount": 2,
+      "matches": [
+        {
+          "ref": "Cross-machine agent messages refused for 10 minutes after a session restart",
+          "decision": "reuse",
+          "reason": "Answered by the design for messages from other machines; this change covers a restart after the message."
+        },
+        {
+          "ref": "A message to an unheld session name dead-letters after 5 minutes and nothing alerts",
+          "decision": "set-aside",
+          "reason": "No session comes back in that case, so this exception does not apply."
+        }
+      ],
+      "limit": "Matched by words only."
+    }
+  }
+}
+```

@@ -100,14 +100,35 @@ function assertDocument(raw: unknown): asserts raw is EvolutionArchiveDocument {
   }
 }
 
+/** Replace a file so that a crash leaves the old or the new content, never a part of one. */
+function replaceDurably(filePath: string, serialized: string): void {
+  const dir = path.dirname(filePath);
+  fs.mkdirSync(dir, { recursive: true });
+  const temp = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    const fd = fs.openSync(temp, 'wx', 0o600);
+    try { fs.writeFileSync(fd, serialized); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    fs.renameSync(temp, filePath);
+    const directoryFd = fs.openSync(dir, 'r');
+    try { fs.fsyncSync(directoryFd); } finally { fs.closeSync(directoryFd); }
+    if (fs.readFileSync(filePath, 'utf8') !== serialized) throw new Error('evolution archive readback mismatch');
+  } catch (err) {
+    try { SafeFsExecutor.safeUnlinkSync(temp, { operation: 'EvolutionArchive:failed-write-temp' }); } catch { /* original error preserved */ }
+    throw err;
+  }
+}
+
 export class EvolutionArchive {
   readonly filePath: string;
+  /** When each peer may be asked next. Kept apart: a visit changes only this, and the archive is large. */
+  readonly syncPeersPath: string;
   private originValue: string | undefined;
   private readonly generatedOrigin = `archive:${randomUUID()}`;
   private readonly emptyIncarnation = randomUUID();
 
   constructor(stateDir: string, private readonly explicitOrigin?: string) {
     this.filePath = path.join(stateDir, 'state', 'evolution', 'action-archive.json');
+    this.syncPeersPath = path.join(stateDir, 'state', 'evolution', 'action-archive.peers.json');
   }
 
   get origin(): string {
@@ -115,7 +136,31 @@ export class EvolutionArchive {
     return this.originValue!;
   }
 
+  /** The archive with the current peer notes. A corrupt archive throws; it never resets a peer's bound. */
   read(): EvolutionArchiveDocument {
+    const doc = this.readArchive(), syncPeers = this.readSyncPeers();
+    return syncPeers ? { ...doc, syncPeers: { ...doc.syncPeers, ...syncPeers } } : doc;
+  }
+
+  /** Undefined when missing or damaged: the notes last saved inside the archive (older versions) then count. */
+  private readSyncPeers(): Record<string, EvolutionArchiveSyncPeer> | undefined {
+    try {
+      const raw: unknown = JSON.parse(fs.readFileSync(this.syncPeersPath, 'utf8'));
+      if (!object(raw) || raw.syncPeers === undefined) return undefined;
+      const doc = { entries: [], syncPeers: raw.syncPeers };
+      assertDocument(doc);
+      return doc.syncPeers;
+    } catch { /* @silent-fallback-ok: costs at most one repeated visit, and the next note replaces the file */ return undefined; }
+  }
+
+  /** Durable before return, like the archive itself: a request is sent only after its attempt is saved. */
+  writeSyncPeer(peerId: string, peer: EvolutionArchiveSyncPeer): void {
+    const syncPeers = { ...this.read().syncPeers, [peerId]: peer };
+    assertDocument({ entries: [], syncPeers });
+    timedSync('EvolutionArchive.writeSyncPeer', () => replaceDurably(this.syncPeersPath, JSON.stringify({ v: 1, syncPeers })));
+  }
+
+  private readArchive(): EvolutionArchiveDocument {
     let text: string;
     try {
       const stat = fs.statSync(this.filePath);
@@ -169,20 +214,7 @@ export class EvolutionArchive {
     const stored = { ...doc, localOrigin: doc.localOrigin ?? this.origin, archiveId: doc.archiveId ?? randomUUID(), exportOrder: order };
     const serialized = JSON.stringify(stored, null, 2);
     if (Buffer.byteLength(serialized) > EVOLUTION_ARCHIVE_MAX_BYTES) throw new Error('evolution archive write exceeds 64 MiB ceiling');
-    const dir = path.dirname(this.filePath);
-    fs.mkdirSync(dir, { recursive: true });
-    const temp = `${this.filePath}.${process.pid}.${randomUUID()}.tmp`;
-    try {
-      const fd = fs.openSync(temp, 'wx', 0o600);
-      try { fs.writeFileSync(fd, serialized); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-      fs.renameSync(temp, this.filePath);
-      const directoryFd = fs.openSync(dir, 'r');
-      try { fs.fsyncSync(directoryFd); } finally { fs.closeSync(directoryFd); }
-      if (fs.readFileSync(this.filePath, 'utf8') !== serialized) throw new Error('evolution archive readback mismatch');
-    } catch (err) {
-      try { SafeFsExecutor.safeUnlinkSync(temp, { operation: 'EvolutionArchive:failed-write-temp' }); } catch { /* original error preserved */ }
-      throw err;
-    }
+    replaceDurably(this.filePath, serialized);
   }
 
   preserve(kind: EvolutionArchiveKind, records: readonly EvolutionArchiveRecord[]): void {
@@ -219,7 +251,7 @@ export class EvolutionArchive {
   page(opts: { kind?: EvolutionArchiveKind; id?: string; offset?: number; limit?: number } = {}): EvolutionArchivePage {
     const offset = opts.offset ?? 0, limit = opts.limit ?? 50;
     if (!integer(offset) || !integer(limit) || limit < 1 || limit > 50) throw new Error('invalid archive pagination');
-    const doc = this.read(), all = this.envelopes(doc);
+    const doc = this.readArchive(), all = this.envelopes(doc); // peer notes must not change the stream's identity
     const order = [...(doc.exportOrder ?? [])];
     const seen = new Set(order);
     for (const digest of all.keys()) if (!seen.has(digest)) { order.push(digest); seen.add(digest); }

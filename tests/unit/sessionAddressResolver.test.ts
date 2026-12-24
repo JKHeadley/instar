@@ -105,9 +105,53 @@ describe('sessionAddressResolver', () => {
   it('freshness: a session started after the message is refused, by every rule', () => {
     const later = s({ tmuxSession: 'echo-a', startedAt: at(90) });
     expect(resolveSessionTarget('echo-a', ctx([later]))).toMatchObject({ kind: 'none', reason: 'role-respawned-after-message' });
-    const old = s({ tmuxSession: 'echo-b', telegramTopicId: 9, status: 'completed' });
+    const old = s({ tmuxSession: 'echo-b', name: 'b', status: 'completed' });
+    const laterName = s({ tmuxSession: 'echo-b-2', name: 'b', startedAt: at(90) });
+    expect(resolveSessionTarget('echo-b', ctx([old, laterName]))).toMatchObject({ kind: 'none', reason: 'role-respawned-after-message' });
     const laterTopic = s({ tmuxSession: 'echo-topic-9', telegramTopicId: 9, startedAt: at(90) });
-    expect(resolveSessionTarget('echo-b', ctx([old, laterTopic]))).toMatchObject({ kind: 'none', reason: 'role-respawned-after-message' });
+    expect(resolveSessionTarget('echo-topic-9', ctx([laterTopic]))).toMatchObject({ kind: 'none', reason: 'role-respawned-after-message' });
+  });
+
+  describe('a Telegram topic that restarted after the message was written', () => {
+    const SENT = T0 + 60 * 60_000;
+    const old = s({ tmuxSession: 'echo-b', telegramTopicId: 9, status: 'completed' });
+    const next = s({ tmuxSession: 'echo-b', telegramTopicId: 9, startedAt: new Date(SENT + 1000).toISOString() });
+    const refused = { kind: 'none', reason: 'role-respawned-after-message' };
+
+    it('its next session takes the message, by name, by topic alias and under a new name', () => {
+      expect(resolveSessionTarget('echo-b', ctx([old, next]))).toMatchObject({ kind: 'exact', session: { id: next.id } });
+      expect(resolveSessionTarget('echo-topic-9', ctx([old, next]))).toMatchObject({ kind: 'redirected', via: 'topic', session: { id: next.id } });
+      const renamed = { ...next, tmuxSession: 'echo-echo-b' };
+      expect(resolveSessionTarget('echo-b', ctx([old, renamed]))).toMatchObject({ kind: 'redirected', via: 'topic', session: { tmuxSession: 'echo-echo-b' } });
+    });
+
+    it('without an earlier session of that topic the message is refused', () => {
+      expect(resolveSessionTarget('echo-b', ctx([next]))).toMatchObject(refused);
+    });
+
+    it('a name that now belongs to another topic is refused', () => {
+      const other = { ...next, telegramTopicId: 10 };
+      const otherBefore = s({ tmuxSession: 'echo-c', telegramTopicId: 10, status: 'completed' });
+      expect(resolveSessionTarget('echo-b', ctx([old, other, otherBefore]))).toMatchObject(refused);
+    });
+
+    it('two later sessions of the topic are refused', () => {
+      const a = { ...next, tmuxSession: 'echo-x' };
+      const b = { ...next, tmuxSession: 'echo-y' };
+      expect(resolveSessionTarget('echo-b', ctx([old, a, b]))).toMatchObject(refused);
+    });
+
+    it('a job run and a conversation that is standing down are refused', () => {
+      const run = { ...old, jobSlug: 'x' };
+      expect(resolveSessionTarget('echo-b', ctx([run, { ...next, jobSlug: 'x' }]))).toMatchObject(refused);
+      expect(resolveSessionTarget('echo-b', ctx([old, next], { isStandingDown: (t) => t === 9 })).kind).toBe('none');
+    });
+
+    it('an app conversation has no topic number, so its next session is still refused', () => {
+      const appOld = s({ tmuxSession: 'echo-app-1', status: 'completed' });
+      const appNext = s({ tmuxSession: 'echo-app-1', startedAt: next.startedAt });
+      expect(resolveSessionTarget('echo-app-1', ctx([appOld, appNext]))).toMatchObject(refused);
+    });
   });
 
   it('freshness filters before counting: a stale twin does not make a fresh holder ambiguous', () => {

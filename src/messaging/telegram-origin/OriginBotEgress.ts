@@ -10,6 +10,9 @@ import { consumeReservedOriginNotice } from './TelegramOriginOutageNotifier.js';
 import { botDestination } from './OriginBotPlanner.js';
 import { captureOriginAttachments, renderOriginMultipart } from './OriginMultipart.js';
 import { OriginCapacityUnavailable } from './OriginEgressCapacity.js';
+
+/** Permits tried per send: the first, plus one fresh permit after grant-expired or consume-refused. */
+export const ORIGIN_PERMIT_ATTEMPTS = 2;
 import type { OriginBotTransport } from './TelegramOriginService.js';
 
 const MESSAGE_METHODS = new Set(['sendMessage', 'editMessageText', 'editMessageCaption',
@@ -102,7 +105,8 @@ export async function dispatchOriginBotEgress(input: {
     const valid = () => available;
     return { valid, cancel: () => { available = false; }, send: async () => {
       if (!valid()) { available = false; throw new OriginCapacityUnavailable(); }
-      // Latch before any await: even concurrent invocations get only one grant.
+      // Latch before any await: of concurrent invocations only one caller proceeds (it may take up to
+      // ORIGIN_PERMIT_ATTEMPTS grants, one after the other).
       available = false;
       // Durable claim/dispatch and policy checks have finished. Their latency
       // must not consume this short-lived permission to start network work.
@@ -111,14 +115,29 @@ export async function dispatchOriginBotEgress(input: {
       try {
         // lease-freshness-lapse-retry — the cause travels with the refusal of the very evaluation that
         // refused; an authority that cannot explain (the IPC client) keeps the unexplained refusal.
-        const decision = authority.reserveExplained
-          ? await authority.reserveExplained(request.accountId)
-          : { grant: await authority.reserve(request.accountId), refusal: null };
-        if (!decision.grant) throw new OriginCapacityUnavailable(decision.refusal);
-        const grant = decision.grant;
-        if (Date.now() >= grant.expiresAt) throw new OriginCapacityUnavailable({ cause: 'grant-expired', leaseFreshness: null });
-        if (!await authority.consume(grant)) throw new OriginCapacityUnavailable({ cause: 'consume-refused', leaseFreshness: null });
-        if (Date.now() >= grant.expiresAt) throw new OriginCapacityUnavailable({ cause: 'grant-expired', leaseFreshness: null });
+        // One fresh permit (never a renewal of the old one) when the 250 ms permit ran out or consume() said no:
+        // on 15 Dec 2026 event-loop freezes of 1-2 s outlived the permit and held healthy sends to the operator.
+        // The fresh permit is a new debit in the rate window and passes the same liveness, expiry and consume
+        // checks, so the network still starts only on a live permit; a second miss holds as before. Only explicit
+        // reserve refusals (lease, owner, rate window, account) are terminal at once; consume() false can also mean a
+        // liveness change or an IPC failure, and then the fresh reserve runs the full checks again.
+        for (let attempt = 1; ; attempt += 1) {
+          try {
+            const decision = authority.reserveExplained
+              ? await authority.reserveExplained(request.accountId)
+              : { grant: await authority.reserve(request.accountId), refusal: null };
+            if (!decision.grant) throw new OriginCapacityUnavailable(decision.refusal);
+            const grant = decision.grant;
+            if (Date.now() >= grant.expiresAt) throw new OriginCapacityUnavailable({ cause: 'grant-expired', leaseFreshness: null });
+            if (!await authority.consume(grant)) throw new OriginCapacityUnavailable({ cause: 'consume-refused', leaseFreshness: null });
+            if (Date.now() >= grant.expiresAt) throw new OriginCapacityUnavailable({ cause: 'grant-expired', leaseFreshness: null });
+            break;
+          } catch (error) {
+            const cause = error instanceof OriginCapacityUnavailable ? error.refusal?.cause : undefined;
+            if (attempt < ORIGIN_PERMIT_ATTEMPTS && (cause === 'grant-expired' || cause === 'consume-refused')) continue;
+            throw error;
+          }
+        }
       } catch (error) {
         // The thrown refusal IS the request-bound proof, so its cause reaches the send site.
         const refusal = error instanceof OriginCapacityUnavailable ? error : new OriginCapacityUnavailable();

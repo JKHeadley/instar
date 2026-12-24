@@ -1,0 +1,46 @@
+{
+  "version": 2,
+  "slug": "group-three-delivery-repairs",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T01:04:19.847Z",
+  "artifactPath": "upgrades/side-effects/group-three-delivery-repairs.md",
+  "artifactSha256": "278322eb02f70d55184848e044c19af460f54b89ee80f4d803312383ade0a73a",
+  "coveredFiles": [
+    "src/core/EvolutionArchive.ts",
+    "src/core/EvolutionArchiveSync.ts",
+    "src/data/awareness/messages-reach-renamed-sessions.md",
+    "src/messaging/sessionAddressResolver.ts",
+    "src/messaging/telegram-origin/OriginBotEgress.ts",
+    "tests/e2e/telegram-origin-notice-policy.test.ts",
+    "tests/unit/evolution-archive.test.ts",
+    "tests/unit/messages-reach-renamed-sessions.test.ts",
+    "tests/unit/sessionAddressResolver.test.ts",
+    "tests/unit/telegram-origin/late-capacity.test.ts",
+    "tests/unit/timed-sync.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Three separate small repairs that share no file: visit notes move into a small file of their own, one exception in one pure function, and one more request for a permit. Learning records are saved as before, and a revert undoes it.",
+  "eli16Path": "upgrades/side-effects/three-delivery-repairs.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-three-delivery-repairs.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "699934ab81c62a3ace739b81609d34961caa7f64ffebe849662e0300b91c9f47",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T01:04:20.654Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "reason": "The limit in evolutionArchiveSyncAttemptDue is unchanged, and a send asks for at most one more permit.",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/evolution-archive.test.ts",
+      "howCaught": "The tests let every request to a peer fail and expect exactly six requests and a parked peer, also across a restart."
+    }
+  }
+}

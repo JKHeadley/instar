@@ -142,7 +142,11 @@ describe('messages-reach-renamed-sessions PR-A', () => {
     const delivery = new MessageDelivery(new MessageFormatter(), t as any);
     const r = new MessageRouter(store, delivery, {
       localAgent: 'echo', localMachine: 'm1', serverUrl: 'http://x', isOwnSession: () => true,
-      resolveSession: (target) => resolve(target, Date.parse('2026-11-17T12:00:00Z')),
+      // A role without a topic: nothing shows that the later session is the same conversation.
+      resolveSession: (target) => resolveSessionTarget(target, {
+        sessions: sessions.map(({ telegramTopicId: _topic, ...rest }) => rest), sessionNameForTopic: () => null,
+        isStandingDown: () => false, prefix: 'echo', asOf: Date.parse('2026-11-17T12:00:00Z'),
+      }),
       refusalAuditPath: auditPath,
     });
     const res = await r.send({ agent: 'echo', session: 's', machine: 'm1' }, { agent: 'echo', session: 'echo-machine-stewardship', machine: 'local' }, 'info', 'low', 'S', 'B');
@@ -215,6 +219,41 @@ describe('messages-reach-renamed-sessions PR-A', () => {
     expect(done.delivery.holderPending).toBeUndefined();
     expect(done.delivery.resolvedSession).toBe('echo-helper-2');
     expect(t.sendKeys.mock.calls.at(-1)![0]).toContain('echo-helper-2');
+    mgr.stop();
+  });
+
+  it('a message written just before its topic restarts is typed once into the next session', async () => {
+    const t = tmux();
+    const delivery = new MessageDelivery(new MessageFormatter(), t as any);
+    const live: ResolverSession[] = [
+      { id: 'old', name: 'operations', tmuxSession: 'echo-operations', status: 'completed', startedAt: '2026-11-17T00:00:00Z', telegramTopicId: 77 },
+    ];
+    const r = new MessageRouter(store, delivery, {
+      localAgent: 'echo', localMachine: 'm1', serverUrl: 'http://x', isOwnSession: () => true,
+      resolveSession: (target, asOf) => resolveSessionTarget(target, { sessions: live, sessionNameForTopic: () => null, isStandingDown: () => false, prefix: 'echo', asOf }),
+    });
+    const res = await r.send({ agent: 'echo', session: 's', machine: 'm1' }, { agent: 'echo', session: 'echo-operations', machine: 'local' }, 'handoff', 'medium', 'S', 'B');
+    expect(res.phase).toBe('received');
+    expect(t.sendKeys).not.toHaveBeenCalled();
+    const written = Date.parse((await store.get(res.messageId))!.message.createdAt);
+    live.push({ id: 'next', name: 'operations', tmuxSession: 'echo-operations', status: 'running', startedAt: new Date(written + 1000).toISOString(), telegramTopicId: 77 });
+
+    const notices: string[] = [];
+    const mgr = new DeliveryRetryManager(store, delivery, {
+      agentName: 'echo', isLocalEnvelope: () => true, redeliverUnresolved: (e, claim) => r.redeliverSameAgentLocal(e, claim),
+      onDeadLetter: (_e, reason) => notices.push(reason),
+    });
+    const real = Date.now;
+    let skew = 31_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => real() + skew);
+    await mgr.runRecoveryCycle();
+    const done = (await store.get(res.messageId))!;
+    expect(done.delivery).toMatchObject({ phase: 'delivered', resolvedSession: 'echo-operations', resolvedSessionId: 'next' });
+    const typed = t.sendKeys.mock.calls.length;
+    expect(typed).toBeGreaterThan(0);
+    skew += 31_000; await mgr.runRecoveryCycle();
+    expect(t.sendKeys).toHaveBeenCalledTimes(typed);
+    expect(notices).toEqual([]);
     mgr.stop();
   });
 
