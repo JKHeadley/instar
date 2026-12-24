@@ -12,10 +12,10 @@
       }
     },
     "Interaction": {
-      "lastAuditedAt": "2026-12-12T20:16:17.000Z",
-      "auditRef": "docs/audits/owner-needs-only-phone-and-biometric-interaction-family-audit-2026-12-12.json",
-      "auditSha256": "8966e18fb4809dfbe543aeca2af5f96284f24f94dd9beb26297b7e14d540f3e8",
-      "areaSha256": "0a62671c6b53436dd49827320ac0a67c79673418d4ed5a007f8352e873ec29d8",
+      "lastAuditedAt": "2026-12-24T03:05:00.000Z",
+      "auditRef": "docs/audits/every-warning-has-a-path-interaction-family-2026-12-23.json",
+      "auditSha256": "5907321003e8d18b08dffec5db316b091d3a0645ebbba6f8879535ad19f219bb",
+      "areaSha256": "3ebefbc77c07d1ca5a1b84978911e953c8fa81a5ae79f851b555f569f7961596",
       "refResolutionFloor": {
         "enforced": 8,
         "total": 13
