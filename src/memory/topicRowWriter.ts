@@ -151,7 +151,7 @@ export function rowChannelForTopicId(topicId: number): RowChannel | null {
   return null;
 }
 
-export type RowRefusal = 'collision' | 'key-mismatch' | 'bad-key' | 'not-ready';
+export type RowRefusal = 'collision' | 'key-mismatch' | 'bad-key' | 'not-ready' | 'not-landed';
 
 export type WriteRowResult =
   | { written: true; outcome: 'inserted' | 'adopted' | 'duplicate'; key: RowKey }
@@ -241,6 +241,10 @@ export class TopicRowWriter {
         return this.refuse(channel, 'key-mismatch',
           `channel message ${key.channelMessageId} is stored under key ${r.existingMessageId}, not ${key.messageId}`,
           body.topicId, key);
+      case 'not-landed':
+        return this.refuse(channel, 'not-landed',
+          `the database kept no row for channel message ${key.channelMessageId} (a required field is empty)`,
+          body.topicId, key);
       case 'not-ready':
         return this.refuse(channel, 'not-ready', 'TopicMemory is not open', body.topicId, key);
     }
@@ -262,7 +266,7 @@ export class TopicRowWriter {
   private bucket(channel: RowChannel): RowWriterCounts {
     let b = this.counts.get(channel);
     if (!b) {
-      b = { inserted: 0, adopted: 0, duplicate: 0, refused: { collision: 0, 'key-mismatch': 0, 'bad-key': 0, 'not-ready': 0 } };
+      b = { inserted: 0, adopted: 0, duplicate: 0, refused: { collision: 0, 'key-mismatch': 0, 'bad-key': 0, 'not-ready': 0, 'not-landed': 0 } };
       this.counts.set(channel, b);
     }
     return b;

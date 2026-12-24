@@ -98,6 +98,8 @@ export function coerceTopicRowOrigin(value: unknown): TopicRowOrigin | undefined
 export type KeyedInsertResult =
   /** A new row landed. */
   | { outcome: 'inserted' }
+  /** The database kept no row (a required field was empty); nothing was stored. */
+  | { outcome: 'not-landed' }
   /** The same channel message was already stored (a replay); nothing changed. */
   | { outcome: 'duplicate' }
   /** A legacy row with this integer key and no channel id was adopted: its channel id was filled in. */
@@ -690,15 +692,17 @@ export class TopicMemory {
   /**
    * Insert a message into the database.
    * Idempotent — duplicate messageId+topicId pairs are ignored.
+   * Returns whether a new row landed: `OR IGNORE` also drops a row with an empty
+   * required field, without an error.
    */
-  insertMessage(msg: TopicMessage): void {
-    if (!this.db) return;
+  insertMessage(msg: TopicMessage): boolean {
+    if (!this.db) return false;
 
     const stmt = this.db.prepare(`
       INSERT OR IGNORE INTO messages (message_id, topic_id, text, from_user, timestamp, session_name, sender_name, sender_username, telegram_user_id, user_id, privacy_scope, forwarded, channel_message_id, origin)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
-    stmt.run(
+    const { changes } = stmt.run(
       msg.messageId, msg.topicId, msg.text, msg.fromUser ? 1 : 0,
       msg.timestamp, msg.sessionName,
       msg.senderName ?? null, msg.senderUsername ?? null, msg.telegramUserId ?? null,
@@ -706,6 +710,7 @@ export class TopicMemory {
       msg.forwarded == null ? null : (msg.forwarded ? 1 : 0),
       msg.channelMessageId ?? null, msg.origin ?? null,
     );
+    if (changes === 0) return false; // no new row: the conversation's count stays as it is
 
     // Update topic metadata
     this.db.prepare(`
@@ -715,6 +720,7 @@ export class TopicMemory {
         message_count = message_count + 1,
         last_activity = excluded.last_activity
     `).run(msg.topicId, msg.timestamp);
+    return true;
   }
 
   /**
@@ -765,8 +771,7 @@ export class TopicMemory {
         return { outcome: 'adopted' };
       }
       if (byChannel) return { outcome: 'key-mismatch', existingMessageId: byChannel.mid };
-      this.insertMessage(msg);
-      return { outcome: 'inserted' };
+      return { outcome: this.insertMessage(msg) ? 'inserted' : 'not-landed' };
     })();
   }
 
@@ -1413,6 +1418,7 @@ export class TopicMemory {
             case 'adopted': tally.adopted++; break;
             case 'collision': tally.collision++; break;
             case 'key-mismatch': tally.keyMismatch++; break;
+            case 'not-landed': tally.missingFields++; break;
             case 'not-ready': return tally.imported;
           }
           break;

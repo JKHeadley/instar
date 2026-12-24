@@ -172,6 +172,30 @@ describe('TopicRowWriter × a real TopicMemory', () => {
     expect(writer.stats().app.refused['key-mismatch']).toBe(1);
   });
 
+  it('a row the database did not keep is refused and counted, never reported as stored', () => {
+    const kept = writer.writeRow({ channel: 'slack', ts: '1762800000.000100' }, body({ text: 'kept' }));
+    expect(kept).toMatchObject({ written: true, outcome: 'inserted' });
+    const lost = writer.writeRow({ channel: 'slack', ts: '1762800000.000200' }, body({ text: null as unknown as string }));
+    expect(lost).toMatchObject({ written: false, refused: 'not-landed' });
+    expect(writer.stats().slack).toMatchObject({ inserted: 1, refused: { 'not-landed': 1 } });
+    expect(refusals).toHaveLength(1);
+    expect(refusals[0].detail).toContain('1762800000.000200');
+    expect(tm.getMessageCount(SLACK_TOPIC)).toBe(1);
+    expect(tm.getTopicMeta(SLACK_TOPIC)?.messageCount).toBe(1);
+  });
+
+  it('a log import does not count a row the database did not keep', async () => {
+    const log = path.join(dir, 'slack-messages.jsonl');
+    fs.writeFileSync(log, ['1762800000.000100', '1762800000.000200'].map((messageId) => JSON.stringify({
+      messageId, channelId: 'C0BUT8WEJ3A', platform: 'slack', text: messageId, fromUser: true, timestamp: '2026-11-16T00:00:00.000Z',
+    })).join('\n'));
+    // The reader already drops a line without text, so the store is made to lose the second row here.
+    const insert = tm.insertMessage.bind(tm);
+    tm.insertMessage = (m) => insert(m.text.endsWith('200') ? { ...m, text: null as unknown as string } : m);
+    expect(await tm.importFromJsonl(log)).toBe(1);
+    expect(tm.getLastImportStats()).toMatchObject({ imported: 1, missingFields: 1 });
+  });
+
   it('adopts a legacy Telegram row (no channel id) instead of reading it as a collision', () => {
     tm.insertMessage({ messageId: 900, topicId: 141133, text: 'legacy', fromUser: true, timestamp: '2026-11-01T00:00:00.000Z', sessionName: null });
     const r = writer.writeRow({ channel: 'telegram', nativeId: 900 }, body({ topicId: 141133, text: 'legacy' }));
