@@ -270,6 +270,37 @@ describe('DegradationReporter', () => {
     vi.restoreAllMocks();
   });
 
+  it('files the same fault once a day, another reason at once, and keeps every occurrence in the local record', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const reporter = DegradationReporter.getInstance();
+      reporter.configure({ stateDir: tmpDir, agentName: 'test-agent', instarVersion: '0.9.0' });
+      const feedbackSubmitter = vi.fn().mockResolvedValue({});
+      reporter.connectDownstream({ feedbackSubmitter });
+      const fault = (reason: string) => reporter.report({ feature: 'Custody', primary: 'P', fallback: 'F', reason, impact: 'I' });
+      const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+      for (let i = 0; i < 20; i++) { fault('pin pending'); await settle(); }
+      expect(feedbackSubmitter).toHaveBeenCalledTimes(1);
+      expect(reporter.getEvents()).toHaveLength(20);
+
+      fault('peer unavailable'); await settle();
+      expect(feedbackSubmitter).toHaveBeenCalledTimes(2);
+
+      vi.setSystemTime(Date.now() + 24 * 60 * 60 * 1000 + 1);
+      fault('pin pending'); await settle();
+      expect(feedbackSubmitter).toHaveBeenCalledTimes(3);
+
+      // A report that could not be filed is not on file: the next occurrence tries again.
+      feedbackSubmitter.mockRejectedValueOnce(new Error('offline'));
+      fault('third'); await settle();
+      fault('third'); await settle();
+      expect(feedbackSubmitter).toHaveBeenCalledTimes(5);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('handles feedback submission failure gracefully', async () => {
     const reporter = DegradationReporter.getInstance();
     reporter.configure({ stateDir: tmpDir, agentName: 'test-agent', instarVersion: '0.9.17' });

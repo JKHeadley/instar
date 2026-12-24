@@ -33,6 +33,39 @@ export function dedupeKeyFor(platform: string, topicId: number | string, eventId
   return `${platform}:${topicId}:${eventId}`;
 }
 
+/**
+ * What THIS server process did with a forwarded message. The lifeline stops waiting after 10 s and
+ * sends the message again from its queue, while the first request may still be running here. The
+ * ledger cannot tell the two apart from a request that failed after booking; this memory can.
+ * In memory on purpose: after a restart nothing is known, and an unknown message is handled.
+ */
+export class HandoverMemory {
+  private readonly seen = new Map<string, { state: 'working' | 'handed-over' | 'failed'; at: number }>();
+
+  ask(key: string, maxWorkingMs: number, now: number = Date.now()): 'working' | 'handed-over' | 'failed' | null {
+    const e = this.seen.get(key);
+    if (!e) return null;
+    return e.state === 'working' && now - e.at > maxWorkingMs ? 'failed' : e.state;
+  }
+
+  /** Marks the message as being worked on until the answer is written. Hooked on `json`, not on the
+   *  response's `finish` event: that one never comes when the caller has already hung up. */
+  track(key: string, res: { statusCode: number; json: (body?: any) => any }, now: () => number = Date.now): void {
+    this.set(key, 'working', now());
+    const send = res.json.bind(res);
+    res.json = (body?: any) => {
+      this.set(key, res.statusCode < 400 && body?.ok !== false ? 'handed-over' : 'failed', now());
+      return send(body);
+    };
+  }
+
+  private set(key: string, state: 'working' | 'handed-over' | 'failed', at: number): void {
+    this.seen.delete(key);
+    this.seen.set(key, { state, at });
+    if (this.seen.size > 2000) this.seen.delete(this.seen.keys().next().value!);
+  }
+}
+
 export type IngressAction = 'process' | 'drop';
 
 export interface IngressDecision {

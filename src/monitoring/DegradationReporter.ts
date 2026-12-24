@@ -161,6 +161,7 @@ type FeedbackSubmitter = (item: {
 
 // How long before the same feature can trigger another Telegram alert (ms)
 const ALERT_COOLDOWN_MS = 60 * 60 * 1000; // 1 hour
+const FEEDBACK_REPEAT_MS = 24 * 60 * 60 * 1000; // the same fault is filed once a day
 
 /**
  * Monotonic timestamp source. Prefers `performance.now()` (high-resolution,
@@ -266,6 +267,9 @@ export class DegradationReporter {
 
   // Dedup: track last alert time per feature to avoid spamming Telegram
   private lastAlertTime: Map<string, number> = new Map();
+  /** When each feature + reason was last filed as a report: repeats pushed every report a person or
+   *  session filed out of the stored list within a day. */
+  private lastFiled: Map<string, number> = new Map();
 
   // ── Never-silent degradation lifecycle (Resilient Degradation Ladder §4) ──────
   // Tracks open heuristic-fallback degradations so one can NEVER silently persist
@@ -889,7 +893,14 @@ export class DegradationReporter {
 
   private async reportEvent(event: DegradationEvent): Promise<void> {
     // Submit to feedback system
+    const fault = `${event.feature}|${event.reason}`;
+    const filedAt = this.lastFiled.get(fault);
+    if (filedAt !== undefined && Date.now() - filedAt < FEEDBACK_REPEAT_MS) {
+      event.reported = true; // the same fault is on file; this occurrence stays in the local record
+    }
     if (this.feedbackSubmitter && !event.reported) {
+      if (this.lastFiled.size >= 1000) this.lastFiled.clear();
+      this.lastFiled.set(fault, Date.now());
       try {
         await this.feedbackSubmitter({
           type: 'bug',
@@ -919,6 +930,7 @@ export class DegradationReporter {
       } catch (err) {
         // @silent-fallback-ok — self-referential (cannot report own failures)
         // Don't fail on reporting failures — the console log is the safety net
+        this.lastFiled.delete(fault);
         console.error(`[DEGRADATION] Failed to submit feedback: ${err instanceof Error ? err.message : err}`);
       }
     }

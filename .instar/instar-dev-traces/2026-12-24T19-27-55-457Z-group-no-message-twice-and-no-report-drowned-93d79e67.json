@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-no-message-twice-and-no-report-drowned",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T19:27:55.457Z",
+  "artifactPath": "upgrades/side-effects/group-no-message-twice-and-no-report-drowned.md",
+  "artifactSha256": "86dcfbdd1a133628e3d628b548b13c848605dc27a6df5742ec2cb5339195edf5",
+  "coveredFiles": [
+    "src/messaging/ingressDedup.ts",
+    "src/monitoring/DegradationReporter.ts",
+    "src/server/routes.ts",
+    "tests/integration/exactly-once-ingress.test.ts",
+    "tests/unit/degradation-reporter.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One key and one small memory in an existing gate, and one comparison before an existing send; no stored format changes, and a revert undoes both.",
+  "eli16Path": "upgrades/side-effects/no-message-twice-and-no-report-drowned.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-no-message-twice-and-no-report-drowned.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "dcd4d11a01f5e129fd5ae2590a7844076d97527a81c353128f61969001179a7c",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T19:27:55.785Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, timer or retry is added; an existing repeated send becomes rarer."
+  }
+}
