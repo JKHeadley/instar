@@ -29,6 +29,12 @@ describe('renderPost', () => {
   it('offers the manual clear only when there is something to clear', () => {
     expect(renderPost({ ...base, cacheReclaimableBytes: 0 }, NOW)).not.toContain('clear disk on');
   });
+  it('says that cleaning is not enough, never that it is paused', () => {
+    const text = renderPost({ ...base, cleanupNotHelping: true }, NOW);
+    expect(text).toContain('Automatic cleanup is not freeing enough; space has to come from elsewhere.');
+    expect(text).not.toContain('paused');
+    expect(renderPost(base, NOW)).not.toContain('not freeing enough');
+  });
   it('drops machine-supplied names it cannot trust', () => {
     expect(cleanName('a/b-c_d.e')).toBe('a/b-c_d.e');
     expect(cleanName('[click](http://x)')).toBeNull();

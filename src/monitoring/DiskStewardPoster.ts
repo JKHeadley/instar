@@ -58,7 +58,7 @@ export function renderPost(post: DuePost, now: number = Date.now()): string {
     const total = post.cleared.reduce((a, c) => a + c.bytes, 0);
     lines.push(`I cleared ${gib(total)} just now: ${post.cleared.map((c) => `${CATEGORY_LABEL[c.category] ?? c.category} ${gib(c.bytes)}`).join(', ')}.`);
   }
-  if (post.cleanupNotHelping) lines.push('Automatic cleanup is not freeing enough, so it is paused until space recovers.');
+  if (post.cleanupNotHelping) lines.push('Automatic cleanup is not freeing enough; space has to come from elsewhere.');
   if (post.cacheReclaimableBytes >= 0.5 * GiB) {
     lines.push(`To clear ${gib(post.cacheReclaimableBytes)} of npm cache and Xcode build files now, reply "clear disk on ${name}".`);
   }

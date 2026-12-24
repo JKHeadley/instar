@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "slug": "group-cleanup-runs-notes-survive-and-a-steadier-test",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T21:31:17.110Z",
+  "artifactPath": "upgrades/side-effects/group-cleanup-runs-notes-survive-and-a-steadier-test.md",
+  "artifactSha256": "ff41f0ceef02d40761b71349095546c71208470298642e2d689913d7b3814605",
+  "coveredFiles": [
+    "src/memory/MemoryExporter.ts",
+    "src/monitoring/DiskSteward.ts",
+    "src/monitoring/DiskStewardPoster.ts",
+    "src/monitoring/diskSteward/pruneRunner.ts",
+    "src/monitoring/diskStewardMain.ts",
+    "tests/e2e/telegram-held-retry-format-lifecycle.test.ts",
+    "tests/unit/diskSteward.test.ts",
+    "tests/unit/diskStewardPoster.test.ts",
+    "tests/unit/memory-exporter.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One rule is removed from the automatic cleanup, one function keeps lines the export did not write, and one test repeats a step; no new route or loop, and a revert undoes all three.",
+  "eli16Path": "upgrades/side-effects/cleanup-runs-notes-survive-and-a-steadier-test.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-cleanup-runs-notes-survive-and-a-steadier-test.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "5383163a0bd3115e23f6a30e1d253233eb78905983e8cdde886e48f55a08a525",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T21:31:17.665Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "one real cleanup in six hours at most, a time budget and a lock; no loop or timer is added"
+  }
+}

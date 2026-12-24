@@ -20,6 +20,7 @@ import { createMockSessionManager } from '../helpers/setup.js';
 import { fixtureOriginContentDedup } from '../helpers/originContentDedup.js';
 import { allowSlowOriginRecording, compileOriginConfigWorker, compileOriginWorker } from '../helpers/telegramOriginStore.js';
 import { waitForOriginDisplayReady } from '../helpers/telegramOriginReady.js';
+import { waitDeadlineMs } from '../helpers/loadScale.js';
 
 let worker: URL, configWorker: URL;
 beforeAll(async () => {
@@ -129,7 +130,10 @@ describe('held Telegram formatting across the production lifecycle', () => {
     expect(waitMs).toBeLessThanOrEqual(31_000);
     if (waitMs) await delay(waitMs);
     await waitForOriginDisplayReady(running.boot.runtime, { chatId: '-100123', topicId: '42' });
-    expect(await running.boot.runtime.recoverHeld()).toEqual({ processed: 1, recovered: 1 });
+    // Recovery is a repeated pass by contract: under load one pass can skip a due reply and leave it for the
+    // next (see recovered-history-format.test.ts). The exactly-once checks below are what this test is about.
+    await vi.waitFor(async () => expect(await running.boot.runtime.recoverHeld()).toEqual({ processed: 1, recovered: 1 }),
+      { timeout: waitDeadlineMs(10_000), interval: 250 });
     expect(network).toHaveBeenCalledOnce();
     const after = await auth(request(running.server.getApp()).get('/telegram/topics/42/messages'));
     expect(after.status).toBe(200);

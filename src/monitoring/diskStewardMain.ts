@@ -21,8 +21,6 @@ import { pruneUpdateLeftovers } from './diskSteward/pruneUpdateLeftovers.js';
 import { measureWholeDisk, agentsFromRegistry, type WholeDiskResult } from './diskSteward/wholeDisk.js';
 
 export interface PruneChildInput {
-  /** The single extra attempt in a critical episode can only clean the npm cache. */
-  npmCacheOnly?: boolean;
   runId: string;
   agent: string;
   agentHome: string;
@@ -186,33 +184,30 @@ export async function runPruneChild(input: PruneChildInput, seams: PruneSeams = 
   try {
     if (got) {
       categories.push(await pruneNpmCache(seams, { dryRun: input.dryRun, maxGiB: input.npmCacheMaxGiB, budgetMs: input.categoryBudgetMs, agentHomeDev }));
-      if (!input.npmCacheOnly) categories.push(await pruneDerivedData(seams, { dryRun: input.dryRun, budgetMs: input.categoryBudgetMs, agentHomeDev }));
+      categories.push(await pruneDerivedData(seams, { dryRun: input.dryRun, budgetMs: input.categoryBudgetMs, agentHomeDev }));
     } else {
       for (const c of ['npm-cache', 'derived-data'] as const) {
-        if (input.npmCacheOnly && c !== 'npm-cache') continue;
         categories.push({ category: c, plannedBytes: 0, plannedItems: 0, removedItems: 0, bytesFreed: 0, skipped: 'another-agent-running' });
       }
     }
   } finally {
     if (got) releaseCachesLock(lockPath, process.pid);
   }
-  if (!input.npmCacheOnly) {
-    // The transcript archive is this agent's own state (no shared lock): over its
-    // limit, oldest-superseded spans outside the current phase are evicted.
-    try {
-      categories.push(pruneContextArchive({
-        stateDir: path.join(input.agentHome, '.instar'), dryRun: input.dryRun,
-        maxGiB: input.contextArchiveMaxGiB ?? CONTEXT_ARCHIVE_DEFAULT_MAX_GIB, budgetMs: input.categoryBudgetMs,
-      }));
-    } catch (e) {
-      categories.push({ category: 'context-archive', plannedBytes: 0, plannedItems: 0, removedItems: 0, bytesFreed: 0, error: (e instanceof Error ? e.message : String(e)).slice(0, 200) });
-    }
-    // Interrupted update candidates are this agent's own state too (#4163 part B).
-    try {
-      categories.push(await pruneUpdateLeftovers(seams, { stateDir: path.join(input.agentHome, '.instar'), dryRun: input.dryRun, budgetMs: input.categoryBudgetMs }));
-    } catch (e) {
-      categories.push({ category: 'update-leftovers', plannedBytes: 0, plannedItems: 0, removedItems: 0, bytesFreed: 0, error: (e instanceof Error ? e.message : String(e)).slice(0, 200) });
-    }
+  // The transcript archive is this agent's own state (no shared lock): over its
+  // limit, oldest-superseded spans outside the current phase are evicted.
+  try {
+    categories.push(pruneContextArchive({
+      stateDir: path.join(input.agentHome, '.instar'), dryRun: input.dryRun,
+      maxGiB: input.contextArchiveMaxGiB ?? CONTEXT_ARCHIVE_DEFAULT_MAX_GIB, budgetMs: input.categoryBudgetMs,
+    }));
+  } catch (e) {
+    categories.push({ category: 'context-archive', plannedBytes: 0, plannedItems: 0, removedItems: 0, bytesFreed: 0, error: (e instanceof Error ? e.message : String(e)).slice(0, 200) });
+  }
+  // Interrupted update candidates are this agent's own state too (#4163 part B).
+  try {
+    categories.push(await pruneUpdateLeftovers(seams, { stateDir: path.join(input.agentHome, '.instar'), dryRun: input.dryRun, budgetMs: input.categoryBudgetMs }));
+  } catch (e) {
+    categories.push({ category: 'update-leftovers', plannedBytes: 0, plannedItems: 0, removedItems: 0, bytesFreed: 0, error: (e instanceof Error ? e.message : String(e)).slice(0, 200) });
   }
   const result: PruneChildResult = {
     runId: input.runId, startedAt, finishedAt: 0, trigger: input.trigger, dryRun: input.dryRun, categories,
@@ -220,11 +215,11 @@ export async function runPruneChild(input: PruneChildInput, seams: PruneSeams = 
     statfsBefore, statfsAfter: statfsFree(input.agentHome),
     cachesLock: got ? 'held' : 'another-agent-running',
   };
-  if (!input.npmCacheOnly && input.measure) {
+  if (input.measure) {
     result.sizes = await measureSizes(seams, input.agentHome, input.categoryBudgetMs);
     result.worktrees = await measureWorktrees(seams, input.agentHome, input.categoryBudgetMs);
   }
-  if (!input.npmCacheOnly && input.wholeDisk) {
+  if (input.wholeDisk) {
     try {
       const st = fs.statfsSync(seams.home);
       const usedBytes = (Number(st.blocks) - Number(st.bavail)) * Number(st.bsize);

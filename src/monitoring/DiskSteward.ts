@@ -100,7 +100,6 @@ interface PersistedState {
   episodeStart: number | null;
   episodePosted: boolean;
   criticalFirstDone: boolean;
-  criticalRetryUsed?: boolean; // Older active episodes have not used the one paused cleanup.
   cadence: CadenceState;
   lastPruneAt: number | null;
   lastPrune: PruneSummary | null;
@@ -275,7 +274,6 @@ export class DiskSteward {
         this.state.episodeStart = now;
         this.state.episodePosted = false;
         this.state.criticalFirstDone = false;
-        this.state.criticalRetryUsed = false;
         this.state.cadence = { lastPostAt: this.state.cadence.lastPostAt, stage: 0, warnBackoff: 1 };
         this.state.breaker = 0;
         this.state.healedAt = null;
@@ -285,7 +283,6 @@ export class DiskSteward {
         this.state.episodeStart = null;
         this.state.episodePosted = false;
         this.state.criticalFirstDone = false;
-        this.state.criticalRetryUsed = false;
         this.state.breaker = 0;
         this.state.cadence.warnBackoff = 1;
         this.state.healedAt = null;
@@ -341,38 +338,23 @@ export class DiskSteward {
       const enabled = this.deps.pruneEnabled();
       const dueForPrune = this.state.lastPruneAt === null || now - this.state.lastPruneAt >= this.deps.pruneMinIntervalMs() || opts.firstCritical;
       const belowWarn = th !== null && free0 !== null && free0 < th.warnBelow;
-      const breakerTripped = this.state.breaker >= 3;
-      const criticalRetry = breakerTripped && this.state.episodeStart !== null &&
-        this.state.level.critical && !this.state.criticalRetryUsed;
       const wantsMeasure = !this.state.sizes || now - this.state.sizes.at > 6 * HOUR;
       // §3.7a: the whole home folder is slower to walk, so at most once a day.
       const wantsWholeDisk = !this.state.wholeDisk || now - this.state.wholeDisk.at > WHOLE_DISK_INTERVAL_MS;
       let dryRun: boolean;
       let trigger: 'auto' | 'manual';
       if (opts.manual) { dryRun = opts.manual.dryRun; trigger = 'manual'; }
-      else { dryRun = !(enabled && !this.deps.pruneDryRun() && dueForPrune && belowWarn && (!breakerTripped || criticalRetry)); trigger = 'auto'; }
+      else { dryRun = !(enabled && !this.deps.pruneDryRun() && dueForPrune && belowWarn); trigger = 'auto'; }
       if (!opts.manual && dryRun && !wantsMeasure && !wantsWholeDisk && this.state.lastPrune && now - this.state.lastPrune.at < 6 * HOUR) {
         // A recent plan is fresh enough: post from it without another child run.
         this.queueAlert(now, opts.firstCritical);
         return { runId: null };
       }
-      // Reserve before spawning. A crash after spawn must not grant another attempt on restart.
-      const reserveRetry = trigger === 'auto' && !dryRun && criticalRetry;
-      if (reserveRetry) {
-        this.state.criticalRetryUsed = true;
-        this.persist();
-        if (this.stateWriteFailed) {
-          this.state.criticalRetryUsed = false;
-          this.queueAlert(now, opts.firstCritical);
-          return { runId: null };
-        }
-      }
       const started = this.deps.runner.start({
-        trigger, dryRun, npmCacheOnly: reserveRetry,
-        measure: !reserveRetry && (wantsMeasure || !!opts.manual),
-        wholeDisk: !reserveRetry && wantsWholeDisk, requestedBy: opts.manual?.requestedBy ?? null,
+        trigger, dryRun,
+        measure: wantsMeasure || !!opts.manual,
+        wholeDisk: wantsWholeDisk, requestedBy: opts.manual?.requestedBy ?? null,
       });
-      if (!started && reserveRetry) this.state.criticalRetryUsed = false;
       if (!started) { this.deps.log({ event: 'prune-busy' }); if (!opts.manual) this.queueAlert(now, opts.firstCritical); return { runId: null }; }
       this.deps.evidence?.('fired', `${trigger}${dryRun ? ' dry-run' : ''}`);
       const backstop = new Promise<'timeout'>((r) => { const t = setTimeout(() => r('timeout'), 45 * 60_000); t.unref?.(); });

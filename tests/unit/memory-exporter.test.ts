@@ -23,6 +23,7 @@
  * 14. includeFooter: false suppresses footer
  * 15. Tags are rendered inline
  * 16. ExportResult metadata is accurate
+ * 17. write() keeps notes it did not write, and does not grow on repeated runs
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
@@ -253,6 +254,61 @@ describe('MemoryExporter', () => {
 
     expect(fs.existsSync(outPath)).toBe(true);
     expect(result.fileSizeBytes).toBeGreaterThan(0);
+  });
+
+  // 17. Notes the exporter did not write survive the next export
+  it('keeps notes appended below the generated part, once, across repeated exports', () => {
+    seedEntities(setup.memory);
+    const exporter = new MemoryExporter({ semanticMemory: setup.memory });
+    const outPath = path.join(setup.dir, 'MEMORY.md');
+    exporter.write(outPath);
+    fs.appendFileSync(outPath, '\n## Lessons\n- Check the lease before a restart.\n');
+
+    exporter.write(outPath);
+    const size = exporter.write(outPath).fileSizeBytes;
+    expect(exporter.write(outPath).fileSizeBytes).toBe(size);
+
+    const content = fs.readFileSync(outPath, 'utf-8');
+    expect(content.split('- Check the lease before a restart.')).toHaveLength(2);
+    expect(content.match(/Auto-generated from SemanticMemory/g)).toHaveLength(1);
+    expect(content.indexOf('Auto-generated')).toBeLessThan(content.indexOf('## Lessons'));
+  });
+
+  it('keeps a hand-written file that has no generated part', () => {
+    seedEntities(setup.memory);
+    const outPath = path.join(setup.dir, 'MEMORY.md');
+    fs.writeFileSync(outPath, '# My notes\n\nThe router restarts at 04:00.\n');
+
+    new MemoryExporter({ semanticMemory: setup.memory }).write(outPath);
+
+    const content = fs.readFileSync(outPath, 'utf-8');
+    expect(content).toContain('Auto-generated from SemanticMemory');
+    expect(content).toContain('The router restarts at 04:00.');
+  });
+
+  it('drops pre-compaction pointers but keeps a note written among them', () => {
+    seedEntities(setup.memory);
+    const exporter = new MemoryExporter({ semanticMemory: setup.memory });
+    const outPath = path.join(setup.dir, 'MEMORY.md');
+    exporter.write(outPath);
+    fs.appendFileSync(outPath, '\n## Pre-Compaction Saves\n\n- [precompact: a-b](memory/learning_precompact_*_a-b.md) — x (flush 1)\n- A real lesson.\n');
+
+    exporter.write(outPath);
+
+    const content = fs.readFileSync(outPath, 'utf-8');
+    expect(content).not.toContain('precompact');
+    expect(content).not.toContain('Pre-Compaction Saves');
+    expect(content).toContain('- A real lesson.');
+  });
+
+  it('replaces the whole file when the footer is switched off', () => {
+    seedEntities(setup.memory);
+    const exporter = new MemoryExporter({ semanticMemory: setup.memory, includeFooter: false });
+    const outPath = path.join(setup.dir, 'MEMORY.md');
+    exporter.write(outPath);
+    const result = exporter.write(outPath);
+
+    expect(fs.readFileSync(outPath, 'utf-8')).toBe(result.markdown);
   });
 
   // 12. Empty database
