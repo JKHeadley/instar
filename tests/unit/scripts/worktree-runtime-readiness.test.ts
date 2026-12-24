@@ -25,7 +25,7 @@ esac
   const result = spawnSync(process.execPath, [path.resolve('scripts/pre-push-smoke.mjs')], {
     cwd, encoding: 'utf8', env: { ...process.env, PATH: root + path.delimiter + process.env.PATH },
   });
-  expect(result.status).toBe(1);
+  expect(result.status).toBe(75);
   expect(result.stderr).toContain('PRE_PUSH_SMOKE_RESULT=VERIFY');
 });
 

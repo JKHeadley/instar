@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "group-push-check-not-verified",
+  "sessionId": "67c4aca0-05a5-4391-be55-76aeb917997c",
+  "timestamp": "2026-12-24T13:46:23.674Z",
+  "artifactPath": "upgrades/side-effects/group-push-check-not-verified.md",
+  "artifactSha256": "694b37ad5575dbd4bb7bfddc06ec35ead876c70e80dc4841f8e4f4c583418051",
+  "coveredFiles": [
+    ".husky/pre-push",
+    "scripts/pre-push-smoke.mjs",
+    "tests/unit/scripts/pre-push-discovery-timing.test.ts",
+    "tests/unit/scripts/pre-push-not-verified.test.ts",
+    "tests/unit/scripts/worktree-runtime-readiness.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One exit code and one printed line. What stops a push stays unchanged.",
+  "eli16Path": "upgrades/side-effects/push-check-not-verified.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-push-check-not-verified.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "66cf7ee07f298e888b82c36acd6537c660966896b9bc814b72596f461cb65de0",
+    "excludedPaths": [],
+    "withheldPathCount": 1,
+    "checkedAt": "2026-12-24T13:46:23.951Z"
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new job, retry or loop."
+  }
+}

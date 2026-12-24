@@ -95,7 +95,7 @@ esac
     fakeGit(['fixture.ts']);
     fakeNpx('kill -TERM $$');
     const result = runSmoke();
-    expect(result.status).toBe(1);
+    expect(result.status).toBe(75);
     expect(result.stderr).toContain('PRE_PUSH_SMOKE_RESULT=VERIFY');
     const lines = discoveryLines(result.stdout);
     expect(lines).toHaveLength(1);
