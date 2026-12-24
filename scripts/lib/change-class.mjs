@@ -348,7 +348,8 @@ export function sanitiseTrailerValue(text) {
 
 /**
  * The merge-commit body safe-merge writes (§6, "The decision record is in the merge commit"):
- * the PR commits' Co-authored-by lines, then one trailer block written by safe-merge itself.
+ * one trailer block written by safe-merge itself, ending with the PR commits' Co-authored-by lines.
+ * They stand in that same block because GitHub and git read trailers only from the last paragraph.
  * No commit subject or message text is copied, so author text cannot pose as a trailer.
  * - measurement: 'measured' | 'unmeasurable' | 'not-required'
  * - challenge: { state: 'none' | 'challenged' | 'unknown', at?, on? }
@@ -380,7 +381,7 @@ export function buildMergeBody({ coAuthoredBy = [], line, rule, verdict, measure
   const members = (Array.isArray(groupMembers) ? groupMembers : []).slice(0, GROUP_MEMBER_CAP)
     .filter((m) => Number.isSafeInteger(Number(m?.pr)))
     .map((m) => `Member #${Number(m.pr)} change class: ${m.verdict === 'ok' && m.declared ? sanitiseTrailerValue(m.declared) : 'owed'}`);
-  return [...(coAuthors.length ? [coAuthors.join('\n'), ''] : []), ...(members.length ? [members.join('\n'), ''] : []), trailers.join('\n')].join('\n');
+  return [...(members.length ? [members.join('\n'), ''] : []), ...trailers, ...coAuthors].join('\n');
 }
 
 /**

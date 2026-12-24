@@ -1,0 +1,91 @@
+{
+  "ts": "2026-12-24T13:31:37.135Z",
+  "slug": "group-landing-co-authors",
+  "headCommit": "b7a0a5c6ccb900a9d55fe8496e9994b83b0cf114",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 10,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/lib/change-class-github.mjs",
+      "scripts/lib/change-class.mjs"
+    ],
+    "addedLines": 7,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "secret-detector-unavailable",
+    "inputSha256": "70b142f9449ac49cb059e2c96f342cdd9d96090ca2e432b155ccc5b772a9683c",
+    "sourceIdentity": null,
+    "checkerIdentity": null,
+    "findings": null
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Nothing repeats and no action is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Text in the landing commit. What may land and what is refused stays unchanged.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-24T13-31-10-789Z-group-landing-co-authors-640aa064.json",
+      "hash": "70328e979160816c688cb09d912079721bc486f7",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-landing-co-authors.md",
+      "hash": "2fc3f322427db272d35735bd8eb8d36526946c74",
+      "stagedHash": "2fc3f322427db272d35735bd8eb8d36526946c74"
+    },
+    "spec": null,
+    "template": "c7522b31b58ea0640c7f4da25c9abb739a95ab4b",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 85
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 50
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 737
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/lib/change-class-github.mjs",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "5868ccf78bf9e2deaf10f9960c96b892830e6dc6",
+        "stagedBlob": "8f88923c91f1a462fa33dd2698be14fea8188d5a"
+      },
+      {
+        "path": "scripts/lib/change-class.mjs",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "9ebebad6e8212592a135d19edb60aacfc7a963c2",
+        "stagedBlob": "4bb8507d6fa4ceb753e7786996b8184d9a3587d0"
+      }
+    ]
+  }
+}

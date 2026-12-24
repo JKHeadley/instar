@@ -20,9 +20,11 @@ describe('merge-commit trailers (spec §6)', () => {
   it('a PR with no shipped surface is not-required', () => {
     expect(buildMergeBody({ rule: 'no shipped surface', verdict: 'pass', measurement: 'not-required', head: 'h' })).toContain('Change-Class-Measurement: not-required');
   });
-  it('removes a [skip ci] token from the class line and keeps Co-authored-by lines first, deduplicated', () => {
+  it('removes a [skip ci] token from the class line and keeps Co-authored-by lines deduplicated at the end of the one trailer block', () => {
     const b = buildMergeBody({ coAuthoredBy: ['Co-authored-by: A <a@x>', 'co-authored-by: A <a@x>', 'Signed-off-by: no'], line: 'Change class: no-behaviour-change — tidy [skip ci]', rule: 'r', verdict: 'pass', measurement: 'measured', head: 'h', base: 'b' });
-    expect(b.startsWith('Co-authored-by: A <a@x>\n\nChange-Class: no-behaviour-change — tidy\n')).toBe(true);
+    expect(b.startsWith('Change-Class: no-behaviour-change — tidy\n')).toBe(true);
+    expect(b.endsWith('\nSwitched-Off-Left: none\nCo-authored-by: A <a@x>')).toBe(true);
+    expect(b).not.toContain('\n\n');
     expect(b).not.toMatch(/skip ci|Signed-off-by/);
   });
   it('records a challenge with its time and PR', () => {
